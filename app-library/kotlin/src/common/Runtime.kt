@@ -73,25 +73,9 @@ internal class Waiter<T> {
     private val lock = PlatformLock()
     private var continuation: Continuation<T>? = null
     private var resolved: Result<T>? = null
-    private var onSettled: (() -> Unit)? = null
-
-    fun setOnSettled(callback: () -> Unit) {
-        val already = lock.withLock {
-            if (resolved != null) {
-                true
-            } else {
-                onSettled = callback
-                false
-            }
-        }
-        if (already) callback()
-    }
-
-    fun isResolved(): Boolean = lock.withLock { resolved != null }
 
     fun resolve(result: Result<T>): Boolean {
         var cont: Continuation<T>? = null
-        var settled: (() -> Unit)? = null
         val won = lock.withLock {
             if (resolved != null) {
                 false
@@ -99,13 +83,10 @@ internal class Waiter<T> {
                 resolved = result
                 cont = continuation
                 continuation = null
-                settled = onSettled
-                onSettled = null
                 true
             }
         }
         if (!won) return false
-        settled?.invoke()
         cont?.resumeWith(result)
         return true
     }
@@ -131,18 +112,27 @@ internal class CallState(val id: Long) {
     val waiters = LinkedHashSet<Waiter<*>>()
     val children = ArrayList<Deferred<*>>()
 
-    fun cancel(runtime: Runtime) {
+    fun cancel() {
         if (cancelled) return
-        cancelled = true
-        val childSnapshot = children.toList()
-        children.clear()
-        for (child in childSnapshot) child.cancel()
-        val waiterSnapshot = waiters.toList()
-        waiters.clear()
+        val stack = ArrayDeque<CallState>()
+        stack.addLast(this)
         val err = Result.failure<Nothing>(CallCancelledException())
-        for (waiter in waiterSnapshot) {
-            @Suppress("UNCHECKED_CAST")
-            (waiter as Waiter<Any?>).resolve(err)
+        while (stack.isNotEmpty()) {
+            val current = stack.removeLast()
+            if (current.cancelled) continue
+            current.cancelled = true
+            val childSnapshot = current.children.toList()
+            current.children.clear()
+            for (child in childSnapshot) {
+                stack.addLast(child.childState)
+                child.completeCancelled()
+            }
+            val waiterSnapshot = current.waiters.toList()
+            current.waiters.clear()
+            for (waiter in waiterSnapshot) {
+                @Suppress("UNCHECKED_CAST")
+                (waiter as Waiter<Any?>).resolve(err)
+            }
         }
     }
 }
@@ -201,8 +191,11 @@ internal class Runtime(val shared: SharedState) {
         val state = callState(callId) ?: throw CallCancelledException()
         if (state.cancelled) throw CallCancelledException()
         state.waiters.add(waiter)
-        waiter.setOnSettled { state.waiters.remove(waiter) }
-        return waiter.await()
+        try {
+            return waiter.await()
+        } finally {
+            state.waiters.remove(waiter)
+        }
     }
 
     internal suspend fun yieldCall(callId: Long) {
@@ -227,7 +220,7 @@ internal class Runtime(val shared: SharedState) {
         val childId = nextChildId--
         val childState = CallState(rootCallId)
         childCalls[childId] = childState
-        val deferred = Deferred<T>(this, childId, childState)
+        val deferred = Deferred<T>(this, childState, parentState)
         parentState.children.add(deferred)
         liveCalls++
         val completion = object : Continuation<T> {
@@ -235,8 +228,13 @@ internal class Runtime(val shared: SharedState) {
             override fun resumeWith(result: Result<T>) {
                 liveCalls--
                 childCalls.remove(childId)
-                parentState.children.remove(deferred)
+                childState.cancel()
                 deferred.complete(result)
+                // Keep an unawaited Kept child attached until awaited or cancelled so a failing
+                // parent closes it instead of leaking the hold.
+                if (deferred.awaited || result.getOrNull() !is Kept) {
+                    parentState.children.remove(deferred)
+                }
             }
         }
         // `createCoroutine` intercepts the initial continuation through `LibraryDispatcher`.
@@ -322,6 +320,7 @@ internal class Runtime(val shared: SharedState) {
                 liveCalls--
                 val removed = calls.remove(id)
                 if (removed == null || removed.cancelled) return
+                removed.cancel()
                 result.fold(
                     onSuccess = { value ->
                         work.addLast(
@@ -398,7 +397,7 @@ internal class Runtime(val shared: SharedState) {
             ExactError("E_NETWORK", "the call that sent it was dropped")
         )
         for (waiter in stopped) waiter.resolve(err)
-        state?.cancel(this)
+        state?.cancel()
     }
 
     internal fun deliverReply(request: Long, result: Result<Http.Reply>) {
@@ -454,11 +453,11 @@ internal class Runtime(val shared: SharedState) {
     internal fun clearOnClose() {
         val activeCalls = calls.values.toList()
         calls.clear()
-        for (state in activeCalls) state.cancel(this)
+        for (state in activeCalls) state.cancel()
 
         val activeChildren = childCalls.values.toList()
         childCalls.clear()
-        for (state in activeChildren) state.cancel(this)
+        for (state in activeChildren) state.cancel()
 
         val pendingReplies = replies.values.toList()
         replies.clear()

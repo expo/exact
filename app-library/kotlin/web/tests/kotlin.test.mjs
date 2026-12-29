@@ -1,16 +1,19 @@
 // Kotlin/Wasm-specific SDK limit tests (Careless over browser WebAssembly) plus Chrome timings
 // beside Rust and C (LLP 1279, step 1, items 10 & 11).
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { cdpBrowser } from '../../../../tools/browser/launch.mjs';
 import {
   ROOT,
+  TARGET,
   buildFixtures,
   buildKotlinWasm,
   decodeValue,
   num,
   okReply,
   openSession,
+  text,
   unit,
 } from '../../../web/tests/support.mjs';
 
@@ -179,6 +182,64 @@ describe.if(HAS_KOTLIN)('Kotlin/Wasm Careless SDK limits', () => {
     for (const r of results) expect(decodeValue(r)).toEqual(num(5));
     session.close();
   });
+
+  test('exports larger than 4 KiB load and work on Kotlin/Wasm', async () => {
+    const dir = join(TARGET, 'kotlin-wasm', 'many_exports_src');
+    mkdirSync(dir, { recursive: true });
+    const srcPath = join(dir, 'ManyExportsWasm.kt');
+    writeFileSync(
+      srcPath,
+      `@file:OptIn(kotlin.wasm.ExperimentalWasmInterop::class, kotlin.wasm.unsafe.UnsafeWasmMemoryApi::class)
+package exact.many
+
+import exact.app.App
+import exact.app.Export
+import exact.app.Table
+import exact.app.Value
+import exact.app.WasmLibrary
+import kotlin.wasm.WasmExport
+import kotlin.wasm.unsafe.Pointer
+
+private val DIGEST = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+
+private class ManyApp : App {
+    override suspend fun call(source: String, args: List<Value>, tables: List<Table>): Value =
+        Value.Text(source)
+}
+
+private fun makeExports(): ByteArray {
+    val list = ArrayList<Export>(65)
+    for (i in 0 until 60) list.add(Export.source("source_\$i", DIGEST))
+    list.add(Export.function("echo", DIGEST))
+    return Export.encode(list)
+}
+
+private val lib = WasmLibrary(makeExports(), 1) { ManyApp() }
+
+@WasmExport("exact_library") fun exactLibrary(): Int = lib.library()
+@WasmExport("exact_reserve") fun exactReserve(length: Int): Int = lib.reserve(length)
+@WasmExport("exact_open") fun exactOpen(hostPtr: Int): Int = lib.open(hostPtr)
+@WasmExport("exact_turn") fun exactTurn(app: Int, e: Int, w: Int): Int = lib.turn(app, e, w)
+@WasmExport("exact_release") fun exactRelease(app: Int) = lib.release(app)
+@WasmExport("exact_close") fun exactClose(app: Int) = lib.close(app)
+
+@WasmExport("exact_function_echo")
+fun exactFunctionEcho(viewPtr: Int, outPtr: Int): Int {
+    val len = (Pointer(viewPtr.toUInt()) + 12).loadInt()
+    Pointer(outPtr.toUInt()).storeInt(len)
+    return 0
+}
+`,
+    );
+    const built = await buildKotlinWasm([srcPath], 'many_exports_kotlin');
+    const session = openSession(built.library);
+    expect(session.carrier.exports.length).toBe(61);
+    expect(await session.get('source_59')).toEqual(text('source_59'));
+    const echo = session.carrier.function('echo', '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef');
+    const out = echo([new Uint8Array(123)], 4);
+    expect(new DataView(out.buffer, out.byteOffset, out.byteLength).getInt32(0, true)).toBe(123);
+    session.close();
+  }, 120_000);
 });
 
 describe.if(HAS_KOTLIN)('Chrome timings beside Rust and C', () => {

@@ -3,6 +3,7 @@
 package exact.notes
 
 import exact.app.App
+import exact.app.Deferred
 import exact.app.ExactError
 import exact.app.Http
 import exact.app.Table
@@ -22,6 +23,7 @@ internal class Careless(afterFailure: Boolean) : App {
     private var heldTable: Table? = null
     private var lentOutcome: Result<Value>? = null
     private var borrower: Continuation<Value>? = null
+    private var sharedToken: Deferred<String>? = null
 
     override fun close() {
         val t = heldTable
@@ -145,6 +147,56 @@ internal class Careless(afterFailure: Boolean) : App {
                 v
             }
 
+            "shared deferred" -> {
+                val shared = async {
+                    Http.get("https://notes.test/").send().body.decodeToString()
+                }
+                val first = async { shared.await() }
+                val second = async { shared.await() }
+                Value.Text("${first.await()}:${second.await()}")
+            }
+
+            "shared token" -> {
+                val d = sharedToken ?: async {
+                    Http.get("https://notes.test/").send().body.decodeToString()
+                }.also { sharedToken = it }
+                Value.Text(d.await())
+            }
+
+            "orphan spin" -> {
+                async {
+                    while (true) {
+                        yield()
+                    }
+                }
+                Value.Number(1.0)
+            }
+
+            "orphan grandchild spin" -> {
+                async {
+                    async {
+                        while (true) {
+                            yield()
+                        }
+                    }
+                    1
+                }.await()
+                Value.Number(2.0)
+            }
+
+            "orphan keep on error" -> {
+                val a = async { Http.get("https://notes.test/").send() }
+                @Suppress("UNUSED_VARIABLE")
+                val b = async { tables[0].keep() }
+                a.await()
+                Value.Unit
+            }
+
+            "deep async" -> {
+                val depth = args.firstOrNull()?.number?.toInt() ?: 15_000
+                diveAsync(depth)
+            }
+
             "lend" -> {
                 val outcome = try {
                     Http.get("https://notes.test/").send()
@@ -230,6 +282,14 @@ internal class Careless(afterFailure: Boolean) : App {
 
             else -> carelessPlatformCall(source, args, tables)
         }
+    }
+
+    private suspend fun diveAsync(depth: Int): Value {
+        if (depth <= 0) {
+            Http.get("https://notes.test/").send()
+            return Value.Unit
+        }
+        return async { diveAsync(depth - 1) }.await()
     }
 }
 

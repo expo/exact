@@ -65,27 +65,47 @@ suspend fun yield() {
 /** A child coroutine running on the library's turn thread under the active call. */
 class Deferred<T> internal constructor(
     private val runtime: Runtime,
-    private val callId: Long,
     internal val childState: CallState,
+    private val parentState: CallState,
 ) {
     private var completed = false
+    internal var awaited = false
+        private set
     private var result: Result<T>? = null
-    private var waiter: Waiter<T>? = null
+    private var waiters: MutableList<Waiter<T>>? = null
 
     internal fun complete(value: Result<T>) {
         if (completed) return
         completed = true
         result = value
-        val w = waiter
-        waiter = null
-        w?.resolve(value)
+        val pending = waiters ?: return
+        waiters = null
+        var delivered = false
+        for (w in pending) {
+            if (w.resolve(value)) delivered = true
+        }
+        if (delivered) {
+            awaited = true
+            parentState.children.remove(this)
+        }
+    }
+
+    internal fun completeCancelled() {
+        if (!completed) {
+            complete(Result.failure(CallCancelledException()))
+        } else if (!awaited) {
+            val unawaited = result?.getOrNull()
+            if (unawaited is Kept) {
+                awaited = true
+                result = Result.failure(CallCancelledException())
+                unawaited.close()
+            }
+        }
     }
 
     fun cancel() {
-        childState.cancel(runtime)
-        if (!completed) {
-            complete(Result.failure(CallCancelledException()))
-        }
+        childState.cancel()
+        completeCancelled()
     }
 
     suspend fun await(): T {
@@ -94,10 +114,19 @@ class Deferred<T> internal constructor(
             throw ExactError("E_CONTEXT", "cannot await a deferred from another library")
         }
         ctx.runtime.checkNotCancelled(ctx.callId)
-        if (completed) return result!!.getOrThrow()
+        if (completed) {
+            awaited = true
+            parentState.children.remove(this)
+            return result!!.getOrThrow()
+        }
         val w = Waiter<T>()
-        waiter = w
-        return runtime.awaitWaiter(ctx.callId, w)
+        val list = waiters ?: ArrayList<Waiter<T>>(1).also { waiters = it }
+        list.add(w)
+        try {
+            return runtime.awaitWaiter(ctx.callId, w)
+        } finally {
+            waiters?.remove(w)
+        }
     }
 }
 

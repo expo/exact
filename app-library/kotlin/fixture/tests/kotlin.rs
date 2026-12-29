@@ -503,6 +503,144 @@ fn malformed_events_return_code_two_without_truncating() {
     unsafe { (lib.close)(app) };
 }
 
+fn close_bounded(carrier: Carrier) {
+    let (tx, rx) = channel();
+    std::thread::spawn(move || {
+        carrier.close();
+        let _ = tx.send(());
+    });
+    rx.recv_timeout(LONG)
+        .expect("carrier.close() did not finish within limit");
+}
+
+#[test]
+fn shared_deferred_wakes_all_awaiters() {
+    let session = careless();
+    let short = Duration::from_secs(2);
+
+    // Two child coroutines awaiting one Deferred.
+    let both = session.ask("shared deferred", vec![]);
+    let (token, _) = session.sent();
+    session.replies.give(token, ok(200, "tok"));
+    let ans = both
+        .recv_timeout(short)
+        .expect("both child awaiters resumed")
+        .map(|bytes| Value::from_bytes(&bytes).unwrap());
+    assert_eq!(ans, Ok(Value::str("tok:tok")));
+
+    // Two separate calls awaiting one Deferred cached on App.
+    let call1 = session.ask("shared token", vec![]);
+    let (token2, _) = session.sent();
+    let call2 = session.ask("shared token", vec![]);
+    session.replies.give(token2, ok(200, "abc"));
+    let a1 = call1
+        .recv_timeout(short)
+        .expect("first caller resumed")
+        .map(|bytes| Value::from_bytes(&bytes).unwrap());
+    let a2 = call2
+        .recv_timeout(short)
+        .expect("second caller resumed")
+        .map(|bytes| Value::from_bytes(&bytes).unwrap());
+    assert_eq!(a1, Ok(Value::str("abc")));
+    assert_eq!(a2, Ok(Value::str("abc")));
+    close_bounded(session.carrier);
+}
+
+#[test]
+fn finishing_or_failing_parent_cancels_async_children() {
+    ensure_jvm();
+    static LAST_AGAIN: AtomicU32 = AtomicU32::new(0);
+    unsafe extern "C" fn spy_turn(
+        app: *mut c_void,
+        events: *const abi::Batch,
+        work: *mut abi::Batch,
+    ) -> i32 {
+        let base = unsafe { &*exact_library_careless_kotlin(&abi::Platform::NONE) };
+        let rc = unsafe { (base.turn)(app, events, work) };
+        if rc == 0 {
+            let mut saw_again = 0u32;
+            let out = unsafe { &*work };
+            if out.records.length > 0 && !out.records.data.is_null() {
+                let bytes =
+                    unsafe { std::slice::from_raw_parts(out.records.data, out.records.length) };
+                if let Ok(Value::List(records)) = Value::from_bytes(bytes) {
+                    for rec in records.iter() {
+                        if let Value::List(fields) = rec {
+                            if let Some(Value::Number(kind)) = fields.first() {
+                                if *kind == f64::from(abi::work::AGAIN) {
+                                    saw_again = 1;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            LAST_AGAIN.store(saw_again, Ordering::Relaxed);
+        }
+        rc
+    }
+    let base = unsafe { &*exact_library_careless_kotlin(&abi::Platform::NONE) };
+    let wrapped = Box::leak(Box::new(abi::Library {
+        turn: spy_turn,
+        ..*base
+    }));
+
+    // 1. Orphaned infinite-yield child and grandchild must be cancelled when parent finishes.
+    let session = Session::new(unsafe { Library::new(wrapped) }.unwrap());
+    assert_eq!(session.get("orphan spin", vec![]), Ok(Value::Number(1.0)));
+    assert_eq!(
+        session.get("orphan grandchild spin", vec![]),
+        Ok(Value::Number(2.0))
+    );
+    // Once orphans exit, a subsequent call must settle with no trailing EXACT_AGAIN.
+    let (_, held) = session.ask_with("hold", vec![], vec![Table::new(&[1])]);
+    assert_eq!(value(&held), Ok(Value::Number(1.0)));
+    let (_, held2) = session.ask_with("hold", vec![], vec![Table::new(&[2])]);
+    assert_eq!(value(&held2), Ok(Value::Number(1.0)));
+    assert_eq!(
+        LAST_AGAIN.load(Ordering::Relaxed),
+        0,
+        "orphaned async child kept emitting EXACT_AGAIN"
+    );
+    close_bounded(session.carrier);
+
+    // 2. Orphaned `keep()` child when sibling fails must not leak a Kept hold and deadlock close().
+    let session2 = careless();
+    let (_, failed) = session2.ask_with("orphan keep on error", vec![], vec![Table::new(&[7; 64])]);
+    let (token, _) = session2.sent();
+    session2.replies.give(token, Err("boom".into()));
+    assert!(matches!(value(&failed), Err(Failure::App { code, .. }) if code == "E_NETWORK"));
+    // Run one turn so EXACT_KEPT (if emitted) is delivered before close.
+    let (_, held3) = session2.ask_with("hold", vec![], vec![Table::new(&[1])]);
+    assert_eq!(value(&held3), Ok(Value::Number(1.0)));
+    close_bounded(session2.carrier);
+}
+
+#[test]
+fn deep_async_cancellation_and_close_do_not_overflow_stack() {
+    // 1. Dropping a deeply nested async call must not overflow the stack or kill a sibling call.
+    let session = careless();
+    let sibling = session.ask("send", vec![]);
+    let (sib_token, _) = session.sent();
+    let (deep_id, _deep) = session.ask_with("deep async", vec![Value::Number(40_000.0)], vec![]);
+    let (token, _) = session.sent();
+    session.carrier.drop_call(deep_id);
+    assert_eq!(session.stopped(), token);
+    // Sibling call must still be alive on the same opening (library was not killed by SOE).
+    session.replies.give(sib_token, ok(200, ""));
+    for _ in 0..2 {
+        session.replies.give(session.sent().0, ok(200, ""));
+    }
+    assert_eq!(value(&sibling), Ok(Value::Number(3.0)));
+    close_bounded(session.carrier);
+
+    // 2. Closing a library with a deeply nested async call must not abort close().
+    let session2 = careless();
+    let _deep2 = session2.ask("deep async", vec![Value::Number(40_000.0)]);
+    let _ = session2.sent();
+    close_bounded(session2.carrier);
+}
+
 #[test]
 fn deeply_nested_return_value_fails_only_the_call() {
     let session = careless();

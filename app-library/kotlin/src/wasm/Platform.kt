@@ -147,55 +147,53 @@ internal class SharedState(val opening: Long) {
 
 /**
  * Linear memory layout for one isolated Kotlin/Wasm instance:
- * - `[64..4096)`: static `exact_library` table + encoded exports bytes
- * - `[4096..reserveEnd)`: host-reserved buffer returned by `exact_reserve`
- * - `[workBase..workEnd)`: output work batch returned by `exact_turn` (non-overlapping with
- *   `exact_reserve` because Exact reads `work` after `exact_turn` and before `exact_release`)
- * - `[readScratch..readScratch+len)`: transient scratch for `exact.read` during a turn
+ * - `[64..reserveBase)`: static `exact_library` table + encoded exports bytes (up to `EXACT_BYTES`)
+ * - `[reserveBase..reserveEnd)`: host-reserved buffer returned by `exact_reserve`
+ * - `[reserveEnd..)`: transient scratch for `exact.read` during a turn, or output work batch
+ *   returned by `exact_turn` (non-overlapping with `exact_reserve` because Exact reads `work`
+ *   after `exact_turn` and before `exact_release`)
  *
  * Each `WebAssembly.Instance` gets its own `WebAssembly.Memory`, so sessions share nothing (P12).
  */
 internal object WasmArena {
     const val TABLE_ADDR = 64
     const val EXPORTS_ADDR = 128
-    const val RESERVE_ADDR = 4096
+    private const val MIN_RESERVE_BASE = 4096
 
-    var reserveEnd: Int = RESERVE_ADDR
-    var workBase: Int = RESERVE_ADDR
-    var readScratchBase: Int = RESERVE_ADDR
+    private var reserveBase: Int = MIN_RESERVE_BASE
+    var reserveEnd: Int = MIN_RESERVE_BASE
+        private set
 
     fun align8(n: Int): Int = (n + 7) and 7.inv()
+
+    fun initExports(exportsSize: Int): Boolean {
+        if (exportsSize < 0 || exportsSize > Abi.LIMIT_BYTES) return false
+        val base = align8(EXPORTS_ADDR + exportsSize).coerceAtLeast(MIN_RESERVE_BASE)
+        if (base < EXPORTS_ADDR || hostGrow(base) == 0) return false
+        reserveBase = base
+        reserveEnd = base
+        return true
+    }
 
     fun reserve(length: Int): Int {
         if (length < 0) return 0
         val aligned = align8(length.coerceAtLeast(8))
-        val end = RESERVE_ADDR + aligned
-        if (end < RESERVE_ADDR || hostGrow(end) == 0) return 0
+        val end = reserveBase + aligned
+        if (end < reserveBase || hostGrow(end) == 0) return 0
         reserveEnd = end
-        workBase = end
-        readScratchBase = end
-        return RESERVE_ADDR
+        return reserveBase
     }
 
-    fun allocReadScratch(length: Int): Int {
+    fun allocScratch(length: Int): Int {
         val base = align8(reserveEnd)
         val end = base + align8(length.coerceAtLeast(8))
         if (end < base || hostGrow(end) == 0) return 0
-        readScratchBase = base
-        return base
-    }
-
-    fun allocWork(length: Int): Int {
-        val base = align8(reserveEnd)
-        val end = base + align8(length.coerceAtLeast(8))
-        if (end < base || hostGrow(end) == 0) return 0
-        workBase = base
         return base
     }
 }
 
 internal fun readFromHost(handle: Long, start: Int, length: Int): ByteArray? {
-    val ptr = WasmArena.allocReadScratch(length)
+    val ptr = WasmArena.allocScratch(length)
     if (ptr == 0) return null
     val status = hostRead(handle, start, length, ptr)
     if (status != 0) return null
@@ -269,11 +267,7 @@ class WasmLibrary(
 
     fun library(): Int {
         if (!tableWritten) {
-            val need = WasmArena.EXPORTS_ADDR + exportsBytes.size
-            if (need > WasmArena.RESERVE_ADDR) {
-                throw IllegalStateException("exports exceed static header area")
-            }
-            if (hostGrow(WasmArena.RESERVE_ADDR) == 0) return 0
+            if (!WasmArena.initExports(exportsBytes.size)) return 0
             writeLinearBytes(WasmArena.EXPORTS_ADDR, exportsBytes)
             val t = Pointer(WasmArena.TABLE_ADDR.toUInt())
             t.storeInt(Abi.VERSION)
@@ -340,7 +334,7 @@ class WasmLibrary(
         var total = viewsBytes + recAligned
         for (body in bodies) total += WasmArena.align8(body.size)
 
-        val base = WasmArena.allocWork(total)
+        val base = WasmArena.allocScratch(total)
         if (base == 0) return 1
 
         val outViewsAddr = base
