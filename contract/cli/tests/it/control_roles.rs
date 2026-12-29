@@ -1016,6 +1016,41 @@ fn a_selection_action_follows_the_editor_it_names() {
 }
 
 #[test]
+fn rename_inline_title_is_an_ios_header_field() {
+    let source = include_str!("../../../../apps/apple-navigation/title-editor/app.contract");
+    let path = app("title-editor", "", "", source);
+    let check = |host| contract::compile_path_ported_for_target(&path, host);
+    check("ios").unwrap();
+    for &host in contract::MODULE_TARGETS.iter().filter(|&&h| h != "ios") {
+        let errors = check(host).err().expect("unsupported title editor");
+        assert!(
+            errors
+                .iter()
+                .any(|e| e.message.contains(r#"toolbarPlacement="title""#)
+                    && e.message.contains("page")),
+            "{host}: {errors:?}"
+        );
+    }
+    for invalid in [
+        source.replace("change=rename(e.params.id)", ""),
+        source.replace(
+            "input type=\"text\"",
+            "h2 \"Other\"\n              input type=\"text\"",
+        ),
+        source.replace("header:", "column:"),
+    ] {
+        std::fs::write(&path, invalid).unwrap();
+        let errors = check("ios").err().expect("invalid title field");
+        assert!(
+            errors
+                .iter()
+                .any(|e| e.message.contains(r#"toolbarPlacement="title""#)),
+            "{errors:?}"
+        );
+    }
+}
+
+#[test]
 fn bar_priority_requires_an_apple_bar_button() {
     let view = r#"routes nav:
   home "/"

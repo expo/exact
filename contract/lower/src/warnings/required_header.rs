@@ -122,7 +122,7 @@ impl Spot {
 fn bar_preference(a: &Attr) -> bool {
     matches!(a.name.as_str(), AXIS | PRIORITY)
         || a.name == "toolbarPlacement"
-            && matches!(&a.value, contract_syntax::Expr::Str(word, _) if matches!(word.as_str(), "pinned-trailing" | "overflow"))
+            && matches!(&a.value, contract_syntax::Expr::Str(word, _) if matches!(word.as_str(), "pinned-trailing" | "overflow" | "title"))
 }
 
 const PRIORITY: &str = "-exact-visibility-priority";
@@ -163,6 +163,16 @@ impl Check<'_> {
         for attr in attrs.iter().filter(|a| bar_preference(a)) {
             let name = &attr.name;
             let placement = name == "toolbarPlacement";
+            if placement && literal(attrs, name) == Some("title") {
+                if parent != Items::Header {
+                    self.out.push(LowerError {
+                        id: "lower-route-bar",
+                        message: r#"Use toolbarPlacement="title" as the only heading in the route's first native header, or put the input in the page without toolbarPlacement."#.into(),
+                        span: attr.span,
+                    });
+                }
+                continue;
+            }
             if parent == Items::None
                 || placement && parent != Items::Header
                 || !header_bar::action(node, self.styles)

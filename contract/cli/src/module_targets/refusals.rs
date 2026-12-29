@@ -69,6 +69,12 @@ pub(crate) const APPLE_ONLY: &[AppleOnly] = &[
     },
     AppleOnly {
         hosts: IOS,
+        used: exact_core_plan::title_editor,
+        site: |sites| sites.title_editor,
+        message: r#"cannot use toolbarPlacement="title". Remove toolbarPlacement and put the input in the page below the header"#,
+    },
+    AppleOnly {
+        hosts: IOS,
         used: exact_core_plan::bar_placement,
         site: |sites| sites.bar_placement,
         message: r#"cannot use toolbarPlacement="pinned-trailing" or toolbarPlacement="overflow". On macOS prefer -exact-visibility-priority="high" for a pin. For overflow use a button that opens a menu"#,

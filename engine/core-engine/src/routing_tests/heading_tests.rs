@@ -827,3 +827,50 @@ fn compact_tabs_expose_history_while_library_is_hidden() {
         assert_eq!(row.flags >> 16, parent);
     }
 }
+
+#[test]
+fn rename_inline_title() {
+    use exact_engine_api::{Event, ShownInputs, Verdict};
+    use exact_scene::{Chrome, ChromeItem, NativeEvent, Target};
+    let plan = contract::compile(
+        r#"routes nav:
+  home "/"
+component App:
+  state name = "Alpine"
+  action rename(key: string, value: string):
+    name = key + value
+  view:
+    main navigationKey=`${top(nav).id}`:
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${e.id}` testId="route":
+          header:
+            input type="text" toolbarPlacement="title" value=name change=rename("A: ") aria-label="Deck name" testId="name"
+"#,
+    )
+    .unwrap();
+    let (mut h, _) = host(&plan);
+    let node = h.node("name");
+    let route = h.node("route");
+    assert_eq!(h.scene.row::<Chrome>(route).unwrap().1, "Alpine");
+    assert_eq!(h.scene.row::<ChromeItem>(node).unwrap().0.route, route);
+    let target = Target::new(
+        h.scene.header.revision,
+        node,
+        h.scene.item(node).unwrap().node.generation,
+    );
+    let input = Event::Native {
+        target,
+        kind: NativeEvent::ControlChange,
+        request: 0,
+        value: "Summit".into(),
+    };
+    let shown = h.engine.shown_identity();
+    assert_eq!(
+        h.engine
+            .post_shown_at(shown, target.revision, target.generation, input, 1.),
+        Verdict::Queued
+    );
+    assert_eq!(h.engine.run(), Verdict::Accepted);
+    h.apply(&Op::Present);
+    assert_eq!(h.scene.row::<Chrome>(route).unwrap().1, "A: Summit");
+}

@@ -19,6 +19,30 @@ use contract_syntax::{Expr, Span};
 use exact_kernel_style::{NodeType, PropId, StyleId};
 use exact_plan::{BindingKind, BindingsRow, Value};
 
+pub(crate) fn check_title_editor(
+    tag: &str,
+    parent: Option<&str>,
+    attrs: &[contract_syntax::Attr],
+    placement: &contract_syntax::Attr,
+) -> Result<(), LowerError> {
+    let value = |key: &str| attrs.iter().find(|a| a.name == key).map(|a| &a.value);
+    if tag == "input"
+        && parent == Some("header")
+        && matches!(value("type"), Some(Expr::Str(t, _)) if t == "text")
+        && matches!(placement.value, Expr::Str(..))
+        && ["value", "change", "aria-label"]
+            .iter()
+            .all(|key| value(key).is_some())
+    {
+        return Ok(());
+    }
+    err(
+        "lower-attr-tag",
+        r#"Use toolbarPlacement="title" on an input type="text" with value, change and aria-label directly in a route header, or remove toolbarPlacement and put the input in the page."#,
+        placement.span,
+    )
+}
+
 pub(crate) fn labelable(tag: &str) -> bool {
     matches!(tag, "input" | "textarea" | "select")
 }

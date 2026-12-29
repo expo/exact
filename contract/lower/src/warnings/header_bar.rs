@@ -79,7 +79,7 @@ fn part(node: &Node, styles: &[StyleDecl]) -> Part {
     }
     // A heading that presses is still the heading, as the kernel's bar
     // takes it (`exact_kernel_style::bars`).
-    if tag == "text" && role == Some("heading") {
+    if super::bar_heading(tag, attrs) {
         return Part::Heading;
     }
     let disabled =
