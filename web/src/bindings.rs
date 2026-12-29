@@ -848,8 +848,11 @@ fn visit_inputs(
         }
     }
     for dep in &mut deps.values {
-        // A count follows the reply of the list it counts.
-        if let Some(names) = excluded.get(dep.strip_suffix("?.length").unwrap_or(dep)) {
+        // A count or an empty test follows the reply of its list.
+        let list = [true, false]
+            .into_iter()
+            .find_map(|presence| dep.strip_suffix(crate::derive::count_field(presence)));
+        if let Some(names) = excluded.get(list.unwrap_or(dep)) {
             // Replace can change the name while keeping the visit's key.
             let guard = names
                 .iter()

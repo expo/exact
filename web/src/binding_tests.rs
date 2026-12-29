@@ -1344,21 +1344,27 @@ if(read([['Door',2]]).join()!=="4,5,lb2") throw Error("stale unit");"#,
 
 #[test]
 fn a_count_of_a_reply_is_read_only_by_the_visits_that_show_it() {
-    let source = include_str!("../tests/fixtures/reply-visits.contract")
-        .replace(
-            "  state asked",
-            "  derive next = list.rows.map(id => id + 1)\n  state asked",
-        )
-        .replace(
-            "                button press=open",
-            "                text `${next.length}`\n                button press=open",
+    for (read, input) in [
+        ("next.length", "?undefined:d0('')?.length"),
+        ("next.isEmpty()", "?undefined:d0('')?.length>0"),
+    ] {
+        let source = include_str!("../tests/fixtures/reply-visits.contract")
+            .replace(
+                "  state asked",
+                "  derive next = list.rows.map(id => id + 1)\n  state asked",
+            )
+            .replace(
+                "                button press=open",
+                &format!("                text `${{{read}}}`\n                button press=open"),
+            );
+        let (_dir, mut request) = crate::regressions_tests::fixture(&source);
+        request.development = false;
+        let site = crate::prepare(&request).unwrap_or_else(|e| panic!("{e:?}"));
+        assert!(
+            site.files
+                .values()
+                .any(|file| String::from_utf8_lossy(file).contains(input)),
+            "{read}"
         );
-    let (_dir, mut request) = crate::regressions_tests::fixture(&source);
-    request.development = false;
-    let site = crate::prepare(&request).unwrap_or_else(|e| panic!("{e:?}"));
-    let guard = "?undefined:d0('')?.length";
-    assert!(site
-        .files
-        .values()
-        .any(|file| String::from_utf8_lossy(file).contains(guard)));
+    }
 }
