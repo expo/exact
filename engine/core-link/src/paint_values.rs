@@ -477,7 +477,7 @@ pub(super) fn parse_keyframe_anim(
     exact_core_plan::parse_keyframe_animation(plan, id == StyleId::ExitAnimation, value)
 }
 
-pub(crate) fn render_anim_list(list: &super::super::paint::AnimList) -> String {
+pub(crate) fn render_anim_list(list: &super::super::paint::AnimList, lists: bool) -> String {
     use super::super::paint::AnimEasing;
     use std::fmt::Write as _;
     let fmt_easing = |e: &AnimEasing| match e {
@@ -490,7 +490,7 @@ pub(crate) fn render_anim_list(list: &super::super::paint::AnimList) -> String {
     for e in list.entries() {
         let _ = write!(
             out,
-            "exact_core_plan::paint::AnimEntry {{ name: alloc::borrow::Cow::Borrowed({:?}), duration_ms: {}, delay_ms: {}, iterations: {}, infinite: {}, paused: {}, direction: {}, fill_mode: {}, easing: {}, stops: Box::new([",
+            "exact_core_plan::paint::AnimEntry {{ name: alloc::borrow::Cow::Borrowed({:?}), duration_ms: {}, delay_ms: {}, iterations: {}, infinite: {}, paused: {}, direction: {}, fill_mode: {}, easing: {}, ",
             &*e.name,
             e.duration_ms,
             e.delay_ms,
@@ -501,6 +501,11 @@ pub(crate) fn render_anim_list(list: &super::super::paint::AnimList) -> String {
             e.fill_mode,
             fmt_easing(&e.easing),
         );
+        #[cfg(any(not(exact_core_product), exact_box_transforms))]
+        if lists {
+            let _ = write!(out, "transforms: Box::new({:?}),", e.transforms);
+        }
+        out.push_str("stops: Box::new([");
         for s in e.stops.iter() {
             let stop_easing = match &s.easing {
                 None => "None".to_owned(),

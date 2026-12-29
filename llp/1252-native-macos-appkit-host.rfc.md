@@ -712,7 +712,12 @@ Paint a linear background (LLP 1263.001 D2) on the box's native fill during `upd
 
 #### Scale, rotation and translation
 
-Core resolves the pivot against the layout box and includes the correction
+For a box with a 2D `transform` list, keep the layout frame and apply
+the complete matrix to the layer, including its controls. Invert that
+matrix for a press. A singular matrix takes no press. Keyframes use the
+engine’s samples (LLP 1172.012).
+
+For individual properties, core resolves the pivot against the layout box and includes the correction
 in the scene translation. AppKit places the view in its parent using the
 scaled frame and keeps the original layout size in its bounds. The same
 coordinate conversion then applies to descendants, drawing and hit testing.

@@ -479,6 +479,7 @@ pub(super) fn select_opt_in_hosts(
         popover_anchor: own.config.popover_anchor,
         popover_rect: own.config.popover_rect,
         popover_range: reloadable || exact_core_plan::native_tables::popover_range(plan),
+        box_transforms: own.config.box_transforms,
         background_layers: own.config.background_layers,
         pane_choice: own.config.pane_choice,
         button,
@@ -958,6 +959,11 @@ pub(super) fn compile_and_link(
     let mut bridge = String::new();
     ctx.own.select_scene_fields(&mut bridge);
     hooks.link_dialog_fields(&mut bridge, &mut sources);
+    if hooks.box_transforms {
+        bridge += "#define EXACT_BOX_TRANSFORMS 1\n";
+        sources.swift(true, "transform/BoxList");
+        sources.swift(true, "transform/ListHit");
+    }
     hooks.link_background_layers(&mut bridge, &mut sources);
     if !reference {
         bridge += "#include \"Session.h\"\n#include \"Links.h\"\n";

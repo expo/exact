@@ -248,6 +248,7 @@ pub(super) fn account_archive<'a>(
         popover_side: hooks.popover_side,
         popover_anchor: hooks.popover_anchor,
         popover_rect: hooks.popover_rect,
+        box_transforms: hooks.box_transforms,
         background_layers: hooks.background_layers,
         live_options: hooks.live_options,
         search_tokens: hooks.owner.search_tokens,
@@ -333,6 +334,11 @@ pub(super) fn command(
             "exact_popover_anchor",
         ),
         (hooks.popover_rect, "-popover-rect", "exact_popover_rect"),
+        (
+            hooks.box_transforms,
+            "-box-transforms",
+            "exact_box_transforms",
+        ),
         (
             hooks.background_layers,
             "-background-layers",

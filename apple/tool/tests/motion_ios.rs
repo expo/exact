@@ -21,6 +21,44 @@ pub(crate) fn repo_root() -> PathBuf {
         .to_path_buf()
 }
 
+#[test]
+fn apple_list_pixels_and_press_bounds_follow_the_top_hinge() {
+    let dir = tempfile::tempdir().unwrap();
+    let header = dir.path().join("Scene.h");
+    let app = dir.path().join("main.swift");
+    let host = dir.path().join("Mac.swift");
+    let probe = dir.path().join("probe");
+    fs::write(&header, exact_scene::NATIVE_C_HEADER).unwrap();
+    fs::write(&app, include_str!("motion_ios/BoxList.swift")).unwrap();
+    fs::write(
+        &host,
+        concat!(
+            "import AppKit\n",
+            include_str!("../../../host/macos/swift/BoxList.swift")
+        ),
+    )
+    .unwrap();
+    let status = Command::new("xcrun")
+        .args([
+            "swiftc",
+            "-swift-version",
+            "6",
+            "-Xcc",
+            "-DEXACT_BOX_TRANSFORMS",
+            "-import-objc-header",
+        ])
+        .arg(header)
+        .arg(repo_root().join("apple/transform/BoxList.swift"))
+        .arg(host)
+        .arg(app)
+        .arg("-o")
+        .arg(&probe)
+        .status()
+        .unwrap();
+    assert!(status.success());
+    assert!(Command::new(probe).status().unwrap().success());
+}
+
 fn nm_symbols(binary: &Path) -> String {
     let out = Command::new("xcrun")
         .args(["nm", binary.to_str().unwrap()])

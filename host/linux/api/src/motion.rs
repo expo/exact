@@ -98,6 +98,7 @@ pub(super) const STYLES: exact_core_plan::StyleUnit = {
 /// Two texts need two declarations, or a change from one to the other changes nothing.
 fn named_by(text: &str, exit: bool) -> AnimList {
     let entry = AnimEntry {
+        transforms: Box::default(),
         name: text.to_owned().into(),
         duration_ms: 0,
         delay_ms: 0,

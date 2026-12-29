@@ -930,11 +930,13 @@ pub fn scale_origin(plan: &Plan, node: &NodesRow, b: &BindingsRow) -> bool {
     b.is_style(StyleId::TransformOrigin)
         && crate::direct(&plan.code_at(b.expr), Opcode::Str).is_some()
         && !may_have_gesture(plan, node)
-        && !node_bindings(plan, node).any(|b| {
-            rotates(&b)
-                || b.is_style(StyleId::LayoutTransition)
-                || (b.kind == BindingKind::Style && crate::paint::translate_kind(b.id).is_some())
-        })
+        && (node_bindings(plan, node).any(|b| b.is_style(StyleId::Transform))
+            || !node_bindings(plan, node).any(|b| {
+                rotates(&b)
+                    || b.is_style(StyleId::LayoutTransition)
+                    || (b.kind == BindingKind::Style
+                        && crate::paint::translate_kind(b.id).is_some())
+            }))
 }
 
 pub fn has_gesture(plan: &Plan, node: &NodesRow) -> bool {

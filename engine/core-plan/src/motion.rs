@@ -69,6 +69,9 @@ pub struct AnimEntry {
     /// `0=none, 1=forwards, 2=backwards, 3=both`.
     pub fill_mode: u8,
     pub easing: AnimEasing,
+    /// Directed progress and six affine coefficients, sampled before the plan ships.
+    #[cfg(any(not(exact_core_product), exact_box_transforms))]
+    pub transforms: Box<[[u32; 7]]>,
     pub stops: Box<[AnimStop]>,
 }
 
@@ -323,6 +326,58 @@ pub fn named_animations(plan: &exact_plan::Plan, text: &str) -> Option<exact_mot
     Some(animations)
 }
 
+/// Sample each leg, including the authored stops and the midpoint of short legs.
+/// Playback supplies the direction, repetitions and clock.
+#[cfg(all(
+    not(exact_core_no_std),
+    any(not(exact_core_product), exact_box_transforms)
+))]
+fn list_samples(anim: &exact_motion::Animation) -> Option<Box<[[u32; 7]]>> {
+    use exact_motion::{Animation, FillMode};
+    let mut offsets: Vec<_> = anim
+        .keyframes
+        .0
+        .iter()
+        .filter(|stop| stop.transform.is_some())
+        .map(|stop| stop.offset)
+        .collect();
+    if offsets.is_empty() {
+        return Some(Box::default());
+    }
+    if offsets[0] != 0. {
+        offsets.insert(0, 0.);
+    }
+    if offsets.last() != Some(&1.) {
+        offsets.push(1.);
+    }
+    let track = Animation {
+        duration: 1.,
+        fill: FillMode::Both,
+        easing: anim.easing.clone(),
+        keyframes: anim.keyframes.clone(),
+        ..Animation::default()
+    };
+    // Reserve three quarter marks and the endpoint. Even subdivisions keep mid-leg samples.
+    let steps = (56 / (offsets.len() - 1) / 2 * 2).max(1);
+    let times = offsets.windows(2).flat_map(|pair| {
+        (0..steps).map(move |i| pair[0] + (pair[1] - pair[0]) * i as f64 / steps as f64)
+    });
+    let mut times: Vec<_> = times.chain([0.25, 0.5, 0.75, 1.]).collect();
+    times.sort_unstable_by(f64::total_cmp);
+    times.dedup_by(|a, b| *a as f32 == *b as f32);
+    times
+        .into_iter()
+        .map(|time| {
+            let [a, b, c, d, x, y] = track.transform(time, &Default::default())?.matrix();
+            let sample = [time as f32, a, b, c, d, x, y];
+            sample
+                .iter()
+                .all(|v| v.is_finite())
+                .then(|| sample.map(f32::to_bits))
+        })
+        .collect()
+}
+
 #[cfg(not(exact_core_no_std))]
 pub fn parse_keyframe_animation(
     plan: &exact_plan::Plan,
@@ -376,11 +431,16 @@ pub fn parse_keyframe_animation(
             return None;
         }
         let easing = convert_easing(&anim.easing)?;
+        #[cfg(any(not(exact_core_product), exact_box_transforms))]
+        let transforms = list_samples(&anim)?;
         let mut stops = Vec::with_capacity(anim.keyframes.0.len());
         let mut prev_offset = 0.0f32;
         for frame in anim.keyframes.0.iter() {
             let offset = frame.offset as f32;
-            if !(prev_offset..=1.0).contains(&offset) || frame.transform.is_some() {
+            if !(prev_offset..=1.0).contains(&offset)
+                || cfg!(all(exact_core_product, not(exact_box_transforms)))
+                    && frame.transform.is_some()
+            {
                 return None;
             }
             prev_offset = offset;
@@ -430,6 +490,8 @@ pub fn parse_keyframe_animation(
             stops.push(stop);
         }
         entries.push(AnimEntry {
+            #[cfg(any(not(exact_core_product), exact_box_transforms))]
+            transforms,
             name: Cow::Owned(anim.name),
             duration_ms: duration_ms.to_bits(),
             delay_ms: delay_ms.to_bits(),
@@ -452,6 +514,36 @@ pub fn parse_keyframe_animation(
 mod tests {
     use super::*;
     use exact_motion::{Animations, Keyframes};
+
+    #[test]
+    #[cfg(not(exact_core_product))]
+    fn awning_samples_the_angle_before_multiplying_by_scale() {
+        let mut builder = exact_plan::builder::PlanBuilder::new(1, 1);
+        builder.keyframes("sway", "0% { transform: skewX(-3deg) scaleY(1.06) } 35% { transform: skewX(2deg) scaleY(1) } 65% { transform: skewX(-1deg) scaleY(1) } 100% { transform: skewX(0deg) scaleY(1) }");
+        let plan = builder.finish().unwrap();
+        let text = exact_plan::Value::str("sway 1500ms linear");
+        let Some(crate::Declaration::KeyframeAnims(list)) =
+            parse_keyframe_animation(&plan, false, &text)
+        else {
+            panic!()
+        };
+        let samples = &list.entries()[0].transforms;
+        assert!(samples.len() <= 60);
+        let at = |t: f32| {
+            samples
+                .iter()
+                .find(|s| s[0] == t.to_bits())
+                .unwrap()
+                .map(f32::from_bits)
+        };
+        let [_, _, _, c, d, _, _] = at(0.175);
+        assert!((80. * c + 0.7191).abs() < 0.001 && (80. * d - 82.4).abs() < 0.001);
+        let interpolated = (at(0.)[3] + at(0.35)[3]) / 2.;
+        assert!((interpolated - c).abs() > 0.001);
+        for t in [0.25, 0.5, 0.75] {
+            at(t);
+        }
+    }
 
     #[test]
     fn stepped_turns_keep_the_css_timing_and_infinite_iteration() {

@@ -199,6 +199,7 @@ extension AppleKeyframeTracks {
       && a.direction == b.direction
       && a.fillMode == b.fillMode
       && a.easing == b.easing
+      && a.transforms == b.transforms
       && a.stops == b.stops
   }
 
@@ -419,6 +420,18 @@ extension AppleKeyframeTracks {
     guard !times.isEmpty else { return nil }
     if needsEnd { emit(1, spec.easing, resting) }
     return ResolvedTrack(times: times, values: values, timings: timings)
+  }
+
+  func listTrack(_ spec: MotionAnimSpec, _ apply: (MotionList) -> CATransform3D) -> ResolvedTrack<
+    NSValue
+  >? {
+    guard !spec.transforms.isEmpty else { return nil }
+    let reverse = spec.direction == 1 || spec.direction == 3
+    let samples = reverse ? Array(spec.transforms.reversed()) : spec.transforms
+    return ResolvedTrack(
+      times: samples.map { NSNumber(value: reverse ? 1 - $0[0] : $0[0]) },
+      values: samples.map { NSValue(caTransform3D: apply(MotionList(sample: $0))) },
+      timings: Array(repeating: linearTiming, count: samples.count - 1))
   }
 
   func makeAppleKeyframe(

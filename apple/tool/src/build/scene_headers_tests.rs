@@ -306,6 +306,22 @@ fn only_extended_containers_link_their_reader() {
 }
 
 #[test]
+fn only_box_lists_extend_the_transform_row() {
+    for (style, uses) in [
+        ("", false),
+        ("rotate=\"5deg\"", false),
+        ("transform=\"skewX(5deg)\"", true),
+    ] {
+        let plan =
+            contract::compile(&format!("component App:\n  view:\n    box {style}\n")).unwrap();
+        let mut own = Selected::of(&BuildAction::LinkOwn(Own::Core));
+        own.configure_plan_providers(&plan, &serde_json::json!({}), (false, false, false))
+            .unwrap();
+        assert_eq!(own.config.box_transforms, uses, "{style}");
+    }
+}
+
+#[test]
 fn only_layered_backgrounds_link_their_reader() {
     let dir = tempfile::tempdir().unwrap();
     for (image, layered) in [

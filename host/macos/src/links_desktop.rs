@@ -624,7 +624,7 @@ struct MacShare {
   @inline(__always) func apply(_: SessionView, _: UInt32, _: UInt32) {}
 }
 "#);
-    swift_sources!(swift; selected.fades || selected.press_look => [exact_scene::MOTION_SWIFT]);
+    swift_sources!(swift; selected.fades || selected.press_look => [if selected.archive_plan.box_transforms { exact_scene::LIST_MOTION_SWIFT } else { exact_scene::MOTION_SWIFT }]);
     swift_sources!(swift; selected.fades || selected.transform => [include_str!("../swift/ScaleFactors.swift")]);
     swift_sources!(swift; selected.press_look => [include_str!("../swift/PressLook.swift")] else r#"
 struct MacPress {
@@ -665,6 +665,10 @@ struct MacFades {
   @inline(__always) func apply(_ host: SessionView, _ snapshot: Snapshot, _ updates: [UInt32]) {}
 }
 "#);
+    swift_sources!(swift; selected.archive_plan.box_transforms => [
+        include_str!("../../../apple/transform/BoxList.swift"),
+        include_str!("../swift/BoxList.swift")
+    ]);
     swift_sources!(swift; selected.transform => [include_str!("../swift/Transform.swift")]
         else r#"
 extension Revision { var macTransformNodes: EmptyCollection<(UInt32, Bool)> { .init() } }

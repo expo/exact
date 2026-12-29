@@ -289,6 +289,7 @@ selection_flags! {
         modal_panels: true from selection::modal_panels(plan),
         popover_anchor: true from selection::mac_popover_anchor(plan),
         popover_rect: true from selection::popover_rect(plan),
+        box_transforms: true from exact_core_link::plan_uses_box_lists(plan),
         background_layers: true from exact_core_link::plan_uses_background_layers(plan),
         mac_split_resize: false,
         pane_choice: true from plan.pane_slots().next().is_some(),

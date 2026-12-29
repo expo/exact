@@ -1193,6 +1193,13 @@ pub(super) fn require_presenters(p: &Plan, target: Option<NativeTarget>) -> Resu
         host,
         Some(AdmissionHost::UIKit | AdmissionHost::AppKit | AdmissionHost::AndroidCanvas)
     );
+    if matches!(
+        host,
+        Some(AdmissionHost::AndroidCanvas | AdmissionHost::Gtk)
+    ) && crate::animates_list(p)
+    {
+        return Err("A transform list in native keyframes needs the Apple presenter. Use translate, rotate and scale.".into());
+    }
     let reason = if !composes && super::plan_uses_composition_end(p) {
         "This host cannot report compositionend. Use submit on a single-line input."
     } else if !composes && super::plan_uses_composition_start(p) {

@@ -93,6 +93,7 @@ struct MotionRestTransform: Equatable {
   var angle: CGFloat = 0
   var axisX: CGFloat = 0
   var axisY: CGFloat = 0
+  var list = MotionList()
   var axisZ: CGFloat = 1
 
   var zDegrees: CGFloat {
@@ -149,10 +150,12 @@ struct MotionPose {
   var rotateDeg: CGFloat?
   var background: (UInt32, UInt32)?
 
-  var hasTransform: Bool { translate != nil || scale != nil || rotateDeg != nil }
+  var list = MotionList()
+  var hasTransform: Bool { list.active || translate != nil || scale != nil || rotateDeg != nil }
   var isEmpty: Bool { opacity == nil && !hasTransform && background == nil }
 
   mutating func merge(_ other: MotionPose) {
+    if other.list.active { list = other.list }
     if let o = other.opacity { opacity = o }
     if let t = other.translate { translate = t }
     if let s = other.scale { scale = s }
@@ -178,6 +181,7 @@ extension MotionHost: AppleKeyframeTracks {
   static func animatedKeyPaths(of spec: MotionAnimSpec) -> Set<String> {
     let mask = channelMask(of: spec)
     var paths = Set<String>()
+    if !spec.transforms.isEmpty { paths.insert("transform") }
     if mask & MotionWire.propOpacity != 0 { paths.insert("opacity") }
     if mask & MotionWire.propTranslate != 0 {
       paths.insert("transform.translation.x")
@@ -394,7 +398,8 @@ extension MotionHost: AppleKeyframeTracks {
       let named = press.flags >> MotionPressFlag.upShift != 0
       scale = named ? CGPoint(x: held, y: held) : CGPoint(x: scale.x * held, y: scale.y * held)
     }
-    return CATransform3DScale(t, scale.x, scale.y, 1)
+    return restTransform.list.applying(
+      to: CATransform3DScale(t, scale.x, scale.y, 1), replacing: pose.list)
   }
 
   func sampleSpec(
@@ -402,7 +407,8 @@ extension MotionHost: AppleKeyframeTracks {
   ) -> MotionPose {
     var pose = MotionPose()
     let mask = Self.channelMask(of: spec)
-    guard mask != 0 else { return pose }
+    guard mask != 0 || !spec.transforms.isEmpty else { return pose }
+    pose.list = MotionList(samples: spec.transforms, progress: p)
     if mask & MotionWire.propOpacity != 0,
       let op = sampleTrack(
         spec: spec, progress: p, before: before, resting: Float(basis.alpha),
@@ -574,7 +580,7 @@ extension MotionHost: AppleKeyframeTracks {
     }
 
     let mask = Self.channelMask(of: spec)
-    guard mask != 0 else { return .none }
+    guard mask != 0 || !spec.transforms.isEmpty else { return .none }
     let rev = spec.direction == 1 || spec.direction == 3
     var addedKeys: [String] = []
     let mediaNow = effectiveDelay != 0 ? CACurrentMediaTime() : 0
@@ -603,6 +609,11 @@ extension MotionHost: AppleKeyframeTracks {
       if !targets.isEmpty { addedKeys.append(key) }
     }
 
+    if let tr = listTrack(
+      spec, { makeTransform(for: MotionPose(list: $0), restTransform: basis.transform) })
+    {
+      attach("transform", times: tr.times, values: tr.values, timings: tr.timings)
+    }
     if mask & MotionWire.propOpacity != 0,
       let tr = buildTrack(
         spec: spec, reverse: rev, resting: Float(basis.alpha), extract: \.opacity)
@@ -740,7 +751,8 @@ extension MotionHost: AppleKeyframeTracks {
     return MotionRestTransform(
       offset: CGPoint(x: dx, y: dy), depth: CGFloat(tr.tz),
       scale: CGPoint(x: CGFloat(tr.scale), y: CGFloat(tr.scale_y)), angle: CGFloat(tr.angle),
-      axisX: CGFloat(tr.axis_x), axisY: CGFloat(tr.axis_y), axisZ: CGFloat(tr.axis_z))
+      axisX: CGFloat(tr.axis_x), axisY: CGFloat(tr.axis_y), list: MotionList(tr),
+      axisZ: CGFloat(tr.axis_z))
   }
 
   func baseTransform(for id: UInt32, on session: SessionView) -> CATransform3D {

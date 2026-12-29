@@ -28,6 +28,7 @@ private let scaleAxes: [String: CAValueFunctionName] = [
     let reduced: Bool, opacity, w, h: Float
     var angle, x, y, scale: Float
     /// The height's factor where it differs from the width's.
+    var list = MotionList()
     var scaleY: Float? = nil
 
     /// An exit starts at the scale on screen. A negative scale and a half
@@ -192,6 +193,7 @@ private let scaleAxes: [String: CAValueFunctionName] = [
         reduced: reduced, opacity: layer.opacity, w: w, h: h,
         angle: r.axis_z < 0 ? -r.angle : r.angle, x: r.tx + r.tx_pct * w, y: r.ty + r.ty_pct * h,
         scale: Float(factors.x),
+        list: MotionList(transform, centre: CGPoint(x: view.bounds.midX, y: view.bounds.midY)),
         scaleY: macScalePairs && factors.y != factors.x ? Float(factors.y) : nil)
       var old = states[id]
       if old?.layer !== layer || old?.generation != node.generation {
@@ -264,6 +266,37 @@ private let scaleAxes: [String: CAValueFunctionName] = [
         now, track
       ) {
         if !specs[i].infinite { observe($0, key, i) }
+      }
+    }
+    if let i = specs.lastIndex(where: { !$0.transforms.isEmpty }) {
+      let spec = specs[i]
+      let elapsed = clocks?[i].pause ?? clocks.map { now - $0[i].start } ?? 0
+      let delay = Double(spec.delayMs) / 1000 - elapsed
+      let key = "\(prefix).\(i).transform"
+      let moved = CATransform3DMakeTranslation(CGFloat(b.x), CGFloat(b.y), 0)
+      let turn = CATransform3DRotate(moved, CGFloat(b.angle) * .pi / 180, 0, 0, 1)
+      let base = CATransform3DScale(turn, CGFloat(b.scale), CGFloat(b.scaleY ?? b.scale), 1)
+      func matrix(_ list: MotionList) -> CATransform3D {
+        b.list.applying(to: base, replacing: list)
+      }
+      if spec.paused || b.reduced || delay + spec.activeDuration <= 0 {
+        let p =
+          spec.paused
+          ? Self.directedProgress(spec, atLocalTime: elapsed)
+          : spec.fillsAfter && !spec.infinite ? Self.finalDirectedProgress(spec) : nil
+        if let p {
+          let value = NSValue(
+            caTransform3D: matrix(MotionList(samples: spec.transforms, progress: p)))
+          let hold = CAKeyframeAnimation(keyPath: "transform")
+          (hold.duration, hold.fillMode, hold.isRemovedOnCompletion) = (0.0001, .both, false)
+          hold.values = [value, value]
+          layer.add(hold, forKey: key)
+        }
+      } else if let tr = listTrack(spec, matrix) {
+        let (anim, _) = makeAppleKeyframe(
+          spec, "transform", tr.times, tr.values, tr.timings, layer, delay, clocks == nil, now: now)
+        if !spec.infinite { observe(anim, key, i) }
+        layer.add(anim, forKey: key)
       }
     }
     install(writers.opacity, ("opacity", { $0.opacity.map(Double.init) }))
