@@ -36,6 +36,8 @@ fn only_refreshable_keyed_leaves_select_the_shortcut() {
     for (element, refresh) in [
         ("view width=8", false),
         ("view width=(size + i)", true),
+        (r#"text "static""#, false),
+        (r#"text "static" opacity=(size / 10)"#, true),
         ("text `row ${i}`", true),
         ("if i == 1:\n          view width=(size + i)", true),
         (

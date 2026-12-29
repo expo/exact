@@ -25,20 +25,21 @@ pub fn refreshes_leaves(p: &Plan) -> bool {
             {
                 return false;
             }
-            if node.node_type == NodeType::Text as u8 {
-                return true;
-            }
             let mut computed = false;
             for binding in crate::node_bindings(p, &node) {
-                if crate::binding_literal_value(p, &binding).is_none() {
-                    // The registry writer need not link the image table itself.
-                    if binding.is_prop(crate::vocab::PropId::ImageSource)
-                        || matches!(crate::rule_of(&binding, None), Some(Lower::Property(_)))
-                    {
-                        return false;
-                    }
-                    computed = true;
+                if crate::binding_literal_value(p, &binding).is_some() {
+                    continue;
                 }
+                if node.node_type == NodeType::Text as u8 {
+                    return true;
+                }
+                // The registry writer need not link the image table itself.
+                if binding.is_prop(crate::vocab::PropId::ImageSource)
+                    || matches!(crate::rule_of(&binding, None), Some(Lower::Property(_)))
+                {
+                    return false;
+                }
+                computed = true;
             }
             computed
         })

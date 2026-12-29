@@ -618,16 +618,6 @@ impl CoreLayoutDriver {
         }
     }
 
-    pub(crate) fn viewport_box_style(&mut self, space: Constraints) -> Rc<BoxStyle> {
-        if space == Constraints::default() {
-            self.default_viewport
-                .get_or_insert_with(|| Rc::new(viewport_style(space)))
-                .clone()
-        } else {
-            Rc::new(viewport_style(space))
-        }
-    }
-
     fn solve_uncached(
         &mut self,
         id: SlotId,
@@ -675,9 +665,6 @@ impl CoreLayoutDriver {
             }
         }
         if kind.is_top_layer() {
-            if !exact_layout::OUT_OF_FLOW {
-                return Err(CoreFault::LayoutRefused(LayoutRefusalKey::UnlinkedSolver));
-            }
             self.fit_top_layer(&mut solved, kind, space)?;
         } else if let Some(expansion) = expansion {
             self.expand_box(&mut solved, style, expansion)?;
@@ -1395,13 +1382,6 @@ impl LayoutDriver for CoreLayoutDriver {
     }
     fn set_aside(&mut self, page: SlotId, aside: bool) -> Result<(), CoreFault> {
         unmounted!(self, "set_aside");
-        if !exact_layout::OUT_OF_FLOW {
-            return if aside {
-                Err(CoreFault::LayoutRefused(LayoutRefusalKey::UnlinkedSolver))
-            } else {
-                Ok(())
-            };
-        }
         self.apply_aside(page, aside)
     }
 

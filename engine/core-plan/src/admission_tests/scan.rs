@@ -503,3 +503,22 @@ fn fixed_reader_refusals() {
         .missing
         .contains_key("fetches.body-unlinked"));
 }
+
+#[cfg(not(exact_layout_reads))]
+#[test]
+fn fixed_reader_frame_action() {
+    let plan = contract::compile(
+        r#"component App:
+  state top = 0
+  action read:
+    top = frame("item").y
+  view:
+    button "Read" press=read id="item"
+"#,
+    )
+    .unwrap();
+    let error = crate::tests::boot(&plan, 1, Default::default())
+        .err()
+        .expect("boot accepted an action without its frame reader");
+    assert!(error.contains("Actions read layout"), "{error}");
+}
