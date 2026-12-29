@@ -1,1 +1,1 @@
-function routePath(node){const path=[];for(;node&&node!==r;node=node.parentElement){if(!node.dataset?.k)return [];path.unshift(node.dataset.k);}return path;}
+function routePath(n){const path=[];for(;n&&n!==r;n=n.parentElement){const key=n.dataset?.k;if(!key)return [];path.push(key);}return path.reverse();}
