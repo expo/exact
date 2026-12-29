@@ -10,14 +10,25 @@ import XCTest
     func wait(_ condition: @escaping () -> Bool) {
       let predicate = NSPredicate { _, _ in MainActor.assumeIsolated { condition() } }
       let ready = XCTNSPredicateExpectation(predicate: predicate, object: app)
-      self.wait(for: [ready], timeout: 10)
+      let result = XCTWaiter.wait(for: [ready], timeout: 10)
+      XCTAssertEqual(result, .completed, app.debugDescription)
+    }
+    func fit(_ width: CGFloat, _ height: CGFloat) {
+      wait {
+        let a = one.frame
+        let b = two.frame
+        return [a, b].allSatisfy {
+          abs($0.width - width) < 0.5 && abs($0.height - height) < 0.5
+        } && abs(b.minY - a.maxY - 8) < 0.5
+      }
+      print("UIKIT FIELD slot frames \(one.frame) \(two.frame)")
     }
     XCTAssertTrue(one.waitForExistence(timeout: 10), app.debugDescription)
-    wait { one.frame.size == CGSize(width: 260, height: 104) && two.frame.minY > one.frame.maxY }
+    fit(260, 104)
     one.tap()
     XCTAssertTrue(app.staticTexts["Total 1"].waitForExistence(timeout: 5))
     app.buttons["Resize"].tap()
-    wait { one.frame.size == CGSize(width: 160, height: 64) && two.frame.width == 160 }
+    fit(160, 64)
     app.buttons["Swap"].tap()
     wait { two.frame.maxY < one.frame.minY }
     two.tap()
