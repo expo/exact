@@ -134,6 +134,13 @@ pub(crate) fn orders_copies(plan: &Plan) -> bool {
 pub(crate) fn orders_sent_copies(plan: &Plan) -> bool {
     orders_copies(plan) && selected(plan).copy_sends
 }
+/// Lets a send wait for the copies before it, and lets the next copy go on when the send ends.
+pub(crate) fn place_sent_copies(send: &mut String, ordered: bool) -> Result<(), String> {
+    let wait = "await copyTurn(entry);if(!current())return;";
+    send.patch("/*copies.wait*/", pick(ordered, wait))?;
+    let end = "finally{entry.copy?.end();}";
+    send.patch("/*copies.end*/", pick(ordered, end))
+}
 /// Whether a synchronous handler reaches an activation-requiring browser command
 /// (`openWindow` / `focus`). `showModal` requires no transient user activation under the
 /// HTML Living Standard and mutation completion turns run without user activation.

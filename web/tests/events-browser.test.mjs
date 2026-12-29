@@ -2,6 +2,7 @@ import {afterAll,beforeAll,expect,test} from 'bun:test';
 import {mkdtempSync,readFileSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {resolve} from 'node:path';
+import clipboardPackage from '../../modules/registry/declarations/clipboard.json' with {type: 'json'};
 import {cdpBrowser,closePage} from '../../tools/browser/launch.mjs';
 import {fixtureReady} from './support/browser.mjs';
 import {clipboardOf,engine,published,replaceOnce} from './support/event-pages.mjs';
@@ -687,7 +688,7 @@ test('the last copy of a press stays on the clipboard', async () => {
   };
   const last = ['text', 'html', 'text', 'html', 'text', 'https://a.example/', 'second'];
   const names = Object.keys(cases);
-  await published(`use writeHtml, writeText, writeUrl from "@exact/clipboard"
+  await published(`use writeHtml, writeText, writeUrl from "${clipboardPackage.name}"
 component App:
   mutation copied as shape string
   mutation queued as shape string queue
@@ -706,7 +707,7 @@ ${names.map((name, i) => `      button "${name}" press=copy${i}\n`).join('')}`, 
     ['copyNext(()=>new Promise(', '(write=>write())(()=>new Promise('],
     ['if(entry)entry.copy=copyPlace();', ''],
     ['ready?ready.then(start):start();', 'start();'],
-  ], {grants: ['clipboard.write'], packages: ['@exact/clipboard'], init: () => {
+  ], {grants: ['clipboard.write'], packages: [clipboardPackage.name], init: () => {
     for (const name of ['write', 'writeText']) {
       const write = Clipboard.prototype[name];
       Clipboard.prototype[name] = function (...args) {

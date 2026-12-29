@@ -1169,17 +1169,7 @@ pub(crate) fn wire_transport(
             "/*login.complete*/",
             pick(transport.account, "if (entry.request.gen === accountGen) "),
         )?;
-        app.patch(
-            "/*copies.wait*/",
-            pick(
-                transport.copies,
-                "await copyTurn(entry);if(!current())return;",
-            ),
-        )?;
-        app.patch(
-            "/*copies.end*/",
-            pick(transport.copies, "finally{entry.copy?.end();}"),
-        )?;
+        crate::commands::place_sent_copies(&mut app, transport.copies)?;
         carrier.push_str(&app);
     }
     let (direct, deferred, retirement) = if transport.startup {
