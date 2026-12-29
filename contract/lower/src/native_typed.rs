@@ -144,6 +144,10 @@ pub(crate) fn views_fit(
             return;
         };
         for a in attrs {
+            // Only a literal id is an address for commands. The body cannot tell if a prop holds one.
+            if a.name == "id" && view.extension.starts_with("local/") {
+                fit &= matches!(a.value, Expr::Str(..));
+            }
             let Some(decl) = view.props.get(&a.name) else {
                 continue;
             };

@@ -151,10 +151,16 @@ fn with_view(src: &str) -> (Outcome, Outcome) {
         slot: true,
         extension: "local/card".into(),
         props: props.map(|(name, ty)| (name.into(), ty.into())).into(),
-        events: std::sync::Arc::new([("picked".into(), vec!["string".into()])].into()),
+        events: std::sync::Arc::new(
+            [("picked", "string"), ("change", "number")]
+                .map(|(name, ty)| (name.into(), vec![ty.into()]))
+                .into(),
+        ),
         ..Default::default()
     };
-    let file = contract_syntax::parse(src).unwrap();
+    let mut file = contract_syntax::parse(src).unwrap();
+    file.view_events
+        .insert("glass-card".into(), view.events.clone());
     let checked = contract_types::check(&file, contract_lower::is_module_tag).unwrap();
     let analysis = contract_analyze::check(&checked).unwrap();
     let lower = |tier| {
@@ -211,6 +217,9 @@ component Card(value: {ty}, title: string, pick: action(string)):
         ("a case", case, "title=title tone=value", 2),
         ("a string for a case", "string", "title=title tone=value", 0),
         ("a list", "string", "title=title tags=[value]", 0),
+        ("a fixed list", "string", "title=title tags=[\"a\"]", 2),
+        ("a fixed id", "string", "title=title id=\"card\"", 2),
+        ("an id from the call", "string", "id=title", 0),
     ] {
         let outcomes = with_view(&page(ty, attrs));
         let Outcome::Accepted(plan) = &outcomes.0 else {
@@ -222,6 +231,37 @@ component Card(value: {ty}, title: string, pick: action(string)):
             vec![("Card", shared)]
         };
         assert_eq!(uses(plan), expected, "{name}");
+        compare(name, outcomes, &[]).unwrap_or_else(|e| panic!("{e}"));
+    }
+}
+
+/// `change=` carries a string on an `input`, but this view declares a number for it.
+#[test]
+fn a_declared_event_with_the_name_of_a_host_event_keeps_its_own_payload() {
+    let src = r#"component App:
+  state total = 0
+  action add(n: number):
+    total = total + n
+  view:
+    column:
+      text `${total}`
+      Card(pick=add)
+      Card(pick=add)
+component Card(pick: action):
+  state n = 0
+  action tap:
+    n = n + 1
+  view:
+    glass-card change=pick:
+      button press=tap appearance="none":
+        text `${n}`
+"#;
+    for (name, src) in [
+        ("bare", src.to_owned()),
+        ("typed", src.replace("pick: action", "pick: action(number)")),
+    ] {
+        let outcomes = with_view(&src);
+        assert!(matches!(outcomes.0, Outcome::Accepted(_)), "{name}");
         compare(name, outcomes, &[]).unwrap_or_else(|e| panic!("{e}"));
     }
 }

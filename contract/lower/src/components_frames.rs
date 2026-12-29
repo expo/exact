@@ -651,9 +651,8 @@ fn bare_signature<'a>(
         }
         for a in attrs {
             let (action, switch) = contract_syntax::switched_handler(&a.name, &a.value);
-            let called = split_action_arg(action).filter(|(name, _)| {
-                bare.contains(name) && contract_analyze::is_handler(&a.name, &a.value)
-            });
+            let called = split_action_arg(action)
+                .filter(|(name, _)| bare.contains(name) && types.shapes.is_host_handler(tag, a));
             let Some((name, args)) = called else {
                 collect_expr_idents(&a.value, &mut reads);
                 continue;
