@@ -210,7 +210,6 @@ impl ConstraintSpace {
             | (self.adjoining_floats != 0)
             | (self.auto_inline != AutoInline::Normal)
             | self.orthogonal_flow
-            | self.late_block
             | self.bfc_offset.is_some()
             | self.clearance_floor.is_some()
             | self.exclusions.is_some()
@@ -234,7 +233,6 @@ impl ConstraintSpace {
             && self.incoming_break == other.incoming_break
             && self.auto_inline == other.auto_inline
             && self.orthogonal_flow == other.orthogonal_flow
-            && self.late_block == other.late_block
             && self.stretch_fit == other.stretch_fit
     }
 
@@ -252,7 +250,6 @@ impl ConstraintSpace {
         self.incoming_break.hash(state);
         self.auto_inline.hash(state);
         self.orthogonal_flow.hash(state);
-        self.late_block.hash(state);
         self.stretch_fit.hash(state);
     }
 
@@ -363,6 +360,7 @@ impl PartialEq for ConstraintSpace {
             || self.ignore_own_size != other.ignore_own_size
             || self.ignore_own_bounds != other.ignore_own_bounds
             || self.layout_root != other.layout_root
+            || self.late_block != other.late_block
             || self.writing != other.writing
         {
             return false;
@@ -449,6 +447,7 @@ fn pack_fields(
         | (u64::from(space.new_formatting_context) << 15)
         | (u64::from(space.writing.mode as u8) << 16)
         | (u64::from(space.writing.direction as u8) << 19)
+        | (u64::from(space.late_block) << 21)
         | (space.env.0 << 32);
     SpaceId([
         w0,
@@ -633,6 +632,7 @@ impl SpaceId {
                     Direction::Ltr
                 },
             },
+            late_block: bit(21),
             env: EnvRevision(w0 >> 32),
             ..Default::default()
         }

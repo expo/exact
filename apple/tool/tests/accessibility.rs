@@ -209,7 +209,7 @@ fn a_switch_takes_a_tap_in_its_44_points() -> Result<()> {
     observe_controls(
         "switch-target",
         "apple/tool/tests/accessibility/switch-target.contract",
-        false,
+        true,
         include_str!("accessibility/SwitchTarget.swift"),
         "SwitchTarget",
     )
