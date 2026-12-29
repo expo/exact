@@ -461,6 +461,20 @@ A platform's file can also `use` a package that the other files do not. List the
 
 To test a platform's own file, [run the tests as that platform](testing.md#run-the-tests-as-another-platform).
 
+**Share a glass background between two buttons.** On iOS 26 and macOS 26 or later, put the glass on the row around Previous and Next. Give More its own glass outside that row. Both gaps can then be the same size.
+
+```contract
+row flex-direction=direction gap=space:
+  row flex-direction=direction gap=space backgroundMaterial="glass" border-radius=999 glassInteractive=true:
+    button "Previous" buttonStyle="plain" press=prev disabled=(at == 0) width="5.5rem" height=44
+    button "Next" buttonStyle="plain" press=next width="5.5rem" height=44
+  button "More" buttonStyle="glass" press=more width="5.5rem" height=44
+```
+
+Set `direction` to `"row"` or `"column"` and `space` to a gap in points, such as `8` or `12`. The two plain buttons keep separate actions. Disabling Previous leaves the background in place. Giving each button `buttonStyle="glass"` would draw another surface under each label.
+
+Use `glassGroup=12` on the outer row only if you want nearby surfaces to blend as they approach each other. The number sets the system’s merge spacing in points. It does not select a pair by name. Other hosts and earlier system versions do not provide this native glass effect.
+
 ## Publish a value to a web stylesheet
 
 Declare a [CSS custom property](https://www.w3.org/TR/css-variables-1/) on a built-in element that takes styles. On an SVG, put it on `svg` itself. Shapes inside it cannot declare one. On an app-owned native view such as `map-view`, `--accent` is a module prop.
