@@ -1203,7 +1203,7 @@ impl SimpleTree {
         text_style: &TextStyle,
         calc: &CalcTable,
         box_deps: &SubtreeDeps,
-    ) -> u8 {
+    ) -> u32 {
         let own_inline_bases = box_deps.percentage[0] + box_deps.calc[0];
         let summarized = matches!(s.display, Display::Block | Display::Flex | Display::Grid)
             && s.position != Position::Sticky
@@ -1237,14 +1237,18 @@ impl SimpleTree {
             && !s.uses_stretch(1)
             && box_deps.percentage[1] == 0
             && box_deps.calc[1] == 0;
-        (u8::from(no_own_inline_basis) * SubtreeHints::NODE_NO_OWN_INLINE_BASIS)
-            | (u8::from(fixed_px_inline) * SubtreeHints::NODE_FIXED_PX_INLINE)
-            | (u8::from(no_own_block_basis) * SubtreeHints::NODE_NO_OWN_BLOCK_BASIS)
-            | (u8::from(only_width_reads_basis) * SubtreeHints::NODE_ONLY_WIDTH_READS_BASIS)
-            | (u8::from(matches!(s.display, Display::Flex | Display::InlineFlex))
+        let flags = (u32::from(no_own_inline_basis) * SubtreeHints::NODE_NO_OWN_INLINE_BASIS)
+            | (u32::from(fixed_px_inline) * SubtreeHints::NODE_PX_INLINE)
+            | (u32::from(no_own_block_basis) * SubtreeHints::NODE_NO_OWN_BLOCK_BASIS)
+            | (u32::from(only_width_reads_basis) * SubtreeHints::NODE_ONLY_WIDTH_READS_BASIS)
+            | (u32::from(matches!(s.display, Display::Flex | Display::InlineFlex))
                 * SubtreeHints::NODE_NO_OWN_BLOCK_OFFER)
-            | (u8::from(s.is_wrapper()) * SubtreeHints::NODE_WRAPPER)
-            | s.cold_flex_flags()
+            | (u32::from(s.is_wrapper()) * SubtreeHints::NODE_WRAPPER)
+            | s.cold_flex_flags();
+        if s.max_size[0].is_nonneg_finite_px() {
+            return flags | s.held_width(calc, flags).map_or(0, SubtreeHints::hold);
+        }
+        flags
     }
 
     /// Read before a style edit, while the subtree totals still describe the old box.

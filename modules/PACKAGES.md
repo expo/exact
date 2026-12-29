@@ -79,6 +79,7 @@ with MapKit, [open at login](#exactlogin-item), embed a [browser tab](#exactwebv
 [translate text](#exacttranslation) on the device. Standalone iOS apps
 without collections or Canvas drawers in `data/` can display the map,
 translate text and receive [Apple Pencil gestures](#exactpencil) on iPad.
+In other iOS apps, `exact check ios` names the line of each such view.
 
 On the web and in standalone Android apps without collections, MapLibre
 draws the [map](#exactmaps). Set `config["@exact/maps"].styleUrl` in
@@ -142,8 +143,8 @@ Contract imports operations, result shapes, sets of names such as
 `BarcodeFormat`, the `Map` view from `@exact/maps`, the iOS, Android and web
 `Viewfinder` from `@exact/media`, the iOS, macOS, Android and web `barcode-scanner`
 view from `@exact/barcode-scanner`, the iOS `pencil-interaction` view from
-`@exact/pencil`, the `shader` surface from `@exact/shader` on the web and Android
-and for still pictures on iOS and macOS, the
+`@exact/pencil`, the `shader` surface from `@exact/shader` on the web, Android,
+iOS and macOS, the
 macOS `Browser` view from `@exact/webview`, the `audioLevel` and
 `playbackLevel` streams from `@exact/media`, the `networkChanges` stream and
 the iOS, macOS and Android `exitReasons` stream from `@exact/device`, the
@@ -746,7 +747,7 @@ paste into a text field. To receive what a person pastes into a field, use its
 
 Every host except Windows supports `writeHtml`. iOS, macOS, Linux and the
 web support `writeUrl`, and iOS, macOS and Linux support `clipboardKinds`.
-All six hosts support `writeImage`.
+All six hosts support `writeImage`. iOS and macOS also support `readImage`.
 When a call is unavailable, `exact check` suggests an alternative. On iOS and Android, an app with collections can use
 only `writeText`. Omit the options on iOS. On Android, only `localOnly` may
 be present and it has no effect. For other restrictions, see
@@ -755,6 +756,7 @@ be present and it has no effect. For other restrictions, see
 | Operation | Options | Result | Grants |
 |---|---|---|---|
 | `readText` | none | `ClipboardText` | `clipboard.read` |
+| `readImage` | none | `ClipboardImage` | `clipboard.read` |
 | `hasProbableWebURL` | none | `bool` | `clipboard.read` |
 | `writeText` | `text: string` and the [options of a copy](#keep-a-copy-short-or-private) | none | `clipboard.write` |
 | `writeHtml` | `html: string`, `text: string?` and the [options of a copy](#keep-a-copy-short-or-private) | `string` | `clipboard.write` |
@@ -762,6 +764,14 @@ be present and it has no effect. For other restrictions, see
 | `writeUrl` | `url: string`, `title: string?` | none | `clipboard.write` |
 | `writeImage` | `source: string` | none | `clipboard.write` |
 | `writePng` | `png: bytes` | none | `clipboard.write` |
+
+On iOS and macOS, import `readImage` and `ClipboardImage` and declare
+`mutation pasted as shape ClipboardImage`. In a Paste button action, use
+`send pasted = readImage()`. The first picture becomes a temporary PNG
+under `app:/tmp/picked/`. Its `path` lasts until the session closes.
+The result gives its `type` (`image/png`), `width` and `height` in pixels
+after rotation. All four fields are absent when there is no picture.
+The same limits as for `writeImage` apply.
 
 On iOS and macOS, import `writeItems` and `ClipboardItem` from
 `"@exact/clipboard"` and declare `mutation copied as shape bool`. In a
@@ -1084,7 +1094,8 @@ by asking to read it. In a test, answer it with
   `writeHtml`. The page cannot read the clipboard or write a URL or picture.
 - On iOS, omit Canvas drawers in `data/`. An app with `surfaces` or `worlds`
   cannot use `writeText` or `copyText`. Without collections, it can use
-  `readText`, `writeItems`, `writeHtml`, `writeImage`, `writePng`, `writeUrl` and `clipboardKinds` when built
+  `readText`, `readImage`, `writeItems`, `writeHtml`, `writeImage`, `writePng`,
+  `writeUrl` and `clipboardKinds` when built
   [from an Exact checkout](../docs/site/pages/platforms/ios.md#link-the-whole-app-from-a-checkout).
 - On macOS, omit collections.
 - On Linux, omit network requests and remote images beside `app.ts` or a
@@ -3923,8 +3934,8 @@ split. Before the first `fold`, the test has no hinge.
 
 ### `@exact/shader`
 
-`shader` draws one WGSL fragment shader in a `canvas` on the web and Android.
-Standalone iOS and macOS builds also draw shaders without a `time` uniform.
+`shader` draws one WGSL fragment shader in a `canvas` on the web, Android
+and in standalone iOS and macOS builds without signed updates.
 Other targets refuse the package by name. It needs no grant. The
 [shader recipe](../contract/reference/docs/recipes/gpu-shader.md) has a complete
 app, the uniforms and what each argument accepts.

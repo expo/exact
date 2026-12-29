@@ -638,9 +638,13 @@ fn image_extension_links_only_for_authored_edges() {
     assert!(header.contains("exact_snapshot_box_edges"));
     assert!(links.contains("class BoxMirror"));
     assert!(!links.contains("enum ImagePixels"));
-    for edges in ["", " -exact-safe-area-extend=\"top start\""] {
+    for attribute in [
+        "",
+        " -exact-safe-area-extend=\"top start\"",
+        " -exact-symbol-scale=\"small\"",
+    ] {
         let plan = contract::compile(&format!(
-            "component App\n  view\n    image \"symbol:star\"{edges}\n"
+            "component App\n  view\n    image \"symbol:star\"{attribute}\n"
         ))
         .unwrap();
         let selected = select_for_plan(&plan, &cfg, true);
@@ -648,7 +652,11 @@ fn image_extension_links_only_for_authored_edges() {
         assert!(swift.contains("enum ImagePixels"));
         assert_eq!(
             swift.contains("NSBackgroundExtensionView()"),
-            !edges.is_empty()
+            attribute.contains("extend")
+        );
+        assert_eq!(
+            swift.contains("func scaledSymbol("),
+            attribute.contains("symbol-scale")
         );
     }
 }
@@ -679,6 +687,7 @@ fn image_sources() -> String {
 #[test]
 fn image_extension_follows_the_local_title_bar_with_one_bitmap() {
     let source = image_sources()
+        + include_str!("../../../apple/image-pipeline/SymbolScale.swift")
         + "final class SessionView: NSView {}\n"
         + include_str!("../../../apple/image-pipeline/ImageArrival.swift")
         + include_str!("ImageEdges.swift");

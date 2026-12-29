@@ -408,3 +408,23 @@ fn the_shared_host_of_this_mac_skips_whole_program_optimization() {
     let host = dynamic_dev_selection(crate::DEFAULT_MIN_OS);
     assert!(host.archive_plan.development && host.archive_plan.quick);
 }
+
+#[test]
+fn only_lists_with_rotors_link_the_appkit_search_delegate() {
+    let source = include_str!("../../../apps/apple-list/a-rotor.contract");
+    let plain = source.replace(
+        r#" -exact-rotor=Rotor(name="Missed answers", keys=missedIds)"#,
+        "",
+    );
+    for (source, expected) in [(source, true), (plain.as_str(), false)] {
+        let plan = contract::compile(source).unwrap();
+        let app = select_for_plan(&plan, &MacosAppConfig::defaults_for("trial"), true);
+        assert_eq!(app.archive_plan.list_rotors, expected);
+        assert_eq!(
+            emit_links(&app)
+                .1
+                .contains("NSAccessibilityCustomRotorItemSearchDelegate"),
+            expected
+        );
+    }
+}

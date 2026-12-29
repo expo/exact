@@ -36,7 +36,7 @@ pub(super) fn covered(
     };
     let settled = &state.graph.slots.get(index)?.value;
     let router = routes.router(changes.get(&index).unwrap_or(settled))?;
-    if !matches!(at, At::Rest) && state.covers_late() {
+    if !matches!(at, At::Rest) && state.covers_late(plan) {
         // A visit that opens waits, so that it asks once and only if it shows. The others stay as
         // they are until `cover_visits`.
         let open = match at {
@@ -55,7 +55,7 @@ pub(super) fn covered(
         covered.retain(|visit| !open.contains(visit) || before.contains(visit));
         return Some((slot, Value::List(covered.into())));
     }
-    let geom = state.hide_panes(plan, state.split_geometry.unwrap_or_default(), changes);
+    let geom = state.split_geometry.unwrap_or_default();
     let splits = state.split_panes(routes);
     let projected = project_stacks_with_presentation_requests(
         &routes.table,
@@ -65,8 +65,12 @@ pub(super) fn covered(
         geom,
         |visit| splits.requests?.get(&visit)?.presentation,
     );
-    let outlet = state.outlet().unwrap_or((0, geom.width_px));
-    let covered = covered_visits(&routes.table, &router, &projected, splits, geom, outlet);
+    let covered = covered_visits(
+        &routes.table,
+        &router,
+        &projected,
+        state.split_saved_styles.first_hidden,
+    );
     let ids = covered.into_iter().map(|id| Value::Number(id as f64));
     Some((slot, Value::List(ids.collect())))
 }
@@ -88,10 +92,14 @@ impl State {
         (link.operations.covered)(plan, self, routes, at)
     }
 
-    /// Whether only the mounted pages tell what is covered: one can ask for a presentation, and a
-    /// hinge divides the outlet as it is laid out.
-    fn covers_late(&self) -> bool {
-        self.pane_requests().is_some() || self.split_geometry.is_some_and(|g| g.hinge.is_some())
+    /// A pane choice or hinge can hide the first column only if another column
+    /// is mounted. An explicit empty pane counts.
+    fn covers_late(&self, plan: &Plan) -> bool {
+        self.pane_requests().is_some()
+            || self.split_geometry.is_some_and(|g| g.hinge.is_some())
+            || (exact_core_eval::routes::PANES
+                && !plan.route_splits.is_empty()
+                && plan.pane_slots().next().is_some())
     }
 
     /// [`Self::covered`] when `changes` move the router or hide a pane.
@@ -110,7 +118,9 @@ impl<const DATA: bool, const SELECT: u32> super::Session<DATA, SELECT> {
     /// Whether the turn that wrote `written` left the covered visits to [`Self::cover_visits`].
     /// A turn for these alone ends here, since a request that waits for them can ask again.
     pub(super) fn covers_anew(&self, written: &[SlotsId]) -> bool {
-        self.state.as_ref().is_some_and(State::covers_late)
+        self.state
+            .as_ref()
+            .is_some_and(|state| state.covers_late(&self.plan))
             && self
                 .plan
                 .covered_slot()

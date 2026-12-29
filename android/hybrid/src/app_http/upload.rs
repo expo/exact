@@ -1,6 +1,6 @@
 //! A request body that is an app file, or a part of it (LLP 1185.002 D4).
 use super::{HttpClient, Step, PART};
-use exact_core_engine::ibex_carrier::upload::{self, AppFile, FilePart};
+use exact_js_ibex::upload::{self, AppFile, FilePart};
 use std::ffi::OsStr;
 use std::fs::File;
 use std::os::unix::{ffi::OsStrExt, fs::FileExt};

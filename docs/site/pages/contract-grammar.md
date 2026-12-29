@@ -381,6 +381,7 @@ color-profile = "color-profile" "--" NAME row ;
 - A `font` names a TTF or OTF file. A face starts with its whole-number weight (`1` to `1000`), or the lighter and heavier ends of a variable font's weight range (`syntax-font-weight`).
 - `sound` registers a WAV file under `assets/` (16-bit int or 32-bit float PCM, 1 or 2 channels, 8 to 96 kHz, up to 10 seconds).
   On the web, iOS, macOS and Android, declare `sound "assets/kick.wav"` and call `playSound("assets/kick.wav", group="drums")` on a press. A new hit in the group ends the previous one when it starts. Omit the group to let hits overlap.
+  For a lesson chime in a music app, keep `"audio_session": "playback"` in `app.json` and call `playSound("assets/chime.wav", session="ambient")` after declaring the file. On iOS the chime follows the silent switch and mixes with other apps. iOS skips the chime if an instrument, audio or video holds playback when the chime is due. An instrument that starts at the same time wins. Starting one during a chime ends that chime and leaves later chimes scheduled. On Android, macOS and the web the option leaves playback unchanged. `playSounds(hits)` uses the app’s policy.
   In a drag action, `setSounds(group="drums", playbackRate=x)` changes pitch without restarting the clip. Gain ranges from 0 to 1, rate from 0.25 to 4, and pan from −1 to 1. Waiting hits take changes immediately.
   `playSound("assets/rain.wav", group="rain", loop=true)` repeats the clip without a gap. It ends on `stopSounds(group="rain")`, on a new hit in its group, or when the person leaves the page that started it. A sheet that opens over the page does not end it.
   An app can have 32 sounds playing and 256 waiting. Further hits are dropped, as are hits that a browser blocks and hits that are ready more than 100 ms late (250 ms on Android). A loop counts until it ends. On iOS, `audio_session` in `app.json` decides whether sounds follow the silent switch and mix with other apps. On Android it decides whether other apps' audio stops for a sound, and leaving the app ends every sound. On iOS a loop goes on when the person returns.
@@ -1004,7 +1005,7 @@ component App:
 - Put an element's content first: `text("Hi")`, `button("Save", …)`, `link("Docs", …)`, `image("symbol:…", …)`. The headings `h1` to `h6` take content too.
 - In the form without parentheses, put a value with operators in parentheses: `opacity=(on ? 1 : 0.5)`.
 - `tag#name` sets the element's `id`.
-- In parentheses, a bare name passes the value of the same name: `input(value, …)` is `input(value=value, …)`. Bare `autofocus` (on any element), `switch` (on `input`), `multiple` (on `input` and `select`), and `document` (on `scroll`) turn that setting on instead, as in `select(multiple, change=choose, aria-label="Filters")`. [`select multiple`](controls.md#choose-several-values-on-the-web) shows a list on the web and tokens in an iOS search field.
+- In parentheses, a bare name passes the value of the same name: `input(value, …)` is `input(value=value, …)`. Bare `autofocus` (on any element), `switch` (on `input`), `multiple` (on `input` and `select`), and `document` (on `scroll`) turn that setting on instead, as in `select(multiple, change=choose, aria-label="Filters")`. [`select multiple`](controls.md#choose-several-values-on-the-web) shows a list on the web and tokens in an iOS or macOS search field.
 - Use `bind=stateName` or `bind=draft.front` to edit a state or one field of a record in that state. On `textarea`, `select` and `input`, the binding supplies the value and update action. Omit `value`, `checked`, `input` and `change`. An `input` can use a literal type of text, search, email, url, tel, password, checkbox, range, date, time or datetime-local.
 - On iOS and macOS, `bind=selected` on a `list virtualized=true` with one keyed loop keeps the selected keys in a state of the component that holds the list. Give each list its own list of keys, an optional list of keys, or an optional key to select one row at a time. `delete=ask` on that `list` runs the action for the selected rows on macOS: Edit > Delete and the two Delete keys send it.
 - `bind=pending` on a `dialog` with a literal `id` opens the dialog when an action assigns an item to `pending`, and clears `pending` when the dialog closes. See [Confirm before removing a row](interactions.md#confirm-before-removing-a-row).
@@ -1458,7 +1459,7 @@ On the vertical `text` itself, use physical sides such as `padding-top` and `mar
 | `label` | A title and one `input`, `textarea` or `select`. Put the title in a `text` inside the label. | All five. On Android, wrap only a text field, `textarea`, checkbox, switch or slider. |
 | `fieldset`, `legend` | A group of controls and its caption. Put `legend` directly inside `fieldset`. The group’s `disabled` setting applies to every control except those inside its first legend. | All five |
 | `input`, `textarea` | A field. `type` chooses its kind. | All five. [Controls on each host](controls.md) lists the types. |
-| `select`, `option` | A choice from a list. [`select multiple`](controls.md#choose-several-values-on-the-web) takes more than one. | All five. `multiple` works on the web and in iOS search |
+| `select`, `option` | A choice from a list. [`select multiple`](controls.md#choose-several-values-on-the-web) takes more than one. | All five. `multiple` works on the web and in iOS and macOS search |
 | `optgroup` | Options of a `select` [under a heading](controls.md#group-options-under-headings), as in `optgroup label="Installed":`. It needs a `label`. | All five, Windows |
 | `datalist` | Suggestions for an `input`, which names them with `list`. Its `option`s [mark a slider](controls.md#sliders-and-progress) or are [offered by a text, date, time or colour field](controls.md#offer-suggestions-under-a-field). It needs an `id` and shows nothing itself. | Web. iOS and macOS offer text and search suggestions, except on iOS when `data/` draws a `canvas`. iOS also marks suggested days in the calendar of a date field, but `exact check ios` refuses a date field beside such a `canvas`. iOS 26 and later, macOS, Linux and Windows mark a slider |
 | `details`, `summary` | A section that opens and closes. The `summary` comes first, names the section and opens it. Keep the state with `open` and `toggle`. On the web you can omit both, and the browser keeps it. | All five, Windows |
@@ -1803,9 +1804,9 @@ The tables give the values in order. **Hosts** lists the hosts whose `exact chec
 | --- | --- | --- | --- | --- |
 | `press` | A control or a hidden mark | | `MouseEvent` | Web, iOS, Android, macOS, Linux and Windows supply the [local point and click count](motion.md#locate-a-press). On iOS and Android, use an ordinary button. Native actions such as alert buttons have neither. |
 | `input`, `change` | A text field, `textarea` or `select` | `value: string`, or `value: Id<T>` from a [`select` with an ID as its value](controls.md#choose-one-entity-by-its-id) | `InputEvent` | All five |
-| `change` | A `select multiple` | `values: string[]` | `InputEvent` | Web and iOS search |
+| `change` | A `select multiple` | `values: string[]` | `InputEvent` | Web, iOS search and macOS search |
 | `input`, `change` | A range `input` | `value: number` | `InputEvent` | All five |
-| `change`, `input` | A checkbox or switch | `checked: bool` | `InputEvent` | All five for a switch (`input type="checkbox" switch`). iOS refuses a plain checkbox. |
+| `change`, `input` | A checkbox or switch | `checked: bool` | `InputEvent` | Web, iOS, macOS, Android, Linux, Windows. |
 | `input`, `change` | A radio `input` | `value: string` | `InputEvent` | Windows |
 | `change`, `input` | A file `input` | `files: Picked[]` | `InputEvent` | iOS, macOS, Linux. The web needs [a module that picks files](../../@main/web/DATA.md) and refuses the `InputEvent` record. |
 | `cancel` | A file `input` | | | The same as `change` on a file `input` |
@@ -2423,7 +2424,7 @@ Exact applies `scrollTop` once to each document, after its first layout. If the 
 
 The numbers are CSS pixels from the start of the document. The same number shows the same line only at the same width and text size. Give the frame a `height`: without one it is as high as its document and does not scroll. `scrollLeft` works the same way.
 
-On macOS, `scroll-padding-bottom` says how much of the frame a control over it covers, such as a playback bar. The document scrolls behind the control, and its last line scrolls clear of it.
+In a standalone iPhone or iPad app and on macOS, `scroll-padding-bottom` says how much of the frame a control over it covers, such as a playback bar. The document scrolls behind the control, and its last line scrolls clear of it.
 
 ```contract
 component App
@@ -2432,12 +2433,16 @@ component App
   action turn
     open = !open
   view
-    view height=480
+    view position="relative" height=480
       iframe src=chapter sandbox="" title="Chapter" width="100%" height="100%" scroll-padding-bottom=(open ? 80 : 34)
       button "Player" press=turn position="absolute" left=0 right=0 bottom=0 height=(open ? 80 : 34)
 ```
 
-Measure from the edge of the frame. If a safe area reaches into the frame there, the larger of the two counts, so do not add them. A new value keeps the document and its place. `scroll-padding-top`, `scroll-padding-left`, `scroll-padding-right` and `scroll-padding` work the same way.
+Measure from the edge of the frame and include the safe area. For an 80-point player over a 34-point safe area, use 80 when the player is open and 34 when it closes. Changing the padding keeps the document loaded. Use `scroll-padding-top`, `scroll-padding-left` or `scroll-padding-right` for another edge, or `scroll-padding` for all four.
+
+On iPhone and iPad, use `sandbox=""`. The reader uses the larger of the safe area and the padding at each edge. With `viewport-fit=cover`, the document handles the safe area and the reader uses the padding alone. **iOS 26 and later** also keep fixed and sticky elements, anchor jumps and scripted scrolling such as `scrollIntoView()` clear of the bar. Earlier versions give you the extra room to scroll by hand.
+
+On macOS, both `sandbox=""` and `sandbox="allow-scripts"` work. macOS 26 and later use the larger of the safe area and the padding. Earlier versions add the padding inside the document and leave safe-area adjustment to WebKit. Other hosts do not support scroll padding on an `iframe`.
 
 ### Event records
 
@@ -2694,8 +2699,8 @@ The field’s `maxlength` limits the person, not this text. An insertion leaves 
 | `scrollIntoView(id[, block=, inline=, behavior=])` | Scrolls an element into view. `block` and `inline` are `"start"`, `"center"`, `"end"` or `"nearest"`. `behavior` is `"auto"`, `"instant"` or `"smooth"`. | All five, Windows |
 | `scrollIntoView(list, key[, block=, inline=, behavior=, row=, offset=])` | Scrolls a virtualized list to the row with this key. `list` is the list's `id`, written out or computed. | All five. The web refuses `row=`. |
 | `scrollIntoView(…, then=finished(ticket))` | Scrolls as above, then runs `action finished(ticket: number, outcome: string)` once. See [how a reveal ended](interactions.md#how-a-reveal-ended). | Web, iOS, macOS, Android |
-| `scrollBy(id, x, y)` | Scrolls by a distance in pixels. | All five |
-| `scrollBy(x, y)` | Scrolls the page by a distance in pixels. In a native app the page is the `scroll document` of the open screen. | Web, iOS without collections or Canvas, Android, macOS without collections, Linux |
+| `scrollBy(id, x, y)` | Scrolls by a distance in pixels. | All five, Windows |
+| `scrollBy(x, y)` | Scrolls the page by a distance in pixels. In a native app the page is the `scroll document` of the open screen. | Web, iOS without collections or Canvas, Android, macOS without collections, Linux, Windows |
 | `flashScrollIndicators(id)` | Flashes the [scroll indicators](interactions.md#scrolling) of a scroller whose content does not fit, without moving it. It does nothing when those indicators are hidden. | Standalone iOS, macOS |
 
 ### Dialogs, popovers and windows
@@ -2793,7 +2798,7 @@ one press opens one picker:
 | `fastSeek(id, seconds)` | Moves a `video` or `audio` to a time, each time it runs. A paused one stays paused. | Web, Android and standalone iOS and macOS. |
 | `requestFullscreen(id)` | Asks the browser to show an element full screen. Call it from a press. To [keep custom video controls visible](migrate.md#keep-custom-video-controls-in-full-screen-on-the-web), pass the container's ID. | Web |
 | `requestPictureInPicture(id[, presentation=, title=, width=, height=])`, `exitPictureInPicture()` | Opens and closes a floating picture. For an `image`, the grammar accepts `presentation="window"` or `"panel"`. The other options require `presentation=`. | Web, Android and standalone iOS and macOS on a [`video`](../../@main/web/INTERACTIONS.md#float-a-video) with a `src`, without options |
-| `playSound(src[, at=, gain=, group=, playbackRate=, pan=, loop=])`, `playSounds(hits)` | Plays one or more declared WAV files. `loop=true` repeats one until it is stopped or its page is left. On the web they need a user gesture first. `at` is in milliseconds on the `performanceNow()` clock. | Web, iOS, macOS and Android, [with limits](#theme-font-sound-and-other-resources) |
+| `playSound(src[, at=, gain=, group=, playbackRate=, pan=, loop=, session=])`, `playSounds(hits)` | Plays one or more declared WAV files. `loop=true` repeats one until it is stopped or its page is left. On the web they need a user gesture first. `at` is in milliseconds on the `performanceNow()` clock. | Web, iOS, macOS and Android, [with limits](#theme-font-sound-and-other-resources) |
 | `setSounds(group=, gain=, playbackRate=, pan=, ramp=)`, `stopSounds([group=])` | Glides to a new gain, playback rate or pan over `ramp` milliseconds (default 20), or stops playing and waiting voices. Omit `group` for all voices. | Web, iOS, macOS and Android, [with limits](#theme-font-sound-and-other-resources) |
 | `requestMIDIAccess()`, `sendMIDI(output, bytes[, at=])` | Asks for MIDI devices, and sends to one. For notes from a keyboard, [install the MIDI module](../../@main/modules/AUTHORING.md#read-notes-from-a-midi-keyboard). | None yet |
 

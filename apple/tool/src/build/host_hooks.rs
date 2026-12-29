@@ -66,6 +66,10 @@ impl SwiftHooks {
                 swift(self.alerts, include_str!("../../../accessibility/BannerActions.swift"),
                     "extension UIControl { fileprivate func inActionBanner(over container: UIView) -> Bool { false } }\n")
             ];
+            self.page_turn => [
+                include_str!("../../../accessibility/PageTurn.swift"),
+                swift(self.scene_content, include_str!("../../../accessibility/PageScroll.swift"), "")
+            ];
             self.shortcuts => [
                 include_str!("../../../keyboard/Shortcuts.swift"),
                 swift(self.menu_commands, include_str!("../../../system-bars/MenuCommands.swift"), ""),
@@ -339,6 +343,7 @@ func withTabHints(_ host: SessionView, _ scene: Snapshot, _ update: ((UInt32) ->
                  @MainActor @inline(__always) func queueButtonFaceSizeHook(_ view: SessionView, _ node: UInt32, _ generation: UInt32, _ source: String, _ size: CGSize?) { view.reportButtonFaceSize(node, generation, source, size) }\n"
             ];
             self.symbol_value => [include_str!("../../../image-pipeline/SymbolValue.swift")];
+            self.symbol_scale => [include_str!("../../../image-pipeline/SymbolScale.swift")];
             self.symbol_replace => [include_str!("../../../symbol-replace/Image.swift")];
             self.symbol_replace && self.button => [include_str!("../../../symbol-replace/Button.swift")];
             self.images && self.symbol_paint => [

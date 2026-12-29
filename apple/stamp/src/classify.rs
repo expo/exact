@@ -419,6 +419,21 @@ fn classify_compiled(
             }
         }
     }
+    for id in packages.values().filter(|id| local::app_owned(id)) {
+        let schema = local::interface(req.app_dir, id)
+            .map_err(|e| StampError::new("stamp.compile-failed", e))?;
+        let files = |g: &GrantSpec| matches!(g, GrantSpec::Capability { name } if name == "fs.read" || name == "fs.write");
+        if schema.slices.iter().flat_map(|s| &s.grants).any(files) {
+            let detail = format!("{id} reads or writes files, which the module SDK does not link.");
+            push(
+                &mut reasons,
+                "module_files_unlinked",
+                detail,
+                Some("modules"),
+                None,
+            );
+        }
+    }
     if local::check_apple_client(&plan, &manifest.json, &plist.bundle_id)
         .map_err(|e| StampError::new("stamp.manifest-invalid", e))?
         && local::approves(&manifest.json, APPLE_SIGN_IN)
@@ -1223,6 +1238,13 @@ fn classify_plan(
             ),
             Some("modules/apple"),
             None,
+        );
+    }
+    if exact_core_plan::needs_popup(plan) || exact_core_plan::needs_checkbox(plan) {
+        contract_reason(
+            reasons,
+            "form_metrics_required",
+            "Build from source to measure a select or checkbox before layout.",
         );
     }
     if crate::kinds::date_button(plan) {

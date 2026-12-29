@@ -1323,7 +1323,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             let links = *self.admitted.links();
             let roots = &self.view.sites.roots;
             if literals {
-                let edit = exact_core_plan::presentation::literals::Edit::prepare::<SELECT>(
+                let edit = exact_core_plan::presentation::literals::Edit::prepare_save::<SELECT>(
                     self.plan.clone(),
                     shared.clone(),
                     links,

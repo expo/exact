@@ -1,5 +1,12 @@
 import UIKit
 
+@MainActor func setPopupTitle(_ face: inout UIButton.Configuration, _ title: String, menu: Bool) {
+  if menu { face.indicator = .popup }
+  face.contentInsets = .zero
+  face.titleLineBreakMode = .byTruncatingTail
+  face.title = title
+}
+
 /// UIKit owns the pop-up indicator and menu transition. The scene owns the selection.
 final class SceneSelect: UIButton {
   weak var host: SessionView?
@@ -157,14 +164,12 @@ extension SessionView {
     }
 
     var face = menuConfiguration(snapshot, id)
-    if !actions.isEmpty { face.indicator = .popup }
+    setPopupTitle(&face, chosen.map { options[$0].label } ?? "", menu: !actions.isEmpty)
     let edges: ExactSceneFieldInsets = snapshot.row(id, .fieldinsets) ?? .init()
     let rtl = direction == .rightToLeft
     face.contentInsets = NSDirectionalEdgeInsets(
       top: CGFloat(edges.top), leading: CGFloat(rtl ? edges.right : edges.left),
       bottom: CGFloat(edges.bottom), trailing: CGFloat(rtl ? edges.left : edges.right))
-    face.titleLineBreakMode = .byTruncatingTail
-    face.title = chosen.map { options[$0].label } ?? ""
     let ink: ExactSceneTextColour? = snapshot.row(id, .textcolour)
     face.baseForegroundColor = ink.map { packedControlColour($0.light, $0.dark) }
     if let size = snapshot.font(id) {
