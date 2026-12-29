@@ -1130,6 +1130,13 @@ fn documents_in_webkit_show_raster_data_pictures_only() {
         let rules: Vec<serde_json::Value> = serde_json::from_str(rules).unwrap();
         assert_eq!(rules[0]["trigger"]["url-filter"], ".*");
         assert_eq!(rules[0]["action"]["type"], "block");
+        for rule in &rules[1..] {
+            assert_eq!(
+                rule["trigger"]["resource-type"],
+                serde_json::json!(["image"])
+            );
+            assert_eq!(rule["action"]["type"], "ignore-previous-rules");
+        }
         let shown = |url: &str| {
             rules[1..].iter().any(|rule| {
                 let filter = rule["trigger"]["url-filter"].as_str().unwrap();

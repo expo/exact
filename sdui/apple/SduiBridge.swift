@@ -131,13 +131,19 @@ public final class ExactSduiSessionBridge {
       if (++sent.count <= 64) webkit.messageHandlers.exactArtifactBridge.postMessage(text);
     });
     """
-  /// A content policy cannot name a media type. These rules keep SVG out.
-  private static let artifactRules =
-    #"[{"trigger":{"url-filter":".*"},"action":{"type":"block"}}"#
-    + ["png", "jpeg", "webp", "gif"].map {
-      #",{"trigger":{"url-filter":"^data:image/\#($0)[;,]","resource-type":["image"]},"#
-        + #""action":{"type":"ignore-previous-rules"}}"#
-    }.joined() + "]"
+  /// A content policy cannot name a media type. These rules keep SVG out. They equal
+  /// `WEBKIT_DOCUMENT_RULES` of `exact-pkg-webview`.
+  private static let artifactRules = #"""
+    [{"trigger":{"url-filter":".*"},"action":{"type":"block"}},
+    {"trigger":{"url-filter":"^data:image/png[;,]","resource-type":["image"]},
+     "action":{"type":"ignore-previous-rules"}},
+    {"trigger":{"url-filter":"^data:image/jpeg[;,]","resource-type":["image"]},
+     "action":{"type":"ignore-previous-rules"}},
+    {"trigger":{"url-filter":"^data:image/webp[;,]","resource-type":["image"]},
+     "action":{"type":"ignore-previous-rules"}},
+    {"trigger":{"url-filter":"^data:image/gif[;,]","resource-type":["image"]},
+     "action":{"type":"ignore-previous-rules"}}]
+    """#
   private static let artifactCsp =
     "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; "
     + "img-src data:; "

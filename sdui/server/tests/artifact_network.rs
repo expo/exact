@@ -264,11 +264,7 @@ fn seeded_a_document_in_the_ios_sheet_reaches_no_network() {
             ),
             ("exact:document", "about:blank", "secure context: true"),
             ("img-src data:; ", "", "png 0,svg 0"),
-            (
-                "^data:image/\\#($0)[;,]",
-                "^data:\\#($0.prefix(0))",
-                "png 1,svg 7",
-            ),
+            ("^data:image/png[;,]", "^data:", "png 1,svg 7"),
             // Without a tap, a document speaks when it opens.
             ("now - tappedAt < 5", "true", "\\\"early\\\""),
             ("tappedAt < 5", "tappedAt < 50", "\\\"old\\\""),
