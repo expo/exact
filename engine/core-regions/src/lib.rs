@@ -861,11 +861,17 @@ impl Keys {
         prefix: usize,
     ) -> impl Iterator<Item = alloc::borrow::Cow<'a, str>> {
         use alloc::borrow::Cow;
+        // In a unique list each key occurs at most once in the unchanged prefix.
+        // Look up just the changed keys when there are fewer of them.
+        let indexed = prefix > self.ends.len() && kept.unique_len(true).is_some();
+        let scan = if indexed { 0 } else { prefix };
+        let total = scan + self.ends.len();
+        let mut counts = mounted::FastMap::new();
         #[cfg(not(exact_core_no_std))]
-        let mut counts = std::collections::HashMap::with_capacity(prefix + self.ends.len());
-        #[cfg(exact_core_no_std)]
-        let mut counts = BTreeMap::new();
-        for i in 0..prefix {
+        if total > 1 {
+            counts.reserve(total);
+        }
+        for i in 0..scan {
             let id = kept.at(i);
             let (key, next) = id
                 .strip_prefix('d')
@@ -879,14 +885,20 @@ impl Keys {
         self.ends.iter().map(move |&end| {
             let key = &self.text[start..end];
             start = end;
-            let n = counts.entry(key).or_insert(0usize);
-            let id = if *n == 0 {
+            let first =
+                || usize::from(indexed && kept.identity_index(key).is_some_and(|i| i < prefix));
+            let n = if total == 1 {
+                first()
+            } else {
+                let count = counts.entry(key).or_insert_with(first);
+                *count += 1;
+                *count - 1
+            };
+            if n == 0 {
                 Cow::Borrowed(key)
             } else {
                 Cow::Owned(format!("d{n}:{key}"))
-            };
-            *n += 1;
-            id
+            }
         })
     }
 }
