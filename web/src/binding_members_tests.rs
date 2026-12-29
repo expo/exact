@@ -167,3 +167,15 @@ fn cache_turn_hooks_are_selected_and_each_has_one_anchor() {
         }
     }
 }
+
+#[test]
+fn covered_rows_extend_the_encoded_owner_path() {
+    let html =
+        crate::expr_tests::build(include_str!("../tests/fixtures/turn-covered.contract")).unwrap();
+    let reader = html
+        .split("function ")
+        .find(|f| f.contains("'p|'+k"))
+        .unwrap();
+    assert!(!reader.contains("JSON.parse("), "{reader}");
+    assert!(!reader.contains("...[]"), "{reader}");
+}
