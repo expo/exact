@@ -11,7 +11,8 @@
 //!    accessibility projection & object identity (`1238.000/atomic-handoff-and-a11y`).
 //! 3. Synchronous stale-tile native restore before revision acknowledgement when a tiled row
 //!    mutates (`1238.000/presentation-epoch-and-stale-restore`).
-//! 4. Clean teardown via `SessionView.dispose()`.
+//! 4. Native order, input gates and deferred rows across a resize, a move and a lost scroll owner.
+//! 5. Clean teardown via `SessionView.dispose()`.
 
 use exact_apple_tool::{
     build::{emit_row_raster_list_links, link_moments},
@@ -119,6 +120,19 @@ void test_scene_set_node(
                 p->children[p->children_count++] = id;
             }
         }
+    }
+}
+
+void test_scene_move(uint32_t id, int64_t parent) {
+    FakeNode *child = &g_scene.nodes[id];
+    FakeNode *from = &g_scene.nodes[child->parent];
+    if (!from->children_count || from->children[from->children_count - 1] != id) abort();
+    from->children_count--;
+    child->parent = parent;
+    if (parent >= 0) {
+        FakeNode *to = &g_scene.nodes[parent];
+        if (to->children_count >= 8) abort();
+        to->children[to->children_count++] = id;
     }
 }
 
@@ -376,6 +390,8 @@ func test_scene_set_node(
   _ x: Float, _ y: Float, _ w: Float, _ h: Float,
   _ parent: Int64, _ role: UInt32, _ text: UnsafePointer<CChar>?
 )
+@_silgen_name("test_scene_move")
+func test_scene_move(_ id: UInt32, _ parent: Int64)
 @_silgen_name("test_scene_set_side")
 func test_scene_set_side(_ id: UInt32, _ table: UInt32)
 @_silgen_name("test_scene_set_paint")
@@ -436,6 +452,124 @@ func hasButtonCaptions(_: Snapshot) -> Bool { true }
 
 @main
 struct RowRasterHostSimTests {
+  @MainActor
+  static func checkRestoration(_ window: UIWindow) {
+    test_scene_reset()
+    let view = SessionView(frame: window.bounds, identity: 1, openAtCreation: false)
+    view.session = exact_session_create(nil, 0, 1, 390, 844, 17, measureText, nil)
+    window.addSubview(view)
+    defer { view.dispose() }
+    setNode(1, kind: .box, frame: view.bounds, parent: -1)
+    let animations = UIView.areAnimationsEnabled
+    UIView.setAnimationsEnabled(false)
+    defer { UIView.setAnimationsEnabled(animations) }
+    let scene = view.snapshot!
+    let host = RowRasterHost.ensure(on: view)
+    func pane(_ id: UInt32) -> UIScrollView {
+      let scroll = TestScroll(frame: CGRect(x: 0, y: 0, width: 300, height: 100))
+      setNode(id, kind: .box, flags: SceneFlag.scrolls, frame: scroll.frame, parent: 1)
+      scroll.contentInsetAdjustmentBehavior = .never
+      scroll.tag = Int(id)
+      scroll.contentSize.height = 2000
+      view.views[id] = scroll
+      view.addSubview(scroll)
+      return scroll
+    }
+    let first = pane(3), second = pane(4)
+    let row = CGRect(x: 0, y: 240, width: 300, height: 60)
+    let button = CGRect(x: 10, y: 10, width: 100, height: 30)
+    func nativeButton(_ id: UInt32) {
+      setNode(id, kind: .pressable, flags: SceneFlag.pressable,
+        frame: CGRect(x: 0, y: 240, width: id == 29 ? 80 : 40, height: 60), parent: 3)
+      test_scene_set_side(id, SceneTable.gesture.rawValue)
+      view.update(id)
+      view.mount(id, ordering: false)
+    }
+    nativeButton(29)
+    setNode(22, kind: .box, frame: row, parent: 3)
+    setNode(23, kind: .text, frame: button, parent: 22, text: "Moved")
+    for id: UInt32 in [24, 25, 26] {
+      let flags = SceneFlag.pressable | (id == 26 ? SceneFlag.disabled : 0)
+      setNode(id, kind: .pressable, flags: flags, frame: button, parent: 22)
+    }
+    nativeButton(32)
+    func prepare(_ ids: Set<UInt32>, moved: [UInt32] = []) -> Set<UInt32> {
+      var touched = ids, gates = ids
+      var geometry = moved, replaced = [UInt32](), reordered = [UInt32](), moves = moved
+      RowRasterHost.prepareApply(view, snapshot: scene, touched: &touched, gates: &gates,
+        geometry: &geometry, replaced: &replaced, reordered: &reordered, moved: &moves, removed: [])
+      check(gates == touched, "restored controls need input gates")
+      return touched
+    }
+    // Stay in this turn so no worker can fill a missing row.
+    check(prepare([22]).isEmpty && host.activeTiles[22] == nil, "expected deferred row")
+    first.contentOffset.y = 1500
+    _ = prepare([])
+    first.contentOffset = .zero
+    first.frame.size.height = 320
+    check(first.contentOffset == .zero, "growing the viewport changed its origin")
+    RowRasterHost.finishApply(view, snapshot: scene)
+    check(host.activeTiles[22]?.view.superview === first, "viewport growth left a blank row")
+
+    let point = CGPoint(x: 30, y: 260)
+    check(view.views[32] != nil && first.hitTest(point, with: nil) === view.views[32],
+      "a tile covered the following native control")
+    check(first.hitTest(CGPoint(x: 60, y: 260), with: nil) === host.activeTiles[22]?.view,
+      "the preceding control covered the tile")
+
+    test_scene_set_side(23, SceneTable.href.rawValue)
+    view.overrideUserInterfaceStyle =
+      view.traitCollection.userInterfaceStyle == .dark ? .light : .dark
+    if #available(iOS 17, *) { view.updateTraitsIfNeeded() }
+    RowRasterHost.refreshTraits(view)
+    check(first.subviews.map(\.tag).filter { (23...32).contains($0) } == [29, 23, 24, 25, 26, 32],
+      "native fallback must keep the controls between their neighbors")
+    check(view.views[25] != nil && first.hitTest(CGPoint(x: 60, y: 260), with: nil) === view.views[25],
+      "the disabled sibling intercepted a restored control")
+    test_scene_set_side(23, 0)
+    check(prepare([23]).isEmpty && host.activeTiles[22] != nil, "the row must tile again")
+
+    setNode(27, kind: .box, frame: row.offsetBy(dx: 0, dy: 400), parent: 3)
+    setNode(28, kind: .text, frame: button, parent: 27, text: "Deferred")
+    check(prepare([27]).isEmpty && host.activeTiles[27] == nil, "second row should wait")
+    test_scene_move(27, 4)
+    check(prepare([], moved: [27]).isEmpty, "a move between panes mounted native views")
+    first.contentOffset.y = 600
+    RowRasterHost.materializeApproachingRows(view, scroll: first)
+    check(host.activeTiles[27] == nil, "the old pane claimed a moved row")
+    second.contentOffset.y = 600
+    RowRasterHost.materializeApproachingRows(view, scroll: second)
+    check(host.activeTiles[27]?.view.superview === second, "the new pane lost its row")
+    test_scene_move(27, 1)
+    check(prepare([], moved: [27]) == [27, 28] && host.activeTiles[27] == nil,
+      "a row leaving its scroll view must restore its label")
+
+    setNode(33, kind: .box, frame: row, parent: 4)
+    setNode(34, kind: .text, frame: button, parent: 33, text: "Unchanged")
+    setNode(35, kind: .text, frame: button, parent: 33, text: "Promoted")
+    check(prepare([33]).isEmpty && host.activeTiles[33] == nil, "expected offscreen siblings")
+    test_scene_move(35, -1)
+    check(prepare([33]) == [35], "retiled siblings must leave the promoted label native")
+    test_scene_move(33, 1)
+    check(prepare([], moved: [33]) == [33, 34], "lost a child of a deferred row")
+
+    RowRasterHost.setScrollerActive(view, scrollId: 3, active: true)
+    setNode(3, kind: .box, frame: view.bounds, parent: 1)
+    test_scene_commit_revision(1, 0, [3], 1)
+    view.take()
+    check(host.activeTiles[22] == nil && (view.views[23] as? UILabel)?.text == "Moved",
+      "removing only the scroll flag lost the unchanged label")
+    check(!host.shelf.isScrolling, "the lost scroll owner kept its drag")
+    guard let top = view.views[25], let parent = top.superview else {
+      return check(false, "missing restored control")
+    }
+    check(parent.subviews.map(\.tag).filter { (23...26).contains($0) } == [23, 24, 25, 26],
+      "the restored children lost their sibling order")
+    check((view.views[26] as? UIControl)?.isEnabled == false
+      && view.views[26]?.isUserInteractionEnabled == false, "disabled control accepted input")
+    check(parent.hitTest(top.center, with: nil) === top, "the wrong sibling intercepted the tap")
+  }
+
   @MainActor
   static func main() {
     test_scene_reset()
@@ -1018,6 +1152,7 @@ struct RowRasterHostSimTests {
     check(RowRasterHost.attached(to: view) == nil, "SessionView.dispose must detach RowRasterHost")
     check(collectRasterHostViews(in: view).isEmpty, "dispose must remove all RasterRowHostView subviews")
 
+    checkRestoration(window)
     print("ROW_RASTER_HOST_SIM_TESTS_PASSED")
   }
 }
