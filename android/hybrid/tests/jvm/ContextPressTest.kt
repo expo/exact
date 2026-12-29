@@ -1,6 +1,10 @@
 package exact.android
 
+import android.graphics.Canvas
+import android.graphics.Matrix
 import android.view.MotionEvent
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 
 private const val PAGE = 1
 private const val ROW = 2
@@ -78,8 +82,9 @@ private class Presser(create: (SceneState, (Int) -> Unit, Heard) -> ExactCanvasV
 }
 
 internal fun testContextPresses(create: (SceneState, (Int) -> Unit, Heard) -> ExactCanvasView) = Presser(create).run {
+    testShearedPress(create)
     val button = scene.nodes.getValue(BACK)
-    val wire = java.nio.ByteBuffer.allocate(5).put(0x2d).putInt(NOTE)
+    val wire = ByteBuffer.allocate(5).put(0x2d).putInt(NOTE)
     wire.rewind()
     button.readInterest(wire)
     button.label = "Back"
@@ -187,4 +192,65 @@ internal fun testContextPresses(create: (SceneState, (Int) -> Unit, Heard) -> Ex
     scene.nodes[HISTORY] = SceneNode(HISTORY).apply { label = "History" }
     val names = listOf(BACK, ROW).map { scene.contextName(scene.nodes.getValue(it)) }
     requireHybridEquals(listOf("History", null), names, "what a screen reader calls the long press")
+}
+
+private fun testShearedPress(create: (SceneState, (Int) -> Unit, Heard) -> ExactCanvasView) {
+    val scene = SceneState()
+    val red = 0xffff0000.toInt()
+    scene.publish(1, true, listOf(
+        ToggleBox(1, 0, listOf(0f, 0f, 200f, 200f), children = listOf(2, 3)),
+        ToggleBox(2, 1, listOf(30f, 50f, 4f, 4f), KIND_BUTTON, FLAG_PRESSABLE),
+        ToggleBox(3, 1, listOf(20f, 20f, 60f, 40f), flags = FLAG_PRESSABLE, ground = red),
+    ))
+    scene.nodes.getValue(3).label = "Awning"
+    fun shear(active: Int = 1, scale: Float = 1f) {
+        val buf = ByteBuffer.allocate(73).order(ByteOrder.LITTLE_ENDIAN)
+        buf.putInt(0x45585446).put(4).putInt(0).putInt(1).putInt(3)
+        repeat(5) { buf.putFloat(0f) }
+        buf.putInt(active)
+        for (v in floatArrayOf(1f, 0f, 1f, scale, 0f, 0f, 0f, -20f)) buf.putFloat(v)
+        buf.rewind()
+        scene.transforms.applyTail(buf, scene)
+        check(!buf.hasRemaining())
+    }
+    shear()
+    val version = scene.transforms.version
+    for (bad in listOf({ shear(2) }, { shear(scale = Float.NaN) })) {
+        check(runCatching(bad).exceptionOrNull() is IllegalStateException)
+        check(scene.transforms.version == version)
+    }
+    val view = create(scene, {}, { _, _, _ -> })
+    val awning = scene.nodes.getValue(3)
+    val corner = floatArrayOf(60f, 40f)
+    val canvas = object : Canvas() {
+        override fun concat(matrix: Matrix?) {
+            matrix?.mapPoints(corner)
+        }
+    }
+    view.drawNode(canvas, awning, false)
+    val bounds = view.ax.shownBounds(3)
+    val position = view.pointerPlace(3, 200f, 100f)
+    val old = scene.coveredByLaterSibling(2, 30f, 50f, 34f, 54f, forAccessibility = true)
+    val moved = scene.coveredByLaterSibling(2, 96f, 50f, 100f, 54f, forAccessibility = true)
+    view.ripple.pressNode(scene, awning, hitTestScene(scene, 0, { null }, 100f, 50f), red, null)
+    view.ripple.follow(scene, 0, 700f) { null }
+    val layer = view.getChildAt(0)
+    val wave = floatArrayOf(120f, 80f)
+    layer.animationMatrix?.mapPoints(wave)
+    check(corner.contentEquals(floatArrayOf(100f, 40f))) { "drawn corner ${corner.toList()}" }
+    check(wave.contentEquals(floatArrayOf(200f, 80f))) { "ripple corner ${wave.toList()}" }
+    view.ripple.cancel()
+    check(layer.animationMatrix == null)
+    check(bounds?.run { left == 40 && top == 40 && right == 240 && bottom == 120 } == true) { "bounds $bounds" }
+    requireHybridEquals("50.0,30.0,100.0,50.0", position, "a press reports local and page coordinates")
+    check(!old && moved) { "covered at the old corner $old and the new one $moved" }
+
+    shear(scale = 0f)
+    view.drawNode(canvas, awning, false)
+    check(corner.contentEquals(floatArrayOf(100f, 40f))) { "a singular box drew a second time" }
+    check(scene.tapPositions(longArrayOf(3), 0, 50f, 50f) { null }.isEmpty())
+    check(hitTestScene(scene, 0, { null }, 50f, 50f).pressableId == 0)
+    shear(active = 0)
+    check(!scene.transforms.hasTransform(3))
+    check(hitTestScene(scene, 0, { null }, 50f, 50f).pressableId == 3)
 }

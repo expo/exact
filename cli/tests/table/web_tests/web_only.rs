@@ -206,6 +206,37 @@ fn mac_lists_keep_native_controls_inside_the_transformed_box() {
 }
 
 #[test]
+fn android_checks_the_last_transition_that_matches_the_box_list() {
+    for (timing, starts) in [
+        ("transform 0s", false),
+        ("transform 200ms -200ms", false),
+        ("transform 1s, transform 0s", false),
+        ("transform 0s 1s", true),
+        ("all 200ms", true),
+        ("all 200ms, transform 0s", false),
+    ] {
+        let app = format!(
+            r#"component App:
+  view:
+    box transform="skewX(10deg)" transition="{timing}"
+"#
+        );
+        let out = check("android", &app);
+        assert_eq!(
+            out.findings
+                .iter()
+                .any(|f| f.message.contains("cannot transition `transform`")),
+            starts,
+            "{timing}: {:?}",
+            out.findings
+        );
+        if !starts && !timing.contains("all") {
+            assert_eq!(out.exit_code, 0, "{timing}: {:?}", out.findings);
+        }
+    }
+}
+
+#[test]
 fn transform_lists_of_css_name_the_hosts_that_draw_them() {
     let sway = |rule: &str| {
         format!("fn lean(on: bool) -> string:\n  on ? \"skewX(5deg)\" : \"none\"\nkeyframes k:\n{rule}component App:\n  view:\n    box animation=\"k 1s\"\n")

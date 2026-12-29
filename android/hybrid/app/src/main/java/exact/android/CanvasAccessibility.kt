@@ -590,19 +590,7 @@ internal class CanvasAccessibility(
         val h = gt.heightOr(node.shownHeight)
         val nodeMatrix = ClipMatrix(parentMatrix)
         nodeMatrix.preTranslate(node.shownX + (column?.colX ?: 0f) + scene.transforms.dx(node) + (gt?.tx ?: 0f), node.shownY + scene.transforms.dy(node) + (gt?.ty ?: 0f))
-        val list = scene.transforms.list(node.id)
-        if (list != null && !list.visible) return
-        val px = node.shownWidth * 0.5f + (list?.x ?: 0f)
-        val py = h * 0.5f + (list?.y ?: 0f)
-        if (gt != null) {
-            if (gt.rotateDeg != 0f) nodeMatrix.preRotate(gt.rotateDeg, px, py)
-            if (gt.scaled) nodeMatrix.preScale(gt.scale, gt.scaleY, px, py)
-        }
-        if (list != null) {
-            nodeMatrix.preTranslate(px, py)
-            nodeMatrix.preConcat(list.matrix)
-            nodeMatrix.preTranslate(-px, -py)
-        }
+        if (!scene.transforms.preBox(nodeMatrix, node, gt, h)) return
         val box = RectF(0f, 0f, node.shownWidth, h)
         if (ROUNDED_CLIPS) nodeMatrix.mapVisible(box, density) else nodeMatrix.mapRect(box)
         val l = (box.left * density).roundToInt()

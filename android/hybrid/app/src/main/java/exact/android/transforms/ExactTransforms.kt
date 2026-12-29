@@ -14,8 +14,7 @@ internal class ExactTransforms {
         var tyPct: Float,
         var tz: Float,
         var angle: Float,
-        var list: BoxAffine?,
-    ) {
+    ) : BoxListEntry() {
         var rotated: GestureController.TransformState? =
             if (angle != 0f) GestureController.TransformState() else null
 
@@ -144,7 +143,7 @@ internal class ExactTransforms {
 
     fun tyPct(id: Int): Float = entryOf(id)?.tyPct ?: 0f
 
-    fun list(id: Int): BoxAffine? = entryOf(id)?.list
+    fun boxEntry(id: Int): BoxListEntry? = entryOf(id)
 
     fun angle(id: Int): Float = entryOf(id)?.angle ?: 0f
 
@@ -175,7 +174,7 @@ internal class ExactTransforms {
         }
         check(buf.remaining() >= 9) { "truncated EXTF transform tail header" }
         val flags = buf.get().toInt()
-        check(flags in 0..7) { "unknown EXTF flags" }
+        check(flags in 0..(if (BOX_LISTS) 7 else 3)) { "unknown EXTF flags" }
         val whole = flags and 1 != 0
         val angles = flags and 2 != 0
         val remCount = buf.int
@@ -187,7 +186,7 @@ internal class ExactTransforms {
         check(buf.remaining() >= 4) { "truncated EXTF upsert count" }
         val upsertCount = buf.int
         val base = if (angles) 28 else 24
-        val lists = flags and 4 != 0
+        val lists = BOX_LISTS && flags and 4 != 0
         val stride = base + if (lists) 36 else 0
         check(upsertCount >= 0 && upsertCount <= buf.remaining() / stride) {
             "truncated EXTF upserts: count=$upsertCount remaining=${buf.remaining()}"
@@ -247,23 +246,22 @@ internal class ExactTransforms {
             val tyPct = buf.getFloat(off + 16)
             val tz = buf.getFloat(off + 20)
             val angle = if (angles) buf.getFloat(off + 24) else 0f
-            val list = if (lists && buf.getInt(off + base) == 1) {
-                BoxAffine(FloatArray(8) { buf.getFloat(off + base + 4 + it * 4) })
-            } else null
+            val list = if (lists && buf.getInt(off + base) == 1) off + base + 4 else -1
             off += stride
-            val nonZero = list != null || tx != 0f || ty != 0f || txPct != 0f || tyPct != 0f || tz != 0f || angle != 0f
+            val nonZero = list >= 0 || tx != 0f || ty != 0f || txPct != 0f || tyPct != 0f || tz != 0f || angle != 0f
             if (nonZero) {
                 val existing = entryOf(id)
                 if (existing == null) {
-                    putEntry(id, Entry(tx, ty, txPct, tyPct, tz, angle, list))
+                    val entry = Entry(tx, ty, txPct, tyPct, tz, angle)
+                    if (BOX_LISTS) entry.updateList(buf, list)
+                    putEntry(id, entry)
                     topologyChanged = true
                     valueChanged = true
                     scene.markEnclosingRowDirty(id)
                 } else {
                     val prevAngle = existing.angle
                     val changed = existing.update(tx, ty, txPct, tyPct, tz, angle)
-                    val relisted = !existing.list?.values.contentEquals(list?.values)
-                    if (relisted) existing.list = list
+                    val relisted = BOX_LISTS && existing.updateList(buf, list)
                     if (changed || relisted) {
                         valueChanged = true
                         if (prevAngle != angle || relisted) {

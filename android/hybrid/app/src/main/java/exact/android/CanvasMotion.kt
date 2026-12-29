@@ -1,45 +1,6 @@
 package exact.android
 
-import android.graphics.Canvas
-import android.graphics.Matrix
 import java.nio.ByteBuffer
-
-/** CSS coefficients in dp, followed by the origin relative to the box centre. */
-internal class BoxAffine(val values: FloatArray) {
-    val x = values[6]
-    val y = values[7]
-    val matrix = Matrix()
-    private val inverse = Matrix()
-    private val point = FloatArray(2)
-    val visible: Boolean
-
-    init {
-        val v = values
-        matrix.setValues(floatArrayOf(v[0], v[2], v[4], v[1], v[3], v[5], 0f, 0f, 1f))
-        visible = matrix.invert(inverse)
-    }
-
-    fun draw(canvas: Canvas, density: Float, width: Float, height: Float) {
-        val px = width * 0.5f + x * density
-        val py = height * 0.5f + y * density
-        canvas.translate(px, py)
-        canvas.scale(density, density)
-        canvas.concat(matrix)
-        canvas.scale(1f / density, 1f / density)
-        canvas.translate(-px, -py)
-    }
-
-    fun inversePoint(u: Float, v: Float, width: Float, height: Float): FloatArray {
-        val px = width * 0.5f + x
-        val py = height * 0.5f + y
-        point[0] = u - px
-        point[1] = v - py
-        inverse.mapPoints(point)
-        point[0] += px
-        point[1] += py
-        return point
-    }
-}
 
 // NativeEvent tags from scene/tables/scene.json, carried by the Rust projection.
 internal const val HEIGHT_HANDLE = 12

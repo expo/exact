@@ -2,6 +2,7 @@ package exact.android
 
 import android.animation.ValueAnimator
 import android.graphics.Canvas
+import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.Rect
@@ -40,7 +41,7 @@ internal interface RippleHost {
     fun removeCallbacks(action: Runnable)
 }
 
-internal class ViewRippleHost(private val view: View) : RippleHost {
+internal class ViewRippleHost(val view: View) : RippleHost {
     override val left: Int get() = view.left
     override val top: Int get() = view.top
     override fun layout(l: Int, t: Int, r: Int, b: Int) = view.layout(l, t, r, b)
@@ -255,6 +256,7 @@ internal class PressRipple(
     }
 
     private fun forget() {
+        if (BOX_LISTS && host is ViewRippleHost) host.view.animationMatrix = null
         painted = false
         pressHits = null
         clips = emptyList()
@@ -309,14 +311,39 @@ internal class PressRipple(
                 }
                 // The canvas cuts a page to its column down to the end of the view.
                 val page = if (column > 0f) RectF(0f, 0f, column, maxOf(height, viewHeight)) else null
+                val matrix = if (BOX_LISTS && host is ViewRippleHost) {
+                    scene.rippleMatrix(node, root, density, transformFor)
+                } else null
                 for (own in listOfNotNull(part, page)) {
-                    val shown = at.around(own.left, own.top, own.right, own.bottom)
+                    val shown = if (matrix == null) at.around(own.left, own.top, own.right, own.bottom)
+                    else RectF(own).also { matrix.mapRect(it) }
                     left = maxOf(left, shown.left)
                     top = maxOf(top, shown.top)
                     right = minOf(right, shown.right)
                     bottom = minOf(bottom, shown.bottom)
                 }
-                if (pressed) moved = move(at)
+                if (pressed) {
+                    if (BOX_LISTS && matrix != null && host is ViewRippleHost) {
+                        if (left >= right || top >= bottom) return cancel()
+                        // Change from node dp to the pixels of the layer rounded out in press().
+                        matrix.preTranslate(rectX, rectY)
+                        matrix.preScale(1f / density, 1f / density)
+                        matrix.preTranslate(bounds.left - rect.left, bounds.top - rect.top)
+                        val layer = Matrix()
+                        layer.preTranslate(-bounds.left.toFloat(), -bounds.top.toFloat())
+                        layer.preScale(density, density)
+                        layer.preConcat(matrix)
+                        moved = host.view.animationMatrix != layer
+                        host.setTransform(0f, 0f, 0f, 1f, 1f, 0f, 0f)
+                        host.view.animationMatrix = layer
+                    } else {
+                        if (BOX_LISTS && host is ViewRippleHost && host.view.animationMatrix != null) {
+                            host.view.animationMatrix = null
+                            place()
+                        }
+                        moved = move(at)
+                    }
+                }
                 if (!pressed || page != null) {
                     cuts.add(PressClip(id, at.x, at.y, at.scale, at.scaleY, at.turn, height, page))
                 }
@@ -363,7 +390,7 @@ internal class PressRipple(
         startMs = nowMs()
         releaseMs = UNSET_MS
         layout()
-        place()
+        if (!BOX_LISTS || host !is ViewRippleHost || host.view.animationMatrix == null) place()
         // Invalidate directly so touch-down joins the current frame's traversal instead of waiting an extra vsync.
         frames.draw()
     }
@@ -397,6 +424,23 @@ internal class PressRipple(
 
     /** The layer moves, turns and scales with the pressed node. The boxes that cut it do not. */
     private inline fun clipInPlace(canvas: Canvas, clip: () -> Unit) {
+        if (BOX_LISTS && host is ViewRippleHost) {
+            val layer = host.view.animationMatrix
+            if (layer != null) {
+                val inverse = Matrix()
+                if (!layer.invert(inverse)) return
+                val l = host.left.toFloat()
+                val t = host.top.toFloat()
+                canvas.translate(l, t)
+                canvas.concat(inverse)
+                canvas.translate(-l, -t)
+                clip()
+                canvas.translate(l, t)
+                canvas.concat(layer)
+                canvas.translate(-l, -t)
+                return
+            }
+        }
         if (scale == 0f || scaleY == 0f) return
         val x = rect.centerX()
         val y = rect.centerY()

@@ -255,25 +255,17 @@ internal inline fun ExactTransforms.unmap(
     node: SceneNode, gt: GestureTransform?, u: Float, v: Float, height: Float,
     receive: (Float, Float) -> Unit,
 ): Boolean {
-    val list = list(node.id)
-    if (list != null && !list.visible) return false
-    var x = u
-    var y = v
-    if (gt != null && gt.hasNonIdentity()) {
-        if (gt.collapsed) return false
-        val px = list?.x ?: 0f
-        val py = list?.y ?: 0f
-        gt.localPoint(u - px, v - py, node.shownWidth, height) { a, b ->
-            x = a + px
-            y = b + py
+    if (gt != null && gt.collapsed) return false
+    if (BOX_LISTS) {
+        val list = list(node.id)
+        if (list != null) {
+            val point = list.local(gt, node.shownWidth, height, u, v) ?: return false
+            receive(point[0], point[1])
+            return true
         }
     }
-    if (list == null) {
-        receive(x, y)
-    } else {
-        val point = list.inversePoint(x, y, node.shownWidth, height)
-        receive(point[0], point[1])
-    }
+    if (gt != null && gt.hasNonIdentity()) gt.localPoint(u, v, node.shownWidth, height, receive)
+    else receive(u, v)
     return true
 }
 

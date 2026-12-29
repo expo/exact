@@ -723,7 +723,7 @@ class ExactCanvasView(
         val hasOverlayDescendant = hasVideoDescendant || hasNativeViewDescendant
         val isOverlayLeaf = isOverlayLeaf(node, wPx, hPx)
         // The view behind a hole is placed from the layout, and the platform rounds the baseline of a text itself.
-        val list = scene.transforms.list(node.id)
+        val list = if (BOX_LISTS) scene.transforms.list(node.id) else null
         if (list != null && !list.visible) return
         val snaps = list == null && !isOverlayLeaf && !hasOverlayDescendant && node.kind != KIND_TEXT
         val grid = primitives.grid
@@ -786,13 +786,13 @@ class ExactCanvasView(
             val save = canvas.save()
             if (gt != null && gt.hasNonIdentity()) {
                 canvas.translate(xPx + gt.tx * density, yPx + gt.ty * density)
-                applyBox(canvas, gt, list, wPx, hPx)
+                applyBox(canvas, gt, node, wPx, hPx)
                 if (gt.opacity < 0.999f) {
                     primitives.saveLayer(canvas, scene, node, wPx, hPx, gt.opacity)
                 }
             } else {
                 canvas.translate(xPx, yPx)
-                list?.draw(canvas, density, wPx, hPx)
+                if (list != null) applyBox(canvas, null, node, wPx, hPx)
             }
             if (colClipWPx > 0f) {
                 canvas.clipRect(0f, 0f, colClipWPx, hPx.coerceAtLeast(height.toFloat()))
@@ -844,7 +844,7 @@ class ExactCanvasView(
         val save = canvas.save()
         if (gt != null && gt.hasNonIdentity()) {
             canvas.translate(xPx + gt.tx * density, yPx + gt.ty * density)
-            applyBox(canvas, gt, list, wPx, hPx)
+            applyBox(canvas, gt, node, wPx, hPx)
             if (colClipWPx > 0f) {
                 canvas.clipRect(0f, 0f, colClipWPx, hPx.coerceAtLeast(height.toFloat()))
             }
@@ -854,7 +854,7 @@ class ExactCanvasView(
             }
         } else {
             canvas.translate(xPx, yPx)
-            list?.draw(canvas, density, wPx, hPx)
+            if (list != null) applyBox(canvas, null, node, wPx, hPx)
             if (colClipWPx > 0f) {
                 canvas.clipRect(0f, 0f, colClipWPx, hPx.coerceAtLeast(height.toFloat()))
             }
@@ -871,12 +871,19 @@ class ExactCanvasView(
         canvas.restoreToCount(save)
     }
 
-    private fun applyBox(canvas: Canvas, gt: GestureTransform, list: BoxAffine?, w: Float, h: Float) {
-        val x = w * 0.5f + (list?.x ?: 0f) * density
-        val y = h * 0.5f + (list?.y ?: 0f) * density
-        if (gt.rotateDeg != 0f) canvas.rotate(gt.rotateDeg, x, y)
-        if (gt.scaled) canvas.scale(gt.scale, gt.scaleY, x, y)
-        list?.draw(canvas, density, w, h)
+    private fun applyBox(canvas: Canvas, gt: GestureTransform?, node: SceneNode, w: Float, h: Float) {
+        if (BOX_LISTS) {
+            val matrix = scene.transforms.list(node.id)?.matrix(gt, node.shownWidth, h / density)
+            if (matrix != null) {
+                canvas.scale(density, density)
+                canvas.concat(matrix)
+                canvas.scale(1f / density, 1f / density)
+                return
+            }
+        }
+        if (gt == null) return
+        if (gt.rotateDeg != 0f) canvas.rotate(gt.rotateDeg, w * 0.5f, h * 0.5f)
+        if (gt.scaled) canvas.scale(gt.scale, gt.scaleY, w * 0.5f, h * 0.5f)
     }
 
     internal fun drawChildren(
@@ -908,7 +915,7 @@ class ExactCanvasView(
             val cdy = scene.transforms.dy(child) + (cgt?.ty ?: 0f)
             val ch = cgt.heightOr(child.shownHeight)
             val nvBranch = nativeViewsEnabled && nativeViewAncestorCheck?.invoke(child.id) == true
-            val listed = scene.transforms.list(child.id) != null
+            val listed = BOX_LISTS && scene.transforms.list(child.id) != null
             if (!listed && !nvBranch && !isRotatedOverlayChild(child, cgt) && child.canCull(scene, cgt) &&
                 ((cullX && (child.shownX + cdx + child.shownWidth < clipLeftDp || child.shownX + cdx > clipRightDp)) ||
                     (cullY && (child.shownY + cdy + ch < clipTopDp || child.shownY + cdy > clipBottomDp)))

@@ -81,6 +81,7 @@ pub(crate) struct Features {
     image_blur: bool,
     hit_slop: bool,
     hit_test: bool,
+    box_lists: bool,
     transforms: bool,
     clock: bool,
     keyframes: bool,
@@ -188,7 +189,8 @@ impl Features {
         flags.extend(keyframes.then_some("--cfg=exact_android_keyframes"));
         let drags = link::plan_uses_drag_timelines(plan);
         flags.extend(drags.then_some("--cfg=exact_android_drag_timelines"));
-        flags.extend(link::plan_uses_box_lists(plan).then_some("--cfg=exact_box_transforms"));
+        let box_lists = link::plan_uses_box_lists(plan);
+        flags.extend(box_lists.then_some("--cfg=exact_box_transforms"));
         let transforms = link::plan_uses_android_transforms(plan);
         flags.extend(transforms.then_some("--cfg=exact_transforms"));
         // A sound has a time on the session's clock.
@@ -285,6 +287,7 @@ impl Features {
             hit_slop: link::plan_uses_hit_slop(plan),
             // This development host always has the gesture controller, which moves boxes.
             hit_test: true,
+            box_lists,
             transforms,
             clock,
             keyframes,
@@ -490,6 +493,7 @@ impl Features {
             (self.image_data, "images", "ImageData"),
             (self.images && self.image_sizes, "images", "ImageSizes"),
             (self.hit_test, "geometry", "VirtualHitTest"),
+            (self.box_lists, "transforms", "BoxLists"),
             (self.transforms, "transforms", "ExactTransforms"),
             (self.dials, "text", "DialPaints"),
             (self.decoration, "text", "TextDecoration"),

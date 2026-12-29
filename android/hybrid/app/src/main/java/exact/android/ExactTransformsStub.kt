@@ -20,7 +20,6 @@ internal class ExactTransforms {
     fun dy(@Suppress("UNUSED_PARAMETER") node: SceneNode): Float = 0f
     fun txPct(@Suppress("UNUSED_PARAMETER") id: Int): Float = 0f
     fun tyPct(@Suppress("UNUSED_PARAMETER") id: Int): Float = 0f
-    fun list(@Suppress("UNUSED_PARAMETER") id: Int): BoxAffine? = null
     fun angle(@Suppress("UNUSED_PARAMETER") id: Int): Float = 0f
     fun forEachNodeId(@Suppress("UNUSED_PARAMETER") fn: (Int) -> Unit) {}
 }

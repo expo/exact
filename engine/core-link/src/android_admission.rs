@@ -344,6 +344,14 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
         })
         .flat_map(|node| node.bindings.iter())
         .collect();
+    let listed: BTreeSet<_> = p
+        .nodes
+        .iter()
+        .filter(|node| {
+            exact_core_plan::node_bindings(p, node).any(|b| b.is_style(StyleId::Transform))
+        })
+        .flat_map(|node| node.bindings.iter())
+        .collect();
     // The engine reserves translation for the offset from the centre to the scale pivot.
     let pivots: BTreeSet<_> = p
         .nodes
@@ -389,10 +397,15 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
             };
             let known = binding_closed_values(p, &b, |value| {
                 let rows = Transitions::parse(transition_text(&value)?).ok()?;
+                use exact_motion::TransitionProperty::{All, Transform};
                 if rows
                     .0
                     .iter()
-                    .any(|row| row.property == exact_motion::TransitionProperty::Transform)
+                    .rev()
+                    .find(|row| matches!(row.property, All | Transform))
+                    .is_some_and(|row| {
+                        row.starts() && (row.property == Transform || listed.contains(&id))
+                    })
                 {
                     record(Gap::ListTransition, site);
                 }
