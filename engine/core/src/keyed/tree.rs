@@ -472,7 +472,7 @@ fn metadata(field: Field) -> bool {
     use crate::scene_delta::StringProperty::{Id, ImageSource, Label, TestId};
     matches!(
         field,
-        Field::Role | Field::String(ImageSource | Label | Id | TestId)
+        Field::Role | Field::HostStyle(_) | Field::String(ImageSource | Label | Id | TestId)
     )
 }
 
@@ -573,7 +573,7 @@ fn initial_style<V>(
 }
 
 /// A publisher can opt in when it sets literal inline styles directly
-/// and writes roles, image sources, labels and IDs independently of style.
+/// and writes scene metadata and host paint independently of layout.
 /// Sharing their leading block keeps the field history and permits later
 /// writes or clears to change the inline declarations on one row.
 pub fn place_prepared<V: Clone>(
