@@ -35,6 +35,7 @@ paths = [
   "contract/tests/fixtures/tap-positions.contract",
   "delivery/tests/common",
   "docs/site/pages/access-hatches.md",
+  "host/macos/swift/BoxList.swift",
   "host/macos/tests/guides/files.rs",
   "host/macos/tests/mail/clip.mp4",
   "host/macos/tests/paste/paste.contract",
