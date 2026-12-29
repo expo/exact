@@ -630,7 +630,7 @@ tab mail "/" split width=320 minWidth=700 empty=NoMessage Mail:
 | `width` | The list's width | 320 |
 | `minWidth` | The window width at which the split opens | 600 |
 | `minPane`, `maxPane` | The smallest and largest list widths. Set both to allow resizing. | |
-| `empty` | A component for the detail side while nothing is open. It can have no state. | Blank |
+| `empty` | A component for the detail side while nothing is open. It can keep local state. | Blank |
 | `default` | A child route whose view fills the detail while the list is open. Choose either `default` or `empty`. | Blank |
 
 To show All Decks beside the library, name its route on the split.
@@ -652,7 +652,11 @@ view:
   link "All Decks" href="/all" aria-current=(selected ? "page" : "false")
 ```
 
-Use an `outlet` and a direct child page without parameters, a guard, a presentation or another split. Its component must have no required props, resources or mutations. The default and an explicit visit have separate state. On the web the header and actions appear in the page. On iPad and Mac the default draws them in the page too. It has no native navigation item of its own. Windows refuses the empty pane. Android refuses the `splitCollapsed` call in this example.
+Use an `outlet` and a direct child page without parameters, a guard, a presentation or another split. For a child declared in a route fragment, use its local name, such as `default=all` for `library.all`. Only one direct child can have that name.
+
+The component must work without route props, resources, mutations or values supplied by the list. Provide shared values from the app root. A guard on the split also protects its default. The default and an explicit visit have separate state.
+
+On the web the header and actions appear in the page. On iPad and Mac the default draws them in the page too. It has no native navigation item of its own. Windows refuses the empty pane. Android refuses the `splitCollapsed` call in this example.
 
 For example, `library "/" split Library width=440 minPane=390 maxPane=610 empty=Empty:` starts the list at 440 points. Drag its edge to give the list between 390 and 610 points. The article wraps to fit the remaining space. Opening another article keeps the chosen width. A smaller window can temporarily narrow the list.
 

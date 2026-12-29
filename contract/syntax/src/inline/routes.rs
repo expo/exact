@@ -298,7 +298,7 @@ fn reads_route_hold(node: &Node) -> bool {
     matches!(first, Expr::Ident(name, _) if name == ROUTE_HOLD_SLOT)
 }
 
-fn has_outlet(nodes: &[Node]) -> bool {
+pub(crate) fn has_outlet(nodes: &[Node]) -> bool {
     nodes.iter().any(|n| match n {
         Node::Element { tag, children, .. } => tag == "outlet" || has_outlet(children),
         node => node.child_lists().into_iter().any(has_outlet),
@@ -383,7 +383,7 @@ fn build_outlet(file: &File, routes: &RoutesDecl, span: Span) -> Vec<Node> {
 
 /// Find the page below the first declared modal group, including pushes inside it.
 /// Appending true makes the end of a stack without a sheet the slice boundary.
-fn split_page_is(routes: &RoutesDecl, name: &str, span: Span) -> Expr {
+fn split_page_is(file: &File, routes: &RoutesDecl, row: &RouteDecl, span: Span) -> Expr {
     let sheets: Vec<_> = routes
         .rows
         .iter()
@@ -396,7 +396,7 @@ fn split_page_is(routes: &RoutesDecl, name: &str, span: Span) -> Expr {
         .map(|row| Expr::Str(row.name.clone(), span))
         .collect();
     if sheets.is_empty() {
-        return top_is(routes, name, span);
+        return top_is(routes, &row.name, span);
     }
     let call = |op: &str, args| Expr::Call(op.into(), args, span);
     let stack = || call("stack", vec![Expr::Ident(routes.slot.clone(), span)]);
@@ -419,71 +419,26 @@ fn split_page_is(routes: &RoutesDecl, name: &str, span: Span) -> Expr {
     );
     let first = call("indexOf", vec![end, Expr::Bool(true, span)]);
     let pages = call("slice", vec![stack(), Expr::Number(0., span), first]);
+    let mut visible = Expr::Binary(
+        BinOp::Eq,
+        Box::new(page()),
+        Box::new(Expr::Str(row.name.clone(), span)),
+        span,
+    );
+    if let Some(drawn) = not_refused(file, routes, row, "@page") {
+        visible = Expr::Binary(BinOp::And, Box::new(visible), Box::new(drawn), span);
+    }
     Expr::Match {
         subject: Box::new(call("at", vec![pages, Expr::Number(-1., span)])),
         var: "@page".into(),
-        some: Box::new(Expr::Binary(
-            BinOp::Eq,
-            Box::new(page()),
-            Box::new(Expr::Str(name.into(), span)),
-            span,
-        )),
+        some: Box::new(visible),
         none: Box::new(Expr::Bool(false, span)),
         span,
     }
 }
 
-/// A default shows the child's view without creating a visit. Resolve it
-/// before checking the component and projecting the outlet on each host.
-pub(crate) fn resolve_split_defaults(file: &mut File) -> Result<(), SyntaxError> {
-    let (Some(routes), Some(root)) = (&mut file.routes, file.components.first()) else {
-        return Ok(());
-    };
-    for parent in 0..routes.rows.len() {
-        let row = &routes.rows[parent];
-        let Some(index) = row.fields.iter().position(|f| f.name == "default") else {
-            continue;
-        };
-        let field = &row.fields[index];
-        let refuse = |reason: &str| SyntaxError {
-            id: "route-split-field",
-            message: format!("`default=` on route `{}` {reason}", row.name),
-            span: field.span,
-        };
-        if !row.split || !has_outlet(&root.view) {
-            return Err(refuse(
-                "requires a split with an `outlet`. Add both or remove the field.",
-            ));
-        }
-        if row.fields.iter().any(|f| f.name == "empty") {
-            return Err(refuse(
-                "already supplies the detail. Remove `empty=` or `default=`.",
-            ));
-        }
-        let child = routes.rows.iter().find(|r| {
-            r.parent == Some(parent)
-                && matches!(&field.value, Expr::Ident(name, _) if name == &r.name)
-        });
-        let Some(component) = child
-            .filter(|r| {
-                !r.split
-                    && r.guard.is_none()
-                    && r.presentation.is_none()
-                    && !r.pattern.split('/').any(|part| part.starts_with(':'))
-                    && r.query_params.is_empty()
-            })
-            .and_then(|r| r.component.clone())
-        else {
-            return Err(refuse("must name a direct child page with a component. Choose a page without parameters, a guard, a split or a presentation."));
-        };
-        let field = &mut routes.rows[parent].fields[index];
-        field.name = "empty".into();
-        field.value = Expr::Ident(component, field.span);
-    }
-    Ok(())
-}
-
 fn build_split_empty_nodes(
+    file: &File,
     routes: &RoutesDecl,
     tabbed: bool,
     settled_guards: bool,
@@ -504,7 +459,7 @@ fn build_split_empty_nodes(
         }) else {
             continue;
         };
-        let top_is_row = split_page_is(routes, &row.name, span);
+        let top_is_row = split_page_is(file, routes, row, span);
         let cond = if tabbed {
             Expr::Binary(
                 BinOp::And,
@@ -679,7 +634,7 @@ fn build_outlet_inner(file: &File, routes: &RoutesDecl, span: Span) -> Vec<Node>
     };
     let (arms, index) = build_route_arms(file, routes, settled_guards, &stack);
     let key = stack_key_expr(file, routes, span);
-    let empty_nodes = build_split_empty_nodes(routes, tabbed, settled_guards, span);
+    let empty_nodes = build_split_empty_nodes(file, routes, tabbed, settled_guards, span);
     let mut result = if tabbed {
         let panel_id = Expr::Template(
             vec![

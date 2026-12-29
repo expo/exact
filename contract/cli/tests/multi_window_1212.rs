@@ -1313,9 +1313,7 @@ component App:
     );
 }
 
-#[test]
-fn split_default_names_an_unconditional_child() {
-    let source = r#"
+const SPLIT_DEFAULT: &str = r#"
 routes nav:
   library "/" split Library width=240 minWidth=600 default=all:
     all "/all" Decks
@@ -1344,6 +1342,10 @@ component Missing:
   view:
     text url
 "#;
+
+#[test]
+fn split_default_names_an_unconditional_child() {
+    let source = SPLIT_DEFAULT;
     let path = std::path::Path::new("app.contract");
     let (plan, map) = contract::compile_path_source_mapped(path, source).unwrap();
     for target in ["ios", "macos", "web"] {
@@ -1351,6 +1353,10 @@ component Missing:
     }
     for (from, to) in [
         ("default=all", "default=unknown"),
+        (
+            "  notfound Missing",
+            "    Pages()\n  fragment Pages():\n    all \"other\" Decks\n  notfound Missing",
+        ),
         ("outlet", "text \"No outlet\""),
         (
             "Decks\n",
@@ -1358,6 +1364,10 @@ component Missing:
         ),
         ("default=all", "default=all empty=Decks"),
         ("split Library", "Library"),
+        ("all\" Decks", "all\" split Decks"),
+        ("all\" Decks", "all\" ?tab: string = \"a\" Decks"),
+        ("all\" Decks", "all\""),
+        ("    all", "    group \"/group\" Deck:\n      all"),
         ("/all", "/all/:id"),
         ("all\" Decks", "all\" modal Decks"),
     ] {
@@ -1366,5 +1376,48 @@ component Missing:
             .expect(to);
         assert_eq!(error.id, "route-split-field", "{to}: {error:?}");
         assert!(error.message.contains("default="));
+    }
+}
+
+#[test]
+fn split_default_before_outlet_expansion() {
+    for (from, to) in [
+        (
+            "Decks:\n  view:\n    column:",
+            "Decks:\n  derive target = localId(\"list\")\n  view:\n    column id=target:",
+        ),
+        (
+            "App:\n  view:\n    main position=\"relative\":\n      outlet",
+            r#"App:
+  fragment pages():
+    outlet
+  view:
+    main position="relative" opacity=1:
+      @media (min-width: 600px):
+        opacity=0.8
+      pages()"#,
+        ),
+        (
+            "    all \"/all\" Decks\n    deck \"/deck\" Deck",
+            "    Pages()\n    deck \"/deck\" Deck\n  fragment Pages():\n    all \"all\" Decks",
+        ),
+    ] {
+        assert!(SPLIT_DEFAULT.contains(from));
+        contract::compile(&SPLIT_DEFAULT.replace(from, to)).expect(to);
+    }
+}
+
+#[test]
+fn split_default_requires_a_standalone_view() {
+    for source in [
+        SPLIT_DEFAULT.replace("Decks:", "Decks:\n  props:\n    url: string"),
+        SPLIT_DEFAULT
+            .replace("Library:", "Library:\n  provide:\n    title = \"Library\"")
+            .replace("Decks:", "Decks:\n  inject:\n    title: string")
+            .replace("text \"All Decks\"", "text title"),
+    ] {
+        contract::compile(&source.replace(" default=all", "")).unwrap();
+        let error = contract::compile(&source).err().unwrap();
+        assert!(error.message.contains("default="), "{error:?}");
     }
 }
