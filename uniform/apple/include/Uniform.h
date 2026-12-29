@@ -29,8 +29,9 @@ void exact_uniform_fonts(void *view, void *context,
 void exact_uniform_picture(void *view, const uint8_t *source, size_t count, void *image);
 
 // Shows a node and what is in it in the sublayers of another CALayer, and no longer in the page. For
-// what the platform moves apart from the page: a page of a navigation, a sheet. Null ends it.
-void exact_uniform_part(void *view, uint32_t top, void *layer);
+// what the platform moves apart from the page: a page of a navigation, a sheet. `moves` says that it
+// also turns or scales the layer. Null ends it.
+void exact_uniform_part(void *view, uint32_t top, void *layer, bool moves);
 
 // Gives the nodes that the platform moves or animates, the first `most` of them, and returns how many it
 // gave. Each is to be a part in the layer of its own view, or it is left out.
