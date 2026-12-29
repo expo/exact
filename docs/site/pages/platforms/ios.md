@@ -26,7 +26,9 @@ The first run can take several minutes to prepare the Simulator host. The termin
 
 To open one named example on the prebuilt Simulator host, run `exact dev ios --preview "Long title"`. Use the exact name of a `preview` in `app.contract` or one of its imports. Omitted callbacks do nothing. A save that needs a new view tree reopens the selected preview automatically. If an edit breaks the sample or renames it, the last working sample stays open until the selected name builds again.
 
-The sample uses the Simulator’s size, appearance and text settings. Run `contract previews app.contract --verify --json` to check the declared settings. Previews that need a separate native link or Swift provider setup cannot run here.
+The sample uses the Simulator’s size, appearance and text settings. Run `contract previews app.contract --verify --json` to check the declared settings. The preview leaves out the app root’s background tasks. A sample that makes no app calls can open even if `app.ts` imports `exact:secrets`.
+
+Previews that need a separate native link, such as a local Swift provider or `text-wrap="balance"`, cannot run here. For example, in `apps/shop`, try `exact dev ios --preview "Skeleton · Reduced Motion"`. Both `ProductCard` examples use balanced text. A split view needs a CLI built from an Exact checkout. Swift provider setup is unsupported.
 
 In a single-window Contract app on the prebuilt host without a canvas or `app.ts`, try changing `text "Hello world"` to `text "Hello again"`. On save the new text appears in the running session. If the change needs a rebuild, the terminal tells you and the app stays on the current screen. Press `r` to relaunch or run `exact dev ios` again. Apps with multiple windows, `app.ts`, a canvas or a separate native link still relaunch on changes.
 

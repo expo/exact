@@ -672,7 +672,11 @@ pub(super) fn stamp_with<'a>(
     if previous.is_none() {
         resident::Resident::validate(session, app)?;
     }
-    let manifest = resident::admit_manifest(app)?;
+    let preview = matches!(mode, Mode::Live(Some(_)));
+    let mut manifest = resident::read_manifest(app)?;
+    if !preview {
+        resident::check_manifest(&manifest)?;
+    }
     reject_if!(previous.is_some_and(|old| old.manifest().declared) && !manifest.declared =>
         "captured app.json is missing; restore it or close and reopen the iOS host");
     let plan_started = Instant::now();
@@ -701,7 +705,12 @@ pub(super) fn stamp_with<'a>(
     if previous.is_some() {
         resident::Resident::validate(session, app)?;
     }
-    resident::check_swift(app, &manifest, &plan, &map)?;
+    if preview {
+        manifest = resident::preview_manifest(&map)?;
+        resident::check_manifest(&manifest)?;
+    }
+    let uses_app_code = !preview || exact_core_plan::has_app_sources(&plan);
+    resident::check_swift(app, &manifest, &plan, &map, uses_app_code)?;
     let haptics = haptics::Patterns::for_plan(app, &manifest.json, &plan)?;
     let (surfaces, vector_data) = resident::admit(&plan, &map, app, data_app, None, interactive)?;
     let output = output()?;
@@ -722,9 +731,11 @@ pub(super) fn stamp_with<'a>(
     let (mut recipe, mut app_code) = (Recipe::new(kind), None);
     if interactive && !kind.draws() {
         recipe = Recipe::LIVE;
-        // npm packages resolve from the app's own directory, not from the private copy.
-        app_code =
-            app_bytecode::resolve(data_app, &plan, &map, true, false).map_err(Failure::check)?;
+        if uses_app_code {
+            // Resolve npm packages from the app's own directory.
+            app_code = app_bytecode::resolve(data_app, &plan, &map, true, false)
+                .map_err(Failure::check)?;
+        }
     }
     let prepared = if kind.draws() {
         stage("compile")?;

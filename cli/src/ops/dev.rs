@@ -563,6 +563,9 @@ impl IosRunner {
         let mut preview =
             Resident::preflight_selection(DEV_SESSION, &self.app, self.preview.as_deref())?;
         let omitted = if preview.uses_split && std::env::var_os("EXACT_TOOLCHAIN_ROOT").is_some() {
+            if self.preview.is_some() {
+                return Err("The installed iOS host cannot open a named preview with a split view. Use a CLI built from an Exact checkout or omit --preview to open the app.".into());
+            }
             // Only a checkout can compile the resident host from source.
             preview.host = InteractiveHost::Modules;
             !self.modules.split_presenter(&self.app)?
@@ -997,7 +1000,7 @@ fn ios_refusals(request: &Request, error: exact_apple_tool::Failure) -> Vec<Diag
     if matches!(error, Environment(_) | ResidentSwift { .. } | Usage(..)) {
         return vec![launch_refusal(app, error)];
     }
-    if request.string("preview").is_some() {
+    if request.host == Some("ios") && request.string("preview").is_some() {
         return match error {
             exact_apple_tool::Failure::Admission(findings) | DevelopmentHost(findings) => findings,
             error => vec![launch_refusal(app, error)],

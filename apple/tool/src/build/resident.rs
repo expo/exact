@@ -42,7 +42,7 @@ impl Resident {
     pub fn check(session: &str, app: &Path) -> Result<()> {
         Self::validate(session, app)?;
         let (manifest, plan, map) = Self::source_plan(app, admit_manifest(app)?, None)?;
-        check_swift(app, &manifest, &plan, &map)
+        check_swift(app, &manifest, &plan, &map, true)
     }
     pub(super) fn validate(session: &str, app: &Path) -> Result<()> {
         let valid = session
@@ -56,7 +56,7 @@ impl Resident {
     pub fn preflight(session: &str, app: &Path) -> Result<Option<PathBuf>> {
         Self::validate(session, app)?;
         let (manifest, plan, map) = Self::source_plan(app, admit_manifest(app)?, None)?;
-        check_swift(app, &manifest, &plan, &map)?;
+        check_swift(app, &manifest, &plan, &map, true)?;
         let (_, mut admission) = Self::admission(app, &manifest, &plan, &map, false)?;
         let names = exact_core_plan::app_sources(&plan);
         if names.is_empty() {
@@ -86,11 +86,12 @@ impl Resident {
     ) -> Result<InteractivePreview> {
         Self::validate(session, app)?;
         let manifest = read_manifest(app)?;
-        if super::keeps_secrets(app) {
+        if name.is_none() && super::keeps_secrets(app) {
             super::check_secret_owner(&manifest).map_err(Failure::check)?;
         }
         let (manifest, plan, map) = Self::source_plan(app, manifest, name)?;
-        let host = match Self::prebuilt_host(app, &manifest, &plan, &map) {
+        let app_code = name.is_none() || exact_core_plan::has_app_sources(&plan);
+        let host = match Self::prebuilt_host(app, &manifest, &plan, &map, app_code) {
             Err(error)
                 if name.is_none() && links_whole_apps() && runs_standalone(&plan, &map, app) =>
             {
@@ -111,13 +112,14 @@ impl Resident {
         manifest: &contract::Manifest,
         plan: &exact_plan::Plan,
         map: &contract::SourceMap,
+        app_code: bool,
     ) -> Result<InteractiveHost> {
         check_manifest(manifest)?;
         reject_if!(links_whole_apps() && manifest.watch()?.is_some_and(|entry| entry.syncs()) =>
             Failure::check("watch.sync needs the phone app’s WatchConnectivity delegate. Run exact dev ios from an Exact checkout on a Mac."));
         reject_if!(exact_core_plan::has_app_sources(plan) && queries::package(app, manifest).is_some() =>
             Failure::check("Live queries from rust.module.package need the app’s Rust crate. Run from an Exact checkout on a Mac."));
-        let host = match check_swift(app, manifest, plan, map) {
+        let host = match check_swift(app, manifest, plan, map, app_code) {
             Ok(()) => {
                 let (draws, admission) = Self::admission(app, manifest, plan, map, true)?;
                 admission.finish()?;
@@ -171,6 +173,11 @@ impl Resident {
                 .collect();
             Failure::Admission(findings)
         })?;
+        let manifest = if name.is_some() {
+            preview_manifest(&map)?
+        } else {
+            manifest
+        };
         Ok((manifest, plan, map))
     }
     /// Whether the app draws a canvas, and what its host cannot do.
@@ -394,7 +401,14 @@ pub(super) fn admit_manifest(app: &Path) -> Result<contract::Manifest> {
     Ok(manifest)
 }
 
-fn read_manifest(app: &Path) -> Result<contract::Manifest> {
+pub(super) fn preview_manifest(map: &contract::SourceMap) -> Result<contract::Manifest> {
+    let (manifest, _) = map
+        .admitted_manifest()
+        .ok_or("missing manifest for the selected preview")?;
+    Ok(manifest.clone())
+}
+
+pub(super) fn read_manifest(app: &Path) -> Result<contract::Manifest> {
     let manifest = contract::Manifest::read(app)?;
     if exact_apple_stamp::icons::has_alternates(&manifest.json) {
         exact_apple_stamp::icons::catalog(app, &manifest.json, false).map_err(Failure::check)?;
@@ -406,7 +420,7 @@ fn read_manifest(app: &Path) -> Result<contract::Manifest> {
 pub(super) const DRAWS_IN_RUST: &str = "The resident iOS host cannot mount the `worlds` or `surfaces` of app.json. Remove them, or build a standalone app from the root of an Exact checkout with `cargo run --locked -p exact-apple-tool -- build simulator --app PATH/app.contract core`.";
 
 /// What a host that is linked before it has seen the app cannot take from its manifest.
-fn check_manifest(manifest: &contract::Manifest) -> Result<()> {
+pub(super) fn check_manifest(manifest: &contract::Manifest) -> Result<()> {
     reject_if!(manifest.draws_in_rust() => Failure::check(DRAWS_IN_RUST));
     reject_if!(manifest.json.pointer("/host/ios/widgetBundle").is_some() =>
         Failure::check("The resident host cannot embed host.ios.widgetBundle. Run `exact build ios --sdk simulator` for a standalone app."));
@@ -451,9 +465,12 @@ pub(super) fn check_swift(
     manifest: &contract::Manifest,
     plan: &exact_plan::Plan,
     map: &contract::SourceMap,
+    app_code: bool,
 ) -> Result<()> {
     use exact_apple_stamp::plist::{bundle_id_override, sanitize_bundle_stem};
-    check_kept_secrets(app)?;
+    if app_code {
+        check_kept_secrets(app)?;
+    }
     exact_apple_stamp::clipboard_writer(plan, &manifest.json).map_err(Failure::check)?;
     let packages = plan.package_extensions();
     if manifest.json.get("protocol_handlers").is_some()
