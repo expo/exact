@@ -4,6 +4,38 @@ func macSourceRect(_ p: UnsafePointer<Double>?) -> CGRect? {
   p.map { CGRect(x: $0[0], y: $0[1], width: $0[2], height: $0[3]) }
 }
 
+/// Several open panels can share a scroller. Restore its flags after the last observer leaves.
+private final class MacRectNotifications {
+  private let frame, bounds: Bool
+  private var count = 0
+
+  private init(_ view: NSView) {
+    frame = view.postsFrameChangedNotifications
+    bounds = view.postsBoundsChangedNotifications
+    view.postsFrameChangedNotifications = true
+    view.postsBoundsChangedNotifications = true
+  }
+
+  static func enable(_ view: NSView) -> (() -> Void)? {
+    let key = unsafeBitCast(Self.self, to: UnsafeRawPointer.self)
+    let current = objc_getAssociatedObject(view, key) as? MacRectNotifications
+    guard
+      current != nil || !view.postsFrameChangedNotifications
+        || !view.postsBoundsChangedNotifications
+    else { return nil }
+    let flags = current ?? MacRectNotifications(view)
+    if current == nil { objc_setAssociatedObject(view, key, flags, .OBJC_ASSOCIATION_RETAIN) }
+    flags.count += 1
+    return { [weak view] in
+      flags.count -= 1
+      guard let view, flags.count == 0 else { return }
+      objc_setAssociatedObject(view, key, nil, .OBJC_ASSOCIATION_RETAIN)
+      view.postsFrameChangedNotifications = flags.frame
+      view.postsBoundsChangedNotifications = flags.bounds
+    }
+  }
+}
+
 /// Keep the last visible position in the window while a resize hides the source.
 private final class MacRectAnchor: NSObject {
   private weak var source: NSView?
@@ -14,35 +46,35 @@ private final class MacRectAnchor: NSObject {
 
   init?(_ host: SessionView, _ id: UInt32, _ snapshot: Snapshot, _ rect: CGRect) {
     self.rect = rect
-    if let view = host.views[id] {
-      source = view
-    } else {
-      guard let node = snapshot.node(id), snapshot.tier(node) == .nothing else { return nil }
-      let place = host.placement(id, in: snapshot)
-      source = place.parent
-      layoutFrame = place.frame
-    }
+    super.init()
+    guard refresh(host, id, snapshot) else { return nil }
   }
 
   func refresh(_ host: SessionView, _ id: UInt32, _ snapshot: Snapshot) -> Bool {
-    guard let source, source.window != nil else { return false }
-    guard layoutFrame != nil else { return host.views[id] === source }
-    let place = host.placement(id, in: snapshot)
-    layoutFrame = place.frame
-    return place.parent === source
+    guard let node = snapshot.node(id), !snapshot.inert(id) else { return false }
+    let holder: NSView
+    if let view = host.views[id] {
+      holder = view
+      layoutFrame = nil
+    } else {
+      guard snapshot.tier(node) == .nothing else { return false }
+      let place = host.placement(id, in: snapshot)
+      holder = place.parent
+      layoutFrame = place.frame
+    }
+    guard holder.window != nil else { return false }
+    if holder !== source {
+      stop()
+      source = holder
+      if moved != nil { watch() }
+    }
+    return true
   }
 
   func watch() {
     guard let source else { return }
     for view in sequence(first: source, next: \.superview) {
-      if !view.postsFrameChangedNotifications {
-        view.postsFrameChangedNotifications = true
-        restore.append { [weak view] in view?.postsFrameChangedNotifications = false }
-      }
-      if !view.postsBoundsChangedNotifications {
-        view.postsBoundsChangedNotifications = true
-        restore.append { [weak view] in view?.postsBoundsChangedNotifications = false }
-      }
+      if let reset = MacRectNotifications.enable(view) { restore.append(reset) }
       for event in [NSView.boundsDidChangeNotification, NSView.frameDidChangeNotification] {
         NotificationCenter.default.addObserver(
           self, selector: #selector(move), name: event, object: view)
@@ -50,9 +82,12 @@ private final class MacRectAnchor: NSObject {
     }
   }
 
-  deinit {
+  deinit { stop() }
+
+  private func stop() {
     NotificationCenter.default.removeObserver(self)
     for reset in restore { reset() }
+    restore.removeAll()
   }
 
   @objc private func move() { moved?() }
@@ -77,7 +112,7 @@ func applyMacSourceRect(
   guard let rect = command.sourceRect else { return false }
   let id = command.target
   let source = command.source
-  guard !snapshot.inert(source), let track = MacRectAnchor(host, source, snapshot, rect),
+  guard let track = MacRectAnchor(host, source, snapshot, rect),
     let anchor = track.visible()
   else {
     NSLog(
@@ -94,17 +129,20 @@ func applyMacSourceRect(
   }
   let panel = dialogs.nativePopovers.panel(id)
   let overlay = dialogs.openBackgroundOverlays[id]
+  var edge = macPopoverEdge(snapshot, id, source, anchor.view)
+  weak var surface = anchor.view
   if open {
-    moveMacPopover(
-      snapshot, id, source, anchor, macPopoverEdge(snapshot, id, source, anchor.view), overlay,
-      panel)
+    dialogs.retargetPopover(command)
+    moveMacPopover(snapshot, id, source, anchor, edge, overlay, panel)
   }
   track.moved = { [weak host, weak track, weak panel, weak overlay] in
     guard let next = host?.snapshot, let box = track?.visible() else { return }
-    if let panel {
-      if panel.positioningRect != box.rect { panel.positioningRect = box.rect }
-    } else if let overlay {
-      moveMacPopover(next, id, source, box, nil, overlay, nil)
+    let preferred = macPopoverEdge(next, id, source, box.view)
+    if overlay != nil || preferred != edge || surface !== box.view {
+      (surface, edge) = (box.view, preferred)
+      moveMacPopover(next, id, source, box, preferred, overlay, panel)
+    } else if let panel, panel.positioningRect != box.rect {
+      panel.positioningRect = box.rect
     }
   }
   opening.movePopover = { [weak dialogs, weak host] next in

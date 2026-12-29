@@ -1208,12 +1208,14 @@ fn popover_source_rect() {
             .to_string(),
         )
         .unwrap();
-        exercise_window(
+        let home = build_window_fixture(
             app.path(),
             &workspace_root().join(format!("target/macos-{output}")),
             "WordPopover",
             include_str!("RectWindow.swift"),
-            true,
+            WindowMode::Visible,
         );
+        run_window(&home, "WordPopover", ["--exact-background"]);
+        run_window(&home, "WordPopover", []);
     }
 }

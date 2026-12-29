@@ -749,6 +749,12 @@ final class MacDialogHost {
     }
   }
 
+  func retargetPopover(_ command: MacDialogCommand) {
+    openPopovers[command.target] = Popover(
+      dialog: command.target, generation: command.generation, invoker: command.source,
+      invokerGeneration: command.sourceGeneration)
+  }
+
   // AppKit also starts tracking when the app presents its own popover on the button.
   func statusPopover(_ id: UInt32, from invoker: Int) -> MacDialogOpening? {
     guard openPopovers[id]?.invoker == UInt32(exactly: invoker) else { return nil }

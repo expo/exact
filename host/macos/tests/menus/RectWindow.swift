@@ -14,7 +14,8 @@ extension ExactMacAppDelegate {
         _ = RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.02))
       }
     }
-    until("first frame") { host.firstFrameTime != nil && window.isVisible }
+    let background = ProcessInfo.processInfo.arguments.contains("--exact-background")
+    until("first frame") { host.firstFrameTime != nil && (background || window.isVisible) }
     let dialogs = host.dialogHostStorage as! MacDialogHost
     func id(_ name: String) -> UInt32 { host.testIds.first { $0.value == name }!.key }
     func press(_ name: String) { precondition(host.performAccessiblePress(id(name))) }
@@ -23,22 +24,38 @@ extension ExactMacAppDelegate {
     let image = host.views[page]!
     let surface = window.contentView!
     func panel() -> NSPopover? { dialogs.nativePopovers.panel(target) }
-    func check(_ view: NSView, x: CGFloat, width: CGFloat = 64) {
+    func check(_ view: NSView, x: CGFloat, width: CGFloat = 64, dialog: UInt32? = nil) {
       let y = view.isFlipped ? 32 : view.bounds.height - 50
       let expected = view.convert(CGRect(x: x, y: y, width: width, height: 18), to: surface)
-      until("expected \(expected), got \(String(describing: panel()?.positioningRect))") {
-        panel()?.positioningRect == expected
+      func actual() -> CGRect? { dialogs.nativePopovers.panel(dialog ?? target)?.positioningRect }
+      until("expected \(expected), got \(String(describing: actual()))") {
+        actual() == expected
       }
       print("Word in window", surface.convert(expected, to: nil))
     }
-    func send(_ rect: CGRect, from source: UInt32) {
+    func send(_ rect: CGRect, from source: UInt32, to dialog: UInt32? = nil) {
+      let destination = dialog ?? target
       let snapshot = host.snapshot!
       dialogs.applyDialogCommands([
         MacDialogCommand(
-          target: target, action: 4, generation: snapshot.node(target)!.generation,
+          target: destination, action: 4, generation: snapshot.node(destination)!.generation,
           source: source, sourceGeneration: snapshot.node(source)!.generation, sourceRect: rect)
       ])
     }
+    let word = CGRect(x: 20, y: 32, width: 64, height: 18)
+    let middle = word.offsetBy(dx: 240, dy: 100)
+    window.center()
+    send(middle, from: page)
+    let content = host.views[target]!
+    func inWindow(_ view: NSView, _ rect: CGRect) -> CGRect {
+      view.window!.convertToScreen(view.convert(rect, to: nil))
+    }
+    let anchor = inWindow(image, middle)
+    until("right edge") { inWindow(content, content.bounds).minX >= anchor.maxX }
+    press("flip")
+    until("left edge") { inWindow(content, content.bounds).maxX <= anchor.minX }
+    dialogs.dismissDialog(target, notifyClose: true)
+    if background { return }
     for x in [CGFloat.nan, 610] {
       send(CGRect(x: x, y: 32, width: 64, height: 18), from: page)
     }
@@ -47,6 +64,7 @@ extension ExactMacAppDelegate {
     press("open")
     check(image, x: 20)
     let first = panel()!
+    let presentations = dialogs.presentedCount
     let draft = NSTextField(string: "draft")
     first.contentViewController!.view.addSubview(draft)
     let start = image.frame.minX
@@ -59,10 +77,9 @@ extension ExactMacAppDelegate {
     press("next")
     check(image, x: 120)
     precondition(
-      panel() === first && dialogs.presentedCount == 1 && draft.window != nil
+      panel() === first && dialogs.presentedCount == presentations && draft.window != nil
         && draft.stringValue == "draft" && editorWindow.firstResponder === editor
         && draft.currentEditor() === editor)
-    let word = CGRect(x: 20, y: 32, width: 64, height: 18)
     let sidebar = id("sidebar")
     let place = host.placement(sidebar, in: host.snapshot!)
     precondition(host.views[sidebar] == nil && place.parent.isFlipped)
@@ -71,6 +88,18 @@ extension ExactMacAppDelegate {
     until("layout-only source") {
       panel()?.positioningRect == place.parent.convert(box, to: surface)
     }
+    precondition(dialogs.statusPopover(target, from: Int(sidebar)) != nil)
+    precondition(dialogs.statusPopover(target, from: Int(page)) == nil)
+    let row = id("line")
+    let original = host.views[row]
+    let holder = FlippedPage(frame: CGRect(x: 38, y: 88, width: 600, height: 250))
+    host.addSubview(holder)
+    host.views[row] = holder
+    followAppNamedBoxes(host, host.snapshot!)
+    holder.frame.origin.x += 10
+    precondition(panel() === first && first.positioningRect == holder.convert(word, to: surface))
+    host.views[row] = original
+    holder.removeFromSuperview()
     // The clipboard completion can dismiss only the opening that requested the hide.
     let pending = dialogs.stack.last!
     pending.hiding = true
@@ -90,7 +119,18 @@ extension ExactMacAppDelegate {
       host.views[page] = view
       press("toggle")
       check(view, x: 20)
+      let other = id("second")
+      send(word, from: page, to: other)
+      precondition(dialogs.nativePopovers.panel(other) != nil)
+      dialogs.dismissDialog(target, notifyClose: true)
       clip.frame.origin.x += 10
+      check(view, x: 20, dialog: other)
+      clip.scroll(to: CGPoint(x: 52, y: 0))
+      check(view, x: 52, width: 32, dialog: other)
+      dialogs.dismissDialog(other, notifyClose: true)
+      precondition(!clip.postsFrameChangedNotifications && !clip.postsBoundsChangedNotifications)
+      clip.scroll(to: .zero)
+      send(word, from: page)
       check(view, x: 20)
       clip.scroll(to: CGPoint(x: 52, y: 0))
       check(view, x: 52, width: 32)
@@ -104,5 +144,10 @@ extension ExactMacAppDelegate {
     host.views[page] = nil
     followAppNamedBoxes(host, host.snapshot!)
     until("source removed") { panel() == nil }
+    host.views[page] = image
+    send(word, from: page)
+    check(image, x: 20)
+    press("block")
+    until("inert source retired") { host.snapshot!.inert(page) && panel() == nil }
   }
 }
