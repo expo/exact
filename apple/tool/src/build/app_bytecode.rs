@@ -84,6 +84,9 @@ pub(super) fn resolve(
     };
     sources.retain(|source| !own.contains(source));
     let authored = !resident && dir.join("app.ts").is_file();
+    if authored && calls::imports_direct(dir) {
+        return Err(super::app_code::NO_DIRECT_IOS.into());
+    }
     let manifest = map.admitted_manifest().map(|(m, _)| m);
     let actor = manifest.map_or_else(Vec::new, |m| m.data_actor());
     // The account door keeps its own secrets. `exact:secrets` keeps the other names.

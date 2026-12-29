@@ -22,10 +22,24 @@ impl App for Probe {
         Self::default()
     }
 
-    fn call(self: Rc<Self>, source: &str, args: Vec<Value>, _: Vec<Table>) -> Answering {
+    fn call(self: Rc<Self>, source: &str, args: Vec<Value>, tables: Vec<Table>) -> Answering {
         let source = source.to_owned();
         Box::pin(async move {
             match (source.as_str(), &args[..]) {
+                ("sumOrders", [Value::Number(min_price)]) => {
+                    let Some(table) = tables.first() else {
+                        return Err(Error::code("E_NO_TABLE", "expected table view"));
+                    };
+                    let total = table
+                        .rows::<OrderRow, _>(|rows| {
+                            rows.iter()
+                                .filter(|row| row.active() && row.price() >= *min_price)
+                                .map(|row| row.price())
+                                .sum::<f64>()
+                        })
+                        .map_err(|_| Error::code("E_TABLE", "invalid order table"))?;
+                    Ok(Value::Number(total))
+                }
                 ("count", [_]) => {
                     self.asked.set(self.asked.get() + 1);
                     Ok(Value::Number(self.asked.get().into()))
@@ -82,7 +96,61 @@ impl App for Probe {
     }
 }
 
-exact_app::export!(Probe: count, held, release, add, put, blocks, boom, spin);
+const fn fnv_update(mut h: u64, bytes: &[u8]) -> u64 {
+    let mut i = 0;
+    while i < bytes.len() {
+        h ^= bytes[i] as u64;
+        h = h.wrapping_mul(0x0000_0100_0000_01b3);
+        i += 1;
+    }
+    h
+}
+
+const fn order_schema_id() -> u64 {
+    let mut h = 0xcbf2_9ce4_8422_2325u64;
+    h = fnv_update(h, &3u32.to_le_bytes());
+    h = fnv_update(h, &[1, 0]);
+    h = fnv_update(h, &5u32.to_le_bytes());
+    h = fnv_update(h, b"price");
+    h = fnv_update(h, &[4, 0]);
+    h = fnv_update(h, &6u32.to_le_bytes());
+    h = fnv_update(h, b"active");
+    h = fnv_update(h, &[5, 0]);
+    h = fnv_update(h, &4u32.to_le_bytes());
+    h = fnv_update(h, b"name");
+    h
+}
+
+struct OrderRow;
+impl exact_app::slab::Row for OrderRow {
+    const NAME: &'static str = "Order";
+    const SCHEMA_ID: u64 = order_schema_id();
+    const ROW_STRIDE: usize = 24;
+    const HAS_NULL_MASK: bool = false;
+    type Ref<'a> = OrderRowRef<'a>;
+    #[inline]
+    fn row<'a>(row: &'a [u8], pool: &'a [u8]) -> Self::Ref<'a> {
+        OrderRowRef { row, pool }
+    }
+}
+struct OrderRowRef<'a> {
+    row: &'a [u8],
+    pool: &'a [u8],
+}
+impl<'a> OrderRowRef<'a> {
+    fn price(&self) -> f64 {
+        exact_app::slab::read_f64(self.row, 0)
+    }
+    fn active(&self) -> bool {
+        exact_app::slab::read_bool(self.row, 8)
+    }
+    #[allow(dead_code)]
+    fn name(&self) -> &'a str {
+        exact_app::slab::read_str(self.row, self.pool, 12)
+    }
+}
+
+exact_app::export!(Probe: count, held, release, add, put, blocks, boom, spin, sumOrders);
 
 pub struct Seen(Mutex<[usize; 2]>, Condvar);
 
@@ -206,6 +274,25 @@ impl Drop for Window {
 }
 
 const NUMBER: fn(f64) -> exact_plan::Value = exact_plan::Value::Number;
+
+#[test]
+fn contract_flat_record_list_crosses_into_app_source_as_ibsl_table_view() {
+    let app = r#"type Order = { price: number, active: bool, name: string }
+
+component App:
+  state items: Order[] = [
+    Order(price=5, active=true, name="a"),
+    Order(price=15, active=true, name="b"),
+    Order(price=25, active=false, name="c"),
+    Order(price=30, active=true, name="d"),
+  ]
+  resource total = sumOrders(items, 10) as shape number
+  view:
+    text `${total}`
+"#;
+    let mut window = Window::open(app);
+    window.until("total", &NUMBER(45.));
+}
 
 #[test]
 fn a_source_that_waits_holds_no_other_source() {

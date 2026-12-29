@@ -111,8 +111,29 @@ pub(crate) fn specialize(
     resolve: &mut crate::ResolveInput,
     private: Option<&mut esm::PrivateMaps>,
 ) -> Result<Option<Input>, Box<Diagnostic>> {
+    const NO_DIRECT_WEB: &str = "Direct functions in app.rs are not supported on the web yet.";
+    if code::ts_imports_direct(app) {
+        return Err(Box::new(diagnostic::refusal(
+            diagnostic::APP_CODE,
+            NO_DIRECT_WEB,
+            "Remove exact:app and exact:table imports from app.ts or target macOS",
+        )));
+    }
     let names = source_names(compiled);
     if code::has_app_rs(app) {
+        if exact_library_build::direct::has_direct_functions(app).map_err(|why| {
+            Box::new(diagnostic::refusal(
+                diagnostic::APP_CODE,
+                why,
+                "Check exact_app::export! in app.rs",
+            ))
+        })? {
+            return Err(Box::new(diagnostic::refusal(
+                diagnostic::APP_CODE,
+                NO_DIRECT_WEB,
+                "Remove direct functions from exact_app::export! in app.rs or target macOS",
+            )));
+        }
         let _ = resolve(&app.join(exact_library_build::FILE));
         return specialize_app_code(
             compiled,

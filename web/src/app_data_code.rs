@@ -83,6 +83,24 @@ pub(crate) fn has_app_rs(app: &Path) -> bool {
     exact_library_build::file(app).is_some()
 }
 
+pub(crate) fn ts_imports_direct(app: &Path) -> bool {
+    let Ok(text) = fs::read_to_string(app.join("app.ts")) else {
+        return false;
+    };
+    let alloc = Allocator::default();
+    let parsed = OxcParser::new(&alloc, &text, SourceType::ts()).parse();
+    parsed.program.body.iter().any(|stmt| {
+        matches!(
+            stmt,
+            ast::Statement::ImportDeclaration(decl)
+                if matches!(
+                    decl.source.value.as_str(),
+                    Some("exact:app") | Some("exact:table")
+                )
+        )
+    })
+}
+
 pub(crate) fn read_and_parse_sources(app: &Path) -> Result<(Vec<u8>, Vec<String>), String> {
     let path = app.join(FILE);
     let bytes = fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;

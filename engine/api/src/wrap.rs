@@ -13,12 +13,5 @@ fn wrap_work<C, D>(mut wrap: impl FnMut(C, &str) -> D) -> impl FnMut(Work<C>) ->
 }
 
 fn wrap_call<C, D>(mut wrap: impl FnMut(C, &str) -> D) -> impl FnMut(Call<C>) -> Call<D> {
-    move |call| Call {
-        capability: wrap(call.capability, &call.target),
-        target: call.target,
-        source: call.source,
-        args: call.args,
-        #[cfg(exact_app_library)]
-        raw_args: call.raw_args,
-    }
+    move |call| call.map_capability(&mut wrap)
 }

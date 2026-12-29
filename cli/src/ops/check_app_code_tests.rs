@@ -195,3 +195,78 @@ impl App for CheckApp {
         coll.findings
     );
 }
+
+#[test]
+fn ios_android_and_web_refuse_direct_functions_with_one_sentence() {
+    let app = tempfile::tempdir().unwrap();
+    let root = app.path();
+    let write = |name: &str, text: &str| std::fs::write(root.join(name), text).unwrap();
+
+    write(
+        "app.json",
+        r#"{"app":{"id":"dev.exact.directcheck","name":"DirectCheck"}}"#,
+    );
+    write(
+        "app.contract",
+        r#"type Order = { price: number, active: bool }
+component App:
+  resource total = score() as shape number
+  view:
+    text "{total}"
+"#,
+    );
+    write(
+        "app.rs",
+        r#"use exact_app::Rows;
+use exact_types::Order;
+exact_app::export!(direct: best);
+fn best(orders: Rows<'_, Order>, min_price: f64) -> f64 {
+    let _ = (orders, min_price);
+    0.0
+}
+"#,
+    );
+    write(
+        "app.ts",
+        r#"import { best } from "exact:app";
+import { table } from "exact:table";
+export function score(): number {
+    return best(table.Order([{ price: 10, active: true }]), 5);
+}
+"#,
+    );
+
+    for (target, expected) in [
+        (
+            "ios",
+            "Direct functions in app.rs are not supported on iOS yet.",
+        ),
+        (
+            "android",
+            "Direct functions in app.rs are not supported on Android yet.",
+        ),
+        (
+            "web",
+            "Direct functions in app.rs are not supported on the web yet.",
+        ),
+    ] {
+        let out = crate::run(&["check".into(), target.into()], root);
+        assert_ne!(
+            out.exit_code, 0,
+            "exact check {target} must refuse direct functions"
+        );
+        assert!(
+            out.findings.iter().any(|f| f.message.contains(expected)),
+            "exact check {target}: expected {expected:?}, got {:?}",
+            out.findings
+        );
+    }
+
+    // macOS accepts the exact same app cleanly.
+    let mac = crate::run(&["check".into(), "macos".into()], root);
+    assert_eq!(
+        mac.exit_code, 0,
+        "exact check macos failed: {:?}",
+        mac.findings
+    );
+}

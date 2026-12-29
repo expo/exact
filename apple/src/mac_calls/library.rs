@@ -11,6 +11,7 @@ use std::sync::Arc;
 
 pub(super) struct Libraries {
     inner: SessionLibraries<Ticket>,
+    plan: Option<exact_plan::Plan>,
     /// The session's own, because the thread of the other calls can end earlier.
     _wake: Arc<Wake>,
     #[cfg(exact_app_http)]
@@ -18,15 +19,19 @@ pub(super) struct Libraries {
 }
 
 impl Libraries {
-    pub fn new(wake: &Arc<Wake>) -> Self {
+    pub fn new(wake: &Arc<Wake>, plan_bytes: &[u8]) -> Self {
         // A library's thread can outlive the session.
         let weak = Arc::downgrade(wake);
+        let plan = (!plan_bytes.is_empty())
+            .then(|| exact_plan::Plan::decode(plan_bytes).ok())
+            .flatten();
         Self {
             inner: SessionLibraries::new(move || {
                 if let Some(wake) = weak.upgrade() {
                     wake.post(false);
                 }
             }),
+            plan,
             _wake: wake.clone(),
             #[cfg(exact_app_http)]
             sender: Arc::default(),
@@ -64,7 +69,13 @@ impl Libraries {
 
     /// Asks the libraries for the calls that are theirs, and leaves the others in `calls`.
     pub fn take(&mut self, calls: &mut Batch) {
-        self.inner.take(calls, |cap| Interim::info(cap).ticket);
+        self.inner
+            .take_with_plan(self.plan.as_ref(), calls, |cap| Interim::info(cap).ticket);
+    }
+
+    #[cfg(exact_app_direct)]
+    pub fn libraries(&self) -> Vec<exact_library_session::Library> {
+        self.inner.libraries()
     }
 
     /// The answers that came since the last time, without those that the session dropped.

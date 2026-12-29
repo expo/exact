@@ -174,9 +174,26 @@ pub(crate) fn compile_mapped(
         auth: manifest.auth()?.map(|auth| auth.secret),
         headers: exact_core_plan::secret_header_names(plan),
     };
-    let bytes =
-        calls::compile_app_keeping_secrets(dir, &types, &sources, release, &env, &actor, &reserved)
-            .map_err(|error| app_refusal(dir, error))?;
+    let direct_surface = if config.app_code {
+        let inspected = app_code::direct::inspect(dir)?;
+        Some(exact_js_ts_build::direct::DirectSurface {
+            tables: inspected.tables,
+            functions: inspected.functions,
+        })
+    } else {
+        None
+    };
+    let bytes = calls::compile_app_with_direct(
+        dir,
+        &types,
+        &sources,
+        release,
+        &env,
+        &actor,
+        &reserved,
+        direct_surface.as_ref(),
+    )
+    .map_err(|error| app_refusal(dir, error))?;
     exact_apple_tool::build::admit_kept("macOS", &bytes, &reserved, &actor)
         .map_err(|why| format!("app.ts: {why}"))?;
     Ok(Provider {
