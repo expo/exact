@@ -178,6 +178,21 @@ final class TileReorderTest {
         same(List.of(0f, 56f), test.shift(TILE), "a row");
     }
 
+    /** A list scrolled by the app, with no change of the scene. */
+    private static void scrolledRows() {
+        var test = new TileReorderTest(5, false);
+        test.scene.getNodes().get(LIST).setFlags(FLAG_SCROLLS);
+        test.scene.getNodes().get(LIST).setContentHeight(900);
+        test.scene.getNodes().get(LIST).setScrollY(100);
+        Native.stepped = 2;
+        test.send(ACTION_DOWN, 20 + 80, 60 + 8 + 80);
+        same("port 20 60 340 208 100 692 900", described().get(1), "a list that scrolled before a touch");
+        test.send(ACTION_UP, 20 + 80, 60 + 8 + 80);
+        test.scene.getNodes().get(LIST).setScrollY(40);
+        test.canvas.getAccessibilityNodeProvider().performAction(HANDLE + 3, CanvasAccessibility.AX_REORDER_UP, null);
+        same("port 20 60 340 208 40 692 900", described().get(1), "a list that scrolled before a screen reader's move");
+    }
+
     private static void edge() {
         var test = new TileReorderTest(6, true);
         Native.autoscroll = new double[] {LIST, 1, 500};
@@ -212,6 +227,7 @@ final class TileReorderTest {
     static void run() {
         boxes();
         touch();
+        scrolledRows();
         long start = SystemClock.uptimeMillis();
         edge();
         SystemClock.setUptimeMillisForTest(start);
