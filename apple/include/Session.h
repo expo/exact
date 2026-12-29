@@ -210,11 +210,12 @@ typedef struct {
     bool present;
     float edges[5][4];
 } ExactLayoutRegions;
-// Request bit 8 selects the mounted view’s size classes.
+// Request bit 8 selects local size classes and bit 9 the tab accessory environment.
 uint16_t exact_session_next_view_geometry(void *, size_t *cursor, ExactContentOwnerId *);
 // The guides are the readable content's and a bar's. The arrangement is 0 outside of one. Else bit 0
 // is set, bit 1 if the pane lies in front, and bits 2 and 3 are 1 for a horizontal split, 2 for a vertical.
-// Bits 8–11 and 12–15 hold horizontal and vertical size classes (0 unspecified, 1 compact, 2 regular).
+// Bits 8–11 and 12–13 hold horizontal and vertical size classes (0 unspecified, 1 compact, 2 regular).
+// Bits 14–15 give the tab accessory environment (0 absent, 1 regular, 2 inline).
 int32_t exact_session_update_view_geometry(void *, uint64_t, ExactContentOwnerId, const ExactLayoutRegions *, const ExactSafeAreaInsets *, const ExactSafeAreaInsets *, uint16_t);
 typedef struct {
     uint32_t relation;

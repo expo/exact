@@ -9,6 +9,9 @@ private let pressDuration: CFTimeInterval = 0.12
 private let pressEaseOutTiming = CAMediaTimingFunction(name: .easeOut)
 
 @inline(__always)
+private func trackLinkPress(_: some UIControl, _: Bool) {}
+
+@inline(__always)
 private func outerShadowLayers<T: UIView>(_: T, _: UInt32) -> [CALayer] { [] }
 
 @inline(__always)
@@ -461,7 +464,10 @@ final class MotionHost: NSObject {
     self.session = session
     timelines.remove(id)
     retirePress(id, departing: false, on: session)
-    (view as? UIControl)?.removeTarget(self, action: nil, for: .allEvents)
+    if let control = view as? UIControl {
+      trackLinkPress(control, false)
+      control.removeTarget(self, action: nil, for: .allEvents)
+    }
     let paintLayer = paintLayerFor(id, on: session)
     let siblings = keyframePaint(paintLayer, session, id)
     clearPress(id, view.layer, paintLayer, on: session)
@@ -537,8 +543,9 @@ final class MotionHost: NSObject {
     }
     let control = shared ? nil : session.views[owner] as? UIControl
     let previous = pressStates[id]
-    let same = previous?.control === control
+    let same = previous?.control === control && previous?.owner == owner
     if !same, let control {
+      if owner != id { trackLinkPress(control, true) }
       control.addTarget(
         self, action: #selector(handlePressDown), for: [.touchDown, .touchDragEnter])
       control.addTarget(
@@ -578,9 +585,14 @@ final class MotionHost: NSObject {
 
   /// Stop listening to a control that no row shows any more.
   private func unhook(_ control: UIControl?) {
-    guard let control, !pressStates.values.contains(where: { $0.control === control })
-    else { return }
-    control.removeTarget(self, action: nil, for: .allEvents)
+    guard let control else { return }
+    var tracksSelf = false
+    for (id, state) in pressStates where state.control === control {
+      if state.owner != id { return }
+      tracksSelf = true
+    }
+    trackLinkPress(control, false)
+    if !tracksSelf { control.removeTarget(self, action: nil, for: .allEvents) }
   }
 
   @objc private func handlePressDown(_ control: UIControl) {
