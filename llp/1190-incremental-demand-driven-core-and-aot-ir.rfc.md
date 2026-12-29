@@ -1216,7 +1216,10 @@ Above the static step limits in LLP 1172.008.002 D1, the compiler emits
 one handler selection per used opcode or standard call. The product checks
 the wire bytes for membership before `lower_linked` resolves a body with
 that selection. The compiler, the product and the dynamic evaluator share
-the instruction reader, operand decoding and jump checks.
+the instruction reader, operand decoding and jump checks. Generate each
+opcode’s reads in wire order from its operand widths. The evaluator takes
+the raw bits of a number. The plan decoder puts its value in the separate
+number field and leaves the integer arguments zero.
 
 Dynamic lowering retains only the executable steps. The compiler collects
 their symbols separately. Both resolve the same forward jumps and reject
