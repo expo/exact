@@ -290,7 +290,7 @@ pub(super) fn build_macos(
                 Ok(step) => step,
                 Err(error) => return build_refusal(request, release, error),
             };
-        if missing_store_signing {
+        if missing_store_signing && options.provisioning_profile.is_some() {
             blockers.push(build::STORE_SIGNING.into());
         }
         let state = if blockers.is_empty() {

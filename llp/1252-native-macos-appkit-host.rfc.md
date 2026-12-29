@@ -284,7 +284,7 @@ client writes after the app stops reading.
 
 `host.macos.mcpHttp` lets the store open an
 [HTTP listener](1213.002-progressive-stdio-mcp-operation-bridge.rfc.md#local-clients-over-http)
-at the URL it names. The build requires a store and adds nothing to the app.
+at the URL it names. The build requires a store. A Mac App Store build grants the listener incoming network access without adding the MCP relay.
 Check with `cargo test -p exact-macos --lib mcp_relay`. This covers
 ordinary Mac apps. A team-signed App Sandbox build remains unverified.
 

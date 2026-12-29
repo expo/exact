@@ -354,11 +354,13 @@ exact build macos --release --profile app-store \
   --provisioning-profile Notes.provisionprofile
 ```
 
-Find the installer identity with `security find-identity -v -p basic`. The build embeds the checked profile and writes a signed `.pkg` beside the app (`result.pkg` with `--json`). Check it with `pkgutil --check-signature Notes.pkg`. Omit notarization flags and `--dmg`. Submit the package yourself with [Transporter](https://developer.apple.com/documentation/xcode/packaging-mac-software-for-distribution). We have not verified Apple’s validation or App Review with a team’s store profile.
+Find the installer identity with `security find-identity -v -p basic`. The build embeds the checked profile, verifies that the installer and app signatures belong to the same team and writes a signed `.pkg` beside the app (`result.pkg` with `--json`). Check it with `pkgutil --check-signature Notes.pkg`. Omit notarization flags and `--dmg`. Submit the package yourself with [Transporter](https://developer.apple.com/documentation/xcode/packaging-mac-software-for-distribution). We have not verified Apple’s validation or App Review with a team’s store profile.
 
 With `--release --profile app-store`, Exact turns on [App Sandbox](https://developer.apple.com/documentation/security/app-sandbox). macOS keeps the app's database and other private files in its container. A direct build's existing data stays outside that container. Plan how to transfer it before switching distribution.
 
-Exact derives outgoing and incoming network access from requests and listeners, camera and microphone access from the grants of selected providers, and access to user-selected files from file inputs, document grants and workspaces. The Apple transport for `exact:http` listens on loopback to connect to the approved address. Apps that link it need both network entitlements. The store build omits the MCP relay. Remove helper mappings, `process.run` and `delivery.json` or use `--profile direct`.
+Exact derives outgoing and incoming network access from requests and listeners, camera and microphone access from the grants of selected providers, and access to user-selected files from file inputs, document grants and workspaces. The Apple transport for `exact:http` listens on loopback to connect to the approved address. Apps that link it need both network entitlements. The store build omits the MCP relay. A store that declares `host.macos.mcpHttp` gets incoming access for its own loopback listener.
+
+Remove helper mappings, `process.run` and `delivery.json` or use `--profile direct`. A widget extension needs its own store profile. Remove `host.macos.widgetBundle` for a store build or sign the app and widget separately outside Exact.
 
 Exact refuses `host.macos.entitlements`, even without an `infoPlist` entry. Declare the capabilities your module requires and approve them in `app.json` under `grants`.
 

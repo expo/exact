@@ -79,8 +79,9 @@ pub(super) fn sandbox(
         .flatten()
         .filter_map(|g| g.as_str());
     // The Apple HTTP carrier listens on loopback to connect URLSession to the approved address.
-    let mut server = app_http(config, manifest, ibc);
-    let mut client = server
+    let http = app_http(config, manifest, ibc);
+    let mut server = http || app.pointer("/host/macos/mcpHttp").is_some();
+    let mut client = http
         || online
         || !plan.fetches.is_empty()
         || contract::needs_network_source(plan)
@@ -283,7 +284,9 @@ pub fn record_signing_plan(
     local::check_apple_client(&plan, &manifest.json, &config.bundle_id)
         .map_err(BuildError::Admission)?;
     let groups = app_groups(&manifest);
-    if let Err(error) = check_signing(options, packages.needs_profile(), account.is_some())
+    if app_store(options) && options.provisioning_profile.is_none() {
+        blockers.push(STORE_SIGNING.into());
+    } else if let Err(error) = check_signing(options, packages.needs_profile(), account.is_some())
         .and_then(|_| check_groups(&groups, options, &packages))
     {
         blockers.push(error.to_string());
@@ -357,6 +360,8 @@ pub(super) fn check_groups(
     options: &MacosBuildOptions,
     packages: &local::Packages,
 ) -> Result<(), BuildError> {
+    reject_if!(app_store(options) && packages.mac_widgets.is_some() =>
+        BuildError::Admission("A Mac App Store widget needs its own provisioning profile. Remove host.macos.widgetBundle or sign the app and widget separately outside Exact.".into()));
     let Some(first) = groups.first() else {
         return Ok(());
     };
@@ -395,11 +400,7 @@ fn identity_required(group: &str) -> BuildError {
 
 pub(super) fn verify_team(group: &str, output: &str) -> Result<(), BuildError> {
     let team = group.split_once('.').unwrap().0;
-    if output
-        .lines()
-        .find_map(|line| line.strip_prefix("TeamIdentifier="))
-        == Some(team)
-    {
+    if package::signing_team(output) == Some(team) {
         Ok(())
     } else {
         Err(identity_required(group))

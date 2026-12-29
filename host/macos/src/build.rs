@@ -1091,7 +1091,7 @@ fn build_compiled(
     let dmg = image.as_ref().map(|pkg| pkg.dmg.as_path());
     let installer = release
         .installer_identity
-        .map(|id| package::stage_installer(&product.bundle, id))
+        .map(|id| package::stage_installer(&product.bundle, id, package::checked))
         .transpose()
         .map_err(BuildError::Signing)?;
     let pack = release.export_host_pack.then_some(pack_dir.as_path());

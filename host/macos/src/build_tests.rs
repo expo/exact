@@ -1299,7 +1299,26 @@ fn store_sandbox_excludes_the_relay_and_direct_updates() {
     assert!(super::configured(app, &options).unwrap().mcp_relay);
     options.profile = Some(exact_toolchain_api::DistributionProfile::AppStore);
     options.release = true;
-    assert!(!super::configured(app, &options).unwrap().mcp_relay);
+    let config = super::configured(app, &options).unwrap();
+    assert!(!config.mcp_relay);
+    let mut manifest = contract::Manifest::read(app).unwrap();
+    let plan = contract::compile("component App:\n  view:\n    text \"Notes\"\n").unwrap();
+    for listener in [false, true] {
+        if listener {
+            manifest.json["host"]["macos"]["mcpHttp"] = "http://localhost:7391/mcp".into();
+        }
+        let mut packages = Default::default();
+        super::plan::sandbox(&mut packages, &plan, &config, &manifest, None, false);
+        assert_eq!(
+            packages
+                .entitlements
+                .contains("com.apple.security.network.server"),
+            listener
+        );
+        assert!(!packages
+            .entitlements
+            .contains("com.apple.security.network.client"));
+    }
     fs::write(app.join("delivery.json"), "{}").unwrap();
     assert!(super::configured(app, &options)
         .unwrap_err()
@@ -1311,7 +1330,7 @@ fn store_sandbox_excludes_the_relay_and_direct_updates() {
 #[test]
 fn mac_store_installer_preserves_the_sandboxed_app() {
     use super::{
-        package::{checked, installer, run_tool, sign_app, verify},
+        package::{checked, run_tool, sign_app, stage_installer, verify},
         plan,
     };
     use std::process::Command;
@@ -1346,18 +1365,18 @@ fn mac_store_installer_preserves_the_sandboxed_app() {
 
     let pkg = bundle.with_extension("pkg");
     // productbuild has no ad hoc signer. Exercise its component mode without the certificate.
-    let command = installer(&bundle, "Installer", &pkg);
-    let args = command.get_args().collect::<Vec<_>>();
-    assert_eq!(args[3], "--sign");
-    assert_eq!(args[4], "Installer");
-    assert_eq!(args[5], pkg);
-    checked(
-        Command::new(command.get_program())
-            .args(&args[..3])
-            .arg(&pkg),
-        "package fixture",
-    )
-    .unwrap();
+    let error = stage_installer(&bundle, "Installer", |cmd, op| {
+        if cmd.get_program() == "/usr/bin/productbuild" {
+            let args = cmd.get_args().collect::<Vec<_>>();
+            return checked(
+                Command::new(cmd.get_program()).args(&args[..3]).arg(&pkg),
+                op,
+            );
+        }
+        checked(cmd, op)
+    })
+    .unwrap_err();
+    assert!(error.contains("verify installer signature"), "{error}");
     let unpacked = dir.path().join("unpacked");
     checked(
         Command::new("/usr/sbin/pkgutil")
