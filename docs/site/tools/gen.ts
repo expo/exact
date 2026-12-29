@@ -47,10 +47,12 @@ const APP = join(SITE, 'app.contract');
 const SHA = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: REPO, encoding: 'utf8' }).trim();
 const lastCommits = new Map<string, string>();
 const lastCommit = (path: string): string => {
-  const known = lastCommits.get(path);
+  const normalized = path.replace(/\/+$/, '');
+  if (!normalized || normalized === '.') return SHA;
+  const known = lastCommits.get(normalized);
   if (known) return known;
-  const commit = (path && git('--literal-pathspecs', 'log', '-1', '--format=%H', 'HEAD', '--', path).trim()) || SHA;
-  lastCommits.set(path, commit);
+  const commit = git('--literal-pathspecs', 'log', '-1', '--format=%H', 'HEAD', '--', normalized).trim() || SHA;
+  lastCommits.set(normalized, commit);
   return commit;
 };
 const GITHUB_BLOB = 'https://github.com/expo/exact/blob';
