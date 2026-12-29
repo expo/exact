@@ -12,6 +12,7 @@ paths = [
   "apps/apple-list/a-rotor.contract",
   "apps/apple-list/disclosure.contract",
   "apps/apple-navigation/title-editor/app.contract",
+  "apps/apple-tabs/custom-v1.contract",
   "apps/caltrain/watch.contract",
   "apps/duo-lab/compact.contract",
   "apps/duo-lab/favorites.contract",

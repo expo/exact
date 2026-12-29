@@ -27,6 +27,7 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_bar_axis)");
     println!("cargo:rustc-check-cfg=cfg(exact_back_display)");
     println!("cargo:rustc-check-cfg=cfg(exact_tab_placement)");
+    println!("cargo:rustc-check-cfg=cfg(exact_tab_customization)");
     println!("cargo:rustc-check-cfg=cfg(exact_compact_tabs)");
     println!("cargo:rustc-check-cfg=cfg(exact_title_editor)");
     println!("cargo:rustc-check-cfg=cfg(exact_title_segments)");

@@ -12,6 +12,9 @@ use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+mod macos;
+pub use macos::{mac_build, mac_manifest, publish_mac, MAC_TARGET};
+
 #[cfg(unix)]
 mod sets;
 #[cfg(unix)]
@@ -274,7 +277,12 @@ pub fn compare_with(
     let raw = input(bootstrap)?;
     let (app, _) = DeliveryBootstrap::parse_for_launch(&raw)?;
     let linux = app.target.starts_with("linux-x86_64/");
-    if !linux && !matches!(app.target.as_str(), "ios-arm64" | "android-arm64") {
+    if !linux
+        && !matches!(
+            app.target.as_str(),
+            "ios-arm64" | "android-arm64" | MAC_TARGET
+        )
+    {
         return Err(Error::Envelope(format!(
             "unsupported update target {}",
             app.target
@@ -322,6 +330,15 @@ pub fn compare_with(
             (&new, &asset(&src, &new, "app.exact")?),
         )
         .map_err(Error::Envelope)?;
+    } else if app.target == MAC_TARGET {
+        for manifest in [&old, &new] {
+            macos::check_files(&app, manifest)?;
+            if manifest.schema.writes != app.schema_version
+                || !manifest.schema.reads(app.schema_version)
+            {
+                return Err(Error::Schema("keep the shipped Mac data schema"));
+            }
+        }
     } else {
         check_data(
             app.schema_version,

@@ -1151,6 +1151,7 @@ fn arrangement_options_apply_to_the_navigation_item_and_its_own_scrollers() {
     let root = repo_root();
     let source = root.join("apple/panes/ArrangementBar.swift");
     let host_source = root.join("apple/panes/ArrangementHost.swift");
+    let route = root.join("apple/panes/RouteBar.swift");
     let pane_source = root.join("apple/panes/ContentPane.swift");
     let clock = root.join("apple/tool/tests/navigation/FoldClock.swift");
     let probe = root.join("apple/tool/tests/navigation/ArrangementChecks.swift");
@@ -1177,6 +1178,7 @@ fn arrangement_options_apply_to_the_navigation_item_and_its_own_scrollers() {
             &source,
             &host_source,
             &pane_source,
+            &route,
             &join_path,
             &mount_path,
             &clock,
@@ -1241,6 +1243,7 @@ fn arrangement_options_apply_to_the_navigation_item_and_its_own_scrollers() {
                 &seed,
                 &host_source,
                 &pane_source,
+                &route,
                 &join_path,
                 &mount_path,
                 &clock,
@@ -1258,6 +1261,11 @@ fn arrangement_options_apply_to_the_navigation_item_and_its_own_scrollers() {
     let host_text = fs::read_to_string(&host_source).unwrap();
     let host_seed = tmp.path().join("ArrangementHost.swift");
     for (from, to, failure) in [
+        (
+            "    routeBars()\n    for (pair, settings) in bars",
+            "    for (pair, settings) in bars",
+            "route defaults lost during release",
+        ),
         (
             "joinLayout(host) { controller.view.frame = frame }",
             "controller.view.frame = frame",
@@ -1281,10 +1289,14 @@ fn arrangement_options_apply_to_the_navigation_item_and_its_own_scrollers() {
     ] {
         assert_eq!(host_text.matches(from).count() + mount.matches(from).count(), 1, "{from}");
         fs::write(&mount_path, mount.replace(from, to)).unwrap();
-        fs::write(&host_seed, host_text.replace(from, to)).unwrap();
+        let mut mutated = host_text.replace(from, to);
+        if from.contains("routeBars()") {
+            mutated = mutated.replace("    var bars:", "    routeBars()\n    var bars:");
+        }
+        fs::write(&host_seed, mutated).unwrap();
         let mutant = tmp.path().join("mutant_host");
         compile_swift(
-            &[&source, &host_seed, &pane_source, &join_path, &mount_path, &clock, &probe],
+            &[&source, &host_seed, &pane_source, &route, &join_path, &mount_path, &clock, &probe],
             &["NAVIGATION", "APPEARANCE"],
             &mutant,
         );

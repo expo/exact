@@ -193,6 +193,12 @@ pub fn before_unload(plan: &Plan) -> bool {
     exact_core_plan::native_tables::root_before_unload(plan) != Ok(false)
 }
 
+pub fn keydown(plan: &Plan) -> bool {
+    plan.handlers
+        .iter()
+        .any(|h| h.event == exact_plan::EventKind::Key)
+}
+
 /// Whether a command only changes the colours of its window, so that a window without other
 /// commands can take it.
 #[cfg(any(feature = "activities", feature = "signed-live"))]
@@ -454,6 +460,7 @@ use gestures::sheet_transitions;
 pub use gestures::*;
 
 fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Result<(), Refusals> {
+    presenter::check_geometry(p)?;
     if app.id.len() > 120
         || !app.id.contains('.')
         || app.id.split('.').any(|s| {
@@ -584,6 +591,9 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
         }
     }
     if let Some(world) = app.world {
+        if keydown(p) {
+            return Err(presenter::KEYDOWN_REFUSAL.into());
+        }
         let images = &app.images.files;
         if app.payload.is_some()
             || app.binding.is_some()
@@ -795,13 +805,23 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
         if has(PropId::NavigationKey) && !has(PropId::NavigationBack) {
             panes.extend(n.bindings.iter().map(|id| id.0));
         }
-        for prop in n
-            .bindings
-            .iter()
-            .map(|id| p.binding(id))
-            .filter(|b| b.kind == BindingKind::Prop)
-        {
+        for id in n.bindings.iter() {
+            let prop = p.binding(id);
+            if prop.kind != BindingKind::Prop {
+                continue;
+            }
             match PropId::from_wire(prop.id) {
+                Some(PropId::TabIndex) => {
+                    if kind != NodeType::View
+                        || literal(PropId::SemanticTag, "dialog")
+                        || has(PropId::Popover)
+                        || exact_core_plan::binding_literal_value(p, &prop)
+                            != Some(exact_plan::Value::Number(0.))
+                    {
+                        return Err("On Linux, put literal `tabindex=0` on an ordinary view or remove `tabindex`.".into());
+                    }
+                    checked_bindings.insert(id.0);
+                }
                 Some(PropId::Type) if kind == NodeType::Control => {
                     control = exact_core_plan::direct(p.code(prop.expr), exact_plan::Opcode::Str)
                         .map(|id| p.str(exact_plan::StrId(id)));

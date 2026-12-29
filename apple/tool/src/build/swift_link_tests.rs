@@ -1161,6 +1161,9 @@ component App:
         assert_eq!(enabled("exact_compact_tabs"), compact);
         assert_eq!(linked("tabs/SeparateTab.swift"), separate);
         assert_eq!(enabled("exact_tab_placement"), separate);
+        let custom = dynamic_core || source.contains("sidebar-adaptable customizable");
+        assert_eq!(linked("tabs/CustomizableTabs.swift"), custom);
+        assert_eq!(enabled("exact_tab_customization"), custom);
         (
             linked("tabs/TabBarHost.swift"),
             linked("tabs/InertTabs.swift"),
@@ -1172,6 +1175,8 @@ component App:
                 ),
         )
     };
+    let editable = include_str!("../../../../apps/apple-tabs/custom-v1.contract");
+    assert!(selects(editable, false).0);
     let compact = include_str!("../../../../apps/duo-lab/compact.contract");
     assert!(selects(compact, false).0);
     let favorites = include_str!("../../../../apps/duo-lab/favorites.contract");

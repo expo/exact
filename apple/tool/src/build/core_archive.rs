@@ -248,6 +248,7 @@ fn rustflags(plan: &CoreArchivePlan, linked: bool) -> Vec<&'static str> {
             (plan.bar_axis, "exact_bar_axis"),
             (plan.back_display, "exact_back_display"),
             (plan.uikit.tab_placement, "exact_tab_placement"),
+            (plan.uikit.tab_customization, "exact_tab_customization"),
             (plan.uikit.compact_tabs, "exact_compact_tabs"),
             (plan.uikit.title_editor, "exact_title_editor"),
             (plan.title_segments, "exact_title_segments"),
@@ -325,6 +326,7 @@ pub(super) fn ios_dynamic_recipe(
         (true, "exact_bar_axis"),
         (true, "exact_back_display"),
         (true, "exact_tab_placement"),
+        (true, "exact_tab_customization"),
         (true, "exact_compact_tabs"),
         (true, "exact_title_editor"),
         (true, "exact_title_segments"),
@@ -479,6 +481,7 @@ pub(super) fn core_links(out: &Path, source: &str) -> Result<String> {
 pub struct UIKitFeatures {
     pub(super) remote_tab_icons: bool,
     pub(super) tab_placement: bool,
+    pub(super) tab_customization: bool,
     pub(super) compact_tabs: bool,
     pub(super) positions: bool,
     /// A page of the app can have rows far below its port, which follow its first frame.
@@ -767,6 +770,7 @@ impl CoreArchivePlan {
     pub(super) fn select_controls(&mut self, hooks: &swift_hooks::SwiftHooks) {
         self.file_picker = hooks.file_picker;
         self.uikit.tab_placement = hooks.tab_placement;
+        self.uikit.tab_customization = hooks.tab_customization;
         self.uikit.compact_tabs = hooks.compact_tabs;
         self.mac_file_drops = hooks.file_drops;
         self.link_drags = hooks.link_moves;
