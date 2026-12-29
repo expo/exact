@@ -55,26 +55,57 @@ func isSectionLabel(_ row: ExactSceneTextStyle?) -> Bool {
   }
 }
 
+func hashSectionBreaks(_ hash: inout Hasher, _ paragraph: ExactSceneMeasureParagraph) {
+  hash.combine(paragraph.hyphens)
+  hash.combine(paragraph.overflow)
+}
+
+private func inLanguage<T>(_ attributes: T, _: ExactSceneMeasureRun, _: UnsafeBufferPointer<UInt8>)
+  -> T
+{
+  attributes
+}
+
 func sectionMetrics(
-  _ style: ExactSceneResolvedStyle, _ text: @autoclosure () -> String, _ font: CTFont,
-  _ width: Float, _ p: ExactSceneMeasureParagraph
-) -> ExactSceneMetrics? {
-  guard style.family == headline || style.family == footnote, p.strut.line_height_set == 0,
-    p.clamp == 0, style.spacing == 0, width > 0
-  else { return nil }
-  let paragraph = NSMutableParagraphStyle()
-  paragraph.lineBreakStrategy = .standard
-  let content = NSAttributedString(
-    string: text(), attributes: [.font: font, .paragraphStyle: paragraph])
-  let box = paragraphText(content, p.whitespace).boundingRect(
+  _ run: ExactSceneMeasureRun, _ text: @autoclosure () -> String,
+  _ face: @autoclosure () -> CTFont, _ offer: Float, _ p: ExactSceneMeasureParagraph,
+  _ bytes: UnsafeBufferPointer<UInt8>, _ breaks: inout CFStringTokenizer?
+) -> (metrics: ExactSceneMetrics, advance: CGFloat?)? {
+  let family = run.style.family
+  guard family == headline || family == footnote, p.strut.line_height_set == 0 else { return nil }
+  let font = face() as UIFont
+  let white = SceneKernelWhiteSpace(rawValue: p.whitespace)!
+  let (lines, mode) = paragraphSettings(p.clamp, p.overflow, p.whitespace)
+  let attrs = lineAttributes(
+    font, nil, textAlignment(p.alignment), .byWordWrapping, CGFloat(run.style.spacing),
+    p.direction == SceneKernelDirection.rtl.rawValue ? .rightToLeft : .natural,
+    hyphenate: p.hyphens == SceneKernelHyphens.auto.rawValue, section: true)
+  let words = NSAttributedString(string: text(), attributes: inLanguage(attrs, run, bytes))
+  let content = paragraphText(words, p.whitespace)
+  let paragraph = white == .prewrap ? prewrappedLayout(content) : content
+  let width = fittingWidth(
+    white == .nowrap || white == .pre ? .infinity : offer, paragraph, p.wrap, &breaks)
+  // Bound the last visible line before measuring so hidden words cannot widen a clamped title.
+  let first = font.lineHeight + max(0, font.leading)
+  let limit =
+    lines == 0
+    ? CGFloat.greatestFiniteMagnitude
+    : first + CGFloat(lines - 1) * (font.lineHeight + font.leading)
+  var options: NSStringDrawingOptions = [.usesLineFragmentOrigin, .usesFontLeading]
+  if mode == .byTruncatingTail { options.insert(.truncatesLastVisibleLine) }
+  let box = paragraph.boundingRect(
     with: CGSize(
-      width: width.isFinite ? CGFloat(width) : .greatestFiniteMagnitude,
-      height: .greatestFiniteMagnitude),
-    options: [.usesLineFragmentOrigin, .usesFontLeading], context: nil)
+      width: lines == 1 || !width.isFinite ? .greatestFiniteMagnitude : CGFloat(width),
+      height: limit),
+    options: options, context: nil)
   // TextKit includes positive leading after the last line. A table puts it only between lines.
   let scale = max(1, UITraitCollection.current.displayScale)
-  let height = Float(ceil(max(0, box.height - max(0, CTFontGetLeading(font))) * scale) / scale)
-  return ExactSceneMetrics(
-    width: layoutAdvance(box.width), height: height,
-    baseline: clampBaseline(CTFontGetAscent(font), height: height))
+  let height = max(0, min(box.height, limit) - max(0, font.leading))
+  let h = Float(ceil(height * scale) / scale)
+  let advance = layoutAdvance(box.width)
+  let metrics = ExactSceneMetrics(
+    width: offer == 0 && width.isFinite ? width : advance, height: h,
+    baseline: clampBaseline(font.ascender, height: h))
+  let fits = box.height <= first && advance <= width
+  return (metrics, fits ? CGFloat(advance) : nil)
 }

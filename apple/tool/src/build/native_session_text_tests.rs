@@ -20,10 +20,19 @@ fn only_grouped_sections_link_the_table_fonts() {
         let plan = plan(view);
         let mut sources = Vec::new();
         text_sources(&mut sources, true, true, &plan, None);
-        for files in [
-            sources,
-            host_without("").emit(&plan).unwrap().required_sources,
-        ] {
+        let embedded = host_without("").emit(&plan).unwrap();
+        if linked {
+            assert!(host_without("typography").emit(&plan).is_err());
+            assert!(embedded
+                .required_sources
+                .iter()
+                .any(|p| p.ends_with("TextSizeCategory.swift")));
+        }
+        assert_eq!(
+            embedded.required_cfgs.contains(&"exact_grouped_labels"),
+            linked
+        );
+        for files in [sources, embedded.required_sources] {
             assert_eq!(
                 files.iter().any(|p| p.ends_with("GroupedLabel.swift")),
                 linked,

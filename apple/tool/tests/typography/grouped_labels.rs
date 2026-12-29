@@ -14,7 +14,13 @@ fn grouped_labels_follow_the_system_table() {
     let hooks = source
         .find("@inline(__always) private func workerLabelText")
         .unwrap();
-    fs::write(&worker, [&source[..host], &source[hooks..]].concat()).unwrap();
+    let lines = fs::read_to_string(apple.join("worker/NormalLine.swift")).unwrap();
+    let cache = "extension WorkerCoreTextMeasurer { var cachedLabels: Int { labels.count } }";
+    fs::write(
+        &worker,
+        [&source[..host], &source[hooks..], &lines, cache].join("\n"),
+    )
+    .unwrap();
     let shared = HARNESS.split_once("@main").unwrap().0.replace(
         "func platformFont(_ id: UInt32) -> UIFont { font }",
         "func platformFont(_ id: UInt32) -> UIFont { styledFont(id, font) }",

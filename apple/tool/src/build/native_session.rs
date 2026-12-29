@@ -471,6 +471,7 @@ impl Host {
                 (hooks.accessibility_actions, "exact_accessibility_actions"),
                 (selection::access_disabled(plan), "exact_access_disabled"),
                 (hooks.text_size_limit, "exact_text_size_limit"),
+                (selection::grouped_labels(plan), "exact_grouped_labels"),
                 (hooks.vertical_input, "exact_vertical_input"),
                 (hooks.list_rotors, "exact_list_rotors"),
                 (hooks.keyboard_context, "exact_keyboard_context"),

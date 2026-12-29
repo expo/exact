@@ -328,7 +328,7 @@ impl StyleSite {
             implied |= ALIGN;
         }
         style.finish_typography(parent, kind)?;
-        #[cfg(any(exact_grouped_rows, not(exact_core_product)))]
+        #[cfg(any(exact_grouped_labels, not(exact_core_product)))]
         style.finish_section_font(kind);
         #[cfg(exact_decoration_ink)]
         style.resolve_line_inks(parent, |calculation, size| {

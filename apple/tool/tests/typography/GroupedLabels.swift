@@ -41,14 +41,18 @@ final class GroupedLabels: NSObject, UITableViewDataSource {
     }
     func compare(
       _ words: String, _ width: CGFloat, _ family: UInt32, _ size: Float,
-      _ expected: CGFloat, _ native: UILabel? = nil, height: Float? = nil
+      _ expected: CGFloat?, _ native: UILabel? = nil, height: Float? = nil,
+      clamp: UInt32 = 0, overflow: UInt32 = 0, white: SceneKernelWhiteSpace = .normal,
+      hyphens: SceneKernelHyphens = .manual, decoration: UInt32 = 0
     ) async {
       let weight: UInt32 = family == 65533 ? 400 : 600
       var style = ExactSceneResolvedStyle(size: size, weight: weight, family: family)
       if let height { (style.line_height_set, style.line_height) = (1, height) }
       let bytes = Array(words.utf8)
       let runs = [ExactSceneMeasureRun(style: style, text_count: UInt32(bytes.count))]
-      let paragraph = ExactSceneMeasureParagraph(strut: style)
+      let paragraph = ExactSceneMeasureParagraph(
+        strut: style, clamp: clamp, overflow: overflow, whitespace: white.rawValue,
+        hyphens: hyphens.rawValue)
       let main = runs.withUnsafeBufferPointer { runs in
         bytes.withUnsafeBufferPointer {
           StyledTextMeasurer.shared.measure(runs, paragraph, $0, Float(width))
@@ -61,15 +65,28 @@ final class GroupedLabels: NSObject, UITableViewDataSource {
       }.value
       view.font = .systemFont(ofSize: CGFloat(size))
       view.snapshot!.style = ExactSceneTextStyle(
-        family: family, weight: weight,
-        line_height_set: style.line_height_set, line_height: style.line_height)
+        family: family, hyphens: hyphens.rawValue, weight: weight,
+        line_height_set: style.line_height_set, line_height: style.line_height,
+        whitespace: white.rawValue, clamp: clamp, overflow: overflow, decoration: decoration)
       view.snapshot!.words = words
       view.applyLabel(label, 1)
-      let shown = label.sizeThatFits(CGSize(width: width, height: 2000))
-      label.bounds = CGRect(x: 0, y: 0, width: width, height: shown.height)
+      let offered = width == 0 || white == .pre ? CGFloat(main.width) : width
+      let shown = label.sizeThatFits(CGSize(width: offered, height: 2000))
+      let expected = expected ?? shown.height
+      if width == 0 || white == .pre || white == .nowrap {
+        check(
+          main.width == background.width && main.width > 0 && main.width.isFinite, "intrinsic width"
+        )
+      }
+      label.bounds = CGRect(x: 0, y: 0, width: offered, height: shown.height)
       print(width, words, main.height, background.height, shown.height, "expected", expected)
       for result in [CGFloat(main.height), CGFloat(background.height), shown.height] {
         check(abs(result - expected) < 0.02, "height \(result), expected \(expected)")
+      }
+      if overflow != 0 {
+        check(
+          abs(CGFloat(main.width) - shown.width) < 1 && main.width == background.width,
+          "truncated width \(main.width), \(background.width), expected \(shown.width)")
       }
       if let native {
         let (ours, system) = (lastLine(label), lastLine(native))
@@ -112,12 +129,31 @@ final class GroupedLabels: NSObject, UITableViewDataSource {
         footHeight + CGFloat(feet - 1) * (large ? 50 : 16), find(footer)!)
     }
     await compare("About", 330, 65534, size, first)
+    let count = worker.cachedLabels
+    await compare("About", 303, 65534, size, first)
+    check(worker.cachedLabels == count, "one entry for a fitting title at two widths")
+    await compare(source.heading, -0.0, 65534, size, nil)
+    await compare(source.heading, 303, 65534, size, first, clamp: 1)
+    await compare(source.heading, 170, 65534, size, first + pitch, clamp: 2)
+    await compare(
+      source.heading, 170, 65534, size, first + pitch, clamp: 2,
+      overflow: SceneKernelTextOverflow.ellipsis.rawValue)
+    await compare(source.heading, 303, 65534, size, first, white: .nowrap)
+    await compare(source.heading, -0.0, 65534, size, first, white: .nowrap)
+    await compare(source.heading + "\nMore", 303, 65534, size, first + pitch, white: .pre)
+    let longWords = "electroencephalographically electroencephalographically"
+    await compare(longWords, 140, 65534, size, nil, hyphens: .auto)
+    await compare(longWords, 140, 65534, size, nil)
+
     await compare(source.heading, 330, 65534, size, large ? 350 : 72, height: large ? 70 : 36)
     if large {
       await compare(source.heading, 330, 65534, 17, 42 + 1 / 3)
       await compare(source.footer, 330, 65533, 13, 31 + 2 / 3)
     } else {
-      view.snapshot!.style = ExactSceneTextStyle(weight: 600)
+      await compare("  " + source.footer + "  ", 303, 65533, 13, 31 + 2 / 3, decoration: 1)
+      check(abs(lastLine(label) - 81) <= 2, "attributed footer keeps the last two words")
+      view.font = .systemFont(ofSize: 17)
+      view.snapshot!.style = ExactSceneTextStyle(weight: 600, decoration: 1)
       view.applyLabel(label, 1)
       check(
         label.font == .systemFont(ofSize: 17, weight: .semibold) && label.lineBreakStrategy == [],

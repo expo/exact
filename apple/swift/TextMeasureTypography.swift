@@ -53,11 +53,17 @@ final class TextMeasurementResources {
         height = nil
       }
     #endif
-    // The lines of an editor all have the height that the font gives.
     if height == nil, runs.count == 1 {
+      let run = runs[0]
+      if let section = sectionMetrics(
+        run, measurementText(run, bytes), resolveFont(run.style), width, p, bytes, &breaks)
+      {
+        return section.metrics
+      }
+      // The lines of an editor all have the height that the font gives.
       let own = p.field != 0
       height = normalLineHeight(
-        resolveFont(runs[0].style), own ? nil : measurementText(runs[0], bytes))
+        resolveFont(run.style), own ? nil : measurementText(run, bytes))
     }
     // Keep authored line boxes fractional through layout. Rounding each paragraph
     // before stacking it would move every following baseline.
@@ -77,9 +83,6 @@ final class TextMeasurementResources {
       Int(run.text_offset) + Int(run.text_count) <= bytes.count
     {
       let font = resolveFont(run.style)
-      if let metrics = sectionMetrics(run.style, measurementText(run, bytes), font, width, p) {
-        return metrics
-      }
       var size: CGSize?
       if run.style.numeric == SceneKernelFontVariantNumeric.tabularnums.rawValue,
         MeasurementFont(run.style, bytes).usesPlainSystemFont
@@ -211,5 +214,7 @@ final class TextMeasurementResources {
 @inline(__always) private func roomRun<T>(_ run: T, _: Int) -> T { run }
 @inline(__always) private func placeRooms<T>(_ paragraph: T) -> T { paragraph }
 @inline(__always) private func sectionMetrics<T>(
-  _: T, _: @autoclosure () -> String, _: CTFont, _: Float, _: ExactSceneMeasureParagraph
-) -> ExactSceneMetrics? { nil }
+  _: T, _: @autoclosure () -> String, _: @autoclosure () -> CTFont,
+  _: Float, _: ExactSceneMeasureParagraph, _: UnsafeBufferPointer<UInt8>,
+  _: inout CFStringTokenizer?
+) -> (metrics: ExactSceneMetrics, advance: CGFloat?)? { nil }

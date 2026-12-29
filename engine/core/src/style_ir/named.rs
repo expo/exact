@@ -534,17 +534,24 @@ impl BodyFont {
 }
 
 // Only UIKit section labels use these two slots below the system title face.
-#[cfg(any(exact_grouped_rows, not(exact_core_product)))]
 const SECTION_HEADER: u16 = TITLE_FAMILY - 1;
-#[cfg(any(exact_grouped_rows, not(exact_core_product)))]
 const SECTION_FOOTER: u16 = TITLE_FAMILY - 2;
 
-#[cfg(any(exact_grouped_rows, not(exact_core_product)))]
+impl TextFace {
+    /// Only the host paragraph can reproduce the table's line breaks and baseline pitch.
+    #[inline]
+    pub fn is_section_label(self) -> bool {
+        cfg!(any(exact_grouped_labels, not(exact_core_product)))
+            && matches!(self.family, SECTION_HEADER | SECTION_FOOTER)
+    }
+}
+
+#[cfg(any(exact_grouped_labels, not(exact_core_product)))]
 impl ComputedStyle {
     pub(super) fn finish_section_font(&mut self, kind: crate::layout_seam::LayoutKind) {
         use crate::layout_seam::LayoutKind::{AbsentText, Text};
         let family = self.text.face.family;
-        if !matches!(family, SECTION_HEADER | SECTION_FOOTER) {
+        if !self.text.face.is_section_label() {
             return;
         }
         if self.written(StylePropId::FONT_SIZE)
@@ -596,7 +603,7 @@ fn start(style: &mut ComputedStyle, named: Start) -> Result<(), CoreFault> {
         style.system_line = SystemLine((ratio * size.min(cap)).to_bits());
     }
     style.inherits &= !2;
-    #[cfg(any(exact_grouped_rows, not(exact_core_product)))]
+    #[cfg(any(exact_grouped_labels, not(exact_core_product)))]
     if index == IOS_COLUMN && !style.written(StylePropId::FONT_SIZE) {
         // A grouped heading already has its weight. An authored headline still
         // takes the named style's usual line height.

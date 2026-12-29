@@ -1177,6 +1177,13 @@ fn ios_products_link_control_measurements_and_markdown_runs_independently() {
         (select, "exact_select_control"),
         (toggle, "exact_switch_control"),
         (list, "exact_grouped_rows"),
+        (
+            app(r#"list listStyle="inset-grouped":
+      section:
+        header:
+          text "Language""#),
+            "exact_grouped_labels",
+        ),
         (markdown, "exact_apple_markdown"),
         (card, "exact_swipe_toggles"),
         (

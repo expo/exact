@@ -198,6 +198,7 @@ fn rustflags(plan: &CoreArchivePlan, linked: bool) -> Vec<&'static str> {
         (plan.color_well, "exact_color_input"),
         (plan.live_options, "exact_live_options"),
         (plan.uikit.grouped_rows, "exact_grouped_rows"),
+        (plan.uikit.grouped_labels, "exact_grouped_labels"),
         (plan.uikit.section_reorder, "exact_section_reorder"),
         (
             plan.root_settings || plan.uikit.watch_state,
@@ -436,6 +437,7 @@ pub(super) fn ios_dynamic_recipe(
         (true, "exact_writing_suggestions"),
         (true, "exact_switch_control"),
         (true, "exact_grouped_rows"),
+        (true, "exact_grouped_labels"),
         (true, "exact_control_label"),
         (true, "exact_section_reorder"),
         (true, "exact_tile_reorder"),
@@ -539,6 +541,7 @@ pub struct UIKitFeatures {
     pub(super) vector_clips: bool,
     pub(super) vector_gradients: bool,
     pub(super) grouped_rows: bool,
+    pub(super) grouped_labels: bool,
     pub(super) section_reorder: bool,
     pub(super) tile_reorder: bool,
     /// Whether a list windows the rows inside its sections.
