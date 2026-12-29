@@ -119,7 +119,12 @@ pub(super) fn link_and_finalize(
     ));
     ctx.own
         .link_frameworks(ctx.canvas_product.is_some(), !reference, &mut args);
-    delivery::link(&mut args, ctx.delivery_json.is_some(), simulator)?;
+    delivery::link(
+        &mut args,
+        ctx.delivery_json.is_some(),
+        simulator,
+        ctx.own.config.uikit.update_refusals,
+    )?;
     account_origin::link(&mut args, ctx.auth.is_some(), ctx.origin, simulator)?;
     let entitlements = ctx.own.packages.ios_entitlements(
         ctx.manifest,

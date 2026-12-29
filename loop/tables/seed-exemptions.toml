@@ -99,3 +99,13 @@ reason = "The exact names run only the desktop tests that open four example apps
 file = "loop/tables/units/apple-tool-development-declarations.toml"
 check = "cargo test -p exact-apple-tool --lib -- --exact build::prebuilt::tests::the_development_app_declares_each_name_once"
 reason = "The Swift compiler is the check: it refuses a second declaration of a name in the development app. The hourly row cli-dev-ios seeds a repeated override and expects its refusal."
+
+[[exemption]]
+file = "loop/tables/units/app-library-abi.toml"
+check = "cargo test -p exact-library-abi"
+reason = "The compiler is the check: the crate only declares the types of the C header. The tests of app-library compare their layout with C."
+
+[[exemption]]
+file = "loop/tables/units/app-library-fixtures.toml"
+check = "cargo test -p exact-library-fixtures"
+reason = "The compilers are the check: the small library builds in Rust and in C, where a warning is an error. The tests of app-library call it."

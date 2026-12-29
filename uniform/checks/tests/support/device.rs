@@ -15,7 +15,7 @@ pub fn open() -> (exact_gpu_metal::MetalDevice, [ShaderKey; 2]) {
     let math = exact_gpu_manifest::MetalMathMode::Safe;
     let bake = |wgsl, layout| exact_gpu_bake::bake_metal(wgsl, layout, target, math).unwrap();
     let shaders = [bake(PAGE_WGSL, &[vertex_layout()]), bake(COPY_WGSL, &[])];
-    let mut device = exact_gpu_metal::MetalDevice::new(Capabilities::default()).unwrap();
+    let mut device = exact_gpu_metal::MetalDevice::new(Capabilities::BASE_INSTANCE).unwrap();
     let keys = shaders.each_ref().map(|shader| shader.reflection.key);
     device.register_shaders(shaders.into()).unwrap();
     (device, keys)
@@ -39,7 +39,8 @@ fn open() -> (exact_gpu_vulkan::VulkanDevice, [ShaderKey; 2]) {
         digest,
         "the shader changed; fix: write the digest on the right to uniform/checks/tests/vulkan.sha256"
     );
-    let mut device = exact_gpu_vulkan::VulkanDevice::for_readback(Capabilities::default()).unwrap();
+    let mut device =
+        exact_gpu_vulkan::VulkanDevice::for_readback(Capabilities::BASE_INSTANCE).unwrap();
     eprintln!("drawing on {}", device.name());
     device.register_manifest(&bundle).unwrap();
     (device, keys)
@@ -62,7 +63,7 @@ impl Screen {
         let (device, [key, _]) = open();
         Self {
             device,
-            renderer: Renderer::new(key, Format::Rgba8Unorm, 1),
+            renderer: Renderer::new(key, Format::Rgba8Unorm, 1).on(Capabilities::BASE_INSTANCE),
             // Above the handles that the renderer takes.
             next: 4096,
         }
@@ -146,7 +147,10 @@ impl Pages {
             self.next
         };
         let mut of = |page: &Page| {
-            let mut tiles = Tiles::new(Renderer::new(self.keys[0], Format::Rgba8Unorm, next()));
+            let mut tiles = Tiles::new(
+                Renderer::new(self.keys[0], Format::Rgba8Unorm, next())
+                    .on(Capabilities::BASE_INSTANCE),
+            );
             tiles.show(page).unwrap();
             tiles
         };
@@ -276,7 +280,9 @@ impl Window {
         let (device, [key, _]) = open();
         Self {
             device,
-            tiles: Tiles::new(Renderer::new(key, Format::Rgba8Unorm, 1)),
+            tiles: Tiles::new(
+                Renderer::new(key, Format::Rgba8Unorm, 1).on(Capabilities::BASE_INSTANCE),
+            ),
             next: 4096,
             drawn: 0,
         }

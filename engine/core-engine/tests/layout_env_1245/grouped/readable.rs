@@ -28,7 +28,7 @@ component App:
             text "Note" testId="note"
 "#;
 
-fn compiled(source: &str, target: &str) -> Plan {
+pub(super) fn compiled(source: &str, target: &str) -> Plan {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("app.contract");
     std::fs::write(&path, source).unwrap();

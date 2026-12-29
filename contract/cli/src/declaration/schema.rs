@@ -172,6 +172,15 @@ pub(super) fn read(json: &Value, digest: &str, span: Span, file: &mut File) -> R
             let wire = serde_json::from_value(export[field].clone()).map_err(|e| e.to_string())?;
             let ty = exact_module_schema::export::type_string(&wire, &enums)?;
             let slice = export["slice"].as_str().ok_or("source missing `slice`")?;
+            // The root component hears this one as an attribute.
+            if export["contract"]["kind"] == "event" {
+                let entry = json!({
+                    "event": name, "on": "root", "raised": "emit", "args": [ty],
+                    "hold": export["contract"]["hold"],
+                });
+                add(&entry, slice)?;
+                continue;
+            }
             let options = export.get("options").cloned().unwrap_or_else(|| json!({}));
             let mut descriptor = json!({"schemaWire": options, "schemaShapes":json["shapes"]});
             if group == "streams" {

@@ -987,7 +987,11 @@ fn notification_click_records_the_root_handler() {
     let turn = engine.next_turn_index();
     let package = app.plan().str(app.plan().module_events[0].package);
     let verdict = engine.module_activation(package, "notificationclick", |_, _| {
-        Some(Value::Record(["gate", "", "", "{}"].map(Value::str).into()))
+        Some(Value::Record(
+            ["", "At the gate", "{}", "gate", "", "Visitor"]
+                .map(Value::str)
+                .into(),
+        ))
     });
     assert_eq!(verdict, Verdict::Accepted);
     assert_eq!(

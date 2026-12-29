@@ -22,7 +22,7 @@ rustup target add aarch64-apple-ios-sim
 exact dev ios
 ```
 
-The first run can take several minutes to prepare the Simulator host. The terminal names each step that takes more than a few seconds, and then says how long it took. `exact dev ios` then boots a Simulator, installs the app and opens it. Saving a file outside the build leaves the app running.
+The first run can take several minutes to prepare the Simulator host. The terminal names each step that takes more than a few seconds, and then says how long it took. `exact dev ios` then boots a Simulator, installs the app and opens it. Saving a file that the iOS app does not use, such as a script or a file in a module's `macos/` folder, leaves the app running. A change in a module's shared `apple/` folder opens it again, even inside `#if os(macOS)`.
 
 In a single-window Contract app on the prebuilt host without a canvas or `app.ts`, try changing `text "Hello world"` to `text "Hello again"`. On save the new text appears in the running session. If the change needs a rebuild, the terminal tells you and the app stays on the current screen. Press `r` to relaunch or run `exact dev ios` again. Apps with multiple windows, `app.ts`, a canvas or a separate native link still relaunch on changes.
 

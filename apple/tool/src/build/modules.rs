@@ -78,6 +78,7 @@ pub use http_links::{
 };
 
 pub(crate) mod activities;
+pub mod hover_look;
 pub mod measured;
 mod page;
 mod products;

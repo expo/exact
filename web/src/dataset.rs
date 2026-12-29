@@ -293,11 +293,17 @@ fn lower_native(plan: &Plan, pairs: Vec<Entry>) -> Checked<Entry> {
             ));
             continue;
         }
-        let raw_key = key
-            .value
-            .as_ref()
-            .and_then(Value::as_str)
-            .ok_or_else(|| "native view prop needs a literal name".to_string())?;
+        let Some(key_name) = key.value else {
+            Helper::Data.require(plan);
+            fields.push(format!(
+                "...((k,v)=>{{if(v===null)return {{}};if(typeof k!=='string')throw Error('native view prop name needs text');return {{[k]:$dataValue(k,v)}}}})({},{})",
+                key.js, value.js
+            ));
+            continue;
+        };
+        let raw_key = key_name
+            .as_str()
+            .ok_or("native view prop name needs text")?;
         let quoted_key = quote(raw_key);
         match value.value {
             Some(v) => match format::text(&v) {

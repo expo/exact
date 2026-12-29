@@ -152,6 +152,8 @@ pub struct Siblings<V> {
     parts: Vec<Part<V>>,
     /// The lists whose rows this pass refreshed, by their part's path.
     refreshed: Vec<(Rc<str>, Refreshed<V>)>,
+    /// Old occurrence paths to retire, including frames that emitted no rows.
+    pub(super) retired: Vec<Rc<str>>,
     stack: Vec<Frame<V>>,
     // Empty child buffers live only for this pass, at most one per level.
     spare: Vec<Vec<Part<V>>>,
@@ -353,6 +355,7 @@ impl<V: Clone + Default> Siblings<V> {
     pub fn renew_all(&mut self) -> bool {
         self.parts.clear();
         self.refreshed.clear();
+        self.retired.clear();
         core::mem::take(&mut self.reused) != 0
     }
 
@@ -366,8 +369,8 @@ impl<V: Clone + Default> Siblings<V> {
         self.renew_all()
     }
 
-    /// Appending preserves every old index. A removal or reorder replaces
-    /// the site so even frames that emitted no rows retire.
+    /// Keep rows only before the first changed key. Moving a later row
+    /// across a retained span would change its position among the siblings.
     pub fn occurrences(&mut self, paths: &[String], items: &[V], same: fn(&V, &V) -> bool) {
         if self.disabled {
             return;
@@ -375,10 +378,28 @@ impl<V: Clone + Default> Siblings<V> {
         if let Some(frame) = self.stack.last_mut() {
             frame.flat = true;
         }
-        let matched = self.parts.len() <= paths.len()
-            && self.parts.iter().zip(paths).all(|(p, key)| &*p.path == key);
-        if !matched {
-            self.parts.clear();
+        let prefix = self
+            .parts
+            .iter()
+            .zip(paths)
+            .take_while(|(p, key)| &*p.path == key.as_str())
+            .count();
+        if prefix < self.parts.len() {
+            // Replace the whole tail as one span. On a trim include the
+            // last surviving row so there is a span to carry the old count.
+            let start = prefix.min(paths.len().saturating_sub(1));
+            if start == 0 {
+                self.parts.clear();
+            } else {
+                let mut rows = 0;
+                for part in self.parts.drain(start..) {
+                    rows += part.rows;
+                    self.retired.push(part.path);
+                }
+                let mut first = Self::part(&paths[start]);
+                first.rows = rows;
+                self.parts.push(first);
+            }
         }
         if self.parts.len() != paths.len() {
             let tail = &paths[self.parts.len()..];
@@ -619,7 +640,7 @@ pub(super) fn spans<V>(mut parts: &[Part<V>]) -> impl Iterator<Item = &Part<V>> 
 
 #[derive(Default)]
 pub(super) struct Replaced {
-    pub paths: Vec<String>,
+    pub paths: Vec<Rc<str>>,
     pub fields: Vec<SlotId>,
 }
 
@@ -629,7 +650,7 @@ impl Replaced {
         self.paths.extend(
             spans(parts)
                 .filter(|p| !p.reuse && p.below().is_empty())
-                .map(|p| String::from(&*p.path)),
+                .map(|p| p.path.clone()),
         );
     }
 

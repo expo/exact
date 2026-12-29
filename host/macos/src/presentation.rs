@@ -190,6 +190,12 @@ impl PresentedApp {
             write(crate::plist::ICON, &icns)?;
         }
         let mut config = config.clone();
+        if exact_core_plan::show_file_required(&self.plan) {
+            let reads = contract::file_commands::show_file(&self.plan, &manifest.json)?;
+            config
+                .info_keys
+                .insert("ExactShowFileReads".into(), reads.into());
+        }
         let languages = exact_apple_stamp::plist::languages(app, &manifest, &mut config.info_keys)?;
         let plist = render_plan_plist(
             &config,
