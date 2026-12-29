@@ -1,1 +1,1 @@
-function $retain(old,next){const list=Array.isArray;if(!list(old)||!list(next))return next;let n=next.length,same=old.length===n;for(let i=0;i<n;i++){if(list(next[i]))next[i]=$retain(old[i],next[i]);same&&=Object.is(old[i],next[i]);}return same?old:next;}
+function $retain(a,b){if(!Array.isArray(a)||!Array.isArray(b))return b;let n=Math.min(a.length,b.length),same=a.length===b.length;for(let i=0;i<n;i++){if(Array.isArray(b[i]))b[i]=$retain(a[i],b[i]);same&&=Object.is(a[i],b[i]);}return same?a:b;}
