@@ -33,6 +33,51 @@ fn badge_ink_tests_presence_without_structural_equality() {
 }
 
 #[test]
+fn bounded_lists_count_each_occurrence_in_utf8_bytes() {
+    let chunk = Value::str(&"é".repeat(32_768));
+    let mut list = vec![
+        Entry {
+            value: Some(chunk),
+            ..Default::default()
+        };
+        (MAX_VALUE_BYTES / 65_536) as usize
+    ];
+    assert!(bounded_list(&list));
+    list.push(known(Value::str("x")).unwrap());
+    assert!(!bounded_list(&list));
+    list[0].value = None;
+    assert!(!bounded_list(&list));
+    list[0].value = Some(Value::Option(None));
+    assert!(!bounded_list(&list));
+}
+
+#[test]
+fn joining_a_literal_list_checks_the_result_and_keeps_dynamic_list_checks() {
+    let compiled = contract::compile(
+        r#"component App:
+  state result = ""
+  action update(v: string):
+    let label = ["茶", "柿"].join(v)
+    result = [label, v].join("/")
+  view:
+    main:
+      input input=update aria-label="Separator"
+      text result
+"#,
+    )
+    .unwrap();
+    let plan = Plan::new(&compiled);
+    let scope = Scope {
+        turns: true,
+        ..Scope::default()
+    };
+    let js = crate::expr::lower(&plan, plan.actions[0].body, &scope).unwrap();
+    assert!(js.contains(r#"$checkedJoin(["茶","柿"],"#), "{js}");
+    assert_eq!(js.matches("$checkedJoin(").count(), 2, "{js}");
+    assert_eq!(js.matches("$checkedList(").count(), 1, "{js}");
+}
+
+#[test]
 fn seeded_option_matches_read_each_subject_once() {
     let compiled = contract::compile(
         r#"fn part(s: string) -> string = match s.split("/").at(0) { case some(x) => x, case none => "missing" }
@@ -95,32 +140,6 @@ for (const [s0, first, rest, count, label, picked] of [
 }}"#
     );
     crate::tests::run_js(&probe);
-}
-
-#[test]
-fn joining_a_literal_list_checks_the_result_and_keeps_dynamic_list_checks() {
-    let compiled = contract::compile(
-        r#"component App:
-  state result = ""
-  action update(v: string):
-    let label = ["茶", "柿"].join(v)
-    result = [label, v].join("/")
-  view:
-    main:
-      input input=update aria-label="Separator"
-      text result
-"#,
-    )
-    .unwrap();
-    let plan = Plan::new(&compiled);
-    let scope = Scope {
-        turns: true,
-        ..Scope::default()
-    };
-    let js = crate::expr::lower(&plan, plan.actions[0].body, &scope).unwrap();
-    assert!(js.contains(r#"$checkedJoin(["茶","柿"],"#), "{js}");
-    assert_eq!(js.matches("$checkedJoin(").count(), 2, "{js}");
-    assert_eq!(js.matches("$checkedList(").count(), 1, "{js}");
 }
 
 #[test]
