@@ -139,17 +139,12 @@ fn collection(
     if drawing.is_some() {
         return Err("Linux drawings need an ordinary Contract app.".into());
     }
-    if reminders || api::providers::clipboard(plan.plan()) {
-        if plan.account_partition().is_some() {
-            let uses = match reminders {
-                true => "scheduleLocal, cancelLocal or setAppBadge",
-                false => "the clipboard",
-            };
-            return Err(format!(
-                "Use {uses} with a device-local collection on Linux. Omit the account partition."
-            )
-            .into());
-        }
+    let account = plan.account_partition().is_some();
+    if reminders && account {
+        return Err("Use scheduleLocal, cancelLocal or setAppBadge with a device-local collection on Linux. Omit the account partition.".into());
+    }
+    let clipboard = api::providers::clipboard(plan.plan());
+    if reminders || clipboard && !account {
         let app = providers::window(map, plan.plan(), dev, release, Some(bytes))?;
         return Ok((app, plan.plan().clone()));
     }
@@ -164,7 +159,7 @@ fn collection(
             "Use app.ts without bundled bytecode or a Rust worker in a Linux collection.".into(),
         );
     }
-    if plan.account_partition().is_none() {
+    if !account {
         if !script {
             return api::origin::describe(root, bytes, dev);
         }
@@ -205,7 +200,10 @@ fn collection(
     let module = script
         .then(|| compile_script(calls::compile, map, plan.plan(), &[], release))
         .transpose()?;
-    api::account::prepare(root, bytes, config, dev, module, &streams)
+    let linked = clipboard
+        .then(|| providers::input(root, plan.plan()))
+        .transpose()?;
+    api::account::prepare(root, bytes, config, dev, module, linked, &streams)
 }
 
 pub(super) fn check_collection(
@@ -667,7 +665,7 @@ fn debian_dependencies(app: &api::App, plan: &exact_plan::Plan, camera: bool) ->
     if app.provider(plan).app_http() || secure_source {
         packages.push("ca-certificates");
     }
-    if app.provider(plan).base() == api::Provider::Account {
+    if matches!(app.payload, Some(api::Payload::Account(_))) {
         packages.extend(["libsecret-1-0", "desktop-file-utils", "libglib2.0-bin"]);
     }
     if api::live::drawing(app).is_some() {
@@ -1029,8 +1027,8 @@ fn build_inner(r: &Request) -> Result<Outcome, String> {
     if let Some(identity) = installed {
         result["host"]["delivery"] = json!(identity);
     }
-    let notice = if provider.base() == api::Provider::Account {
-        let auth = &api::account::get(&app)?.auth;
+    let notice = if let Some(api::Payload::Account(account)) = &app.payload {
+        let auth = &account.auth;
         let (callback, requires) = match auth.grant {
             api::account::Grant::Code => (Some(&auth.callback_uri), "Install the matching Debian package and select its handler for browser sign-in. Development and portable builds keep separate accounts."),
             api::account::Grant::Password => (None, "The app asks for the user name and password. Development and portable builds keep separate accounts."),

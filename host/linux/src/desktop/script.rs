@@ -248,8 +248,34 @@ impl<C: Clone> CollectionCalls<C> {
         }
     }
 
+    /// Send the calls that `engine` released, with the texts that its actions copy between them.
+    /// Only a `press` reads the clipboard or copies a text.
+    #[cfg(feature = "providers")]
+    pub(super) fn send(
+        &mut self,
+        engine: &mut exact_engine_origin::Collecting,
+        mut sent: Vec<exact_engine_api::Call<C>>,
+        press: bool,
+        kind: impl Fn(&C) -> Option<exact_engine_api::Kind> + Copy,
+    ) {
+        #[cfg(all(feature = "clipboard", feature = "clipboard-read"))]
+        for (earlier, text) in engine.take_ordered_clipboard_writes(&mut sent) {
+            self.dispatch(earlier, press, kind);
+            if press {
+                self.write_text(&text);
+            }
+        }
+        #[cfg(all(feature = "clipboard", not(feature = "clipboard-read")))]
+        engine.take_clipboard_writes(|text| {
+            if press {
+                self.write_text(text);
+            }
+        });
+        self.dispatch(sent, press, kind);
+    }
+
     #[cfg(feature = "clipboard")]
-    pub(super) fn write_text(&self, text: &str) {
+    fn write_text(&self, text: &str) {
         match &self.worker {
             Destination::Linked(services) => crate::Calls::write_text(&**services, text),
             #[cfg(feature = "script")]

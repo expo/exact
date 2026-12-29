@@ -748,12 +748,12 @@ iOS refuses `copyText` with
 `surfaces`, `worlds` or a `canvas` drawer, and macOS refuses it with a
 `collection`. On Linux, an app that uses `copyText` can have
 plain views, text fields, HTTP requests, context menus, a status item,
-`local/*` modules and `app.ts`. With `app.ts` it can have no HTTP requests or
-remote images. It can also have a device-local `collection`, but then no HTTP
-requests, remote images or `local/*` modules. `exact check linux` refuses
-`copyText` beside an account collection, Rust queries, reminders, motion,
-`openWindow`, `exactPage()`, live activities, signed updates and games.
-Without a collection it also refuses controls such as `select` or a checkbox.
+`local/*` modules, reminders and `app.ts`. With `app.ts` it can have no HTTP
+requests or remote images. It can also have a `collection`, but then no HTTP
+requests of its own, remote images or `local/*` modules. `exact check linux`
+refuses `copyText` beside Rust queries, motion, `openWindow`, live activities,
+signed updates and games. Beside reminders it also refuses controls such as
+`select` or a checkbox, and beside reminders or a collection `exactPage()`.
 
 On the web, `copyText` in a
 [`copy` action](../docs/site/pages/contract-grammar.md#clipboard) sets the

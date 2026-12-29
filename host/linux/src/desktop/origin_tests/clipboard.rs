@@ -121,24 +121,28 @@ impl Drop for Notes {
 }
 
 /// What the window sends to the clipboard.
-struct Sent(mpsc::Receiver<Notice>);
+pub(in crate::desktop) struct Sent(mpsc::Receiver<Notice>);
 
 impl Sent {
-    fn connect(calls: &mut Services) -> Self {
+    pub fn connect(calls: &mut Services) -> Self {
         let (tell, notices) = mpsc::channel();
         calls.connect(Box::new(move |notice| tell.send(notice).is_ok()));
         calls.foreground.set(true);
         Self(notices)
     }
 
-    fn text(&self) -> String {
+    pub fn text(&self) -> String {
         let Notice::Write(_, text) = self.0.recv_timeout(LIMIT).unwrap() else {
             panic!("expected a text")
         };
         text
     }
 
-    fn call(&self, operation: &str) -> Presentation {
+    pub fn none(&self) -> bool {
+        self.0.try_recv().is_err()
+    }
+
+    pub fn call(&self, operation: &str) -> Presentation {
         let Notice::Read(request) = self.0.recv_timeout(LIMIT).unwrap() else {
             panic!("expected {operation}")
         };
@@ -185,7 +189,7 @@ fn refuses_the_timer_and_reads_for_a_press(notes: &mut Notes, sent: &Sent) {
     // The timer that this press starts writes a text and reads.
     notes.press("Paste later");
     notes.wait("Refused");
-    assert!(sent.0.try_recv().is_err());
+    assert!(sent.none());
 
     notes.press("Paste");
     let held = json!({"text": "Tea at noon"});
@@ -195,7 +199,7 @@ fn refuses_the_timer_and_reads_for_a_press(notes: &mut Notes, sent: &Sent) {
 
 /// What the build makes of an app.ts whose `share` calls `writeHtml`.
 #[cfg(feature = "script")]
-const BUNDLE: &str = r#"
+pub(in crate::desktop) const BUNDLE: &str = r#"
 const pending = new Map();
 export function share(title) {
     const args = JSON.stringify({ html: `<b>${title}</b>`, text: title });
