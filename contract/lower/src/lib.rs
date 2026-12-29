@@ -185,7 +185,7 @@ pub use sites::{
 pub use states::PRESS_OPACITY_TO;
 pub use stmts::{local_effect, merge_updates, EFFECTS};
 pub use swipe_rows::expand_row_deletes;
-pub use theme::{lint_folding, native_palette, vocab as forma_vocab};
+pub use theme::{design_refusals, lint_folding, native_palette, vocab as forma_vocab};
 
 /// The base scale's names.
 pub const BASE_SCALE: [&str; 9] = theme::packages::BASE;

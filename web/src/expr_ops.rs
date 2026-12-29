@@ -26,13 +26,14 @@ impl Slots {
     }
 
     /// Ends the first arm: keeps its result and restores the branch's input.
-    fn switch(&mut self) -> Checked<()> {
+    /// Returns true when no changed slot survives the arm.
+    fn switch(&mut self) -> Checked<bool> {
         let (shared, saved) = self.branches.last_mut().ok_or("missing resource branch")?;
         let mut yes = self.values.split_off(*shared);
         yes.reverse();
         self.values.extend(saved.drain(..).rev());
         *saved = yes;
-        Ok(())
+        Ok(saved.is_empty())
     }
 
     /// Ends the second arm: the shared length and the first arm's slots after it.
@@ -83,6 +84,40 @@ impl Slots {
     }
 }
 
+/// A check at the end of an arm can initialize the result directly. When the
+/// arm uses the check in a calculation, declare its name outside the choice
+/// and keep both the assignment and the calculation on the selected path.
+fn checked_arm(
+    statements: &mut String,
+    result: &mut String,
+    prefix: usize,
+    check: std::ops::Range<usize>,
+    names: &mut String,
+) {
+    if prefix + statements.len() != check.end || check.start < prefix || check.is_empty() {
+        return;
+    }
+    let start = check.start - prefix;
+    let declaration = &statements[start..];
+    let Some((name, value)) = declaration
+        .strip_prefix("var ")
+        .and_then(|s| s.strip_suffix(';'))
+        .and_then(|s| s.split_once('='))
+    else {
+        return;
+    };
+    if name == result {
+        *result = value.to_owned();
+    } else if start == 0 {
+        names.push_str(name);
+        names.push(',');
+        *result = format!("({name}={value},{result})");
+    } else {
+        return;
+    }
+    statements.truncate(start);
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn lower_ops(
     plan: &Plan,
@@ -101,24 +136,26 @@ pub(super) fn lower_ops(
     };
     let mut stack = Slots::default();
     let mut send_key = None;
-    let mut choices: Vec<(Entry, usize, usize)> = vec![];
+    let mut choices: Vec<(Entry, usize, usize, usize)> = vec![];
     let mut statements = String::new();
     let mut callback_reads = std::collections::BTreeSet::new();
     let mut projected_record = false;
     struct Join {
         end: usize,
         callbacks: usize,
+        check: std::ops::Range<usize>,
         test: Entry,
         value: Option<Entry>,
         statements: String,
         prefix: usize,
+        used: usize,
         base: usize,
     }
+    // Positions refer to the enclosing statement buffer. Each arm takes its
+    // own final check at the split, before the next arm can reuse that space.
+    let check = std::cell::Cell::new(0..0);
     let mut joins: Vec<Join> = vec![];
     let mut found_at = None;
-    // An operand can still read a local after DropLocal. Give each emitted
-    // binding a fresh number even when the stack slot is reused.
-    let mut bindings = 0;
     // Open callbacks remember the caller's stack and the start of their statements.
     let mut callbacks: Vec<(usize, Slots, String, usize, bool)> = vec![];
     // Deciding whether a page needs transactions can itself lower a derive
@@ -136,18 +173,43 @@ pub(super) fn lower_ops(
             && !scope.alternatives
             && (scope.ordered || action)
             && ops.iter().any(|i| printer::ordered_instruction(plan, i));
-    let join_lists = ordered && ops.iter().any(printer::joins_strings);
     let counted =
         scope.inherits_steps || scope.page || action && ops.iter().any(printer::joins_lists);
-    let calls = if counted && !ordered { &[] } else { calls };
+    let mut calls = if counted && !ordered { &[] } else { calls };
     let budget = counted.then_some(scope.page);
     let mut each = scope.page;
     let defer_writes = action && analysis::defer_writes(plan, code, ops, ordered, transactional);
     let straight_stores = defer_writes && !ops.iter().any(|i| fns::target(i.op));
     let mut deferred_stores: Vec<String> = Vec::new();
-    let materialize = |name: String, value: &mut Entry, out: &mut String| {
-        out.push_str(&format!("var {name}={};", value.js));
+    // Both arms can use the same function-scoped variables. At a join reserve
+    // the larger range so later assignments cannot overwrite a captured value.
+    let next = std::cell::Cell::new(0usize);
+    // Outside ordered actions, block locals already use l0, l1 and so on.
+    let prefix = if ordered { "l" } else { "$" };
+    let temporary = || {
+        let id = next.get();
+        next.set(id + 1);
+        format!("{prefix}{id}")
+    };
+    let is_temporary = |name: &str| {
+        name.strip_prefix('l')
+            .is_some_and(|id| id.parse::<usize>().is_ok())
+    };
+    let assign = |name: &str, value: &Entry, out: &mut String| {
+        use std::fmt::Write;
+        write!(out, "var {name}={};", value.js).unwrap();
+    };
+    let save = |value: &mut Entry, out: &mut String| {
+        let name = temporary();
+        assign(&name, value, out);
         value.js = name;
+    };
+    let checked = |value: &mut Entry, out: &mut String| {
+        let start = out.len();
+        save(value, out);
+        if !scope.page && scope.budget.is_none() {
+            check.set(start..out.len());
+        }
     };
     let prove_id_text = scope.proof_kind == Some(analysis::ProofKind::IdText)
         || ops.iter().any(|i| crate::commands::dialog_command(plan, i));
@@ -163,15 +225,27 @@ pub(super) fn lower_ops(
                     .is_some_and(|j| j.end == i.pc && j.callbacks == callbacks.len())
                 {
                     let join = joins.pop().unwrap();
+                    next.set(next.get().max(join.used));
                     let base = join.base;
                     let test = join.test;
                     let condition = test.condition();
+                    let no_check = check.take();
                     let mut no_statements = statements.split_off(join.prefix);
                     let mut yes_statements = join.statements;
                     let pure = yes_statements.is_empty() && no_statements.is_empty();
                     let staged = ordered && !pure;
                     let (local_start, prior_locals) = locals.join()?;
                     let (stack_start, prior_stack) = stack.join()?;
+                    // A branch with no result and no changed outer slots owns all its
+                    // temporaries. A function lets the browser compile it on first use.
+                    let isolated = join.value.is_none() && base == 0 && prior_locals.is_empty();
+                    if action && staged && isolated {
+                        for arm in [&mut yes_statements, &mut no_statements] {
+                            if arm.len() >= 16 * 1024 && !arm.contains("const $arm=") {
+                                *arm = format!("const $arm=function(){{{arm}}};$arm();");
+                            }
+                        }
+                    }
                     for (prefix, values, saved, start) in [
                         ("l", &mut locals.values[..], prior_locals, local_start),
                         ("b", &mut stack.values[..base], prior_stack, stack_start),
@@ -181,7 +255,7 @@ pub(super) fn lower_ops(
                             staged.then(|| (&mut yes_statements, &mut no_statements, name()));
                         merge_entries(values, saved, start, &condition, arms, scope)?;
                     }
-                    let statement_branch = join.value.is_none();
+                    let mut emit_branch = staged || join.value.is_none();
                     match join.value {
                         Some(mut yes) => {
                             reject_if(stack.len() != base + 1, "resource branch result shape")?;
@@ -190,10 +264,35 @@ pub(super) fn lower_ops(
                                 + no_statements.len()
                                 + condition.printed_len();
                             scope.spend(arms + yes.js.len() + no.js.len())?;
-                            let js = if staged {
-                                let name = format!("b{}", i.pc);
-                                materialize(name.clone(), &mut yes, &mut yes_statements);
-                                materialize(name.clone(), &mut no, &mut no_statements);
+                            let js = if staged
+                                && yes.js == no.js
+                                && is_temporary(&yes.js)
+                                && (join.check.is_empty() || no_check.is_empty())
+                            {
+                                yes.js.clone()
+                            } else if staged {
+                                let name = temporary();
+                                let mut names = String::new();
+                                if condition.subject.is_none() {
+                                    for (out, result, tail) in [
+                                        (&mut yes_statements, &mut yes.js, join.check),
+                                        (&mut no_statements, &mut no.js, no_check),
+                                    ] {
+                                        checked_arm(out, result, join.prefix, tail, &mut names);
+                                    }
+                                }
+                                if yes_statements.is_empty() && no_statements.is_empty() {
+                                    let value = condition.select(&yes.js, &no.js);
+                                    statements.push_str(&format!("var {names}{name}={value};"));
+                                    emit_branch = false;
+                                } else {
+                                    if !names.is_empty() {
+                                        names.pop();
+                                        statements.push_str(&format!("var {names};"));
+                                    }
+                                    assign(&name, &yes, &mut yes_statements);
+                                    assign(&name, &no, &mut no_statements);
+                                }
                                 name
                             } else if pure {
                                 condition.select(&yes.js, &no.js)
@@ -236,10 +335,11 @@ pub(super) fn lower_ops(
                         None if stack.len() == base => (),
                         None => return Err("resource statement branch leaves a value".into()),
                     }
-                    if staged || statement_branch {
+                    if emit_branch {
                         statements.push_str(&condition.branch(&yes_statements, &no_statements));
                     }
                 } else if callbacks.last().is_some_and(|c| c.0 == i.pc) {
+                    check.take(); // A callback owns its own checks.
                     let (_, caller, call, start, filter) = callbacks.pop().unwrap();
                     let body = pop(&mut stack)?;
                     let at = locals.len() - 2;
@@ -275,12 +375,12 @@ pub(super) fn lower_ops(
             }
         };
         close_branches()?;
-        if let Some(shared) = fns::Call::at(plan, calls, i.pc) {
+        if let Some(shared) = fns::Call::at(plan, &mut calls, i.pc) {
             if let Some((mut value, refuses)) =
                 shared.print(plan, &locals, ordered, counted, &mut each, traps)?
             {
                 if refuses {
-                    materialize(format!("$v{}", i.pc), &mut value, &mut statements);
+                    save(&mut value, &mut statements);
                 }
                 stack.push(value);
                 while remaining.next_if(|(_, i)| i.pc < shared.end).is_some() {}
@@ -300,15 +400,15 @@ pub(super) fn lower_ops(
             let length =
                 crate::derive::length_input(plan, &ops[at..], callbacks.last().map(|c| c.0));
             Ok(match i.op {
-                Opcode::Str => scope
-                    .authored_data
-                    .string(plan, id, ops, at)
-                    .map(|mut value| {
+                Opcode::Str => {
+                    let text = plan.str(exact_plan::StrId(id));
+                    known(Value::str(text)).map(|mut value| {
                         if let Some(test) = scope.credential_alternatives {
-                            value.credential.literal = test(plan.str(exact_plan::StrId(id)));
+                            value.credential.literal = test(text);
                         }
                         value
-                    }),
+                    })
+                }
                 Opcode::Number => known(Value::Number(i.number)),
                 Opcode::Bool => known(Value::Bool(id != 0)),
                 Opcode::Unit => Some(entry("undefined".into(), true)),
@@ -320,8 +420,7 @@ pub(super) fn lower_ops(
                         && reused(&ops[at + 1..], locals.len())
                     {
                         if ordered {
-                            materialize(format!("l{bindings}"), &mut value, &mut statements);
-                            bindings += 1;
+                            save(&mut value, &mut statements);
                         } else {
                             let name = format!("l{}", locals.len());
                             value.binding = Some((value.js, statements.len()));
@@ -364,7 +463,7 @@ pub(super) fn lower_ops(
                     };
                     locals.branch();
                     stack.branch();
-                    choices.push((test, statements.len(), base));
+                    choices.push((test, statements.len(), base, next.get()));
                     None
                 }
                 Opcode::Unwrap => {
@@ -385,7 +484,7 @@ pub(super) fn lower_ops(
                             .checked_sub(1)
                             .is_some_and(|prior| ops[prior].op == Opcode::JumpIfNone)
                     {
-                        materialize(format!("$v{}", i.pc), &mut value, &mut statements);
+                        save(&mut value, &mut statements);
                         statements.push_str(&format!(
                             "if({}===null)throw Error('UnwrapNone');",
                             value.js
@@ -395,17 +494,26 @@ pub(super) fn lower_ops(
                 }
                 Opcode::Pop => pop(&mut stack).map(|_| None)?,
                 Opcode::Jump => {
-                    let (condition, prefix, base) = choices.pop().ok_or("resource branch")?;
+                    let (condition, prefix, base, start) =
+                        choices.pop().ok_or("resource branch")?;
                     let yes = match stack.len().checked_sub(base) {
                         Some(0) => None,
                         Some(1) => Some(pop(&mut stack)?),
                         _ => return Err("resource branch stack shape".into()),
                     };
                     let yes_statements = statements.split_off(prefix);
-                    locals.switch()?;
-                    stack.switch()?;
+                    let clean_locals = locals.switch()?;
+                    let clean_stack = stack.switch()?;
+                    let used = next.get();
+                    // Merging surviving slots compares their printed expressions.
+                    // Distinct values there need distinct names.
+                    if ordered && clean_locals && clean_stack {
+                        next.set(start);
+                    }
                     joins.push(Join {
+                        check: check.take(),
                         end: id as usize,
+                        used,
                         callbacks: callbacks.len(),
                         test: condition,
                         value: yes,
@@ -428,7 +536,7 @@ pub(super) fn lower_ops(
                         let mut count = printer::membership_count(&source.js, &selected.js, budget);
                         if counted {
                             *traps = true;
-                            materialize(format!("$v{}", i.pc), &mut count, &mut statements);
+                            save(&mut count, &mut statements);
                         }
                         remaining.nth(2);
                         // When another branch supplies a list, leave the shared
@@ -569,7 +677,7 @@ pub(super) fn lower_ops(
                     }
                     if scope.page && !value.scalar {
                         value.js = format!("pageValue({},1)", value.js);
-                        materialize(format!("$v{}", i.pc), &mut value, &mut statements);
+                        save(&mut value, &mut statements);
                     }
                     Some(Entry {
                         option: true,
@@ -607,14 +715,14 @@ pub(super) fn lower_ops(
                     });
                     if scope.page && n > 0 {
                         list.js = format!("pageValue({})", list.js);
-                        materialize(format!("$v{}", i.pc), &mut list, &mut statements);
+                        save(&mut list, &mut statements);
                     } else if ordered
                         && i.op == Opcode::List
                         && values.len() > 1
-                        && (join_lists || values.iter().any(|item| item.value.is_none()))
+                        && !printer::bounded_list(&values)
                     {
                         printer::check_list(plan, &mut list);
-                        materialize(format!("$v{}", i.pc), &mut list, &mut statements);
+                        save(&mut list, &mut statements);
                     }
                     if scope.string_choices
                         || scope.credential_alternatives.is_some()
@@ -736,7 +844,7 @@ pub(super) fn lower_ops(
                     })
                 }
                 Opcode::LoadIndex if scope.uses_route_frames(plan) => Some(entry(
-                    format!("indices[{}]", scope.route_depth(i.args[0])),
+                    format!("items[{}]", scope.frame_offset(plan, i.args[0]) + 1),
                     true,
                 )),
                 Opcode::LoadIndex => Some(entry(
@@ -766,7 +874,7 @@ pub(super) fn lower_ops(
                     let js = if (scope.flat || scope.shift > 0 || id > 0)
                         && scope.uses_route_frames(plan)
                     {
-                        format!("items[{}]", scope.route_depth(i.args[0]))
+                        format!("items[{}]", scope.frame_offset(plan, i.args[0]))
                     } else {
                         name.clone().unwrap()
                     };
@@ -866,7 +974,7 @@ pub(super) fn lower_ops(
                                 .get(at + 1)
                                 .is_some_and(|next| next.op == Opcode::StoreSlot)
                             {
-                                materialize(format!("c{}", i.pc), &mut value, &mut statements);
+                                checked(&mut value, &mut statements);
                             }
                         }
                     } else if matches!(
@@ -878,7 +986,7 @@ pub(super) fn lower_ops(
                     } else {
                         value.scalar_text = args.iter().all(|a| a.scalar_text);
                         if ordered && matches!(op, Opcode::Div | Opcode::Rem) {
-                            materialize(format!("$v{}", i.pc), &mut value, &mut statements);
+                            checked(&mut value, &mut statements);
                         }
                     }
                     Some(value)
@@ -907,7 +1015,7 @@ pub(super) fn lower_ops(
                     let mut value = entry(arithmetic_call(&form, args), true);
                     value.scalar_text = scalar_text;
                     if ordered {
-                        materialize(format!("$v{}", i.pc), &mut value, &mut statements);
+                        checked(&mut value, &mut statements);
                     }
                     Some(value)
                 }
@@ -992,10 +1100,15 @@ pub(super) fn lower_ops(
                         .is_some()
                         .then(|| alternatives::call(plan, id, &stack))
                         .flatten();
+                    let list = stack.iter().nth_back(1);
+                    let among = list
+                        .filter(|_| function == Stdlib::At)
+                        .and_then(|list| list.value.clone());
                     let short_encode = id == Stdlib::EncodeRouteSegment as u32
                         && stack.last().is_some_and(|a| a.number_text || a.bool_text);
                     let mut printed = Entry {
                         forwards,
+                        among,
                         ..call(
                             plan,
                             stack.arguments(function.arity()),
@@ -1017,7 +1130,7 @@ pub(super) fn lower_ops(
                         && printer::can_refuse(plan, i)
                         && printed.value.is_none()
                     {
-                        materialize(format!("$v{}", i.pc), &mut printed, &mut statements);
+                        checked(&mut printed, &mut statements);
                     }
                     Some(if let Some(known) = known {
                         alternatives::attach(printed, known)
@@ -1059,7 +1172,7 @@ pub(super) fn lower_ops(
                         );
                     }
                     if defer_writes {
-                        materialize(format!("$s{}", i.pc), &mut value, &mut statements);
+                        save(&mut value, &mut statements);
                         let store = format!("nav={};", value.js);
                         if straight_stores {
                             deferred_stores.push(store);
@@ -1075,7 +1188,7 @@ pub(super) fn lower_ops(
                     let slot = &plan.slots[id as usize];
                     let mut value = pop(&mut stack)?;
                     if defer_writes {
-                        materialize(format!("$s{}", i.pc), &mut value, &mut statements);
+                        save(&mut value, &mut statements);
                     }
                     let value =
                         crate::list_maximum::write(plan, slot.ty, value.js, plan.str(slot.name));
@@ -1213,14 +1326,11 @@ pub(super) fn lower_ops(
                     }
                     None
                 }
-                Opcode::NativeProps if scope.authored_data.group(ops, at) => {
-                    Some(scope.authored_data.lower_group(
-                        plan,
-                        stack.arguments(2 * id as usize),
-                        id,
-                        i.pc,
-                    )?)
-                }
+                Opcode::NativeProps if scope.authored_data.group(ops, at) => Some(
+                    scope
+                        .authored_data
+                        .lower_group(plan, stack.arguments(2 * id as usize), id)?,
+                ),
                 Opcode::NativeProps if errors.is_some() => {
                     stack.truncate(
                         stack
@@ -1300,7 +1410,7 @@ pub(super) fn lower_ops(
                     && !matches!(ops, [_, ret] if ret.op == Opcode::Return)
                     && crate::derive::read_may_refuse(plan, id)
                 {
-                    materialize(format!("$v{}", i.pc), &mut next, &mut statements);
+                    checked(&mut next, &mut statements);
                 }
                 stack.push(next);
             } else if matches!(i.op, Opcode::Str | Opcode::Number | Opcode::Bool) {

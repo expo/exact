@@ -360,6 +360,7 @@ pub fn native_hints(plan: &Plan) -> bool {
 /// The local origin archive reports scroll offsets without the native list placement table.
 pub(crate) fn uikit_native_hints(plan: &Plan, list_placement: bool) -> bool {
     shared_hints(plan, list_placement)
+        || fields::number_field(plan)
         || exact_apple_stamp::classify::url_results(plan)
         || accessibility_focus(plan)
         || exact_core_link::plan_uses_alpha_shadow(plan)
@@ -728,7 +729,8 @@ pub use fields::{
 };
 pub(crate) use fields::{
     alert_nodes, caret_color, field_completion, field_handles, field_insets, field_policy,
-    field_refuses, secure_field_text, suggestions, unsupported_keyboard_contexts, DatePickers,
+    field_refuses, number_field, secure_field_text, suggestions, unsupported_keyboard_contexts,
+    DatePickers,
 };
 
 pub(crate) fn keyboard_context(plan: &Plan) -> bool {

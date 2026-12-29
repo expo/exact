@@ -1314,7 +1314,7 @@ fn arrangement_options_apply_to_the_navigation_item_and_its_own_scrollers() {
 #[test]
 fn pad_accessory_follows_return_hint_and_one_time_code_on_reused_fields() {
     let root = repo_root();
-    let source = fs::read_to_string(root.join("apple/swift/FieldSubmit.swift")).unwrap();
+    let source = fs::read_to_string(root.join("apple/keyboard/FieldAccessory.swift")).unwrap();
     let start = source.find("  func updateFieldAccessory(").unwrap();
     let end = start + source[start..].find("\n  }").unwrap() + 4;
     let tmp = tempfile::tempdir().unwrap();
@@ -1328,18 +1328,19 @@ fn pad_accessory_follows_return_hint_and_one_time_code_on_reused_fields() {
     )
     .unwrap();
     let title = root.join("apple/swift/FieldNext.swift");
+    let sign = root.join("apple/keyboard/NumberSign.swift");
     let probe = root.join("apple/tool/tests/fields/PadAccessory.swift");
     let bin = tmp.path().join("pad-accessory");
-    compile_swift(&[&method, &title, &probe], &[], &bin);
+    compile_swift(&[&method, &title, &sign, &probe], &[], &bin);
     let Some(sim) = acquire_simulator() else {
         eprintln!("no simulator available");
         return;
     };
-    let check = |language: &str, next: &str, expected: &str| {
+    let check = |language: &str, next: &str, minus: &str, expected: &str| {
         let out = Command::new("xcrun")
             .args(["simctl", "spawn", &sim.udid])
             .arg(&bin)
-            .args(["-AppleLanguages", language, next])
+            .args(["-AppleLanguages", language, next, minus])
             .output()
             .unwrap();
         assert!(
@@ -1347,12 +1348,12 @@ fn pad_accessory_follows_return_hint_and_one_time_code_on_reused_fields() {
             "{language}: {out:?}"
         );
     };
-    check("(en)", "Next", "accessory-ok");
-    check("(fr-CA)", "Suivant", "accessory-ok");
+    check("(en)", "Next", "Minus", "accessory-ok");
+    check("(fr-CA)", "Suivant", "Moins", "accessory-ok");
     let original = fs::read_to_string(&method).unwrap();
     for (from, to, failure) in [
         (
-            "field.textContentType != .oneTimeCode, ",
+            "field.textContentType != .oneTimeCode,",
             "",
             "unexpected OTP toolbar",
         ),
@@ -1366,7 +1367,7 @@ fn pad_accessory_follows_return_hint_and_one_time_code_on_reused_fields() {
         let seeded = original.replace(from, to);
         assert_ne!(original, seeded);
         fs::write(&method, seeded).unwrap();
-        compile_swift(&[&method, &title, &probe], &[], &bin);
-        check("(fr)", "Suivant", failure);
+        compile_swift(&[&method, &title, &sign, &probe], &[], &bin);
+        check("(fr)", "Suivant", "Moins", failure);
     }
 }

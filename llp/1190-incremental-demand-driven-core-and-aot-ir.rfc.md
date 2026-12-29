@@ -232,6 +232,10 @@ wins over the name from the repeated row. The display retains its own copy.
 Display extraction reads the published row's string fields in place. It
 copies strings that the result owns while the row still holds the source.
 Heading typography requires the entire role value to equal `heading`.
+When a computed role stops naming a heading, clear its implied font
+shorthand along with its size and weight. A bare named size then takes
+the surrounding weight and leading. The shorthand flag is a Boolean
+property even in a repeated row, so it needs no CSS value parser.
 For a text node the displayed text takes precedence over an input value.
 An empty displayed string contributes no text. The retained snapshot and
 a later edit are checked by `display_text_and_roles_follow_the_published_row`.
@@ -378,6 +382,12 @@ retained child’s label zero times
 span in one walk. Across an unchanged gap, the order cursor skips
 whole subtrees by logical count, including rows of zero width
 (`skipping_a_subtree_counts_hidden_rows_and_keeps_the_remaining_length`).
+
+When a keyed list among siblings grows at the end, every old occurrence
+keeps its index. Check its item, reads and local writes as for an unchanged
+order. Appending a third counter skips the two earlier buttons and both
+labels. A press on a retained button updates its count as in a full render
+(`keyed_siblings_retain_local_writes_across_insertions_and_key_changes`).
 
 The collection directory groups sixteen consecutive parent slots so
 nearby parents share one directory entry. A group holds its first
@@ -1543,10 +1553,13 @@ An edit inside a conditional can skip the list beside the edited label.
 Each child of the selected arm keeps its own reads and row count. The arm
 adds its rows at the depth of its neighbors, and a mounted node places its
 children one level deeper. When the arm changes, retire its handlers and
-reads together. Render a match again in full when its reads change, even if
-it selects the same arm, since its bound value may differ. An edit skips at
-least 20 nodes in either arm and after a remount
-(`editing_inside_an_arm_skips_its_unchanged_rows`).
+reads together. An edit skips at least 20 nodes in either arm and after
+a remount (`editing_inside_an_arm_skips_its_unchanged_rows`).
+
+A match also keeps the value its arm binds. A different value invalidates
+all children, including buttons that read it only on a press. With the
+same value, editing a note skips the adjacent column and its three rows
+(`a_toggle_skips_the_nested_list_but_its_own_reads_still_wake_it`).
 
 During a whole render, a keyed item keeps its children independently in the
 same way. The exception is an item made only of plain leaves, or of
@@ -1863,6 +1876,12 @@ then uses the current parent display (`display_toggle_stacking`).
 A product without that pass keeps
 the rank computed from the node itself
 (`a_label_update_keeps_the_verified_rank`).
+
+When a native bar changes which header slots it covers, layout must run
+again. Validate the staged node numbers, rows and sites before changing
+coverage. Skip the stacking pass for the discarded update. With 8 or 64
+siblings, changing coverage adds the same number of comparisons to a
+z-index edit (`changing_header_coverage_ranks_only_the_settled_scene`).
 
 Reordering siblings can change isolation even when their own inputs
 stay fixed. A positioned descendant can affect the sibling after its

@@ -142,12 +142,11 @@ impl Body {
 
     /// A declared number or bool can come from an unchecked record field. Conversely,
     /// a string may already be the bounded spelling of a checked number or bool.
-    fn needs_caller_for_segment(&self, args: &[Entry]) -> bool {
-        let unchecked = args.iter().zip(&self.params).any(|(arg, kind)| {
-            matches!(kind, TypeKind::Number | TypeKind::Bool) && !arg.scalar_text
-        });
-        args.iter().any(|arg| arg.number_text || arg.bool_text)
-            || unchecked && calls_stdlib(&self.ops, Stdlib::ToString)
+    fn needs_caller_for_segment(&self, index: usize, arg: Option<&Entry>) -> bool {
+        arg.is_some_and(|a| a.number_text || a.bool_text)
+            || matches!(self.params[index], TypeKind::Number | TypeKind::Bool)
+                && !arg.is_some_and(|a| a.scalar_text)
+                && calls_stdlib(&self.ops, Stdlib::ToString)
     }
 }
 
@@ -428,10 +427,17 @@ pub(super) fn calls<'a>(plan: &'a Plan, code: Code, scope: &Scope) -> &'a [Call]
 
 impl Call {
     /// The outermost call that starts at `pc` and that the page prints as a call.
-    pub(super) fn at<'a>(plan: &Plan, calls: &'a [Self], pc: usize) -> Option<&'a Self> {
-        let first = calls.partition_point(|call| call.start < pc);
-        let mut here = calls[first..].iter().take_while(|call| call.start == pc);
-        here.find(|call| selected(plan)[call.body].is_some())
+    pub(super) fn at<'a>(plan: &Plan, calls: &mut &'a [Self], pc: usize) -> Option<&'a Self> {
+        while let Some((call, rest)) = calls.split_first() {
+            if call.start > pc {
+                break;
+            }
+            *calls = rest;
+            if call.start == pc && selected(plan)[call.body].is_some() {
+                return Some(call);
+            }
+        }
+        None
     }
 
     /// The call as script, or `None` to print its body here: every argument is known, so the
@@ -445,23 +451,32 @@ impl Call {
         each: &mut bool,
         traps: &mut bool,
     ) -> Checked<Option<(Entry, bool)>> {
-        let mut args = Vec::with_capacity(self.args.len());
-        for &(op, id) in &self.args {
-            args.push(match op {
-                Opcode::LoadLocal => locals.get(id as usize).ok_or("function argument")?.clone(),
-                _ => entry(format!("p{id}"), false),
-            });
-        }
-        if args.iter().all(|arg| arg.value.is_some())
-            || args
-                .iter()
-                .any(|arg| arg.failure || arg.needs_resource_projection)
-        {
-            return Ok(None);
-        }
+        use std::fmt::Write;
         let bodies = bodies(plan).expect("a noted call");
         let body = &bodies.all[self.body];
-        if self.interpolated_segment && body.needs_caller_for_segment(&args) {
+        let mut args = String::new();
+        let mut known = true;
+        let mut projected = false;
+        for (index, &(op, id)) in self.args.iter().enumerate() {
+            if index != 0 {
+                args.push(',');
+            }
+            let arg = if op == Opcode::LoadLocal {
+                let local = locals.get(id as usize).ok_or("function argument")?;
+                known &= local.value.is_some();
+                projected |= local.failure || local.needs_resource_projection;
+                args.push_str(&local.js);
+                Some(local)
+            } else {
+                known = false;
+                write!(args, "p{id}").unwrap();
+                None
+            };
+            if self.interpolated_segment && body.needs_caller_for_segment(index, arg) {
+                return Ok(None);
+            }
+        }
+        if known || projected {
             return Ok(None);
         }
         // The expanded body includes nested calls and all their list operations.
@@ -477,7 +492,6 @@ impl Call {
         *traps |= function.traps;
         let helpers = &plan.facts.expr_helpers;
         helpers.set(helpers.get().union(function.helpers));
-        let args = crate::resource::comma(args.iter().map(|arg| arg.js.as_str()));
         Ok(Some((
             typed(format!("{name}({}{args})", work.parameters()), body.result),
             function.refuses,
