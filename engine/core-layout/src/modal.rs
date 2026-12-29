@@ -377,7 +377,7 @@ fn box_interior(geometry: &Geometry, kind: LayoutKind) -> Option<LayoutInterior>
     if matches!(kind, LayoutKind::Text | LayoutKind::AbsentText)
         || cfg!(any(exact_native, feature = "field-insets"))
             && matches!(kind, LayoutKind::Field | LayoutKind::TextArea)
-        || cfg!(all(exact_native, exact_select_control)) && kind == LayoutKind::Select
+        || cfg!(all(exact_native, exact_select_control)) && kind.is_select()
     {
         let b = geometry.border;
         let edges = [

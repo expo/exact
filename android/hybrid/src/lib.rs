@@ -20,6 +20,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 mod activities;
 #[cfg(exact_app_http)]
 pub mod app_http;
+#[cfg(exact_app_library)]
+pub mod app_library;
 #[cfg(any(exact_app_scheme, not(exact_core_product)))]
 mod app_scheme;
 #[cfg(all(exact_native, exact_markdown_labels))]
@@ -583,8 +585,10 @@ impl Session {
             activity_sends: Vec::new(),
             #[cfg(exact_local_calls)]
             local_calls: Default::default(),
-            #[cfg(exact_app_http)]
+            #[cfg(all(exact_app_http, feature = "ibex-carrier", exact_local_calls))]
             app_http: Default::default(),
+            #[cfg(exact_app_library)]
+            app_libraries: Default::default(),
             #[cfg(all(exact_native, exact_transforms))]
             live_transforms: BTreeSet::new(),
             #[cfg(all(exact_native, exact_gradients))]

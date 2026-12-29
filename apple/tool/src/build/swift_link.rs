@@ -419,6 +419,7 @@ impl swift_hooks::SwiftHooks {
             || self.stepper
             || self.color_well
             || self.switch_control
+            || self.checkbox
             || self.file_picker
             || self.date_picker.any()
     }
@@ -481,6 +482,7 @@ pub(super) fn select_opt_in_hosts(
         tier2_text: own.is_tier2(),
         uniform: own.config.uniform,
         video,
+        reader_edges: own.config.reader_edges,
         reader: own.config.reader.then(|| Reader::select(plan)).flatten(),
         playback: own.config.playback,
         apple_backdrop: own.config.apple_backdrop,
@@ -514,6 +516,7 @@ pub(super) fn select_opt_in_hosts(
         color_well: selection::color_well(plan, canvas, reloadable),
         control_label: reloadable || selection::control_label(plan),
         switch_control: selection::switch_control(plan, canvas, reloadable),
+        checkbox: !canvas && (reloadable || exact_core_plan::needs_checkbox(plan)),
         file_drops: !canvas && (reloadable || selection::file_drops(plan)),
         file_picker: selection::file_picker(plan, canvas, reloadable),
         picked_files: own.packages.picked_files && own.packages.calls,
@@ -560,6 +563,8 @@ pub(super) fn select_opt_in_hosts(
     sources.swift(fields, "search/FieldSuggestions");
     sources.swift(hooks.date_suggestions, "calendar/DateSuggestions");
     sources.swift(hooks.suggestions, "scene/Suggestions");
+    sources.swift(hooks.checkbox, "checkbox/Checkbox");
+    sources.swift(hooks.checkbox || hooks.switch_control, "controls/Toggle");
     sources.swift(hooks.switch_control, "swift/Switch");
     sources.swift(hooks.switch_control, "controls/SwitchSurround");
     sources.swift(
@@ -593,7 +598,7 @@ pub(super) fn select_opt_in_hosts(
     sources.swift(hooks.date_picker.date_time, "swift/DateTimePicker");
     sources.swift(
         button
-            || own.config.uikit.date_metrics
+            || own.config.uikit.button_metrics
             || hooks.material
             || (hooks.radio_segments && hooks.window_tint),
         "glass/ButtonConfiguration",
@@ -660,7 +665,7 @@ pub(super) fn select_opt_in_hosts(
     sources.swift(hooks.inset_clip, "clip/InsetClip");
     sources.swift(hooks.inset_clip && hooks.button, "clip/ButtonClip");
     sources.swift(
-        hooks.text_size_limit || own.config.uikit.date_metrics || selection::grouped_labels(plan),
+        hooks.text_size_limit || own.config.uikit.button_metrics || selection::grouped_labels(plan),
         "text-size/TextSizeCategory",
     );
     sources.swift(hooks.text_size_limit, "text-size/TextSizeLimit");
@@ -716,10 +721,7 @@ pub(super) fn frame_health(
         .admit_frame_health_host(!shared_host)
         .map_err(Failure::check)?;
     Ok(if manifest.frame_health_core() {
-        concat!(
-            include_str!("../../../frame-health/UIUpdateCounts.swift"),
-            include_str!("../../../frame-health/FrameHealth.swift"),
-        )
+        include_str!("../../../frame-health/FrameHealth.swift")
     } else {
         ""
     })
@@ -756,6 +758,7 @@ pub(super) fn host_defines(
         (hooks.heading, "HEADING"),
         (hooks.button, "BUTTON"),
         (hooks.reader.is_some(), "DOCUMENT_READER"),
+        (hooks.reader_edges, "READER_EDGES"),
         (hooks.select_control, "SELECT_CONTROL"),
         (hooks.field, "FIELD"),
         (flags.field_policy, "FIELD_POLICY"),

@@ -248,6 +248,36 @@ fn a_share_that_rounds_below_its_item_keeps_that_width() {
     }
 }
 
+/// The general solver sizes equal columns without an item by their sum, the fast path one by one.
+#[test]
+fn equal_columns_beside_an_item_share_alike_in_both_solvers() {
+    for [wide, equal] in [[1.5, 1.], [3., 1.], [1.3, 1.], [1., 1.3], [1.1, 2.2]] {
+        for units in 1..200 {
+            let mut item = style(Display::Block);
+            item.size[0] = px(units as f32 / 64.);
+            let mut page = page(&[fr(wide), fr(equal), fr(equal), fr(equal)], 2000.);
+            page.2[0].2 = vec![node(item, vec![])];
+            let whole = boxes(&solve(&page, u32::MAX));
+            let general = boxes(&solve(&page, 1));
+            assert_eq!(whole, general, "{wide}fr, {equal}fr, {units}/64px");
+        }
+    }
+}
+
+/// So many equal shares lose no unit, whether they are added up one by one or together.
+#[test]
+fn many_equal_columns_are_as_wide_as_the_item_makes_them() {
+    let mut item = style(Display::Block);
+    item.size[0] = px(975. / 64.);
+    item.grid_item.placement[0] = [GridLine::Line(8), GridLine::Auto];
+    let mut page = page(&vec![fr(1.3); 31], 2000.);
+    page.2[0].2 = vec![node(item, vec![])];
+    for steps in [1, u32::MAX] {
+        let boxes = boxes(&solve(&page, steps));
+        assert_eq!(boxes[1][2], 300. + 31. * 975. / 64., "{steps}");
+    }
+}
+
 /// Items go into the columns by `order`, and each column is as wide as the items that it then has.
 /// That costs about as much as the same items in that order in the document. The boxes are
 /// Chromium's and Firefox's.

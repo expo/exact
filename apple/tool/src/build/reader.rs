@@ -212,7 +212,7 @@ pub(super) fn emit(
     swift: &mut String,
 ) {
     if let (Some(reader), Some(inputs)) = (&hooks.reader, inputs) {
-        reader.emit_uikit(inputs, header, swift);
+        reader.emit_uikit(inputs, hooks.reader_edges, header, swift);
     }
 }
 
@@ -229,6 +229,7 @@ impl Reader {
     pub(super) fn emit_uikit(
         &self,
         inputs: CapturedInputs,
+        edges: bool,
         header: &mut String,
         swift: &mut String,
     ) {
@@ -252,6 +253,13 @@ impl Reader {
   }
 "#,
         );
+        swift_sources!(swift; edges => [r#"  let edges: ExactSceneScrollPolicy? = snapshot.row(id, .scrollpolicy)
+  reader.covered = edges.map {
+    UIEdgeInsets(
+      top: CGFloat($0.content_top), left: CGFloat($0.content_left),
+      bottom: CGFloat($0.content_bottom), right: CGFloat($0.content_right))
+  } ?? .zero
+"#]);
         let resize = format!(
             "      if {prefix}webview_sizes(current, sessionID, &target, doc, width, height) {{ host.take() }}\n      return true\n"
         );

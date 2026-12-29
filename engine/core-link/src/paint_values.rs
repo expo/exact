@@ -54,6 +54,15 @@ pub(super) fn gradient(
     Some(Some(fill.into()))
 }
 
+/// Whether the native painter can bake this background without the layer
+/// reader that places stops after layout.
+pub fn single_linear_gradient(css: &str) -> bool {
+    exact_kernel_style::gradient::BackgroundImage::check(css).is_ok_and(|image| {
+        matches!(image.layers(), [g] if matches!(g.kind, GradientKind::Linear(_))
+            && !g.needs_box() && layer(g, 0).is_some())
+    })
+}
+
 /// Bake both appearances once. The host only resolves the current appearance
 /// and Core Animation interpolates the kernel's premultiplied ramp.
 fn layer(g: &exact_kernel_style::gradient::Gradient, source: u32) -> Option<LinearFill> {
@@ -746,6 +755,9 @@ fn parse_row(
         (F::SymbolEffect, RowValue::Enum("none")) => Some(PaintOp::symbol_replace(0)),
         (F::SymbolRendering, RowValue::Enum(_)) => {
             Some(PaintOp::symbol_rendering(patch.symbol_rendering as u32))
+        }
+        (F::SymbolScale, RowValue::Enum(_)) => {
+            Some(PaintOp::symbol_scale(patch.symbol_scale as u32))
         }
         (F::ObjectFit, RowValue::Enum(_)) => Some(PaintOp::fit(patch.object_fit as u32 + 1)),
         (F::Corner(i), RowValue::Dimension(d)) => match d {

@@ -75,6 +75,7 @@ fn encode(plan: &Plan, now: f64, shift: f64, ops: Vec<Op>) -> Turn {
                 rate,
                 pan,
                 looped,
+                ..
             } => {
                 let row = plan.sounds.iter().position(|row| plan.str(row.src) == src);
                 let clip = row.expect("the engine plays declared sounds") as u64;

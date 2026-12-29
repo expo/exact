@@ -954,7 +954,7 @@ fn only_a_field_with_a_list_links_suggestions() {
 #[test]
 fn date_metrics_capture_each_language_that_a_date_can_have() {
     let file = root().join("semantics/corpus/localized/texts.contract");
-    let source = "component App:\n  view:\n    column lang=\"zh-Hant-x-long-tag\":\n      text t(\"plain\")\n      input type=\"date\" aria-label=\"Day\"\n";
+    let source = "component App:\n  view:\n    column -exact-max-text-size=\"large\" lang=\"zh-Hant-x-long-tag\":\n      text t(\"plain\")\n      input type=\"date\" aria-label=\"Day\"\n";
     let app = contract::compile_path_source(&file, source).unwrap();
     let mut links = String::new();
     button_metrics::content(&app).emit(false, &mut Vec::new(), &mut String::new(), &mut links);
@@ -964,6 +964,49 @@ fn date_metrics_capture_each_language_that_a_date_can_have() {
     assert!(tags.len() > 2);
     let expected = format!("let dateLanguages = {tags:?}\n");
     assert!(links.contains(&expected), "{links}");
+    assert!(
+        links.contains("let admittedButtonLimits: [UInt32] = [4]"),
+        "{links}"
+    );
+}
+
+#[test]
+fn menus_capture_option_titles_in_each_language() {
+    let file = root().join("semantics/corpus/localized/texts.contract");
+    let source = r#"component App:
+  view:
+    select aria-label="Choice":
+      option t("plain") value="a"
+"#;
+    let plan = contract::compile_path_source(&file, source).unwrap();
+    let mut links = String::new();
+    button_metrics::content(&plan).emit(false, &mut Vec::new(), &mut String::new(), &mut links);
+    for table in &plan.locales {
+        let title = plan.localized(plan.str(table.name), "plain").unwrap();
+        assert!(links.contains(title), "missing {title} in {links}");
+    }
+}
+
+#[test]
+fn only_limits_above_measured_controls_get_snapshots() {
+    let plan = contract::compile(
+        r#"component App:
+  view:
+    column:
+      text "Aside" -exact-max-text-size="small"
+      input type="date" aria-label="Day"
+      input type="checkbox" aria-label="Done"
+      select aria-label="Choice":
+        option "Alpha"
+"#,
+    )
+    .unwrap();
+    let mut links = String::new();
+    button_metrics::content(&plan).emit(false, &mut Vec::new(), &mut String::new(), &mut links);
+    assert!(
+        links.contains("typealias SessionButtonSnapshot = FormMetrics"),
+        "{links}"
+    );
 }
 
 #[test]
@@ -1002,7 +1045,8 @@ fn date_picker_selects_the_scene_reader_only_in_products_that_present_dates() {
         let mut own = Selected::of(&BuildAction::LinkOwn(Own::Core));
         own.select_app_providers(&app, &serde_json::Value::Null, true).unwrap();
         assert_eq!(own.config.uikit.date_metrics, day, "{element}");
-        assert_eq!(own.config.uikit.button_metrics, day, "{element}");
+        let popup = element.starts_with("select");
+        assert_eq!(own.config.uikit.button_metrics, day || popup, "{element}");
         if day {
             let mut links = String::new();
             button_metrics::content(&app).emit(false, &mut sources, &mut String::new(), &mut links);
@@ -1022,7 +1066,7 @@ fn date_picker_selects_the_scene_reader_only_in_products_that_present_dates() {
         for (file, linked) in [
             ("DatePicker.swift", day),
             ("DateMetrics.swift", day),
-            ("TextSizeCategory.swift", day),
+            ("TextSizeCategory.swift", day || popup),
             ("MultipleDates.swift", multiple),
             ("PickerButton.swift", button),
             ("TimePicker.swift", time || date_time),
@@ -1232,6 +1276,7 @@ fn ios_products_link_control_measurements_and_markdown_runs_independently() {
         ("rust-native", "inputs"),
         &Selected::of(&BuildAction::LinkOwn(Own::DynamicCore)),
     );
+    assert!(dev.iter().any(|arg| arg.contains("exact_checkbox_control")));
     for (_, flag) in cases {
         assert!(
             dev.iter().any(|arg| arg.contains(flag)),
