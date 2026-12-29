@@ -797,6 +797,10 @@ impl SelectedPlan {
         CapturedInputs::session_prefix(self.captured, self.worker_engine)
     }
 
+    pub(crate) fn search_tokens(&self) -> bool {
+        self.archive_plan.search_tokens && self.field && self.native_hints
+    }
+
     pub(crate) fn has_window_registry(&self) -> bool {
         self.nav_chrome || self.material || self.router || self.multi_window || self.workspace
     }

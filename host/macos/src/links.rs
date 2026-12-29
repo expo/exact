@@ -1169,7 +1169,7 @@ fn emit_field_and_tier2_links(selected: &SelectedPlan, swift: &mut String) {
   }
 "#,
         recipient("  if hints?.multiple == 1 { return SceneRecipientField.mount(id, in: host) }\n"),
-        optional(selected.archive_plan.search_tokens, r#"  if let scene = host.snapshot, let node = scene.node(id), scene.tokenOwner(id) != nil {
+        optional(selected.search_tokens(), r#"  if let scene = host.snapshot, let node = scene.node(id), scene.tokenOwner(id) != nil {
     return (MacTokenSearch(host, node), false)
   }
 "#),
@@ -1181,7 +1181,7 @@ func matchesMacFieldView(_ view: NSView, multiline: Bool, hints: MacFieldHints?)
   if multiline"#, vertical, r#" { return view is SceneTextAreaScroll }
 "#,
         recipient("  if hints?.multiple == 1 { return view is SceneRecipientField }\n"),
-        optional(selected.archive_plan.search_tokens, "  if view is MacTokenSearch { return true }\n"),
+        optional(selected.search_tokens(), "  if view is MacTokenSearch { return true }\n"),
         r#"  return hints?.secure == 1 ? (view is SceneSecureTextField) : (view is SceneTextField)
 }
 @MainActor func configureMacFieldView(
@@ -1221,7 +1221,7 @@ func matchesMacFieldView(_ view: NSView, multiline: Bool, hints: MacFieldHints?)
     field.applyPlaceholder(hints?.placeholder ?? "", colour: phColor, dark: dark)
     (field as? SceneTextField)?.fieldHints = hints
 "#,
-        optional(selected.archive_plan.search_tokens, r#"    if let search = field as? MacTokenSearch {
+        optional(selected.search_tokens(), r#"    if let search = field as? MacTokenSearch {
       search.fieldHints = hints
       search.applyTokens(snapshot)
     }

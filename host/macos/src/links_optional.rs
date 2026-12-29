@@ -963,7 +963,7 @@ fn emit_chrome_material_and_scope_links(selected: &SelectedPlan, swift: &mut Str
         else "@inline(__always) var macSegmentFlag: UInt32 { 0 }\n\
              @inline(__always) func macToolbarSegments(_: SessionView, _: Snapshot, _: NSObject, _: [Any]) -> [NSToolbarItem] { [] }\n");
     let search = selected.header_search && selected.nav_chrome && selected.native_hints;
-    let tokens = selected.archive_plan.search_tokens && selected.field && selected.native_hints;
+    let tokens = selected.search_tokens();
     swift_sources!(swift; search || tokens => [include_str!("../swift/ToolbarSearch.swift")]);
     swift_sources!(swift; tokens => [
         &include_str!("../../../apple/scene/SearchFilters.swift").replace("SceneState.checked", "macFormCheckedMask"),

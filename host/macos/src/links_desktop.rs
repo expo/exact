@@ -129,7 +129,8 @@ fn emit_cancel_responders(selected: &SelectedPlan, swift: &mut String) {
     writeln!(swift, "let macEscapeAction: UInt32 = {mask}").unwrap();
     swift.push_str(include_str!("../swift/SystemActions.swift"));
     let forms = selected.form_controls && selected.native_hints;
-    let search = selected.header_search && selected.nav_chrome && selected.native_hints;
+    let search = selected.search_tokens()
+        || (selected.header_search && selected.nav_chrome && selected.native_hints);
     let dates = forms && selected.archive_plan.date_picker;
     let files = forms && selected.archive_plan.file_picker;
     for (enabled, class) in [

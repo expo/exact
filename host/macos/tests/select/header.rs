@@ -215,3 +215,42 @@ fn macos_links_search_tokens_only_for_a_paired_multiple_select() {
         assert_eq!(swift.contains("class MacTokenSearch:"), tokens);
     }
 }
+
+#[test]
+fn inline_tokens_offer_cancel_without_a_toolbar() {
+    let selected = inline_tokens();
+    assert!(selected.native_hints && !selected.header_search);
+    let swift = emit_links(&selected).1;
+    assert!(swift.contains("class MacTokenSearch:"));
+    assert!(swift.contains("extension MacHeaderSearchCell {"));
+    assert!(swift.contains("extension MacHeaderSearch {"));
+}
+
+#[test]
+fn tokens_without_native_hints_have_no_field_hooks() {
+    let mut selected = inline_tokens();
+    selected.native_hints = false;
+    let swift = emit_links(&selected).1;
+    assert!(!swift.contains("MacTokenSearch") && !swift.contains("tokenOwner("));
+}
+
+fn inline_tokens() -> exact_macos::build::SelectedPlan {
+    let config = MacosAppConfig::defaults_for("Study");
+    let plan = contract::compile(
+        r#"component App:
+  state query = ""
+  action cancel:
+    query = ""
+  action filters(ids: string[]):
+    query = ids.join(",")
+  view:
+    column:
+      input id="q" type="search" value=query aria-label="Search"
+      select multiple change=filters aria-controls="q" toolbarPlacement="search":
+        option "Study" value="deck" selected=true
+      button "Cancel" press=cancel -exact-accessibility-action="escape"
+"#,
+    )
+    .unwrap();
+    select_for_plan(&plan, &config, true)
+}
