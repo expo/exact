@@ -669,8 +669,14 @@ pub(in crate::desktop) fn alone(
         report(info);
         std::process::exit(1);
     }));
-    glib::MainContext::default().spawn_local(hand);
+    let finished = Rc::new(Cell::new(false));
+    let end = finished.clone();
+    glib::MainContext::default().spawn_local(async move {
+        hand.await;
+        end.set(true);
+    });
     run(format!("Menus-{}", std::process::id())).unwrap();
+    assert!(finished.get(), "the window closed before the test ended");
 }
 
 /// Notes that the app's Rust crate returns. The answer for the second page waits for the test.
