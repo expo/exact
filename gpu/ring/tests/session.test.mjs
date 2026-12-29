@@ -33,6 +33,7 @@ const seeds = {
   resize: ['!Number.isInteger(width)||!Number.isInteger(height)||width<=0||height<=0', '!width||!height'],
   pending: ['||this.#replies.length', ''],
   destroy: ['entry.value?.destroy?.();entry.value=null', 'entry.value=null'],
+  earlyDepth: ["replace(/@\\s*early_depth_test\\s*\\(\\s*\\w+\\s*\\)/g,'')", "replace('@early_depth_test(force)','')"],
   transient: ['globalThis.GPUTextureUsage', '{...globalThis.GPUTextureUsage,TRANSIENT_ATTACHMENT:32}'],
   transientMapping: ['usage:textureUsage(d.usage,globalThis.GPUTextureUsage)', 'usage:textureUsage(d.usage,globalThis.GPUTextureUsage)&~32', 'transient'],
   abandon: ['abandon();throw e;', 'throw e;', 'publish'],
@@ -133,6 +134,13 @@ const reasons = replies => replies.map(r => r.body.reason ?? r.body.refusal?.rea
 const canvas = () => ({ width: 4, height: 4, getContext: () => ({ configure() {}, unconfigure() {} }) });
 const checks = {
   ...uploadChecks({ RingDevice, testAccess }),
+  async earlyDepth() {
+    const g = gpu(), d = new RingDevice(g.raw);
+    const source = '@fragment @early_depth_test(force)\nfn a() {}\n@ early_depth_test ( less_equal ) @fragment fn b() {}';
+    d.submit_bytes(1n, shade([{ ...shadingCommands[0], source: { offset: 0, length: source.length } }], source));
+    await settle(d);
+    assert.deepEqual(g.calls, [{ code: '@fragment \nfn a() {}\n @fragment fn b() {}' }]);
+  },
   async warmup() {
     const g = gpu(), d = new RingDevice(g.raw);
     const next = () => new Promise(resolve => setTimeout(resolve, 5));

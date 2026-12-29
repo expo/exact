@@ -521,3 +521,22 @@ fn zero_size_buffer_binding_is_refused_before_commit() {
         assert!(device.resources.buffers.is_empty());
     }
 }
+
+#[test]
+fn a_device_without_early_depth_tests_compiles_the_shader_at_the_same_offsets() {
+    use crate::execute::without_early_depth;
+    let source = "// early_depth_test(force)\n@fragment @early_depth_test(force) fn a() {}\n@ early_depth_test\n( less_equal ) @fragment fn b() {}\nfn early_depth_test(x: f32) {}";
+    let out = without_early_depth(source);
+    assert_eq!(out.len(), source.len());
+    assert_eq!(
+        out,
+        source
+            .replace("@early_depth_test(force)", &" ".repeat(24))
+            .replace(
+                "@ early_depth_test\n( less_equal )",
+                &format!("{}\n{}", " ".repeat(18), " ".repeat(14))
+            )
+    );
+    let plain = "@fragment fn a() {}";
+    assert!(matches!(without_early_depth(plain), std::borrow::Cow::Borrowed(p) if p == plain));
+}
