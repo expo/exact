@@ -22,7 +22,7 @@
     else { return nil }
     return row
   }
-  turnMacUniform(host, over: id, row != nil)
+  turnMacUniform(host, over: id, row != nil, (row?.flags ?? 0) & 2 != 0)
   let ground = macosIsUniform ? nil : row
   let colour = ground.map { packedCGColor(macViewIsDark(view) ? $0.bg_dark : $0.bg_light) }
   let box = view as? SceneBoxView

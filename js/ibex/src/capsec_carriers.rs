@@ -29,12 +29,13 @@ use url::Url;
 const MAX_REDIRECT_HOPS: usize = 10;
 
 /// Only the transport can set the authority, framing and connection fields.
-const TRANSPORT_HEADERS: [&str; 9] = [
+const TRANSPORT_HEADERS: [&str; 10] = [
     "connection",
     "content-length",
     "expect",
     "host",
     "keep-alive",
+    "proxy-connection",
     "te",
     "trailer",
     "transfer-encoding",
@@ -560,6 +561,12 @@ impl ExactHttpCarrier {
                 {
                     current_method = HttpMethod::Get;
                     current_body.clear();
+                    // They describe the body that is gone (RFC 9110 §15.4).
+                    current_headers.retain(|(name, _)| {
+                        !["type", "encoding", "language", "location"]
+                            .iter()
+                            .any(|rest| name.eq_ignore_ascii_case(&format!("content-{rest}")))
+                    });
                     if let Some(file) = current_file.take() {
                         file.progress.begin(0);
                     }

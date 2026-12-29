@@ -267,6 +267,7 @@ impl Selected {
         self.config.timer_delays = crate::selection::timer_delays(plan, self.config.any_expression);
         self.config.destructive_button = exact_core_link::plan_uses_destructive_button(plan);
         self.config.button_hints = selection::control_hints(plan);
+        self.config.uikit.pointer_titles = selection::pointer_titles(plan);
         self.config.access_options = exact_core_plan::access_options(plan);
         self.config.uikit.list_rotors = exact_core_plan::list_rotors(plan);
         self.config.accessibility_actions = exact_core_plan::accessibility_actions(plan);

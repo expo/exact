@@ -273,6 +273,7 @@ selection_flags! {
         vertical_input: true [hint] from exact_core_link::plan_uses_vertical_input(plan),
         field_length: true from selection::field_length(plan),
         field_graphemes: true from selection::field_graphemes(plan),
+        editor_find: true from exact_core_plan::native_tables::editor_find(plan),
         range_frames: true from exact_core_plan::uses_range_frame(plan),
         page_scroll: true from exact_core_link::plan_uses_page_scroll(plan),
         scroll_metrics: true from exact_core_plan::uses_scroll_metrics(plan),
@@ -352,6 +353,8 @@ selection_flags! {
         interest: true [input] from selection::native_property(plan, &[PropId::Interestfor]),
         show_picker: true from exact_core_plan::uses_show_picker(plan),
         file_picker: true from selection::native(plan, "File"),
+        file_folders: true from exact_core_plan::folder_input(plan),
+        file_photos: true from exact_core_plan::photo_inputs(plan),
         file_cancel: true [hint] from exact_core_plan::file_inputs(plan)
             .any(|id| exact_core_plan::handles(plan, &plan.node(id), Cancel)),
         file_error: true [hint] from exact_core_plan::file_inputs(plan)
@@ -369,7 +372,7 @@ selection_flags! {
         color_well: true from exact_core_plan::needs_color_well(plan),
         control_label: true [shown] from selection::control_label(plan),
         select_control: true from exact_core_link::plan_uses_select(plan),
-        search_tokens: false,
+        search_tokens: true from exact_core_plan::search_tokens(plan),
         live_options: true from exact_core_plan::select_mounts(plan).next().is_some(),
         switch_control: true from exact_core_plan::needs_switch(plan),
         system_spacing: true from exact_core_plan::needs_system_spacing(plan),
@@ -691,6 +694,7 @@ selection_flags! {
             || exact_core_plan::native_tables::listeners(plan, Panrelease)
                 .any(|(_, node)| presentation::may_recognize_pan(plan, &node)),
         wheel: true from handles(plan, &[Wheel]),
+        changes_swipes: false => "changesSwipes" derived(base.swipes && presentation::changes_swipes(plan)),
         swipe_cues: false derived(base.swipes && presentation::trackpad_swipe_cues(plan)),
         history_swipe: true from handles(plan, &[Historyswipe]),
         mouse_press: true [input] => "macMouseValues" derived(base.archive_plan.list_selection || plan.reads_mouse_record()),
@@ -796,6 +800,10 @@ impl SelectedPlan {
 
     pub(crate) fn session_prefix(&self) -> &'static str {
         CapturedInputs::session_prefix(self.captured, self.worker_engine)
+    }
+
+    pub(crate) fn search_tokens(&self) -> bool {
+        self.archive_plan.search_tokens && self.field && self.native_hints
     }
 
     pub(crate) fn has_window_registry(&self) -> bool {

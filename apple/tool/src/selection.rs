@@ -452,6 +452,10 @@ pub(crate) fn undo_button(plan: &Plan) -> bool {
     })
 }
 
+pub(crate) fn pointer_titles(plan: &Plan) -> bool {
+    native_property(plan, &[PropId::Title])
+}
+
 /// Whether an app reads the texts beside an element's name. Its other spoken names travel
 /// with the description.
 pub(crate) fn control_hints(plan: &Plan) -> bool {
@@ -481,6 +485,7 @@ fn shared_hints(plan: &Plan, list_placement: bool) -> bool {
     let mut tabs = plan.routes.iter().filter(|route| route.tab);
     tabs.nth(1).is_some()
         || exact_core_plan::share_results_required(plan)
+        || exact_core_plan::native_tables::editor_find(plan)
         || field_insets(plan)
         || markdown_labels(plan)
         || field_selection(plan)

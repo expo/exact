@@ -551,3 +551,28 @@ fn comment_fonts_on_appkit() {
         include_str!("CommentWindow.swift"),
     );
 }
+
+#[test]
+#[ignore = "opens the AppKit Find bar in a bound editor"]
+fn find_in_textarea_on_macos() {
+    super::exercise_list_fixture(
+        true,
+        "EditorFind",
+        include_str!("find.contract"),
+        include_str!("EditorFind.swift"),
+    );
+}
+
+#[test]
+#[ignore = "deletes and restores filters in AppKit search fields"]
+fn search_tokens_keep_the_query_and_marked_text() {
+    let page = include_str!("search-tokens.contract");
+    for worker in [false, true] {
+        super::exercise_list_fixture(
+            worker,
+            "SearchTokens",
+            page,
+            include_str!("SearchTokensWindow.swift"),
+        );
+    }
+}

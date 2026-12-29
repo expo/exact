@@ -76,6 +76,7 @@ impl Notary {
 #[derive(Clone, Default)]
 pub struct ReleaseOptions<'a> {
     pub dmg: bool,
+    pub installer_identity: Option<&'a str>,
     pub notary: Option<Notary>,
     pub host_pack: Option<&'a Path>,
     pub export_host_pack: bool,
@@ -120,6 +121,11 @@ impl ReleaseOptions<'_> {
             result["dmg_bytes"] = json!(package.dmg_bytes);
             summary.push_str(&format!(" + {dmg}"));
         }
+        if self.installer_identity.is_some() {
+            let pkg = product.bundle.with_extension("pkg");
+            result["pkg"] = json!(pkg);
+            summary.push_str(&format!(" + {}", pkg.display()));
+        }
         if let Some(path) = &product.entitlements_path {
             result["entitlements_path"] = json!(display(path));
             result["steps"] = json!([EXTERNAL_PROFILE]);
@@ -163,6 +169,59 @@ pub(super) fn checked(cmd: &mut Command, op: &str) -> Result<Output, String> {
         output.status,
         String::from_utf8_lossy(&output.stderr).trim());
     Ok(output)
+}
+
+fn installer(bundle: &Path, identity: &str, pkg: &Path) -> Command {
+    let mut cmd = Command::new("/usr/bin/productbuild");
+    cmd.arg("--component")
+        .arg(bundle)
+        .arg("/Applications")
+        .arg("--sign")
+        .arg(identity)
+        .arg(pkg);
+    cmd
+}
+
+pub(super) fn stage_installer(
+    bundle: &Path,
+    identity: &str,
+    mut run: impl FnMut(&mut Command, &str) -> Result<Output, String>,
+) -> Result<PathBuf, String> {
+    let pkg = bundle.with_extension("pkg");
+    let mut cmd = installer(bundle, identity, &pkg);
+    run(&mut cmd, "sign installer").map_err(|_| "productbuild failed. Check the Mac Installer Distribution identity with security find-identity -v -p basic.".to_owned())?;
+    let mut verify = Command::new("/usr/sbin/pkgutil");
+    let signature = run(
+        verify.arg("--check-signature").arg(&pkg),
+        "verify installer signature",
+    )?;
+    let app = run(
+        Command::new("/usr/bin/codesign")
+            .args(["--display", "--verbose=4"])
+            .arg(bundle),
+        "read signing team",
+    )?;
+    let info = String::from_utf8_lossy(&app.stderr);
+    let team = signing_team(&info).ok_or(
+        "Sign the app with a Mac App Store distribution identity that identifies the team.",
+    )?;
+    let chain = String::from_utf8_lossy(&signature.stdout);
+    let leaf = chain
+        .lines()
+        .find_map(|line| line.trim().strip_prefix("1. "));
+    let matches = leaf
+        .and_then(|name| name.strip_prefix("3rd Party Mac Developer Installer: "))
+        .is_some_and(|name| name == team || name.ends_with(&format!(" ({team})")));
+    reject_if!(!matches =>
+        "Use a Mac Installer Distribution certificate from the app’s signing team with --installer-identity.".to_owned());
+    Ok(pkg)
+}
+
+pub(super) fn signing_team(output: &str) -> Option<&str> {
+    output
+        .lines()
+        .find_map(|line| line.strip_prefix("TeamIdentifier="))
+        .filter(|team| !team.is_empty() && *team != "not set")
 }
 
 fn verification(path: &Path) -> Command {

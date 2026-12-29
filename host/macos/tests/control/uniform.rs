@@ -161,6 +161,7 @@ fn the_uniform_renderer_shows_an_elements_states() {
     background-color="#0000ff"
   :active:
     background-color="#ff0000"
+    scale=0.5
 style shy:
   opacity=0
   :hover:
