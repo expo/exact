@@ -331,7 +331,12 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                         | E::FileError
                 )
                 || kind == E::Navigate && scene.row::<exact_scene::Href>(t.node).is_some()
-                || field_event && node.kind == Kind::Field as u32;
+                || field_event && node.kind == Kind::Field as u32
+                || crate::native::TITLE_EDITOR
+                    && kind == E::ControlChange
+                    && node.kind == Kind::Field as u32
+                    && scene.row::<exact_scene::ChromeItem>(t.node)
+                        .is_some_and(|(row, _)| row.flags & crate::native::TITLE_FIELD_FLAG != 0);
             // A view reports on its own, so another page over it does not stop the report.
             // A search can also close after its field was disabled.
             (node.flags & exact_scene::flag::DISABLED == 0 || kind == E::Toggle)
