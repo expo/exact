@@ -15,7 +15,10 @@ struct Revision {
   var controller_margins: [ExactSceneControllerMargins] = []
   var removals: [ExactSceneRemoval] = []
 }
-enum ScenePresentation: UInt32 { case sheet = 1 }
+enum ScenePresentation: UInt32 {
+  case sheet = 1
+  case inspector = 4
+}
 enum SceneFlag { static let scrolls: UInt32 = 1 << 3 }
 extension ExactSceneNode {
   var frame: CGRect {
@@ -24,7 +27,19 @@ extension ExactSceneNode {
 }
 func reorderCredit(_ host: SessionView, _ id: UInt32) -> UIEdgeInsets { .zero }
 
+enum SheetTable { case chrome, scrollextent }
 final class ProbeSnapshot {
+  var extent: ExactSceneScrollExtent?
+  var zoom: CGFloat = 0
+  func row(_ id: UInt32, _ table: SheetTable) -> ExactSceneChrome? {
+    guard id == 73, table == .chrome else { return nil }
+    var chrome = ExactSceneChrome()
+    chrome.scroll = 11
+    return chrome
+  }
+  func row(_ id: UInt32, _ table: SheetTable) -> ExactSceneScrollExtent? {
+    id == extent?.node && table == .scrollextent ? extent : nil
+  }
   func inert(_ id: UInt32) -> Bool { false }
   var target = CGPoint.zero
   var parents: [UInt32: Int64] = [14: 11]

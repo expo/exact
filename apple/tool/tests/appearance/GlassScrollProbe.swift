@@ -22,6 +22,15 @@ func scrollPaintMargin(_ scene: Snapshot, _ id: UInt32) -> CGSize {
   host.clipMaterialCorners(id, layer)
 }
 
+@MainActor func cornerCurveHook(_ host: SessionView, _ id: UInt32) -> CALayerCornerCurve {
+  id == 1 ? .continuous : .circular
+}
+
+private final class Finger: UITouch {
+  var x: CGFloat = 5
+  override func location(in view: UIView?) -> CGPoint { CGPoint(x: x, y: 12) }
+}
+
 @main @MainActor
 struct GlassScrollProbe {
   static func main() {
@@ -69,10 +78,54 @@ struct GlassScrollProbe {
     guard let target = chip.hitTest(center, with: nil) as? UIControl,
       target.isDescendant(of: content), !target.isAccessibilityElement
     else { fatalError("the touch bypassed interactive glass") }
-    var taps = 0
-    chip.addAction(UIAction { _ in taps += 1 }, for: .touchUpInside)
-    target.sendActions(for: .touchUpInside)
-    precondition(taps == 1, "the glass did not deliver one press")
+    let events: [UIControl.Event] = [
+      .touchDown, .touchDragExit, .touchDragEnter, .touchUpInside, .touchUpOutside, .touchCancel,
+    ]
+    var received: [UIControl.Event] = []
+    for event in events {
+      chip.addAction(UIAction { _ in received.append(event) }, for: event)
+    }
+    func expect(_ sequence: [UIControl.Event], _ reason: String) {
+      precondition(received == sequence, "\(reason): \(received)")
+      received.removeAll()
+    }
+    // This probe has no UIApplication to dispatch target-action selectors.
+    func send(_ event: UIControl.Event, to button: UIControl) {
+      button.enumerateEventHandlers { action, target, events, _ in
+        guard events.contains(event) else { return }
+        if let action { button.sendAction(action) }
+        if let (receiver, selector) = target, let object = receiver as? NSObject {
+          object.perform(selector, with: button, with: UIEvent())
+        }
+      }
+    }
+    for end: UIControl.Event in [.touchUpInside, .touchUpOutside, .touchCancel] {
+      let sequence: [UIControl.Event] = [.touchDown, .touchDragExit, .touchDragEnter, end]
+      for event in sequence { send(event, to: target) }
+      expect(sequence, "glass lost press events")
+    }
+    chip.dimsLink = true
+    let effect = chip.subviews.first as! UIVisualEffectView
+    precondition((effect.effect as? UIGlassEffect)?.isInteractive == true)
+    chip.isHighlighted = true
+    precondition(chip.layer.animation(forKey: "exact.link") != nil, "missing link dim")
+    chip.cancelTracking(with: nil)
+    chip.isHighlighted = false
+    received.removeAll()
+    target.isHighlighted = true
+    target.sendActions(for: .touchDown)
+    precondition(chip.layer.animation(forKey: "exact.link") == nil, "glass dimmed twice")
+    target.cancelTracking(with: nil)
+    expect([.touchDown, .touchCancel], "programmatic cancellation")
+    target.sendActions(for: .touchCancel)
+    send(.touchUpInside, to: target)
+    expect([], "a cancelled press ended twice")
+    let finger = Finger()
+    precondition(target.beginTracking(finger, with: nil))
+    target.sendActions(for: .touchDown)
+    finger.x += 24
+    precondition(!target.continueTracking(finger, with: nil))
+    expect([.touchDown, .touchCancel], "scroll cancellation")
     let child = UIControl(frame: chip.bounds)
     content.addSubview(child)
     precondition(chip.hitTest(center, with: nil) === child, "glass intercepted its child")
@@ -127,11 +180,14 @@ struct GlassScrollProbe {
     }
     restored()
     _ = begin(chip)
+    target.sendActions(for: .touchDown)
     scene.nodes[2]?.flags = SceneFlag.disabled
     host.syncMaterialFace(2)
     restored()
     precondition(chip.gestureRecognizers?.isEmpty ?? true, "disabled glass still observes presses")
     precondition(target.superview == nil, "disabled glass kept its touch target")
+    send(.touchUpInside, to: target)
+    expect([.touchDown, .touchCancel], "disabling glass under a finger")
     scene.nodes[2]?.flags = SceneFlag.pressable
     for (kind, group, interactive): (UInt32, UInt32, UInt32) in [(21, 0, 1), (21, 1, 2), (1, 0, 2)]
     {
@@ -183,7 +239,21 @@ struct GlassScrollProbe {
     _ = begin(chip)
     visible = sample()
     precondition(visible(-7, 20) && !visible(99, 1), "lost the opposite rounded corner")
+    scene.paints[1]?.top_right_y = 18
+    host.style(1)
+    host.clip(1, scroll)
+    let face = scroll.layer.mask?.sublayers?.first
+    precondition(face?.cornerCurve == .continuous && face?.cornerRadius == 18, "lost the curve")
+    visible = sample()
+    precondition(visible(-7, 20) && !visible(99, 1), "continuous clip lost the press or corner")
+    precondition(
+      scroll.hitTest(CGPoint(x: -4, y: 20), with: nil) == nil, "continuous clip took a tap")
+    let current = chip.hitTest(center, with: nil) as! UIControl
+    precondition(current !== chip, "the touch bypassed remounted glass")
+    current.sendActions(for: .touchDown)
     host.retireMaterialView(2, chip)
+    send(.touchUpInside, to: current)
+    expect([.touchDown, .touchCancel], "retiring glass under a finger")
     precondition(scroll.clipsToBounds && !sample()(-4, 20), "retiring left the mask open")
 
     scene.paints[1] = nil
