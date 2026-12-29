@@ -617,8 +617,6 @@ extension MacImageLoader {
     precondition(!shouldFadeImage(after: 1, reduced: true))
     let name = "https://example.org/large"
     let request = Request(url: URL(string: name)!, kind: CacheOnlyField(0))
-    let flight = Flight()
-    flights[request] = flight
     let png = try Data(contentsOf: URL(fileURLWithPath: "tests/mail/assets/sender.png"))
     let small = "data:image/png;base64," + png.base64EncodedString()
     let box = NSRect(x: 0, y: 0, width: 80, height: 80)
@@ -641,6 +639,24 @@ extension MacImageLoader {
       }
       precondition(condition())
     }
+    let thumb = URL(string: "HTTPS://example.org/thumb")!
+    let thumbnail = Request(url: thumb, kind: CacheOnlyField(0))
+    flights[thumbnail] = Flight()
+    flights[request] = Flight()
+    autoreleasepool {
+      let transient = SceneImageView(nodeId: 5, frame: box)
+      transient.prepareArrival(name, 0, "  " + thumb.absoluteString, 0)
+      transient.configure(
+        source: name, kind: 0, fit: 3, tint: nil, label: "", scale: 1, loader: self,
+        onNatural: nil)
+      withExtendedLifetime(transient) {
+        precondition(flights[thumbnail]?.waiters.count == 1 && flights[request]?.waiters.count == 1)
+      }
+    }
+    precondition(flights[thumbnail] == nil && flights[request] == nil)
+
+    let flight = Flight()
+    flights[request] = flight
     show(small)
     wait { view.imageLayer.contents != nil }
     precondition(sizes.isEmpty && view.currentImage == nil && view.imageLayer.frame == box)

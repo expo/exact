@@ -406,6 +406,8 @@ component App:
 
 Use both attributes on the web and in the default renderer on iOS, macOS and Android. Linux shows the stand-in and then the picture, without a fade. Windows refuses both attributes. There, put a smaller `image` under the picture.
 
+If you set `"renderer": "uniform"` in `app.json`, run `exact check ios` or `exact check macos`. A check without a target can miss this conflict. Remove `renderer` to use the platform’s image view.
+
 ### Layer gradients behind a container
 
 `background-image` takes up to four gradients, separated by commas. The first one paints above the others. This card puts a glow over a diagonal gradient:

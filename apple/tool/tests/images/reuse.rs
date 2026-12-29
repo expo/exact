@@ -298,6 +298,8 @@ fn image_arrival_belongs_to_the_requested_row() -> Result<()> {
     device.delete()?;
     eprintln!("{report}");
     assert_eq!(report["rows"], 200, "{report}");
+    assert_eq!(report["retained"], true);
+    assert_eq!(report["cancelled"], true);
     let counts = server.counts.lock().unwrap();
     assert_eq!(counts["/arrival/photo"], 1);
     assert!(!counts.contains_key("/arrival/unused"));

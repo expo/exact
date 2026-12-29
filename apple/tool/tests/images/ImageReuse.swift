@@ -147,9 +147,25 @@ final class ReuseScene: UIResponder, UIWindowSceneDelegate {
     photo.frame = box
     show("/photo", base + "/unused")
     precondition(photo.image === full && loads == 2 && fade == nil)
+    show("/replacement", "")
+    let retained = photo.image === full
+    try await wait { loads == 3 }
+    precondition(UIAccessibility.isReduceMotionEnabled ? fade == nil : fade == 0.25)
+    let thumb = URL(string: base + "/detached/slow")!
+    autoreleasepool {
+      let pending = SceneImageView(frame: box)
+      let source = base + "/detached"
+      pending.prepareArrival(source, 0, thumb.absoluteString, 0)
+      pending.configure(
+        source: source, kind: 0, fit: 3, tint: nil, label: "", loader: loader)
+      withExtendedLifetime(pending) {
+        precondition(loader.flights[thumb]?.demands.count == 1)
+      }
+    }
+    let cancelled = loader.flights[thumb]?.demands.isEmpty != false
     show("/fail", "rotated.png")
     try await wait { failures > 0 && photo.image != nil }
-    precondition(photo.image?.size.width == 20 && failures == 1 && loads == 2)
+    precondition(photo.image?.size.width == 20 && failures == 1 && loads == 3)
 
     // Keep the old row's request in flight even after the view leaves it.
     var late = false
@@ -168,10 +184,11 @@ final class ReuseScene: UIResponder, UIWindowSceneDelegate {
       }
     }
     try await wait { late && loader.flights.isEmpty }
-    precondition(photo.image?.size.width == 40 && loads == 102 && failures == 1)
+    precondition(photo.image?.size.width == 40 && loads == 103 && failures == 1)
     return [
       "rows": 200, "loads": loads, "failures": failures,
-      "reduced": UIAccessibility.isReduceMotionEnabled,
+      "reduced": UIAccessibility.isReduceMotionEnabled, "retained": retained,
+      "cancelled": cancelled,
     ]
   }
 

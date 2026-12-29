@@ -385,9 +385,8 @@ final class SceneImageView: UIImageView {
         width: max(1, ceil((points.width > 0 ? points.width : 512) * scale)),
         height: max(1, ceil((points.height > 0 ? points.height : 512) * scale)))
     #endif
-    defer {
-      if displayedImage == nil { awaitPicture(self, size, fit, scale) }
-    }
+    // A fade without a placeholder still times the request while the previous image shows.
+    defer { awaitPicture(self, size, fit, scale) }
     guard changed || size != pixels else { return }
     if kind == 0 {
       notifyImageMountRequested(from: pixels, to: size, replacing: interest != nil)

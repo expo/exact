@@ -22,13 +22,17 @@ private final class ImageArrival {
   init(_ name: String, _ fade: Float) {
     (self.name, self.fade) = (name, fade)
   }
+
+  deinit {
+    guard let cancel else { return }
+    if Thread.isMainThread { cancel() } else { DispatchQueue.main.async { cancel() } }
+  }
 }
 
 extension SceneImageView {
   fileprivate var arrival: ImageArrival? {
     get { objc_getAssociatedObject(self, ImageArrival.key) as? ImageArrival }
     set {
-      arrival?.cancel?()
       objc_setAssociatedObject(self, ImageArrival.key, newValue, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
     }
   }
@@ -77,7 +81,7 @@ extension SceneImageView {
   view.arrival?.bitmap
 }
 
-@MainActor func wantsStandIn(_ view: SceneImageView) -> Bool { view.arrival != nil }
+@MainActor func wantsStandIn(_ view: SceneImageView) -> Bool { view.arrival?.name.isEmpty == false }
 
 // Both loaders call back synchronously on a decoded hit. Only a miss gets here
 // with a pending arrival.
@@ -100,7 +104,9 @@ extension SceneImageView {
     #endif
   }
   let name = state.name
-  if name.hasPrefix("https://") || name.hasPrefix("http://"), let url = URL(string: name) {
+  let address = name.drop(while: \.isWhitespace)
+  let prefix = address.prefix(8).lowercased()
+  if prefix == "https://" || prefix.hasPrefix("http://"), let url = URL(string: String(address)) {
     #if os(macOS)
       let ticket = loader.loadRemote(url, pixels: pixels, fit: fit, done: done)
       state.cancel = { [weak loader] in loader?.cancel(url, ticket, kind: 0) }

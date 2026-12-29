@@ -173,27 +173,26 @@ fn renderer_checks_follow_the_selected_host() {
 
 #[test]
 fn apple_image_arrivals_need_the_platform_renderer() {
-    let app = App::new(
-        "image",
-        "uniform",
-        "      image \"assets/large.png\" alt=\"\" fadeDuration=250\n",
-    );
-    let path = app.page();
-    let source = std::fs::read_to_string(&path).unwrap();
-    for host in ["ios", "macos"] {
-        let report = contract::CompileSession::new().check_path_source_for_target(
-            &path,
-            &source,
-            Some(host),
-        );
-        assert!(
-            report
-                .diagnostics
-                .iter()
-                .any(|d| d.error.message.contains("`fadeDuration`")
-                    && d.error.message.contains("Remove `renderer`")),
-            "{:?}",
-            report.diagnostics
-        );
+    for (attr, name) in [
+        (r#"placeholder="assets/thumb.png""#, "`placeholder`"),
+        ("fadeDuration=250", "`fadeDuration`"),
+    ] {
+        let image = format!("      image \"assets/large.png\" alt=\"\" {attr}\n");
+        let app = App::new("image", "uniform", &image);
+        let path = app.page();
+        let source = std::fs::read_to_string(&path).unwrap();
+        let mut session = contract::CompileSession::new();
+        for host in ["ios", "macos"] {
+            let report = session.check_path_source_for_target(&path, &source, Some(host));
+            assert!(
+                report
+                    .diagnostics
+                    .iter()
+                    .any(|d| d.error.message.contains(name)
+                        && d.error.message.contains("Remove `renderer`")),
+                "{host} {attr}: {:?}",
+                report.diagnostics
+            );
+        }
     }
 }
