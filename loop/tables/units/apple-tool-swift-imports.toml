@@ -1,4 +1,4 @@
-check = "cargo test -p exact-apple-tool --lib -- --include-ignored editor_refresh_survives_a_broken_first_provider_and_deselection seeded_provider_imports_transitive_system_headers seeded_swift_imports_exclude_build_tools_and_other_destinations seeded_simulator_reuse_tracks_the_swift_package a_rust_provider_ one_shader_library"
+check = "cargo test -p exact-apple-tool --lib -- --include-ignored isolated_swift_targets_share_one_runtime_and_retire_each_mount editor_refresh_survives_a_broken_first_provider_and_deselection seeded_provider_imports_transitive_system_headers seeded_swift_imports_exclude_build_tools_and_other_destinations seeded_simulator_reuse_tracks_the_swift_package a_rust_provider_ one_shader_library"
 builds = "Build a local Swift package and link its provider against the Mac, iOS simulator and iOS device SDKs. Link a Rust provider for both iOS targets and run its Swift registration on the simulator. Compile the Metal shaders of a module into one library."
 exclusive = ["simulator"]
 

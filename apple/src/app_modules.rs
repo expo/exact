@@ -134,6 +134,7 @@ pub fn provider_reply(success: bool, body: &[u8]) -> Result<&[u8], CallFailure> 
             (CallFailureKind::Unavailable, std::str::from_utf8(body).ok())
         }
         b"PermissionDenied"
+        | b"OverflowError"
         | b"Cancelled"
         | b"MissingEntitlement"
         | b"AccountUnavailable"
@@ -596,4 +597,16 @@ unsafe fn deliver_module(
         });
     settle(loaded);
     result == Verdict::Accepted
+}
+
+#[test]
+fn stream_overflow_has_a_public_code_but_no_provider_message() {
+    for (body, code) in [
+        (b"OverflowError".as_slice(), "OverflowError"),
+        (b"OverflowError: private", "error"),
+    ] {
+        let error = provider_reply(false, body).unwrap_err();
+        assert_eq!(error.failure_code(), code);
+        assert!(!error.message.contains("private"));
+    }
 }

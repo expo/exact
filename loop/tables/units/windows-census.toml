@@ -25,6 +25,7 @@ paths = [
     "apps/studio",
     "apps/tier2-text",
     "modules/schema/src/local/install/desktop-window/lib.rs",
+    "modules/schema/src/local/install/global-pointer/lib.rs",
     "vector/tests/dashes",
     "vector/tests/loops",
 ]
