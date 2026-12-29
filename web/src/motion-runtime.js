@@ -509,11 +509,16 @@ export async function engine({
       const id = handleBinding?.node ?? viewId(el);
       if (id == null) return () => {};
       const prevTouchAction = el.style?.touchAction ?? '';
-      if (!handleBinding && el.style) el.style.touchAction = gestureProgram.touchAction(id);
-      /*surface{*/
-      // Keep the browser's own spelling, or what it kept of a value that it refuses.
-      if (!handleBinding && el.style) el.$touchAction = el.style.touchAction;
-      /*}else{*//*}surface*/
+      if (!handleBinding && el.style) {
+        /*surface{*/const source = el.getAttribute?.('style');
+        /*}else{*//*}surface*/el.style.touchAction = gestureProgram.touchAction(id);
+        /*surface{*/
+        // Keep the browser's own spelling, or what it kept of a value that it refuses.
+        el.$touchAction = el.style.touchAction;
+        if (source) el.$touchStyle = [source, el.getAttribute('style')];
+        /*}else{*//*}surface*/
+      }
+
       const hitChainOf = (start) => {
         const chain = [];
         for (let cur = start; cur; cur = cur.parentElement) {
@@ -724,7 +729,7 @@ export async function engine({
         el.removeEventListener('pointerdown', onPointer);
         /*pinch{*/endPinches?.();
         /*}else{*//*}pinch*/if (contacts) stopTracking();
-        /*surface{*/if (!handleBinding) el.$touchAction = el.$live = undefined;
+        /*surface{*/if (!handleBinding) el.$touchAction = el.$touchStyle = el.$live = undefined;
         /*}else{*//*}surface*/if (!handleBinding && el.style) el.style.touchAction = prevTouchAction;
         if (cancelNodeOnDetach) gestureProgram.cancelNode(id);
         else if (programId) gestureProgram.remove(programId);
@@ -757,8 +762,11 @@ export async function engine({
       if (own === undefined) return;
       // The browser spells the attribute as `cssText` after each write of one property. The page's text
       // has no spaces, so it differs even when the page writes the very place where the finger is.
-      const written = el.getAttribute('style') !== style.cssText;
-      if (style.touchAction !== own) style.touchAction = own;
+      const source = el.getAttribute('style'), written = source !== style.cssText;
+      if (style.touchAction !== own) {
+        style.touchAction = own;
+        if (written && !live) el.$touchStyle = [source, el.getAttribute('style')];
+      }
       // During a drag the last authored height can differ from the one under the finger.
       const id = viewId(el);
       if (gpHeightNodes.has(id) && (live?.height
