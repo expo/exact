@@ -27,6 +27,7 @@ members = [
     "app-library/abi",
     "app-library/carrier",
     "app-library/fixtures",
+    "app-library/kotlin/fixture",
     "app-library/sdk",
     "app-library/swift/fixture",
     "apps/caltrain",

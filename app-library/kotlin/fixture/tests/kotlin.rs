@@ -1,0 +1,480 @@
+//! The shared library tests plus Kotlin-specific dispatcher, JNI, codec, and limit tests
+//! (LLP 1279, step 1).
+#![cfg(exact_kotlin_jvm)]
+
+use exact_js_value::slab::{encode_rows, ColumnKind, SlabLayout, StringOffsetUnit};
+use exact_library_abi as abi;
+use exact_library_carrier::{
+    Answer, Carrier, Export, Failure, Library, Replies, Reply, Request, Services, Table, Token,
+};
+use exact_library_fixtures::{Best, BestFunction, SOURCES, TYPES};
+use exact_library_kotlin_fixture::{
+    ensure_jvm, exact_library_careless_kotlin, exact_library_notes_kotlin,
+    exact_library_waiting_kotlin, kotlin_best_direct, kotlin_best_primitive, kotlin_best_reused,
+    kotlin_careless_take_read_at_close, kotlin_shim_open_global_refs, kotlin_value_encode_sample,
+    kotlin_value_roundtrip, kotlin_waiting_load_resumes, kotlin_waiting_reset_resumes,
+    Best as KotlinBest,
+};
+use exact_plan::Value;
+use std::{
+    ffi::c_void,
+    sync::{
+        atomic::{AtomicU32, Ordering},
+        mpsc::{channel, Receiver, Sender},
+    },
+    time::Duration,
+};
+
+fn libraries() -> Vec<(&'static str, Library)> {
+    ensure_jvm();
+    let kotlin = unsafe { Library::new(exact_library_notes_kotlin()) };
+    vec![("Kotlin", kotlin.unwrap())]
+}
+
+include!("../../../carrier/tests/shared/suite.rs");
+
+fn careless() -> Session {
+    ensure_jvm();
+    let library = unsafe { Library::new(exact_library_careless_kotlin()) }.unwrap();
+    Session::new(library)
+}
+
+#[test]
+fn kotlin_value_codec_matches_rust_byte_for_byte() {
+    ensure_jvm();
+
+    // 1. Sample record from `app-library/sdk/src/value.rs` encoded on both sides.
+    let rust_sample = exact_app::Value::Record(vec![
+        exact_app::Value::Number(-1.5),
+        exact_app::Value::Bool(true),
+        "héllo".into(),
+        exact_app::Value::Unit,
+        exact_app::Value::Option(None),
+        exact_app::Value::some(exact_app::Value::List(vec![
+            "".into(),
+            exact_app::Value::Number(9e15),
+        ])),
+    ]);
+    let mut rust_bytes = Vec::new();
+    rust_sample.encode(&mut rust_bytes);
+    let plan = Value::from_bytes(&rust_bytes).unwrap();
+    assert_eq!(plan.to_bytes(), rust_bytes);
+
+    let mut kotlin_bytes = vec![0u8; 256];
+    let len = unsafe { kotlin_value_encode_sample(kotlin_bytes.as_mut_ptr(), kotlin_bytes.len()) };
+    assert!(len > 0);
+    kotlin_bytes.truncate(len as usize);
+    assert_eq!(kotlin_bytes, rust_bytes);
+
+    // 2. Round-trip rich values through Kotlin decode + encode and compare exact bytes.
+    let cases = [
+        exact_app::Value::Number(0.0),
+        exact_app::Value::Number(-0.0),
+        exact_app::Value::Number(f64::MIN_POSITIVE),
+        exact_app::Value::Bool(false),
+        exact_app::Value::Bool(true),
+        exact_app::Value::Text("".into()),
+        exact_app::Value::Text("héllo 🚀 日本語".into()),
+        exact_app::Value::Unit,
+        exact_app::Value::Option(None),
+        exact_app::Value::some(exact_app::Value::Option(None)),
+        exact_app::Value::List(vec![]),
+        exact_app::Value::Record(vec![]),
+        rust_sample,
+    ];
+    for case in &cases {
+        let mut encoded = Vec::new();
+        case.encode(&mut encoded);
+        let mut out = vec![0u8; encoded.len() + 16];
+        let written = unsafe {
+            kotlin_value_roundtrip(encoded.as_ptr(), encoded.len(), out.as_mut_ptr(), out.len())
+        };
+        assert_eq!(written as usize, encoded.len());
+        assert_eq!(&out[..encoded.len()], &encoded[..]);
+
+        for end in 0..encoded.len() {
+            let cut = unsafe {
+                kotlin_value_roundtrip(encoded.as_ptr(), end, out.as_mut_ptr(), out.len())
+            };
+            assert_eq!(cut, -1, "truncated at {end}");
+        }
+        let mut with_tail = encoded.clone();
+        with_tail.push(0);
+        let tail = unsafe {
+            kotlin_value_roundtrip(
+                with_tail.as_ptr(),
+                with_tail.len(),
+                out.as_mut_ptr(),
+                out.len(),
+            )
+        };
+        assert_eq!(tail, -1);
+    }
+
+    // 3. Nesting limit: 64 levels decode; 65 levels are rejected, matching Rust `DEEPEST`.
+    let nested = |depth: usize| {
+        let mut v = exact_app::Value::Unit;
+        for _ in 0..depth {
+            v = exact_app::Value::some(v);
+        }
+        let mut out = Vec::new();
+        v.encode(&mut out);
+        out
+    };
+    let mut scratch = vec![0u8; 256];
+    let ok64 = nested(64);
+    assert_eq!(
+        unsafe {
+            kotlin_value_roundtrip(
+                ok64.as_ptr(),
+                ok64.len(),
+                scratch.as_mut_ptr(),
+                scratch.len(),
+            )
+        },
+        ok64.len() as isize
+    );
+    let fail65 = nested(65);
+    assert_eq!(
+        unsafe {
+            kotlin_value_roundtrip(
+                fail65.as_ptr(),
+                fail65.len(),
+                scratch.as_mut_ptr(),
+                scratch.len(),
+            )
+        },
+        -1
+    );
+
+    // 4. Invalid UTF-8 in text is rejected.
+    let invalid_utf8 = [2u8, 2, 0, 0, 0, 0xFF, 0xFE];
+    assert_eq!(
+        unsafe {
+            kotlin_value_roundtrip(
+                invalid_utf8.as_ptr(),
+                invalid_utf8.len(),
+                scratch.as_mut_ptr(),
+                scratch.len(),
+            )
+        },
+        -1
+    );
+}
+
+#[test]
+fn kotlin_table_is_direct_read_only_bytebuffer_and_all_best_variants_agree() {
+    ensure_jvm();
+    let session = careless();
+    let data: Vec<u8> = (0u8..64).collect();
+    let (_, checked) = session.ask_with("direct buffer checks", vec![], vec![Table::new(&data)]);
+    assert_eq!(
+        value(&checked),
+        Ok(Value::record(vec![
+            Value::Bool(true),
+            Value::Bool(true),
+            Value::Bool(true),
+        ]))
+    );
+    session.carrier.close();
+
+    // Compare all three direct-function JNI variants against `orders(4_096)`.
+    let (table, expected) = orders(4_096);
+    let bytes = table.bytes();
+    let view = abi::View {
+        handle: 1,
+        bytes: abi::Bytes {
+            data: bytes.as_ptr(),
+            length: bytes.len(),
+        },
+    };
+    let want = KotlinBest {
+        total: expected.total,
+        active: expected.active,
+        row: expected.row,
+    };
+    for (name, func) in [
+        (
+            "bestDirect",
+            kotlin_best_direct as unsafe extern "C" fn(*const abi::View, *mut KotlinBest) -> i32,
+        ),
+        ("bestReused", kotlin_best_reused),
+        ("bestPrimitive", kotlin_best_primitive),
+    ] {
+        let mut found = KotlinBest::default();
+        assert_eq!(unsafe { func(&view, &mut found) }, 0, "{name}");
+        assert_eq!(found, want, "{name}");
+    }
+}
+
+#[test]
+fn kotlin_dispatcher_stays_on_turn_thread_and_wakes_from_other_threads() {
+    let session = careless();
+    let checked = session.ask("thread checks", vec![]);
+    let (token, _) = session.sent();
+    session.replies.give(token, ok(200, ""));
+    let Value::Record(fields) = value(&checked).unwrap() else {
+        panic!("expected record");
+    };
+    assert_eq!(
+        fields[0],
+        Value::Bool(true),
+        "suspend helper on turn thread"
+    );
+    assert_eq!(fields[1], Value::Bool(true), "after yield on turn thread");
+    assert_eq!(fields[2], Value::Bool(true), "async child on turn thread");
+    assert_eq!(
+        fields[3],
+        Value::Bool(true),
+        "after HTTP reply on turn thread"
+    );
+    assert_eq!(
+        fields[4],
+        Value::Bool(true),
+        "exact.app.thread ran off turn thread"
+    );
+    assert_eq!(
+        fields[5],
+        Value::Bool(true),
+        "after exact.app.thread woke Exact on turn thread"
+    );
+    assert_eq!(
+        fields[6],
+        Value::Bool(true),
+        "raw foreign Thread resumed continuation off turn thread"
+    );
+    assert_eq!(
+        fields[7],
+        Value::Bool(true),
+        "after foreign Thread resume, coroutine ran on turn thread"
+    );
+    session.carrier.close();
+}
+
+#[test]
+fn a_table_that_is_kept_twice_stays_until_both_are_released() {
+    let session = careless();
+    let table = Table::new(&[1; 100_000]);
+    let (_, sum) = session.ask_with("keep twice", vec![], vec![table]);
+    session.replies.give(session.sent().0, ok(200, ""));
+    assert_eq!(value(&sum), Ok(Value::Number(100_000.0)));
+    // A library that released a table too often would have ended and restarted.
+    let sent = session.ask("send", vec![]);
+    for _ in 0..3 {
+        session.replies.give(session.sent().0, ok(200, ""));
+    }
+    assert_eq!(value(&sent), Ok(Value::Number(3.0)));
+    session.carrier.close();
+}
+
+#[test]
+fn a_kept_table_stays_when_one_of_two_coroutines_is_cancelled() {
+    let session = careless();
+    let table = Table::new(&[1; 100_000]);
+    let (_, sum) = session.ask_with("keep and cancel", vec![], vec![table]);
+    session.replies.give(session.sent().0, ok(200, ""));
+    assert_eq!(value(&sum), Ok(Value::Number(100_000.0)));
+    session.carrier.close();
+}
+
+#[test]
+fn a_call_that_always_yields_holds_no_other_and_close_is_bounded() {
+    let session = careless();
+    let spins = session.ask("spin", vec![]);
+    assert_eq!(session.get("sign out", vec![]), Ok(Value::Number(0.0)));
+    assert!(matches!(value(&spins), Err(Failure::Unavailable(_))));
+
+    let (spin, _spins) = session.ask_with("spin", vec![], vec![]);
+    let (_, held) = session.ask_with("hold", vec![], vec![Table::new(&[1])]);
+    assert_eq!(value(&held), Ok(Value::Number(1.0)));
+    session.carrier.drop_call(spin);
+    session.carrier.close();
+
+    // Even a coroutine that catches cancellation must not prevent `close` from ending.
+    let session = careless();
+    let stuck = session.ask("spin uncooperative", vec![]);
+    let (_, held) = session.ask_with("hold", vec![], vec![Table::new(&[1, 2])]);
+    assert_eq!(value(&held), Ok(Value::Number(2.0)));
+    session.carrier.close();
+    assert!(matches!(value(&stuck), Err(Failure::Unavailable(_))));
+}
+
+#[test]
+fn work_that_no_batch_can_hold_fails_alone() {
+    let session = careless();
+    let large = session.ask("large", vec![]);
+    let post = session.ask("large post", vec![]);
+    assert!(matches!(value(&large), Err(Failure::App { code, .. }) if code == "E_TOO_LARGE"));
+    assert_eq!(value(&post), Ok(Value::Number(1.0)));
+    session.carrier.close();
+}
+
+#[test]
+fn a_dropped_call_leaves_nothing_behind_that_another_waits_for() {
+    let session = careless();
+    let (lend, _lent) = session.ask_with("lend", vec![], vec![]);
+    let (token, _) = session.sent();
+    let borrow = session.ask("borrow", vec![]);
+    session.carrier.drop_call(lend);
+    assert_eq!(session.stopped(), token);
+    assert!(matches!(value(&borrow), Err(Failure::App { code, .. }) if code == "E_NETWORK"));
+    session.carrier.close();
+}
+
+#[test]
+fn a_dropped_call_sends_no_more_of_its_requests() {
+    let session = careless();
+    let (flood, _flooded) = session.ask_with("flood", vec![Value::Number(10_000.0)], vec![]);
+    session.sent();
+    session.carrier.drop_call(flood);
+    let (_, held) = session.ask_with("hold", vec![], vec![Table::new(&[1])]);
+    assert_eq!(value(&held), Ok(Value::Number(1.0)));
+    session.carrier.close();
+    let sent = session
+        .heard
+        .try_iter()
+        .filter(|heard| matches!(heard, Heard::Sent(..)))
+        .count();
+    assert!(sent < 9_999, "expected dropped flood to stop, sent {sent}");
+}
+
+#[test]
+fn a_reply_runs_one_of_the_calls_that_wait() {
+    ensure_jvm();
+    let library = unsafe { Library::new(exact_library_waiting_kotlin()) }.unwrap();
+    for waiting in [10, 100, 1_000] {
+        let session = Session::new(library.clone());
+        let calls: Vec<_> = (0..waiting).map(|_| session.ask("any", vec![])).collect();
+        let requests: Vec<_> = calls.iter().map(|_| session.sent().0).collect();
+        unsafe { kotlin_waiting_reset_resumes() };
+        session.replies.give(requests[waiting / 2], ok(200, ""));
+        assert_eq!(value(&calls[waiting / 2]), Ok(Value::Unit));
+        assert_eq!(
+            unsafe { kotlin_waiting_load_resumes() },
+            1,
+            "with {waiting} calls"
+        );
+        session.carrier.close();
+    }
+}
+
+#[test]
+fn a_reply_takes_one_turn() {
+    ensure_jvm();
+    static TURNS: AtomicU32 = AtomicU32::new(0);
+    unsafe extern "C" fn counting_turn(
+        app: *mut c_void,
+        events: *const abi::Batch,
+        work: *mut abi::Batch,
+    ) -> i32 {
+        TURNS.fetch_add(1, Ordering::Relaxed);
+        let base = unsafe { &*exact_library_careless_kotlin() };
+        unsafe { (base.turn)(app, events, work) }
+    }
+    let base = unsafe { &*exact_library_careless_kotlin() };
+    let wrapped = Box::leak(Box::new(abi::Library {
+        turn: counting_turn,
+        ..*base
+    }));
+    TURNS.store(0, Ordering::Relaxed);
+    let session = Session::new(unsafe { Library::new(wrapped) }.unwrap());
+    let sent = session.ask("send", vec![]);
+    for _ in 0..3 {
+        session.replies.give(session.sent().0, ok(200, ""));
+    }
+    assert_eq!(value(&sent), Ok(Value::Number(3.0)));
+    session.carrier.close();
+    assert_eq!(
+        TURNS.load(Ordering::Relaxed),
+        4,
+        "one for the call and one for each reply"
+    );
+}
+
+#[test]
+fn a_table_cannot_be_read_after_its_turn_off_thread_or_while_closing() {
+    let session = careless();
+    let (_, held) = session.ask_with("hold", vec![], vec![Table::new(&[1; 64])]);
+    assert_eq!(value(&held), Ok(Value::Number(64.0)));
+
+    let stale_read = session.get("read stale", vec![]);
+    assert!(matches!(stale_read, Err(Failure::App { code, .. }) if code == "E_TABLE"));
+
+    let stale_keep = session.get("keep stale", vec![]);
+    assert!(matches!(stale_keep, Err(Failure::App { code, .. }) if code == "E_TABLE"));
+
+    let (_, off_thread) = session.ask_with("read on thread", vec![], vec![Table::new(&[1; 64])]);
+    assert_eq!(value(&off_thread), Ok(Value::Bool(true)));
+
+    session.carrier.close();
+    assert_eq!(unsafe { kotlin_careless_take_read_at_close() }, 0);
+}
+
+#[test]
+fn many_calls_at_once_can_each_send_several_requests() {
+    let session = careless();
+    let calls: Vec<_> = (0..4_000).map(|_| session.ask("burst", vec![])).collect();
+    for _ in 0..5 * calls.len() {
+        session.replies.give(session.sent().0, ok(200, ""));
+    }
+    for call in &calls {
+        assert_eq!(value(call), Ok(Value::Number(5.0)));
+    }
+    session.carrier.close();
+}
+
+#[test]
+fn jni_local_refs_do_not_pile_up_and_closed_library_leaves_no_global_ref() {
+    ensure_jvm();
+    let library = unsafe { Library::new(exact_library_notes_kotlin()) }.unwrap();
+
+    // 10,000 turns on one opening (including view-carrying turns) must not pile up local refs.
+    let session = Session::new(library.clone());
+    let (table, expected) = orders(16);
+    for round in 1..=5_000u32 {
+        assert_eq!(session.get("count", vec![]), Ok(count(round, false)));
+    }
+    let (_, sum) = session.ask_with("sum", vec![Value::Number(1.0)], vec![table]);
+    assert_eq!(value(&sum), Ok(Value::Number(expected.total)));
+    for round in 5_001..=10_000u32 {
+        assert_eq!(session.get("count", vec![]), Ok(count(round, false)));
+    }
+    session.carrier.close();
+
+    // Repeatedly opening, crashing, and closing leaves zero global refs.
+    let before = unsafe { kotlin_shim_open_global_refs() };
+    for _ in 0..20 {
+        let s = Session::new(library.clone());
+        assert_eq!(s.get("count", vec![]), Ok(count(1, false)));
+        assert!(matches!(
+            s.get("crash", vec![]),
+            Err(Failure::Unavailable(_))
+        ));
+        assert_eq!(s.get("count", vec![]), Ok(count(1, true)));
+        s.carrier.close();
+    }
+    let after = unsafe { kotlin_shim_open_global_refs() };
+    assert_eq!(after, before, "closed libraries must leak no global refs");
+}
+
+#[test]
+fn uncaught_java_exceptions_never_cross_jni_and_fail_only_the_turn() {
+    let session = careless();
+    assert!(matches!(
+        session.get("throw npe", vec![]),
+        Err(Failure::Unavailable(_))
+    ));
+    let (_, held) = session.ask_with("hold", vec![], vec![Table::new(&[1, 2])]);
+    assert_eq!(value(&held), Ok(Value::Number(2.0)));
+    session.carrier.close();
+
+    // Cleanly recover after a StackOverflowError inside a turn as well.
+    let session2 = careless();
+    assert!(matches!(
+        session2.get("throw soe", vec![]),
+        Err(Failure::Unavailable(_))
+    ));
+    let (_, held2) = session2.ask_with("hold", vec![], vec![Table::new(&[7, 8, 9])]);
+    assert_eq!(value(&held2), Ok(Value::Number(3.0)));
+    session2.carrier.close();
+}

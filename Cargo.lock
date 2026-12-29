@@ -3261,6 +3261,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "exact-library-kotlin-fixture"
+version = "0.1.0"
+dependencies = [
+ "cc",
+ "exact-app",
+ "exact-js-value",
+ "exact-library-abi",
+ "exact-library-carrier",
+ "exact-library-fixtures",
+ "exact-plan",
+ "ibex-compile",
+ "ibex-seam",
+ "ibex-value",
+ "ibex-vm",
+ "libc",
+]
+
+[[package]]
 name = "exact-library-swift-fixture"
 version = "0.1.0"
 dependencies = [

@@ -1,0 +1,173 @@
+// Public API for Kotlin app libraries (LLP 1279.000 D2, D3, D5).
+// Shared unchanged between the Java runtime (JVM/Android) and browser WebAssembly.
+package exact.app
+
+import kotlin.coroutines.coroutineContext
+
+/**
+ * An app's sources. The build generates `call` from the app's Contract.
+ *
+ * Every call runs serially on Exact's turn thread, so instances can hold ordinary mutable fields
+ * without locks. Override [close] to signal any background work before Exact waits for threads
+ * and kept tables during shutdown.
+ */
+interface App {
+    suspend fun call(source: String, args: List<Value>, tables: List<Table>): Value
+    fun close() {}
+}
+
+/**
+ * Why a source has no value. Any other [Throwable] escaping [App.call] ends the turn with a
+ * failure and closes the library.
+ */
+class ExactError(val code: String, override val message: String) : Exception(message) {
+    companion object {
+        fun code(code: String, message: String): ExactError = ExactError(code, message)
+    }
+}
+
+/** HTTP requests executed by Exact on behalf of the active call. */
+object Http {
+    class Request(val method: String, val url: String, val body: ByteArray? = null) {
+        suspend fun send(): Reply = Http.send(method, url, body)
+    }
+
+    class Reply(val status: Int, val body: ByteArray) {
+        override fun equals(other: Any?): Boolean =
+            other is Reply && status == other.status && body.contentEquals(other.body)
+
+        override fun hashCode(): Int = 31 * status + body.contentHashCode()
+    }
+
+    fun get(url: String): Request = Request("GET", url, null)
+
+    fun post(url: String, body: ByteArray): Request = Request("POST", url, body)
+
+    fun post(url: String, body: String): Request = Request("POST", url, body.encodeToByteArray())
+
+    suspend fun send(method: String, url: String, body: ByteArray? = null): Reply {
+        val ctx = currentCallContext()
+        return ctx.runtime.send(ctx.callId, method, url, body)
+    }
+}
+
+/** Closes this library after the current turn. The next call opens a new one. */
+suspend fun reopen() {
+    currentCallContext().runtime.requestReopen()
+}
+
+/** Yields the current coroutine to a later wave or turn so other calls are never starved. */
+suspend fun yield() {
+    val ctx = currentCallContext()
+    ctx.runtime.yieldCall(ctx.callId)
+}
+
+/** A child coroutine running on the library's turn thread under the active call. */
+class Deferred<T> internal constructor(
+    private val runtime: Runtime,
+    private val callId: Long,
+    internal val childState: CallState,
+) {
+    private var completed = false
+    private var result: Result<T>? = null
+    private var waiter: Waiter<T>? = null
+
+    internal fun complete(value: Result<T>) {
+        if (completed) return
+        completed = true
+        result = value
+        val w = waiter
+        waiter = null
+        w?.resolve(value)
+    }
+
+    fun cancel() {
+        childState.cancel(runtime)
+        if (!completed) {
+            complete(Result.failure(CallCancelledException()))
+        }
+    }
+
+    suspend fun await(): T {
+        val ctx = currentCallContext()
+        if (ctx.runtime !== runtime) {
+            throw ExactError("E_CONTEXT", "cannot await a deferred from another library")
+        }
+        ctx.runtime.checkNotCancelled(ctx.callId)
+        if (completed) return result!!.getOrThrow()
+        val w = Waiter<T>()
+        waiter = w
+        return runtime.awaitWaiter(ctx.callId, w)
+    }
+}
+
+/** Starts a child coroutine on the library's turn thread scoped to the active call. */
+suspend fun <T> async(block: suspend () -> T): Deferred<T> {
+    val ctx = currentCallContext()
+    return ctx.runtime.startChild(ctx.callId, block)
+}
+
+/** One entry in a library's `exports` list. */
+data class Export(val isFunction: Boolean, val name: String, val digest: String) {
+    companion object {
+        fun source(name: String, digest: String): Export = Export(false, name, digest)
+        fun function(name: String, digest: String): Export = Export(true, name, digest)
+
+        fun encode(exports: List<Export>): ByteArray {
+            val list = exports.map { export ->
+                Value.List(
+                    listOf(
+                        Value.Number(
+                            (if (export.isFunction) Abi.EXPORT_FUNCTION else Abi.EXPORT_SOURCE).toDouble()
+                        ),
+                        Value.Text(export.name),
+                        Value.Text(export.digest),
+                    )
+                )
+            }
+            return Value.List(list).encoded()
+        }
+    }
+}
+
+internal suspend fun currentCallContext(): CallContext {
+    val ctx = coroutineContext[CallContext]
+        ?: throw ExactError("E_CONTEXT", "only the code of a source can do this, on the library's thread")
+    if (!ctx.runtime.shared.isOnTurnThread()) {
+        throw ExactError("E_CONTEXT", "only the code of a source can do this, on the library's thread")
+    }
+    return ctx
+}
+
+internal object Abi {
+    const val VERSION = 1
+    const val LIMIT_RECORDS = 4096
+    const val LIMIT_BYTES = 16 shl 20
+
+    const val EXPORT_SOURCE = 1
+    const val EXPORT_FUNCTION = 2
+
+    const val EVENT_OPENED = 1
+    const val EVENT_CALL = 2
+    const val EVENT_DROPPED = 3
+    const val EVENT_REPLY = 4
+    const val EVENT_REPLY_FAILED = 5
+    const val EVENT_KEPT = 6
+
+    const val WORK_ANSWER = 1
+    const val WORK_FAIL = 2
+    const val WORK_SEND = 3
+    const val WORK_KEEP = 4
+    const val WORK_RELEASE = 5
+    const val WORK_AGAIN = 6
+    const val WORK_REOPEN = 7
+
+    const val TAG_NUMBER = 0
+    const val TAG_BOOL = 1
+    const val TAG_TEXT = 2
+    const val TAG_UNIT = 3
+    const val TAG_NONE = 4
+    const val TAG_SOME = 5
+    const val TAG_LIST = 6
+    const val TAG_RECORD = 7
+}
