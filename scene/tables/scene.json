@@ -220,7 +220,7 @@
         "ios17_traits": [
           "toggleButton"
         ],
-        "source": "A custom checkbox exposes a toggle button with .selected while aria-checked is true. The input control has separate admission."
+        "source": "A checkbox exposes a toggle button with .selected while checked."
       },
       "appkit": "button",
       "name_from": "content",
@@ -1383,13 +1383,10 @@
         "android": "Nothing"
       },
       "presented": [
-        "appkit"
+        "appkit",
+        "uikit"
       ],
-      "uikit_refusal": {
-        "key": "host.ios.unpresented-control.checkbox",
-        "description": "Checkbox (`input type=\"checkbox\"`)",
-        "guidance": "Use a `button` with `aria-pressed` or add UIKit Checkbox presentation."
-      }
+      "uikit_catalogue": "native"
     },
     {
       "name": "Switch",
