@@ -1198,6 +1198,9 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
             && !["exactTime", "exactPage", "exactViewport"].contains(&name)
         {
             let mut message = format!("Windows does not supply `{name}()` yet.");
+            if exact_core_plan::geometry_tab_accessory(plan, &resource) {
+                message.push_str(" Only UIKit reports `tabAccessoryEnvironment`. Omit this field and use an accessory layout that fits both placements.");
+            }
             if exact_core_plan::geometry_size_classes(plan, &resource) {
                 message.push_str(" Only iOS reports `horizontalSizeClass` and `verticalSizeClass`. Remove the geometry resource here or use the width and height of `exactViewport()` for window breakpoints.");
             }

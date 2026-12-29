@@ -474,9 +474,9 @@ fn a_pinch_is_refused_with_what_windows_has() {
 }
 
 #[test]
-fn local_size_classes_are_refused_with_window_breakpoints() {
+fn local_traits_are_refused_with_alternatives() {
     let why = refused(&plan(
-        r#"type Box = { horizontalSizeClass: string?, verticalSizeClass: string? }
+        r#"type Box = { horizontalSizeClass: string?, verticalSizeClass: string?, tabAccessoryEnvironment: string? }
 component App
   resource box = exactGeometry("review") as shape Box
   view
@@ -487,6 +487,8 @@ component App
     for name in [
         "horizontalSizeClass",
         "verticalSizeClass",
+        "tabAccessoryEnvironment",
+        "both placements",
         "exactViewport()",
     ] {
         assert!(why.contains(name), "{why}");

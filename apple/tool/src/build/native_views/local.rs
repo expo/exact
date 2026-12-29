@@ -782,6 +782,12 @@ impl Packages {
         !self.launch.is_empty()
     }
 
+    pub(in crate::build) fn local_auth(&self) -> bool {
+        self.providers
+            .iter()
+            .any(|p| p.package == local::local_auth::PACKAGE_ID)
+    }
+
     fn reads_hinge(&self) -> bool {
         let mut packages = self.providers.iter().map(|p| p.package.as_str());
         packages.any(|name| name == local::sensors::PACKAGE_ID)
@@ -1291,6 +1297,9 @@ impl Packages {
             let mac = ctx.sdk_name == "macosx";
             if self.reads_hinge() || self.installed_abi && !mac {
                 runtime.push(sdk.join("ExactHinge.swift"));
+            }
+            if !mac && (self.local_auth() || self.installed_abi) {
+                runtime.push(sdk.join("ExactSecrets.swift"));
             }
             if self.playback_level {
                 runtime.push(sdk.join("ExactPlayback.swift"));

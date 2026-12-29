@@ -867,6 +867,9 @@ component App:
             if cfg!(any(not(exact_core_product), exact_native)) {
                 expected.extend(APPKIT_WHEEL_KEYS.split_whitespace().map(String::from));
             }
+            if cfg!(any(not(exact_core_product), exact_host_appkit)) {
+                expected.insert("prop.scrollerStyle".into());
+            }
             if cfg!(any(not(exact_core_product), exact_mac_type_select)) {
                 expected.insert("prop.typeSelect".into());
             }
