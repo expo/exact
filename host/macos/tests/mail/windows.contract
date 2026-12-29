@@ -66,6 +66,14 @@ component App:
     main navigate=follow navigationKey=`${top(nav).id}` width="100%" height="100%":
       text `${page.visibilityState} ${page.persisted ? "kept" : "live"} ${page.restores} ${page.hasFocus ? "key" : "idle"}` testId="page"
       text `Window ${page.name}.` testId="window-name"
+      link href="/note" testId="selected" background-color="SelectedItem" color="SelectedItemText":
+        text "Deck" testId="selected-text"
+        svg width=16 height=16 viewBox="0 0 16 16" testId="icon":
+          path d="M2 8H14" stroke="currentColor" stroke-width=4
+      row background-color="SelectedItem" testId="caption-fill":
+        button "Item" buttonStyle="plain" press=star testId="native" color="SelectedItemText"
+      text "Fill" background-color="SelectedItem" testId="fill"
+      text "Note" role="button" press=star testId="fill-link" background-color="SelectedItem"
       if top(nav).name == "home":
         column:
           list id="messages" virtualized=true listStyle="none" width=320 height=200 estimated-item-height=40 testId="rows":

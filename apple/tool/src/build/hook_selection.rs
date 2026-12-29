@@ -138,6 +138,12 @@ impl SwiftHooks {
         self.menu_interactions |= dynamic_core;
     }
 
+    // A template reads column frames from the engine. Its placeholder has no
+    // split routes and must not select the per-app divider or pane controls.
+    pub(crate) fn presents_splits(&self) -> bool {
+        self.live_routes() || (self.window_host && self.route_split)
+    }
+
     pub(crate) fn resizable_split(&self) -> bool {
         self.window_host && self.route_splits.iter().any(|s| s.3 > s.2)
     }
@@ -158,7 +164,7 @@ impl SwiftHooks {
                     &["RestorationInterval", "RestoringWindowHost"],
                 );
             }
-            sources.swift(self.route_split, "panes/SplitHost");
+            sources.swift(self.presents_splits(), "panes/SplitHost");
         }
         sources.swift(
             self.window_split_acceptance,
@@ -227,6 +233,7 @@ impl SwiftHooks {
         self.select_chrome_extras(chrome, plan, reloadable, sources);
         config.header_default = self.header_default;
         config.bar_priority = self.bar_priority;
+        config.bar_groups = self.bar_groups;
         config.bar_placement = self.bar_placement;
         config.bar_axis = self.bar_axis;
         config.back_display = self.back_display;

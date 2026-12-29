@@ -417,12 +417,52 @@ pub fn interface(app: &Path, package_id: &str) -> Result<ModuleSchema, String> {
     Workspace::read_inputs(app, package_id, &[]).map(|(unit, _)| unit.schema)
 }
 
+/// A reader supplies the last argument. The normal options map loses declaration order.
+fn illustration(schema: &ModuleSchema, op: &OperationDecl) -> bool {
+    let TypeRef::Named { name } = &op.result else {
+        return false;
+    };
+    let Some(shape) = schema.shapes.iter().find(|s| s.name == *name) else {
+        return false;
+    };
+    !op.read_only
+        && !op.requires_user_activation
+        && op
+            .args
+            .last()
+            .is_some_and(|f| matches!(f.ty, TypeRef::String { .. }) && !f.optional)
+        && shape.fields.len() == 2
+        && shape.fields.iter().all(|f| {
+            !f.optional
+                && matches!(
+                    (f.name.as_str(), &f.ty),
+                    ("type", TypeRef::String { .. }) | ("body", TypeRef::Bytes { .. })
+                )
+        })
+}
+
 /// Public compiler declaration. Provider source is compiled separately by its target.
 pub fn declaration(app: &Path, package_id: &str) -> Result<String, String> {
     let (mut unit, _) = Workspace::read(app, package_id)?;
     install::document_declaration(&mut unit.schema);
     let mut doc: Value = serde_json::from_str(&export::export_declaration_json(&unit.schema)?)
         .map_err(|e| e.to_string())?;
+    if let Some(rows) = doc["operations"].as_array_mut() {
+        for op in unit
+            .schema
+            .operations
+            .iter()
+            .filter(|op| illustration(&unit.schema, op))
+        {
+            if let Some(row) = rows.iter_mut().find(|v| v["name"] == op.name) {
+                row["readerArguments"] = op
+                    .args
+                    .iter()
+                    .map(|f| Value::from(f.name.as_str()))
+                    .collect();
+            }
+        }
+    }
     doc["shapeOrigins"] = serde_json::json!(unit.origins);
     if let Some(line) = unit.push_line {
         doc["pushRequirementLine"] = line.into();

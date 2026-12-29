@@ -23,12 +23,14 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_destructive_button)");
     println!("cargo:rustc-check-cfg=cfg(exact_header_default)");
     println!("cargo:rustc-check-cfg=cfg(exact_bar_priority)");
+    println!("cargo:rustc-check-cfg=cfg(exact_bar_groups)");
     println!("cargo:rustc-check-cfg=cfg(exact_bar_placement)");
     println!("cargo:rustc-check-cfg=cfg(exact_bar_axis)");
     println!("cargo:rustc-check-cfg=cfg(exact_back_display)");
     println!("cargo:rustc-check-cfg=cfg(exact_tab_placement)");
     println!("cargo:rustc-check-cfg=cfg(exact_tab_customization)");
     println!("cargo:rustc-check-cfg=cfg(exact_compact_tabs)");
+    println!("cargo:rustc-check-cfg=cfg(exact_title_editor)");
     println!("cargo:rustc-check-cfg=cfg(exact_title_segments)");
     println!("cargo:rustc-check-cfg=cfg(exact_sheet_stops)");
     println!("cargo:rustc-check-cfg=cfg(exact_modal_blur)");
@@ -126,8 +128,10 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_focus_pairs)");
     println!("cargo:rustc-check-cfg=cfg(exact_mac_characters)");
     println!("cargo:rustc-check-cfg=cfg(exact_reader_links)");
+    println!("cargo:rustc-check-cfg=cfg(exact_reader_fetch)");
     println!("cargo:rustc-check-cfg=cfg(exact_reader_edges)");
     println!("cargo:rustc-check-cfg=cfg(exact_reader_lost)");
+    println!("cargo:rustc-check-cfg=cfg(exact_reader_selection)");
     println!("cargo:rustc-check-cfg=cfg(exact_reader_place)");
     println!("cargo:rustc-check-cfg=cfg(exact_literal_timers)");
     println!("cargo:rustc-check-cfg=cfg(exact_markdown_labels)");
@@ -233,6 +237,7 @@ fn main() {
         println!("cargo:rustc-cfg=exact_dynamic_host");
         if enabled("HOST_APPKIT") && enabled("NATIVE") {
             println!("cargo:rustc-cfg=exact_reader_links");
+            println!("cargo:rustc-cfg=exact_reader_fetch");
             println!("cargo:rustc-cfg=exact_reader_edges");
             println!("cargo:rustc-cfg=exact_reader_lost");
             println!("cargo:rustc-cfg=exact_reader_place");
@@ -243,6 +248,7 @@ fn main() {
         // The general native engine accepts every plan. Release archives select their handlers.
         if enabled("NATIVE") {
             println!("cargo:rustc-cfg=exact_selection_events");
+            println!("cargo:rustc-cfg=exact_reader_selection");
             println!("cargo:rustc-cfg=exact_scroll_drags");
             println!("cargo:rustc-cfg=exact_snap_changes");
             println!("cargo:rustc-cfg=exact_load_sizes");

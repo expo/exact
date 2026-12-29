@@ -575,6 +575,9 @@ pub(super) struct Measured {
     /// How far the window has scrolled the page, on a host that scrolls it outside the scene.
     #[cfg(not(exact_core_product))]
     pub(super) page: [f32; 2],
+    /// The last element that heard a press, and what was under it, for an app that reads the target.
+    #[cfg(feature = "contact-input")]
+    pub(super) pressed: Option<(u32, Option<SlotId>)>,
 }
 
 /// Scene publication, node numbering, projection cache, route entries, and native chrome state.

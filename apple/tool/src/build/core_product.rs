@@ -309,6 +309,7 @@ impl Selected {
         if let Some((_, message)) = exact_apple_stamp::classify::unlinked_reader(plan) {
             reject_if!(!per_app => message.into());
             self.config.reader = true;
+            self.config.reader_selection = exact_core_link::reader::selection(plan);
             self.config.reader_links = !reader::listeners(plan, EventKind::Navigate).is_empty();
             self.config.reader_place = !reader::listeners(plan, EventKind::Scroll).is_empty()
                 || reader::opens_at_a_place(plan);

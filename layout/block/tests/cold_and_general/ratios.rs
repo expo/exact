@@ -83,19 +83,24 @@ fn a_texts_keyword_height_limit_is_the_height_from_its_ratio() {
 
 /// The limits pass through the ratio to the content width, and a given height replaces it.
 #[test]
-fn a_texts_min_content_width_reads_its_ratio() {
-    let of = |sizes: fn(&mut BoxStyle), ratio_of: (f32, f32), size: [f32; 2]| {
+fn a_texts_content_width_reads_its_ratio() {
+    let of = |width, sizes: fn(&mut BoxStyle), ratio_of: (f32, f32), size: [f32; 2]| {
         let mut s = ratio(Display::Block, ratio_of.0, ratio_of.1);
-        s.size[0] = MIN_CONTENT;
+        s.size[0] = LengthValue::Keyword(width);
         sizes(&mut s);
         assert_boxes(
             block(text(s)),
             &[[0., 0., 320., size[1]], [0., 0., size[0], size[1]]],
         );
     };
-    of(|s| s.min_size[1] = px(67.), (3., 2.), [100.5, 67.]);
-    of(|s| s.max_size[1] = px(20.), (1., 3.), [6.65625, 20.]);
-    of(|s| s.size[1] = px(34.), (1., 2.), [40., 34.]);
+    let [min, max] = [SizeKeyword::MinContent, SizeKeyword::MaxContent];
+    of(min, |s| s.min_size[1] = px(67.), (3., 2.), [100.5, 67.]);
+    of(max, |s| s.min_size[1] = px(67.), (4., 1.), [268., 67.]);
+    of(max, |s| s.size[1] = px(70.), (4., 1.), [280., 70.]);
+    for width in [min, max] {
+        of(width, |s| s.max_size[1] = px(20.), (1., 3.), [6.65625, 20.]);
+        of(width, |s| s.size[1] = px(34.), (1., 2.), [40., 34.]);
+    }
 }
 
 /// A percentage inside waits for the width that its box takes from its content.

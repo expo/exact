@@ -42,6 +42,9 @@ pub fn source(n: i32) -> Option<Rc<dyn MeasureLeaf>> {
     if let Some(uneven) = Uneven::of(n) {
         return Some(Rc::new(uneven));
     }
+    if n == natural_heights::TAKING {
+        return Some(Rc::new(natural_heights::Taking));
+    }
     if n >= after_resizes::PLAIN {
         return Some(Rc::new(after_resizes::Plain(n - after_resizes::PLAIN)));
     }

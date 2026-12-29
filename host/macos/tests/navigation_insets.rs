@@ -115,7 +115,9 @@ fn vector_sources(full_text: bool) -> String {
         if full_text {
             include_str!("../../../apple/swift/FittingWidth.swift")
         } else {
-            ""
+            text.lines()
+                .find(|line| line.contains("func macSelectionColour<"))
+                .unwrap()
         },
         if full_text {
             include_str!("../../../apple/fonts/FaceOptionsStub.swift")

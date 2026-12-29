@@ -203,7 +203,7 @@ pub use runs::{any_run, inline_pills, pads_runs, run_binds, run_images, symbol_r
 pub use sites::{
     alert_checkboxes, alert_icon, bound_overflow, bound_overflows, button_box, canvas_keyboard,
     clock_minutes, cuts_middle, disclosures, display_corner_test, enclosing_row, file_drop_filter,
-    file_input, file_inputs, follows_box_around, gaps_lines, handles, hosts_spinbutton,
+    file_input, file_inputs, follows_box_test, gaps_lines, handles, hosts_spinbutton,
     is_own_spinbutton, key_surfaces, keyboard_dismissal, load_sizes, markdown_field, mount_parents,
     names_shortcut, needs_clips, needs_date_picker, needs_slider_text, needs_switch,
     needs_time_picker, needs_toggle, node_bindings, own_spinbutton, permanent_title, pinches,
@@ -245,10 +245,11 @@ pub use state::{
     boot_linked, boot_product, boot_selected, direct, geometry_auxiliary, geometry_bar,
     geometry_bar_guide, geometry_chrome, geometry_hierarchy, geometry_insets, geometry_keyboard,
     geometry_keyboard_guide, geometry_keyboard_tracking, geometry_scroll_phase,
-    geometry_size_classes, geometry_tab_accessory, geometry_view, is_carryable_root_slot,
-    mouse_record, needs_session, plain_text_root, reads_resource, types_compatible, ActionError,
-    Admitted, CarryReport, GeometryInsets, NativeBand, NativeReport, NativeSnapshot, OwnerBlock,
-    ReservedRegion, Session, TabGuardVerdict, TerminalCarry, ViewSample, WindowFeedback, MAX_CLOCK,
+    geometry_size_classes, geometry_tab_accessory, geometry_tab_presentation, geometry_view,
+    is_carryable_root_slot, mouse_record, needs_session, plain_text_root, reads_resource,
+    types_compatible, ActionError, Admitted, CarryReport, GeometryInsets, NativeBand, NativeReport,
+    NativeSnapshot, OwnerBlock, ReservedRegion, Session, TabGuardVerdict, TerminalCarry,
+    ViewSample, WindowFeedback, MAX_CLOCK,
 };
 pub use state::{with_facts, CAPS_LOCK, NUM_LOCK, PLACEMENT_PIXEL, PLACES};
 #[cfg(not(exact_core_product))]
@@ -606,6 +607,86 @@ pub fn has_accessibility_action(plan: &Plan, action: exact_schema::Accessibility
 /// Whether an element names keys that press it.
 pub fn key_shortcuts(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::AccessibilityKeyShortcuts)
+}
+
+/// The headers that a page can show as its bar, by the rule of `exact_schema::bars::header_shape`.
+pub fn native_bars(
+    plan: &Plan,
+    mounts: &Mounts,
+) -> alloc::collections::BTreeSet<exact_plan::NodesId> {
+    use crate::vocab::{NodeType, PropId, StyleId};
+    use alloc::collections::BTreeSet;
+    let appearance_none = |node: &exact_plan::NodesRow| {
+        node_bindings(plan, node)
+            .filter(|b| b.is_style(StyleId::Appearance))
+            .last()
+            .is_some_and(|b| native_tables::literal_string(plan, b.expr) == Some("none"))
+    };
+    // The first non-metadata child supplies the bar. A conditional child can
+    // disappear, so only an earlier fixed sibling rules out a header.
+    let mut first = vec![u32::MAX; plan.nodes.len()];
+    for node in plan.nodes.iter() {
+        if let Some(parent) = node.parent {
+            if !NodeType::from_wire(node.node_type).is_some_and(NodeType::is_metadata) {
+                let slot = &mut first[parent.0 as usize];
+                *slot = (*slot).min(node.order);
+            }
+        }
+    }
+    let page = |route: &exact_plan::NodesRow| {
+        node_bindings(plan, route).any(|b| b.is_prop(PropId::NavigationKey))
+            && literal_text(plan, route, PropId::NavigationBar) != Some("none")
+    };
+    let mut bars = BTreeSet::new();
+    mounts.visit_child_sites(|id, parent, order| {
+        let header = plan.node(id);
+        if order <= first[parent.0 as usize]
+            && literal_text(plan, &header, PropId::SemanticTag) == Some("header")
+            && !appearance_none(&header)
+            && page(&plan.node(parent))
+        {
+            bars.insert(id);
+        }
+    });
+    bars
+}
+
+/// The same row selects the native presenter and requests compact menu support.
+pub fn bar_groups(plan: &Plan, compact_only: bool) -> bool {
+    use crate::vocab::{PropId, StyleId};
+    if plan.router.is_none() {
+        return false;
+    }
+    let mut index = ComponentCache::default();
+    let mounts = Mounts::new(plan, &mut index);
+    let bars = native_bars(plan, &mounts);
+    plan.nodes.iter().any(|node| {
+        let word = |style| {
+            node_bindings(plan, &node)
+                .filter(|b| b.is_style(style))
+                .last()
+                .and_then(|b| native_tables::literal_string(plan, b.expr))
+        };
+        literal_text(plan, &node, PropId::AccessibilityRole) == Some("group")
+            && node_bindings(plan, &node).any(|b| b.is_prop(PropId::AccessibilityLabel))
+            && !literal_text(plan, &node, PropId::AccessibilityLabel)
+                .is_some_and(|s| s.trim().is_empty())
+            && word(StyleId::Display) == Some("flex")
+            && word(StyleId::FlexDirection).is_none_or(|v| v == "row")
+            && (!compact_only
+                || literal_text(plan, &node, PropId::ToolbarPlacement) == Some("menu"))
+            && mounts
+                .ancestors(&node)
+                .into_iter()
+                .any(|id| bars.contains(&id))
+    })
+}
+
+/// Whether a route offers inline title editing.
+pub fn title_editor(plan: &Plan) -> bool {
+    plan.nodes.iter().any(|node| {
+        literal_text(plan, &node, crate::vocab::PropId::ToolbarPlacement) == Some("title")
+    })
 }
 
 /// Whether a header reserves commands for the trailing edge or overflow.
@@ -1184,6 +1265,7 @@ impl Links {
                 .or_else(|| metadata((apple || host == AdmissionHost::AndroidCanvas) && matches!(key, "handlers.event.scrolldragstart" | "handlers.event.scrolldragend" | "handlers.event.scrollsnapchange")))
                 .or_else(|| metadata(host == AdmissionHost::AndroidCanvas && matches!(key, "handlers.event.pinch" | "handlers.event.pinchrelease")))
                 .or_else(|| metadata((apple || host == AdmissionHost::AndroidCanvas) && matches!(key, "handlers.event.compositionstart" | "handlers.event.compositionend")))
+                .or_else(|| metadata(apple && key == support::TAB_PRESENTATION))
                 .or_else(|| metadata(uikit && matches!(key, support::TAB_ACCESSORY | support::SIZE_CLASSES | support::SCROLL_PHASE)))
                 // A test has no layout and reads `none`.
                 .or_else(|| metadata(key == support::VISIBLE_KEYS))

@@ -385,6 +385,8 @@ impl Contact {
         matches!(self.edge, ContactEdge::Move | ContactEdge::Over)
             && (self.edge, self.pointer, self.at.modifiers)
                 == (next.edge, next.pointer, next.at.modifiers)
+            // The move that starts a drag still names what it is over.
+            && self.aim.is_none() == next.aim.is_none()
     }
 }
 
@@ -423,6 +425,9 @@ pub struct Contact {
     pub pressure: f32,
     /// How far it is from its last event.
     pub moved: [f32; 2],
+    /// The point of the border box over the event's target. Without one, the target is the
+    /// element that holds the pointer.
+    pub aim: Option<[f32; 2]>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

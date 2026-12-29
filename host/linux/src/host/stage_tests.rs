@@ -498,6 +498,34 @@ component App
 }
 
 #[test]
+fn covered_ancestors_hide_fixed_and_dialog_controls() {
+    let source = r#"component App:
+  action show:
+    showModal("card")
+  view:
+    column:
+      column testId="group":
+        button "Open" testId="open" press=show
+        button "Fixed" testId="pinned" position="fixed" right=0 bottom=0
+        dialog id="card" width=220:
+          button "Confirm" testId="confirm"
+"#;
+    let mut host = actions_host(contract::compile(source).unwrap());
+    let group = host.find("group").unwrap();
+    for target in ["pinned", "confirm"] {
+        let node = host.find(target).unwrap();
+        assert!(host.stage().controls.iter().any(|c| c.node == node));
+        host.navigation.hidden.insert(group);
+        assert!(host.stage().controls.is_empty(), "{target}");
+        host.navigation.hidden.remove(&group);
+        if target == "pinned" {
+            host.press(host.find("open").unwrap()).unwrap();
+            host.frame().unwrap();
+        }
+    }
+}
+
+#[test]
 fn a_native_key_cancels_only_its_own_default() {
     let source = include_str!("../../tests/desktop/keys.contract");
     let plan = contract::compile(source).unwrap();
