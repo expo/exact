@@ -46,9 +46,6 @@ fn name(value: &str) -> io::Result<Vec<u16>> {
 pub fn validate_name(value: &str) -> io::Result<()> {
     name(value).map(|_| ())
 }
-pub(crate) fn valid_token(token: &str) -> bool {
-    token.len() == 48 && token.bytes().all(|b| b.is_ascii_hexdigit())
-}
 fn validate(file: &File, walk: Walk) -> io::Result<()> {
     let attributes = file.metadata()?.file_attributes();
     if attributes & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
@@ -566,6 +563,20 @@ impl Directory {
     }
 
     pub fn visit_names(&self, mut visit: impl FnMut(String) -> io::Result<()>) -> io::Result<()> {
+        self.visit_entries(|units| {
+            let leaf = String::from_utf16(units).map_err(|_| refuse("non-Unicode filename"))?;
+            if leaf != "." && leaf != ".." {
+                name(&leaf)?;
+                visit(leaf)?;
+            }
+            Ok(())
+        })
+    }
+
+    pub(crate) fn visit_entries(
+        &self,
+        mut visit: impl FnMut(&[u16]) -> io::Result<()>,
+    ) -> io::Result<()> {
         // An empty NT relative name reopens the owned object, creating an
         // independent enumeration cursor without looking up its old pathname.
         let cursor = open_encoded(
@@ -618,11 +629,7 @@ impl Directory {
                 // SAFETY: the preceding check bounds this variable-length UTF-16 field.
                 let units =
                     unsafe { std::slice::from_raw_parts(entry.FileName.as_ptr(), length / 2) };
-                let leaf = String::from_utf16(units).map_err(|_| refuse("non-Unicode filename"))?;
-                if leaf != "." && leaf != ".." {
-                    name(&leaf)?;
-                    visit(leaf)?;
-                }
+                visit(units)?;
                 if entry.NextEntryOffset == 0 {
                     break;
                 }
@@ -699,7 +706,7 @@ impl Directory {
             Err(e) => Err(e),
         };
         target()?;
-        if !valid_token(token) {
+        if token.len() != 48 || !token.bytes().all(|b| b.is_ascii_hexdigit()) {
             return Err(refuse("invalid temporary-file token"));
         }
         let temp = format!(".tmp-{}-{token}", std::process::id());

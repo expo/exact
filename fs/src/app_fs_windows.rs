@@ -439,12 +439,19 @@ impl AppDirectories {
             Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(error(e)),
             _ => {}
         }
-        // A failed cleanup can wait for the next download in this folder.
-        let _ = parent.visit_names(|name| {
+        // Other tools can leave names that an app cannot open or even decode.
+        let _ = parent.visit_entries(|units| {
+            if units.len() != ".exact-".len() + 48 + ".partial".len() {
+                return Ok(());
+            }
+            let Ok(name) = String::from_utf16(units) else {
+                return Ok(());
+            };
             let digits = name
                 .strip_prefix(".exact-")
                 .and_then(|s| s.strip_suffix(".partial"));
-            if digits.is_some_and(windows_directory::valid_token) {
+            if digits.is_some_and(|s| s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))) {
+                // A sharing violation can wait for the next download.
                 let _ = parent.remove_if_idle(&name);
             }
             Ok(())
