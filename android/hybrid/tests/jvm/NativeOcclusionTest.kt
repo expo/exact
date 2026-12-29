@@ -50,6 +50,10 @@ internal object NativeOcclusionTest {
         s1.nodes.getValue(1).children = intArrayOf(2) + gaps + 3
         s1.revision++
         requireTrue(2 !in ax1.exposedVirtualIds()) { "a distant nested cover still hides the button" }
+        s1.nodes.getValue(3).apply { height = 100f; flags = FLAG_SCROLLS; scrollY = 400f }
+        s1.nodes.getValue(4).y = 400f
+        s1.revision++
+        requireTrue(2 !in ax1.exposedVirtualIds()) { "a scrolled child can cover the button" }
         s1.nodes.getValue(4).bgColor = 0
         s1.revision++
         requireTrue(2 in ax1.exposedVirtualIds()) { "a transparent cover releases the button" }

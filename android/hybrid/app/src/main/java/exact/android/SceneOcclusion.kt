@@ -96,17 +96,19 @@ internal class AccessibilityOcclusion(
     private val bySiblings = HashMap<IntArray, IntArray>()
 
     // Only a translation puts the sibling in viewport coordinates by addition.
-    // A child can still paint outside that box. Check it without the offset.
+    // A child can paint outside that box. Follow plain translations down to it.
     // At the depth limit, leave unexplored children to the full check.
-    private fun SceneState.mightCover(id: Int, depth: Int, top: Float = Float.NaN): Boolean {
+    private fun SceneState.mightCover(id: Int, depth: Int, top: Float): Boolean {
         val node = nodeById(id) ?: return false
-        if (hasOpaqueBackground(node, OPAQUE_ALPHA_THRESHOLD)) {
-            if (!top.isFinite() || transformFor(id) != null) return true
-            val y = top + (node.shownY + transforms.dy(node))
-            // Keep the same tolerance as the local-box check below.
-            if (!(height - y < -1f || -y > node.shownHeight + 1f)) return true
-        }
-        return node.children.isNotEmpty() && (depth == 0 || node.children.any { mightCover(it, depth - 1) })
+        val solid = hasOpaqueBackground(node, OPAQUE_ALPHA_THRESHOLD)
+        if (!solid && node.children.isEmpty()) return false
+        val y = if (top.isFinite() && transformFor(id) == null) {
+            top + (node.shownY + transforms.dy(node))
+        } else Float.NaN
+        // Keep the same tolerance as the local-box check below.
+        if (solid && !(height - y < -1f || -y > node.shownHeight + 1f)) return true
+        val childTop = if (node.isScrollable) Float.NaN else y
+        return node.children.isNotEmpty() && (depth == 0 || node.children.any { mightCover(it, depth - 1, childTop) })
     }
 
     // next[i] is the first possible cover after sibling i, or the end of the list.
@@ -120,7 +122,7 @@ internal class AccessibilityOcclusion(
         var candidate = siblings.size
         for (i in siblings.indices.reversed()) {
             next[i] = candidate
-            if (scene.mightCover(siblings[i], matrices.lastIndex, top)) candidate = i
+            if (scene.mightCover(siblings[i], 8, top)) candidate = i
         }
         next
     }
