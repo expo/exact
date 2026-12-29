@@ -220,6 +220,9 @@ impl LayoutTree for SimpleTree {
         }
         self.leaves.as_ref()?.get(node)
     }
+    fn holds_row_pictures(&self) -> bool {
+        self.holds_row_pictures
+    }
     fn mutations(&mut self) -> Option<&mut dyn crate::TreeMutations> {
         Some(self)
     }

@@ -345,6 +345,7 @@ selection_flags! {
         access_options: true from exact_core_plan::access_options(plan),
         accessibility_actions: true from exact_core_plan::accessibility_actions(plan),
         invokers: true,
+        pinch: true [input] from exact_core_plan::pinches(plan),
         layout_pan: true from presentation::conditional_pan(plan),
         interest: true [input] from selection::native_property(plan, &[PropId::Interestfor]),
         show_picker: true from exact_core_plan::any_command(plan, |name, _| name == "showPicker"),
@@ -1104,6 +1105,7 @@ pub(crate) fn select_with_modules(
         || selection::appkit_viewport(plan);
     s.reorder = s.virtual_lists && selection::appkit::single_list_reorder(plan);
     s.pointer = s.reorder
+        || s.archive_plan.pinch
         || s.swipes
         || s.wheel
         || s.history_swipe

@@ -748,10 +748,19 @@ fn a_pulled_scroller_is_stretched_as_android_does() {
 #[ignore = "requires a GPU and its shader compiler"]
 fn layers_of_tiles_show_the_page() {
     let mut screen = Screen::open();
-    for (own, scale) in OWN.iter().flat_map(|own| [(own, 1), (own, 2)]) {
+    let each = |own| {
+        [
+            (own, 1, false),
+            (own, 2, false),
+            (own, 1, true),
+            (own, 2, true),
+        ]
+    };
+    for (own, scale, lends) in OWN.iter().flat_map(each) {
         let page = page(&list(own.name), scale);
         let size = own.size.map(|side| side * scale);
         let mut layers = layers::Layers::open(size, scale);
+        layers.lends = lends;
         layers.show(&page);
         let there = scrolled(own.name, &page, scale);
         let still: &dyn Fn(u32) -> [i32; 2] = &still;

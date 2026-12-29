@@ -42,6 +42,7 @@ pub(super) struct Configuration {
     pub(super) access_disabled: bool,
     pub(super) press_detail: bool,
     pub(super) layout_pan: bool,
+    pub(super) pinch: bool,
     pub(super) apple_backdrop: bool,
     pub(super) modal_panels: bool,
     pub(super) popover_side: bool,
@@ -135,6 +136,7 @@ impl Configuration {
         Self {
             images: crate::selection::native(plan, "Image"),
             press_detail,
+            pinch: resident || exact_core_plan::pinches(plan),
             layout_pan: resident || exact_core_plan::presentation::conditional_pan(plan),
             apple_backdrop: scene_headers::holds_backdrops(plan, resident),
             modal_panels: resident || crate::selection::modal_panels(plan),

@@ -59,6 +59,13 @@ fn only_an_app_that_records_video_links_the_camera() {
         assert!(calls.contains(part), "{part}\n{calls}");
     }
     assert!(read("MovieTake.kt").contains("camera2"));
+    for file in ["MovieTake.kt", "VideoProvider.kt", "calls.kt"] {
+        let source = read(file);
+        for shared in ["PreviewLease", "borrow", "sharedSession"] {
+            assert!(!source.contains(shared), "{file} includes {shared}");
+        }
+    }
+    assert!(read("SharedTake.kt").is_empty() && read("MoviePreview.kt").is_empty());
     assert!(read("RecordingProvider.kt").is_empty());
 
     let read = stage(&tests().join("meter"), "meter");
@@ -149,6 +156,7 @@ fn still_camera_links_only_the_view_and_shutter() {
     let preview = read("Viewfinder.kt");
     assert!(!preview.contains("borrowCamera") && !preview.contains("recording"));
     assert!(!staged.join("MoviePreview.kt").exists());
+    assert!(!staged.join("SharedTake.kt").exists());
     assert!(!staged.join("StillPhoto.kt").exists());
     assert!(!staged.join("VideoProvider.kt").exists());
     assert!(!staged.join("RecordingProvider.kt").exists());
