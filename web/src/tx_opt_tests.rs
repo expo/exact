@@ -1318,13 +1318,13 @@ fn routed_key_uses_the_current_row_and_the_parent_frame() {
         .replace("\n            text `Item", "\n                text `Item");
     let page = crate::expr_tests::build(&source).unwrap();
     let body = page
-        .split("([v,x],[k,[a,b]]){return ")
+        .split("([v,x],[k,a]){return ")
         .skip(1)
         .filter_map(|s| s.split_once('}').map(|(body, _)| body))
         .find(|s| s.contains("a[0]"))
         .expect("nested key reads its parent without copying frames");
     crate::tests::run_js(&format!(
-        "const key=([v,x],[k,[a,b]])=>{body};
-         if(key([7,2],['', [['b'],[1]]])!=='b/1/7/2')throw Error('row key');"
+        "const key=([v,x],[k,a])=>{body};
+         if(key([7,2],['', ['b',1]])!=='b/1/7/2')throw Error('row key');"
     ));
 }

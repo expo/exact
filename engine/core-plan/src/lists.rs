@@ -1088,6 +1088,14 @@ fn repairs() -> impl Iterator<Item = (&'static str, &'static str)> {
         #[cfg(not(exact_core_product))]
         ("handlers.event.pointercancel", "The web, iOS, macOS, Android, Linux and Windows report `pointercancel`. To show a preview while a person drags a range on this host, compare the value from its `input` with the value from its last `change`"),
         #[cfg(not(exact_core_product))]
+        ("handlers.gesture.dblclick", r#"Add `gesture="tap(taps=2)"` to the element with `dblclick`. On Linux use `gesture="photo-transform; tap(taps=2); simultaneous(0, 1)"` on a photo"#),
+        #[cfg(not(exact_core_product))]
+        ("handlers.gesture.longpress", r#"Add `gesture="long-press"` to the element with `longpress`. On Linux use `gesture="long-press(duration=0.35); pan; sequence(0, 1)"` for a hold and drag"#),
+        #[cfg(not(exact_core_product))]
+        ("handlers.gesture.swipeleft", r#"Add `gesture="swipe(left)"` to the element with `swipeleft`. Use `swipe(both)` for both directions"#),
+        #[cfg(not(exact_core_product))]
+        ("handlers.gesture.swiperight", r#"Add `gesture="swipe(right)"` to the element with `swiperight`. Use `swipe(both)` for both directions"#),
+        #[cfg(not(exact_core_product))]
         ("handlers.pointer-target", "Linux sends no pointer events from an element inside a button or a link. Put the handlers on the button"),
         #[cfg(not(exact_core_product))]
         ("handlers.select-target", "On Linux, `select` works on a `textarea` with `markup=\"markdown\"`, whose formats it reports. Remove `select` from any other field"),

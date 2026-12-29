@@ -527,6 +527,7 @@ pub(super) struct SwiftHooks {
     pub native_tab_bar: bool,
     pub tab_placement: bool,
     pub tab_customization: bool,
+    pub sidebar_content: bool,
     pub compact_tabs: bool,
     pub remote_tab_icons: bool,
     pub custom_fonts: bool,

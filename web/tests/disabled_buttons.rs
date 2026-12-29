@@ -44,13 +44,14 @@ fn disabled_button_publications() {
 fn buttons_that_dim_alike_share_one_rule() {
     let rules = |source: &str| {
         let html = publish(source, false);
-        let selectors: Vec<_> = html.split(":disabled{opacity:.45}").collect();
+        let selectors: Vec<_> = html.split("{opacity:.45}").collect();
         let (_, dimmed) = selectors.split_last().unwrap();
         let mut named: Vec<_> = dimmed
             .iter()
             .map(|before| {
                 let selector = before.rsplit(['}', '>']).next().unwrap();
-                let Some((_, control)) = selector.split_once("[data-exact-control=") else {
+                let Some((_, control)) = selector.split_once(":disabled[data-exact-control=")
+                else {
                     return 0;
                 };
                 let number = control.split_once(']').unwrap().0;

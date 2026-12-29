@@ -333,7 +333,6 @@ fn branch_check(test: &Rc<Expr>, yes: Option<Rc<Expr>>, no: Option<Rc<Expr>>) ->
 // Materialize a value that can refuse or has effects once, at its bytecode
 // instruction, in a turn-scoped temporary. Fold only pure, total, single-use
 // values into consumers. Each arm assigns the same temporary for a merged local.
-#[derive(Clone)]
 pub(crate) enum Stage {
     Value(usize, Expr),
     Write(usize),
@@ -586,7 +585,7 @@ pub(crate) fn refusals(plan: &Plan, code: Code, first: String) -> String {
     reasons.into_iter().collect::<Vec<_>>().join("; ")
 }
 
-#[derive(Clone, Default)]
+#[derive(Default)]
 struct Frame {
     stack: Args,
     locals: Args,
@@ -615,21 +614,16 @@ impl Frame {
     fn merge(
         &mut self,
         test: &Rc<Expr>,
-        mut yes: Frame,
+        yes: Frame,
         prefix: (usize, usize),
         pc: usize,
         used: &mut BTreeMap<usize, usize>,
     ) -> Checked<()> {
         let no_checks = all(self.checks.split_off(prefix.0));
-        self.checks.extend(branch_check(
-            test,
-            all(yes.checks.split_off(prefix.0)),
-            no_checks,
-        ));
-        let (mut yes_stages, mut no_stages) = (
-            yes.staging.split_off(prefix.1),
-            self.staging.split_off(prefix.1),
-        );
+        self.checks
+            .extend(branch_check(test, all(yes.checks), no_checks));
+        let mut yes_stages = yes.staging;
+        let mut no_stages = self.staging.split_off(prefix.1);
         let staged = !yes_stages.is_empty() || !no_stages.is_empty();
         for (no_arm, yes_arm) in [(&mut self.stack, yes.stack), (&mut self.locals, yes.locals)] {
             if no_arm.len() != yes_arm.len() {
@@ -833,7 +827,14 @@ fn lower_at(
                 choices.push(Choice {
                     test,
                     other: id as usize,
-                    start: frame.clone(),
+                    // Only the stack and locals are inputs to both arms. Keep
+                    // earlier checks and stages once, before the false arm.
+                    start: Frame {
+                        stack: frame.stack.clone(),
+                        locals: frame.locals.clone(),
+                        checks: std::mem::take(&mut frame.checks),
+                        staging: std::mem::take(&mut frame.staging),
+                    },
                 });
                 continue;
             }

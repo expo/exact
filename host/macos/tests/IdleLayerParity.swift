@@ -900,6 +900,40 @@ private func checkIdleLayerParity() {
   precondition(origins(edges, painted: true) == expected, "paint moved padded text")
   precondition(origins(NSEdgeInsets(), painted: false) == plain, "text kept stale insets")
 
+  let shaped = MacGlyphTextView(frame: .zero)
+  shaped.wantsLayer = true
+  let stroke = shaped.layer!
+  stroke.contentsScale = 2
+  let hairline = roundedBorder(0.5, radius: 3)
+  shaped.applySurfacePaint(hairline, dark: false, clampRadius: true)
+  precondition(stroke.borderWidth == 0.5, "lost paint before layout")
+  shaped.setFrameSize(NSSize(width: 24, height: 20))
+  window.scale = 1
+  panel.addSubview(shaped)
+  precondition(
+    stroke.borderWidth == 1 && stroke.cornerRadius == 3 && stroke.cornerCurve == .continuous)
+  window.scale = 2
+  shaped.viewDidChangeBackingProperties()
+  precondition(stroke.borderWidth == 0.5)
+  var side = roundedBorder(0, radius: 0)
+  side.top = 0.5
+  shaped.applySurfacePaint(side, dark: false)
+  shaped.setFrameSize(NSSize(width: 32, height: 20))
+  shaped.layoutSubtreeIfNeeded()
+  precondition(stroke.sublayers?.last?.frame.width == 32, "stale glyph border after resize")
+  shaped.removeFromSuperview()
+
+  let reused = SceneTextView(frame: NSMakeRect(0, 0, 10, 10))
+  reused.wantsLayer = true
+  reused.applySurfacePaint(roundedBorder(6, radius: 0), dark: false)
+  precondition(reused.layer?.borderWidth == 6, "shrank a wide authored border")
+  reused.setFrameSize(.zero)
+  reused.applySurfacePaint(hairline, dark: false)
+  precondition(reused.layer?.borderWidth == 0.5, "kept the previous width")
+  reused.setFrameSize(NSSize(width: 24, height: 20))
+  reused.layoutSubtreeIfNeeded()
+  precondition(reused.layer?.cornerCurve == .continuous, "kept the curve of the empty bounds")
+
   let glyph = MacGlyphTextView(frame: NSRect(x: 0, y: 56, width: 520, height: 24))
   let wire = makeWire("Cafe\u{301} — shaped label", font: font)
   checkGlyphHits(host, wire)
@@ -1009,6 +1043,14 @@ private func checkIdleLayerParity() {
   box.viewDidChangeBackingProperties()
   box.displayBorder()
   precondition(pixels(box, scale: 1, space: srgb)[3] > 0, "lost one-pixel box")
+  box.setFrameSize(NSSize(width: 0.5, height: 0.5))
+  window.scale = 0.25
+  box.viewDidChangeBackingProperties()
+  box.layoutSubtreeIfNeeded()
+  box.displayBorder()
+  precondition(box.fillLayer?.borderWidth == 0.25, "border exceeds half the zoomed box")
+  window.scale = 1
+  box.viewDidChangeBackingProperties()
   box.setFrameSize(size)
   box.layoutSubtreeIfNeeded()
   box.displayBorder()

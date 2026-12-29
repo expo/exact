@@ -664,7 +664,8 @@ selection_flags! {
         pointer: true [input],
         reorder: false,
         lifts_selection: false from exact_core_plan::lists::lifts_selections(plan),
-        swipes: false => "macosHasSwipes" from handles(plan, &[Swipeleft, Swiperight])
+        long_presses: false => "macosHasHolds" from handles(plan, &[Longpress]),
+        swipes: false => "macosHasSwipes" from handles(plan, &[Swipeleft, Swiperight, Longpress])
             || has_style(plan, StyleId::DragTimeline)
                 && exact_core_link::plan_uses_drag_timelines(plan)
                 && !contract::drags::dragged(plan).is_empty()
@@ -1222,6 +1223,7 @@ pub(crate) fn select_with_modules(
     // Every selected entry must accept a WorkerSession. Companions with
     // direct engine access stay on the ordinary captured session.
     s.worker_engine = config.worker_engine
+        && plan.module_events.is_empty()
         && !s.tab_presentation
         && !s.archive_plan.playback.audio_level
         && release

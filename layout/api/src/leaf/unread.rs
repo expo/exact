@@ -131,6 +131,12 @@ pub(crate) fn reads_baseline(parent: &BoxStyle, child: &BoxStyle) -> bool {
     Role::kinds_of(child, Role::reads_of(parent)) != 0
 }
 
+/// Whether the style can place the box by its baseline, or those in it.
+pub(crate) fn may_align_baselines(style: &BoxStyle) -> bool {
+    Role::reads_of(style) == Role::ANY
+        || Role::kinds_of(style, Role::FLEX_ALIGNED | Role::GRID_ALIGNED) & !Role::ANY != 0
+}
+
 fn is_baseline(align: GridAlignment) -> bool {
     use AlignSelf::{Baseline, LastBaseline};
     use GridAlignment::{Safe, Standard, Unsafe};
