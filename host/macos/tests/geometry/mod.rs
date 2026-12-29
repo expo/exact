@@ -75,6 +75,14 @@ fn vertical_preview_remeasures_its_columns() {
     let app = tempfile::tempdir().unwrap();
     fs::write(app.path().join("app.contract"), r#"component Preview:
   state large = false
+  state report = ""
+  action inspect(e: PointerEvent):
+    report = `${e.characterRange?.start ?? -1}`
+  action read(e: Selection):
+    let first = e.rects.at(0)
+    let second = e.rects.at(1)
+    if e.rects.length == 2 && (second?.x ?? -1) + 24 == (first?.x ?? -1) && (first?.width ?? 0) == 24 && (second?.width ?? 0) == 24:
+      report = `${e.start}:${e.end}:${e.text}`
   action enlarge():
     large = true
   view:
@@ -85,6 +93,8 @@ fn vertical_preview_remeasures_its_columns() {
           text "今日"
           strong "ABC"
       text "" writing-mode="vertical-rl" align-self="flex-start" testId="empty"
+      text "「今日は、ABCを読む。」" lang="ja" height=130 width=96 font-size=20 line-height="24px" user-select="text" writing-mode=(large ? "vertical-rl" : "horizontal-tb") selectionchange=read contextmenu=inspect testId="reader"
+      text report testId="report"
       button press=enlarge testId="size":
         text "Font size"
 "#).unwrap();
@@ -101,6 +111,7 @@ fn vertical_forms_link_only_with_the_paragraph_mode() {
     for (attr, linked) in [
         ("", false),
         ("font-size=20", false),
+        (r#"user-select="text""#, false),
         (r#"writing-mode="vertical-rl""#, true),
     ] {
         let page = format!("component App:\n  view:\n    text \"今日\" {attr}\n");

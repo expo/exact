@@ -288,7 +288,7 @@ component App:
 }
 
 #[test]
-fn writing_mode_on_mac_refuses_selection_and_decoration() {
+fn writing_mode_on_mac_allows_selection_but_refuses_decoration() {
     for (name, value) in [("user-select", "text"), ("text-decoration", "underline")] {
         let source = format!(
             r#"component Preview:
@@ -297,6 +297,10 @@ fn writing_mode_on_mac_refuses_selection_and_decoration() {
 "#
         );
         let (out, _) = run("exact check macos", &[("app.contract", source.as_bytes())]);
+        if name == "user-select" {
+            assert_eq!(out.exit_code, 0, "{:?}", out.findings);
+            continue;
+        }
         assert_eq!(out.exit_code, 1, "{name}");
         assert!(
             out.findings.iter().any(|d| d.message.contains(name)),
