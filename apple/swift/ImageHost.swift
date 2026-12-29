@@ -81,20 +81,16 @@ extension SessionView {
 
   func scheduleImagePriorityRebalance() {
     guard !imageLoader.priorityRebalancePending else { return }
-    var waiting: Bool {
-      views.values.contains {
-        guard let view = $0 as? SceneImageView else { return false }
-        return view.hasDeferredLazyLoad || view.hasActiveImageInterest
-      }
-    }
-    guard !imageLoader.flights.isEmpty || waiting else { return }
+    guard !imageLoader.flights.isEmpty || imageLoader.waiting.anyObject != nil else { return }
     imageLoader.priorityRebalancePending = true
     DispatchQueue.main.async { [weak self] in
       guard let self else { return }
       self.imageLoader.priorityRebalancePending = false
       let port = self.contentRect
-      for case let view as SceneImageView in self.views.values
-      where view.hasActiveImageInterest || view.hasDeferredLazyLoad {
+      for case let view as SceneImageView in self.imageLoader.waiting.allObjects
+      where self.views[UInt32(clamping: view.tag)] === view
+        && (view.hasActiveImageInterest || view.hasDeferredLazyLoad)
+      {
         let frame = view.window != nil ? view.convert(view.bounds, to: self) : view.frame
         view.setImagePriority(
           classifyImagePriority(frame: frame, contentRect: port, inWindow: view.window != nil))
@@ -237,6 +233,7 @@ extension SessionView {
     #endif
     let replace = imageReplacement(view, style, source)
     defer { replace?() }
+    prepareImageArrival(view, snapshot, id, source, row?.kind ?? 0)
     view.configure(
       source: source, kind: row?.kind ?? 0, fit: style?.fit ?? 0, tint: tint,
       label: snapshot.name(id), loader: imageLoader, initialSize: initialSize, lazy: lazy,
@@ -263,7 +260,7 @@ extension SessionView {
       self.queueImageSize(session, revision, id, n.generation, source, size)
       if let size, size.width > 0, size.height > 0 {
         refreshChromeImage(self, id, n.generation)
-        notifyImageLoadedHook(self, id, n.generation, view.loadedKind, source, view)
+        notifyImageLoadedHook(self, id, n.generation, view.loadedKind, source, view, size)
       }
     }
   }
@@ -326,7 +323,7 @@ extension SessionView {
   _: some UIView, _: UInt32, _: UInt32, _: UInt32, _: String
 ) {}
 @MainActor func notifyImageLoadedHook(
-  _: some UIView, _: UInt32, _: UInt32, _: UInt32, _: String, _: UIView?
+  _: some UIView, _: UInt32, _: UInt32, _: UInt32, _: String, _: UIView?, _: CGSize
 ) {}
 @MainActor func notifyImageFailedHook(
   _: some UIView, _: UInt32, _: UInt32, _: UInt32, _: String, _: UIView?
@@ -346,3 +343,7 @@ private func symbolPaint<T>(_ style: T?, _ tint: UIColor?) -> UIImage
 private func symbolForeground<T>(_ style: T?) -> UIColor? { nil }
 
 @MainActor private func tabShowsImage(_: some UIView, _: UInt32) -> Bool { false }
+
+@inline(__always) private func prepareImageArrival<T>(
+  _ view: T, _: Snapshot, _: UInt32, _: String, _: UInt32
+) {}

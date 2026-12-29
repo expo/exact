@@ -142,7 +142,7 @@ pub(crate) struct Image {
 
 pub(super) enum Backing {
     Own(Rc<Memory>),
-    #[cfg(target_os = "android")]
+    #[cfg(any(target_os = "android", target_os = "linux"))]
     Layer(#[allow(dead_code)] layer_memory::Imported),
 }
 
@@ -150,7 +150,7 @@ impl Image {
     fn owned_memory(&self) -> &Rc<Memory> {
         match &self.backing {
             Backing::Own(memory) => memory,
-            #[cfg(target_os = "android")]
+            #[cfg(any(target_os = "android", target_os = "linux"))]
             Backing::Layer(_) => {
                 unreachable!("imported images cannot supply placement or sparse storage")
             }
@@ -165,7 +165,7 @@ impl Image {
     pub fn shares_memory(&self, other: &Self) -> bool {
         match (&self.backing, &other.backing) {
             (Backing::Own(a), Backing::Own(b)) => Rc::ptr_eq(a, b),
-            #[cfg(target_os = "android")]
+            #[cfg(any(target_os = "android", target_os = "linux"))]
             _ => false,
         }
     }

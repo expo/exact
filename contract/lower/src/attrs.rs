@@ -131,7 +131,7 @@ use appearance::slider_thumbless;
 use appearance::supplied_appearance;
 use appearance::THUMBLESS;
 pub(super) use appearance::*;
-pub(super) use checks::{check_layout_pan, check_owner_clearance};
+pub(super) use checks::{check_gesture_offset, check_layout_pan, check_owner_clearance};
 
 // Inlining leaves a typed `none` where an optional prop was omitted. Emit
 // the literal fallback alone for `??` and for a match that clears the row.
@@ -1067,9 +1067,7 @@ impl Lowerer<'_> {
                 if prop == PropId::AppRegion {
                     let boxed = tags::tag(tag)
                         .is_some_and(|t| t.node_type == exact_kernel_style::NodeType::View);
-                    // A label and a pressable box take every press on them.
-                    let pressed = tag == "label" || siblings.iter().any(|b| b.name == "press");
-                    if !boxed || pressed || tag == "dialog" {
+                    if (!boxed && tag != "button") || matches!(tag, "label" | "dialog") {
                         return err(
                             "lower-attr-tag",
                             format!("`app-region` moves the window by the empty space of a box, such as a `column`. Write it on the box around `{tag}`. A control and selectable text keep their own drag without it."),

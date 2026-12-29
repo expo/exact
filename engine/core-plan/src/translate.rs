@@ -20,6 +20,14 @@ use exact_plan::{BindingKind, BindingsRow, NodesId, NodesRow, Opcode, Plan, Stdl
 /// its inset (LLP 1263.004 D5).
 pub const UIKIT_GROUPED_ROW_INSET: i32 = 20;
 
+/// A full-width label or card that follows the controller's side margins.
+pub fn grouped_margin(value: &str) -> bool {
+    matches!(
+        value,
+        "-exact-grouped-card-inset" | "-exact-grouped-label-inset-edge"
+    )
+}
+
 #[derive(PartialEq)]
 pub(super) enum Binding {
     Text(StrId),
@@ -302,7 +310,7 @@ fn binding_in<const SELECT: u32>(
                 | Declaration::Paint(_) => Binding::Paint,
                 #[cfg(any(not(exact_core_product), exact_vectors))]
                 Declaration::Dashes(_) => Binding::Paint,
-                #[cfg(not(exact_core_product))]
+                #[cfg(any(not(exact_core_product), exact_box_transforms))]
                 Declaration::TransformList(_) => Binding::Paint,
                 #[cfg(not(exact_core_no_std))]
                 Declaration::Transition(_) => Binding::NoLayout,
@@ -408,12 +416,27 @@ fn binding_in<const SELECT: u32>(
                 {
                     Declaration::Set(StyleValue::OverlayWidth(width))
                 }
-                (Declaration::Set(value), Some(inner))
+                (Declaration::Set(value), Some(insets))
+                    if !binding.written && original.as_str().is_some_and(grouped_margin) =>
+                {
+                    let outer = i32::from(insets.outer);
+                    Declaration::Set(match (id, value) {
+                        (StylePropId::PAD_LEFT | StylePropId::PAD_RIGHT, _) => {
+                            StyleValue::ControllerPadding(outer, 0)
+                        }
+                        (StylePropId::MARGIN_LEFT | StylePropId::MARGIN_RIGHT, _) => {
+                            StyleValue::ControllerMargin(outer)
+                        }
+                        _ => value,
+                    })
+                }
+                (Declaration::Set(value), Some(insets))
                     if grouped && column == Some(StyleColumn::Ios) =>
                 {
+                    let inner = i32::from(insets.inner);
                     Declaration::Set(match value {
-                        StyleValue::ControllerPadding(outer, _) => {
-                            StyleValue::ControllerPadding(outer, inner)
+                        StyleValue::ControllerPadding(_, _) => {
+                            StyleValue::ControllerPadding(i32::from(insets.outer), inner)
                         }
                         StyleValue::ReadableInset(_) => StyleValue::ReadableInset(inner),
                         _ => {

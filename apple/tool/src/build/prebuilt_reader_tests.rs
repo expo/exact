@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 /// Swift that an app's own build links and the device template leaves out, for an app that the
 /// template accepts. Each row says why the app does not need it there, or what it goes without.
-const OWN_BUILD_ONLY: [(&str, &str); 19] = [
+const OWN_BUILD_ONLY: [(&str, &str); 18] = [
     ("apple/row-raster/", "draws rows ahead of a fast scroll"),
     (
         "apple/controls/SwitchHolder",
@@ -22,7 +22,6 @@ const OWN_BUILD_ONLY: [(&str, &str); 19] = [
         "apple/worker/",
         "runs the engine of a simple app off the main thread",
     ),
-    ("apple/panes/ContentPane", "holds a pane of a split"),
     ("apple/panes/Inspector", "shows the inspector of a split"),
     ("apple/search/SearchResults", "places results in a split"),
     (
@@ -60,11 +59,12 @@ const OWN_BUILD_ONLY: [(&str, &str); 19] = [
 ];
 
 /// Files that stand in for a reader the app does not use.
-const STAND_INS: [&str; 12] = [
+const STAND_INS: [&str; 13] = [
     "apple/accessibility/FlatAccessibility.swift",
     "apple/excerpt/Plain.swift",
     "apple/fonts/FaceOptionsStub.swift",
     "apple/image-pipeline/SymbolVariantStub.swift",
+    "apple/motion/NoPinchFrames.swift",
     "apple/motion/NoReorder.swift",
     "apple/scene/PastePlain.swift",
     "apple/selection/NoParagraphLinks.swift",
@@ -89,6 +89,26 @@ component App
       text `${box.available}` id="probe"
 "#;
 
+const SPLIT: &str = r#"
+routes nav:
+  home "/":
+    detail "/detail"
+    info "/info" detents="large"
+component App:
+  view:
+    main navigationBack="back" navigationKey=`${top(nav).id}`:
+      for e in stack(nav) key=e.id:
+        if e.name == "home":
+          column navigationKey=`${e.id}` navigationSplit="split":
+            header:
+              input type="search" aria-label="Find" aria-controls="matches" searchResultsPlacement="detail"
+            column id="matches":
+              text "Results"
+        if e.name == "info":
+          column navigationKey=`${e.id}` navigationPresentation="modal" navigationInspector=true:
+            text "Info"
+"#;
+
 /// What one build compiles: files of the repository, Swift conditions, and `Links.swift`,
 /// which includes further files whole and turns readers of the host on.
 pub(super) struct Linked {
@@ -108,6 +128,10 @@ impl Linked {
         self.links = fs::read_to_string(self.out.path().join("Links.swift"))?;
         let files = sources.iter().filter_map(|p| p.strip_prefix(root()).ok());
         self.names = files.map(|p| p.display().to_string()).collect();
+        assert_eq!(
+            own.config.uikit.title_group,
+            self.names.contains("apple/title/TitleGroup.swift")
+        );
         let elsewhere = [
             (flags.field_change, "FIELD_CHANGE"),
             (own.config.geometry_observers, "EXACT_GEOMETRY_OBSERVERS"),
@@ -209,7 +233,14 @@ fn the_device_template_links_the_readers_of_every_app_it_accepts() {
     let options = Options::development(false);
     let template = BuildAction::LinkOwn(Own::DynamicCore);
     let template = Linked::of(template, options, &placeholder, &included).unwrap();
-    assert!(template.names.contains("apple/panes/SplitHost.swift"));
+    for pane in ["SplitHost", "ContentPane"] {
+        assert!(
+            template
+                .names
+                .contains(&format!("apple/panes/{pane}.swift")),
+            "{pane}"
+        );
+    }
     let host = HostPackManifest::default_for(SdkTarget::Device);
 
     let app = tempfile::tempdir().unwrap();
@@ -218,10 +249,12 @@ fn the_device_template_links_the_readers_of_every_app_it_accepts() {
     fs::write(app.path().join("app.json"), manifest).unwrap();
     let geometry = app.path().join("geometry.contract");
     fs::write(&geometry, GEOMETRY).unwrap();
+    let split = app.path().join("split.contract");
+    fs::write(&split, SPLIT).unwrap();
     let fixtures = ["apple/tool/tests", "contract/corpus", "host/macos/tests"];
     let fixtures = fixtures.iter().flat_map(|dir| files(dir, "contract"));
     let mut left_out = BTreeMap::new();
-    for fixture in fixtures.chain([geometry]) {
+    for fixture in fixtures.chain([geometry, split]) {
         fs::copy(&fixture, &source).unwrap();
         let stamp = classify::classify(&ClassifyRequest {
             app_dir: app.path(),
@@ -658,4 +691,40 @@ fn only_motion_actions_override_vector_timing_after_creation() {
         let reader = "let exact_revision_still = exact_images_revision_still";
         assert_eq!(linked.links.contains(reader), !policy.is_empty());
     }
+}
+
+#[path = "../../../../kernel/schema/tests/support/title_groups.rs"]
+mod title_groups;
+
+#[test]
+fn title_buttons_link_only_for_a_group_with_an_inline_heading() {
+    let app = tempfile::tempdir().unwrap();
+    let source = app.path().join("app.contract");
+    title_groups::cases(|app, selected| {
+        // UIKit admission refuses an empty target before linking.
+        if app.contains(r#"popovertarget="""#) {
+            let plan = contract::compile(app).unwrap();
+            assert_eq!(
+                crate::selection::headers::controls(&plan).title_group,
+                selected
+            );
+            return;
+        }
+        fs::write(&source, app).unwrap();
+        let linked = Linked::of(
+            BuildAction::LinkOwn(Own::Core),
+            Options::release(false),
+            &source,
+            &Included::new(),
+        )
+        .unwrap();
+        assert_eq!(
+            linked.names.contains("apple/title/TitleGroup.swift"),
+            selected,
+            "{app}"
+        );
+        if selected {
+            assert!(linked.names.contains("apple/title/TitleView.swift"));
+        }
+    });
 }

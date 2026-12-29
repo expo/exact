@@ -49,6 +49,14 @@ pub mod fact {
     pub const METADATA: u32 = 1 << 17;
     /// A controlled text field in the inline title slot.
     pub const TITLE_FIELD: u32 = 1 << 21;
+    /// A select outside search controls.
+    pub const SELECT: u32 = 1 << 22;
+    /// A select with several values, or an option group inside a select.
+    pub const PAGE_CHOICE: u32 = 1 << 23;
+    /// A box that groups related controls.
+    pub const GROUP: u32 = 1 << 24;
+    /// A button eligible for an inline title.
+    pub const BUTTON: u32 = 1 << 25;
     /// Heading `aria-level` (1..=6) shift; 0 when unspecified (ARIA default 2).
     pub const LEVEL: u32 = 18;
 
@@ -84,12 +92,32 @@ pub mod fact {
         pub press: bool,
         /// Whether the node opens a popover or modal dialog.
         pub opens: bool,
+        /// A hold menu needs an ordinary bar item.
+        pub context_menu: bool,
         /// Navigation root's `navigationBack` id, if any.
         pub back: Option<&'a str>,
     }
 
+    impl BarAttrs<'_> {
+        /// Only ordinary buttons can move into a title view.
+        pub fn title_button(&self) -> bool {
+            self.role == Some("button")
+                && !self.opens
+                && !self.context_menu
+                && !self.has_href
+                && (self.press || self.disabled)
+        }
+    }
+
     /// Compute the bit-packed bar facts for one node from its borrowed attributes.
+    #[inline]
     pub fn from_attrs(a: BarAttrs<'_>) -> u32 {
+        from_attrs_for_titles(a, true)
+    }
+
+    /// Skip title group facts when the host only presents ordinary bar items.
+    #[inline]
+    pub fn from_attrs_for_titles(a: BarAttrs<'_>, title_groups: bool) -> u32 {
         let heading = a.node_type == Some(NodeType::Text) && a.role == Some("heading");
         let level = match a.heading_level {
             Some(level @ 1..=6) if heading => level as u32,
@@ -99,6 +127,11 @@ pub mod fact {
             (a.node_type.is_some_and(NodeType::is_metadata), METADATA),
             (heading, HEADING),
             (
+                title_groups && a.node_type == Some(NodeType::View) && a.role == Some("group"),
+                GROUP,
+            ),
+            (title_groups && a.title_button(), BUTTON),
+            (
                 a.node_type == Some(NodeType::Text) && a.role.is_none() && !a.has_href,
                 PLAIN_TEXT,
             ),
@@ -106,6 +139,13 @@ pub mod fact {
                 a.node_type == Some(NodeType::TextInput) && a.control_type == Some("search"),
                 SEARCH,
             ),
+            (
+                a.node_type == Some(NodeType::Control)
+                    && a.control_type == Some("select")
+                    && !a.opens,
+                SELECT,
+            ),
+            (a.semantic_tag == Some("optgroup"), PAGE_CHOICE),
             (a.role == Some("tablist"), TABLIST),
             (a.role == Some("status"), STATUS),
             (a.semantic_tag == Some("nav"), NAV),
@@ -138,6 +178,8 @@ pub mod fact {
 
 /// A tree the navigation bar rule can read.
 pub trait Tree {
+    /// Whether the host can present buttons in the title.
+    const TITLE_GROUPS: bool = true;
     /// One of its nodes.
     type Node: Copy + PartialEq;
     /// The node's facts ([`fact`]).
@@ -170,12 +212,14 @@ pub struct HeaderShape<N> {
     /// Its one heading: the bar's title. None for a header with no heading,
     /// whose bar has no title.
     pub heading: Option<N>,
+    /// The inline heading and its buttons share this box.
+    pub title_group: Option<N>,
     /// The first visible text after the heading outside an item.
     pub subtitle: Option<N>,
     /// The heading's level: 1 is the screen's own title (UIKit's large
     /// title), any other an inline one; 0 with no heading.
     pub level: u32,
-    /// The items before the heading, in order: its buttons and readouts
+    /// The items before the heading, in order: its buttons, selects and readouts
     /// (`role="status"`).
     pub leading: Vec<N>,
     /// The items after it, in order.
@@ -224,6 +268,29 @@ impl Bar {
 
 const UNSHOWN: u32 = fact::LAYER | fact::HIDDEN | fact::METADATA;
 
+/// A conditional child can be absent. Count it if it supplies a needed part,
+/// but only a permanent sibling can rule out the title at build time.
+pub fn title_group(group: u32, children: impl IntoIterator<Item = (u32, bool)>) -> bool {
+    if group & (UNSHOWN | fact::GROUP | fact::PRESS | fact::LINK) != fact::GROUP {
+        return false;
+    }
+    let mut heading = false;
+    let mut button = false;
+    for (bits, optional) in children {
+        if bits & UNSHOWN != 0 {
+            continue;
+        }
+        if bits & fact::HEADING != 0 && matches!((bits >> fact::LEVEL) & 7, 0 | 2) {
+            heading = true;
+        } else if bits & (fact::BUTTON | fact::BACK) == fact::BUTTON {
+            button = true;
+        } else if !optional {
+            return false;
+        }
+    }
+    heading && button
+}
+
 /// Whether any shown node under `node` is a heading.
 pub fn holds_heading<T: Tree>(tree: &T, node: T::Node) -> bool {
     tree.children(node).into_iter().any(|child| {
@@ -236,6 +303,7 @@ struct Walk<N> {
     headings: Vec<N>,
     subtitle: Option<N>,
     unplaced: Option<N>,
+    page_choice: Option<N>,
     leading: Vec<N>,
     trailing: Vec<N>,
     items: Vec<N>,
@@ -260,6 +328,16 @@ impl<N: Copy + PartialEq> Walk<N> {
             }
             if facts & (fact::HEADING | fact::TITLE_FIELD) != 0 {
                 self.headings.push(child);
+            } else if facts & fact::SELECT != 0 {
+                if facts & fact::PAGE_CHOICE != 0
+                    || tree
+                        .children(child)
+                        .into_iter()
+                        .any(|option| tree.facts(option) & fact::PAGE_CHOICE != 0)
+                {
+                    self.page_choice = Some(child);
+                }
+                self.place(child);
             } else if facts & fact::SEARCH != 0 {
                 if self.search.is_some() {
                     self.unplaced.get_or_insert(child);
@@ -313,6 +391,7 @@ enum Missing {
     Preceded,
     Suppressed,
     ExtraHeading,
+    PageChoice,
     Unplaced,
 }
 
@@ -330,6 +409,9 @@ pub fn inspect_header<T: Tree>(
                 Missing::Disabled => "navigationBar is none on this route",
                 Missing::Preceded => "the header must be the route's first child after metadata",
                 Missing::Suppressed => "the header is hidden, in a layer or has appearance none",
+                Missing::PageChoice => {
+                    "a select with optgroup or multiple belongs below the header"
+                }
                 Missing::ExtraHeading => "a navigation bar takes only one heading",
                 Missing::Unplaced => "a header without a heading needs bar items only",
             };
@@ -365,6 +447,7 @@ fn project<T: Tree>(
         headings: Vec::new(),
         subtitle: None,
         unplaced: None,
+        page_choice: None,
         leading: Vec::new(),
         trailing: Vec::new(),
         items: Vec::new(),
@@ -373,6 +456,9 @@ fn project<T: Tree>(
         tap: None,
     };
     walk.walk(tree, header, back_is_platforms);
+    if let Some(node) = walk.page_choice {
+        return Err((node, Missing::PageChoice));
+    }
     let (heading, level) = match walk.headings[..] {
         [heading] => match (tree.facts(heading) >> fact::LEVEL) & 7 {
             level @ 1..=6 => (Some(heading), level),
@@ -394,7 +480,28 @@ fn project<T: Tree>(
         [_, second, ..] => return Err((second, Missing::ExtraHeading)),
         [] => return Err((walk.unplaced.unwrap_or(header), Missing::Unplaced)),
     };
+    let title_group = heading
+        .filter(|_| T::TITLE_GROUPS && walk.tap.is_none() && walk.segments.is_none())
+        .and_then(|id| {
+            tree.children(header).into_iter().find(|&group| {
+                let bits = tree.facts(group);
+                if bits & fact::GROUP == 0 {
+                    return false;
+                }
+                let children = tree.children(group);
+                if !children.contains(&id)
+                    || !children.iter().any(|c| walk.items.contains(c))
+                    || !title_group(bits, children.iter().map(|&c| (tree.facts(c), false)))
+                {
+                    return false;
+                }
+                walk.leading.retain(|c| !children.contains(c));
+                walk.trailing.retain(|c| !children.contains(c));
+                true
+            })
+        });
     Ok(HeaderShape {
+        title_group,
         header,
         heading,
         subtitle: walk.subtitle,
@@ -538,6 +645,41 @@ mod tests {
             node_type: Some(NodeType::View),
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn title_buttons_stay_between_the_outer_items() {
+        let mut t = StaticTree::new();
+        let menu = t.add(button(), vec![]);
+        let prev = t.add(button(), vec![]);
+        let today = t.add(
+            fact::BarAttrs {
+                heading_level: None,
+                ..heading(2)
+            },
+            vec![],
+        );
+        let next = t.add(button(), vec![]);
+        let pro = t.add(button(), vec![]);
+        let group = t.add(
+            fact::BarAttrs {
+                role: Some("group"),
+                ..view_attrs()
+            },
+            vec![prev, today, next],
+        );
+        let hdr = t.add(header_attrs(), vec![menu, group, pro]);
+        let route = t.add(view_attrs(), vec![hdr]);
+        let shape = header_bar(&t, route, false).unwrap();
+        assert_eq!(shape.title_group, Some(group));
+        assert_eq!(shape.leading, [menu]);
+        assert_eq!(shape.trailing, [pro]);
+        assert_eq!(shape.heading, Some(today));
+        t.facts[group] |= fact::PRESS;
+        assert_eq!(header_bar(&t, route, false).unwrap().title_group, None);
+        t.facts[group] &= !fact::PRESS;
+        t.facts[today] = fact::TITLE_FIELD;
+        assert_eq!(header_bar(&t, route, false).unwrap().title_group, None);
     }
 
     #[test]

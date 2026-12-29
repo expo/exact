@@ -45,13 +45,14 @@ pub(super) struct EntryCalls {
     /// Those that the target runs, if conditions on its platform leave out an arm (LLP 1258.003
     /// D4).
     pub(super) run: Option<Calls>,
+    pub(super) leaves_out_slots: bool,
 }
 
 impl EntryCalls {
     /// Whether the target never runs a call that is written.
     pub(super) fn leaves_out(&self) -> bool {
         let left = |run: &Calls| self.written.keys().any(|call| !run.contains_key(call));
-        self.run.as_ref().is_some_and(left)
+        self.leaves_out_slots || self.run.as_ref().is_some_and(left)
     }
 }
 
@@ -123,7 +124,10 @@ impl Loader<'_, '_> {
         check_watch: bool,
         diagnostics: &mut Vec<PreflightDiagnostic>,
     ) {
-        let of_manifest = |issue: &PreflightDiagnostic| !issue.pointer.is_empty();
+        let of_manifest = |issue: &PreflightDiagnostic| {
+            !issue.pointer.is_empty()
+                || issue.code == "contract-module-target-unsupported" && issue.call_span().is_some()
+        };
         let hosts = selected_targets(&manifest.json, None);
         if hosts.is_empty() || !diagnostics.iter().any(of_manifest) {
             return;
@@ -173,6 +177,7 @@ impl Loader<'_, '_> {
         target: &str,
         whole: &BTreeSet<(usize, usize)>,
         started: &[&str],
+        scopes: &[contract_syntax::scope::Scope],
     ) -> Option<Vec<Declared>> {
         let known = &exact_plan::page::PLATFORMS;
         let files: Vec<_> = self.units.iter().map(|unit| &unit.file).collect();
@@ -189,7 +194,7 @@ impl Loader<'_, '_> {
                 splice(owner, Splice::after(owner), block);
             }
         }
-        if !contract_syntax::select_platform_files(&mut files, target, known, started) {
+        if !contract_syntax::select_platform_scoped(&mut files, target, known, started, scopes) {
             return None;
         }
         // Each block calls by the names of its own file.

@@ -123,7 +123,8 @@ verbs = 57 # Serve editor sessions over LSP (LLP 1209.009 D3).
 # +135 names the platforms that `test --target` takes (LLP 1172.025 A4).
 # +250 covers `--target` on `open` and `verify` (LLP 1172.025 A4).
 # +236 covers the action that `press` runs by its spoken name (LLP 1114.008).
-help_bytes = 51886
+# +186 covers the commands that read and act in the app `dev ios` opened (LLP 1172.025 A2a).
+help_bytes = 52072
 
 [[flag]]
 name = "json"
@@ -662,11 +663,11 @@ output = '''
 [[operation]]
 verb = "press"
 summary = "Press by test id."
-description = "Reports released and cancelled work. A named action keeps focus."
-handler = "exact_session::cli::press"
-hosts = ["web", "ios"]
+description = "Reports released and cancelled work. An action keeps focus."
+handler = "crate::ops::press"
+hosts = ["web", "ios", "android"]
 engine = true
-target = { name = "test-id", required = true, help = "The first matching node." }
+target = { name = "test-id", required = true, help = "The first match." }
 args = [{ name = "action", type = "string", required = false, help = "The name a screen reader speaks." }]
 side_effects = []
 progress = "none"
@@ -678,8 +679,9 @@ output = '''
   "type": "object",
   "description": "Every turn the input caused was accepted: the work those turns released and the tickets they cancelled.",
   "additionalProperties": false,
-  "required": ["checkpoint", "url", "released", "cancelled"],
+  "anyOf": [{"required":["checkpoint","url","released","cancelled"]},{"required":["package","through"]}],
   "properties": {
+    "package": { "type": "string", "description": "On Android, the app that took the press. It has no session, so the other fields are left out." },
     "checkpoint": { "type": "string", "description": "`<turns>.<digest>` for `exact reopen`, or `live` on a live iOS host." },
     "url": { "type": "string" },
     "released": { "type": "array", "items": { "$ref": "#/$defs/released_request" } },
@@ -2328,15 +2330,18 @@ summary = "Preview the app with live reload and platform shortcuts."
 description = """
 Reload on save. Keys open web (w), iOS (i), the Simulator picker (Shift+I)
 or macOS (m). Press r to rebuild, l for logs or q to quit. Web uses loopback.
-On Mac, w starts the server. Linux and Windows restart on valid edits with
-separate development data."""
+While ios runs, show, inspect, style, requests, lookup and wait read that app.
+Press a to let press, type, scroll and back act.
+On Mac, w starts the server. Linux and Windows restart on valid edits,
+with their own data."""
 handler = "crate::ops::dev::run"
 hosts = ["web", "ios", "macos", "linux", "windows"]
 without_host = "serves the app interactively"
 flags = [
-  { name = "pick", help = "Choose an iOS Simulator before launch." },
+  { name = "pick", help = "Choose a Simulator before launch." },
   { name = "no-interactive", help = "Disable TTY single-key controls and interactive pickers." },
   { name = "once", help = "Build for the selected host (default web) and exit without launching." },
+  { name = "agent-input", help = "Start ios with agent input on (key a)." },
   { name = "lan", help = "Share the web preview on a trusted private IPv4 network." },
 ]
 args = [
@@ -2354,7 +2359,7 @@ output = '''
   "additionalProperties": false,
   "required": ["url", "host", "rebuilds", "simulator", "interactive"],
   "properties": {
-    "url": { "type": ["string", "null"], "description": "Loopback URL served by `exact dev`, or null under `--once`." },
+    "url": { "type": ["string", "null"], "description": "Web preview URL from `EXACT_DEV_PUBLIC_URL` or the loopback default. Null when no web server starts, including under `--once`." },
     "host": { "enum": ["web", "ios", "macos", "linux", "windows", null], "description": "Requested immediate launch host, or null." },
     "product_path": { "type": ["string", "null"], "description": "Movable Linux or Windows executable under --once." },
     "rebuilds": { "type": "integer", "minimum": 0, "description": "Number of builds completed." },
@@ -2540,40 +2545,42 @@ output = '''
 
 [[operation]]
 verb = "build"
-summary = "Build for web, desktop or mobile."
+summary = "Build an app."
 description = """
 For play or app-store use --release, --store-input, --expect and a fresh --out.
---plan checks offline without signing and exits zero even if blocked.
-Linux emits a portable GTK 4 app. --release adds an unsigned x86-64 .deb
-with --version. Windows emits an x64 folder. --release adds a zip of it.
-Xcode links Swift modules. Share IPA or APK: --profile app-drop."""
+--plan runs offline and exits zero even if blocked.
+Linux builds a portable GTK 4 app, Windows an x64 folder. Releases add an unsigned x86-64 .deb
+(with --version) or zip. For IPA or APK sharing use --profile app-drop."""
 handler = "crate::ops::release::build"
 hosts = ["web", "ios", "android", "macos", "windows", "linux"]
 without_host = "builds for the web"
 flags = [
-  { name = "release", help = "Package a release." },
-  { name = "plan", help = "List host and blockers offline." },
+  { name = "release", help = "Release build." },
+  { name = "plan", help = "List blockers." },
   { name = "unsigned", help = "Unsigned .app." },
-  { name = "link-resources", help = "Relink Android --host-pack labels and images on Windows." },
-  { name = "allow-unpinned-host-pack", help = "Allow another iOS host commit. ABI and digest checks still apply." },
-  { name = "export-host-pack", help = "Save this macOS Core archive and manifest in MacHostPack." },
-  { name = "dmg", help = "Package a macOS release as a UDZO image." },
+  { name = "link-resources", help = "Relink Android pack resources on Windows." },
+  { name = "allow-unpinned-host-pack", help = "Allow other iOS commits. Check ABI and digest." },
+  { name = "export-host-pack", help = "Export the Mac Core archive and manifest." },
+  { name = "dmg", help = "Mac release disk image." },
 ]
 args = [
-  { name = "abis", type = "string", required = false, help = "Android APK ABIs, comma-separated." },
-  { name = "store-input", type = "string", required = false, help = "Play module or App Store archive directory." },
-  { name = "expect", type = "string", required = false, help = "Independently approved input.json SHA-256." },
+  { name = "abis", type = "string", required = false, help = "Android ABIs, comma-separated." },
+  { name = "store-input", type = "string", required = false, help = "Play module or App Store archive." },
+  { name = "expect", type = "string", required = false, help = "Approved input.json SHA-256." },
   { name = "profile", type = "string", required = false, help = "app-store, play, enterprise, app-drop or direct." },
   { name = "sdk", type = "string", required = false, help = "iOS device or simulator (default for dataActor)." },
   { name = "out", type = "string", required = false, help = "Output directory." },
-  { name = "host-pack", type = "string", required = false, help = "Trusted iOS, macOS or Windows Android stage." },
-  { name = "bundle-id", type = "string", required = false, help = "Set CFBundleIdentifier." },
+  { name = "host-pack", type = "string", required = false, help = "Trusted native host pack." },
+  { name = "bundle-id", type = "string", required = false, help = "CFBundleIdentifier." },
   { name = "version", type = "string", required = false, help = "Debian version or CFBundleShortVersionString." },
-  { name = "build-number", type = "string", required = false, help = "Linux build number or CFBundleVersion." },
-  { name = "notary-profile", type = "string", required = false, help = "Keychain profile for Mac notarization and ticket verification." },
-  { name = "sign-identity", type = "string", required = false, help = "macOS release identity or iOS development certificate fingerprint." },
-  { name = "provisioning-profile", type = "string", required = false, help = "iOS development profile path for --sign-identity." },
-  { name = "device", type = "string", required = false, help = "Check the iPhone UDID against the profile." },
+  { name = "build-number", type = "string", required = false, help = "Linux number or CFBundleVersion." },
+  { name = "notary-key", type = "string", required = false, help = "App Store Connect .p8 (EXACT_NOTARY_KEY). Without Developer ID, Exact skips environment defaults and refuses notarization flags." },
+  { name = "notary-key-id", type = "string", required = false, help = "EXACT_NOTARY_KEY_ID." },
+  { name = "notary-issuer", type = "string", required = false, help = "Team issuer UUID (EXACT_NOTARY_ISSUER)." },
+  { name = "notary-profile", type = "string", required = false, help = "Mac Keychain profile." },
+  { name = "sign-identity", type = "string", required = false, help = "Mac identity or iOS certificate fingerprint." },
+  { name = "provisioning-profile", type = "string", required = false, help = "iOS development or Mac release profile." },
+  { name = "device", type = "string", required = false, help = "iPhone UDID." },
 ]
 side_effects = ["writes-files", "network", "spawns"]
 progress = "events"
@@ -2877,14 +2884,14 @@ verb = "module"
 summary = "Manage modules."
 description = """
 `new NAME` adds modules/NAME and updates app.json.
-`install NAME` providers
+`install NAME`
 Apple camera, contacts, live-text, reminders, scanner, speech, window-resize
 iOS reading-editor, scenes
 Android documents
 Web camera, maps
 Windows global-shortcuts, screen-capture
 Mac/Linux process
-Mac desktop-accessibility, login-item, shortcut-holds, system-audio
+Mac desktop-accessibility, global-pointer, login-item, shortcut-holds, system-audio
 Mac/Windows desktop-window, window-capture
 Apple/Android storage
 Apple/Android/web audio, microphone, speech-synthesis
@@ -2897,7 +2904,7 @@ target = { name = "action", required = true, help = "Use new, install or inspect
 args = [
   { name = "name", type = "string", required = true, help = "Name or host (ios, android, macos, web).", positional = true },
   { name = "receipt", type = "string", required = false, help = "New file for inspect's push candidate." },
-  { name = "app", type = "string", required = false, help = "The app directory." },
+  { name = "app", type = "string", required = false, help = "App directory." },
 ]
 side_effects = ["writes-files"]
 progress = "none"

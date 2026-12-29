@@ -180,7 +180,7 @@ pub use native_typed::{DeclaredView, EVENT_MARKER};
 pub use selection::{AttributeArms, Selection};
 pub use sites::{
     Backdrop, ButtonSite, CaptureSites, Declared, DragPath, EventFields, Expansions, NodeSite,
-    Origin, Presentation, Sites, Written,
+    Origin, Presentation, SiteDesign, Sites, Written,
 };
 pub use states::PRESS_OPACITY_TO;
 pub use stmts::{local_effect, merge_updates, EFFECTS};
@@ -755,11 +755,7 @@ fn lower_body<'a>(
         }
         l.resources.push(id);
     }
-    let interest = menu_rows::interest(
-        &full_ex.root.view,
-        &mut l.hint_ids,
-        l.cx.shortcut_platform == Some("android"),
-    )?;
+    let interest = menu_rows::interest(full_ex, &mut l.hint_ids, &mut l.cx)?;
     let references = access_actions::check(&full_ex.root.view, &mut l.hint_ids)?;
     if let Some(sites) = &mut l.sites {
         sites.interest = interest;

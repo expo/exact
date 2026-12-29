@@ -674,19 +674,36 @@ impl Hub {
                 continue;
             }
             let direction = if v < 0 { negative } else { positive };
-            let Some((entry, target)) = self.pulse_binding(player, WHEEL_BASE + direction as u16)
-            else {
-                continue;
-            };
-            if target.value[0] == 0.0 {
-                for kind in [
-                    InputKind::Pressed(entry.1.clone()),
-                    InputKind::Released(entry.1.clone()),
-                ] {
-                    out.push(InputEvent { at, player, kind });
-                }
+            self.pulse(player, WHEEL_BASE + direction as u16, at, out);
+        }
+    }
+    /// Presses and releases the action bound to `channel` at one tick, unless
+    /// another control holds it.
+    fn pulse(&self, player: Player, channel: u16, at: Tick, out: &mut Vec<InputEvent>) {
+        let Some((entry, target)) = self.pulse_binding(player, channel) else {
+            return;
+        };
+        if target.value[0] == 0.0 {
+            for kind in [
+                InputKind::Pressed(entry.1.clone()),
+                InputKind::Released(entry.1.clone()),
+            ] {
+                out.push(InputEvent { at, player, kind });
             }
         }
+    }
+    /// Appends what one shake of the device means for `player`: the action bound to
+    /// `Shake`, pressed and released at `at`. Refuses a stale tick before changing state.
+    pub fn shake(
+        &mut self,
+        player: Player,
+        at: Tick,
+        out: &mut Vec<InputEvent>,
+    ) -> Result<(), HubError> {
+        self.order(at)?;
+        self.last_tick = Some(at);
+        self.pulse(player, crate::control::SHAKE, at, out);
+        Ok(())
     }
     #[cfg(debug_assertions)]
     fn visit_binding(&self) {

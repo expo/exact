@@ -396,17 +396,21 @@ fn markdown_task_boxes_on_appkit() {
     super::exercise_list_fixture(
         false,
         "Tasks",
-        r#"component App:
-  state draft = "🌊\n- [ ] Send the notes to everyone who came to the meeting\n- [X] Book **the** [rooms](who:1)\n  continuation"
+        r##"component App:
+  state draft = "🌊\n- [ ] Send the notes to everyone who came to the meeting\n- [X] Book **the** [rooms](who:1)\n  continuation\n> - [x] Milk\n- Bread\n* אורז\n> Tea\n> שלום\n>> text\n> > text"
   state edits = 0
+  state blue = false
+  action retint:
+    blue = true
   action edit(value: string):
     draft = value
     edits = edits + 1
   view:
-    column width="100%" height="100%":
+    column width="100%" height="100%" accent-color=(blue ? "#0000ff" : "#ff0000"):
       textarea testId="draft" value=draft input=edit markup="markdown" aria-label="Page" width=240 height=180
       text edits testId="edits"
-"#,
+      button "Blue" press=retint testId="blue"
+"##,
         include_str!("TasksWindow.swift"),
     );
 }
@@ -534,5 +538,16 @@ fn focus_pairs_without_fields() {
     precondition(host.snapshot?.text(id("log")) == "first+")
   }
 }"#,
+    );
+}
+
+#[test]
+#[ignore = "edits italic comments in an AppKit window"]
+fn comment_fonts_on_appkit() {
+    super::exercise_list_fixture(
+        false,
+        "Comment",
+        include_str!("../../../../apple/tool/tests/fields/comment.contract"),
+        include_str!("CommentWindow.swift"),
     );
 }

@@ -125,7 +125,7 @@ pub(super) fn attach(
     if surface::has_drawer(worlds) {
         *bridge += surface::header();
         if !captured {
-            *bridge += "const uint8_t *exact_session_surface_args(void *, uint32_t, uint32_t, size_t *, uint32_t *);\n";
+            *bridge += &surface::surface_args_header("exact_session_");
         }
         for name in ["SurfaceView", "TouchInput", "TouchReader"] {
             sources.push(root.join(format!("apple/surface/swift/{name}.swift")));
@@ -212,7 +212,10 @@ pub(super) fn emit_view_hooks(out: &mut String, selection: &super::swift_hooks::
     if selection.surfaces {
         out.push_str(&surface::swift_hooks(
             world_type,
+            selection.shaders,
             selection.surface_events,
+            selection.surface_colours,
+            selection.colour_scopes,
             "acknowledgement == nil && !publication.unapplied && !applyingRevision",
             r#"
     guard let target = snapshot?.nativeTarget(id) else { return }
@@ -488,7 +491,8 @@ pub(super) fn table_crate(
     worlds: &BTreeMap<String, String>,
     out: &Path,
 ) -> Result<PathBuf> {
-    table_crate_with_dirs(root, app_dir, worlds, out).map(|(manifest, _)| manifest)
+    table_crate_with_dirs(root, app_dir, worlds, &Default::default(), out)
+        .map(|(manifest, _)| manifest)
 }
 
 /// The crates that an app's rows name, for the manifest of a generated crate that links them.
@@ -550,6 +554,9 @@ pub(super) fn linked(
         None
     };
     for (surface, row) in worlds {
+        if surface.starts_with(exact_shader_build::SHADER) {
+            continue;
+        }
         let drawer = surface::drawer(row);
         let key = if drawer.is_some() {
             "surfaces"
@@ -600,15 +607,28 @@ fn table_crate_with_dirs(
     root: &Path,
     app_dir: &Path,
     worlds: &BTreeMap<String, String>,
+    shaders: &exact_surface_build::shader::Shaders,
     out: &Path,
 ) -> Result<(PathBuf, BTreeMap<String, PathBuf>)> {
     let Linked {
-        dirs: world_dirs,
+        dirs: mut world_dirs,
         mut dependencies,
         engine,
         patches,
         lock,
     } = linked(root, app_dir, worlds)?;
+    if shaders.rows().next().is_some() {
+        use exact_surface_build::shader::{SHADERS, SHADERS_PACKAGE};
+        let dir = std::path::absolute(out.join(SHADERS))?;
+        shaders.write(&engine, &dir)?;
+        dependencies.insert(
+            SHADERS_PACKAGE.into(),
+            exact_surface_build::path_dependency(&dir),
+        );
+        for (name, _) in shaders.rows() {
+            world_dirs.insert(name, dir.clone());
+        }
+    }
     let host = engine.join("apple/world");
     let mut dep = toml::map::Map::new();
     dep.insert("path".into(), host.display().to_string().into());
@@ -907,7 +927,8 @@ pub(super) fn build_archive_with_options(
         snapshot_capture,
         keep,
     } = options;
-    let (manifest, world_dirs) = table_crate_with_dirs(root, app_dir, worlds, out_dir)?;
+    let (manifest, world_dirs) =
+        table_crate_with_dirs(root, app_dir, worlds, &given.shaders, out_dir)?;
     let crate_dir = manifest.parent().unwrap();
     let (baked, baked_assets, mut verified_bundles) =
         bake_and_verify_world_shaders(root, worlds, &world_dirs, target, crate_dir)?;

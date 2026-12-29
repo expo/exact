@@ -351,6 +351,39 @@ fn seeded_markdown_paints_the_line_breaks_it_measured() {
     assert!(lines == paint("normal"));
 }
 
+/// Where another renderer draws the page, the frame has the controls and their own boxes alone.
+#[cfg(feature = "drawn-elsewhere")]
+#[test]
+fn a_page_that_is_drawn_elsewhere_leaves_the_box_of_a_control() {
+    use exact_linux::{
+        frame::Frame,
+        paint::{paint_native, Native, Surface},
+    };
+    struct Elsewhere;
+    impl Native for Elsewhere {
+        fn composes(&self) -> bool {
+            true
+        }
+        fn lift(&mut self, frame: &mut Frame, _: &[(u32, (f32, f32))]) {
+            frame.pixels.fill(0);
+        }
+    }
+    let source = r##"component App:
+  state note = ""
+  action edit(next: string):
+    note = next
+  view:
+    column width=160 height=80 background-color="#0000ff":
+      column width=20 height=20 background-color="#00ff00"
+      input value=note input=edit aria-label="Note" width=100 height=40 background-color="#ff0000" border="4px solid #000000"
+"##;
+    let host = Host::boot(contract::compile(source).unwrap(), "/", (), (), (160, 80)).unwrap();
+    let frame = paint_native(&host.view(), Surface::default(), &mut Elsewhere).frame;
+    let pixel = |x, y| frame.pixel(x, y).unwrap();
+    assert_eq!((pixel(10, 10), pixel(150, 70)), (0, 0));
+    assert_eq!((pixel(2, 40), pixel(50, 40)), (0xff00_0000, 0xffff_0000));
+}
+
 #[cfg(feature = "glass")]
 mod glass {
     use super::Host;

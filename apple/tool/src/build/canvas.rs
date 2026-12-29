@@ -25,6 +25,7 @@ pub(super) struct Configuration {
     pub(super) system_spacing: bool,
     pub(super) markdown: bool,
     pub(super) delivery_check: bool,
+    pub(super) update_refusals: bool,
     pub(super) update_script: bool,
     pub(super) app_http: bool,
     pub(super) app_upload: bool,
@@ -34,24 +35,30 @@ pub(super) struct Configuration {
     pub(super) button_hints: bool,
     pub(super) access_options: bool,
     pub(super) list_rotors: bool,
+    pub(super) route_motion: bool,
     pub(super) accessibility_actions: bool,
     pub(super) access_focus: bool,
     pub(super) focus_pairs: bool,
     pub(super) access_disabled: bool,
     pub(super) press_detail: bool,
     pub(super) layout_pan: bool,
+    pub(super) pinch: bool,
     pub(super) apple_backdrop: bool,
     pub(super) modal_panels: bool,
     pub(super) popover_side: bool,
     pub(super) popover_anchor: bool,
     pub(super) popover_rect: bool,
+    pub(super) box_transforms: bool,
     pub(super) background_layers: bool,
     pub(super) text_language: bool,
     pub(super) box_edges: bool,
     pub(super) scroll_clip: bool,
+    pub(super) hover_look: bool,
     pub(super) scroll_zoom: bool,
+    pub(super) image_fade: bool,
     pub(super) inset_clip: bool,
     pub(super) text_size_limit: bool,
+    pub(super) text_line_ink: bool,
     pub(super) keyboard_context: bool,
     pub(super) field_events: bool,
     pub(super) secure_field: bool,
@@ -111,7 +118,7 @@ impl Configuration {
         let field_change = field_handles(Change);
         let field_submit = crate::selection::field_submit(plan);
         let field_keys = crate::selection::window_keys(plan);
-        let hover = crate::selection::listens(plan, Hover);
+        let hover = exact_core_plan::hover_looks(plan) || crate::selection::listens(plan, Hover);
         let image_load = super::images::plan_uses_image_load(plan);
         let press_detail = resident || plan.reads_mouse_record();
         let access_focus = crate::selection::accessibility_focus(plan);
@@ -131,19 +138,24 @@ impl Configuration {
         Self {
             images: crate::selection::native(plan, "Image"),
             press_detail,
+            pinch: resident || exact_core_plan::pinches(plan),
             layout_pan: resident || exact_core_plan::presentation::conditional_pan(plan),
             apple_backdrop: scene_headers::holds_backdrops(plan, resident),
             modal_panels: resident || crate::selection::modal_panels(plan),
             popover_side: resident || crate::selection::popover_side(plan),
             popover_anchor: resident || crate::selection::popover_anchor(plan),
             popover_rect: resident || crate::selection::popover_rect(plan),
+            box_transforms: resident || exact_core_link::plan_uses_box_lists(plan),
             background_layers: resident || crate::selection::background_layers(plan),
             text_language: resident || exact_core_plan::text_language(plan),
             box_edges: resident || crate::selection::box_edges(plan),
             scroll_clip: resident || exact_core_plan::scroll_clip_margin(plan),
+            hover_look: resident || exact_core_plan::hover_looks(plan),
             scroll_zoom: resident || exact_core_plan::max_zoom(plan),
+            image_fade: resident || exact_core_plan::image_fade(plan),
             inset_clip: resident || exact_core_plan::inset::inset_clip(plan),
             text_size_limit: resident || exact_core_plan::text_size_limit(plan),
+            text_line_ink: resident || exact_core_plan::decoration_ink(plan),
             keyboard_context: resident || crate::selection::keyboard_context(plan),
             field_events,
             secure_field: crate::selection::secure_field_text(plan),
@@ -166,6 +178,7 @@ impl Configuration {
             system_spacing: exact_core_plan::needs_system_spacing(plan),
             markdown: crate::selection::markdown_labels(plan),
             delivery_check: false,
+            update_refusals: exact_core_plan::host_facts::reads_delivery_refusal(plan),
             update_script: false,
             app_http: false,
             app_upload: false,
@@ -176,6 +189,7 @@ impl Configuration {
             button_hints: crate::selection::control_hints(plan),
             access_options: exact_core_plan::access_options(plan),
             list_rotors: exact_core_plan::list_rotors(plan),
+            route_motion: exact_core_plan::page_motion::has_page_motion(plan),
             accessibility_actions: exact_core_plan::accessibility_actions(plan),
             access_focus,
             focus_pairs: plan.reads_focus_pairs(),
@@ -214,6 +228,7 @@ impl Configuration {
             self.button_hints = true;
             self.access_options = true;
             self.list_rotors = true;
+            self.route_motion = true;
             self.accessibility_actions = true;
             self.access_focus = true;
             self.focus_pairs = true;

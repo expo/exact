@@ -264,8 +264,19 @@ pub(super) fn sibling_scrolls(plan: &exact_plan::Plan) -> bool {
             Some(NodeType::ScrollView | NodeType::List)
         )
     };
+    // The parent sees a single position for a conditional. Within one arm,
+    // each call that mounts the component's root has its own position.
+    let mut calls = BTreeMap::new();
+    for site in &plan.component_uses {
+        if let (None, Some(arm)) = (site.parent, site.arm) {
+            calls
+                .entry(plan.component_def(site.def).arm)
+                .or_insert_with(Vec::new)
+                .push((arm, site.order));
+        }
+    }
     let mut first = BTreeMap::new();
-    let mut second = |parent, arm, order| *first.entry((parent, arm)).or_insert(order) != order;
+    let mut pending = Vec::new();
     let mut found = false;
     let mut cache = ComponentCache::default();
     let mounts = Mounts::new(plan, &mut cache);
@@ -288,18 +299,28 @@ pub(super) fn sibling_scrolls(plan: &exact_plan::Plan) -> bool {
         if found || !panes.contains(&child) || scroll(parent) {
             return;
         }
-        found = second(parent, None, order);
+        found = *first.entry((parent, None)).or_insert(order) != order;
         let node = plan.node(child);
-        let mut position = node.order;
-        let mut scope = node.arm.filter(|_| node.parent.is_none());
-        while let Some(arm) = scope {
+        if let (None, Some(arm)) = (node.parent, node.arm) {
+            pending.push((arm, node.order));
+        }
+        while let Some((arm, position)) = pending.pop() {
+            if let Some(before) = first.insert((parent, Some(arm)), position) {
+                found |= before != position;
+                continue;
+            }
             let region = plan.region(plan.arm(arm).region);
-            found |= region.kind == RegionKind::Each || second(parent, Some(arm), position);
-            if found || region.parent.is_some() {
+            found |= region.kind == RegionKind::Each;
+            if found {
                 break;
             }
-            position = region.order;
-            scope = region.arm;
+            if region.parent.is_none() {
+                if let Some(outer) = region.arm {
+                    pending.push((outer, region.order));
+                } else if let Some(sites) = calls.get(&arm) {
+                    pending.extend_from_slice(sites);
+                }
+            }
         }
     });
     found
@@ -319,7 +340,7 @@ pub(super) fn layout_pan(plan: &exact_plan::Plan) -> Option<LayoutPan> {
     };
     hears_pan(plan).then(|| LayoutPan {
         // The pan handler (bit 2) and explicit axis (bit 1) must share a row.
-        axis: resolve(plan).iter().any(|(_, row)| row.touch & 6 == 6),
+        axis: resolve(plan).iter().any(|(_, row)| row.touch & 0x306 == 6),
         selection: exact_core_plan::uses_text_selection(plan) && candidates.any(under_pan),
     })
 }
@@ -401,6 +422,7 @@ pub(super) struct SwiftHooks {
     pub popover_anchor: bool,
     pub popover_rect: bool,
     pub popover_range: bool,
+    pub box_transforms: bool,
     pub background_layers: bool,
     pub pane_choice: bool,
     pub menu_commands: bool,
@@ -460,6 +482,7 @@ pub(super) struct SwiftHooks {
     pub route_zoom: bool,
     /// An element flies between a page and the page beneath it.
     pub shared_elements: bool,
+    pub route_motion: bool,
     pub drag_links: bool,
     pub link_moves: bool,
     pub drag_results: bool,
@@ -473,6 +496,7 @@ pub(super) struct SwiftHooks {
     pub image_data: bool,
     pub source_pictures: bool,
     pub image_cache_only: bool,
+    pub image_fade: bool,
     pub image_edges: bool,
     pub symbol_paint: bool,
     pub symbol_replace: bool,
@@ -540,6 +564,7 @@ pub(super) struct SwiftHooks {
     pub inset_clip: bool,
     /// A subtree stops the reader's text size from growing.
     pub text_size_limit: bool,
+    pub text_line_ink: bool,
     pub symbol_variants: bool,
     pub app_fonts: Vec<String>,
     pub app_accent: Option<[u32; 2]>,
@@ -596,6 +621,8 @@ pub(super) struct SwiftHooks {
     pub world_selector: String,
     pub contact_surfaces: Vec<(String, u8)>,
     pub surfaces: bool,
+    pub surface_colours: bool,
+    pub shaders: bool,
     pub canvas_capture: bool,
     pub surface_events: bool,
     pub sdui: bool,
@@ -625,6 +652,8 @@ pub(super) struct SwiftHooks {
     pub nav_pop_acceptance: bool,
     pub native_callback_acceptance: bool,
     pub ibex_carrier: bool,
+    pub app_code: bool,
+    pub app_code_loaded: bool,
     pub secret_unlocks: bool,
     pub rust_queries: bool,
     pub app_http: bool,
@@ -883,9 +912,10 @@ impl SwiftHooks {
             && (self.owner.scroll_completion || self.owner.scroll_phase || universal)
         {
             scroll = "CompletionScroll";
-        } else if self.row_recycle && self.owner.scroll_changes {
+        } else if self.row_recycle && (self.owner.scroll_changes || self.owner.list_strip) {
             scroll = "ReportingScroll";
         }
+        out.when(self.owner.list_strip, "@MainActor func listAcross(_ scroll: UIScrollView) -> Bool { (scroll as? ReportingScroll)?.reportAxis == 1 }\n");
         let label = swift(self.button || self.field, "ControlLabel", "UILabel");
         let _ = writeln!(
             out,
@@ -943,6 +973,7 @@ struct HistoryPop {
 "#,
         );
         out.when(!self.pointer_events, "@inline(__always) func applyPointer(_: SessionView, _: Snapshot, _: UIView, _: UInt32, _: Bool) {}\n");
+        out.when(self.shaders, "@MainActor func isShaderCanvas(_ view: UIView) -> Bool { (view as? SurfaceView)?.isShader == true }\n");
         out.push_str("extension SessionView {\n");
         let field = [
             (self.field, "fieldFace(id);"),

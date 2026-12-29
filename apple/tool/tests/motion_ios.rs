@@ -21,6 +21,52 @@ pub(crate) fn repo_root() -> PathBuf {
         .to_path_buf()
 }
 
+#[test]
+fn apple_list_pixels_and_press_bounds_follow_the_top_hinge() {
+    let dir = tempfile::tempdir().unwrap();
+    let header = dir.path().join("Scene.h");
+    let app = dir.path().join("main.swift");
+    let host = dir.path().join("Mac.swift");
+    let probe = dir.path().join("probe");
+    fs::write(&header, exact_scene::NATIVE_C_HEADER).unwrap();
+    fs::write(
+        &app,
+        concat!(
+            include_str!("motion_ios/ListPixels.swift"),
+            "\ncheckListPixels()\n"
+        ),
+    )
+    .unwrap();
+    fs::write(
+        &host,
+        concat!(
+            "import AppKit\n",
+            include_str!("../../../host/macos/swift/ScaleFactors.swift"),
+            include_str!("../../../host/macos/swift/BoxList.swift")
+        ),
+    )
+    .unwrap();
+    let status = Command::new("xcrun")
+        .args([
+            "swiftc",
+            "-swift-version",
+            "6",
+            "-Xcc",
+            "-DEXACT_BOX_TRANSFORMS",
+            "-import-objc-header",
+        ])
+        .arg(header)
+        .arg(repo_root().join("apple/transform/BoxList.swift"))
+        .arg(host)
+        .arg(app)
+        .arg("-o")
+        .arg(&probe)
+        .status()
+        .unwrap();
+    assert!(status.success());
+    assert!(Command::new(probe).status().unwrap().success());
+}
+
 fn nm_symbols(binary: &Path) -> String {
     let out = Command::new("xcrun")
         .args(["nm", binary.to_str().unwrap()])
@@ -133,6 +179,7 @@ component App
     column timeline-scope="--swipe"
       scroll height=100 scroll-timeline="--swipe x"
         text "Food" animation="fade 1s linear both" animation-timeline="--swipe" animation-range="0px 16px"
+        box view-timeline="--card x 10% 4px" animation="fade 1s linear both" animation-timeline="--card" animation-range="entry 0% entry 100%"
       box animation="fade 1s linear(0, .8 50%, 1) both" animation-timeline="--swipe"
 "#).unwrap();
     exact_apple_tool::admit_ios_plan(&plan, &repo_root().join("apps/hello"), false).unwrap();
@@ -141,6 +188,18 @@ component App
         let (actual, hint) = exact_apple_tool::admit::format_refusal_guidance(key);
         assert_eq!(actual.as_deref(), Some(key));
         assert!(hint.unwrap().contains("iOS"));
+    }
+    let guidance = exact_apple_tool::admit::format_refusal_guidance;
+    let hint = guidance("value.style.animation_timeline").1.unwrap();
+    assert!(hint.contains("view-timeline-inset"), "{hint}");
+    for key in [
+        "style.view_timeline_name",
+        "style.view_timeline_axis",
+        "style.view_timeline_inset",
+    ] {
+        let (actual, hint) = guidance(key);
+        assert_eq!(actual.as_deref(), Some(key));
+        assert!(hint.unwrap().contains("scroll"));
     }
 }
 
@@ -240,6 +299,9 @@ fn ios_linked_products_verify_p9_motion_symbol_isolation() {
         "style.animation_timeline",
         "style.timeline_scope",
         "style.scroll_timeline_axis",
+        "style.view_timeline_name",
+        "style.view_timeline_axis",
+        "style.view_timeline_inset",
         "style.animation_range",
         "style.drag_timeline",
         "navigationDetent.page-height",
@@ -260,6 +322,8 @@ fn ios_linked_products_verify_p9_motion_symbol_isolation() {
         "MotionHost",
         "MotionWire",
         "ScrollTimelines",
+        "ViewTimeline",
+        "MotionViewSource",
         "MotionAnimSpec",
         "LocalLinkTransfer",
         "fittedRouteDetent",
@@ -289,6 +353,15 @@ fn ios_linked_products_verify_p9_motion_symbol_isolation() {
     let motion_product = build::build_app_core_from(opts, "motion-p9-linked", &motion_contract)
         .expect("link motion core product");
     let motion_syms = nm_symbols(&motion_product.executable);
+    let motion_bytes = fs::read(&motion_product.executable).unwrap();
+    for marker in ["style.view_timeline_", "invalid view axis"] {
+        assert!(
+            !motion_bytes
+                .windows(marker.len())
+                .any(|b| b == marker.as_bytes()),
+            "timed keyframes retained the view timeline reader ({marker})"
+        );
+    }
     assert!(
         !motion_syms.contains("ScrollTimelines"),
         "timed keyframes pulled in the scroll driver"
@@ -311,6 +384,14 @@ fn ios_linked_products_verify_p9_motion_symbol_isolation() {
             .expect("read motion link.map"),
     )
     .into_owned();
+    for marker in ["MotionList", "boxListMatrix", "boxPoint"] {
+        for symbols in [&hello_syms, &hello_map, &motion_syms, &motion_map] {
+            assert!(
+                !symbols.contains(marker),
+                "unused transform list reader {marker}"
+            );
+        }
+    }
     let host_count = motion_map
         .lines()
         .filter(|l| l.contains("MotionHost"))

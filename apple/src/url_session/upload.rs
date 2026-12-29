@@ -83,6 +83,6 @@ unsafe extern "C" fn event(
     sent
 }
 
-#[cfg(all(test, target_os = "macos"))]
+#[cfg(all(test, feature = "ibex-carrier", target_os = "macos"))]
 #[path = "upload_tests.rs"]
 pub(super) mod tests;

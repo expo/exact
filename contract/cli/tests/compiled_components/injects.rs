@@ -178,6 +178,19 @@ fn nested_uses_keep_the_callers_injected_value_and_action() {
 }
 
 #[test]
+fn a_shared_wrapper_forwards_its_required_injects() {
+    let page = CHOICES.replace(
+        "component Wrap(label: string):",
+        "component Wrap(label: string):\n  inject:\n    pick: action(string)\n    current: string",
+    );
+    crate::compiled_components::bare_actions::shares_alike(
+        "forwarded injects",
+        &page,
+        &[("Choice", 2), ("Wrap", 2)],
+    );
+}
+
+#[test]
 fn injected_svg_tints_need_the_same_literal_proof_as_props() {
     let src = r##"component App:
   state color = "#ef4444"

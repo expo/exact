@@ -18,6 +18,8 @@ extension NSControl {
   }
 }
 
+@MainActor private func resetHoverPaint<T>(_: T) {}
+@MainActor private func moveHoverFill<T>(_: T, _: CALayer?, _: CALayer?) {}
 private func clearMacMeter<T>(_: T) {}
 private func applyBoxEdges(_: some NSView, _: UInt32) {}
 private func boxEdgeFace(_ view: some NSView) -> NSView { view }
@@ -41,6 +43,7 @@ class SceneBoxView: SceneLayerNode {
   func invalidateLayer() { painted = nil }
   /// Takes the paint off `paintSurface` before the box draws on another layer.
   final func clearSurface() {
+    resetHoverPaint(self)
     if let layer = paintSurface.layer { MacBoxBorder.paintUniform(layer) }
     MacBoxBorder.clear(&borderLayers)
     backgroundTransition.detach()
@@ -60,6 +63,7 @@ class SceneBoxView: SceneLayerNode {
   private(set) var fillLayer: CALayer? {
     willSet {
       guard newValue !== fillLayer else { return }
+      moveHoverFill(self, fillLayer, newValue)
       if fillLayer != nil { backgroundTransition.detach() }
       fillLayer?.removeFromSuperlayer()
       // A fill layer is a sibling of the children and needs the same depth as NativeGradient.
@@ -147,6 +151,7 @@ class SceneBoxView: SceneLayerNode {
   }
 
   func resetForRecycle(newId: UInt32) {
+    resetHoverPaint(self)
     clearMacCollection()
     applyBoxEdges(self, 0)
     // The old view's resize rule must not move or stretch the next row.
@@ -489,7 +494,7 @@ class SceneBoxView: SceneLayerNode {
   override func hitTest(_ point: NSPoint) -> NSView? {
     // An inert subtree skips native children too. Zero opacity still permits hits.
     guard !isHidden, !isInert else { return nil }
-    let local = convert(point, from: superview)
+    guard let local = listHit(self as NSView, convert(point, from: superview)) else { return nil }
     let inside = clipMaskLayer?.path?.contains(local) ?? true
     if !inside {
       // With the mask on the content, the visible border around it still takes a hit.
@@ -989,3 +994,5 @@ final class SceneProgressView: SceneBoxView {
 @inline(__always) private func isMacHeading<T>(_: T) -> Bool { false }
 
 @inline(__always) private func macCollectionElement<T>(_: T) -> Bool { false }
+
+@MainActor private func listHit<T: NSView>(_ v: T, _ p: CGPoint) -> CGPoint? { p }

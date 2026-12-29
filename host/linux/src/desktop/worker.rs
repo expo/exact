@@ -66,6 +66,9 @@ pub(super) struct Control {
     pub enabled: bool,
     pub title: String,
     pub runs: Vec<text::Run>,
+    /// The lines of a text, as layout placed them.
+    #[cfg(feature = "uniform")]
+    pub words: String,
     pub name: String,
     /// The text of the elements in `aria-describedby`.
     pub description: String,
@@ -187,6 +190,8 @@ pub(super) struct Frame {
     pub live: Vec<(Target, bool, String)>,
     // None retains the presented ground. One native-endian RGB24 word fills the viewport.
     pub background: Option<Background>,
+    #[cfg(feature = "uniform")]
+    pub sheets: Vec<uniform::Sheet>,
     pub size: (u32, u32),
     #[cfg(all(feature = "canvas-trial", exact_canvas_draw))]
     pub projections: Vec<canvas::Layer>,
@@ -263,7 +268,10 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
     Channels {
         open_web,
         opening,
-        scale: _,
+        #[cfg(feature = "uniform")]
+        scale,
+        #[cfg(not(feature = "uniform"))]
+            scale: _,
         whole,
         drain_on_close,
         #[cfg(feature = "event-streams")]
@@ -299,6 +307,8 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
     let symbols = vector::symbols(&images.inputs)?;
     let ends = input.clone();
     let mut cache = raster::Cache::new(images, input);
+    #[cfg(feature = "uniform")]
+    let mut painter = uniform::Painter::new(&catalogue, scale);
     let clock = move || origin.elapsed().as_secs_f64() * 1000.;
     #[cfg(feature = "tray")]
     let mut icons = tray::Reader::default();
@@ -705,6 +715,12 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     #[cfg(feature = "world-trial")]
                     &mut receipt,
                 )?;
+                #[cfg(feature = "uniform")]
+                let sheets = {
+                    let dialog = dialog.as_ref().map(|modal| modal.target.node);
+                    let page = (scene, surface.view.companion);
+                    painter.read(page, (&controls, dialog), rows, &cache, palette)
+                };
                 if grouped == Some(lines::Rows::Computed) {
                     drawn_lines = lines;
                 }
@@ -755,7 +771,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     watch_focus: shown.is_none()
                         && exact_core_plan::focus_looks(surface.engine.plan()),
                     watch_keys: shown.is_none().then(|| api::keydown(plan)),
-                    observed: observed || surface.engine.reads_points(),
+                    observed: observed || surface.engine.reads_places(),
                     #[cfg(feature = "commands")]
                     epoch,
                     #[cfg(feature = "commands")]
@@ -795,6 +811,8 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     live: live.changes(&controls),
                     layers: layers::Stack::read(&surface, active),
                     background,
+                    #[cfg(feature = "uniform")]
+                    sheets,
                     size: surface.view.size,
                     #[cfg(all(feature = "canvas-trial", exact_canvas_draw))]
                     projections: host.projections(&controls)?,
@@ -962,6 +980,10 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                 }
                 action @ (Action::Appearance(_) | Action::Screen(_) | Action::Page(_)) => {
                     seen.hear(&action);
+                    continue;
+                }
+                Action::Layers(layers) => {
+                    host.show_layers(layers);
                     continue;
                 }
                 Action::Presented(id) => {

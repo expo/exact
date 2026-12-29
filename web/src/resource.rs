@@ -60,6 +60,7 @@ fn independent_turns(plan: &Plan) -> bool {
         || crate::web_persist::has_persisted_slots(plan)
         || crate::app_data::esm::enabled(plan)
         || plan.facts.modules.file_picker
+        || !plan.module_events.is_empty()
         || crate::webmcp::enabled(plan)
         || crate::derive::needs_transaction(plan)
         || crate::mode::changing(plan)
@@ -156,7 +157,8 @@ fn transactional_fact(plan: &Plan) -> bool {
         || plan
             .slots
             .iter()
-            .any(|s| s.owner.is_some() && sources::delayed(plan, s))
+            .enumerate()
+            .any(|(id, s)| s.owner.is_some() && plan.delayed_slot(id))
         || plan.view_handlers().any(|h| {
             use exact_plan::EventKind::{Navigate, Reachend};
             matches!(h.event, Reachend | Navigate)
@@ -256,9 +258,7 @@ impl<'a> NodeContext<'a> {
         );
         let is_heading = heading.is_some();
         let mut element = heading.unwrap_or(element);
-        let text = |n: &exact_plan::NodesRow| n.node_type == NodeType::Text as u8;
-        let run = text(&node) && mode::parent(plan, &node).is_some_and(|p| text(&plan.node(p)));
-        if run {
+        if mode::run(plan, &node) {
             let tag = crate::projection::nodes::inline_run(
                 &element,
                 crate::plan::first_prop(plan, &node, PropId::Href).is_some(),
@@ -921,7 +921,7 @@ impl<'a> NodeContext<'a> {
             } else {
                 body = census
                     .view_functions
-                    .hoist_action(plan, &action_scope, &h, body)?;
+                    .hoist_action(plan, &action_scope, h.action, body)?;
                 body = crate::expr::event_arguments(plan, census, &action_scope, &h, &site, body);
                 let mut turn = crate::routes::slide::handler(plan, &h, mode_arg, &body, link);
                 if census.data_regions && link && !waits {
@@ -1237,15 +1237,15 @@ fn finish(
     }
     rows.sort_by_key(|r| r.0);
     let root = parent.is_none() && arm.is_none();
-    let rows = rows.into_iter().map(|r| r.1).collect::<Vec<_>>().join(",");
+    let rows = rows
+        .into_iter()
+        .map(|r| r.1)
+        .filter(|r| r != "...[]")
+        .collect::<Vec<_>>()
+        .join(",");
     let initializers = if let Some(owner) = arm.filter(|_| parent.is_none()) {
         view_arms::initializers(plan, owner, census, scope)
-    } else if root
-        && plan
-            .slots
-            .iter()
-            .any(|s| s.owner.is_none() && sources::delayed(plan, s))
-    {
+    } else if root && sources::delayed_roots(plan).next().is_some() {
         vec!["initialize()".into()]
     } else {
         Vec::new()
@@ -1439,7 +1439,7 @@ pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Check
         maximum_start,
         &crate::list_maximum::runtime(plan, false, crate::list_maximum::Carrier::Resource),
     );
-    page.activation = crate::expr::script(plan, js, false, false, census, &[])?;
+    page.activation = crate::expr::script(plan, js, false, false, census, &[])?.into();
     Ok(())
 }
 

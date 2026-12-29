@@ -90,6 +90,34 @@ pub struct DeliveryFacts {
     pub build_number: String,
 }
 
+/// The Apple check and its refusal arrive together, including across the worker queue.
+#[cfg(all(target_vendor = "apple", exact_update_refusals))]
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct DeliveryStatus {
+    sequence: u64,
+    code: u8,
+    reason: [u8; 12],
+}
+
+#[cfg(not(all(target_vendor = "apple", exact_update_refusals)))]
+pub type DeliveryStatus = u8;
+
+impl DeliveryFacts {
+    pub fn checked(&mut self, status: DeliveryStatus) {
+        #[cfg(all(target_vendor = "apple", exact_update_refusals))]
+        {
+            let name = core::str::from_utf8(&status.reason).unwrap_or_default();
+            self.refused = (name.trim_end_matches('\0').into(), status.sequence);
+            self.check_status = status.code;
+        }
+        #[cfg(not(all(target_vendor = "apple", exact_update_refusals)))]
+        {
+            self.check_status = status;
+        }
+    }
+}
+
 impl Default for DeliveryFacts {
     fn default() -> Self {
         Self {
@@ -312,10 +340,16 @@ fn project_time(plan: &Plan, ty: TypesId, facts: &HostFacts) -> Option<Value> {
     })
 }
 
-/// Select only what changes when a live window goes into the background: a subscription,
-/// or `live` sources, which stop asking there.
+/// A foreground event needs visibility even when the app never reads exactPage().
+pub fn foreground_events(plan: &Plan) -> bool {
+    plan.module_events
+        .iter()
+        .any(|event| plan.str(event.raised) == "emit")
+}
+
+/// Select the observer when a window changes what the app reads or receives.
 pub fn reads_window_visibility(plan: &Plan) -> bool {
-    if plan.has_live_sources() {
+    if plan.has_live_sources() || foreground_events(plan) {
         return true;
     }
     let visible = Page::default();

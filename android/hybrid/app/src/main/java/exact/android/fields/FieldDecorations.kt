@@ -1,10 +1,13 @@
 package exact.android
 
+import android.graphics.Typeface
 import android.text.NoCopySpan
+import android.text.Spannable
 import android.text.Spanned
 import android.text.TextPaint
 import android.text.TextUtils
 import android.text.style.CharacterStyle
+import android.text.style.MetricAffectingSpan
 import android.text.style.UpdateAppearance
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -86,6 +89,64 @@ internal class DecorationSpan(val whole: DecorationRange, val flags: Int) : Char
     }
 }
 
+/** Selection splits the paint spans. Keep the measuring spans independent of those splits. */
+private class FieldFont(val face: Typeface) : MetricAffectingSpan(), NoCopySpan {
+    override fun updateDrawState(paint: TextPaint) = updateMeasureState(paint)
+    override fun updateMeasureState(paint: TextPaint) {
+        paint.typeface = face
+    }
+}
+
+private data class FontRun(val start: Int, val end: Int, val face: Typeface)
+
+private fun Spannable.syncFonts(
+    ranges: List<DecorationRange>, node: SceneNode, fonts: ExactFontRegistry?, base: Typeface,
+) {
+    val existing = getSpans(0, length, FieldFont::class.java)
+    if (existing.isEmpty() && ranges.none { it.flags >= 256 }) return
+    val changes = sortedMapOf<Int, MutableList<Int>>()
+    ranges.forEachIndexed { index, range ->
+        if (range.flags >= 256) {
+            changes.getOrPut(range.start) { mutableListOf() }.add(index)
+            changes.getOrPut(range.end) { mutableListOf() }.add(index)
+        }
+    }
+    val styles = sortedSetOf<Int>()
+    val weights = sortedSetOf<Int>()
+    val wanted = mutableSetOf<FontRun>()
+    var start = 0
+    for ((end, indices) in changes) {
+        // Later ranges win independently for each property.
+        val style = if (styles.isEmpty()) 0 else ranges[styles.last()].flags and 768
+        val weight = if (weights.isEmpty()) 0 else ranges[weights.last()].flags ushr 10
+        if (style != 0 || weight != 0) {
+            val requested = if (weight != 0) weight else node.fontWeight.takeIf { it > 0 } ?: 400
+            val italic = if (style == 0) node.italic else style == 512
+            val family = node.fontFamily
+            val face = fonts?.resolveTypeface(family, requested, italic, opticalSize(family, node.fieldFontSize))
+                ?: Typeface.create(base, requested, italic)
+            wanted.add(FontRun(start, end, face))
+        }
+        for (index in indices) {
+            val range = ranges[index]
+            if (range.start == end) {
+                if (range.flags and 768 != 0) styles.add(index)
+                if (range.flags >= 1024) weights.add(index)
+            } else {
+                styles.remove(index)
+                weights.remove(index)
+            }
+        }
+        start = end
+    }
+    for (span in existing) {
+        if (!wanted.remove(FontRun(getSpanStart(span), getSpanEnd(span), span.face))) removeSpan(span)
+    }
+    for (run in wanted) {
+        setSpan(FieldFont(run.face), run.start, run.end, Spanned.SPAN_INCLUSIVE_EXCLUSIVE)
+    }
+}
+
 /** The app's ranges where their characters are now. A selection can have split one into several spans. */
 private fun Spanned.wholes(spans: Array<DecorationSpan>): List<DecorationRange> =
     spans.groupBy { it.whole }.map { (whole, parts) ->
@@ -101,12 +162,16 @@ internal fun ExactFieldHost.syncDecorations(binding: ExactFieldHost.FieldBinding
     val node = scene.nodes[binding.id]?.takeIf { it.generation == binding.generation } ?: return
     val spans = text.getSpans(0, text.length, DecorationSpan::class.java)
     val ranges = node.decorations
-    if (ranges == null && spans.isEmpty()) return
     val from = binding.view.selectionStart
     val to = binding.view.selectionEnd
     val selected = (minOf(from, to) until maxOf(from, to)).takeIf { !it.isEmpty() && binding.view.isFocused }
     val held = text.wholes(spans)
-    val wholes = if (ranges != null && !TextUtils.equals(text, node.text)) held else ranges.orEmpty()
+    val current = if (ranges != null && !TextUtils.equals(text, node.text)) held else ranges.orEmpty()
+    val wholes = current.filter {
+        it.start >= 0 && it.start < it.end && it.end <= text.length
+    }
+    text.syncFonts(wholes, node, fonts, binding.view.typeface ?: Typeface.DEFAULT)
+    if (wholes.isEmpty() && spans.isEmpty()) return
     val wanted = wholes.flatMap { whole -> listOf(whole).around(selected).map { whole to it } }
     val painted = held == wholes && spans.size == wanted.size && spans.indices.all {
         val (span, part) = spans[it] to wanted[it].second

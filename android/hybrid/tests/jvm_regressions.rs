@@ -332,6 +332,7 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
     gestures.push(root.join("android/hybrid/tests/jvm/PinchTest.java"));
     gestures.push(root.join("android/hybrid/tests/jvm/InterruptedScrollTest.java"));
     gestures.push(root.join("android/hybrid/tests/jvm/RevealResultsTest.java"));
+    gestures.push(root.join("android/hybrid/tests/jvm/MotionResultsTest.java"));
     gestures.push(root.join("android/hybrid/tests/jvm/PullRefreshTest.java"));
     gestures.push(root.join("android/hybrid/tests/jvm/TileReorderTest.java"));
     gestures.push(root.join("android/hybrid/tests/jvm/ExitMotionTest.java"));
@@ -363,6 +364,9 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
         root.join("android/hybrid/tests/jvm/gesture_stubs/exact/android/PointersNative.java"),
     );
     gestures.push(root.join("android/hybrid/tests/jvm/DialogBackdropTest.java"));
+    gestures.push(root.join("android/hybrid/tests/jvm/LayerPlacesTest.java"));
+    gestures
+        .push(root.join("android/hybrid/tests/jvm/gesture_stubs/exact/android/LayerNative.java"));
     let gesture_cp =
         std::env::join_paths([&full_classes, &android_jar, &shell_classes, &stdlib]).unwrap();
     run_checked(
@@ -443,17 +447,20 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
             .arg(format!("-Xfriend-paths={}", surface_classes.display()))
             .arg(tests.join("surface/Surface.kt"))
             .arg(tests.join("SurfaceTouchTest.kt"))
+            .arg(tests.join("NativeSlotsTest.kt"))
             .arg("-d")
             .arg(&touch_classes),
-        "kotlinc SurfaceTouchTest",
+        "kotlinc SurfaceTouchTest and NativeSlotsTest",
     );
-    run_checked(
-        jdk.command("java")
-            .arg("-cp")
-            .arg(std::env::join_paths(touch_cp).unwrap())
-            .arg("exact.android.SurfaceTouchTest"),
-        "java SurfaceTouchTest",
-    );
+    for test in ["SurfaceTouchTest", "NativeSlotsTest"] {
+        run_checked(
+            jdk.command("java")
+                .arg("-cp")
+                .arg(std::env::join_paths(touch_cp).unwrap())
+                .arg(format!("exact.android.{test}")),
+            test,
+        );
+    }
     run_checked(
         // Compiled code keeps the first `SDK_INT` as a constant, and `SdkLevel` could not change it.
         jdk.command("java")
@@ -556,7 +563,8 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
                     n.ends_with("Stub.kt")
                         && !matches!(
                             n,
-                            "ExactVideoControlsStub.kt"
+                            "MotionTracksStub.kt"
+                                | "ExactVideoControlsStub.kt"
                                 | "PlaybackServiceStub.kt"
                                 | "ImageDataStub.kt"
                                 | "SurfaceKeyboardStub.kt"
@@ -603,9 +611,14 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
     );
     let controller =
         fs::read(controller_classes.join("exact/android/GestureController.class")).unwrap();
+    assert!(!controller
+        .windows(b"motionTracks".len())
+        .any(|w| w == b"motionTracks"));
     // The length before the name tells a class reference from the source map of an inlined call.
     let stub = b"\0\x1fexact/android/TileReorderStubKt";
     assert!(!controller.windows(stub.len()).any(|w| w == stub));
+    // D8 keeps an unused private method, so the pinch in a sheet has none.
+    assert!(!controller.windows(7).any(|w| w == b"\0\x05pinch"));
 
     // Compile behavioral plain-app tests against `stub_classes` (`EXACT_NATIVE_VIEWS_ENABLED = false`),
     // then delete the inline-only stub facade class (mirroring `build.sh`) BEFORE executing on `java`
@@ -617,6 +630,21 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
         r#"package exact.android
 
 import android.view.View
+
+object PlainEditorLines {
+    @JvmStatic
+    fun main(args: Array<String>) {
+        val edit = android.widget.TextView(null)
+        val field = SceneNode(1)
+        val natural = edit.lineHeight
+        for (line in listOf(20f, 60f, 0f)) {
+            field.lineHeight = line
+            syncFontLines(field, edit, 1.5f, 0)
+            val expected = if (line == 0f) natural else (line * 1.5f).toInt()
+            check(edit.lineHeight == expected) { "line height ${edit.lineHeight}, expected $expected" }
+        }
+    }
+}
 
 object PlainStubParityTest {
     @JvmStatic
@@ -883,15 +911,20 @@ object PlainStubParityTest {
         "KeyframesStubKt.class",
         "LaunchQueueStubKt.class",
         "LaunchingApplicationStubKt.class",
+        "LayerPlacesStubKt.class",
         "LineRoomStubKt.class",
         "ListRevealsStubKt.class",
+        "ListStripStubKt.class",
         "LiveUpdateStubKt.class",
         "MarkdownFieldStubKt.class",
         "MaterialBackdropStubKt.class",
+        "MotionResultsStubKt.class",
         "NodeViewsStubKt.class",
         "OpenUrlStubKt.class",
         "PageKeyframesStubKt.class",
         "PointerInputStubKt.class",
+        "NativeSlotsStubKt.class",
+        "SlottedChildStub.class",
         "PressDetailStubKt.class",
         "PressFeedbackStubKt.class",
         "ProgressStubKt.class",
@@ -944,6 +977,7 @@ object PlainStubParityTest {
     ] {
         fs::remove_file(android.join(file)).unwrap();
     }
+    assert!(!android.join("MotionResults.class").exists());
     assert!(!android.join("TextureHolder.class").exists());
     assert!(!android.join("TextureHolderKt.class").exists());
     assert!(!android.join("CompositionNative.class").exists());
@@ -959,6 +993,7 @@ object PlainStubParityTest {
                 keyboard_callers.push(file.clone());
             }
             for name in [
+                "motionTracks",
                 "readSceneCommands",
                 "applyFieldCommand",
                 "focusCommand",
@@ -1015,6 +1050,8 @@ object PlainStubParityTest {
                 "SharedElementsStub",
                 "ExitMotionStub",
                 "NodeViewsStubKt",
+                "\0\x1fexact/android/NativeSlotsStubKt",
+                "\0\x1eexact/android/SlottedChildStub",
                 "SpinbuttonStubKt",
                 "StateWordsStubKt",
                 "android/widget/CompoundButton",
@@ -1023,6 +1060,7 @@ object PlainStubParityTest {
                 "KeyframesStubKt",
                 "HoverLookStubKt",
                 "\0\u{22}exact/android/DialogBackdropStubKt",
+                "LayerPlacesStubKt",
                 "ScrollDragsStubKt",
                 "SwipeRowsStubKt",
                 "SnapChangesStubKt",
@@ -1050,6 +1088,7 @@ object PlainStubParityTest {
                 "\0\u{1d}exact/android/BoxShadowStubKt",
                 "\0\u{19}exact/android/AtomsStubKt",
                 "\0\u{1e}exact/android/ScrollClipStubKt",
+                "\0\u{1d}exact/android/ListStripStubKt",
                 "\0\u{21}exact/android/DisplayCornerStubKt",
                 "\0\u{1e}exact/android/ScreenTurnStubKt",
                 "\0\u{1c}exact/android/PointersStubKt",
@@ -1288,6 +1327,22 @@ object PlainStubParityTest {
             .arg("exact.android.CanvasHandoffTest$PlainFling"),
         "java CanvasHandoffTest without list placement",
     );
+    run_checked(
+        jdk.command("java")
+            .arg("-cp")
+            .arg(
+                std::env::join_paths([
+                    &gesture_classes,
+                    &plain_test_classes,
+                    &stub_classes,
+                    &android_jar,
+                    &stdlib,
+                ])
+                .unwrap(),
+            )
+            .arg("exact.android.PlainEditorLines"),
+        "java fixed editor without app fonts",
+    );
     host_classes::panel(&jdk, &java, &stub_kt, &gesture_classes, &android_jar);
     let press_classes = stage.0.join("press-classes");
     let mut press_kt = stub_kt.clone();
@@ -1337,34 +1392,7 @@ object PlainStubParityTest {
     // Compile and run VideoCanvasTest against a plain-video stub variant (real ExactVideoHost.kt +
     // ExactNativeViewHostStub.kt, EXACT_NATIVE_VIEWS_ENABLED = false) with ExactNativeViewHostStubKt.class
     // deleted to prove plain video apps keep full parity and zero native-view runtime dependencies.
-    let mut stub_video_kt: Vec<PathBuf> = stub_kt
-        .iter()
-        .filter(|p| {
-            !p.ends_with("ExactVideoHostStub.kt")
-                && !p.ends_with("GestureControllerStub.kt")
-                && !p.ends_with("ExactTransformsStub.kt")
-                && !p.ends_with("MaterialBackdropStub.kt")
-        })
-        .cloned()
-        .collect();
-    stub_video_kt.push(
-        root.join("android/hybrid/app/src/main/java/exact/android/video/ExactVideoControlsStub.kt"),
-    );
-    stub_video_kt
-        .push(root.join("android/hybrid/app/src/main/java/exact/android/video/VideoGeometry.kt"));
-    stub_video_kt
-        .push(root.join("android/hybrid/app/src/main/java/exact/android/video/VideoPositions.kt"));
-    stub_video_kt
-        .push(root.join("android/hybrid/app/src/main/java/exact/android/video/ExactVideoHost.kt"));
-    stub_video_kt.push(java.join("media/PlaybackServiceStub.kt"));
-    stub_video_kt.push(java.join("media/MediaSource.kt"));
-    stub_video_kt.push(java.join("images/AppFiles.kt"));
-    stub_video_kt.push(java.join("GestureController.kt"));
-    stub_video_kt.push(java.join("GestureStyles.kt"));
-    stub_video_kt.push(java.join("transforms/ExactTransforms.kt"));
-    stub_video_kt.push(java.join("glass/MaterialBackdrop.kt"));
-    stub_video_kt.push(root.join("android/hybrid/tests/jvm/VideoCanvasTest.kt"));
-    stub_video_kt.sort();
+    let stub_video_kt = plain_video::sources(&java, &stub_kt);
     run_checked(
         kotlinc()
             .args(["-jvm-target", "17", "-no-stdlib", "-no-reflect", "-cp"])
@@ -1441,32 +1469,13 @@ fn microphone_samples_keep_their_time_across_drops_and_pauses() {
 #[test]
 #[ignore = "compiles the sound player against a stand-in library, focus and thread"]
 fn sounds_end_together_and_start_only_with_a_new_hit() {
-    let hybrid = repo_root().join("android/hybrid");
-    let mut sources = vec![
-        hybrid.join("app/src/main/java/exact/android/sounds/Sounds.kt"),
-        hybrid.join("tests/jvm/SoundSession.kt"),
-    ];
-    collect_files(&hybrid.join("tests/jvm/sounds"), "kt", None, &mut sources);
-    provider::check("SoundsTest", "exact.android", &sources);
+    provider::sounds();
 }
 
 #[test]
 #[ignore = "compiles the widgets of the home screen against a stand-in launcher"]
 fn a_widget_shows_the_last_values_of_the_app_and_opens_its_route() {
-    let hybrid = repo_root().join("android/hybrid");
-    let widget = hybrid.join("app/src/main/java/exact/android/widget");
-    let mut sources = vec![
-        widget.join("../CornerRadii.kt"),
-        widget.join("../LetterFeatures.kt"),
-        widget.join("WidgetViews.kt"),
-        widget.join("WidgetValues.kt"),
-        widget.join("WidgetChoices.kt"),
-        widget.join("WidgetPreviews.kt"),
-        hybrid.join("tests/jvm/DeclaredWidgets.kt"),
-        hybrid.join("tests/jvm/supabase/Json.kt"),
-    ];
-    collect_files(&hybrid.join("tests/jvm/widgets"), "kt", None, &mut sources);
-    provider::check("WidgetsTest", "exact.android", &sources);
+    provider::widgets();
 }
 
 #[test]

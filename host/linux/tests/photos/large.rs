@@ -1,4 +1,4 @@
-//! JPEGs of a phone's size. Each quarter has a colour of its own.
+//! Pictures of a phone's size. Each quarter has a colour of its own.
 #![allow(dead_code)]
 use image::{codecs::jpeg::JpegEncoder, ExtendedColorType::Rgb8};
 
@@ -21,7 +21,10 @@ pub const TURNED: [[[u8; 3]; 4]; 8] = [
 ];
 
 pub fn jpeg(w: u16, h: u16) -> Vec<u8> {
-    let (wide, high) = (usize::from(w), usize::from(h));
+    encoded(&quarters(w.into(), h.into()), w, h)
+}
+
+fn quarters(wide: usize, high: usize) -> Vec<u8> {
     let row = |left: [u8; 3], right: [u8; 3]| {
         let mut row = left.repeat(wide / 2);
         row.extend(right.repeat(wide - wide / 2));
@@ -29,7 +32,27 @@ pub fn jpeg(w: u16, h: u16) -> Vec<u8> {
     };
     let mut pixels = row(RED, GREEN).repeat(high / 2);
     pixels.extend(row(BLUE, YELLOW).repeat(high - high / 2));
-    encoded(&pixels, w, h)
+    pixels
+}
+
+/// A PNG with the same quarters and this orientation before its pixels.
+pub fn png(w: u32, h: u32, orientation: u8) -> Vec<u8> {
+    let exif = [
+        &b"II*\0\x08\0\0\0\x01\0\x12\x01\x03\0\x01\0\0\0"[..],
+        &[orientation, 0, 0, 0, 0, 0, 0, 0],
+    ];
+    let mut info = png::Info::with_size(w, h);
+    info.color_type = png::ColorType::Rgb;
+    info.bit_depth = png::BitDepth::Eight;
+    info.exif_metadata = Some(exif.concat().into());
+    let mut bytes = Vec::new();
+    let encoder = png::Encoder::with_info(&mut bytes, info).unwrap();
+    let mut writer = encoder.write_header().unwrap();
+    writer
+        .write_image_data(&quarters(w as usize, h as usize))
+        .unwrap();
+    writer.finish().unwrap();
+    bytes
 }
 
 fn encoded(pixels: &[u8], w: u16, h: u16) -> Vec<u8> {

@@ -184,6 +184,32 @@ fn shipping_ios_no_std_session_and_apple_tool_compile_without_warnings() {
     );
 }
 
+/// The archives behind an iPhone app's window, for an app without native controls. The constructors
+/// of a product are absent from the archives that the workspace checks.
+#[test]
+fn the_input_archives_of_an_iphone_app_compile() {
+    let out = Command::new("cargo")
+        .current_dir(repo_root())
+        .args([
+            "check",
+            "--offline",
+            "--locked",
+            "--lib",
+            "--target",
+            "aarch64-apple-ios",
+            "-p",
+            "exact-apple-inputs",
+            "-p",
+            "exact-apple-shown",
+            "--target-dir",
+        ])
+        .arg(check_target_dir("ios-inputs"))
+        .env("RUSTFLAGS", "--cfg exact_core_product --cfg exact_core_dynamic")
+        .output()
+        .expect("check the input archives");
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+}
+
 /// The engine that `android/hybrid/build.sh` selects for an app with a `select`, a `checkbox`, a
 /// `switch` or a range. The code that only a desktop window calls does not compile for Android.
 #[test]
@@ -341,4 +367,18 @@ fn fixed_products_refuse_unlinked_readers() {
         "{stdout}\n{}",
         String::from_utf8_lossy(&out.stderr)
     );
+}
+
+#[test]
+fn a_fixed_line_colour_compiles_without_theme_modes() {
+    let out = Command::new("cargo")
+        .current_dir(repo_root())
+        .args(["check", "--offline", "--lib", "-p", "exact-core", "--target-dir"])
+        .arg(check_target_dir("fixed-line-colour"))
+        .env_remove("EXACT_CORE_LINKS")
+        .env("EXACT_ORIGIN_CODE", "flat+decoration-ink")
+        .env("RUSTFLAGS", "--cfg exact_typography")
+        .output()
+        .expect("check an archive with line colours and no theme modes");
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
 }

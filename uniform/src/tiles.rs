@@ -4,11 +4,12 @@ use crate::{
     Apart, Bytes, Corners, Group, Lack, Page, Pictures, QuickMap, QuickSet, RasterKey, Renderer,
     Shape,
     lower::{Placed, UNCLIPPED, placed, placed_in},
-    render::{Cover, Pass},
+    quick::Quick,
+    render::{Chunk, Cover, Pass},
 };
 use exact_gpu_device::{Frame, Handle, Size, TextureView};
 use std::{
-    hash::{DefaultHasher, Hash, Hasher},
+    hash::{Hash, Hasher},
     ops::Range,
 };
 
@@ -216,6 +217,9 @@ struct Left {
     changed: bool,
 }
 
+/// How many chunks have one box around them, so that a tile passes by those that it does not show.
+const BLOCK: usize = 32;
+
 /// A run of the page's instances that move together.
 struct Plane {
     key: LayerKey,
@@ -224,7 +228,8 @@ struct Plane {
     over: usize,
     instances: Range<u32>,
     chunks: Range<usize>,
-    /// The box around what it draws.
+    /// The box around what each [`BLOCK`] of its chunks draws, and that around all.
+    blocks: Vec<[f32; 4]>,
     bounds: [f32; 4],
     /// The opaque colour behind all that shows of it.
     behind: Option<[u8; 3]>,
@@ -408,6 +413,17 @@ impl Tiles {
         self.renderer.give(key, pixels);
     }
 
+    /// Takes a picture in memory of the host's, as [`Renderer::lend`] does.
+    pub fn lend(&mut self, key: RasterKey, opaque: bool) -> Option<u32> {
+        self.rests = false;
+        self.renderer.lend(key, opaque)
+    }
+
+    /// The textures in the host's memory that ended, as [`Renderer::returned`] gives them.
+    pub fn returned(&mut self) -> Vec<u32> {
+        self.renderer.returned()
+    }
+
     /// Writes a part of the pictures that were given, as [`Renderer::feed`] does.
     pub fn feed(&mut self) -> Option<Frame> {
         self.renderer.feed()
@@ -462,6 +478,19 @@ impl Tiles {
             self.aside.remove(&view.index);
         }
         std::mem::take(&mut self.free)
+    }
+
+    /// Lets go of the pictures that are in every tile that shows them, by a frame that the host submits
+    /// if it has commands. Only a scroll back would draw them again. After [`Self::clear`] that is all.
+    pub fn forget(&mut self) -> Frame {
+        let mut frame = Frame {
+            commands: vec![],
+            bytes: vec![],
+        };
+        if self.rests || self.kept.is_empty() {
+            self.renderer.forget(&mut frame, &QuickSet::default(), 0);
+        }
+        frame
     }
 
     /// Takes back a plan's frame that was submitted, as [`Renderer::reuse`] does.
@@ -521,7 +550,11 @@ impl Tiles {
             let pictures = self.pictures(cell);
             let missing = pictures.iter().any(|key| !self.renderer.has(key));
             // One that is farther ahead was not read.
-            if missing && !cell.near && self.left.contains_key(&self.hash(cell)) {
+            if missing
+                && !cell.near
+                && !self.left.is_empty()
+                && self.left.contains_key(&self.hash(cell))
+            {
                 continue;
             }
             let kept = self.kept.get(&cell.key);
@@ -821,12 +854,19 @@ impl Tiles {
                 let behind = self.behind(index, window);
                 let plane = &mut self.planes[index];
                 plane.behind = behind;
-                plane.bounds = self.renderer.chunks[plane.chunks.clone()]
-                    .iter()
-                    .map(|chunk| shown(chunk.bounds, self.placed[chunk.group], UNCLIPPED))
-                    .filter(|bounds| !is_empty(*bounds))
-                    .reduce(union)
-                    .unwrap_or_default();
+                let around = |boxes: &mut dyn Iterator<Item = [f32; 4]>| {
+                    let boxes = boxes.filter(|bounds| !is_empty(*bounds));
+                    boxes.reduce(union).unwrap_or_default()
+                };
+                let chunks = &self.renderer.chunks[plane.chunks.clone()];
+                let shown =
+                    |chunk: &Chunk| shown(chunk.bounds, self.placed[chunk.group], UNCLIPPED);
+                let blocks = chunks.chunks(BLOCK);
+                plane.blocks.clear();
+                plane
+                    .blocks
+                    .extend(blocks.map(|block| around(&mut block.iter().map(shown))));
+                plane.bounds = around(&mut plane.blocks.iter().copied());
             }
         }
     }
@@ -1087,7 +1127,7 @@ impl Tiles {
             away.push((left.near, [x, y], Err(*hash), pixels, left.changed));
         }
         away.sort_unstable_by_key(|(near, at, ..)| (std::cmp::Reverse(*near), *at));
-        let mut spare = std::collections::HashSet::new();
+        let mut spare = QuickSet::default();
         for (.., which, pixels, changed) in away {
             let room = &mut room[usize::from(changed)];
             *room -= pixels;
@@ -1133,24 +1173,36 @@ impl Tiles {
         }
     }
 
-    fn hash(&self, cell: &Cell) -> u64 {
+    /// The chunks that show in a tile.
+    fn chunks(&self, cell: &Cell) -> impl Iterator<Item = &Chunk> {
         let plane = &self.planes[cell.plane];
         let tile = floats(cell.edges);
-        let mut hash = DefaultHasher::new();
-        (cell.edges, plane.behind).hash(&mut hash);
-        for chunk in &self.renderer.chunks[plane.chunks.clone()] {
+        let [left, top, right, bottom] = tile;
+        self.renderer.chunks[plane.chunks.clone()]
+            .chunks(BLOCK)
+            .zip(&plane.blocks)
+            .filter(move |(_, b)| b[0] < right && b[1] < bottom && b[2] > left && b[3] > top)
+            .flat_map(|(chunks, _)| chunks)
+            .filter(move |chunk| !is_empty(shown(chunk.bounds, self.placed[chunk.group], tile)))
+    }
+
+    /// Names what a tile shows.
+    fn hash(&self, cell: &Cell) -> u64 {
+        let tile = floats(cell.edges);
+        let mut hash = Quick::default();
+        (cell.edges, self.planes[cell.plane].behind).hash(&mut hash);
+        let mut last = None;
+        for chunk in self.chunks(cell) {
             let place = self.placed[chunk.group];
-            if is_empty(shown(chunk.bounds, place, tile)) {
-                continue;
-            }
             for at in chunk.instances.clone() {
                 let mark = &self.renderer.marks[at as usize];
-                if !is_empty(shown(mark.edges, place, tile)) {
-                    mark.hash.hash(&mut hash);
+                if is_empty(shown(mark.edges, place, tile)) {
+                    continue;
+                }
+                if last.replace(chunk.group) != Some(chunk.group) {
                     place.offset.map(f32::to_bits).hash(&mut hash);
-                    shown(UNCLIPPED, place, tile)
-                        .map(f32::to_bits)
-                        .hash(&mut hash);
+                    let clip = shown(UNCLIPPED, place, tile);
+                    clip.map(f32::to_bits).hash(&mut hash);
                     let mut at = place.round;
                     while at != 0 {
                         let Corners { x, y } = self.groups[at].corners;
@@ -1159,6 +1211,7 @@ impl Tiles {
                         at = self.placed[at].next;
                     }
                 }
+                mark.hash.hash(&mut hash);
             }
         }
         hash.finish()
@@ -1166,18 +1219,7 @@ impl Tiles {
 
     /// The pictures that a tile shows.
     fn pictures(&self, cell: &Cell) -> Vec<RasterKey> {
-        self.renderer.chunks[self.planes[cell.plane].chunks.clone()]
-            .iter()
-            .filter(|chunk| {
-                chunk.picture().is_some()
-                    && !is_empty(shown(
-                        chunk.bounds,
-                        self.placed[chunk.group],
-                        floats(cell.edges),
-                    ))
-            })
-            .filter_map(|chunk| chunk.picture())
-            .collect()
+        self.chunks(cell).filter_map(Chunk::picture).collect()
     }
 
     /// A tile's size, the places of the groups in it, and what is drawn there.
@@ -1251,6 +1293,7 @@ fn planes(renderer: &Renderer, window: &[Placed]) -> Vec<Plane> {
                     over: chunk.over,
                     instances: chunk.instances.clone(),
                     chunks: at..at + 1,
+                    blocks: vec![],
                     bounds: [0.; 4],
                     behind: None,
                 });

@@ -983,7 +983,10 @@ fn exercise_collection_sides(worker: bool) {
         worker,
         "Collection",
         include_str!("collection.contract"),
-        include_str!("CollectionWindow.swift"),
+        concat!(
+            include_str!("CollectionWindow.swift"),
+            include_str!("DrawKeyframes.swift")
+        ),
     );
 }
 
@@ -1318,6 +1321,34 @@ fn shared_label_on_appkit() {
 }
 
 #[test]
+#[ignore = "opens a photo, reverses and opens again in an AppKit window"]
+fn shared_picture_on_appkit() {
+    exercise_list_fixture(
+        false,
+        "SharedPhoto",
+        r#"style Move:
+  -exact-layout-transition="1s linear"
+component App:
+  state open = false
+  action flip:
+    open = !open
+  view:
+    column:
+      view position="absolute" left=125 top=45 z-index=5 width=20 height=20 background-color="white" testId="shade"
+      if open:
+        button press=flip aria-label="Close" testId="toggle" padding=0 width=240 height=120 margin-left=120:
+          image "assets/photo.png" aria-label="Photo" width=240 height=120 object-fit="contain" sharedElement="photo" class=Move testId="large"
+      else:
+        scroll width=80 height=80:
+          button press=flip aria-label="Open" testId="toggle" padding=0 width=80 height=80 opacity=0.5:
+            image "assets/photo.png" aria-label="Photo" width=80 height=80 object-fit="cover" border-radius=16 sharedElement="photo" class=Move testId="thumb"
+      image "" aria-label="Loading" width=20 height=20 object-fit="scale-down" sharedElement="pending" class=Move testId="pending"
+"#,
+        include_str!("SharedPhotoWindow.swift"),
+    );
+}
+
+#[test]
 #[ignore = "settles a shelf in an AppKit window with each engine owner"]
 fn snap_changes_on_appkit() {
     let shelf = include_str!("../../../../apple/tool/tests/list/shelf.contract");
@@ -1345,6 +1376,74 @@ fn motion_results() {
 }
 
 #[test]
+#[ignore = "chooses a header select in an AppKit toolbar"]
+fn header_select_in_the_window_toolbar() {
+    for worker in [false, true] {
+        exercise_list_fixture(
+            worker,
+            "HeaderSelect",
+            r#"routes nav:
+  home "/":
+    settings "/settings" modal
+component App:
+  state mode = "system"
+  state locked = false
+  state empty = false
+  state held = false
+  state renamed = false
+  action hold:
+    held = !held
+  action rename:
+    renamed = !renamed
+  action show:
+    nav = push(nav, "/settings")
+  action close:
+    nav = back(nav)
+  action clear:
+    empty = !empty
+  action pick(value: string):
+    if value != "stay":
+      mode = value
+  action reset:
+    if mode == "system":
+      locked = true
+    mode = "system"
+  view:
+    main navigationKey=`${top(nav).id}` navigationBack="back" width="100%" height="100%":
+      for e in stack(nav) key=e.id:
+        if e.name == "settings":
+          column navigationKey=`${e.id}` position="absolute" inset=0:
+            header:
+              h2 "Settings"
+            button "Dark" press=pick("dark") testId="dark"
+            button "Done" press=close testId="done"
+        else:
+          column navigationKey=`${e.id}` position="absolute" inset=0:
+            header inert=held:
+              select value=mode change=pick disabled=locked testId=(renamed ? "theme" : "appearance") aria-label=(renamed ? "Theme" : "Appearance"):
+                if !empty:
+                  option "System" value="system"
+                  option "Light" value="light" disabled=true
+                  option "Dark" value="dark"
+                  option "Keep" value="stay"
+              h2 "Style"
+            text mode testId="mode"
+            button "Reset" press=reset testId="reset"
+            button "Clear" press=clear testId="clear"
+            button "Hold" press=hold testId="hold"
+            button "Rename" press=rename testId="rename"
+            button "Settings" press=show testId="settings"
+            list virtualized=true listStyle="none" width=240 height=200 estimated-item-height=40:
+              for i in range(20) key=i:
+                row height=40:
+                  text `Item ${i}`
+"#,
+            include_str!("HeaderSelectWindow.swift"),
+        );
+    }
+}
+
+#[test]
 #[ignore = "holds a retired AppKit worker through a second window's restart"]
 fn restart_worker_window() {
     exercise_list_fixture(
@@ -1369,5 +1468,30 @@ component App:
           text n.toString()
 "#,
         include_str!("RestartWindow.swift"),
+    );
+}
+
+#[test]
+#[ignore = "checks transform lists on the layers of an offscreen AppKit window"]
+fn awning_lists_follow_the_box_and_its_clock() {
+    exercise_list_fixture(
+        false,
+        "Awning",
+        include_str!("awning.contract"),
+        concat!(
+            include_str!("AwningWindow.swift"),
+            include_str!("DrawKeyframes.swift")
+        ),
+    );
+}
+
+#[test]
+#[ignore = "drives magnification phases in an AppKit window"]
+fn pinch_on_appkit() {
+    exercise_list_fixture(
+        false,
+        "Pinch",
+        include_str!("pinch.contract"),
+        include_str!("PinchWindow.swift"),
     );
 }

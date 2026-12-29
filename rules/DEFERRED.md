@@ -144,7 +144,6 @@ than the beta still needs that reason answered.
 
 ## Packages
 
-- **Push registration events for app-owned modules** are deferred to 1.0. Until then, iOS, macOS and Android refuse `requires notifications.push` on selected app-owned modules (LLP 1209.003 D2).
 - **More than the beta's packages.** The beta ships the locked 16 consumer-derived packages
   ([LLP 1209.003](../llp/1209.003-beta-packages-lifecycle-and-external-distribution.rfc.md) D1,
   amending LLP 1207 D5), each qualified on the web, iOS and Android on a device (or an explicit
@@ -161,9 +160,9 @@ than the beta still needs that reason answered.
 ## Recorded beta waivers (2026-12-04, amended 2026-12-23)
 
 - **`@exact/login-item`** (LLP 1172.008.000, owner waiver of 2026-12-23 for requested improvements). On macOS 13 and later, an app can offer Open at login, open Login Items in System Settings and tell whether it launched at login.
-- **`@exact/barcode-scanner`** (LLP 1172.008.000 §3.5, owner waiver of 2026-12-23 for requested improvements). An app can show the back or the front camera in its page, receive the codes in the picture and list the formats that the device reads on iOS, macOS, Android and the web. Decoding a still image, and the text and face detectors of `@exact/vision`, stay out.
+- **`@exact/barcode-scanner`** (LLP 1172.008.000 §3.5, owner waiver of 2026-12-23 for requested improvements). An app can show the back or the front camera in its page, receive the codes in the picture and list the formats that the device reads on iOS, macOS, Android and the web. The owner released still barcode and text recognition in `@exact/vision` on iOS and macOS under the same waiver. Face detection stays separate.
 
-- **`@exact/shader`** (LLP 1181, owner waiver of 2026-12-23 for requested improvements). An app can draw one WGSL fragment shader in a canvas on the web and Android, with iOS, macOS and the desktops to follow. Textures as inputs, several passes and compute stay out.
+- **`@exact/shader`** (LLP 1181, owner waiver of 2026-12-23 for requested improvements). An app can draw one WGSL fragment shader in a canvas on the web and Android. The same waiver releases still shaders on iOS and macOS. Textures as inputs, several passes and compute stay out.
 
 - **`@exact/language-model`** (LLP 1133.016). The owner waiver of 2026-12-23 releases on-device availability and one cancellable foreground prompt on iOS, macOS and Android. It also releases explicit model downloads on Android.
 
@@ -176,7 +175,7 @@ than the beta still needs that reason answered.
 
 - **`@exact/bluetooth`** (LLP 1172.008.000 §3.6, owner waiver of 2026-12-23 for requested improvements). A page can find peripherals by service, follow a characteristic's notifications and make acknowledged writes on iOS and Android while the app is visible. Background use, characteristic reads, pairing and the other hosts stay out.
 
-- **`@exact/app-icon`** (LLP 1163, the owner's standing waiver of 2026-12-23 for requested features). A person can choose the app's icon on Android and standalone iOS from the icons that `app.json` lists. A read that answers `available = false` on macOS, the web, Linux and Windows follows. The chosen icon in Recents stays out.
+- **`@exact/app-icon`** (LLP 1163, the owner's standing waiver of 2026-12-23 for requested features). A person can choose the app's icon on Android and standalone iOS from the icons that `app.json` lists. On macOS, the web, Linux and Windows, `appIcon()` answers `available = false`. The chosen icon in Recents stays out.
 - **`@exact/sensors`** (LLP 1172.008.000 §3.6, the owner's standing waiver of 2026-12-23 for requested features). A page can follow the angle and status of a hinge on iOS and Android. Motion, steps and altitude stay out.
 
 - **`@exact/dictionary`** (LLP 1172.008.000 §3.7, the owner's standing waiver of 2026-12-23 for requested features). Study cards can check for a definition and show it in the system dictionary on iOS and macOS. Android, the web, Linux and Windows stay out, because they have no system dictionary to open.
@@ -248,8 +247,8 @@ than the beta still needs that reason answered.
   navigation on every account change. Changing only the user in state
   or following a guard redirect to login leaves the client intact.
   Neither `exact check` nor `exact build` can detect a missing reset.
-  Release stays closed until the owner decides whether this contract
-  protects users and the client passes qualification on a physical iPhone.
+  Release for iOS and macOS stays closed until the owner decides whether this
+  contract protects users and the client passes qualification on a physical iPhone.
   The owner waiver of 2026-12-23 covers eight asynchronous requests at
   a time under the actor’s `net.fetch` grants. In standalone Apple development
   apps the owner also released incremental response reads for chat replies.
@@ -258,8 +257,13 @@ than the beta still needs that reason answered.
   clear them, with at most 256 timers waiting in one actor. It also covers the
   web's `WebSocket` under a `net.websocket` grant, with at most eight sockets
   open in one actor and 1 MiB in one message.
-  Other new globals, durable state, streaming source results and heap migration
-  remain deferred.
+  The same waiver opens the actor to the web, in development and release
+  builds, with the same limits. The owner also released computed package
+  keys in confined actors on iOS and macOS and in `exact test` under the
+  waiver of 2026-12-23 (LLP 1192.001 D2). Android remains closed.
+  Under that waiver the owner also released streaming source results.
+  Web actor resources can return async iterators (LLP 1209.001 D1).
+  Other new globals, durable state and heap migration remain deferred.
 
 - **Foreground-started iOS location recording** (LLP 1207 D8, LLP 1172.008.003 D2,
   LLP 1266.003 D2). Granted on 2026-12-19 under the owner's delegation,
@@ -404,14 +408,23 @@ than the beta still needs that reason answered.
   `object-fit` and `zoom` on the web. The owner also released recording from
   the live preview on both phones and the web. Muting on Android remains outside it.
 
+- **Mouse buttons in other apps on macOS** (LLP 1172.008.003 D1).
+  The owner waiver of 2026-12-23 for requested improvements releases the
+  installable `global-pointer` provider for a guide recorder. It can listen
+  for presses and releases only after the person starts recording.
+
 - **Shortcut holds on macOS** (LLP 1172.008.003 D1). The owner waiver of
   2026-12-23 releases the installable `shortcut-holds` provider for Fn and
   Control+Fn, including optional Escape cancellation during the hold.
 
-- **Focused text on macOS** (LLP 1172.008.003 D1). The owner waiver of
+- **Desktop accessibility on macOS** (LLP 1172.008.003 D1). The owner waiver of
   2026-12-23 for requested improvements admits the installable
   `desktop-accessibility` provider for dictation. A shortcut press can
   read up to 32 UTF-16 units before the selection in a verified field.
+  The same waiver releases two separate shortcuts. One reads a bounded
+  menu and permits one confirmed command. The other authorizes one
+  recording to replace selected text or send a separately confirmed
+  chord in the original editor.
 
 - **App-owned native modules** (owner waiver 2026-12-14, LLP 1172.008.003).
   Shop item lookup may use app-local packages on web, iOS and Android.
@@ -421,6 +434,8 @@ than the beta still needs that reason answered.
   with pinned dependencies (LLP 1199 D3). The owner also released shared
   Swift packages under `apple/SDK/` and their macros in Swift providers
   for iOS and macOS under that waiver.
+  Under the same waiver the owner released checked conversion from
+  package rows to Contract records in Swift providers on iOS and macOS.
   The owner released the app-owned circular goal gauge for iOS and macOS
   under the waiver of 2026-12-23.
   Under the same waiver the owner released line bounds and language hints
@@ -429,8 +444,13 @@ than the beta still needs that reason answered.
   The owner released the app-owned reading editor under the same waiver.
   The same waiver covers the app-owned folder outline in
   `apps/apple-list/outline` on iOS and macOS.
+  Under the same waiver the owner released push registration callbacks
+  for Swift modules in standalone iOS apps with `notifications.push`
+  (LLP 1209.003 D2). Other hosts still refuse the requirement.
   Under the same waiver the owner released `app.spotlight` for one Swift
   provider to route selected items in standalone iOS and macOS apps.
+  The owner waiver of 2026-12-23 releases one unnamed `slot` for Contract
+  children in app-owned views on iOS, macOS and Android (LLP 1172.008.003 D5).
   Under the same waiver the owner released child view controllers in
   app-owned iOS views, including dictionary lookups inside a Contract sheet.
   Qualify macOS independently. Keep the standard package roster locked
@@ -456,9 +476,8 @@ than the beta still needs that reason answered.
   reusable style, so a scheme change preserves the open draft.
 
 - **Native dialog backdrops** (LLP 1172.011 E6). The owner waiver of 2026-12-23
-  releases `::backdrop` with blur on painted iOS panels, macOS panel previews
-  and Android, and the color on Linux. The standing waiver for requested
-  improvements covers the color on Windows too.
+  releases `::backdrop` with blur on painted iOS panels, macOS panel previews,
+  Android and Windows, and the color on Linux.
 
 - **Sites sharing a web origin** (LLP 1172.011 E6). The panel granted a beta
   waiver on 2026-12-19 and extended it on 2026-12-20 pending owner
@@ -513,6 +532,11 @@ than the beta still needs that reason answered.
   to sixteen contacts, each in its own slot. The default stays one pointer. Other
   hosts refuse the opt-in.
 
+- **A shake of the phone as a game's control on Android and the web** (owner waiver of
+  2026-12-23 for requested improvements, LLP 1183.000 F5). A binding names `Shake`, and
+  the host sends one action for each shake. Other hosts refuse the name. Tilt, rotation
+  and samples in the world stay out.
+
 - **Declared web SSE and selected Markdown replies** (2026-12-13, LLP 1016.000 and
   LLP 1264.002 D4). The project owner pulled declared streaming HTTP into beta.
   The owner waiver of 2026-12-23 also covers declared web WebSocket streams, and
@@ -530,7 +554,7 @@ than the beta still needs that reason answered.
   archives (0 B when unconfigured).
 - **`exitReasons` in `@exact/device`** (LLP 1209.004 D1, owner waiver of 2026-12-23 for requested
   improvements). An Android app can read how its earlier processes ended, as the system recorded
-  it. iOS and macOS follow with MetricKit. Stacks and symbols stay out.
+  it. iOS and macOS read crash and hang reports from MetricKit. Stacks and symbols stay out.
 - **`requestPinWidget` in `@exact/device`** (LLP 1126.000 D16, owner waiver of 2026-12-23 for
   requested improvements). An Android app can ask the launcher to offer one of its widgets, with
   its choices. No other platform has such a request.
@@ -650,7 +674,8 @@ than the beta still needs that reason answered.
   Android apps. The same waiver covers these times on standalone iOS `audio`.
   It also covers `currentTime` on Android `audio` and `playing` with its position on each player.
   On standalone iOS `audio` it covers `waiting` and Now Playing seeks for background audio with
-  `currentTime`. The same waiver covers `seeked` for video in standalone iOS and macOS apps.
+  `currentTime`. The same waiver covers `seeked` and a resolution limit
+  based on the displayed picture for HLS video in standalone iOS and macOS apps.
 - **Cross-platform background tasks (`@exact/background`, `background_tasks` manifest, and host adapters)**
   ([LLP 1266.003](../llp/1266.003-background-launch-and-ownership.rfc.md) D1–D5; owner waiver
   2026-12-18): extends `@exact/background` beyond the Notes durable outbox wake (`LLP 1209.003` D2)

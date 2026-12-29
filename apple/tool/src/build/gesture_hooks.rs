@@ -15,7 +15,7 @@ typedef void (*ExactReorderVisit)(const void *, void *, ExactReorderRowEmit);\n\
 void *exact_gesture_session_create(void);\n\
 void exact_gesture_set_still(void *, bool);\n\
 void exact_gesture_session_free(void *);\n\
-typedef struct { uint32_t primary; bool photo; bool pressOnly; bool handoff; double minimum; } ExactGestureRegistration;\n\
+typedef struct { uint32_t primary; bool photo; bool pinch; bool pressOnly; bool handoff; double minimum; } ExactGestureRegistration;\n\
 ExactGestureRegistration exact_gesture_register_dsl(void *, uint64_t, const uint8_t *, size_t);\n\
 bool exact_gesture_retune(void *, uint64_t, const uint8_t *, size_t, const uint8_t *, size_t);\n\
 uint32_t exact_gesture_scroll_arbitration(void *, uint32_t, uint32_t);\n\
@@ -49,6 +49,30 @@ pub(in crate::build) fn needs_gesture_cues(plan: &exact_plan::Plan) -> bool {
 }
 
 impl super::SwiftHooks {
+    pub(in crate::build) fn scroll_policy(
+        &self,
+        plan: &exact_plan::Plan,
+        other: bool,
+        files: &mut Vec<std::path::PathBuf>,
+        swift: &mut String,
+    ) {
+        use super::SwiftFiles;
+        use exact_core_plan::BindingKey;
+        files.swift(self.transform, "transform/PanDirections");
+        let scroll = other
+            || self.gestures
+            || self.layout_pan.is_some()
+            || self.transform
+                && plan.bindings.iter().any(|b| {
+                    b.is_style(exact_schema::StyleId::TouchAction)
+                        && b.direct_text(plan)
+                            .and_then(exact_core_plan::presentation::open_pans)
+                            .is_some_and(|open| !matches!(open, 0 | 3 | 12 | 15))
+                });
+        files.swift(scroll, "swift/GestureScroll");
+        swift.when(self.transform && !scroll, "@inline(__always) func hasInnerScroll(_: UIView?, _: UIView?, _: UInt32) -> Bool { false }\n");
+    }
+
     pub(in crate::build) fn select_gestures(
         &mut self,
         plan: &exact_plan::Plan,
@@ -94,6 +118,8 @@ pub fn is_gesture_commit(event: exact_plan::EventKind) -> bool {
             | EventKind::Longpress
             | EventKind::Dblclick
             | EventKind::Pancancel
+            | EventKind::Pinch
+            | EventKind::Pinchrelease
             | EventKind::Panrelease
             | EventKind::Reorderdrop
     )

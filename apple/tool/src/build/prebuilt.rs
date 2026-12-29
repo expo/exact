@@ -9,6 +9,10 @@ use std::time::Instant;
 
 include!("../../../link_table.rs");
 
+pub(super) fn route_motion(canvas: bool, reloadable: bool, blocks: bool) -> bool {
+    !canvas && (reloadable || blocks)
+}
+
 /// Every row, reading accessibility through scene receipts; a host that may open a list
 /// (`lists`) pairs its rows, and one that cannot links no list row.
 pub(super) fn links(lists: bool) -> (String, String) {
@@ -205,12 +209,17 @@ impl Recipe {
             (shared || app.access_options, "exact_access_options"),
             (shared || app.list_rotors, "exact_list_rotors"),
             (
+                route_motion(canvas, shared, app.route_motion),
+                "exact_route_motion",
+            ),
+            (
                 shared || app.accessibility_actions,
                 "exact_accessibility_actions",
             ),
             (shared || app.access_focus, "exact_access_focus"),
             (shared || app.focus_pairs, "exact_focus_pairs"),
             (shared || app.access_disabled, "exact_access_disabled"),
+            (shared || development || app.pinch, "exact_pinch"),
             (shared || development || app.layout_pan, "exact_layout_pan"),
             (shared || app.press_detail, "exact_press_detail"),
             (shared || app.apple_backdrop, "exact_apple_backdrop"),
@@ -218,6 +227,10 @@ impl Recipe {
             (shared || app.popover_side, "exact_popover_side"),
             (shared || app.popover_anchor, "exact_popover_anchor"),
             (shared || app.popover_rect, "exact_popover_rect"),
+            (
+                !canvas && (shared || app.box_transforms),
+                "exact_box_transforms",
+            ),
             (shared || app.background_layers, "exact_background_layers"),
             (shared && !canvas, "exact_motion_results"),
             (shared, "exact_motion_transaction"),
@@ -225,11 +238,14 @@ impl Recipe {
             (shared || app.text_language, "exact_text_language"),
             (shared || app.box_edges, "exact_box_edges"),
             (shared || app.scroll_clip, "exact_scroll_clip"),
+            (shared || app.hover_look, "exact_hover_look"),
             (shared || app.scroll_zoom, "exact_scroll_zoom"),
+            (shared || app.image_fade, "exact_image_fade"),
             (shared || app.inset_clip, "exact_inset_clip"),
             (shared, "exact_motion_transaction"),
             (shared, "exact_apple_motion"),
             (shared || app.text_size_limit, "exact_text_size_limit"),
+            (shared || app.text_line_ink, "exact_text_line_ink"),
             (true, "exact_scene_admission"),
             (canvas, "exact_canvas_draw"),
             (canvas, "exact_apple_canvas"),
@@ -266,8 +282,10 @@ impl Recipe {
             (shared || app.markdown, "exact_apple_markdown"),
             (development && canvas, "exact_canvas_measure"),
             (development, IOS_DEVELOPMENT),
+            (app.update_refusals, "exact_update_refusals"),
             (app.delivery_check, "exact_delivery_check"),
             (app.update_script, "exact_update_script"),
+            (self.live, "exact_app_library"),
             (app.app_http || self.live, "exact_app_http"),
             (app.app_upload || self.live, "exact_app_upload"),
             (app.app_download || self.live, "exact_app_download"),
@@ -689,9 +707,23 @@ pub(super) fn stamp_with<'a>(
         plan_started,
     );
     plan_step.inputs.extend(input);
-    let (mut recipe, mut app_code) = (Recipe::new(kind), None);
+    let (mut recipe, mut app_code, mut rust_code) = (Recipe::new(kind), None, None);
     if interactive && !kind.draws() {
         recipe = Recipe::LIVE;
+        if app_code::file(data_app).is_some() {
+            app_code::check_ios(data_app, &manifest, false, false).map_err(Failure::check)?;
+            let work = output
+                .path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .filter(|name| name.starts_with("gen-"))
+                .and_then(|_| output.path.parent())
+                .unwrap_or(output.path)
+                .join("app-code");
+            let build = app_code::Build::for_simulator(data_app, &manifest.json, work);
+            let dylib = build.compile_bundle().map_err(Failure::check)?.library;
+            rust_code = Some((build, dylib));
+        }
         // npm packages resolve from the app's own directory, not from the private copy.
         app_code =
             app_bytecode::resolve(data_app, &plan, &map, true, false).map_err(Failure::check)?;
@@ -792,7 +824,8 @@ pub(super) fn stamp_with<'a>(
     let plist = exact_apple_stamp::plist::render_info_plist(&opts);
     fs::write(bundle.join("Info.plist"), &plist)?;
     fs::write(bundle.join("hello.plan"), &bytes)?;
-    super::stage_file_reads(&bundle, &plan, &map, None).map_err(Failure::check)?;
+    exact_apple_stamp::drag_files::stage_ios_file_reads(&bundle, &plan, &map)
+        .map_err(Failure::check)?;
     publication::stage_font_stacks(&bundle, &plan)?;
     if kind.draws() {
         fs::write(
@@ -819,7 +852,7 @@ pub(super) fn stamp_with<'a>(
     if app.join("assets").is_dir() {
         resident::copy(&app.join("assets"), &bundle.join("assets"))?;
         manifest.omit_assets(app, "ios", &bundle, &plan)?;
-        exact_apple_stamp::stamp::bake_svg_images(&bundle, &map)
+        exact_apple_stamp::stamp::bake_svg_images(&bundle, &plan, &map)
             .map_err(|e| Failure::check(e.to_string()))?;
     }
     steps.push(step(
@@ -830,6 +863,9 @@ pub(super) fn stamp_with<'a>(
     ));
     let signing_started = Instant::now();
     publication::sign_simulator(&bundle)?;
+    if let Some((build, dylib)) = rust_code {
+        build.copy_bundle(&dylib, &bundle).map_err(Failure::check)?;
+    }
     steps.push(step(
         "signing",
         BuildStatus::Rebuilt,

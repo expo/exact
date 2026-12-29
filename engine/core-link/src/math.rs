@@ -29,7 +29,7 @@ impl Source {
 
 static SEGMENTS_LINKED: Once = Once::new();
 
-pub(super) fn link_segments() {
+pub(crate) fn link_segments() {
     SEGMENTS_LINKED.call_once(exact_kernel_style::style::link_segments);
 }
 
@@ -84,6 +84,29 @@ pub(crate) fn resolve_font(
         let (root, ops) = entry.ops()?;
         exact_core_layout::math::eval_font_ops(ops, *root, input_px, bases)
     })
+}
+
+/// Read the calculated `translate`s that this process interned.
+pub(crate) struct Offsets;
+
+impl exact_core_plan::paint::OffsetReader for Offsets {
+    fn read(ids: [u32; 2], viewport: [f32; 2], size: [f32; 2]) -> Option<[f32; 2]> {
+        let axis = |i: usize| {
+            with_entry(ids[i], |entry| {
+                let (root, ops) = entry.ops()?;
+                exact_core_layout::math::eval_offset(ops, [*root; 2], viewport, size)
+            })
+        };
+        Some([axis(0)?[0], axis(1)?[1]])
+    }
+}
+
+/// The operation of a calculated `translate`.
+pub(crate) fn offset(axes: [Dimension; 2]) -> Option<exact_core_plan::paint::PaintOp> {
+    let ids = axes.map(intern);
+    ids.iter()
+        .all(|&id| with_entry(id, |entry| entry.ops().map(drop)).is_some())
+        .then(|| exact_core_plan::paint::PaintOp::translate_math::<Offsets>(ids))
 }
 
 pub fn attach(driver: Box<dyn LayoutDriver>) -> Result<Box<dyn LayoutDriver>, String> {
@@ -314,6 +337,11 @@ pub(crate) fn in_lines(id: u32) -> bool {
 /// Whether an expression reads the line height of its element.
 pub(crate) fn reads_lines(ops: &[MathOp]) -> bool {
     ops.iter().any(|op| matches!(op, MathOp::Lh(_)))
+}
+
+/// Whether [`resolve_font`] can read the interned calculation `id`.
+pub(crate) fn font_length(id: u32) -> bool {
+    with_entry(id, |entry| Some(!reads_env(&entry.ops()?.1))).unwrap_or(false)
 }
 
 /// Whether a change to the layout environment can invalidate this expression.

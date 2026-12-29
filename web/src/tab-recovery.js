@@ -44,7 +44,7 @@ function update(p){
         p.closest('[data-exact-tabs]')!==mount)return;
     /*grid{*/const grid=p.role==='grid'&&rows(p);/*}else{*//*}grid*/
     const all=/*panels{*/p.role==='tablist'?members(p):[]/*}else{*//*grid{*/grid?grid.flatMap(line):/*}else{*//*}grid*/members(p)/*}panels*/;
-    const live=all.filter(eligible),active=doc.activeElement;
+    const active=doc.activeElement;
     const prev=state.get(p),old=prev?.stop;
     /*panels{*/
     if(!all.some(n=>n.getAttribute('aria-controls')?.split(/\s+/)
@@ -56,30 +56,32 @@ function update(p){
         return;
     }
     /*}else{*//*}panels*/
-    const lost=old&&old===focused&&!live.includes(old);
-    const take=lost&&(!active||active===doc.body||active===old);
+    const live=n=>all.includes(n)&&eligible(n);
+    const lost=old&&old===focused&&!live(old);
+    const take=lost&&(active===old||/*fragment{*/document.activeElement===document.body/*}else{*/active===doc.body/*}fragment*/);
     const {entry}=rules[p.role];
-    let stop=live.includes(active)?active:null;
-    /*panels{*//*}else{*/if(!stop&&p.role==='toolbar')stop=/*widgets{*/supplied(p)&&live.find(n=>n===old&&n.tabIndex===0)||/*}else{*//*}widgets*/live.find(n=>n.tabIndex===0);/*}panels*/
-    const chosen=!stop&&entry&&live.find(n=>/*grid{*/{
-        if(p.role==='grid')n=n.closest(`[${entry}]`);
-        return p.contains(n)&&n.getAttribute(entry)==='true';
-    }/*}else{*/n.getAttribute(entry)==='true'/*}grid*/);
+    let stop=live(active)?active:null;
+    /*panels{*//*}else{*/if(!stop&&p.role==='toolbar'/*widgets{*/&&(!old||!supplied(p))/*}else{*//*}widgets*/)stop=all.find(n=>n.tabIndex===0&&eligible(n));/*}panels*/
+    const chosen=!stop&&entry&&all.find(n=>/*grid{*/{
+        const item=p.role==='grid'?n.closest(`[${entry}]`):n;
+        return p.contains(item)&&item.getAttribute(entry)==='true'&&eligible(n);
+    }/*}else{*/n.getAttribute(entry)==='true'&&eligible(n)/*}grid*/);
     if(!take&&chosen)stop=chosen;
     /*replace{*/
     if(!stop&&prev?.id&&!old.isConnected){
         const replacement=tabFor(all,prev.id);
-        if(live.includes(replacement))stop=replacement;
+        if(live(replacement))stop=replacement;
     }
     /*}else{*//*}replace*/
-    /*panels{*//*}else{*/if(!stop&&live.includes(old))stop=old;/*}panels*/
+    /*panels{*//*}else{*/if(!stop&&live(old))stop=old;/*}panels*/
     if(!stop&&/*panels{*/lost/*}else{*/old/*}panels*/){
         const i=prev.all.indexOf(old);
-        const remaining=new Set(live);
-        stop=/*grid{*/prev.grid&&beside(prev.grid,old).find(n=>remaining.has(n))||/*}else{*//*}grid*/prev.all.slice(i+1).find(n=>remaining.has(n))||
-            prev.all.slice(0,i).findLast(n=>remaining.has(n));
+        const remaining=new Set(all),kept=n=>remaining.has(n)&&eligible(n);
+        stop=/*grid{*/prev.grid&&beside(prev.grid,old).find(kept)||/*}else{*//*}grid*/prev.all.slice(i+1).find(kept)||
+            prev.all.slice(0,i).findLast(kept);
     }
-    stop??=chosen||live[0];
+    stop??=chosen||all.find(eligible);
+    /*menus{*/const opening=p===opened&&(last===p?all.findLast(eligible):all.find(eligible));/*}else{*//*}menus*/
     state.set(p,{all,stop
         /*grid{*/,grid/*}else{*//*}grid*/
         /*replace{*/,id:p.role==='tablist'&&stop&&uniquePanel(all,stop)/*}else{*//*}replace*/
@@ -93,9 +95,9 @@ function update(p){
     /*menus{*/if(p===opened){
         const enter=p.matches(':popover-open')&&!p.contains(active)&&
             (document.activeElement===document.body||opens(active)===p);
-        if(enter&&!live.length)return;
+        if(enter&&!opening)return;
         opened=null;
-        if(enter)live.at(last===p?-1:0).focus();
+        if(enter)opening.focus();
         if(p===last)last=null;
     }/*}else{*//*}menus*/
 }

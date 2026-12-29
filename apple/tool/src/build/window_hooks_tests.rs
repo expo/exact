@@ -1200,20 +1200,29 @@ fn an_instant_element_reveal_links_resize_with_or_without_viewport_features() {
 fn shared_labels_need_both_a_name_and_a_layout_transition() {
     for name in ["", r#"sharedElement="label""#] {
         for timing in ["", r#"-exact-layout-transition="300ms ease""#] {
-            let plan = contract::compile(&format!(
-                "component Search:\n  view:\n    text \"Find\" {name} {timing}\n"
-            ))
-            .unwrap();
-            let mut hooks = super::super::SwiftHooks {
-                uses_transform: crate::selection::uses_box_transforms(&plan),
-                ..Default::default()
-            };
-            let mut sources = Vec::new();
-            attach_effect_hosts(&mut hooks, &plan, false, false, &mut sources);
-            assert_eq!(
-                sources.iter().any(|p| p.ends_with("SharedLabels.swift")),
-                !name.is_empty() && !timing.is_empty()
-            );
+            for (element, images) in [
+                (r#"text "Find""#, false),
+                (r#"image "assets/photo.png" alt="Photo""#, true),
+            ] {
+                let plan = contract::compile(&format!(
+                    "component Search:\n  view:\n    {element} {name} {timing}\n"
+                ))
+                .unwrap();
+                let mut hooks = super::super::SwiftHooks {
+                    uses_transform: crate::selection::uses_box_transforms(&plan),
+                    ..Default::default()
+                };
+                let mut sources = Vec::new();
+                attach_effect_hosts(&mut hooks, &plan, false, false, &mut sources);
+                assert_eq!(
+                    sources.iter().any(|p| p.ends_with("SharedLabels.swift")),
+                    !name.is_empty() && !timing.is_empty()
+                );
+                assert_eq!(
+                    sources.iter().any(|p| p.ends_with("SharedPictures.swift")),
+                    images && !name.is_empty() && !timing.is_empty()
+                );
+            }
         }
     }
 }
@@ -1301,5 +1310,106 @@ fn only_a_restorable_window_with_a_lookup_links_the_interval() {
         for name in ["RestorationInterval.swift", "RestoringWindowHost.swift"] {
             assert_eq!(sources.iter().any(|path| path.ends_with(name)), selected);
         }
+    }
+}
+
+#[test]
+fn route_motion_only_links_for_a_stack_with_blocks_or_reload() {
+    let app = include_str!("../../tests/navigation/route_motion.contract");
+    let plain = include_str!("../../tests/navigation/page_ground.contract");
+    use crate::build::{
+        core_archive,
+        core_product::{Own, Selected},
+        prebuilt::{registry, Recipe, ResidentKind},
+        session_archive::SessionArchive,
+        BuildAction,
+    };
+    let flag = "exact_route_motion";
+    let (_, resident_router) = registry(true, true, &[]).unwrap();
+    for (source, blocks) in [(plain, false), (app, true)] {
+        let plan = contract::compile(source).unwrap();
+        let mut own = Selected::of(&BuildAction::LinkOwn(Own::Core));
+        own.select_app_providers(&plan, &serde_json::Value::Null, true)
+            .unwrap();
+        assert_eq!(
+            core_archive::plan_cfgs(&own.config).any(|arg| arg.contains(flag)),
+            blocks
+        );
+        let archive = SessionArchive::for_plan(&plan, false, None).unwrap_or_default();
+        let (_, _, args) = archive.recipe("out", "aarch64-apple-ios", "rust-native", "session");
+        assert_eq!(args.iter().any(|arg| arg.contains(flag)), blocks);
+        for (resident, dynamic, canvas) in [
+            (false, false, false),
+            (false, true, false),
+            (true, false, false),
+            (true, false, true),
+            (false, false, true),
+        ] {
+            let mut hooks = crate::build::swift_link::select_opt_in_hosts(
+                &plan,
+                std::path::Path::new(""),
+                canvas,
+                resident,
+                dynamic,
+                &mut Vec::new(),
+                &own,
+            )
+            .unwrap();
+            if canvas {
+                assert!(!hooks.motion);
+            }
+            if canvas && !resident {
+                let host = crate::build::canvas::Host::Standalone {
+                    declares_activities: false,
+                    ibex_carrier: false,
+                    app_http: false,
+                    app_upload: false,
+                    app_download: false,
+                    app_secrets: false,
+                };
+                let config = crate::build::canvas::Configuration::for_host(&plan, host);
+                assert!(!config.rust_flags(host, false).contains(flag));
+            }
+            let router = if resident {
+                resident_router
+            } else {
+                plan.router.is_some()
+            };
+            hooks.configure_window_hosts(&plan, router || dynamic, false, false, false, dynamic);
+            let (mut header, mut swift) = (String::new(), String::new());
+            hooks.emit_field_strings(false, &mut header, &mut swift);
+            emit_owner_hooks(&mut swift, &hooks);
+            let enabled = if resident {
+                let kind = if canvas {
+                    ResidentKind::Canvas
+                } else {
+                    ResidentKind::Core
+                };
+                Recipe::new(kind).rust_flags(false, None).contains(flag)
+            } else {
+                !canvas && (dynamic || blocks)
+            };
+            assert_eq!(swift.contains("class RouteAnimator"), enabled);
+            assert_eq!(header.contains("exact_snapshot_route_motion"), enabled);
+        }
+    }
+}
+
+#[test]
+fn embedded_route_motion_names_both_blocks_and_the_standalone_host() {
+    let plan =
+        contract::compile(include_str!("../../tests/navigation/route_motion.contract")).unwrap();
+    let error = crate::build::native_session::Host::default()
+        .navigation()
+        .emit(&plan)
+        .err()
+        .unwrap()
+        .to_string();
+    for part in [
+        "::view-transition-new",
+        "::view-transition-old",
+        "standalone",
+    ] {
+        assert!(error.contains(part), "{error}");
     }
 }

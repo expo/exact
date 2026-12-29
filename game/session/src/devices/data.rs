@@ -31,6 +31,10 @@ pub enum DeviceEvent {
     /// whether it went down: player zero holds the action while such a control or
     /// a control bound to it does.
     Action(String, bool),
+    /// The device was shaken once. A page calls `Session::shake` instead, so that
+    /// one without a shake links none of it.
+    #[cfg(not(target_arch = "wasm32"))]
+    Shake,
 }
 
 /// The pointer over view `view`: at `at` in the host's pixels, the view's top left

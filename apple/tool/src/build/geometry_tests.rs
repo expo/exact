@@ -868,6 +868,7 @@ fn routed_grouped_lists_read_controller_margins_without_custom_insets() {
         ("plain", "", false),
         ("grouped", "", true),
         ("grouped", "loop", true),
+        ("grouped", "header", true),
         ("grouped compact", "loop", true),
         ("inset-grouped", "", true),
         ("inset-grouped", "margin-top=12", true),
@@ -887,7 +888,9 @@ component App:
           list id="places" listStyle="STYLE" height=300:
             BODY
 "#;
-        let body = if section == "loop" {
+        let body = if section == "header" {
+            "section:\n              header:\n                text \"Nearby\"\n              row height=52".into()
+        } else if section == "loop" {
             "for n in range(2) key=n:\n              section:\n                row height=52".into()
         } else {
             format!("section {section}:\n              row height=52")
@@ -903,6 +906,7 @@ component App:
     let standalone = contract::compile(
         "component App:\n  view:\n    list listStyle=\"inset-grouped\":\n      section:\n        row height=52\n",
     ).unwrap();
+    assert!(selection::fold_env(&standalone));
     assert!(!owner_policy(&standalone).reports_owners());
     assert!(!exact_apple_session::inset_readers::inset_readers(&standalone).controller);
 }

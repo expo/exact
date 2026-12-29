@@ -33,6 +33,8 @@ pub use exact_plan::EVENT_MARKER;
 /// One package view's declaration, as the bake reads it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct DeclaredView {
+    /// Whether each placement can supply Contract nodes.
+    pub slot: bool,
     /// The interface whose implementation serves the view.
     pub extension: String,
     /// The full id of that interface.
@@ -111,6 +113,53 @@ pub(crate) fn accepts_prop(
         return false;
     };
     contract_types::ascribe(ty, value, &want, shapes, span, scope).is_ok()
+}
+
+/// Whether the declared views in `c` accept their props in a body that every call shares.
+/// Expansion can turn a string prop into a case of an enum, and a build reads the files
+/// that a list or a record names, so those stay with the call.
+pub(crate) fn views_fit(
+    c: &contract_syntax::Component,
+    ct: &contract_types::ComponentTypes,
+    types: &contract_types::Types,
+    views: &BTreeMap<String, DeclaredView>,
+) -> bool {
+    let scalar = |ty: &Ty| {
+        let ty = match ty {
+            Ty::Option(inner) => inner,
+            ty => ty,
+        };
+        matches!(
+            ty,
+            Ty::String | Ty::Enum(_) | Ty::Id(..) | Ty::Number | Ty::Bool
+        )
+    };
+    let scope = types.component_scope(c, ct).for_probe();
+    let mut fit = true;
+    contract_types::visit_scoped(&c.view, &scope, &types.shapes, &mut |node, scope| {
+        let contract_syntax::Node::Element { tag, attrs, .. } = node else {
+            return;
+        };
+        let Some(view) = views.get(tag) else {
+            return;
+        };
+        for a in attrs {
+            // Only a literal id is an address for commands. The body cannot tell if a prop holds one.
+            if a.name == "id" && view.extension.starts_with("local/") {
+                fit &= matches!(a.value, Expr::Str(..));
+            }
+            let Some(decl) = view.props.get(&a.name) else {
+                continue;
+            };
+            if a.value.walk().any(|e| matches!(e, Expr::Ident(..))) {
+                let ty = scope.probe(&a.value, &types.shapes);
+                fit &= ty.is_ok_and(|ty| {
+                    scalar(&ty) && accepts_prop(decl, &a.value, &ty, scope, &types.shapes)
+                });
+            }
+        }
+    });
+    fit
 }
 
 fn enum_prop(

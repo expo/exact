@@ -5,6 +5,7 @@
 **Systems:** App sources, the TypeScript carrier, grants, host services, platform builders, delivery, the web publisher
 **Related:** LLP 1172 (P1, P3, P9, P11, P12, P15, P17, P18), LLP 1172.005 (E19, E20), LLP 1172.008.003 (D3), LLP 1172.010 (E11), LLP 1172.014 (E7), LLP 1172.026 (§3.2, §8), LLP 1177.010, LLP 1198.001 (D2), LLP 1208 (D1, D6), LLP 1208.001, LLP 1229 (D1, D2), LLP 1279.000, LLP 1279.001
 **Scope:** The foundations for app code in languages other than TypeScript: how it is compiled and run, how it exchanges data with Exact and TypeScript, and what an edit costs in time and disk. LLP 1279.000 says what such code can do. Implementer: the app-code lane. First consumer: `apps/caltrain`. Games and per-frame drawing stay as they are.
+**Governs:** `app-library/`, `apple/tool/src/build/app_code.rs`, `apple/src/mac_calls/library.rs`, `apple/src/mac_calls/library/`, `web/src/app_data_code.rs`
 
 ## Properties
 
@@ -56,7 +57,7 @@ either would leave four questions open:
 | Crosses as | A record in a batch | A typed C call that the build generates |
 
 **A source is called in turns.** A turn gives the library a batch of events. The library runs until nothing in it
-can go on, and returns a batch of work for Exact to do (LLP 1279.000 D3). The library exports one function, `exact_library_<name>`, which returns this table:
+can go on, and returns a batch of work for Exact to do (LLP 1279.000 D3). The library exports one function, `exact_library_<name>`, which takes an `exact_platform` and returns this table:
 
 ```c
 typedef struct { const uint8_t *data; size_t length; } exact_bytes;
@@ -69,8 +70,9 @@ typedef struct {
 } exact_batch;
 
 typedef struct {
-    uint64_t opening;               /* never used twice */
-    void (*wake)(uint64_t opening); /* any thread, at any time */
+    uint64_t opening; /* never used twice in a session */
+    void *context;    /* valid until the process ends */
+    void (*wake)(void *context, uint64_t opening); /* any thread, at any time */
 } exact_host;
 
 typedef struct {
@@ -78,21 +80,30 @@ typedef struct {
     uint32_t size;      /* of this struct */
     exact_bytes exports; /* what it offers. Constant, as this table is */
     const void *const *functions; /* the direct ones, in the order of exports */
+    size_t function_count;
     void *(*open)(const exact_host *host);
     int32_t (*turn)(void *app, const exact_batch *events, exact_batch *work);
     void (*release)(void *app);
     void (*close)(void *app);
 } exact_library;
+
+typedef struct {
+    void *java_vm;      /* on Android. Null elsewhere */
+    void *class_loader; /* the app's own, on Android. Null elsewhere */
+} exact_platform; /* valid until the process ends */
 ```
 
 - **`records` is the batch,** in the plan's encoding. A record names a table or bytes by its place in `views`.
 - **What lives how long.** `open` copies `host`, and returns `NULL` if it cannot start. The events are valid until `turn` returns. The work is valid until `release`, which Exact calls once after
   each turn that returned 0, also when it refuses the work. A turn that returned anything else leaves nothing to release.
 - **One thread.** Exact makes all of these calls on one thread, which it keeps for this library in this session. It is not the main one, so slow app code never holds a frame.
-- **`close` stops the threads that the app's code started and waits for them** before it returns. Exact frees what the library kept only after that.
-- **`wake` takes a number and no pointer.** Exact ignores one that names a closed library, and drops a reply that was meant for it.
+- **`close` waits for the threads that the app's code started** before it returns. Exact frees what the library kept only after that. A thread that never ends keeps its library from closing, and so from opening again, but it does not hold the session.
+- **`wake` takes the number of the opening,** and Exact ignores one that names a closed library. So a thread that a library left behind can call it at any time. The turn that follows sees what the thread wrote before its call. The `context` leads to the session, so that Exact needs no table of
+  all sessions (P12). It is a few words that stay allocated until the process ends, once for each library in a session. Exact also drops a reply that was meant for a closed library.
 - **An app can link several libraries.** The build hides every symbol except the one function, as it does for Rust modules
   on Apple systems. Without this, two libraries that each contain a language's own runtime do not link. On Windows each library is a DLL. Each source belongs to one library (LLP 1172.026 §3.2), and the build refuses a name that two of them answer.
+- **On Android a library gets the Java virtual machine and the class loader.** The thread that Exact keeps for a library has no Java frame, so Java's own lookup finds none of the app's classes on it.
+  A direct function has no session and needs its class too, so both come with the first call and not with `open`.
 - **`exports` lists what the library offers:** each source and function, with its kind, its name and the SHA-256 of its types, written out in full
   with the names of their fields in order.
 - **The plan names one owner for each source.** Exact refuses a library of another version, or one that does not offer something that the plan or `app.ts` takes from it, with the same types. A library can offer more than is taken.
@@ -104,7 +115,16 @@ Two threads can call it at once, so it keeps nothing between calls. A number oth
 The limit of 1 µs holds for a native library that is called without JNI or an interpreter. On the web the build puts the function in the worker of `app.ts`. A trusted browser source runs in
 the page, so it calls a source instead. LLP 1172.026 §3.2 refuses direct calls between languages, and this is an exception to it.
 
-*Settled by:* step 1, which times a function, a turn with one event and a turn with many. It then sets the limit for a turn.
+**Readings on a busy Mac,** with one library in Rust and one in C (`app-library/`, three runs of its example `cost`). With a table of one row, a direct call from TypeScript cost 0.01 µs more than the function alone. A source answered in 7 to 8 µs, or
+20 µs at the 95th percentile, from the call to the answer on another thread. With 1,000 calls at once it was 0.3 to 0.6 µs for each.
+
+**On a Pixel 10 Pro XL,** the same example as a program in the shell, three runs. A direct call from TypeScript cost 0.08 to 0.23 µs more than the function alone. A source answered in 26 to 283 µs, or
+130 to 670 µs at the 95th percentile, because the phone lets a waiting core sleep. With 1,000 calls at once it was 1.6 to 4.0 µs for each.
+
+**Swift, Kotlin and a browser,** on the same Mac with the same example. A source answered in 7.8 µs in Swift, and in 17 to 24 µs in Kotlin through JNI. A direct function in Kotlin cost 0.14 to 0.44 µs more than the function alone.
+In Chrome, a source in Rust or C answered in 3.2 to 3.6 µs and a direct function returned in 0.3 µs.
+
+*Settled by:* step 1, which repeats this on an iPhone and on the web. It then sets the limit for a turn.
 
 ### D2. Native, and a restart for an edit
 
@@ -119,10 +139,12 @@ the page, so it calls a source instead. LLP 1172.026 §3.2 refuses direct calls 
   Go and C# cannot be unloaded. A restart needs neither.
 - **The screens keep their state,** as after an edit to a Swift module (LLP 1172.010 E2). The library starts again. A build that fails leaves the
   running app as it is.
-- **`exact dev` starts the new process,** except on an iPhone. On macOS it signs the library as it signs the app, because an app with a signing identity
-  loads no other. The app deletes the older libraries as it starts.
-- **A restart can be fast on a Mac.** A new process loaded a library that the system had not seen before in 47 to 165 ms (20 libraries of
-  700 kB, started from a terminal). LLP 1172.010 records first launches of 39 to 104 s, so step 1 repeats this for an app that `exact dev` starts.
+- **`exact dev` starts the new process,** except on an iPhone.
+- **On macOS the new process runs the same program file.** The system checks a program that it has not run yet for about half a second, and a library of this size for much less.
+  So the development host contains no app code. It loads `AppCode.dylib` from its bundle as it starts, and an edit to `app.rs` replaces only that file. A release links the code and loads nothing.
+- **An edit on a Mac takes 0.8 s,** from the save of `app.rs` to a request from the new process, through `exact dev` (20 edits: 0.80 s at the median, 0.83 s at the 95th percentile). With a new program file for each edit it was 1.9 and 2.1 s.
+- **On the iOS Simulator an edit takes 1.0 s,** by the same measure and in the same way: the installed app gets a new `AppCode.dylib` and starts again at its page (20 edits on iOS 26.5: 0.99 s at the median, 1.13 s at the 95th percentile).
+  The Simulator of iOS 27.0 needed 1.9 s before the app ran its first line, so an edit took 2.7 and 3.0 s there. The first edit of `app.rs` after an edit of a screen installs the whole app and takes about 4 s.
 - **On Android** the new file is marked read-only before it is loaded, which
   [Android 17 requires](https://developer.android.com/about/versions/17/behavior-changes-17). Kotlin and Java are loaded as DEX files, which have had the same rule
   [since Android 14](https://developer.android.com/about/versions/14/behavior-changes-14).
@@ -202,7 +224,7 @@ shared data outside all of them.
   nobody can change the table and everyone can read it.
 - **Viewing.** A view holds the handle, the address and the length. The address is good until the turn or the direct call ends.
 - **Keeping.** Code that needs the data for longer asks to keep it in the work of a turn. The next turn says whether Exact did. From then until the release, the
-  address is good in native code on any thread of the library. Closing the library releases everything it kept.
+  address that the view had is good in native code on any thread of the library. Exact keeps a handle once, however often a turn asks, and one release ends it, so a language's package counts its own holders. Closing the library releases everything it kept.
 - **Limits.** Kept bytes count toward one limit for each session.
 - **The format** is version 1 of Ibex's table, as in `js/value/src/slab.rs`. A row has at most 64 fields: numbers, booleans and strings, any of which can be empty.
   A list or a record inside a row needs a second table, and bytes need a handle of their own.
@@ -248,8 +270,8 @@ copied and the objects made. Give the format up if the plan's encoding is as fas
   longest ago. It never removes a folder in use, and says so when those alone pass the limit.
 - **App code is compiled with line numbers and without other debug information.**
 
-An incremental edit to `caltrain` on a Mac compiled to a native library in 0.9 to 1.0 s, and to an optimized WebAssembly file in 0.75 to 0.85 s. The
-2 s of the property also contain the copy to the phone, the restart and the first frame, which step 1 measures.
+An incremental edit to `caltrain` on a Mac compiled to a native library in 0.9 to 1.0 s, and to an optimized WebAssembly file in 0.75 to 0.85 s. For a library of a few lines, a Mac took 0.27 s from the save to the first answer of a new process that loads it, and 0.43 s in the
+slowest of 15 edits. The 2 s of the property also contain the copy to the phone, the restart and the first frame, which step 1 measures.
 
 ### D6. Languages
 

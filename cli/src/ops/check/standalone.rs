@@ -31,6 +31,12 @@ pub(super) fn check_standalone(
     let prebuilt = |name: &str| {
         format!("{name} needs a standalone iOS development build with the direct profile. Run `exact build ios --sdk simulator` or `exact build ios --sdk device --unsigned` from source and sign device bundles separately.")
     };
+    if matches!(host, "ios" | "macos")
+        && exact_apple_tool::build::has_shader(plan)
+        && (!standalone || host == "ios" && !source_ios)
+    {
+        return Err(format!("@exact/shader needs a standalone {host} build. Build from a checkout with Xcode and omit host pack options."));
+    }
     if host == "ios" && linked && !release && !source_ios && uses_swift_provider(plan) {
         if let Some(key) = map
             .admitted_manifest()
@@ -40,6 +46,20 @@ pub(super) fn check_standalone(
         }
     }
     let root = map.compiled_app_root();
+    use exact_apple_tool::build::app_code;
+    if app_code::file(root).is_some() {
+        if host == "ios" {
+            if !source_ios {
+                return Err(app_code::IOS_STANDALONE.into());
+            }
+            if request.verb == "build" && !cfg!(windows) {
+                exact_apple_stamp::classify::standalone_sdk(arg("sdk"), flag("unsigned"))?;
+            }
+        }
+        if host == "macos" && !standalone {
+            return Err(app_code::STANDALONE.into());
+        }
+    }
     if matches!(host, "ios" | "macos") && exact_core_plan::has_app_sources(plan) {
         if let Some((manifest, _)) = map
             .admitted_manifest()
