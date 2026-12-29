@@ -1050,7 +1050,7 @@ fn supports_sheets(host: crate::AdmissionHost) -> bool {
 fn adaptive_panel(plan: &Plan, node: &NodesRow) -> bool {
     use crate::sites::{dialog_block, literal_text};
     let prop = |key| literal_text(plan, node, key);
-    node.node_type == NodeType::View as u8
+    uikit_panel_box(node)
         && !dialog_block(plan, node)
         && prop(PropId::Id).is_some_and(|s| !s.is_empty())
         && prop(PropId::Popover).is_some_and(uikit_panel_mode)

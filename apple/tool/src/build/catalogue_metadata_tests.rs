@@ -32,11 +32,15 @@ fn both_scene_archives_key_the_shared_generator() {
 }
 
 #[test]
-fn archives_key_shared_modules_outside_their_source_directories() {
+fn archives_key_shared_files_outside_their_source_directories() {
     for (package, source) in [
         (
             "exact-core-plan",
             "modules/packages/clipboard/src/identity.rs",
+        ),
+        (
+            "exact-core-plan",
+            "modules/registry/declarations/notifications.json",
         ),
         ("exact-apple-session", "apple/inset_readers.rs"),
     ] {

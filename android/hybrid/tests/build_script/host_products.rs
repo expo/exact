@@ -38,7 +38,7 @@ miss() {{
 miss cold
 host_product classes save
 mkdir -p "$stage/dex" android/hybrid/app
-touch r8.jar android/hybrid/app/proguard-rules.pro android/hybrid/app/proguard-ibex.pro android/hybrid/app/proguard-hrefs.pro android/hybrid/app/proguard-delivery.pro android/hybrid/app/proguard-widgets.pro
+touch r8.jar android/hybrid/app/proguard-rules.pro android/hybrid/app/proguard-ibex.pro android/hybrid/app/proguard-app-code.pro android/hybrid/app/proguard-app-code-dev.pro android/hybrid/app/proguard-hrefs.pro android/hybrid/app/proguard-delivery.pro android/hybrid/app/proguard-widgets.pro
 printf dex > "$stage/dex/classes.dex"
 if host_product dex load; then exit 1; fi
 host_product dex save
