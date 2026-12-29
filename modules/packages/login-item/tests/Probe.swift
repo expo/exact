@@ -1,0 +1,59 @@
+import AppKit
+import ServiceManagement
+
+struct CallContext {}
+struct ExactLoginItem_SetLoginItemArgs { let enabled: Bool }
+struct ExactLoginItem_OpenLoginItemSettingsArgs {}
+struct LoginItem {
+  let enabled: Bool
+  let status: String
+  let launchedAtLogin: Bool
+}
+struct ExactModuleContext {}
+@MainActor class ExactModule {
+  required init(context: ExactModuleContext) {}
+  func destroy() {}
+}
+
+final class Service: LoginService {
+  struct Denied: Error {}
+  var status = SMAppService.Status.notFound
+  func register() throws { status = .requiresApproval }
+  func unregister() throws { throw Denied() }
+}
+
+@main struct Probe {
+  @MainActor static func main() async throws {
+    alarm(10)
+    let provider = ExactLoginItemModule(context: .init())
+    defer { provider.destroy() }
+    let service = Service()
+    provider.service = service
+    let call = CallContext()
+    var reader = provider.loginItem(context: call).makeAsyncIterator()
+    let first = await reader.next()!
+    precondition(first.status == "notFound" && !first.enabled)
+    let answer = try await provider.setLoginItem(context: call, args: .init(enabled: true))
+    precondition(answer.status == "requiresApproval" && !answer.enabled)
+    let pending = await reader.next()!
+    precondition(pending.status == answer.status && !pending.enabled)
+    service.status = .enabled
+    NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: nil)
+    let approved = await reader.next()!
+    precondition(approved.enabled && approved.status == "enabled")
+    do {
+      _ = try await provider.setLoginItem(context: call, args: .init(enabled: false))
+      fatalError("Lost the registration error")
+    } catch is Service.Denied {}
+    service.status = .notRegistered
+    NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: nil)
+    let removed = await reader.next()!
+    precondition(!removed.enabled && removed.status == "notRegistered")
+    let event = NSAppleEventDescriptor(
+      eventClass: AEEventClass(kCoreEventClass), eventID: AEEventID(kAEOpenApplication),
+      targetDescriptor: nil, returnID: AEReturnID(kAutoGenerateReturnID), transactionID: 0)
+    precondition(!ExactLoginItemModule.atLogin(event))
+    event.setParam(.init(boolean: true), forKeyword: AEKeyword(keyAELaunchedAsLogInItem))
+    precondition(ExactLoginItemModule.atLogin(event))
+  }
+}

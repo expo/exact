@@ -1269,3 +1269,40 @@ fn check_mac_shortcut(name: &str, operation: &str, page: &str, grants: &[&str]) 
         );
     }
 }
+
+#[test]
+fn login_item_installs_a_mac_only_package() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    fs::write(
+        app.join("app.json"),
+        r#"{"app":{"id":"example.login","name":"Login"}}"#,
+    )
+    .unwrap();
+    fs::write(
+        app.join("app.contract"),
+        include_str!("../../../modules/packages/login-item/tests/app.contract"),
+    )
+    .unwrap();
+    let run = |line: &str| {
+        let args = line
+            .split_whitespace()
+            .map(String::from)
+            .collect::<Vec<_>>();
+        exact_cli::run(&args, app)
+    };
+    for line in ["module install login-item", "check macos"] {
+        let out = run(line);
+        assert_eq!(out.verdict, Verdict::Pass, "{:?}", out.findings);
+    }
+    assert!(!app.join("modules").exists());
+    for host in ["ios", "android", "web", "windows", "linux"] {
+        let out = run(&format!("check {host}"));
+        assert_ne!(out.verdict, Verdict::Pass);
+        assert!(
+            format!("{:?}", out.findings).contains("@exact/login-item"),
+            "{host}: {:?}",
+            out.findings
+        );
+    }
+}

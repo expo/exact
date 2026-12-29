@@ -806,6 +806,7 @@ pub fn apple_provider(
     | bluetooth::PACKAGE_ID
     | sensors::PACKAGE_ID
     | calls::PACKAGE_ID
+    | login_item::PACKAGE_ID
     | dictionary::PACKAGE_ID
     | local_auth::PACKAGE_ID
     | local_network::PACKAGE_ID
@@ -829,6 +830,16 @@ pub fn apple_provider(
                 calls::schema(),
                 &[("core", &["callEvents"])],
                 include_bytes!("../../../registry/declarations/calls.json"),
+            ),
+            login_item::PACKAGE_ID => linked_slice(
+                plan,
+                id,
+                login_item::schema(),
+                &[(
+                    "core",
+                    &["loginItem", "setLoginItem", "openLoginItemSettings"],
+                )],
+                include_bytes!("../../../registry/declarations/login-item.json"),
             ),
             dictionary::PACKAGE_ID => dictionary_provider(plan, id),
             local_auth::PACKAGE_ID => local_auth_provider(plan, id, local_auth_schema()),
