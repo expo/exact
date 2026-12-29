@@ -34,66 +34,6 @@ pub fn reply(bytes: &[u8], shape: &Shape) -> Result<Reply, Error> {
     Reply::decode(bytes, shape)
 }
 
-/// A runner value as the module sees it, by its declared shape (LLP 1027
-/// D2): records are objects keyed by field name, lists arrays, `option`
-/// `null` or the value, numbers finite.
-pub fn encode(v: &Value, shape: &Shape) -> Result<Json, String> {
-    encode_tree(
-        v,
-        shape,
-        Vec::with_capacity,
-        |members, name, value| members.push((Arc::new(name), value)),
-        |members| Json::Object(Object::of(members)),
-    )
-}
-
-// Both trees default to null. Only record construction differs. The lean
-// tree sorts fields in bulk, while the adapter writes straight into its map.
-pub(crate) fn encode_tree<T, M>(
-    v: &Value,
-    shape: &Shape,
-    fields_for: impl Fn(usize) -> M + Copy,
-    put: impl Fn(&mut M, String, T) + Copy,
-    object: impl Fn(M) -> T + Copy,
-) -> Result<T, String>
-where
-    T: Default + From<f64> + From<bool> + From<String> + From<Vec<T>>,
-{
-    let child = |value: &Value, ty: &Shape| encode_tree(value, ty, fields_for, put, object);
-    Ok(match (shape.without_default(), v) {
-        (Shape::Number, Value::Number(n)) => {
-            if !n.is_finite() {
-                return Err("a non-finite number".into());
-            }
-            (*n).into()
-        }
-        (Shape::Bool, Value::Bool(b)) => (*b).into(),
-        (Shape::String, s @ exact_plan::str_value!()) => s.text().to_owned().into(),
-        (Shape::Unit, Value::Unit) | (Shape::Option(_), Value::Option(None)) => T::default(),
-        (Shape::Option(inner), Value::Option(Some(v))) => child(v, inner)?,
-        (Shape::List(inner), Value::List(items)) => items
-            .iter()
-            .map(|i| child(i, inner))
-            .collect::<Result<Vec<_>, _>>()?
-            .into(),
-        (Shape::Record(fields), Value::Record(values)) => {
-            if fields.len() != values.len() {
-                return Err(format!(
-                    "a record with {} fields where the shape has {}",
-                    values.len(),
-                    fields.len()
-                ));
-            }
-            let mut members = fields_for(fields.len());
-            for ((name, shape), value) in fields.iter().zip(values.iter()) {
-                put(&mut members, name.clone(), child(value, shape)?);
-            }
-            object(members)
-        }
-        _ => return Err("a value outside its declared shape".into()),
-    })
-}
-
 /// A module's JSON as the runner needs it, or why it is not that shape.
 pub fn decode(j: &Json, shape: &Shape) -> Result<Value, String> {
     crate::from_lean(j, shape)
@@ -613,28 +553,18 @@ mod tests {
     use super::*;
 
     #[test]
-    fn encoding_descending_records_avoids_quadratic_sorted_inserts() {
+    fn collecting_descending_members_avoids_quadratic_sorted_inserts() {
         for n in [128usize, 1024] {
-            let ascending_fields: Vec<_> = (0..n)
-                .map(|i| (format!("k{i:06}"), Shape::Number))
-                .collect();
-            let descending_fields: Vec<_> = (0..n)
-                .rev()
-                .map(|i| (format!("k{i:06}"), Shape::Number))
-                .collect();
-            let ascending_values: Vec<_> = (0..n).map(|i| Value::Number(i as f64)).collect();
-            let descending_values: Vec<_> = (0..n).rev().map(|i| Value::Number(i as f64)).collect();
-            let ascending_shape = Shape::record(ascending_fields);
-            let descending_shape = Shape::record(descending_fields);
+            let member = |i: usize| (format!("k{i:06}"), Json::from(i as f64));
 
             INSERT_SHIFTS.with(|shifts| shifts.set(0));
-            let ascending = encode(&Value::record(ascending_values), &ascending_shape).unwrap();
-            let descending = encode(&Value::record(descending_values), &descending_shape).unwrap();
-            let shifts = INSERT_SHIFTS.with(std::cell::Cell::get);
+            let ascending: Object = (0..n).map(member).collect();
+            let descending: Object = (0..n).rev().map(member).collect();
 
             assert_eq!(
-                shifts, 0,
-                "record encoding must use bulk sort, not sorted inserts"
+                INSERT_SHIFTS.with(std::cell::Cell::get),
+                0,
+                "collecting members must use bulk sort, not sorted inserts"
             );
             assert_eq!(descending, ascending);
 
@@ -648,7 +578,7 @@ mod tests {
                 n * (n - 1) / 2,
                 "seeded sorted insertion shifts quadratically"
             );
-            assert_eq!(Json::Object(seeded), ascending);
+            assert_eq!(seeded, ascending);
         }
     }
 }
