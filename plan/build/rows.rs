@@ -248,6 +248,24 @@ mod rows {
     }
 
     impl Rows<BindingsRow> {
+        /// Find the last matching binding in a validated run.
+        #[inline]
+        pub fn rfind(
+            &self,
+            run: super::BindingsRange,
+            matches: impl FnMut(&BindingsRow) -> bool,
+        ) -> Option<BindingsRow> {
+            let range = run.start as usize..(run.start + run.len) as usize;
+            match &self.storage {
+                Storage::Owned(rows) => rows[range].iter().copied().rfind(matches),
+                Storage::Indexed(table) => match &table.ids {
+                    Ids::U8(ids) => ids[range].iter().map(|&i| table.values[i as usize]).rfind(matches),
+                    Ids::U16(ids) => ids[range].iter().map(|&i| table.values[i as usize]).rfind(matches),
+                },
+                _ => range.map(|i| self.get(i).expect("validated row id")).rfind(matches),
+            }
+        }
+
         /// Small tables need no scratch space. Indexed tables already share facts.
         pub fn cacheable_len(&self) -> usize {
             if self.len() < 128 || matches!(self.storage, Storage::Indexed(_)) {

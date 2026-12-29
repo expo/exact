@@ -741,9 +741,8 @@ fn word_test<'a>(
 }
 
 pub(super) fn literal_prop(p: &Plan, node: &NodesRow, prop: PropId) -> Option<StrId> {
-    node_bindings(p, node)
-        .filter(|b| b.is_prop(prop))
-        .last()
+    p.bindings
+        .rfind(node.bindings, |b| b.is_prop(prop))
         .and_then(|b| crate::direct(&p.code_at(b.expr), Opcode::Str))
         .map(StrId)
 }
