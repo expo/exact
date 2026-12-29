@@ -78,6 +78,9 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_apple_motion)");
     println!("cargo:rustc-check-cfg=cfg(exact_motion_transaction)");
     println!("cargo:rustc-check-cfg=cfg(exact_motion_results)");
+    if env::var_os("CARGO_FEATURE_MOTION_RESULTS").is_some() {
+        println!("cargo:rustc-cfg=exact_motion_results");
+    }
     println!("cargo:rustc-check-cfg=cfg(exact_video_alpha)");
     println!("cargo:rustc-check-cfg=cfg(exact_video_poster)");
     println!("cargo:rustc-check-cfg=cfg(exact_video_picture)");
@@ -150,6 +153,7 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_engine_development)");
     product::selected("../../plan");
     product::marked("exact_confirm_leave", product::code_links::CONFIRM_LEAVE);
+    product::marked("exact_visit_visible", product::code_links::VISIT_VISIBLE);
     product::fixed_boxes();
     product::marked("exact_numerals", product::code_links::NUMERALS);
     product::marked("exact_vertical_text", ".with_vertical_text()");

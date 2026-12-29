@@ -492,6 +492,7 @@ fn plan_needs_verification(plan: &exact_plan::Plan) -> bool {
         || api::names_client(plan)
         || api::asks_by_post(plan)
         || api::reads_formats(plan)
+        || exact_core_plan::uses_motion_results(plan)
 }
 
 fn stamp(

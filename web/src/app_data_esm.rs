@@ -50,7 +50,7 @@ const FORBIDDEN_GLOBALS: &[&str] = &[
     "frames",
 ];
 
-#[derive(Clone, Default)]
+#[derive(Clone, Default, PartialEq)]
 pub(crate) struct AppModule {
     /// Emitted asset path (e.g. `"assets/app.<hash12>.mjs"`) when an ESM carrier is active.
     pub(crate) asset_path: String,

@@ -126,6 +126,7 @@ struct State {
     derive_runs: core::cell::Cell<usize>,
     data: Option<Box<dyn exact_core_data::Book>>,
     baked: BTreeMap<usize, data::Baked>,
+    project_fields: bool,
     order_members: bool,
     visit_inputs: Option<visits::Reader>,
     schedule: bool,
@@ -317,6 +318,8 @@ pub use geometry::{
 pub use splits::OwnerBlock;
 mod timers;
 mod turns;
+#[cfg(exact_visit_visible)]
+mod visible;
 
 impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     fn position(&self) -> Option<RegionPosition> {
@@ -1023,6 +1026,7 @@ struct Image<'a, const DATA: bool, const SELECT: u32 = 0> {
     state: &'a State,
     siblings: Option<Box<Siblings<Value>>>,
     deriving: u32,
+    project_fields: bool,
     selecting: bool,
     questions: Option<&'a BTreeMap<usize, exact_core_data::Question>>,
     changes: &'a BTreeMap<usize, Value>,
@@ -1040,6 +1044,7 @@ impl<'a, const DATA: bool, const SELECT: u32> Image<'a, DATA, SELECT> {
             context: Default::default(),
             siblings: None,
             deriving: u32::MAX,
+            project_fields: false,
             selecting: false,
             questions: None,
             turn: Default::default(),
@@ -1368,6 +1373,9 @@ impl<const DATA: bool, const SELECT: u32> Scope for Image<'_, DATA, SELECT> {
             }
         }
         self.slot(derived.slot, pc)
+    }
+    fn projected_resource(&mut self, id: u32, field: u16, pc: usize) -> Result<Value, Trap> {
+        self.read_projection(id, field, pc)
     }
     fn resource(
         &mut self,
