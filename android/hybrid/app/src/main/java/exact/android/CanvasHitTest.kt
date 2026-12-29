@@ -259,7 +259,7 @@ internal inline fun ExactTransforms.unmap(
     if (BOX_LISTS) {
         val list = list(node.id)
         if (list != null) {
-            val point = list.local(gt, node.shownWidth, height, u, v) ?: return false
+            val point = list.localPoint(gt, node.shownWidth, height, u, v) ?: return false
             receive(point[0], point[1])
             return true
         }

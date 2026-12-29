@@ -14,7 +14,7 @@ internal open class BoxListEntry {
 internal fun ExactTransforms.list(id: Int): BoxListEntry? = null
 internal val BoxListEntry.visible get() = true
 internal fun BoxListEntry.matrix(gt: GestureTransform?, width: Float, height: Float): Matrix? = null
-internal fun BoxListEntry.local(gt: GestureTransform?, width: Float, height: Float, u: Float, v: Float): FloatArray? = null
+internal fun BoxListEntry.localPoint(gt: GestureTransform?, width: Float, height: Float, u: Float, v: Float): FloatArray? = null
 internal fun SceneState.rippleMatrix(
     target: SceneNode, root: Int, density: Float, transformFor: (Int) -> GestureController.TransformState?,
 ): Matrix? = null

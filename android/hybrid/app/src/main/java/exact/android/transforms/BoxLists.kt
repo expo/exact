@@ -49,7 +49,7 @@ internal class BoxAffine(val values: FloatArray) {
         return forward
     }
 
-    fun local(gt: GestureTransform?, width: Float, height: Float, u: Float, v: Float): FloatArray? {
+    fun localPoint(gt: GestureTransform?, width: Float, height: Float, u: Float, v: Float): FloatArray? {
         if (!visible || !matrix(gt, width, height).invert(inverse)) return null
         point[0] = u - (gt?.tx ?: 0f)
         point[1] = v - (gt?.ty ?: 0f)
