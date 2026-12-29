@@ -323,7 +323,7 @@ pub(crate) fn call(plan: &Plan, mut id: u32, scope: &Scope) -> Result<String, St
     }
     let joined = d.owner.is_some() && crate::routes::joined(plan);
     let args = if joined {
-        let offset = owner.shift();
+        let offset = owner.route_depth(0);
         let slice = optional(offset != 0, || format!(".slice({offset})"));
         if crate::expr::indexed(plan) {
             format!("items{slice},indices{slice}")
@@ -345,6 +345,24 @@ pub(crate) fn call(plan: &Plan, mut id: u32, scope: &Scope) -> Result<String, St
         if d.owner.is_none() { "''" } else { "k" },
         if args.is_empty() { "" } else { "," }
     ))
+}
+
+// Finite style probes replace some calls with literal CSS. Check the remaining
+// dN(...) calls once. A match inside quoted text can only keep an extra body.
+pub(crate) fn define_used(plan: &Plan, pending: Pending, js: &str) -> Result<(), String> {
+    if pending.borrow().is_empty() {
+        return Ok(());
+    }
+    let calls: BTreeSet<u32> = js
+        .split('(')
+        .filter_map(|prefix| prefix.rsplit_once('d')?.1.parse().ok())
+        .collect();
+    for &id in pending.borrow().iter() {
+        if calls.contains(&id) && !plan.facts.derive_functions.borrow().contains_key(&id) {
+            define(plan, id)?;
+        }
+    }
+    Ok(())
 }
 
 // A body needs only the names of its callees. Queue them in read order so
