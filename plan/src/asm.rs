@@ -307,20 +307,6 @@ impl Asm {
         bytes
     }
 
-    /// If the assembled body so far is strictly a single `LoadDerive(id)` with no jumps,
-    /// return `Some(id)` without finalizing or allocating.
-    pub fn single_load_derive(&self) -> Option<DerivesId> {
-        if !self.patches.is_empty() {
-            return None;
-        }
-        let bytes = self.w.as_slice();
-        if bytes.len() == 5 && bytes[0] == Opcode::LoadDerive as u8 {
-            let id = u32::from_le_bytes([bytes[1], bytes[2], bytes[3], bytes[4]]);
-            return Some(DerivesId(id));
-        }
-        None
-    }
-
     /// Whether the label is a `u32` jump target (`Jump*` operands are absolute
     /// offsets within the body).
     pub fn is_placed(&self, label: Label) -> bool {
