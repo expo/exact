@@ -467,7 +467,7 @@ const STANDARD: &[&str] = &[
     "packed fonts",
     "the marks of a slider",
     "pictures downloaded by TypeScript",
-    "dialog backdrops",
+    "dialog backdrops with blur",
     "fitted frames",
     "links to the browser",
     "search tabs",

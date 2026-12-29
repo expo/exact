@@ -536,6 +536,9 @@ unsafe fn pump<C: crate::Sources>(hwnd: HWND, app: App<C>) -> Result<(), String>
     let _theme = theme::watch(targets.clone(), sender.clone().unwrap());
     #[cfg(feature = "appearance")]
     let _look = targets.look.watch(hwnd);
+    #[cfg(feature = "dialog-blur")]
+    let _effects = exact_core_plan::backdrops::has_backdrops(app.program.app.plan())
+        .then(|| appearance::EffectWatch::watch(hwnd));
     #[cfg(feature = "appearance")]
     let dpi = targets.look.dpi(hwnd);
     #[cfg(not(feature = "appearance"))]
@@ -872,6 +875,15 @@ unsafe fn handle(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LR
             PostQuitMessage(2);
         }
     };
+    #[cfg(feature = "dialog-blur")]
+    if hwnd == (*sender).hwnd
+        && matches!(
+            message,
+            appearance::EFFECTS | WM_DWMCOMPOSITIONCHANGED | WM_POWERBROADCAST
+        )
+    {
+        post(Input::EffectsChanged);
+    }
     #[cfg(feature = "appearance")]
     if hwnd == (*sender).hwnd && targets.look.message(message, wparam) {
         post(Input::Tick);

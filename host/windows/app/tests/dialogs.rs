@@ -578,3 +578,45 @@ fn seeded_another_item_opens_the_dialog_anew() {
     click(&mut display, "cancel");
     told(&display, false, "", "B34;A12;B34;", "1");
 }
+
+const DRAWER: &str = r##"component App:
+  view:
+    column background-color="#fff" height="100%":
+      view width=200 height=80 background-color="#000"
+      button "Open" command="show-modal" commandfor="drawer" testId="open"
+      dialog id="drawer" aria-label="Drawer" background-color="#fff" padding=24 width=200 height=100 closedby="any":
+        ::backdrop:
+          background-color="#00000066"
+          backdrop-filter="blur(8px)"
+        text "Hello"
+"##;
+
+#[cfg(windows)]
+#[test]
+#[ignore = "requires desktop composition and transparency effects, with battery saver off"]
+fn directwrite_blurs_the_page_under_the_tint() {
+    check_blur(painted(DRAWER, 96));
+}
+
+#[test]
+fn seeded_blur_softens_the_page_before_the_dialog_is_drawn() {
+    #[cfg(not(windows))]
+    check_blur(open(DRAWER));
+    let mut flat = open(&DRAWER.replace("8px", "0px"));
+    click(&mut flat, "open");
+    assert_eq!(pixel(&flat, 199, 40), 0);
+    assert_eq!(pixel(&flat, 200, 40), 0x999999);
+}
+
+fn check_blur(mut display: Display<Standard>) {
+    click(&mut display, "open");
+    let red = |x| pixel(&display, x, 40) >> 16;
+    assert_eq!((red(100), red(300)), (0, 153));
+    let edge = (red(199), red(200));
+    eprintln!("Red across the tinted edge {edge:?}");
+    assert!(edge.0 > 50 && edge.0 < edge.1 && edge.1 < 103, "{edge:?}");
+    let card = display.host.presented().unwrap().card.unwrap();
+    assert_eq!(pixel(&display, card.x + 12, card.y + 12), 0xffffff);
+    press(&mut display, 2, 2);
+    assert_eq!(pixel(&display, 200, 40), 0xffffff);
+}

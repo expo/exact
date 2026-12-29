@@ -45,6 +45,74 @@ fn system(index: SYS_COLOR_INDEX) -> u32 {
     u32::from_be_bytes([red, green, blue, 255])
 }
 
+#[cfg(feature = "dialog-blur")]
+pub(super) use effects::{EffectWatch, EFFECTS};
+
+#[cfg(feature = "dialog-blur")]
+mod effects {
+    use super::*;
+    use windows_sys::Win32::System::{Power::*, SystemServices::GUID_POWER_SAVING_STATUS};
+
+    pub(crate) const EFFECTS: u32 = WM_APP + 54;
+
+    pub(crate) struct EffectWatch {
+        power: HPOWERNOTIFY,
+        transparency: Option<(UISettings, i64)>,
+    }
+
+    impl EffectWatch {
+        pub(crate) fn watch(hwnd: HWND) -> Self {
+            let power = unsafe {
+                RegisterPowerSettingNotification(
+                    hwnd,
+                    &GUID_POWER_SAVING_STATUS,
+                    DEVICE_NOTIFY_WINDOW_HANDLE,
+                )
+            };
+            let window = hwnd as usize;
+            let changed = TypedEventHandler::<UISettings, _>::new(move |_, _| {
+                unsafe { PostMessageW(window as HWND, EFFECTS, 0, 0) };
+                Ok(())
+            });
+            let transparency = theme::settings().ok().and_then(|settings| {
+                let cookie = settings.AdvancedEffectsEnabledChanged(&changed).ok()?;
+                Some((settings, cookie))
+            });
+            Self {
+                power,
+                transparency,
+            }
+        }
+    }
+
+    impl Drop for EffectWatch {
+        fn drop(&mut self) {
+            if self.power != 0 {
+                unsafe { UnregisterPowerSettingNotification(self.power) };
+            }
+            if let Some((settings, cookie)) = &self.transparency {
+                let _ = settings.RemoveAdvancedEffectsEnabledChanged(*cookie);
+            }
+        }
+    }
+}
+
+#[cfg(feature = "dialog-blur")]
+pub(crate) fn effects() -> crate::backdrop::Effects {
+    use windows_sys::Win32::{Graphics::Dwm::DwmIsCompositionEnabled, System::Power::*};
+    let mut composition = 0;
+    let mut power = SYSTEM_POWER_STATUS::default();
+    crate::backdrop::Effects {
+        composition: unsafe { DwmIsCompositionEnabled(&mut composition) >= 0 && composition != 0 },
+        saving_power: unsafe {
+            GetSystemPowerStatus(&mut power) == 0 || power.SystemStatusFlag != 0
+        },
+        transparency: theme::settings()
+            .and_then(|s| s.AdvancedEffectsEnabled())
+            .unwrap_or(false),
+    }
+}
+
 fn contrast() -> Option<Contrast> {
     high_contrast().then(|| Contrast {
         window: system(COLOR_WINDOW),

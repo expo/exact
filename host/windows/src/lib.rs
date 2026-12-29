@@ -66,6 +66,8 @@ pub use picture::{Codec, Decode};
 mod playlist;
 #[cfg(feature = "player")]
 pub use playlist::PlaylistNames;
+#[cfg(feature = "dialog-blur")]
+mod backdrop;
 #[cfg(feature = "modules")]
 pub mod shape;
 #[cfg(feature = "surfaces")]
@@ -713,6 +715,8 @@ impl Program {
 /// Client coordinates are physical pixels. Wheel travel is in layout pixels.
 #[derive(Clone, Copy)]
 pub enum Input {
+    #[cfg(feature = "dialog-blur")]
+    EffectsChanged,
     Size(u32, u32),
     /// A physical extent and DPI for a window with a persistent viewport.
     Resize((u32, u32), u32),

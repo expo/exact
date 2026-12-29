@@ -6,6 +6,19 @@ use display::{frame::Grid, paint::Native};
 struct Bitmap(Grid);
 
 impl Native for Bitmap {
+    #[cfg(feature = "dialog-blur")]
+    fn blur_backdrop(&mut self, frame: &mut Frame, radius: f32) {
+        #[cfg(windows)]
+        let effects = crate::win32::appearance::effects();
+        #[cfg(not(windows))]
+        let effects = crate::backdrop::Effects {
+            composition: true,
+            transparency: true,
+            saving_power: false,
+        };
+        effects.blur(frame, radius);
+    }
+
     fn grid(&self) -> Grid {
         self.0
     }
@@ -325,6 +338,8 @@ pub(super) fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sourc
         Input::Close => return Ok(false),
         #[cfg(feature = "surfaces")]
         Input::Physical(..) | Input::BlurCanvas => (),
+        #[cfg(feature = "dialog-blur")]
+        Input::EffectsChanged => (),
         Input::Expose | Input::Tick => (),
     }
     #[cfg(any(feature = "before-unload", feature = "resident"))]
@@ -344,6 +359,10 @@ pub(super) fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sourc
     let native = view.as_ref().is_some_and(|v| v.labels.is_some());
     #[cfg(not(all(windows, feature = "directwrite")))]
     let native = false;
+    #[cfg(feature = "dialog-blur")]
+    {
+        due |= matches!(input, Input::EffectsChanged) && host.dialog_openings().next().is_some();
+    }
     due |= native && resized;
     #[cfg(all(windows, feature = "uniform"))]
     if let Some(labels) = view.as_ref().and_then(|v| v.labels.as_ref()) {
@@ -448,6 +467,8 @@ pub(super) fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sourc
         let plain = effects.is_none();
         #[cfg(feature = "scales")]
         let plain = plain && !scales;
+        #[cfg(feature = "dialog-blur")]
+        let plain = plain && host.dialog_openings().next().is_none();
         let (mut painted, text) = match view.as_deref_mut() {
             #[cfg(all(windows, feature = "directwrite"))]
             Some(Viewport {

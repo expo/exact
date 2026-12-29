@@ -1003,6 +1003,13 @@ fn heading(view: &View<'_>, id: u32, text: &str) -> (Runs, Style) {
 }
 
 impl Native for Labels {
+    #[cfg(feature = "dialog-blur")]
+    fn blur_backdrop(&mut self, frame: &mut Frame, radius: f32) {
+        if !self.composes() {
+            crate::win32::appearance::effects().blur(frame, radius * self.grid.scale().1);
+        }
+    }
+
     #[cfg(feature = "titlebar")]
     fn is_backdrop(&self, node: u32) -> bool {
         self.toolbar == Some(node)
