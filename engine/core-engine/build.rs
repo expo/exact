@@ -23,6 +23,7 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_destructive_button)");
     println!("cargo:rustc-check-cfg=cfg(exact_header_default)");
     println!("cargo:rustc-check-cfg=cfg(exact_bar_priority)");
+    println!("cargo:rustc-check-cfg=cfg(exact_bar_groups)");
     println!("cargo:rustc-check-cfg=cfg(exact_bar_placement)");
     println!("cargo:rustc-check-cfg=cfg(exact_bar_axis)");
     println!("cargo:rustc-check-cfg=cfg(exact_back_display)");

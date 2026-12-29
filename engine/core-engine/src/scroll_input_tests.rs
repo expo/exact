@@ -374,3 +374,47 @@ component App
     assert!(h.engine.navigable(button, NativeEvent::Activate).is_none());
     assert!(h.engine.take_revision().unwrap_err().contains("relative"));
 }
+
+#[cfg(all(debug_assertions, exact_invokers))]
+#[test]
+fn pending_input_keeps_a_unique_target_and_resolves_a_new_first_match() {
+    let source = r#"routes nav
+  home "/"
+component App
+  state edits = 0
+  action edit
+    edits = edits + 1
+  view
+    column
+      button "Edit" press=edit testId="edit"
+      button "Open" commandfor="panel" command="show-modal" testId="open"
+      for i in (edits == 3 ? [1, 2] : [2, 1]) key=i
+        if i == 1
+          dialog id="panel" testId="panel"
+            text "Details"
+        else
+          text (edits == 0 ? "A" : "B") id=(edits < 2 ? "count" : "panel")
+"#;
+    let mut h = Host::new(&contract::compile(source).unwrap());
+    h.engine.open("/").unwrap();
+    assert!(h.apply(&Op::Present).starts_with("taken"));
+    let open = h.node("open");
+    let panel = Some(h.node("panel"));
+    let command = |s: &exact_scene::Snapshot| {
+        s.row::<exact_scene::Invocation>(open)
+            .map(|(call, _)| call.target)
+    };
+    assert_eq!(command(&h.scene), panel);
+    // Edit the text, shadow the dialog's id, then move the dialog before the text.
+    for (expected, walk) in [(panel, false), (None, true), (panel, true)] {
+        assert_eq!(h.apply(&Op::Press("edit")), "(Queued, Accepted)");
+        let before = h.engine.table_work().unwrap().pending_projected;
+        assert_eq!(h.engine.with_input_scene(command).unwrap(), expected);
+        assert_eq!(
+            h.engine.table_work().unwrap().pending_projected > before,
+            walk
+        );
+        assert!(h.apply(&Op::Present).starts_with("taken"));
+        assert_eq!(command(&h.scene), expected);
+    }
+}

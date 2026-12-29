@@ -529,6 +529,7 @@ const CHROME_BAR_ITEMS_HARNESS: &str = concat!(
     include_str!("../../glass/ButtonConfiguration.swift"),
     include_str!("navigation/BackTransition.swift"),
     include_str!("../../swift/ClockScreen.swift"),
+    include_str!("../../accessibility/BarActions.swift"),
     include_str!("navigation/BarItemScene.swift"),
     include_str!("navigation/BarTitles.swift"),
 );
@@ -572,6 +573,8 @@ fn chrome_projects_header_bar_buttons_and_refuses_drop_seed() {
     fs::write(&harness_path, &harness).unwrap();
     let badge_path = swift.join("ChromeBadge.swift");
     let support = [
+        "../panes/BarCommands.swift",
+        "../panes/BarGroups.swift",
         "../panes/BarPlacement.swift",
         "../panes/BarPriority.swift",
         "../panes/BarAxis.swift",

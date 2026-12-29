@@ -278,7 +278,7 @@ impl GridFrame {
     fn reads_max_content_alone(&self, ctx: &StepContext<'_>, item: Item) -> bool {
         let (style, child) = (ctx.tree.style(ctx.node), ctx.tree.style(item.node));
         let columns = self.axes[0].as_ref().unwrap();
-        columns.grows_from_length(&self.sizing_range(item, 0))
+        columns.ends_at_max_content(&self.sizing_range(item, 0))
             && child.reads_max_content_alone()
             && child.writing.mode.is_vertical() == style.writing.mode.is_vertical()
             && !matches!(

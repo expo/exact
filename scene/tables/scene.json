@@ -1088,6 +1088,11 @@
       "name": "horizontalGroup",
       "uikit": "",
       "source": "A horizontal menu group can present its radio actions in a symbol palette."
+    },
+    {
+      "name": "compactGroup",
+      "uikit": "",
+      "source": "A named group with toolbarPlacement=menu always presents its actions in a menu."
     }
   ],
   "relations": [

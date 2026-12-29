@@ -346,9 +346,24 @@ impl Dialogs {
         Some(())
     }
 
-    pub fn has_dialog_binding(&self, node: u32) -> bool {
-        self.roots.contains_key(&node)
-            || self.ids.contains_key(&node)
+    // Invokers resolve the first match in tree order within a scope.
+    #[cfg(exact_invokers)]
+    pub fn repeated_ids(&self) -> bool {
+        self.ids.len() != self.targets.len()
+    }
+
+    pub fn touches_dialog_binding(&self, node: u32, update: Option<&TextNode>) -> bool {
+        // When several nodes share an id, a reorder can change the first match.
+        let same_target = match update.and_then(|row| row.properties.string(StringProperty::Id)) {
+            Some(id) => id.with_str(|name| {
+                self.targets
+                    .get(name)
+                    .is_some_and(|nodes| nodes.len() == 1 && nodes.contains(&node))
+            }),
+            None => !self.ids.contains_key(&node),
+        };
+        !same_target
+            || self.roots.contains_key(&node)
             || self
                 .parts
                 .get(&node)
