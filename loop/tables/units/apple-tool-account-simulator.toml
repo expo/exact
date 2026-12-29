@@ -41,6 +41,7 @@ paths = [
   "host/macos/tests/paste/reader.rs",
   "kernel/tables/schema.json",
   "loader/tests/refused_history.rs",
+  "markdown/tests/commands/cases.rs",
   "modules/apple-runtime/ExactAppModules.swift",
   "modules/packages/background/tests/Follow.swift",
   "modules/packages/barcode-scanner/tests/ticket/Observe.swift",
