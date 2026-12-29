@@ -9,6 +9,12 @@ func exact_mac_markdown(
   _ command: String, _: String
 ) -> UnsafeMutablePointer<CChar>? {
   let offsets = Array(UnsafeBufferPointer(start: ranges, count: 2 * count))
+  if command.isEmpty, String(cString: source) == "bad span" {
+    return strdup(#"{"p":[],"content":[],"s":[[4,2,1,""]],"h":[],"r":[]}"#)
+  }
+  if command.isEmpty, String(cString: source) == "bad mark" {
+    return strdup(#"{"p":[],"content":[],"s":[],"h":[[0,9]],"r":[]}"#)
+  }
   if command.isEmpty, String(cString: source) == "A\n- [ ] task" {
     return strdup(#"{"p":[[2,12,4,0,0,0]],"content":[8],"s":[],"h":[],"r":[]}"#)
   }
@@ -116,6 +122,8 @@ extension TextAreaProbeMain {
 
 extension TextAreaProbeMain {
   static func checkMarkdownStyle(_ area: MarkdownTextArea) {
+    check(MarkdownStyle("bad span", nil) == nil, "accepted reversed span")
+    check(MarkdownStyle("bad mark", nil) == nil, "accepted mark past end")
     let source = "## Title\n\n**bold** [label](https://e.co)\n\n---"
     area.textInputHost?.snapshot?.texts[4] = source
     area.textInputHost?.fieldFace(4)
@@ -150,7 +158,9 @@ extension TextAreaProbeMain {
       "bold lost its weight")
     check((attribute(.link, 20) as? URL)?.absoluteString == "https://e.co", "missing Markdown link")
     area.layoutIfNeeded()
-    let line = area.subviews.first { $0.backgroundColor == .separator && $0.frame.height == 1 }
+    var line: UIView? {
+      area.subviews.first { $0.backgroundColor == .separator && $0.frame.height == 1 }
+    }
     check(attribute(.markdownRule, 42) != nil && (line?.frame.width ?? 0) > 0, "missing divider")
     area.textContainer.lineFragmentPadding = 7
     area.setNeedsLayout()
@@ -164,6 +174,37 @@ extension TextAreaProbeMain {
     check(area.sizeThatFits(size).height > height, "growing field ignored the new type size")
     check((attribute(.font, 3) as? UIFont)?.pointSize ?? 0 > 33, "heading did not scale")
     check(area.placeholderLabel.font.pointSize == 24, "placeholder kept the old font")
+    for alignment: NSTextAlignment in [.right, .center] {
+      area.textAlignment = alignment
+      area.typingAttributes[.paragraphStyle] = NSParagraphStyle.default
+      area.textInputApplyStyle(
+        font: .systemFont(ofSize: 24), adjustsFont: false, color: .label, alignment: alignment)
+      area.text = source
+      waitForStyle()
+      check(
+        (attribute(.paragraphStyle, 3) as? NSParagraphStyle)?.alignment == alignment,
+        "Markdown lost alignment \(alignment.rawValue)")
+    }
+    let snapshot = area.textInputHost!.snapshot!
+    let oldStyle = snapshot.styles[4]
+    let sizing = snapshot.hints[4]!.content_sizing
+    snapshot.hints[4]!.content_sizing = 1
+    var row = ExactSceneTextStyle()
+    row.line_height_set = 1
+    row.line_height = 25
+    snapshot.styles[4] = row
+    area.textInputApplyStyle(
+      font: .systemFont(ofSize: 24), adjustsFont: false, color: .label, alignment: .left)
+    waitForStyle()
+    let heading = attribute(.paragraphStyle, 3) as? NSParagraphStyle
+    check(
+      heading?.minimumLineHeight == 25 && heading?.maximumLineHeight == 0,
+      "growing Markdown clamped heading to body height")
+    snapshot.styles[4] = oldStyle
+    snapshot.hints[4]!.content_sizing = sizing
+    area.textInputApplyStyle(
+      font: .systemFont(ofSize: 24), adjustsFont: false, color: .label, alignment: .left)
+    waitForStyle()
     let spaced = NSMutableParagraphStyle()
     spaced.lineSpacing = 9
     area.typingAttributes[.paragraphStyle] = spaced
@@ -193,6 +234,28 @@ extension TextAreaProbeMain {
     area.undoManager?.undo()
     waitForStyle()
     check(area.text == source, "repaint changed undo")
+    area.selectedRange = NSRange(12..<12)
+    waitForStyle()
+    area.layoutIfNeeded()
+    let y = line?.frame.midY ?? .infinity
+    area.setMarkedText("に\nほ", selectedRange: NSRange(3..<3))
+    area.layoutIfNeeded()
+    check((line?.frame.midY ?? 0) > y, "divider missed candidate line")
+    area.textStorage.addAttribute(.underlineStyle, value: 1, range: NSRange(12..<15))
+    area.textInputApplyStyle(
+      font: .systemFont(ofSize: 19), adjustsFont: false, color: .purple, alignment: .right)
+    check(
+      area.markedTextRange != nil && attribute(.underlineStyle, 12) as? Int == 1
+        && color(12) != .purple && area.font?.pointSize == 24, "restyled marked candidate")
+    area.insertText("日")
+    waitForStyle()
+    check(
+      area.markedTextRange == nil && color(3) == .purple && area.font?.pointSize == 19,
+      "insertText lost pending style")
+    area.text = source
+    area.textInputApplyStyle(
+      font: .systemFont(ofSize: 24), adjustsFont: false, color: .label, alignment: .left)
+    waitForStyle()
     area.selectedRange = NSRange(45..<45)
     area.textStorage.addAttribute(.foregroundColor, value: UIColor.red, range: NSRange(0..<1))
     area.setMarkedText("に", selectedRange: NSRange(1..<1))
@@ -210,7 +273,7 @@ extension TextAreaProbeMain {
     area.unmarkText()
     waitForStyle()
     check(
-      color(0) != .clear && attribute(.link, 20) == nil && line?.superview == nil,
+      color(0) != .clear && attribute(.link, 20) == nil && line == nil,
       "plain mode retained Markdown attributes")
     let pill = NSAttributedString.Key("ExactFieldAtom")
     area.textStorage.addAttributes([pill: "pill", .kern: 2], range: NSRange(12..<16))
@@ -236,13 +299,38 @@ extension TextAreaProbeMain {
     area.layoutIfNeeded()
     func hasTask() -> Bool { area.subviews.contains { $0.accessibilityLabel == "task" } }
     check(hasTask(), "candidate displaced the task")
+    area.textInputApplyStyle(
+      font: .systemFont(ofSize: 21), adjustsFont: false, color: .blue, alignment: nil)
     area.setMarkedText("", selectedRange: NSRange(0..<0))
     area.layoutIfNeeded()
     let content = area.textLayoutManager!.textContentManager as! NSTextContentStorage
     let task = area.textContentStorage(content, textParagraphWith: NSRange(2..<12))
     check(hasTask() && task != nil, "empty candidate displaced the task")
     area.unmarkText()
+    waitForStyle()
+    check(area.font?.pointSize == 21, "empty candidate lost pending style")
+    area.setMarkedText("か", selectedRange: NSRange(1..<1))
+    area.textInputApplyStyle(
+      font: .systemFont(ofSize: 22), adjustsFont: false, color: .orange, alignment: nil)
     check(area.resignFirstResponder(), "Markdown blur after composition")
     waitForStyle()
+    check(area.font?.pointSize == 22 && area.markedTextRange == nil, "blur lost pending style")
+    if #available(iOS 17, *) {
+      area.text = ""
+      area.traitOverrides.preferredContentSizeCategory = .large
+      area.updateTraitsIfNeeded()
+      let body = UIFont.preferredFont(forTextStyle: .body, compatibleWith: area.traitCollection)
+      area.textInputApplyStyle(
+        font: .boldSystemFont(ofSize: body.pointSize), adjustsFont: true, color: .label,
+        alignment: nil)
+      area.traitOverrides.preferredContentSizeCategory = .extraExtraExtraLarge
+      area.updateTraitsIfNeeded()
+      waitForStyle()
+      let larger = UIFont.preferredFont(forTextStyle: .body, compatibleWith: area.traitCollection)
+      check(
+        area.font == UIFont.boldSystemFont(ofSize: larger.pointSize)
+          && larger.pointSize > body.pointSize, "Dynamic Type lost body weight or size")
+      area.traitOverrides.remove(UITraitPreferredContentSizeCategory.self)
+    }
   }
 }

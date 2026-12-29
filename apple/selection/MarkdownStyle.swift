@@ -30,11 +30,22 @@ struct MarkdownStyle: Sendable {
       let content = result["content"] as? [Int], content.count == paragraphs.count,
       let hidden = result["h"] as? [[Int]], let replaced = result["r"] as? [[Any]]
     else { return nil }
+    let length = source.utf16.count
+    func valid(_ start: Int, _ end: Int) -> Bool {
+      0 <= start && start <= end && end <= length
+    }
+    guard paragraphs.allSatisfy({ $0.count == 6 && valid($0[0], $0[1]) }),
+      hidden.allSatisfy({ $0.count == 2 && valid($0[0], $0[1]) })
+    else { return nil }
+    for row in spans {
+      guard row.count == 4, let start = row[0] as? Int, let end = row[1] as? Int,
+        valid(start, end)
+      else { return nil }
+    }
     self.paragraphs = paragraphs
     (tasks, taskSyntax) = MarkdownTask.read(source, paragraphs, content, hidden, spans)
     self.content = content
     self.hidden = hidden
-    let length = source.utf16.count
     self.code = paragraphs.compactMap { p in
       guard p.count == 6, p[2] == 7 else { return nil }
       // The newline gives a final empty code line its TextKit fragment.
@@ -43,7 +54,7 @@ struct MarkdownStyle: Sendable {
     }
     self.rules = replaced.compactMap { row in
       guard row.count == 4, row[2] as? Int == 3,
-        let start = row[0] as? Int, let end = row[1] as? Int, start < end
+        let start = row[0] as? Int, let end = row[1] as? Int, start < end, valid(start, end)
       else { return nil }
       return NSRange(start..<end)
     }

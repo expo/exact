@@ -85,14 +85,21 @@ final class MarkdownTextArea: MarkdownTextAreaBase, MarkdownTaskEditor, NSTextCo
   override func textInputApplyStyle(
     font: UIFont, adjustsFont: Bool, color: UIColor, alignment: NSTextAlignment?
   ) {
-    let marked = markedTextRange != nil
-    pendingStyle = marked ? (font, adjustsFont, color, alignment) : nil
+    if composing {
+      pendingStyle = (font, adjustsFont, color, alignment)
+      syncTextAreaLayout()
+      return
+    }
+    pendingStyle = nil
     let enabled = (fieldHints?.markdown ?? 0) != 0
-    if !marked && !enabled && stylesMarkdown { clearMarkdown() }
+    if !enabled && stylesMarkdown { clearMarkdown() }
     super.textInputApplyStyle(
       font: font, adjustsFont: adjustsFont, color: color, alignment: alignment)
-    guard enabled, !marked else { return }
-    let style = typingAttributes[.paragraphStyle] as? NSParagraphStyle ?? .default
+    guard enabled else { return }
+    let base = typingAttributes[.paragraphStyle] as? NSParagraphStyle ?? .default
+    let style = base.mutableCopy() as! NSMutableParagraphStyle
+    style.alignment = alignment ?? textAlignment
+    style.maximumLineHeight = 0
     guard face?.font != font || face?.color != color || face?.paragraph != style
     else { return }
     face = (font, color, style)
@@ -136,7 +143,19 @@ final class MarkdownTextArea: MarkdownTextAreaBase, MarkdownTaskEditor, NSTextCo
   }
 
   @objc private func sourceChanged() {
-    if textStorage.editedMask.contains(.editedCharacters) { refresh() }
+    guard textStorage.editedMask.contains(.editedCharacters) else { return }
+    if !rules.isEmpty {
+      ruleLayout = nil
+      let edit = textStorage.editedRange
+      let delta = textStorage.changeInLength
+      rules = rules.compactMap { rule in
+        if NSMaxRange(rule) <= edit.location { return rule }
+        guard rule.location >= NSMaxRange(edit) - delta else { return nil }
+        return NSRange(location: rule.location + delta, length: rule.length)
+      }
+      setNeedsLayout()
+    }
+    refresh()
   }
 
   private var selection: NSRange? {
@@ -151,12 +170,16 @@ final class MarkdownTextArea: MarkdownTextAreaBase, MarkdownTaskEditor, NSTextCo
   }
 
   fileprivate func selectionChanged() {
-    if stylesMarkdown && markedTextRange == nil && activeParagraph != paragraph { refresh() }
+    guard !composing else { return }
+    if pendingStyle != nil || (stylesMarkdown && activeParagraph != paragraph) { refresh() }
   }
 
   override func resignFirstResponder() -> Bool {
     let resigned = super.resignFirstResponder()
-    if resigned { selectionChanged() }
+    if resigned {
+      if composing { unmarkText() }
+      selectionChanged()
+    }
     return resigned
   }
 
@@ -166,7 +189,7 @@ final class MarkdownTextArea: MarkdownTextAreaBase, MarkdownTaskEditor, NSTextCo
     let length = textStorage.length
     super.setMarkedText(markedText, selectedRange: selectedRange)
     let mark = candidateRange
-    if mark == nil { finishComposition() }
+    if mark == nil { refresh() }
     guard !tasks.isEmpty, mark == nil || mark?.location == before.location else { return }
     let delta = textStorage.length - length
     guard before.length + delta == (mark?.length ?? 0) else { return }
@@ -192,14 +215,6 @@ final class MarkdownTextArea: MarkdownTextAreaBase, MarkdownTaskEditor, NSTextCo
 
   override func unmarkText() {
     super.unmarkText()
-    finishComposition()
-  }
-
-  private func finishComposition() {
-    guard !composing else { return }
-    if let (font, adjusts, color, alignment) = pendingStyle {
-      textInputApplyStyle(font: font, adjustsFont: adjusts, color: color, alignment: alignment)
-    }
     refresh()
   }
 
@@ -207,10 +222,16 @@ final class MarkdownTextArea: MarkdownTextAreaBase, MarkdownTaskEditor, NSTextCo
     super.traitCollectionDidChange(previous)
     let resized =
       previous?.preferredContentSizeCategory != traitCollection.preferredContentSizeCategory
-    if resized, adjustsFontForContentSizeCategory, var face {
-      face.font = .preferredFont(forTextStyle: .body, compatibleWith: traitCollection)
-      self.face = face
-      placeholderLabel.font = face.font
+    if resized, let face {
+      let (font, adjusts, color, alignment) =
+        pendingStyle
+        ?? (face.font, adjustsFontForContentSizeCategory, face.color, face.paragraph.alignment)
+      if adjusts {
+        let body = UIFont.preferredFont(forTextStyle: .body, compatibleWith: traitCollection)
+        textInputApplyStyle(
+          font: font.withSize(body.pointSize), adjustsFont: true,
+          color: color, alignment: alignment)
+      }
     }
     if resized || traitCollection.hasDifferentColorAppearance(comparedTo: previous) {
       refresh()
@@ -221,12 +242,16 @@ final class MarkdownTextArea: MarkdownTextAreaBase, MarkdownTaskEditor, NSTextCo
 
   private func refresh() {
     generation &+= 1
-    guard stylesMarkdown, !reading else { return }
+    guard stylesMarkdown || pendingStyle != nil, !reading else { return }
     reading = true
     Task { @MainActor [weak self] in
       guard let self else { return }
       defer { reading = false }
-      while stylesMarkdown && !composing {
+      while !composing {
+        if let (font, adjusts, color, alignment) = pendingStyle {
+          textInputApplyStyle(font: font, adjustsFont: adjusts, color: color, alignment: alignment)
+        }
+        guard stylesMarkdown else { return }
         let revision = generation
         let source = textStorage.string
         let reveal = selection

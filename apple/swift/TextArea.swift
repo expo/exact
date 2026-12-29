@@ -102,11 +102,15 @@ class SceneTextArea: UITextView, TextInputView {
     if textContainerInset != insets { textContainerInset = insets }
   }
 
+  final func syncTextAreaLayout() {
+    syncTextPadding()
+    syncTextAreaDismissal(self, reset: false)
+  }
+
   func textInputApplyStyle(
     font: UIFont, adjustsFont: Bool, color: UIColor, alignment: NSTextAlignment?
   ) {
-    syncTextPadding()
-    syncTextAreaDismissal(self, reset: false)
+    syncTextAreaLayout()
     adjustsFontForContentSizeCategory = adjustsFont
     if self.font != font { self.font = font }
     if textColor != color { textColor = color }

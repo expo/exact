@@ -69,7 +69,7 @@ fn seeded_sources(
         "MarkdownMenu.swift",
         "var composing: Bool { markedTextRange != nil }",
         "var composing: Bool { !$active && markedTextRange != nil }",
-        "Markdown repaint interrupted composition",
+        "restyled marked candidate",
     );
     seed(
         "split-menu",
