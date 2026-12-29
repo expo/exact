@@ -46,6 +46,10 @@ pub(super) fn check_standalone(
         }
     }
     let root = map.compiled_app_root();
+    use exact_apple_tool::build::app_code;
+    if host == "macos" && !standalone && app_code::file(root).is_some() {
+        return Err(app_code::STANDALONE.into());
+    }
     if matches!(host, "ios" | "macos") && exact_core_plan::has_app_sources(plan) {
         if let Some((manifest, _)) = map
             .admitted_manifest()
