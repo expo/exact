@@ -336,7 +336,11 @@ The hosts move the screen reader themselves when a screen changes:
 - **Linux:** closing a dialog returns focus to the control that opened it.
 - **Web:** the browser handles dialogs and popovers.
 
-`tabindex` works on the web and macOS. On iOS and Android, together with a `keydown` or `keyup` handler, it lets the canvases and boxes listed above take the focus. On iOS it can also make a separator adjustable. A [spinbutton](#build-a-stepper) needs it on iOS, macOS and Android. On other elements, Android accepts it without effect. Linux refuses it.
+`tabindex` works on the web and macOS. On iOS and Android, together with a `keydown` or `keyup` handler, it lets the canvases and boxes listed above take the focus. On iOS it can also make a separator adjustable. A [spinbutton](#build-a-stepper) needs it on iOS, macOS and Android. On other elements, Android accepts it without effect.
+
+On Linux, write a literal `tabindex=0` on a box, as in `column tabindex=0 role="group" aria-label="Board" keydown=move`. Tab then stops at the box, and a click on it gives it the focus. A click on a button or field inside the box focuses that control instead. [Keyboard](interactions.md#keyboard) describes the keys that the box hears.
+
+`exact check linux` refuses any other value, a computed value, and `tabindex` on a `dialog`, a popover or an element that is not a box, such as a `button`, `input`, `text`, `scroll` or `canvas`. Buttons and text fields take the focus without it.
 
 On Windows, `tabindex` lets an element take focus from a click, `focus("id")` or a screen reader. Tab visits positive values first, from lowest to highest. It then visits elements with `tabindex=0` and controls without `tabindex` together in page order. Tab skips negative values. Give a `scroll` or a list `tabindex=0` to scroll it with the arrow keys while it has focus.
 

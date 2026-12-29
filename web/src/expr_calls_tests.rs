@@ -761,3 +761,64 @@ const writes = [], routeWrite = (slot, key, value) => writes.push([slot,key,valu
 if (JSON.stringify(writes) !== '[[0,"row",5],[1,"row",6]]') throw Error(writes);"#
     ));
 }
+
+#[test]
+fn counted_actions_share_one_list_loop_and_keep_their_own_budgets() {
+    let source = r#"component App:
+  state items: number[] = [1, 2, 3, 4]
+  state csv = "a,b,c"
+  state total = 0
+  state kept = 0
+  action run(n: number):
+    let mapped = items.concat([5]).map(x => x * 2)
+    let filtered = mapped.filter(x => x > 3)
+    let parts = csv.split(",")
+    total = filtered.length + parts.length
+    if n > 0:
+      let over = range(n).map(i => i + 1)
+      kept = over.length
+  action double:
+    items = items.concat(items).map(x => x + 1)
+  view:
+    column:
+      button "Run" press=run(2)
+      button "Double" press=double
+      text `${total}:${kept}:${items.length}`
+"#;
+    let page = crate::expr_tests::build(source).unwrap();
+    assert_eq!(page.matches("function $ae(").count(), 1);
+    assert_eq!(page.matches("$ae($step,").count(), 2);
+
+    let compiled = contract::compile(source).unwrap();
+    let plan = Plan::new(&compiled);
+    let mut scope = Scope::default();
+    scope.turns = true;
+    let [run, double] =
+        [0, 1].map(|i| crate::expr::lower(&plan, plan.actions[i].body, &scope).unwrap());
+    let helpers = plan.facts.expr_helpers.get();
+    let helpers = helpers.definitions(&plan, false, true).unwrap();
+    crate::tests::run_js(&format!(
+        r#"{helpers}
+const finite = v => v;
+let s0 = [1, 2, 3, 4], s1 = 'a,b,c', s2 = 0, s3 = 0, log = [];
+const write = (slot, v) => log.push([slot, v]);
+const run = p0 => {{ {run} }}, double = () => {{ {double} }};
+const expect = (action, error, writes) => {{
+  log = [];
+  let message = '';
+  try {{ action(); }} catch (e) {{ message = e.message; }}
+  const seen = JSON.stringify([message, log]);
+  if (seen !== JSON.stringify([error, writes])) throw Error(seen);
+}};
+expect(() => run(2), '', [[2, 7], [3, 2]]);
+// A refusal in the last loop drops the write before it, and the next action has a full budget.
+expect(() => run(65537), 'IterationLimit', []);
+expect(() => run(5), '', [[2, 7], [3, 5]]);
+expect(double, '', [[0, [2, 3, 4, 5, 2, 3, 4, 5]]]);
+// Two joined lists take one step for each item, and the loop takes as many again.
+s0 = Array(16384).fill(1);
+expect(double, '', [[0, Array(32768).fill(2)]]);
+s0.push(1);
+expect(double, 'IterationLimit', []);"#
+    ));
+}

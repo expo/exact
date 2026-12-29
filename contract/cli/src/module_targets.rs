@@ -444,7 +444,7 @@ fn check_target_with(
         error.file = Some(file.into());
         error
     };
-    if target != "web" && local::hears_reminders(plan).is_some() {
+    if !matches!(target, "web" | "ios" | "macos") && local::hears_reminders(plan).is_some() {
         let message = format!(
             "Remove `{}` from `{}` on `{target}`. {}",
             local::NOTIFICATION_SHOW,

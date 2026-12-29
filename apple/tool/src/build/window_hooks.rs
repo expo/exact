@@ -720,6 +720,7 @@ extension RouteStack {
 "#];
         hooks.route_zoom => [include_str!("../../../swift/RouteZoom.swift")];
         hooks.shared_elements => [include_str!("../../../motion/SharedElements.swift")];
+        hooks.route_motion => [include_str!("../../../motion/RouteMotion.swift")];
         hooks.shared_elements && hooks.images => [r#"
 /// Until it has its own pixels, an image shows those of the one that it shares a name with.
 func lendPixels(_ view: UIView, from source: UIView) {
