@@ -312,6 +312,7 @@ impl Host {
         let drains = commands.field_drain
             || commands.documents
             || commands.share
+            || commands.show_file
             || commands.open_url
             || commands.flash
             || commands.player
@@ -429,6 +430,9 @@ impl Host {
             .vector_data(plan, false, false)
             .map_err(Failure::check)?;
         hooks.vectors = vectors.is_some();
+        if commands.show_file {
+            sources.push(crate::root().join("apple/image-pipeline/ExactAppFiles.swift"));
+        }
         let number = hooks.field && selection::number_field(plan);
         let mut bindings = Bindings {
             vectors,
@@ -449,6 +453,7 @@ impl Host {
                     "exact_tile_reorder",
                 ),
                 (commands.share_results, "exact_share_results"),
+                (commands.show_file, "exact_show_file"),
                 (commands.url_results, "exact_url_results"),
                 (commands.share_html, "exact_share_html"),
                 (hooks.destructive_button, "exact_destructive_button"),

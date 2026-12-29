@@ -208,7 +208,7 @@ function read(k){{const items=[k];return {title}+{code};}}
 if(read('a')!=='n1'||read('b')!=='n2')throw Error('initial');
 s0='used';
 if(read('b')!=='u2'||read('a')!=='u1')throw Error('changed');
-if(deriveCache.size!==6)throw Error('expected two codes and one title per component');
+if(deriveCache.size!==3)throw Error('expected two codes and one title without forwarding entries');
 "#,
         runtime(false, false, false),
         prelude(&plan),
@@ -717,6 +717,7 @@ check(1, true);
 check(2, true);
 check(2, false);
 if (reads !== 3) throw Error("source reads " + reads);
+if (deriveCache.size) throw Error("cached a direct flag");
 "#,
         prelude(&plan),
         runtime(false, false, false)
@@ -814,6 +815,43 @@ if(before[1][0][1]!==0||after[1][0][1]!==1)process.exit(2);"#
     };
     assert!(check(for_page(&plan, false, false, false)));
     assert!(!check(runtime(false, false, false)));
+}
+
+#[test]
+fn sibling_rows_share_their_parents_prices() {
+    let compiled = contract::compile(
+        r#"component App:
+  view:
+    column:
+      for group, zone in [2, 3] key=group:
+        let prices = [group * 2 + zone, group * 3]
+        for row in [0, 1] key=row:
+          let price = prices.at(row) ?? 0
+          text price.toString()
+"#,
+    )
+    .unwrap();
+    let plan = Plan::new(&compiled);
+    plan.facts.joined.set(true).unwrap();
+    plan.facts.derive_cache.set(true);
+    let mut scope = Scope::at_arm(&plan, plan.derives[1].owner);
+    scope.qualified_keys = true;
+    let prices = call(&plan, 0, &scope).unwrap();
+    crate::tests::run_js(&format!(
+        r#"{}{}
+function read(k, row, group, zone=0) {{
+    const items = [row, 0, group, zone];
+    items.parentKey = String(zone);
+    return {prices};
+}}
+const first = read('a', 0, 2);
+if (first[0] !== 4 || read('b', 1, 2) !== first) throw Error('computed twice');
+if (read('c', 1, 3, 1)[0] !== 7 || read('a', 0, 2) !== first) throw Error('lost group');
+if (read('b', 1, 4)[1] !== 12 || read('a', 0, 2)[0] !== 4) throw Error('stale group');
+"#,
+        runtime(false, false, false),
+        prelude(&plan),
+    ));
 }
 
 #[test]

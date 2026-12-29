@@ -1077,6 +1077,13 @@ impl Links {
                 && self
                     .native
                     .is_some_and(|tables| tables.windows_display == Some(true));
+            #[cfg(feature = "web-links")]
+            if windows_fields
+                && key == "command.showFile"
+                && self.native.is_some_and(|tables| tables.web_links)
+            {
+                return Some(Lower::Metadata);
+            }
             if windows_fields
                 && matches!(
                     key,
@@ -1213,7 +1220,7 @@ impl Links {
                     "command.saveFile.text" => appkit && MAC_TEXT_EXPORT,
                     "command.fastSeek" => (apple && AUDIO_REPORTS) || (support::SEEK_ROWS && host == AdmissionHost::AndroidCanvas),
                     "command.captureScreenshot" => support::CAPTURE_ROWS && (apple || host == AdmissionHost::AndroidCanvas),
-                    "command.showFile" => support::SHOW_ROWS && (appkit || host == AdmissionHost::AndroidCanvas),
+                    "command.showFile" => support::SHOW_ROWS && (apple || host == AdmissionHost::AndroidCanvas),
                     "command.motion" => support::MOTION_ROWS && (apple || host == AdmissionHost::AndroidCanvas),
                     "command.motion.then" => support::motion_results(apple, host == AdmissionHost::Gtk),
                     "command.requestPictureInPicture" | "command.exitPictureInPicture" => (apple || host == AdmissionHost::AndroidCanvas) && VIDEO_PICTURE,

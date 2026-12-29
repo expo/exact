@@ -243,7 +243,8 @@ pub fn appkit_presenter_refusals(plan: &Plan, is_origin: bool) -> (Vec<Presenter
                 .direct_text(plan)
                 .filter(|_| binding.is_style(StyleId::TouchAction) && (canvas || pans))?;
             let open = exact_core_plan::presentation::open_pans(action)?;
-            let obeyed = matches!(action, "pan-x" | "pan-y") || open == 15 && !canvas;
+            let obeyed =
+                matches!(action, "pan-x" | "pan-y" | "pinch-zoom") || open == 15 && !canvas;
             (!obeyed).then_some(AdmissionSite::Binding(id))
         }));
         for id in node.handlers.iter() {

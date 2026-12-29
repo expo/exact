@@ -126,12 +126,12 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 && b.id == exact_core_plan::vocab::StyleId::TouchAction as u16
         })?;
         match exact_core_plan::literal_value(&self.plan, &action)?.as_str()? {
-            "auto" => Some(3),
+            "auto" | "manipulation" => Some(3),
             "pan-x" => Some(1),
             "pan-y" => Some(2),
             // The canvas around the surface knows the direction.
             action if cfg!(exact_android_canvas) => {
-                let open = exact_core_plan::presentation::open_pans(action)?;
+                let open = exact_core_plan::presentation::open_pans(action).filter(|&o| o != 0)?;
                 Some(u32::from(open & 3 != 0) | u32::from(open & 12 != 0) << 1)
             }
             _ => None,
