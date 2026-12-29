@@ -53,7 +53,7 @@ final class SceneNativeViewContainer: ExactNativeView {
 
   /// Whether the host shows the page or pane that holds this view. An attached view can be in a
   /// hidden pane, or below a list of search results.
-  private var shown: Bool {
+  var shown: Bool {
     guard window != nil else { return false }
     #if canImport(UIKit)
       return !sequence(first: self as UIView, next: \.superview).contains(where: \.isHidden)
@@ -68,6 +68,7 @@ final class SceneNativeViewContainer: ExactNativeView {
       mount.requestPlacement()
     #endif
     mount.events?.updateFrames()
+    refreshWidgetBack(self)
   }
 
   #if os(iOS)
@@ -80,8 +81,8 @@ final class SceneNativeViewContainer: ExactNativeView {
   #endif
 
   #if canImport(UIKit)
-    private weak var session: SessionView?
-    fileprivate var nodeId: UInt32 = 0
+    private(set) weak var session: SessionView?
+    private(set) var nodeId: UInt32 = 0
 
     override func didMoveToWindow() {
       super.didMoveToWindow()
@@ -214,6 +215,7 @@ final class SceneNativeViewContainer: ExactNativeView {
         sessionView.deliverNativeViewEvent(nodeId: nodeId, kind: kind, value: value)
       })
     #if canImport(UIKit) && NAV_CHROME
+      configureWidgetBack(self)
       if instance is ExactNavigationItemObserver {
         NavigationViews.register(self, on: sessionView)
       }
@@ -315,6 +317,7 @@ final class SceneNativeViewContainer: ExactNativeView {
   #endif
 
   func teardown(keepingDisplay: Bool = false) {
+    retireWidgetBack(self)
     retireNativeSlots(self)
     mount.teardown(keepingDisplay: keepingDisplay)
     lastMeasurement = (0, 0, nil)
@@ -611,3 +614,7 @@ extension SessionView {
 @inline(__always) private func acceptsSlotHeight<T>(_: T, _: CGSize, _: CGSize, _: String) -> Bool {
   true
 }
+
+@inline(__always) private func configureWidgetBack(_: some ExactNativeView) {}
+@inline(__always) private func refreshWidgetBack(_: some ExactNativeView) {}
+@inline(__always) private func retireWidgetBack(_: some ExactNativeView) {}

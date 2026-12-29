@@ -175,3 +175,39 @@ fn the_uniform_renderer_gives_a_text_a_view_when_one_is_asked_for() {
     let exercise = include_str!("UniformTexts.swift");
     crate::exercise_window(app.path(), &out, "Texts", exercise, false);
 }
+
+#[test]
+#[ignore = "builds a release app and reads its window while an element is hovered and pressed"]
+fn the_uniform_renderer_shows_an_elements_states() {
+    let page = r##"style key:
+  background-color="#ffffff"
+  color="#000000"
+  :hover:
+    background-color="#0000ff"
+  :active:
+    background-color="#ff0000"
+    scale=0.5
+style shy:
+  opacity=0
+  :hover:
+    opacity=1
+component Page:
+  state on = false
+  action flip:
+    on = !on
+  view:
+    column width="100%" height="100%" background-color="#ffffff":
+      button testId="key" press=flip appearance="none" padding=0 width=100 height=80 style=key:
+        text "█" font-size=40 line-height=1 font-family="monospace"
+      row testId="shy" width=100 height=100 margin-top=20 style=shy:
+        box width=100 height=100 background-color="#00ff00"
+"##;
+    let app = tempfile::tempdir().unwrap();
+    let id = json!({"id": "com.example.states", "name": "States"});
+    let manifest = json!({"name": "States", "app": id, "renderer": "uniform"});
+    std::fs::write(app.path().join("app.json"), manifest.to_string()).unwrap();
+    std::fs::write(app.path().join("app.contract"), page).unwrap();
+    let out = workspace_root().join("target/macos-drawn-states");
+    let exercise = include_str!("UniformStates.swift");
+    crate::exercise_window(app.path(), &out, "States", exercise, false);
+}

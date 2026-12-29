@@ -1,6 +1,8 @@
 # The Win32 trial shares the CPU display. Only Linux links Wayland (LLPs 1197, 1231).
 [package]
 name = "exact-linux"
+# Add new suites to tests/all.rs. Keep desktop and feature-gated suites separate.
+autotests = false
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -573,3 +575,11 @@ name = "exact-linux-updates"
 test = false
 path = "src/updates_main.rs"
 required-features = ["signed-live", "signed-network"]
+
+[[test]]
+name = "all"
+path = "tests/all.rs"
+
+[[test]]
+name = "desktop"
+path = "tests/desktop.rs"

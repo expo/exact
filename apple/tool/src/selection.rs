@@ -452,6 +452,10 @@ pub(crate) fn undo_button(plan: &Plan) -> bool {
     })
 }
 
+pub(crate) fn pointer_titles(plan: &Plan) -> bool {
+    native_property(plan, &[PropId::Title])
+}
+
 /// Whether an app reads the texts beside an element's name. Its other spoken names travel
 /// with the description.
 pub(crate) fn control_hints(plan: &Plan) -> bool {
@@ -481,6 +485,7 @@ fn shared_hints(plan: &Plan, list_placement: bool) -> bool {
     let mut tabs = plan.routes.iter().filter(|route| route.tab);
     tabs.nth(1).is_some()
         || exact_core_plan::share_results_required(plan)
+        || exact_core_plan::native_tables::editor_find(plan)
         || field_insets(plan)
         || markdown_labels(plan)
         || field_selection(plan)
@@ -1135,6 +1140,7 @@ pub(crate) fn image_control_hit(plan: &Plan) -> bool {
 }
 
 pub mod headers;
+pub use headers::grouped_labels;
 pub(crate) mod symbols;
 pub use symbols::SymbolIndex;
 
@@ -1189,6 +1195,7 @@ pub fn typography(plan: &Plan) -> bool {
     // `-exact-system` counts on the line height that a text style gives a label.
     // Each paragraph passes its language with the attributes of its text.
     if markdown_labels(plan)
+        || grouped_labels(plan)
         || exact_core_plan::needs_system_spacing(plan)
         || exact_core_plan::text_language(plan)
     {

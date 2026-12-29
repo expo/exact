@@ -2,7 +2,7 @@
 
 Text fields, buttons, dialogs and long lists work on the web, iOS, Android, macOS, Linux and Windows. Run `exact check <host> app.contract` to check your controls and events. Some hosts accept an event without sending it yet. This guide points out those cases.
 
-[Browser interactions](../../@main/web/INTERACTIONS.md) covers what only the web does, such as input made before the page's script runs, keyboard shortcuts on buttons and tooltips. [Accessibility and screen readers](accessibility.md) covers what each host reads out.
+[Browser interactions](../../@main/web/INTERACTIONS.md) covers what only the web does, such as input made before the page's script runs and keyboard shortcuts on buttons. [Accessibility and screen readers](accessibility.md) covers what each host reads out.
 
 ## Forms and controlled inputs
 
@@ -1516,6 +1516,16 @@ To snap to cards outside the window on iOS and Android, use `scroll-snap-type="x
 
 macOS, Linux and Windows refuse a sideways list with `virtualized=true`. Without it, the list builds every item there.
 
+iOS and Android refuse it too, with `list.window-axis`, if anything in the app can run from right to left or wrap backwards. On the web and in `exact test`, the list then builds every item. Any of these is enough, even outside the list:
+
+- A [strings table](contract.md#translated-text) for a language that reads right to left, such as Arabic.
+- A `direction` on any element that can be something other than `"ltr"`.
+- A `flex-wrap` on any element that can be `"wrap-reverse"`.
+
+On the list itself, every host refuses a literal `direction="rtl"` or any `flex-wrap` other than `"nowrap"` (`lower-collection-flow`).
+
+To build such an app for iOS or Android, omit `virtualized=true` from the sideways list. Also remove what only a virtualized list accepts, such as `estimated-item-width`, `keep-mounted`, `reachend`, `scroll-start` and `scrollIntoView` calls with a key. The list then builds every item, so keep it short.
+
 On iOS and macOS, bind a virtualized list to the keys you want to use in a batch action. Keep the keys in an optional list to switch between opening a row and selecting it. With `none`, tapping a card opens it. Assign `some([])` to start selecting and `none` to finish.
 
 ```contract
@@ -2336,6 +2346,16 @@ On the web, focus a handle and press Space to lift, use the arrows to move, then
 "Not yet" means that `exact check` accepts the event, but the host does not send it yet.
 
 Windows sends `hover`, `pointerdown`, `pointermove`, `pointerup` and `pointercancel`, and refuses the other events in this table.
+
+For a short tip, set `title` on the element. On a Mac, AppKit shows it. On an iPad, rest a mouse or trackpad pointer over the element for about two thirds of a second. Move to the next day to see its title. A press, a scroll or leaving the element hides the tip.
+
+```contract
+row:
+  button "12" width=48 height=48 title="Tuesday, 12 May · 18 minutes" press=openDay
+  text "13" width=48 height=48 title="Wednesday, 13 May · No activity"
+```
+
+Only the first day needs a `press` action. One tap opens it. On iPad the tip works on page elements with their own box, including plain text. It does not appear for a run inside a paragraph, on iPhone or on touch. For VoiceOver on iPad, use [`aria-description`](accessibility.md) on the control. Keep information everyone needs visible.
 
 Declare the gesture on the element that handles it. For a left swipe, use `gesture="swipe(left)" swipeleft=remove`. Linux refuses `touch-action="pan-y"` but accepts this gesture. On Linux, `longpress` works as the first step of a hold and drag (`gesture="long-press(duration=0.35); pan; sequence(0, 1)"`), and `dblclick` works on a photo with `gesture="photo-transform(min-scale=0.6, max-scale=3.0); tap(taps=2); simultaneous(0, 1)"`.
 

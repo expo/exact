@@ -3,7 +3,7 @@
 //! envelope's JSON appears in its terminal form, as does the receipt; a value
 //! the terminal leaves out is reached by a command it prints.
 
-mod support;
+use crate::support;
 
 use exact_diag::render_argv;
 use serde_json::{json, Value};

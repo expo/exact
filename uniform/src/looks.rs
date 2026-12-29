@@ -1,0 +1,177 @@
+//! What a page shows otherwise while the pointer is over an element, the keyboard's focus is on it, or it
+//! is pressed. A page holds both, so that such a change needs no turn of the engine.
+use crate::{Item, Page};
+use std::ops::Range;
+
+// A scene has the table of what `:hover` changes under this condition (`scene/src/lib.rs`).
+#[cfg(any(
+    exact_hover_look,
+    not(any(target_os = "android", target_os = "ios", exact_no_scene_colours)),
+))]
+mod rows;
+#[cfg(not(any(
+    exact_hover_look,
+    not(any(target_os = "android", target_os = "ios", exact_no_scene_colours)),
+)))]
+mod rows {
+    pub fn hovered(
+        _: &exact_scene::Snapshot,
+        _: impl Fn(u32) -> Option<[u32; 2]>,
+    ) -> Vec<super::Look> {
+        vec![]
+    }
+}
+pub use rows::hovered;
+
+/// A state of an element. What a later one changes covers what an earlier one does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum State {
+    /// CSS's `:hover`.
+    Over,
+    /// `:focus-visible`.
+    Keyed,
+    /// `:active`.
+    Held,
+}
+
+/// One thing that a node shows otherwise while `element`, which is the node or around it, is in a state.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Look {
+    pub node: u32,
+    pub state: State,
+    pub element: u32,
+    pub other: Other,
+}
+
+/// Colours are in the scene's light and dark column.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Other {
+    Background([u32; 2]),
+    /// The colour of some sides of the border: a bit for each, from the top one round to the left.
+    Border(u8, [u32; 2]),
+    Ink([u32; 2]),
+    Opacity(f32),
+}
+
+impl Look {
+    /// What it changes of a page.
+    pub(crate) fn changes(&self, to: To) -> Change {
+        Change {
+            state: self.state,
+            element: self.element,
+            to,
+        }
+    }
+
+    /// The look with its opacity, if that is what it changes.
+    pub(crate) fn opacity(&self) -> Option<(&Self, f32)> {
+        match self.other {
+            Other::Opacity(opacity) => Some((self, opacity)),
+            _ => None,
+        }
+    }
+
+    /// The node, if its opacity is what this changes.
+    pub fn fades(&self) -> Option<u32> {
+        self.opacity().map(|_| self.node)
+    }
+}
+
+/// What a page has otherwise while an element is in a state.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Change {
+    pub state: State,
+    pub element: u32,
+    pub to: To,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum To {
+    /// The colour of these items.
+    Colour(Range<usize>, [u8; 4]),
+    /// The opacity of this one of [`Page::fades`].
+    Opacity(usize, u8),
+}
+
+/// The page that a view has, and the states of its elements that change it, for a host that does not
+/// have what the page was lowered from.
+#[derive(Default)]
+pub struct Live {
+    /// None when no state changes it.
+    page: Option<Page>,
+    shown: Vec<(State, u32)>,
+}
+
+impl Live {
+    /// Takes a new page, and gives what to show of it while the elements in `states` are in those.
+    pub fn take(&mut self, page: Page, states: &[(State, u32)]) -> Page {
+        self.page = None;
+        self.shown = vec![];
+        if page.changes.is_empty() {
+            return page;
+        }
+        let page = self.page.insert(page);
+        self.shown = changing(page, states);
+        page.clone().while_in(&self.shown)
+    }
+
+    /// Gives the page while in `states`, if that is another than was given last.
+    pub fn turn(&mut self, states: &[(State, u32)]) -> Option<Page> {
+        let page = self.page.as_ref()?;
+        let shown = changing(page, states);
+        if shown == self.shown {
+            return None;
+        }
+        self.shown = shown;
+        Some(page.clone().while_in(&self.shown))
+    }
+}
+
+/// Those of `states` that change the page.
+fn changing(page: &Page, states: &[(State, u32)]) -> Vec<(State, u32)> {
+    let changes = |on: &(State, u32)| {
+        let mut changes = page.changes.iter();
+        changes.any(|change| (change.state, change.element) == *on)
+    };
+    let mut changing: Vec<_> = states.iter().copied().filter(changes).collect();
+    changing.sort_unstable();
+    changing.dedup();
+    changing
+}
+
+impl Page {
+    /// The page while the elements in `states` are in those, and in no others from then on.
+    pub fn while_in(mut self, states: &[(State, u32)]) -> Self {
+        let mut changes = std::mem::take(&mut self.changes);
+        changes.retain(|change| states.contains(&(change.state, change.element)));
+        changes.sort_by_key(|change| change.state);
+        for change in changes {
+            match change.to {
+                To::Colour(items, to) => {
+                    let items = self.items[items].iter_mut();
+                    items
+                        .filter_map(Item::colour_mut)
+                        .for_each(|colour| *colour = to);
+                }
+                To::Opacity(fade, to) => self.fades[fade].opacity = to,
+            }
+        }
+        self.fades.retain(|fade| fade.opacity != 255);
+        self
+    }
+}
+
+impl Item {
+    fn colour_mut(&mut self) -> Option<&mut [u8; 4]> {
+        match self {
+            Self::Quad(quad) => Some(&mut quad.colour),
+            Self::Glyph(glyph) => Some(&mut glyph.colour),
+            Self::Outlined(outlined) => Some(&mut outlined.colour),
+            Self::Shadow(_) | Self::Image(_) | Self::Gradient(_) => None,
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "looks_tests.rs"]
+mod tests;

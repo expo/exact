@@ -77,6 +77,8 @@ fn lift_geometry(a: &Attr) -> Option<(Expr, Expr)> {
     Some((inset, radius))
 }
 
+pub(crate) mod sizing;
+
 /// `-exact-control-size` with `regular` written as `medium`, which it means.
 pub(crate) fn control_size(a: &Attr) -> Result<Attr, LowerError> {
     let mut attr = a.clone();

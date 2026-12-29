@@ -1,6 +1,6 @@
 //! How a session starts and ends: of concurrent starts one serves, a wait over its bound
 //! is refused without stopping it, and a session that fails gives up its socket.
-mod support;
+use crate::support;
 
 use exact_session::api::{Answer, Code, Op, Until};
 use exact_session::client::Client;

@@ -198,6 +198,7 @@ fn rustflags(plan: &CoreArchivePlan, linked: bool) -> Vec<&'static str> {
         (plan.color_well, "exact_color_input"),
         (plan.live_options, "exact_live_options"),
         (plan.uikit.grouped_rows, "exact_grouped_rows"),
+        (plan.uikit.grouped_labels, "exact_grouped_labels"),
         (plan.uikit.section_reorder, "exact_section_reorder"),
         (
             plan.root_settings || plan.uikit.watch_state,
@@ -268,6 +269,8 @@ fn rustflags(plan: &CoreArchivePlan, linked: bool) -> Vec<&'static str> {
             (plan.uikit.arrangement, "exact_arrangement"),
             (plan.uikit.hatches, "exact_hatches"),
             (plan.file_picker, "exact_file_input"),
+            (plan.file_folders, "exact_file_folders"),
+            (plan.file_photos, "exact_file_photos"),
             (plan.file_cancel, "exact_file_cancel"),
             (plan.file_error, "exact_file_error"),
             (plan.slider_text, "exact_slider_text"),
@@ -280,6 +283,7 @@ fn rustflags(plan: &CoreArchivePlan, linked: bool) -> Vec<&'static str> {
             (plan.uikit.vector_gradients, "exact_vector_gradients"),
             (plan.field_length, "exact_field_length"),
             (plan.field_graphemes, "exact_field_graphemes"),
+            (plan.editor_find, "exact_editor_find"),
             (plan.field_decorations, "exact_field_decorations"),
             (plan.inline_atoms, "exact_inline_atoms"),
             (plan.atom_press, "exact_atom_press"),
@@ -416,6 +420,7 @@ pub(super) fn ios_dynamic_recipe(
         (true, "exact_event_facts"),
         (true, "exact_destructive_button"),
         (true, "exact_advisory"),
+        (true, "exact_pointer_titles"),
         (true, "exact_access_options"),
         (true, "exact_list_rotors"),
         (true, "exact_accessibility_actions"),
@@ -423,6 +428,8 @@ pub(super) fn ios_dynamic_recipe(
         (true, "exact_focus_pairs"),
         (true, "exact_access_disabled"),
         (true, "exact_file_input"),
+        (true, "exact_file_folders"),
+        (true, "exact_file_photos"),
         (true, "exact_mac_file_drops"),
         (true, "exact_file_cancel"),
         (true, "exact_file_error"),
@@ -442,6 +449,7 @@ pub(super) fn ios_dynamic_recipe(
         (true, "exact_writing_suggestions"),
         (true, "exact_switch_control"),
         (true, "exact_grouped_rows"),
+        (true, "exact_grouped_labels"),
         (true, "exact_control_label"),
         (true, "exact_section_reorder"),
         (true, "exact_tile_reorder"),
@@ -547,6 +555,7 @@ pub struct UIKitFeatures {
     pub(super) vector_clips: bool,
     pub(super) vector_gradients: bool,
     pub(super) grouped_rows: bool,
+    pub(super) grouped_labels: bool,
     pub(super) section_reorder: bool,
     pub(super) tile_reorder: bool,
     /// Whether a list windows the rows inside its sections.
@@ -561,6 +570,7 @@ pub struct UIKitFeatures {
     pub(super) select_wheel: bool,
     pub(super) multiple_dates: bool,
     pub(super) access_focus: bool,
+    pub(super) pointer_titles: bool,
     pub(super) access_disabled: bool,
     pub(super) list_strip: bool,
     pub(super) sheet_return: bool,
@@ -640,6 +650,7 @@ pub struct CoreArchivePlan {
     pub composition: bool,
     pub field_length: bool,
     pub field_graphemes: bool,
+    pub editor_find: bool,
     pub apple_backdrop: bool,
     pub popover_side: bool,
     pub text_popover: bool,
@@ -722,6 +733,8 @@ pub struct CoreArchivePlan {
     pub pinch: bool,
     pub interest: bool,
     pub file_picker: bool,
+    pub file_folders: bool,
+    pub file_photos: bool,
     pub show_picker: bool,
     pub file_cancel: bool,
     pub file_error: bool,
@@ -835,6 +848,8 @@ impl CoreArchivePlan {
 
     pub(super) fn select_controls(&mut self, hooks: &swift_hooks::SwiftHooks) {
         self.file_picker = hooks.file_picker;
+        self.file_folders = hooks.file_folders;
+        self.file_photos = hooks.file_photos;
         self.uikit.tab_placement = hooks.tab_placement;
         self.uikit.tab_customization = hooks.tab_customization;
         self.uikit.sidebar_content = hooks.sidebar_content;
@@ -971,7 +986,11 @@ pub(super) fn plan_cfgs(plan: &CoreArchivePlan) -> impl Iterator<Item = &'static
         (plan.select_control, "exact_select_control"),
         (plan.search_tokens, "exact_search_tokens"),
         (plan.destructive_button, "exact_destructive_button"),
-        (plan.button_hints, "exact_advisory"),
+        (
+            plan.button_hints || plan.uikit.pointer_titles,
+            "exact_advisory",
+        ),
+        (plan.uikit.pointer_titles, "exact_pointer_titles"),
         (plan.access_options, "exact_access_options"),
         (plan.list_rotors, "exact_list_rotors"),
         (plan.uikit.route_motion, "exact_route_motion"),

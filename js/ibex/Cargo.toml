@@ -1,5 +1,7 @@
 [package]
 name = "exact-js-ibex"
+# Add new suites to tests/all.rs. Keep allocator and self-invoking conformance suites separate.
+autotests = false
 description = "Native ibex3 JavaScript carrier behind exact-js-api with Pair C RealmTemplate resets and direct canonical byte frames (LLP 1208; zero compiler/Oxc in runtime)"
 version.workspace = true
 edition.workspace = true
@@ -53,3 +55,19 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"
 toml = "1"
+
+[[test]]
+name = "all"
+path = "tests/all.rs"
+
+[[test]]
+name = "conformance_1209"
+path = "tests/conformance_1209.rs"
+
+[[test]]
+name = "host_copies"
+path = "tests/host_copies.rs"
+
+[[test]]
+name = "idle_arraybuffer_release"
+path = "tests/idle_arraybuffer_release.rs"

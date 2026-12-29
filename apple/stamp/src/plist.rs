@@ -865,7 +865,7 @@ impl Entitlements {
     pub fn watch_app(&self, manifest: &contract::Manifest) -> Self {
         Self {
             keychain_access_groups: Vec::new(),
-            ..self.extension(manifest, "watchkitapp", Vec::new())
+            ..self.extension(manifest, manifest.watch_bundle_id_suffix(), Vec::new())
         }
     }
 
