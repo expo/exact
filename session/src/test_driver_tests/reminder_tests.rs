@@ -1,7 +1,7 @@
 use super::*;
 
 /// Each test starts at epoch 1000, so `at=6000` is five seconds later.
-const APP: &str = r#"use scheduleLocal, cancelLocal, notificationshow, NotificationEvent from "@exact/notifications"
+const APP: &str = r#"use scheduleLocal, cancelLocal, notificationshow, NotificationEvent from "{scope}/notifications"
 component App:
   state heard = "none"
   state count = 0
@@ -29,14 +29,18 @@ component App:
       button "Drop" press=drop testId="drop"
 "#;
 
+fn scoped(text: &str) -> String {
+    text.replace("{scope}", "@exact")
+}
+
 /// The app, and its tests with the permission granted.
 fn written(script: &str) -> (Dir, String) {
     let dir = Dir::fresh().unwrap();
     let app = &dir.0;
     let manifest = r#"{"app":{"id":"dev.exact.shows","name":"Shows"},
-        "packages":["@exact/notifications"],"grants":["notifications.deliver"]}"#;
-    std::fs::write(app.join("app.json"), manifest).unwrap();
-    std::fs::write(app.join("app.contract"), APP).unwrap();
+        "packages":["{scope}/notifications"],"grants":["notifications.deliver"]}"#;
+    std::fs::write(app.join("app.json"), scoped(manifest)).unwrap();
+    std::fs::write(app.join("app.contract"), scoped(APP)).unwrap();
     let script = format!("prefer permission.notifications granted\n{script}");
     std::fs::write(app.join("app.test.contract"), &script).unwrap();
     (dir, script)

@@ -1369,7 +1369,8 @@ if (JSON.stringify(result) !== '{{"status":404}}') throw Error(JSON.stringify(re
 
 #[test]
 fn only_an_app_that_hears_a_reminder_publishes_the_code_for_it() {
-    let quiet = r#"use scheduleLocal from "@exact/notifications"
+    let scoped = |text: &str| text.replace("{scope}", "@exact");
+    let quiet = r#"use scheduleLocal from "{scope}/notifications"
 component App:
   action remind:
     scheduleLocal(id="r", title="Read")
@@ -1382,11 +1383,11 @@ component App:
         .replace("  view:", "  state heard = \"\"\n  action arrived(e: NotificationEvent):\n    heard = e.title\n  view:")
         .replace("column:", "column notificationshow=arrived:\n      text heard");
     for (source, heard) in [(quiet, false), (&hears, true)] {
-        let (_dir, mut request) = crate::regressions_tests::fixture(source);
+        let (_dir, mut request) = crate::regressions_tests::fixture(&scoped(source));
         request.development = false;
         let manifest = r#"{"app":{"id":"dev.exact.test","name":"Test"},
-            "packages":["@exact/notifications"],"grants":["notifications.deliver"]}"#;
-        std::fs::write(request.app.join("app.json"), manifest).unwrap();
+            "packages":["{scope}/notifications"],"grants":["notifications.deliver"]}"#;
+        std::fs::write(request.app.join("app.json"), scoped(manifest)).unwrap();
         let site = crate::prepare(&request).unwrap();
         let text = |file: &str| {
             let (_, bytes) = site

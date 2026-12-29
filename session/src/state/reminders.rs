@@ -1,4 +1,4 @@
-//! The reminders of `@exact/notifications` that a test session posted and has not shown.
+//! The reminders that a test session posted and has not shown. Their package reads each call.
 use super::*;
 use crate::test_faults::Table;
 use contract::test_permission::{posting, Posting};
