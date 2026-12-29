@@ -1145,7 +1145,7 @@ pub mod display;
 use core_product as exact_engine_selected;
 #[cfg(all(target_vendor = "apple", exact_bundle_version))]
 pub use core_product::bundle_delivery;
-#[cfg(all(target_os = "macos", not(exact_core_product)))]
+#[cfg(all(target_vendor = "apple", not(exact_core_product)))]
 pub use core_product::clock_place::{collection_place, device as device_place};
 #[cfg(all(target_vendor = "apple", exact_wall_clock, not(exact_core_product)))]
 pub use core_product::wall_clock;
@@ -1386,6 +1386,8 @@ pub type ExactReorderVisit = unsafe extern "C" fn(
     emit: Option<ExactReorderRowEmit>,
 );
 
+#[cfg(all(target_vendor = "apple", any(exact_app_secrets, exact_live_queries)))]
+pub mod app_bundle;
 #[cfg(feature = "gestures")]
 pub mod gestures;
 #[cfg(feature = "ibex-carrier")]

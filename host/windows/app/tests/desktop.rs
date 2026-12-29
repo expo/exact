@@ -1159,7 +1159,8 @@ fn seeded_only_the_process_in_front_is_in_the_foreground() {
 }
 
 /// `exact build windows` compiles the app's own `windows/lib.rs` into its program. The page
-/// shows what the provider read from Windows, and closes while a call is running.
+/// shows what the provider read from Windows, and closes while a call is running. `--verify`
+/// checks the DLL of a second module.
 #[cfg(feature = "modules")]
 #[test]
 #[ignore = "compiles a program with the exact.exe beside this test's programs"]
@@ -1196,11 +1197,20 @@ fn seeded_the_built_program_answers_from_the_apps_own_provider() -> Result<()> {
     let id = format!("test.exact.meter{}", std::process::id());
     let manifest = std::fs::read_to_string(root.join("app.json")).unwrap();
     let manifest = manifest.replace("test.exact.meter", &id);
-    std::fs::write(root.join("app.json"), manifest).unwrap();
+    // A second module has its provider in a DLL.
+    let mut manifest: serde_json::Value = serde_json::from_str(&manifest).unwrap();
+    manifest["packages"] = serde_json::json!(["local/meter", "local/pulse"]);
+    manifest["link"] = serde_json::json!(["local/pulse"]);
+    std::fs::write(root.join("app.json"), manifest.to_string()).unwrap();
+    std::fs::create_dir_all(root.join("modules/pulse/rust")).unwrap();
+    for (file, text) in PULSE {
+        std::fs::write(root.join("modules/pulse").join(file), text).unwrap();
+    }
     let build = || exact(root, "build windows");
     let (built, said) = build();
     assert!(built, "{said}");
     let program = root.join("target/exact-windows/build/Meter/Meter.exe");
+    verified(&program, "exact_module_pulse.dll");
     operated(&program, &id, check)?;
 
     // A provider can read no other file into its program.
@@ -1226,6 +1236,74 @@ fn seeded_the_built_program_answers_from_the_apps_own_provider() -> Result<()> {
     let (built, said) = build();
     assert!(built, "{said}");
     operated(&program, &id, shortcut)
+}
+
+/// A module whose Rust provider the build compiles into `exact_module_pulse.dll`.
+#[cfg(feature = "modules")]
+const PULSE: [(&str, &str); 4] = [
+    ("module.contract", "module:\n  async pulse() -> string\n"),
+    (
+        "rust/lib.rs",
+        r#"use super::api::{Context, Operations, PulseArgs};
+
+#[derive(Default)]
+pub struct Provider;
+
+impl Operations for Provider {
+    fn pulse(&mut self, _: &Context, _: PulseArgs) -> Result<String, String> {
+        Ok("Beating".into())
+    }
+}
+"#,
+    ),
+    (
+        "rust/Cargo.toml",
+        r#"[package]
+name = "pulse"
+version = "0.1.0"
+edition = "2024"
+
+[lib]
+path = "lib.rs"
+
+[workspace]
+"#,
+    ),
+    (
+        "rust/Cargo.lock",
+        r#"version = 4
+
+[[package]]
+name = "pulse"
+version = "0.1.0"
+"#,
+    ),
+];
+
+/// `--verify` accepts the `library` of the build, and names a missing or changed one.
+#[cfg(feature = "modules")]
+fn verified(program: &Path, library: &str) {
+    let verify = || {
+        let ran = std::process::Command::new(program)
+            .arg("--verify")
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&ran.stderr).into_owned();
+        (ran.status.code(), said)
+    };
+    let file = program.with_file_name(library);
+    let bytes = std::fs::read(&file).unwrap();
+    assert_eq!(verify(), (Some(0), String::new()));
+    std::fs::remove_file(&file).unwrap();
+    let (code, said) = verify();
+    assert!(code == Some(1) && said.contains(library), "{said}");
+    let mut changed = bytes.clone();
+    *changed.last_mut().unwrap() ^= 1;
+    std::fs::write(&file, changed).unwrap();
+    let (code, said) = verify();
+    assert!(code == Some(1) && said.contains(library), "{said}");
+    std::fs::write(&file, bytes).unwrap();
+    assert_eq!(verify(), (Some(0), String::new()));
 }
 
 /// Run the `exact.exe` beside this test's programs in `folder`.

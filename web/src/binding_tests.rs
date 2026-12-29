@@ -159,6 +159,23 @@ fn a_media_rule_can_drop_the_viewport_and_keep_the_row_index() {
 }
 
 #[test]
+fn a_split_list_can_read_its_visit_from_a_slice() {
+    let source = include_str!("../tests/routes/declared-split.contract")
+        .replace(
+            r#"tab home "/" "#,
+            r#"tab home "/" split width=280 minWidth=600 "#,
+        )
+        .replace(" navigationSplit=280", "")
+        .replace("in stack(nav)", "in stack(nav).slice(0)");
+    let (_dir, mut request) = crate::regressions_tests::fixture(&source);
+    request.development = false;
+    let site = crate::prepare(&request).unwrap();
+    let html = std::str::from_utf8(&site.files["index.html"]).unwrap();
+    // The reader must call its visibility test in addition to defining it.
+    assert!(html.matches("routeSplitVisible(").count() > 1);
+}
+
+#[test]
 fn split_navigation_omits_the_row_index_only_when_active() {
     let source = include_str!("../tests/routes/declared-split.contract")
         .replace(
@@ -946,4 +963,40 @@ component Dot(name: string, tone: string):
         ("Dot::toned", false, false),
     ];
     assert_eq!(found, expected);
+}
+
+#[test]
+fn adjacent_styles_share_their_cache_only_for_matching_inputs() {
+    use crate::component_factories::component_dom;
+    let (_dir, request) = crate::regressions_tests::fixture(
+        r##"component App:
+  state n = 0
+  state mark = 0
+  derive wide = n > 0
+  derive dark = mark > 0
+  action grow:
+    n = 1
+  action paint:
+    mark = 1
+  view:
+    column:
+      button "Grow" press=grow
+      button "Paint" press=paint
+      row height=(wide ? 36 : 28) width=(wide ? 88 : 70) color=(dark ? "#000000" : "#ff0000")
+"##,
+    );
+    let html = crate::tests::publish(&request.app, &request.out);
+    let js = component_dom::extract_scripts(&html);
+    assert_eq!(js.matches("kept(\"binding:").count(), 2);
+    component_dom::run(
+        &js,
+        r#"
+const css=()=>root.firstElementChild.children[2].getAttribute('style');
+buttons(root)[0].onclick(ev());
+if(!css().includes('width:88px;') || !css().includes('height:36px;'))throw Error(css());
+const before=css();
+buttons(root)[1].onclick(ev());
+if(css()===before || !css().includes('width:88px;'))throw Error(css());
+"#,
+    );
 }

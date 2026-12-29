@@ -2,8 +2,7 @@
 //! bytecode keeps a secret links it (P9), and it names no sign-in code. Items are readable after
 //! first unlock on this device only. A name with a presence policy takes the unlock that
 //! `authenticate` left for it with its worker.
-use core_foundation::{base::TCFType, string::CFString};
-use core_foundation_sys::bundle::{CFBundleGetIdentifier, CFBundleGetMainBundle};
+use crate::app_bundle::bundle_identifier;
 use exact_apple_keychain::{KeptStore, Security, Unlocks};
 use exact_js_ibex::capsec_secrets::SecretStore;
 use exact_js_ibex::IbexAppCarrier;
@@ -42,16 +41,4 @@ pub(crate) fn install_with(
     let app = bundle_identifier().ok_or("the app has no bundle identifier to keep secrets for")?;
     let store = KeptStore::for_app(Security, &app)?.with_unlocks(unlocks);
     carrier.with_secret_store(Arc::new(KeptSecrets(store)))
-}
-
-fn bundle_identifier() -> Option<String> {
-    // SAFETY: Both calls return borrowed references, retained only for the conversion.
-    unsafe {
-        let main = CFBundleGetMainBundle();
-        if main.is_null() {
-            return None;
-        }
-        let id = CFBundleGetIdentifier(main);
-        (!id.is_null()).then(|| CFString::wrap_under_get_rule(id).to_string())
-    }
 }

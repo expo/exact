@@ -350,15 +350,16 @@ impl Shim {
             Host::Resident(_) => ("exact-apple-development", "apple/development", features),
             Host::Standalone { .. } => ("exact-apple-inputs", "apple/inputs", &[][..]),
         };
+        let mut crates = vec![
+            ("exact-apple-session", "apple", session_features),
+            support,
+            ("exact-engine-api", "engine/api", &[]),
+        ];
+        crates.extend(queries::hosts(queries));
         let generated = Generated {
             head: "[package]\nname = \"exact-canvas-product\"\nversion = \"0.0.0\"\nedition = \"2021\"\n\
                    [lib]\npath = \"link.rs\"\ncrate-type = [\"staticlib\"]\n",
-            crates: &[
-                ("exact-apple-session", "apple", session_features),
-                support,
-                ("exact-engine-api", "engine/api", &[]),
-                ("exact-engine-carrier", "engine/carrier", &[]),
-            ],
+            crates: &crates,
         };
         let inputs = Inputs::checkout(&data, &package, &root(), &generated)?;
         fs::write(shim.join("Cargo.toml"), inputs.manifest())?;
