@@ -131,6 +131,7 @@ grow = [
   [6, "The script game tests, the browser test of a script game's page and the game API lookup tests add their rows to the cold replay."],
   [41, "The Convex reconnect and Rust browser checks bring the cold replay to 4175.299 seconds."],
   [82, "The development loop of a Mac app with app.rs holds the shared build directory, and the Convex unit compiles its actor first, which brings the cold replay to 4257.785 seconds."],
+  [22, "The two browser rows of app.rs on the web, its carrier and its pages, extend the macOS cold replay."],
 ]
 
 [shared_writers]
@@ -287,6 +288,7 @@ grow = [
   [3, "The script game tests, the browser test of a script game's page and the game API lookup tests are three rows."],
   [2, "The Convex client bundle and Rust browser fixtures each reserve the build directory."],
   [1, "The development loop of a Mac app with app.rs builds its host and its library under the checkout's target directory."],
+  [2, "The two browser rows of app.rs on the web build WebAssembly in the shared build directory."],
 ]
 
 [measured_seconds]
