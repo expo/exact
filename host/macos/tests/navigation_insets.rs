@@ -230,6 +230,7 @@ fn layer_parity(check: &str) {
         include_str!("../../../apple/fonts/NormalBox.swift"),
         include_str!("../swift/NormalLine.swift"),
         include_str!("../swift/GrowingEditor.swift"),
+        include_str!("../../../apple/fonts/EditorLines.swift"),
         include_str!("MixedLines.swift"),
         include_str!("../../../apple/fonts/TextLineInk.swift"),
         include_str!("../swift/BitmapCache.swift"),

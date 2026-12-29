@@ -695,6 +695,11 @@ extension Revision { var macTransformNodes: EmptyCollection<(UInt32, Bool)> { .i
 "#);
     if selected.layout_transitions && selected.archive_plan.shared_labels {
         swift.push_str(include_str!("../../../apple/transform/SharedLabels.swift"));
+        if selected.archive_plan.images {
+            swift.push_str(include_str!(
+                "../../../apple/transform/SharedPictures.swift"
+            ));
+        }
     }
     swift_sources!(swift; selected.archive_plan.restart_session => [
         include_str!("../../../apple/restart/Route.swift"),
@@ -873,10 +878,21 @@ struct MacVideoSeek {{
 "#);
 
     swift_sources!(swift; selected.worlds => [&selected.world_selector]);
+    swift_sources!(swift; selected.surfaces && selected.surface_colours => [r#"
+extension SurfaceView {
+  override func viewDidChangeEffectiveAppearance() {
+    super.viewDidChangeEffectiveAppearance()
+    // A scheme command can follow the last scene of a turn. Read after the scope walk.
+    DispatchQueue.main.async { [weak self] in self?.turned() }
+  }
+}
+"#]);
     let surfaces = exact_apple_tool::build::surface_swift_hooks(
         "MacWorldView",
         selected.shaders,
         selected.surface_events,
+        selected.surface_colours,
+        selected.scene_admission,
         "!retired && snapshot != nil",
         r#"
     flushPendingFocusOut()

@@ -239,6 +239,11 @@ does not align blocks with `justify-self`, and where it differs from both the li
   | in a row as wide as its content, beside a text of 40 by 16px | 40 by 80px | 0 by 16px |
   | the same row, stretched by a row of automatic height | 40 by 80px | 8 by 16px |
 
+- An image without a source keeps the place that its `aspect-ratio` gives it, as one that has not loaded does.
+  With `alt=""` and no width, height or stretching column, both browsers give it none, since it stands for
+  nothing (HTML §15.4.2). `image(alt="", aspect-ratio="3")` in a box 120px wide is 120 by 40px on native hosts,
+  and 0 by 0px on the web. So a row that has no picture yet does not collapse. With a text for `alt` the
+  browsers show the text, and the image is as large as that. The layout does not know the `alt`.
 - In a column, an image with a percentage `height` has an automatic minimum height, also before it has loaded
   if it has an `aspect-ratio` (CSS Flexbox 1 §4.5). In Firefox it has none. With
   `width: 90px; flex-basis: 20px; height: 50%` at 1:1, in a column of automatic height, the image is 90px high

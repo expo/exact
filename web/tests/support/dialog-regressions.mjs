@@ -585,11 +585,11 @@ ${Object.entries(dialogs).map(([id, written]) => `      dialog id="${id}" aria-l
       const {status, result, outputExists} = await publish(mode, conditionalDialog, publisher, {inspect:true});
       expect(status, 'two conditional dialog copies sharing one id must be refused').toBe(1);
       expect(outputExists).toBe(false);
-      expect(result.findings).toHaveLength(2);
-      for (const {message, range} of result.findings) {
-        expect(message).toBe('browser Command showModal target "shared-confirmation" is shared by more than one dialog copy. Give each copy a distinct id.');
-        expect(range.start).toBe(conditionalDialog.indexOf('showModal('));
-      }
+      // The copies share the handler that opens them.
+      expect(result.findings).toHaveLength(1);
+      const [{message, range}] = result.findings;
+      expect(message).toBe('browser Command showModal target "shared-confirmation" is shared by more than one dialog copy. Give each copy a distinct id.');
+      expect(range.start).toBe(conditionalDialog.indexOf('showModal('));
     });
 
     test(`${mode} one conditional dialog copy retains its plain id`, async () => {
