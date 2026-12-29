@@ -304,6 +304,14 @@ fn numeric_css(
 ) -> Checked<String> {
     use exact_kernel_style::StyleId::*;
     let prop = crate::projection::styles::css_name(id);
+    if id == LineClamp {
+        // Native hosts admit the same counts: a u32, where zero sets no limit.
+        let count = checked_in(plan, value, &value.js, "line-clamp", "||v!==v>>>0");
+        let none = map(&Value::Number(0.0))?;
+        let one = map(&Value::Number(1.0))?;
+        let (before, after) = one.split_once('1').ok_or("line-clamp count")?;
+        return Ok(format!("((v)=>v?{before}\"+v+\"{after}:{none})({count})"));
+    }
     let checked =
         |js: &str, signed| checked_in(plan, value, js, prop, if signed { "" } else { "||v<0" });
     let (mut css, end) = if gutter {
