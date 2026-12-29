@@ -219,7 +219,23 @@ beforeAll(async () => {
     actions:'  resource window = exactViewport() as shape Facts\n',
     more:'      text `${window.width}`\n',
   });
-  const sources = {frames, ranges, states:states(origin), plain, address, roles, ...Object.fromEntries(Object.entries(forms).map(([name, form]) => [name, form.source]))};
+  const scroller = 'scroll height=30 testId=`box-${name}`:';
+  const shared = list('Pane(name=name)', {more:'      Pane(name="outside")\n'}) + `
+component Pane(name: string):
+  view:
+    ${scroller}
+      text name height=90
+`;
+  const linked = address.replace('column tabindex=0 testId=`row-${name}`:', scroller).replace('text name', 'text name height=90');
+  const reply = forms.answer.source.replace('text name testId="row"', scroller+'\n            text name height=90');
+  const fading = list('text name testId=`box-${name}` transition="opacity 60s linear"');
+  const pressed = list('button name appearance="none" press=last:\n            :active:\n              opacity=0.5');
+  const buttons = list('button name appearance="none" press=last');
+  const fixed = shared.replace('in order key', 'in ["a", "b"] key');
+  const sources = {
+    frames, ranges, shared, linked, reply, fading, pressed, buttons, fixed, states:states(origin), plain, address, roles,
+    ...Object.fromEntries(Object.entries(forms).map(([name, form]) => [name, form.source])),
+  };
   for (const [name, source] of Object.entries(sources)) {
     const app = join(work, name);
     mkdirSync(app);
@@ -298,8 +314,9 @@ const kept = {moved:0, frame:true, popover:true, scroll:30, playing:true, focus:
 
 for (const engine of engines) test(`${engine} keeps the state of the elements after a removed one`, async () => {
   await open(engine, 'states', async page => expect(await seen(page)).toEqual(kept));
-  // A walk whose cursor stays on the element that will leave.
-  const waiting = seed('states', nearby, late('{mediaUnmount(node);node.remove();}'));
+  // Reinsert the siblings while the cursor stays on the element that will leave.
+  const waiting = seed('states', nearby, late('{mediaUnmount(node);node.remove();}'),
+    ['placeRow(parent,node,cursor)', 'parent.insertBefore(node,cursor)']);
   await open(engine, waiting, async page => {
     const lost = await seen(page);
     expect([lost.moved > 0, lost.frame, lost.popover, lost.scroll]).toEqual([true, false, false, 0]);
@@ -339,6 +356,58 @@ for (const engine of engines) test(`${engine} keeps a frame and open popover whe
     });
   }
 }, 60000);
+
+test('only rows that can move browser state need moveBefore', () => {
+  for (const name of ['plain', 'buttons', 'fixed', 'answer', 'viewport']) expect(pages[name].includes('moveBefore'), name).toBe(false);
+  for (const name of ['shared', 'linked', 'reply', 'fading', 'pressed']) expect(pages[name].includes('moveBefore'), name).toBe(true);
+});
+
+for (const engine of engines) test(`${engine} moves scroll boxes in shared components, on navigation and on refresh`, async () => {
+  for (const name of ['shared', 'linked', 'reply']) {
+    answers = 0;
+    await open(engine, name, async page => {
+      await page.waitForFunction(() => at('box-a'));
+      if (name === 'reply') await page.route('**/rows.json', route => route.fulfill({json:['b', 'c', 'd', 'a']}));
+      const result = await page.evaluate(async name => {
+        const box = at('box-a'), list = box.parentNode;
+        box.scrollTop = 20;
+        const count = await moves(() => {
+          if (name === 'linked') location.hash = 'last';
+          else at(name === 'reply' ? 'go' : 'last').click();
+        }, () => list.textContent === 'bcda');
+        return [count, box === at('box-a'), typeof list.moveBefore !== 'function' || box.scrollTop === 20];
+      }, name);
+      expect(result, name).toEqual([1, true, true]);
+    });
+  }
+}, 60000);
+
+for (const engine of engines) test(`${engine} keeps a running transition during a connected move`, async () => {
+  await open(engine, 'fading', async page => {
+    const result = await page.evaluate(() => {
+      const box = at('box-a');
+      getComputedStyle(box).opacity;
+      box.style.opacity = '0.2';
+      const [running] = box.getAnimations();
+      at('last').click();
+      return [!!running, at('order').textContent, !box.moveBefore || box.getAnimations().includes(running)];
+    });
+    expect(result).toEqual([true, 'bcda', true]);
+  });
+}, 60000);
+
+for (const engine of engines) test(`${engine} uses ordinary insertion in detached parents`, async () => {
+  const pageName = seed('frames', ['function placeRow(', 'window.placeRow=placeRow;function placeRow(']);
+  await open(engine, pageName, async page => {
+    expect(await page.evaluate(() => {
+      const parent = document.createElement('div');
+      parent.append(document.createElement('a'), document.createElement('b'));
+      parent.moveBefore = () => { throw Error('detached'); };
+      window.placeRow(parent, parent.firstChild, null);
+      return parent.innerHTML;
+    })).toBe('<b></b><a></a>');
+  });
+});
 
 test('one row that changes place is the only one that moves', async () => {
   const order = async page => {

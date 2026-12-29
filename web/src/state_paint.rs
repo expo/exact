@@ -167,6 +167,15 @@ fn looks_at(plan: &exact_plan::Plan, site: usize) -> impl Iterator<Item = &exact
         .take_while(move |look| look.node.0 as usize == site)
 }
 
+pub(crate) fn press_styles(
+    plan: &exact_plan::Plan,
+    site: usize,
+) -> impl Iterator<Item = exact_plan::BindingsId> + '_ {
+    looks_at(plan, site)
+        .filter(|look| look.held() == 3)
+        .flat_map(|look| look.bindings.iter())
+}
+
 /// Whether every button that can be disabled takes this look, with no hover or focus look beside
 /// it, so that one default serves them all. An embedded view can stand beside buttons of the page
 /// around it, and a block menu disables buttons of its own.
@@ -313,10 +322,7 @@ pub(crate) fn control_paint(
                 eased.push(row);
             }
         };
-        for id in looks_at(plan, site)
-            .filter(|l| l.held() == 3)
-            .flat_map(|l| l.bindings.iter())
-        {
+        for id in press_styles(plan, site) {
             ease(
                 &mut eased,
                 StyleId::from_bit(plan.binding(id).id.into()).expect("a validated style"),

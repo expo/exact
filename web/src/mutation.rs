@@ -1002,6 +1002,7 @@ pub(crate) fn script(
         let lists = crate::viewport_list::enabled(plan);
         crate::leaving::wire(&mut dom, &row_hooks, lists, plan.facts.leaving.get())?;
     }
+    crate::leaving::preserve_moves(cap_plan, &mut dom);
     if patch_guard {
         dom = events::guard_patch(&dom)?;
     }
