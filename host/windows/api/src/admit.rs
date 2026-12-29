@@ -418,6 +418,8 @@ const COMMANDS: &[(&str, u64)] = &[
     ("preventDefault", 0),
     ("stopPropagation", 0),
     ("scrollIntoView", 4),
+    ("scrollBy", 2),
+    ("scrollBy", 3),
     ("showModal", 1),
     ("close", 0),
     ("close", 1),
@@ -476,6 +478,7 @@ const STANDARD: &[&str] = &[
     "pictures that a source answers",
     "what a scaled box holds",
     "inputmode on a surface",
+    "scrollMetrics",
 ];
 
 /// The engine compares the plan's own schema digest when it admits the plan.
@@ -1427,11 +1430,12 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
     }
     // The engine's own checks cover expressions, sources and layout. Only the
     // standard program links data sources and the host's facts.
-    let links = exact_core_link::dynamic(StyleColumn::Neutral);
+    const PLAIN: exact_core_plan::Links = exact_core_link::dynamic(StyleColumn::Neutral);
     let bare = exact_core_plan::Links {
+        native: Some(&const { PLAIN.native.unwrap().with_windows_display(false) }),
         data: None,
         fetches: None,
-        ..links.with_windows_events()
+        ..PLAIN.with_windows_events()
     };
     let supported = |admission: Result<_, String>| {
         admission.and_then(|a| exact_core_plan::require_supported::<{ u32::MAX }>(&a))

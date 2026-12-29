@@ -180,6 +180,36 @@ fn a_box_higher_than_its_ratio_is_laid_out_again_in_an_item_that_has_its_height(
     expect(style(Display::Block), 25.);
 }
 
+/// The `flex-basis` of a column's item is a percentage of a height too.
+#[test]
+fn a_flex_basis_in_a_column_higher_than_its_ratio_follows_its_height() {
+    let mut column_of_ratio = flex(FlexDirection::Column);
+    column_of_ratio.aspect_ratio = Some(AspectRatio::new(1., 1.));
+    let mut content = style(Display::Block);
+    content.size = [px(100.), px(20.)];
+    content.flex_shrink = 0.;
+    // The parts of the second page fit into the height from the ratio.
+    for (share, item, height) in [(1., 120., 120.), (0.5, 100., 50.)] {
+        let mut part = style(Display::Block);
+        (part.flex_basis, part.flex_shrink) = (LengthValue::Percent(share), 0.);
+        let parts = vec![node(part, vec![]), node(content.clone(), vec![])];
+        let row = node(
+            flex(FlexDirection::Row),
+            vec![node(column_of_ratio.clone(), parts)],
+        );
+        assert_boxes(
+            node(flex(FlexDirection::Column), vec![row]),
+            &[
+                [0., 0., 320., item],
+                [0., 0., 320., item],
+                [0., 0., 100., item],
+                [0., 0., 100., height],
+                [0., height, 100., 20.],
+            ],
+        );
+    }
+}
+
 fn sized(width: f32, height: f32) -> Node {
     let mut s = style(Display::Block);
     s.size = [px(width), px(height)];
@@ -663,6 +693,46 @@ fn flexible_rows_around_the_minimum_height_of_their_grid() {
                     }
                 }
             }
+        }
+    }
+}
+
+/// Chromium's boxes. The first column gets its width only when the rows have their heights, and
+/// moves the item in the fixed column behind it. In Firefox the first column has no width.
+#[test]
+fn an_item_moves_with_a_column_that_follows_the_rows() {
+    use GridTrackSize::{Auto, Fr, Length};
+    let least = GridTrackSize::MinMax(Box::new((Length(px(100.)), Fr(1.))));
+    let half = Length(LengthValue::Percent(0.5));
+    let forms = [
+        (vec![least, Fr(1.)], 0., [200., 50.]),
+        (vec![half.clone()], 0., [110., 40.]),
+        (vec![half], 300., [300., 87.5]),
+    ];
+    for (rows, least, [height, width]) in forms {
+        let mut grid = style(Display::Grid);
+        grid.size[0] = px(200.);
+        grid.flex_shrink = 0.;
+        grid.min_size[1] = px(least);
+        grid.justify_content = JustifyContent::FlexStart;
+        grid.grid.columns = vec![Auto, Length(px(20.))];
+        grid.grid.rows = rows;
+        let mut ratio = style(Display::Block);
+        ratio.aspect_ratio = Some(AspectRatio::new(1., 2.));
+        let high = |height| {
+            let mut s = style(Display::Block);
+            s.size[1] = px(height);
+            node(s, vec![])
+        };
+        let grid = node(grid, vec![node(ratio, vec![]), high(80.), high(30.)]);
+        let mut column = style(Display::Flex);
+        column.flex_direction = FlexDirection::Column;
+        let page = node(style(Display::Block), vec![node(column, vec![grid])]);
+        for layout in LAYOUTS {
+            let got = boxes(&layout(&page));
+            assert_eq!(got[2], [0., 0., 200., height]);
+            assert_eq!(got[3], [0., 0., width, 2. * width]);
+            assert_eq!(got[4], [width, 0., 20., 80.]);
         }
     }
 }

@@ -92,6 +92,7 @@ reason = "Computed style holds authored pixels, binary fractions, flex factors, 
 "default" = "call 3, constant 6"
 "eq" = "local 6, comparison 5, call 3, field 10"
 "fmt" = "local 3, field 6"
+"from_basis_points" = "constant 2"
 "has_nan" = "local 2, call 3, field 2"
 "insert" = "named 1, call 1, constant 1, field 2"
 "is_nonneg_finite_px" = "local 1, call 1"

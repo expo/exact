@@ -558,7 +558,7 @@ On macOS, `toolbarPlacement="sidebar-adaptable"` moves a tab bar whose tabs each
 
 On a Mac, if any tab has an `https://` photo, the whole bar stays in the page.
 
-On iOS 18 and later, the sidebar of a wide iPad window can also list links below the tabs, such as favorites. After the `tablist` with `toolbarPlacement="sidebar-adaptable"`, add one `column toolbarPlacement="sidebar"` in the same parent. Name each section with `aria-label`:
+On macOS and in a wide iPad window on iPadOS 18 or later, the sidebar can list links below the tabs, such as favorites. After the `tablist` with `toolbarPlacement="sidebar-adaptable"`, add one `column toolbarPlacement="sidebar"` in the same parent. Name each section with `aria-label`:
 
 ```text
 column toolbarPlacement="sidebar":
@@ -569,11 +569,12 @@ column toolbarPlacement="sidebar":
 ```
 
 - Put each `link` and `button` directly in the section. A `link` becomes a row, and a `button` becomes an action of the section.
-- `sidebar-collapsed` starts the section closed on iOS 26.1 and later.
+- `sidebar-collapsed` starts the section closed on macOS and iPadOS 26.1 or later. Give each section a stable, unique `id` so a Mac window remembers whether you left it open.
+- On Mac, click the disclosure triangle or use Up and Down to reach the heading. Right opens it and Left closes it. From a link, Left moves to the heading. Hover over the heading to show its buttons, or press Return on the heading for the first action. Opening a sheet keeps the deck selected.
 - These rows appear only in the sidebar. Repeat important links in a page for an iPhone and for windows that show the tab bar.
-- The web, Android, macOS, Linux and Windows refuse `sidebar` and `sidebar-collapsed`. In a shared app, write the column under `if page.platform == "ios":`, with `page` from [`exactPage()`](../../@main/modules/BUILTINS.md), and show ordinary links in the page on the other hosts.
+- The web, Android, Linux and Windows refuse `sidebar` and `sidebar-collapsed`. In a shared app, write the column under `if page.platform == "ios" || page.platform == "macos":`, with `page` from [`exactPage()`](../../@main/modules/BUILTINS.md), and show ordinary links in the page on the other hosts.
 
-On iOS 18 and later, the same sidebar column can also hold one `header`, one `footer` and one toolbar with your own content. Put each one directly in the column:
+On iPadOS 18 and later only, the same sidebar column can also hold one `header`, one `footer` and one toolbar with your own content. Put each one directly in the column:
 
 ```text
 column toolbarPlacement="sidebar":
@@ -610,7 +611,7 @@ component Library:
 ```
 
 - On iOS, `tabBarPlacement` is `"top"`, `"bottom"`, `"leading"`, `"trailing"` or `"sidebar"`. On macOS it is `"sidebar"` while the sidebar of the window shows the tabs.
-- `isTabBarShowingSections` is true while an iPad sidebar shows sections, also if a section is closed. For any other visible bar or sidebar it is false. A Mac sidebar has no sections.
+- `isTabBarShowingSections` is true while a Mac or iPad sidebar shows sections, even when they are closed. For any other visible bar or sidebar it is false.
 - Both are `none` before iOS 18, while the native bar or sidebar is hidden, and for an element outside the page of the selected tab. On macOS they are also `none` while the tabs stay in the page.
 
 The web, Android, Linux and Windows refuse these two fields. So do an iOS app with a `canvas` and a UIKit app of your own that embeds an Exact session. For an app that also runs on the other hosts, put this `Library` in `library.ios.contract` and one that always shows the link in `library.contract`, and [choose the file by platform](contract.md#use-another-file-on-one-platform).
@@ -630,7 +631,33 @@ tab mail "/" split width=320 minWidth=700 empty=NoMessage Mail:
 | `width` | The list's width | 320 |
 | `minWidth` | The window width at which the split opens | 600 |
 | `minPane`, `maxPane` | The smallest and largest list widths. Set both to allow resizing. | |
-| `empty` | A component for the detail side while nothing is open. It can have no state. | Blank |
+| `empty` | A component for the detail side while nothing is open. It can keep local state. | Blank |
+| `default` | A child route whose view fills the detail while the list is open. Choose either `default` or `empty`. | Blank |
+
+To show All Decks beside the library, name its route on the split.
+
+```text
+routes nav:
+  library "/" split Library width=240 minWidth=600 default=all:
+    all "/all" Decks
+    deck "/deck" Deck
+```
+
+At `/`, a wide window shows the library and All Decks. A narrow window shows the library first. Opening `/deck` replaces the default view. Back returns to `/` in one step. Opening `/all` explicitly gives All Decks its own visit even in a narrow window.
+
+The default leaves the URL and `top(nav)` at the library. In `Library`, mark the row for the current page using the split width and the route together.
+
+```text
+derive selected = top(nav).name == "all" || (top(nav).name == "library" && !splitCollapsed(nav, "library"))
+view:
+  link "All Decks" href="/all" aria-current=(selected ? "page" : "false")
+```
+
+Use an `outlet` and a direct child page without parameters, a guard, a presentation or another split. For a child declared in a route fragment, use its local name, such as `default=all` for `library.all`. Only one direct child can have that name.
+
+The component must work without route props, resources, mutations or values supplied by the list. Provide shared values from the app root. A guard on the split also protects its default. The default and an explicit visit have separate state.
+
+On the web the header and actions appear in the page. On iPad and Mac the default draws them in the page too. It has no native navigation item of its own. Windows refuses the empty pane. Android refuses the `splitCollapsed` call in this example.
 
 For example, `library "/" split Library width=440 minPane=390 maxPane=610 empty=Empty:` starts the list at 440 points. Drag its edge to give the list between 390 and 610 points. The article wraps to fit the remaining space. Opening another article keeps the chosen width. A smaller window can temporarily narrow the list.
 

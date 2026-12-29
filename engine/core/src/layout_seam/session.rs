@@ -754,7 +754,7 @@ impl CoreSession {
         };
         // An option stands in the select or in one of its groups.
         let holder = |row: &LayoutRow| row.parent.and_then(|p| self.layout.rows.get(p));
-        let select = |row: &LayoutRow| row.kind == LayoutKind::Select;
+        let select = |row: &LayoutRow| row.kind.is_select();
         if !holder(row).is_some_and(|p| select(p) || holder(p).is_some_and(select)) {
             return Ok(());
         }

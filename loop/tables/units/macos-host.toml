@@ -107,6 +107,7 @@ paths = [
     "apple/motion/GestureEvents.swift",
     "layout/corpus/data/flow-square.ttf",
     "apps/apple-appearance/prominent.contract",
+    "apps/apple-list/a-rotor.contract",
     "apps/apple-list/visible.contract",
     "apps/apple-navigation",
     "apps/fieldbook",
