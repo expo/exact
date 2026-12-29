@@ -911,6 +911,11 @@ fn emit_chrome_material_and_scope_links(selected: &SelectedPlan, swift: &mut Str
   return scene.parent(action) == scene.parent(id)
 }
 "#] else "@inline(__always) func ownsSearchEdit(_ host: SessionView, _ action: UInt32) -> Bool { false }\n");
+    let header_select = selected.header_select
+        && selected.nav_chrome
+        && selected.form_controls
+        && selected.native_hints;
+    swift_sources!(swift; header_select => [include_str!("../swift/ToolbarSelect.swift")]);
     let scopes = selected.search_controls && selected.form_controls && selected.native_hints;
     swift_sources!(swift; scopes => [
         include_str!("../../../apple/scene/SearchOptions.swift"),
@@ -1016,7 +1021,15 @@ func refreshNavigationInsets(_ host: SessionView, route: UInt32? = nil) {
             "  defer { updateMacSidebar(host, snapshot, revision) }\n"),
         r#"  let th = MacToolbarHost.of(host)
   syncNavigationScroll(host, snapshot, revision, th, whole: whole)
-  var candidates = Set(revision.chrome_items.map(\.node))
+"#,
+        optional(header_select, "  defer { refreshToolbarSelects(win, snapshot, whole ? nil : changed) }\n"),
+        optional(header_select && route_toolbars(selected), r#"  defer {
+    for sheet in host.routeSheets.windows {
+      refreshToolbarSelects(sheet, snapshot, whole ? nil : changed)
+    }
+  }
+"#),
+        r#"  var candidates = Set(revision.chrome_items.map(\.node))
   var routesChanged = !revision.entries.isEmpty || !revision.chrome.isEmpty
   var modalChanged = !revision.dialogs.isEmpty
   var named = !revision.labels.isEmpty

@@ -962,7 +962,7 @@ impl Renderer {
             }
             let size = self.sheets[nth].1;
             let usage = TextureUsage::TEXTURE_BINDING | TextureUsage::RENDER_ATTACHMENT;
-            self.create_texture(frame, index, size, self.format, usage);
+            self.create_texture(frame, index, size, self.format, usage, None);
         }
     }
 
@@ -1242,7 +1242,8 @@ impl Renderer {
 
     /// The handle of the atlas's texture, made again when the atlas has grown.
     fn texture(&mut self, frame: &mut Frame) -> u32 {
-        let side = self.atlas.side;
+        let used = !self.atlas.places.is_empty();
+        let side = if used { self.atlas.side } else { 1 };
         match self.texture {
             Some((index, made)) if made == side => return index,
             Some((index, _)) => destroy(frame, index),
@@ -1251,7 +1252,7 @@ impl Renderer {
         let index = self.next_texture;
         self.next_texture += 1;
         self.texture = Some((index, side));
-        self.create_texture(frame, index, [side; 2], Format::R8Unorm, WRITTEN);
+        self.create_texture(frame, index, [side; 2], Format::R8Unorm, WRITTEN, None);
         index
     }
 
@@ -1342,9 +1343,6 @@ impl Renderer {
             if to < height {
                 kept.new = Some((pixels, to));
             }
-            if from == 0 && to > 0 {
-                self.create_texture(frame, index, key.size, Format::Rgba8Unorm, WRITTEN);
-            }
             if from < to {
                 let region = Rect {
                     x: 0,
@@ -1354,7 +1352,18 @@ impl Renderer {
                 };
                 let texture = Handle::new(index, 1);
                 let write = Command::WriteTexture(texture, region, bytes, width * 4, 0);
-                frame.commands.push(write);
+                if from == 0 {
+                    self.create_texture(
+                        frame,
+                        index,
+                        key.size,
+                        Format::Rgba8Unorm,
+                        WRITTEN,
+                        Some(write),
+                    );
+                } else {
+                    frame.commands.push(write);
+                }
             }
             if to < height {
                 return;
@@ -1370,19 +1379,22 @@ impl Renderer {
         [width, height]: [u32; 2],
         format: Format,
         usage: TextureUsage,
+        initial: Option<Command>,
     ) {
         let view = Handle::new(index, 1);
+        frame.commands.push(Command::CreateTexture(
+            Handle::new(index, 1),
+            TextureDesc {
+                size: Size { width, height },
+                format,
+                usage,
+                samples: SampleCount::One,
+                layers: 0,
+            },
+        ));
+        // Metal skips the clear only if the upload covers the texture before its first view.
+        frame.commands.extend(initial);
         frame.commands.extend([
-            Command::CreateTexture(
-                Handle::new(index, 1),
-                TextureDesc {
-                    size: Size { width, height },
-                    format,
-                    usage,
-                    samples: SampleCount::One,
-                    layers: 0,
-                },
-            ),
             Command::CreateTextureView(view, Handle::new(index, 1)),
             Command::CreateBindGroup(
                 Handle::new(index, 1),

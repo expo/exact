@@ -759,9 +759,11 @@ impl View {
     }
 
     fn finish(&mut self, node: u32) {
-        let Some(surface) = self.surfaces.remove(&node) else {
+        let Some(mut surface) = self.surfaces.remove(&node) else {
             return;
         };
+        // A worker can finish while this surface is absent. Its next draw asks again for what it needs.
+        surface.asked.clear();
         self.ended.push((node, surface));
         if let Some(at) = self.ended.len().checked_sub(ENDED + 1) {
             self.gpu.clear(&mut self.ended[at].1);

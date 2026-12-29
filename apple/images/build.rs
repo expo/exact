@@ -3,6 +3,7 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_shared_labels)");
     println!("cargo:rustc-check-cfg=cfg(exact_box_edges)");
     println!("cargo:rustc-check-cfg=cfg(exact_scroll_clip)");
+    println!("cargo:rustc-check-cfg=cfg(exact_hover_look)");
     println!("cargo:rustc-check-cfg=cfg(exact_scroll_zoom)");
     println!("cargo:rustc-check-cfg=cfg(exact_inset_clip)");
     let out = std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap());
@@ -12,6 +13,7 @@ fn main() {
         "observation",
         "inset_clip",
         "scroll_clip",
+        "hover_look",
         "scroll_zoom",
         "box_edges",
         "language",
