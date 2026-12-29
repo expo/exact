@@ -909,6 +909,21 @@ func lendPixels(_ view: UIView, from source: UIView) {
     return_if!(!sheets);
     out.when(hooks.modal_sheets, "@MainActor func scheduleModalBoundsSyncHook(_ view: SessionView) { view.scheduleModalBoundsSync() }\n");
     if let Some(fitted) = fits_route(hooks, "view") {
+        if hooks.scroll && hooks.viewport {
+            let _ = writeln!(
+                out,
+                r#"func usesFittedSheets(_: SessionView) -> Bool {{ true }}
+@MainActor func fittedAxis(_ view: SessionView, _ node: UInt32, _ id: UInt32) -> UInt32? {{
+  guard let entry = view.entryByNode[node], entry.modal_group != 0,
+    entry.presentation != ScenePresentation.fullscreen.rawValue,
+    {fitted},
+    let chrome: ExactSceneChrome = view.snapshot?.row(node, .chrome), chrome.scroll == id
+  else {{ return nil }}
+  let extent: ExactSceneScrollExtent? = view.snapshot?.row(id, .scrollextent)
+  return extent?.report_axis
+}}"#
+            );
+        }
         out.push_str(include_str!("../../../swift/RouteFit.swift"));
         let _ = writeln!(
             out,
