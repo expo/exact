@@ -1,26 +1,40 @@
-// Labels and editors draw each line on the box that CSS gives its fonts. Arial has a line gap.
-struct MacInlineRuns: Hashable {
-  struct Run: Hashable {
-    let text: String
-    let font: NSFont
+// The drawing fixture supplies each run's font and the scene rows read by MacInlineRuns.
+typealias MacAtoms = Void
+typealias MacJoinedText = String
+let macosHasLinks = false
+enum SceneFlag { static let pressable: UInt32 = 1 }
+enum Role { case text, link }
+struct RunRoom: Hashable {}
+struct MacRunPill: Hashable { static var none: Self { Self() } }
+enum MacPillRun { static let key = NSAttributedString.Key("pill") }
+func macRunPill(_: Snapshot, _: UInt32, in outer: MacRunPill) -> MacRunPill { outer }
+func macPillRun(_: MacRunPill, _: NSFont) -> Any? { nil }
+func readRoom(_: Snapshot, _: UInt32) -> RunRoom { RunRoom() }
+func textLanguage(_: Snapshot, _: UInt32) -> TextLanguage { TextLanguage() }
+func macMarkdownRuns(_: SessionView, _: Snapshot, _: UInt32, _: String, _: inout MacUpdateFonts)
+  -> [MacMarkdownSpan]
+{ [] }
+func snapshotTextStyleExtra(_ row: ExactSceneTextStyle) -> ExactSceneTextStyle { row }
+struct MacUpdateFonts {
+  func textFont(
+    _: SessionView, _ scene: Snapshot, _ id: UInt32, _: ExactSceneTextStyle?,
+    _: ExactSceneTextStyle?
+  ) -> NSFont { scene.runs[Int(id) - 1].font }
+}
+extension Snapshot {
+  func children(_ id: UInt32) -> [UInt32] { id == 0 ? runs.indices.map { UInt32($0 + 1) } : [] }
+  func displayNone(_: UInt32) -> Bool { false }
+  func role(_: UInt32) -> Role { .text }
+  func parent(_: UInt32) -> Int64 { 0 }
+  func text(_ id: UInt32) -> String { runs[Int(id) - 1].text }
+  func row(_ id: UInt32, _: SceneTable) -> ExactSceneTextStyle? {
+    ExactSceneTextStyle(decoration: raw?.pointee.node == id ? 3 : 0)
   }
-  var runs: [Run] = []
-  var joined: String? { runs.isEmpty ? nil : runs.map(\.text).joined() }
-  var hasPills: Bool { false }
-  func attributed(_ style: NSMutableParagraphStyle, _ color: Any, _ dark: Bool)
-    -> NSAttributedString?
-  {
-    let text = NSMutableAttributedString()
-    for run in runs {
-      text.append(
-        NSAttributedString(
-          string: run.text,
-          attributes: [.font: run.font, .paragraphStyle: style, .foregroundColor: color]))
-    }
-    return text
-  }
+  func row(_: UInt32, _: SceneTable) -> ExactSceneTextColour? { nil }
+  func textInk(_: UInt32) -> (UInt32, UInt32)? { nil }
 }
 
+// Labels and editors draw each line on the box that CSS gives its fonts. Arial has a line gap.
 private func face(_ family: UInt32, _ size: CGFloat) -> NSFont {
   family == 8 ? NSFont(name: "ArialMT", size: size)! : .systemFont(ofSize: size)
 }
@@ -68,13 +82,16 @@ private func box(_ fonts: [NSFont]) -> (above: CGFloat, below: CGFloat) {
     }
     let view = SceneTextView(frame: NSRect(x: 0, y: 0, width: 200, height: 400))
     view.wantsLayer = true
+    let scene = Snapshot()
+    scene.runs = runs.map { ($0.text, face($0.family, $0.size)) }
+    var fonts = MacUpdateFonts()
     view.configure(
       text: runs[0].text, font: face(runs[0].family, runs[0].size), lightInk: 0, darkInk: 0,
       hasInk: false, alignment: .left, decoration: 0, spacing: 0, lineHeight: lineHeight,
       clamp: 0, ellipsis: false, whitespace: 3,
       runs: runs.count == 1
         ? MacInlineRuns()
-        : MacInlineRuns(runs: runs.map { .init(text: $0.text, font: face($0.family, $0.size)) }))
+        : MacInlineRuns(SessionView(), scene, 0, "", &fonts))
     let label = view.label!
     let origins = view.textLines(label, view.readerText(label)).1
     var (top, expected) = (CGFloat.zero, [CGFloat]())

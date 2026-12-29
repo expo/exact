@@ -410,7 +410,9 @@ extension SessionView {
     defer { clearDepartingLayers() }
     var touched = Set(
       withTextSizeLimits(
-        withLanguages(withImageArrivals(revision.presented, revision), revision), revision))
+        withLanguages(
+          withLineInks(withImageArrivals(revision.presented, revision), revision), revision),
+        revision))
     #if APPEARANCE
       for id in raisedNodes(self, revision, revision.raising) + movedChildren {
         let view = views[id]
@@ -1093,3 +1095,4 @@ private func withLanguages<T>(_ nodes: T, _: some SceneRevision) -> T { nodes }
 ) {}
 
 @inline(__always) private func withImageArrivals<T>(_ nodes: [UInt32], _: T) -> [UInt32] { nodes }
+@inline(__always) private func withLineInks<T>(_ nodes: T, _: some SceneRevision) -> T { nodes }
