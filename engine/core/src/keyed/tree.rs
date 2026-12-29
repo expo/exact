@@ -805,6 +805,7 @@ pub fn reconcile_with<V: Clone>(
     text: fn(&V) -> &str,
     same: Same<V>,
     publish: impl Fn(Field, &mut Turn<'_>, SlotId, Option<&V>) -> Result<(), CoreFault> + Copy,
+    literals: Option<StyleOf<V>>,
     owned: impl FnMut(&str, SlotId) -> bool,
 ) -> Result<(), CoreFault> {
     descend(
@@ -817,7 +818,7 @@ pub fn reconcile_with<V: Clone>(
         same,
         publish,
         Some(owned),
-        None,
+        literals,
         siblings.map_or(&[], Siblings::refreshed),
     )
 }
