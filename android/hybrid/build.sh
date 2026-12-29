@@ -555,6 +555,7 @@ for option in \
     "$has_event_facts:--cfg exact_event_facts" \
     "$has_focus_pairs:--cfg exact_focus_pairs" \
     "$has_list_reveals:--cfg exact_list_reveals" \
+    "$has_list_strip:--cfg exact_list_strip" \
     "$has_forget:--cfg exact_forget" \
     "$has_reveal_results:--cfg exact_reveal_results" \
     "$has_scroll_metrics:--cfg exact_scroll_metrics" \

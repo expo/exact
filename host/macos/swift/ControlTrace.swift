@@ -97,7 +97,7 @@ final class MacControlTrace {
     let (row, step) = (picture.bytesPerRow, picture.bitsPerPixel / 8)
     var gray = Data(count: width * height)
     guard let source = picture.bitmapData else { return gray }
-    gray.withUnsafeMutableBytes { out in
+    gray.withUnsafeMutableBytes { (out: UnsafeMutableRawBufferPointer) in
       for y in 0..<height {
         for x in 0..<width {
           let pixel = source + y * row + x * step

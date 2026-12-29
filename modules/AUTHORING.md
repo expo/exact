@@ -159,6 +159,7 @@ key a sentence in `apple.permissions` explaining how the app uses the data.
 | [`documents`](#edit-documents-in-place-on-android) | Android, iOS, macOS | `storage.documents` | None |
 | `gallery` | iOS, Android | `device.photos-add` | `NSPhotoLibraryAddUsageDescription` |
 | [`gamepad`](https://exact.expo.dev/docs/learn/interactions#press-a-button-with-a-game-controller) | Standalone iOS, macOS, web | None | None |
+| [`global-pointer`](#record-clicks-in-other-apps) | Standalone macOS | `device.global-pointer` | None |
 | [`global-shortcuts`](https://exact.expo.dev/docs/platforms/windows#hear-a-shortcut-in-any-program) | Windows | `device.global-shortcuts` | None |
 | [`live-text`](#select-text-in-a-photo) | iOS 16+, macOS 13+ | None for app files | None |
 | [`maps`](#draw-routes-and-areas-on-the-web) | web | None | None |
@@ -324,6 +325,63 @@ the selection. Both `selectionLength` and the limit of 32 on `prefix` count
 UTF-16 code units. The prefix ends where the selection starts and drops
 a split surrogate at either edge. Secure or unverifiable fields give no
 context. Avoid logging or saving the prefix.
+
+### Record clicks in other apps
+
+On macOS, run `exact module install global-pointer` and add
+`"device.global-pointer"` to `grants` in `app.json`. No system permission
+prompt is needed. This recorder counts one step per press, even when its
+window is hidden. Clicks in the recorder itself, including Stop, stay out.
+
+```contract
+use GlobalPointerEvent, presses, startListening, stopListening from "local/global-pointer"
+
+component App:
+  state recording = false
+  state steps = 0
+  mutation started as shape bool then listen
+  mutation stopped as shape bool
+  resource edge = presses() when recording as shape GlobalPointerEvent else empty()
+  action start:
+    send started = startListening()
+  action listen:
+    recording = started ?? false
+  task step when current(edge) && edge.kind == "down" key=`${edge.time}-${edge.button}`:
+    change(count)
+  action count:
+    steps = steps + 1
+  action stop:
+    recording = false
+    send stopped = stopListening()
+  view:
+    column:
+      button "Record" press=start testId="record" disabled=(recording || pending(started) || pending(stopped))
+      button "Stop" press=stop testId="stop" disabled=!recording
+      text `Steps: ${steps}`
+      if failed(edge):
+        text "Recording interrupted. Stop and try again."
+```
+
+The task key includes the button because two buttons can go down at
+the same time.
+
+Call `startListening()` from a button, menu item or shortcut. A timer
+cannot start recording. The monitor runs only while the session has a
+reader. Closing the last read ends the recording. Reopening it takes a
+fresh start. You can call `stopListening()` even without a press.
+
+Each `edge` has a `kind` of `"down"` or `"up"`. Read `screenX` and `screenY`
+in points from the top left of the primary display, as in
+`local/desktop-window`. The `button` is 0 for left, 1 for middle and 2
+for right. The flags are `shiftKey`, `ctrlKey`, `altKey` (Option) and
+`metaKey` (Command). The event's `time` is Unix milliseconds, on the
+same clock as `exactTime()`'s `epochAtZero` plus `performanceNow()`.
+
+The monitor cannot change or consume a click. It receives no movement,
+scrolls or keystrokes. Each reader can queue 64 events. If another
+arrives while the queue is full, the monitor stops serving that reader
+immediately. The reader gets its queued events in order and then fails.
+Check `failed(edge)` before saving a recording.
 
 ### Schedule short sounds
 
@@ -2940,7 +2998,7 @@ Select an Xcode whose `xcrun swift build --help` lists `swiftbuild` under
 you build for, and embeds it if the framework is dynamic. That slice must hold
 a `.framework`. A dynamic one must also meet the requirements above.
 
-The product that [`host.ios.widgetBundle`](../contract/reference/APP-JSON.md#your-own-widgetkit-extension)
+The product that [`host.ios.widgetBundle`](https://github.com/expo/exact/blob/main/contract/reference/APP-JSON.md#your-own-widgetkit-extension)
 names cannot use a binary target, even through a dependency. Give the widget
 a product without one.
 
@@ -3431,7 +3489,7 @@ and the entry to add. Native code runs with every permission of the app.
 An app with native code from a library or a
 [Rust provider](#write-a-provider-in-rust) runs on 64-bit Arm only. The build
 refuses that code when it builds for `armeabi-v7a`. Leave out
-[`host.android.abis`](../contract/reference/APP-JSON.md#identity-and-install),
+[`host.android.abis`](https://github.com/expo/exact/blob/main/contract/reference/APP-JSON.md#identity-and-install),
 or set it to the default, `["arm64-v8a"]`.
 
 The builder skips a library's files for other processors, and `prefab/`,

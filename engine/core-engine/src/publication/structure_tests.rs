@@ -38,9 +38,8 @@ fn structural_rows_do_not_reserve_side_tables_per_node() {
     );
 }
 
-#[cfg(exact_native)]
 #[test]
-fn structural_rows_keep_their_storage_through_native_publication() {
+fn structural_rows_keep_their_storage_through_publication() {
     let mut built = Built::default();
     let fresh = built.fresh_rows.get_or_insert_with(Box::default);
     fresh.texts.insert(2, (Default::default(), "Inbox".into()));
@@ -49,12 +48,12 @@ fn structural_rows_keep_their_storage_through_native_publication() {
         .rows
         .labels
         .insert(1, (Default::default(), "Unread".into()));
-    let (_, rows, _) = built.native_change();
+    let (_, rows, _) = built.build_delta_parts();
     assert_eq!(rows.labels[&1].1, "Unread");
     assert_eq!(rows.texts[&2].1.as_ptr(), address, "copied the new text");
     let copy = rows.clone();
     assert_ne!(copy.texts[&2].1.as_ptr(), address);
-    built.retain_native_rows(rows);
+    built.retain_rows(rows);
     assert_eq!(built.rows.texts[&2].1.as_ptr(), address);
 }
 

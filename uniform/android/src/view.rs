@@ -831,6 +831,7 @@ impl View {
             let part = Part {
                 top: (node != PAGE).then_some(node),
                 apart: &others.collect::<Vec<_>>(),
+                ..Part::default()
             };
             match exact_painted::read_part(&self.scene, part) {
                 Ok(read) => surface.read = Some(read),

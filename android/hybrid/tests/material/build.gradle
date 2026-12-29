@@ -41,6 +41,10 @@ def host = tasks.register('hostSources', Sync) {
 // OpticalSizesTest needs a font with optical sizes where a build puts an app's own.
 def fonts = tasks.register('fonts', Sync) {
     from("$repo/uniform/text/fonts/InterVariable.ttf") { into 'app_assets' }
+    from("$repo/fonts/exeter") {
+        include 'Exeter-Regular.ttf', 'Exeter-Italic.ttf'
+        into 'app_assets'
+    }
     from('fonts')
     into layout.buildDirectory.dir('fonts')
 }
