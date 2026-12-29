@@ -23,23 +23,29 @@ extension ExactMacAppDelegate {
     until("rotor") { !list.accessibilityCustomRotors().isEmpty }
     let rotor = list.accessibilityCustomRotors()[0]
     precondition(rotor.label == "Missed answers")
+    func element(_ name: String) -> NSAccessibilityElementProtocol {
+      NSAccessibility.unignoredDescendant(of: macFocusTargetView(view(name)))
+        as! NSAccessibilityElementProtocol
+    }
     func search(_ from: String?, _ next: Bool = true) -> AnyObject? {
       let query = NSAccessibilityCustomRotor.SearchParameters()
       query.searchDirection = next ? .next : .previous
-      if let from { query.currentItem = .init(targetElement: view(from)) }
+      if let from { query.currentItem = .init(targetElement: element(from)) }
       return rotor.itemSearchDelegate?.rotor(rotor, resultFor: query)?.targetElement
     }
-    precondition(search(nil) === view("A"))
-    precondition(search(nil, false) === view("C"))
-    precondition(search("A") === view("B"))
-    precondition(search("B") === view("C"))
-    precondition(search("C", false) === view("B"))
+    precondition(search(nil) === element("A"))
+    precondition(search(nil, false) === element("C"))
+    precondition(search("A") === element("B"))
+    precondition(search("B") === element("C"))
+    precondition(search("C", false) === element("B"))
     precondition(search("A", false) == nil)
     precondition(view("update").accessibilityPerformPress())
-    until("new order") { search("A") === view("C") }
-    precondition(search("C", false) === view("A"))
+    until("new order") { search("A") === element("C") }
+    precondition(search("C", false) === element("A"))
     precondition(search("C") == nil)
-    for key in ["A", "B", "C", "D"] { precondition(view(key).accessibilityRole() == .button) }
+    for key in ["A", "B", "C", "D"] {
+      precondition((element(key) as? NSAccessibilityProtocol)?.accessibilityRole() == .button)
+    }
     precondition(view("count").accessibilityValue() as? String == "Presses 0")
     precondition(view("hold").accessibilityPerformPress())
     until("inert list") { list.accessibilityCustomRotors().isEmpty }

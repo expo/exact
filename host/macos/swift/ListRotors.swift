@@ -7,7 +7,8 @@ private final class ListRotor: NSAccessibilityCustomRotor {
   init(_ scroll: SceneScrollView, _ generation: UInt32, _ name: String) {
     list = scroll.nodeId
     self.generation = generation
-    super.init(label: name, itemSearchDelegate: scroll)
+    super.init(rotorType: .custom, itemSearchDelegate: scroll)
+    label = name
   }
 }
 
@@ -43,13 +44,20 @@ extension SceneScrollView: NSAccessibilityCustomRotorItemSearchDelegate {
       return NSAccessibility.unignoredChildren(from: [view])
     }
     let start = query.currentItem?.targetElement
+    let control = start as? NSView ?? (start as? NSCell)?.controlView
     let rows = scene.children(nodeId)
     var result: NSAccessibilityCustomRotor.ItemResult?
     // Search back toward the current row so an outside start enters at the nearest end.
     for offset in rows.indices {
       let row = rows[query.searchDirection == .next ? rows.count - 1 - offset : offset]
       let name = listRotorName(scene, row)
-      if start == nil && name != rotor.label { continue }
+      // A cell belongs to its control. Skip accessibility traversal of unrelated rows.
+      if let control, let view = host.views[row] {
+        if control.isDescendant(of: view) { break }
+        if name != rotor.label { continue }
+      } else if start == nil && name != rotor.label {
+        continue
+      }
       let stops = elements(row)
       if stops.contains(where: { $0 as AnyObject === start }) { break }
       guard name == rotor.label, let first = stops.first as? NSAccessibilityElementProtocol
