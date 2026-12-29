@@ -1926,6 +1926,7 @@ dependencies = [
  "exact-scene-images",
  "exact-schema",
  "exact-session-host",
+ "exact-svg-file",
  "exact-toolchain",
  "exact-toolchain-api",
  "exact-vector",

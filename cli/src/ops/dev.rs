@@ -98,7 +98,10 @@ pub fn run(request: &Request) -> Outcome {
         let first = server.rebuild();
         eprintln!("exact dev: serving {}", server.url());
         if lan {
-            eprintln!("exact dev: replace 127.0.0.1 with this computer's LAN IPv4 address");
+            eprintln!(
+                "exact dev: on the LAN, use http://<this computer's IPv4 address>:{}/",
+                server.port()
+            );
         }
         report_build(inputs, first);
         Ok(server)
@@ -138,7 +141,7 @@ pub fn run(request: &Request) -> Outcome {
     let mut macos = MacosRunner::new(app.clone());
     macos.preview = preview.map(str::to_owned);
     if let (Some("web"), Some(s)) = (host, server.as_ref()) {
-        open_browser(&s.url());
+        open_browser(s.url());
     }
     let launch = match host {
         Some("ios") => {
@@ -181,7 +184,7 @@ pub fn run(request: &Request) -> Outcome {
                         if let Some(s) = server.as_ref() {
                             let url = s.url();
                             eprintln!("exact dev: opening {url}");
-                            open_browser(&url);
+                            open_browser(url);
                         }
                     }
                     b'r' => manual = true,
@@ -249,7 +252,7 @@ pub fn run(request: &Request) -> Outcome {
     ios.stop_logs();
     macos.stop();
     drop(term);
-    let url = server.as_ref().map(DevServer::url);
+    let url = server.as_ref().map(|s| s.url().to_owned());
     let rebuilds = server
         .as_ref()
         .map_or(macos.generation + ios.generation, DevServer::rebuilds);

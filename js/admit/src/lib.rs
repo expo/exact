@@ -97,12 +97,17 @@ impl<'a> Bundle<'a> {
         }
     }
 
-    /// Only for a bytecode-only producer that binds the stateless profile.
-    /// Incomplete segments never establish a new member or property site.
     pub fn confined_stateless(src: &'a str) -> Result<Self, &'static str> {
-        let locals = locals::analyze(src, locals::Scope::Confined);
+        Self::confined_native(src, false)
+    }
+
+    /// Only for a bytecode-only producer that binds the corresponding profile.
+    /// Incomplete segments never establish a new member or property site.
+    pub fn confined_native(src: &'a str, actor: bool) -> Result<Self, &'static str> {
+        let mut locals = locals::analyze(src, locals::Scope::Confined);
+        locals.actor = actor;
         if !locals.parsed {
-            return Err("Expected a complete JavaScript module for stateless Ibex.");
+            return Err("Expected a complete JavaScript module for confined Ibex.");
         }
         Ok(Self {
             src,
@@ -833,7 +838,15 @@ fn inspect(
             };
             let crypto_call =
                 possible_call && bundle.locals().crypto_calls.contains(&(base + tok.start));
-            if !crypto_call && !is_host_global(name_str) {
+            // A package may keep an unused HTTP fallback in a method. The actor
+            // has no global fetch. Trap only a proven read of the unbound name.
+            let actor_fetch = name_str == "fetch"
+                && origin == ModuleOrigin::NodeModules
+                && bundle
+                    .locals
+                    .get()
+                    .is_some_and(|p| p.actor && p.function_reads.contains(&(base + tok.start)));
+            if !crypto_call && !actor_fetch && !is_host_global(name_str) {
                 i += 1;
                 continue;
             }
@@ -1074,11 +1087,12 @@ fn inspect(
                 continue;
             }
 
-            if (is_foreign_global(name_str)
-                && !bundle
-                    .locals()
-                    .names
-                    .contains(&(base + tok.start, base + tok.end)))
+            if actor_fetch
+                || (is_foreign_global(name_str)
+                    && !bundle
+                        .locals()
+                        .names
+                        .contains(&(base + tok.start, base + tok.end)))
                 || is_nondeterministic_global(name_str)
             {
                 let bare_assign_lhs = is_assignment_target(&tokens, i, i + 1);

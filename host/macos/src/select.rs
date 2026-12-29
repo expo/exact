@@ -260,6 +260,7 @@ selection_flags! {
         selection_events: true,
         scroll_drags: true [input] from exact_core_plan::scroll_drags(plan),
         snap_changes: true [input] from exact_core_plan::snap_changes(plan),
+        load_sizes: true [input] from exact_core_plan::load_sizes(plan),
         mac_paragraph_menus: true,
         composition: true [shown] from handles(plan, &[Compositionstart, Compositionend]),
         mac_file_drops: true [shown] derived(base.file_drops),
@@ -369,6 +370,7 @@ selection_flags! {
         switch_control: true from exact_core_plan::needs_switch(plan),
         system_spacing: true from exact_core_plan::needs_system_spacing(plan),
         localized: false from selection::reads_region(plan),
+        screen_turn: true from plan.resources.iter().any(|row| exact_core_plan::reads_orientation(plan, &row)),
         wall_clock: true from plan.locale.is_some() || selection::reads_wall_clock(plan),
         bundle_version: true from exact_core_plan::host_facts::reads_bundle_version(plan),
         restart_session: true [input, standard_library] from exact_core_link::plan_restarts_session(plan),
@@ -441,7 +443,7 @@ selection_flags! {
         contrast: true from selection::reads_resource(plan, "exactViewport", &["prefersContrast"]),
         color_differentiation: true from selection::reads_resource(plan, "exactViewport", &["differentiateWithoutColor"]),
         show_borders: true from selection::reads_resource(plan, "exactViewport", &["showBorders"]),
-        system_scheme: true derived(base.screen_reader || base.fullscreen || base.color_scheme
+        system_scheme: true derived(base.archive_plan.screen_turn || base.screen_reader || base.fullscreen || base.color_scheme
             || base.reduced_motion || base.reduced_transparency || base.contrast
             || base.color_differentiation || base.show_borders || !config.window.traffic_lights),
         default_focus: true from exact_core_plan::default_focus(plan),
@@ -647,8 +649,8 @@ selection_flags! {
             exact_core_plan::button(plan, &node) && exact_core_plan::node_bindings(plan, &node)
                 .any(|b| b.written && b.is_style(StyleId::ControlCornerStyle)))),
         button_accent: true derived(base.button_face && uses_button(plan, "push-accent")),
-        button_tint: true derived(base.button_face
-            && (uses_button(plan, "push-accent") || uses_button(plan, "glass-accent"))
+        button_tint: true derived((base.markdown_editor || base.button_face
+            && (uses_button(plan, "push-accent") || uses_button(plan, "glass-accent")))
             && (exact_core_link::plan_uses_accent_color(plan) || exact_core_link::app_accent(plan).is_some())),
         box_shadow: true [hint] from exact_core_link::plan_uses_box_shadow(plan),
         gradient: true from exact_core_link::plan_uses_gradient(plan),

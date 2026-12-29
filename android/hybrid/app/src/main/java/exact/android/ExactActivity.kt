@@ -350,9 +350,13 @@ open class ExactActivity : SourcePictureActivity() {
             }
         }
         if (SHARED_ELEMENTS) scene.shared.view = canvasView
-        if (EXIT_MOTION) {
-            scene.exits.view = canvasView
-            scene.exits.sheet = { if (::dialogHost.isInitialized) dialogHost.sheetCanvasFor(it) else null }
+        if (EXIT_MOTION || MOTION_RESULTS) {
+            val sheet = { node: SceneNode -> if (::dialogHost.isInitialized) dialogHost.sheetCanvasFor(node) else null }
+            if (EXIT_MOTION) {
+                scene.exits.view = canvasView
+                scene.exits.sheet = sheet
+            }
+            if (MOTION_RESULTS) scene.motionResults = MotionResults(scene, canvasView, sheet)
         }
         scene.layoutMotion.onFrame {
             canvasView.layoutFrame()
@@ -1166,6 +1170,7 @@ open class ExactActivity : SourcePictureActivity() {
                             }
                         },
                         finishAndAcknowledge = {
+                            if (MOTION_RESULTS) scene.motionResults?.settle()
                             if (CANVAS_CAPTURE) finishCaptures(true)
                             if (WINDOW_REQUESTS) applyCapture(capture)
                             if (!isPosOnly && ExactPredictiveBack.ENABLED) {

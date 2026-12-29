@@ -645,6 +645,8 @@ impl Program {
             ("setSelectionRange", 3 | 4) if C::FORMS => false,
             ("copyText", 1) if writer => false,
             #[cfg(feature = "outside")]
+            ("showFile", 2) if C::OUTSIDE && C::FILE_VIEWER => false,
+            #[cfg(feature = "outside")]
             ("openURL" | "setScheme", 1) | ("blur", 0) if C::OUTSIDE => false,
             #[cfg(feature = "player")]
             ("fastSeek", 2) if C::MEDIA_SEEK && C::MEDIA_TIME => false,
@@ -1154,3 +1156,6 @@ impl<C: Sources> Display<C> {
         self.dispatch(input, show)
     }
 }
+
+#[cfg(all(feature = "outside", any(windows, test)))]
+mod shown_file;

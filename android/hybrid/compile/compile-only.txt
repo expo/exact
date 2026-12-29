@@ -79,6 +79,7 @@ MarkdownFieldStubKt.class
 MaterialBackdropStubKt.class
 MediaSeekStubKt.class
 MotionPreferenceStubKt.class
+MotionResultsStubKt.class
 MotionTransactionStubKt.class
 NodeViewsStubKt.class
 OffsetWakeStubKt.class

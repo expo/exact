@@ -9,6 +9,7 @@ use oxc_ast_visit::{walk, Visit};
 use oxc_parser::Parser;
 use oxc_span::SourceType;
 use serde_json::Value;
+use sha2::{Digest, Sha256};
 use std::borrow::Cow;
 use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
@@ -16,10 +17,87 @@ use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 
+const MAX_STAGE_CACHE_ENTRIES: usize = 2_048;
+
+/// Keep the latest scan per file. A symlink can change the parser language
+/// without changing the canonical path or the source bytes.
+#[derive(Default)]
+pub(super) struct StageCache {
+    modules: HashMap<PathBuf, CachedModule>,
+    #[cfg(test)]
+    hits: usize,
+    #[cfg(test)]
+    misses: usize,
+}
+
+struct CachedModule {
+    ty: SourceType,
+    raw: [u8; 32],
+    cleaned: [u8; 32],
+    refs: ModuleRefs,
+}
+
+impl StageCache {
+    fn scan(
+        &mut self,
+        arena: &mut Allocator,
+        path: PathBuf,
+        text: &mut String,
+        ty: SourceType,
+    ) -> Result<([u8; 32], ModuleRefs), BuildError> {
+        let raw: [u8; 32] = Sha256::digest(text.as_bytes()).into();
+        if let Some(hit) = self
+            .modules
+            .get(&path)
+            .filter(|m| m.ty == ty && m.raw == raw)
+        {
+            #[cfg(test)]
+            {
+                self.hits += 1;
+            }
+            hit.refs.strip_maps(text);
+            return Ok((hit.cleaned, hit.refs.clone()));
+        }
+        #[cfg(test)]
+        {
+            self.misses += 1;
+        }
+        arena.reset();
+        let refs = scan_module(arena, text, ty)?;
+        let cleaned = if refs.map_markers.is_empty() {
+            raw
+        } else {
+            Sha256::digest(text.as_bytes()).into()
+        };
+        if self.modules.len() >= MAX_STAGE_CACHE_ENTRIES && !self.modules.contains_key(&path) {
+            self.modules.clear();
+        }
+        self.modules.insert(
+            path,
+            CachedModule {
+                ty,
+                raw,
+                cleaned,
+                refs: refs.clone(),
+            },
+        );
+        Ok((cleaned, refs))
+    }
+}
+
+#[cfg(test)]
+impl StageCache {
+    pub(super) fn stats(&self) -> (usize, usize) {
+        (self.hits, self.misses)
+    }
+}
+
 #[derive(Debug)]
 pub(super) struct Snapshot {
     dir: tempfile::TempDir,
     pub(super) work: CheckerWork,
+    /// SHA-256 of each private staged copy (populated when `stage_cached` is passed a cache).
+    pub(super) digests: BTreeMap<PathBuf, [u8; 32]>,
 }
 
 #[derive(Debug, Default)]
@@ -190,7 +268,31 @@ pub(super) fn stage(
     entry: &str,
     deps: Option<&Path>,
     roots: Option<&mut PackageRoots>,
+    probes: Option<&mut BTreeSet<PathBuf>>,
+) -> Result<Snapshot, BuildError> {
+    stage_inner(app, entry, deps, roots, probes, None)
+}
+
+/// Like [`stage`], reusing content-addressed module scan results across warm
+/// edits and recording each staged file's SHA-256 during staging when `cache`
+/// is `Some` so callers never re-read the staged tree to hash it.
+pub(super) fn stage_cached(
+    app: &Path,
+    entry: &str,
+    roots: Option<&mut PackageRoots>,
+    probes: Option<&mut BTreeSet<PathBuf>>,
+    cache: Option<&mut StageCache>,
+) -> Result<Snapshot, BuildError> {
+    stage_inner(app, entry, None, roots, probes, cache)
+}
+
+fn stage_inner(
+    app: &Path,
+    entry: &str,
+    deps: Option<&Path>,
+    roots: Option<&mut PackageRoots>,
     mut probes: Option<&mut BTreeSet<PathBuf>>,
+    cache: Option<&mut StageCache>,
 ) -> Result<Snapshot, BuildError> {
     let stage = tempfile::tempdir()?;
     let app = app.canonicalize()?;
@@ -199,6 +301,7 @@ pub(super) fn stage(
         .transpose()?;
 
     let mounts = SourceMounts::load(&app, probes.as_deref_mut())?;
+    let digests = cache.is_some().then(BTreeMap::new);
     let mut stager = Stager {
         app,
         dep_root,
@@ -216,6 +319,8 @@ pub(super) fn stage(
         probes,
         arena: Allocator::default(),
         probe_buf: PathBuf::new(),
+        cache,
+        digests,
     };
 
     let entry_rel = normalize_relative(Path::new(entry))
@@ -235,11 +340,18 @@ pub(super) fn stage(
             paths
                 .extend(exact_module_schema::local::inputs(&stager.app, id).map_err(bundle_error)?);
         }
-        crate::local::stage(&stager.app, &stager.stage, id, *runtime)?;
+        crate::local::stage(
+            &stager.app,
+            &stager.stage,
+            id,
+            *runtime,
+            stager.digests.as_mut(),
+        )?;
     }
     Ok(Snapshot {
         dir: stage,
         work: stager.work,
+        digests: stager.digests.unwrap_or_default(),
     })
 }
 
@@ -257,6 +369,8 @@ struct Stager<'a> {
     probes: Option<&'a mut BTreeSet<PathBuf>>,
     arena: Allocator,
     probe_buf: PathBuf,
+    cache: Option<&'a mut StageCache>,
+    digests: Option<BTreeMap<PathBuf, [u8; 32]>>,
 }
 
 impl Stager<'_> {
@@ -403,13 +517,26 @@ impl Stager<'_> {
             fs::create_dir_all(parent)?;
         }
         if let Ok(source_type) = SourceType::from_path(&dest) {
-            let text = fs::read_to_string(&canonical)?;
-            self.arena.reset();
-            let (cleaned, refs) = scan_module(&self.arena, text, source_type)?;
-            fs::write(&dest, &cleaned)?;
-            self.work.account(cleaned.len());
+            let mut text = fs::read_to_string(&canonical)?;
+            let refs = if let (Some(cache), Some(digests)) = (&mut self.cache, &mut self.digests) {
+                let (hash, refs) =
+                    cache.scan(&mut self.arena, canonical, &mut text, source_type)?;
+                digests.insert(rel.to_path_buf(), hash);
+                refs
+            } else {
+                self.arena.reset();
+                scan_module(&self.arena, &mut text, source_type)?
+            };
+            fs::write(&dest, &text)?;
+            self.work.account(text.len());
             self.work.expands_types |= refs.expands_types;
             Ok(Some(refs))
+        } else if let Some(digests) = &mut self.digests {
+            let bytes = fs::read(&canonical)?;
+            fs::write(&dest, &bytes)?;
+            self.work.bytes = self.work.bytes.saturating_add(bytes.len() as u64);
+            digests.insert(rel.to_path_buf(), Sha256::digest(&bytes).into());
+            Ok(None)
         } else {
             let copied = fs::copy(&canonical, &dest)?;
             self.work.bytes = self.work.bytes.saturating_add(copied);
@@ -1019,8 +1146,9 @@ fn collect_types_versions_targets(types_versions: &Value, subpath: Option<&str>)
     out
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct ModuleRefs {
+    map_markers: Vec<usize>,
     expands_types: bool,
     env_reads: BTreeSet<String>,
     storage: bool,
@@ -1145,33 +1273,34 @@ impl<'a> Visit<'a> for ModuleRefs {
 }
 
 pub(super) fn strip_map_directives(text: &str) -> Result<String, BuildError> {
-    scan_module(&Allocator::default(), text.to_owned(), SourceType::mjs()).map(|(clean, _)| clean)
+    let mut text = text.to_owned();
+    scan_module(&Allocator::default(), &mut text, SourceType::mjs())?;
+    Ok(text)
 }
 
 fn scan_module(
     arena: &Allocator,
-    mut text: String,
+    text: &mut String,
     ty: SourceType,
-) -> Result<(String, ModuleRefs), BuildError> {
-    let parsed = Parser::new(arena, &text, ty).parse();
+) -> Result<ModuleRefs, BuildError> {
+    let parsed = Parser::new(arena, text, ty).parse();
     let strip_map = text.contains("sourceMappingURL");
     if strip_map && !parsed.diagnostics.is_empty() {
         return Err(bundle_error(
             "cannot identify source map comments in invalid module syntax",
         ));
     }
-    let mut markers = Vec::new();
     let mut refs = ModuleRefs::default();
     refs.visit_program(&parsed.program);
     for comment in &parsed.program.comments {
         let span = comment.content_span();
-        let content = span.source_text(&text).trim_start();
+        let content = span.source_text(text).trim_start();
         if strip_map
             && content
                 .strip_prefix(['#', '@'])
                 .is_some_and(|s| s.trim_start().starts_with("sourceMappingURL"))
         {
-            markers.push(span.end as usize - content.len());
+            refs.map_markers.push(span.end as usize - content.len());
         }
         let Some(rest) = content.strip_prefix('/') else {
             continue;
@@ -1187,11 +1316,17 @@ fn scan_module(
             refs.reference_types.push(types.to_owned());
         }
     }
-    // Erasing one comment marker preserves offsets and all other references.
-    for at in markers {
-        text.replace_range(at..at + 1, " ");
+    refs.strip_maps(text);
+    Ok(refs)
+}
+
+impl ModuleRefs {
+    fn strip_maps(&self, text: &mut String) {
+        // Erasing one comment marker preserves offsets and all other references.
+        for &at in &self.map_markers {
+            text.replace_range(at..at + 1, " ");
+        }
     }
-    Ok((text, refs))
 }
 
 fn extract_xml_attr<'a>(tag: &'a str, attr: &str) -> Option<&'a str> {

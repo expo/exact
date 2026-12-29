@@ -65,6 +65,7 @@ extension SessionView {
   {
     if restartWindow(self, commands) { return true }
     var sharing = shareCommands(self)
+    var previews = previewCommands(self)
     var explicit = false
     var start = commands.startIndex
     let unsettled = unsettledFields(self)
@@ -94,7 +95,8 @@ extension SessionView {
       case 82:
         seekAudio(batch)
         seekVideo(batch)
-      default: sharing.apply(self, kind, argument)
+      default:
+        if !previews.consume(self, kind, argument) { sharing.apply(self, kind, argument) }
       }
       start = index + 1
     }
@@ -109,6 +111,12 @@ extension SessionView {
 @inline(__always) private func applySurfaceCommand(_: some UIView, _: UInt32, _: UInt32) {}
 
 @inline(__always) private func flashIndicators<T>(_: T, _: UInt32) {}
+
+private struct NoFilePreviews {
+  @inline(__always) func consume(_: SessionView, _: UInt32, _: UInt32) -> Bool { false }
+}
+
+@inline(__always) private func previewCommands<T: UIView>(_: T) -> NoFilePreviews { .init() }
 
 private struct NoShareCommands {
   @inline(__always) func apply(_: SessionView, _: UInt32, _: UInt32) {}

@@ -1,9 +1,11 @@
 #if canImport(UIKit)
   import UIKit
+  typealias MarkdownView = UIView
   typealias MarkdownFont = UIFont
   typealias MarkdownColor = UIColor
 #else
   import AppKit
+  typealias MarkdownView = NSView
   typealias MarkdownFont = NSFont
   typealias MarkdownColor = NSColor
 #endif
@@ -21,6 +23,7 @@ struct MarkdownStyle: Sendable {
   let hidden: [[Int]]
   let tasks: [MarkdownTask]
   let taskSyntax: IndexSet
+  let markers: [MarkdownMarker]
   let rules: [NSRange]
   let code: [NSRange]
 
@@ -52,6 +55,27 @@ struct MarkdownStyle: Sendable {
       let end = p[1] < length ? p[1] + 1 : p[1]
       return p[0] < end ? NSRange(p[0]..<end) : nil
     }
+    var markers: [MarkdownMarker] = []
+    for row in replaced where row.count == 4 && row[2] as? Int == 0 {
+      if let start = row[0] as? Int, let end = row[1] as? Int, start < end, valid(start, end) {
+        markers.append(MarkdownMarker(range: NSRange(start..<end), quote: false))
+      }
+    }
+    // The styler merges adjacent hidden delimiters. Reserve just the quote sign,
+    // even when a heading or emphasis opener follows it without a space.
+    let text = source as NSString
+    for pair in hidden where pair[0] < pair[1] && text.character(at: pair[0]) == 0x3E {
+      var start = pair[0]
+      while start > 0 && text.character(at: start - 1) == 0x20 { start -= 1 }
+      guard start == 0 || text.character(at: start - 1) == 0x0A else { continue }
+      for offset in pair[0]..<pair[1] {
+        let unit = text.character(at: offset)
+        if unit == 0x20 || unit == 0x09 { continue }
+        guard unit == 0x3E else { break }
+        markers.append(MarkdownMarker(range: NSRange(location: offset, length: 1), quote: true))
+      }
+    }
+    self.markers = markers
     self.rules = replaced.compactMap { row in
       guard row.count == 4, row[2] as? Int == 3,
         let start = row[0] as? Int, let end = row[1] as? Int, start < end, valid(start, end)
@@ -160,10 +184,14 @@ struct MarkdownStyle: Sendable {
         Self.hiddenAttributes, range: NSRange(location: pair[0], length: pair[1] - pair[0]))
     }
     if live {
+      for marker in markers {
+        storage.addAttributes(
+          [.font: font, .foregroundColor: MarkdownColor.clear], range: marker.range)
+      }
       for task in tasks {
         // Keep the same room when the caret reveals other syntax in this line.
         storage.addAttributes(
-          [.font: font, .foregroundColor: MarkdownColor.clear], range: task.prefix)
+          [.font: font, .foregroundColor: MarkdownColor.clear], range: task.boxRange)
       }
     }
     // Measure the rendered marker, including spacing and any hidden syntax.
@@ -183,5 +211,75 @@ struct MarkdownStyle: Sendable {
         [.foregroundColor: MarkdownColor.clear, .markdownRule: true], range: range)
     }
     storage.endEditing()
+  }
+}
+
+struct MarkdownMarker: Sendable, Equatable {
+  let range: NSRange
+  let quote: Bool
+
+  @MainActor func frame(_ layout: NSTextLayoutManager, _ origin: CGPoint) -> CGRect? {
+    guard let content = layout.textContentManager,
+      let start = content.location(content.documentRange.location, offsetBy: range.location),
+      let end = content.location(start, offsetBy: range.length),
+      let span = NSTextRange(location: start, end: end)
+    else { return nil }
+    var frame: CGRect?
+    // TextKit resolves the neutral prefix against the line's writing direction.
+    layout.enumerateTextSegments(in: span, type: .standard, options: [.rangeNotRequired]) {
+      _, rect, _, _ in
+      guard !rect.isEmpty, !rect.isInfinite else { return false }
+      let width = quote ? 2 : min(rect.width, rect.height / 4)
+      let height = quote ? rect.height : width
+      frame = CGRect(
+        x: origin.x + rect.midX - width / 2, y: origin.y + rect.midY - height / 2,
+        width: width, height: height)
+      return false
+    }
+    return frame
+  }
+}
+
+@MainActor final class MarkdownMarkerView: MarkdownView {
+  #if canImport(UIKit)
+    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool { false }
+  #else
+    private var ink = NSColor.clear { didSet { refreshInk() } }
+
+    override func viewDidChangeEffectiveAppearance() {
+      super.viewDidChangeEffectiveAppearance()
+      refreshInk()
+    }
+
+    private func refreshInk() {
+      effectiveAppearance.performAsCurrentDrawingAppearance {
+        layer?.backgroundColor = ink.cgColor
+      }
+    }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+  #endif
+
+  static func place(
+    _ markers: [MarkdownMarker], in area: MarkdownView, layout: NSTextLayoutManager,
+    origin: CGPoint, color: MarkdownColor
+  ) {
+    var held = area.subviews.compactMap { $0 as? MarkdownMarkerView }[...]
+    for marker in markers {
+      guard let frame = marker.frame(layout, origin) else { continue }
+      let mark = held.popFirst() ?? MarkdownMarkerView(frame: frame)
+      if mark.frame != frame { mark.frame = frame }
+      #if canImport(UIKit)
+        let layer = mark.layer
+        mark.backgroundColor = marker.quote ? .secondaryLabel : color
+      #else
+        mark.wantsLayer = true
+        guard let layer = mark.layer else { continue }
+        mark.ink = marker.quote ? .secondaryLabelColor : color
+      #endif
+      layer.cornerRadius = frame.width / 2
+      if mark.superview == nil { area.addSubview(mark) }
+    }
+    for mark in held { mark.removeFromSuperview() }
   }
 }

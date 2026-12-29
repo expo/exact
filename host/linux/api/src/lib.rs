@@ -541,7 +541,7 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
     #[cfg(feature = "providers")]
     let collection = if let Some(row) = providers::WindowServices::for_app(app, p) {
         row.check(p, app.images.remote())?;
-        row.features.contains(&"origin")
+        row.collection()
     } else {
         collection
     };
@@ -611,7 +611,7 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
         world.descriptor().admit(p)?;
     }
     #[cfg(feature = "providers")]
-    let linked = matches!(app.payload, Some(Payload::Providers(_)));
+    let linked = presenter == Provider::Providers;
     #[cfg(not(feature = "providers"))]
     let linked = false;
     if app.payload.is_some()

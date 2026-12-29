@@ -6,7 +6,7 @@ import java.nio.ByteBuffer
 
 /** No action skips the transitions of its update. */
 internal const val MOTION_TRANSACTION = false
-internal typealias MotionOwner = ShortcutOwner
+internal typealias MotionOwner = MotionResultsOwner
 
 internal inline val SceneState.still get() = false
 internal inline var SceneState.landed: (() -> Unit)?
