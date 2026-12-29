@@ -14,7 +14,7 @@ rate and channel count. A host decodes each declared file once. Use
 
 ## D2. Scheduling
 
-`playSound(src[, at=, gain=, group=, playbackRate=, pan=, loop=])` starts one voice.
+`playSound(src[, at=, gain=, group=, playbackRate=, pan=, loop=, session=])` starts one voice.
 `playSounds(hits)` plays records in list order. Each record has `src`,
 `at`, `gain` and `group` in that order, optionally followed by
 `playbackRate` and then `pan`. Times are milliseconds on the
@@ -129,8 +129,12 @@ the output back from the app that has it: hits that fall due are
 dropped until the interruption ends, the app returns or it plays a new
 sound.
 
-On iOS the first voice activates the category chosen by `audio_session`
-in `app.json`. An `audio` element applies that choice on audible Play,
+On iOS a voice uses the category chosen by `audio_session` in `app.json`
+unless its `playSound` names the literal `session="ambient"`. This voice
+mixes with other apps and follows the silent switch. Skip it if playback
+is in use. The player can return its own idle playback session to ambient
+while the engine is warm. End ambient voices before raising playback for
+an instrument. Other hosts ignore the option. An `audio` element applies that choice on audible Play,
 including Play from the system controls. Without the key it leaves the
 session alone. With `playback` it selects the
 [long-form audio route](https://developer.apple.com/documentation/avfoundation/supporting-airplay-in-your-app)

@@ -271,6 +271,35 @@ struct Render {
       check(
         session.category == .playback && session.categoryOptions.contains(.mixWithOthers),
         "the session follows app.json, not \(session.category.rawValue)")
+      func chime(_ id: UInt64) throws -> Int {
+        let start = left.count
+        player.send([.play(id: id, src: "click.wav", at: clock.now, values: even, ambient: true)])
+        try render(100)
+        return onsets(from: start).count
+      }
+      let first = try chime(60)
+      check(first == 1 && session.category == .ambient, "an idle player mixes the chime")
+      player.send([.play(id: 61, src: "loop.wav", at: clock.now, values: even, looped: true)])
+      try render(100)
+      check(sounds() && session.category == .playback, "a warm engine raises playback")
+      let peak = left.count
+      _ = try chime(62)
+      check(
+        sounds() && session.category == .playback && left[peak...].max()! < 0.4,
+        "the chime cannot join or silence an instrument")
+      player.send([.end(id: 61, at: clock.now)])
+      try render(100)
+      let last = try chime(63)
+      check(last == 1 && session.category == .ambient, "the next chime follows the switch")
+      player.send([
+        .play(id: 64, src: "loop.wav", at: clock.now, values: even, looped: true, ambient: true)
+      ])
+      try render(100)
+      check(sounds(), "an ambient loop sounds before an instrument starts")
+      player.send([.play(id: 65, src: "click.wav", at: clock.now, values: even)])
+      try render(100)
+      check(!sounds() && session.category == .playback, "the chime ends before playback")
+      try render(5500)
       for (lose, regain) in [
         ({ interrupt(.began) }, { interrupt(.ended) }),
         (
