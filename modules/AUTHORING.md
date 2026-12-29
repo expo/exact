@@ -2053,8 +2053,8 @@ must be listed. An import used only for its type brings in no provider.
   `stream observeDeck(deck: string, search: string): DeckPage latest-value`.
 - A view has typed props, events with zero or one payload, and commands. It can
   also declare one unnamed `slot`, which lets an app
-  [place Contract children](#build-a-widget) in the view on iOS and macOS.
-  Give each command target a literal `id`. Call
+  [place Contract children](#build-a-widget) in the view on iOS, macOS and
+  Android. Give each command target a literal `id`. Call
   `meter-view.focus(target="first")` from an action after mounting
   `meter-view id="first" label="Meter" height=60`. The view owns cleanup.
   Commands targeting a hidden or retired instance can fail.
@@ -2998,7 +2998,7 @@ Select an Xcode whose `xcrun swift build --help` lists `swiftbuild` under
 you build for, and embeds it if the framework is dynamic. That slice must hold
 a `.framework`. A dynamic one must also meet the requirements above.
 
-The product that [`host.ios.widgetBundle`](https://github.com/expo/exact/blob/main/contract/reference/APP-JSON.md#your-own-widgetkit-extension)
+The product that [`host.ios.widgetBundle`](https://exact.expo.dev/docs/reference/app-json/system-integration#your-own-widgetkit-extension)
 names cannot use a binary target, even through a dependency. Give the widget
 a product without one.
 
@@ -3489,7 +3489,7 @@ and the entry to add. Native code runs with every permission of the app.
 An app with native code from a library or a
 [Rust provider](#write-a-provider-in-rust) runs on 64-bit Arm only. The build
 refuses that code when it builds for `armeabi-v7a`. Leave out
-[`host.android.abis`](https://github.com/expo/exact/blob/main/contract/reference/APP-JSON.md#identity-and-install),
+[`host.android.abis`](https://exact.expo.dev/docs/reference/app-json/identity-and-install),
 or set it to the default, `["arm64-v8a"]`.
 
 The builder skips a library's files for other processors, and `prefab/`,
@@ -6284,8 +6284,17 @@ standalone iOS build from source. It does not prompt or start registration.
 After opt-in, call `UIApplication.shared.registerForRemoteNotifications()`
 or use [`subscribePush()`](PACKAGES.md#register-for-push) for one result per
 call. For live registration, enable push on the app identifier and sign
-with a matching profile. Prebuilt hosts, other platforms and Rust providers
-cannot use this callback. Remove the requirement there.
+with a matching profile.
+
+The app must select the module: mount its view, call one of its operations or
+add `"link": ["local/<slug>"]` to `app.json`. Omit collections, Canvas drawers
+in `data/`, `surfaces`, `worlds` and `@exact/shader` canvases. With any of
+them, `exact check ios` refuses the requirement of a selected module.
+
+Prebuilt hosts, other platforms and Rust providers cannot use this callback.
+If the app also ships on another platform, [use the module on iOS
+only](#leave-a-module-out-of-one-host) or remove the requirement. On Android
+and the web, call `subscribePush()` for one registration result.
 
 Local reminders need no push grant. In a standalone iOS, macOS or Android app
 without collections, use `scheduleLocal` with `notifications.deliver` to show a

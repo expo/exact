@@ -1142,9 +1142,9 @@ exact back ios
 
 Press `a` again to turn input off. Each `exact dev` starts with it off. Without a terminal to press keys in, run `exact dev ios --agent-input`.
 
-Commands that would replace what you have on screen are refused: `open`, `clock`, `reopen`, `answer`, `undo`, `set-style` and `set-token`. To run them, use a copy of the app. `exact close ios` lets go of your app and leaves it open, and `exact open ios /` then starts the copy in a Simulator of its own. When you are done with the copy, run `exact close ios` and press `i` in the `exact dev` terminal. The commands then read your app again.
+Other commands that name `ios`, such as `open`, `clock`, `reopen`, `answer`, `record`, `scroll --drag-ms`, `set-style` and `set-token`, are refused even with input on, because you are using the app. To run them, use a copy of the app. `exact close ios` lets go of your app and leaves it open, and `exact open ios /` then starts the copy in a Simulator of its own. When you are done with the copy, run `exact close ios` and press `i` in the `exact dev` terminal. The commands then read your app again.
 
-This works for an app that runs in the development host of `exact dev ios`. If `exact dev ios` links the app with its own Swift code, the commands are refused and say that it has no listener. For a picture of the screen, run `xcrun simctl io booted screenshot screen.png`.
+This works when the `exact dev` terminal says that `exact show ios` reads the app. In an app that uses a Swift or Rust provider, including one from a standard package, or in an app that `exact dev ios` [links whole](platforms/ios.md#link-the-whole-app-from-a-checkout), the read commands are refused and say that it has no listener. For a picture of the screen, run `xcrun simctl io booted screenshot screen.png`.
 
 ## Walk the app with exact verify
 

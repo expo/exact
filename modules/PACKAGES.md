@@ -178,6 +178,7 @@ export async function whereAmI(): Promise<{ text: string }> {
 | iOS | `canAuthenticate`, `getClientCapabilities`, `getInfo`, `getNetwork`, `getCurrentPosition`, `geolocationPermission`, `isSupported`, `stopAudioRecording`, `stopVideoRecording`, `setVideoRecordingMuted`, `scheduleLocal`, `cancelLocal`, `notificationSettings`, `setAppBadge`, `clearAppBadge`, `subscribePush`, `unsubscribePush`, `translate`, `translationStatus`, `hasProbableWebURL`, `writeHtml`, `writeImage`, `writePng` and `writeUrl` |
 | Android | `canAuthenticate`, `getClientCapabilities`, `getInfo`, `getNetwork`, `getCurrentPosition`, `geolocationPermission`, `isSupported`, `startAudioRecording`, `stopAudioRecording`, `stopVideoRecording`, `scheduleLocal`, `cancelLocal`, `notificationSettings`, `subscribePush`, `unsubscribePush`, `writeHtml`, `writeImage` and `writePng` |
 | macOS | `canAuthenticate`, `getClientCapabilities`, `getInfo`, `getNetwork`, `isSupported`, `stopAudioRecording`, `scheduleLocal`, `cancelLocal`, `notificationSettings`, `setAppBadge`, `clearAppBadge`, `translate`, `translationStatus`, `hasProbableWebURL`, `writeHtml`, `writeImage` and `writeUrl` |
+| Linux | `writeHtml`, `writeImage` and `writeUrl` |
 
 An operation that needs a press runs only from a Contract action. Importing
 one, such as `authenticate`, `openBrowser`, `readText` or `pickMedia`, reports
@@ -890,12 +891,26 @@ package, a Linux app can hold 32 MiB per picture and 64 MiB in total.
 The Linux build leaves out a picture that is larger, damaged or a symbolic
 link and names it in a warning. It stops if Contract names the picture. A Windows package can hold 64 MiB
 of pictures used only for copying. A picture shown on the page must also
-meet the display limits. On iOS, macOS and Windows, the copy is canceled if the app is in the background when the picture finishes loading or the clipboard has changed.
+meet the display limits.
+
+On iOS, macOS and Windows, the copy is canceled if the app is in the
+background when the picture finishes loading or the clipboard has changed.
+On Android, it fails if the app is in the background when the picture
+finishes loading. On Linux, it fails if the app's window is not active.
 
 `writeImage` has no reply in Contract. On Windows, call it only from a
-Contract action. On iOS, macOS, Android and the web, `await` it in `app.ts` to learn
-whether the copy failed. A failed copy leaves the clipboard unchanged
-and reports one of these values in the error's `code`.
+Contract action. On the other hosts, `await` it in `app.ts` to learn
+whether the copy failed. A picture that the host cannot read or decode, or
+that is over a limit, leaves the clipboard unchanged.
+
+The error's `code` for such a picture depends on the host:
+
+- On Android and the web, it is one of the values below.
+- On iOS and macOS, it is `PAYLOAD_TOO_LARGE` for a picture over a limit. It
+  is `undefined` for an unreadable or damaged picture and for a canceled copy.
+- On Linux, it is `undefined` for every failure.
+
+Show a general message when there is no `code`.
 
 | Code | Reason |
 |---|---|
@@ -919,8 +934,9 @@ as `日`.
 title, for `http`, `https` and `mailto` addresses. On iOS, macOS and Linux,
 apps that take addresses, such as browsers, also get it as one. On iOS and
 macOS the title goes with that address, as its `public.url-name`. The call
-fails for an address without a scheme, or with a space in it. The code is
-`invalidArgument` on iOS and macOS, and `INVALID_URL` on Linux and the web.
+fails for an address without a scheme, or with a space in it. The error's
+`code` is `invalidArgument` on iOS and macOS, `INVALID_URL` on the web, and
+`undefined` on Linux.
 
 On Linux, writes from one press run in order. On the web, calls to
 `@exact/clipboard` from `app.ts` run in order. The last successful write

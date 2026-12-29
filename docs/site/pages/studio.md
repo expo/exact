@@ -73,7 +73,7 @@ On a Mac with Xcode and an iOS Simulator runtime, try this board in a copy of [A
 
 Run `exact studio declare board.json --live 2`, then `exact studio select mac` and `exact studio select phone`. Press Escape in the Mac sheet. The sheet stays open on the phone. Run `exact studio deselect mac` to close just the Mac copy or `exact close` to end the session.
 
-The Mac copy runs the full development app. Use empty `fixture` and `reads` arrays on Mac. Studio records the URL when it previews the window. A token edit rebuilds the Mac copy and replays the opening URL and Studio inputs. Changes made directly in the window, including keyboard focus, do not replay.
+The Mac copy runs the full development app. Use empty `fixture` and `reads` arrays on Mac, or `select` refuses the scenario with `studio.not-reproduced`. For a scenario that needs replies or reads, use another `host`, such as `engine`. Studio records the URL when it previews the window. A token edit rebuilds the Mac copy and replays the opening URL and Studio inputs. Changes made directly in the window, including keyboard focus, do not replay.
 
 ## Declare the board
 
@@ -162,7 +162,7 @@ A live copy keeps the files it was launched with, and `tick` leaves it alone. Ru
 | `studio.unknown` | No scenario on the board has that name. |
 | `studio.no-host` | The session cannot launch the scenario's `host`. |
 | `studio.live-bound` | A `select` or `input` would make more copies live than `--live` allows. |
-| `studio.not-reproduced` | The copy did not launch, an input in the prefix found no element with that test ID, or the fixture answered 64 requests without settling. |
+| `studio.not-reproduced` | The copy did not launch, an input in the prefix found no element with that test ID, the fixture answered 64 requests without settling, or a [`macos` scenario](#write-a-scenarios-file) has a `fixture` or `reads` that is not `[]`. |
 | `studio.edit` | `edit` names a token that `app.forma` does not have, gives a value of the wrong kind or outside a dial's range, or every live copy refused the edit. |
 
 `exact explain <id>` prints the rule for each.
