@@ -129,6 +129,7 @@ final class SceneVideoView: NSView, MacBorderSurface {
   }
 
   private func releasePlayer() {
+    cancelVideoStart(player)
     currentItemObserver?.invalidate()
     currentItemObserver = nil
     statusObserver = nil
@@ -171,7 +172,7 @@ final class SceneVideoView: NSView, MacBorderSurface {
       forgetPoster(self)
       self.source = source
       rebuildPlayer()
-    } else if previous.looping != playback.looping {
+    } else if previous.looping != playback.looping && !preparingVideo(player) {
       if playsPart(self), player?.currentItem != nil {
         looper?.disableLooping()
         looper = nil

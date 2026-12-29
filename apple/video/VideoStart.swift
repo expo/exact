@@ -3,6 +3,7 @@ import AVFoundation
 /// Only the master travels through the loader. The original media playlists and
 /// segments stay on HTTP so AVPlayer can measure throughput and switch down.
 private final class VideoStartQueue: AVQueuePlayer, AVAssetResourceLoaderDelegate {
+  var address: URL?
   var master = Data()
   var preparation: Task<Void, Never>?
   var route: NSKeyValueObservation?
@@ -13,11 +14,43 @@ private final class VideoStartQueue: AVQueuePlayer, AVAssetResourceLoaderDelegat
     _ loader: AVAssetResourceLoader,
     shouldWaitForLoadingOfRequestedResource request: AVAssetResourceLoadingRequest
   ) -> Bool {
-    guard let data = request.dataRequest else { return false }
-    data.respond(with: master)
+    guard let address, request.request.url == address else { return false }
+    if let info = request.contentInformationRequest {
+      info.contentType = "com.apple.mpegurl"
+      info.contentLength = Int64(master.count)
+      info.isByteRangeAccessSupported = true
+    }
+    if let data = request.dataRequest {
+      guard
+        let bytes = videoMasterRange(
+          master, offset: data.requestedOffset, length: data.requestedLength,
+          toEnd: data.requestsAllDataToEndOfResource)
+      else {
+        request.finishLoading(with: URLError(.badServerResponse))
+        return true
+      }
+      data.respond(with: bytes)
+    }
     request.finishLoading()
     return true
   }
+}
+
+func videoMasterRange(_ master: Data, offset: Int64, length: Int, toEnd: Bool) -> Data? {
+  guard offset >= 0, offset <= master.count, length >= 0 else { return nil }
+  let remaining = master.dropFirst(Int(offset))
+  return toEnd ? remaining : remaining.prefix(length)
+}
+
+func preparingVideo(_ player: AVQueuePlayer?) -> Bool {
+  (player as? VideoStartQueue)?.preparation != nil
+}
+
+func cancelVideoStart(_ player: AVQueuePlayer?) {
+  guard let queue = player as? VideoStartQueue else { return }
+  queue.preparation?.cancel()
+  queue.preparation = nil
+  queue.route = nil
 }
 
 @MainActor func startVideo(_ view: SceneVideoView, _ url: URL, _ flags: UInt32) -> AVQueuePlayer? {
@@ -26,14 +59,23 @@ private final class VideoStartQueue: AVQueuePlayer, AVAssetResourceLoaderDelegat
   else { return nil }
   let queue = VideoStartQueue()
   queue.preparation = Task { [weak view, weak queue] in
+    guard !Task.isCancelled else { return }
     let master = try? await videoMaster(url)
-    guard let view, let queue, view.player === queue, queue.currentItem == nil else { return }
+    guard !Task.isCancelled, let view, let queue, view.player === queue else { return }
+    queue.preparation = nil
+    // Both hosts keep the latest seek until the first item (or loop replica)
+    // is ready. Apply the clip boundary as soon as the item joins the queue.
+    @MainActor func install(_ item: AVPlayerItem) {
+      view.finishVideoStart(queue, item)
+      followVideoPart(view)
+    }
     guard let master, !queue.isExternalPlaybackActive,
       let address = URL(string: "exact-\(url.absoluteString)")
     else {
-      view.finishVideoStart(queue, AVPlayerItem(url: url))
+      install(AVPlayerItem(url: url))
       return
     }
+    queue.address = address
     queue.master = master
     let asset = AVURLAsset(url: address)
     asset.resourceLoader.setDelegate(queue, queue: .main)
@@ -42,15 +84,18 @@ private final class VideoStartQueue: AVQueuePlayer, AVAssetResourceLoaderDelegat
     queue.route = queue.observe(\.isExternalPlaybackActive, options: [.new]) {
       [weak view] player, _ in
       DispatchQueue.main.async {
-        guard let view, view.player === player, player.isExternalPlaybackActive else { return }
+        guard let view, view.player === player, player.route != nil, player.isExternalPlaybackActive
+        else { return }
         player.route = nil
         view.resumeOrdinaryVideo()
       }
     }
-    view.finishVideoStart(queue, item)
+    install(item)
   }
   return queue
 }
+
+@MainActor private func followVideoPart<T>(_: T) {}
 
 func videoStartRequest(_ url: URL) -> URLRequest {
   var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 3)
@@ -59,8 +104,19 @@ func videoStartRequest(_ url: URL) -> URLRequest {
   return request
 }
 
+private final class NoPlaylistRedirect: NSObject, URLSessionTaskDelegate {
+  func urlSession(
+    _ session: URLSession, task: URLSessionTask,
+    willPerformHTTPRedirection response: HTTPURLResponse,
+    newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void
+  ) {
+    completionHandler(nil)
+  }
+}
+
 private func playlist(_ url: URL) async throws -> [String] {
-  let (bytes, response) = try await URLSession.shared.bytes(for: videoStartRequest(url))
+  let (bytes, response) = try await URLSession.shared.bytes(
+    for: videoStartRequest(url), delegate: NoPlaylistRedirect())
   guard response.url == url, (response as? HTTPURLResponse)?.statusCode == 200 else {
     throw URLError(.badServerResponse)
   }
@@ -77,7 +133,7 @@ private func playlist(_ url: URL) async throws -> [String] {
 
 /// Keep unfamiliar master tags, rendition groups, live streams and key handling
 /// entirely with AVPlayer. A key can appear only in a child playlist.
-private func videoMaster(_ url: URL) async throws -> Data? {
+func videoMaster(_ url: URL) async throws -> Data? {
   let lines = try await playlist(url)
   guard lines.first == "#EXTM3U" else { return nil }
   var header = ["#EXTM3U"]
@@ -112,7 +168,10 @@ private func videoMaster(_ url: URL) async throws -> Data? {
           && !media.contains(where: { $0.hasPrefix("#EXT-X-KEY") })
       }
     }
-    for try await safe in group where !safe { return false }
+    for try await safe in group where !safe {
+      group.cancelAll()
+      return false
+    }
     return true
   }
   guard clear else { return nil }

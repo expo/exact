@@ -64,3 +64,6 @@ struct VideoResolution {
 }
 
 @MainActor func startVideo<View>(_: View, _: URL, _: UInt32) -> AVQueuePlayer? { nil }
+
+func preparingVideo<T>(_: T) -> Bool { false }
+func cancelVideoStart<T>(_: T) {}

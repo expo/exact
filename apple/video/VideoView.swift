@@ -109,6 +109,7 @@ final class SceneVideoView: UIView {
   }
 
   deinit {
+    cancelVideoStart(player)
     if let obs = foregroundObserver {
       NotificationCenter.default.removeObserver(obs)
       foregroundObserver = nil
@@ -152,7 +153,7 @@ final class SceneVideoView: UIView {
     let sourceChanged = !self.source.utf8.elementsEqual(source.utf8) || self.isBundled != bundled
     let loopChanged = self.isLooping != loop
     let finishPass = loopChanged && playsPart(self) && player?.currentItem != nil
-    let relooped = loopChanged && !finishPass
+    let relooped = loopChanged && !finishPass && !preparingVideo(player)
     if !sourceChanged && finishPass {
       looper?.disableLooping()
       looper = nil
@@ -342,6 +343,7 @@ final class SceneVideoView: UIView {
   }
 
   private func unload(keepingDisplay: Bool = false) {
+    cancelVideoStart(player)
     story.follow(nil)
     transportObservers = []
     if let obs = foregroundObserver {
@@ -520,11 +522,13 @@ final class SceneVideoView: UIView {
     return item.duration.seconds > 0 && item.currentTime().seconds >= item.duration.seconds - slack
   }
 
-  private func seek(_ player: AVQueuePlayer, to time: CMTime, notify: Bool = false) {
+  private func seek(
+    _ player: AVQueuePlayer, to time: CMTime, notify: Bool = false, deferUntilReady: Bool = false
+  ) {
     let time = withinPart(self, time)
     seekID &+= 1
     let item = player.currentItem
-    let waiting = notify && item?.status != .readyToPlay
+    let waiting = (notify || deferUntilReady) && item?.status != .readyToPlay
     pendingSeek = (time, waiting ? nil : item, notify)
     videoMoves(self, arrived: false, seeked: false)
     guard let item, !waiting else { return }
@@ -573,6 +577,7 @@ final class SceneVideoView: UIView {
   func finishVideoStart(_ queue: AVQueuePlayer, _ item: AVPlayerItem) {
     fillQueue(queue, item)
     watchVideo(self, queue, source, looper)
+    ensurePlaybackAudioSessionIfAudible()
   }
 
   private func fillQueue(_ queuePlayer: AVQueuePlayer, _ item: AVPlayerItem) {
@@ -599,7 +604,7 @@ final class SceneVideoView: UIView {
     player.removeAllItems()
     fillQueue(player, AVPlayerItem(url: url))
     watchVideo(self, player, source, looper)
-    if keepTime && time.isNumeric { seek(player, to: time, notify: notify) }
+    if keepTime && time.isNumeric { seek(player, to: time, notify: notify, deferUntilReady: true) }
     // The end of the last seek went with its item.
     if playsAfterSeek {
       playsAfterSeek = false
