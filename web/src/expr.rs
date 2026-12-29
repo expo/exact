@@ -174,7 +174,7 @@ struct Entry {
     credential: alternatives::Evidence,
     id_text: Option<Box<IdText>>,
     choice: Option<std::rc::Rc<(Condition, Entry, Entry)>>,
-    negates: Option<Condition>,
+    negates: Option<Box<Condition>>,
     binding: Option<(String, usize)>,
     projection: Option<(String, u32)>,
     slot: Option<u32>,

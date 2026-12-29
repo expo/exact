@@ -223,7 +223,7 @@ pub(super) fn lower_ops(
                                     stack.push(if taken { yes } else { no });
                                 } else {
                                     let choice = match test.negates {
-                                        Some(positive) => (positive, no, yes),
+                                        Some(positive) => (*positive, no, yes),
                                         None => (condition, yes, no),
                                     };
                                     let bounded = scope.credential_alternatives.is_some();
@@ -831,7 +831,7 @@ pub(super) fn lower_ops(
                                 ..entry(positive.js.clone(), true)
                             },
                             None => Entry {
-                                negates: Some(args[0].condition()),
+                                negates: Some(Box::new(args[0].condition())),
                                 ..entry(primitive(i.op, &args, true), true)
                             },
                         }
