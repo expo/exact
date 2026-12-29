@@ -434,6 +434,18 @@ pub(crate) fn call(plan: &Plan, mut id: u32, scope: &Scope) -> Result<String, St
     }
     let frames = d.owner.is_some() && needs_frames(plan, d.body);
     let local = d.owner.is_some() && (frames || effects(plan, d.body).local_slot);
+    let args = if !frames {
+        String::new()
+    } else if crate::routes::joined(plan) {
+        let offset = owner.frame_offset(plan, 0);
+        if owner.shift() != 0 && plan.facts.flat_view.get() {
+            owner.record_inherited_rows(plan, d.body);
+        }
+        let slice = optional(offset != 0, || format!(".slice({offset})"));
+        format!("items{slice}")
+    } else {
+        owner.values(plan).join(",")
+    };
     // The plan interns bytecode. Two component labels that read only shared
     // state can use one reader, even when their components have different keys.
     if d.owner.is_some()
@@ -450,18 +462,6 @@ pub(crate) fn call(plan: &Plan, mut id: u32, scope: &Scope) -> Result<String, St
             .entry((d.body, d.ty, d.unsettled))
             .or_insert(id);
     }
-    let args = if !frames {
-        String::new()
-    } else if crate::routes::joined(plan) {
-        let offset = owner.frame_offset(plan, 0);
-        if owner.shift() != 0 && plan.facts.flat_view.get() {
-            owner.record_inherited_rows(plan, d.body);
-        }
-        let slice = optional(offset != 0, || format!(".slice({offset})"));
-        format!("items{slice}")
-    } else {
-        owner.values(plan).join(",")
-    };
     if !functions.borrow().contains_key(&id) {
         if let Some(pending) = &scope.pending_derives {
             pending.borrow_mut().push_back(id);
