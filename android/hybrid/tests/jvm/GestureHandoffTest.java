@@ -178,10 +178,11 @@ public final class GestureHandoffTest {
             send(c, ACTION_MOVE, 7, 60, -1, 0);
             send(c, ACTION_UP, 7, 60, -1, 0);
         }
-        expect("width 1 320.0", "7:0:20", "7:1:30", "7:2:30", "width 1 600.0", "7:0:20", "7:1:30", "7:2:30");
+        expect("width 1 320.0", "7:0:20", "7:1:30", "7:2:30",
+                "width 1 600.0", "7:0:20", "7:1:30", "7:2:30");
     }
 
-    // A choice of cues changes under the finger. Another gesture ends the contact.
+    // A new knee keeps the contact. Losing the held direction ends it.
     @SuppressWarnings("unchecked")
     private static void changedCues() throws ReflectiveOperationException {
         var scene = new SceneState();
@@ -190,6 +191,7 @@ public final class GestureHandoffTest {
         scene.getGestureNodeIds().add(1);
         var c = new GestureController(new View(new Context()), scene, 1f, 16f,
                 (id, kind, data) -> Unit.INSTANCE, (n, scroll) -> Unit.INSTANCE, () -> Unit.INSTANCE);
+        node.setWidth(320);
         node.setGestureSpec("swipe(both, haptic=none)");
         c.syncFromScene();
         Native.received.clear();
@@ -200,15 +202,20 @@ public final class GestureHandoffTest {
         String cues = "retune 1 swipe(both, haptic=none) > swipe(both, haptic=both)";
         expect("7:0:20", cues, "7:1:60");
         c.syncFromScene();
-        node.setGestureSpec("swipe(both, knee=80, haptic=both)");
+        node.setWidth(640);
+        node.setGestureSpec("swipe(both, knee=25%, haptic=both)");
         c.syncFromScene();
-        send(c, ACTION_UP, 7, 60, -1, 0);
+        send(c, ACTION_MOVE, 7, 90, -1, 0);
+        node.setGestureSpec("swipe(left)");
+        c.syncFromScene();
+        send(c, ACTION_UP, 7, 90, -1, 0);
         expect("7:0:20", cues, "7:1:60",
-                "retune 1 swipe(both, haptic=both) > swipe(both, knee=80, haptic=both)", "7:3:0");
+                "retune 1 swipe(both, haptic=both) > swipe(both, knee=25%, haptic=both)", "7:1:90",
+                "retune 1 swipe(both, knee=25%, haptic=both) > swipe(left)", "7:3:0");
         node.setGestureSpec("swipe(both, commit=110)");
         c.syncFromScene();
         Native.replacing = false;
-        node.setGestureSpec("swipe(both, commit=120)");
+        node.setGestureSpec("swipe(both, commit=120, scroll=block)");
         c.syncFromScene();
         if (!Native.replacing || !node.getGestureSpec().equals(Native.registered)) {
             throw new AssertionError("the new swipe must keep the open card's position");
@@ -295,10 +302,11 @@ final class Native {
         else handoff.remove(id);
         return 1;
     }
-    static boolean gestureRetune(long handle, long id, String from, String to) {
+    static boolean gestureRetune(long handle, long id, String from, String to, double contactWidth) {
+        if (to.contains("%") && contactWidth != 320) throw new AssertionError("width at contact: " + contactWidth);
         received.add("retune " + id + " " + from + " > " + to);
-        String cues = ", haptic=\\w+";
-        return from.replaceAll(cues, "").equals(to.replaceAll(cues, ""));
+        String options = ", (haptic|knee|commit)=\\w+%?";
+        return from.replaceAll(options, "").equals(to.replaceAll(options, ""));
     }
     static void gestureMeasure(long handle, long id, double width) {
         received.add("width " + id + " " + width);

@@ -999,10 +999,9 @@ pub(crate) fn keep_with_inputs(
 /// The input that changes when a column opens. The route stays the same then, and the column can
 /// have kept stale bindings while it was hidden.
 pub(crate) fn split_revision(plan: &Plan) -> Option<String> {
-    (plan.facts.split_navigation
-        && !plan.route_splits.is_empty()
-        && (!plan.reads_split() || crate::routes::split::any_asks(plan)))
-    .then(|| "routeSplitRevision".into())
+    use crate::routes::split;
+    (split::watched(plan) && (!plan.reads_split() || split::any_asks(plan)))
+        .then(|| "routeSplitRevision".into())
 }
 
 /// A leaf updates without its row, so the row leaves its slot out. Put back the slots that

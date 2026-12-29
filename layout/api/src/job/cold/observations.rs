@@ -72,6 +72,14 @@ impl<T: LayoutTree> Asking<'_, T> {
             self.keep_records(root, (layout, serial), base, (records, measured));
         } else {
             self.apply_records(&records, shared, measures);
+            // The next layout of the box cannot keep an earlier run, whose questions these replaced.
+            // Where edits and resizes take turns it can: no edit reads the records before a resize
+            // replaces them, and an incomplete one only sends an edit further up.
+            if let Some(node) = measures.filter(|_| !self.state.deferred.edits.alternate()) {
+                if let Some(obs) = self.state.caches.observation_mut(&node) {
+                    obs.set_left();
+                }
+            }
             records.clear();
             if records.capacity() <= 64 {
                 work.cold_obs.records = records;

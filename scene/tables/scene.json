@@ -2465,9 +2465,9 @@
           "u32",
           [
             0,
-            7
+            31
           ],
-          "Bits 0 and 1 select the kernel SymbolRendering mode. Bit 2 requests a native replacement when the resolved symbol changes."
+          "Bits 0 and 1 select the kernel SymbolRendering mode. Bit 2 requests a native replacement when the resolved symbol changes. Bits 3 and 4 select the kernel SymbolScale."
         ],
         [
           "palette_count",
@@ -2614,8 +2614,8 @@
         [
           "editor_events",
           "u32",
-          [0, 127],
-          "Report UTF-16 selection and source text (bit 0), composition completion (bit 1), a paste (bit 2) or composition start (bit 3), independently. Bit 4 ends editing from the keyboard accessory. Bit 5 cuts an edit at a grapheme boundary for maxlength. Bit 6 adds a minus key to the iOS decimal pad."
+          [0, 255],
+          "Report UTF-16 selection and source text (bit 0), composition completion (bit 1), a paste (bit 2) or composition start (bit 3), independently. Bit 4 ends editing from the keyboard accessory. Bit 5 cuts an edit at a grapheme boundary for maxlength. Bit 6 adds a minus key to the iOS decimal pad. Bit 7 enables system Find inside a text area."
         ],
         [
           "content_sizing",
@@ -4125,7 +4125,7 @@
       "name": "AdvisoryTitle",
       "rows": "advisory_titles",
       "standalone": "advisory",
-      "source": "UIKit builds with control hints publish aria-description on buttons (including projected tabs), pressables, links, switches, text fields and images. AppKit builds with descriptions publish title, then a NUL and aria-description. Android builds with descriptions publish aria-description. Other native builds publish title.",
+      "source": "UIKit builds with control hints publish aria-description on buttons (including projected tabs), pressables, links, switches, text fields and images. UIKit builds with pointer titles and AppKit builds with descriptions publish title followed by a NUL and the description when present. Android builds with descriptions publish aria-description. Other native builds publish title.",
       "feature": "native",
       "presented": true,
       "key": [
@@ -5831,6 +5831,7 @@
       "symbol_effect",
       "symbol_palette",
       "symbol_rendering",
+      "symbol_scale",
       "symbol_value",
       "symbol_variant",
       "tint_color"

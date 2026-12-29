@@ -83,6 +83,10 @@ impl SwiftHooks {
         let reloadable = self.resident || dynamic_core;
         let sheets = navigation && selection::route_sheets(plan);
         self.window_host = navigation;
+        self.state_only_scene = !navigation
+            && !self.account_view
+            && !self.local_collection
+            && plan.has_restoration_state();
         self.handoff = plan.publishes_handoff();
         self.restoration_lookup = navigation
             && !self.account_view
@@ -173,6 +177,14 @@ impl SwiftHooks {
 
     pub(crate) fn attach_window_sources(&self, sources: &mut Vec<PathBuf>) {
         let root = crate::root();
+        sources.swift(
+            self.state_only_scene || (self.window_host && !self.account_view),
+            "restoration/SceneRecord",
+        );
+        sources.swift(
+            self.canvas && self.state_only_scene,
+            "restoration/CanvasLaunch",
+        );
         if self.window_host {
             sources.group("swift", &["Navigation", "BackStack", "ModalPresent"]);
             sources.swift(self.back_history, "swift/HistoryPop");
@@ -351,6 +363,7 @@ impl SwiftHooks {
         self.field_atom_checks = app == "field-atoms" && self.field_atoms;
         self.atom_press_checks = app == "press-atoms" && config.atom_press;
         self.run_checks = app == "inline-runs" && pads_runs;
+        self.tip_checks = app == "pointer-tips" && self.pointer_titles;
         self.fit_checks = app == "fitting-text";
         self.leaving_checks = matches!(app, "leaving-field" | "inline-keyboard");
         self.language_checks = app == "languages" && config.text_language;
@@ -361,6 +374,7 @@ impl SwiftHooks {
             (self.field_atom_checks, "FieldAtomChecks"),
             (self.atom_press_checks, "AtomPressChecks"),
             (self.run_checks, "RunChecks"),
+            (self.tip_checks, "TipChecks"),
             (self.fit_checks, "FitChecks"),
             (self.leaving_checks, "LeavingChecks"),
             (self.language_checks, "LanguageChecks"),
@@ -382,6 +396,7 @@ impl SwiftHooks {
         simulator_checks: bool,
     ) {
         let shared = own.links_every_reader(self.resident);
+        self.pointer_titles = shared || selection::pointer_titles(plan);
         self.alerts = shared || selection::alerts(plan);
         self.accessibility = own.config.list_selection
             || shared
