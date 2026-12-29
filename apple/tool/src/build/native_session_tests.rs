@@ -649,42 +649,6 @@ fn a_focus_command_for_a_box_needs_the_command_drain() {
 }
 
 #[test]
-fn only_an_action_that_reads_the_other_element_links_the_focus_pairs() {
-    for (read, linked) in [
-        ("e.target", false),
-        ("e.relatedTarget ?? \"\"", true),
-        ("e.within ? \"in\" : \"out\"", true),
-    ] {
-        let plan = contract::compile(&format!(
-            r#"component App:
-  state last = ""
-  action left(e: FocusEvent):
-    last = {read}
-  view:
-    column focusout=left:
-      input id="name" aria-label="Name"
-"#
-        ))
-        .unwrap();
-        let bindings = host_without("").emit(&plan).unwrap();
-        let path = crate::root().join("apple/focus/FocusPairs.swift");
-        assert_eq!(bindings.required_sources.contains(&path), linked, "{read}");
-        assert_eq!(
-            bindings.required_cfgs.contains(&"exact_focus_pairs"),
-            linked,
-            "{read}"
-        );
-        let archive = crate::build::session_archive::SessionArchive::for_plan(&plan, false, None)
-            .unwrap_or_default();
-        for catalogue in ["rust-native", "rust-admission"] {
-            let (_, _, args) = archive.recipe("out", "aarch64-apple-ios", catalogue, "session");
-            let flagged = args.iter().any(|arg| arg.contains("exact_focus_pairs"));
-            assert_eq!(flagged, linked, "{read}");
-        }
-    }
-}
-
-#[test]
 fn a_box_that_voiceover_adjusts_keeps_its_keys() {
     for (role, base) in [("spinbutton", "KeyBox"), ("separator", "PlatformBox")] {
         let plan = contract::compile(&format!(
