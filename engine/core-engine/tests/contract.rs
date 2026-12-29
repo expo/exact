@@ -356,6 +356,11 @@ fn host_bounded_input_drains_in_order_without_effects() {
 #[path = "contract/canvas_display.rs"]
 mod canvas_display;
 
+// An AppKit window reads missing insets as zero, so its engine marks no written padding.
+#[cfg(not(exact_host_appkit))]
+#[path = "contract/field_padding.rs"]
+mod field_padding;
+
 #[path = "contract/display_guards.rs"]
 mod display_guards;
 

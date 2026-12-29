@@ -2484,6 +2484,8 @@ name = "exact-core-plan"
 version = "0.1.0"
 dependencies = [
  "contract",
+ "contract-syntax",
+ "contract-types",
  "exact-color",
  "exact-core",
  "exact-core-data",

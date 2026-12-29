@@ -1516,17 +1516,17 @@ On iOS, build a [standalone app](platforms/ios.md#build-a-standalone-simulator-a
 
 To snap to cards outside the window on iOS and Android, use `scroll-snap-type="x mandatory"` on the strip and `scroll-snap-align="start"` on each card. With `both mandatory`, only mounted cards supply snap targets.
 
-macOS, Linux and Windows refuse a sideways list with `virtualized=true`. Without it, the list builds every item there.
+On macOS, only a [reorderable strip](#drag-and-drop) in a standalone app can use `virtualized=true`. For a strip without `reorderdrop`, macOS reports `list.window-axis`. Linux and Windows refuse all virtualized strips.
 
-iOS and Android refuse it too, with `list.window-axis`, if anything in the app can run from right to left or wrap backwards. On the web and in `exact test`, the list then builds every item. Any of these is enough, even outside the list:
+Reorderable strips on iOS and macOS can run in either direction. For other strips, iOS and Android report `list.window-axis` if anything in the app can run from right to left or wrap backwards. On the web and in `exact test`, the list then builds every item. Any of these is enough, even outside the list:
 
 - A [strings table](contract.md#translated-text) for a language that reads right to left, such as Arabic.
 - A `direction` on any element that can be something other than `"ltr"`.
 - A `flex-wrap` on any element that can be `"wrap-reverse"`.
 
-On the list itself, every host refuses a literal `direction="rtl"` or any `flex-wrap` other than `"nowrap"` (`lower-collection-flow`).
+On the list itself, use `direction="rtl"` only with `reorderdrop` on iOS or macOS. Every virtualized strip requires `flex-wrap="nowrap"`, the default.
 
-To build such an app for iOS or Android, omit `virtualized=true` from the sideways list. Also remove what only a virtualized list accepts, such as `estimated-item-width`, `keep-mounted`, `reachend`, `scroll-start` and `scrollIntoView` calls with a key. The list then builds every item, so keep it short.
+To build such an app with an ordinary strip for iOS, macOS or Android, omit `virtualized=true` from the sideways list. Also remove what only a virtualized list accepts, such as `estimated-item-width`, `keep-mounted`, `reachend`, `scroll-start` and `scrollIntoView` calls with a key. The list then builds every item, so keep it short.
 
 On iOS and macOS, bind a virtualized list to the keys you want to use in a batch action. Keep the keys in an optional list to switch between opening a row and selecting it. With `none`, tapping a card opens it. Assign `some([])` to start selecting and `none` to finish.
 
@@ -2245,7 +2245,21 @@ In an app with a target for files, a file that is dropped anywhere else does not
 
 To reorder rows in a vertical virtualized list, use a stable string key for each row. Give each row a grip with `reorderFor` naming the list, `touch-action="none"` and an accessible name. In the list’s `reorderdrop` action, move the first key before the second key, or to the end if the second key is `none`.
 
-The web, iOS, Android, Linux and macOS support reordering within a vertical list. A virtualized flex row still refuses `reorderdrop`. On iOS, Android and the web, a small collection can use a fully mounted wrapping grid instead. On macOS, leave `reorderGroup` unset. Drag a grip toward either edge to scroll. Escape cancels the drag. With the grip focused, press Command+Option+Up or Command+Option+Down to move one row. VoiceOver offers Move up and Move down where those moves are available.
+The web, iOS, Android, Linux and macOS support reordering within a vertical list. On iOS, Android and the web, a small collection can use a fully mounted wrapping grid instead. On macOS, leave `reorderGroup` unset. Drag a grip toward either edge to scroll. Escape cancels the drag. With the grip focused, press Command+Option+Up or Command+Option+Down to move one row. VoiceOver offers Move up and Move down where those moves are available.
+
+In a standalone iOS or macOS app, use the same action to reorder a [sideways list](#long-and-grouped-lists). Give each clip its own width. The estimate is for clips the list has yet to measure.
+
+```contract
+list id="strip" virtualized=true display="flex" flex-direction="row" height=72 width=220 gap=8 estimated-item-width=90 reorderdrop=moved:
+  for clip in clips key=clip:
+    column width=(clip == "A" ? 60 : clip == "C" ? 140 : 90) height=72:
+      box reorderFor="strip" touch-action="none" width=36 height=30 aria-label=`Move ${clip}` background-color="#1166aa"
+      text clip
+```
+
+Drag the grip to either edge to scroll. A swipe elsewhere scrolls without moving a clip. With `direction="rtl"`, the first clip starts on the right. As you scroll left, `scrollLeft` becomes negative. The scroll event still counts `firstVisibleOffset` from the leading edge of the first visible clip. In either direction, dropping A before D calls `moved("A", "D")` once. Cancelling leaves the order alone. VoiceOver offers Move left and Move right where possible. On macOS, use Command+Option+Left or Right on the focused grip.
+
+Keep the move within one list and omit `reorderGroup`. The preview, `exact dev ios`, web, Android, Linux and Windows cannot reorder a virtualized strip.
 
 On macOS, use a virtualized list without a reorder group. Add `dataTransfer=DataTransfer(effectAllowed="copyMove")` to the grip to let Option-drag copy a row. Take a third parameter in the action, as in `action drop(key: string, before: string?, e: ReorderEvent)`. When `e.dropEffect == "copy"`, keep the original and insert a copy with a fresh key at the indicated position. Otherwise `e.dropEffect` is `"move"`. You can press or release Option while the pointer rests. The cursor shows which operation will run when you release the mouse button.
 
@@ -2554,7 +2568,7 @@ As on the web, a `pan` or a `gesture` shares the finger with the elements in it:
 
 An element that an `if` removes during a hold hears nothing more, so end the hold in the action that removes it. A text field, an `iframe`, a native view and a `text` inside another `text` send no pointer events on iOS or Android, and `exact check` refuses the handlers on them. TalkBack and a keyboard send only `press`.
 
-On Linux, an element with one of the four events hears the main button of a mouse, the first finger or a pen, and keeps it until the end, also outside its bounds. `e.pointerId` is always 1. With `pointermove`, it also hears a mouse that moves over it with no button down, and a drag of more than four CSS pixels ends without a `press`. When a page or a list scrolls with the finger, or a `gesture` takes the drag, the hold ends with `pointercancel`. To keep the finger from a scroller, set `touch-action="none"` on the element. Linux refuses other values there. A dialog that opens also ends the hold with `pointercancel`, and so does the app when it disables the element. A text field, a `select`, a checkbox, a switch, a slider, a scroll bar or a date, time, color or file input inside the element keeps its own press. As in a browser, a finger on a `scroll` or a list inside the element scrolls it, whatever the `touch-action` of the element, and ends the hold with `pointercancel`. To hold a `scroll` still, set `touch-action="none"` and a pointer handler on the `scroll` itself.
+On Linux, an element with one of the four events hears the main button of a mouse, the first finger or a pen, and keeps it until the end, also outside its bounds. `e.pointerId` is always 1. With `pointermove`, it also hears a mouse that moves over it with no button down, and a drag of more than four CSS pixels ends without a `press`. When a page or a list scrolls with the finger, or a `gesture` takes the drag, the hold ends with `pointercancel`. To keep the finger from a scroller, set `touch-action="none"` on the element. Linux refuses other values there. A dialog that opens also ends the hold with `pointercancel`, and so does the app when it disables the element. A text field, a `select`, a checkbox, a switch, a slider, a scroll bar or a date, time, color or file input inside the element keeps its own press. As in a browser, a finger on a `scroll` or a list inside the element scrolls it, whatever the `touch-action` of the element, and ends the hold with `pointercancel`. To hold a `scroll` still, set `touch-action="none"` and a pointer handler on the `scroll` itself. A `dialog` hears a press on its content, and none on its backdrop or on the edge of the card.
 
 On Linux, `exact check` refuses the four events on a text field, an `iframe`, a native view, a `text` inside another `text`, and an element inside a button or a link. An app with Rust queries, local reminders, live activities, signed updates, server regions or a game can't use them on Linux yet. An app with native modules or [`copyText()`](../../@main/modules/BUILTINS.md#copy-text) and no collection can use them if it does not call `openWindow()`.
 

@@ -923,3 +923,21 @@ fn push_registration_needs_an_ios_swift_provider_and_a_new_binary() {
     let error = release(Target::Ios).unwrap_err();
     assert!(error.contains("Swift provider"), "{error}");
 }
+
+#[test]
+fn live_watch_pulse_needs_its_own_companion_even_without_grants() {
+    let app = App::new();
+    for (name, contents) in install::files("watch-pulse").unwrap() {
+        app.file(&format!("modules/watch-pulse/{name}"), &contents);
+    }
+    let record = |watch: Value| {
+        let doc = serde_json::json!({"packages":["local/watch-pulse"], "watch":watch});
+        app.file("app.json", &doc.to_string());
+        release_for(&app.0, Target::Ios, "camera", &["local/watch-pulse"])
+    };
+    let mut watch = serde_json::json!({"source":"watch.contract","component":"Workout"});
+    record(watch.clone()).unwrap();
+    watch["sync"] = serde_json::json!({"state":["saved"]});
+    assert!(record(watch).unwrap_err().contains("watch.sync"));
+    assert!(record(Value::Null).unwrap_err().contains("watch.source"));
+}
