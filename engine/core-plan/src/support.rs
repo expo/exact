@@ -167,6 +167,8 @@ pub(crate) fn held_kind(prop: u16) -> Option<K> {
             || (WAKE_ROWS && prop == crate::vocab::PropId::Wakelock as u16)
             || (ORIENTATION_ROWS && prop == crate::vocab::PropId::Orientationlock as u16)
             || (WINDOW_REQUESTS && prop == crate::vocab::PropId::Screencapture as u16)
+            || (cfg!(any(not(exact_core_product), exact_host_appkit))
+                && prop == crate::vocab::PropId::ScrollerStyle as u16)
             || (cfg!(any(not(exact_core_product), exact_mac_type_select))
                 && prop == crate::vocab::PropId::TypeSelect as u16)
             || (KEYBOARD_CONTEXT && prop == crate::vocab::PropId::KeyboardContext as u16)
@@ -202,6 +204,10 @@ pub(crate) fn lookup_for(
     let canvas = host == crate::AdmissionHost::AndroidCanvas;
     let apple_canvas = apple || canvas;
     match key {
+        #[cfg(any(not(exact_core_product), exact_host_appkit))]
+        "prop.scrollerStyle" if appkit => {
+            Some(Column(crate::vocab::PropId::ScrollerStyle as u16, K::Str))
+        }
         #[cfg(any(not(exact_core_product), exact_mac_type_select))]
         "prop.typeSelect" if appkit => {
             Some(Column(crate::vocab::PropId::TypeSelect as u16, K::Str))
@@ -368,6 +374,7 @@ pub(crate) fn style_name(id: u16) -> Option<&'static str> {
 }
 
 pub(crate) const SCROLL_PHASE: &str = "resource.exactGeometry.scroll.phase";
+pub(crate) const TAB_ACCESSORY: &str = "resource.exactGeometry.tabAccessoryEnvironment";
 pub(crate) const SIZE_CLASSES: &str = "resource.exactGeometry.sizeClasses";
 
 /// What an action asks of a point, which a host that shows the engine's own layout answers.

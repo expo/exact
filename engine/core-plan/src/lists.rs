@@ -1028,6 +1028,8 @@ fn repairs() -> impl Iterator<Item = (&'static str, &'static str)> {
         #[cfg(not(exact_core_product))]
         (crate::support::SCROLL_PHASE, "Only iOS reports `scroll.phase`. Remove `phase` from this geometry shape on other hosts"),
         #[cfg(not(exact_core_product))]
+        (crate::support::TAB_ACCESSORY, "Only UIKit reports `tabAccessoryEnvironment`. Omit this field and use an accessory layout that fits both placements"),
+        #[cfg(not(exact_core_product))]
         (crate::support::SIZE_CLASSES, "Only iOS reports `horizontalSizeClass` and `verticalSizeClass`. Omit these fields here or read `frame.width` and `frame.height` for a size breakpoint"),
         #[cfg(not(exact_core_product))]
         ("command.forget", "Assign the state its initial value here, which this host keeps. Only the web and Linux can remove a kept value"),
@@ -1058,6 +1060,8 @@ fn repairs() -> impl Iterator<Item = (&'static str, &'static str)> {
         #[cfg(not(exact_core_product))]
         ("resources.viewport-resource-usage", RESOURCE_USAGE),
         #[cfg(not(exact_core_product))]
+        ("prop.scrollerStyle", "Remove `-exact-scroller-style` to use this host's default scrollbars. Only macOS offers a choice"),
+        #[cfg(not(exact_core_product))]
         ("prop.typeSelect", "Remove `-exact-type-select` and use visible search text outside macOS workspace tables"),
         #[cfg(not(exact_core_product))]
         ("prop.writingSuggestions", "Only the web, iOS, macOS and Windows read `writingsuggestions`. Omit it from this entry. `spellcheck` and `autocorrect` work here."),
@@ -1079,6 +1083,8 @@ fn repairs() -> impl Iterator<Item = (&'static str, &'static str)> {
         ("handlers.event.pointercancel", "The web, iOS, macOS, Android, Linux and Windows report `pointercancel`. To show a preview while a person drags a range on this host, compare the value from its `input` with the value from its last `change`"),
         #[cfg(not(exact_core_product))]
         ("handlers.pointer-target", "Linux sends no pointer events from an element inside a button or a link. Put the handlers on the button"),
+        #[cfg(not(exact_core_product))]
+        ("handlers.select-target", "On Linux, `select` works on a `textarea` with `markup=\"markdown\"`, whose formats it reports. Remove `select` from any other field"),
         #[cfg(not(exact_core_product))]
         ("handlers.selectionchange-target", "On iOS, `selectionchange` works on an `input`, a `textarea` or a `text` with `user-select=\"text\"`. On Android and Linux it works on a `text` with `user-select=\"text\"` and no link, `tabindex` or `press` of its own. On Linux the `text` is also outside a button and any other `text`, and has no other handler"),
         #[cfg(not(exact_core_product))]

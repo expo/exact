@@ -24,58 +24,19 @@ mod media;
 #[cfg(exact_geometry_observers)]
 pub(crate) mod observations;
 mod secure;
+#[cfg(not(exact_core_no_std))]
+mod values;
 mod windows;
 #[cfg(exact_native)]
 pub(crate) use kinds::native_kind;
 pub(crate) use secure::MASKED;
 #[cfg(any(exact_native, exact_engine_development))]
 pub(crate) use secure::{mask, SecureEdit};
+#[cfg(all(feature = "contact-input", not(exact_core_no_std)))]
+pub(crate) use values::markdown_selection;
+#[cfg(not(exact_core_no_std))]
+pub(crate) use values::{field_kind, mouse_hover};
 pub(crate) use windows::WindowCommit;
-
-#[cfg(not(exact_core_no_std))]
-pub(super) fn mouse_hover(bounds: Option<[f32; 4]>) -> [Value; 2] {
-    let mut record: Vec<_> = bounds
-        .unwrap_or_default()
-        .into_iter()
-        .map(|v| Value::Number(v.into()))
-        .collect();
-    record.push(Value::str("mouse"));
-    [Value::Bool(bounds.is_some()), Value::record(record)]
-}
-
-#[cfg(not(exact_core_no_std))]
-pub(super) fn field_kind(action: &FieldAction) -> EventKind {
-    use exact_engine_api::FieldAction::*;
-    match action {
-        Focus(_) => EventKind::Focus,
-        Hover(_) => EventKind::Hover,
-        #[cfg(feature = "contact-input")]
-        Contact(contact) => match contact.edge {
-            exact_engine_api::ContactEdge::Down => EventKind::Pointerdown,
-            exact_engine_api::ContactEdge::Move | exact_engine_api::ContactEdge::Over => {
-                EventKind::Pointermove
-            }
-            exact_engine_api::ContactEdge::Up => EventKind::Pointerup,
-            exact_engine_api::ContactEdge::Cancel => EventKind::Pointercancel,
-        },
-        #[cfg(feature = "contact-input")]
-        Select(_) => EventKind::Selectionchange,
-        #[cfg(feature = "context-input")]
-        ContextMenu => EventKind::Contextmenu,
-        #[cfg(feature = "intersections")]
-        Intersect { .. } => EventKind::Intersect,
-        #[cfg(feature = "intersections")]
-        Resize => EventKind::Resize,
-        Dialog(input) if input.command.is_none() => EventKind::Cancel,
-        Dialog(_) => EventKind::Press,
-        Control(ControlEdit::Adjust { commit: false, .. }) => EventKind::Input,
-        Files(None) => EventKind::Cancel,
-        Files(Some(wire)) if wire.is_empty() => EventKind::Error,
-        Change(_) | Control(_) | Choose(_) | Files(_) => EventKind::Change,
-        Blur(_) => EventKind::Blur,
-        Submit => EventKind::Submit,
-    }
-}
 
 /// Bound the key before decoding it, even in a session without a key receiver.
 #[cfg(exact_native)]
@@ -1007,7 +968,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             | NativeEvent::LocalEnter
             | NativeEvent::LocalOver
             | NativeEvent::LocalLeave => {
-                if request != 0 {
+                if request != 0 && !cfg!(any(test, exact_drag_results)) {
                     return Verdict::AppRefused;
                 }
                 let delivery = |event| {
@@ -1029,7 +990,24 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 }) else {
                     return Verdict::Dropped;
                 };
-                self.deliver_action(id, event, Some(payload), writes)
+                let verdict = self.deliver_action(id, event, Some(payload), writes);
+                #[cfg(any(test, exact_drag_results))]
+                if request != 0 && event == EventKind::Drop && verdict == Verdict::Accepted {
+                    self.window
+                        .drops
+                        .record(request, crate::transfer::operation(value).1);
+                }
+                verdict
+            }
+            #[cfg(any(test, exact_drag_results))]
+            NativeEvent::DragEnd if request == 0 && !value.is_empty() => {
+                let Some(id) = listener(event_kind) else {
+                    return Verdict::Dropped;
+                };
+                let Some(record) = self.window.drops.ended(value) else {
+                    return Verdict::AppRefused;
+                };
+                self.deliver_action(id, event_kind, Some(record), writes)
             }
             NativeEvent::DragStart | NativeEvent::DragEnd => {
                 if request != 0 || !value.is_empty() {

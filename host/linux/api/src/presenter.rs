@@ -20,6 +20,8 @@ pub(super) fn refuse_close(plan: &Plan) -> Result<(), String> {
     Ok(())
 }
 
+pub(super) const BEFORE_UNLOAD_REFUSAL: &str = "This Linux window does not send `beforeunload`. An app has none with a collection, an account, reminders, live activities, live updates, server regions or a game. Remove the handler from its Linux entry.";
+
 pub(super) const POINTER_REFUSAL: &str = "This Linux window sends no pointer events. An app has none with Rust queries, live activities, signed updates, server regions or a game, or with `app.ts` or `openWindow` beside native modules or the clipboard. Remove `pointerdown`, `pointermove`, `pointerup` and `pointercancel` from its Linux entry. Use `press` for a tap.";
 
 /// Whether an element handles a pointer event.
@@ -155,6 +157,12 @@ pub(super) fn package_protocol(app: &App, plan: &Plan) -> String {
     if editor_answers(plan) {
         protocol.push_str("-answers");
     }
+    if reads_formats(plan) {
+        protocol.push_str("-formats");
+    }
+    if super::remote::asks_by_post(plan) {
+        protocol.push_str("-posts");
+    }
     if context_menus(plan) {
         protocol.push_str("-context");
     }
@@ -174,6 +182,12 @@ pub(super) fn package_protocol(app: &App, plan: &Plan) -> String {
         protocol.push_str("-clock");
     }
     protocol
+}
+
+/// Whether an action hears the formats at the selection of a Markdown field.
+pub fn reads_formats(plan: &Plan) -> bool {
+    let mut handlers = plan.handlers.iter();
+    handlers.any(|h| h.event == exact_plan::EventKind::Select)
 }
 
 /// Whether the presenter that an app builds for its modules or the clipboard links the window's
@@ -377,6 +391,34 @@ impl Provider {
         )
     }
 
+    /// Whether a window of this presenter sends `beforeunload`.
+    pub(super) fn before_unload(self) -> bool {
+        match self.base() {
+            #[cfg(feature = "script")]
+            Self::Script | Self::Documents => true,
+            #[cfg(feature = "wall-clock")]
+            Self::TimedFacts => true,
+            #[cfg(feature = "facts")]
+            Self::Facts => true,
+            #[cfg(feature = "queries")]
+            Self::Queries => true,
+            #[cfg(feature = "query-clock")]
+            Self::TimedQueries => true,
+            base => matches!(
+                base,
+                Self::Plain
+                    | Self::Commands
+                    | Self::Motion
+                    | Self::Local
+                    | Self::LocalCommands
+                    | Self::Reads
+                    | Self::ReadsCommands
+                    | Self::Sends
+                    | Self::SendsCommands
+            ),
+        }
+    }
+
     pub fn base(self) -> Self {
         match self {
             #[cfg(feature = "script")]
@@ -560,7 +602,7 @@ impl Provider {
             Self::SendsCommands => "sends-commands-v5",
         };
         format!(
-            "linux-x86_64/gtk4-v20/{}/{:016x}/{:016x}/{flavor}",
+            "linux-x86_64/gtk4-v21/{}/{:016x}/{:016x}/{flavor}",
             env!("CARGO_PKG_VERSION"),
             exact_plan::FORMAT_DIGEST,
             exact_schema::SCHEMA_DIGEST
@@ -771,7 +813,7 @@ fn a_select_takes_headings_and_second_lines_and_a_textarea_no_rows() {
 "#;
     assert_eq!(check(live), Ok(()));
     let field = "      textarea bind=kind rows=3 aria-label=\"Notes\"\n";
-    assert!(check(field).unwrap_err().contains("Rows"));
+    assert!(check(field).unwrap_err().contains("`rows`"));
 }
 
 #[test]
@@ -801,4 +843,78 @@ fn a_command_that_opens_a_picker_selects_the_window_that_runs_it() {
     let [(runs, protocol), (without, plain)] = windows;
     assert!(runs && protocol.contains("-picker"), "{protocol}");
     assert!(!without && !plain.contains("-picker"), "{plain}");
+}
+
+#[test]
+fn seeded_a_select_action_requires_a_presenter_that_reports_formats() {
+    use sha2::{Digest, Sha256};
+    let root = tempfile::tempdir().unwrap();
+    let package = |select: &str| {
+        let source = format!(
+            r#"component App:
+  state formats = ""
+  action remember(s: MarkdownSelection):
+    formats = s.formats
+  view:
+    column:
+      textarea aria-label="Draft" value="**a**" markup="markdown"{select}
+      text formats
+"#
+        );
+        let plan = contract::compile(&source).unwrap();
+        let app = crate::describe(root.path(), &plan, false).unwrap();
+        crate::encode(&app, &plan).unwrap()
+    };
+    let mark = b"-formats";
+    let marked = |bytes: &[u8]| bytes.windows(mark.len()).position(|w| w == mark);
+    assert_eq!(marked(&package("")), None);
+    let mut bytes = package(" select=remember");
+    crate::decode(&bytes).unwrap();
+    let at = marked(&bytes).unwrap();
+    bytes.drain(at..at + mark.len());
+    let digest = Sha256::digest(&bytes[32..]);
+    bytes[..32].copy_from_slice(&digest);
+    let refused = crate::decode(&bytes).err();
+    assert_eq!(refused.as_deref(), Some("incompatible Linux application"));
+}
+
+#[test]
+fn only_a_window_that_asks_admits_a_close_guard() {
+    let source = r#"component App:
+  action before:
+    preventDefault()
+  view:
+    column beforeunload=before:
+      text "Draft"
+"#;
+    let plan = contract::compile(source).unwrap();
+    let root = tempfile::tempdir().unwrap();
+    let app = crate::describe(root.path(), &plan, false).unwrap();
+    let refused = |change: &dyn Fn(&mut App)| {
+        let mut app = app.clone();
+        change(&mut app);
+        crate::admit::<false, true>(&mut app, &plan).unwrap_err() == BEFORE_UNLOAD_REFUSAL
+    };
+    assert!(refused(&|app| app.world = Some(crate::World::ChronoBounce)));
+    assert!(refused(&|app| {
+        app.regions = Some(crate::regions::Profile::Assistant)
+    }));
+    #[cfg(feature = "activities")]
+    assert!(refused(&|app| {
+        app.payload = Some(Payload::Activities(Vec::new()))
+    }));
+    for provider in [
+        Provider::Origin,
+        Provider::OriginCommands,
+        #[cfg(feature = "account")]
+        Provider::Account,
+        #[cfg(feature = "signed-live")]
+        Provider::Live,
+        #[cfg(feature = "activity-queries")]
+        Provider::ActivityQueries,
+        #[cfg(feature = "drawing-activities")]
+        Provider::DrawingActivities,
+    ] {
+        assert!(!provider.before_unload(), "{provider:?}");
+    }
 }

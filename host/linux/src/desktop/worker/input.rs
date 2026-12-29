@@ -217,6 +217,9 @@ pub(in crate::desktop) enum Action {
     /// What became of the `setSelectionRange` with this ticket.
     #[cfg(feature = "commands")]
     Selected(u32, String),
+    /// The formats at the selection of a Markdown field.
+    #[cfg(feature = "commands")]
+    Formats(Target, Box<exact_engine_api::MarkdownSelection>),
     /// Press a status item or a row of its menu: the era of its item, its node and generation.
     #[cfg(feature = "tray")]
     Status(u64, u32, u32),
@@ -240,6 +243,7 @@ pub(in crate::desktop) enum Action {
     Editor(Target, u64, bool, Option<(u32, u32)>),
     Edit(Target, u64, String),
     RefreshField(Target),
+    RequestClose,
     End,
 }
 

@@ -322,6 +322,7 @@ impl Retiring {
 struct Removing {
     undo: Box<RemoveUndo>,
     crossed: Vec<NodeKey>,
+    given_heights: crate::leaf::GivenHeights,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -844,7 +845,11 @@ impl LayoutJob {
         }
         in_turn!(self, "txn_set_style");
         self.state.placed.get_mut().clear();
-        if self.state.deferred.waiting.iter().all(|r| r.root != key) {
+        // The next layout of the box replaces what waits to be recorded in it, but not for a text
+        // that the edit marks.
+        if self.state.deferred.waiting.iter().all(|r| r.root != key)
+            || self.tree.reads_otherwise(key, &style)
+        {
             self.asking().apply_waiting();
         }
         let observed = self.state.caches.observation(&key);
@@ -906,7 +911,10 @@ impl LayoutJob {
         }
         // The page's height can have changed while the box was hidden.
         if shown {
-            self.mark_page_readers(key);
+            self.mark_all_page_readers(key);
+        }
+        if self.tree.style(key).is_image_of_auto_width() {
+            self.mark_around_filling_image(key);
         }
     }
 
@@ -917,6 +925,7 @@ impl LayoutJob {
         }
         self.begin_edit_in(key);
         self.state.bookmarks.remove(&self.state.arena, &key);
+        let is_image = self.tree.style(key).is_image_of_auto_width();
         // Its epoch tells it from the memo of the new source: see `keeps_widths`.
         if self.tree.epoch(key) == self.tree.turn() {
             self.state.leaf_memos.remove(&key);
@@ -948,6 +957,9 @@ impl LayoutJob {
                 self.touch_local_with_undo(p);
                 self.state.txn.mark_dirty(p);
             }
+        }
+        if is_image {
+            self.mark_around_filling_image(key);
         }
     }
 
@@ -1089,7 +1101,7 @@ impl LayoutJob {
         }
         // The new page can have another height.
         if old_parent != Some(parent) {
-            self.mark_page_readers(key);
+            self.mark_all_page_readers(key);
         }
     }
 
@@ -1106,6 +1118,7 @@ impl LayoutJob {
         });
         let parent = self.tree.parent(key);
         let mut crossed = Vec::new();
+        let given_heights = self.tree.given_heights_below(key);
         let removed = self
             .tree
             .remove_one_capturing(key, &mut crossed, self.state.txn.active);
@@ -1130,6 +1143,7 @@ impl LayoutJob {
                 accepted_root,
             }),
             crossed,
+            given_heights,
         });
     }
 
@@ -1147,7 +1161,14 @@ impl LayoutJob {
             self.state.txn.removing = Some(removing);
             return false;
         }
-        let Removing { undo, crossed } = removing;
+        let Removing {
+            undo,
+            mut crossed,
+            given_heights,
+        } = removing;
+        let mut on_crossed = |node| crossed.push(node);
+        self.tree
+            .asked_otherwise(given_heights, Some(&mut on_crossed));
         let key = undo.removed.key;
         if self.state.txn.active {
             self.state.txn.undo.push(TxnUndo::Remove(undo));
@@ -1182,11 +1203,35 @@ impl LayoutJob {
     }
 
     /// Marks what reads the height of the page in `root`.
+    fn mark_all_page_readers(&mut self, root: NodeKey) {
+        let mut walk = self.tree.page_walk(root);
+        while self.mark_page_readers(&mut walk) {}
+    }
+
+    /// Marks more of what `walk` finds. Returns whether some can be left.
     #[cold]
     #[inline(never)]
-    fn mark_page_readers(&mut self, root: NodeKey) {
-        for node in self.tree.page_readers(root) {
+    fn mark_page_readers(&mut self, walk: &mut PageWalk) -> bool {
+        let mut room = 256;
+        while let Some(node) = walk.next(&self.tree, &mut room) {
             self.mark_dirty_unchecked(node);
+        }
+        room == 0
+    }
+
+    /// Marks every box around the image `node` of automatic width if it has a ratio alone and so
+    /// fills the width it is given. Its content width is zero, so a box as wide as its content can
+    /// come out as before when it is asked without a width, while its layout at that width is
+    /// another.
+    #[cold]
+    #[inline(never)]
+    fn mark_around_filling_image(&mut self, mut node: NodeKey) {
+        let fills = (self.tree.measured_leaf(node))
+            .and_then(|source| source.measure([None; 2]).ok())
+            .is_some_and(|natural| natural.has_only_a_ratio(self.tree.style(node)));
+        while let Some(parent) = self.tree.parent(node).filter(|_| fills) {
+            self.mark_dirty_unchecked(parent);
+            node = parent;
         }
     }
 

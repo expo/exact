@@ -773,13 +773,13 @@ pub use origin::run_script_product as run_origin_script;
 mod start;
 #[cfg(feature = "surfaces")]
 mod surface;
-#[cfg(feature = "providers")]
-pub use start::run_providers;
 #[cfg(feature = "queries")]
 pub use start::run_queries;
 #[cfg(feature = "sends")]
 pub use start::run_sends;
 pub use start::{present, run};
+#[cfg(feature = "providers")]
+pub use start::{present_providers, run_providers, Embedded};
 
 include!("desktop_window.rs");
 
@@ -793,15 +793,26 @@ async fn session(
     #[cfg(feature = "world-trial")]
     let game = options.game;
     #[cfg(feature = "commands")]
-    let (window, input, events, port, kept) = match options.member {
-        Some(m) => (m.window, m.input, m.events, Some(m.port), m.kept),
+    let (window, input, events, port, kept, closing) = match options.member {
+        Some(m) => (
+            m.window,
+            m.input,
+            m.events,
+            Some(m.port),
+            m.kept,
+            Some(m.closing),
+        ),
         None => {
             let (input, events) = mpsc::channel();
-            (new_window(&name), input, events, None, Rc::default())
+            (new_window(&name), input, events, None, Rc::default(), None)
         }
     };
     #[cfg(not(feature = "commands"))]
     let window = new_window(&name);
+    #[cfg(feature = "providers")]
+    if let Some((width, height)) = options.size {
+        window.set_default_size(width, height);
+    }
     let ground: Ground = glib::Object::new();
     ground.set_size_request(320, 360);
     let fixed = Fixed::new();
@@ -931,13 +942,23 @@ async fn session(
     }
     #[cfg(all(feature = "commands", not(feature = "tray")))]
     drop(kept);
+    let asks = options.before_unload.clone();
+    let (page, tx) = (ground.downgrade(), input.clone());
+    let request = Rc::new(move || {
+        let shown = page.upgrade().is_some_and(|page| page.imp().first.get());
+        if !(asks.get() && shown && tx.send(Action::RequestClose).is_ok()) {
+            #[cfg(feature = "commands")]
+            if let Some(closing) = &closing {
+                closing.store(true, std::sync::atomic::Ordering::Release);
+            }
+            let _ = close.unbounded_send(Ok(()));
+        }
+    });
     // Before the handler that closes the window, so that this one can hide it.
     #[cfg(feature = "tray")]
     let tray = options.tray.map(|spec| {
-        let close = close.clone();
-        let quit: Box<dyn Fn()> = Box::new(move || {
-            let _ = close.unbounded_send(Ok(()));
-        });
+        let request = request.clone();
+        let quit: Box<dyn Fn()> = Box::new(move || request());
         #[cfg(feature = "commands")]
         let quit = port.as_ref().map_or(quit, |port| Box::new(port.quit()));
         #[cfg(not(feature = "commands"))]
@@ -952,7 +973,7 @@ async fn session(
     // A pending kinetic scroll can still ask for its frame clock in the
     // same main-loop iteration. Keep the window mapped until the loop exits.
     window.connect_close_request(move |_| {
-        let _ = close.unbounded_send(Ok(()));
+        request();
         glib::Propagation::Stop
     });
     let context = window.pango_context();
@@ -1142,7 +1163,7 @@ async fn session(
                     }
                 }
                 let _ = receipt_tx.send(Action::Presented(receipt));
-                if dev && !clock.first.replace(true) {
+                if !clock.first.replace(true) && dev {
                     println!("ready")
                 }
             }
@@ -1210,6 +1231,7 @@ async fn session(
             if let Some(tray) = &state.tray {
                 tray.release();
             }
+            options.before_unload.set(false);
             window.close();
             continue;
         }

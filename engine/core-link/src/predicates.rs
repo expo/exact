@@ -464,29 +464,8 @@ pub fn plan_paints_accent(p: &Plan) -> bool {
 /// decides, these are the tokens of the design and the names in the expression. A role that the
 /// design replaces or that follows the tint is no system colour.
 pub fn system_backgrounds(p: &Plan) -> std::collections::BTreeSet<u8> {
-    system_colours(p, false)
-}
-
-/// The UIKit properties that a state-bound SVG fill or stroke can select.
-pub fn system_vector_paints(p: &Plan) -> std::collections::BTreeSet<u8> {
-    system_colours(p, true)
-}
-
-fn system_colours(p: &Plan, vector: bool) -> std::collections::BTreeSet<u8> {
-    use crate::style::{parse_with_roles, Roles};
-    use exact_core_plan::{guarded_forms, literal_value};
-    use exact_kernel_style::style::roles;
-    let read = |p: &Plan, b: &BindingsRow, v: &Value| parse_with_roles(p, b, v, Roles::Scene);
-    let _batch = crate::style::theme_batch::enter(p);
-    let mut found = Vec::new();
-    for b in p.bindings.iter() {
-        if vector {
-            if !matches!(b.style_id(), Some(StyleId::Fill | StyleId::Stroke))
-                || b.direct_text(p).is_some()
-            {
-                continue;
-            }
-        } else if !matches!(
+    let bindings = p.bindings.iter().filter(|b| {
+        matches!(
             b.style_id(),
             Some(
                 StyleId::BackgroundColor
@@ -496,9 +475,47 @@ fn system_colours(p: &Plan, vector: bool) -> std::collections::BTreeSet<u8> {
                     | StyleId::BorderColorBottom
                     | StyleId::BorderColorLeft
             )
-        ) {
-            continue;
-        }
+        )
+    });
+    system_colours(p, bindings, false)
+}
+
+/// The UIKit properties that a state-bound SVG fill or stroke can select.
+pub fn system_vector_paints(p: &Plan) -> std::collections::BTreeSet<u8> {
+    let bindings = p.bindings.iter().filter(|b| {
+        matches!(b.style_id(), Some(StyleId::Fill | StyleId::Stroke)) && b.direct_text(p).is_none()
+    });
+    system_colours(p, bindings, false)
+}
+
+/// Roles that AppKit resolves on the surface itself or as the current colour of a drawing.
+pub fn appkit_system_colours(p: &Plan, drawing: bool) -> std::collections::BTreeSet<u8> {
+    let property = if drawing {
+        StyleId::TextColor
+    } else {
+        StyleId::BackgroundColor
+    };
+    let bindings = p
+        .nodes
+        .iter()
+        .filter(|n| !drawing || n.node_type == NodeType::Svg as u8)
+        .flat_map(|n| node_bindings(p, &n))
+        .filter(|b| b.is_style(property));
+    system_colours(p, bindings, true)
+}
+
+fn system_colours(
+    p: &Plan,
+    bindings: impl Iterator<Item = BindingsRow>,
+    appkit: bool,
+) -> std::collections::BTreeSet<u8> {
+    use crate::style::{parse_with_roles, Roles};
+    use exact_core_plan::{guarded_forms, literal_value};
+    use exact_kernel_style::style::roles;
+    let read = |p: &Plan, b: &BindingsRow, v: &Value| parse_with_roles(p, b, v, Roles::Scene);
+    let _batch = crate::style::theme_batch::enter(p);
+    let mut found = Vec::new();
+    for b in bindings {
         if let Some(v) = literal_value(p, &b) {
             found.extend(read(p, &b, &v));
         } else if let Some(forms) = guarded_forms::<{ crate::STYLE_CHOICES }>(p, &b, read) {
@@ -515,7 +532,8 @@ fn system_colours(p: &Plan, vector: bool) -> std::collections::BTreeSet<u8> {
     }
     let system = |&role: &u8| {
         roles::role_of(role - 1).is_some_and(|row| {
-            !row.ios.starts_with('@') && crate::style::fixed_role_pair(p, row.name).is_none()
+            (appkit || !row.ios.starts_with('@'))
+                && crate::style::fixed_role_pair(p, row.name).is_none()
         })
     };
     let mut colours = std::collections::BTreeSet::new();

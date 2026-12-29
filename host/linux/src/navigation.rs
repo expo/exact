@@ -79,12 +79,12 @@ impl Navigation {
             let Some((header, _)) = header else { continue };
             match nav.bar.as_str() {
                 "none" => {
-                    result.hidden.insert(header);
                     let Some(name) = &nav.scroll else { continue };
                     let scroll = children
                         .into_iter()
                         .find(|(_, m)| m.id.as_ref() == Some(name));
                     if let (Some((scroll, _)), Some(h)) = (scroll, scene.item(header)) {
+                        result.hidden.insert(header);
                         result.expand.push((scroll, h.node.height.round() as i32));
                     }
                 }

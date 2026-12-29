@@ -78,7 +78,12 @@ struct Runtime {
 }
 
 impl Runtime {
-    fn open(plan: &[u8], bytecode: Vec<u8>, library: String) -> Self {
+    fn open(
+        plan: &[u8],
+        bytecode: Vec<u8>,
+        library: String,
+        #[cfg(exact_app_secrets)] unlocks: exact_apple_keychain::Unlocks,
+    ) -> Self {
         #[cfg(not(exact_mac_store))]
         drop(library);
         #[cfg(not(feature = "ibex-carrier"))]
@@ -87,8 +92,14 @@ impl Runtime {
             #[cfg(all(feature = "ibex-carrier", any(exact_app_http, test)))]
             http: Default::default(),
             #[cfg(feature = "ibex-carrier")]
-            ibex: IbexAppCarrier::from_bytes(plan, bytecode, Default::default())
-                .and_then(crate::ibex_carrier::keep_secrets),
+            ibex: IbexAppCarrier::from_bytes(plan, bytecode, Default::default()).and_then(
+                |carrier| {
+                    #[cfg(exact_app_secrets)]
+                    return crate::kept_secrets::install_with(carrier, unlocks);
+                    #[cfg(not(exact_app_secrets))]
+                    Ok(carrier)
+                },
+            ),
             #[cfg(exact_mac_store)]
             store: app_store::Store::open(library.into()),
             #[cfg(exact_live_queries)]
@@ -170,6 +181,8 @@ enum Request {
 }
 
 struct Worker {
+    #[cfg(exact_app_secrets)]
+    unlocks: exact_apple_keychain::Unlocks,
     #[cfg(all(feature = "ibex-carrier", any(exact_app_http, test)))]
     http: std::sync::Arc<Calls>,
     #[cfg(all(feature = "ibex-carrier", any(exact_app_upload, test)))]
@@ -205,6 +218,12 @@ impl Worker {
         let initial = scope.clone();
         #[cfg(all(feature = "data-actor", any(exact_app_http, test)))]
         let resume = requests.clone();
+        #[cfg(exact_app_secrets)]
+        let unlocks = exact_apple_keychain::Unlocks::from_grants(
+            &exact_js_ibex::secret_grants(&bytecode).map_err(|e| e.to_string())?,
+        )?;
+        #[cfg(exact_app_secrets)]
+        let store = unlocks.clone();
         thread::Builder::new()
             .name("exact.mac.calls".into())
             .spawn(move || {
@@ -213,7 +232,13 @@ impl Worker {
                     wake.post(true);
                     return;
                 };
-                let mut runtime = Runtime::open(&plan, bytecode, library);
+                let mut runtime = Runtime::open(
+                    &plan,
+                    bytecode,
+                    library,
+                    #[cfg(exact_app_secrets)]
+                    store,
+                );
                 drop(plan);
                 #[cfg(all(feature = "app-modules", feature = "ibex-carrier"))]
                 let mut jobs = modules::Jobs::new(
@@ -295,6 +320,8 @@ impl Worker {
             })
             .map_err(|e| e.to_string())?;
         Ok(Self {
+            #[cfg(exact_app_secrets)]
+            unlocks,
             requests,
             replies,
             #[cfg(all(feature = "ibex-carrier", any(exact_app_http, test)))]
@@ -666,6 +693,8 @@ pub unsafe extern "C" fn exact_mac_calls_close(raw: *mut c_void) {
         // A concurrent start can briefly own a strong reference during close.
         #[cfg(all(feature = "ibex-carrier", any(exact_app_http, test)))]
         worker.http.retain(|_| false);
+        #[cfg(exact_app_secrets)]
+        worker.unlocks.revoke_all();
         drop(worker);
     }
 }
@@ -681,3 +710,6 @@ impl Drop for Worker {
 
 #[cfg(all(test, feature = "data-actor"))]
 mod actor_tests;
+
+#[cfg(exact_app_secrets)]
+mod secret_unlocks;

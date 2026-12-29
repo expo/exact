@@ -10,155 +10,9 @@ mod project;
 mod sites;
 mod structure;
 mod update;
-
-#[cfg(any(
-    exact_native,
-    exact_host_appkit,
-    all(target_os = "linux", not(exact_core_no_std))
-))]
-type RepeatedSites = core::cell::RefCell<alloc::collections::BTreeMap<u32, Option<(Kind, Site)>>>;
-
-type Concentric = (&'static exact_core_plan::paint::Following, Vec<SlotId>);
-
-pub(super) struct Sites<const SELECT: u32> {
-    // Authored rows never grow. A boxed slice saves the word that `concentric` needs.
-    authored: Box<[(Kind, Site)]>,
-    clips: Option<&'static exact_core_plan::ClipUnit>,
-    #[cfg(any(exact_host_appkit, all(target_os = "linux", not(exact_core_no_std))))]
-    pub(super) repeated: RepeatedSites,
-    #[cfg(all(exact_native, not(any(exact_host_appkit, target_os = "linux"))))]
-    repeated: Option<Box<RepeatedSites>>,
-    columns: Option<&'static exact_core_plan::ColumnLink>,
-    #[cfg(exact_inline_atoms)]
-    pub(super) atoms: alloc::rc::Rc<crate::carried::atoms::Reader>,
-    #[cfg(exact_native)]
-    pub(super) native: Option<&'static exact_core_plan::native_tables::NativeTables>,
-    #[cfg(exact_native)]
-    presentation: exact_core_plan::presentation::Policies,
-    pub roots: Vec<SlotId>,
-    root_font: bool,
-    pub(super) hidden_text: bool,
-    pub stacking: bool,
-    #[cfg(exact_fixed_boxes)]
-    fixed: bool,
-    /// Tracks writes and clone copies of retained stacking inputs during development.
-    pub(super) stacking_written: crate::stacking::Written,
-    pub(super) plan: exact_core_plan::PlanRef,
-    pub(super) keyboard_policy: core::cell::OnceCell<Option<KeyboardPolicy>>,
-    #[cfg(feature = "development")]
-    unsupported_colours: Vec<(u32, &'static str, String)>,
-    pub back_guards: bool,
-    pub drawn_bars: bool,
-    pub(super) uikit: bool,
-    #[cfg(exact_dynamic_slider_text)]
-    slider_text: bool,
-    #[cfg(any(
-        exact_hover_look,
-        not(any(target_os = "android", target_os = "ios", exact_no_scene_colours))
-    ))]
-    hovers: Option<Box<exact_core_plan::paint::hover::StateLooks>>,
-    #[cfg(exact_canvas_images)]
-    pub portable_symbols: bool,
-    #[cfg(exact_native)]
-    pub navigation: bool,
-    #[cfg(all(exact_native, exact_host_appkit))]
-    pub history_policy: bool,
-    #[cfg(exact_native)]
-    pub dialogs: bool,
-    #[cfg(exact_native)]
-    pub modal_back: bool,
-    #[cfg(all(exact_native, exact_invokers))]
-    pub invokers: bool,
-    #[cfg(exact_native)]
-    pub submit: bool,
-    #[cfg(exact_native)]
-    pub field_policy: bool,
-    #[cfg(exact_native)]
-    pub selectable_paragraphs: Option<Box<Vec<u32>>>,
-    #[cfg(not(exact_core_no_std))]
-    pub focus_bubbles: bool,
-    #[cfg(exact_native)]
-    pub hover: bool,
-    #[cfg(all(exact_native, any(exact_host_appkit, exact_key_routes)))]
-    pub key_capture: bool,
-    #[cfg(all(exact_native, any(exact_host_appkit, exact_key_routes)))]
-    pub key_release: bool,
-    #[cfg(all(exact_native, any(exact_host_appkit, exact_key_routes)))]
-    pub bubbling_keys: alloc::collections::BTreeSet<exact_plan::ActionsId>,
-    #[cfg(all(exact_native, any(exact_host_appkit, exact_pointer_events)))]
-    pointer: bool,
-    /// The boxes with a corner that follows the box around, and the code for them.
-    pub(super) concentric: core::cell::Cell<Option<Box<Concentric>>>,
-    /// The style whose changes alone publish only a transform: `translate`, where the plan
-    /// computes one. Snap points read the boxes that it moves.
-    #[cfg(exact_native)]
-    pub moves: Option<u16>,
-    #[cfg(exact_accent_roles)]
-    accents: Option<Box<accents::Accents>>,
-    #[cfg(exact_native)]
-    pub snap: bool,
-    #[cfg(exact_native)]
-    pub reorder: bool,
-    #[cfg(exact_native)]
-    pub refresh: bool,
-    /// Seed: an update in place fails after its first rebuilt row.
-    #[cfg(test)]
-    pub refuse_after_row: bool,
-    /// Seed: a structural revision rebuilds every child of each changed parent.
-    #[cfg(test)]
-    pub rebuild_siblings: bool,
-    /// Seed a needless clone of the stacking map while publishing the original.
-    #[cfg(test)]
-    pub copy_stacking: bool,
-    #[cfg(test)]
-    pub repeated_reads: core::cell::Cell<usize>,
-    /// Seeds in the structural builder.
-    #[cfg(test)]
-    pub defects: Defects,
-}
+pub(super) use sites::Sites;
 
 impl<const SELECT: u32> Sites<SELECT> {
-    pub(super) fn stacking_inputs(
-        &self,
-        core: &exact_core_plan::paint::Reader<'_>,
-        row: &TextNode,
-        kind: Kind,
-        site: Site,
-    ) -> crate::stacking::Inputs {
-        let button = SELECT & exact_core_plan::CARRIED != 0
-            && kind == Kind::Button
-            && site.node_type == NodeType::Control as u8
-            && crate::carried::button_policy(&row.properties);
-        #[cfg(not(exact_fixed_boxes))]
-        let fixed = Default::default();
-        #[cfg(exact_fixed_boxes)]
-        let fixed = match self.fixed {
-            true => crate::stacking::fixed(&self.plan, row, site),
-            false => Default::default(),
-        };
-        crate::stacking::read(core, row, site, button, fixed)
-    }
-
-    fn keep_paint_order(&self, node: u32, held: &exact_scene::Sides, new: &mut exact_scene::Sides) {
-        if const { SELECT & exact_core_plan::PAINT_ORDER != 0 } && self.stacking {
-            let key = u64::from(node);
-            if let Some(row) = held.stacking.get(&key) {
-                new.stacking.insert(key, row.clone());
-            }
-        }
-    }
-
-    /// One node's item and side rows.
-    fn row(
-        &self,
-        core: &exact_core_plan::paint::Reader<'_>,
-        host: HostRow,
-        sides: &mut exact_scene::Sides,
-    ) -> Result<Item, String> {
-        let site_pair = self.site(core, host.row.id).ok_or("missing mounted site")?;
-        self.row_with_site(core, host, site_pair, sides)
-    }
-
     fn row_with_site(
         &self,
         core: &exact_core_plan::paint::Reader<'_>,
@@ -296,6 +150,37 @@ impl<const SELECT: u32> Sites<SELECT> {
         let accented = self.accent(core, row, paint.as_mut());
         #[cfg(exact_accent_roles)]
         let row = accented.as_ref().map_or(row, accents::Accented::row);
+        // Style expressions can be shared by a drawing and a label. Only drawings carry role ink.
+        #[cfg(exact_host_appkit)]
+        let paired_text = row
+            .layout
+            .filter(|l| l.text.role_ink() && !matches!(kind, Kind::Svg | Kind::SvgPart))
+            .map(|mut l| {
+                let mut row = row.clone();
+                [l.color, l.dark] = crate::border::apple_pair(l.color as u8);
+                l.text = l.text.with_pair();
+                row.layout = Some(l);
+                row
+            });
+        #[cfg(exact_host_appkit)]
+        let row = paired_text.as_ref().unwrap_or(row);
+        #[cfg(exact_host_appkit)]
+        if let Some(paint) = paint.as_mut().filter(|p| p.roles[0] != 0) {
+            let run = kind == Kind::Text
+                && row
+                    .layout
+                    .and_then(|l| l.parent)
+                    .and_then(|id| self.site(core, id))
+                    .is_some_and(|(parent, _)| parent == Kind::Text);
+            if cfg!(feature = "uniform")
+                || kind == Kind::Scroll
+                || run
+                || helpers::header_flags::<SELECT>(&self.plan, site, row) != 0
+            {
+                paint.background = crate::border::apple_pair(paint.roles[0]);
+                paint.roles[0] = 0;
+            }
+        }
         #[cfg(exact_native)]
         {
             let linked = self.native.copied();
@@ -344,6 +229,26 @@ impl<const SELECT: u32> Sites<SELECT> {
                         sides,
                     );
                 }
+            }
+            #[cfg(any(exact_host_appkit, not(exact_core_product)))]
+            if kind == Kind::Scroll
+                && carried_ref
+                    .and_then(|set| carried::column_text(set, PropId::ScrollerStyle))
+                    .is_some_and(|value| value.with_str(|s| s == "overlay"))
+            {
+                use exact_scene::{ScrollPolicy, Side};
+                let (policy, _) = ScrollPolicy::of_mut(sides)
+                    .entry(node.into())
+                    .or_insert_with(|| {
+                        (
+                            ScrollPolicy {
+                                node,
+                                ..Default::default()
+                            },
+                            String::new(),
+                        )
+                    });
+                policy.indicators |= 4;
             }
             let insets = extended.and_then(|e| e.content_insets());
             let ignores = extended.is_some_and(|e| e.ignores_bottom());

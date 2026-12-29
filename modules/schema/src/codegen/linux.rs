@@ -255,7 +255,8 @@ pub(super) fn operations(
         for op in &main {
             signature(out, op, access)?;
         }
-        out.push_str("}\nfn present(session:&str,method:&str,fields:&Fields) -> Result<exact_linux::desktop::editor::Action,String> {\nmatch method {\n");
+        let fields = service::fields_parameter(&main);
+        writeln!(out, "}}\nfn present(session:&str,method:&str,{fields}:&Fields) -> Result<exact_linux::desktop::editor::Action,String> {{\nmatch method {{").unwrap();
         for op in main {
             service::arguments(HOST, &schema.enums, out, op)?;
             writeln!(
