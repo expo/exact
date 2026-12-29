@@ -667,6 +667,7 @@ fn check_seeded(probe: &str, word: &str, seeds: &[(&str, &str, &str, &str)]) {
         let mut defines = vec!["NAVIGATION", "NATIVE_HINTS"];
         if word == "COMPACT" {
             defines.push("COMPACT");
+            defines.push("TEST_IDENTIFIERS");
         }
         if word == "SIDEBAR" {
             defines.push("TEST_IDENTIFIERS");

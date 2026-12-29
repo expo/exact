@@ -715,7 +715,7 @@ fn apple_ios_host_lifecycle_safety_and_parity_contracts_hold() {
     let (_, legacy_tabs) = tabs
         .split_once("if #unavailable(iOS 18.4), let barItems = authoredItems(in: tbc)")
         .unwrap();
-    assert!(legacy_tabs.contains("barItems[idx].isEnabled = !spec.disabled"));
+    assert!(legacy_tabs.contains("barItems[idx]?.isEnabled = !spec.disabled"));
     assert!(tabs.contains("view.autoresizingMask = []"));
     assert!(tabs.contains("layer.removeFromSuperlayer()"));
     assert!(tabs.contains("multiColumn = session.splitColumnCount(outletNode) > 1"));

@@ -810,3 +810,20 @@ fn compact_tabs_keep_the_history_visit() {
         assert_eq!(h.engine.url(), "/");
     }
 }
+
+#[test]
+fn compact_tabs_expose_history_while_library_is_hidden() {
+    let source = include_str!("../../../../apps/duo-lab/compact.contract").replace(
+        r#"id="library""#,
+        r#"id="library" display=(nav.tab == "history" ? "none" : "flex")"#,
+    );
+    let plan = contract::compile(&source).unwrap();
+    let mut h = Host::new(&plan);
+    for (url, parent) in [("/history/42", 0), ("/", 1)] {
+        h.apply(&Op::Open(url));
+        h.apply(&Op::Present);
+        let id = h.node("tab-history");
+        let row = h.scene.row::<exact_scene::TabBarItem>(id).unwrap().0;
+        assert_eq!(row.flags >> 16, parent);
+    }
+}

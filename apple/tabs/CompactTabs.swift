@@ -11,7 +11,7 @@ import UIKit
   for (item, tab) in zip(host.currentItems, roots) {
     let row: ExactSceneTabBarItem? = scene.row(item.node, .tabbaritem)
     let parent = Int((row?.flags ?? 0) >> 16) - 1
-    if host.currentItems.indices.contains(parent) {
+    if host.currentItems.indices.contains(parent), roots.indices.contains(parent) {
       if tab === root && tabs.traitCollection.horizontalSizeClass == .compact {
         destination = roots[parent]
       }
