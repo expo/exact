@@ -253,9 +253,6 @@ extension SessionView {
       if let layer = layers[id], views[id] == nil && layer.superlayer == nil { mount(id) }
     #endif
   }
-  @_transparent func mountTarget(_ parent: UIView) -> UIView {
-    boxEdgeContent(materialMountTargetHook(self, parent))
-  }
   func placement(_ id: UInt32) -> (UIView, CGRect)? {
     guard let snapshot = snapshot, let n = snapshot.node(id) else { return nil }
     var (at, frame, parent) = (snapshot.parent(id), n.frame, Optional<UIView>.none)
@@ -324,6 +321,9 @@ extension SessionView {
     let border = scrollBorder(parent)
     if border != 0 { drawn = drawn.offsetBy(dx: -border, dy: -border) }
     return (resolved, drawn)
+  }
+  @_transparent func mountTarget(_ parent: UIView) -> UIView {
+    boxEdgeContent(materialMountTargetHook(self, parent))
   }
   func joining<T>(_ enabled: Bool, _ body: () -> T) -> T {
     let previous = joinsLayout
