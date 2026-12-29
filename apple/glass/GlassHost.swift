@@ -39,7 +39,15 @@ private final class GlassRoom: CALayer {}
   button is GlassContact
 }
 
-private final class GlassContact: SceneControl {}
+private final class GlassContact: SceneControl {
+  var forwarding = false
+
+  override func cancelTracking(with event: UIEvent?) {
+    super.cancelTracking(with: event)
+    // UIKit may already have delivered touchCancel during super.cancelTracking.
+    if forwarding { sendActions(for: .touchCancel) }
+  }
+}
 
 private final class GlassPress: UIGestureRecognizer {
   private weak var scroll: SceneScroll?
@@ -52,22 +60,37 @@ private final class GlassPress: UIGestureRecognizer {
     cancelsTouchesInView = false
     delaysTouchesEnded = false
     view.addGestureRecognizer(self)
-    guard let control = view as? SceneControl else { return }
+    guard view is SceneControl else { return }
     let button = GlassContact(frame: content.bounds)
     button.autoresizingMask = [.flexibleWidth, .flexibleHeight]
     button.isAccessibilityElement = false
-    for event: UIControl.Event in [
-      .touchDown, .touchDragEnter, .touchDragExit, .touchUpInside, .touchUpOutside, .touchCancel,
+    for action: UIControl.Event in [
+      .touchDown, .touchDragEnter, .touchDragExit, .touchUpOutside, .touchCancel,
     ] {
-      button.addAction(
-        UIAction { [weak self, weak control] _ in
-          guard let control, self?.view === control else { return }
-          let enabled = control.isEnabled && control.isUserInteractionEnabled
-          control.sendActions(for: enabled ? event : .touchCancel)
-        }, for: event)
+      button.addAction(UIAction { [weak self] _ in self?.forward(action) }, for: action)
     }
+    button.addTarget(self, action: #selector(tap), for: .touchUpInside)
     content.insertSubview(button, at: 0)
     target = button
+  }
+
+  @objc private func tap(_: UIControl, event: UIEvent?) {
+    forward(.touchUpInside, event)
+  }
+
+  private func forward(_ action: UIControl.Event, _ event: UIEvent? = nil) {
+    guard let target, let control = view as? SceneControl else { return }
+    let action = control.isEnabled && control.isUserInteractionEnabled ? action : .touchCancel
+    guard action == .touchDown || target.forwarding else { return }
+    target.forwarding =
+      action == .touchDown || action == .touchDragEnter || action == .touchDragExit
+    guard action == .touchUpInside else { return control.sendActions(for: action) }
+    // The original control reads tap count and coordinates from the ending touch.
+    control.enumerateEventHandlers { handler, receiver, events, _ in
+      guard events.contains(.touchUpInside) else { return }
+      if let handler { control.sendAction(handler) }
+      if let receiver { control.sendAction(receiver.1, to: receiver.0, for: event) }
+    }
   }
 
   override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
@@ -111,7 +134,7 @@ private final class GlassPress: UIGestureRecognizer {
 
   func detach() {
     releaseRoom()
-    if let target, target.isTracking { target.cancelTracking(with: nil) }
+    if let target, target.isTracking || target.forwarding { target.cancelTracking(with: nil) }
     target?.removeFromSuperview()
     view?.removeGestureRecognizer(self)
   }

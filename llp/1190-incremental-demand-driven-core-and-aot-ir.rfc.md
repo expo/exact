@@ -2146,12 +2146,12 @@ a hold can still be a click. A shortcut without a pointer supplies zero.
 
 Check each press that reads `detail`, including through a component action
 prop. Refuse the read on native alert buttons on both mobile hosts and
-on iOS switches, navigation bar items, toolbar items, tab bar items and
-menu items. Their callbacks can lack a touch. Interactive glass backgrounds and
-segmented radio groups also forward the action without its touch. Use
-an ordinary button on the page when the action needs a count. Products
-that link the iOS press reader keep live list rows so the button gets
-the ending touch even in a device release build.
+on iOS switches, navigation bar items, toolbar items, tab bar items,
+menu items and segmented radio groups. Their callbacks can lack a touch.
+A button in the page can supply a count even with an interactive glass
+background. The glass passes the ending touch to the button (LLP 1053.000).
+Products that link the iOS press reader keep live list rows so the button
+gets the ending touch even in a device release build.
 
 A native pointer activation carries finite client x and y, the four
 integral modifier bits and a positive integer click count, in that order.
