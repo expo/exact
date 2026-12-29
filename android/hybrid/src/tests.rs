@@ -85,6 +85,36 @@ fn a_disabled_box_fades_whole_unless_its_author_drew_that_state() {
     assert_eq!(sent(30)[0], 0, "enabled again");
 }
 
+#[cfg(all(exact_native, exact_android_toggles))]
+#[test]
+fn a_switch_without_a_press_handler_leaves_no_session_error() {
+    let plan = contract::compile(
+        r#"component App:
+  state on = false
+  action set(next: bool):
+    on = next
+  view:
+    input type="checkbox" switch checked=on change=set aria-label="Wi-Fi"
+"#,
+    )
+    .unwrap()
+    .encode();
+    let viewport = exact_engine_api::DEFAULT_VIEWPORT;
+    let insets = SafeAreaInsets::default();
+    let mut session = Session::boot(&plan, 1, viewport, insets, FixedMeasure).unwrap();
+    session.take_and_acknowledge_delta().unwrap();
+    let scene = session.snapshot();
+    let mut switch = session.roots()[0];
+    while let Some(&child) = scene.item(switch).unwrap().children.first() {
+        switch = child;
+    }
+    let generation = scene.item(switch).unwrap().node.generation;
+    assert!(session.press(scene.header.revision, switch, generation, 1));
+    session.take_and_acknowledge_delta().unwrap();
+    assert_eq!(fields::checked(session.snapshot(), switch), Some(true));
+    assert_eq!(session.last_error(), "");
+}
+
 #[test]
 fn short_java_strings_borrow_only_the_encoded_prefix() {
     let mut scratch = [0xffff; 64];
