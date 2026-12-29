@@ -114,7 +114,7 @@ To check another host, replace `web` with `ios`, `android`, `macos`, `linux` or 
 Without a host name, `exact check` checks the hosts that `app.json` names under `host`, and tells you which ones it left out. Name each host that the app is for, as in `"host": {"web": {}, "android": {}}`, and one command finds what any of them refuses.
 
 - iOS refuses a plain checkbox (`input(type="checkbox", ...)`), while accepting a switch (`input(type="checkbox", switch, ...)`) or `button(role="checkbox", aria-checked=...)`.
-- `exact check` accepts [translated text](#translated-text) with `t` on every host. On iOS, and on macOS with an account, an app with a collection needs a language picker to change its language. Native apps and live standalone web pages support switching languages with `setLocale`.
+- `exact check` accepts [translated text](#translated-text) with `t` on every host. Native apps and live standalone web pages support switching languages with `setLocale`.
 
 ## Files, indentation and literals
 
@@ -1821,7 +1821,7 @@ component App:
 
 If the first language is `de-AT`, Exact tries `de-AT` and then `de`, so the app shows “Hallo, Exact”. For `en-US` it shows “Hello, Exact”. If no table matches a language, Exact goes on to the next one in the person’s list of preferred languages. On macOS, this list is separate from the regional settings. On Linux, it is `LANGUAGE`, or the locale of `LC_ALL`, `LC_MESSAGES` or `LANG` when `LANGUAGE` is not set.
 
-A macOS app with an account [collection](data.md) does not read this list yet. It starts in the same language for everyone. For that app and for an iOS app with a collection, `exact check` warns about a second table unless an action calls `setLocale`. Both support a language picker.
+On iOS and macOS, apps with a [collection](data.md) follow the same list, both before and after sign-in.
 
 The iOS and macOS builds [declare the languages of the tables](../../@main/contract/reference/APP-JSON.md#languages-of-an-apple-app), so the system can offer them in the app’s settings and uses them for its own texts in the app.
 
