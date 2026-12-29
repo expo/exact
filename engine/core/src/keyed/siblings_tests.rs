@@ -68,3 +68,21 @@ fn plain_subscription_storage() {
         core::mem::size_of::<BTreeSet<usize>>()
     );
 }
+
+#[test]
+fn repeated_reads_share_across_siblings_but_not_after_a_cell_changes() {
+    let mut parts = Siblings::<u32>::default();
+    let mut reads = BTreeSet::new();
+    for (i, pair) in [[2, 7], [3, 9], [2, 7], [2, 9]].into_iter().enumerate() {
+        let path = format!("/{i}");
+        assert!(parts
+            .begin(i, &path, &mut reads, (i, i, 0), 8, false, |_| true)
+            .is_none());
+        reads.extend(pair);
+        parts.finish(i, &mut reads, (i + 1, i + 1, 0), true);
+    }
+    let set = |i: usize| parts.parts[i].reads.as_ref().unwrap();
+    assert!(Rc::ptr_eq(set(0), set(2)));
+    assert_eq!(**set(3), BTreeSet::from([2, 9]));
+    assert_eq!(reads, BTreeSet::from([2, 3, 7, 9]));
+}

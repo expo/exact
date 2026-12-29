@@ -157,6 +157,8 @@ pub struct Siblings<V> {
     stack: Vec<Frame<V>>,
     // Empty child buffers live only for this pass, at most one per level.
     spare: Vec<Vec<Part<V>>>,
+    // Sites can share identical reads even when other sites render between them.
+    recent: Vec<Option<Rc<BTreeSet<usize>>>>,
     changed: BTreeSet<usize>,
     writes: Vec<String>,
     disabled: bool,
@@ -511,18 +513,20 @@ impl<V: Clone + Default> Siblings<V> {
             return;
         };
         let mut children = core::mem::replace(&mut self.parts, frame.parents);
-        let own_reads = core::mem::replace(reads, frame.earlier);
-        let shared = (!own_reads.is_empty()).then(|| {
-            let prior = self.parts[index].reads.as_ref();
-            let prev = index
-                .checked_sub(1)
-                .and_then(|p| self.parts[p].reads.as_ref());
-            prior
-                .into_iter()
-                .chain(prev)
-                .find(|r| r.as_ref() == &own_reads)
-                .cloned()
-                .unwrap_or_else(|| Rc::new(own_reads))
+        let shared = reads.first().copied().map(|first| {
+            if self.recent.is_empty() {
+                self.recent.resize(64, None);
+            }
+            // The first cell and size select a slot. Only equality permits reuse.
+            let entry = &mut self.recent[(first ^ reads.len()) % 64];
+            if entry.as_deref() != Some(&*reads) {
+                let prior = self.parts[index].reads.as_ref();
+                *entry = Some(match prior {
+                    Some(prior) if prior.as_ref() == reads => prior.clone(),
+                    _ => Rc::new(core::mem::take(reads)),
+                });
+            }
+            entry.as_ref().unwrap().clone()
         });
         let part = &mut self.parts[index];
         part.first_else = first_else;
@@ -533,7 +537,11 @@ impl<V: Clone + Default> Siblings<V> {
         }
         part.leaves = None;
         part.reads = shared;
-        part.merge_reads(reads);
+        // On a hit, the collected reads already cover an empty caller.
+        if reads.is_empty() || !frame.earlier.is_empty() {
+            *reads = frame.earlier;
+            part.merge_reads(reads);
+        }
         part.flat = frame.flat;
         part.rows = if part.flat {
             part.child_slice().iter().map(|row| row.rows).sum()
