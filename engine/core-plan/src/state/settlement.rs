@@ -230,6 +230,12 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         let mut locale_choice = None;
         #[cfg(all(not(exact_core_no_std), any(not(exact_core_product), exact_forget)))]
         let mut forgotten = Vec::new();
+        #[cfg(all(
+            exact_restoration_state,
+            not(exact_core_no_std),
+            any(not(exact_core_product), exact_forget)
+        ))]
+        let mut assigned = Vec::new();
         let mut next_size = None;
         let paint_rows = self.styles.as_ref().and_then(|s| s.paint());
         let refused_style = crate::field::RefusedStyle::default();
@@ -578,6 +584,15 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 staging.value(turn, index, value)?;
             }
             last_writes(&mut writes);
+            // Staging drops equal values, but assigning the default is still a choice.
+            #[cfg(all(
+                exact_restoration_state,
+                not(exact_core_no_std),
+                any(not(exact_core_product), exact_forget)
+            ))]
+            if self.plan.has_restoration_state() {
+                assigned.extend(writes.iter().map(|(id, _)| *id));
+            }
             for (id, value) in writes {
                 #[cfg(exact_localized)]
                 if Some(id) == self.plan.locale && state.graph.slots[id.0 as usize].value != value {
@@ -1398,7 +1413,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             not(exact_core_no_std),
             any(not(exact_core_product), exact_forget)
         ))]
-        state.record_window_choices(&self.plan, &written, &forgotten);
+        state.record_window_choices(&self.plan, &assigned, &forgotten);
         #[cfg(not(exact_core_no_std))]
         if let Some(store) = &state.settings {
             #[cfg(exact_locale_choice)]

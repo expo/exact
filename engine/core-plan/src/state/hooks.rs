@@ -26,11 +26,11 @@ impl State {
     pub(super) fn record_window_choices(
         &mut self,
         plan: &Plan,
-        written: &[SlotsId],
+        assigned: &[SlotsId],
         forgotten: &[(SlotsId, Value)],
     ) {
         if plan.has_restoration_state() {
-            for &id in written {
+            for &id in assigned {
                 if plan
                     .restoration_state
                     .binary_search_by_key(&id.0, |row| row.slot.0)
@@ -196,6 +196,15 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             return None;
         }
         self.state.as_ref()?.data.as_ref()?.account_seal()
+    }
+
+    /// Replace the window's choices after a successful reset or snapshot restore.
+    #[cfg(all(exact_restoration_state, any(not(exact_core_product), exact_forget)))]
+    pub fn replace_window_choices(&mut self, slots: &[SlotsId]) {
+        if let Some(state) = self.state.as_mut() {
+            state.window_choices = None;
+            state.record_window_choices(&self.plan, slots, &[]);
+        }
     }
 
     /// Settle explicit root-slot writes and journal lines as one transactional turn.

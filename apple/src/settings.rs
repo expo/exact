@@ -97,10 +97,10 @@ pub fn account_settings(key: &str) -> Arc<dyn RootSettings> {
     Arc::new(Account(key.to_owned()))
 }
 
-#[cfg(all(exact_root_settings, not(exact_core_product)))]
+#[cfg(all(any(test, exact_root_settings), not(exact_core_product)))]
 struct Account(String);
 
-#[cfg(all(exact_root_settings, not(exact_core_product)))]
+#[cfg(all(any(test, exact_root_settings), not(exact_core_product)))]
 impl Account {
     fn key(&self, plan: &Plan, id: SlotsId) -> CFString {
         let name = plan.str(plan.slot(id).name);
@@ -108,7 +108,7 @@ impl Account {
     }
 }
 
-#[cfg(all(exact_root_settings, not(exact_core_product)))]
+#[cfg(all(any(test, exact_root_settings), not(exact_core_product)))]
 impl RootSettings for Account {
     fn load(&self, plan: &Plan, id: SlotsId) -> Option<Value> {
         let text = Preferences::read(self.key(plan, id))?;

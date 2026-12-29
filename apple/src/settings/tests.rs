@@ -333,3 +333,18 @@ fn forget_removes_the_preference_before_relaunch() {
         "C"
     );
 }
+
+#[test]
+fn forget_removes_the_account_choice() {
+    let plan = contract::compile(
+        "component App:\n  state units = \"C\" persist\n  view:\n    text units\n",
+    )
+    .unwrap();
+    let id = SlotsId(0);
+    let store = Account(format!("test.forget.{}", std::process::id()));
+    let _cleanup = Cleanup(store.key(&plan, id));
+    store.save(&plan, id, &Value::str("F"));
+    assert_eq!(store.load(&plan, id), Some(Value::str("F")));
+    store.forget(&plan, id, &Value::str("C"));
+    assert_eq!(store.load(&plan, id), None);
+}
