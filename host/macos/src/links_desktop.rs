@@ -663,6 +663,10 @@ extension Revision { var macTransformNodes: EmptyCollection<(UInt32, Bool)> { .i
     if selected.layout_transitions && selected.archive_plan.shared_labels {
         swift.push_str(include_str!("../../../apple/transform/SharedLabels.swift"));
     }
+    swift_sources!(swift; selected.archive_plan.restart_session => [
+        include_str!("../../../apple/restart/Route.swift"),
+        include_str!("../swift/AppKitRestart.swift")
+    ]);
     swift_sources!(swift; selected.archive_plan.motion_results => [
         include_str!("../../../apple/motion/MotionResults.swift"),
         include_str!("../swift/AnswerMotion.swift")

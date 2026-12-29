@@ -716,6 +716,7 @@ private let macSendSplitWidth = ";
         "ListFileDrop" | "Paste" | "PasteDirect" => Some("-lLocalReader"),
         "Activation" => Some("-lLocalAsker"),
         "Streams" => Some("-lLocalDeck"),
+        "RestartWords" => Some("-lLocalWords"),
         "Pictures" => Some("-lLocalLibrary"),
         "Pads" => Some("-lLocalGamepad"),
         "Definitions" => Some("-lExactDictionary"),

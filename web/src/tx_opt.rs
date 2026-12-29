@@ -533,9 +533,13 @@ pub(crate) fn cold_nav_core(plan: &Plan, full_session: &str) -> Result<String, S
     let paint = pick(plan.facts.route_blur.get(), "routePaint();");
     let expanded = crate::routes::expanded(plan);
     let tabs_helpers = if expanded {
+        let lookup = include_str!("route-session.js")
+            .lines()
+            .find(|line| line.starts_with("const routeTab=") && line.ends_with(';'))
+            .ok_or("defer_nav: expected a complete routeTab declaration")?;
         format!(
             "const routeTabIndex={{{}}};\
-const routeTab=(t,k)=>{{const i=routeTabIndex[k];return i!==undefined&&t[i]?.[0]===k?t[i]:t.find(x=>x[0]===k);}};\
+{lookup}\
 function routeShape(v){{return Object.defineProperties(v,{{stack:{{get(){{return routeTab(this.tabs,this.tab)?.[1]||[];}},set(x){{routeTab(this.tabs,this.tab)[1]=x;}},enumerable:true}},0:{{get(){{return this.tab;}}}},1:{{get(){{return this.tabs;}}}},2:{{get(){{return this.next;}}}}}});}}",
             tab_entries(plan)
         )

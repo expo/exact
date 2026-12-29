@@ -16,6 +16,8 @@ use std::collections::{BTreeMap, HashMap};
 pub(crate) struct StyleFacts {
     const_derives: OnceCell<Vec<Cell<Option<bool>>>>,
     subjects: RefCell<HashMap<exact_plan::RegionsId, Option<StyleType>>>,
+    reached: Cell<OnceCell<std::sync::Arc<crate::active::Reached>>>,
+    writes: Cell<crate::plan::NumberChecks>,
 }
 
 /// A colour that can read a string from a row or state.
@@ -121,7 +123,16 @@ fn subject_type(plan: &Plan, scope: &Scope, depth: u64) -> Option<StyleType> {
     // Read the subject in its outer scope. Its helpers belong only to the
     // real emission, and repeated reads of an outer row share this probe.
     let mut probe = plan.unselected();
+    // Every unselected probe sees the same slots and writes. A nested
+    // subject can scan separately. Keep route-specific page checks apart.
+    probe.facts.reached = plan.facts.styles.reached.take();
+    probe.facts.finite_writes = plan.facts.styles.writes.take();
     probe.facts.styles.clone_from(&plan.facts.styles);
+    #[cfg(test)]
+    probe
+        .facts
+        .publication_work
+        .clone_from(&plan.facts.publication_work);
     probe.facts.derive_cache.set(plan.facts.derive_cache.get());
     let mut outer = scope.clone().probe();
     outer.shift += depth as u32 + 1;
@@ -130,6 +141,8 @@ fn subject_type(plan: &Plan, scope: &Scope, depth: u64) -> Option<StyleType> {
     let ty = lower_checked(&probe, code, &outer, None, &mut false, None)
         .ok()
         .and_then(|v| v.selected_type());
+    plan.facts.styles.reached.set(probe.facts.reached);
+    plan.facts.styles.writes.set(probe.facts.finite_writes);
     cache.borrow_mut().insert(region, ty);
     ty
 }
@@ -609,6 +622,15 @@ pub(super) fn finite_lower(
                 "((v)=>{{{arms}if(typeof v!=='string'||!/^#[0-9a-fA-F]{{6}}$/.test(v))throw Error('Expected #RRGGBB for {row}, got '+v);return '{name}:'+v+';{reset}'}})({})",
                 value.js
             ))
+        } else if let (Some(Value::List(items)), false) = (&value.among, value.option) {
+            // The item is one of the list's, so its CSS is one of theirs.
+            let mut arms = String::new();
+            for item in items.iter() {
+                let key = super::literal(item).ok_or("choose between literal values")?;
+                arms.push_str(&format!("if(v==={key})return {};", map(item)?));
+            }
+            cx.scope.spend(arms.len())?;
+            Ok(format!("(v=>{{{arms}}})({})", value.js))
         } else {
             Err("value needs finite constant alternatives; replace the unbounded result with literal arms".into())
         }
@@ -620,6 +642,7 @@ pub(super) fn finite_lower(
     #[cfg(not(test))]
     let use_lazy = true;
     scope.lazy_conditions = use_lazy;
+    scope.pending_derives = (use_lazy && plan.facts.derive_cache.get()).then(Default::default);
     let mut traps = false;
     let value = lower_checked(plan, code, &scope, None, &mut traps, None)?;
     let mut cx = VisitCx {
@@ -629,9 +652,9 @@ pub(super) fn finite_lower(
         traps: &mut traps,
         unfolded_cache: HashMap::new(),
     };
-    if scope.string_choices {
+    let js = if scope.string_choices {
         let mut checked = BTreeMap::<String, String>::new();
-        let js = visit(&value, true, &mut BTreeMap::new(), &mut cx, &mut |value| {
+        visit(&value, true, &mut BTreeMap::new(), &mut cx, &mut |value| {
             let Some(text) = value.as_str() else {
                 return map(value);
             };
@@ -641,12 +664,14 @@ pub(super) fn finite_lower(
             let css = map(value)?;
             checked.insert(text.into(), css.clone());
             Ok(css)
-        })?;
-        Ok((js, traps))
+        })?
     } else {
-        let js = visit(&value, false, &mut BTreeMap::new(), &mut cx, map)?;
-        Ok((js, traps))
+        visit(&value, false, &mut BTreeMap::new(), &mut cx, map)?
+    };
+    if let Some(pending) = scope.pending_derives {
+        crate::derive::define_used(plan, pending, &js)?;
     }
+    Ok((js, traps))
 }
 
 /// Helper for `LoadDerive` under `scope.lazy_conditions`: returns a lazy `Entry` that calls

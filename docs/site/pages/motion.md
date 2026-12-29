@@ -118,7 +118,7 @@ component Deck:
       button "Next card" id="next" press=grade
 ```
 
-The web, macOS without a collection, and standalone iOS without a collection or a `canvas` drawer run it. `exact check` refuses it by name (`command.motion.then`) on Android, Linux, Windows, and Apple apps with those limits. Android, Linux and Windows cannot report when a spring settles.
+The web, Linux and standalone iOS and macOS apps run it. `exact check` refuses it on Android and Windows, in an iOS or macOS app with a `collection`, and in an iOS app with a `canvas` drawer. There, call the action directly if it can run before the motion ends.
 
 - It waits for every `transition`, finite `animation`, layout change and exit animation that the action starts or redirects on that element, and for a spring until it rests.
 - It does not wait for an animation without an end, for a motion that was already under way, or for another element.
@@ -1119,7 +1119,7 @@ A pattern is `Version` 1.0 with at least one event. Event types are `HapticTrans
 | `host.ios.drag-timeline-self`, `host.macos.drag-timeline-self` | iOS, macOS | An element's animation follows its own drag. Put the animation on an element inside it, or outside it with `timeline-scope`. |
 | `value.style.transition` | iOS, macOS | A transition property or easing the host does not animate. |
 | `command.motion` | Linux and Windows | `motion(transition="none")`. |
-| `command.motion.then` | Android, Linux, Windows, and Apple apps with a collection or an iOS `canvas` drawer | `motion("card", then=advance)`. |
+| `command.motion.then` | Android, iOS and macOS apps with a `collection`, and iOS apps with a `canvas` drawer | `motion("card", then=advance)`. |
 | `value.style.layout_transition` | Android | A layout transition on a `scroll`, a box whose `overflow` scrolls, a field, a video, a native view, a `dialog`, a popover or a `button` with children. |
 | `host.android.animation` | Android | An animation needs a literal or a choice between complete literal strings. |
 | `host.android.transition.<property>` | Android | A transition names `opacity`, `rotate`, `scale` or `translate` but cannot play. |

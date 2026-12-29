@@ -425,3 +425,29 @@ fn a_live_literal_takes_an_exponent_where_javascript_does() {
     .unwrap();
     assert!(html.contains("(s0*1e+300)+1e-9"), "{html}");
 }
+
+#[test]
+fn short_circuit_analysis_visits_each_operand_once() {
+    use super::{lower, Expr};
+    use crate::plan::Plan;
+
+    let source = r#"component App:
+  state n = 0
+  state label = ""
+  derive hit = (label + "!" == "!" || n == 3 || n == 5) && n > 1 && n < 5
+  view:
+    text (hit ? "Yes" : "No")
+"#;
+    let compiled = contract::compile(source).unwrap();
+    let plan = Plan::new(&compiled);
+    let value = lower(&plan, plan.derives[0].body).unwrap().value;
+    let mut reads = 0;
+    value.visit(&mut |expr| reads += usize::from(matches!(expr, Expr::Slot(_))));
+    assert_eq!(reads, 5);
+    assert!(matches!(&*value.extent_check(None).unwrap(), Expr::Fits(_)));
+    crate::tests::run_js(&format!(
+        r#"for (const s1 of ["", "x"]) for (let s0 = 0; s0 <= 6; s0++)
+            if (({}) !== (s0 === 3 || (s1 === "" && (s0 === 2 || s0 === 4)))) throw Error(s0);"#,
+        value.js()
+    ));
+}
