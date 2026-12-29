@@ -51,6 +51,7 @@ pub const DEFAULT_WINDOW: WindowConfig = WindowConfig {
     keep_running: false,
     compact_toolbar: false,
     hidden_title: false,
+    traffic_lights: true,
     background: None,
 };
 
@@ -68,6 +69,8 @@ pub struct WindowConfig {
     pub compact_toolbar: bool,
     #[serde(default)]
     pub hidden_title: bool,
+    #[serde(default = "enabled")]
+    pub traffic_lights: bool,
     /// Opaque sRGB colors for light and dark appearances, in that order.
     #[serde(default)]
     pub background: Option<[u32; 2]>,
@@ -154,7 +157,7 @@ pub struct MacosAppConfig {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rust_package: Option<String>,
     /// Allow the engine worker when the release plan supports it.
-    #[serde(default = "default_worker_engine")]
+    #[serde(default = "enabled")]
     pub worker_engine: bool,
     /// Include buttons and form controls in the Tab order and let Tab leave text areas.
     #[serde(default)]
@@ -207,7 +210,7 @@ fn launches_documents(manifest: &serde_json::Value) -> bool {
     false
 }
 
-fn default_worker_engine() -> bool {
+fn enabled() -> bool {
     true
 }
 
@@ -341,6 +344,7 @@ impl MacosAppConfig {
             ("/workerEngine", &mut config.worker_engine),
             ("/store", &mut config.store),
             ("/mcpRelay", &mut config.mcp_relay),
+            ("/window/trafficLights", &mut config.window.traffic_lights),
             ("/window/hiddenTitle", &mut config.window.hidden_title),
             ("/window/keepRunning", &mut config.window.keep_running),
             ("/window/compactToolbar", &mut config.window.compact_toolbar),
@@ -452,7 +456,7 @@ impl MacosAppConfig {
             workspace: None,
             documents: Vec::new(),
             viewers: BTreeMap::new(),
-            worker_engine: default_worker_engine(),
+            worker_engine: enabled(),
             uniform: false,
             keyboard_navigation: false,
             prewarm_reader: false,

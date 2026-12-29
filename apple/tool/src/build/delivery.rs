@@ -341,6 +341,10 @@ pub fn ios_needs(plan: &exact_plan::Plan) -> std::collections::BTreeSet<String> 
         .chain(routes)
         .chain(controls)
         .chain(exact_core_plan::show_file_required(plan).then(|| SHOW_FILE.to_owned()))
+        .chain(
+            exact_core_plan::host_facts::reads_delivery_refusal(plan)
+                .then(|| DELIVERY_REFUSALS.into()),
+        )
         .collect()
 }
 
@@ -411,6 +415,7 @@ fn file_grants(
 
 const CONTROL: &str = "host.ios.v1.control:";
 const SECRET_STORE: &str = "host.ios.v1.exact:secrets";
+const DELIVERY_REFUSALS: &str = "host.ios.v1.delivery-refusals";
 const SWIPE_TOGGLES: &str = "host.ios.v1.swipe_toggles";
 const PLACED_KIND: &str = "host.ios.v1.placed:";
 
@@ -533,6 +538,9 @@ pub fn check_ios_update(
         Some(name) if name.starts_with(CONTROL) => Err(format!(
             "plan.kind-unlinked: {} needs a native control absent from the recovery release. Ship a new binary. {COPY}", &name[CONTROL.len()..]
         )),
+        Some(name) if name == DELIVERY_REFUSALS => Err(format!(
+            "The update reads refusedReason or refusedSeq but does not list {name}. Ship a binary with the update refusal reader. {COPY}"
+        )),
         Some(name) if name == SWIPE_TOGGLES => Err(format!(
             "The update needs handlers.swipe-toggle to report row gestures. Ship a binary with swipe reporting. {COPY}"
         )),
@@ -599,24 +607,32 @@ pub(crate) fn configured(app_dir: &Path) -> Result<bool> {
     read(app_dir).map(|cfg| cfg.is_some())
 }
 
-pub(super) fn link_checks(prefix: &str, header: &mut String, swift: &mut String) {
-    use std::fmt::Write;
-    let _ = write!(
-        header,
-        "bool {prefix}take_delivery_check(void *);\nbool {prefix}delivery_checked(void *, uint8_t, uint64_t, bool);\n"
-    );
-    let _ = write!(
-        swift,
-        "let takeDeliveryCheck = {prefix}take_delivery_check\nlet deliveryChecked = {prefix}delivery_checked\nextension DeliveryHost.CheckStatus {{ var code: UInt8 {{ switch self {{\n"
-    );
-    for (code, name) in exact_core_plan::host_facts::DELIVERY_CHECK_STATES
-        .iter()
-        .enumerate()
-    {
-        let _ = writeln!(swift, "case .{name}: return {code}");
+impl core_archive::UIKitFeatures {
+    pub(super) fn link_checks(&self, prefix: &str, header: &mut String, swift: &mut String) {
+        use std::fmt::Write;
+        let status = if self.update_refusals {
+            header.push_str("typedef struct { uint64_t sequence; uint8_t code; uint8_t reason[12]; } ExactDeliveryStatus;\n");
+            "ExactDeliveryStatus"
+        } else {
+            "uint8_t"
+        };
+        let _ = write!(
+            header,
+            "bool {prefix}take_delivery_check(void *);\nbool {prefix}delivery_checked(void *, {status}, uint64_t, bool);\n"
+        );
+        let _ = write!(
+            swift,
+            "let takeDeliveryCheck = {prefix}take_delivery_check\nlet deliveryChecked = {prefix}delivery_checked\nextension DeliveryHost.CheckStatus {{ var code: UInt8 {{ switch self {{\n"
+        );
+        for (code, name) in exact_core_plan::host_facts::DELIVERY_CHECK_STATES
+            .iter()
+            .enumerate()
+        {
+            let _ = writeln!(swift, "case .{name}: return {code}");
+        }
+        swift.push_str("} } }\n");
+        swift.push_str(include_str!("../../../delivery/swift/Checks.swift"));
     }
-    swift.push_str("} } }\n");
-    swift.push_str(include_str!("../../../delivery/swift/Checks.swift"));
 }
 
 /// The delivery hooks a build's `Links.swift` carries: none without `delivery.json`, the
@@ -724,9 +740,21 @@ pub fn record(
 
 /// Appends the delivery link unit beside the archive the app already selected, so delivery
 /// adds only its own code and replaces nothing the app links (P9).
-pub(super) fn link(args: &mut Vec<String>, delivery: bool, simulator: bool) -> Result<()> {
+pub(super) fn link(
+    args: &mut Vec<String>,
+    delivery: bool,
+    simulator: bool,
+    refusals: bool,
+) -> Result<()> {
     if delivery {
-        let archive = build_archive(catalogue::target(simulator), "delivery", None, false)?;
+        let (cargo, flags) = archive_variant(
+            catalogue::target(simulator),
+            "delivery",
+            None,
+            false,
+            refusals,
+        )?;
+        let archive = core_product::run_archive(cargo, &flags, "exact_apple_delivery")?;
         args.push(archive.display().to_string());
     }
     Ok(())
@@ -786,10 +814,24 @@ pub(super) fn archive_command(
     account: Option<AccountArchive<'_>>,
     development: bool,
 ) -> Result<(std::process::Command, Vec<String>)> {
+    archive_variant(target, unit, account, development, false)
+}
+
+fn archive_variant(
+    target: &str,
+    unit: &str,
+    account: Option<AccountArchive<'_>>,
+    development: bool,
+    refusals: bool,
+) -> Result<(std::process::Command, Vec<String>)> {
     let root = root();
     let package = format!("exact-apple-{unit}");
     let suffix: String = selected([
         (development, "-development"),
+        (
+            refusals || account.is_some_and(|a| a.archive.update_refusals),
+            "-refusals",
+        ),
         (account.is_some_and(|a| a.update_script), "-update-script"),
         (account.is_some_and(|a| a.link_moves), "-link-moves"),
         (account.is_some_and(|a| a.drag_results), "-drag-results"),
@@ -912,6 +954,9 @@ pub(super) fn archive_command(
         .unwrap_or_else(|| root.join("target/skelios").join(&name));
     let directory = target_dir.to_str().ok_or("the archive path is not UTF-8")?;
     let mut args = rust_archive_in(target, directory, &package);
+    if refusals {
+        args.extend(strings(&["--features", "refusals"]));
+    }
     let mut flags = Vec::new();
     if let Some(account) = account {
         let app = account.origin;
@@ -961,6 +1006,7 @@ pub(super) fn archive_command(
             (account.archive.keyboard_context, "exact_keyboard_context"),
             (account.archive.shared_labels, "exact_shared_labels"),
             (account.archive.suggestions, "exact_suggestions"),
+            (account.archive.update_refusals, "exact_update_refusals"),
             (account.archive.bundle_version, "exact_bundle_version"),
             (
                 !(account.archive.system_spacing || development),

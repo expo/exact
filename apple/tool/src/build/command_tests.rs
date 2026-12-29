@@ -925,3 +925,23 @@ fn only_a_canvas_capture_links_the_png_writer() {
         }
     }
 }
+
+#[test]
+fn page_scroll_requires_a_session_that_delivers_reveals() {
+    let plan = contract::compile(
+        r#"component App:
+  action down:
+    scrollBy(0, 120)
+  view:
+    button "Down" press=down
+"#,
+    )
+    .unwrap();
+    assert_eq!(command_refusal(&plan, false, false), None);
+    for (canvas, origin) in [(true, false), (false, true)] {
+        let refusal = command_refusal(&plan, canvas, origin).unwrap();
+        assert_eq!(refusal.0, "command.scrollBy.page");
+        assert!(refusal.1.contains("scrollBy(x, y)"));
+        assert_eq!(select(&plan, canvas, origin, true).err(), Some(refusal));
+    }
+}

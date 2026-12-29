@@ -640,19 +640,13 @@ fn windows_names_what_works_instead_of_reading_and_moving_a_scroller() {
 }
 
 #[test]
-fn ios_points_a_scroll_refusal_at_its_own_call() {
+fn native_hosts_accept_both_forms_of_scroll_by() {
     let (page, element) = ("scrollBy(0, 200)", "scrollBy(\"feed\", 0, 200)");
-    for (first, second, line) in [(page, element, 3), (element, page, 4)] {
+    for (first, second) in [(page, element), (element, page)] {
         let source = format!(
             "component App:\n  action go:\n    {first}\n    {second}\n  view:\n    scroll id=\"feed\" height=200:\n      button \"Go\" press=go\n"
         );
-        let out = run_app("exact check ios", &source);
-        assert_eq!(out.findings.len(), 1, "{:?}", out.findings);
-        let key = "command.scrollBy.page";
-        assert_eq!(finding_sites(&out, key), [("app.contract", line)]);
-        let said = &finding(&out, key).unwrap().message;
-        assert!(said.contains("`scrollBy(id, x, y)`"), "{said}");
-        for host in ["android", "linux"] {
+        for host in ["ios", "macos", "android", "linux"] {
             let out = run_app(&format!("exact check {host}"), &source);
             assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
         }

@@ -118,9 +118,7 @@ const FLAGS: &[(&str, Predicate)] = &[
         "--has-page-keyframes",
         features::page_motion::has_page_motion,
     ),
-    ("--has-page-scroll", |plan| {
-        exact_core_plan::any_command(plan, |name, n| name == "scrollBy" && n == 2)
-    }),
+    ("--has-page-scroll", link::plan_uses_page_scroll),
     ("--has-pan", features::presentation::hears_pan),
     ("--has-paragraphs", link::plan_uses_paragraphs),
     ("--has-pinch", features::pinches),

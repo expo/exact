@@ -30,10 +30,12 @@ fn uikit_reveals_a_named_element_without_a_field_or_virtual_list() {
             "scrollBy(\"port\", 0, -20.5)",
         )
         .replace("scroll height=120", "scroll id=\"port\" height=120");
+    let page = relative.replace(r#""port", "#, "");
     for (src, selected) in [
         (source, true),
         (&spaced, true),
         (&relative, true),
+        (&page, true),
         (&plain, false),
     ] {
         let plan = contract::compile(src).unwrap();
@@ -56,6 +58,7 @@ fn uikit_reveals_a_named_element_without_a_field_or_virtual_list() {
             .unwrap();
         assert_eq!(mask & exact_core_plan::HOST_COMMANDS != 0, selected);
         assert_eq!(exact_core_link::plan_uses_element_scroll(&plan), selected);
+        assert_eq!(exact_core_link::plan_uses_page_scroll(&plan), src == page);
         assert!(!exact_core_link::plan_uses_field_commands(&plan));
     }
 }
