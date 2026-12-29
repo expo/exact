@@ -23,7 +23,7 @@ mod symbols;
 pub(crate) mod uniform;
 mod version;
 pub(crate) mod widgets;
-pub use identity::{check_secret_owner, SECRET_OWNER};
+pub use identity::{app_package, check_secret_owner, SECRET_OWNER};
 pub(crate) use identity::{hybrid_package, normalize_package};
 
 use crate::build::linked_symbols;

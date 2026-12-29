@@ -42,6 +42,7 @@ internal class ExactDialogHost(
     fun leavesEscape(nodeId: Int): Boolean = true
     @Suppress("UNUSED_PARAMETER")
     fun depth(nodeId: Int): Int = 0
+    fun exposedWindows(page: android.view.View) = listOf(page)
     fun topFields(): ExactFieldHost? = null
     fun topWindow(): android.view.Window? = null
     fun topCanvas(): ExactCanvasView? = null
