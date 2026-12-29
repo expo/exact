@@ -92,6 +92,10 @@ fn source_files(
             paths.push(rust::ENTRY.into());
         }
     }
+    if target == Target::Web && rust::web::imported(root)? {
+        let library = rust::inputs(root)?;
+        consulted.extend(library.into_iter().filter(|path| path.is_file()));
+    }
     paths.sort();
     Ok(paths)
 }
@@ -206,7 +210,9 @@ fn command_refusal(views: &[ViewDecl], target: Target) -> Option<String> {
                 _ if !command.args.is_empty() => false,
                 "destroy" | "view" => true,
                 "keyView" => target == Target::Macos,
-                "contentScrollView" | "containerAutoresizingMask" => target == Target::Ios,
+                "viewController" | "contentScrollView" | "containerAutoresizingMask" => {
+                    target == Target::Ios
+                }
                 _ => view.events.iter().any(|event| {
                     event.payload == TypeRef::Unit && codegen::swift_event(&event.name) == name
                 }),
@@ -328,6 +334,11 @@ pub(super) fn add_sources(
                         return "The installed windowResize stream works in standalone apps on macOS and iOS 26 or later. For the size alone, read exactViewport().".into();
                     }
                     let file = match target {
+                        Target::Web if root.join(rust::ENTRY).is_file() => format!(
+                            "index.ts. To run modules/{slug}/{} there, write `export * from \"{}\"` in it",
+                            rust::ENTRY,
+                            rust::web::IMPORT
+                        ),
                         Target::Tvos | Target::Web => String::new(),
                         Target::Linux | Target::Windows => {
                             format!("lib.rs or modules/{slug}/{}", rust::ENTRY)

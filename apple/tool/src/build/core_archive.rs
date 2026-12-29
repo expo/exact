@@ -166,6 +166,7 @@ fn rustflags(plan: &CoreArchivePlan, linked: bool) -> Vec<&'static str> {
         (plan.app_http, "exact_app_http"),
         (plan.app_upload, "exact_app_upload"),
         (plan.app_download, "exact_app_download"),
+        (plan.app_socket, "exact_app_socket"),
         (plan.app_secrets, "exact_app_secrets"),
         (plan.worlds, "exact_apple_world"),
         (!plan.data_actor.is_empty(), "exact_data_actor"),
@@ -624,6 +625,8 @@ pub struct CoreArchivePlan {
     pub app_http: bool,
     pub app_upload: bool,
     pub app_download: bool,
+    /// The actor opens WebSockets.
+    pub app_socket: bool,
     /// The bytecode keeps secrets, so the session links the Keychain store.
     pub app_secrets: bool,
     /// The `app.ts` sources that share one retained realm (LLP 1192 D1).
@@ -802,6 +805,8 @@ impl CoreArchivePlan {
             Reach::Development
         } else if self.any_expression {
             Reach::Expressions
+        } else if self.uikit.delivery_check {
+            Reach::Updates
         } else {
             Reach::Plan
         };

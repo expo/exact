@@ -61,6 +61,14 @@ fn canvas_button_hints_follow_the_plan_or_reload_capability() {
             assert_eq!(flags.contains("exact_app_upload"), app_upload);
             assert_eq!(flags.contains("exact_app_download"), app_download);
             assert_eq!(flags.contains("exact_app_secrets"), app_secrets);
+            assert!(!flags.contains("exact_delivery_check"));
+            let updates = Configuration {
+                delivery_check: true,
+                ..config
+            };
+            assert!(updates
+                .rust_flags(fixed, false)
+                .contains("exact_delivery_check"));
         }
         let flags = Configuration::for_plan(&plan, true)
             .rust_flags(Host::Resident(ResidentKind::Canvas), true);

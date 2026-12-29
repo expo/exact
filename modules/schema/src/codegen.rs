@@ -1170,8 +1170,14 @@ pub fn generate_rust_provider_with_programs(
     }
     let host = service::Host {
         name: "Rust",
-        bytes: matches!(target, Target::Ios | Target::Macos | Target::Android),
-        nested: matches!(target, Target::Linux | Target::Windows | Target::Macos),
+        bytes: matches!(
+            target,
+            Target::Ios | Target::Macos | Target::Android | Target::Web
+        ),
+        nested: matches!(
+            target,
+            Target::Linux | Target::Windows | Target::Macos | Target::Web
+        ),
     };
     let operations = worker_operations(host, schema)?;
     if operations.is_empty() {
