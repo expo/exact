@@ -1069,24 +1069,43 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         };
         let reader = session.reader();
         let numbers = &self.view.numbers;
-        let target = |slot| {
-            let row = reader.get(slot)?;
-            let id = row.properties.owned(StringProperty::Id).ok()??;
-            let node = numbers.held(slot).or_else(|| reader.number(slot))?;
-            Some((id, CommandTarget::new(node, slot)))
-        };
-        for (id, next) in self.mounted_slots(&reader).filter_map(target) {
+        let order = self.current_projection().map(|p| &p.rows);
+        let mut add = |row: &exact_core::scene_delta::TextNode| {
+            let Some(id) = row.properties.owned(StringProperty::Id).ok().flatten() else {
+                return;
+            };
+            let next = CommandTarget::new(numbers.held(row.id).unwrap_or(row.number), row.id);
             targets
                 .entry(id)
-                .and_modify(|first| *first = self.prefer_target(*first, next, scope, None))
+                .and_modify(|first| *first = self.prefer_target(*first, next, scope, order))
                 .or_insert(next);
+        };
+        if let Some(rows) = order {
+            // The name index follows allocation order. Use the published order
+            // only while it still describes the mounted tree.
+            reader.for_each_named(|row| {
+                if rows.index(row.id).is_some() {
+                    add(row);
+                }
+            });
+        } else {
+            for slot in self.mounted_slots(&reader) {
+                if let Some(row) = reader.get(slot) {
+                    add(&row);
+                }
+            }
         }
         targets
     }
 
     #[cfg(exact_native)]
     fn command_index(&self) -> Option<&publication::Projection> {
-        if !self.view.sites.indexes_ids() || self.view.status.recovering() {
+        self.current_projection()
+            .filter(|_| self.view.sites.indexes_ids())
+    }
+
+    fn current_projection(&self) -> Option<&publication::Projection> {
+        if self.view.status.recovering() {
             return None;
         }
         // An ID can change without sending a revision. The dialog index still

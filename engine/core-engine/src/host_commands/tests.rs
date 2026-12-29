@@ -31,6 +31,8 @@ fn only_sharing_requires_a_unique_command_target() {
       button id="shared" testId="second"
         text "Second"
       image "symbol:star" id="anchor" testId="anchor"
+      for i in range(64) key=i
+        text `Choice ${i}`
 "#,
     )
     .unwrap();
@@ -68,7 +70,21 @@ fn only_sharing_requires_a_unique_command_target() {
         share("anchor", None),
         share("anchor", Some("anchor")),
     ]);
+    #[cfg(debug_assertions)]
+    let reads = |h: &Host| {
+        h.engine
+            .session
+            .as_ref()
+            .unwrap()
+            .core()
+            .counters()
+            .reader_row_reads
+    };
+    #[cfg(debug_assertions)]
+    let before = reads(&host);
     let commands = host.engine.take_host_commands();
+    #[cfg(debug_assertions)]
+    assert!(reads(&host) - before < 32, "looked up unrelated rows");
     assert_eq!(commands.len(), 7);
     assert_eq!(commands[0], HostCommand::Focus(first));
     assert_eq!(commands[1], Reveal(first, position));
