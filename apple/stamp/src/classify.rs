@@ -109,6 +109,8 @@ pub struct ClassifiedHost {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub part_bytes: Option<u64>,
     pub host_id: String,
+    #[serde(skip)]
+    pub omits_split: bool,
     pub engine: String,
     pub style_column: String,
     pub host_digest: String,
@@ -345,6 +347,7 @@ pub(crate) fn classify_and_compile(
             part_sha256: dev.part_pin.map(|p| p.sha256.clone()),
             part_bytes: dev.part_pin.map(|p| p.archive_bytes),
             host_id: template.id.clone(),
+            omits_split: !template.split_presenter && !plan.route_splits.is_empty(),
             engine: template.engine.clone(),
             style_column: template.style_column.clone(),
             host_digest: template.executable_sha256.clone(),
@@ -1043,7 +1046,10 @@ fn classify_plan(
         ("list_placement_unlinked", unlinked_list_placement(plan)),
         ("list_pins_unlinked", unlinked_list_pins(plan)),
         ("list_selection_unlinked", unlinked_list_selection(plan)),
-        ("split_reader_unlinked", unlinked_split_reader(plan)),
+        (
+            "split_reader_unlinked",
+            unlinked_split_reader(plan).filter(|_| !template.split_presenter),
+        ),
         ("pane_choice_unlinked", unlinked_pane_choice(plan)),
         ("decorations_unlinked", unlinked_field_decorations(plan)),
         ("atom_faces_unlinked", unlinked_atom_faces(plan)),

@@ -575,6 +575,7 @@ pub struct CoreArchivePlan {
     /// An `iframe` tells the app that its document lost its process.
     pub reader_lost: bool,
     pub reader_place: bool,
+    pub reader_selection: bool,
     pub mac_table: bool,
     pub mac_meter: bool,
     pub mac_access_sets: bool,
@@ -1009,6 +1010,7 @@ fn host_cfgs(plan: &CoreArchivePlan, linked: bool) -> impl Iterator<Item = &'sta
         (plan.reader_edges, "exact_reader_edges"),
         (plan.reader_lost, "exact_reader_lost"),
         (plan.reader_place, "exact_reader_place"),
+        (plan.reader_selection, "exact_reader_selection"),
         (mac && inputs && plan.app_modules, "exact_mac_modules"),
         (plan.mac_view_commands, "exact_mac_view_commands"),
         (

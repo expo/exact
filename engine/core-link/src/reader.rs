@@ -11,6 +11,28 @@ pub fn selected(plan: &Plan) -> bool {
         .any(|n| n.node_type == NodeType::WebView as u8)
 }
 
+/// The first action follows its reader in the same branch, even with no box.
+pub fn selection(plan: &Plan) -> bool {
+    plan.nodes
+        .iter()
+        .filter(|n| n.node_type == NodeType::WebView as u8)
+        .any(|reader| {
+            plan.nodes.iter().any(|n| {
+                n.parent == reader.parent
+                    && n.arm == reader.arm
+                    && n.surface == reader.surface
+                    && reader.order.checked_add(1) == Some(n.order)
+                    && exact_core_plan::node_bindings(plan, &n).any(|binding| {
+                        exact_core_plan::native_tables::binding_uses_menu_placement(
+                            plan,
+                            &binding,
+                            "selection",
+                        )
+                    })
+            })
+        })
+}
+
 /// Whether an `iframe` of the app shows web pages.
 pub fn web_pages(plan: &Plan) -> bool {
     let mut nodes = plan.nodes.iter();

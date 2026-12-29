@@ -508,6 +508,7 @@ pub(super) fn select_opt_in_hosts(
     };
     if let Some(reader) = &hooks.reader {
         reader.attach(own.config.document_commands, sources);
+        sources.swift(own.config.reader_selection, "reader/ReaderSelection");
     }
     sources.swift(hooks.control_label, "controls/ControlLabel");
     sources.swift(hooks.radio_segments, "controls/RadioSegments");
