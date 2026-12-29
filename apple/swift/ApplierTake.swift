@@ -109,6 +109,7 @@ extension SessionView {
       return drainImmediateCommands()
     }
     let tapped = tapFrame(self, session)
+    defer { tapApplied(self, tapped) }
     if taken != nil { publication.unapplied = true }
     #if RESIDENT
       // An empty take leaves the opening for any synchronous successor.
@@ -142,7 +143,6 @@ extension SessionView {
         publication.failure = error
         refuse(error)
       } else {
-        tapApplied(self, tapped)
         if publication.failure != nil { clearFailure() }
         finishListRestHook(self)
         settleFoldDisplay(self)
@@ -272,7 +272,6 @@ extension SessionView {
       }
       return
     }
-    tapApplied(self, tapped)
     observeLaunchCommit(self, revision.header.revision)
     markDeliveryFirstPixel(self)
     syncTestIdentifiers(session)

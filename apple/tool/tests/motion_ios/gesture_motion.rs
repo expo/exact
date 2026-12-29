@@ -29,9 +29,21 @@ pub(super) fn checks() -> String {
   session.syncMotionApply([btnId])
   check(fill.animation(forKey: "exact.press.opacity") == nil, "nested paint copied the release")
   let key = "exact.press.backgroundColor"
+  let shadow = gesture.hostSession.shadow
+  session.outerShadows[btnId] = [shadow]
   triggerEvent(control, .touchDown)
   let pressedColor = fill.backgroundColor!
+  let pressedTransform = NSValue(caTransform3D: control.layer.transform)
   triggerEvent(control, .touchUpInside)
+  let dim = control.layer.animation(forKey: "exact.press.opacity") as? CABasicAnimation
+  check(dim?.fillMode == .backwards && abs((dim?.fromValue as? Float ?? 0) - 0.4) < 0.001,
+    "a quick tap skipped the pressed opacity")
+  for layer in [control.layer, shadow] {{
+    let scale = layer.animation(forKey: "exact.press.transform") as? CABasicAnimation
+    check(scale?.fillMode == .backwards && scale?.fromValue as? NSValue == pressedTransform
+      && scale?.beginTime == dim?.beginTime, "a quick tap split the control and shadow transforms")
+  }}
+  session.outerShadows[btnId] = nil
   let release = fill.animation(forKey: key) as? CABasicAnimation
   check(release?.fillMode == .backwards && CFEqual(release?.fromValue as CFTypeRef?, pressedColor),
     "a quick tap must show the pressed fill before releasing")
@@ -71,6 +83,17 @@ pub(super) fn checks() -> String {
   check(fill.animation(forKey: key)?.speed == 0, "a deferred dialog press released early")
   deferred(tapPosition(session))
   check(fill.animation(forKey: key)?.speed == 1, "a refused dialog press stayed paused")
+  queuedTap(dispatchFirst: true)
+  control.isEnabled = false
+  session.syncMotionApply([btnId])
+  let disabledRetired = motion.pendingTaps[btnId] == nil
+  control.isEnabled = true
+  session.syncMotionApply([btnId])
+  queuedTap(dispatchFirst: false)
+  fill.backgroundColor = UIColor.green.cgColor
+  refreshScopedPress(session, btnId)
+  check(disabledRetired && motion.pendingTaps[btnId] == nil,
+    "retired taps still pending after disable and palette change: \(!disabledRetired), \(motion.pendingTaps.count)")
   fill.removeFromSuperlayer()
   session.layers[btnId] = paintLayer
 

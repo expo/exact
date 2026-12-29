@@ -73,7 +73,16 @@ func exact_session_press(
   if !next { host.holdingField = false }
 }
 
+@MainActor func tapFrame(_ host: SessionView, _: UnsafeMutableRawPointer) -> Int {
+  host.consumed
+}
+@MainActor func tapApplied(_ host: SessionView, _ through: Int) {
+  host.released = through
+}
+
 final class SessionView: UIView {
+  var consumed = 0
+  var released = 0
   var session: UnsafeMutableRawPointer? = UnsafeMutableRawPointer(bitPattern: 1)
   var snapshot: Snapshot? = Snapshot()
   var views: [UInt32: UIView] = [:]
@@ -178,8 +187,10 @@ struct AckReentryProbeMain {
 
     // A failed empty turn must leave placedViewport at the last known mounted size.
     host.viewport = CGSize(width: 500, height: 700)
+    host.consumed = 1
     host.nextError = "simulated-empty-error"
     host.take()
+    let emptyRelease = host.released
     host.nextError = ""
     check(
       host.placedViewport == CGSize(width: 669, height: 951),
@@ -189,6 +200,7 @@ struct AckReentryProbeMain {
     host.viewport = CGSize(width: 466, height: 678)
     host.shouldThrowOnApply = true
     host.holdingField = true
+    host.consumed = 2
     nextRevisions = [3]
     host.take()
     check(refusedRevisions == [3], "throwing apply did not refuse revision 3")
@@ -196,6 +208,10 @@ struct AckReentryProbeMain {
     check(
       host.placedViewport == CGSize(width: 669, height: 951),
       "refused revision overwrote placedViewport")
+
+    check(
+      emptyRelease == 1 && host.released == 2,
+      "failed take and refused apply released inputs through \(emptyRelease) and \(host.released)")
 
     print("ACK_REENTRY_PASSED")
     exit(0)

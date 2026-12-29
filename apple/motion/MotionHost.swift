@@ -539,6 +539,7 @@ final class MotionHost: NSObject {
         let end = curve.toValue,
         !CFEqual(end as CFTypeRef, layer.backgroundColor ?? UIColor.clear.cgColor)
       else { return }
+      pendingTaps[id] = nil
       layer.removeAnimation(forKey: key)
     }
   }
@@ -574,25 +575,23 @@ final class MotionHost: NSObject {
     // Covering a route gates input but keeps its outgoing presentation.
     let releasing = previous?.phase == .tapped && control?.isEnabled == true
     let held = same && previous?.isPressed == true
+    let phase = same && (enabled || releasing) ? previous?.phase ?? .idle : .idle
     pressStates[id] = PressState(
-      row: row, owner: owner, control: control,
-      phase: same && (enabled || releasing) ? previous?.phase ?? .idle : .idle,
-      downAt: previous?.downAt ?? 0)
+      row: row, owner: owner, control: control, phase: phase, downAt: previous?.downAt ?? 0)
+    if phase == .idle && !pendingTaps.isEmpty { pendingTaps[id] = nil }
     if let previous, previous.phase != .down {
       if !same || control?.isEnabled == false || previous.row.bg_light != row.bg_light
         || previous.row.bg_dark != row.bg_dark
         || (previous.row.flags ^ row.flags) & MotionPressFlag.hasBg != 0
       {
+        pendingTaps[id] = nil
         (paintLayerFor(id, on: session) ?? session.views[id]?.layer)?
           .removeAnimation(forKey: "exact.press.backgroundColor")
       } else {
         refreshPressColor(id, on: session)
       }
     }
-    if !same {
-      pendingTaps[id] = nil
-      unhook(previous?.control)
-    }
+    if !same { unhook(previous?.control) }
     // A child keeps its view, and so its pressed look, when its control gets another.
     let kept = owner != id && previous?.isPressed == true
     if held || kept, var released = previous?.row {
