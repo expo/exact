@@ -1,0 +1,376 @@
+//! The shared library tests plus Swift-specific executor, codec, and limit tests (LLP 1279).
+#![cfg(target_vendor = "apple")]
+
+use exact_js_value::slab::{encode_rows, ColumnKind, SlabLayout, StringOffsetUnit};
+use exact_library_abi as abi;
+use exact_library_carrier::{
+    Answer, Carrier, Export, Failure, Library, Replies, Reply, Request, Services, Table, Token,
+};
+use exact_library_fixtures::{Best, BestFunction, SOURCES, TYPES};
+use exact_library_swift_fixture::{
+    exact_library_careless_swift, exact_library_notes_swift, exact_library_waiting_swift,
+    swift_careless_take_read_at_close, swift_value_encode_sample, swift_value_roundtrip,
+    swift_waiting_load_resumes, swift_waiting_reset_resumes,
+};
+use exact_plan::Value;
+use std::{
+    ffi::c_void,
+    sync::{
+        atomic::{AtomicU32, Ordering},
+        mpsc::{channel, Receiver, Sender},
+    },
+    time::Duration,
+};
+
+fn libraries() -> Vec<(&'static str, Library)> {
+    let swift = unsafe { Library::new(exact_library_notes_swift()) };
+    vec![("Swift", swift.unwrap())]
+}
+
+include!("../../../carrier/tests/shared/suite.rs");
+
+fn careless() -> Session {
+    let library = unsafe { Library::new(exact_library_careless_swift()) }.unwrap();
+    Session::new(library)
+}
+
+#[test]
+fn swift_value_codec_matches_rust_byte_for_byte() {
+    // 1. Sample record from `app-library/sdk/src/value.rs` encoded on both sides.
+    let rust_sample = exact_app::Value::Record(vec![
+        exact_app::Value::Number(-1.5),
+        exact_app::Value::Bool(true),
+        "héllo".into(),
+        exact_app::Value::Unit,
+        exact_app::Value::Option(None),
+        exact_app::Value::some(exact_app::Value::List(vec![
+            "".into(),
+            exact_app::Value::Number(9e15),
+        ])),
+    ]);
+    let mut rust_bytes = Vec::new();
+    rust_sample.encode(&mut rust_bytes);
+    let plan = Value::from_bytes(&rust_bytes).unwrap();
+    assert_eq!(plan.to_bytes(), rust_bytes);
+
+    let mut swift_bytes = vec![0u8; 256];
+    let len = unsafe { swift_value_encode_sample(swift_bytes.as_mut_ptr(), swift_bytes.len()) };
+    assert!(len > 0);
+    swift_bytes.truncate(len as usize);
+    assert_eq!(swift_bytes, rust_bytes);
+
+    // 2. Round-trip rich values through Swift decode + encode and compare exact bytes.
+    let cases = [
+        exact_app::Value::Number(0.0),
+        exact_app::Value::Number(-0.0),
+        exact_app::Value::Number(f64::MIN_POSITIVE),
+        exact_app::Value::Bool(false),
+        exact_app::Value::Bool(true),
+        exact_app::Value::Text("".into()),
+        exact_app::Value::Text("héllo 🚀 日本語".into()),
+        exact_app::Value::Unit,
+        exact_app::Value::Option(None),
+        exact_app::Value::some(exact_app::Value::Option(None)),
+        exact_app::Value::List(vec![]),
+        exact_app::Value::Record(vec![]),
+        rust_sample,
+    ];
+    for case in &cases {
+        let mut encoded = Vec::new();
+        case.encode(&mut encoded);
+        let mut out = vec![0u8; encoded.len() + 16];
+        let written = unsafe {
+            swift_value_roundtrip(encoded.as_ptr(), encoded.len(), out.as_mut_ptr(), out.len())
+        };
+        assert_eq!(written as usize, encoded.len());
+        assert_eq!(&out[..encoded.len()], &encoded[..]);
+        // Truncated inputs are rejected at every cut point.
+        for end in 0..encoded.len() {
+            let cut = unsafe {
+                swift_value_roundtrip(encoded.as_ptr(), end, out.as_mut_ptr(), out.len())
+            };
+            assert_eq!(cut, -1, "truncated at {end}");
+        }
+        // Trailing garbage is rejected.
+        let mut with_tail = encoded.clone();
+        with_tail.push(0);
+        let tail = unsafe {
+            swift_value_roundtrip(
+                with_tail.as_ptr(),
+                with_tail.len(),
+                out.as_mut_ptr(),
+                out.len(),
+            )
+        };
+        assert_eq!(tail, -1);
+    }
+
+    // 3. Nesting limit: 64 levels decode; 65 levels are rejected, matching Rust `DEEPEST`.
+    let nested = |depth: usize| {
+        let mut v = exact_app::Value::Unit;
+        for _ in 0..depth {
+            v = exact_app::Value::some(v);
+        }
+        let mut out = Vec::new();
+        v.encode(&mut out);
+        out
+    };
+    let mut scratch = vec![0u8; 256];
+    let ok64 = nested(64);
+    assert_eq!(
+        unsafe {
+            swift_value_roundtrip(
+                ok64.as_ptr(),
+                ok64.len(),
+                scratch.as_mut_ptr(),
+                scratch.len(),
+            )
+        },
+        ok64.len() as isize
+    );
+    let fail65 = nested(65);
+    assert_eq!(
+        unsafe {
+            swift_value_roundtrip(
+                fail65.as_ptr(),
+                fail65.len(),
+                scratch.as_mut_ptr(),
+                scratch.len(),
+            )
+        },
+        -1
+    );
+
+    // 4. Invalid UTF-8 in text is rejected.
+    let invalid_utf8 = [2u8, 2, 0, 0, 0, 0xFF, 0xFE];
+    assert_eq!(
+        unsafe {
+            swift_value_roundtrip(
+                invalid_utf8.as_ptr(),
+                invalid_utf8.len(),
+                scratch.as_mut_ptr(),
+                scratch.len(),
+            )
+        },
+        -1
+    );
+}
+
+#[test]
+fn swift_executor_stays_on_turn_thread_and_wakes_from_other_threads() {
+    let session = careless();
+    let checked = session.ask("thread checks", vec![]);
+    let (token, _) = session.sent();
+    session.replies.give(token, ok(200, ""));
+    let Value::Record(fields) = value(&checked).unwrap() else {
+        panic!("expected record");
+    };
+    assert_eq!(fields[0], Value::Bool(true), "async helper on turn thread");
+    assert_eq!(
+        fields[1],
+        Value::Bool(true),
+        "after Task.yield on turn thread"
+    );
+    assert_eq!(fields[2], Value::Bool(true), "async let on turn thread");
+    assert_eq!(
+        fields[3],
+        Value::Bool(true),
+        "TaskGroup child on turn thread"
+    );
+    assert_eq!(
+        fields[4],
+        Value::Bool(true),
+        "after HTTP reply on turn thread"
+    );
+    assert_eq!(
+        fields[5],
+        Value::Bool(true),
+        "ExactApp.thread ran off turn thread"
+    );
+    assert_eq!(
+        fields[6],
+        Value::Bool(true),
+        "after thread woke Exact on turn thread"
+    );
+    assert_eq!(
+        fields[7],
+        Value::Bool(true),
+        "author unstructured Task ran on global pool"
+    );
+    assert_eq!(
+        fields[8],
+        Value::Bool(true),
+        "after author Task woke Exact on turn thread"
+    );
+    session.carrier.close();
+}
+
+#[test]
+fn a_table_that_is_kept_twice_stays_until_both_are_released() {
+    let session = careless();
+    let table = Table::new(&[1; 100_000]);
+    let (_, sum) = session.ask_with("keep twice", vec![], vec![table]);
+    session.replies.give(session.sent().0, ok(200, ""));
+    assert_eq!(value(&sum), Ok(Value::Number(100_000.0)));
+    // A library that released a table too often would have ended and restarted.
+    let sent = session.ask("send", vec![]);
+    for _ in 0..3 {
+        session.replies.give(session.sent().0, ok(200, ""));
+    }
+    assert_eq!(value(&sent), Ok(Value::Number(3.0)));
+    session.carrier.close();
+}
+
+#[test]
+fn a_kept_table_stays_when_one_of_two_tasks_is_cancelled() {
+    let session = careless();
+    let table = Table::new(&[1; 100_000]);
+    let (_, sum) = session.ask_with("keep and cancel", vec![], vec![table]);
+    session.replies.give(session.sent().0, ok(200, ""));
+    assert_eq!(value(&sum), Ok(Value::Number(100_000.0)));
+    session.carrier.close();
+}
+
+#[test]
+fn a_call_that_always_yields_holds_no_other_and_close_is_bounded() {
+    let session = careless();
+    let spins = session.ask("spin", vec![]);
+    assert_eq!(session.get("sign out", vec![]), Ok(Value::Number(0.0)));
+    assert!(matches!(value(&spins), Err(Failure::Unavailable(_))));
+
+    let (spin, _spins) = session.ask_with("spin", vec![], vec![]);
+    let (_, held) = session.ask_with("hold", vec![], vec![Table::new(&[1])]);
+    assert_eq!(value(&held), Ok(Value::Number(1.0)));
+    session.carrier.drop_call(spin);
+    session.carrier.close();
+
+    // Even a task that ignores cancellation must not prevent `close` from ending.
+    let session = careless();
+    let stuck = session.ask("spin uncooperative", vec![]);
+    let (_, held) = session.ask_with("hold", vec![], vec![Table::new(&[1, 2])]);
+    assert_eq!(value(&held), Ok(Value::Number(2.0)));
+    session.carrier.close();
+    assert!(matches!(value(&stuck), Err(Failure::Unavailable(_))));
+}
+
+#[test]
+fn work_that_no_batch_can_hold_fails_alone() {
+    let session = careless();
+    let large = session.ask("large", vec![]);
+    let post = session.ask("large post", vec![]);
+    assert!(matches!(value(&large), Err(Failure::App { code, .. }) if code == "E_TOO_LARGE"));
+    assert_eq!(value(&post), Ok(Value::Number(1.0)));
+    session.carrier.close();
+}
+
+#[test]
+fn a_dropped_call_leaves_nothing_behind_that_another_waits_for() {
+    let session = careless();
+    let (lend, _lent) = session.ask_with("lend", vec![], vec![]);
+    let (token, _) = session.sent();
+    let borrow = session.ask("borrow", vec![]);
+    session.carrier.drop_call(lend);
+    assert_eq!(session.stopped(), token);
+    assert!(matches!(value(&borrow), Err(Failure::App { code, .. }) if code == "E_NETWORK"));
+    session.carrier.close();
+}
+
+#[test]
+fn a_dropped_call_sends_no_more_of_its_requests() {
+    let session = careless();
+    let (flood, _flooded) = session.ask_with("flood", vec![Value::Number(10_000.0)], vec![]);
+    session.sent();
+    session.carrier.drop_call(flood);
+    let (_, held) = session.ask_with("hold", vec![], vec![Table::new(&[1])]);
+    assert_eq!(value(&held), Ok(Value::Number(1.0)));
+    session.carrier.close();
+    let sent = session
+        .heard
+        .try_iter()
+        .filter(|heard| matches!(heard, Heard::Sent(..)))
+        .count();
+    assert!(sent < 9_999, "expected dropped flood to stop, sent {sent}");
+}
+
+#[test]
+fn a_reply_runs_one_of_the_calls_that_wait() {
+    let library = unsafe { Library::new(exact_library_waiting_swift()) }.unwrap();
+    for waiting in [10, 100, 1_000] {
+        let session = Session::new(library.clone());
+        let calls: Vec<_> = (0..waiting).map(|_| session.ask("any", vec![])).collect();
+        let requests: Vec<_> = calls.iter().map(|_| session.sent().0).collect();
+        unsafe { swift_waiting_reset_resumes() };
+        session.replies.give(requests[waiting / 2], ok(200, ""));
+        assert_eq!(value(&calls[waiting / 2]), Ok(Value::Unit));
+        assert_eq!(
+            unsafe { swift_waiting_load_resumes() },
+            1,
+            "with {waiting} calls"
+        );
+        session.carrier.close();
+    }
+}
+
+#[test]
+fn a_reply_takes_one_turn() {
+    static TURNS: AtomicU32 = AtomicU32::new(0);
+    unsafe extern "C" fn counting_turn(
+        app: *mut c_void,
+        events: *const abi::Batch,
+        work: *mut abi::Batch,
+    ) -> i32 {
+        TURNS.fetch_add(1, Ordering::Relaxed);
+        let base = unsafe { &*exact_library_careless_swift() };
+        unsafe { (base.turn)(app, events, work) }
+    }
+    let base = unsafe { &*exact_library_careless_swift() };
+    let wrapped = Box::leak(Box::new(abi::Library {
+        turn: counting_turn,
+        ..*base
+    }));
+    TURNS.store(0, Ordering::Relaxed);
+    let session = Session::new(unsafe { Library::new(wrapped) }.unwrap());
+    let sent = session.ask("send", vec![]);
+    for _ in 0..3 {
+        session.replies.give(session.sent().0, ok(200, ""));
+    }
+    assert_eq!(value(&sent), Ok(Value::Number(3.0)));
+    session.carrier.close();
+    assert_eq!(
+        TURNS.load(Ordering::Relaxed),
+        4,
+        "one for the call and one for each reply"
+    );
+}
+
+#[test]
+fn a_table_cannot_be_read_after_its_turn_off_thread_or_while_closing() {
+    let session = careless();
+    let (_, held) = session.ask_with("hold", vec![], vec![Table::new(&[1; 64])]);
+    assert_eq!(value(&held), Ok(Value::Number(64.0)));
+
+    let stale_read = session.get("read stale", vec![]);
+    assert!(matches!(stale_read, Err(Failure::App { code, .. }) if code == "E_TABLE"));
+
+    let stale_keep = session.get("keep stale", vec![]);
+    assert!(matches!(stale_keep, Err(Failure::App { code, .. }) if code == "E_TABLE"));
+
+    let (_, off_thread) = session.ask_with("read on thread", vec![], vec![Table::new(&[1; 64])]);
+    assert_eq!(value(&off_thread), Ok(Value::Bool(true)));
+
+    session.carrier.close();
+    assert_eq!(unsafe { swift_careless_take_read_at_close() }, 0);
+}
+
+#[test]
+fn many_calls_at_once_can_each_send_several_requests() {
+    let session = careless();
+    let calls: Vec<_> = (0..4_000).map(|_| session.ask("burst", vec![])).collect();
+    for _ in 0..5 * calls.len() {
+        session.replies.give(session.sent().0, ok(200, ""));
+    }
+    for call in &calls {
+        assert_eq!(value(call), Ok(Value::Number(5.0)));
+    }
+    session.carrier.close();
+}
