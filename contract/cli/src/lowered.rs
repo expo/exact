@@ -972,10 +972,10 @@ fn compile_loaded_once(
     if !surface.is_empty() {
         return Err(surface);
     }
-    // Only an account partition can select the door that fills sealed headers.
+    // Check hosts without a partition before publishing the plan.
     let finish_without_account = |plan: &mut Plan| {
         if let Some(host) = host {
-            manifest::auth::check_unsealed_headers(host, &file, &sources)?;
+            manifest::auth::check_unsealed_headers(host, &file, &sources, manifest, plan)?;
         }
         finish(plan, false)
     };

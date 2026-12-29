@@ -252,9 +252,9 @@ fn screen_task_remedies_name_the_missing_state_or_option() {
         let error = contract::compile(&source).unwrap_err();
         assert_eq!(error.id, "syntax-child-request-place");
         assert!(error.message.contains(remedy), "{error}");
-        // The web's own refusal gives the same remedy.
-        let web = refusals(&SCREEN.replace("when visitVisible()", "mount"), "web");
-        for said in [&error.message, &web[0][0].2] {
+        // A host that runs no such task gives the same remedy.
+        let host = refusals(&SCREEN.replace("when visitVisible()", "mount"), "tvos");
+        for said in [&error.message, &host[0][0].2] {
             for step in ["Move the task and the state that it uses to the root component, `provide` them there", "with `inject` (`contract vocab task`)"] {
                 assert!(said.contains(step), "{said}");
             }

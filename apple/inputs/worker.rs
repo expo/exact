@@ -964,24 +964,6 @@ impl WorkerSession {
     }
 }
 
-impl Drop for WorkerSession {
-    fn drop(&mut self) {
-        let old_wake = {
-            let mut m = self.meta.0.lock().unwrap();
-            m.closed = true;
-            self.meta.1.notify_all();
-            m.wake.take()
-        };
-        // Dropping the handle signals stop. The AppKit worker owns every
-        // callback context, so the window never needs to wait for the join.
-        #[cfg(not(exact_host_appkit))]
-        if let Some(worker) = self.worker.take() {
-            worker.stop_and_join();
-        }
-        drop(old_wake);
-    }
-}
-
 #[path = "worker_create.rs"]
 mod create;
 pub use create::{

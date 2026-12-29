@@ -27,7 +27,6 @@ pub struct BindingUse<'a> {
 #[derive(Default)]
 pub struct BoxKind {
     pub text: bool,
-    pub unmeasured_control: bool,
     pub field: bool,
     pub image: bool,
     pub metadata: bool,
@@ -99,9 +98,6 @@ impl BoxStyle {
                 result.computed_root_edge |= b.computed == Some(true) && viewport_edge(p);
                 if let Some(v) = v {
                     result.apply(p, v);
-                    if let Some(key) = p.admission_gap(v, kind.unmeasured_control) {
-                        gap(key.into());
-                    }
                 }
             }
             if b.text && !kind.text {

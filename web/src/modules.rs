@@ -531,7 +531,15 @@ impl Modules {
 
         // A provider can address the files published above, so its own digest covers theirs.
         for (ext, pkg) in own {
-            let bundle = local::bundle(plan, app, pkg, &mut views, assets, &mut local_grants)?;
+            let mut grants = BTreeSet::new();
+            let bundle = local::bundle(plan, app, pkg, &mut views, assets, &mut grants)?;
+            if grants.contains("storage.files") {
+                configs.insert(
+                    ext.to_owned(),
+                    serde_json::json!({"appId": plan.facts.app_id}),
+                );
+            }
+            local_grants.extend(grants);
             modules.needs_activation |= bundle.needs_activation;
             let free = bundle.press_free.into_iter();
             modules
