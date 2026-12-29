@@ -1345,7 +1345,7 @@ A test opens one with `tap "sort"`, a long-press one with `tap "row-1" contextme
 taps the item. A row whose `popovertarget` names another menu is its submenu.
 
 ## search: the bar's search field, filtering a list or querying a server, and a search tab
-names: searchable, searchbar, search-bar, UISearchBar, UISearchController, search bar, search field, hidesSearchBarWhenScrolling, hideWhenScrolling, sticky search, search tab, UISearchTab, Tab(role: .search), automaticallyActivatesSearch, searchTabSelection
+names: searchable, searchbar, search-bar, UISearchBar, UISearchController, search bar, search field, hidesSearchBarWhenScrolling, hideWhenScrolling, hidesNavigationBarDuringPresentation, sticky search, search tab, UISearchTab, Tab(role: .search), automaticallyActivatesSearch, searchTabSelection
 
 An `input type="search"` in a route's `header` is the bar's search field: on iOS UIKit's
 search controller (a magnifier, a clear button, Cancel), on the web a field under the title.
@@ -1382,10 +1382,10 @@ component App
   setting when it integrates search into a bar.
 - `flex-wrap` and `width="100%"` give the field its own line on the web; iOS places it
   itself. A field in the content with a Search button beside it is a web form's, a tell.
-- While the person searches, iOS hides the bar and its buttons
-  (`hidesNavigationBarDuringPresentation`). In a sheet whose bar holds Save or Send, put the
-  field in the content, above the list, so the bar stays; in a half-height sheet on iOS 26
-  the bar's field also sits at the sheet's bottom edge.
+- To keep the title, Back and bar buttons such as Save visible during search on iOS,
+  put `hidesNavigationBar=false` on the `input type="search"` directly inside the `header`.
+  This leaves the field where iOS puts it. A change during a search applies to the next
+  search. Omit it for the system default. Other hosts already keep the bar visible.
 - A test types the query: `type "search" "gro"`, and `type "search" ""` to clear it.
 
 The same field queries a server when a `resource` takes the query as its argument: each

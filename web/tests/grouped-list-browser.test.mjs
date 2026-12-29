@@ -77,6 +77,8 @@ async function tab() {
     return result.value;
   };
   await send('Emulation.setDeviceMetricsOverride', { width: 1000, height: 800, deviceScaleFactor: 1, mobile: false });
+  // A capture hides the scrollbar, which moves the centered list from where it was measured.
+  await send('Emulation.setScrollbarsHidden', { hidden: true });
   return { send, evaluate, sessionId };
 }
 

@@ -1,0 +1,9 @@
+component App:
+  state open = false
+  action toggle:
+    open = !open
+  view:
+    column:
+      button "Toggle" testId="toggle" press=toggle
+      view testId="sheet" width=100 height=40 translate=(open ? "0 10px" : "0 min(50vh, 320px)")
+      view testId="half" width=100 height=40 translate="calc(50% - 10vw) clamp(4px, 5vmin, 40px)"
