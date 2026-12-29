@@ -154,7 +154,7 @@ pub(super) fn link_and_finalize(
     );
     let sections = entitle_simulator(&mut args, ctx.bundle, simulator, &entitlements)?;
     if let Some(archive) = &ctx.world_archive {
-        world::link(archive, &mut args);
+        world::link(archive, ctx.app_worlds, &mut args);
     }
     if let Some(object) = &ctx.uniform {
         args.push(object.display().to_string());

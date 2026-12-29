@@ -167,6 +167,12 @@ pub(crate) const APPLE_ONLY: &[AppleOnly] = &[
         message: "cannot handle Magic Tap. Remove `-exact-accessibility-action=\"magic-tap\"` and keep the visible button",
     },
     AppleOnly {
+        hosts: IOS,
+        used: |plan| exact_core_plan::has_accessibility_action(plan, exact_kernel_style::AccessibilityAction::PageNext),
+        site: |sites| sites.page_next,
+        message: "cannot turn pages during continuous reading. Remove `-exact-accessibility-action=\"page-next\"` and keep the visible button",
+    },
+    AppleOnly {
         hosts: APPLE,
         used: |plan| exact_core_plan::has_accessibility_action(plan, exact_kernel_style::AccessibilityAction::Escape),
         site: |sites| sites.escape_action,
@@ -437,6 +443,9 @@ pub(crate) fn call_refusal(package: &str, operation: &str, target: &str) -> Opti
     }
     if package != CLIPBOARD {
         return None;
+    }
+    if operation == local::clipboard::READ_IMAGE && !matches!(target, "ios" | "macos") {
+        return Some(local::clipboard_image_refusal(target));
     }
     if operation == local::clipboard::WRITE_ITEMS && !matches!(target, "ios" | "macos") {
         return Some(local::clipboard_items_refusal(target));
