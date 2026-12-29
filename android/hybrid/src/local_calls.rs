@@ -131,10 +131,14 @@ impl Session {
     pub(crate) fn pump_with_local_calls(&mut self, now_ms: u64) {
         for _ in 0..16 {
             self.engine.sync_auth_fence();
-            #[cfg(exact_app_http)]
+            #[cfg(all(exact_app_http, feature = "ibex-carrier"))]
             let mut progressed = self.drain_app_http();
-            #[cfg(not(exact_app_http))]
+            #[cfg(not(all(exact_app_http, feature = "ibex-carrier")))]
             let mut progressed = false;
+            #[cfg(exact_app_library)]
+            {
+                progressed |= self.drain_app_libraries();
+            }
             let _ = self.loader.pump(
                 crate::core_engine::core(&mut self.engine),
                 &mut self.transport,
@@ -211,7 +215,11 @@ impl Session {
                         continue;
                     }
                 }
-                #[cfg(exact_app_http)]
+                #[cfg(exact_app_library)]
+                let Some(call) = self.route_app_library(call, activated) else {
+                    continue;
+                };
+                #[cfg(all(exact_app_http, feature = "ibex-carrier"))]
                 let Some(call) = self.send_app_http(call, activated) else {
                     continue;
                 };
@@ -250,6 +258,45 @@ impl Session {
                 break;
             }
         }
+    }
+
+    #[cfg(exact_app_library)]
+    pub(crate) fn finish_non_library_local_call(
+        &mut self,
+        call: exact_engine_api::Call<Capability>,
+        activated: u64,
+    ) -> bool {
+        #[cfg(all(exact_app_http, feature = "ibex-carrier"))]
+        let Some(call) = self.send_app_http(call, activated) else {
+            return false;
+        };
+        #[cfg(feature = "ibex-carrier")]
+        let reply = if let Some(carrier) = self.ibex.as_mut() {
+            if self.engine.plan().modules.is_empty() {
+                carrier.answer(&call, call.capability.info().kind())
+            } else {
+                let script = carrier.start_local_answer(&call, call.capability.info().kind());
+                let id = self.local_calls.next();
+                let Some(reply) = self
+                    .local_calls
+                    .advance(id, &call.capability, script, activated)
+                else {
+                    return false;
+                };
+                reply
+            }
+        } else {
+            unavailable()
+        };
+        #[cfg(not(feature = "ibex-carrier"))]
+        let reply = {
+            let _ = activated;
+            unavailable()
+        };
+        if !self.engine.sync_auth_fence() {
+            let _ = self.engine.deliver(&call.capability, reply);
+        }
+        true
     }
 
     /// Whether the app still shows the account from before a sign-in or a sign-out.
@@ -375,7 +422,7 @@ impl Session {
             return verdict == Verdict::Accepted;
         }
         let result = bytes.map_err(failed);
-        #[cfg(exact_app_http)]
+        #[cfg(all(exact_app_http, feature = "ibex-carrier"))]
         if self.complete_app_http(id, &result) {
             return true;
         }

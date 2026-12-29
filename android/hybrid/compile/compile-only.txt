@@ -1,4 +1,5 @@
 AccessSetsStubKt.class
+AppCodeStubKt.class
 AppDownloadStubKt.class
 AppHttpStubKt.class
 AppSchemeStubKt.class

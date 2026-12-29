@@ -198,6 +198,9 @@ open class ExactActivity : SourcePictureActivity() {
         isRootedWindow = launchSpec.isRooted
         val initialUrl = launchSpec.initialUrl
         val savedNav = savedInstanceState?.getByteArray("exact_nav")
+            ?: if (APP_CODE_DEV && intent.action != Intent.ACTION_VIEW && !intent.hasExtra(EXTRA_EXACT_URL)) {
+                loadDevNav(this)
+            } else null
         if (appHost != null) {
             windowSessionId = appHost.nextSessionId()
             appHost.registerActivity(windowSessionId, this)
@@ -285,6 +288,7 @@ open class ExactActivity : SourcePictureActivity() {
                 foldBridge?.latestGeometry?.takeIf { it.dualScreen }?.send(h)
                 sessionHandle = h
                 if (APP_HTTP) installAppHttp(h, applicationContext, waker)
+                if (APP_CODE) installAppCode(h, this@ExactActivity, waker, nowMs())
                 if (LIVE_UPDATES) liveUpdates?.open(h)
                 run { reserved.join() }
                 drainOwner()
@@ -1048,6 +1052,7 @@ open class ExactActivity : SourcePictureActivity() {
             }
         }
         if (delta != null && syncViewportFit(h)) owner.scheduleDrain { drainOwner() }
+        if (APP_CODE_DEV && delta != null) saveDevNav(this, h)
         deadlineWake.syncOnOwner(h)
         if (WIDGET_VALUES && !activityResumed) saveWidgetValues(this, h)
         val settled = httpCoordinator.tracker.isSettled(hasNewRequests = reqs != null)
