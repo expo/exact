@@ -196,6 +196,16 @@ component App:
                     && d.message.contains(r#"`if page.platform == "android":`"#)
             });
             assert_eq!(named, refused, "{host} {report:?}");
+            // The refusal of a brightness names both hosts that set one.
+            let ios = report
+                .findings
+                .iter()
+                .any(|d| d.message.contains(r#"`if page.platform == "ios":`"#));
+            assert_eq!(
+                ios,
+                refused && name == "`screenbrightness`",
+                "{host} {report:?}"
+            );
             let report = check(&android);
             assert_eq!(report.exit_code, 0, "{host} {report:?}");
         }
