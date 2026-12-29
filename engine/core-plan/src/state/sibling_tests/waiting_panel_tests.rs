@@ -129,3 +129,57 @@ fn rows_stand_while_a_tab_waits_in(p: &Plan) {
         }
     }
 }
+
+/// A role that selection cannot rule out keeps its tab in the selection while an unrelated
+/// title changes: a choice with `tab` in it, and a value that only the turn knows.
+#[test]
+fn a_tab_with_a_computed_role_holds_its_panel_back() {
+    for role in [r#"(off ? "none" : "tab")"#, "kind"] {
+        let source = r##"routes nav
+  tab home "/"
+  tab other "/other"
+  tab third "/third"
+  notfound
+component App
+  state title = "a"
+  state off = false
+  state kind = "tab"
+  action rename
+    title = `${title}b`
+  action turn
+    off = !off
+    kind = kind == "tab" ? "none" : "tab"
+  action goBack
+    nav = back(nav)
+  view
+    main navigationKey=`${top(nav).id}` navigationBack="goBack"
+      for group in [1] key=group
+        text title
+        row role="tablist"
+          if title != ""
+            button role=ROLE aria-controls="panel-home"
+              text "home"
+            button role=ROLE aria-controls="panel-other"
+              text "other"
+            button role=ROLE aria-controls="panel-third"
+              text "third"
+      for tab in nav.tabs key=tab.name
+        column role="tabpanel" id=`panel-${tab.name}`
+          for entry in tab.stack key=entry.id
+            column navigationKey=`${entry.id}`
+              text title testId=`title-${tab.name}`
+"##
+        .replace("ROLE", role);
+        let links = crate::Links {
+            regions: Some(crate::TAB_REGIONS),
+            columns: Some(&crate::TAB_COLUMNS),
+            ..FRAMES
+        };
+        let mut sessions = pair(&contract::compile(&source).unwrap(), links);
+        action(&mut sessions, 0);
+        assert!(sessions[0].target("title-other").is_none(), "{role}");
+        // No tab names the panels now, so they open.
+        action(&mut sessions, 1);
+        assert!(sessions[0].target("title-other").is_some(), "{role}");
+    }
+}
