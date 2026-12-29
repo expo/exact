@@ -39,7 +39,7 @@ impl Lowerer<'_> {
         Ok(())
     }
 
-    /// Keep the screen's elements and slots in the visit arm. An empty component
+    /// Keep the screen's elements and slots in the visit arm. A private component
     /// frame gives the timers a mount address and inherits that arm's scope.
     pub(crate) fn visit_timers(
         &mut self,
@@ -66,7 +66,19 @@ impl Lowerer<'_> {
                 start: self.b.plan().actions.len() as u32,
                 len: 0,
             };
-            self.b.component_def_frame(def, Default::default(), actions);
+            // Only a frame with local state survives rendering. Give the timer
+            // a mount of its own without moving any authored state out of the visit.
+            let ty = self.b.primitive(exact_plan::TypeKind::Unit);
+            let mount = self.b.slot("#timer", ty, unit);
+            self.b.set_slot_owner(mount, body);
+            self.b.component_def_frame(
+                def,
+                exact_plan::SlotsRange {
+                    start: mount.0,
+                    len: 1,
+                },
+                actions,
+            );
             let site = self.b.component_use(
                 ComponentUsesRow {
                     def,

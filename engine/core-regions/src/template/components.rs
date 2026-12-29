@@ -136,7 +136,6 @@ pub fn component_fills(
 
 /// Lowered once per visited call site and shared by the frames a window keeps.
 pub struct Call {
-    timed: bool,
     scope: ComponentScope,
     start: u32,
     args: Rc<[ExecBody]>,
@@ -275,10 +274,6 @@ impl Forest {
                     .map(|arg| bodies.program(p, p.arg(arg).expr))
                     .collect::<Result<_, _>>()?;
                 Ok(Rc::new(Call {
-                    timed: p
-                        .component_def_timers
-                        .binary_search_by_key(&u.def.0, |row| row.def.0)
-                        .is_ok(),
                     scope: ComponentScope::unpack(self.scopes[id as usize]),
                     start: p.component_def(u.def).props.start,
                     args,
@@ -345,7 +340,6 @@ impl Forest {
                 id,
                 def.props.start,
                 props,
-                call.timed,
                 || {
                     for &(_, slot) in self.arm_slots(def.arm.0) {
                         let value = self.initial_slot(slot, p, &mut frame)?;
