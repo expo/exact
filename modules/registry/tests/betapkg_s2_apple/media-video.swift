@@ -161,9 +161,7 @@ struct Probe {
     checks.that(blocked.writer.startWriting(), "could not start the empty writer")
     let empty = try? await blocked.finish(in: session)
     checks.that(empty == nil && blocked.writer.status == .cancelled, "stop left a writer running")
-    #if os(iOS)
-      try await ExactMediaModule.probeCapture(checks)
-    #endif
+    try await ExactMediaModule.probeCapture(checks)
     checks.finish()
   }
 }

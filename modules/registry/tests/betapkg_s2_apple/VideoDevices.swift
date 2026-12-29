@@ -1,7 +1,8 @@
 import AVFoundation
 
 // Substitute the camera hardware. The provider configures the session and uses a real MP4 writer.
-final class AVCaptureDevice {
+final class AVCaptureDevice: NSObject {
+  static let wasDisconnectedNotification = AVFoundation.AVCaptureDevice.wasDisconnectedNotification
   typealias Position = AVFoundation.AVCaptureDevice.Position
   struct RotationCoordinator {
     let device: AVCaptureDevice
@@ -36,7 +37,9 @@ final class AVCaptureDevice {
   weak var session: AVCaptureSession?
   var activeFormat: Format? {
     didSet {
-      if activeFormat !== oldValue { session?.sessionPreset = .inputPriority }
+      #if os(iOS)
+        if activeFormat !== oldValue { session?.sessionPreset = .inputPriority }
+      #endif
     }
   }
   var activeVideoMinFrameDuration = CMTime.invalid
@@ -59,7 +62,8 @@ final class AVCaptureDeviceInput {
 
 final class AVCaptureConnection: NSObject {
   var videoRotationAngle: CGFloat = 0
-  var videoOrientation = AVCaptureVideoOrientation.portrait
+  enum Orientation { case portrait, landscapeRight }
+  var videoOrientation = Orientation.portrait
 }
 
 @objc protocol AVCaptureVideoDataOutputSampleBufferDelegate: AnyObject {
@@ -82,7 +86,9 @@ final class AVCaptureVideoDataOutput: AVCaptureOutput {
   let link = AVCaptureConnection()
   func connection(with type: AVMediaType) -> AVCaptureConnection? { link }
 }
-final class AVCaptureAudioDataOutput: AVCaptureOutput {}
+final class AVCaptureAudioDataOutput: AVCaptureOutput {
+  var audioSettings: [String: Any] = [:]
+}
 
 final class AVCaptureSession: NSObject, @unchecked Sendable {
   static let wasInterruptedNotification = AVFoundation.AVCaptureSession.wasInterruptedNotification
@@ -91,16 +97,21 @@ final class AVCaptureSession: NSObject, @unchecked Sendable {
 
   var inputs: [AnyObject] = []
   var outputs: [AVCaptureOutput] = []
-  var sessionPreset = AVFoundation.AVCaptureSession.Preset.high
+  enum Preset { case high, inputPriority }
+  var sessionPreset = Preset.high
   var automaticallyConfiguresApplicationAudioSession = true
   var isRunning = false
   func beginConfiguration() {}
   func commitConfiguration() {
-    guard sessionPreset == .high, let input = inputs.first as? AVCaptureDeviceInput else { return }
-    input.device.activeVideoMinFrameDuration = CMTime(value: 1, timescale: 30)
-    input.device.activeVideoMaxFrameDuration = input.device.activeVideoMinFrameDuration
+    #if os(iOS)
+      guard sessionPreset == .high, let input = inputs.first as? AVCaptureDeviceInput else {
+        return
+      }
+      input.device.activeVideoMinFrameDuration = CMTime(value: 1, timescale: 30)
+      input.device.activeVideoMaxFrameDuration = input.device.activeVideoMinFrameDuration
+    #endif
   }
-  func canSetSessionPreset(_ preset: AVFoundation.AVCaptureSession.Preset) -> Bool { true }
+  func canSetSessionPreset(_ preset: Preset) -> Bool { true }
   func canAddInput(_ input: AVCaptureDeviceInput) -> Bool { true }
   func canAddOutput(_ output: AVCaptureOutput) -> Bool { true }
   func addInput(_ input: AVCaptureDeviceInput) {

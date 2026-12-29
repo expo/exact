@@ -1,8 +1,11 @@
 @preconcurrency import AVFoundation
 @_spi(Recorder) import ExactAppModules
 import ExactModules
-import UIKit
 import os
+
+#if os(iOS)
+  import UIKit
+#endif
 
 private let notRecording = ModuleCallError.custom(
   code: "NotRecording", message: "Start a video recording first.")
@@ -43,20 +46,27 @@ class ExactMediaModule: MovieBase, ExactMediaVideoSlice {
         throw ModuleCallError.permissionDenied(detail: "Allow microphone access to record.")
       }
       try context.register(session, for: call)
-      var orientation = UIInterfaceOrientation.unknown
-      if #unavailable(iOS 17) {
-        orientation = try await context.present(call) { owner, reply in
-          reply.send(owner.viewIfLoaded?.window?.windowScene?.interfaceOrientation ?? .portrait)
-          return {}
+      var fallbackRotation: CGFloat = 0
+      #if os(iOS)
+        if #unavailable(iOS 17) {
+          fallbackRotation = try await context.present(call) { owner, reply in
+            switch owner.viewIfLoaded?.window?.windowScene?.interfaceOrientation {
+            case .landscapeLeft: reply.send(180)
+            case .landscapeRight: reply.send(0)
+            case .portraitUpsideDown: reply.send(270)
+            default: reply.send(90)
+            }
+            return {}
+          }
         }
-      }
+      #endif
       // The view can switch cameras or disappear while a permission sheet is up.
       let source = try await (self as? MoviePreview)?.movieSource()
       try Task.checkCancellation()
       let take = MovieCapture(queue: source?.0 ?? queue, options: args, preview: source?.1)
       movie = take
       try await withTaskCancellationHandler {
-        try await take.start(orientation: orientation)
+        try await take.start(fallbackRotation: fallbackRotation)
       } onCancel: {
         take.cancel()
       }
@@ -164,7 +174,15 @@ private final class MovieCapture: NSObject, @unchecked Sendable,
     }
   }
 
-  func start(orientation: UIInterfaceOrientation) async throws {
+  private func endOn(_ name: Notification.Name, from source: AnyObject) {
+    observers.append(
+      NotificationCenter.default.addObserver(forName: name, object: source, queue: nil) {
+        [weak self] _ in
+        self?.queue.async { [weak self] in self?.end() }
+      })
+  }
+
+  func start(fallbackRotation: CGFloat) async throws {
     try await perform { [self] in
       guard !discarded else { throw CancellationError() }
       let session = try preview?() ?? AVCaptureSession()
@@ -174,14 +192,10 @@ private final class MovieCapture: NSObject, @unchecked Sendable,
         AVCaptureSession.wasInterruptedNotification, AVCaptureSession.runtimeErrorNotification,
         AVCaptureSession.didStopRunningNotification,
       ] {
-        observers.append(
-          NotificationCenter.default.addObserver(forName: name, object: session, queue: nil) {
-            [weak self] _ in
-            self?.queue.async { [weak self] in self?.end() }
-          })
+        endOn(name, from: session)
       }
       guard !discarded else { throw CancellationError() }
-      try configure(session, orientation: orientation)
+      try configure(session, fallbackRotation: fallbackRotation)
       try movie?.sound.setMuted(false, at: now)
       // A camera that never delivers its first picture must still release the microphone.
       queue.asyncAfter(deadline: .now() + .milliseconds(max(1000, Int(limit)))) { [weak self] in
@@ -190,14 +204,24 @@ private final class MovieCapture: NSObject, @unchecked Sendable,
     }
   }
 
-  private func configure(_ session: AVCaptureSession, orientation: UIInterfaceOrientation) throws {
+  private func configure(_ session: AVCaptureSession, fallbackRotation: CGFloat) throws {
     session.beginConfiguration()
     let prior = session.sessionPreset
-    let automatic = session.automaticallyConfiguresApplicationAudioSession
+    #if os(iOS)
+      let automatic = session.automaticallyConfiguresApplicationAudioSession
+    #endif
     let live = session.inputs.first as? AVCaptureDeviceInput
     let screen = session.outputs.first as? AVCaptureVideoDataOutput
     let delegate = screen?.sampleBufferDelegate
     let audio = AVCaptureAudioDataOutput()
+    #if os(macOS)
+      // Device-native audio can be planar. Mute operates on whole interleaved PCM frames.
+      audio.audioSettings = [
+        AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: 48000, AVNumberOfChannelsKey: 1,
+        AVLinearPCMBitDepthKey: 16, AVLinearPCMIsFloatKey: false,
+        AVLinearPCMIsBigEndianKey: false, AVLinearPCMIsNonInterleaved: false,
+      ]
+    #endif
     var microphone: AVCaptureDeviceInput?
     if preview != nil {
       still = delegate
@@ -206,13 +230,17 @@ private final class MovieCapture: NSObject, @unchecked Sendable,
         if let microphone { session.removeInput(microphone) }
         if session.outputs.contains(audio) { session.removeOutput(audio) }
         screen?.setSampleBufferDelegate(delegate, queue: queue)
-        session.automaticallyConfiguresApplicationAudioSession = automatic
+        #if os(iOS)
+          session.automaticallyConfiguresApplicationAudioSession = automatic
+        #endif
         if session.canSetSessionPreset(prior) { session.sessionPreset = prior }
         session.commitConfiguration()
       }
     }
     do {
-      session.automaticallyConfiguresApplicationAudioSession = false
+      #if os(iOS)
+        session.automaticallyConfiguresApplicationAudioSession = false
+      #endif
       let position: AVCaptureDevice.Position = options.facingMode == .environment ? .back : .front
       guard
         let camera = live?.device ?? AVCaptureDevice.default(
@@ -220,6 +248,9 @@ private final class MovieCapture: NSObject, @unchecked Sendable,
           ?? AVCaptureDevice.default(for: .video),
         let mic = AVCaptureDevice.default(for: .audio)
       else { throw failed }
+      for device in [camera, mic] {
+        endOn(AVCaptureDevice.wasDisconnectedNotification, from: device)
+      }
       for device in live == nil ? [camera, mic] : [mic] {
         let input = try AVCaptureDeviceInput(device: device)
         guard session.canAddInput(input) else { throw failed }
@@ -231,25 +262,22 @@ private final class MovieCapture: NSObject, @unchecked Sendable,
         guard session.canAddOutput(output) else { throw failed }
         session.addOutput(output)
       }
-      session.sessionPreset = .inputPriority
+      #if os(iOS)
+        session.sessionPreset = .inputPriority
+      #endif
       let mode = try select(camera)
       video.setSampleBufferDelegate(self, queue: queue)
       audio.setSampleBufferDelegate(self, queue: queue)
       let writer = try MovieWriter(url: url, width: mode.width, height: mode.height)
       guard let connection = video.connection(with: .video) else { throw failed }
       let degrees: CGFloat
-      if #available(iOS 17, *) {
+      if #available(iOS 17, macOS 14, *) {
         let rotation = AVCaptureDevice.RotationCoordinator(device: camera, previewLayer: nil)
         // The viewfinder may already turn the sensor buffers to landscape.
         degrees = rotation.videoRotationAngleForHorizonLevelCapture - connection.videoRotationAngle
       } else {
         connection.videoOrientation = .landscapeRight
-        switch orientation {
-        case .landscapeLeft: degrees = 180
-        case .landscapeRight: degrees = 0
-        case .portraitUpsideDown: degrees = 270
-        default: degrees = 90
-        }
+        degrees = fallbackRotation
       }
       writer.video.transform = CGAffineTransform(rotationAngle: degrees * .pi / 180)
       movie = writer
@@ -267,11 +295,14 @@ private final class MovieCapture: NSObject, @unchecked Sendable,
     var best: (MovieMode, AVCaptureDevice.Format, CMTime)?
     for format in camera.formats {
       let size = format.formatDescription.dimensions
-      guard size.width <= 4096, size.height <= 2160,
-        !format.unsupportedCaptureOutputClasses.contains(where: {
+      guard size.width <= 4096, size.height <= 2160 else { continue }
+      #if os(iOS)
+        if format.unsupportedCaptureOutputClasses.contains(where: {
           $0 == AVCaptureVideoDataOutput.self
-        })
-      else { continue }
+        }) {
+          continue
+        }
+      #endif
       for range in format.videoSupportedFrameRateRanges {
         let mode = MovieMode(
           options, width: size.width, height: size.height,

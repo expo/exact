@@ -179,7 +179,7 @@ export async function whereAmI(): Promise<{ text: string }> {
 | Web | Those in the table above, except the ones that need a press, plus `writePng` |
 | iOS | `canAuthenticate`, `getClientCapabilities`, `getInfo`, `getNetwork`, `getCurrentPosition`, `geolocationPermission`, `isSupported`, `stopAudioRecording`, `stopVideoRecording`, `setVideoRecordingMuted`, `scheduleLocal`, `cancelLocal`, `notificationSettings`, `setAppBadge`, `clearAppBadge`, `subscribePush`, `unsubscribePush`, `translate`, `translationStatus`, `hasProbableWebURL`, `writeHtml`, `writeImage`, `writePng` and `writeUrl` |
 | Android | `canAuthenticate`, `getClientCapabilities`, `getInfo`, `getNetwork`, `getCurrentPosition`, `geolocationPermission`, `isSupported`, `startAudioRecording`, `stopAudioRecording`, `stopVideoRecording`, `scheduleLocal`, `cancelLocal`, `notificationSettings`, `subscribePush`, `unsubscribePush`, `writeHtml`, `writeImage` and `writePng` |
-| macOS | `canAuthenticate`, `getClientCapabilities`, `getInfo`, `getNetwork`, `isSupported`, `stopAudioRecording`, `scheduleLocal`, `cancelLocal`, `notificationSettings`, `setAppBadge`, `clearAppBadge`, `translate`, `translationStatus`, `hasProbableWebURL`, `writeHtml`, `writeImage` and `writeUrl` |
+| macOS | `canAuthenticate`, `getClientCapabilities`, `getInfo`, `getNetwork`, `isSupported`, `stopAudioRecording`, `stopVideoRecording`, `setVideoRecordingMuted`, `scheduleLocal`, `cancelLocal`, `notificationSettings`, `setAppBadge`, `clearAppBadge`, `translate`, `translationStatus`, `hasProbableWebURL`, `writeHtml`, `writeImage` and `writeUrl` |
 
 An operation that needs a press runs only from a Contract action. Importing
 one, such as `authenticate`, `openBrowser`, `readText` or `pickMedia`, reports
@@ -2238,9 +2238,9 @@ the same card.
 
 Records audio from the microphone, takes photos with the camera and
 records video with sound. The web records audio and takes photos.
-Standalone iOS, Android and macOS apps can use the two audio operations
-[where packages run](#where-packages-run). The same iOS and Android apps
-can record video and take photos. All four hosts support the
+Standalone iOS, Android and macOS apps can record audio or video
+[where packages run](#where-packages-run). iOS and Android apps can also
+take photos. All four hosts support the
 [`audioLevel` stream](#show-a-live-recording-level). On all four hosts,
 [`playbackLevel`](#show-the-level-of-a-playing-sound) follows a
 playing `audio`.
@@ -2249,19 +2249,26 @@ playing `audio`.
 |---|---|---|---|
 | `startAudioRecording` | none | none | `media.microphone` |
 | `stopAudioRecording` | none | `RecordingOutput` | `media.microphone` |
-| `startVideoRecording` | on Android and iOS: `facingMode`, `width`, `height`, `frameRate`, `maxDuration` | none | `media.camera`, `media.microphone` |
-| `setVideoRecordingMuted` | on iOS: `muted: bool` | none | `media.camera`, `media.microphone` |
+| `startVideoRecording` | on Android, iOS and macOS: `facingMode`, `width`, `height`, `frameRate`, `maxDuration` | none | `media.camera`, `media.microphone` |
+| `setVideoRecordingMuted` | on iOS and macOS: `muted: bool` | none | `media.camera`, `media.microphone` |
 | `stopVideoRecording` | none | `RecordingOutput` | `media.camera`, `media.microphone` |
 | `takePhoto` | none | `string` | `media.camera` |
 | `takeStillPhoto` | on Android: none | `string` | `media.camera` |
 
-On iOS, add both `NSCameraUsageDescription` and `NSMicrophoneUsageDescription`
+On iOS and macOS, add both `NSCameraUsageDescription` and `NSMicrophoneUsageDescription`
 under `apple.permissions` for video. Call `startVideoRecording()` from a button
 press to record the camera and microphone together.
+
+On a Mac, use the
+recording calls without a `Viewfinder`. If no camera faces the requested
+direction, the recorder uses the default camera. For example,
+`startVideoRecording(width=640, height=480, frameRate=30, maxDuration=30000)`
+records for up to 30 seconds.
+
 The recording clock starts when the first picture and sound are both
 available. On iOS 16, video follows the app window’s orientation at the
 start of the take and defaults to portrait when the orientation is unknown.
-Use `setVideoRecordingMuted(muted=true)` for silence and `muted=false` to
+On iOS and macOS, use `setVideoRecordingMuted(muted=true)` for silence and `muted=false` to
 restore sound. After capture ends, a mute request fails and the file
 remains available. Finish with `send stopped = stopVideoRecording()`, where
 `stopped` is a mutation of shape `RecordingOutput`. The result points to one
@@ -2269,20 +2276,21 @@ MP4 with H.264 video and AAC audio.
 
 To show why recording did not start, declare `mutation started as shape unit`.
 In the button's action, use `send started = startAudioRecording()` or
-`send started = startVideoRecording()`. On iOS, Android and the web, a refused
+`send started = startVideoRecording()`. On iOS, macOS, Android and the web, a refused
 request for the camera or microphone gives `PermissionDenied` in
 `failure(started)?.code`. After a successful start, `started` matches `Ok(_)`.
-Video asks for the camera first. If the iOS recorder fails to start after
+Video asks for the camera first. If the Apple recorder fails to start after
 access is granted, the code is `error`.
 
-On iOS and Android, [choose the camera, size and frame rate](#record-video-on-android).
-Keep the app in the foreground. An interruption stops capture. Call
-`stopVideoRecording()` to collect the part recorded so far. If the camera
-stops before the first picture, or the iOS capture clock fails, start again.
+On iOS, macOS and Android, [choose the camera, size and frame rate](#record-video-on-android).
+Keep the app in the foreground. If either input disconnects or capture is
+interrupted after both tracks start, call `stopVideoRecording()` to collect
+the part recorded so far. If either input stops before both tracks start,
+or the Apple capture clock fails, start again.
 
 `RecordingOutput` is `{ durationMs: number, fragmentedMp4: bool, path: string?,
-width: number?, height: number?, frameRate: number?, size: number? }`. Both
-phones report the last four fields for video. They are `none` for sound.
+width: number?, height: number?, frameRate: number?, size: number? }`. All
+three hosts report the last four fields for video. They are `none` for sound.
 Each finished video has its own `app:/tmp/` file. So does each voice note
 on iOS, macOS and the web. Match `result.path` and pass the string in
 `some(path)` to a `local/` provider. Cancelling before the microphone opens
@@ -2413,8 +2421,9 @@ A shutter press after a refusal retries the camera.
 
 #### Record video on Android
 
-The calls and the preview work on iOS too. Set the two iOS usage descriptions
-[above](#exactmedia) if the app also runs there.
+The calls and the preview work on iOS too. On macOS, omit the `Viewfinder`
+import and the preview box. Set the two Apple usage descriptions
+[above](#exactmedia) on both platforms.
 
 Explain both permissions in `app.json`. The app asks for the camera first
 and then for the microphone. Opening the preview needs only camera access.
@@ -2497,7 +2506,7 @@ Only one recording can run at a time, with or without pictures. A second start
 fails, and the first recording goes on.
 
 `exact check android` refuses `setVideoRecordingMuted`. That call is available
-on iOS only.
+on iOS and macOS.
 
 #### Offer a recording control on iOS
 
