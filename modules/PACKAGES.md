@@ -1174,8 +1174,8 @@ follows its network connection. Add `"@exact/device"` to `packages` in
 `app.json`. On Android, an app with `getInfo`, `getNetwork` or
 `networkChanges` also needs
 `permissions["android.permission.ACCESS_NETWORK_STATE"]`, which Android
-grants without asking the person. `exitReasons` and `requestPinWidget` work
-on Android only.
+grants without asking the person. `exitReasons` works on Android, iOS and macOS.
+`requestPinWidget` works on Android only.
 
 | Operation | Options | Result | Grants |
 |---|---|---|---|
@@ -1283,23 +1283,23 @@ component App:
     scroll width="100%" height="100%":
       text `New crashes: ${crashes.length}` testId="crashes"
       button "Done" press=done disabled=(crashes.length == 0) testId="done"
-      for exit in exits.slice(0, 16) key=exit.at:
+      for exit, i in exits.slice(0, 16) key=i:
         text `${exit.reason}, ${exit.detail}, version ${exit.version == "" ? "unknown" : exit.version}`
 ```
 
 | Field | Value |
 |---|---|
-| `at` | When the process ended, in milliseconds since 1970 |
+| `at` | Milliseconds since 1970 at process exit on Android or at the end of the report interval on Apple platforms |
 | `reason` | One of the reasons below |
 | `foreground` | Whether the app was in the foreground, or none if the system does not say |
 | `version` | The app's version name, or `""` if it is not known. Android does not record it, so a process that ended before the installed version was installed has none. Before Android 14, a process with the reason `"user"` has none. |
-| `detail` | Android's own code, such as `"REASON_ANR"`, or the signal that ended the process, such as `"SIGABRT"`. It never holds a stack or a path. |
+| `detail` | A system code, such as `"REASON_ANR"`, or the signal that ended the process, such as `"SIGABRT"`. It never holds a stack or a path. |
 
-| `reason` | The process ended because |
+| `reason` | What the system recorded |
 |---|---|
 | `"crash"` | Kotlin or Java code threw an exception that nothing caught |
 | `"native-crash"` | Native code crashed |
-| `"not-responding"` | The app did not respond, and the system or the person closed it |
+| `"not-responding"` | Android ended an unresponsive process or MetricKit reported a hang |
 | `"memory"` | The device ran out of memory, or the app used too much |
 | `"system"` | Android changed a permission, stopped the user account running the app (`REASON_USER_STOPPED`) or ended the process for another system reason |
 | `"user"` | Android recorded `REASON_USER_REQUESTED`, for example when a swipe removed the task or a force stop ended the app. Before Android 14, an update or a component state change can also count here. |
@@ -1310,18 +1310,30 @@ cannot distinguish a force stop in Settings from `am force-stop`. A swipe
 that leaves the process running produces no exit record. Some devices
 cannot report a lack of memory. They give `"system"` with the detail `"SIGKILL"`.
 
-An app that also runs on other platforms reads the records in a component
-that [only Android shows](#call-a-package-on-some-platforms-only). `exact
-check` refuses `exitReasons` elsewhere. On iOS and macOS, an [app-owned
-module](AUTHORING.md) in Swift can read
-[MetricKit](https://developer.apple.com/documentation/metrickit/mxmetricmanager).
-A browser, Linux and Windows keep no such record for an app.
+On iOS and macOS, `exitReasons()` reads past
+[MetricKit reports](https://developer.apple.com/documentation/metrickit/mxdiagnosticpayload)
+and refreshes as the system delivers more. It keeps the newest 16 diagnostics,
+newest first. A crash gives `"native-crash"` with a signal such as `"SIGABRT"`
+when available. A hang gives `"not-responding"` with `"MXHangDiagnostic"`.
+The app may have recovered from a hang. Both have `foreground == none`.
 
-In `app.test.contract`, `answer call` gives the records:
+A report can arrive a day later. Several diagnostics can share its end
+time, so use a row index as the key. The example above counts new reports
+by that time and can miss late arrivals from an older interval. MetricKit
+counts memory kills by day on iOS without identifying individual exits.
+A missing record proves nothing about a swipe, a memory kill or a crash.
+
+[Limit the component](#call-a-package-on-some-platforms-only) to Android,
+iOS and macOS. A browser, Linux and Windows keep no such record for an app.
+
+In `app.test.contract`, use `answer events` to deliver a report after launch.
 
 ```contract
 test "A crash is new until it is read":
-  answer call "exitReasons" with [{"at":2000,"reason":"crash","foreground":true,"version":"1.2.0","detail":"REASON_CRASH"}]
+  answer events "exits" with [at 0 [], at 100 [{"at":2000,"reason":"native-crash","foreground":null,"version":"1.2.0","detail":"SIGABRT"}]]
+  clock +50
+  expect text "crashes" == "New crashes: 0"
+  clock +100
   expect text "crashes" == "New crashes: 1"
   tap "done"
   expect text "crashes" == "New crashes: 0"

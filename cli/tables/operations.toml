@@ -2880,14 +2880,14 @@ verb = "module"
 summary = "Manage modules."
 description = """
 `new NAME` adds modules/NAME and updates app.json.
-`install NAME` providers
+`install NAME`
 Apple camera, contacts, live-text, reminders, scanner, speech, window-resize
 iOS reading-editor, scenes
 Android documents
 Web camera, maps
 Windows global-shortcuts, screen-capture
 Mac/Linux process
-Mac desktop-accessibility, login-item, shortcut-holds, system-audio
+Mac desktop-accessibility, global-pointer, login-item, shortcut-holds, system-audio
 Mac/Windows desktop-window, window-capture
 Apple/Android storage
 Apple/Android/web audio, microphone, speech-synthesis
@@ -2900,7 +2900,7 @@ target = { name = "action", required = true, help = "Use new, install or inspect
 args = [
   { name = "name", type = "string", required = true, help = "Name or host (ios, android, macos, web).", positional = true },
   { name = "receipt", type = "string", required = false, help = "New file for inspect's push candidate." },
-  { name = "app", type = "string", required = false, help = "The app directory." },
+  { name = "app", type = "string", required = false, help = "App directory." },
 ]
 side_effects = ["writes-files"]
 progress = "none"

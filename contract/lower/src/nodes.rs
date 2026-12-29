@@ -1299,7 +1299,14 @@ impl Lowerer<'_> {
             );
         }
         if t.node_type.is_text_leaf() {
-            text_children::check(tag, positional, expanded, vertical, children)?;
+            text_children::check(
+                tag,
+                positional,
+                expanded,
+                vertical,
+                children,
+                &self.components,
+            )?;
         }
         self.record_text_style(tag, native_font, expanded, *span, *instance);
         // Before the node is made: a refusal leaves no node behind.
