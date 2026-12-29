@@ -80,13 +80,14 @@ private final class Careless: App {
     switch source {
     case "keep twice":
       let table = tables[0]
-      async let first = table.keep()
-      async let second = table.keep()
-      var keptOne: Kept? = try await first
-      let keptTwo = try await second
-      // Release the first holder before sending a request on a later turn.
-      keptOne = nil
-      _ = keptOne
+      let keptTwo: Kept = try await {
+        async let first = table.keep()
+        async let second = table.keep()
+        _ = try await first
+        return try await second
+      }()
+      // `first` has left scope, so a premature `EXACT_RELEASE` would free `table` before the
+      // reply arrives on the next turn.
       _ = try? await HTTP.get("https://notes.test/").send()
       let total = keptTwo.withUnsafeBytes { bytes in
         bytes.reduce(0) { $0 + Int($1) }
