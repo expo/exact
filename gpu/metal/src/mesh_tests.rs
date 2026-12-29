@@ -228,10 +228,11 @@ fn variant(mode: MetalMathMode) -> BakedMetalVariant {
     use std::sync::OnceLock;
     static SAFE: OnceLock<BakedMetalVariant> = OnceLock::new();
     static FAST: OnceLock<BakedMetalVariant> = OnceLock::new();
-    match mode {
+    let baked = match mode {
         MetalMathMode::Safe => &SAFE,
         MetalMathMode::DefaultFast => &FAST,
-    }
+    };
+    baked
         .get_or_init(|| {
             exact_gpu_bake::bake_metal(
                 "@group(0) @binding(0) var<uniform> params: array<vec4f, 4>;
