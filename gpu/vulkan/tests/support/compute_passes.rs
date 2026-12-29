@@ -456,3 +456,97 @@ fn compute_storage_barriers_follow_dispatches() {
     );
     assert_clean(d, "compute storage barriers");
 }
+
+#[test]
+#[ignore = "requires a Vulkan driver"]
+fn a_refused_frame_writes_nothing_and_a_destroyed_binding_is_refused() {
+    let mut d = native(Capabilities::default());
+    let (wgsl, shader) = baked_compute();
+    d.register(vec![shader.clone()]).unwrap();
+    let (frame, _) = compute_frame(wgsl, false);
+    let frame = rewrite(&frame, &[(wgsl, shader)]);
+    let at = |p: fn(&Command) -> bool| frame.commands.iter().position(p).unwrap();
+    let render = at(|c| matches!(c, Command::BeginRenderPass(_)));
+    let begin = at(|c| matches!(c, Command::BeginComputePass(_)));
+    let end = at(|c| matches!(c, Command::EndComputePass));
+    let part = |commands: &[Command]| Frame {
+        commands: commands.to_vec(),
+        bytes: frame.bytes.clone(),
+    };
+    let refused = |d: &mut VulkanDevice, id| {
+        let replies = d.poll();
+        match &replies[..] {
+            [
+                Reply {
+                    submission: SubmissionId(got),
+                    body: ReplyBody::Refused(refusal),
+                    ..
+                },
+            ] if *got == id => refusal.clone(),
+            other => panic!("expected one refusal of {id}: {other:?}"),
+        }
+    };
+    replay(&mut d, SubmissionId(1), &part(&frame.commands[..render]));
+
+    // The second write starts past the 12-byte buffer.
+    let write = |index, offset| Command::WriteBuffer {
+        buffer: h(index),
+        offset,
+        bytes: ByteRange {
+            offset: 0,
+            length: 4,
+        },
+    };
+    d.submit(SubmissionId(2), &part(&[write(0, 0), write(1, 12)]));
+    assert_eq!(refused(&mut d, 2).command_index, 1);
+    d.submit(
+        SubmissionId(3),
+        &part(&[Command::ReadBuffer {
+            buffer: h(0),
+            offset: 0,
+            size: 16,
+            into: 1,
+        }]),
+    );
+    d.finish();
+    let bytes = d.poll().into_iter().find_map(|r| match r.body {
+        ReplyBody::BufferReadback { bytes, .. } => Some(bytes),
+        _ => None,
+    });
+    assert_eq!(
+        bytes.unwrap(),
+        [10u32, 20, 30, 40].map(u32::to_le_bytes).concat()
+    );
+
+    let pass = part(&frame.commands[begin..=end]);
+    let dispatch = pass
+        .commands
+        .iter()
+        .position(|c| {
+            matches!(
+                c,
+                Command::DispatchWorkgroups(..) | Command::DispatchWorkgroupsIndirect(..)
+            )
+        })
+        .unwrap() as u32;
+    let mut detached = d.prepare_detached(&pass).unwrap();
+    detached.replay(&mut d, SubmissionId(4));
+    d.finish();
+    assert!(d.poll().iter().any(|r| r.body == ReplyBody::Committed));
+    replay(
+        &mut d,
+        SubmissionId(5),
+        &part(&[Command::Destroy(Kind::Buffer, h(0))]),
+    );
+    d.submit(SubmissionId(6), &pass);
+    let submitted = refused(&mut d, 6);
+    detached.replay(&mut d, SubmissionId(7));
+    for refusal in [submitted, refused(&mut d, 7)] {
+        assert_eq!(refusal.command_index, dispatch);
+        assert!(
+            refusal.reason.starts_with("unknown Buffer handle 0;"),
+            "{refusal:?}"
+        );
+    }
+    assert_clean(d, "refused compute frames");
+}

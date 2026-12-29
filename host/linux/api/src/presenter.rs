@@ -780,6 +780,7 @@ impl App {
         for source in plan.sources.iter() {
             match plan.str(source.name) {
                 "exactViewport" => viewport = true,
+                exact_plan::FRAMES => window = true,
                 "exactGeometry" if list_geometry(plan) => window = true,
                 "exactPage" => {}
                 "exactSurface" if self.surfaces.is_some() => {}

@@ -9551,6 +9551,21 @@ Drawer …: place the call on a canvas with a checked argument signature
 `surface` belongs to `canvas`, not `…`
 ```
 
+### `lower-surface-unknown`
+
+```contract
+type Hud = { score: number }
+component App:
+  resource hud = exactSurface("wrold") as shape Hud
+  view:
+    canvas surface=world() width="100%" height="100%":
+      text `${hud.score}`
+```
+
+```text
+3:31 warning [lower-surface-unknown] surface `wrold` is not used by a canvas, so this record keeps its default values. The app's canvases are `world`
+```
+
 ### `lower-svg-attr`
 
 ```contract

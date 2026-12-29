@@ -595,6 +595,12 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
         if keydown(p) {
             return Err(presenter::KEYDOWN_REFUSAL.into());
         }
+        if exact_core_plan::host_facts::reads_frames(p) {
+            return Err(
+                "A Linux game cannot read `exactFrames()`. Remove it from the game's Linux entry."
+                    .into(),
+            );
+        }
         let images = &app.images.files;
         if app.payload.is_some()
             || app.binding.is_some()

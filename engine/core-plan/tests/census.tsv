@@ -348,7 +348,7 @@ used	opcode.Unit	939
 used	opcode.Unwrap	939
 used	pool.code	275826
 used	pool.data	834
-used	pool.strings	14733
+used	pool.strings	14738
 used	prop.accessibilityBusy	3
 used	prop.accessibilityChecked	25
 used	prop.accessibilityControls	25
@@ -688,7 +688,7 @@ used	table.derives	861
 used	table.fetch_parts	89
 used	table.fetches	84
 used	table.field_defaults	2
-used	table.fields	1749
+used	table.fields	1753
 used	table.handlers	1257
 used	table.hatches	6
 used	table.icons	8
@@ -721,7 +721,7 @@ used	table.surfaces	12
 used	table.texts	5
 used	table.theme	15
 used	table.timers	21
-used	table.types	1224
+used	table.types	1227
 used	table.views	20
 used	table.writes	1312
 used	timers.change	7
@@ -734,9 +734,9 @@ used	timers.keyed	14
 used	timers.once	15
 used	types.kind.bool	64
 used	types.kind.list	256
-used	types.kind.number	98
-used	types.kind.option	112
-used	types.kind.record	563
+used	types.kind.number	99
+used	types.kind.option	113
+used	types.kind.record	564
 used	types.kind.string	126
 used	types.kind.unit	5
 native	used	value.prop.href	2
