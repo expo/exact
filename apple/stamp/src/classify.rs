@@ -256,6 +256,16 @@ pub(crate) fn classify_and_compile(
                 format!("Contract compile failed: {messages}"),
             )
         })?;
+    classify_compiled(req, manifest, compiled, reasons)
+}
+
+fn classify_compiled(
+    req: &ClassifyRequest<'_>,
+    manifest: contract::Manifest,
+    compiled: PortCompiled,
+    mut reasons: Vec<NativeReason>,
+) -> Result<ClassifiedCompiled, StampError> {
+    let contract_path = req.app_dir.join("app.contract");
     let (plan, map, is_collection, account) = match compiled {
         PortCompiled::Ordinary(p, m) => (p, m, false, false),
         PortCompiled::Collection(c) => {
@@ -374,7 +384,7 @@ pub(crate) fn classify_and_compile(
         template.map_or(&[], |t| t.required_privacy_apis.as_slice()),
     );
     let development = flavor == Flavor::Development;
-    let plist = options_from_manifest(
+    let mut plist = options_from_manifest(
         &manifest,
         req.overrides,
         template.map_or(&manifest.name, |t| &t.executable_name),
@@ -420,9 +430,15 @@ pub(crate) fn classify_and_compile(
     {
         entitlements.enable_apple_sign_in();
     }
-    if packages
-        .values()
-        .any(|id| local::provider_interface(id) == local::calls::PACKAGE_ID)
+    let remote_notification = local::ios_remote_notification(&manifest.json, &plan)
+        .map_err(|e| StampError::new("stamp.manifest-invalid", e))?;
+    if remote_notification {
+        plist.add_background_modes([local::REMOTE_NOTIFICATION.into()]);
+    }
+    if remote_notification
+        || packages
+            .values()
+            .any(|id| local::provider_interface(id) == local::calls::PACKAGE_ID)
     {
         entitlements.enable_push(development || req.sdk == SdkTarget::Simulator);
     }
@@ -455,6 +471,7 @@ pub(crate) fn classify_and_compile(
         .iter()
         .any(|name| req.app_dir.join(name).is_file());
     let needs_link = local
+        || remote_notification
         || links_writer
         || needs_entitlements
         || custom_scheme
@@ -483,6 +500,9 @@ pub(crate) fn classify_and_compile(
         }
         if manifest.maps_spotlight() {
             standalone("spotlight_unsupported", "app.spotlight support");
+        }
+        if local::push_messages(&plan) {
+            standalone("push_unsupported", "support for `pushmessage`");
         }
         if local::subscribes_to_push(&plan) {
             standalone("push_unsupported", "support for `subscribePush`");
@@ -914,12 +934,21 @@ fn module_link(
     {
         return false;
     }
-    let background = Some("/host/ios/backgroundModes");
     reasons.iter().all(|r| {
-        module_supplies(r, local, app_code)
-            && (r.key.as_deref() != background
-                || local::ios_background_audio(manifest, packages.values().copied(), false)
-                    == Ok(true))
+        if !module_supplies(r, local, app_code) {
+            return false;
+        }
+        if r.key.as_deref() != Some("/host/ios/backgroundModes") {
+            return true;
+        }
+        match local::ios_background_audio(manifest, packages.values().copied(), false) {
+            Ok(true) => true,
+            Ok(false) => {
+                local::requests_remote_notification(manifest)
+                    && local::refused_background_modes(manifest).next().is_none()
+            }
+            Err(_) => false,
+        }
     })
 }
 
@@ -1283,3 +1312,6 @@ fn check_surfaces(plan: &Plan, template: &HostTemplate, reasons: &mut Vec<Native
         }
     }
 }
+
+#[cfg(test)]
+mod push_tests;

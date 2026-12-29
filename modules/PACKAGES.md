@@ -3062,8 +3062,22 @@ On iOS, `token` is a hex string. The development build answers `sandbox` in
 `apnsEnvironment` and a distribution build `production`.
 Unregistering applies to the app on this device. Remove the token
 from your server when the user opts out. The OS delivers visible alerts.
-Silent background wakes are outside this API.
 See [Registering your app with APNs](https://developer.apple.com/documentation/usernotifications/registering-your-app-with-apns).
+
+If your own Swift uses `CKSyncEngine`, add these entries to `app.json` for
+[background updates on iOS](https://developer.apple.com/documentation/usernotifications/pushing-background-updates-to-your-app).
+
+```json
+{
+  "grants": ["notifications.push"],
+  "host": {"ios": {"backgroundModes": ["remote-notification"]}}
+}
+```
+
+Keep your CloudKit settings and other grants. Rebuild the app so its
+`Info.plist` includes the mode. This setting alone runs no Contract action.
+iOS decides how often to wake the app and may never wake it. Read again
+when the app opens.
 
 #### Answer a push from its buttons
 

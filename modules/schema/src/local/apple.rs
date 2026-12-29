@@ -389,7 +389,7 @@ fn location_keys(manifest: &Value) -> Result<(), String> {
 }
 
 /// The entries of `host.ios.backgroundModes` that no build writes to `Info.plist`, by index,
-/// each with its repair. The builder derives every mode except `audio`.
+/// each with its repair. The builder derives every mode except `audio` and `remote-notification`.
 pub fn refused_background_modes(manifest: &Value) -> impl Iterator<Item = (usize, String)> + '_ {
     let modes = background_modes(manifest).iter().enumerate();
     modes.filter_map(|(index, mode)| {
@@ -399,6 +399,8 @@ pub fn refused_background_modes(manifest: &Value) -> impl Iterator<Item = (usize
         let mode = mode.as_str().unwrap_or_default();
         let repair = match mode {
             "audio" => return None,
+            REMOTE_NOTIFICATION if approves(manifest, "notifications.push") => return None,
+            REMOTE_NOTIFICATION => "Add notifications.push to app.json grants.".into(),
             "location" => {
                 let field = "location from host.ios.backgroundModes";
                 return Some((index, location_refusal(field)));
@@ -408,7 +410,7 @@ pub fn refused_background_modes(manifest: &Value) -> impl Iterator<Item = (usize
             "fetch" | "processing" => {
                 "Declare scheduled work in background_tasks. The builder then adds the mode.".into()
             }
-            _ => "Only audio works there, for an app that keeps playing in the background.".into(),
+            _ => "Only audio and remote-notification can be listed here.".into(),
         };
         Some((
             index,
@@ -426,6 +428,23 @@ fn background_modes(manifest: &Value) -> &[Value] {
     manifest["host"]["ios"]["backgroundModes"]
         .as_array()
         .map_or(&[], Vec::as_slice)
+}
+
+pub const REMOTE_NOTIFICATION: &str = "remote-notification";
+
+pub fn ios_remote_notification(manifest: &Value, plan: &exact_plan::Plan) -> Result<bool, String> {
+    let event = super::push_messages(plan);
+    if event && !approves(manifest, "notifications.push") {
+        return Err("Add notifications.push to app.json grants or remove pushmessage.".into());
+    }
+    Ok(event
+        || (requests_remote_notification(manifest) && approves(manifest, "notifications.push")))
+}
+
+pub fn requests_remote_notification(manifest: &Value) -> bool {
+    background_modes(manifest)
+        .iter()
+        .any(|mode| mode == REMOTE_NOTIFICATION)
 }
 
 pub fn requests_background_audio(manifest: &Value) -> bool {

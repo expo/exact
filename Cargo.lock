@@ -3295,6 +3295,7 @@ dependencies = [
  "exact-js-ibex",
  "exact-js-ibex-compile",
  "exact-js-value",
+ "exact-layout",
  "exact-linux",
  "exact-linux-api",
  "exact-markdown",
@@ -3322,6 +3323,8 @@ dependencies = [
  "exact-store-sqlite",
  "exact-text",
  "exact-trust",
+ "exact-uniform-linux",
+ "exact-uniform-text",
  "exact-vector",
  "futures-channel",
  "futures-util",
@@ -4778,6 +4781,20 @@ dependencies = [
  "exact-uniform-text",
  "exact-vector",
  "memmap2",
+]
+
+[[package]]
+name = "exact-uniform-linux"
+version = "0.1.0"
+dependencies = [
+ "exact-gpu-bake",
+ "exact-gpu-device",
+ "exact-gpu-manifest",
+ "exact-gpu-vulkan",
+ "exact-painted",
+ "exact-scene",
+ "exact-uniform",
+ "exact-vector",
 ]
 
 [[package]]

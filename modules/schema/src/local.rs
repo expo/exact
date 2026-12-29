@@ -38,9 +38,10 @@ pub mod test_permission;
 mod apple;
 pub use apple::{
     apple_access, apple_provider, check_ios_background, icloud_container, ios_background_audio,
-    ios_calls_requested, ios_entitlements, mounts_routes, refused_background_modes,
-    requests_background_audio, signs_entitlements, AppleAccess, AppleAccessError, AppleProvider,
-    LAUNCH, SPOTLIGHT,
+    ios_calls_requested, ios_entitlements, ios_remote_notification, mounts_routes,
+    refused_background_modes, requests_background_audio, requests_remote_notification,
+    signs_entitlements, AppleAccess, AppleAccessError, AppleProvider, LAUNCH, REMOTE_NOTIFICATION,
+    SPOTLIGHT,
 };
 mod info_keys;
 pub use info_keys::{check_mac_containers, info_keys, LOCALIZATIONS};
@@ -767,10 +768,18 @@ pub fn reminds_with(plan: &exact_plan::Plan, option: &str) -> bool {
 
 pub const NOTIFICATION_CLICK: &str = "notificationclick";
 
+pub fn push_messages(plan: &exact_plan::Plan) -> bool {
+    notification_event(plan, "pushmessage")
+}
+
 pub fn notification_clicks(plan: &exact_plan::Plan) -> bool {
+    notification_event(plan, NOTIFICATION_CLICK)
+}
+
+fn notification_event(plan: &exact_plan::Plan, event: &str) -> bool {
     plan.module_events
         .iter()
-        .any(|e| plan.str(e.package) == NOTIFICATIONS && plan.str(e.declared) == NOTIFICATION_CLICK)
+        .any(|e| plan.str(e.package) == NOTIFICATIONS && plan.str(e.declared) == event)
 }
 
 pub fn routed_reminders(plan: &exact_plan::Plan) -> bool {

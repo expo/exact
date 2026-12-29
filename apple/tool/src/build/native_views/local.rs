@@ -570,6 +570,7 @@ impl Packages {
             entitlements.enable_passkeys(domain);
         }
         if self.push_notifications()
+            || self.background_modes.contains(local::REMOTE_NOTIFICATION)
             || self.push_start
             || self.signing_grants.contains_key(local::calls::PUSH)
         {
