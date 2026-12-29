@@ -80,6 +80,42 @@ fn plan_summary_reports_app_id_and_component_counts() {
 }
 
 #[test]
+fn plan_summary_sorts_definition_names_and_counts_each_use() {
+    let mut plan = contract::compile(
+        r#"component App:
+  view:
+    column:
+      Badge()
+      Label()
+      Badge()
+      Label()
+component Badge:
+  view:
+    text "New"
+component Label:
+  view:
+    text "Inbox"
+"#,
+    )
+    .unwrap();
+    plan.component_defs.reverse();
+    let mut expected = serde_json::json!({
+        "appId": plan.app_id,
+        "nodes": plan.nodes.len(),
+        "bindings": plan.bindings.len(),
+        "componentDefs": 2,
+        "componentUses": 4,
+    });
+    let summary = |name| {
+        let render = super::value_query(name).unwrap();
+        serde_json::from_str::<serde_json::Value>(&render(&plan)).unwrap()
+    };
+    assert_eq!(summary("--plan-summary"), expected);
+    expected["componentDefNames"] = serde_json::json!(["Badge", "Label"]);
+    assert_eq!(summary("--plan-summary-names"), expected);
+}
+
+#[test]
 fn any_hit_slop_edge_selects_the_android_reader() {
     let selects = |style: &str| {
         let source = format!("component App:\n  view:\n    button \"Add\" {style}\n");
