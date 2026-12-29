@@ -1,7 +1,7 @@
 // The instance of app.ts that `dataActor` keeps on a page: its state, its timers, its sockets and
 // what ends them.
 import { afterAll, beforeAll, expect, test } from 'bun:test';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { webPublisher } from './support/browser.mjs';
@@ -623,6 +623,11 @@ component App:
     nav = reset(nav, path("home"))
   view:
     main navigationKey=\`\${top(nav).id}\` navigate=follow:
+      match failure(items):
+        some(f):
+          text f.message testId="error"
+        none:
+          text "ok"
       text items testId="items"
       text (match saved { case some(s) => s, case none => "" }) testId="saved"
       button "Send" press=save("second")
@@ -645,6 +650,10 @@ for (const trusted of [false, true]) {
     const manifest = { dataActor: { scope: 'session-reset', sources: ['list', 'add'] } };
     if (trusted) manifest.modules = ['app-sources'];
     site = published(app('iterator-' + trusted, manifest, { 'app.contract': reads, 'app.ts': watching }));
+    const scripts = ['index.html', ...new Bun.Glob('regions/*.js').scanSync(site)]
+      .map(file => readFileSync(join(site, file), 'utf8')).join('');
+    expect(scripts.includes('$clientReader')).toBe(true);
+    expect(scripts.includes('$sourceCall')).toBe(trusted);
     await open(async ({ page, press, items, errors }) => {
       const stops = [];
       page.on('console', line => {
@@ -668,14 +677,36 @@ for (const trusted of [false, true]) {
       await page.goBack();
       await shows('first 1');
       await press('Leave');
+      expect(await items()).not.toBe('late');
       await press('Send');
       await page.getByText('stopped', { exact: true }).waitFor();
       expect(stops).toEqual(['unsubscribe 0', 'unsubscribe 1', 'unsubscribe 1']);
-      expect(await items()).not.toBe('late');
+      expect(await page.getByTestId('error').allTextContents()).toEqual([]);
+      await shows('second');
       expect(errors).toEqual([]);
     });
   });
 }
+
+test('a paginated actor resource takes one answer per page', () => {
+  const out = build(app('iterator-pages', {
+    dataActor: { scope: 'session-reset', sources: ['batch'] },
+  }, {
+    'app.contract': `type Page = { token: string? }
+component App:
+  resource feed = batch(cursor)
+    pages cursor: string
+    next page => page.token
+    limit 3
+    as shape Page
+  view:
+    text feed.length.toString()
+`,
+    'app.ts': 'export async function* batch() { yield { token: null } }',
+  }));
+  expect(out.ok).toBe(false);
+  expect(out.text).toContain('Check `batch`. Only a web dataActor resource without pages');
+});
 
 test('an iterator must answer an actor resource with its declared shape', () => {
   for (const [name, sources, script, source] of [
@@ -698,14 +729,8 @@ test('a rejected read ends its subscription and a completed one keeps the last v
       if (first)`).replace('return { done: false, value }', `
     if (key === 0) throw Error("lost connection")
     return { done: true, value: undefined }`).replace('return "stopped "', 'return text + " stopped "');
-  const contract = reads.replace('      text items', `      match failure(items):
-        some(f):
-          text f.message testId="error"
-        none:
-          text "ok"
-      text items`);
   const manifest = { dataActor: { scope: 'session-reset', sources: ['list', 'add'] } };
-  site = published(app('iterator-end', manifest, { 'app.contract': contract, 'app.ts': script }));
+  site = published(app('iterator-end', manifest, { 'app.contract': reads, 'app.ts': script }));
   await open(async ({ page, press, items, errors }) => {
     await until('first reply', async () => await items() === 'first 0');
     await press('Send');

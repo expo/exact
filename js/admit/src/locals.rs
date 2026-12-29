@@ -321,7 +321,10 @@ fn build_locals(src: &str, scope: Scope, parsed: &ParserReturn<'_>) -> Locals {
                     let reference = scoping.get_reference(r);
                     reference.symbol_id().is_none() && reference.is_read() && !reference.is_write()
                 });
-                if read && in_function_body(nodes, node.id(), id.span) {
+                if read
+                    && in_function_body(nodes, node.id(), id.span)
+                    && !(id.name == "fetch" && typeof_probe(nodes, node.id()))
+                {
                     locals.function_reads.insert(id.span.start as usize);
                     if runs_at_load(nodes, node.id()) {
                         locals.load_reads.insert(id.span.start as usize);
@@ -1425,6 +1428,13 @@ fn key_references(semantic: &Semantic<'_>, typescript: bool) -> Vec<Option<Fact>
     known
 }
 
+fn typeof_probe(nodes: &AstNodes<'_>, node: NodeId) -> bool {
+    let parent = nodes
+        .ancestor_kinds(node)
+        .find(|kind| !matches!(kind, AstKind::ParenthesizedExpression(_)));
+    matches!(parent, Some(AstKind::UnaryExpression(e)) if e.operator == UnaryOperator::Typeof)
+}
+
 /// Check the complete emitted module, including code reached through imports.
 /// A local function with the same name has no access to a host global.
 pub fn check_actor_globals(src: &str) -> Result<(), String> {
@@ -1444,9 +1454,7 @@ pub fn check_actor_globals(src: &str) -> Result<(), String> {
         };
         if !reads.iter().all(|&id| {
             let node = scopes.get_reference(id).node_id();
-            name == "fetch"
-                && matches!(nodes.parent_kind(node),
-                AstKind::UnaryExpression(e) if e.operator == UnaryOperator::Typeof)
+            name == "fetch" && typeof_probe(nodes, node)
         }) {
             return Err(format!("dataActor cannot use the global `{name}`. Await a declared native operation instead."));
         }

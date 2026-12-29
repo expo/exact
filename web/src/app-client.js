@@ -9,12 +9,14 @@ class $clientReader{
     this.iterator=iterator;
     this.signal=signal;
   }
-  getReader(i,settle){
+  getReader(i,seq){
     this.abort=()=>{
       $readers.delete(i);
       this.cancel().catch(()=>{});
-      // A reset is still releasing its writes.
-      queueMicrotask(()=>settle(false,this.signal.reason));
+      // Let the reset finish. A changed or disabled resource already has a new sequence.
+      queueMicrotask(()=>{
+        if(!hidden&&resources[i]?.seq===seq)turn(()=>forced.add(i));
+      });
     };
     this.signal.addEventListener('abort',this.abort);
     return this;

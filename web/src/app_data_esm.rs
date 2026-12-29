@@ -1201,12 +1201,10 @@ pub(crate) fn runtime(plan: &Plan) -> String {
         "familyRows(resources[row.family]);",
     );
     let (stream, retire_stream, start) = if owned || module.client.is_some() {
+        let stream =
+            crate::routes::select_template(include_str!("source-stream.js"), "owned", owned);
         (
-            crate::routes::select_template(
-                include_str!("source-stream.js"),
-                "client",
-                module.client.is_some(),
-            ),
+            crate::routes::select_template(&stream, "client", module.client.is_some()),
             "$retireSources();",
             "$sourceResult(i,seq,v,settle)",
         )

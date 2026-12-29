@@ -1,4 +1,4 @@
-function $sourceCall(fn,args,receiver){
+/*owned{*/function $sourceCall(fn,args,receiver){
   const pure=fn.pure===true, value=Reflect.apply(fn,receiver,args);
   if(!pure)return value;
   if(value instanceof ReadableStream)value.cancel().catch(()=>{});
@@ -6,7 +6,7 @@ function $sourceCall(fn,args,receiver){
   else return value;
   throw TypeError('A pure source must return a synchronous value');
 }
-// Readers belong to committed requests. Retire after commit so rollback leaves
+/*}else{*//*}owned*/// Readers belong to committed requests. Retire after commit so rollback leaves
 // the previous reader live. A late module may return a stream after retirement.
 const $readers=new Map();
 function $retireSources(all=false){
@@ -21,17 +21,14 @@ addEventListener('pagehide',e=>{if(!e.persisted)$retireSources(true)});
 r.addEventListener('exact-retire',()=>{hidden=true;$retireSources(true)});
 async function $sourceResult(i, seq, value, settle){
   /*client{*/const iterator=value instanceof $clientReader;
-  if(iterator&&value.signal.aborted){
-    value.cancel().catch(()=>{});
-    return settle(false,value.signal.reason);
-  }
   if(!iterator&&!(value instanceof ReadableStream))return settle(true,value);
   /*}else{*/if (!(value instanceof ReadableStream)) return settle(true,value);/*}client*/
   if (hidden || resources[i]?.seq!==seq) return value.cancel().catch(()=>{});
   let reader;
   try {
-    reader=/*client{*/iterator?value.getReader(i,settle):/*}else{*//*}client*/value.getReader();
-    $readers.set(i,{seq,reader});
+    reader=/*client{*/iterator?value.getReader(i,seq):/*}else{*//*}client*/value.getReader();
+    $readers.set(i,{seq,reader});/*client{*/
+    if(iterator&&reader.signal.aborted)return reader.abort();/*}else{*//*}client*/
     for (;;) {
       const {done,value}=await reader.read();
       if ($readers.get(i)?.reader!==reader) break;
