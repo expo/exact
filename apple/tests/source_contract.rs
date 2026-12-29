@@ -953,14 +953,10 @@ struct WindowHost {
   func check() {
     let activity = NSUserActivity(activityType: NSUserActivityTypeBrowsingWeb)
     precondition(activityLocation(activity) == nil)
-    for (suffix, expected) in [
-      ("/workflows/r#job-j", "/workflows/r#job-j"),
-      ("/a%20b/%3F%23/%2F/?q=a%2Bb%20c#part%202", "/a%20b/%3F%23/%2F/?q=a%2Bb%20c#part%202"),
-      ("?x=1&x=2#top", "/?x=1&x=2#top"),
-      ("", "/"),
-    ] {
-      activity.webpageURL = URL(string: "https://example.org" + suffix)
-      precondition(activityLocation(activity) == expected, "expected \(expected)")
+    for suffix in ["/a%20b/%3F%23/%2F/?q=a%2Bb%20c#part%202", "?x=1&x=2#top", ""] {
+      let address = "https://example.org" + suffix
+      activity.webpageURL = URL(string: address)
+      precondition(activityLocation(activity) == address, "expected \(address)")
     }
     activity.userInfo = ["exactUrl": "/window?x=2#state"]
     precondition(activityLocation(activity) == "/window?x=2#state")
@@ -990,7 +986,7 @@ struct WindowHost {
     connect { roundTrip($0, rooted: false) }
     connect([], activity, at: "/window?x=2#state", restore: false) { roundTrip($0, rooted: true) }
     activity.userInfo = nil
-    connect([], activity, at: "/", restore: false)
+    connect([], activity, at: "https://example.org", restore: false)
     connect(row: "/review", at: "/review", restore: false)
     connect(["callback:///done"])
     connect(["exact3:///a", "exact3:///b"])

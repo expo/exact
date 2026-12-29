@@ -859,6 +859,8 @@ On the web, use `replace` to change a filter in the current visit. If the visit 
 
 `path("recipe", name)` builds a location from a route's name and its parameters. To read the current screen, use `top(nav)` (its `name`, `url`, `id` and `params`), `stack(nav)`, `depth(nav)`, `searchParam(entry, "q")` for a query value, and `fragment(entry)` for the text after `#`. `tab name "/path"` lines declare tabs, each with its own stack of screens. Run `contract vocab screen` and `contract vocab tabs` for the layouts that the hosts expect.
 
+Other sites can add query parameters to a web address, such as `?utm_source=mail`. On the web, and when a Universal Link or an App Link opens the app, the page opens without the parameters that the app does not declare. A location that the app writes and a link with a custom scheme are refused when they have one.
+
 On the web, iOS, macOS and Linux, and in an app with [its own Windows host](platforms/windows.md#build-an-app-with-its-own-windows-host), use `splitCollapsed(nav, "home")` to tell whether the panes share one column. The second argument must be the literal name of a split route. For example, with `home "/" split Shortcuts width=320 minWidth=700 empty=Inbox:`, show the list in `Shortcuts` when the result is true. When the panes are side by side, `empty=Inbox` supplies the detail before selection.
 
 Read the value in the view or write `derive collapsed = splitCollapsed(nav, "home")`. Root state initializers and route guards run too early to read it, even through a function or a derive. The value follows changes in window width, size class and display segments. Dragging the divider or hiding the list leaves it unchanged. On iOS and macOS, `paneHidden(nav, "home")` tells whether the person has [hidden the list](navigation.md#hide-the-list), and an action changes that with `showPane("home")` and `hidePane("home")`. On iOS, run `exact dev ios` with a CLI built from an Exact checkout or build a standalone app so UIKit links the split presenter.
@@ -1023,6 +1025,29 @@ component App:
 ```
 
 The answer `{"error":"taken","by":"Ada"}` shows "Ada has it." and `{}` shows "It is yours." Such a refusal counts as a success: `failed(claimed)` is false, and a mutation's `then` runs. If you cannot change the server, a mutation in a standalone iOS or macOS app can [read the status and the whole body in `app.ts`](typescript.md#what-a-function-can-use).
+
+A resource can also ask with a `POST`, for a question that is too long for an address:
+
+```contract
+source preview(excerpt: string) -> string:
+  url "https://api.example.com/preview"
+  method "POST"
+  body json
+  readonly
+
+component App:
+  state draft = ""
+  resource shown = preview(draft) when draft != ""
+  view:
+    column:
+      textarea bind=draft aria-label="Excerpt" placeholder="Paste an excerpt"
+      if current(shown):
+        text shown
+      elif failed(shown):
+        text "Could not load the preview." role="status"
+```
+
+A resource sends its request whenever the view needs the answer, so use one only for a `POST` that asks for no change, and send every other one from an action. `readonly` in the source says so, and [`keep`](#show-rows-without-a-connection) requires it.
 
 ### Keep what loaded when a request fails
 

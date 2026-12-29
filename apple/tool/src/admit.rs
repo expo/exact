@@ -394,7 +394,7 @@ pub(crate) fn canvas_hosts(plan: &Plan, resident: bool) -> impl Iterator<Item = 
     ]
     .into_iter()
     .filter_map(|(used, name)| used.then(|| canvas_conflict(name)))
-    .chain(selection::canvas_size_classes(plan).map(|(_, message)| message.to_owned()))
+    .chain(selection::canvas_traits(plan).map(|(_, message)| message.to_owned()))
 }
 
 /// Use the same provider rows as `Selected::select_app_providers`, including
