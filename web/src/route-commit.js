@@ -23,7 +23,7 @@ function routeCommit(){publishing++;try{/*commit-blur{*//*}else{*/if(publishing>
   /*native-pop{*/const target=!traversing&&/*tabs{*/!tabChanged&&/*}else{*//*}tabs*/changed&&now.length<old.length&&/*local-fence{*/!routeFenceNext&&/*}else{*//*}local-fence*/(routeTarget(top)||pending);
   if(target||pending&&!traversing&&!changed&&prev===top){
     if(!pending)routePop(target);
-    if(target)queueMicrotask(()=>/*split-return{*/!stays&&/*}else{*//*}split-return*/top===routeTop()&&routeRefocus({...target.getState?.()/*private-rows{*/,...captures.get(target.key)/*}else{*//*}private-rows*/}));
+    if(target.getState)queueMicrotask(()=>/*split-return{*/!stays&&/*}else{*//*}split-return*/top===routeTop()&&routeRefocus(/*private-rows{*/{...target.getState(),...captures.get(target.key)}/*}else{*/target.getState()/*}private-rows*/));
   }else /*}else{*//*}native-pop*/{/*continuation{*/
     if(traversing==='install')traversing='stamp';
     /*}else{*//*}continuation*/stamp(
