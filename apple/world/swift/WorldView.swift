@@ -59,6 +59,11 @@ private final class LifecycleObservers {
 class WorldView: UIView, WorldGamepadHost {
   override class var layerClass: AnyClass { CAMetalLayer.self }
 
+  var isShader: Bool { false }
+  override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+    !isShader && super.point(inside: point, with: event)
+  }
+
   var metalLayer: CAMetalLayer { layer as! CAMetalLayer }
   var shaderLayer: CAMetalLayer? { metalLayer }
 
@@ -163,7 +168,7 @@ class WorldView: UIView, WorldGamepadHost {
     let widthPx = max(UInt32((bounds.width * scale).rounded()), 1)
     let heightPx = max(UInt32((bounds.height * scale).rounded()), 1)
     // A drawable already in flight can outlive the bounds it was drawn for.
-    contentMode = .scaleAspectFit
+    contentMode = isShader ? .scaleToFill : .scaleAspectFit
     let wake = Unmanaged.passRetained(WorldWake(self)).toOpaque()
     let layerPtr = Unmanaged.passUnretained(metalLayer).toOpaque()
     let nameBytes = Array(surfaceName.utf8)

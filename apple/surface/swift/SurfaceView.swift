@@ -16,6 +16,7 @@ final class SurfaceView: SessionView.SurfaceBase {
   /// The scrolls that stay with the page: 1 for left and right, plus 2 for up and down.
   private var pans: UInt32 = 0
   private var picture = SessionView.ShaderPicture()
+  override var isShader: Bool { SessionView.ShaderPicture.matches(surfaceName) }
   override var pictureScale: CGFloat { picture.scale }
   let input = SurfaceInput()
   let reader = SurfaceReader()
@@ -24,7 +25,7 @@ final class SurfaceView: SessionView.SurfaceBase {
 
   func attach(to host: SessionView, _ node: UInt32) {
     (self.host, self.node) = (host, node)
-    listen()
+    if !isShader { listen() }
   }
 
   /// Whether `touch-action` leaves a scroll in this direction to the page.
@@ -37,9 +38,10 @@ final class SurfaceView: SessionView.SurfaceBase {
     mounting = true
     let running = host?.views.values.lazy.filter { ($0 as? SurfaceView)?.handle != nil }.count ?? 0
     if running < Self.most {
-      bindArguments()
+      // Only a shader needs its scale before the first drawable is allocated.
+      if isShader { bindArguments() }
       super.mountIfNeeded()
-      if handle != nil { observeReader() }
+      if handle != nil, !isShader { observeReader() }
     } else {
       fail(
         """

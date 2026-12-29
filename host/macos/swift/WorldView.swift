@@ -117,7 +117,10 @@ class MacWorldView: NSView, WorldGamepadHost {
   }
 
   override var isFlipped: Bool { true }
-  override var acceptsFirstResponder: Bool { true }
+  override var acceptsFirstResponder: Bool { !isShader }
+  override func hitTest(_ point: NSPoint) -> NSView? {
+    isShader ? nil : super.hitTest(point)
+  }
   override func makeBackingLayer() -> CALayer { CAMetalLayer() }
   private var metalLayer: CAMetalLayer? { layer as? CAMetalLayer }
 
@@ -146,9 +149,7 @@ class MacWorldView: NSView, WorldGamepadHost {
     guard !surfaceName.isEmpty, handle == nil, failure == nil,
       !bounds.isEmpty, let metalLayer = self.metalLayer
     else { return }
-    let scale =
-      max(window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2.0, 1.0)
-      * pictureScale
+    let scale = drawableScale
     let (wPx, hPx) = drawablePixels(scale)
     metalLayer.contentsScale = scale
     metalLayer.drawableSize = CGSize(width: CGFloat(wPx), height: CGFloat(hPx))
@@ -210,14 +211,16 @@ class MacWorldView: NSView, WorldGamepadHost {
   }
 
   var pictureScale: CGFloat { 1 }
+  var isShader: Bool { false }
+  private var drawableScale: CGFloat {
+    max(window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2.0, 1.0) * pictureScale
+  }
   var shaderLayer: CAMetalLayer? { metalLayer }
 
-  func updateDrawable() {
+  func updateDrawable(force: Bool = false) {
     guard let handle, let metalLayer, !bounds.isEmpty else { return }
-    let scale =
-      max(window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2.0, 1.0)
-      * pictureScale
-    guard bounds.size != lastDrawableSize || scale != lastScale else { return }
+    let scale = drawableScale
+    guard force || bounds.size != lastDrawableSize || scale != lastScale else { return }
     lastDrawableSize = bounds.size
     lastScale = scale
     let (wPx, hPx) = drawablePixels(scale)
@@ -262,15 +265,11 @@ class MacWorldView: NSView, WorldGamepadHost {
 
   /// Non-polling recovery wake after display sleep or screen change (`LLP 1258.000` D1).
   private func wakeAfterDisplayChange() {
-    guard let window, let handle else { return }
+    guard window != nil, let handle else { return }
     visible = windowVisible
     exact_world_set_visible(handle, visible)
     syncWorldActivity()
-    if visible, !bounds.isEmpty {
-      let scale = max(window.backingScaleFactor, 1.0)
-      let (wPx, hPx) = drawablePixels(scale)
-      exact_world_resize(handle, wPx, hPx, Float(scale))
-    }
+    if visible { updateDrawable(force: true) }
   }
 
   private func removeLifecycleObservers() {
@@ -370,7 +369,9 @@ class MacWorldView: NSView, WorldGamepadHost {
   }
 
   func sendKeyEvent(_ event: NSEvent, down: Bool) -> Bool {
-    guard let handle, case (var w3cCode, let down)? = Self.worldKey(event, down: down) else {
+    guard acceptsFirstResponder, let handle,
+      case (var w3cCode, let down)? = Self.worldKey(event, down: down)
+    else {
       return false
     }
     if event.type == .flagsChanged {

@@ -3,8 +3,10 @@
 struct ShaderPicture {
   private(set) var scale: CGFloat = 1
 
+  static func matches(_ name: String) -> Bool { name.hasPrefix("@exact/shader:") }
+
   mutating func bind(_ view: SurfaceView, _ args: UnsafePointer<UInt8>, _ count: Int) {
-    guard view.surfaceName.hasPrefix("@exact/shader:") else { return }
+    guard view.isShader else { return }
     var bytes = UnsafeRawBufferPointer(start: args, count: count)
     // Args::read prefixes each field with its byte count.
     func field() -> UnsafeRawBufferPointer? {
@@ -31,7 +33,7 @@ struct ShaderPicture {
   }
 
   func failed(_ view: SurfaceView, _ reason: String) {
-    guard view.surfaceName.hasPrefix("@exact/shader:") else { return }
+    guard view.isShader else { return }
     view.shaderLayer?.isOpaque = false
     view.shaderLayer?.contents = nil
     if let data = try? JSONSerialization.data(withJSONObject: ["ready": false, "error": reason]) {

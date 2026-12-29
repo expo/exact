@@ -108,9 +108,11 @@ On iOS, macOS and Android a shader canvas is a surface of LLP 1009 that the buil
 The Apple build bakes each pipeline to a Metal library for its target. The frame
 thread draws into the canvas's `CAMetalLayer`. Its drawable size is the box times
 the display scale times `renderScale`, rounded to the nearest pixel with at least
-one pixel on each axis. The layer fills the original box. A terminal failure
-publishes its reason as `error`. Up to four surfaces can be mounted at once.
-Apple builds refuse a `time` uniform and signed updates.
+one pixel on each axis. The layer fills the original box even when rounding
+changes the aspect ratio. The canvas leaves pointer input and scrolling to
+the page. A terminal failure publishes its reason as `error`. Up to four
+surfaces can be mounted at once. Apple builds refuse a `time` uniform and
+signed updates.
 
 On Android the build adds a type for each canvas to the app's `libexact_surface.so` that holds the names,
 kinds and offsets of its uniforms, over the one `Surface` in `gpu/shader`, and bakes

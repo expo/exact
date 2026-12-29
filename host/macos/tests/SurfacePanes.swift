@@ -1,16 +1,29 @@
 import AppKit
 
-final class SurfaceInput {}
+final class SurfaceInput { var listening = false }
 extension SurfaceView {
-  func listen() {}
+  func listen() { input.listening = true }
 }
 
 /// The view under the surface's, with a handle in place of a mounted surface.
 class MacWorldView: NSView {
-  var pictureScale: CGFloat { 1 }
-  let shaderLayer: CAMetalLayer? = CAMetalLayer()
+  private var visible = true
+  private let windowVisible = true
+  private var lastScale: CGFloat = 0
+  private var lastDrawableSize = CGSize.zero
+  var resized: (UInt32, UInt32, Float) = (0, 0, 0)
+  private func syncWorldActivity() {}
+  // swift-format-ignore: AlwaysUseLowerCamelCase
+  private func exact_world_set_visible(_ handle: OpaquePointer, _ visible: Bool) {}
+  // swift-format-ignore: AlwaysUseLowerCamelCase
+  private func exact_world_resize(_ handle: OpaquePointer, _ w: UInt32, _ h: UInt32, _ scale: Float)
+  {
+    resized = (w, h, scale)
+  }
+  func wake() { wakeAfterDisplayChange() }
+  // World view methods
+  let metalLayer: CAMetalLayer? = CAMetalLayer()
   var onRecord: ((String) -> Void)?
-  func updateDrawable() {}
   var surfaceName = "terminal"
   var handle: OpaquePointer?
   var failure: String?
@@ -52,9 +65,12 @@ final class SessionView: NSView {
     view.mountIfNeeded()
     return view
   }
-  let shader = SurfaceView(frame: .zero)
+  let window = NSWindow()
+  let shader = SurfaceView(frame: NSRect(x: 0, y: 0, width: 200, height: 100))
+  window.contentView?.addSubview(shader)
   shader.surfaceName = "@exact/shader:fog"
-  var picture = SessionView.ShaderPicture()
+  shader.attach(to: host, 0)
+  shader.mountIfNeeded()
   for (ratio, expected) in [(0.5, 0.5), (2.0, 0.5), (1.0, 1.0)] {
     var args = [UInt8]()
     for field in [
@@ -62,14 +78,24 @@ final class SessionView: NSView {
     ] {
       args += [UInt8(field.count), 0, 0, 0] + field
     }
-    picture.bind(shader, args, args.count)
-    guard picture.scale == expected else { return false }
+    heard.shaderArgs = args
+    shader.turned()
+    shader.resized = (0, 0, 0)
+    shader.wake()
+    let scale = window.backingScaleFactor * expected
+    guard shader.resized == (UInt32(200 * scale), UInt32(100 * scale), Float(scale)) else {
+      return false
+    }
   }
   var record: String?
   shader.onRecord = { record = $0 }
-  picture.failed(shader, "lost")
+  SessionView.ShaderPicture().failed(shader, "lost")
   guard record?.contains("lost") == true else { return false }
+  heard.reads = 0
   let (first, second, log) = (add(1), add(2), add(3, "log"))
+  guard heard.reads == 3, first.input.listening, !shader.input.listening,
+    !shader.acceptsFirstResponder, shader.hitTest(NSPoint(x: 20, y: 20)) == nil
+  else { return false }
   first.setAccessibilityLabel("Shell")
   for start in 0...1 {
     let lines = (start..<start + 60).map { "📁 \($0)" }

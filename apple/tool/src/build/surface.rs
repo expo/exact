@@ -160,6 +160,7 @@ pub fn swift_hooks(base: &str, shaders: bool, events: bool, ready: &str, post: &
     } else {
         r#"struct ShaderPicture {
     var scale: CGFloat { 1 }
+    static func matches(_: String) -> Bool { false }
     func bind(_: SurfaceView, _: UnsafePointer<UInt8>, _: Int) {}
     func failed(_: SurfaceView, _: String) {}
   }"#

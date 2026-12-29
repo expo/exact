@@ -40,10 +40,18 @@ final class World: View {
   func exact_world_resize(_ handle: Int, _ w: UInt32, _ h: UInt32, _ scale: Float) {
     sizes.append([w, h])
   }
+  enum Mode { case scaleToFill, scaleAspectFit }
+  func mode(isShader: Bool) -> Mode {
+    let contentMode: Mode
+    // Content mode
+    return contentMode
+  }
   // WorldView layout
 }
 
 let world = World()
+guard world.mode(isShader: true) == .scaleToFill, world.mode(isShader: false) == .scaleAspectFit
+else { exit(4) }
 world.bounds.size = CGSize(width: 402, height: 874)
 world.layer.bounds.size = CGSize(width: 874, height: 402)
 world.layoutSubviews()

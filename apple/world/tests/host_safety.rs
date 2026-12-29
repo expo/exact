@@ -578,7 +578,12 @@ fn world_drawables_follow_the_visible_bounds_until_rotation_ends() {
         ..view
             .find("  override func safeAreaInsetsDidChange()")
             .unwrap()];
+    let mode = view
+        .lines()
+        .find(|line| line.starts_with("    contentMode = "))
+        .unwrap();
     let probe = include_str!("swift/WorldResize.swift")
+        .replace("    // Content mode", mode)
         .replace("  // WorldView layout", &format!("{fields}{layout}"));
     let mut swift = Command::new("xcrun")
         .args(["swift", "-"])
@@ -592,5 +597,4 @@ fn world_drawables_follow_the_visible_bounds_until_rotation_ends() {
         .write_all(probe.as_bytes())
         .unwrap();
     assert!(swift.wait().unwrap().success());
-    assert!(view.contains("contentMode = .scaleAspectFit"));
 }
