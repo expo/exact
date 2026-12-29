@@ -218,6 +218,31 @@ fn called(app: &App, target: &str) -> Vec<String> {
 }
 
 #[test]
+fn an_imported_predicate_selects_package_calls_before_files_merge() {
+    let app = counted("    if onIos(page):\n      setAppBadge(count=left)", "");
+    let source = std::fs::read_to_string(app.0.join("app.contract")).unwrap();
+    app.write(
+        "app.contract",
+        &source.replace(
+            "type Page = { platform: string }",
+            r#"use { Page, apple as onIos } from "./device.contract""#,
+        ),
+    );
+    app.write(
+        "device.contract",
+        r#"type Page = { platform: string }
+fn apple(p: Page) -> bool = p.platform == "ios"
+"#,
+    );
+    assert_eq!(refusals(&app, Some("android")), []);
+    assert!(called(&app, "android").is_empty());
+    assert_eq!(
+        called(&app, "ios"),
+        ["local/@exact/notifications setAppBadge"]
+    );
+}
+
+#[test]
 fn a_call_is_judged_and_linked_only_where_its_arm_runs() {
     let badge = |package: &str| vec![format!("{package} setAppBadge")];
     for (body, more, runs) in [
@@ -355,6 +380,35 @@ component Show(due: number):
 }
 
 #[test]
+fn a_page_predicate_selects_the_package_calls_of_its_body() {
+    let app = App::new();
+    let source = r#"use setAppBadge from "@exact/notifications"
+type Page = { platform: string }
+fn onApple(device: Page) -> bool = device.platform == "ios" || device.platform == "macos"
+component App:
+  resource page = exactPage() as shape Page
+  action show:
+    setAppBadge(count=1)
+  view:
+    column:
+      if onApple(page):
+        button "Show" press=show
+      text "Inbox"
+"#;
+    let mut manifest = listed(&["@exact/notifications"]);
+    manifest["grants"] = json!(["notifications.deliver"]);
+    app.manifest(&manifest);
+    app.write("app.contract", source);
+    for (host, calls) in [("android", 0), ("ios", 1)] {
+        assert_eq!(refusals(&app, Some(host)), [], "{host}");
+        assert_eq!(called(&app, host).len(), calls, "{host}");
+    }
+    let changed = source.replace("ios", "android");
+    app.write("app.contract", &changed);
+    assert_eq!(refusals(&app, Some("android"))[0].0, UNSUPPORTED);
+}
+
+#[test]
 fn a_members_file_and_an_image_follow_the_same_conditions() {
     let app = App::new();
     app.write(
@@ -452,12 +506,12 @@ fn the_package_of_another_arm_is_still_listed() {
 fn a_check_without_a_host_blames_only_the_hosts_that_run_the_call() {
     let ios = "    if page.platform == \"ios\":\n      setAppBadge(count=left)";
     let app = counted(ios, "");
-    // The web refuses these icons for a reason of their own.
+    // tvOS refuses these icons for a reason of their own.
     rewrite(&app, |manifest| {
         manifest["alternate_icons"] =
             json!([{"name": "Night", "icons": [{"src": "assets/night.png"}]}]);
     });
-    assert!(!refusals(&app, Some("web")).is_empty());
+    assert!(!refusals(&app, Some("tvos")).is_empty());
     assert_eq!(refusals(&app, None), []);
 
     let body = "    if page.platform == \"ios\" || page.platform == \"windows\":\n      setAppBadge(count=left)";
@@ -630,7 +684,7 @@ component App:
 }
 
 #[test]
-fn only_the_web_hears_that_a_reminder_appeared() {
+fn apple_and_the_web_hear_that_a_reminder_appeared() {
     let app = App::new();
     let source = r#"use scheduleLocal, notificationshow, NotificationEvent from "@exact/notifications"
 component App:
@@ -661,8 +715,12 @@ component App:
         assert!(errors[0].message.contains("notificationshow"));
         assert!(errors[1].message.contains("scheduleLocal"), "{errors:?}");
     }
-    let does = "Only the web reports that a reminder appeared.";
-    for host in ["ios", "macos", "android", "linux"] {
+    for host in ["ios", "macos"] {
+        assert_eq!(refusals(&app, Some(host)), []);
+        contract::check_plan_target(&plan, host, Some(&map), &path).unwrap();
+    }
+    let does = "iOS, macOS and the web report when a reminder appears.";
+    for host in ["android", "linux"] {
         let remedy =
             format!("Remove `notificationshow` from `@exact/notifications` on `{host}`. {does}");
         let errors = contract::preflight(&app.0, Some(host)).unwrap_err();
@@ -705,7 +763,7 @@ component App:
     contract::admit_saved_web_plan(&plan, &bytes, &path, &app.0, None, &[]).unwrap();
 
     // Another host names the import of the event.
-    let errors = contract::check_plan_target(&plan, "ios", None, &path).unwrap_err();
+    let errors = contract::check_plan_target(&plan, "linux", None, &path).unwrap_err();
     assert_eq!(errors.len(), 1, "{errors:?}");
     assert!(
         errors[0].message.contains("`notificationshow`"),

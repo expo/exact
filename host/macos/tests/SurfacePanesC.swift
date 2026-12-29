@@ -2,6 +2,8 @@ import AppKit
 
 /// What the session and the surfaces of one check have heard, in place of the C functions.
 struct Heard {
+  var reads = 0
+  var shaderArgs = [UInt8]()
   var posts: [(String, String)] = []
   var sent: [OpaquePointer: [String]] = [:]
   var args: [OpaquePointer: String] = [:]
@@ -9,13 +11,15 @@ struct Heard {
 nonisolated(unsafe) var heard = Heard()
 nonisolated(unsafe) private var given: [UInt8] = []
 
-/// The arguments of a canvas are its node's number.
+/// Node zero gets the shader arguments. Each other canvas gets its node number.
 func exact_session_surface_args(
   _ session: OpaquePointer, _ node: UInt32, _ generation: UInt32,
   _ length: UnsafeMutablePointer<Int>, _ pans: UnsafeMutablePointer<UInt32>
 ) -> UnsafePointer<UInt8>? {
-  given = Array("\(node)".utf8)
+  heard.reads += 1
+  given = node == 0 ? heard.shaderArgs : Array("\(node)".utf8)
   length.pointee = given.count
+  pans.pointee = node == 1 ? 13 : 2
   return given.withUnsafeBufferPointer { $0.baseAddress }
 }
 func exact_world_set_args(_ handle: OpaquePointer, _ args: UnsafePointer<UInt8>, _ length: Int) {

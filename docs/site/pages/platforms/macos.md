@@ -235,6 +235,34 @@ component App:
 
 When the app becomes active again, `login` reflects the person's choice in System Settings. Use `login.launchedAtLogin` to decide whether to show your usual startup content. A person can open the app by hand even when `login.enabled` is true.
 
+### Let people arrange the window's toolbar
+
+Put one `row` with `role="toolbar"` and `toolbarPlacement="window"` directly under the root element of the app's view. A person can then rearrange, remove and add back its buttons. AppKit saves the order, the visible buttons and the display mode.
+
+```contract
+type Page = { platform: string }
+
+component App:
+  resource page = exactPage() as shape Page
+  state last = "Nothing yet"
+  action archive:
+    last = "Archived"
+  action share:
+    last = "Shared"
+  view:
+    main:
+      row id="mail" role=(page.platform == "macos" ? "toolbar" : "group") toolbarPlacement=(page.platform == "macos" ? "window" : "") aria-label="Message":
+        button "Archive" id="archive" press=archive
+        button "Share" id="share" press=share
+      text last
+```
+
+- Give the row a literal `id` and each button its own. AppKit saves the arrangement under them, so keep them the same in later versions.
+- Put only buttons with a `press` directly in the row, without an `if` or `for` around them. To hide a button for a while, set its `display`, as in `display=(last == "Archived" ? "none" : "flex")`.
+- Windows that show this row share the arrangement. Each window supplies its own titles, disabled buttons and actions.
+
+The other hosts refuse `"window"`, and iOS also refuses `role="toolbar"` on this row. With the two choices above, every other host draws the row in the page.
+
 ## Lay out a window with panes and a table
 
 Set `host.macos.workspace` in `app.json` for a window that shows a list beside an editor. AppKit then draws the dividers between the panes and saves their widths. The app also gets the menu commands below. Each value is the `testId` of an element in the view:
@@ -1178,7 +1206,9 @@ Return `false` on `.cancel`. If the destination is missing or the write fails, t
 
 ## Preview a document
 
-For files under `app:/`, call [`showFile("app:/data/plan.pdf", title="Plan")`](../../../@main/modules/BUILTINS.md#show-a-file) in a standalone app with `"fs.read app:/data"` in the `grants` of `app.json`. Quick Look sends the arrow keys to the control that had focus. Call `showFile` for the next row to replace the document and title without moving the window. Space and Escape close it and return focus to the control.
+For files under `app:/data/`, `app:/cache/` or `app:/tmp/`, call [`showFile("app:/data/plan.pdf", title="Plan")`](../../../@main/modules/BUILTINS.md#show-a-file) in a standalone app. Add a read grant for the file's folder, such as `"fs.read app:/data"`, to the `grants` of `app.json`. `exact check macos` refuses `showFile` in an app with a collection, `surfaces` or `worlds`. Offer a web link there.
+
+Quick Look sends the arrow keys to the control that had focus. Call `showFile` for the next row to replace the document and title without moving the window. Space and Escape close it and return focus to the control.
 
 If Swift keeps the files, Space in a list can open [Quick Look](https://developer.apple.com/documentation/quicklookui/qlpreviewpanel), with the preview following the selection. On iOS, a button can show the selected document. A module of your app keeps the files and Contract passes their IDs.
 
@@ -1662,5 +1692,6 @@ Opening a package from Finder is not supported.
 
 - Only Macs with Apple silicon. There is no Intel build.
 - Keyframe animations support `opacity`, `translate`, `scale` and rotation about the z axis (`rotate`) with fixed timing choices. `exact check macos` refuses other tracks, such as `background-color`.
-- `:hover` and `:focus-visible` looks pass `exact check macos`, but the Mac shows the resting style. [Styles](../styles.md#states) shows how to draw a hover look.
+- A `:hover` look draws `opacity`, `scale` and a `background-color` that is a literal colour, a `light-dark()` pair or a colour role that your design sets. Other roles pass `exact check macos` but leave the resting background in place. If the app sets `accent-color`, even a design override of `AccentColor` leaves the resting background in place. So do the look's other rows, such as `color`, `border-color`, `box-shadow`, `outline` and the rows of a `#name:` child: they pass the check and change nothing. [Styles](../styles.md#states) has an example and a table of hosts.
+- A `:focus-visible` look passes `exact check macos`, but the Mac shows the resting style.
 - Unsupported `input` types, AppKit roles outside the presented set and non-planar (x/y) rotations are also refused by `exact check macos`.

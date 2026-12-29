@@ -73,8 +73,8 @@ class GestureController(
         var still: Any? = null
     }
     internal val styles = HashMap<Int, StyleSlot>()
-    private val photos = HashMap<Int, Int>()
-    private val sheets = HashMap<Int, Int>()
+    @JvmField internal val photos = HashMap<Int, Int>()
+    @JvmField internal val sheets = HashMap<Int, Int>()
     internal val delivered = HashMap<Int, PhotoSize>()
     internal val pending = HashSet<Int>()
     internal val settlements = HashMap<Int, Runnable>()
@@ -580,12 +580,12 @@ class GestureController(
             val p = scene.nodes[pid] ?: break
             if (rootOverride != 0 && pid == rootOverride) {
                 if (p.isScrollable) {
-                    x -= p.scrollX
+                    x -= scene.shownScrollX(p)
                     y -= scene.shownScrollY(p)
                 }
                 break
             }
-            x += p.x - if (p.isScrollable) p.scrollX else 0f
+            x += p.x - if (p.isScrollable) scene.shownScrollX(p) else 0f
             y += p.y - if (p.isScrollable) scene.shownScrollY(p) else 0f
             pid = p.parentId
             steps++
@@ -1148,12 +1148,12 @@ class GestureController(
             val p = scene.nodes[pid] ?: break
             if (rootOverride != 0 && pid == rootOverride) {
                 if (p.isScrollable) {
-                    ax -= p.scrollX
+                    ax -= scene.shownScrollX(p)
                     ay -= scene.shownScrollY(p)
                 }
                 break
             }
-            ax += p.x - if (p.isScrollable) p.scrollX else 0f
+            ax += p.x - if (p.isScrollable) scene.shownScrollX(p) else 0f
             ay += p.y - if (p.isScrollable) scene.shownScrollY(p) else 0f
             pid = p.parentId
             steps++
@@ -1314,7 +1314,7 @@ class GestureController(
         handoffPointerId = -1
     }
 
-    private fun nowSeconds(): Double {
+    internal fun nowSeconds(): Double {
         val t = ((SystemClock.uptimeMillis() * 1_000_000L - startNs).coerceAtLeast(0L)) / 1_000_000_000.0
         if (t > lastNowS) lastNowS = t
         return lastNowS

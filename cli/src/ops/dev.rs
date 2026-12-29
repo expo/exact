@@ -8,6 +8,7 @@ mod server;
 mod terminal;
 pub(super) mod watch;
 
+use exact_apple_tool::build::app_code;
 use exact_apple_tool::{
     build::resident::{InteractiveHost, Publication, Resident},
     interactive::{self, HumanSimulator, Selection},
@@ -715,11 +716,18 @@ impl IosRunner {
 
 /// A build that makes what is running came from an edit to a file the app does not use.
 fn bundle_digest(bundle: &Path) -> Option<String> {
+    digest_without(bundle, Path::new(""))
+}
+
+fn digest_without(bundle: &Path, file: &Path) -> Option<String> {
+    let except = bundle.join(file);
     let files = exact_engine_carrier::contents(bundle).into_iter();
-    let read = files.filter(|path| path.is_file()).map(|path| {
-        let name = path.strip_prefix(bundle).ok()?.to_owned();
-        Some((name, exact_toolchain::digest(&fs::read(path).ok()?)))
-    });
+    let read = files
+        .filter(|path| path.is_file() && *path != except)
+        .map(|path| {
+            let name = path.strip_prefix(bundle).ok()?.to_owned();
+            Some((name, exact_toolchain::digest(&fs::read(path).ok()?)))
+        });
     let read = read.collect::<Option<Vec<_>>>()?;
     Some(exact_toolchain::digest(format!("{read:?}").as_bytes()))
 }
@@ -743,9 +751,26 @@ struct MacosRunner {
     cache_dir: PathBuf,
     generation: u64,
     current_bundle: Option<PathBuf>,
-    running: Option<String>,
+    running: Option<MacosDigest>,
     child: Option<Child>,
     active: bool,
+}
+
+/// What a generation is, and apart from it the library of `app.rs`.
+#[derive(PartialEq)]
+struct MacosDigest {
+    host: String,
+    code: Option<String>,
+}
+
+impl MacosDigest {
+    fn of(bundle: &Path) -> Option<Self> {
+        let code = fs::read(bundle.join(app_code::BUNDLED)).ok();
+        Some(Self {
+            host: digest_without(bundle, Path::new(app_code::BUNDLED))?,
+            code: code.map(|bytes| exact_toolchain::digest(&bytes)),
+        })
+    }
 }
 
 impl MacosRunner {
@@ -785,14 +810,29 @@ impl MacosRunner {
             self.preview.as_deref(),
         );
         inputs.observe(SourceTarget::Macos, paths, product.is_ok());
-        let product = product?;
-        let built = bundle_digest(&product.bundle);
+        let mut product = product?;
+        let built = MacosDigest::of(&product.bundle);
         let child = self.child.as_mut();
         let open = child.is_some_and(|child| matches!(child.try_wait(), Ok(None)));
         if open && built.is_some() && built == self.running {
             Self::prune_generation_bundle(&self.cache_dir, &product.bundle);
             eprintln!("exact dev (macOS): nothing in the app changed, so it keeps running");
             return Ok(());
+        }
+        // macOS checks a program that it has not run yet for half a second. After an edit to
+        // app.rs alone, the same program starts again beside the new library.
+        if let (Some(running), Some(new)) = (&self.running, &built) {
+            let swaps = running.host == new.host && running.code.is_some() && new.code.is_some();
+            let bundle = self.current_bundle.clone().filter(|_| swaps);
+            if let Some(bundle) = bundle {
+                let from = product.bundle.join(app_code::BUNDLED);
+                fs::rename(&from, bundle.join(app_code::BUNDLED))
+                    .map_err(|e| format!("{}: {e}", from.display()))?;
+                Self::prune_generation_bundle(&self.cache_dir, &product.bundle);
+                let program = product.executable.strip_prefix(&product.bundle);
+                product.executable = bundle.join(program.expect("a program in its bundle"));
+                product.bundle = bundle;
+            }
         }
         let child = match Command::new(&product.executable)
             .stdout(Stdio::null())
@@ -801,7 +841,9 @@ impl MacosRunner {
         {
             Ok(c) => c,
             Err(e) => {
-                Self::prune_generation_bundle(&self.cache_dir, &product.bundle);
+                if self.current_bundle.as_ref() != Some(&product.bundle) {
+                    Self::prune_generation_bundle(&self.cache_dir, &product.bundle);
+                }
                 return Err(format!("launch {}: {e}", product.executable.display()).into());
             }
         };

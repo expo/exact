@@ -314,7 +314,7 @@ pub(crate) struct Facts {
     pub(crate) test_hooks: bool,
     pub(crate) id_declarations: OnceCell<crate::projection::props::idref::Declarations>,
     pub(crate) grouped_parts: OnceCell<BTreeMap<usize, crate::grouped::Part>>,
-    dialog_arguments: Cell<Option<Box<Facts>>>,
+    argument_proofs: Cell<Option<Box<Facts>>>,
     pub(crate) dialog_copies: OnceCell<Arc<crate::projection::props::idref::ComponentCopies>>,
     pub(crate) part_rules: RefCell<BTreeSet<String>>,
     pub(crate) custom_properties: OnceCell<bool>,
@@ -433,7 +433,9 @@ pub(crate) struct Facts {
     pub(crate) derive_checks: OnceCell<Vec<crate::derive::BodyChecks>>,
     pub(crate) validation_writes: OnceCell<BTreeSet<u32>>,
     /// Whether any reachable code does arithmetic (`resource::guarded`).
-    pub(crate) guarded: OnceCell<bool>,
+    pub(crate) guarded: Rc<OnceCell<bool>>,
+    /// The same for the whole plan, whatever this page selects. The probes of image sources share it.
+    pub(crate) artwork_guarded: Rc<OnceCell<bool>>,
     pub(crate) finite_writes: NumberChecks,
     pub(crate) effects: Rc<RefCell<HashMap<exact_plan::Code, crate::derive::Effects>>>,
     pub(crate) app_id: Option<String>,
@@ -688,12 +690,17 @@ impl<'p> Plan<'p> {
 
     /// Argument proofs share slot and arithmetic scans. Their helper selections
     /// must stay out of the script, and each argument keeps its caller's scope.
-    pub(crate) fn with_dialog_arguments<T>(&self, check: impl FnOnce(&Plan) -> T) -> T {
-        let cache = &self.facts.dialog_arguments;
+    pub(crate) fn with_argument_proof<T>(&self, check: impl FnOnce(&Plan) -> T) -> T {
+        let cache = &self.facts.argument_proofs;
         let mut facts = cache.take().unwrap_or_else(|| {
             #[cfg(test)]
-            crate::census::record_visit(&self.facts.publication_work.dialog_argument_plans);
-            Box::default()
+            crate::census::record_visit(&self.facts.publication_work.argument_plans);
+            Box::new(Facts {
+                guarded: self.facts.artwork_guarded.clone(),
+                #[cfg(test)]
+                publication_work: self.facts.publication_work.clone(),
+                ..Facts::default()
+            })
         });
         let proof = Plan::with_facts(self.plan, *facts);
         let result = check(&proof);
@@ -748,6 +755,9 @@ impl<'p> Plan<'p> {
         // These read the plan alone, never what a route selects from it or publishes without.
         out.facts.effects.clone_from(&source.facts.effects);
         out.facts.indexed.clone_from(&source.facts.indexed);
+        out.facts
+            .artwork_guarded
+            .clone_from(&source.facts.artwork_guarded);
         out.facts.url_input.clone_from(&source.facts.url_input);
         out.facts
             .viewport_reads
@@ -1204,6 +1214,14 @@ impl<'p> Plan<'p> {
             }
             delayed
         })[id]
+    }
+
+    // In a wide session, materializing read() for each new local copies hundreds
+    // of unrelated values. Only inline defaults where the session owns the slots.
+    pub(crate) fn direct_local_defaults(&self) -> bool {
+        self.facts.release_single_session
+            && !self.facts.tx_split
+            && crate::resource::slots(self).len() >= 512
     }
 
     /// Reached slots in declaration order, with their runtime index and plan id.

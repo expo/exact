@@ -165,7 +165,8 @@ impl<
         self.palette().dark
     }
 
-    fn palette(&self) -> crate::paint::Palette {
+    /// The colours of the window, before any scope in the page changes them.
+    pub fn palette(&self) -> crate::paint::Palette {
         crate::paint::Palette {
             #[cfg(not(feature = "web-links"))]
             dark: self.dark,
@@ -676,6 +677,22 @@ impl<
         wake: impl Fn() + Send + Sync + 'static,
         platform: Box<dyn StyledPlatform>,
     ) -> Result<Self, String> {
+        let measured = (platform, |_: &mut _| ());
+        Self::boot_window_with((app, admitted), (id, url), backends, size, wake, measured)
+    }
+
+    /// The same, and `prepare` tells the engine more before it lays out the first page.
+    pub fn boot_window_with(
+        (app, admitted): (&Arc<ExactApp>, &Admitted<DATA, SELECT>),
+        (id, url): (u64, &str),
+        backends: (C, H),
+        size: (u32, u32),
+        wake: impl Fn() + Send + Sync + 'static,
+        (platform, prepare): (
+            Box<dyn StyledPlatform>,
+            impl FnOnce(&mut CoreEngine<DATA, EDITS, ROUTES, SELECT>),
+        ),
+    ) -> Result<Self, String> {
         let (plan, links) = admitted.selection();
         assert!(Arc::ptr_eq(app.plan(), &plan));
         assert!(links.routes.is_none_or(|r| r.location.is_some()));
@@ -689,6 +706,7 @@ impl<
             .transpose()?;
         let inputs = mount::inputs(size, platform);
         let mut engine = CoreEngine::with_admission(|| Ok(admitted.clone()), id, inputs)?;
+        prepare(&mut engine);
         #[cfg(feature = "saved-state")]
         if let Some(settings) = backends.0.settings() {
             engine.set_root_settings(settings);
@@ -740,13 +758,39 @@ impl<
     /// attention.
     #[cfg(feature = "web-links")]
     pub fn on_browse(&mut self, browse: impl Fn(&str) + 'static) {
+        self.on_launch(move |request| {
+            if let Launch::Web(address) = request {
+                browse(address)
+            }
+        });
+    }
+
+    /// Receive web links and file previews. The viewer checks the read grant.
+    #[cfg(feature = "web-links")]
+    pub fn on_launch(&mut self, browse: impl Fn(Launch<'_>) + 'static) {
         self.browse = Some(Box::new(browse));
     }
 
     #[cfg(feature = "web-links")]
     pub(super) fn browse(&self, address: &str) {
         if let Some(browse) = self.browse.as_ref().filter(|_| crate::web_address(address)) {
-            browse(address);
+            browse(Launch::Web(address));
+        }
+    }
+
+    #[cfg(feature = "web-links")]
+    pub(super) fn preview_file(&self, commands: &[(String, Vec<Value>)]) {
+        let Some(launch) = &self.browse else { return };
+        let Some((_, args)) = commands.iter().find(|(name, _)| name == "showFile") else {
+            return;
+        };
+        if let [path, title] = args.as_slice() {
+            if let Some(path) = path.as_str() {
+                launch(Launch::File {
+                    path,
+                    title: title.as_str().unwrap_or_default(),
+                });
+            }
         }
     }
 

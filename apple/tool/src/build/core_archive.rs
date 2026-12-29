@@ -163,7 +163,9 @@ fn rustflags(plan: &CoreArchivePlan, linked: bool) -> Vec<&'static str> {
             plan.ibex_carrier && plan.uikit.delivery_check,
             "exact_update_script",
         ),
+        (plan.app_code, "exact_app_library"),
         (plan.app_http, "exact_app_http"),
+        (plan.module_emissions, "exact_module_emissions"),
         (plan.app_upload, "exact_app_upload"),
         (plan.app_download, "exact_app_download"),
         (plan.app_socket, "exact_app_socket"),
@@ -258,6 +260,7 @@ fn rustflags(plan: &CoreArchivePlan, linked: bool) -> Vec<&'static str> {
             (plan.uikit.compact_tabs, "exact_compact_tabs"),
             (plan.uikit.title_editor, "exact_title_editor"),
             (plan.title_segments, "exact_title_segments"),
+            (plan.uikit.title_group, "exact_title_group"),
             (plan.uikit.shared_elements, "exact_shared_elements"),
             (plan.uikit.shortcut_rows, "exact_shortcuts"),
             (plan.invokers, "exact_invokers"),
@@ -324,6 +327,7 @@ pub(super) fn ios_dynamic_recipe(
         (true, "exact_selection_events"),
         (true, "exact_scroll_drags"),
         (true, "exact_snap_changes"),
+        (true, "exact_load_sizes"),
         (host.config.uikit.sheet_return, "exact_sheet_return"),
         (true, "exact_bar_menus"),
         (true, "exact_leading_titles"),
@@ -339,8 +343,10 @@ pub(super) fn ios_dynamic_recipe(
         (true, "exact_compact_tabs"),
         (true, "exact_title_editor"),
         (true, "exact_title_segments"),
+        (true, "exact_title_group"),
         (true, "exact_sheet_stops"),
         (true, "exact_shared_elements"),
+        (true, "exact_route_motion"),
         (true, "exact_arrangement"),
         (true, "exact_sizing_titles"),
         (true, "exact_button_subtitles"),
@@ -363,6 +369,7 @@ pub(super) fn ios_dynamic_recipe(
         (true, "exact_scroll_clip"),
         (true, "exact_hover_look"),
         (true, "exact_scroll_zoom"),
+        (true, "exact_image_fade"),
         (true, "exact_pane_choice"),
         (true, "exact_wall_clock"),
         (true, "exact_page"),
@@ -377,6 +384,7 @@ pub(super) fn ios_dynamic_recipe(
         (true, "exact_modal_blur"),
         (true, "exact_copy_image"),
         (true, "exact_share_results"),
+        (true, "exact_show_file"),
         (true, "exact_url_results"),
         (true, "exact_share_html"),
         (true, "exact_share_preview"),
@@ -513,8 +521,10 @@ pub struct UIKitFeatures {
     pub(super) orientationlock: bool,
     pub(super) bar_menus: bool,
     pub(super) title_editor: bool,
+    pub(super) title_group: bool,
     pub(super) leading_titles: bool,
     pub(super) shared_elements: bool,
+    pub(super) route_motion: bool,
     pub(super) shortcut_rows: bool,
     pub(super) press_detail: bool,
     pub(super) arrangement: bool,
@@ -550,6 +560,7 @@ pub struct UIKitFeatures {
     pub(super) sheet_return: bool,
     pub(super) sheet_stops: bool,
     pub(super) modal_blur: bool,
+    pub(super) show_file: bool,
     pub(super) url_results: bool,
     pub(super) watch_state: bool,
     pub(super) widget_values: bool,
@@ -612,6 +623,7 @@ pub struct CoreArchivePlan {
     pub selection_events: bool,
     pub scroll_drags: bool,
     pub snap_changes: bool,
+    pub load_sizes: bool,
     pub mac_paragraph_menus: bool,
     pub mac_file_drops: bool,
     pub link_drags: bool,
@@ -634,6 +646,7 @@ pub struct CoreArchivePlan {
     pub scroll_clip: bool,
     pub hover_look: bool,
     pub scroll_zoom: bool,
+    pub image_fade: bool,
     pub mac_split_resize: bool,
     /// The app shows and hides the first column of a split.
     pub pane_choice: bool,
@@ -653,6 +666,8 @@ pub struct CoreArchivePlan {
     pub paint_order: bool,
     /// Enable `ibex-carrier` when `app.ibc` ships beside `app.contract` (LLP 1208, P9).
     pub ibex_carrier: bool,
+    /// The app has a library of its own code (LLP 1279).
+    pub app_code: bool,
     pub app_http: bool,
     pub app_upload: bool,
     pub app_download: bool,
@@ -665,6 +680,7 @@ pub struct CoreArchivePlan {
     /// The rows of `event_streams`, from `Manifest::native_streams`.
     pub event_streams: String,
     pub app_modules: bool,
+    pub module_emissions: bool,
     pub mac_view_commands: bool,
     /// Resources that read one live stream share its provider call (LLP 1172.008.003 D4).
     pub shared_streams: bool,
@@ -891,6 +907,7 @@ impl CoreArchivePlan {
             && !self.tier2
             && !self.gestures
             && !self.ibex_carrier
+            && !self.app_code
             && !self.app_modules
             && !self.clipboard_writer
             && !self.clipboard_html
@@ -941,6 +958,7 @@ pub(super) fn plan_cfgs(plan: &CoreArchivePlan) -> impl Iterator<Item = &'static
         (plan.button_hints, "exact_advisory"),
         (plan.access_options, "exact_access_options"),
         (plan.uikit.list_rotors, "exact_list_rotors"),
+        (plan.uikit.route_motion, "exact_route_motion"),
         (plan.accessibility_actions, "exact_accessibility_actions"),
         (plan.uikit.access_focus, "exact_access_focus"),
         (plan.focus_pairs, "exact_focus_pairs"),
@@ -952,6 +970,7 @@ pub(super) fn plan_cfgs(plan: &CoreArchivePlan) -> impl Iterator<Item = &'static
         (plan.uikit.press_detail, "exact_press_detail"),
         (plan.uikit.resource_usage, "exact_resource_usage"),
         (plan.snap_changes, "exact_snap_changes"),
+        (plan.load_sizes, "exact_load_sizes"),
         (plan.event_facts, "exact_event_facts"),
         (plan.localized, "exact_localized"),
         (plan.bundle_version, "exact_bundle_version"),
@@ -971,6 +990,7 @@ pub(super) fn plan_cfgs(plan: &CoreArchivePlan) -> impl Iterator<Item = &'static
         (plan.scroll_clip, "exact_scroll_clip"),
         (plan.hover_look, "exact_hover_look"),
         (plan.scroll_zoom, "exact_scroll_zoom"),
+        (plan.image_fade, "exact_image_fade"),
         (plan.geometry_observers, "exact_geometry_observers"),
         (mac && plan.mac_paragraph_menus, "exact_mac_paragraph_menus"),
         (mac && plan.mac_focus, "exact_mac_focus"),
@@ -1003,7 +1023,11 @@ pub(super) fn plan_cfgs(plan: &CoreArchivePlan) -> impl Iterator<Item = &'static
 
 fn host_cfgs(plan: &CoreArchivePlan, linked: bool) -> impl Iterator<Item = &'static str> {
     let inputs = plan.piece == "inputs";
-    let calls = inputs && (plan.ibex_carrier || plan.mac_store.is_some() || plan.queries.is_some());
+    let calls = inputs
+        && (plan.ibex_carrier
+            || plan.app_code
+            || plan.mac_store.is_some()
+            || plan.queries.is_some());
     let mac = plan.appkit_host;
     cfgs([
         (!mac && plan.development, IOS_DEVELOPMENT),
@@ -1017,6 +1041,10 @@ fn host_cfgs(plan: &CoreArchivePlan, linked: bool) -> impl Iterator<Item = &'sta
         (plan.markdown_runs, "exact_apple_markdown"),
         (plan.copy_image, "exact_copy_image"),
         (plan.share_results, "exact_share_results"),
+        (
+            plan.uikit.show_file || mac && plan.mac_show_file,
+            "exact_show_file",
+        ),
         (plan.uikit.url_results, "exact_url_results"),
         (plan.share_html, "exact_share_html"),
         (plan.share_preview, "exact_share_preview"),
@@ -1041,7 +1069,6 @@ fn host_cfgs(plan: &CoreArchivePlan, linked: bool) -> impl Iterator<Item = &'sta
         (mac && plan.mac_split_resize, "exact_mac_split_resize"),
         (mac && plan.mac_replacements, "exact_mac_replacements"),
         (mac && plan.mac_text_export, "exact_mac_text_export"),
-        (mac && plan.mac_show_file, "exact_show_file"),
         (plan.document_commands, "exact_document_commands"),
         (mac && plan.mac_export_check, "exact_mac_export_check"),
         (mac && plan.mac_reader, "exact_mac_reader"),

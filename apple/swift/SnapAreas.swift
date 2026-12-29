@@ -120,22 +120,39 @@ struct SnapAreas {
     }
   }
 
-  // UIKit pages only to multiples of the viewport. Holes, partial-width
-  // items, scroll padding and optional stops still use the authored solver.
-  func pagesByWidth(
-    _ id: UInt32, _ port: ExactSceneSnapPort, origin: CGFloat, width: CGFloat, content: CGFloat
+  // UIKit pages to multiples of the viewport. Every one must be a mandatory stop.
+  func pages(
+    _ id: UInt32, _ port: ExactSceneSnapPort, origin: CGFloat, length: CGFloat, content: CGFloat
   ) -> Bool {
-    guard port.axes == 1, port.mandatory != 0, port.padding_left == 0, port.padding_right == 0,
-      width > 0, let areas = groups[id], areas.count > 1,
-      abs(CGFloat(areas.count) * width - content) < 0.5
+    let vertical = port.axes == 2
+    guard port.mandatory != 0, length > 0,
+      (vertical ? port.padding_top : port.padding_left) == 0,
+      (vertical ? port.padding_bottom : port.padding_right) == 0
     else { return false }
-    var covered = Set<Int>()
+    func fills(_ count: Int) -> Bool {
+      count > 1 && abs(CGFloat(count) * length - content) < 0.5
+    }
+    func page(_ area: ExactSceneSnapArea) -> CGFloat? {
+      let start = CGFloat(vertical ? area.y : area.x) - origin
+      let index = (start / length).rounded()
+      guard area.stop_always != 0, (vertical ? area.y_align : area.x_align) != 0,
+        abs(CGFloat(vertical ? area.height : area.width) - length) < 0.5,
+        abs(start - index * length) < 0.5
+      else { return nil }
+      return index
+    }
+    if let runs = lists[id] {
+      // Equal rows share one stride, including unmounted rows. The endpoints
+      // bound the drift from the page grid throughout the run.
+      guard runs.count == 1, let run = runs.first, run.first == 0, fills(run.count)
+      else { return false }
+      return page(run.area) == 0 && page(run.row(run.count - 1)) == CGFloat(run.count - 1)
+    }
+    guard let areas = groups[id], fills(areas.count) else { return false }
+    var covered = Set<CGFloat>()
     for area in areas.values {
-      let x = CGFloat(area.x) - origin
-      let page = (x / width).rounded()
-      guard area.stop_always != 0, area.x_align != 0,
-        abs(CGFloat(area.width) - width) < 0.5, abs(x - page * width) < 0.5,
-        page >= 0, page < CGFloat(areas.count), covered.insert(Int(page)).inserted
+      guard let index = page(area), index >= 0, index < CGFloat(areas.count),
+        covered.insert(index).inserted
       else { return false }
     }
     return true

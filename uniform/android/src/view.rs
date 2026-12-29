@@ -831,6 +831,7 @@ impl View {
             let part = Part {
                 top: (node != PAGE).then_some(node),
                 apart: &others.collect::<Vec<_>>(),
+                ..Part::default()
             };
             match exact_painted::read_part(&self.scene, part) {
                 Ok(read) => surface.read = Some(read),
@@ -881,7 +882,7 @@ impl View {
             look.scale,
         );
         refused.into_iter().for_each(|why| self.say(why));
-        if let Some(Err(why)) = page.map(|page| surface.tiles.show(&page)) {
+        if let Err(why) = surface.tiles.show(&page) {
             self.say(why);
         }
         surface.extent = surface.tiles.extent();

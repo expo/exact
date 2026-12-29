@@ -327,7 +327,13 @@ pub(crate) fn places_end(host: AdmissionHost) -> bool {
 pub(crate) const ACROSS: bool = exact_list_index::GAPS;
 
 fn windows_across(links: &crate::Links, host: AdmissionHost) -> bool {
-    ACROSS && (links.regions.is_some_and(|r| r.hostless_lists()) || host == AdmissionHost::UIKit)
+    let presents = match host {
+        AdmissionHost::UIKit => true,
+        #[cfg(any(not(exact_core_product), exact_android_placement))]
+        AdmissionHost::AndroidHybrid => true,
+        _ => false,
+    };
+    ACROSS && (presents || links.regions.is_some_and(|r| r.hostless_lists()))
 }
 
 pub fn uses_strip(p: &Plan) -> bool {
@@ -1077,7 +1083,7 @@ fn repairs() -> impl Iterator<Item = (&'static str, &'static str)> {
         #[cfg(not(exact_core_product))]
         ("resources.repeated-stream", "Only the web can open a module stream for each row, or for each visit to a screen in an `outlet`. Declare this resource in the root component, without `pages`. `provide` its value there and `inject` it in the screen, or pass it to the row as a prop"),
         #[cfg(not(exact_core_product))]
-        ("command.showFile", "Use `showFile` on the web, Android or macOS. On iOS, a module of the app can open the file in Quick Look. On Linux and Windows, show a `link` to the web address of the file"),
+        ("command.showFile", "Use `showFile` on iOS, macOS, Android, Windows or the web. On Linux, show a `link` to the web address of the file"),
         #[cfg(not(exact_core_product))]
         ("command.flashScrollIndicators", "Only iOS and macOS flash scroll indicators. Omit `flashScrollIndicators` on this host"),
         #[cfg(not(exact_core_product))]
@@ -1157,7 +1163,7 @@ fn repairs() -> impl Iterator<Item = (&'static str, &'static str)> {
         ("list.root-inset", "Place the list inside a positioned container and move that container"),
         ("list.root-direction", "Put the right-to-left list inside a full-width container"),
         ("list.percentage-box", "Give the list fixed lengths for percentage flex basis, horizontal flex padding and rounded corners"),
-        ("list.window-axis", "Use a vertical block list, or omit `virtualized=true` so that the strip builds every item. The web, standalone UIKit apps and the test runner window one row, from left to right, without `reorderdrop`"),
+        ("list.window-axis", "Use a vertical block list, or omit `virtualized=true` so that the strip builds every item. The web, standalone UIKit and Android apps and the test runner window one row, from left to right, without `reorderdrop`"),
         ("list.window-insets", "Put padding and spacing inside each row"),
         ("list.keep-mounted", "Omit `keep-mounted` on this host. For a bounded collection, use a keyed loop in a `scroll` to keep every row mounted."),
         ("list.window-policy", "Use `scroll-start=\"start\"`, or `\"end\"` on iOS or in standalone macOS and Android apps, and omit `scroll-restoration` and `estimated-item-width`. `scrollFollowEnd` controls later updates separately."),

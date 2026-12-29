@@ -185,7 +185,7 @@ internal fun projectMediaGeometry(
         if (i == 0) break
         if (p.isScrollable) {
             m.mapRectBounds(0f, 0f, p.shownWidth, pH, bounds)
-            m.preTranslate(-wholePixels(p.scrollX, density), -wholePixels(scene.shownScrollY(p), density))
+            m.preTranslate(-wholePixels(scene.shownScrollX(p), density), -wholePixels(scene.shownScrollY(p), density))
         } else if (p.clipEnabled) {
             m.mapRectBounds(p.clipX, p.clipY, p.clipX + p.shownClipW, p.clipY + p.shownClipH, bounds)
         } else {
@@ -206,7 +206,7 @@ internal fun projectMediaGeometry(
     val poster = node.kind != KIND_VIDEO
     if (poster && (node.isScrollable || node.clipEnabled)) {
         val scroll = node.isScrollable
-        val x = if (scroll) wholePixels(node.scrollX, density) else node.clipX
+        val x = if (scroll) wholePixels(scene.shownScrollX(node), density) else node.clipX
         val y = if (scroll) wholePixels(scene.shownScrollY(node), density) else node.clipY
         val w = if (scroll) node.shownWidth else node.shownClipW
         val h = if (scroll) effH else node.shownClipH
@@ -295,7 +295,7 @@ internal fun punchMediaDescendants(
     if (container.isScrollable) {
         canvas.clipRect(0f, 0f, wPx, hPx)
         canvas.translate(
-            -(container.scrollX * density).roundToInt().toFloat(),
+            -(scene.shownScrollX(container) * density).roundToInt().toFloat(),
             -(scene.shownScrollY(container) * density).roundToInt().toFloat(),
         )
     } else if (container.clipEnabled) {

@@ -779,6 +779,15 @@ impl Session {
         #[cfg(all(exact_native, any(exact_exit_motion, not(target_os = "android"))))]
         self.encode_leaving(whole, &mut buf);
 
+        #[cfg(exact_motion_results)]
+        if !self.awaited.is_empty() {
+            push_u32(&mut buf, crate::AWAITED_MAGIC);
+            push_u32(&mut buf, self.awaited.len() as u32);
+            for &(ticket, node) in &self.awaited {
+                push_u32(&mut buf, ticket);
+                push_u32(&mut buf, node);
+            }
+        }
         push_ids(&mut buf, &self.roots);
         push_ids(&mut buf, removed);
         push_ids(&mut buf, renewed);

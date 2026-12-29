@@ -1,6 +1,36 @@
 //! The timers, module events, sequences, routes and swipe haptics of a plan.
 use super::*;
 
+// Check saved rows before a lenient column can accept the table as metadata.
+#[cfg(any(not(exact_core_product), feature = "app-modules"))]
+pub(super) fn check_emissions(p: &Plan, host: AdmissionHost) -> Result<(), String> {
+    for row in &p.module_events {
+        if p.str(row.raised) != "emit" {
+            continue;
+        }
+        let package = p.str(row.package);
+        let name = p.str(row.declared);
+        let supported = catalog::EMITTED
+            .iter()
+            .any(|&(provider, event, hold, ios, mac)| {
+                provider == package
+                    && event == name
+                    && row.hold == hold
+                    && row.budget == 0
+                    && match host {
+                        AdmissionHost::UIKit => ios,
+                        AdmissionHost::AppKit => mac,
+                        AdmissionHost::Portable => true,
+                        _ => false,
+                    }
+            });
+        if !supported {
+            return Err(format!("No provider emits `{package}` event `{name}` on this host. Remove the binding or rebuild for a supported host."));
+        }
+    }
+    Ok(())
+}
+
 pub(super) fn inspect<const SELECT: u32>(
     p: &Plan,
     links: Links,
@@ -19,10 +49,13 @@ pub(super) fn inspect<const SELECT: u32>(
         record(key, 1);
     }
     for event in &p.module_events {
+        let raised = p.str(event.raised);
+        let supported = raised == "activation"
+            || cfg!(any(not(exact_core_product), feature = "app-modules")) && raised == "emit";
         if !matches!(
             host,
             AdmissionHost::UIKit | AdmissionHost::AppKit | AdmissionHost::Portable
-        ) || p.str(event.raised) != "activation"
+        ) || !supported
             || p.action(event.action).params.len > 1
         {
             record("completion.module_events", 1);
@@ -34,7 +67,11 @@ pub(super) fn inspect<const SELECT: u32>(
     }
     if let Some(router) = p.router {
         record("routes.unlinked", usize::from(links.routes.is_none()));
-        let writes = p.writes.iter().filter(|r| r.slot == router).count();
+        // Actions with equal writes share the rows.
+        let writes = (p.actions.iter())
+            .flat_map(|action| action.writes.iter())
+            .filter(|&id| p.write(id).slot == router)
+            .count();
         record("routes.navigation-effect", writes);
     }
     for r in &p.routes {
