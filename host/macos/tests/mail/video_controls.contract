@@ -48,6 +48,7 @@ component App:
       button press=thaw testId="thaw":
         text "Thaw"
       row height=48:
+        video(src="PLAYLIST_BASE/mount/master.m3u8", muted=true, paused=true, width=96, height=54, testId="playlist")
         video(
           src="assets/clip.mp4", muted=true, paused=true, startTime=1, poster="assets/cover.png",
           width=64, height=48, testId="part"

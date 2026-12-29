@@ -48,10 +48,10 @@ internal fun SceneState.readFrameTail(
         } else {
             val flags = buf.get().toInt()
             val source = readUtf8(buf)
-            val tab = flags and 64 != 0
-            val partition = if (tab) readUtf8(buf) else ""
-            val origins = if (tab) readUtf8(buf) else ""
-            updates[id] = FrameDocument(source, flags, partition, origins, tab && buf.get().toInt() != 0)
+            val extended = flags and 64 != 0
+            val partition = if (extended) readUtf8(buf) else ""
+            val origins = if (extended) readUtf8(buf) else ""
+            updates[id] = FrameDocument(source, flags, partition, origins, if (extended) buf.get().toInt() else 0)
         }
     }
     pages.putAll(updates)
@@ -186,9 +186,8 @@ internal class ExactFrameHost(
                 allowFileAccess = false
                 allowContentAccess = false
                 setGeolocationEnabled(false)
-                // Unless the app opens them, a tab follows a link to a new window itself. Another
-                // frame opens nothing.
-                setSupportMultipleWindows(page.partition.isEmpty() || page.opens)
+                // Route new-window links through the reader's main-frame veto.
+                setSupportMultipleWindows(!page.veto && (page.partition.isEmpty() || page.opens))
                 domStorageEnabled = page.partition.isNotEmpty()
                 javaScriptEnabled = page.scripts
             }
@@ -239,6 +238,7 @@ internal class ExactFrameHost(
             }
             when (command.kind) {
                 1 -> {
+                    if (page.veto) return refuse("This reader keeps its document. Use openURL to open a link.")
                     val url = command.url.trim { it <= ' ' }
                     // WebView ignores an address without a host, and finds one after any number of slashes.
                     val host = Uri.parse("http://" + url.substringAfter(':').trimStart('/', '\\')).host
@@ -441,7 +441,11 @@ private class FrameClient(
     override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
         if (!page.inline || !request.isForMainFrame || request.url.toString() != url) return null
         return try {
-            WebResourceResponse("text/html", "UTF-8", page.inlineHtml().inputStream())
+            // WebView skips shouldOverrideUrlLoading for POST. Stop forms before submission.
+            val headers = if (page.veto) {
+                mapOf("Content-Security-Policy" to "sandbox allow-popups; form-action 'none'; frame-src 'none'; object-src 'none'")
+            } else emptyMap()
+            WebResourceResponse("text/html", "UTF-8", 200, "OK", headers, page.inlineHtml().inputStream())
         } catch (_: IllegalArgumentException) {
             WebResourceResponse("text/html", "UTF-8", 400, "Bad data", emptyMap(), null)
         }
@@ -450,9 +454,12 @@ private class FrameClient(
     override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
         if (FrameDocument.link(request.url.scheme)) {
             if (!request.isForMainFrame) return false
+            val destination = request.url.toString()
+            if (page.veto && destination.startsWith(url)) return !destination.startsWith("$url#")
             if (request.hasGesture() && !request.isRedirect) {
-                send(FrameDocument.NAVIGATE, "", "", request.url.toString())
+                send(FrameDocument.NAVIGATE, "", "", destination)
             }
+            if (page.veto) return true
             page.ask()
             return false
         }

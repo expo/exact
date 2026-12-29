@@ -14,11 +14,31 @@ pub trait Encoded: Send + Sync + 'static {
     }
 }
 
+/// A picture of which the threads make what the host shows: [`Bytes`] that are copied, or memory that
+/// its GPU reads.
+pub trait Source<Raster>: Send + Sync + 'static {
+    /// What a box shows of it.
+    fn make(&self, key: &RasterKey) -> Raster;
+
+    /// How many bytes the host copies to show one.
+    fn copied(raster: &Raster) -> usize;
+}
+
+impl<E: Encoded> Source<Bytes> for E {
+    fn make(&self, key: &RasterKey) -> Bytes {
+        self.raster(key)
+    }
+
+    fn copied(raster: &Bytes) -> usize {
+        raster.len()
+    }
+}
+
 /// The pictures of a view, and the threads that resample them for its page.
-pub struct Workers<E> {
+pub struct Workers<E, Raster = Bytes> {
     pictures: QuickMap<u32, Arc<E>>,
     ask: mpsc::Sender<(RasterKey, Arc<E>)>,
-    done: mpsc::Receiver<(RasterKey, Bytes)>,
+    done: mpsc::Receiver<(RasterKey, Raster)>,
     asked: QuickSet<RasterKey>,
     /// The numbers of the pictures that something was made of.
     made: QuickSet<u32>,
@@ -26,7 +46,7 @@ pub struct Workers<E> {
     missing: QuickMap<u32, bool>,
 }
 
-impl<E: Encoded> Workers<E> {
+impl<E: Source<Raster>, Raster: Send + 'static> Workers<E, Raster> {
     /// Each thread calls `begin` first.
     pub fn start(begin: fn()) -> Self {
         let (ask, asks) = mpsc::channel::<(RasterKey, Arc<E>)>();
@@ -41,7 +61,7 @@ impl<E: Encoded> Workers<E> {
                 loop {
                     let asked = asks.lock().unwrap().recv();
                     let Ok((key, picture)) = asked else { return };
-                    if give.send((key, picture.raster(&key))).is_err() {
+                    if give.send((key, picture.make(&key))).is_err() {
                         return;
                     }
                 }
@@ -115,12 +135,12 @@ impl<E: Encoded> Workers<E> {
     }
 
     /// Gives what is done since the last call. The next call gives what is left after `most` bytes.
-    pub fn give(&mut self, most: usize, mut to: impl FnMut(RasterKey, Bytes)) {
+    pub fn give(&mut self, most: usize, mut to: impl FnMut(RasterKey, Raster)) {
         let mut given = 0;
         while given < most
             && let Ok((key, pixels)) = self.done.try_recv()
         {
-            given += pixels.len();
+            given += E::copied(&pixels);
             self.asked.remove(&key);
             if self.has(&key) {
                 self.made.insert(key.picture);

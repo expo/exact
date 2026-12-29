@@ -121,6 +121,9 @@ the page, so it calls a source instead. LLP 1172.026 §3.2 refuses direct calls 
 **On a Pixel 10 Pro XL,** the same example as a program in the shell, three runs. A direct call from TypeScript cost 0.08 to 0.23 µs more than the function alone. A source answered in 26 to 283 µs, or
 130 to 670 µs at the 95th percentile, because the phone lets a waiting core sleep. With 1,000 calls at once it was 1.6 to 4.0 µs for each.
 
+**Swift, Kotlin and a browser,** on the same Mac with the same example. A source answered in 7.8 µs in Swift, and in 17 to 24 µs in Kotlin through JNI. A direct function in Kotlin cost 0.14 to 0.44 µs more than the function alone.
+In Chrome, a source in Rust or C answered in 3.2 to 3.6 µs and a direct function returned in 0.3 µs.
+
 *Settled by:* step 1, which repeats this on an iPhone and on the web. It then sets the limit for a turn.
 
 ### D2. Native, and a restart for an edit

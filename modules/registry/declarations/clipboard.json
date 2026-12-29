@@ -366,12 +366,22 @@
       }
     },
     "image": {
+      "adapterSources": {
+        "ios": [
+          "swift/Module.swift",
+          "swift/Sanitizer.swift",
+          "swift/Write.swift",
+          "swift/WriteImage.swift"
+        ],
+        "macos": [
+          "swift/Module.swift",
+          "swift/Sanitizer.swift",
+          "swift/Write.swift",
+          "swift/WriteImage.swift"
+        ]
+      },
       "grants": [],
-      "linkUnit": "exact_clipboard_image",
-      "targetRefusals": {
-        "ios": "writeImage works on Android, Linux, Windows and the web. Here, copyImage copies a mounted element.",
-        "macos": "writeImage works on Android, Linux, Windows and the web. Here, copyImage copies a mounted element."
-      }
+      "linkUnit": "exact_clipboard_image"
     },
     "items": {
       "adapterSources": {
