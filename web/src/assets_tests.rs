@@ -1,6 +1,20 @@
 use super::*;
 
 #[test]
+fn branch_join_keeps_shared_values_and_isolates_changes() {
+    let slot = |n| AssetFlow::source(Source::Slot(n));
+    let before = vec![slot(1), slot(2)];
+    let mut merged = before.clone();
+    let incoming = [before[0].clone(), slot(3), slot(4)];
+    join_flow_vec(&mut merged, &incoming);
+    assert!(Rc::ptr_eq(&merged[0], &before[0]));
+    assert_eq!(before[1].sources.len(), 1);
+    assert_eq!(merged[1].sources.len(), 2);
+    assert_eq!(merged.len(), 3);
+    assert!(merged[2].sources == incoming[2].sources);
+}
+
+#[test]
 fn conditional_photos_visit_each_instruction_once() {
     let compiled = contract::compile(
         r#"component App:

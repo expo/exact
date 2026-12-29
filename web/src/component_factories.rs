@@ -423,19 +423,18 @@ pub(crate) fn emit_use_call(
             .view_functions
             .declare_named(&factory, &params, &body);
     }
+    let id = use_id.0;
     let key_expr = if !scope.qualified_keys {
-        format!("k+':u{}'", use_id.0)
+        format!("k+':u{id}'")
     } else if !census.development
         && plan.router.is_none()
         && plan.caller_arm(u).is_none()
         && plan.keyed_fills().is_empty()
     {
-        format!(r#"'[["u",{}]]'"#, use_id.0)
+        format!(r#"'[["u",{id}]]'"#)
     } else {
-        format!(
-            "JSON.stringify([...JSON.parse(k||'[]'),['u',{}]])",
-            use_id.0
-        )
+        // Qualified keys are JSON arrays. Only the first step omits the comma.
+        format!(r#"(k?.length>2?k.slice(0,-1)+',':'[')+'["u",{id}]]'"#)
     };
     let mut call_args = vec![key_expr];
     if has_props {

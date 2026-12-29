@@ -69,6 +69,12 @@ pub(crate) const APPLE_ONLY: &[AppleOnly] = &[
     },
     AppleOnly {
         hosts: IOS,
+        used: |plan| exact_core_plan::bar_groups(plan, true),
+        site: |sites| sites.compact_group,
+        message: r#"cannot use toolbarPlacement="menu". Use a button with a popovertarget that opens a menu"#,
+    },
+    AppleOnly {
+        hosts: IOS,
         used: exact_core_plan::title_editor,
         site: |sites| sites.title_editor,
         message: r#"cannot use toolbarPlacement="title". Remove toolbarPlacement and put the input in the page below the header"#,

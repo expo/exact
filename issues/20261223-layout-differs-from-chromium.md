@@ -229,6 +229,23 @@ A wrapping column with a height of its own is another gap. A column of `height: 
 a block with `min-height: 100%`, and in the block is a grid with `min-height: 100%` around a square. The block
 is 160px wide in both browsers and 190px here. None of the 9,000 pages has this shape.
 
+A third gap is a wrapping column with a ratio, in a row that shrinks it, where the row stands in a column of a
+definite height:
+
+```html
+<div style="display: flex">
+  <div style="display: flex; flex-direction: column; width: 8px">
+    <div style="display: flex">
+      <div style="display: flex; flex-flow: column wrap; aspect-ratio: 3/1; min-width: 2px">
+        <div style="width: 8px; height: 16px"></div>
+        <div></div>
+```
+
+Both browsers break the lines in the height that the ratio gives, 2.67px, and then make the box 16px high, so the
+empty box starts a second line at 8px. Here the row's height of 16px counts as definite, the lines are broken in
+it, and the empty box is below the first. 10 of 60 pages made for this differ from both browsers. With
+`width: 40px` Chromium has one line, as here, and Firefox two. No cure was tried.
+
 Not settled, since all three differ and the specification leaves it open, one tree each unless it says
 otherwise:
 
