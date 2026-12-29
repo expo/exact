@@ -205,12 +205,19 @@ fn said(panic: &(dyn Any + Send)) -> String {
         .unwrap_or_else(|| "it panicked".into())
 }
 
-/// One open library. `out` is what the last turn returned.
+/// The work of a turn, whose addresses are good until Exact gives it back.
+struct Out {
+    records: Vec<u8>,
+    _bodies: Vec<Vec<u8>>,
+    views: Vec<abi::View>,
+}
+
+/// One open library.
 struct Open<A> {
     app: Option<Rc<A>>,
     calls: BTreeMap<u64, Answering>,
     runtime: Rc<Runtime>,
-    out: Option<(Vec<u8>, Vec<Vec<u8>>, Vec<abi::View>)>,
+    out: Option<Out>,
 }
 
 /// The table of an app's library. The build generates `exports` and `functions`.
@@ -460,11 +467,15 @@ impl<A: App> Open<A> {
             bytes: bytes(body),
         };
         let views: Vec<_> = bodies.iter().map(view).collect();
-        let (records, _, views) = self.out.insert((records, bodies, views));
+        let out = self.out.insert(Out {
+            records,
+            _bodies: bodies,
+            views,
+        });
         abi::Batch {
-            records: bytes(records),
-            views: views.as_ptr(),
-            view_count: views.len(),
+            records: bytes(&out.records),
+            views: out.views.as_ptr(),
+            view_count: out.views.len(),
         }
     }
 }
