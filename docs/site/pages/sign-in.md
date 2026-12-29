@@ -66,6 +66,15 @@ component Note(id: string):
 - A guard can read states and resources of the root, also through a `derive`. A resource that it reads takes no arguments, `when`, `for` or `pages` (`route-guard-resource-shape`). A row that belongs to the signed-in person usually has the first two. [Guard on an answer that needs a token](#guard-on-an-answer-that-needs-a-token) shows what to do then.
 - The query `next` of the login route receives the address that the guard refused. A person who opens a link to `/note/groceries` while signed out signs in and arrives at that note. Without `?next`, the address is lost.
 - A link can carry any `next`. An action that calls `reset` with an address outside the app is refused and its changes are undone, so such a link opens no other site and signs nobody in.
+- When a login expires, pass the current address on, so that the person returns to it after signing in. A sign-out by the person needs no `next`.
+
+  ```text
+  action expired:
+    let at = top(nav).url
+    me = ""
+    nav = reset(nav, path("login", next=at))
+  ```
+- A link or a [tap on a push](../../@main/modules/PACKAGES.md#register-for-push) that arrives while nobody is signed in also reaches `next`. A `go` works before any `outlet` is drawn. A sign-in that ends in `reset(nav, "/")` loses the address.
 - A sign-out clears what the root holds about the person and calls `reset` in the same action. The browser's Back then opens none of the last person's screens. In an app without `partition account`, `reset` also deletes every answer that `keep` stored, and public content is stored again when it next loads. On iOS, macOS and Android it does so from any window, also without a connection.
 - Give every resource of the root that is asked with the person's token or ID a `when` that is false while nobody is signed in, as in `resource orders = getOrders(token) when token != ""`. Signing out then removes its answer at once. Without the `when`, the next person sees the last one's answer until a new one arrives. `exact check` names such resources (`lower-signed-out-answer`).
 - An action that switches from one person to another, with no moment signed out between them, shows the first one's answer until the new one arrives. If the request has the token or ID as an argument, `current(orders)` is false meanwhile.
@@ -272,7 +281,7 @@ derive signInWhy = match signInAttempt { case some(r) => r.ok ? "" : r.message, 
 
 ### Cover the screens until someone signs in
 
-Use a cover for a lock that opens again on the same screen. For a sign-in, [a guard](#show-screens-only-to-signed-in-people) is shorter. A cover drawn over the `outlet` hides the screens from the eye only. Tab and a screen reader still reach the buttons behind it. An `if` or an element with `inert` cannot hold the `outlet`, so provide the value and write `inert` on the outermost element of every screen:
+Use a cover for a lock that opens again on the same screen. For a sign-in, [a guard](#show-screens-only-to-signed-in-people) is shorter. A cover drawn over the `outlet` hides the screens from the eye only. Tab and a screen reader still reach the buttons behind it. An `if` around the `outlet` takes the screens away, and each starts with new state when they return. An element with `inert` cannot hold the `outlet`. So provide the value and write `inert` on the outermost element of every screen:
 
 ```contract
 routes nav:
