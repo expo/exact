@@ -32,9 +32,10 @@ fn a_surface_hears_the_mouse_the_wheel_and_a_pinch() {
         ),
         (
             "MomentumAlone",
-            "if steps || event.phase == .began",
-            "if steps || momentum || event.phase == .began",
+            "steps ? !leaves(delta)",
+            "steps || momentum ? !leaves(delta)",
         ),
+        ("AtRest", "guard delta != .zero else { return }", ""),
         (
             "StepsWithPhase",
             "let phase = steps ? 255 :",
@@ -70,7 +71,14 @@ fn a_surface_hears_the_mouse_the_wheel_and_a_pinch() {
     }
     add("WheelDelta", include_str!("../swift/WheelDelta.swift"));
     let views = format!("let views: [Recorder] = [{names}]\n");
-    add("main", &(views + include_str!("SurfaceMouse.swift")));
+    let view = include_str!("../../../apple/surface/swift/SurfaceView.swift");
+    let leaves = view.split_once("  func leaves(").unwrap().1;
+    let leaves = format!(
+        "  func leaves({}\n  }}\n",
+        leaves.split_once("\n  }\n").unwrap().0
+    );
+    let probe = include_str!("SurfaceMouse.swift").replace("// SurfaceView.leaves", &leaves);
+    add("main", &(views + &probe));
     let binary = dir.path().join("mouse");
     assert!(compiler.arg("-o").arg(&binary).status().unwrap().success());
     assert!(Command::new(binary).status().unwrap().success());

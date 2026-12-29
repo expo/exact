@@ -5,6 +5,7 @@ extension ExactClipboardModule {
   func writeText(context call: CallContext, args: ExactClipboard_WriteTextArgs) async throws {
     try exactClipboardCheckSize(args.text)
     try write(
-      [.utf8PlainText: args.text], for: call, expiresIn: args.expiresIn, localOnly: args.localOnly)
+      [.utf8PlainText: args.text], for: call, expiresIn: args.expiresIn, localOnly: args.localOnly,
+      sensitive: args.sensitive)
   }
 }

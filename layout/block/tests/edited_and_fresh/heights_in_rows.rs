@@ -402,3 +402,32 @@ fn the_height_of_a_growing_item_with_a_ratio_reads_its_column() {
         }
     }
 }
+
+/// Where the content of a column makes it higher than its ratio, a `flex-basis` in it is a
+/// percentage of one height, whether an edit gives the item that basis or it has it from the start.
+#[test]
+fn an_edit_gives_an_item_a_basis_in_a_column_higher_than_its_ratio() {
+    let mut item = column();
+    item.aspect_ratio = Some(AspectRatio::new(1., 1.));
+    for share in [1., 0.6] {
+        let mut basis = style(Display::Block);
+        (basis.flex_basis, basis.flex_shrink) = (LengthValue::Percent(share), 0.4);
+        let mut height = basis.clone();
+        (height.flex_basis, height.size[1]) = (LengthValue::Auto, LengthValue::Percent(share));
+        let parts = vec![
+            block(vec![text(style(Display::Block), 3)]),
+            text(style(Display::Block), 3),
+        ];
+        let row = row(vec![node(item.clone(), parts)]);
+        for (page, last) in [(row.clone(), 4), (node(column(), vec![row]), 5)] {
+            for given in [&basis, &height] {
+                let edit = Edit::Style(last, given.clone());
+                assert_fresh(page.clone(), &[edit.clone()]);
+                assert_fresh(
+                    page.clone(),
+                    &[edit, Edit::Style(last, style(Display::Block))],
+                );
+            }
+        }
+    }
+}

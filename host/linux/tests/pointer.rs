@@ -1121,6 +1121,13 @@ fn controls_take_the_accent_that_follows_a_dial() {
             let differ = same.filter(|(a, b)| a != b).count();
             assert_eq!(differ, 0, "pixels at {hue}, dark {dark}");
         }
+        // A design that no dial changes gives its controls the accent too.
+        let [designed, named] = [
+            support::dial::designed(180),
+            support::dial::accents(Some(180)),
+        ];
+        let [designed, named] = [designed, named].map(|plan| frame(&boot(plan, dark)).pixels);
+        assert!(designed == named, "a fixed accent, dark {dark}");
     }
 }
 

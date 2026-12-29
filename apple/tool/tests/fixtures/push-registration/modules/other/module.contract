@@ -1,0 +1,3 @@
+module:
+  view other-view:
+    prop title: string = "Other"

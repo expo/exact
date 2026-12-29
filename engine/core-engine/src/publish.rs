@@ -332,7 +332,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                                             .id(n)
                                             .is_some_and(|id| !core.pending_property_change(id))
                                     }))
-                                && (!sites.dialogs || built.stage_menus(last, scene))
+                                && (!sites.has_dialogs() || built.stage_menus(last, scene))
                         }) {
                             #[cfg(not(target_os = "android"))]
                             let pairs = if const { SELECT & exact_core_plan::WINDOWS != 0 } {
@@ -351,7 +351,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                             let published = self.view.scene.publish_projected_delta(
                                 self.view.last.as_mut().expect("the last projection"),
                                 built,
-                                |change| change.native_change(),
+                                |change| change.build_delta_parts(),
                                 |held, rev| {
                                     #[cfg(not(target_os = "android"))]
                                     if let Some((collect, lists)) = pairs {
@@ -373,7 +373,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                                     let _ = (held, rev);
                                 },
                                 |last_mut, mut built, rows, _| {
-                                    built.retain_native_rows(rows);
+                                    built.retain_rows(rows);
                                     let mut numbers = numbers_cell.borrow_mut();
                                     built.install::<SELECT>(
                                         core,
@@ -656,13 +656,17 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         };
         if let Some((mut built, last, removed_slots, fresh_stacking)) = last {
             #[allow(unused_mut)]
-            let mut change = built.change();
+            let (mut items, rows, removals) = built.build_delta_parts();
             #[cfg(test)]
             if self.tests.seed == Seed::Unordered {
-                change.items.reverse();
+                items.reverse();
             }
             #[allow(unused_mut)]
-            let mut next = self.view.scene.change(&last.tables.roots, change)?;
+            let mut next = self
+                .view
+                .scene
+                .change(&last.tables.roots, items, &rows, removals)?;
+            built.retain_rows(rows);
             #[cfg(not(target_os = "android"))]
             self.attach_row_pairs(next.as_mut(), &self.view.numbers);
             #[cfg(test)]
@@ -700,19 +704,20 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 }
                 let rows = core::mem::take(&mut staged.rows);
                 let removals = core::mem::take(&mut staged.removals);
-                let removals_copy = removals.clone();
-                let change = publisher::Change {
-                    items: staged.items.iter().map(|(_, item)| item).collect(),
-                    rows: rows.clone(),
-                    removals,
-                };
-                let next = self.view.scene.change(&last.tables.roots, change)?;
+                let items = staged.items.iter().map(|(_, item)| item).collect();
+                let next = self
+                    .view
+                    .scene
+                    .change(&last.tables.roots, items, &rows, removals)?;
+                let removed = next
+                    .as_ref()
+                    .map_or(&[][..], |revision| revision.removals.as_slice());
                 #[cfg(test)]
                 let held =
                     (self.tests.check.is_some()).then(|| (last.tables.clone(), before.clone()));
                 let last = self.view.last.as_mut().expect("the last projection");
                 let stacking_updates = core::mem::take(&mut staged.stacking_updates);
-                staged.install(last, rows, &removals_copy);
+                staged.install(last, rows, removed);
                 self.view
                     .sites
                     .update_stacking_inputs(last, &[], stacking_updates);

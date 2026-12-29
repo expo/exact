@@ -67,6 +67,15 @@ pub(crate) fn computed_string<'a>(
     }
 }
 
+/// The finite number that `e` is, when it is known at build.
+pub(crate) fn constant_number(e: &Expr, fns: &[FnDecl]) -> Option<f64> {
+    let lookup = |name: &str| fns.iter().find(|f| f.name == name).map(|f| (f, &f.body));
+    match fold::<true>(e, &lookup, &mut Vec::new(), 0, &mut Budget::new())? {
+        Constant::Number(n) if n.is_finite() => Some(n),
+        _ => None,
+    }
+}
+
 /// A condition known at build, through the compiler's constant folder.
 pub(crate) fn condition<'a>(
     e: &'a Expr,
@@ -266,6 +275,7 @@ fn fold<'a, const SVG: bool>(
         Expr::Str(s, _) => Constant::Str(FoldString::Borrowed(s)),
         Expr::Number(n, _) => Constant::Number(*n),
         Expr::Bool(b, _) => Constant::Bool(*b),
+        Expr::Typed(inner, ..) => at!(inner)?,
         Expr::Ident(name, _) => env.iter().rev().find(|(n, _)| *n == name)?.1.clone(),
         Expr::Template(parts, _) => {
             // Between interpolations there is at most one text part.

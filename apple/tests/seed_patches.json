@@ -1765,8 +1765,8 @@
       "file": "ImageHost.swift",
       "seeds": [],
       "infrastructure": true,
-      "find": "      source: source, kind: row?.kind ?? 0, fit: style?.fit ?? 0, tint: tint,\n      label: snapshot.name(id), loader: imageLoader, initialSize: initialSize, lazy: lazy,\n      symbolFont: row?.kind == 2 ? symbolFont(id, snapshot) : nil, symbolValue: symbolValue(style)\n    ) { [weak self, weak view] size in\n",
-      "replace": "      source: source, kind: row?.kind ?? 0, fit: style?.fit ?? 0, tint: tint,\n      label: snapshot.name(id), loader: imageLoader, seed: imageSeed, initialSize: initialSize, lazy: lazy,\n      symbolFont: row?.kind == 2 ? symbolFont(id, snapshot) : nil, symbolValue: symbolValue(style)\n    ) { [weak self, weak view] size in\n"
+      "find": "      source: source, kind: row?.kind ?? 0, fit: style?.fit ?? 0, tint: tint,\n      label: snapshot.name(id), loader: imageLoader, initialSize: initialSize, lazy: lazy,\n      symbolFont: row?.kind == 2 ? symbolFont(id, snapshot) : nil, symbolValue: symbolValue(style),\n      symbolScale: symbolScale(style)\n    ) { [weak self, weak view] size in\n",
+      "replace": "      source: source, kind: row?.kind ?? 0, fit: style?.fit ?? 0, tint: tint,\n      label: snapshot.name(id), loader: imageLoader, seed: imageSeed, initialSize: initialSize, lazy: lazy,\n      symbolFont: row?.kind == 2 ? symbolFont(id, snapshot) : nil, symbolValue: symbolValue(style),\n      symbolScale: symbolScale(style)\n    ) { [weak self, weak view] size in\n"
     },
     {
       "file": "ImageHost.swift",
@@ -1911,8 +1911,8 @@
       "file": "ImageView.swift",
       "seeds": [],
       "infrastructure": true,
-      "find": "    source: String, kind: UInt32, fit: UInt32, tint: UIColor?, label: String,\n    loader: ImageLoader, initialSize: CGSize? = nil, lazy: Bool = false,\n    symbolFont: UIFont? = nil, symbolValue: UInt32 = 0, onNatural: ((CGSize?) -> Void)? = nil\n",
-      "replace": "    source: String, kind: UInt32, fit: UInt32, tint: UIColor?, label: String,\n    loader: ImageLoader, seed: String = \"\", initialSize: CGSize? = nil, lazy: Bool = false,\n    symbolFont: UIFont? = nil, symbolValue: UInt32 = 0, onNatural: ((CGSize?) -> Void)? = nil\n"
+      "find": "    source: String, kind: UInt32, fit: UInt32, tint: UIColor?, label: String,\n    loader: ImageLoader, initialSize: CGSize? = nil, lazy: Bool = false,\n    symbolFont: UIFont? = nil, symbolValue: UInt32 = 0, symbolScale: UInt32 = 0,\n    onNatural: ((CGSize?) -> Void)? = nil\n",
+      "replace": "    source: String, kind: UInt32, fit: UInt32, tint: UIColor?, label: String,\n    loader: ImageLoader, seed: String = \"\", initialSize: CGSize? = nil, lazy: Bool = false,\n    symbolFont: UIFont? = nil, symbolValue: UInt32 = 0, symbolScale: UInt32 = 0,\n    onNatural: ((CGSize?) -> Void)? = nil\n"
     },
     {
       "file": "ImageView.swift",
@@ -2631,8 +2631,8 @@
         "tabular-figures-dropped"
       ],
       "infrastructure": false,
-      "find": "    let row = textStyle(id)\n    let weight = row?.weight ?? 0\n    #if TYPOGRAPHY\n      return cachedTypographyFont(font, weight, row?.slant ?? 0, row?.numeric ?? 0)\n    #else\n",
-      "replace": "    let row = textStyle(id)\n    let weight: UInt32 =\n      row.map {\n        $0.weight != 0 && !seeded(\"dropped-weight\")\n          && !(seeded(\"inherited-weight-lost\") && $0.own_weight == 0) ? $0.weight : 0\n      } ?? 0\n    #if TYPOGRAPHY\n      return cachedTypographyFont(\n        font, weight, seeded(\"italic-dropped\") ? 0 : row?.slant ?? 0,\n        seeded(\"tabular-figures-dropped\") ? 0 : row?.numeric ?? 0)\n    #else\n"
+      "find": "    let row = textStyle(id)\n    let weight = row?.weight ?? 0\n    #if TYPOGRAPHY\n      if let face = sectionFont(row, font.pointSize) { return face }\n      return cachedTypographyFont(font, weight, row?.slant ?? 0, row?.numeric ?? 0)\n    #else\n",
+      "replace": "    let row = textStyle(id)\n    let weight: UInt32 =\n      row.map {\n        $0.weight != 0 && !seeded(\"dropped-weight\")\n          && !(seeded(\"inherited-weight-lost\") && $0.own_weight == 0) ? $0.weight : 0\n      } ?? 0\n    #if TYPOGRAPHY\n      if let face = sectionFont(row, font.pointSize) { return face }\n      return cachedTypographyFont(\n        font, weight, seeded(\"italic-dropped\") ? 0 : row?.slant ?? 0,\n        seeded(\"tabular-figures-dropped\") ? 0 : row?.numeric ?? 0)\n    #else\n"
     },
     {
       "file": "TextStyle.swift",
@@ -2661,8 +2661,8 @@
       "file": "Typography.swift",
       "seeds": [],
       "infrastructure": true,
-      "find": "      | (UInt64(dir.rawValue & 0xff) << 16) | (UInt64(dec) << 24)\n      | (height != nil ? 1 << 56 : 0) | (hyphenate ? 1 << 57 : 0)\n      | (tightening ? 1 << 59 : 0)\n    let cache = typoCache\n",
-      "replace": "      | (UInt64(dir.rawValue & 0xff) << 16) | (UInt64(dec) << 24)\n      | (height != nil ? 1 << 56 : 0) | (hyphenate ? 1 << 57 : 0)\n      | (tightening ? 1 << 59 : 0)\n      | (dropUL ? 1 << 60 : 0)\n    let cache = typoCache\n"
+      "find": "      | (UInt64(dir.rawValue & 0xff) << 16) | (UInt64(dec) << 24)\n      | (height != nil ? 1 << 56 : 0) | (hyphenate ? 1 << 57 : 0)\n      | (section ? 1 << 58 : 0) | (tightening ? 1 << 59 : 0)\n    let cache = typoCache\n",
+      "replace": "      | (UInt64(dir.rawValue & 0xff) << 16) | (UInt64(dec) << 24)\n      | (height != nil ? 1 << 56 : 0) | (hyphenate ? 1 << 57 : 0)\n      | (section ? 1 << 58 : 0) | (tightening ? 1 << 59 : 0)\n      | (dropUL ? 1 << 60 : 0)\n    let cache = typoCache\n"
     },
     {
       "file": "Typography.swift",

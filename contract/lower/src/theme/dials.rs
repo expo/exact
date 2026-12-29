@@ -2,6 +2,7 @@
 
 use contract_syntax::scope::{dial_name, dial_slot};
 use contract_syntax::{Binding, Component, Expr};
+use exact_kernel_style::StyleId;
 use exact_plan::{builder::PlanBuilder, DerivesId};
 
 /// The `dials` row of `derive`, when it is a dial's.
@@ -23,32 +24,39 @@ impl crate::Lowerer<'_> {
         derives.any(|b| dial_name(&b.name).is_some())
     }
 
-    /// A scene and a terminal read a changing accent through the root scope. The web
-    /// reads the formula from its style sheet.
-    pub(crate) fn needs_root_accent(&self) -> bool {
-        (self.cx.native_scene || self.profile == crate::Profile::Terminal)
-            && self.has_dials()
-            && self
-                .theme
-                .iter()
-                .any(|e| e.role.as_deref() == Some("AccentColor") && !e.open.is_empty())
+    /// The `accent-color` of the root, for a design that sets `AccentColor`. A scene and a
+    /// terminal read an accent that a dial changes through the root scope. The controls of Android,
+    /// Linux and Windows read each accent there; iOS tints the window with it, and macOS its
+    /// buttons. The web reads the formula from its style sheet.
+    pub(crate) fn root_accent(&self) -> Option<&'static (StyleId, &'static str)> {
+        let mut theme = self.theme.iter();
+        let accent = theme.find(|e| e.role.as_deref() == Some("AccentColor"))?;
+        let scoped = self.cx.native_scene || self.profile == crate::Profile::Terminal;
+        if scoped && self.has_dials() && !accent.open.is_empty() {
+            return Some(&(StyleId::AccentColor, "auto"));
+        }
+        matches!(
+            self.cx.shortcut_platform,
+            Some("android" | "linux" | "windows")
+        )
+        .then_some(&(StyleId::AccentColor, "AccentColor"))
     }
 }
 
-/// The root inherits from the design, so each `inherit` in its `accent-color` is `auto`. A host
-/// that has no scope at the root would show the accent of the built app.
-pub(crate) fn root_accent(value: &mut Expr) {
+/// The root inherits from the design, so each `inherit` in its `accent-color` is the design's
+/// `accent`. A host that has no scope at the root would show the accent of the built app.
+pub(crate) fn inherit_accent(value: &mut Expr, accent: &str) {
     match value {
-        Expr::Str(text, _) if matches!(text.trim(), "inherit" | "unset") => *text = "auto".into(),
+        Expr::Str(text, _) if matches!(text.trim(), "inherit" | "unset") => *text = accent.into(),
         Expr::Ternary(_, yes, no, _) => {
-            root_accent(yes);
-            root_accent(no);
+            inherit_accent(yes, accent);
+            inherit_accent(no, accent);
         }
         Expr::Match { some, none, .. } => {
-            root_accent(some);
-            root_accent(none);
+            inherit_accent(some, accent);
+            inherit_accent(none, accent);
         }
-        Expr::Let { body, .. } => root_accent(body),
+        Expr::Let { body, .. } => inherit_accent(body, accent),
         _ => {}
     }
 }

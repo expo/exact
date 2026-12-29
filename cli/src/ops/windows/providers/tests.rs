@@ -217,8 +217,15 @@ fn generated_clipboard_programs_compile_with_and_without_a_surface() {
         fs::copy(source.join(file), dir.join(file)).unwrap();
     }
     for surface in [None, Some([1; 32])] {
-        let (files, manifest) =
-            super::program(&stage, &source, package.runner, "picture", &[], surface).unwrap();
+        let (files, manifest) = super::program(
+            (&stage, false),
+            &source,
+            package.runner,
+            "picture",
+            &[],
+            surface,
+        )
+        .unwrap();
         assert!(manifest.contains("clipboard-image"));
         assert_eq!(manifest.contains("surfaces"), surface.is_some());
         fs::write(dir.join("Cargo.toml"), manifest).unwrap();
@@ -242,7 +249,7 @@ fn app_icon_uses_the_desktop_provider() {
     let package = super::super::compile(&root, true).unwrap();
     let (stage, _) = package.modules.unwrap();
     let (files, _) = super::program(
-        &stage,
+        (&stage, false),
         contract::root::sdk_root(),
         package.runner,
         "icon",
@@ -253,4 +260,158 @@ fn app_icon_uses_the_desktop_provider() {
     let main = String::from_utf8_lossy(&files.files["src/main.rs"]);
     assert!(main.contains("fixed_icon::package("));
     assert!(files.files.contains_key("src/fixed_icon.rs"));
+}
+
+#[test]
+fn login_item_links_on_windows() {
+    let app = tempfile::tempdir().unwrap();
+    let root = app.path();
+    fs::write(
+        root.join("app.json"),
+        r#"{"app":{"name":"Tray","id":"org.exact.tray"},"packages":["@exact/login-item"]}"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("app.contract"),
+        r#"use loginItem, LoginItem, setLoginItem from "@exact/login-item"
+component App:
+  resource login = loginItem() as shape LoginItem
+  mutation saved as shape LoginItem
+  action toggle:
+    send saved = setLoginItem(enabled=!login.enabled)
+  view:
+    column:
+      button -exact-menu="status" aria-label="Utility" popovertarget="tools":
+        image "symbol:star"
+      column id="tools" popover="auto" role="menu":
+        if current(login):
+          button press=toggle popovertarget="tools" popovertargetaction="hide" aria-checked=login.enabled:
+            text "Start at login"
+      if current(login) && !login.launchedAtLogin:
+        text "Opened by hand"
+"#,
+    )
+    .unwrap();
+    let package = super::super::compile(root, true).unwrap();
+    let (stage, _) = package.modules.unwrap();
+    let (files, manifest) = super::program(
+        (&stage, false),
+        contract::root::sdk_root(),
+        package.runner,
+        "login",
+        &[],
+        None,
+    )
+    .unwrap();
+    let main = String::from_utf8_lossy(&files.files["src/main.rs"]);
+    assert!(main.contains("login_item::package("));
+    let schema: exact_module_schema::ModuleSchema =
+        serde_json::from_slice(&files.files["src/login_item/schema.json"]).unwrap();
+    assert_eq!(schema.streams.len(), 1);
+    assert_eq!(schema.operations.len(), 2);
+    assert!(schema
+        .operations
+        .iter()
+        .all(|op| op.requires_user_activation && !op.requires_foreground));
+    assert!(manifest.contains("login-item"));
+}
+
+fn screenshot_program(read: &str) -> super::super::Package {
+    let app = tempfile::tempdir().unwrap();
+    let root = app.path();
+    for (name, text) in exact_module_schema::local::install::files("screenshots").unwrap() {
+        let file = root.join("modules/screenshots").join(name);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, text).unwrap();
+    }
+    let page = include_str!("../../../../../docs/site/pages/platforms/windows.md")
+        .split("```contract\n")
+        .find(|block| block.starts_with("use saveScreenshot "))
+        .unwrap();
+    fs::write(root.join("app.contract"), page.split_once("```").unwrap().0).unwrap();
+    let manifest = serde_json::json!({
+        "app":{"id":"dev.exact.shot","name":"Shot"},
+        "packages":["local/screenshots"],
+        "grants":[read,"fs.write screenshots:/"]
+    });
+    fs::write(root.join("app.json"), manifest.to_string()).unwrap();
+    super::super::compile(root, true).unwrap()
+}
+
+#[test]
+fn screenshots_bind_the_read_grant_to_the_program() {
+    let first = screenshot_program("fs.read app:/data/shot.png");
+    let other = screenshot_program("fs.read app:/data/other.png");
+    assert_ne!(first.app.providers, other.app.providers);
+    let (stage, _) = first.modules.unwrap();
+    let api = String::from_utf8_lossy(&stage.files["src/provider0/api.rs"]);
+    assert!(api.contains("::copy_screenshot;"));
+    assert!(api.contains(r#"const READS: &str = "fs.read app:/data/shot.png";"#));
+}
+
+#[test]
+#[ignore = "builds the installed provider with Windows Cargo"]
+fn installed_screenshots_save_to_a_redirected_folder() {
+    let package = screenshot_program("fs.read app:/data/shot.png");
+    let (stage, _) = package.modules.unwrap();
+    let source = contract::root::checkout();
+    let (files, manifest) =
+        super::program((&stage, false), &source, package.runner, "shot", &[], None).unwrap();
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    for file in ["Cargo.lock", "rust-toolchain.toml"] {
+        fs::copy(source.join(file), dir.join(file)).unwrap();
+    }
+    fs::write(dir.join("Cargo.toml"), manifest).unwrap();
+    for (name, bytes) in files.files {
+        let file = dir.join(name);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, bytes).unwrap();
+    }
+    let png =
+        fs::read(source.join("modules/packages/clipboard/tests/image/assets/badge.png")).unwrap();
+    fs::write(dir.join("shot.png"), &png).unwrap();
+    let implementation = dir.join("src/provider0/implementation.rs");
+    let mut code = fs::read_to_string(&implementation).unwrap();
+    code.push_str(
+        r#"
+#[test]
+fn redirected_save() {
+    let app = std::env::current_dir().unwrap();
+    let folder = app.join("redirected");
+    std::fs::create_dir(&folder).unwrap();
+    let run = || save(&app, SaveScreenshotArgs {
+        path: "app:/data/shot.png".into(),
+        destination: "screenshots:/Shot.png".into(),
+    }, || Ok(folder.clone())).unwrap();
+    assert_eq!(run(), "saved");
+    std::fs::write(app.join("shot.png"), b"second").unwrap();
+    assert_eq!(run(), "exists");
+}
+"#,
+    );
+    fs::write(implementation, code).unwrap();
+    let mut cargo = std::process::Command::new(env!("CARGO"));
+    cargo.current_dir(dir);
+    if cfg!(windows) {
+        cargo.args([
+            "test",
+            "--offline",
+            "--",
+            "--exact",
+            "provider0::implementation::redirected_save",
+        ]);
+    } else {
+        cargo.args([
+            "check",
+            "--tests",
+            "--offline",
+            "--target",
+            "x86_64-pc-windows-msvc",
+        ]);
+    }
+    assert!(cargo.status().unwrap().success());
+    if cfg!(windows) {
+        assert_eq!(fs::read(dir.join("redirected/Shot.png")).unwrap(), png);
+    }
 }

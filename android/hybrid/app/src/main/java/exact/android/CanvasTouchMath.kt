@@ -607,10 +607,11 @@ internal fun VelocityTracker?.scrollVelocity(owner: Int, index: Int, across: Boo
 
 @Suppress("NOTHING_TO_INLINE")
 internal inline fun SceneState.scrollStart(node: SceneNode, across: Boolean): Float =
-    if (LIST_PLACEMENT && !across) placements.gestureMinY(node) else 0f
+    if (LIST_PLACEMENT && across == node.placesAcross) placements.gestureMin(node) else 0f
 
 internal fun SceneState.scrollLimit(node: SceneNode, across: Boolean): Float =
-    if (across) node.maxScrollX else if (LIST_PLACEMENT) placements.gestureMaxY(node) else node.maxScrollY
+    if (LIST_PLACEMENT && across == node.placesAcross) placements.gestureMax(node)
+    else if (across) node.maxScrollX else node.maxScrollY
 
 internal fun OverScroller.releaseScroll(
     scene: SceneState, node: SceneNode, across: Boolean, velocity: Float, minVelocity: Int, density: Float,
@@ -624,11 +625,12 @@ internal fun OverScroller.releaseScroll(
     if (!SCROLL_SNAP) node.glideX = 0f
     var moves = false
     if (coast) {
+        val start = (minimum * density).roundToInt()
         val limit = (maximum * density).roundToInt()
         if (across) {
-            fling(x, y, velocity.roundToInt(), 0, 0, limit, y, y)
+            fling(x, y, velocity.roundToInt(), 0, start, limit, y, y)
         } else {
-            fling(x, y, 0, velocity.roundToInt(), x, x, (minimum * density).roundToInt(), limit)
+            fling(x, y, 0, velocity.roundToInt(), x, x, start, limit)
         }
         // A fling against an edge ends where it starts.
         moves = if (across) finalX != x else finalY != y
@@ -679,7 +681,7 @@ internal class CanvasScrollReports(
     fun moved(node: SceneNode): Boolean {
         if (SNAP_CHANGES) snaps?.moved(node)
         return node.reportsScrollEnd &&
-            !(LIST_PLACEMENT && !node.reportsScrollX && scene.placements.owns(node)) &&
+            !(LIST_PLACEMENT && (LIST_STRIP || !node.reportsScrollX) && scene.placements.owns(node)) &&
             moved.none { it.matches(node) } && moved.add(ScrollOwner(node))
     }
 
@@ -765,7 +767,7 @@ internal class CanvasScrollReports(
     }
 
     fun offer(node: SceneNode, force: Boolean) {
-        if (LIST_PLACEMENT && !node.reportsScrollX && scene.placements.move(scene, node, force)) return
+        if (LIST_PLACEMENT && (LIST_STRIP || !node.reportsScrollX) && scene.placements.move(scene, node, force)) return
         val offset = node.reportOffset
         if (isUnboundedQuiet(node.quietLo, node.quietHi)) {
             discardDeferred(node.id)

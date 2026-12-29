@@ -42,19 +42,21 @@ fn run_with_probe_and_options(
     script: Option<&str>,
     more: &[&str],
 ) -> serde_json::Value {
+    run_probe(Command::new(exec).args(more), probe_path, script)
+}
+
+fn run_probe(cmd: &mut Command, probe_path: &Path, script: Option<&str>) -> serde_json::Value {
     let _ = fs::remove_file(probe_path);
-    let mut cmd = Command::new(exec);
     cmd.args([
         "--exact-background",
         "--exact-probe",
         probe_path.to_str().unwrap(),
         "--exact-exit-after-probe",
     ]);
-    cmd.args(more);
     if let Some(s) = script {
         cmd.args(["--exact-script", s]);
     }
-    let status = run_probe_command(exec, &mut cmd);
+    let status = run_probe_command(&PathBuf::from(cmd.get_program()), cmd);
     let text = fs::read_to_string(probe_path)
         .unwrap_or_else(|e| panic!("read probe {}: {e}", probe_path.display()));
     let probe: serde_json::Value = serde_json::from_str(&text).unwrap();
@@ -536,7 +538,7 @@ fn build_window_fixture(
         links = root.join("Links.swift");
         fs::write(&links, source.replace(right, wrong)).unwrap();
     }
-    if name == "TextExport" {
+    if matches!(name, "TextExport" | "ReaderSelection") {
         links = export::isolated_panel(&links, &root);
     }
     if name == "ListSheetReturn" {
@@ -701,8 +703,12 @@ private let macSendSplitWidth = ";
     if selected.video_reports {
         compile.arg(ws.join("apple/video/VideoReports.swift"));
     }
+    if selected.video_start {
+        compile.arg(ws.join("apple/video/VideoStart.swift"));
+    }
     if selected.video {
         compile
+            .arg(ws.join("apple/video/VideoResolution.swift"))
             .arg(host.join("VideoView.swift"))
             .args(["-framework", "AVFoundation"]);
     }

@@ -865,7 +865,7 @@ impl Entitlements {
     pub fn watch_app(&self, manifest: &contract::Manifest) -> Self {
         Self {
             keychain_access_groups: Vec::new(),
-            ..self.extension(manifest, "watchkitapp", Vec::new())
+            ..self.extension(manifest, manifest.watch_bundle_id_suffix(), Vec::new())
         }
     }
 
@@ -1051,10 +1051,25 @@ pub fn render_privacy_manifest(
     grants: &[&str],
     host_required_apis: &[RequiredPrivacyApi],
 ) -> String {
+    render_host_privacy_manifest(grants, host_required_apis, false)
+}
+
+pub(crate) fn render_host_privacy_manifest(
+    grants: &[&str],
+    host_required_apis: &[RequiredPrivacyApi],
+    images: bool,
+) -> String {
     let mut merged: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
-    if grants
-        .iter()
-        .any(|g| g.starts_with("storage.") || g.starts_with("fs."))
+    if images {
+        merged
+            .entry("NSPrivacyAccessedAPICategorySystemBootTime".into())
+            .or_default()
+            .insert("35F9.1".into());
+    }
+    if images
+        || grants
+            .iter()
+            .any(|g| g.starts_with("storage.") || g.starts_with("fs."))
     {
         merged
             .entry("NSPrivacyAccessedAPICategoryFileTimestamp".into())
@@ -1140,7 +1155,7 @@ pub(crate) fn options_from_manifest(
     validate_plist_xml_string("CFBundleExecutable", executable_name).map_err(invalid_manifest)?;
     let host_minimum = sdk.as_ref().map(|s| s.minimum_os_version.as_str());
 
-    let category = strings(&manifest.json["categories"]).find_map(apple_category);
+    let category = application_category(manifest);
     let game_mode = ios["gameMode"]
         .as_bool()
         .unwrap_or_else(|| category.as_deref().is_some_and(|c| c.contains("games")));
@@ -1165,6 +1180,11 @@ fn parse_ver(s: &str) -> [u32; 3] {
         out[i] = part.parse().unwrap_or(0);
     }
     out
+}
+
+/// The first category that has an Apple application type.
+pub fn application_category(manifest: &contract::Manifest) -> Option<String> {
+    strings(&manifest.json["categories"]).find_map(apple_category)
 }
 
 fn apple_category(raw: &str) -> Option<String> {

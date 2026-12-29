@@ -385,9 +385,7 @@ export function coveringDescendantEdgeTests({
         cold,
         prepare: page => size(page, 900),
         check: async page => {
-          // Before activation, a page under a sheet shows no empty pane.
-          const shown = cold && path !== '/shelf' ? 2 : 3;
-          const panes = () => page.evaluate(`['[data-route-col="0"]', '[data-route-col="1"][data-route-list]', '[data-route-split-empty]'].slice(0, ${shown}).map(selector => {
+          const panes = () => page.evaluate(`['[data-route-col="0"]', '[data-route-col="1"][data-route-list]', '[data-route-split-empty]'].map(selector => {
             const pane = document.querySelector(selector);
             if (!pane) return null;
             const {x, width} = pane.getBoundingClientRect();
@@ -396,16 +394,16 @@ export function coveringDescendantEdgeTests({
           const folded = direction => page.evaluate(`document.documentElement.dir = '${direction}'`).then(() => page.evaluate(settle));
           // The first of three columns is hidden. With one list on the stack it takes the first side.
           const lists = pane => path === '/note' ? [pane, null] : [null, pane];
-          assert.deepEqual(await panes(), (path === '/note' ? [[0, 200], null, [200, 700]] : [[0, 200], [200, 200], [400, 500]]).slice(0, shown), path);
+          assert.deepEqual(await panes(), path === '/note' ? [[0, 200], null, [200, 700]] : [[0, 200], [200, 200], [400, 500]], path);
           // The two sides differ in width, so that a pane on the wrong side shows.
           await page.call('Emulation.setDeviceMetricsOverride', {
             width: 900, height: 480, deviceScaleFactor: 1, mobile: true,
             displayFeature: {orientation: 'vertical', offset: 400, maskLength: 20},
           });
           await folded('ltr');
-          assert.deepEqual(await panes(), [...lists([0, 400]), [420, 480]].slice(0, shown), `${path} folded`);
+          assert.deepEqual(await panes(), [...lists([0, 400]), [420, 480]], `${path} folded`);
           await folded('rtl');
-          assert.deepEqual(await panes(), [...lists([420, 480]), [0, 400]].slice(0, shown), `${path} folded, right to left`);
+          assert.deepEqual(await panes(), [...lists([420, 480]), [0, 400]], `${path} folded, right to left`);
         },
       });
     }, 180_000);

@@ -273,7 +273,8 @@ class Signing(Identity):
                 with self.assertRaisesRegex(dev.Refusal, key):
                     prepare(Entitlements={**allowed, key: denied})
         required = {}
-        for kind in ["Apple Development", "Developer ID Application"]:
+        for kind in ["Apple Development", "Developer ID Application",
+                     "Apple Distribution", "3rd Party Mac Developer Application"]:
             with self.subTest(kind=kind):
                 def certificate(field, *args, **kwargs):
                     result = private_tools(self.chain, field, *args, **kwargs)
@@ -295,6 +296,20 @@ class Signing(Identity):
                 with self.assertRaisesRegex(dev.Refusal, "certificate.OU"):
                     prepare(certificate, TeamIdentifier=[PREFIX],
                             Entitlements={**allowed, dev.TEAM: PREFIX})
+                required = {"com.apple.security." + key: True for key in
+                            ["app-sandbox", "network.client", "network.server",
+                             "files.user-selected.read-write"]}
+                with self.assertRaisesRegex(dev.Refusal, "store profile"):
+                    prepare(certificate)
+                with patch.dict(profile):
+                    del profile["ProvisionedDevices"]
+                    if kind in ("Apple Development", "Developer ID Application"):
+                        with self.assertRaisesRegex(dev.Refusal, "certificate.CN"):
+                            prepare(certificate)
+                    else:
+                        prepare(certificate)
+                        embedded.unlink()
+                required = {}
         required = {SIGN_IN: ["Default"], dev.APP_GROUPS: [TEAM + ".notes"],
                     "com.apple.security.device.camera": True,
                     "com.apple.security.device.audio-input": True}

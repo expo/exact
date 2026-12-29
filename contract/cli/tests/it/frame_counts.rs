@@ -17,21 +17,11 @@ fn check(source: &str, host: &str) -> Result<(), Vec<contract::CompileError>> {
 }
 
 #[test]
-fn only_android_admits_an_app_that_reads_its_counts() {
-    check(APP, "android").unwrap();
+fn every_app_host_admits_a_frame_reader() {
     let saved = contract::compile(APP).unwrap();
-    for host in ["ios", "macos", "web", "linux", "windows"] {
-        let errors = check(APP, host).unwrap_err();
-        let [error] = &errors[..] else {
-            panic!("{host}: {errors:?}")
-        };
-        assert_eq!((error.id.as_str(), error.span.line), ("frame-counts", 3));
-        assert!(
-            error.message.contains(&format!("not on {host}.")),
-            "{error}"
-        );
-        let errors = contract::check_plan_target(&saved, host, None, Path::new("app.contract"));
-        assert_eq!(errors.unwrap_err()[0].message, error.message);
+    for host in ["android", "ios", "macos", "web", "linux", "windows"] {
+        check(APP, host).unwrap();
+        contract::check_plan_target(&saved, host, None, Path::new("app.contract")).unwrap();
     }
 }
 

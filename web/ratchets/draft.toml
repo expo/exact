@@ -11,7 +11,9 @@
 # A restored page asks last whether it was hidden, so a refused start cannot throw (+2 Brotli, script +18).
 # A page with two buttons checks that a held press ends on the button it began on (LLP 1172.011 E6):
 # document and script +303 raw, +102 / +97 Brotli.
-raw = 9041
-brotli = 2865
-script = 7958
-script_brotli = 2554
+# An edit after no composition reads the field's value once less: document and script +16 raw,
+# +3 / +13 Brotli.
+raw = 9057
+brotli = 2868
+script = 7974
+script_brotli = 2567

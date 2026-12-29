@@ -35,7 +35,7 @@ pub struct Presentation {
     pub selection: Option<bool>,
     /// Low two bits select auto, none, pan-x or pan-y. Bits 2 and 3
     /// request incremental pan deltas and the matching release velocity.
-    /// On Android, bits 8 and 9 turn those four into any set of directions ([`pan_policy`]).
+    /// Bits 8 and 9 turn those four into any set of directions ([`pan_policy`]).
     pub touch: u32,
     /// Bits 0..3 select scale, opacity, translate and height respectively.
     /// Bit 5 binds translation to a scale pivot instead of a separate transition.
@@ -400,11 +400,9 @@ impl Presentation {
                 self.touch = match text {
                     "auto" => 0,
                     "none" => 1,
-                    "pan-x" => 2,
-                    "pan-y" => 3,
-                    // Pans take the bits in between.
                     "manipulation" => 32,
-                    _ => return None,
+                    _ if text.ends_with("pinch-zoom") => return None,
+                    _ => pan_policy(open_pans(text)?),
                 }
             }
             StyleId::CornerShape => {
@@ -844,8 +842,11 @@ pub fn resolve_for(plan: &Plan, parse: Option<StyleLink>, host: AdmissionHost) -
             } else if !resolves_policy(&b) {
                 continue;
             } else if b.kind == BindingKind::Style {
-                row.style(plan, &b, parse);
-                if ANDROID && canvas && b.is_style(StyleId::TouchAction) {
+                if row.style(plan, &b, parse).is_none()
+                    && ANDROID
+                    && canvas
+                    && b.is_style(StyleId::TouchAction)
+                {
                     if let Some(open) = b.direct_text(plan).and_then(open_pans) {
                         // Bit 5 tells `pinch-zoom` from `none` for a `scroll` that zooms.
                         row.touch = pan_policy(open) | u32::from(open == 0) << 5;
@@ -924,17 +925,37 @@ pub fn resolve_for(plan: &Plan, parse: Option<StyleLink>, host: AdmissionHost) -
     rows.into_iter().collect()
 }
 
+// The list presenter carries the pivot even when the resting list is identity.
+// Every choice must select it, or the scale correction could replace a translation.
+fn list_pivot(plan: &Plan, node: &NodesRow) -> bool {
+    node_bindings(plan, node).any(|b| {
+        b.is_style(StyleId::Transform)
+            || (b.is_style(StyleId::Animation) || b.is_style(StyleId::ExitAnimation))
+                && crate::binding_closed_values(plan, &b, |v| {
+                    let animations = crate::paint::named_animations(plan, v.as_str()?.trim())?;
+                    animations
+                        .0
+                        .iter()
+                        .any(|a| a.keyframes.transforms().next().is_some())
+                        .then_some(())
+                })
+                .is_some()
+    })
+}
+
 /// A scale uses the translation channel to keep its pivot still. A separately
 /// authored translation or gesture must retain its own timing and position.
 pub fn scale_origin(plan: &Plan, node: &NodesRow, b: &BindingsRow) -> bool {
     b.is_style(StyleId::TransformOrigin)
         && crate::direct(&plan.code_at(b.expr), Opcode::Str).is_some()
         && !may_have_gesture(plan, node)
-        && !node_bindings(plan, node).any(|b| {
-            rotates(&b)
-                || b.is_style(StyleId::LayoutTransition)
-                || (b.kind == BindingKind::Style && crate::paint::translate_kind(b.id).is_some())
-        })
+        && (list_pivot(plan, node)
+            || !node_bindings(plan, node).any(|b| {
+                rotates(&b)
+                    || b.is_style(StyleId::LayoutTransition)
+                    || (b.kind == BindingKind::Style
+                        && crate::paint::translate_kind(b.id).is_some())
+            }))
 }
 
 pub fn has_gesture(plan: &Plan, node: &NodesRow) -> bool {
@@ -1386,9 +1407,8 @@ fn pan_start_leaves_room_for_the_directions_of_touch_action() {
             false,
         );
         assert_eq!(start & 0x3ff, 1 << 6, "{px}");
-        // Apple hosts read the length from bit 8 and Android from bit 10.
-        assert_eq!((start >> 8) << 7, (start >> 10) << 9);
-        let read = f32::from_bits((start >> 8) << 7);
+        let touch = start | pan_policy(open_pans("pan-left pan-up").unwrap());
+        let read = f32::from_bits((touch >> 10) << 9);
         assert!((read - px).abs() <= px / 32768., "{px} became {read}");
     }
 }

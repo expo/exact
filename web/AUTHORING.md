@@ -46,7 +46,9 @@ component App:
 
 Run `exact check web app.contract --jobs 2` to check the release and development pages with at most two threads working at once. The caller counts when it works and waits while workers project routes. Use `--jobs 1` to run one job at a time. The checker uses at most eight available threads even if you request more.
 
-Run `exact --static-web build . --out dist` beside `app.json` and `app.contract`. `dist` must not exist before the first build. After the build succeeds, open `dist/index.html`. Run the same command again after an edit to replace `dist`. Do not add, change or remove files there, or the build can refuse. While you edit, `exact dev web` serves a development build on loopback HTTP, opens it in your browser and rebuilds after each saved change. To open it from another device on a trusted private IPv4 network, run `exact dev web --lan` and replace `127.0.0.1` in the printed URL with this computer's LAN IPv4 address. [Some features need HTTPS](#serve-and-deploy) there.
+Run `exact --static-web build . --out dist` beside `app.json` and `app.contract`. `dist` must not exist before the first build. After the build succeeds, open `dist/index.html`. Run the same command again after an edit to replace `dist`. Do not add, change or remove files there, or the build can refuse.
+
+While you edit, `exact dev web` serves a development build on loopback HTTP, opens it in your browser and rebuilds after each saved change. To open it from another device on a trusted private IPv4 network, run `exact dev web --lan` and open the printed LAN address with this computer's LAN IPv4 address in place of the placeholder. [Some features need HTTPS](#serve-and-deploy) there. If a reverse proxy serves the preview at another address, set [`EXACT_DEV_PUBLIC_URL`](REFERENCE.md#preview-through-a-reverse-proxy) to the address that the command should print and open.
 
 ## Add pages
 
@@ -124,7 +126,7 @@ component App:
 
 ## Elements and styles
 
-The [element and style reference](ELEMENTS-AND-STYLES.md) lists the HTML and CSS for each Contract spelling. It has examples of [text, dates, images and lists](ELEMENTS-AND-STYLES.md#text-dates-images-and-lists), [form controls](ELEMENTS-AND-STYLES.md#form-controls), and [themes and animation](ELEMENTS-AND-STYLES.md#themes-and-animation). Some properties, values and interactions have further limits. Omit unsupported CSS such as `text-underline-offset`. For build errors, see the [refusal codes](REFERENCE.md#refusals).
+The [element and style reference](ELEMENTS-AND-STYLES.md) lists the HTML and CSS for each Contract spelling. It has examples of [text, dates, images and lists](ELEMENTS-AND-STYLES.md#text-dates-images-and-lists), [form controls](ELEMENTS-AND-STYLES.md#form-controls), and [themes and animation](ELEMENTS-AND-STYLES.md#themes-and-animation). Some properties, values and interactions have further limits. Omit unsupported CSS such as `float`. For build errors, see the [refusal codes](REFERENCE.md#refusals).
 
 ### Publish gestures
 
@@ -156,7 +158,7 @@ Put the game’s built directory inside the app and declare the name used by the
 
 - **Subpath hosting (`url_prefix`).** If you serve the publication under `/games/vfx/`, set `"url_prefix": "/games/vfx"` beside `dir`. The canvas loads its module and readiness file from `/games/vfx/worlds/` even on nested routes while the output directory still contains `worlds/`. Omit the prefix for origin-root hosting. Use a leading slash and ASCII segments (`a-z`, `A-Z`, `0-9`, `-`, `_`, `.`, `~`); a trailing slash is optional, while empty segments, `.` and `..` are invalid.
 - **Waiting for a build (`wait_for_bundle`).** To open an editor during a game build, add `"wait_for_bundle": true` beside `dir` and put the declared `bridge.json` there first. When the game finishes, republish to a fresh directory at the same origin (deploying content-addressed files before `worlds/ready/`): an open editor picks up the bundle without a reload unless the manifest’s input shapes or file list changed.
-- **Content policy.** When the build records policies for the app’s pages, for example because `app.json` has `host.web.csp`, a game that lists `worker.mjs` in `bridge.json` adds `worker-src 'self'` to each of them. An app that starts no worker keeps `worker-src 'none'`. `web/serve/static-publication.mjs` then answers 404 for an HTML page inside the game’s bundle, because it has no policy.
+- **Content policy.** When the build records policies for the app’s pages, for example because `app.json` has `host.web.csp`, a game that lists `worker.mjs` in `bridge.json` adds `worker-src 'self'` to each of them. An app that starts no worker keeps `worker-src 'none'`. A game with sound also lists `mixer.wasm`. The page itself compiles that file, so the game adds `'wasm-unsafe-eval'` to `script-src`. On a site with recorded policies, `web/serve/static-publication.mjs` answers 404 for an HTML page inside the game’s bundle, because it has no policy.
 - **Whole-game pages.** A whole-game page may combine `devices: true` and `embed` in `page.mjs` so the game gets device bindings while Contract keeps its shortcuts and HUD. In a development build, listen for the bubbling `exactgameframe` event on the canvas to read `event.detail`.
 
 ```contract

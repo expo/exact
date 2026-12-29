@@ -96,14 +96,15 @@ fn middle_ellipsis_refusals(
     target: &str,
     map: Option<&SourceMap>,
 ) -> Vec<CompileError> {
-    use exact_core_plan::{cuts_middle, leaf_test, node_bindings, plain_line, Mounts};
+    use exact_core_plan::{leaf_test, node_bindings, plain_line, Mounts};
     let draws = matches!(target, "ios" | "macos" | "android" | "linux");
     let leaf = leaf_test(plan);
+    let cuts_middle = exact_core_plan::cuts_middle(plan);
     let mut cache = Default::default();
     let mounts: Mounts = Mounts::new(plan, &mut cache);
     let mut errors = Vec::new();
     for (index, node) in plan.nodes.iter().enumerate() {
-        let asks = node_bindings(plan, &node).any(|b| cuts_middle(plan, &b));
+        let asks = node_bindings(plan, &node).any(&cuts_middle);
         if !asks || draws && plain_line(&mounts, NodesId(index as u32), &leaf) {
             continue;
         }
@@ -132,8 +133,9 @@ fn middle_ellipsis_refusals(
 /// around its radius, but a browser has no such value, and a terminal draws no arc. The room between
 /// the lines of a font is the paragraph's own setting on Apple's platforms and Android.
 fn value_refusals(plan: &Plan, target: &str, map: Option<&SourceMap>) -> Vec<CompileError> {
-    use exact_core_plan::{gaps_lines, node_bindings, BindingKey};
+    use exact_core_plan::{node_bindings, BindingKey};
     let follows_box = exact_core_plan::follows_box_test(plan);
+    let gaps_lines = exact_core_plan::gaps_lines(plan);
     let intervals = matches!(target, "ios" | "macos" | "android");
     let corners = matches!(target, "web" | "terminal");
     let lines = !matches!(target, "ios" | "macos" | "android" | "windows" | "terminal");
@@ -145,7 +147,7 @@ fn value_refusals(plan: &Plan, target: &str, map: Option<&SourceMap>) -> Vec<Com
             if corners && follows_box(&b) {
                 return Some((b, crate::terminal::no_concentric_corner(target)));
             }
-            (lines && gaps_lines(plan, &b)).then(|| (b, crate::terminal::no_line_gap(target)))
+            (lines && gaps_lines(b)).then(|| (b, crate::terminal::no_line_gap(target)))
         })?;
         let source = map.and_then(|m| {
             m.binding_source(index, value.kind, value.id)
@@ -586,7 +588,7 @@ fn check_node_features(
         errors.push(error);
     }
     errors.extend(value_refusals(plan, target, map));
-    errors.extend(group_drop_refusals(plan, target, map));
+    errors.extend(reorder_refusals(plan, target, map));
     errors.extend(status_place_refusals(plan, target, map));
     errors.extend(drag_refusals(plan, target, map));
     if target != "macos" {
@@ -696,20 +698,35 @@ fn route_result_refusal(
     }.into())
 }
 
-/// Only the lists of iOS and macOS lift their selected rows together.
-fn group_drop_refusals(plan: &Plan, target: &str, map: Option<&SourceMap>) -> Vec<CompileError> {
+/// Only iOS and macOS move clips in a strip or lift selected rows together.
+pub(crate) fn reorder_refusals(
+    plan: &Plan,
+    target: &str,
+    map: Option<&SourceMap>,
+) -> Vec<CompileError> {
     let refusal = |(index, node): (usize, exact_plan::NodesRow)| {
         let drops = |id: &_| plan.handler(*id).event == exact_plan::EventKind::Reorderdrop;
         let id = node.handlers.iter().find(drops)?;
-        if !exact_core_plan::lists::drops_several(plan, &node) {
+        let list = NodesId(index as u32);
+        let site = exact_core_plan::AdmissionSite::Handler(list, id);
+        let source = map.and_then(|m| m.admission_source(plan, site));
+        let span = source.map_or(Span::default(), |(_, span)| span);
+        use exact_core_plan::{node_bindings, BindingKey};
+        if exact_core_plan::lists::enabled(plan, list)
+            && node_bindings(plan, &node)
+                .any(|b| b.is_style(StyleId::Display) && b.direct_text(plan) == Some("flex"))
+        {
+            return Some(
+                contract_lower::strip_reorder_refusal(&format!("`{target}`"), span).into(),
+            );
+        }
+        if target == "preview" || !exact_core_plan::lists::drops_several(plan, &node) {
             return None;
         }
         let name = plan.str(plan.action(plan.handler(id).action).name);
-        let site = exact_core_plan::AdmissionSite::Handler(NodesId(index as u32), id);
-        let source = map.and_then(|m| m.admission_source(plan, site));
         let refusal = contract_lower::LowerError {
             id: "lower-handler-type",
-            span: source.map_or(Span::default(), |(_, span)| span),
+            span,
             message: format!("`{target}` moves one row at a time, so `reorderdrop={name}` cannot take `string[]`. Take the key of the row, `action {name}(key: string, before: string?)`, or target iOS or macOS."),
         };
         Some(refusal.into())
@@ -764,9 +781,9 @@ fn transform_list_error(target: &str, function: Option<&str>, span: Span) -> Opt
         Some(name) => format!("`{name}()` in `transform`"),
         None => "this `transform` list".into(),
     };
-    (!matches!(target, "web" | "linux")).then(|| contract_lower::LowerError {
+    (!matches!(target, "web" | "linux" | "ios" | "macos")).then(|| contract_lower::LowerError {
         id: "lower-attr-tag",
-        message: format!("{drawn} is not drawn on `{target}`, only on the web and Linux. For `{target}`, use the `translate`, `rotate` and `scale` properties, which `transition` and `keyframes` take by name."),
+        message: format!("{drawn} is not drawn on `{target}`, only on the web, iOS, macOS and Linux. For `{target}`, use the `translate`, `rotate` and `scale` properties, which `transition` and `keyframes` take by name."),
         span,
     }.into())
 }

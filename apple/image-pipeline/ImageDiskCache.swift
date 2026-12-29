@@ -158,7 +158,12 @@ final class ImageDiskCache: @unchecked Sendable {
 
   private func readEntry(_ url: URL) -> CachedEntry? {
     let file = entryURL(for: url.absoluteString)
-    guard let raw = try? Data(contentsOf: file),
+    // A picture can keep its encoded bytes for as long as it is shown. Mapped, they are pages of the
+    // file, which the system can read again, and not the app's own memory. That is safe because an
+    // entry never changes (a newer one takes its name), and a mapping outlives the name.
+    // `mappedIfSafe` reads a file that iOS closes while the device is locked, and one on a volume
+    // that can go away.
+    guard let raw = try? Data(contentsOf: file, options: .mappedIfSafe),
       let entry = Self.decodeExic(raw),
       entry.meta.url == url.absoluteString
     else { return nil }
@@ -203,6 +208,14 @@ final class ImageDiskCache: @unchecked Sendable {
         url: url.absoluteString, headers: headers, byteLen: data.count, nowWallMs: nowWallMs)
     else { return }
     enqueueWrite(meta, data)
+  }
+
+  /// Stores a picture and gives its bytes as the entry's pages, or `data` when it was not stored.
+  /// It waits for the write, so it is not for the main thread.
+  func keep(_ url: URL, response: HTTPURLResponse?, data: Data) -> Data {
+    store(url, response: response, data: data)
+    guard let entry = lookup(url), entry.data == data else { return data }
+    return entry.data
   }
 
   private func enqueueWrite(_ meta: EntryMeta, _ data: Data) {
@@ -515,11 +528,12 @@ final class ImageDiskCache: @unchecked Sendable {
   ) throws -> LoadedImage? {
     func decode(_ source: CGImageSource?, scale: CGFloat = 1) throws -> LoadedImage {
       let whole = thumbnail.bucket == ImagePixels.whole.width
+      let file = whole ? ImagePixels.undecoded(source) : nil
       let (cg, size) =
-        try (whole ? ImagePixels.undecoded(source) : nil)
+        try file.map { ($0.image, $0.size) }
         ?? ImagePixels.decode(source, limit: thumbnail.limit)
       let natural = CGSize(width: size.width / scale, height: size.height / scale)
-      return LoadedImage(cg, natural: natural, mode: .automatic)
+      return LoadedImage(cg, natural: natural, mode: .automatic, bytes: file?.bytes)
     }
     if let picture { return try decode(ImagePixels.source(picture)) }
     if appFile {
@@ -551,7 +565,12 @@ final class ImageDiskCache: @unchecked Sendable {
   static func decodeRemote(_ data: Data, pixels: CGSize, fit: UInt32, scale: CGFloat) throws
     -> LoadedImage
   {
-    let (cg, natural) = try ImagePixels.decode(ImagePixels.source(data), pixels: pixels, fit: fit)
+    let source = ImagePixels.source(data)
+    if pixels == ImagePixels.whole, let file = ImagePixels.undecoded(source) {
+      return LoadedImage(
+        file.image, natural: file.size, mode: .alwaysOriginal, bytes: file.bytes)
+    }
+    let (cg, natural) = try ImagePixels.decode(source, pixels: pixels, fit: fit)
     if fit == 4, pixels != ImagePixels.whole {
       let safeScale = (scale.isFinite && scale > 0) ? scale : 1.0
       let boxW = max(1, pixels.width.isFinite ? pixels.width : 1)

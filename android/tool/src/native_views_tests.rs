@@ -238,9 +238,147 @@ component App:
 mod manifest_tests;
 #[path = "native_views/protocol_tests.rs"]
 mod protocol;
+mod view_reach_tests;
 
 #[test]
-fn account_plan_stages_a_browser_session_and_rejects_missing_userinfo() {
+fn android_bearer_skips_launch_even_without_an_account_gate() {
+    let app = include_str!("../../hybrid/tests/fixtures/account/app.json");
+    let source = r#"type Account = { state: string }
+source profile() -> string:
+  url "https://example.org/me"
+  header "Authorization" "Bearer {secret:auth.access_token}"
+source news() -> string:
+  url "https://example.org/news"
+component App:
+  resource account = exactAccount() as shape Account
+  resource me = profile() as shape string
+  resource headline = news() as shape string
+  view:
+    text (account.state + me + headline)
+"#;
+    let (dir, _, _) = compile_app(app, source);
+    let root = dir.path().join("app");
+    let plan = android_plan(&root);
+    let bytes = plan.encode();
+    let launch = exact_loader::exls::encode_for_plan(&bytes).unwrap();
+    let rows = exact_loader::exls::decode(&launch, Some(&bytes), false)
+        .unwrap()
+        .pre_url_rows;
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].url, "https://example.org/news");
+    assert!(!rows[0]
+        .headers
+        .iter()
+        .any(|(_, value)| value.contains("{secret:")));
+    assert!(exact_plan::launch_set::LaunchSet::<String>::derive(&plan)
+        .refused
+        .iter()
+        .any(|(name, why, _)| name == "me" && *why == "names a secret"));
+}
+
+#[test]
+fn android_bearer_hosts_must_work_on_the_phone() {
+    let app = include_str!("../../hybrid/tests/fixtures/account/app.json");
+    let source = include_str!("../../hybrid/tests/fixtures/account/app.contract");
+    let (dir, _, _) = compile_app(app, source);
+    let root = dir.path().join("app");
+    let path = root.join("app.contract");
+    for (host, api, allowed) in [
+        ("xn--bcher-kva.example", "xn--bcher-kva.example:443", true),
+        ("[2001:db8::1]", "[2001:DB8::1]", true),
+        ("127.0.0.1:8080", "127.0.0.1:8080", true),
+        ("bücher.example", "xn--bcher-kva.example", false),
+        ("xn--bcher-kva.example", "bücher.example", false),
+        ("[2001:db8::1]", "[2001:0db8:0:0:0:0:0:1]", false),
+        ("api_example.org", "api_example.org", false),
+        ("example.org", "%65xample.org", false),
+        ("a.123b", "a.123b", false),
+    ] {
+        std::fs::write(root.join("app.json"), app.replace("example.org", host)).unwrap();
+        std::fs::write(&path, source.replace("example.org", api)).unwrap();
+        let result = contract::compile_path_for_build(&path, Default::default(), Some("android"))
+            .unwrap()
+            .compiled
+            .0;
+        if allowed {
+            result.unwrap();
+        } else {
+            assert!(
+                result.is_err_and(|errors| errors.iter().any(|e| e.id == "target-secret-header")),
+                "{host} -> {api}"
+            );
+        }
+    }
+}
+
+#[test]
+fn android_bearer_requires_the_declared_origin_and_header() {
+    let app = include_str!("../../hybrid/tests/fixtures/account/app.json");
+    let source = include_str!("../../hybrid/tests/fixtures/account/app.contract");
+    let (dir, _, _) = compile_app(app, source);
+    let root = dir.path().join("app");
+    android_plan(&root);
+    let path = root.join("app.contract");
+    for (from, to) in [
+        ("example.org/me", "example.org:444/me"),
+        ("example.org/me", "example.org.other.test/me"),
+        ("Authorization", "X-Other"),
+        ("Bearer ", "Basic "),
+    ] {
+        std::fs::write(&path, source.replace(from, to)).unwrap();
+        let errors = contract::compile_path_for_build(&path, Default::default(), Some("android"))
+            .unwrap()
+            .compiled
+            .0
+            .err()
+            .expect("refuse the header");
+        assert!(
+            errors.iter().any(|e| e.id == "target-secret-header"),
+            "{errors:?}"
+        );
+    }
+}
+
+#[test]
+fn android_bearer_refuses_a_source_shared_with_a_stream() {
+    let app = include_str!("../../hybrid/tests/fixtures/account/app.json").replacen(
+        '{',
+        r#"{"event_streams":{"event":{"on_event":"record"}},"#,
+        1,
+    );
+    let source = r#"
+type Account = { subject: string, state: string }
+source changes(reader: string) -> string:
+  url "https://example.org/{reader}"
+  header "Authorization" "Bearer {secret:auth.access_token}"
+component App:
+  resource account = exactAccount() as shape Account
+  resource event = changes(account.subject) when account.state == "signed-in" as shape string else empty()
+  resource current = changes("today") as shape string
+  state last = ""
+  action record:
+    last = event
+  view:
+    text (last + current)
+"#;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("app.contract");
+    std::fs::write(dir.path().join("app.json"), app).unwrap();
+    std::fs::write(&path, source).unwrap();
+    let errors = contract::compile_path_for_build(&path, Default::default(), Some("android"))
+        .unwrap()
+        .compiled
+        .0
+        .err()
+        .expect("refuse the shared header");
+    assert!(
+        errors.iter().any(|e| e.id == "target-secret-header"),
+        "{errors:?}"
+    );
+}
+
+#[test]
+fn account_plan_stages_a_browser_session_and_checks_the_provider() {
     let app = include_str!("../../hybrid/tests/fixtures/account/app.json");
     let source = include_str!("../../hybrid/tests/fixtures/account/app.contract");
     let (dir, plan, _) = compile_app(app, source);
@@ -265,6 +403,16 @@ fn account_plan_stages_a_browser_session_and_rejects_missing_userinfo() {
     assert!(calls_kept.contains(subject), "{calls_kept}");
     let provider = std::fs::read_to_string(out.join("Account.kt")).unwrap();
     assert!(provider.contains("invalid_userinfo") && provider.contains("userinfo_unavailable"));
+    std::fs::write(
+        root.join("app.json"),
+        app.replace("https://example.org/books", "http://127.0.0.1:8080/api"),
+    )
+    .unwrap();
+    let error = stage_android_native_views(&plan, &root, &dir.path().join("loopback")).unwrap_err();
+    assert!(
+        error.contains("auth.resource") && error.contains("HTTPS"),
+        "{error}"
+    );
     let mut missing: serde_json::Value = serde_json::from_str(app).unwrap();
     missing["auth"]
         .as_object_mut()
@@ -1040,14 +1188,42 @@ fn the_account_of_an_app_with_restore_states_compiles() {
     let (dir, plan, _) = compile_app(app, &source);
     let staged = dir.path().join("staged");
     stage_android_native_views(&plan, &dir.path().join("app"), &staged).unwrap();
-    let jdk = tools::Jdk::resolve(&["java"]);
-    let compiled = compile_generated_calls(&jdk, &staged, &[activity_types(dir.path())])
-        .output()
-        .unwrap();
-    assert!(
-        compiled.status.success(),
-        "{}",
-        tools::diagnostic(&compiled.stderr)
+    let test = dir.path().join("Authorization.kt");
+    std::fs::write(
+        &test,
+        r#"package exact.android.app
+fun main() {
+    val entry = Class.forName("exact.android.app.GeneratedLocalCalls")
+        .getDeclaredConstructor().newInstance() as exact.android.ExactOperationEntry
+    val account = entry.javaClass.getDeclaredField("account").apply { isAccessible = true }.get(entry)
+    val field = Account::class.java.getDeclaredField("login").apply { isAccessible = true }
+    field.set(account, Login("reader", "test"))
+    val url = "https://example.org/me"
+    check(entry.authorization("auth.access_token", url) == "Bearer test")
+    check(entry.authorization("other", url) == null)
+    check(entry.authorization("auth.access_token", "https://other.example/me") == null)
+    val login = Login("reader", "test", 100)
+    val resource = "https://example.org/books"
+    check(login.authorization(resource, "https://EXAMPLE.org:443/me", 99) == "Bearer test")
+    check(login.authorization(resource, resource, 100) == null)
+    check(Login().authorization(resource, resource, 1) == null)
+    for (url in listOf("https://example.org:444/", "http://example.org/",
+        "https://example.org@other.test/", "https://example.org.other.test/", "invalid")) {
+        check(login.authorization(resource, url, 1) == null)
+    }
+}
+"#,
+    )
+    .unwrap();
+    run_staged(
+        &staged,
+        "exact.android.app.AuthorizationKt",
+        &[
+            activity_types(dir.path()),
+            test,
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../hybrid/tests/jvm/streams/SystemClock.kt"),
+        ],
     );
 }
 

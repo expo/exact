@@ -156,3 +156,55 @@ drivers! {
     (Rows, true, true) => driver_grid_rows_buttons_without_inline, driver_grid_rows_buttons_tier2;
     (Full, true, true) => driver_all_without_inline, driver_all_tier2;
 }
+
+#[test]
+fn fixed_reader_layout_edits() {
+    let mut driver = driver_block_without_inline();
+    let id = SlotId::initial(0);
+    let style = ComputedStyle::default();
+    let space = Some(Constraints::new(6400, 6400));
+    driver.begin();
+    driver
+        .mount(id, None, LayoutKind::Container, &style, "", space)
+        .unwrap();
+    if !cfg!(exact_grid_solver) {
+        let invalid = Err(CoreFault::InvalidPlan);
+        assert_eq!(driver.set_kind(id, LayoutKind::Table), invalid);
+        assert_eq!(driver.set_table_span(id, true, Some(2)), invalid);
+    }
+    let child = SlotId::initial(1);
+    let dialog = driver.mount(child, Some(id), LayoutKind::Dialog, &style, "", None);
+    let aside = driver.set_aside(id, true);
+    if OUT_OF_FLOW {
+        assert_eq!(dialog, Ok(true));
+        assert_eq!(aside, Ok(()));
+    } else {
+        let missing = CoreFault::LayoutRefused(LayoutRefusalKey::UnlinkedSolver);
+        assert_eq!(dialog, Err(missing));
+        assert_eq!(aside, Err(missing));
+    }
+    driver.set_aside(id, false).unwrap();
+}
+
+#[test]
+fn fixed_reader_positioned_child() {
+    for display in [Display::Block, Display::Flex] {
+        let mut tree = SimpleTree::default();
+        let mut parent = BoxStyle::default();
+        parent.display = display;
+        let root = tree.insert(None, parent);
+        let mut child = BoxStyle::default();
+        child.position = Position::Absolute;
+        tree.insert(Some(root), child);
+        let solvers = registry::<false, false>(Some(exact_layout_flex::general_flex_factory));
+        let mut job = LayoutReleases::default().into_job(1, 1, tree, solvers);
+        job.start(root, ConstraintSpace::default(), display.child_solver())
+            .unwrap();
+        let result = job.step(&mut Budget::new(u32::MAX));
+        match result {
+            Poll::Done(_) => assert!(OUT_OF_FLOW, "{display:?} accepted an absolute child"),
+            Poll::Refused(LayoutRefusal::UnlinkedSolver("position")) => assert!(!OUT_OF_FLOW),
+            other => panic!("{display:?}: {other:?}"),
+        }
+    }
+}

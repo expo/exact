@@ -935,3 +935,62 @@ fn the_future_of_a_turn_stays_within_a_small_block() {
     let size = core::mem::size_of_val(&*task);
     assert!(size <= 1032, "{size} bytes");
 }
+
+#[test]
+fn removing_a_baseline_reader_rechecks_nested_leaves_in_batches() {
+    let mut tree = SimpleTree::default();
+    let reader = tree.insert(
+        None,
+        BoxStyle {
+            display: Display::Flex,
+            align_items: AlignItems::Baseline,
+            ..BoxStyle::default()
+        },
+    );
+    let group = tree.insert(
+        Some(reader),
+        BoxStyle {
+            display: Display::Block,
+            ..BoxStyle::default()
+        },
+    );
+    let source = alloc::rc::Rc::new(LeafMetrics::fixed([Default::default(); 2]));
+    for _ in 0..257 {
+        let leaf = tree.insert(
+            Some(group),
+            BoxStyle {
+                display: Display::Block,
+                size: [LengthValue::Px(5.); 2],
+                ..BoxStyle::default()
+            },
+        );
+        tree.set_measured_leaf(leaf, tree.epoch(leaf), Some(source.clone()))
+            .unwrap();
+    }
+    let mut job = LayoutReleases::default().into_job(
+        1,
+        1,
+        tree,
+        SolverRegistry::new(|_, _| unreachable!("removal needs no solver")),
+    );
+    let original = job.state_text();
+    job.begin_txn();
+    job.txn_remove_begin(reader);
+    assert!(!job.txn_remove_step());
+    assert!(
+        job.tree.contains(reader),
+        "the walk yields before detaching"
+    );
+    loop {
+        let before = job.state.txn.dirty.len();
+        let done = job.txn_remove_step();
+        // The group becomes a root and up to 64 leaves lose their reader.
+        assert!(job.state.txn.dirty.len() - before <= 1 + 64);
+        if done {
+            break;
+        }
+    }
+    assert_eq!(job.state.txn.dirty.len(), 258);
+    while job.rollback_txn(&mut Budget::new(1)).is_none() {}
+    assert_eq!(job.state_text(), original);
+}

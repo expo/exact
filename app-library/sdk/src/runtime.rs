@@ -1,15 +1,15 @@
 use crate::{abi, http::Reply, table::bytes, Answering, App, Error, Table, Value};
+#[cfg(not(target_arch = "wasm32"))]
+use std::{any::Any, sync::Condvar, thread::JoinHandle};
 use std::{
-    any::Any,
     cell::{Cell, RefCell},
     collections::{BTreeMap, BTreeSet, VecDeque},
     ffi::c_void,
     future::{poll_fn, Future},
     panic::{catch_unwind, AssertUnwindSafe},
     rc::Rc,
-    sync::{Arc, Condvar, Mutex, MutexGuard},
+    sync::{Arc, Mutex, MutexGuard},
     task::{Context, Poll, Wake, Waker},
-    thread::JoinHandle,
 };
 
 thread_local! {
@@ -24,8 +24,12 @@ pub(crate) fn current<T>(with: impl FnOnce(&Runtime) -> T) -> T {
 
 /// What other threads can reach.
 struct Shared {
+    #[cfg(not(target_arch = "wasm32"))]
     host: abi::Host,
+    #[cfg(target_arch = "wasm32")]
+    opening: u64,
     state: Mutex<State>,
+    #[cfg(not(target_arch = "wasm32"))]
     released: Condvar,
 }
 
@@ -54,8 +58,16 @@ impl Shared {
         let turning = state.turning;
         drop(state);
         if !turning {
+            #[cfg(not(target_arch = "wasm32"))]
             // SAFETY: Exact's own function, with its own context.
-            unsafe { (self.host.wake)(self.host.context, self.host.opening) }
+            unsafe {
+                (self.host.wake)(self.host.context, self.host.opening)
+            }
+            #[cfg(target_arch = "wasm32")]
+            // SAFETY: Exact's own wasm import.
+            unsafe {
+                abi::wasm::wake(self.opening)
+            }
         }
     }
 }
@@ -74,6 +86,7 @@ impl Drop for Hold {
         if *holds == 0 {
             state.held.remove(&self.handle);
             state.free.push(self.handle);
+            #[cfg(not(target_arch = "wasm32"))]
             self.shared.released.notify_all();
             self.shared.ask(state);
         }
@@ -156,13 +169,18 @@ pub(crate) struct Runtime {
     /// The call of each request, and where its reply goes.
     replies: RefCell<BTreeMap<u64, (u64, ReplySlot)>>,
     keeping: RefCell<BTreeMap<u64, Vec<Slot<Option<Hold>>>>>,
+    #[cfg(not(target_arch = "wasm32"))]
     threads: RefCell<Vec<JoinHandle<()>>>,
 }
 
 impl Runtime {
     /// Names this turn. A thread can outlive one opening of the library, and so can what it stored.
     pub fn turn(&self) -> (u64, u64) {
-        (self.shared.host.opening, self.turn.get())
+        #[cfg(not(target_arch = "wasm32"))]
+        let opening = self.shared.host.opening;
+        #[cfg(target_arch = "wasm32")]
+        let opening = self.shared.opening;
+        (opening, self.turn.get())
     }
 
     pub fn reopen(&self) {
@@ -182,8 +200,9 @@ impl Runtime {
     /// Sends a request for the call whose code runs now.
     pub fn send(
         &self,
-        method: &'static str,
+        method: String,
         url: String,
+        headers: Vec<(String, String)>,
         body: Option<Vec<u8>>,
     ) -> impl Future<Output = Result<Reply, String>> {
         let (call, number) = (self.call.get(), self.requests.get() + 1);
@@ -191,10 +210,15 @@ impl Runtime {
         let slot = Slot::new();
         let mut replies = self.replies.borrow_mut();
         replies.insert(number, (call, slot.clone()));
+        let headers = headers
+            .into_iter()
+            .map(|(name, value)| Value::List(vec![Value::Text(name), Value::Text(value)]))
+            .collect();
         let fields = [
             Value::Number(number as f64),
-            method.into(),
+            Value::Text(method),
             Value::Text(url),
+            Value::List(headers),
         ];
         self.work.borrow_mut().push_back(Work {
             request: Some(number),
@@ -243,6 +267,7 @@ impl Runtime {
 
 /// Runs `work` on another thread, and gives its result. The library waits for the thread before it
 /// closes.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn thread<T: Send + 'static>(
     work: impl FnOnce() -> T + Send + 'static,
 ) -> impl Future<Output = Result<T, Error>> {
@@ -274,6 +299,7 @@ pub fn thread<T: Send + 'static>(
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn said(panic: &(dyn Any + Send)) -> String {
     let text = panic.downcast_ref::<&str>().map(|text| text.to_string());
     text.or_else(|| panic.downcast_ref::<String>().cloned())
@@ -324,14 +350,30 @@ pub struct Function(pub *const c_void);
 unsafe impl Sync for Function {}
 
 unsafe extern "C" fn open<A: App>(host: *const abi::Host) -> *mut c_void {
-    // SAFETY: `host` is valid during this call.
-    let host = unsafe { *host };
-    let runtime = Runtime {
-        shared: Arc::new(Shared {
+    #[cfg(not(target_arch = "wasm32"))]
+    let shared = {
+        // SAFETY: `host` is valid during this call.
+        let host = unsafe { *host };
+        Shared {
             host,
             state: Mutex::default(),
             released: Condvar::new(),
-        }),
+        }
+    };
+    #[cfg(target_arch = "wasm32")]
+    let shared = {
+        if host.is_null() {
+            return std::ptr::null_mut();
+        }
+        // SAFETY: `host` is valid during this call; read only `opening` because `wake` is 0.
+        let opening = unsafe { std::ptr::addr_of!((*host).opening).read() };
+        Shared {
+            opening,
+            state: Mutex::default(),
+        }
+    };
+    let runtime = Runtime {
+        shared: Arc::new(shared),
         work: RefCell::default(),
         keeps: RefCell::default(),
         reopen: Cell::default(),
@@ -340,6 +382,7 @@ unsafe extern "C" fn open<A: App>(host: *const abi::Host) -> *mut c_void {
         requests: Cell::default(),
         replies: RefCell::default(),
         keeping: RefCell::default(),
+        #[cfg(not(target_arch = "wasm32"))]
         threads: RefCell::default(),
     };
     let open: Open<A> = Open {
@@ -396,14 +439,73 @@ unsafe extern "C" fn close<A: App>(app: *mut c_void) {
     drop(open);
     CURRENT.set(None);
     runtime.keeping.take();
-    for thread in runtime.threads.take() {
-        let _ = thread.join();
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        for thread in runtime.threads.take() {
+            let _ = thread.join();
+        }
+        // A thread that the app started by itself can still read a kept table.
+        let mut state = runtime.shared.state();
+        while !state.held.is_empty() {
+            let waited = runtime.shared.released.wait(state);
+            state = waited.unwrap_or_else(|held| held.into_inner());
+        }
     }
-    // A thread that the app started by itself can still read a kept table.
-    let mut state = runtime.shared.state();
-    while !state.held.is_empty() {
-        let waited = runtime.shared.released.wait(state);
-        state = waited.unwrap_or_else(|held| held.into_inner());
+}
+
+#[cfg(target_arch = "wasm32")]
+pub mod wasm {
+    use super::*;
+
+    thread_local! {
+        static RESERVE: RefCell<Vec<u64>> = const { RefCell::new(Vec::new()) };
+    }
+
+    /// Reserves `length` bytes aligned to 8 in linear memory, or null if memory is exhausted.
+    pub fn reserve(length: usize) -> *mut u8 {
+        let Some(words) = length.checked_add(7).map(|n| (n / 8).max(1)) else {
+            return std::ptr::null_mut();
+        };
+        RESERVE.with_borrow_mut(|buf| {
+            if buf.capacity() < words {
+                let extra = words - buf.len();
+                if buf.try_reserve_exact(extra).is_err() {
+                    return std::ptr::null_mut();
+                }
+            }
+            if buf.len() < words {
+                buf.resize(words, 0);
+            }
+            buf.as_mut_ptr().cast()
+        })
+    }
+
+    /// # Safety
+    /// `host` must point to a valid `abi::Host` in linear memory for the duration of this call.
+    pub unsafe fn open<A: App>(host: *const abi::Host) -> *mut c_void {
+        unsafe { super::open::<A>(host) }
+    }
+
+    /// # Safety
+    /// `app` must come from `open::<A>`; `events` and `work` must point to valid `abi::Batch`es.
+    pub unsafe fn turn<A: App>(
+        app: *mut c_void,
+        events: *const abi::Batch,
+        work: *mut abi::Batch,
+    ) -> i32 {
+        unsafe { super::turn::<A>(app, events, work) }
+    }
+
+    /// # Safety
+    /// `app` must come from `open::<A>` and match a prior `turn` that returned 0.
+    pub unsafe fn release<A: App>(app: *mut c_void) {
+        unsafe { super::release::<A>(app) }
+    }
+
+    /// # Safety
+    /// `app` must come from `open::<A>` and must not be used after this call returns.
+    pub unsafe fn close<A: App>(app: *mut c_void) {
+        unsafe { super::close::<A>(app) }
     }
 }
 
@@ -435,6 +537,7 @@ impl<A: App> Open<A> {
         for call in ready {
             self.poll(call);
         }
+        #[cfg(not(target_arch = "wasm32"))]
         for thread in runtime
             .threads
             .borrow_mut()
@@ -486,11 +589,36 @@ impl<A: App> Open<A> {
             }
             abi::event::REPLY => {
                 let (request, status) = (next()?.whole()?, next()?.whole()?);
-                let body = views.get(next()?.whole()? as usize)?.bytes;
-                // SAFETY: Exact's view, which is valid during the turn.
-                let body = unsafe { bytes(&body) }.to_vec();
+                let Value::List(raw_headers) = next()? else {
+                    return None;
+                };
+                let mut headers = Vec::with_capacity(raw_headers.len());
+                for pair in raw_headers {
+                    let Value::List(mut pair) = pair else {
+                        return None;
+                    };
+                    if pair.len() != 2 {
+                        return None;
+                    }
+                    let Value::Text(value) = pair.pop()? else {
+                        return None;
+                    };
+                    let Value::Text(name) = pair.pop()? else {
+                        return None;
+                    };
+                    headers.push((name, value));
+                }
+                let view = views.get(next()?.whole()? as usize)?;
+                let body = read_view(view)?;
                 let status = u16::try_from(status).ok()?;
-                runtime.reply(request, Ok(Reply { status, body }));
+                runtime.reply(
+                    request,
+                    Ok(Reply {
+                        status,
+                        headers,
+                        body,
+                    }),
+                );
             }
             abi::event::REPLY_FAILED => {
                 let request = next()?.whole()?;
@@ -639,4 +767,23 @@ fn record(kind: u8, handle: Option<u64>, out: &mut Vec<u8>) {
     let kind = Value::Number(f64::from(kind));
     let handle = handle.map(|handle| Value::Number(handle as f64));
     Value::List([kind].into_iter().chain(handle).collect()).encode(out);
+}
+
+fn read_view(view: &abi::View) -> Option<Vec<u8>> {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        // SAFETY: Exact's view, which is valid during the turn.
+        Some(unsafe { bytes(&view.bytes) }.to_vec())
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        let length = view.bytes.length;
+        if length == 0 {
+            return Some(Vec::new());
+        }
+        let mut buf = vec![0u8; length];
+        // SAFETY: `buf` holds `length` writable bytes.
+        let status = unsafe { abi::wasm::read(view.handle, 0, length, buf.as_mut_ptr()) };
+        (status == 0).then_some(buf)
+    }
 }

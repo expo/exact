@@ -45,9 +45,36 @@ fn a_page_measures_its_elements_or_keeps_the_rules_of_a_swipe_only_when_it_says_
         let plan = contract::compile(&source).unwrap();
         let motion = Motion::admit(&Plan::new(&plan), &mut Default::default());
         assert!(motion.surface);
+        assert!(!motion.retune, "{gesture}");
         assert_eq!(motion.percent_knee, measures, "{gesture}");
         assert_eq!(motion.cancel_press, cancels, "{gesture}");
         assert_eq!(motion.swipe_haptic, cues, "{gesture}");
+    }
+}
+
+#[test]
+fn a_fixed_swipe_beside_a_changing_sheet_needs_no_retune_module() {
+    for (gesture, retune) in [
+        (
+            r#"(n > 0 ? "detents(height, 60, 200)" : "detents(height, 60, 300)")"#,
+            false,
+        ),
+        ("spec", true),
+        ("`swipe(right, knee=${n})`", true),
+    ] {
+        let source = format!(
+            r#"component App:
+  state n = 40
+  state spec = "swipe(left)"
+  view:
+    column:
+      box gesture="swipe(right)"
+      box gesture={gesture}
+"#
+        );
+        let plan = contract::compile(&source).unwrap();
+        let motion = Motion::admit(&Plan::new(&plan), &mut Default::default());
+        assert_eq!(motion.retune, retune, "{gesture}");
     }
 }
 

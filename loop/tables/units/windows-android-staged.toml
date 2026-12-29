@@ -1,4 +1,4 @@
-check = "cargo.exe test --locked -p exact-cli --test process android_host_pack::windows_preserves_last_apk_on_stale_plan -- --ignored --test-threads=1"
+check = "cargo.exe test --locked -p exact-cli --test all process::android_host_pack::windows_preserves_last_apk_on_stale_plan -- --ignored --test-threads=1"
 
 builds = "Run Windows Cargo from the Linux subsystem."
 exclusive = ["build-directory"]

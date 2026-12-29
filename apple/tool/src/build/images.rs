@@ -153,6 +153,7 @@ impl swift_hooks::SwiftHooks {
             || self.canvas_capture
             || config.playback.audio
             || config.uikit.show_file
+            || config.share_files
             || self.app_upload
             || self.app_download
             || self.drag_files
@@ -183,6 +184,9 @@ impl swift_hooks::SwiftHooks {
         header: &mut String,
         registry: &mut String,
     ) -> Result<()> {
+        if self.image_fade {
+            emit_image_fade(self.image_companion, header, registry);
+        }
         if self.image_events.any() {
             *registry += load_size_swift(config.load_sizes);
         }
@@ -213,11 +217,13 @@ impl swift_hooks::SwiftHooks {
 
     pub(super) fn select_image_readers(&mut self, plan: &exact_plan::Plan, reloadable: bool) {
         self.image_data = self.images && (reloadable || uses_image_data(plan));
+        self.image_fade = self.images && (reloadable || exact_core_plan::image_fade(plan));
         self.image_cache_only =
             self.images && (reloadable || contract::cache_only_image(plan).is_some());
         self.image_edges = self.images && (reloadable || uses_edges(plan));
         self.symbol_paint = self.images && (reloadable || uses_symbol_paint(plan));
         self.symbol_value = self.images && (reloadable || selection::symbol_value(plan));
+        self.symbol_scale = self.images && (reloadable || selection::symbol_scale(plan));
         self.symbol_replace = self.images && (reloadable || selection::symbol_replace(plan));
     }
 }
@@ -438,6 +444,38 @@ pub(super) fn declared(manifest: &contract::Manifest) -> bool {
 
 pub(super) fn copy_assets(from: &Path, to: &Path) -> Result<()> {
     resident::copy_dir(from, to, false)
+}
+
+/// The table number depends on the other sparse rows in this archive.
+pub fn emit_image_fade(companion: bool, header: &mut String, swift: &mut String) {
+    let prefix = if companion { "exact_images" } else { "exact" };
+    *header += &format!(
+        "typedef struct {{ uint32_t node; float fade; uint32_t offset, count; }} ExactImageStandIn;\n\
+         const ExactImageStandIn *{prefix}_revision_image_stand_ins(const void *, size_t *);\n\
+         const uint8_t *{prefix}_snapshot_image_stand_in(const void *, uint32_t, float *, size_t *);\n"
+    );
+    *swift += &format!(
+        r#"
+func withImageArrivals(_ nodes: [UInt32], _ revision: Revision) -> [UInt32] {{
+  var count = 0
+  let rows = {prefix}_revision_image_stand_ins(revision.raw, &count)
+  if count == 0 {{ return nodes }}
+  return nodes + UnsafeBufferPointer(start: rows, count: count).lazy.map(\.node)
+}}
+
+func imageStandIn(_ scene: Snapshot, _ id: UInt32) -> (String, Float) {{
+  var fade: Float = 0
+  let name = stringBytes {{ {prefix}_snapshot_image_stand_in(scene.raw, id, &fade, $0) }}
+  return (name, fade)
+}}
+
+@MainActor func prepareImageArrival(_ view: SceneImageView, _ scene: Snapshot, _ id: UInt32, _ source: String, _ kind: UInt32) {{
+  let (name, fade) = imageStandIn(scene, id)
+  view.prepareArrival(source, kind, name, fade)
+}}
+"#
+    );
+    *swift += include_str!("../../../image-pipeline/ImageArrival.swift");
 }
 
 #[cfg(test)]

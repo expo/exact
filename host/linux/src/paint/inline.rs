@@ -33,6 +33,17 @@ impl Run {
         false
     }
 
+    /// Whether the run is in a link.
+    #[cfg(feature = "drawn-elsewhere")]
+    pub fn is_link(&self, view: &View<'_>) -> bool {
+        let link = |&owner: &u32| {
+            let meta = view.companion.node(owner);
+            meta.is_some_and(|m| m.href.is_some())
+        };
+        let hits = self.hits.as_ref();
+        hits.is_some_and(|hits| hits.owners.iter().any(link))
+    }
+
     /// One untrimmed fragment in layout coordinates, before clipping.
     pub fn record_hit(&self, area: Rect) {
         #[cfg(feature = "text-links")]

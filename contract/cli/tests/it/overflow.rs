@@ -99,18 +99,56 @@ fn a_box_whose_tag_only_adds_a_role_scrolls() {
     );
 }
 
-/// A native scroller stands in the flow of its parent, so a popover with a ratio is not made one.
 #[test]
-fn a_popover_with_a_ratio_takes_no_room_and_shows_its_last_child() {
-    for host in ["ios", "macos", "android"] {
-        let plan = native(
-            "component App:
+fn a_popover_scrolls_inside_its_box_and_takes_no_room() {
+    use exact_scene::{Kind, ScrollExtent};
+    // Chrome gives the same heights at this viewport.
+    for (panel, height) in [
+        (r#"column height=120 overflow="auto""#, 120.),
+        (r#"column max-height=120 overflow-y="auto""#, 120.),
+        (r#"column overflow="auto""#, 844.),
+        (r#"column aspect-ratio="2" overflow="auto""#, 120.),
+        (r#"column aspect-ratio="2""#, 120.),
+        ("scroll height=120", 120.),
+        ("list height=120", 120.),
+    ] {
+        for host in ["ios", "macos", "android"] {
+            let plan = native(
+                &format!(
+                    r#"component App:
   view:
     column:
-      column id=\"panel\" popover=\"manual\" width=240 aspect-ratio=\"2\" testId=\"panel\":
+      {panel} width=240 id="panel" popover="manual" testId="panel":
+        view height=1200 flex-shrink=0
+      view height=10 testId="after"
+"#
+                ),
+                host,
+            );
+            let (snapshot, scene) = crate::exact_runner::first_scene(plan, 390., 844.);
+            let id = |name| snapshot.find_by_test_id(name).unwrap();
+            let node = |name| scene.item(id(name)).unwrap().node;
+            let context = format!("{panel} {host}");
+            assert_eq!(node("after").y, 0., "{context}");
+            assert_eq!(node("panel").kind, Kind::Scroll as u32, "{context}");
+            assert_eq!(node("panel").height, height, "{context}");
+            let extent = scene.row::<ScrollExtent>(id("panel")).unwrap().0;
+            assert_eq!(extent.height, 1200., "{context}");
+        }
+    }
+}
+
+#[test]
+fn a_popover_with_a_ratio_and_visible_overflow_grows_with_its_content() {
+    for host in ["ios", "macos", "android"] {
+        let plan = native(
+            r#"component App:
+  view:
+    column:
+      column id="panel" popover="manual" width=240 aspect-ratio="2" overflow="visible" testId="panel":
         view height=200 flex-shrink=0
-      view height=10 testId=\"after\"
-",
+      view height=10 testId="after"
+"#,
             host,
         );
         let (snapshot, scene) = crate::exact_runner::first_scene(plan, 390., 844.);

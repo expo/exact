@@ -1,7 +1,7 @@
 //! Stills an app names by URL (LLP 1197 D1). Their workers are separate from the
 //! data reads, so a page of pictures cannot fill the queue a source needs.
 use crate::detail::Detail;
-use crate::picture::{still, Codec, File, Shown};
+use crate::picture::{shown, Codec, File, Shown};
 use display::reads::{Reads, SourcePictures};
 use display::Pictures;
 use exact_linux_api::SOURCE_PICTURE;
@@ -52,6 +52,8 @@ impl Kept {
         let cost = |url: &str, state: &State| match state {
             State::Ready(shown, _, file) => {
                 let file = file.as_ref().map_or(0, |file| file.len());
+                #[cfg(all(windows, feature = "uniform"))]
+                let file = file + shown.file.as_ref().map_or(0, crate::uniform::File::len);
                 256 + url.len() + shown.picture.pixels.len() * 4 + file
             }
             _ => 256 + url.len(),
@@ -152,7 +154,7 @@ pub(crate) fn open(
             Some((at, State::Failed(_))) if at.elapsed() < RETRY => return None,
             Some((at, State::Ready(shown, new, _))) if *new || !detail.wants(url) => {
                 (*at, *new) = (Instant::now(), false);
-                detail.holds(url, shown.held);
+                detail.gives(url, shown);
                 return Some(shown.picture.clone());
             }
             _ => (),
@@ -183,7 +185,7 @@ pub(crate) fn open(
         };
         let done = move |bytes: Option<Arc<Vec<u8>>>| {
             let decoded = bytes.map(|file| {
-                let shown = still(&file, kind, &codec, detail.cover(&key))?;
+                let shown = shown(file.clone(), kind, &codec, detail.cover(&key))?;
                 // The resource already holds the file that a source answered.
                 let file = (shown.held.is_some() && !answered).then_some(file);
                 Ok::<_, String>(State::Ready(shown, true, file))
@@ -261,6 +263,8 @@ mod tests {
             picture,
             natural: (4096., 4. * height as f32),
             held,
+            #[cfg(all(windows, feature = "uniform"))]
+            file: None,
         };
         State::Ready(shown, true, held.map(|_| vec![0; mib << 20].into()))
     }

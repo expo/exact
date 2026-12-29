@@ -339,11 +339,42 @@ fn check_read(plan: &Plan, id: u32) -> bool {
             && lower_scalar().map_or(true, |lowered| !lowered.value.finite_by_construction())
 }
 
+// A direct length comparison with zero observes only whether the list is empty.
+// Consume only the count and an optional zero. Neither reads another input.
+pub(crate) fn count_input(
+    ops: &mut std::iter::Peekable<impl Iterator<Item = Instruction>>,
+) -> Option<bool> {
+    let call = ops.next_if(|i| {
+        i.op == Opcode::Call
+            && matches!(
+                Stdlib::from_wire(i.args[0] as u8),
+                Some(Stdlib::Length | Stdlib::IsEmpty)
+            )
+    })?;
+    Some(
+        call.args[0] == Stdlib::IsEmpty as u64
+            || ops
+                .next_if(|i| i.op == Opcode::Number && i.number == 0.0)
+                .is_some()
+                && ops.peek().is_some_and(|i| {
+                    matches!(i.op, Opcode::Gt | Opcode::Le | Opcode::Eq | Opcode::Ne)
+                }),
+    )
+}
+
+pub(crate) fn count_field(presence: bool) -> &'static str {
+    if presence {
+        "?.length>0"
+    } else {
+        "?.length"
+    }
+}
+
 // A direct projection carries exactly the value read. Aliases and dynamic
 // indexing retain their whole input; unioning both branches remains sound.
 fn projected(ops: &[Instruction], mut value: String, collection: bool) -> String {
     let calls = |i: &Instruction, f: Stdlib| i.op == Opcode::Call && i.args[0] == f as u64;
-    let mut reads = ops.iter().peekable();
+    let mut reads = ops.iter().copied().peekable();
     if value == "nav" && reads.next_if(|i| calls(i, Stdlib::Top)).is_some() {
         value = "routeTop()".into();
     }
@@ -354,20 +385,19 @@ fn projected(ops: &[Instruction], mut value: String, collection: bool) -> String
         return value;
     }
     let stack = value == "nav" && reads.next_if(|i| calls(i, Stdlib::Stack)).is_some();
-    let Some(i) = reads.next() else {
-        return value;
-    };
-    let field = if calls(i, Stdlib::Length) || calls(i, Stdlib::IsEmpty) {
-        "?.length"
-    } else if calls(i, Stdlib::First) {
+    let field = if let Some(presence) = count_input(&mut reads) {
+        count_field(presence)
+    } else if reads.next_if(|i| calls(i, Stdlib::First)).is_some() {
         "?.[0]"
-    } else if i.op == Opcode::Number
-        && i.number == f64::from(i.number as u32)
-        && reads.next().is_some_and(|op| calls(op, Stdlib::At))
-    {
-        &format!("?.[{}]", i.number as u32)
     } else {
-        return value;
+        let Some(i) = reads.next() else { return value };
+        if i.op != Opcode::Number
+            || i.number != f64::from(i.number as u32)
+            || !reads.next().is_some_and(|op| calls(&op, Stdlib::At))
+        {
+            return value;
+        }
+        &format!("?.[{}]", i.number as u32)
     };
     if stack {
         value.push_str(".stack");
