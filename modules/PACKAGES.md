@@ -82,7 +82,8 @@ draws the [map](#exactmaps). Set `config["@exact/maps"].styleUrl` in
 `app.json` on both hosts. On the web, also install the `maplibre-gl` npm
 package.
 
-On **Windows**, Contract cannot call any standard package.
+On **Windows**, the only standard package operation that Contract can call is
+`writeImage`, which [copies a picture](#copy-a-picture-by-its-address).
 
 For other device features, check the [built-ins](BUILTINS.md) or supply
 an [app-owned module](AUTHORING.md) for each target. The built-ins table
@@ -767,7 +768,7 @@ To copy a mounted element on iOS or macOS, use the built-in
 [`copyImage("#chart")`](BUILTINS.md#copy-a-picture) with `clipboard.write`.
 The host takes the picture and writes the PNG.
 
-To copy a picture by its address on Android, Linux or the web, use
+To copy a picture by its address on Android, Linux, Windows or the web, use
 [`writeImage`](#copy-a-picture-by-its-address).
 
 All six targets refuse a Contract import of `writePng` with
@@ -2703,8 +2704,8 @@ because Android draws the opaque parts in one color.
 On iOS, macOS and Android, pass `tapUrl=path("note", note.id)` to open a declared route when the
 person taps the reminder. The path reaches the running app as an external
 navigation, or starts the app there. If the installed version no longer has
-the route, the app starts at its start page. Without `tapUrl`, a tap only
-opens the app. On iOS, macOS, Android and Linux the path can end in a section of
+the route, the app starts at its start page. Without `tapUrl`, a tap
+opens the app. On iOS and macOS it can also run an action, as shown below. On iOS, macOS, Android and Linux the path can end in a section of
 the page, as in `tapUrl="/notes/1#tasks"`.
 
 On iOS and macOS the [Imports example](packages/notifications/tests/route/app.contract)
@@ -2719,6 +2720,34 @@ from an Exact checkout on a Mac with Xcode, `exact dev ios`
 and `exact build ios --sdk simulator` (or `--sdk device --unsigned` to sign
 separately) [links it from source](../docs/site/pages/platforms/ios.md#build-the-app)
 when you leave out `--host-pack` and `--profile app-drop`.
+
+On iOS and macOS, a tap on a reminder without `tapUrl` can also run an action.
+Import `notificationclick` and write it on the outermost element of the root
+component. The app must also call `scheduleLocal` and have the
+`notifications.deliver` grant:
+
+```contract
+use scheduleLocal, notificationclick, NotificationEvent from "@exact/notifications"
+component App:
+  state opened = ""
+  action receive(e: NotificationEvent):
+    opened = e.id
+  action post:
+    scheduleLocal(id="gate", title="Visitor", requestPermission=true)
+  view:
+    column notificationclick=receive:
+      text opened
+      button "Post" press=post
+```
+
+- `e.id` is the id of the reminder, and `e.action` is `""` for a tap on the
+  reminder itself.
+- A tap on a reminder with `tapUrl` opens its page and does not run the action.
+  A tap on a push does not run it either.
+- The prebuilt iOS hosts cannot run the action. Link the whole app or build it
+  from source, as for `tapUrl`.
+- `exact check` refuses `notificationclick` on the web, Android, Linux and
+  Windows. On Android and Linux, use `tapUrl` to open a page instead.
 
 Android 16 shows two or more reminders of an app as one bundle, and a tap on
 the closed bundle also opens only the app. To open a route from the closed

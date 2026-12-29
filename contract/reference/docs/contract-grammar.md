@@ -451,9 +451,14 @@ A child that also owns a data resource or a task has fewer places:
   `match` or second `for` around the loop or around the child in its row.
 - With a task, use the child only at a fixed place, under an `if`, in a
   `match` arm other than `some` and `none`, or in a tab panel as described
-  below. On a page that an `outlet` shows, the route's own component cannot own
-  a task. A component that it uses can, if it declares a `state`. The web
-  refuses that task.
+  below.
+- On a page that an `outlet` shows, the route's own component can own a task if
+  it declares a `state` and the task has no scheduling option, such as `wait=`.
+  A component that it uses can own such a task under the same conditions, but
+  not together with a mutation or a data resource.
+- The web and tvOS refuse a task on a page. There, keep the task and its state
+  in the root, share the state with `provide` and read it on the page with
+  `inject`.
 - A tab panel can hold a child with a data resource or a task when the panel is
   outside every other tab panel, no `for`, `if` or `match` surrounds the panel
   or the child, and neither the child nor a component around it has a `key=`.

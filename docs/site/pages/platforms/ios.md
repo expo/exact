@@ -47,6 +47,7 @@ The prebuilt development host cannot do everything a built app can. For most of 
 - A [`gesture`](../motion.md#gestures), a drag handle or a reorder list in an app that uses no Swift or Rust provider.
 - [Declared sounds](../contract-grammar.md#theme-font-sound-and-other-resources) in an app that uses a Swift or Rust provider, including one from a standard package.
 - `scheduleLocal` with [`tapUrl`](../../../@main/modules/PACKAGES.md#exactnotifications), which opens a page of the app from a reminder.
+- [`notificationclick`](../../../@main/modules/PACKAGES.md#exactnotifications), which runs an action when a person taps a reminder that has no `tapUrl`.
 - `keychainGroups`, `appGroups`, `mailClient` or `associatedDomains` under `host.ios` in an app that uses no Swift or Rust provider. The error names the build to run instead.
 - An `app.ts` that imports [`exact:secrets`](../typescript.md#keep-a-secret).
 - `wakelock`, `scroll-start="end"` or [`keep-mounted`](../interactions.md#long-and-grouped-lists) on a virtualized list, collections, declared game worlds or `surfaces`.

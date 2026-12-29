@@ -118,7 +118,13 @@ Keep the task at the root and pass values and actions as props for:
 - a row task with scheduling options;
 - a row without local state;
 - a row that also owns a mutation or a data resource;
-- a child in an optional `match` arm or route screen;
+- a child that is in an optional `match` arm but not in a row or on a route
+  screen;
+- a route screen, or a child on one, on the web and tvOS. Pass the values and
+  actions to the screen with `provide` and `inject`. On iOS, Android, macOS,
+  Linux and Windows, a screen shown by `outlet` can run its own timer if it has
+  local state and its tasks have no scheduling options. A child on that screen,
+  outside a tab panel, can too if it also owns no mutation or data resource;
 - a child in a tab panel, if the panel is inside another tab panel, the panel
   or the child is inside a `for`, `if` or `match`, or the child or a component
   around it has a `key=`.

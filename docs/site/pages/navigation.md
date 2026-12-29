@@ -467,6 +467,25 @@ column toolbarPlacement="sidebar":
 - These rows appear only in the sidebar. Repeat important links in a page for an iPhone and for windows that show the tab bar.
 - The web, Android, macOS, Linux and Windows refuse `sidebar` and `sidebar-collapsed`. In a shared app, write the column under `if page.platform == "ios":`, with `page` from [`exactPage()`](../../@main/modules/BUILTINS.md), and show ordinary links in the page on the other hosts.
 
+On iOS 18 and later, the same sidebar column can also hold one `header`, one `footer` and one toolbar with your own content. Put each one directly in the column:
+
+```text
+column toolbarPlacement="sidebar":
+  header:
+    text "Profile"
+  section aria-label="Decks":
+    for d in decks key=d.id:
+      link d.name href=path("deck", d.id)
+  footer:
+    text "Last sync today"
+  row role="toolbar" toolbarPlacement="bottom":
+    button "Account" press=account
+```
+
+- The `header` shows above the tabs and the `footer` below the sections. Both scroll with the rows.
+- The toolbar stays at the bottom of the sidebar while the rows scroll. It needs both `role="toolbar"` and `toolbarPlacement="bottom"`.
+- All three show only while the sidebar of a wide iPad window is open. An iPhone never shows them. Repeat an important control, such as Account, in a page.
+
 The `tablist` itself can keep `sidebar-adaptable` on both iOS and macOS.
 
 The web, Android, Linux and Windows refuse the word, so an app for them too writes `toolbarPlacement=(page.platform == "ios" || page.platform == "macos" ? "sidebar-adaptable" : "")`, with `page` from `exactPage()`. For a Mac that keeps the row in the page, leave `"macos"` out.
