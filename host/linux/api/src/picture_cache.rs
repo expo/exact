@@ -12,7 +12,7 @@ pub struct PictureCache {
 impl PictureCache {
     pub fn read(host: &serde_json::Value) -> Result<Option<Box<Self>>, String> {
         host.get("pictureCache")
-            .map(|value| Box::deserialize(value).map_err(|e| format!("pictureCache: {e}")))
+            .map(|value| Box::<Self>::deserialize(value).map_err(|e| format!("pictureCache: {e}")))
             .transpose()
     }
 
