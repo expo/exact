@@ -338,7 +338,6 @@ fn build_at(
         own.config.uikit.bar_menus |= reloadable;
         own.config.uikit.arrangement = owner.arrangement || owner.route_bar;
         let header_controls = selection::headers::controls(&plan);
-        let wordmark = images && (reloadable || header_controls.wordmark);
         own.config.uikit.title_editor = enabled(exact_core_plan::title_editor);
         flags.nav_chrome |= own.config.uikit.title_editor;
         sources.swift(own.config.uikit.title_editor, "title/TitleEditor");
@@ -528,17 +527,17 @@ fn build_at(
             || own.config.uikit.hatches
             || (dedicated && !own.is_core() && (shortcuts || own.config.button_hints));
         sources.swift(flags.nav_chrome, "swift/Chrome");
-        let segments = reloadable || header_controls.segments;
-        own.config.title_segments = flags.nav_chrome && segments;
+        let bar_select = hooks.select_control && (reloadable || header_controls.select);
+        sources.swift(flags.nav_chrome && bar_select, "controls/BarSelect");
+        own.config.title_segments = flags.nav_chrome && (reloadable || header_controls.segments);
         sources.swift(own.config.title_segments, "title/TitleSegments");
         sources.swift(
             hooks.radio_segments || own.config.title_segments,
             "controls/RepeatTap",
         );
-        sources.swift(flags.nav_chrome && wordmark, "title/Wordmark");
-        let title_view = flags.nav_chrome && wordmark
-            || own.config.title_segments
-            || own.config.uikit.leading_titles;
+        let wordmark = flags.nav_chrome && images && (reloadable || header_controls.wordmark);
+        sources.swift(wordmark, "title/Wordmark");
+        let title_view = wordmark || own.config.title_segments || own.config.uikit.leading_titles;
         sources.swift(title_view, "title/TitleView");
         native_hints = hooks.select_native_hints(native_hints, own.config.geometry_observers);
         own.config.uikit.shortcut_rows = !native_hints && shortcuts;
@@ -888,6 +887,7 @@ fn build_at(
                     back_history: hooks.back_history || own.config.playback.picture,
                     live_routes: hooks.live_routes(),
                     dialog_owner,
+                    slot_owner: own.packages.slots,
                     core_in_app: navigation && own.is_core(),
                     styled: text_styles,
                     worker: worker_engine,

@@ -447,6 +447,9 @@ pub struct ViewEventDecl {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ViewDecl {
+    /// The provider places the direct Contract children in one unnamed slot.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub slot: bool,
     pub name: String,
     pub slice: String,
     #[serde(default)]
