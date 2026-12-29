@@ -417,6 +417,27 @@ mod anisotropy_tests {
     }
 
     #[test]
+    fn maintenance5_does_without_dynamic_rendering_only_where_vulkan_1_3_is_core() {
+        let mut features = Features::default();
+        features.core.robust_buffer_access = vk::TRUE;
+        features.maintenance.maintenance5 = vk::TRUE;
+        for (api, kept) in [(vk::API_VERSION_1_2, false), (vk::API_VERSION_1_3, true)] {
+            let profile = Profile::select::<crate::presentation_mode::Plain>(
+                api,
+                &features,
+                |_| true,
+                &vk::PhysicalDeviceLimits::default(),
+                None,
+            )
+            .unwrap();
+            assert_eq!(profile.rendering, Path::Legacy);
+            assert_eq!(profile.maintenance5, kept);
+            let names = profile.extension_names::<crate::presentation_mode::Plain>();
+            assert!(!names.contains(&khr::dynamic_rendering::NAME));
+        }
+    }
+
+    #[test]
     fn counted_draws_require_unrestricted_counters_and_sized_robust_fetch() {
         let mut features = Features::default();
         features.core.robust_buffer_access = vk::TRUE;
