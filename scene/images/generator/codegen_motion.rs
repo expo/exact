@@ -266,6 +266,7 @@ pub struct WireTimeline {{
     pub horizontal: bool,
     /// The source is the node's own translation under a gesture, not a scroll offset.
     pub drag: bool,
+    #[cfg(exact_view_timelines)]
     pub view: Option<WireViewSource>,
     /// Low two bits select percentages. The next two triples name the ranges.
     pub percent_mask: u8,
@@ -282,11 +283,18 @@ pub struct WireViewSource {{
 }}
 
 impl WireTimeline {{
+    fn view(&self) -> Option<&WireViewSource> {{
+        #[cfg(exact_view_timelines)]
+        {{ self.view.as_ref() }}
+        #[cfg(not(exact_view_timelines))]
+        {{ None }}
+    }}
+
     fn validate(&self) -> Result<(), &'static str> {{
         if (self.percent_mask >> 2 & 7) >= {range_count} || self.percent_mask >> 5 >= {range_count}
-            || self.view.as_ref().is_some_and(|v| v.name == 0 || v.percent_mask > 3 || !v.inset.iter().all(|x| x.is_finite()))
+            || self.view().is_some_and(|v| v.name == 0 || v.percent_mask > 3 || !v.inset.iter().all(|x| x.is_finite()))
             || !self.range.iter().all(|x| x.is_finite())
-            || (self.view.is_none() && self.source == 0 && self.consumer == 0 && self.scope.is_empty())
+            || (self.view().is_none() && self.source == 0 && self.consumer == 0 && self.scope.is_empty())
             || (self.scope.len() > 1 && self.scope.contains(&0))
         {{
             return Err("invalid animation timeline");
@@ -511,13 +519,13 @@ pub fn encode_motion(enter: &[WireAnim], exit: &[WireAnim], timeline: Option<&Wi
         t.validate()?;
         push_u32(&mut out, t.source);
         push_u32(&mut out, t.consumer);
-        out.push(u8::from(t.horizontal) * AXIS_HORIZONTAL | u8::from(t.drag) * AXIS_DRAG | u8::from(t.view.is_some()) * AXIS_VIEW);
+        out.push(u8::from(t.horizontal) * AXIS_HORIZONTAL | u8::from(t.drag) * AXIS_DRAG | u8::from(t.view().is_some()) * AXIS_VIEW);
         out.push(t.percent_mask);
         for edge in t.range {{ push_f32(&mut out, edge); }}
         let count = u16::try_from(t.scope.len()).map_err(|_| "too many timeline names")?;
         out.extend_from_slice(&count.to_le_bytes());
         for &id in &t.scope {{ push_u32(&mut out, id); }}
-        if let Some(v) = &t.view {{
+        if let Some(v) = t.view() {{
             push_u32(&mut out, v.name);
             out.push(u8::from(v.horizontal));
             out.push(v.percent_mask);
@@ -757,7 +765,8 @@ pub fn decode_wire(bytes: &[u8]) -> Result<WireMotion, &'static str> {{
         let source = c.u32()?;
         let consumer = c.u32()?;
         let axis = c.u8()?;
-        if axis & !(AXIS_HORIZONTAL | AXIS_DRAG | AXIS_VIEW) != 0 {{
+        let view_bit = if cfg!(exact_view_timelines) {{ AXIS_VIEW }} else {{ 0 }};
+        if axis & !(AXIS_HORIZONTAL | AXIS_DRAG | view_bit) != 0 {{
             return Err("invalid timeline axis");
         }}
         let (horizontal, drag) = (axis & AXIS_HORIZONTAL != 0, axis & AXIS_DRAG != 0);
@@ -765,6 +774,7 @@ pub fn decode_wire(bytes: &[u8]) -> Result<WireMotion, &'static str> {{
         let range = [c.f32()?, c.f32()?];
         let count = usize::from(c.u16()?);
         let scope = (0..count).map(|_| c.u32()).collect::<Result<Vec<_>, _>>()?;
+        #[cfg(exact_view_timelines)]
         let view = if axis & AXIS_VIEW != 0 {{
             let name = c.u32()?;
             let horizontal = match c.u8()? {{
@@ -774,7 +784,11 @@ pub fn decode_wire(bytes: &[u8]) -> Result<WireMotion, &'static str> {{
             }};
             Some(WireViewSource {{ name, horizontal, percent_mask: c.u8()?, inset: [c.f32()?, c.f32()?] }})
         }} else {{ None }};
-        let timeline = WireTimeline {{ view, source, consumer, horizontal, drag, percent_mask, range, scope }};
+        let timeline = WireTimeline {{
+            #[cfg(exact_view_timelines)]
+            view,
+            source, consumer, horizontal, drag, percent_mask, range, scope,
+        }};
         timeline.validate()?;
         Some(timeline)
     }} else {{ None }};

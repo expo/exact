@@ -601,8 +601,12 @@ mod codegen_shadow;
 mod codegen_swift;
 mod codegen_tiers;
 mod native_build;
+#[path = "../../../plan/build/product.rs"]
+#[allow(dead_code)]
+mod product;
 mod vector_build;
 fn main() {
+    product::marked("exact_view_timelines", product::code_links::VIEW_TIMELINES);
     println!("cargo:rustc-check-cfg=cfg(exact_apple_canvas)");
     println!("cargo:rustc-check-cfg=cfg(exact_canvas_images)");
     println!("cargo:rustc-check-cfg=cfg(exact_canvas_measure)");

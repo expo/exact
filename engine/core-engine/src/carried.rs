@@ -691,7 +691,7 @@ pub(super) fn keyframe_anim_row(
         percent_mask: t.view_inset.1,
     });
     #[cfg(not(exact_view_timelines))]
-    let view = None;
+    let view: Option<exact_scene::motion::WireViewSource> = None;
     let timeline = (view.is_some()
         || t.source != 0
         || !t.scope.is_empty()
@@ -699,6 +699,7 @@ pub(super) fn keyframe_anim_row(
     .then(|| {
         let (range, percent_mask) = t.range.unwrap_or(([0., 100.], 3));
         WireTimeline {
+            #[cfg(exact_view_timelines)]
             view,
             source: t.source,
             horizontal: t.horizontal,
