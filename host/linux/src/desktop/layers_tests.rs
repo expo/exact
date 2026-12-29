@@ -152,11 +152,16 @@ impl Hand {
 
     /// Click `widget` at a part of its width.
     pub async fn click_in(&self, button: &str, widget: &Widget, across: f32) {
+        self.over(widget, across, &["click", button]).await;
+    }
+
+    /// Move the pointer to a part of the width of `widget`, and then do the rest.
+    pub async fn over(&self, widget: &Widget, across: f32, then: &[&str]) {
         let [x, y, w, h] = bounds(widget, &self.0).unwrap();
         let (dx, dy) = self.0.surface_transform();
         let x = (x + (w as f32 * across) as i32 + dx as i32).to_string();
         let y = (y + h / 2 + dy as i32).to_string();
-        self.run(&["mousemove", "--window", "%1", &x, &y, "click", button])
+        self.run(&[&["mousemove", "--window", "%1", &x, &y], then].concat())
             .await;
     }
 
@@ -189,6 +194,18 @@ impl Hand {
             glib::timeout_future(Duration::from_millis(20)).await;
         }
         panic!("the window does not show {text}");
+    }
+
+    /// Wait until the clipboard holds what `key` should have copied.
+    async fn copied(&self, key: &str, text: &str) {
+        let clipboard = self.0.clipboard();
+        for _ in 0..250 {
+            if clipboard.read_text_future().await.ok().flatten().as_deref() == Some(text) {
+                return;
+            }
+            glib::timeout_future(Duration::from_millis(20)).await;
+        }
+        panic!("{key} does not copy {text}");
     }
 }
 
@@ -357,6 +374,138 @@ fn seeded_selected_text_keeps_its_menu_beside_a_context_action() {
     );
 }
 
+async fn copy_with_the_keyboard() {
+    let hand = Hand::opened("Plain words").await;
+    let shown = |text: &str| labelled(hand.0.upcast_ref(), text);
+    let select = |text: &str, to: i32| {
+        let label = shown(text).and_downcast::<Label>().unwrap();
+        label.select_region(0, to);
+    };
+    let copied = async |key: &str, text: &str| hand.copied(key, text).await;
+    hand.0.clipboard().set_text("before");
+    select("Plain words", 5);
+    hand.key("ctrl+c").await;
+    copied("Ctrl+C", "Plain").await;
+    select("Mixed \u{fffc} words", -1);
+    hand.key("ctrl+Insert").await;
+    copied("Ctrl+Insert", "Mixed  words").await;
+
+    // A field keeps the focus when the person selects words of a text.
+    hand.click("1", "note").await;
+    hand.focused("note").await;
+    select("Plain words", 5);
+    hand.key("ctrl+c").await;
+    copied("Ctrl+C beside a field", "Plain").await;
+    // What the person selects in the field ends the selection in the text.
+    hand.key("ctrl+a").await;
+    hand.key("ctrl+c").await;
+    copied("Ctrl+C in the field", "note").await;
+
+    // After Ctrl+Shift+U, C is a digit of a character, which ends when Ctrl goes up.
+    hand.key("End").await;
+    hand.key("ctrl+shift+u").await;
+    select("Plain words", 5);
+    hand.key("ctrl+c").await;
+    hand.shows("note\u{c}").await;
+    hand.0.close();
+}
+
+#[test]
+#[ignore = "requires an isolated X11 display with xdotool"]
+fn seeded_the_keyboard_copies_the_words_that_are_selected() {
+    const COPIED: &str = r#"component App:
+  view:
+    column width=300 height=200:
+      text "Plain words" user-select="text"
+      text user-select="text":
+        text "Mixed "
+        image "symbol:star" width=12 height=12 aria-label="Starred"
+        text " words"
+      input value="note" aria-label="Note" width=200 height=40
+"#;
+    let name = "layers::tests::seeded_the_keyboard_copies_the_words_that_are_selected";
+    in_window(
+        name,
+        contract::compile(COPIED).unwrap(),
+        copy_with_the_keyboard(),
+    );
+}
+
+#[cfg(feature = "commands")]
+async fn copy_beside_a_command() {
+    let hand = Hand::opened("Plain words").await;
+    let plain = labelled(hand.0.upcast_ref(), "Plain words");
+    let plain = plain.and_downcast::<Label>().unwrap();
+    plain.select_region(0, 5);
+    hand.key("ctrl+c").await;
+    hand.shows("1 copied").await;
+
+    // Undo selects the word again, and the text keeps its own selection.
+    fn editor(widget: &Widget) -> Option<gtk4::TextView> {
+        let inside = || {
+            std::iter::successors(widget.first_child(), Widget::next_sibling)
+                .find_map(|child| editor(&child))
+        };
+        widget.clone().downcast().ok().or_else(inside)
+    }
+    let draft = editor(hand.0.upcast_ref()).unwrap();
+    let selects = async |ends: Option<(i32, i32)>| {
+        let ends_now = || {
+            let bounds = draft.buffer().selection_bounds();
+            bounds.map(|(a, z)| (a.offset(), z.offset()))
+        };
+        for _ in 0..250 {
+            if ends_now() == ends {
+                return;
+            }
+            glib::timeout_future(Duration::from_millis(20)).await;
+        }
+        panic!("the field selects {:?}, not {ends:?}", ends_now());
+    };
+    assert!(draft.grab_focus());
+    hand.key("ctrl+a").await;
+    selects(Some((0, 4))).await;
+    hand.key("ctrl+b").await;
+    selects(Some((2, 6))).await;
+    plain.select_region(0, 5);
+    selects(None).await;
+    hand.key("ctrl+c").await;
+    hand.copied("Ctrl+C beside a field", "Plain").await;
+    hand.key("ctrl+z").await;
+    selects(Some((0, 4))).await;
+    assert_eq!(plain.selection_bounds(), Some((0, 5)));
+    hand.key("ctrl+c").await;
+    hand.copied("Ctrl+C after Undo", "word").await;
+    hand.shows("1 copied").await;
+    hand.0.close();
+}
+
+#[cfg(feature = "commands")]
+#[test]
+#[ignore = "requires an isolated X11 display with xdotool"]
+fn seeded_a_command_and_a_field_copy_before_the_selected_words() {
+    const COMMANDS: &str = r#"component App:
+  state count = 0
+  action copy():
+    count = count + 1
+  action bold():
+    format("draft", "bold")
+  view:
+    column width=300 height=250:
+      text "Plain words" user-select="text"
+      text `${count} copied`
+      button "Copy" press=copy aria-keyshortcuts="Control+C" width=100 height=32
+      button "Bold" press=bold aria-keyshortcuts="Control+B" width=100 height=32
+      textarea id="draft" markup="markdown" value="word" aria-label="Draft" width=200 height=60
+"#;
+    let name = "layers::tests::seeded_a_command_and_a_field_copy_before_the_selected_words";
+    in_window(
+        name,
+        contract::compile(COMMANDS).unwrap(),
+        copy_beside_a_command(),
+    );
+}
+
 const RENAMED: &str = r#"component App:
   state name = "Options"
   state presses = 0
@@ -490,15 +639,19 @@ pub(in crate::desktop) fn in_app(
     hand: impl std::future::Future<Output = ()> + 'static,
     run: impl FnOnce(api::App, exact_plan::Plan) -> Result<(), String>,
 ) {
-    let describe = |root: &std::path::Path| api::describe(root, &plan, false).unwrap();
-    alone(name, hand, describe, |app| run(app, plan.clone()));
+    alone(name, hand, |name| {
+        let root = tempfile::tempdir().unwrap();
+        let mut app = api::describe(root.path(), &plan, false).unwrap();
+        app.name = name;
+        run(app, plan)
+    });
 }
 
-fn alone(
+/// `run` gets the name of the window.
+pub(in crate::desktop) fn alone(
     name: &str,
     hand: impl std::future::Future<Output = ()> + 'static,
-    describe: impl FnOnce(&std::path::Path) -> api::App,
-    run: impl FnOnce(api::App) -> Result<(), String>,
+    run: impl FnOnce(String) -> Result<(), String>,
 ) {
     // GTK belongs to one thread, and the window runs the main loop of its process.
     if std::env::var_os("EXACT_TEST_LAUNCH").is_none() {
@@ -516,11 +669,8 @@ fn alone(
         report(info);
         std::process::exit(1);
     }));
-    let root = tempfile::tempdir().unwrap();
-    let mut app = describe(root.path());
-    app.name = format!("Menus-{}", std::process::id());
     glib::MainContext::default().spawn_local(hand);
-    run(app).unwrap();
+    run(format!("Menus-{}", std::process::id())).unwrap();
 }
 
 /// Notes that the app's Rust crate returns. The answer for the second page waits for the test.
@@ -618,12 +768,10 @@ component App:
         write("app.contract", NOTES);
         let plan = contract::compile_path(&root.path().join("app.contract")).unwrap();
         let pages = Pages::default();
-        let describe = |_: &std::path::Path| {
-            let app = api::live::describe(root.path(), &plan, false, "sample").unwrap();
+        alone(name, use_returned_rows(pages.clone()), |name| {
+            let mut app = api::live::describe(root.path(), &plan, false, "sample").unwrap();
             assert_eq!(app.provider(&plan), api::Provider::Queries);
-            app
-        };
-        alone(name, use_returned_rows(pages.clone()), describe, |app| {
+            app.name = name;
             let catalogue = vector::decode(&app).unwrap();
             let entry = LaunchUrl::default();
             facts::resource_window(app, plan.clone(), entry, false, catalogue, pages)

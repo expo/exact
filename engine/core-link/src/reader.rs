@@ -201,9 +201,9 @@ pub fn documents(
         }
         let page = web.filter(|_| web_page(plan, &node));
         let mut heard = node.handlers.iter().map(|id| plan.handler(id).event);
-        if let Some(event) =
-            heard.find(|e| moves && page.is_none() && FRAME_EVENTS[1..].contains(e))
-        {
+        if let Some(event) = heard.find(|e| {
+            moves && page.is_none() && FRAME_EVENTS[1..].contains(e) && !events.contains(e)
+        }) {
             return Err(refuse(&format!(
                 "reports `{}=` only of a web page. Give the iframe an https:// address, or remove the handler",
                 event.name()
@@ -224,7 +224,7 @@ pub fn documents(
             &refuse,
         )?;
         if setting(plan, &node, PropId::NativeViewProps).is_some() {
-            if host != "macOS" {
+            if !matches!(host, "macOS" | "iOS") {
                 return Err(refuse(FETCH));
             }
             if illustration(plan, &node).is_none() || sandbox != Some("") || messages || closes {

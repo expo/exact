@@ -725,9 +725,13 @@ pub trait LayoutDriver: core::any::Any {
         None
     }
 
+    /// The texts answer in this environment revision from now on. Called before the turn that sets
+    /// it, so that no layout of an earlier one is laid out again as that turn begins.
+    fn expect_env_revision(&mut self, _rev: u64) {}
+
     /// Update the host font/typography environment revision so cached Tier-2
     /// `PreparedCore` and layout fragments re-measure on Dynamic Type / Bold Text
-    /// / locale / font changes (`LLP 1186.004` D3).
+    /// / locale / font changes (`LLP 1186.004` D3). A revision never comes back.
     fn set_env_revision(&mut self, _rev: u64) {}
 
     /// Exact shrink-wrap width (in 1/64 px) preserving the line count at `max_width`

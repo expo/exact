@@ -1107,6 +1107,13 @@ fn classify_plan(
     template: &HostTemplate,
     reasons: &mut Vec<NativeReason>,
 ) -> Result<(), StampError> {
+    if exact_core_plan::host_facts::reads_frames(plan) {
+        contract_reason(
+            reasons,
+            "frame_counts_unlinked",
+            "Build from source to link the window counter for `exactFrames()`.",
+        );
+    }
     if !template.scroll_phase_and_flash
         && (exact_core_plan::geometry_scroll_phase(plan)
             || exact_core_plan::any_command(plan, |name, _| name == "flashScrollIndicators"))
@@ -1155,6 +1162,7 @@ fn classify_plan(
         ("video_policy_unlinked", unlinked_video_policy(plan)),
         ("video_seek_unlinked", unlinked_video_seek(plan)),
         ("video_events_unlinked", unlinked_video_events(plan)),
+        ("video_start_unlinked", unlinked_video_start(plan)),
         ("video_poster_unlinked", unlinked_video_poster(plan)),
         ("video_part_unlinked", unlinked_video_part(plan)),
         ("video_picture_unlinked", unlinked_video_picture(plan)),

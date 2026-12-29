@@ -1988,6 +1988,7 @@ dependencies = [
  "exact-engine-slice",
  "exact-grants",
  "exact-image-api",
+ "exact-js-api",
  "exact-js-ibex",
  "exact-js-ibex-compile",
  "exact-js-ts-build",
@@ -2483,6 +2484,8 @@ name = "exact-core-plan"
 version = "0.1.0"
 dependencies = [
  "contract",
+ "contract-syntax",
+ "contract-types",
  "exact-color",
  "exact-core",
  "exact-core-data",

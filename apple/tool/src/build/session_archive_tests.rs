@@ -280,6 +280,7 @@ fn selected_archive_keeps_other_session_features_and_isolates_the_cache() {
             localized: mask & 8192 != 0,
             wall_clock: mask & 8 != 0,
             page: mask & 16 != 0,
+            frame_counts: false,
             activities: mask & 32 != 0,
         };
         let (_, _, args) = selected.recipe(

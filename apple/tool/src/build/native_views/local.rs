@@ -31,6 +31,10 @@ pub(in crate::build) use editor::publish as publish_commands;
 #[path = "provider_inputs.rs"]
 mod provider_inputs;
 
+#[path = "local_widgets.rs"]
+mod widgets;
+pub use widgets::MacWidgets;
+
 #[derive(Debug, Default)]
 pub struct Packages {
     providers: Vec<Provider>,
@@ -70,7 +74,7 @@ pub struct Packages {
     live_activities: bool,
     /// A server starts a Live Activity of the app by push.
     push_start: bool,
-    pub mac_widgets: Option<Box<WidgetFiles>>,
+    pub mac_widgets: Option<Box<MacWidgets>>,
     pub(super) routes: BTreeMap<String, String>,
     pub callbacks: BTreeSet<String>,
     pub(super) installed_abi: bool,
@@ -221,7 +225,15 @@ pub fn ios(plan: &Plan, app: &Path) -> Result<Packages, String> {
 }
 
 pub fn macos(plan: &Plan, app: &Path) -> Result<Packages, String> {
-    let mut packages = resolve(plan, app, Target::Macos)?;
+    macos_mapped(plan, app, None)
+}
+
+pub fn macos_mapped(
+    plan: &Plan,
+    app: &Path,
+    map: Option<&contract::SourceMap>,
+) -> Result<Packages, String> {
+    let mut packages = check_macos(plan, app, map).map_err(messages)?;
     packages.documents = contract::Manifest::read(app)?
         .host("macos")
         .contains_key("document");
@@ -236,13 +248,15 @@ pub fn inspect(app: &Path, plan: &Plan, target: Target) -> Result<local::Release
 }
 
 fn resolve(plan: &Plan, app: &Path, target: Target) -> Result<Packages, String> {
-    check(plan, app, target).map_err(|errors| {
-        errors
-            .into_iter()
-            .map(|error| error.message)
-            .collect::<Vec<_>>()
-            .join("\n")
-    })
+    check(plan, app, target).map_err(messages)
+}
+
+fn messages(errors: Vec<ViewRefusal>) -> String {
+    errors
+        .into_iter()
+        .map(|error| error.message)
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 pub struct ViewRefusal {
@@ -280,12 +294,22 @@ impl From<local::AppleAccessError> for ViewRefusal {
     }
 }
 
-pub fn check_macos(plan: &Plan, app: &Path) -> Result<Packages, Vec<ViewRefusal>> {
-    check(plan, app, Target::Macos)
+pub fn check_macos(
+    plan: &Plan,
+    app: &Path,
+    map: Option<&contract::SourceMap>,
+) -> Result<Packages, Vec<ViewRefusal>> {
+    check_with_requests(
+        plan,
+        app,
+        Target::Macos,
+        legacy_requests(plan, Target::Macos),
+        map,
+    )
 }
 
 pub(crate) fn check(plan: &Plan, app: &Path, target: Target) -> Result<Packages, Vec<ViewRefusal>> {
-    check_with_requests(plan, app, target, legacy_requests(plan, target))
+    check_with_requests(plan, app, target, legacy_requests(plan, target), None)
 }
 
 pub(crate) fn check_with_requests(
@@ -296,6 +320,7 @@ pub(crate) fn check_with_requests(
         uses,
         hatches: reachable_hatches,
     }: LegacyRequests<'_>,
+    map: Option<&contract::SourceMap>,
 ) -> Result<Packages, Vec<ViewRefusal>> {
     let general = |message: String| vec![ViewRefusal::from(message)];
     if target == Target::Ios {
@@ -313,23 +338,10 @@ pub(crate) fn check_with_requests(
         ..Packages::default()
     };
     if target == Target::Macos {
-        // The macOS host accepts an app.json without an `app` and reports one it cannot parse.
-        let json = fs::read(app.join("app.json")).ok();
-        let json = json.and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok());
-        if let Some(value) = json
-            .as_ref()
-            .and_then(|j| j.pointer("/host/macos/widgetBundle"))
-        {
-            let name = value.as_str().filter(|s| !s.is_empty()).ok_or_else(|| {
-                general("Set /host/macos/widgetBundle to the Swift source folder.".into())
-            })?;
-            if result.routes.contains_key("exact3") {
-                return Err(general("host.macos.widgetBundle uses exact3. Choose another scheme in protocol_handlers.".into()));
-            }
-            let files = crate::build::widgets::own::sources(app, name, "macos")
-                .map_err(|e| general(e.to_string()))?;
-            result.mac_widgets = Some(Box::new(files));
-        }
+        result.mac_widgets = widgets::package(app, plan, map).map_err(general)?;
+        result
+            .check_widget_scheme("protocol_handlers", result.routes.keys())
+            .map_err(general)?;
     }
     if !uses.is_empty() || !reachable_hatches.is_empty() {
         let legacy = super::discover_swift_sources(app).map_err(general)?;
@@ -359,14 +371,9 @@ pub(crate) fn check_with_requests(
         }
     }
     let result = resolve_packages(plan, app, target, result).map_err(|error| vec![error])?;
-    if result.mac_widgets.is_some()
-        && result
-            .callbacks
-            .iter()
-            .any(|s| s.eq_ignore_ascii_case("exact3"))
-    {
-        return Err(general("host.macos.widgetBundle uses exact3. Choose another callback scheme in host.macos.urlSchemes.".into()));
-    }
+    result
+        .check_widget_scheme("host.macos.urlSchemes", result.callbacks.iter())
+        .map_err(general)?;
     Ok(result)
 }
 
@@ -962,7 +969,11 @@ impl Packages {
 
     /// A Mac app needs a provisioning profile for these entitlements.
     pub fn needs_profile(&self) -> bool {
-        self.refuses_dev_host() || self.passkey_domain.is_some()
+        self.refuses_dev_host()
+            || self.passkey_domain.is_some()
+            || self
+                .declared_widgets()
+                .is_some_and(|w| w.requires_secrets())
     }
 
     pub fn can_reuse_host(&self) -> bool {

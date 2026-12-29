@@ -277,6 +277,9 @@ pub(super) fn linux_findings(
                 if key == "command.hideWindow" {
                     return Some(format!("{} {}", remove(), linux::HIDE_REPAIR));
                 }
+                if key == "command.openURL" {
+                    return Some(format!("{} {}", remove(), linux::OPEN_REPAIR));
+                }
                 if key == DROP_ACCEPT {
                     return Some(linux::DROP_REPAIR.into());
                 }
