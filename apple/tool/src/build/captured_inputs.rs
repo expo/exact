@@ -304,6 +304,7 @@ pub(super) struct FieldEntries {
     pub submit: bool,
     /// A number pad has no Next key, so its toolbar carries one.
     pub next: bool,
+    pub number: bool,
     pub prompt_return: bool,
     pub completion: bool,
     pub commands: bool,
@@ -437,6 +438,8 @@ pub(super) fn emit_field_entries(
     sources.push(root.join("apple/swift/Field.swift"));
     sources.swift(true, "keyboard/LeavingField");
     sources.swift(fields.submit, "swift/FieldSubmit");
+    sources.swift(fields.submit || fields.number, "keyboard/FieldAccessory");
+    sources.swift(fields.number, "keyboard/NumberSign");
     if fields.canvas && fields.commands {
         sources.swift(true, "swift/FieldFocus");
         sources.focus(true);
@@ -483,6 +486,9 @@ pub(super) fn emit_field_entries(
     }
     *swift += "extension SessionView { @inline(__always) func discardFieldDraft<T>(_ id: T, retainingCapture: Bool) {} }\n";
     if !fields.submit {
+        if fields.number {
+            *swift += "let nextFieldTitle: String? = nil\n";
+        }
         *swift += "extension SessionView { func returnField(_ field: TextInputView) -> Bool { fieldCompletion(field, .returnKey) } }\n";
         *swift += "extension SessionView { func rememberFieldDelivery(_ id: UInt32, _ value: String) {}; func settleFieldDelivery(_ id: UInt32, _ field: TextInputView) {}; func clearRecycledFieldSubmit(_ field: UITextField) {} }\n";
         return;

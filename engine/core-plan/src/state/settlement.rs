@@ -886,6 +886,12 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 } else {
                     None
                 };
+                if DATA && state.project_fields {
+                    state.changed_fields(&self.plan, &candidate.changes, &mut changed, |id| {
+                        let field = exact_core::small_set([id]);
+                        region.reads_any(&field) || windows.is_some_and(|w| w.reads_changed(&field))
+                    });
+                }
                 let reads_changed = region.reads_any(&changed);
                 let inputs_changed =
                     reads_changed || windows.is_some_and(|w| w.reads_changed(&changed));
@@ -901,6 +907,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                         &refused_style,
                     );
                     let mut image = Image::<DATA>::new(state, &candidate.changes);
+                    image.project_fields = state.project_fields;
                     image.selecting = locals.is_empty()
                         && questions.is_empty()
                         && changed

@@ -153,6 +153,8 @@ pub struct Siblings<V> {
     /// The lists whose rows this pass refreshed, by their part's path.
     refreshed: Vec<(Rc<str>, Refreshed<V>)>,
     stack: Vec<Frame<V>>,
+    // Empty child buffers live only for this pass, at most one per level.
+    spare: Vec<Vec<Part<V>>>,
     changed: BTreeSet<usize>,
     writes: Vec<String>,
     disabled: bool,
@@ -444,7 +446,8 @@ impl<V: Clone + Default> Siblings<V> {
             part.merge_reads(reads);
             return Some(part.bytes);
         }
-        let children = part.child_slice().to_vec();
+        let mut children = self.spare.pop().unwrap_or_default();
+        children.extend_from_slice(part.child_slice());
         self.stack.push(Frame {
             parents: core::mem::replace(&mut self.parts, children),
             earlier: core::mem::take(reads),
@@ -466,7 +469,7 @@ impl<V: Clone + Default> Siblings<V> {
         let Some(frame) = self.stack.pop() else {
             return;
         };
-        let children = core::mem::replace(&mut self.parts, frame.parents);
+        let mut children = core::mem::replace(&mut self.parts, frame.parents);
         let own_reads = core::mem::replace(reads, frame.earlier);
         let shared = (!own_reads.is_empty()).then(|| {
             let prior = self.parts[index].reads.as_ref();
@@ -483,7 +486,10 @@ impl<V: Clone + Default> Siblings<V> {
         let part = &mut self.parts[index];
         part.first_else = first_else;
         part.partial = self.reused > frame.prior_reuse;
-        part.children = (!children.is_empty()).then(|| children.into());
+        part.children = (!children.is_empty()).then(|| children.drain(..).collect());
+        if children.capacity() != 0 {
+            self.spare.push(children);
+        }
         part.leaves = None;
         part.reads = shared;
         part.merge_reads(reads);
