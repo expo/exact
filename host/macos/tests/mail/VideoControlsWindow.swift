@@ -74,6 +74,7 @@ extension ExactMacAppDelegate {
     precondition(item.preferredMaximumResolution == CGSize(width: 96, height: 54))
     window.contentView!.addSubview(stream)
     checkPlaylist(stream, scale: window.backingScaleFactor)
+    stream.stopPlayback()
     guard transport(plain) == nil, plain.controls == nil, hit(plain) == nil,
       plain.playerLayer.superlayer === plain.layer, plain.playerLayer.player === plain.player
     else { fatalError("a video without controls shows a transport") }
