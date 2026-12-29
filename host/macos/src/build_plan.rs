@@ -43,6 +43,7 @@ pub(super) fn admit_updates(
     packages: &local::Packages,
     origin: bool,
     use_pack: bool,
+    gpu: bool,
 ) -> Result<Option<Vec<u8>>, String> {
     reject_if!(use_pack && packages.mac_widgets.is_some() =>
         "host.macos.widgetBundle needs a dedicated build. Omit the host pack options.".into());
@@ -50,8 +51,8 @@ pub(super) fn admit_updates(
         .map_err(|e| format!("configure Mac updates: {e}"))?;
     reject_if!(updates.is_some() && origin =>
         "macOS signed updates require an ordinary plan. Remove delivery.json from this Origin build.".into());
-    reject_if!(use_pack && (origin || updates.is_some() || app_has_worlds(app_dir)?) =>
-        "macOS host packs need a single Core archive. Omit host-pack flags for Origin, delivery or Metal world builds.".into());
+    reject_if!(use_pack && (origin || updates.is_some() || gpu) =>
+        "macOS host packs need a single Core archive. Omit host-pack flags for Origin, delivery, worlds, surfaces or shader canvases.".into());
     Ok(updates)
 }
 
@@ -109,12 +110,24 @@ pub fn record_signing_plan(
             exact_apple_tool::build::queries::MAC_STANDALONE.into(),
         ));
     }
+    if use_pack && config.app_code {
+        let refusal = exact_apple_tool::build::app_code::STANDALONE;
+        return Err(BuildError::Admission(refusal.into()));
+    }
     if use_pack && config.store {
         crate::calls::store_package(app_dir, &config, use_pack).map_err(BuildError::Admission)?;
     }
     let packages = local::macos(&plan, app_dir).map_err(BuildError::Admission)?;
     let unused = (&mut String::new(), &mut Vec::new());
-    admit_updates(app_dir, unused, &packages, origin, use_pack).map_err(BuildError::Admission)?;
+    admit_updates(
+        app_dir,
+        unused,
+        &packages,
+        origin,
+        use_pack,
+        draws_with_gpu(&manifest, &plan),
+    )
+    .map_err(BuildError::Admission)?;
     local::check_apple_client(&plan, &manifest.json, &config.bundle_id)
         .map_err(BuildError::Admission)?;
     let groups = app_groups(&manifest);

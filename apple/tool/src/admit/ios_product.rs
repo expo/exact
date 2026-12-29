@@ -48,7 +48,11 @@ pub fn check_ios_product(
     }
     let tier2 = !is_origin && selection::needs_tier2_text(plan);
     match build::check_worlds(app_dir, &manifest.json) {
-        Ok((rows, _)) => {
+        Ok((mut rows, _)) => {
+            match build::apple_shaders(plan, app_dir, !is_origin) {
+                Ok(shaders) => rows.extend(shaders.rows()),
+                Err(why) => refusals.push(app_error(Some("shader".into()), why, None)),
+            }
             if let Err(message) = build::capture_folders(plan, &manifest.json, &rows) {
                 refusals.push(app_error(
                     Some("command.captureScreenshot".into()),
@@ -71,7 +75,7 @@ pub fn check_ios_product(
     if let Err(message) = build::queries::ios(app_dir, &manifest, plan, is_origin) {
         refusals.push(app_error(Some("rust.module.package".into()), message, None));
     }
-    let has_world = manifest.draws_in_rust();
+    let has_world = build::draws_with_gpu(&manifest, plan);
     let canvas = !has_world && selection::app_drawers_requested(plan, app_dir, false);
     let standalone = !is_origin && !canvas && !has_world;
     if let Err(message) = build::widgets::check(&manifest, plan, standalone) {

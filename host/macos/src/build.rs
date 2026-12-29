@@ -25,9 +25,10 @@ use crate::{plist::render_plan_plist, select, MacosAppConfig, MacosBuildOptions,
 use exact_apple_tool::{
     build::{
         account_origin::{Account, ACCOUNT_SIGNING_REMEDY},
-        build_target_core_archive, build_target_origin_archive_with_options as build_origin,
+        app_code, build_target_core_archive,
+        build_target_origin_archive_with_options as build_origin,
         build_target_world_archive_with_options as build_world, clipboard, compile_macos_release,
-        core_archive_recipe, delivery, link_swift_product,
+        core_archive_recipe, delivery, draws_with_gpu, link_swift_product,
         native_views::{local, reuse},
         prebuilt::compile_clock_object,
         scene_headers, uniform_archive,
@@ -175,6 +176,28 @@ fn compile_clock(
 
 fn path_args(paths: impl IntoIterator<Item = PathBuf>) -> impl Iterator<Item = String> {
     paths.into_iter().map(|p| p.display().to_string())
+}
+
+fn code_of<'a>(
+    app: &'a Path,
+    config: &'a MacosAppConfig,
+    manifest: &'a serde_json::Value,
+    out: &Path,
+) -> Result<Option<app_code::Build<'a>>, String> {
+    if !config.app_code {
+        return Ok(None);
+    }
+    let work = out.join("app-code");
+    // Cargo runs in another folder.
+    let work = fs::create_dir_all(&work).and_then(|()| work.canonicalize());
+    let work = work.map_err(|e| format!("{}: {e}", out.display()))?;
+    Ok(Some(app_code::Build {
+        app,
+        manifest,
+        work,
+        target: macos_target_triple(),
+        minimum: &config.minimum_os,
+    }))
 }
 
 fn swift_driver(triple: &str, sdk: &str) -> Vec<String> {
@@ -638,8 +661,13 @@ fn build_compiled(
         selected.archive_plan.ibex_carrier = false;
         selected.archive_plan.queries = queries;
     }
+    if config.app_code {
+        reject_if!(use_pack => BuildError::Admission(app_code::STANDALONE.into()));
+        selected.archive_plan.ibex_carrier = ibc.is_some();
+    }
     selected.archive_plan.quick = !options.release && !release.export_host_pack;
-    selected.archive_plan.app_http = exact_apple_tool::build::app_http(ibc.as_deref());
+    selected.archive_plan.app_http = exact_apple_tool::build::app_http(ibc.as_deref())
+        || (config.app_code && app_code::sends(&manifest.json));
     selected.archive_plan.app_upload = exact_apple_tool::build::app_upload(ibc.as_deref());
     selected.archive_plan.app_download = exact_apple_tool::build::app_download(ibc.as_deref());
     selected.archive_plan.app_secrets = exact_apple_tool::build::app_secrets(ibc.as_deref());
@@ -701,13 +729,15 @@ fn build_compiled(
         packages,
         selected.origin,
         use_pack,
+        draws_with_gpu(&manifest, plan),
     )
     .map_err(BuildError::Admission)?;
     let pack_dir = stage_root.join(prebuilt::DIRECTORY);
+    let mut given = exact_apple_tool::build::given_to_surfaces(plan, &compiled.map);
     let world_archive = if selected.origin {
         None
     } else {
-        let given = exact_apple_tool::build::given_to_surfaces(plan, &compiled.map);
+        given.read_shaders(plan, app_dir, standalone)?;
         let world = apple_tool!("build macOS Metal world archive" =>
             build_world(app_dir, &given, macos_target_triple(), &work_dir, options.release, !options.release));
         if let Some((archive, rows)) = world {
@@ -836,7 +866,11 @@ fn build_compiled(
     if selected.webview {
         crate::reader::bundle(&documents, &resources_dir)?;
     }
-    let mut swift_sources = host_sources(&selected, work_dir, ibex || config.store || live);
+    let mut swift_sources = host_sources(
+        &selected,
+        work_dir,
+        ibex || config.store || live || config.app_code,
+    );
     swift_sources.extend(launch_sources);
     swift_sources.extend(delivery_sources);
     let driver = swift_driver(&swift_triple, &sdk);
@@ -953,6 +987,10 @@ fn build_compiled(
     swift_args.extend(clipboard_links);
     swift_args.extend(package_links);
     swift_args.extend(path_args([clock_o, archive]));
+    let code = code_of(app_dir, &config, &manifest.json, &local_work)?;
+    if let Some(code) = code.as_ref().filter(|_| options.release) {
+        swift_args.extend(path_args(code.objects()?));
+    }
     let archives = update_archive.into_iter().chain(world_archive);
     swift_args.extend(path_args(archives.chain(uniform_archive)));
     swift_args.extend(strings(&["-o", stage_exec.to_str().unwrap()]));
@@ -974,6 +1012,7 @@ fn build_compiled(
     };
 
     compiled.stage(app_dir, &contents_dir, &config)?;
+    given.omit_shader_sources(&contents_dir.join("Resources"))?;
     let vectors = match exact_apple_stamp::vectors::needed(plan) {
         true => fs::read(resources_dir.join("vectors.bin")).map_err(|e| e.to_string())?,
         false => delivery::NO_VECTORS.to_vec(),
@@ -1022,6 +1061,9 @@ fn build_compiled(
             plan::verify_team(group, &String::from_utf8_lossy(&info.stderr))?;
         }
     }
+    if let Some(code) = code.filter(|_| !options.release) {
+        code.bundle(&stage_bundle)?;
+    }
     if let Some(profile) = release.notary_profile {
         package::notarize(&stage_bundle, profile)?;
     }
@@ -1069,14 +1111,6 @@ fn build_compiled(
         package.dsym_archive.clone_from(&product.dsym_archive);
     }
     Ok((product, image))
-}
-
-/// Check whether `app_dir/app.json` declares any Metal `worlds` or `surfaces`.
-pub fn app_has_worlds(app_dir: &Path) -> Result<bool, String> {
-    if !app_dir.join("app.json").is_file() {
-        return Ok(false);
-    }
-    contract::Manifest::read(app_dir).map(|manifest| manifest.draws_in_rust())
 }
 
 /// Compute the cache invalidation key for `ExactDevHost.app` (`LLP 1258.002` D2).
@@ -1178,14 +1212,14 @@ pub fn build_dev_selection(
     app_dir: &Path,
     cache_dir: &Path,
     generation: Option<u64>,
-    inputs: Option<&mut Vec<PathBuf>>,
+    mut inputs: Option<&mut Vec<PathBuf>>,
     preview: Option<&str>,
 ) -> Result<MacosProduct, BuildError> {
     reject_if!(!cfg!(target_os = "macos") =>
         "building a native macOS dev host requires macOS with the Xcode macOS SDK");
     let app_dir = resolve(app_dir)?;
 
-    let compiled = compile_presentation(&app_dir, inputs, false, preview)?;
+    let compiled = compile_presentation(&app_dir, inputs.as_deref_mut(), false, preview)?;
     let mut config = MacosAppConfig::load_mapped(&app_dir, Some(&compiled.map))?;
     config.check_containers(&app_dir)?;
     reject_if!(compiled.packages.refuses_dev_host() => BuildError::ExternalSigning);
@@ -1196,8 +1230,12 @@ pub fn build_dev_selection(
         false,
     )?;
     crate::admit::warn_unsaved(&compiled.plan, generation);
-    let (compatible, mut report) =
-        compatibility::requirements(&compiled, &config, &app_dir, app_has_worlds(&app_dir)?);
+    let (compatible, mut report) = compatibility::requirements(
+        &compiled,
+        &config,
+        &app_dir,
+        draws_with_gpu(&manifest, &compiled.plan),
+    );
     if !compatible {
         config.validate()?;
         let options = MacosBuildOptions {
@@ -1259,7 +1297,9 @@ pub fn build_dev_selection(
         fs::write(resources.join("sounds.json"), sounds.to_string()).map_err(|e| e.to_string())?;
         run_tool!("codesign", "--force", "--sign", "-", &candidate_bundle =>
             "codesign failed on dev host")?;
-        Ok::<_, String>((stage, candidate_bundle))
+        let code = code_of(&app_dir, &config, &manifest.json, cache_dir)?;
+        let code_files = code.map_or(Ok(Vec::new()), |code| code.bundle(&candidate_bundle))?;
+        Ok::<_, String>((stage, candidate_bundle, code_files))
     };
     // The candidate is private until both validation and signing pass.
     // Discard it if the template needs replacement.
@@ -1343,10 +1383,13 @@ pub fn build_dev_selection(
     };
     report["manifest"] = manifest;
 
-    let (stage, candidate_bundle) = match provisional {
+    let (stage, candidate_bundle, code_files) = match provisional {
         Some(result) if reused => result?,
         _ => prepare()?,
     };
+    if let Some(inputs) = inputs {
+        inputs.extend(code_files);
+    }
     let executable = "Contents/MacOS/ExactDevHost";
     let executable_bytes = fs::metadata(candidate_bundle.join(executable))
         .map_err(|e| e.to_string())?

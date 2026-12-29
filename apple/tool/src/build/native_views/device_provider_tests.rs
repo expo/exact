@@ -1445,3 +1445,55 @@ fn documents_open_text_in_place_on_both_apple_hosts() {
         &provider,
     );
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn app_icon_reports_a_fixed_icon_on_macos() {
+    let app = root().join("modules/packages/app-icon/tests/settings");
+    let pkg = packages_for(&app, "macos");
+    let dir = tempfile::tempdir().unwrap();
+    let out = dir.path();
+    let mut args = build("macos", &pkg, out);
+    let test = r#"
+import Foundation
+import ExactModules
+import ExactAppModules
+import ExactAppIcon
+
+@main struct Test {
+  @MainActor static func main() async throws {
+    let module = ExactAppIconProvider().init(context: ExactModuleContext())
+    func invoke(_ name: String, pressed: Bool) async throws -> Data {
+      let context = CallContext(
+        sessionId: 1, generation: 1, owner: 1, requestId: 1, origin: pressed ? .userGesture : .app,
+        userActivation: pressed, foreground: true)
+      return try await ExactAppIconInvoke(module, name, context, Data("{}".utf8))
+    }
+    let bytes = try await invoke("appIcon", pressed: false)
+    let state = try JSONSerialization.jsonObject(with: bytes) as! [String: Any]
+    precondition(state["available"] as? Bool == false && state["icons"] as? [String] == [])
+    precondition(state["icon"] == nil || state["icon"] is NSNull)
+    for pressed in [false, true] {
+      do {
+        _ = try await invoke("setAppIcon", pressed: pressed)
+        fatalError("Changed a fixed icon")
+      } catch ModuleCallError.declaredRefusal(let reason) {
+        precondition(reason == (pressed ? "Alternate icons are unavailable on macOS."
+          : "Presentation needs a foreground user action"))
+      }
+    }
+  }
+}
+"#;
+    fs::write(out.join("Test.swift"), test).unwrap();
+    args.extend(strings(&[
+        "-parse-as-library",
+        "-I",
+        ".",
+        "Test.swift",
+        "-o",
+        "test",
+    ]));
+    crate::run_swift_in(out, &args, out).unwrap();
+    crate::run(out.join("test").to_str().unwrap(), &[]).unwrap();
+}
