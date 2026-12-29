@@ -846,13 +846,7 @@ pub fn apple_provider(
             local_network::PACKAGE_ID => local_network_provider(plan, id, local_network_schema()),
             location::PACKAGE_ID => location_provider(plan, id, location_schema()),
             photos::PACKAGE_ID => photos_provider(plan, id, photos_schema()),
-            SIGN_IN => linked_slice(
-                plan,
-                id,
-                sign_in_schema(),
-                &[("apple", &["signInWithApple", "getAppleCredentialState"])],
-                include_bytes!("../../../registry/declarations/sign-in.json"),
-            ),
+            SIGN_IN => sign_in_provider(plan, id, sign_in_schema(), target),
             _ => passkeys_provider(plan, id, passkeys_schema()),
         }?;
         let name = &package["@exact/".len()..];

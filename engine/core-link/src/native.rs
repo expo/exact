@@ -332,6 +332,7 @@ pub fn enable_plan_updates(links: &mut String) {
         ITEM_ORDER,
         SAFE_ALIGNMENT,
         FIXED_BOXES,
+        NATIVE_SLOTS,
         TEXT_FIT,
         NUMERALS,
         FACE_OPTIONS,

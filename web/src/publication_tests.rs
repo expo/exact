@@ -272,6 +272,25 @@ fn a_site_goes_into_an_empty_folder_and_into_no_other() {
 }
 
 #[test]
+fn one_job_runs_on_the_caller_in_input_order() {
+    let caller = std::thread::current().id();
+    let sizes = [1, 3, 2];
+    let results = crate::output_measure::in_parallel(
+        &sizes,
+        &crate::CheckJobs {
+            limit: std::num::NonZeroUsize::new(1),
+            ..Default::default()
+        },
+        |&size| size,
+        |&size| {
+            assert_eq!(std::thread::current().id(), caller);
+            size
+        },
+    );
+    assert_eq!(results, sizes);
+}
+
+#[test]
 fn parallel_measure_matches_sequential() {
     use super::{brotli_bytes, measure_brotli_parallel};
     let payloads: Vec<(String, Vec<u8>)> = (0..12)
@@ -1255,11 +1274,26 @@ fn dot_relative_fonts_share_the_published_file() {
     let relative = builder.str("./assets/Book.ttf");
     let mut compiled = builder.finish().unwrap();
     compiled.faces[0].source = relative;
-    let mut plan = crate::plan::Plan::new(&compiled);
-    let published = ("assets/Book.ttf".into(), "assets/Book.1.woff2".into());
-    plan.facts.asset_urls = std::sync::Arc::new([published].into());
-    let css = crate::projection::styles::font_faces(&plan).unwrap();
-    assert!(css.contains("/assets/Book.1.woff2"), "{css}");
+    let plan = crate::plan::Plan::new(&compiled);
+    let app = tempfile::tempdir().unwrap();
+    std::fs::create_dir(app.path().join("assets")).unwrap();
+    let font = include_bytes!("../../layout/corpus/data/flow-square.ttf");
+    std::fs::write(app.path().join("assets/Book.ttf"), font).unwrap();
+    let site = crate::assets::collect(
+        &plan,
+        &app.path().canonicalize().unwrap(),
+        None,
+        &serde_json::Value::Null,
+        None,
+        true,
+        &mut crate::assets::Faces::new(false, Default::default()),
+        &mut std::path::Path::canonicalize,
+    )
+    .unwrap();
+    let published: Vec<_> = site.files.keys().collect();
+    let css = crate::projection::styles::font_faces(&plan, &site.fingerprints).unwrap();
+    assert_eq!(published.len(), 1);
+    assert!(css.contains(published[0]), "{css}");
 }
 
 #[test]

@@ -1457,7 +1457,7 @@ On the vertical `text` itself, use physical sides such as `padding-top` and `mar
 | Tags | Meaning | Hosts |
 | --- | --- | --- |
 | `image` | A picture or a `symbol:` icon. `placeholder` and `fadeDuration` [show something while it loads](styles.md#show-something-while-a-picture-loads). | All five. `placeholder` on the web, Android and Linux. `fadeDuration` on the web and Android. |
-| `video` | A video. `poster` names a picture that shows until the video plays, as in `video "assets/clip.mp4" poster="assets/cover.jpg"`. | Web, iOS, macOS, Android. `poster` on the web and Android. On iOS and macOS, [lay an image over the video](../../@main/modules/BUILTINS.md#play-video-and-audio). |
+| `video` | A video. `poster` names a picture that shows until the video plays, as in `video "assets/clip.mp4" poster="assets/cover.jpg"`. | Web, iOS, macOS, Android. On iOS and macOS, `poster` needs a standalone app. |
 | `source` | One file of a `video` or `audio` that has several, as in `source "assets/clip.webm" type="video/webm"`. The browser plays the first file that it can. [A video with a clear background](#let-the-page-show-through-a-video) needs one for each system. | Web, iOS, macOS and Android. On Linux and Windows, write one `src`. |
 | `audio` | A sound with playback events. An empty `src` is no file: nothing plays and no `error` runs until `src` names one. [Line up text with a sound](#line-up-text-with-a-sound). | Web, Android and standalone iOS and macOS apps. On native hosts, omit `controls`. They accept `preload` and do not act on it. For background audio on Android and iOS, set `audio_session` to `"playback"` and, on iOS, include `"audio"` in `host.ios.backgroundModes`. On iOS and the web `"playback-mix"` also works. |
 | `canvas` | A surface that a module, a game or [your own Rust and shaders](../../@main/contract/reference/docs/recipes/gpu-module.md) draw. | macOS, Android. Web, iOS and Linux need a drawing module or a game. On iOS and Linux, the app's Rust data crate can draw it instead. Only the web draws [a WGSL fragment shader](../../@main/contract/reference/docs/recipes/gpu-shader.md) from `@exact/shader`. The web, macOS, Android, Linux, Windows and [standalone iOS builds](platforms/ios.md#build-a-standalone-simulator-app) also draw a canvas declared in `surfaces` in `app.json`. Windows requires that declaration. |
@@ -1730,7 +1730,7 @@ Slider part colours must be 6- or 8-digit hex literals (`#RRGGBB` or `#RRGGBBAA`
 
 | State | Hosts |
 | --- | --- |
-| `:hover` | Web, Android, Linux. Android and Linux draw every row but `box-shadow` and `outline`. iOS and macOS accept the block and show the resting style. |
+| `:hover` | Web, iOS, macOS, Android and Linux. iOS and macOS draw `opacity`, `scale` and a literal or `light-dark()` background colour. For a `background-color` role they keep the resting background. Android and Linux draw every row but `box-shadow` and `outline`. |
 | `:focus-visible` | Web, Linux. Linux draws every row but `box-shadow` and `outline`. The other hosts accept the block and show the resting style. |
 | `:active` | Web, iOS, macOS, Android, Linux. The four native hosts take `background-color`, `opacity` and `scale` only (`color` and `cursor` are web-only). Windows refuses the block. |
 | `#name:` in one of these three | Web. In `:hover` also Android and Linux. In `:focus-visible` also Linux. In `:active` also iOS, Android and Linux, with the rows of the line above; macOS accepts the same rows and shows the child's resting style, and Windows refuses the block. In `:hover` and `:focus-visible`, the other hosts accept it and show the resting style. |
@@ -1879,11 +1879,11 @@ A browser offers Undo only while the field has an edit of its own to undo. When 
 
 | Event | On | Values | Record | Hosts |
 | --- | --- | --- | --- | --- |
-| `focus`, `blur` | The control itself | | `FocusEvent` | All five |
+| `focus`, `blur` | The control itself | | `FocusEvent` | All five. On iOS, Android and Linux, only text fields send these events. |
 | `focusin`, `focusout` | The control or an ancestor | | `FocusEvent` | All five. On iOS, Android and Linux, listen for focus on text fields. |
 | `accessibilityfocuschange` | Any element | `within: bool` | | iOS. See [when it runs](accessibility.md#know-when-voiceover-is-in-a-group). |
 
-On the web, Android and Linux, use `within` to close a popup only when focus leaves it. Tabbing from First to Last keeps this popup open. Tabbing to Outside closes it.
+On the web, iOS, macOS, Android and Linux, use `within` to close a popup only when focus leaves it. Moving from First to Last keeps this popup open. Moving to Outside closes it.
 
 ```contract
 component App
@@ -1895,24 +1895,28 @@ component App
     column
       if open
         column focusout=left
-          input aria-label="First"
-          input aria-label="Last"
-      input aria-label="Outside"
+          input aria-label="First" placeholder="First"
+          input aria-label="Last" placeholder="Last"
+      input aria-label="Outside" placeholder="Outside"
 ```
 
 On `focusout` and `blur`, the other element is where focus goes. On `focusin` and `focus`, it is where focus came from. Each listener gets `within = true` if that element is the listener itself or one of its descendants. This follows the document tree even for popovers and dialogs. No IDs are needed. If there is no other element, `within` is false. A move between two elements sends the loss first, and each of the two events names the other element.
 
 On the web, only the nearest listener to the focused control hears `focusin` or `focusout`. The listeners around it hear the event too if a listener outside the nearest one reads `within`. To keep the event from them, call `stopPropagation()` in the action.
 
-`target` is the focused control's ID, or `""` if it has none. On the web, Android and Linux, `relatedTarget` is the other element's ID, or `none` if the element or its ID is missing. If you save a focus event in state, `within` keeps the answer from when the listener ran. Comparing two focus events with `==` or `!=` compares all three fields.
+`target` is the focused control's ID, or `""` if it has none. `relatedTarget` is the other element's ID, or `none` if the element or its ID is missing. If you save a focus event in state, `within` keeps the answer from when the listener ran. Comparing two focus events with `==` or `!=` compares all three fields.
 
 On Android and Linux, text fields send the focus events. On Linux, the other element can also be a button or another control that has the focus. On Android, it can be a `canvas` or `view` with `tabindex` and `keydown` or `keyup`, an `iframe` or a module’s view.
 
 On Android, a press on a button leaves the focus in the field. [Tab also reaches the buttons](accessibility.md#focus) in an app that has a slider, a `canvas` or `view` that takes keys as above, or a text field with its own `keydown`, `keyup` or `keycapture` (or a `keycapture` around it). When Tab moves the focus between a field and a button or slider, `relatedTarget` is `none`. A tab of a tab bar that Android draws itself is the exception: `relatedTarget` then holds the ID of the tab, if it has one.
 
-On Android and Linux, a field that stays focused while its window is in the background sends no event. If the platform does take the focus from it, `relatedTarget` is `none`.
+In a native app, a field that stays focused while its window is in the background sends no event. If the platform does take the focus from it, `relatedTarget` is `none`.
 
-On macOS, `blur` and `focusout` supply the next control’s ID in `relatedTarget` when that control is still mounted and has an ID. Its other focus events, and those of iOS, supply `none`. iOS and macOS refuse reads of `within` at check time, including comparisons of whole events: there you can compare the ID fields or check whether a saved event is `none`. Windows refuses all four focus events.
+On iOS, text fields send the focus events. The other element can also be a `canvas` or `view` with `tabindex` and `keydown` or `keyup`. A press on a button leaves the focus in the field.
+
+On macOS, text fields, toolbar search, buttons and views with `tabindex` can send these events. A control can be the other element even when it has no focus handler.
+
+Windows refuses all four focus events.
 
 ### Keys
 
@@ -2096,7 +2100,7 @@ To put text on the clipboard at another time, call `copyText` from any action.
 | `navigateerror` | `iframe` | | `FrameNavigation` | Android. Windows and Linux with a web page. macOS with `sandbox=""` |
 | `newwindow` | `iframe` | | `FrameNewWindow` | Android, with a [`partition`](#open-a-link-in-a-new-tab) |
 | `download` | `iframe` | | `FrameDownload` | None yet |
-| `capture` | `canvas`, `iframe` | | `FrameCapture` | Android on a `canvas` ([Save a picture of a canvas](#save-a-picture-of-a-canvas)) |
+| `capture` | `canvas`, `iframe` | | `FrameCapture` | Android, iOS and macOS on a `canvas` ([Save a picture of a canvas](#save-a-picture-of-a-canvas)) |
 | `userpromptopened` | `iframe` | | `FrameUserPrompt` | None yet |
 
 On Android, use `iframe id="credits" src="https://example.com/" width=300 height=200 load=loaded`. Omit `sandbox` or set `sandbox=""` to keep scripts off. Set `sandbox="allow-scripts"` to run the page’s JavaScript. The page scrolls inside its box. A failed request shows Android’s error page and leaves `loaded` uncalled. Call `reload("credits")` to try again.
@@ -2304,7 +2308,11 @@ Give the frame a `height`. The document scrolls to each match and stays there wh
 
 #### Save a picture of a canvas
 
-On Android, `captureScreenshot` saves the elements inside a `canvas` as a PNG in the app's own files. The `capture` event says when the file is there.
+`captureScreenshot` saves a PNG in the app's own files. The `capture` event says when the file is there.
+
+On iOS and macOS, name a mounted canvas that a Rust surface draws. For example, if `surfaces` in `app.json` lists `board` and the drawer takes a number called `marks`, use `canvas surface=board(marks=strokes) id="ink" capture=saved width=200 height=100` in place of the canvas and its children below. The PNG holds the surface's pixels after it receives the new value of `strokes`. Clear to `[0.0; 4]` to leave unpainted pixels transparent.
+
+On Android, draw with elements inside the canvas.
 
 ```contract
 component App
@@ -2330,11 +2338,11 @@ component App
       text problem
 ```
 
-Add `"fs.write app:/tmp"` to `grants` in `app.json`. The grant can name a single file or a folder. `exact check android` checks literal paths, including calls with a clip. Android checks computed paths before writing. Exact creates missing folders and replaces an earlier file. Give each picture a name of its own, as here, because an `image` on the page keeps showing the file as it first read it.
+Add `"fs.write app:/tmp"` to `grants` in `app.json`. The grant can name a single file or a folder. `exact check` checks literal paths, including calls with a clip. The host checks computed paths before writing. Exact creates missing folders and replaces an earlier file. Give each picture a name of its own, as here, because an `image` on the page keeps showing the file as it first read it.
 
 - The picture includes the line that `sign` draws in the same action. A child hidden behind another route stays hidden.
 - On a screen with a scale of 2, a canvas of 200 by 100 gives a PNG of 400 by 200 pixels. `e.width` and `e.height` are in pixels.
-- Where nothing is drawn, the PNG is transparent. The canvas’s own `background-color`, border and `opacity` affect only its appearance on the page. Put a `view` with a colour inside the canvas to have a background.
+- Where nothing is drawn, the PNG is transparent. The canvas’s own `background-color`, border and `opacity` affect only its appearance on the page. On Android, put a `view` with a colour inside the canvas to have a background.
 - An `image` that is still loading is not in the picture. Wait for its `load` event.
 - `clip=DOMRect(x=0, y=0, width=50, height=50)` saves a part of the canvas, in the units of its `width` and `height`.
 - Two commands in one action save two files, and their events run in the same order. `e.path` says which file an event is about.
@@ -2344,16 +2352,16 @@ When there is no file, `e.error` is one of these and `e.message` gives the reaso
 | `e.error` | Reason |
 | --- | --- |
 | `NotAllowedError` | No grant covers the path, or it does not name a file the app can write. |
-| `InvalidStateError` | The canvas has no size. |
+| `InvalidStateError` | The canvas is unmounted or has no size. |
 | `IndexSizeError` | The `clip` is not inside the canvas. |
 | `NotSupportedError` | The canvas holds a text field, a video, an `iframe` or a native view. |
-| `UnknownError` | Android could not draw or write the picture. |
+| `UnknownError` | The host could not read or write the picture. |
 
-The picture holds only the elements inside the canvas, not what a `surface` draws. `exact check android` refuses `captureScreenshot` with the literal `id` of a canvas with `surface`. In an app that calls `captureScreenshot`, it also refuses `capture` on such a canvas. To save a picture, remove `surface` from that canvas and draw with `image`, `svg` and `text` inside it.
+On Android, the picture holds only the elements inside the canvas. `exact check android` refuses `captureScreenshot` with the literal `id` of a canvas with `surface`. In an app that calls `captureScreenshot`, it also refuses `capture` on such a canvas. To save a picture, remove `surface` from that canvas and draw with `image`, `svg` and `text` inside it.
 
 When the app computes the `id` and it names a canvas with `surface`, Android saves nothing and leaves an earlier file as it is. No action hears about it, because that canvas cannot have `capture`.
 
-iOS, macOS, Linux, Windows and the web refuse the command. On the web, call [`toBlob`](https://developer.mozilla.org/en-US/docs/Web/API/HTMLCanvasElement/toBlob) on the canvas in the app's own browser module.
+Linux, Windows and the web refuse the command. On the web, call [`toBlob`](https://developer.mozilla.org/en-US/docs/Web/API/HTMLCanvasElement/toBlob) on the canvas in the app's own browser module.
 
 #### Open a document where the person left it
 
@@ -2415,7 +2423,7 @@ The fields of each record, in order, with each field's Contract type.
 | `WheelEvent` | `offsetX: number`, `offsetY: number`, `deltaX: number`, `deltaY: number`, `deltaMode: number` (0 pixels, 1 lines, 2 pages), `shiftKey: bool`, `ctrlKey: bool`, `altKey: bool`, `metaKey: bool`, `phase: string`, `momentum: bool` |
 | `KeyboardEvent` | `key: string`, `shiftKey: bool`, `ctrlKey: bool`, `altKey: bool`, `metaKey: bool`, `code: string`, `repeat: bool`, `isComposing: bool` |
 | `InputEvent` | `value: string`, `checked: bool`, `selectionStart: number`, `selectionEnd: number`, `selectionDirection: string` (`"forward"`, `"backward"` or `"none"`), `inputType: string`, `data: string?`, `cancelable: bool`, `isComposing: bool` |
-| `FocusEvent` | `target: string`, `relatedTarget: string?`, `within: bool` ([web, Android and Linux](#focus)) |
+| `FocusEvent` | `target: string`, `relatedTarget: string?`, `within: bool` ([every host but Windows](#focus)) |
 | `CompositionEvent` | `data: string` (at the start, the selected text that the composition replaces; at the end, the committed text) |
 | `Selection` | `text: string`, `start: number`, `end: number`, `rects: Geometry[]` |
 | `TextRange` | `start: number`, `end: number` ([only from a field](#replace-a-range-later)) |
@@ -2698,7 +2706,7 @@ and returns immediately.
 | `canOpenURL(url, id)` | Checks a scheme in `open_url.schemes` without opening the URL. The named element’s `change` receives `"available"` or `"unavailable"`. | Standalone iOS |
 | `openURL(url, id)` | Opens the URL. The named element’s `change` receives `"opened"` if iOS accepted the handoff or `"failed"` otherwise. | Standalone iOS |
 | `share(title=, text=, html=, url=, files=, preview=)` | Opens the share sheet. It needs `text`, `url` or `files`. `html` is a formatted version of `text` and needs it. `preview="#id"` shows that element in the sheet and does not send it, on iOS and macOS only. | Web, iOS, macOS, Android. The web and Android share `text` without `html`. In `files`, iOS, macOS and Android accept only `"#id"` pictures of visible elements. The web accepts [files that the app holds](../../@main/web/DATA.md#share-a-file). |
-| `showFile(path, title=)` | Shows a file of the app in another app, a new tab or a download. The path starts with `app:/`. [Show a file](../../@main/modules/BUILTINS.md#show-a-file) explains the grant and the types. | Android, in a standalone app. Web, in an app whose `app.ts` exports `shareFiles` |
+| `showFile(path, title=)` | Shows a file of the app in Quick Look, another app, a new tab or a download. The path starts with `app:/`. [Show a file](../../@main/modules/BUILTINS.md#show-a-file) explains the grant and the types. | macOS and Android, in a standalone app. Web, in an app whose `app.ts` exports `shareFiles` |
 | `saveFile(id, text=, suggestedName=)` | Saves text to a file that the person picks. It needs the `fs.write doc:/` grant. | macOS, Windows |
 | `saveFile(id, path, name)` | Saves a copy of a file that the app holds. | Web, in an app whose `app.ts` or [web module](../../@main/web/DATA.md) exports `saveFile` |
 | `showPicker(id)` | Opens the named picker. A file input can have `display="none"`. | iOS, Android and Linux for file, date, time and select. iOS and Android for datetime-local. iOS and Linux for color. macOS for files. Web for files with a module that picks them. |
@@ -2730,7 +2738,7 @@ and returns immediately.
 | `navigate(id, url)`, `traverseHistory(id, delta)`, `stopLoading(id)` | Moves an `iframe` to a page, moves through its history (`-1` is back), or stops it loading. Does nothing when no `iframe` has that `id`. Windows and Linux move only an `iframe` whose `src` is a web page. | Android, Windows, Linux |
 | `clearStorageData(id)` | Deletes the cookies and storage of the [`partition`](#give-a-tab-its-own-storage) of an `iframe`, and then loads its page again. | Android |
 | `openFind(id)` | Opens the system's [Find bar](#search-in-a-document) over the document of an `iframe`. | iOS and macOS, with a local HTML file or `data:text/html` |
-| `captureScreenshot(id, path[, clip=])` | [Saves a picture of a `canvas`](#save-a-picture-of-a-canvas) or an `iframe` in the app's own files. | Android, for a `canvas` |
+| `captureScreenshot(id, path[, clip=])` | [Saves a picture of a `canvas`](#save-a-picture-of-a-canvas) or an `iframe` in the app's own files. | Android, iOS and macOS for a `canvas` |
 | `openDevTools(id)` | Opens the inspector of an `iframe`. | None yet |
 
 ### Media and MIDI

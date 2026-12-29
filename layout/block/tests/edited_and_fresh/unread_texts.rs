@@ -26,6 +26,17 @@ fn page() -> Node {
     node(style(Display::Block), vec![around])
 }
 
+/// The style of a box of [`page`].
+fn style_at(root: &mut Node, at: usize) -> &mut BoxStyle {
+    match at {
+        PAGE => &mut root.0,
+        AROUND => &mut root.2[0].0,
+        INNER => &mut root.2[0].2[0].0,
+        TEXT => &mut root.2[0].2[0].2[0].0,
+        _ => unreachable!(),
+    }
+}
+
 fn changed(mut s: BoxStyle, edit: impl FnOnce(&mut BoxStyle)) -> BoxStyle {
     edit(&mut s);
     s
@@ -345,15 +356,7 @@ fn lay_in(
     edit: impl FnOnce(&mut LayoutSession),
 ) -> Option<(Vec<(NodeKey, Seen)>, u32)> {
     let before = MEASURED.get();
-    job.begin_txn();
-    edit(job);
-    let solver = job.tree().style(root).display.child_solver();
-    let slices = LayoutCheckpoints::default();
-    let roots = [(root, in_width(width), solver)];
-    let mut task = job.txn_revalidate_roots(&roots, &slices);
-    let result = slices.run_to_completion(task.as_mut(), &mut Budget::new(u32::MAX));
-    drop(task);
-    result.ok()?;
+    begin(width, job, root, edit)?;
     while !job.commit_txn(&mut Budget::new(u32::MAX)) {}
     let asked = MEASURED.get() - before;
     let (mut found, mut placed) = (vec![], vec![]);
@@ -370,6 +373,24 @@ fn lay_in(
         })
         .collect();
     Some((seen, asked))
+}
+
+/// Begins a turn with the edit and lays `root` out in it. None if no solver lays such boxes out.
+fn begin(
+    width: i32,
+    job: &mut LayoutSession,
+    root: NodeKey,
+    edit: impl FnOnce(&mut LayoutSession),
+) -> Option<()> {
+    job.begin_txn();
+    edit(job);
+    let solver = job.tree().style(root).display.child_solver();
+    let slices = LayoutCheckpoints::default();
+    let roots = [(root, in_width(width), solver)];
+    let mut task = job.txn_revalidate_roots(&roots, &slices);
+    let result = slices.run_to_completion(task.as_mut(), &mut Budget::new(u32::MAX));
+    drop(task);
+    result.ok().map(|_| ())
 }
 
 /// The boxes of a first layout of `root`, and how often hosts were asked.
@@ -427,6 +448,120 @@ fn a_box_that_scrolls_reads_a_text_that_takes_the_place_of_a_control() {
             assert_eq!(is_unread, source == 1);
         }
     }
+}
+
+/// The turn that is rolled back puts a control in the place of the text, or a text in the place of a
+/// control. The edit or resize after it lays the box out again with the source it had.
+#[test]
+fn a_box_that_scrolls_reads_a_text_that_a_rollback_brings_back() {
+    let sources: [Rc<dyn MeasureLeaf>; 2] = [Rc::new(Words(-3)), Rc::new(Field(Words(-3)))];
+    let low = low_text(|s| s.size[0] = px(25.)).0;
+    for case in 0..12 {
+        let (scrolls, first, resized) =
+            ([PAGE, AROUND, INNER][case % 3], case / 3 % 2, case / 6 == 1);
+        let mut root = page();
+        style_at(&mut root, scrolls).overflow = [Overflow::Auto; 2];
+        for flex in FLEX_SOLVERS {
+            let set = |source: usize| {
+                let source = sources[source].clone();
+                move |job: &mut LayoutSession, text| job.txn_set_leaf(text, Some(source))
+            };
+            let after = |job: &mut LayoutSession, all: &[NodeKey]| {
+                let edit = |job: &mut LayoutSession| {
+                    if !resized {
+                        job.txn_set_style(all[TEXT], low.clone());
+                    }
+                };
+                let width = if resized { 200 } else { 320 };
+                lay_in(width, job, all[PAGE], edit).unwrap().0
+            };
+            let (mut edited, all) = job(&root, flex);
+            lay(&mut edited, all[PAGE], |job| set(first)(job, all[TEXT])).unwrap();
+            let other = |job: &mut LayoutSession| set(1 - first)(job, all[TEXT]);
+            begin(320, &mut edited, all[PAGE], other).unwrap();
+            while edited.rollback_txn(&mut Budget::new(u32::MAX)).is_none() {}
+            let (mut fresh, all) = job(&root, flex);
+            fresh.begin_txn();
+            set(first)(&mut fresh, all[TEXT]);
+            while !fresh.commit_txn(&mut Budget::new(u32::MAX)) {}
+            assert_eq!(after(&mut edited, &all), after(&mut fresh, &all));
+        }
+    }
+}
+
+/// Edits that change what reads a text, each rolled back, and then one that lays the text out again.
+#[test]
+fn a_rollback_brings_back_what_reads_a_text() {
+    let mut tried = 0;
+    for reader in [PAGE, AROUND, INNER, TEXT] {
+        let mut root = page();
+        root.2.push(node(style(Display::Block), vec![]));
+        let apart = OTHER + 1;
+        if reader != TEXT {
+            style_at(&mut root, reader).overflow = [Overflow::Auto; 2];
+        }
+        let mut undone = vec![
+            Edit::Add(INNER, sized(px(5.), px(5.))),
+            Edit::Remove(OTHER),
+            Edit::Remove(TEXT),
+            Edit::Move(TEXT, apart, 0),
+            Edit::Move(TEXT, AROUND, 1),
+            Edit::Move(INNER, apart, 0),
+            Edit::Move(AROUND, apart, 0),
+        ];
+        for at in [PAGE, AROUND, INNER] {
+            let old = style_at(&mut root, at).clone();
+            undone.extend([
+                Edit::Style(
+                    at,
+                    changed(old.clone(), |s| {
+                        s.overflow = if at == reader {
+                            [Overflow::Visible; 2]
+                        } else {
+                            [Overflow::Auto; 2]
+                        };
+                    }),
+                ),
+                Edit::Style(
+                    at,
+                    changed(old.clone(), |s| s.align_self = AlignSelf::Baseline),
+                ),
+                Edit::Style(at, changed(old, |s| s.display = Display::None)),
+            ]);
+        }
+        let row = style_at(&mut root, AROUND).clone();
+        undone.push(Edit::Style(
+            AROUND,
+            changed(row.clone(), |s| s.align_items = AlignItems::Baseline),
+        ));
+        let text = style_at(&mut root, TEXT).clone();
+        let clips = |s: &mut BoxStyle| s.overflow = [Overflow::Hidden; 2];
+        undone.extend([
+            Edit::Style(TEXT, changed(text.clone(), clips)),
+            Edit::Style(
+                TEXT,
+                changed(text.clone(), |s| s.size[1] = LengthValue::Auto),
+            ),
+            Edit::Style(
+                TEXT,
+                changed(text.clone(), |s| s.position = Position::Absolute),
+            ),
+        ]);
+        let after = [
+            Edit::Style(TEXT, changed(text, |s| s.size[0] = px(25.))),
+            Edit::Style(AROUND, changed(row, |s| s.size[0] = px(200.))),
+            Edit::Text(TEXT, -4),
+        ];
+        for (undone, after) in undone
+            .iter()
+            .flat_map(|u| after.iter().map(move |a| (u, a)))
+        {
+            let undone = Edit::Undone(vec![undone.clone()]);
+            assert_fresh(root.clone(), &[undone, after.clone()]);
+            tried += 1;
+        }
+    }
+    assert_eq!(tried, 4 * 20 * 3);
 }
 
 /// A text that is as high as its lines can keep the answer to an earlier question.
@@ -503,6 +638,31 @@ fn a_text_is_no_longer_read_once_its_reader_is_removed() {
         let fresh = laid_out(false);
         assert_eq!(fresh.1, 0);
         assert_eq!(laid_out(true).0, fresh.0);
+    }
+}
+
+/// The turn that removes the scrolling box lays out the box in it, which is a root then.
+#[test]
+fn a_rollback_brings_back_a_removed_box_that_reads_a_text() {
+    let mut root = page();
+    root.0.overflow = [Overflow::Auto; 2];
+    let low = low_text(|s| s.size[0] = px(25.)).0;
+    for flex in FLEX_SOLVERS {
+        let after = |rolled_back: bool| {
+            let (mut job, all) = job(&root, flex);
+            if rolled_back {
+                lay(&mut job, all[PAGE], |_| ()).unwrap();
+                let remove = |job: &mut LayoutSession| {
+                    job.txn_remove_begin(all[PAGE]);
+                    while !job.txn_remove_step() {}
+                };
+                begin(320, &mut job, all[AROUND], remove).unwrap();
+                while job.rollback_txn(&mut Budget::new(u32::MAX)).is_none() {}
+            }
+            let edit = |job: &mut LayoutSession| job.txn_set_style(all[TEXT], low.clone());
+            lay(&mut job, all[PAGE], edit).unwrap().0
+        };
+        assert_eq!(after(true), after(false));
     }
 }
 

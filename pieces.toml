@@ -14,6 +14,13 @@ exception = "data"
 reason = "The seeded-defect table and the ledger of unscheduled tests are read by the hourly census."
 
 [[piece]]
+path = "app-library"
+check = "cargo test -p exact-library-carrier"
+seeded = "cargo test -p exact-library-carrier seeded_"
+interface = "app-library/abi/include/exact_library.h"
+ceiling = 2800
+
+[[piece]]
 path = "model"
 check = "cargo test -p exact-model"
 seeded = "cargo test -p exact-model mutants_are_found_with_minimal_schedules"
@@ -70,7 +77,7 @@ grow = [
 
 [[piece]]
 path = "web"
-check = "cargo test -p exact-static-web --lib --test delivery"
+check = "cargo test -p exact-static-web --lib --test all"
 seeded = "cargo test -p exact-static-web seeded_"
 interface = "web/src/lib.rs"
 ceiling = 44716

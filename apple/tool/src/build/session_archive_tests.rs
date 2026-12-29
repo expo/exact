@@ -240,6 +240,7 @@ fn selected_archive_keeps_other_session_features_and_isolates_the_cache() {
             list_rotors: false,
             accessibility_actions: false,
             access_focus: false,
+            focus_pairs: false,
             access_disabled: false,
             press_detail: mask & 2048 != 0,
             layout_pan: mask & 4096 != 0,
@@ -251,6 +252,7 @@ fn selected_archive_keeps_other_session_features_and_isolates_the_cache() {
             background_layers: false,
             box_edges: false,
             scroll_clip: false,
+            hover_look: false,
             scroll_zoom: false,
             localized: mask & 8192 != 0,
             wall_clock: mask & 8 != 0,
@@ -926,6 +928,47 @@ fn only_reading_the_sample_list_links_the_touch_history() {
             args.iter().any(|arg| arg.contains("exact_pointer_samples")),
             samples
         );
+    }
+}
+
+#[test]
+fn only_an_action_that_reads_the_other_element_links_the_focus_pairs() {
+    for (read, linked) in [
+        ("e.target", false),
+        ("e.relatedTarget ?? \"\"", true),
+        ("e.within ? \"in\" : \"out\"", true),
+    ] {
+        let plan = contract::compile(&format!(
+            r#"component App:
+  state last = ""
+  action left(e: FocusEvent):
+    last = {read}
+  view:
+    column focusout=left:
+      input id="name" aria-label="Name"
+"#
+        ))
+        .unwrap();
+        let bindings = crate::build::native_session::Host::default()
+            .field()
+            .native_hints()
+            .accessibility()
+            .command_drain()
+            .emit(&plan)
+            .unwrap();
+        let path = crate::root().join("apple/focus/FocusPairs.swift");
+        assert_eq!(bindings.required_sources.contains(&path), linked, "{read}");
+        assert_eq!(
+            bindings.required_cfgs.contains(&"exact_focus_pairs"),
+            linked,
+            "{read}"
+        );
+        let archive = SessionArchive::for_plan(&plan, false, None).unwrap_or_default();
+        for catalogue in ["rust-native", "rust-admission"] {
+            let (_, _, args) = archive.recipe("out", "aarch64-apple-ios", catalogue, "session");
+            let flagged = args.iter().any(|arg| arg.contains("exact_focus_pairs"));
+            assert_eq!(flagged, linked, "{read}");
+        }
     }
 }
 

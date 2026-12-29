@@ -97,7 +97,9 @@ fn image_data_swift(enabled: bool) -> String {
 
 /// An atom's icon can be a picture that only a running app names.
 pub fn uses_images(plan: &exact_plan::Plan) -> bool {
-    selection::native(plan, "Image") || exact_core_plan::atom_faces(plan)
+    selection::native(plan, "Image")
+        || exact_core_plan::atom_faces(plan)
+        || exact_core_plan::native_tables::video_poster(plan)
 }
 
 pub fn emit_edges(
@@ -148,6 +150,7 @@ impl swift_hooks::SwiftHooks {
     pub(super) fn needs_app_files(&self, audio: bool) -> bool {
         self.images
             || self.video
+            || self.canvas_capture
             || audio
             || self.app_upload
             || self.app_download

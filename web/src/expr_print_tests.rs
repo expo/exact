@@ -2,6 +2,9 @@ use super::*;
 
 #[test]
 fn short_circuit_chains_print_each_operand_once() {
+    assert_eq!(conditional("ready", "true", "false"), "ready");
+    assert_eq!(conditional("ready", "allow", "false"), "(ready&&allow)");
+    assert_eq!(conditional("ready", "true", "allow"), "(ready||allow)");
     let mut js = "(start)".to_owned();
     for _ in 0..6 {
         js = conditional(&js, "ready", &js);
@@ -10,6 +13,21 @@ fn short_circuit_chains_print_each_operand_once() {
     assert_eq!(js.matches("start").count(), 1);
     assert_eq!(js.matches("||").count(), 6);
     assert_eq!(js.matches("&&").count(), 6);
+}
+
+#[test]
+fn mutation_pages_compare_lengths_directly_and_lists_by_value() {
+    let source = include_str!("../../apps/web-fixture/requests/scalar.contract").replace(
+        "  action save:",
+        r#"  derive unchanged = answers == [Answer(title="First")]
+  derive ready = answers.length != 0
+  action save:"#,
+    );
+    let compiled = contract::compile(&source).unwrap();
+    let plan = Plan::new(&compiled);
+    let read = |i: usize| crate::expr::expr(&plan, plan.derives[i].body).unwrap();
+    assert!(read(0).contains("equal("));
+    assert!(read(1).contains("!=="));
 }
 
 #[test]

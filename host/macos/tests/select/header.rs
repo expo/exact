@@ -50,6 +50,7 @@ component Tab(add: action()):
     };
     for header in [
         "h1 \"A\"\nbutton \"Add\" press=go",
+        "h1 \"A\"\nselect value=q change=find aria-label=\"Scope\":\n  option \"All\" value=\"\"",
         "h1 \"A\"\nif n > 0:\n  button \"Add\" press=go",
         "h1 \"A\"\nAdd(add=go)",
         "link \"Next\" href=\"/\"\nh1 \"A\"",
@@ -71,6 +72,20 @@ component Tab(add: action()):
         "h1 \"A\"\nbutton \"Add\" press=go display=(n > 0 ? \"flex\" : \"none\")",
     ] {
         check(&page(header), true);
+    }
+    for (alt, linked) in [("", true), ("Logo", false)] {
+        let header = format!(
+            r#"row:
+  image "assets/mark.png" alt="{alt}"
+  h2 "Library""#
+        );
+        let inline = check(&page(&header).replace(" title=\"Tip\"", ""), false);
+        assert!(!inline.native_hints && !inline.wordmark);
+        let selected = check(&page(&header), linked);
+        assert_eq!(
+            emit_links(&selected).1.contains("class MacWordmark"),
+            linked
+        );
     }
     for (header, segments) in [
         (
@@ -94,6 +109,7 @@ component Tab(add: action()):
     let titles = page("for i in range(2) key=i:\n  button press=go:\n    h1 \"A\"");
     let hidden = |page: &str| page.replace("  header:", "  header display=\"none\":");
     for header in [
+        "h1 \"A\"\nselect value=q change=find aria-label=\"Scope\":\n  optgroup label=\"Modes\":\n    option \"All\" value=\"\"",
         "h1 \"A\"\ntext \"b\"",
         "h1 \"A\"\ntext \"b\" role=\"status\"",
         "button press=go:\n  h1 \"A\"",

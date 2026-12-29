@@ -1019,7 +1019,7 @@ fn an_ios_menu_reads_the_image_alternative() {
 }
 
 #[test]
-fn the_web_and_android_show_a_file_and_the_other_hosts_name_the_command() {
+fn show_file_checks_hosts_and_read_grants() {
     let source = r#"component App:
   action show:
     showFile(PATH)
@@ -1041,16 +1041,27 @@ fn the_web_and_android_show_a_file_and_the_other_hosts_name_the_command() {
     };
     let granted = r#""fs.read app:/data""#;
     let plan = r#""app:/data/plan.pdf", title="Plan.pdf""#;
-    for host in ["android", "web"] {
+    for host in ["android", "web", "macos"] {
         let out = check(host, plan, granted);
         assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
     }
-    let key = "command.showFile";
-    let out = check("android", r#""app:/cache/plan.pdf""#, granted);
-    assert_eq!(finding_sites(&out, key), [("app.contract", 3)]);
+    for host in ["android", "macos"] {
+        for (path, grants) in [
+            (r#""app:/cache/plan.pdf""#, granted),
+            (r#""app:/data/../plan.pdf""#, granted),
+            (plan, ""),
+        ] {
+            let out = check(host, path, grants);
+            assert_eq!(
+                finding_sites(&out, "command.showFile"),
+                [("app.contract", 3)],
+                "{host}: {:?}",
+                out.findings
+            );
+        }
+    }
     for (host, says) in [
         ("ios", "can open the file in Quick Look"),
-        ("macos", "can open the file in Quick Look"),
         ("linux", "show a `link` to the web address"),
         ("windows", "show a `link` to the web address"),
     ] {
@@ -1065,7 +1076,7 @@ fn the_web_and_android_show_a_file_and_the_other_hosts_name_the_command() {
 }
 
 #[test]
-fn only_android_saves_a_picture_of_a_canvas() {
+fn a_picture_of_a_canvas_needs_a_drawer_and_a_grant_on_apple_hosts() {
     let source = r#"component App:
   state shot = ""
   action save:
@@ -1093,18 +1104,58 @@ fn only_android_saves_a_picture_of_a_canvas() {
     let out = check("android", "");
     let key = "command.captureScreenshot";
     assert_eq!(finding_sites(&out, key), [("app.contract", 4)]);
+    for host in ["ios", "macos"] {
+        let drawn = source.replace("canvas id", "canvas surface=board(marks=1) id");
+        let app = r#"{"app":{"id":"org.example.ink","name":"Ink"},"surfaces":{"board":"ink::Board"},"grants":["fs.write app:/tmp"]}"#;
+        let apple = |source: &str| {
+            run(
+                &format!("exact check {host}"),
+                &[
+                    ("app.contract", source.as_bytes()),
+                    ("app.json", app.as_bytes()),
+                ],
+            )
+            .0
+        };
+        let out = apple(&drawn);
+        assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
+        let collection = format!(
+            r#"type Clip = {{ id: string, sort: number }}
+collection clips: Clip key id origin:
+  order (sort desc)
+
+{drawn}      list virtualized=true height=160 estimated-item-height=40:
+        for c in clips:
+          row height=40:
+            text c.id
+"#
+        );
+        let out = apple(&collection);
+        assert_eq!(finding_sites(&out, key), [("app.contract", 8)], "{host}");
+        assert!(out
+            .findings
+            .iter()
+            .any(|f| f.message.contains("standalone")));
+        let outside = drawn.replace("app:/tmp/", "app:/data/");
+        let out = apple(&outside);
+        assert_eq!(finding_sites(&out, key), [("app.contract", 4)]);
+        assert!(out
+            .findings
+            .iter()
+            .any(|f| f.message.contains("fs.write app:/data")));
+        let out = check(host, granted);
+        assert!(
+            out.findings
+                .iter()
+                .any(|f| f.message.contains("captureScreenshot") && f.message.contains("surfaces")),
+            "{host}: {:?}",
+            out.findings
+        );
+    }
     for (host, says) in [
         (
             "web",
             "the web does not run captureScreenshot. Call `toBlob`",
-        ),
-        (
-            "ios",
-            "Keep `captureScreenshot` and `capture` in an entry for Android",
-        ),
-        (
-            "macos",
-            "Keep `captureScreenshot` and `capture` in an entry for Android",
         ),
         (
             "linux",
