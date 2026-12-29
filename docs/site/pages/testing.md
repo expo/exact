@@ -1148,7 +1148,7 @@ This works for an app that runs in the development host of `exact dev ios`. If `
 
 ### Look inside the Mac app
 
-Open the app with `exact dev macos`, or press `m` in the `exact dev` terminal. In a second terminal in the same folder, these commands read the app's front window without bringing it forward:
+Open the app with `exact dev macos`, or press `m` in the `exact dev` terminal. In a second terminal in the same folder, these commands read the app without bringing it forward. `exact show macos` reads the key window, or the main window when the app is in the background.
 
 ```sh
 exact show macos
@@ -1163,7 +1163,7 @@ exact press macos increment
 exact type macos search "Milk"
 ```
 
-- Name `macos` in each command. Without a host, a command does not reach the Mac app. While an iOS app and a Mac app are both shared, it is refused and asks for `ios` or `macos`.
+- Include `macos` to reach the Mac app. When both apps are shared, these five commands ask you to choose `ios` or `macos` if you omit the host.
 - `exact inspect macos` needs a test ID. `exact press macos` refuses `--action`, so omit it for an ordinary press.
 - In an app with a [collection](data.md#keep-records-in-a-collection), `exact show macos` works, but `inspect`, `requests`, `press` and `type` are refused.
 - `exact close macos` stops sharing the app and leaves it open. Press `m` to share it again.
