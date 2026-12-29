@@ -2,7 +2,23 @@ import AVFAudio
 import Foundation
 
 #if os(iOS)
+  import AVFoundation
   import UIKit
+
+  // The session monitor protects this table. Only short sounds can give back
+  // playback they selected. A player leaves when its last instrument ends.
+  extension AVAudioSession {
+    fileprivate var instruments: NSHashTable<SoundPlayer>? {
+      get { objc_getAssociatedObject(self, instrumentKey) as? NSHashTable<SoundPlayer> }
+      set {
+        objc_setAssociatedObject(self, instrumentKey, newValue, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+      }
+    }
+
+    private var instrumentKey: UnsafeRawPointer {
+      unsafeBitCast(SoundPlayer.self, to: UnsafeRawPointer.self)
+    }
+  }
 #else
   import AudioToolbox
 #endif
@@ -207,8 +223,10 @@ final class SoundPlayer: @unchecked Sendable {
     }
   }
 
+  func readyToPlay(_ src: String) -> Bool { buffers[src] != nil }
+
   private func load(_ src: String) {
-    guard buffers[src] == nil, loading.insert(src).inserted else { return }
+    guard !readyToPlay(src), loading.insert(src).inserted else { return }
     DispatchQueue.global(qos: .userInitiated).async { [locate, queue, weak self] in
       let result = Result {
         guard let url = locate(src) else { throw CocoaError(.fileNoSuchFile) }
@@ -271,12 +289,41 @@ final class SoundPlayer: @unchecked Sendable {
     // A burst takes longer to start than one voice, which makes none of its hits late.
     var began = device.now()
     var opened = false
-    for (id, voice) in voices.sorted(by: { $0.value.at < $1.value.at }) {
+    let ordered = voices.sorted {
+      if $0.value.at != $1.value.at { return $0.value.at < $1.value.at }
+      return !$0.value.ambient && $1.value.ambient
+    }
+    #if os(iOS)
+      var chimeBefore = false
+      var instrumentAt: Double?
+    #endif
+    for (id, _) in ordered {
+      guard let voice = voices[id] else { continue }
       let now = device.now()
-      if voice.ambient && voices[id] == nil { continue }
       if voice.end <= now {
         finish(id)
-      } else if let unit = voice.unit {
+        continue
+      }
+      #if os(iOS)
+        if soundSession.playback {
+          if voice.ambient {
+            if voice.at <= now && instrumentAt == voice.at {
+              finish(id)
+              continue
+            }
+            chimeBefore = true
+          } else {
+            instrumentAt = voice.at
+          }
+        }
+        // Wait for a chime's turn to check who holds playback. Preparing the
+        // next instrument must not switch the category under that chime.
+        if voice.unit == nil && voice.at > now && (voice.ambient || chimeBefore) {
+          next = min(next, voice.at, voice.end)
+          continue
+        }
+      #endif
+      if let unit = voice.unit {
         next = min(next, voice.end)
         if !voice.scheduled { next = min(next, schedule(id, voice, unit)) }
         if voice.glides.contains(where: { $0.ramp > 0 && $0.at + $0.ramp + Self.step > now }) {
@@ -289,14 +336,14 @@ final class SoundPlayer: @unchecked Sendable {
         let buffer = buffers[voice.src]
         // A loop goes on when its file or the output is there.
         let late = !voice.looped && began - voice.at > Self.lateness
-        if buffer != nil, !late, !held, !opened || engine?.isRunning == true {
+        if !late, !held, !opened || engine?.isRunning == true {
           #if os(iOS)
-            guard selectSession(for: voice) else {
+            if !selectSession(for: voice, ready: buffer != nil, now: now) {
               finish(id)
               continue
             }
           #endif
-          if engine?.isRunning != true {
+          if buffer != nil && engine?.isRunning != true {
             opened = true
             open()
             began = device.now()
@@ -316,7 +363,11 @@ final class SoundPlayer: @unchecked Sendable {
       }
     }
     let now = device.now()
-    if voices.values.contains(where: { $0.unit != nil }) {
+    let busy = voices.values.contains { $0.unit != nil }
+    #if os(iOS)
+      if !busy { leavePlayback() }
+    #endif
+    if busy {
       quietSince = nil
       if let unit = pool.first(where: { !$0.playing }) {
         unit.play()
@@ -409,44 +460,78 @@ final class SoundPlayer: @unchecked Sendable {
   }
 
   #if os(iOS)
-    private enum Output { case inherited, playback, ambient }
-    private var output = Output.inherited
+    private var playingInstrument = false
+    private let media = NSHashTable<AVPlayer>.weakObjects()
 
-    private func endChimes() {
-      for (id, voice) in voices where voice.ambient && voice.unit != nil { finish(id) }
+    private func leavePlayback() {
+      guard playingInstrument else { return }
+      let session = AVAudioSession.sharedInstance()
+      objc_sync_enter(session)
+      session.instruments?.remove(self)
+      playingInstrument = false
+      objc_sync_exit(session)
     }
 
-    /// The engine can stay warm between a chime and the next instrument.
-    private func selectSession(for voice: Voice) -> Bool {
-      if !voice.ambient && output != .ambient && engine?.isRunning == true { return true }
+    private func canGiveBack(_ session: AVAudioSession, _ now: Double) -> Bool {
+      guard let instruments = session.instruments, session.mode == .default,
+        session.routeSharingPolicy == .default,
+        session.categoryOptions == (soundSession.mixes ? .mixWithOthers : [])
+      else { return false }
+      return !instruments.allObjects.contains { $0 !== self }
+        && !media.allObjects.contains { $0.rate != 0 && !$0.isMuted && $0.volume > 0 }
+        && !voices.values.contains { !$0.ambient && $0.unit != nil && $0.at <= now && $0.end > now }
+    }
+
+    private func endChimes(_ now: Double) {
+      for (id, voice) in voices where voice.ambient && voice.at <= now { finish(id) }
+    }
+
+    private func selectSession(for voice: Voice, ready: Bool, now: Double) -> Bool {
+      if !voice.ambient && !ready { return true }
       let session = AVAudioSession.sharedInstance()
       objc_sync_enter(session)
       defer { objc_sync_exit(session) }
       do {
-        if voice.ambient {
-          if session.category == .playback {
-            guard output == .playback, session.mode == .default,
-              session.routeSharingPolicy == .default,
-              !voices.values.contains(where: {
-                !$0.ambient && $0.unit != nil && $0.end > device.now()
-              })
-            else { return false }
-          } else if session.category != .ambient && session.category != .soloAmbient {
-            return false
+        let current = session.category
+        if !voice.ambient {
+          let raising = soundSession.playback && current != .playback
+          if raising { endChimes(now) }
+          if raising || engine?.isRunning != true { try activateSoundSession(longForm: false) }
+          if raising && session.category == .playback { session.instruments = .weakObjects() }
+          if raising || !playingInstrument, let instruments = session.instruments {
+            instruments.add(self)
+            playingInstrument = true
           }
-          if session.category != .ambient { try session.setCategory(.ambient) }
-          if soundSession.playback { output = .ambient }
-          if engine?.isRunning != true { try session.setActive(true) }
-        } else {
-          if soundSession.playback && output == .ambient { endChimes() }
-          let previous = session.category
-          try activateSoundSession(longForm: false)
-          if previous != .playback {
-            output = session.category == .playback ? .playback : .inherited
-          } else if output == .ambient {
-            output = .inherited
+          return true
+        }
+        if current == .playback {
+          guard canGiveBack(session, now) else { return false }
+        } else if current != .ambient && current != .soloAmbient {
+          return false
+        }
+        // A chime whose file is loading still loses its turn to playback.
+        guard ready else { return true }
+        if current == .playback {
+          // A later instrument may already have a buffer on a node. Put it back
+          // on the clock so that it takes playback when its turn comes.
+          for (id, pending) in voices where pending.at > now {
+            if let unit = pending.unit {
+              release(unit)
+              voices[id]?.unit = nil
+              voices[id]?.unschedule()
+            }
+          }
+          if !soundSession.mixes {
+            engine?.stop()
+            try session.setActive(false, options: .notifyOthersOnDeactivation)
           }
         }
+        session.instruments = nil
+        playingInstrument = false
+        if current != .ambient || session.mode != .default || !session.categoryOptions.isEmpty {
+          try session.setCategory(.ambient, mode: .default, options: [])
+        }
+        if engine?.isRunning != true { try session.setActive(true) }
         return true
       } catch {
         NSLog("Sound dropped: %@", error.localizedDescription)
@@ -477,6 +562,9 @@ final class SoundPlayer: @unchecked Sendable {
       voices[id]?.unit = nil
       voices[id]?.unschedule()
     }
+    #if os(iOS)
+      leavePlayback()
+    #endif
     pool = []
     engine?.stop()
     engine = nil
@@ -516,17 +604,39 @@ final class SoundPlayer: @unchecked Sendable {
         let type = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt
         return type == AVAudioSession.InterruptionType.ended.rawValue ? resume : hold
       }
-      on(AVAudioSession.mediaServicesWereResetNotification) { $0.reopen() }
+      // AVPlayer can take playback without changing the category or its options.
+      on(AVPlayer.rateDidChangeNotification) { note in
+        guard let item = note.object as? AVPlayer else { return nil }
+        return { player in
+          player.media.add(item)
+          if item.rate != 0 && !item.isMuted && item.volume > 0
+            && AVAudioSession.sharedInstance().category == .playback
+          {
+            player.endChimes(player.device.now())
+          }
+        }
+      }
+      @Sendable func forgetPlayback() {
+        let session = AVAudioSession.sharedInstance()
+        objc_sync_enter(session)
+        session.instruments = nil
+        objc_sync_exit(session)
+      }
+      on(AVAudioSession.mediaServicesWereResetNotification) {
+        forgetPlayback()
+        $0.reopen()
+      }
       on(AVAudioSession.routeChangeNotification) { note in
         let reason = (note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt)
           .flatMap(AVAudioSession.RouteChangeReason.init)
-        if reason == .categoryChange {
-          return { player in
-            if AVAudioSession.sharedInstance().category != .ambient { player.endChimes() }
+        return { player in
+          forgetPlayback()
+          player.playingInstrument = false
+          if AVAudioSession.sharedInstance().category != .ambient {
+            player.endChimes(player.device.now())
           }
+          if reason == .newDeviceAvailable || reason == .oldDeviceUnavailable { player.reopen() }
         }
-        guard reason == .newDeviceAvailable || reason == .oldDeviceUnavailable else { return nil }
-        return { $0.reopen() }
       }
       let modes = Bundle.main.object(forInfoDictionaryKey: "UIBackgroundModes") as? [String]
       if modes?.contains("audio") != true {
