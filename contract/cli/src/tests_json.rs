@@ -192,6 +192,7 @@ fn step_json(step: &Step, s: &mut String) {
             dy,
             to,
             from,
+            release,
             mouse,
             into,
             press,
@@ -216,6 +217,9 @@ fn step_json(step: &Step, s: &mut String) {
             }
             if let Some((x, y)) = from {
                 s.push_str(&format!(",\"from\":[{x},{y}]"));
+            }
+            if let Some((x, y)) = release {
+                s.push_str(&format!(",\"release\":[{x},{y}]"));
             }
             if *mouse {
                 s.push_str(",\"mouse\":true");

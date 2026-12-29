@@ -4,7 +4,7 @@ use super::*;
 fn a_test_drags_and_opens_at_its_size() {
     // a drag, as the driver's `tap … drag`, and the
     // viewport a test's session opens at, as its `--size`.
-    let src = "test \"board\"\n  size 1280x800\n  tap \"card\" drag 300 -60 hold 100\n  tap \"card\" drag -4.5 0\n  tap \"row\" drag 0 -100 from 12 8 mouse over 300\n";
+    let src = "test \"board\"\n  size 1280x800\n  tap \"card\" drag 300 -60 hold 100\n  tap \"card\" drag -4.5 0 release -1 2.5\n  tap \"row\" drag 0 -100 from 12 8 mouse over 300\n";
     let tests = contract::tests(src).unwrap();
     let t = &tests[0];
     assert!(
@@ -35,6 +35,7 @@ fn a_test_drags_and_opens_at_its_size() {
         ),
         "{json}"
     );
+    assert!(json.contains(r#""release":[-1,2.5]"#), "{json}");
     // The session opens at its size: a later `size` is refused, as is an
     // option given twice, or a size not written as the driver's flag is.
     let e = contract::tests("test \"t\"\n  tap \"a\"\n  size 800x600\n").unwrap_err();

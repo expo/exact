@@ -323,7 +323,7 @@ macro_rules! record_variants {
 }
 record_variants! {
     Step {
-        Tap { target, form, modifiers, span }, TapRefusal { target, form, modifiers, span }, Drag { target, dx, dy, to, from, mouse, into, press, over, hold, during, path, span },
+        Tap { target, form, modifiers, span }, TapRefusal { target, form, modifiers, span }, Drag { target, dx, dy, to, from, release, mouse, into, press, over, hold, during, path, span },
         Size { width, height, span }, At { location, span }, Epoch { value, span }, TimeZone { zone, span },
         Stored { name, value, span },
         StoredSecret { name, value, span }, ExpectStoredSecret { name, span },

@@ -1101,6 +1101,7 @@ fn a_drag_that_does_more_or_less_than_scroll_needs_a_host() {
     for by in [
         "0 0",
         "0 -60 from 10 10",
+        "0 -60 release 10 10",
         "0 -60 press 10",
         "0 -60 over 10",
         "0 -60 hold 10",

@@ -13,6 +13,7 @@ pub(super) fn run(
         dx,
         dy,
         from,
+        release,
         press,
         over,
         hold,
@@ -40,7 +41,7 @@ pub(super) fn run(
     for (phase, (x, y), delays) in [
         (TouchPhase::Down, (x, y), [None, None]),
         (TouchPhase::Move, end, [*press, *over]),
-        (TouchPhase::Up, end, [*hold, None]),
+        (TouchPhase::Up, release.unwrap_or(end), [*hold, None]),
     ] {
         for ms in delays.into_iter().flatten() {
             advance(client, TestClock::Advance(ms))?;
@@ -76,6 +77,7 @@ pub(super) fn scroll(
 ) -> Result<Answer, String> {
     let Step::Drag {
         from: None,
+        release: None,
         press: None,
         over: None,
         hold: None,
