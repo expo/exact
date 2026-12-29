@@ -231,9 +231,6 @@ private func sceneHitChild(
   guard let p = boxPoint(child, point, view) else { return nil }
   guard leafClipContains(child, p) else { return nil }
   if !mayHit(child, p, event) { return nil }
-  if !child.isUserInteractionEnabled && titleHit(child, p, event) && cssCanReceive(child) {
-    return child
-  }
   guard
     let target = contextLabel(child, p, event)
       ?? (takesSceneHit(child) ? sceneHit(child, p, event) : child.hitTest(p, with: event)),
@@ -308,7 +305,7 @@ func sceneHitOrder(_ count: Int, depth: (Int) -> CGFloat) -> [Int]? {
 
 @MainActor
 func sceneHit(_ view: UIView, _ point: CGPoint, _ event: UIEvent?) -> UIView? {
-  guard cssCanTraverse(view) else { return nil }
+  guard cssCanTraverse(view) || titleHit(view, point, event) else { return nil }
   let inside = view.point(inside: point, with: event)
   let inMargin = inScrollMargin(view, point)
   if !inside && (view.clipsToBounds || inMargin) { return nil }
@@ -319,6 +316,7 @@ func sceneHit(_ view: UIView, _ point: CGPoint, _ event: UIEvent?) -> UIView? {
       && !view.bounds.contains(point))
     || (mask.flatMap { m in m.path.map { !$0.contains(view.layer.convert(point, to: m)) } }
       ?? inBoundsClipCutout(view, point))
+  if clipped && isTitleProbe(event) { return nil }
   // A module can tag its own views. Only UIKit knows how to hit-test that subtree.
   if isNativeViewContainer(view) { return clipped ? nil : view.hitTest(point, with: event) }
   var scrollSurface: UIView?
@@ -1216,6 +1214,7 @@ private func groupedColours(_: some UIView, _: UInt32, _: ExactScenePaint) -> (U
 }
 @inline(__always) private func takesKeyFocus(_: some UIView) -> Bool { false }
 @inline(__always) private func titleHit(_: some UIView, _: CGPoint, _: UIEvent?) -> Bool { false }
+@inline(__always) private func isTitleProbe<T>(_: T) -> Bool { false }
 @inline(__always) private func contextLabel(_: some UIView, _: CGPoint, _: UIEvent?) -> UIView? {
   nil
 }

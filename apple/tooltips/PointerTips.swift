@@ -19,6 +19,19 @@ private func titleBytes(_ scene: Snapshot, _ id: UInt32) -> UnsafeBufferPointer<
   UIDevice.current.userInterfaceIdiom == .pad && (titleBytes(scene, id).first ?? 0) > 1
 }
 
+// A title can give a box its own view without changing the node or its frame.
+@MainActor func withTitleChanges(_ ids: [UInt32], _ revision: Revision) -> [UInt32] {
+  guard revision.tableMask & SceneTable.advisoryTitleBit != 0, revision.header.whole == 0,
+    UIDevice.current.userInterfaceIdiom == .pad
+  else { return ids }
+  var changed = ids
+  changed.append(contentsOf: revision.advisory_titles.lazy.map(\.node))
+  for row in revision.removals where row.table == SceneTable.advisorytitle.rawValue {
+    changed.append(UInt32(truncatingIfNeeded: row.key))
+  }
+  return changed
+}
+
 // A probe can find a passive label or box without making it a touch target.
 private final class TitleProbe: UIEvent {
   let host: SessionView
@@ -26,13 +39,23 @@ private final class TitleProbe: UIEvent {
   init(_ host: SessionView) { self.host = host }
 }
 
+func isTitleProbe(_ event: UIEvent?) -> Bool { event is TitleProbe }
+
+@MainActor private func titleNode(_ host: SessionView, _ scene: Snapshot, _ view: UIView) -> UInt32?
+{
+  guard let id = UInt32(exactly: view.tag), host.views[id] === view,
+    let node = scene.node(id), node.flags & SceneFlag.disabled == 0,
+    !scene.inert(id), cssCanReceive(view)
+  else { return nil }
+  return id
+}
+
 @MainActor func titleHit(_ view: UIView, _ point: CGPoint, _ event: UIEvent?) -> Bool {
   guard let host = (event as? TitleProbe)?.host, let scene = host.snapshot,
     !view.isHidden, view.alpha > 0.01, view.bounds.contains(point),
-    let id = UInt32(exactly: view.tag), host.views[id] === view,
-    !scene.inert(id), needsTitleView(scene, id)
+    let id = titleNode(host, scene, view)
   else { return false }
-  return true
+  return needsTitleView(scene, id)
 }
 
 @MainActor private let tipsKey = unsafeBitCast(PointerTips.self, to: UnsafeRawPointer.self)
@@ -59,6 +82,7 @@ private final class TitleProbe: UIEvent {
 }
 
 @MainActor final class PointerTips: NSObject, UIGestureRecognizerDelegate {
+  private static let dwell: TimeInterval = 0.65
   private weak var host: SessionView?
   let hover = UIHoverGestureRecognizer()
   private let interrupt = UIPanGestureRecognizer()
@@ -66,7 +90,7 @@ private final class TitleProbe: UIEvent {
   private weak var anchor: UIView?
   private var point = CGPoint.zero
   private var bubble: UIView?
-  private var observations: [NSKeyValueObservation] = []
+  private(set) var observations: [NSKeyValueObservation] = []
 
   init(_ host: SessionView, _ window: UIWindow) {
     self.host = host
@@ -86,9 +110,12 @@ private final class TitleProbe: UIEvent {
   }
 
   func close() {
+    NotificationCenter.default.removeObserver(self)
     dismiss()
     for input in [hover, interrupt] { input.view?.removeGestureRecognizer(input) }
   }
+
+  deinit { NotificationCenter.default.removeObserver(self) }
 
   // Observe the start of a press or wheel scroll without entering the gesture contest.
   func gestureRecognizer(_ input: UIGestureRecognizer, shouldReceive event: UIEvent) -> Bool {
@@ -109,8 +136,11 @@ private final class TitleProbe: UIEvent {
     guard state == .began || state == .changed else { return dismiss() }
     let stationary = point == next
     point = next
-    guard let (text, view) = target() else { return dismiss() }
-    if anchor === view && (stationary || bubble != nil) { return }
+    guard let (text, view) = target(at: point) else { return dismiss() }
+    if anchor === view {
+      if !stationary { delay?.fireDate = Date(timeIntervalSinceNow: Self.dwell) }
+      return
+    }
     let showing = bubble != nil
     dismiss()
     anchor = view
@@ -124,7 +154,8 @@ private final class TitleProbe: UIEvent {
       show(text)
     } else {
       delay = Timer.scheduledTimer(
-        timeInterval: 0.65, target: self, selector: #selector(reveal), userInfo: nil, repeats: false
+        timeInterval: Self.dwell, target: self, selector: #selector(reveal), userInfo: nil,
+        repeats: false
       )
     }
   }
@@ -138,13 +169,12 @@ private final class TitleProbe: UIEvent {
     bubble = nil
   }
 
-  private func target() -> (String, UIView)? {
+  func target(at point: CGPoint) -> (String, UIView)? {
     guard let host, let scene = host.snapshot, let window = hover.view,
       let hit = window.hitTest(point, with: TitleProbe(host))
     else { return nil }
     for view in sequence(first: hit, next: \.superview) {
-      guard let id = UInt32(exactly: view.tag), host.views[id] === view, !scene.inert(id)
-      else { continue }
+      guard let id = titleNode(host, scene, view) else { continue }
       let bytes = titleBytes(scene, id).prefix { $0 > 1 }
       if !bytes.isEmpty { return (String(decoding: bytes, as: UTF8.self), view) }
     }
@@ -156,7 +186,8 @@ private final class TitleProbe: UIEvent {
   }
 
   @objc private func reveal() {
-    guard let (text, view) = target(), anchor === view else { return dismiss() }
+    delay = nil
+    guard let (text, view) = target(at: point), anchor === view else { return dismiss() }
     show(text)
   }
 
