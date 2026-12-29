@@ -257,6 +257,7 @@ let macKeyFlags = SceneFlag.fieldKey
             for (name, enabled) in [
                 ("readsWindowContent", selected.window_content_insets),
                 ("readsScreen", selected.screen_insets),
+                ("readsOrientation", selected.archive_plan.screen_turn),
                 ("readsNativeChain", selected.native_chain),
                 ("readsFullscreen", selected.fullscreen),
                 ("readsAuxiliary", selected.auxiliary_areas),
@@ -264,6 +265,11 @@ let macKeyFlags = SceneFlag.fieldKey
                 writeln!(swift, "private let {name} = {enabled}").unwrap();
             }
             let display = selected.display_preferences();
+            if selected.hide_buttons && selected.system_scheme {
+                writeln!(swift, "@MainActor private func reportWindowButtons(_ window: NSWindow, _ scheme: inout SchemeReading) {{
+  if window.hasHiddenWindowButtons {{ scheme.display |= {} }}
+}}", exact_core_plan::NO_WINDOW_BUTTONS).unwrap();
+            }
             if selected.system_scheme {
                 for (name, enabled) in [
                     ("readsColorScheme", selected.color_scheme),
@@ -289,6 +295,7 @@ let macKeyFlags = SceneFlag.fieldKey
                 swift_sources!(swift; !selected.route_inspectors => ["private func reportColumn(_ h: UnsafeMutableRawPointer, _ id: ExactContentOwnerId, _ sample: UnsafePointer<ExactOwnerSample>, _ geometry: UnsafePointer<ExactSheetGeometry>, _ frames: UnsafePointer<ExactWindowFrames>) -> Int32 { -1 }\n"]);
             }
             swift.push_str(include_str!("../swift/WindowInsets.swift"));
+            swift_sources!(swift; selected.archive_plan.screen_turn => [include_str!("../swift/ScreenOrientation.swift")]);
             swift_sources!(swift; selected.system_scheme => [include_str!("../swift/SystemScheme.swift")]
                 else include_str!("../swift/GeometryOnly.swift"));
             swift_sources!(swift; display != 0 => [include_str!("../swift/DisplayPreferences.swift")]);
@@ -911,6 +918,11 @@ fn emit_chrome_material_and_scope_links(selected: &SelectedPlan, swift: &mut Str
   return scene.parent(action) == scene.parent(id)
 }
 "#] else "@inline(__always) func ownsSearchEdit(_ host: SessionView, _ action: UInt32) -> Bool { false }\n");
+    let header_select = selected.header_select
+        && selected.nav_chrome
+        && selected.form_controls
+        && selected.native_hints;
+    swift_sources!(swift; header_select => [include_str!("../swift/ToolbarSelect.swift")]);
     let scopes = selected.search_controls && selected.form_controls && selected.native_hints;
     swift_sources!(swift; scopes => [
         include_str!("../../../apple/scene/SearchOptions.swift"),
@@ -1016,7 +1028,15 @@ func refreshNavigationInsets(_ host: SessionView, route: UInt32? = nil) {
             "  defer { updateMacSidebar(host, snapshot, revision) }\n"),
         r#"  let th = MacToolbarHost.of(host)
   syncNavigationScroll(host, snapshot, revision, th, whole: whole)
-  var candidates = Set(revision.chrome_items.map(\.node))
+"#,
+        optional(header_select, "  defer { refreshToolbarSelects(win, snapshot, whole ? nil : changed) }\n"),
+        optional(header_select && route_toolbars(selected), r#"  defer {
+    for sheet in host.routeSheets.windows {
+      refreshToolbarSelects(sheet, snapshot, whole ? nil : changed)
+    }
+  }
+"#),
+        r#"  var candidates = Set(revision.chrome_items.map(\.node))
   var routesChanged = !revision.entries.isEmpty || !revision.chrome.isEmpty
   var modalChanged = !revision.dialogs.isEmpty
   var named = !revision.labels.isEmpty

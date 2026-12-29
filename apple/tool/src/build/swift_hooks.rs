@@ -596,6 +596,7 @@ pub(super) struct SwiftHooks {
     pub world_selector: String,
     pub contact_surfaces: Vec<(String, u8)>,
     pub surfaces: bool,
+    pub canvas_capture: bool,
     pub surface_events: bool,
     pub sdui: bool,
     pub canvas_field_events: bool,
@@ -882,9 +883,10 @@ impl SwiftHooks {
             && (self.owner.scroll_completion || self.owner.scroll_phase || universal)
         {
             scroll = "CompletionScroll";
-        } else if self.row_recycle && self.owner.scroll_changes {
+        } else if self.row_recycle && (self.owner.scroll_changes || self.owner.list_strip) {
             scroll = "ReportingScroll";
         }
+        out.when(self.owner.list_strip, "@MainActor func listAcross(_ scroll: UIScrollView) -> Bool { (scroll as? ReportingScroll)?.reportAxis == 1 }\n");
         let label = swift(self.button || self.field, "ControlLabel", "UILabel");
         let _ = writeln!(
             out,

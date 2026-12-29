@@ -240,6 +240,18 @@ fn a_text_no_longer_takes_a_share_of_a_column() {
     fast_path_begins_to_read(root, edit, back);
 }
 
+/// The host of the text at this index has told its baseline.
+#[track_caller]
+fn assert_knows_baseline(root: &Node, at: usize) {
+    for flex in FLEX_SOLVERS {
+        let (mut job, all) = job(root, flex);
+        let (boxes, _) = lay(&mut job, all[0], |_| ()).unwrap();
+        let is_text = |found: &&(NodeKey, Seen)| found.0 == all[at];
+        let (_, (.., [first, _])) = boxes.iter().find(is_text).unwrap();
+        assert_eq!(*first, Some(units(12)));
+    }
+}
+
 /// Its height depends on its lines, so its host tells its baseline at the same time.
 #[test]
 fn a_text_that_does_not_take_a_share_of_its_column_has_a_known_baseline() {
@@ -248,13 +260,7 @@ fn a_text_that_does_not_take_a_share_of_its_column_has_a_known_baseline() {
     }];
     for own_height in own_heights {
         let (root, _) = page_of_shares(own_height);
-        for flex in FLEX_SOLVERS {
-            let (mut job, all) = job(&root, flex);
-            let (boxes, _) = lay(&mut job, all[0], |_| ()).unwrap();
-            let is_text = |found: &&(NodeKey, Seen)| found.0 == all[TEXT];
-            let (_, (.., [first, _])) = boxes.iter().find(is_text).unwrap();
-            assert_eq!(*first, Some(units(12)));
-        }
+        assert_knows_baseline(&root, TEXT);
     }
 }
 
@@ -295,6 +301,23 @@ fn a_text_loses_its_height() {
     let given = low.clone();
     low.size[1] = LengthValue::Auto;
     begins_to_read(page(), Edit::Style(TEXT, low), Edit::Style(TEXT, given));
+}
+
+/// Such a height is `auto` where the box around the text is as high as its content, and where the text
+/// is a root in a space without a height.
+#[test]
+fn a_text_of_a_height_in_percent_without_a_basis_has_a_known_baseline() {
+    let mut root = page();
+    root.2[0].2[0].2[0].0.size[1] = LengthValue::Percent(0.25);
+    for position in [Position::Static, Position::Relative] {
+        root.2[0].2[0].2[0].0.position = position;
+        assert_knows_baseline(&root, TEXT);
+    }
+    for position in [Position::Absolute, Position::Fixed] {
+        let mut text = root.2[0].2[0].2[0].clone();
+        text.0.position = position;
+        assert_knows_baseline(&text, 0);
+    }
 }
 
 /// The text, and the box around it, move into a box that reads them.

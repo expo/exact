@@ -211,11 +211,12 @@ pub(crate) fn inert_patch(plan: &Plan, control_end: bool, split: bool) -> (&'sta
         "if(name==='inert'&&row.inert!==undefined)continue;",
     );
     let authored = pick(has_inert, "||row.attrs.inert===''");
-    // The split commit owns visible lists. Making one inert mid-patch can
-    // flush layout before the detail regains its width and clamp its scroll.
+    // The split commit owns visible lists. A push can turn the top pane into
+    // another list. Covering it mid-patch would end gestures and flush layout
+    // before the detail regains its width.
     let outside_list = pick(
         split && !plan.route_splits.is_empty(),
-        "&&!routeSplitPanes.includes(node)",
+        "&&!routeSplitPanes.includes(node)&&!(row.inert&&node===routeSplitCandidate)",
     );
     let patch = format!("if(row.inert!==undefined{outside_list}){{const inert=!!row.inert{authored};if(node.inert!==inert){{node.inert=inert;{tab}{snap}{end}}}}}");
     (guard, patch)
@@ -542,9 +543,11 @@ pub(crate) fn check_document_assets(
     assets: &crate::assets::Cache,
 ) -> Result<(), Box<Diagnostic>> {
     let mut keys: BTreeMap<_, _> = BTreeMap::new();
-    for (authored, fp) in assets {
+    for authored in assets.keys() {
         keys.insert(folded(authored), authored.as_str());
-        keys.insert(folded(&fp.published_path), fp.published_path.as_str());
+    }
+    for file in crate::assets::published(assets) {
+        keys.insert(folded(&file.path), file.path.as_str());
     }
     for (url, doc) in documents {
         // A capture can materialize a reserved name through pages, links or snapshots.
@@ -579,7 +582,8 @@ pub(crate) fn publish_recorded(
 ) -> Result<Outcome, Box<Diagnostic>> {
     let mut assets: BTreeMap<_, _> = assets
         .values_mut()
-        .map(|fp| (fp.published_path.clone(), fp))
+        .flat_map(|asset| &mut asset.files)
+        .map(|file| (file.path.clone(), file))
         .collect();
     let names: BTreeSet<_> = files.keys().chain(assets.keys()).cloned().collect();
     let mut keys = BTreeMap::new();
@@ -634,7 +638,7 @@ pub(crate) fn publish_recorded(
     for (name, bytes) in &files {
         let revision = assets.get(name).map_or_else(
             || format!("{:x}", Sha256::digest(bytes)),
-            |asset| asset.published_digest().to_owned(),
+            |asset| asset.digest.clone(),
         );
         if measure == Measure::ExactBrotli {
             distinct_blobs.entry(revision.clone()).or_insert(bytes);
@@ -686,7 +690,7 @@ pub(crate) fn publish_recorded(
                 (_, Some(size)) => Some(size),
                 (_, None) => Some(brotli_bytes(&std::fs::read(&path).map_err(write_refusal)?)?),
             };
-            (raw, brotli, asset.published_digest().to_owned())
+            (raw, brotli, asset.digest.clone())
         };
         if let Some(asset) = asset {
             asset

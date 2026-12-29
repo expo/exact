@@ -352,11 +352,11 @@ impl Lowerer<'_> {
         inner.push_none();
         self.arm_scopes.insert((tag, 0), (arms[0], inner.clone()));
         self.arm_scopes.insert((tag, 1), (arms[1], inner.clone()));
-        let prev_arm = if self.route_entry_var.is_some() {
-            crate::routes::route_arm_match(cond).map(|name| self.route_arm_name.replace(name))
-        } else {
-            None
-        };
+        let prev_arm = self
+            .route_entry_var
+            .as_deref()
+            .and_then(|entry| crate::routes::route_arm_match(cond, entry))
+            .map(|name| self.route_arm_name.replace(name));
         Ok((arms[0], arms[1], inner, prev_arm))
     }
 

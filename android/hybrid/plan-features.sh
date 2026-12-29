@@ -100,6 +100,7 @@ read_plan_features() {
         has_reduced_motion:--has-reduced-motion \
         has_resize:--has-resize \
         has_restoration_state:--has-restoration-state \
+        has_forget:--has-forget \
         has_reveal_results:--has-reveal-results \
         has_root_settings:--has-root-settings \
         has_rounded_clips:--has-rounded-clips \

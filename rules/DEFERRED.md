@@ -133,6 +133,8 @@ than the beta still needs that reason answered.
 - **Verification-only syntax in ordinary app source** (`Id<T, carrier>`, `parseId`, `formatId`;
   LLP 1196). It stays opt-in until real apps show it earns its place (D6).
 - **A second primary authoring surface.** Contract is the primary surface (LLP 1207 D6).
+  Screens written in a compiled language wait for a screen that Contract cannot express
+  ([LLP 1279.001](../llp/1279.001-screens-in-a-compiled-language.rfc.md)).
 - **New proof layers.** Lean proofs of asynchronous behaviour (LLP 1172.024 step 6), the
   multi-executor spine of LLP 1201 over engines that do not ship, and properties that only an
   unlinked substrate reads wait until every seeded real-world defect class fails closed on the
@@ -159,7 +161,7 @@ than the beta still needs that reason answered.
 ## Recorded beta waivers (2026-12-04, amended 2026-12-23)
 
 - **`@exact/login-item`** (LLP 1172.008.000, owner waiver of 2026-12-23 for requested improvements). On macOS 13 and later, an app can offer Open at login, open Login Items in System Settings and tell whether it launched at login.
-- **`@exact/barcode-scanner`** (LLP 1172.008.000 §3.5, owner waiver of 2026-12-23 for requested improvements). An app can show the back or the front camera in its page, receive the codes in the picture and list the formats that the device reads on iOS, macOS, Android and the web. Decoding a still image, and the text and face detectors of `@exact/vision`, stay out.
+- **`@exact/barcode-scanner`** (LLP 1172.008.000 §3.5, owner waiver of 2026-12-23 for requested improvements). An app can show the back or the front camera in its page, receive the codes in the picture and list the formats that the device reads on iOS, macOS, Android and the web. The owner released still barcode and text recognition in `@exact/vision` on iOS and macOS under the same waiver. Face detection stays separate.
 
 - **`@exact/shader`** (LLP 1181, owner waiver of 2026-12-23 for requested improvements). An app can draw one WGSL fragment shader in a canvas on the web and Android, with iOS, macOS and the desktops to follow. Textures as inputs, several passes and compute stay out.
 
@@ -246,8 +248,8 @@ than the beta still needs that reason answered.
   navigation on every account change. Changing only the user in state
   or following a guard redirect to login leaves the client intact.
   Neither `exact check` nor `exact build` can detect a missing reset.
-  Release stays closed until the owner decides whether this contract
-  protects users and the client passes qualification on a physical iPhone.
+  Release for iOS and macOS stays closed until the owner decides whether this
+  contract protects users and the client passes qualification on a physical iPhone.
   The owner waiver of 2026-12-23 covers eight asynchronous requests at
   a time under the actor’s `net.fetch` grants. In standalone Apple development
   apps the owner also released incremental response reads for chat replies.
@@ -256,6 +258,8 @@ than the beta still needs that reason answered.
   clear them, with at most 256 timers waiting in one actor. It also covers the
   web's `WebSocket` under a `net.websocket` grant, with at most eight sockets
   open in one actor and 1 MiB in one message.
+  The same waiver opens the actor to the web, in development and release
+  builds, with the same limits. Android remains closed.
   Other new globals, durable state, streaming source results and heap migration
   remain deferred.
 
@@ -429,6 +433,8 @@ than the beta still needs that reason answered.
   `apps/apple-list/outline` on iOS and macOS.
   Under the same waiver the owner released `app.spotlight` for one Swift
   provider to route selected items in standalone iOS and macOS apps.
+  The owner waiver of 2026-12-23 releases one unnamed `slot` for Contract
+  children in app-owned views on iOS and macOS (LLP 1172.008.003 D5).
   Under the same waiver the owner released child view controllers in
   app-owned iOS views, including dictionary lookups inside a Contract sheet.
   Qualify macOS independently. Keep the standard package roster locked
@@ -510,6 +516,11 @@ than the beta still needs that reason answered.
   requested improvements, LLP 1225.004 D2). A world or page opts in and receives up
   to sixteen contacts, each in its own slot. The default stays one pointer. Other
   hosts refuse the opt-in.
+
+- **A shake of the phone as a game's control on Android and the web** (owner waiver of
+  2026-12-23 for requested improvements, LLP 1183.000 F5). A binding names `Shake`, and
+  the host sends one action for each shake. Other hosts refuse the name. Tilt, rotation
+  and samples in the world stay out.
 
 - **Declared web SSE and selected Markdown replies** (2026-12-13, LLP 1016.000 and
   LLP 1264.002 D4). The project owner pulled declared streaming HTTP into beta.

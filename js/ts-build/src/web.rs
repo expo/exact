@@ -1,6 +1,6 @@
 //! Trusted browser sources use the same staged inputs for TypeScript and esbuild.
 use crate::{
-    bundle_error, check, snapshot, BuildError, BuildMode, BuildRequest, Tools,
+    bundle_error, check, snapshot, BuildError, BuildMode, BuildRequest, Tools, ACTOR_GLOBALS,
     TARGET_ECMASCRIPT_EDITION,
 };
 use sha2::{Digest, Sha256};
@@ -56,7 +56,7 @@ struct BundleKey {
     contract_reads: BTreeMap<String, String>,
     types: String,
     exports: Vec<String>,
-    account: bool,
+    factory: Option<Factory>,
     rust: Option<(RustModule, Vec<String>)>,
 }
 
@@ -75,9 +75,20 @@ pub type RustBuild<'a> = &'a mut dyn FnMut(&[String]) -> Result<RustModule, Buil
 
 
 
-/// Wrap a checked graph in the same per-login factory as named app.ts sources.
-pub fn account_esm<'a>(
+/// A page that must be able to start app.ts again gets a function in place of the module.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Factory {
+    /// One instance per login.
+    Login,
+    /// The instance that `dataActor` keeps, and others. The page gives the first one the host of
+    /// `exact-actor.mjs`, whose names `WebSocket` and `setTimeout` replace the browser's.
+    Client,
+}
+
+/// Wrap a checked graph in the same factory as named app.ts sources.
+pub fn factory_esm<'a>(
     tools: &Tools,
+    factory: Factory,
     entry: &str,
     files: impl IntoIterator<Item = (&'a str, &'a [u8])>,
     maps: Option<&mut Vec<crate::SourceMap>>,
@@ -106,7 +117,7 @@ pub fn account_esm<'a>(
         Command::new(tools.bundler()),
         stage.path(),
         entry,
-        true,
+        Some(factory),
         maps.is_some(),
     )?;
     if let Some(inputs) = maps {
@@ -169,7 +180,7 @@ pub fn bundle_app_sources(
     contract_dts: &str,
     expected_sources: &[String],
     handlers: &[&str],
-    account: bool,
+    factory: Option<Factory>,
     rust: Option<RustBuild<'_>>,
     cache: Option<&mut AppBundleCache>,
     mut observe: impl FnMut(&Path),
@@ -242,7 +253,7 @@ pub fn bundle_app_sources(
             contract_reads: contract_reads.clone(),
             types: types.clone(),
             exports: exports.iter().map(|name| name.to_string()).collect(),
-            account,
+            factory,
             rust: module.clone(),
         };
         if let Some((previous, files)) = cache.last.as_deref() {
@@ -301,7 +312,8 @@ pub fn bundle_app_sources(
                 .filter_map(|(i, part)| (keep || i % 2 == 0).then_some(part))
                 .collect::<String>()
         };
-        let for_login = |source: &str| select(source, "/*login*/", account);
+        let ends = |source: &str| select(source, "/*login*/", factory.is_some());
+        let for_login = |source: &str| select(source, "/*login*/", factory == Some(Factory::Login));
         let source = for_login(include_str!("web-storage.mjs"))
             .replace("__EXACT_DATABASE_NAME__", &database);
         fs::write(stage.join("__exact_storage.mjs"), source)?;
@@ -309,7 +321,7 @@ pub fn bundle_app_sources(
             bundler.arg("--inject:./__exact_storage.mjs");
         }
         if http {
-            let source = for_login(include_str!("web-http.mjs"));
+            let source = ends(include_str!("web-http.mjs"));
             let source = select(&source, "/*rust*/", module.is_some()).replace(
                 "__EXACT_UPLOAD_GRANTS__",
                 &upload_grants(&stage)?.to_string(),
@@ -332,7 +344,7 @@ pub fn bundle_app_sources(
         }
     }
     bundler.args(crate::define::setting_args(settings));
-    let mut files = emit(bundler, &stage, "__exact_entry.mjs", account, false)?;
+    let mut files = emit(bundler, &stage, "__exact_entry.mjs", factory, false)?;
     if let Some((module, _)) = module {
         files.insert("exact-rust.wasm".into(), module.wasm);
     }
@@ -347,22 +359,31 @@ fn emit(
     mut bundler: Command,
     stage: &Path,
     entry: &str,
-    account: bool,
+    factory: Option<Factory>,
     source_map: bool,
 ) -> Result<Files, BuildError> {
     if source_map {
         bundler.args(["--sourcemap=external", "--sources-content=false"]);
     }
-    if account {
+    if let Some(factory) = factory {
         // A fresh entry URL would still share its dependencies through the browser's
         // module map. Cache only the factory. Its body owns every module initializer.
         let path = serde_json::json!(format!("./{entry}"));
         let source = format!("import * as app from {path}; __exactLogin.sources = app;");
         fs::write(stage.join("__exact_login.mjs"), source)?;
+        let banner = "--banner:js=export async function create(__exactLogin){";
+        if factory == Factory::Client {
+            fs::write(stage.join(ACTOR_GLOBALS), include_str!("exact-actor.mjs"))?;
+            bundler.arg(format!("--inject:./{ACTOR_GLOBALS}"));
+            bundler.arg(format!(
+                "{banner}const __exact_turn_host=__exactLogin.host;"
+            ));
+        } else {
+            bundler.arg(banner);
+        }
         bundler.args([
             "./__exact_login.mjs",
             "--supported:top-level-await=true",
-            "--banner:js=export async function create(__exactLogin){",
             "--footer:js=return __exactLogin.sources;}",
         ]);
     } else {
@@ -401,7 +422,7 @@ fn emit(
             .filter(|s| s.ends_with(".mjs"))
             .ok_or_else(|| bundle_error(format!("Unexpected web output {path}")))?;
         let bytes = fs::read(snapshot::input(stage, path)?)?;
-        if account {
+        if factory.is_some() {
             let source = std::str::from_utf8(&bytes).map_err(|e| bundle_error(e.to_string()))?;
             let alloc = oxc_allocator::Allocator::default();
             let parsed =
@@ -411,7 +432,7 @@ fn emit(
                 || !parsed.module_record.dynamic_imports.is_empty()
             {
                 return Err(bundle_error(
-                    "Use static import paths so every account module is instantiated per login",
+                    "Use static import paths, so that every module of app.ts can start again with it",
                 ));
             }
         }

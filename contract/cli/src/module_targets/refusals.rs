@@ -252,7 +252,7 @@ pub(crate) const APPLE_ONLY: &[AppleOnly] = &[
         message: "cannot choose whether the click that activates a window presses a button. Remove `-exact-accepts-first-click`",
     },
     AppleOnly {
-        hosts: APPLE_AND_WEB,
+        hosts: (&["ios", "macos", "android", "web"], "an iOS, macOS, Android or web"),
         used: exact_core_plan::app_region,
         site: |sites| sites.app_region,
         message: "moves a window by its title bar alone. Remove `app-region`",

@@ -5,6 +5,8 @@ gate = false
 package = "exact-scene"
 paths = [
     "android/hybrid",
+    "apple/inputs",
+    "apple/shown",
     "apple/src",
     "apple/tool/src",
     "apps/hello",
@@ -31,4 +33,4 @@ paths = [
     "scene",
     "text",
 ]
-reason = "Locks the unreachable exact_canvas_images-without-exact_typography compile_error!, the real shipping exact-apple-session aarch64-apple-ios exact_core_no_std build under -D warnings (failing closed if the target is absent), cross-OS exact-apple-tool --lib -D warnings, a seeded std:: leak refusal (LLP 1224.000 D1), and the Android build of an app with a select, a checkbox, a switch and a range."
+reason = "Locks the unreachable exact_canvas_images-without-exact_typography compile_error!, the real shipping exact-apple-session aarch64-apple-ios exact_core_no_std build under -D warnings (failing closed if the target is absent), the input archives of an iPhone app, cross-OS exact-apple-tool --lib -D warnings, a seeded std:: leak refusal (LLP 1224.000 D1), and the Android build of an app with a select, a checkbox, a switch and a range."

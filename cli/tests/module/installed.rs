@@ -1331,22 +1331,19 @@ fn login_item_installs_a_mac_only_package() {
     }
     let typo = run("module install login-typo");
     assert!(format!("{:?}", typo.findings).contains("login-item"));
-    for version in ["13.0", "12.9"] {
+    for version in ["14.0", "13.0"] {
         let path = app.join("app.json");
         let mut manifest: serde_json::Value =
             serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
         manifest["host"] = serde_json::json!({"macos":{"minimumOS":version}});
         fs::write(path, manifest.to_string()).unwrap();
         let out = run("check macos");
-        if version == "13.0" {
+        if version == "14.0" {
             assert_eq!(out.verdict, Verdict::Pass, "{:?}", out.findings);
         } else {
             assert_ne!(out.verdict, Verdict::Pass);
             let error = format!("{:?}", out.findings);
-            assert!(
-                error.contains("@exact/login-item") && error.contains("13.0"),
-                "{error}"
-            );
+            assert!(error.contains("requires macOS 14.0"), "{error}");
         }
     }
 }

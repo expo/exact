@@ -38,13 +38,66 @@ public final class GestureHandoffTest {
         return controller;
     }
 
+    private static int[] chain = {1};
+
     private static void send(GestureController controller, int action, int id, int y, int other, int otherY) {
         MotionEvent event = MotionEvent.obtain(1L, 20L, action, id, y, 0);
         event.setPointerIdForTest(id);
         event.setSecondForTest(other, other, otherY);
         if (action == ACTION_DOWN) controller.rememberTouchOrigin$main(event);
-        controller.onTouchEvent(event, new int[]{1}, 3);
+        controller.onTouchEvent(event, chain, 3);
         event.recycle();
+    }
+
+    /** The scroller 3 hears a pinch, and the sheet 1 around it has the detents. */
+    @SuppressWarnings("unchecked")
+    private static GestureController pinchable() throws ReflectiveOperationException {
+        var controller = begin();
+        var bindings = (Map<Integer, MotionBinding>) field("registrations").get(controller);
+        bindings.put(3, new MotionBinding(3, "pinch(min-delta=0.05)", 0, 1, List.of(), 0));
+        send(controller, ACTION_CANCEL, 7, 20, -1, 0);
+        Native.received.clear();
+        return controller;
+    }
+
+    /** Two fingers on the scroller of a sheet, after the first moved to [y]. */
+    private static void pinchInASheet(GestureController c, int y, String... samples) {
+        send(c, ACTION_DOWN, 7, 60, -1, 0);
+        if (y != 60) send(c, ACTION_MOVE, 7, y, -1, 0);
+        send(c, ACTION_POINTER_DOWN | (1 << 8), 7, y, 11, 90);
+        send(c, ACTION_MOVE, 7, y - 10, 11, 130);
+        send(c, ACTION_POINTER_UP | (1 << 8), 7, y - 10, 11, 130);
+        send(c, ACTION_UP, 7, y - 10, -1, 0);
+        expect(samples);
+        // The sheet has no part in the pinch.
+        var both = Native.hits.subList(Native.hits.size() - 2, Native.hits.size());
+        if (!both.equals(List.of("7 on [3]", "11 on [3]"))) throw new AssertionError(Native.hits.toString());
+    }
+
+    private static void twoFingersInASheet() throws ReflectiveOperationException {
+        chain = new int[]{3, 1};
+        String[] pinch = {"7:0:60", "11:0:90", "7:1:50", "11:1:130", "11:2:130", "7:2:50"};
+        var held = pinchable();
+        pinchInASheet(held, 60, concat(new String[]{"7:0:60", "7:3:60"}, pinch));
+        // The first finger scrolled up, so it had already left the sheet.
+        pinch[0] = "7:0:20";
+        pinch[2] = "7:1:10";
+        pinch[5] = "7:2:10";
+        pinchInASheet(pinchable(), 20, concat(new String[]{"7:0:60", "7:3:20"}, pinch));
+
+        // A sheet that follows a finger keeps it.
+        var c = pinchable();
+        send(c, ACTION_DOWN, 7, 60, -1, 0);
+        send(c, ACTION_MOVE, 7, 90, -1, 0);
+        send(c, ACTION_POINTER_DOWN | (1 << 8), 7, 90, 11, 90);
+        send(c, ACTION_MOVE, 7, 95, 11, 130);
+        send(c, ACTION_CANCEL, 7, 95, 11, 130);
+        expect("7:0:60", "7:1:90", "7:1:95", "7:3:95");
+        chain = new int[]{1};
+    }
+
+    private static String[] concat(String[] first, String[] rest) {
+        return java.util.stream.Stream.of(first, rest).flatMap(java.util.Arrays::stream).toArray(String[]::new);
     }
 
     private static void expect(String... samples) {
@@ -197,6 +250,7 @@ public final class GestureHandoffTest {
         send(c, ACTION_MOVE, 11, 121, -1, 0);
         send(c, ACTION_UP, 11, 122, -1, 0);
         expect("7:0:20", "7:3:0");
+        twoFingersInASheet();
         reducedMotion(true);
         reducedMotion(false);
         CanvasContactTest.full();
@@ -335,6 +389,8 @@ final class Native {
     }
 
     static double liftY;
+    /** The elements under each finger that goes down. */
+    static final List<String> hits = new ArrayList<>();
     /** What the next samples report. */
     static final java.util.ArrayDeque<Integer> steps = new java.util.ArrayDeque<>();
     static int gestureStepPointer(long handle, int id, int phase, double x, double y,
@@ -343,6 +399,7 @@ final class Native {
         if (phase == 2 && still && landsOnLift) style[0] = 0;
         if (phase == 2 && hits.length >= 3) liftY = Double.longBitsToDouble(hits[2]);
         received.add(id + ":" + phase + ":" + (int) y);
+        if (phase == 0) Native.hits.add(id + " on " + java.util.Arrays.toString(hits));
         return steps.isEmpty() ? 0 : steps.remove();
     }
 

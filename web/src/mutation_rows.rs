@@ -201,6 +201,8 @@ pub(super) fn hooks(
     row_hooks.every_pointer = plan.handlers.iter().any(|h| plan.reads_primary(h));
     row_hooks.paste_outside = events::pastes_outside(plan);
     row_hooks.drag_record = events::drag_record(plan);
+    row_hooks.cancel_drag_entry =
+        kinds.contains(&E::Dragenter) && crate::commands::cancels_drag_entry(cap_plan);
     row_hooks.drop_tokens = events::drops::DropTokens::of(plan);
     row_hooks.hover_record = events::hover_record(plan);
     row_hooks.paste_html = exact_core_plan::paste_html_required(plan);

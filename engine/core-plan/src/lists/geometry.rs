@@ -213,23 +213,29 @@ pub(super) fn single_row_template(
         .filter(|r| r.kind == RegionKind::Each && r.arms.len == 1)
         .and_then(|r| r.arms.iter().next())
         .ok_or("list.window-content")?;
-    if content.next().is_some() || p.nodes.iter().any(|n| n.parent == Some(port)) {
+    if content.next().is_some() {
         return Err("list.window-content");
     }
-    let mut roots = p
-        .nodes
-        .iter()
-        .enumerate()
-        .filter(|(_, n)| n.arm == Some(arm) && n.parent.is_none());
-    let (index, _) = roots.next().ok_or("list.row-root")?;
-    if roots.next().is_some()
+    // A sibling of the loop takes precedence over a second root, in either order.
+    let mut root = None;
+    let mut multiple = false;
+    for (i, node) in p.nodes.iter().enumerate() {
+        if node.parent == Some(port) {
+            return Err("list.window-content");
+        }
+        if node.arm == Some(arm) && node.parent.is_none() {
+            multiple |= root.replace(NodesId(i as u32)).is_some();
+        }
+    }
+    let root = root.ok_or("list.row-root")?;
+    if multiple
         || p.regions
             .iter()
             .any(|r| r.arm == Some(arm) && r.parent.is_none())
     {
         return Err("list.row-root");
     }
-    Ok((arm, NodesId(index as u32)))
+    Ok((arm, root))
 }
 
 fn layout_units(v: &Value) -> Option<i32> {
