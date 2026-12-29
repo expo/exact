@@ -314,7 +314,7 @@ pub(crate) struct Facts {
     pub(crate) test_hooks: bool,
     pub(crate) id_declarations: OnceCell<crate::projection::props::idref::Declarations>,
     pub(crate) grouped_parts: OnceCell<BTreeMap<usize, crate::grouped::Part>>,
-    dialog_arguments: Cell<Option<Box<Facts>>>,
+    argument_proofs: Cell<Option<Box<Facts>>>,
     pub(crate) dialog_copies: OnceCell<Arc<crate::projection::props::idref::ComponentCopies>>,
     pub(crate) part_rules: RefCell<BTreeSet<String>>,
     pub(crate) custom_properties: OnceCell<bool>,
@@ -685,11 +685,11 @@ impl<'p> Plan<'p> {
 
     /// Argument proofs share slot and arithmetic scans. Their helper selections
     /// must stay out of the script, and each argument keeps its caller's scope.
-    pub(crate) fn with_dialog_arguments<T>(&self, check: impl FnOnce(&Plan) -> T) -> T {
-        let cache = &self.facts.dialog_arguments;
+    pub(crate) fn with_argument_proof<T>(&self, check: impl FnOnce(&Plan) -> T) -> T {
+        let cache = &self.facts.argument_proofs;
         let mut facts = cache.take().unwrap_or_else(|| {
             #[cfg(test)]
-            crate::census::record_visit(&self.facts.publication_work.dialog_argument_plans);
+            crate::census::record_visit(&self.facts.publication_work.argument_plans);
             Box::default()
         });
         let proof = Plan::with_facts(self.plan, *facts);
