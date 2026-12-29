@@ -109,7 +109,7 @@ component App:
           text "Missing"
 "#;
     let button = "button `Count ${count}` press=more";
-    let proof = |split: &str, pane: &str, list: &str, url: &str| {
+    let prove_in = |source: &str, split: &str, pane: &str, list: &str, url: &str| {
         let source = source
             .replace("SPLIT", split)
             .replace("\"PANE\"", pane)
@@ -119,6 +119,8 @@ component App:
             contract::compile_path_source_mapped(&app.join("app.contract"), &source).unwrap();
         prove(&Plan::new(&raw), &map, app, url, None)
     };
+    let proof =
+        |split: &str, pane: &str, list: &str, url: &str| prove_in(source, split, pane, list, url);
     let fixed = "split width=240 minWidth=600";
     let resized = "split width=240 minWidth=600 minPane=200 maxPane=500";
     let text = "text \"Home\"";
@@ -136,7 +138,11 @@ component App:
     // A stack without a declared split shows a computed list only once its script runs.
     for (pane, expected) in [("280", &width), ("none", &Proof::Static)] {
         let computed = format!("(count == 0 ? \"{pane}\" : \"0\")");
-        assert_eq!(proof("", &computed, text, "/detail"), *expected);
+        // The author chooses the key of a pane.
+        for source in [source, &source.replace(".id}", ".name}")] {
+            let proved = prove_in(source, "", &computed, text, "/detail");
+            assert_eq!(proved, *expected);
+        }
     }
     // No one can use a list that hides its column or lies under a sheet.
     assert_eq!(
@@ -146,7 +152,7 @@ component App:
     assert_eq!(proof(resized, "\"none\"", button, "/sheet"), Proof::Static);
 }
 
-/// A divider needs the script even where no page has an action.
+/// A divider in an `outlet` needs the script even where no page has an action.
 #[test]
 fn a_divider_activates_an_app_of_static_pages() {
     let source = r#"routes nav:

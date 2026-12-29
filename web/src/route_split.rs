@@ -1261,7 +1261,7 @@ pub(crate) fn scripted_width(plan: &Plan, page: &DevStyleSnapshot) -> Option<Rea
     if !bound && plan.route_splits.is_empty() {
         return None;
     }
-    let root = cold_root(plan, page).filter(|key| bound && !cold_top(plan, page, key));
+    let covered = bound && cold_root(plan, page).is_some_and(|key| !cold_top(plan, page, &key));
     let scripted = |id| {
         let props = page.view_node(id)?.props;
         let asked = || {
@@ -1270,9 +1270,7 @@ pub(crate) fn scripted_width(plan: &Plan, page: &DevStyleSnapshot) -> Option<Rea
         };
         let resized = cold_list(plan, page, id).map(|split| split.max_pane > split.min_pane);
         // The cold page leaves out a computed list of a stack without a declared split.
-        let absent = root.is_some()
-            && props.str(PropId::NavigationKey) == root.as_deref()
-            && bound_width(plan, page.view_site(id)?.0 as usize);
+        let absent = covered && bound_width(plan, page.view_site(id)?.0 as usize);
         Some(resized == Some(true) || (absent || resized.is_some()) && asked().is_some())
     };
     let mut views = page.visible_views(|_, _| true).into_iter();
