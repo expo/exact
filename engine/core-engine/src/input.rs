@@ -1415,7 +1415,9 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 let value = if exact_core_plan::EVENT_FACTS {
                     let (bounds, pointer) = value
                         .split_once('|')
-                        .map_or((value, None), |(bounds, pointer)| (bounds, Some(pointer)));
+                        .map_or((value.as_str(), None), |(bounds, pointer)| {
+                            (bounds, Some(pointer))
+                        });
                     if session
                         .handler_row(id, event_kind)
                         .is_some_and(|h| self.plan.hover_pointer(&h))
