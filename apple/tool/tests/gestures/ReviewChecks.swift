@@ -1,12 +1,12 @@
 import UIKit
 
 private final class ReviewTouch: UITouch {
-  var x = 0.0
+  var point = CGPoint.zero
   var time = 0.0
   weak var card: UIView?
   override var view: UIView? { card }
   override var timestamp: TimeInterval { time }
-  override func location(in view: UIView?) -> CGPoint { CGPoint(x: x, y: 0) }
+  override func location(in view: UIView?) -> CGPoint { view?.convert(point, from: nil) ?? point }
 }
 
 @MainActor final class ReviewChecks {
@@ -42,11 +42,13 @@ private final class ReviewTouch: UITouch {
     let owner = liveBridge()
     let touch = ReviewTouch()
     touch.card = card
+    let start = card.convert(CGPoint(x: card.bounds.midX, y: card.bounds.midY), to: nil)
+    touch.point = start
     let event = UIEvent()
     func move(_ x: CGFloat) {
       time += 0.01
       touch.time = time
-      touch.x = x
+      touch.point.x = start.x + x
       owner.touchesMoved([touch], with: event)
       session.display(at: time)
     }
