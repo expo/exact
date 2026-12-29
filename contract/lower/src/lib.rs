@@ -1320,6 +1320,10 @@ impl<'a> Lowerer<'a> {
         };
         self.swap_inside(&mut inside);
         let mut next = 0;
+        let depth = self.inherited_styles.len();
+        if let Some(size) = step.control_size {
+            self.inherited_styles.push(vec![*size]);
+        }
         for (nodes, scope) in fieldset::parts(&step.children, scope, step.group.as_deref()) {
             self.nodes_ordered(
                 nodes,
@@ -1331,6 +1335,7 @@ impl<'a> Lowerer<'a> {
                 Some(step.tag),
             );
         }
+        self.inherited_styles.truncate(depth);
         self.swap_inside(&mut inside);
         self.leave_children(step.id);
         Ok(())

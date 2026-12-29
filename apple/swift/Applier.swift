@@ -576,6 +576,7 @@ final class SessionView: UIView {
             committed = true
             followActivities(self)
             attachRangeReader(self, raw)
+            resumeCanvasLaunch(self)
             #if !VIEWPORT
               take()
             #endif
@@ -1176,3 +1177,5 @@ private func moveIntersections(_: some UIView, _: UInt32?) {}
 
 @inline(__always) private func disposeStatusBarPorts(_: some UIView) {}
 @inline(__always) private func disposeSuggestions<T>(_: T) {}
+
+@MainActor private func resumeCanvasLaunch(_: some UIView) {}

@@ -122,6 +122,7 @@ const MOMENTS: [(&str, &str, &[&str]); 7] = [
             "finishRowRasterApply(host, shown)",
             "applySystemBars(host, revision)",
             "refreshPointerTips(host)",
+            "refreshWidgetBackOwners(host, changed().union(placed()))",
             "refreshDateSuggestions(host, shown, changed())",
             "refreshSliderLists(host, shown, changed(), !revision.removals.isEmpty)",
         ],

@@ -17,7 +17,7 @@ const BUILTINS: &[(&str, &str)] = &[
 
 /// Where a loaded source came from: what bounds its own relative uses, and
 /// what a capture or a watch must take with it.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Origin {
     /// A file of the app, bounded by the app's directory.
     App,
@@ -51,6 +51,7 @@ impl Origin {
 
 /// A resolved specifier: the file's identity (its canonical path, or the
 /// `exact:` name), its text when compiled in, and its origin.
+#[derive(Clone)]
 pub(crate) struct Resolved {
     pub(crate) key: PathBuf,
     pub(crate) builtin: Option<&'static str>,

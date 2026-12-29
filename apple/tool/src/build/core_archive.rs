@@ -269,6 +269,8 @@ fn rustflags(plan: &CoreArchivePlan, linked: bool) -> Vec<&'static str> {
             (plan.uikit.arrangement, "exact_arrangement"),
             (plan.uikit.hatches, "exact_hatches"),
             (plan.file_picker, "exact_file_input"),
+            (plan.file_folders, "exact_file_folders"),
+            (plan.file_photos, "exact_file_photos"),
             (plan.file_cancel, "exact_file_cancel"),
             (plan.file_error, "exact_file_error"),
             (plan.slider_text, "exact_slider_text"),
@@ -281,6 +283,7 @@ fn rustflags(plan: &CoreArchivePlan, linked: bool) -> Vec<&'static str> {
             (plan.uikit.vector_gradients, "exact_vector_gradients"),
             (plan.field_length, "exact_field_length"),
             (plan.field_graphemes, "exact_field_graphemes"),
+            (plan.editor_find, "exact_editor_find"),
             (plan.field_decorations, "exact_field_decorations"),
             (plan.inline_atoms, "exact_inline_atoms"),
             (plan.atom_press, "exact_atom_press"),
@@ -425,6 +428,8 @@ pub(super) fn ios_dynamic_recipe(
         (true, "exact_focus_pairs"),
         (true, "exact_access_disabled"),
         (true, "exact_file_input"),
+        (true, "exact_file_folders"),
+        (true, "exact_file_photos"),
         (true, "exact_mac_file_drops"),
         (true, "exact_file_cancel"),
         (true, "exact_file_error"),
@@ -646,6 +651,7 @@ pub struct CoreArchivePlan {
     pub composition: bool,
     pub field_length: bool,
     pub field_graphemes: bool,
+    pub editor_find: bool,
     pub apple_backdrop: bool,
     pub popover_side: bool,
     pub text_popover: bool,
@@ -728,6 +734,8 @@ pub struct CoreArchivePlan {
     pub pinch: bool,
     pub interest: bool,
     pub file_picker: bool,
+    pub file_folders: bool,
+    pub file_photos: bool,
     pub show_picker: bool,
     pub file_cancel: bool,
     pub file_error: bool,
@@ -840,6 +848,8 @@ impl CoreArchivePlan {
 
     pub(super) fn select_controls(&mut self, hooks: &swift_hooks::SwiftHooks) {
         self.file_picker = hooks.file_picker;
+        self.file_folders = hooks.file_folders;
+        self.file_photos = hooks.file_photos;
         self.uikit.tab_placement = hooks.tab_placement;
         self.uikit.tab_customization = hooks.tab_customization;
         self.uikit.sidebar_content = hooks.sidebar_content;

@@ -70,6 +70,10 @@ impl SwiftHooks {
         let reloadable = self.resident || dynamic_core;
         let sheets = navigation && selection::route_sheets(plan);
         self.window_host = navigation;
+        self.state_only_scene = !navigation
+            && !self.account_view
+            && !self.local_collection
+            && plan.has_restoration_state();
         self.handoff = plan.publishes_handoff();
         self.restoration_lookup = navigation
             && !self.account_view
@@ -160,6 +164,14 @@ impl SwiftHooks {
 
     pub(crate) fn attach_window_sources(&self, sources: &mut Vec<PathBuf>) {
         let root = crate::root();
+        sources.swift(
+            self.state_only_scene || (self.window_host && !self.account_view),
+            "restoration/SceneRecord",
+        );
+        sources.swift(
+            self.canvas && self.state_only_scene,
+            "restoration/CanvasLaunch",
+        );
         if self.window_host {
             sources.group("swift", &["Navigation", "BackStack", "ModalPresent"]);
             sources.swift(self.back_history, "swift/HistoryPop");

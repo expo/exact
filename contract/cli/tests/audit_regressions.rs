@@ -718,12 +718,12 @@ component Files(kinds: string, zip: bool):
         )
     };
     let dir = TempDir::new("composed-accept");
-    // Whether iOS refuses the source, and whether it refuses the plan without its source.
+    // Android checks the same list in the source and in a saved plan.
     let refused = |source: &str| {
         let input = dir.write("app.contract", source);
         let (plan, map) = contract::compile_path_mapped(&input).unwrap();
         [Some(&map), None].map(|map| {
-            let errors = contract::check_plan_target(&plan, "ios", map, &input).err();
+            let errors = contract::check_plan_target(&plan, "android", map, &input).err();
             let errors = errors.unwrap_or_default();
             assert!(
                 errors
