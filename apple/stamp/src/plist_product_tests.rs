@@ -392,28 +392,3 @@ fn shortcuts_keep_explicit_items_and_add_each_destination_once() {
     );
     assert!(render_info_plist(&opts).contains("Review &amp; study"));
 }
-
-#[test]
-fn remote_notification_needs_the_push_grant_and_an_explicit_request() {
-    let mut manifest = contract::Manifest {
-        json: serde_json::json!({"grants":["notifications.push"]}),
-        ..Default::default()
-    };
-    let render = |app: &contract::Manifest| {
-        PlistOptions::minimal("org.example.sync", "Sync")
-            .with_manifest(app)
-            .map(|opts| render_info_plist(&opts))
-    };
-    assert!(!render(&manifest).unwrap().contains("UIBackgroundModes"));
-    manifest.json["host"]["ios"]["backgroundModes"] =
-        serde_json::json!(["remote-notification", "remote-notification"]);
-    assert_eq!(
-        render(&manifest)
-            .unwrap()
-            .matches("<string>remote-notification</string>")
-            .count(),
-        1
-    );
-    manifest.json["grants"] = serde_json::json!([]);
-    assert!(!render(&manifest).unwrap().contains("UIBackgroundModes"));
-}

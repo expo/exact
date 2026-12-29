@@ -363,7 +363,8 @@ fn remote_notification_follows_the_mode_or_the_root_event() {
     let app = tempfile::tempdir().unwrap();
     let path = app.path().join("app.json");
     let mut doc = serde_json::json!({"app":{"id":"org.example.sync","name":"Sync"},"grants":["notifications.push"]});
-    let mut builder = exact_plan::builder::PlanBuilder::new(0, 0);
+    let base = contract::compile("component App:\n  view:\n    text \"Sync\"\n").unwrap();
+    let mut builder = exact_plan::builder::PlanBuilder::from_plan(base);
     let check = |plan: &Plan, doc: &serde_json::Value, enabled: bool| {
         fs::write(&path, doc.to_string()).unwrap();
         let packages = ios(plan, app.path()).unwrap();
@@ -399,4 +400,8 @@ fn remote_notification_follows_the_mode_or_the_root_event() {
     fs::write(path, doc.to_string()).unwrap();
     let errors = ios(builder.plan(), app.path()).err().unwrap();
     assert!(format!("{errors:?}").contains("notifications.push"));
+    let errors = crate::admit_ios_plan(builder.plan(), app.path(), false).unwrap_err();
+    assert!(errors
+        .iter()
+        .any(|e| e.message.contains("notifications.push")));
 }

@@ -848,7 +848,7 @@ component App:
 }
 
 #[test]
-fn inspect_shows_background_audio_only_when_requested() {
+fn inspect_shows_background_modes_only_when_requested() {
     let dir = tempfile::tempdir().unwrap();
     let app = dir.path();
     let run = |args: &[&str]| {
@@ -873,10 +873,18 @@ fn inspect_shows_background_audio_only_when_requested() {
     let mut config: serde_json::Value =
         serde_json::from_slice(&fs::read(&manifest).unwrap()).unwrap();
     config["host"] = serde_json::json!({"ios":{"backgroundModes":["audio"]}});
-    fs::write(manifest, config.to_string()).unwrap();
+    fs::write(&manifest, config.to_string()).unwrap();
     let audio = inspect();
     assert_eq!(audio.result["surface"]["background_audio"], true);
     assert!(audio.text.contains("UIBackgroundModes includes audio"));
+    config["grants"] = serde_json::json!(["notifications.push"]);
+    config["host"]["ios"]["backgroundModes"] = serde_json::json!(["remote-notification"]);
+    fs::write(manifest, config.to_string()).unwrap();
+    let push = inspect();
+    assert_eq!(push.result["surface"]["remote_notification"], true);
+    assert!(push
+        .text
+        .contains("UIBackgroundModes includes remote-notification"));
 }
 
 #[test]

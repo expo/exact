@@ -256,6 +256,16 @@ pub(crate) fn classify_and_compile(
                 format!("Contract compile failed: {messages}"),
             )
         })?;
+    classify_compiled(req, manifest, compiled, reasons)
+}
+
+fn classify_compiled(
+    req: &ClassifyRequest<'_>,
+    manifest: contract::Manifest,
+    compiled: PortCompiled,
+    mut reasons: Vec<NativeReason>,
+) -> Result<ClassifiedCompiled, StampError> {
+    let contract_path = req.app_dir.join("app.contract");
     let (plan, map, is_collection, account) = match compiled {
         PortCompiled::Ordinary(p, m) => (p, m, false, false),
         PortCompiled::Collection(c) => {
@@ -461,6 +471,7 @@ pub(crate) fn classify_and_compile(
         .iter()
         .any(|name| req.app_dir.join(name).is_file());
     let needs_link = local
+        || remote_notification
         || links_writer
         || needs_entitlements
         || custom_scheme
@@ -923,12 +934,21 @@ fn module_link(
     {
         return false;
     }
-    let background = Some("/host/ios/backgroundModes");
     reasons.iter().all(|r| {
-        module_supplies(r, local, app_code)
-            && (r.key.as_deref() != background
-                || local::ios_background_audio(manifest, packages.values().copied(), false)
-                    == Ok(true))
+        if !module_supplies(r, local, app_code) {
+            return false;
+        }
+        if r.key.as_deref() != Some("/host/ios/backgroundModes") {
+            return true;
+        }
+        match local::ios_background_audio(manifest, packages.values().copied(), false) {
+            Ok(true) => true,
+            Ok(false) => {
+                local::requests_remote_notification(manifest)
+                    && local::refused_background_modes(manifest).next().is_none()
+            }
+            Err(_) => false,
+        }
     })
 }
 
@@ -1291,3 +1311,6 @@ fn check_surfaces(plan: &Plan, template: &HostTemplate, reasons: &mut Vec<Native
         }
     }
 }
+
+#[cfg(test)]
+mod push_tests;

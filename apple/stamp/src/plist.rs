@@ -5,7 +5,7 @@ mod groups;
 
 use crate::host_manifest::{RequiredPrivacyApi, SdkMetadata};
 use crate::{SdkTarget, StampError};
-use exact_module_schema::local::{self, ios_entitlements};
+use exact_module_schema::local::ios_entitlements;
 pub use exact_module_schema::local::{check_mac_containers, info_keys};
 pub use exact_module_schema::Target;
 use exact_plan::Plan;
@@ -470,11 +470,6 @@ impl PlistOptions {
         mut self,
         manifest: &contract::Manifest,
     ) -> Result<Self, StampError> {
-        if local::requests_remote_notification(&manifest.json)
-            && local::approves(&manifest.json, "notifications.push")
-        {
-            self.add_background_modes([local::REMOTE_NOTIFICATION.into()]);
-        }
         let tasks = background_tasks_from_manifest(&self.bundle_id, manifest)?;
         let slots = ios_background_slots(&tasks);
         self.add_background_modes(slots.iter().map(|slot| {
