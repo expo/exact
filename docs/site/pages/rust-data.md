@@ -18,7 +18,7 @@ There are two forms, and an app uses one of them:
 
 Windows needs an `app.ts` export or a local module for these calls.
 
-On iOS, macOS, Android and Linux, a resource, a mutation or `app.ts` can call Rust, and the crates it uses, through [a module of the app](../../@main/modules/AUTHORING.md#write-a-provider-in-rust) (with [limits for `app.ts` on Linux](typescript.md#wait-for-a-promise)). On Windows, a resource or a mutation can do the same. On Linux, an app with such a module cannot also use fixed answers or live queries.
+On iOS, macOS, Android, Linux and the web, a resource, a mutation or `app.ts` can call Rust, and the crates it uses, through [a module of the app](../../@main/modules/AUTHORING.md#write-a-provider-in-rust) (with [limits for `app.ts` on Linux](typescript.md#wait-for-a-promise)). On Windows, a resource or a mutation can do the same. On Linux, an app with such a module cannot also use fixed answers or live queries.
 
 Both forms use the `exact-data-seam` and `exact-logic-abi` crates from a clone of the Exact repository. Put the app beside the clone, called `exact/` here. In the app directory, run `cp ../exact/rust-toolchain.toml .` so rustup selects the same compiler for both. Use a separate app directory for each example.
 

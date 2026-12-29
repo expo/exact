@@ -19,11 +19,17 @@ fn a_module_file_beyond_the_split_policy_is_named() {
         ("a.js", "import x from './x.js' // the local one", false),
         ("a.wasm", "", true),
     ] {
-        let named = |workers| super::beyond_policy(path, js.as_bytes(), workers);
-        assert_eq!(named(false), beyond, "{path} {js}");
+        let named = |own, verified| {
+            let workers = crate::chunk_api::Workers { own, verified };
+            super::beyond_policy(path, js.as_bytes(), workers)
+        };
+        assert_eq!(named(false, false), beyond, "{path} {js}");
         // The policy of an app with workers of its own admits them.
         let worker = js.contains("Worker(") || js.contains("serviceWorker");
-        assert_eq!(named(true), beyond && !worker, "{path} {js}");
+        assert_eq!(named(true, false), beyond && !worker, "{path} {js}");
+        // A module in Rust needs WebAssembly and a worker from the text of a script.
+        let rust = js.contains("new Worker(") || js.contains("WebAssembly") || path == "a.wasm";
+        assert_eq!(named(false, true), beyond && !rust, "{path} {js}");
     }
 }
 
