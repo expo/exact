@@ -338,7 +338,6 @@ fn build_at(
         own.config.uikit.bar_menus |= reloadable;
         own.config.uikit.arrangement = owner.arrangement || owner.route_bar;
         let header_controls = selection::headers::controls(&plan);
-        let wordmark = images && (reloadable || header_controls.wordmark);
         own.config.uikit.title_editor = enabled(exact_core_plan::title_editor);
         flags.nav_chrome |= own.config.uikit.title_editor;
         sources.swift(own.config.uikit.title_editor, "title/TitleEditor");
@@ -405,6 +404,7 @@ fn build_at(
         hooks.canvas_capture = commands.canvas_capture;
         hooks.field = commands.field;
         own.config.range_frames = enabled(exact_core_plan::uses_range_frame);
+        own.config.page_scroll = enabled(exact_core_link::plan_uses_page_scroll);
         own.config.scroll_metrics = enabled(exact_core_plan::uses_scroll_metrics);
         own.config.text_language = enabled(exact_core_plan::text_language);
         hooks.canvas_keyboard = canvas_config.is_some_and(|config| config.canvas_keyboard);
@@ -528,17 +528,17 @@ fn build_at(
             || own.config.uikit.hatches
             || (dedicated && !own.is_core() && (shortcuts || own.config.button_hints));
         sources.swift(flags.nav_chrome, "swift/Chrome");
-        let segments = reloadable || header_controls.segments;
-        own.config.title_segments = flags.nav_chrome && segments;
+        let bar_select = hooks.select_control && (reloadable || header_controls.select);
+        sources.swift(flags.nav_chrome && bar_select, "controls/BarSelect");
+        own.config.title_segments = flags.nav_chrome && (reloadable || header_controls.segments);
         sources.swift(own.config.title_segments, "title/TitleSegments");
         sources.swift(
             hooks.radio_segments || own.config.title_segments,
             "controls/RepeatTap",
         );
-        sources.swift(flags.nav_chrome && wordmark, "title/Wordmark");
-        let title_view = flags.nav_chrome && wordmark
-            || own.config.title_segments
-            || own.config.uikit.leading_titles;
+        let wordmark = flags.nav_chrome && images && (reloadable || header_controls.wordmark);
+        sources.swift(wordmark, "title/Wordmark");
+        let title_view = wordmark || own.config.title_segments || own.config.uikit.leading_titles;
         sources.swift(title_view, "title/TitleView");
         native_hints = hooks.select_native_hints(native_hints, own.config.geometry_observers);
         own.config.uikit.shortcut_rows = !native_hints && shortcuts;
@@ -591,6 +591,8 @@ fn build_at(
             own.config.app_secrets || origin.as_ref().is_some_and(|app| app.account_secrets),
         )?;
         own.config.uikit.delivery_check = delivery_json.is_some();
+        own.config.uikit.update_refusals =
+            exact_core_plan::host_facts::reads_delivery_refusal(&plan);
         if let Some(archive) = &mut session_archive {
             archive.update_script = ibex_carrier && delivery_json.is_some();
         }
@@ -857,6 +859,10 @@ fn build_at(
             scroll_zoom::emit(companion, &mut header, &mut registry);
             sources.swift(true, "scroll/ScrollZoom");
         }
+        if own.config.hover_look {
+            hover_look::emit(companion, &mut header, &mut registry);
+            sources.swift(true, "hover/HoverLook");
+        }
         if own.config.scroll_clip {
             scroll_clip::emit(companion, &mut header, &mut registry);
             sources.swift(true, "clip/ScrollPaint");
@@ -888,6 +894,7 @@ fn build_at(
                     back_history: hooks.back_history || own.config.playback.picture,
                     live_routes: hooks.live_routes(),
                     dialog_owner,
+                    slot_owner: own.packages.slots,
                     core_in_app: navigation && own.is_core(),
                     styled: text_styles,
                     worker: worker_engine,
@@ -1052,7 +1059,7 @@ fn build_at(
                 flags.field_policy && origin.is_none(),
                 field_submit,
                 keys,
-                hooks.hover,
+                hooks.hover && hover_look::link_input(&plan, reloadable, &mut sources),
                 hooks.gesture_commits && origin.is_none(),
             ],
             elapsed_only.then_some(swift(worker_engine, "worker", "session")),
@@ -1070,12 +1077,9 @@ fn build_at(
         }
         sources.swift(key_canvas, "keyboard/KeyCanvas");
         sources.focus(key_surface);
-        sources.swift(hooks.hover, "hover/Hover");
-        let hover_event = reloadable || plan.takes_event_record(exact_plan::EventKind::Hover, 1);
-        sources.swift(hooks.hover && hover_event, "hover/HoverBox");
         let character = reloadable || plan.names_character();
         swift_link::context_sources(&mut sources, &hooks, character, own.is_tier2());
-        hooks.add_field_checks(&mut sources, commands.selection_results);
+        hooks.add_field_checks(&mut sources, commands.selection_results, native_input);
         let large = scroll && hooks.viewport && enabled(selection::large_titles);
         sources.swift(large, "swift/LargeTitle");
         sources.swift(hooks.scroll_touch, "swift/ScrollTouch");
@@ -1222,7 +1226,9 @@ fn build_at(
                 };
                 registry += &format!("private let deliveryCanvasKinds = {kinds:?}\n");
             }
-            delivery::link_checks(prefix, &mut header, &mut registry);
+            own.config
+                .uikit
+                .link_checks(prefix, &mut header, &mut registry);
         }
         hooks.select_foreground_blur(&plan, reloadable, &mut registry, &mut sources);
         if own.config.clipboard_writer {

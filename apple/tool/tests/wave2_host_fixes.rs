@@ -586,6 +586,7 @@ fn chrome_projects_header_bar_buttons_and_refuses_drop_seed() {
         "../title/TitleView.swift",
         "../title/Wordmark.swift",
         "../controls/RepeatTap.swift",
+        "../controls/BarSelect.swift",
         "../title/TitleEditor.swift",
         "../title/TitleSegments.swift",
         "../keyboard/CommandTarget.swift",

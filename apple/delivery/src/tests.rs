@@ -4,6 +4,7 @@ use super::*;
 fn first_pixel_releases_the_launch_reply_even_on_refusal() {
     let mut host = AppleDeliveryHost {
         session: None,
+        refusals: Refusals::default(),
         reply: vec![0; 4096],
         error: String::new(),
     };
@@ -17,6 +18,7 @@ fn suspend_and_abandon_release_the_launch_reply() {
     for release in [exact_delivery_suspend, exact_delivery_abandon] {
         let mut host = AppleDeliveryHost {
             session: None,
+            refusals: Refusals::default(),
             reply: vec![1; 8192],
             error: String::new(),
         };
@@ -30,6 +32,7 @@ fn suspend_and_abandon_release_the_launch_reply() {
 fn failed_handle_preserves_existing_error_without_mutation() {
     let mut host = AppleDeliveryHost {
         session: None,
+        refusals: Refusals::default(),
         reply: Vec::new(),
         error: "existing open failure".to_string(),
     };

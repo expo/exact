@@ -235,6 +235,7 @@ fn sample_media_schema() -> ModuleSchema {
             doc: "Normalized microphone meter.".into(),
         }],
         views: vec![ViewDecl {
+            slot: false,
             name: "viewfinder".into(),
             slice: "camera".into(),
             props: vec![],
@@ -303,6 +304,7 @@ fn sample_maps_schema() -> ModuleSchema {
         published_values: vec![],
         streams: vec![],
         views: vec![ViewDecl {
+            slot: false,
             name: "map".into(),
             slice: "core".into(),
             props: vec![],

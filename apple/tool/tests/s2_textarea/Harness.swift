@@ -1135,6 +1135,7 @@ struct TextAreaProbeMain {
     check(sourceEditor.text == "A \n B", "Redo must remove both delimiters")
     host.settleFields()
     check(sourceEditor.resignFirstResponder(), "Markdown editor did not blur")
+    checkMarkdownStyle(sourceEditor)
     sourceEditor.removeFromSuperview()
   }
 

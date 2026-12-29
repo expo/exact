@@ -253,20 +253,14 @@ impl Scan {
     }
 
     pub fn literal(&mut self, bytes: &[u8]) -> Result<Value, ExpressionError> {
-        let (mut count, mut value, mut returned) = (0, None, false);
-        let mut error = ExpressionError::Shape;
-        self.walk(bytes, |i| {
-            count += 1;
-            returned = i.op == Opcode::Return;
-            match i.op {
-                Opcode::Bool => value = Some(Value::Bool(i.args[0] != 0)),
-                Opcode::Str => value = Some(Value::Str(StrId(i.args[0] as u32))),
-                Opcode::Number => value = Some(Value::Number(i.number)),
-                Opcode::Return => {}
+        Self::scalar(bytes).ok_or_else(|| {
+            let mut error = ExpressionError::Shape;
+            self.walk(bytes, |i| match i.op {
+                Opcode::Bool | Opcode::Str | Opcode::Number | Opcode::Return => {}
                 op => error = ExpressionError::Opcode(op),
-            }
-        });
-        value.filter(|_| count == 2 && returned).ok_or(error)
+            });
+            error
+        })
     }
 }
 
