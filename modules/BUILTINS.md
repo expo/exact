@@ -261,7 +261,7 @@ component App:
 | `visibilityState` | `string` | Web, iOS, Android, macOS, Windows | `"visible"` |
 | `hasFocus` | `bool` | Web, iOS, Android, macOS, Linux, Windows | `true` |
 | `canShare` | `bool` | Web | `true` on iOS, on macOS and in an Android app that calls `share`. `false` elsewhere |
-| `canShareFiles` | `bool` | Web | `false` |
+| `canShareFiles` | `bool` | iOS, macOS, Web | `false` |
 | `canSharePictures` | `bool` | None | `true` on iOS, on macOS and in an Android app that links picture sharing. `false` elsewhere |
 | [`pictureInPictureEnabled`](../web/INTERACTIONS.md#float-a-video) | `bool` | Web | `true` in an iOS, macOS or Android app that can float a video, `false` elsewhere |
 | `onLine` | `bool` | Web | `true` |
@@ -685,10 +685,55 @@ out of view, or if a text field, video, frame or native view that the canvas
 cannot draw is visible in the picture. The app sends none of the
 accompanying text either.
 
-On iOS, macOS and Android, `exactPage().canShareFiles` is false even with an
-`fs.read` grant. The host check rejects a literal `app:/` path in `files=`
-outside `if page.canShareFiles`. If a computed value produces a path at run
-time, all three refuse the whole request, including any text or pictures.
+In a standalone **iOS or macOS** app, share an export by its path. Add
+`"grants": ["fs.read app:/data/words.csv"]` to `app.json` and finish writing
+the CSV before enabling the button. A grant for `app:/data` covers the whole
+folder.
+
+```contract
+type Page = { canShareFiles: bool }
+component App:
+  resource page = exactPage() as shape Page
+  state csv = "word,count\u000d\ncafé,3\u000d\n海,1\u000d\n"
+  action export:
+    if page.canShareFiles:
+      share(files=["app:/data/words.csv"])
+    else:
+      share(text=csv)
+  view:
+    button "Share" press=export
+```
+
+The receiver gets `words.csv` with the type indicated by `.csv`. Exact
+copies the file before opening the sheet, so edits and replacements leave
+the export intact. It keeps the copy until the activity or service finishes,
+fails or is cancelled. List up to 20 files totalling at most 16 MiB.
+You can put `"#id"` pictures between them.
+
+Use regular files under `app:/data/`, `app:/cache/` or `app:/tmp/`. A Swift
+provider can write the export as follows, passing the app's bundle identifier
+on macOS and `nil` on iOS. [`local/storage`](AUTHORING.md#keep-files-between-launches)
+keeps its files in a separate folder. Write the export to the app’s data folder.
+
+```swift
+import Foundation
+
+func saveWords(_ csv: String, macBundleID: String?) throws {
+  let manager = FileManager.default
+  var root = try manager.url(
+    for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
+  if let macBundleID { root.appendPathComponent(macBundleID) }
+  let folder = root.appendingPathComponent("data")
+  try manager.createDirectory(at: folder, withIntermediateDirectories: true)
+  try Data(csv.utf8).write(to: folder.appendingPathComponent("words.csv"), options: .atomic)
+}
+```
+
+`canShareFiles` is true when the app links file sharing and has an app file
+read grant. Apps with a collection cannot share app files. `exact check` checks literal paths.
+Exact checks every file again when you share. A missing file, a link or an
+ungranted path keeps the whole sheet closed, including any text. Android
+takes the text branch. Linux and Windows have no share sheet.
 
 A browser can lack a share sheet. Show the button where the `canShare` field
 of `exactPage()` is true, and a `copyText` button elsewhere. When a host

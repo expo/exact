@@ -410,9 +410,9 @@ pub(super) fn try_patch_prev_grid(
     let columns = grid_columns(s);
     let ncols = columns.len();
 
-    let mut col_tracks: [Track; MAX_SIMPLE_COLS] = core::array::from_fn(|_| Track::collapsed());
-    let (any_auto_min_col, any_auto_col) =
-        init_simple_cols(columns, Some(basis_x), calc, &mut col_tracks)?;
+    let mut col_tracks = SmallBuf::<Track, 4>::from_elem(Track::collapsed(), ncols);
+    let cols: &mut [Track] = &mut col_tracks;
+    let (any_auto_min_col, any_auto_col) = init_simple_cols(columns, Some(basis_x), calc, cols)?;
     if is_dense && any_auto_col {
         return None;
     }
@@ -514,7 +514,6 @@ pub(super) fn try_patch_prev_grid(
         place_items_into(tree, s, kids, ncols, is_dense, dirty, &mut cells_buf)?;
     let cells: &[ItemCell] = &cells_buf;
     let max_row = usize::from(cells[last_item].row_end) - 1;
-    let cols = &mut col_tracks[..ncols];
     verify_columns(
         ctx,
         s,

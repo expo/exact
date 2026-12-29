@@ -19,6 +19,24 @@ impl Collecting {
         self.turn(|engine| engine.test_clock(step))
     }
 
+    /// [`CoreEngine::restore_window_record`] for the collection's window.
+    #[cfg(all(feature = "development", not(exact_core_product)))]
+    pub fn restore_window_record(&mut self, record: &str) -> Result<(), String> {
+        self.dispatch(|engine| engine.restore_window_record(record))
+    }
+
+    /// [`CoreEngine::set_window_account`] for the collection's window.
+    #[cfg(all(feature = "development", not(exact_core_product)))]
+    pub fn set_window_account(&mut self, account: &str) {
+        self.dispatch(|engine| engine.set_window_account(account));
+    }
+
+    /// [`CoreEngine::settle_root_state`] for the collection's window.
+    #[cfg(all(feature = "development", not(exact_core_product)))]
+    pub fn settle_root_state(&mut self, writes: Vec<(SlotsId, Value)>) -> Verdict {
+        self.dispatch(|engine| engine.settle_root_state(writes))
+    }
+
     forward_methods! { Collecting;
         /// Update a buffered list between frames without dispatching a scroll turn.
         #[cfg(feature = "intersections")]
@@ -157,6 +175,12 @@ impl Collecting {
     #[cfg(feature = "development")]
     pub fn refresh_app_sources(&mut self) -> bool {
         self.dispatch(|engine| engine.refresh_app_sources())
+    }
+
+    /// [`CoreEngine::refresh_account`] for the collection's window.
+    #[cfg(all(feature = "development", not(exact_core_product)))]
+    pub fn refresh_account(&mut self) -> bool {
+        self.dispatch(CoreEngine::refresh_account)
     }
 
     /// Dispatch a development carrier's text as `CoreEngine::type_from_host` does, then

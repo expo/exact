@@ -438,15 +438,24 @@ impl SourceMap {
         }
     }
 
-    /// The app files that `plan` can share on `host`, once that host delivers files.
+    fn shares_files_on(&self, plan: &exact_plan::Plan, host: &str) -> bool {
+        self.sites
+            .share_files
+            .keys()
+            .any(|&call| !skips_share(plan, call, host, true))
+    }
+
+    /// The app files that `plan` can share or preview on `host`.
     /// Drag and upload grants are separate.
     pub fn share_reads(&self, plan: &exact_plan::Plan, host: &str) -> exact_grants::GrantSet {
-        let mut calls = self.sites.share_files.keys();
+        if matches!(host, "ios" | "macos") && self.collection.is_some() {
+            return Default::default();
+        }
         let manifest = self.sources.manifest.as_ref();
         manifest
             .filter(|_| {
                 matches!(host, "ios" | "windows") && !self.sites.shown_files.is_empty()
-                    || calls.any(|&call| !skips_share(plan, call, host, true))
+                    || self.shares_files_on(plan, host)
             })
             .map_or_else(Default::default, |m| crate::grants::share(m))
     }

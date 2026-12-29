@@ -1,4 +1,4 @@
-use super::{NodeMeta, OwnedTextRun, Rc, SlotId};
+use super::{slot_key, CoreLayoutDriver, NodeMeta, OwnedTextRun, Rc, SlotId};
 use alloc::{boxed::Box, vec::Vec};
 use exact_layout::{FragmentArena, LinesId, NodeKey, Solver};
 
@@ -99,5 +99,18 @@ impl UndoLog {
 
     pub(super) fn retire(self, arena: &FragmentArena) {
         arena.retire_values(self.full.into_iter().chain([self.last]).flatten());
+    }
+}
+
+impl CoreLayoutDriver {
+    /// Keep a box's record as it stood before the turn first changed it. A box the turn
+    /// inserted keeps none: undoing the insertion drops it.
+    pub(super) fn save_meta(&mut self, slot: SlotId) {
+        if !self.txn_active || !self.meta_saved.insert(slot_key(slot)) {
+            return;
+        }
+        if let Some(old) = self.nodes.find(&slot_key(slot)).cloned() {
+            self.undo.push(DriverUndo::Meta { slot, old });
+        }
     }
 }

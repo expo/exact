@@ -192,7 +192,8 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         self.sampled(now, missing, |s| {
             let (action, mut args, context) = s.invocation(target, kind, None)?;
             let remaining = (s.plan.action(action).params.len as usize).saturating_sub(args.len());
-            args.extend_from_slice(selection::event_args(kind, extra_args, remaining));
+            // The values after these are the ones that the action leaves out.
+            args.extend(extra_args.iter().take(remaining).cloned());
             #[cfg(exact_host_appkit)]
             let before = s.commands().len();
             let changed = s.invoke_input(action, &args, context)?;
