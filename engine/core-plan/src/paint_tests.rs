@@ -18,6 +18,7 @@ fn reader<'a>(plan: &'a Plan, paint: &'a paint::PaintRows, core: &'a CoreSession
     Reader {
         plan,
         windows: None,
+        geometry: None,
         paint: Some(paint),
         core,
     }

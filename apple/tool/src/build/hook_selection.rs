@@ -70,6 +70,7 @@ impl SwiftHooks {
         let reloadable = self.resident || dynamic_core;
         let sheets = navigation && selection::route_sheets(plan);
         self.window_host = navigation;
+        self.handoff = plan.publishes_handoff();
         self.restoration_lookup = navigation
             && !self.account_view
             && exact_core_plan::native_tables::restoration_resources(plan)
@@ -132,7 +133,8 @@ impl SwiftHooks {
         self.sheet_stops = self.live_routes()
             || sheets && exact_core_plan::native_tables::limits_sheet_stops(plan);
         self.route_sheet_sizes = plan.sheet_sizes().collect();
-        self.window_split_acceptance = navigation && development && self.route_split;
+        self.window_split_acceptance =
+            navigation && development && self.route_split && !self.account_view;
         self.menu_interactions |= dynamic_core;
     }
 

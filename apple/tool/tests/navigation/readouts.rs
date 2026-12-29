@@ -56,7 +56,7 @@ fn readout_applier_lifecycle_and_refuses_seeds() -> Result<()> {
         .iter()
         .map(|p| fs::read_to_string(p).unwrap())
         .collect();
-    let base_defines = ["NAVIGATION", "NAV_CHROME", "ACCESSIBILITY"];
+    let base_defines = ["NAVIGATION", "NAV_CHROME", "ACCESSIBILITY", "COLOUR_SCOPES"];
     let hidden_defines = [
         "NAVIGATION",
         "NAV_CHROME",
