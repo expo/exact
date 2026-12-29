@@ -16,16 +16,28 @@ final class AVCaptureDevice: NSObject {
     var maxFrameDuration: CMTime { CMTime(value: 1, timescale: 15) }
   }
   final class Format {
+    let mediaType: AVMediaType
     let dimensions: CMVideoDimensions
     let videoSupportedFrameRateRanges: [Rate]
-    init(dimensions: CMVideoDimensions, videoSupportedFrameRateRanges: [Rate]) {
+    init(
+      _ mediaType: AVMediaType = .video, dimensions: CMVideoDimensions,
+      videoSupportedFrameRateRanges: [Rate]
+    ) {
+      self.mediaType = mediaType
       self.dimensions = dimensions
       self.videoSupportedFrameRateRanges = videoSupportedFrameRateRanges
     }
     var formatDescription: Format { self }
     var unsupportedCaptureOutputClasses: [AnyClass] { [] }
   }
+  var isConnected = true
   let formats = [
+    Format(
+      .depthData, dimensions: .init(width: 640, height: 480),
+      videoSupportedFrameRateRanges: [Rate(maxFrameRate: 30)]),
+    Format(
+      dimensions: .init(width: 640, height: 480),
+      videoSupportedFrameRateRanges: [Rate(maxFrameRate: 25)]),
     Format(
       dimensions: .init(width: 640, height: 480),
       videoSupportedFrameRateRanges: [Rate(maxFrameRate: 30)]),
@@ -83,6 +95,7 @@ class AVCaptureOutput: NSObject {
   }
 }
 final class AVCaptureVideoDataOutput: AVCaptureOutput {
+  var availableVideoPixelFormatTypes = [kCVPixelFormatType_32BGRA]
   let link = AVCaptureConnection()
   func connection(with type: AVMediaType) -> AVCaptureConnection? { link }
 }
@@ -121,7 +134,27 @@ final class AVCaptureSession: NSObject, @unchecked Sendable {
   func removeInput(_ input: AVCaptureDeviceInput) { inputs.removeAll { $0 === input } }
   func addOutput(_ output: AVCaptureOutput) { outputs.append(output) }
   func removeOutput(_ output: AVCaptureOutput) { outputs.removeAll { $0 === output } }
-  func startRunning() { isRunning = true }
+  var scenario: UInt64 = 0
+  func startRunning() {
+    isRunning = true
+    switch scenario {
+    case 15, 16:
+      let device = (inputs[Int(scenario - 15)] as! AVCaptureDeviceInput).device
+      device.isConnected = false
+      NotificationCenter.default.post(
+        name: AVCaptureDevice.wasDisconnectedNotification, object: device)
+    case 19:
+      (outputs[0] as! AVCaptureVideoDataOutput).availableVideoPixelFormatTypes = []
+    case 17, 18:
+      let camera = (inputs[0] as! AVCaptureDeviceInput).device
+      if scenario == 17 {
+        camera.activeFormat = camera.formats.last
+      } else {
+        camera.activeVideoMinFrameDuration = CMTime(value: 1, timescale: 25)
+      }
+    default: break
+    }
+  }
   func stopRunning() {
     isRunning = false
     NotificationCenter.default.post(name: Self.didStopRunningNotification, object: self)

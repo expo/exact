@@ -318,7 +318,7 @@ pub fn run_probe(
     tag: &str,
     edit: &dyn Fn(&str, &str, String) -> String,
 ) -> Result<usize, String> {
-    run_on(Some(device), probe, tag, edit)
+    run_on(Some(device), &runtime_module(), probe, tag, edit)
 }
 
 #[test]
@@ -328,24 +328,35 @@ fn macos_video_capture() {
         .into_iter()
         .find(|p| p.name == "media-video")
         .unwrap();
-    let count = run_on(None, probe, "macos-video", &|_, _, s| s).unwrap();
+    let runtime = runtime_for(&OnceLock::new(), MAC_TARGET, "mac-runtime");
+    let count = run_on(None, &runtime, probe, "macos-video", &|_, _, s| s).unwrap();
     assert_eq!(count, probe.checks);
     println!("macOS video passed {count} checks");
+    for seed in crate::seeds::MAC_VIDEO {
+        let error = run_on(None, &runtime, probe, seed.tag, &|_, rel, s| {
+            if rel.ends_with(seed.file) {
+                mutated(s, seed.edits)
+            } else {
+                s
+            }
+        })
+        .unwrap_err();
+        assert!(error.contains(&format!("FAIL {}", seed.message)), "{error}");
+        println!("{}: refused: {}", seed.tag, seed.message);
+    }
 }
 
 fn run_on(
     device: Option<&Device>,
+    runtime: &Path,
     probe: &Probe,
     tag: &str,
     edit: &dyn Fn(&str, &str, String) -> String,
 ) -> Result<usize, String> {
-    let (target, runtime) = if device.is_some() {
-        (SIM_TARGET, runtime_module())
+    let target = if device.is_some() {
+        SIM_TARGET
     } else {
-        (
-            MAC_TARGET,
-            runtime_for(&OnceLock::new(), MAC_TARGET, "mac-runtime"),
-        )
+        MAC_TARGET
     };
     let out = scratch(&format!("probe-{tag}"));
     let slices: Vec<&crate::Slice> = probe
@@ -361,14 +372,14 @@ fn run_on(
                 .unwrap_or_else(|| panic!("{}: no slice {name}", probe.name))
         })
         .collect();
-    if device.is_none() {
+    if device.is_none() && tag == "macos-video" {
         let files = crate::module_sources(&slices, &out.join("real"), &|_, s| s);
         let mut args = compiler_args(target);
         args.extend([
             "-wmo".into(),
             "-c".into(),
             "-I".into(),
-            path_str(&runtime),
+            path_str(runtime),
             "-o".into(),
             path_str(&out.join("provider.o")),
         ]);
@@ -391,6 +402,7 @@ fn run_on(
             mutated(source, &[
                 ("try await context.request(.camera, for: call)", "try await context.cameraPermission(call)"),
                 ("try await context.request(.microphone, for: call)", "try await microphonePermission(call)"),
+                ("capture = session", "capture = session\n      session.scenario = scenario"),
                 ("movie = take", "movie = take\n    take.scenario = call.requestId"),
                 ("private var now: CMTime { capture?.synchronizationClock?.time ?? .invalid }",
                  "var scenario: UInt64 = 0\n  private var now: CMTime { scenario == 4 ? .invalid : CMClockGetTime(CMClockGetHostTimeClock()) }"),
@@ -455,9 +467,9 @@ fn run_on(
     }
     args.extend([
         "-I".into(),
-        path_str(&runtime),
+        path_str(runtime),
         "-L".into(),
-        path_str(&runtime),
+        path_str(runtime),
     ]);
     args.push("-lExactModules".into());
     if matches!(

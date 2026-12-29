@@ -56,11 +56,20 @@ extension MovieCapture {
         let settings = (session.outputs.last as! AVCaptureAudioDataOutput).audioSettings
         checks.that(
           settings[AVFormatIDKey] as? AudioFormatID == kAudioFormatLinearPCM
+            && settings[AVSampleRateKey] as? Int == 48000
+            && settings[AVNumberOfChannelsKey] as? Int == 1
+            && settings[AVLinearPCMBitDepthKey] as? Int == 16
             && settings[AVLinearPCMIsNonInterleaved] as? Bool == false,
           "mute needs interleaved PCM")
       #else
         checks.that(session.sessionPreset == .inputPriority, "lost camera format at commit")
       #endif
+      if live == nil {
+        checks.that(
+          device.activeFormat?.mediaType == .video
+            && device.activeFormat?.videoSupportedFrameRateRanges.first?.maxFrameRate == 30,
+          "selected a non-video format or missed the requested rate")
+      }
       if live != nil {
         checks.that(
           device.activeFormat?.dimensions.width == 1280
@@ -69,7 +78,7 @@ extension MovieCapture {
           "lost camera format at commit")
         let video = session.outputs.first as! AVCaptureVideoDataOutput
         checks.that(video.sampleBufferDelegate === self, "missing movie delegate")
-        checks.that(abs(movie!.video.transform.b - 1) < 0.001, "wrong turn for rotated buffers")
+        checks.that(abs(transform.b - 1) < 0.001, "wrong turn for rotated buffers")
         video.sampleBufferDelegate?.captureOutput?(video, didOutput: try frame(0), from: video.link)
         try accept(packet(0), video: false)
       }
@@ -94,6 +103,7 @@ extension MovieCapture {
 
   func disconnect(input: Int) async throws {
     try await perform { [self] in
+      if firstPicture == nil && movie == nil { try accept(frame(0), video: true) }
       let input = capture!.inputs[input] as! AVCaptureDeviceInput
       NotificationCenter.default.post(
         name: AVCaptureDevice.wasDisconnectedNotification, object: input.device)
@@ -145,7 +155,7 @@ extension ExactMediaModule {
       let args =
         hd
         ? ExactMedia_StartVideoRecordingArgs(
-          facingMode: .environment, width: 1280, height: 720, frameRate: 60)
+          facingMode: .environment, width: 640, height: 480, frameRate: 60)
         : ExactMedia_StartVideoRecordingArgs(facingMode: .environment, maxDuration: limit)
       try await provider.startVideoRecording(context: call, args: args)
     }
@@ -195,7 +205,11 @@ extension ExactMediaModule {
     checks.that(
       invalid == nil && !provider.busy && sessions.holderCount == 0,
       "a missing clock left a capture active")
-    try await start(5)
+    do {
+      try await start(5)
+    } catch {
+      checks.that(false, "failed to start with the selected camera format")
+    }
     await provider.movie?.drain()
     checks.that(!provider.busy && sessions.holderCount == 0, "timeout held the microphone")
 
@@ -242,6 +256,13 @@ extension ExactMediaModule {
     }
     for input in [0, 1] {
       try await start(14)
+      let early = try provider.current()
+      try await early.disconnect(input: input)
+      await early.drain()
+      checks.that(
+        !provider.busy && sessions.holderCount == 0, "early disconnect held the microphone")
+      await refused("stop accepted an early disconnect", stop)
+      try await start(14)
       let active = try provider.current()
       try await mute()
       try await provider.setVideoRecordingMuted(context: movieCall(), args: .init(muted: false))
@@ -253,6 +274,13 @@ extension ExactMediaModule {
       let partial = try await provider.stopVideoRecording(context: movieCall(), args: .init())
       checks.that(partial.durationMs == 300, "lost samples on disconnect")
       try await provider.session.removeFile(partial.path!)
+    }
+    for request: UInt64 in [15, 16, 17, 18, 19] {
+      let started: Void? = try? await start(request)
+      checks.that(
+        started == nil && !provider.busy && sessions.holderCount == 0,
+        "accepted a lost input or reset mode during start \(request)")
+      await refused("stop accepted a failed start", stop)
     }
     let live = AVCaptureSession()
     let input = try AVCaptureDeviceInput(device: AVCaptureDevice(.front))
@@ -281,7 +309,7 @@ extension ExactMediaModule {
       }
       let partial = try await provider.stopVideoRecording(context: movieCall(), args: .init())
       checks.that(
-        partial.durationMs > 0 && partial.width == 720 && partial.height == 1280,
+        partial.durationMs > 0 && partial.width == 480 && partial.height == 640,
         "wrong movie after preview stop")
       try await provider.session.removeFile(partial.path!)
       checks.that(

@@ -144,6 +144,8 @@ private final class MovieCapture: NSObject, @unchecked Sendable,
       ExactMediaSession.maxRecordingDurationMs)
   }
   private var capture: AVCaptureSession?
+  private var transform = CGAffineTransform.identity
+  private var pendingSound = MovieSound()
   private var movie: MovieWriter?
   private var observers: [NSObjectProtocol] = []
   private let failed = ModuleCallError.declaredRefusal(
@@ -196,7 +198,7 @@ private final class MovieCapture: NSObject, @unchecked Sendable,
       }
       guard !discarded else { throw CancellationError() }
       try configure(session, fallbackRotation: fallbackRotation)
-      try movie?.sound.setMuted(false, at: now)
+      try pendingSound.setMuted(false, at: now)
       // A camera that never delivers its first picture must still release the microphone.
       queue.asyncAfter(deadline: .now() + .milliseconds(max(1000, Int(limit)))) { [weak self] in
         if self?.deadline == nil { self?.end() }
@@ -237,6 +239,7 @@ private final class MovieCapture: NSObject, @unchecked Sendable,
         session.commitConfiguration()
       }
     }
+    let ready: () -> Bool
     do {
       #if os(iOS)
         session.automaticallyConfiguresApplicationAudioSession = false
@@ -265,10 +268,15 @@ private final class MovieCapture: NSObject, @unchecked Sendable,
       #if os(iOS)
         session.sessionPreset = .inputPriority
       #endif
-      let mode = try select(camera)
+      let (format, duration) = try select(camera)
+      ready = {
+        camera.isConnected && mic.isConnected && !video.availableVideoPixelFormatTypes.isEmpty
+          && camera.activeFormat === format
+          && camera.activeVideoMinFrameDuration == duration
+          && camera.activeVideoMaxFrameDuration == duration
+      }
       video.setSampleBufferDelegate(self, queue: queue)
       audio.setSampleBufferDelegate(self, queue: queue)
-      let writer = try MovieWriter(url: url, width: mode.width, height: mode.height)
       guard let connection = video.connection(with: .video) else { throw failed }
       let degrees: CGFloat
       if #available(iOS 17, macOS 14, *) {
@@ -279,8 +287,7 @@ private final class MovieCapture: NSObject, @unchecked Sendable,
         connection.videoOrientation = .landscapeRight
         degrees = fallbackRotation
       }
-      writer.video.transform = CGAffineTransform(rotationAngle: degrees * .pi / 180)
-      movie = writer
+      transform = CGAffineTransform(rotationAngle: degrees * .pi / 180)
       session.commitConfiguration()
     } catch {
       session.commitConfiguration()
@@ -288,14 +295,17 @@ private final class MovieCapture: NSObject, @unchecked Sendable,
     }
     guard !discarded else { throw CancellationError() }
     if preview == nil { session.startRunning() }
-    guard session.isRunning, !discarded else { throw failed }
+    guard session.isRunning, ready(), !discarded else { throw failed }
   }
 
-  private func select(_ camera: AVCaptureDevice) throws -> MovieMode {
-    var best: (MovieMode, AVCaptureDevice.Format, CMTime)?
+  private func select(_ camera: AVCaptureDevice) throws -> (AVCaptureDevice.Format, CMTime) {
+    var best: ((Int, Double), AVCaptureDevice.Format, CMTime)?
     for format in camera.formats {
+      guard format.mediaType == .video else { continue }
       let size = format.formatDescription.dimensions
-      guard size.width <= 4096, size.height <= 2160 else { continue }
+      guard size.width > 0, size.height > 0, size.width <= 4096, size.height <= 2160 else {
+        continue
+      }
       #if os(iOS)
         if format.unsupportedCaptureOutputClasses.contains(where: {
           $0 == AVCaptureVideoDataOutput.self
@@ -307,18 +317,20 @@ private final class MovieCapture: NSObject, @unchecked Sendable,
         let mode = MovieMode(
           options, width: size.width, height: size.height,
           minimum: range.minFrameRate, maximum: range.maxFrameRate)
-        if let best, best.0.distance <= mode.distance { continue }
-        let duration = CMTime(seconds: 1 / mode.rate, preferredTimescale: 1_000_000_000)
-        best = (mode, format, max(range.minFrameDuration, min(range.maxFrameDuration, duration)))
+        // Fall back to the nearest rate only when no format supports the request.
+        let rank = (mode.rate == (options.frameRate ?? 30) ? 0 : 1, mode.distance)
+        if let best, best.0 <= rank { continue }
+        let duration = CMTime(seconds: 1 / mode.rate, preferredTimescale: 600_000_000)
+        best = (rank, format, max(range.minFrameDuration, min(range.maxFrameDuration, duration)))
       }
     }
-    guard let (mode, format, duration) = best else { throw failed }
+    guard let (_, format, duration) = best else { throw failed }
     try camera.lockForConfiguration()
     defer { camera.unlockForConfiguration() }
     camera.activeFormat = format
     camera.activeVideoMinFrameDuration = duration
     camera.activeVideoMaxFrameDuration = duration
-    return mode
+    return (format, duration)
   }
 
   func captureOutput(
@@ -335,19 +347,31 @@ private final class MovieCapture: NSObject, @unchecked Sendable,
   }
 
   private func accept(_ sample: CMSampleBuffer, video: Bool) throws {
-    guard capture != nil, let movie else { return }
+    guard capture != nil else { return }
     // Hold one picture until sound reaches it. A short limit can expire between
     // the first picture and the first microphone packet.
     let time = sample.presentationTimeStamp
-    if movie.firstFrame == nil {
+    if movie?.firstFrame == nil {
       if video {
         firstPicture = sample
         return
       }
       guard let picture = firstPicture, time >= picture.presentationTimeStamp else { return }
       firstPicture = nil
-      try movie.append(picture, video: true, at: now, start: time)
+      // A data output can deliver a different size from the sensor format.
+      if movie == nil {
+        guard let image = picture.imageBuffer else { throw failed }
+        let writer = try MovieWriter(
+          url: url, width: Int32(CVPixelBufferGetWidth(image)),
+          height: Int32(CVPixelBufferGetHeight(image)))
+        writer.video.transform = transform
+        writer.sound = pendingSound
+        pendingSound = MovieSound()
+        movie = writer
+      }
+      try movie?.append(picture, video: true, at: now, start: time)
     }
+    guard let movie else { throw failed }
     if let end = deadline, time >= end {
       return self.end(at: end)
     }
@@ -370,8 +394,12 @@ private final class MovieCapture: NSObject, @unchecked Sendable,
 
   func mute(_ muted: Bool) async throws {
     try await perform { [self] in
-      guard capture != nil, let movie, !discarded else { throw notRecording }
-      try movie.sound.setMuted(muted, at: now)
+      guard capture != nil, !discarded else { throw notRecording }
+      if let movie {
+        try movie.sound.setMuted(muted, at: now)
+      } else {
+        try pendingSound.setMuted(muted, at: now)
+      }
     }
   }
 
@@ -408,8 +436,9 @@ private final class MovieCapture: NSObject, @unchecked Sendable,
   func finish(_ session: ExactMediaSession) async throws -> RecordingOutput {
     let encoder: MovieWriter = try await withCheckedThrowingContinuation { done in
       queue.async { [self] in
-        guard let movie, !discarded else { return done.resume(throwing: notRecording) }
+        guard !discarded else { return done.resume(throwing: notRecording) }
         close()
+        guard let movie else { return done.resume(throwing: failed) }
         self.movie = nil
         done.resume(returning: movie)
       }

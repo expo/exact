@@ -354,7 +354,7 @@ fn each_host_refuses_the_video_calls_and_options_that_it_lacks() {
     check("macos", clip, &[]);
     let (before, after) = clip.split_once("facingMode").unwrap();
     let plain = format!("{before}{}", &after[after.find(')').unwrap()..]);
-    for host in ["android", "ios"] {
+    for host in ["android", "ios", "macos"] {
         check(host, &plain, &[]);
     }
     let muted = plain
@@ -371,7 +371,7 @@ fn each_host_refuses_the_video_calls_and_options_that_it_lacks() {
         &[&[
             "`setVideoRecordingMuted`",
             "not available on `android` yet",
-            "works on iOS",
+            "works on iOS and macOS",
         ]],
     );
     check(
