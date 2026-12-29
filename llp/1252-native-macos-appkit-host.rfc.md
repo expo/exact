@@ -106,7 +106,7 @@ its own links even when the initial view is a single label.
        - The exact `cargo rustc --release --lib --target <triple> --crate-type staticlib` flag tuple (`--cfg exact_core_product`, `EXACT_CORE_LINKS`, `--cfg exact_no_scene_colours`, plus plan-selected `exact_typography`, `exact_native`, `exact_scene_admission`, `exact_canvas_images`, `exact_vectors`, `exact_tier2_text` + `--features tier2-text`),
        - The matching generated `(Scene.h, Scene.swift)` pair (`scene_headers(...)`) and `ExglWire.swift` when `tier2_text`,
        - The matching C-ABI prefix (`exact_session_` for plain `session`/`transport`, `exact_clock_shown_` for `shown`/`inputs`) and generated `Links.swift` / `Bridge.h` shims so plain `press(session, target)` vs captured `press(session, target, authority, &queued)` never mismatch at link or call time.
-   - **Minimal release session.** A plain `rust` session such as `apps/hello` uses `--cfg exact_core_no_std` and `profile.release.panic="abort"` when all selected engine and host entries support it (LLP 1190 C8). UIKit and AppKit read `PAINT_ORDER` from the generated links’ property mask. When set, link the standard library for the kernel’s stacking rules. A positioned child alone need not set this bit. AppKit uses `exact_session_create` for the minimal session and `exact_session_create_styled` for the full session. Both target macOS 14.0 (`MACOSX_DEPLOYMENT_TARGET=14.0` and `arm64-apple-macos14.0` in `swiftc`).
+   - **Minimal release session.** A plain `rust` session such as `apps/hello` uses `--cfg exact_core_no_std` and `profile.release.panic="abort"` when all selected engine and host entries support it (LLP 1190 C8). UIKit and AppKit read `PAINT_ORDER` from the generated links’ property mask. When set, link the standard library for the kernel’s stacking rules. A positioned child alone need not set this bit. AppKit uses `exact_session_create` for the minimal session and `exact_session_create_styled` for the full session. Both target macOS 14.0 by default (`MACOSX_DEPLOYMENT_TARGET=14.0` and `arm64-apple-macos14.0` in `swiftc`). Manifest validation rejects `host.macos.minimumOS` below 14.0 because the AppKit host uses `CADisplayLink`.
    - **Style column:** Keep `Column::Web` (`apple/src/core_product.rs:37`) in Slice 1a for layout parity with existing Core link tests; evaluate `StyleColumn::Mac` explicitly in Slice 1b/2 when native Mac form controls enter.
 3. **Unmask captured `scroll_quiet` under `exact_core_product`:**
    - Remove the `#[cfg(exact_core_product)] { false }` stub in `apple/inputs/captured.rs:525-529` (which exports `exact_clock_shown_scroll_quiet` on the `inputs` archive selected for scrolling/list apps, matching iOS `swift_link.rs:381-391`) and `apple/inputs/entries.rs:59-63`, forwarding directly to `e.engine.scroll_quiet_interval(node)` (`engine/core-engine/src/input.rs:984-999`). Quiet-band queries on macOS are strictly routed through captured `inputs` recipes (never expected on plain `session`/`transport` archives).
@@ -163,6 +163,32 @@ selects the toolbar too. A page at the root of the app has no outlet, and its ro
 node, so the toolbar takes the page from the rows of its own buttons.
 `header_buttons_show_without_navigation_chrome` presses such buttons in a window and its
 sheet.
+
+A window can declare one `row role="toolbar" toolbarPlacement="window" id="mail"`
+directly under its root. Give each button a distinct literal `id` and a `press`
+handler. In a shared view use
+`toolbarPlacement=(page.platform == "macos" ? "window" : "")`.
+On macOS AppKit saves the order, visible commands and display mode under the
+row ID. Each window supplies its own targets and enabled state. The button ID
+follows the command when its title changes. A command uses the same button,
+menu and Share anchor as a header action. With both text and an `aria-label`,
+the text names the palette and overflow entries and the label names the
+button for VoiceOver.
+
+AppKit mirrors edits by index across toolbars with the same identifier.
+Only window commands belong in that toolbar. A window with Back, search,
+header actions or sidebar controls presents them alongside the commands in a
+separate toolbar. A page can also hide a command with `display="none"` without
+changing the saved order. After a move, apply the most recent page state,
+including the default button for Return. An empty arrangement still offers
+Customize Toolbar while the page offers commands.
+
+`list_windows_on_main` and `list_windows_on_appkit` move a command beside Back
+and search, change its title and press Archive for a different message in
+each window. Both checks verify the order and display mode after relaunch.
+`each_window_finds_its_sidebar_as_it_was` hides the sidebar with an empty
+toolbar, restores Add and checks that only Add reaches both saved toolbars.
+
 Both Apple hosts share the Origin session bindings and select the clock and
 identifier entries only when needed. Origin windows omit the text-scale entry
 that requires a Core or worker session.
@@ -2188,6 +2214,8 @@ When a build must publish a plist, check both paths even if the plist is absent.
 - Typed `NSMenu` bar projection (custom top-level menus, separators, ordering, tooltips, `NSMenuItemValidation`, checkmarks, O(1) `[KeyChord: [UInt32]]` root `performKeyEquivalent` map), context menus, `NSPopover`, `NSAlert`, `NSWindow.beginSheet` (`SheetTransitions`), multi-window `NSWindow` over `apple/src/window.rs` (`ExactApp`), `NSSplitViewController`, `window-controls-overlay`, `NSGlassEffectView`/`NSVisualEffectView` (`LLP 1053.000`), `apps/notes/fixtures/local` (`exact-apple-origin`) and `apps/notes/release` (`exact-apple-account-origin`), `session/macos` CLI host (`exact open macos /`), and `Host::Appkit` (`Paint -> Layer`) if Slice 1b measurements show per-row `NSView` overhead warrants it.
 
 **Account collections (LLP 1172.026.006 §8).** The account declaration selects one archive with the account door and `exact-apple-auth`. The builder registers the callback scheme and generates the sign-in hooks only for that product. AppKit and UIKit share authorization, Keychain access, transport and account view entries. AppKit anchors the system sheet to the window that asked and retires every view before mounting a different login. The windows of one app share the door and the collection (LLP 1172.009.001 §5). The door places rows under `Accounts/<key>/Origin` in the app’s Application Support directory. Activation prompts a fresh read after unlock.
+
+A local collection uses the styled text measurer and links the AppKit control measurements it calls. The account host measures plain text. For a translated account app, the session clock reads the preferred languages and regional settings at each mount (LLP 1060 §2). The local collection alone uses the collection clock observer.
 
 The checker refuses document windows and unsupported inputs at the collection declaration. The host checks the running signature against `anchor apple generic` and requires the app’s own identifier as its only Keychain group. The builder cannot embed a provisioning profile, so an account build with `--sign-identity` stops before staging and explains how to sign the `--unsigned` bundle. An ad hoc build displays the signing remedy before opening the door. A missing item cannot establish access. A data protection Keychain read on the test Mac returned `-25300` and an add returned `-34018`.
 

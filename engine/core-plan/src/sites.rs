@@ -658,8 +658,8 @@ pub fn cuts_middle(p: &Plan, b: &BindingsRow) -> bool {
     b.is_style(StyleId::TextOverflow) && can_say(p, b, middle)
 }
 
-/// Whether the corner of this binding can follow the box around.
-pub fn follows_box_around(p: &Plan, b: &BindingsRow) -> bool {
+/// Whether a corner can follow the box around it. Share the string search across all corners.
+pub fn follows_box_test(p: &Plan) -> impl Fn(&BindingsRow) -> bool + '_ {
     use StyleId::{
         BorderRadiusBottomLeft, BorderRadiusBottomRight, BorderRadiusTopLeft, BorderRadiusTopRight,
     };
@@ -669,11 +669,11 @@ pub fn follows_box_around(p: &Plan, b: &BindingsRow) -> bool {
         BorderRadiusBottomRight,
         BorderRadiusBottomLeft,
     ];
-    let follows = |word: &str| {
+    let follows = word_test(p, |word| {
         let mut parts = word.split(['(', ',', ')']);
         parts.any(|part| part.trim().eq_ignore_ascii_case("-exact-concentric"))
-    };
-    corners.into_iter().any(|corner| b.is_style(corner)) && can_say(p, b, follows)
+    });
+    move |b| corners.into_iter().any(|corner| b.is_style(corner)) && follows(b)
 }
 
 /// Whether a style can read the display's corner radius. Keep the test for all the bindings of a
@@ -1200,12 +1200,20 @@ pub fn pinches(p: &Plan) -> bool {
 /// Whether an `aria-keyshortcuts` can hold a string that `names` accepts. A computed one can be
 /// any string of the plan.
 pub fn names_shortcut(p: &Plan, names: impl Fn(&str) -> bool) -> bool {
-    (p.bindings.iter())
+    for b in p
+        .bindings
+        .iter()
         .filter(|b| b.is_prop(PropId::AccessibilityKeyShortcuts))
-        .any(|b| match crate::native_tables::literal_string(p, b.expr) {
-            Some(keys) => names(keys),
-            None => p.strings.iter().any(&names),
-        })
+    {
+        let Some(keys) = crate::native_tables::literal_string(p, b.expr) else {
+            // The pool also contains every literal shortcut, so this search is final.
+            return p.strings.iter().any(names);
+        };
+        if names(keys) {
+            return true;
+        }
+    }
+    false
 }
 
 /// The canvases and boxes that take keys: each has `tabindex` and hears one of these events.

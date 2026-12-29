@@ -172,7 +172,7 @@ pub const FORMAT_HOURS: bool = cfg!(exact_format_hours);
 pub const FIRST_DAY: bool = cfg!(exact_first_day);
 #[cfg(not(exact_core_no_std))]
 pub use queries::{
-    any_command, app_source_names, app_sources, back_guards_required, binds_dialog,
+    any_command, app_source_names, app_sources, back_guards_required, binds_dialog, calls_command,
     closes_bound_dialog, delivery_check_key, dialog_commands_required,
     direct_dialog_commands_required, document_command, document_commands_required, frame_command,
     haptic_commands_required, has_app_sources, has_focus_stops, hears_paste, list_seek_required,
@@ -203,7 +203,7 @@ pub use runs::{any_run, inline_pills, pads_runs, run_binds, run_images, symbol_r
 pub use sites::{
     alert_checkboxes, alert_icon, bound_overflow, bound_overflows, button_box, canvas_keyboard,
     clock_minutes, cuts_middle, disclosures, display_corner_test, enclosing_row, file_drop_filter,
-    file_input, file_inputs, follows_box_around, gaps_lines, handles, hosts_spinbutton,
+    file_input, file_inputs, follows_box_test, gaps_lines, handles, hosts_spinbutton,
     is_own_spinbutton, key_surfaces, keyboard_dismissal, load_sizes, markdown_field, mount_parents,
     names_shortcut, needs_clips, needs_date_picker, needs_slider_text, needs_switch,
     needs_time_picker, needs_toggle, node_bindings, own_spinbutton, permanent_title, pinches,
@@ -245,10 +245,11 @@ pub use state::{
     boot_linked, boot_product, boot_selected, direct, geometry_auxiliary, geometry_bar,
     geometry_bar_guide, geometry_chrome, geometry_hierarchy, geometry_insets, geometry_keyboard,
     geometry_keyboard_guide, geometry_keyboard_tracking, geometry_scroll_phase,
-    geometry_size_classes, geometry_tab_accessory, geometry_view, is_carryable_root_slot,
-    mouse_record, needs_session, plain_text_root, reads_resource, types_compatible, ActionError,
-    Admitted, CarryReport, GeometryInsets, NativeBand, NativeReport, NativeSnapshot, OwnerBlock,
-    ReservedRegion, Session, TabGuardVerdict, TerminalCarry, ViewSample, WindowFeedback, MAX_CLOCK,
+    geometry_size_classes, geometry_tab_accessory, geometry_tab_presentation, geometry_view,
+    is_carryable_root_slot, mouse_record, needs_session, plain_text_root, reads_resource,
+    types_compatible, ActionError, Admitted, CarryReport, GeometryInsets, NativeBand, NativeReport,
+    NativeSnapshot, OwnerBlock, ReservedRegion, Session, TabGuardVerdict, TerminalCarry,
+    ViewSample, WindowFeedback, MAX_CLOCK,
 };
 pub use state::{with_facts, CAPS_LOCK, NUM_LOCK, PLACEMENT_PIXEL, PLACES};
 #[cfg(not(exact_core_product))]
@@ -608,6 +609,79 @@ pub fn key_shortcuts(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::AccessibilityKeyShortcuts)
 }
 
+/// The headers that a page can show as its bar, by the rule of `exact_schema::bars::header_shape`.
+pub fn native_bars(
+    plan: &Plan,
+    mounts: &Mounts,
+) -> alloc::collections::BTreeSet<exact_plan::NodesId> {
+    use crate::vocab::{NodeType, PropId, StyleId};
+    use alloc::collections::BTreeSet;
+    let appearance_none = |node: &exact_plan::NodesRow| {
+        node_bindings(plan, node)
+            .filter(|b| b.is_style(StyleId::Appearance))
+            .last()
+            .is_some_and(|b| native_tables::literal_string(plan, b.expr) == Some("none"))
+    };
+    // The first non-metadata child supplies the bar. A conditional child can
+    // disappear, so only an earlier fixed sibling rules out a header.
+    let mut first = vec![u32::MAX; plan.nodes.len()];
+    for node in plan.nodes.iter() {
+        if let Some(parent) = node.parent {
+            if !NodeType::from_wire(node.node_type).is_some_and(NodeType::is_metadata) {
+                let slot = &mut first[parent.0 as usize];
+                *slot = (*slot).min(node.order);
+            }
+        }
+    }
+    let page = |route: &exact_plan::NodesRow| {
+        node_bindings(plan, route).any(|b| b.is_prop(PropId::NavigationKey))
+            && literal_text(plan, route, PropId::NavigationBar) != Some("none")
+    };
+    let mut bars = BTreeSet::new();
+    mounts.visit_child_sites(|id, parent, order| {
+        let header = plan.node(id);
+        if order <= first[parent.0 as usize]
+            && literal_text(plan, &header, PropId::SemanticTag) == Some("header")
+            && !appearance_none(&header)
+            && page(&plan.node(parent))
+        {
+            bars.insert(id);
+        }
+    });
+    bars
+}
+
+/// The same row selects the native presenter and requests compact menu support.
+pub fn bar_groups(plan: &Plan, compact_only: bool) -> bool {
+    use crate::vocab::{PropId, StyleId};
+    if plan.router.is_none() {
+        return false;
+    }
+    let mut index = ComponentCache::default();
+    let mounts = Mounts::new(plan, &mut index);
+    let bars = native_bars(plan, &mounts);
+    plan.nodes.iter().any(|node| {
+        let word = |style| {
+            node_bindings(plan, &node)
+                .filter(|b| b.is_style(style))
+                .last()
+                .and_then(|b| native_tables::literal_string(plan, b.expr))
+        };
+        literal_text(plan, &node, PropId::AccessibilityRole) == Some("group")
+            && node_bindings(plan, &node).any(|b| b.is_prop(PropId::AccessibilityLabel))
+            && !literal_text(plan, &node, PropId::AccessibilityLabel)
+                .is_some_and(|s| s.trim().is_empty())
+            && word(StyleId::Display) == Some("flex")
+            && word(StyleId::FlexDirection).is_none_or(|v| v == "row")
+            && (!compact_only
+                || literal_text(plan, &node, PropId::ToolbarPlacement) == Some("menu"))
+            && mounts
+                .ancestors(&node)
+                .into_iter()
+                .any(|id| bars.contains(&id))
+    })
+}
+
 /// Whether a route offers inline title editing.
 pub fn title_editor(plan: &Plan) -> bool {
     plan.nodes.iter().any(|node| {
@@ -650,122 +724,8 @@ pub fn gesture_edges(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::DeferredGestureEdges)
 }
 
-/// Whether a select presents its options on an inline wheel.
-pub fn select_wheel(plan: &Plan) -> bool {
-    binds_property(plan, crate::vocab::PropId::SelectWheel)
-}
-
-/// Whether a range can show its track without a thumb.
-pub fn slider_thumbless(plan: &Plan) -> bool {
-    binds_property(plan, crate::vocab::PropId::SliderThumbless)
-}
-
-/// Whether an element limits the text size of what it holds.
-pub fn text_size_limit(plan: &Plan) -> bool {
-    plan.bindings
-        .iter()
-        .any(|b| b.is_style(vocab::StyleId::MaxTextSize))
-}
-
-/// Whether a text draws its lines in a colour of their own.
-pub fn decoration_ink(plan: &Plan) -> bool {
-    plan.bindings
-        .iter()
-        .any(|b| b.is_style(vocab::StyleId::TextDecorationColor))
-}
-
-/// Whether a slider limits selection independently of its track.
-pub fn slider_limits(plan: &Plan) -> bool {
-    binds_property(plan, crate::vocab::PropId::EnabledMin)
-        || binds_property(plan, crate::vocab::PropId::EnabledMax)
-}
-
-/// Whether a slider's fill starts at a neutral value.
-pub fn slider_neutral(plan: &Plan) -> bool {
-    binds_property(plan, crate::vocab::PropId::NeutralValue)
-}
-
-/// Whether the app presents several days in an inline calendar.
-pub fn multiple_dates(plan: &Plan) -> bool {
-    multiple_control(plan, exact_core::layout_seam::LayoutKind::Date)
-}
-
-/// Whether a search field has removable options.
-pub fn search_tokens(plan: &Plan) -> bool {
-    multiple_control(plan, exact_core::layout_seam::LayoutKind::Select)
-}
-
-fn multiple_control(plan: &Plan, kind: exact_core::layout_seam::LayoutKind) -> bool {
-    plan.nodes.iter().any(|n| {
-        n.bindings
-            .iter()
-            .any(|id| plan.binding(id).is_prop(crate::vocab::PropId::Multiple))
-            && sites::form_control(plan, &n) == Some(kind)
-    })
-}
-
-/// Whether a file input can take a whole folder.
-pub fn folder_input(plan: &Plan) -> bool {
-    plan.nodes.iter().any(|node| takes_folder(plan, &node))
-}
-
-/// Whether `node` is a file input that can take a whole folder.
-pub fn takes_folder(plan: &Plan, node: &exact_plan::NodesRow) -> bool {
-    file_input(plan, node)
-        && node_bindings(plan, node).any(|b| {
-            b.is_prop(crate::vocab::PropId::Webkitdirectory)
-                && exact_plan::bytecode::can_be_true(&plan.code_at(b.expr))
-        })
-}
-
-/// Whether a file input has an `accept` that the app computes.
-pub fn computed_accept(plan: &Plan) -> bool {
-    plan.bindings.iter().any(|b| {
-        b.is_prop(crate::vocab::PropId::Accept)
-            && exact_plan::bytecode::computes_string(&plan.code_at(b.expr))
-    })
-}
-
-/// Whether a date picker limits selection to the listed days.
-pub fn list_only(plan: &Plan) -> bool {
-    binds_property(plan, crate::vocab::PropId::ListOnly)
-}
-
-/// The control that presents a datalist.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum SuggestionKind {
-    Range,
-    Text,
-    Date,
-    Picker,
-}
-
-pub fn suggests(plan: &Plan, kind: SuggestionKind) -> bool {
-    use crate::vocab::PropId;
-    use exact_core::layout_seam::LayoutKind;
-    plan.nodes.iter().any(|n| {
-        if !n
-            .bindings
-            .iter()
-            .any(|id| plan.binding(id).is_prop(PropId::List))
-        {
-            return false;
-        }
-        let presenter = match sites::form_control(plan, &n) {
-            Some(LayoutKind::Range) => SuggestionKind::Range,
-            Some(LayoutKind::Date) => SuggestionKind::Date,
-            _ if n.node_type == exact_schema::NodeType::Control as u8
-                || literal_text(plan, &n, PropId::Type)
-                    .is_some_and(|v| v.eq_ignore_ascii_case("color")) =>
-            {
-                SuggestionKind::Picker
-            }
-            _ => SuggestionKind::Text,
-        };
-        presenter == kind
-    })
-}
-
+mod control_properties;
+pub use control_properties::*;
 mod host_properties;
 pub use host_properties::*;
 
@@ -1191,6 +1151,7 @@ impl Links {
                 .or_else(|| metadata((apple || host == AdmissionHost::AndroidCanvas) && matches!(key, "handlers.event.scrolldragstart" | "handlers.event.scrolldragend" | "handlers.event.scrollsnapchange")))
                 .or_else(|| metadata(host == AdmissionHost::AndroidCanvas && matches!(key, "handlers.event.pinch" | "handlers.event.pinchrelease")))
                 .or_else(|| metadata((apple || host == AdmissionHost::AndroidCanvas) && matches!(key, "handlers.event.compositionstart" | "handlers.event.compositionend")))
+                .or_else(|| metadata(apple && key == support::TAB_PRESENTATION))
                 .or_else(|| metadata(uikit && matches!(key, support::TAB_ACCESSORY | support::SIZE_CLASSES | support::SCROLL_PHASE)))
                 // A test has no layout and reads `none`.
                 .or_else(|| metadata(key == support::VISIBLE_KEYS))
@@ -1225,7 +1186,7 @@ impl Links {
                     "command.captureScreenshot" => support::CAPTURE_ROWS && host == AdmissionHost::AndroidCanvas,
                     "command.showFile" => support::SHOW_ROWS && host == AdmissionHost::AndroidCanvas,
                     "command.motion" => support::MOTION_ROWS && (apple || host == AdmissionHost::AndroidCanvas),
-                    "command.motion.then" => support::motion_results(apple),
+                    "command.motion.then" => support::motion_results(apple, host == AdmissionHost::Gtk),
                     "command.requestPictureInPicture" | "command.exitPictureInPicture" => (apple || host == AdmissionHost::AndroidCanvas) && VIDEO_PICTURE,
                     "command.share" => matches!(host, AdmissionHost::UIKit | AdmissionHost::AppKit) || (support::SHARE_ROWS && host == AdmissionHost::AndroidCanvas),
                     "command.scrollIntoView.then" => (apple || host == AdmissionHost::AndroidCanvas) && REVEAL_RESULTS,

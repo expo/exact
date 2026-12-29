@@ -1028,6 +1028,8 @@ fn repairs() -> impl Iterator<Item = (&'static str, &'static str)> {
         #[cfg(not(exact_core_product))]
         (crate::support::SCROLL_PHASE, "Only iOS reports `scroll.phase`. Remove `phase` from this geometry shape on other hosts"),
         #[cfg(not(exact_core_product))]
+        (crate::support::TAB_PRESENTATION, "Only UIKit and AppKit report `tabBarPlacement` and `isTabBarShowingSections`. Omit these fields and always show the page shortcuts."),
+        #[cfg(not(exact_core_product))]
         (crate::support::TAB_ACCESSORY, "Only UIKit reports `tabAccessoryEnvironment`. Omit this field and use an accessory layout that fits both placements"),
         #[cfg(not(exact_core_product))]
         (crate::support::SIZE_CLASSES, "Only iOS reports `horizontalSizeClass` and `verticalSizeClass`. Omit these fields here or read `frame.width` and `frame.height` for a size breakpoint"),

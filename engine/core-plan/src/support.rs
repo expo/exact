@@ -97,8 +97,9 @@ pub(crate) const CAPTURE_ROWS: bool = HOST_TOOL || cfg!(exact_canvas_capture);
 pub(crate) const SHOW_ROWS: bool = HOST_TOOL || cfg!(exact_show_file);
 pub(crate) const PICKER_ROWS: bool = HOST_TOOL || cfg!(exact_show_picker);
 pub(crate) const MOTION_ROWS: bool = HOST_TOOL || cfg!(exact_motion_transaction);
-pub(crate) const fn motion_results(apple: bool) -> bool {
-    cfg!(exact_motion_results) || HOST_TOOL && apple
+/// The feature serves the GTK window. It can be on in a tool that checks plans for every host.
+pub(crate) const fn motion_results(apple: bool, gtk: bool) -> bool {
+    cfg!(all(exact_motion_results, not(feature = "motion-results"))) || HOST_TOOL && (apple || gtk)
 }
 pub(crate) const WHEEL_ROWS: bool = cfg!(any(not(exact_core_product), exact_native));
 pub(crate) const FIELD_PAINT: bool = HOST_TOOL || cfg!(exact_field_decorations);
@@ -394,6 +395,7 @@ pub(crate) fn style_name(id: u16) -> Option<&'static str> {
 }
 
 pub(crate) const SCROLL_PHASE: &str = "resource.exactGeometry.scroll.phase";
+pub(crate) const TAB_PRESENTATION: &str = "resource.exactGeometry.tabBarPlacement";
 pub(crate) const TAB_ACCESSORY: &str = "resource.exactGeometry.tabAccessoryEnvironment";
 pub(crate) const SIZE_CLASSES: &str = "resource.exactGeometry.sizeClasses";
 

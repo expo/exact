@@ -220,11 +220,11 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
 impl<const SELECT: u32> super::publication::Sites<SELECT> {
     pub(super) fn dialog_entry(
         &self,
-        core: &exact_core_plan::paint::Reader<'_>,
+        _core: &exact_core_plan::paint::Reader<'_>,
         host: &HostRow,
+        site: Site,
     ) -> Result<DialogEntry, String> {
         let links = self.native.copied();
-        let site = self.site(core, host.row.id).map(|(_, site)| site);
         let props = &host.row.properties;
         let alert = props
             .string(StringProperty::RoleTokens)
@@ -289,8 +289,8 @@ impl<const SELECT: u32> super::publication::Sites<SELECT> {
                 },
                 #[cfg(exact_popover_side)]
                 side: if kind == 3 {
-                    let site = site.ok_or("missing popover site")?;
-                    core.paint(site.declaration, &host.row, [0.; 2])
+                    _core
+                        .paint(site.declaration, &host.row, [0.; 2])
                         .map_or(0, |paint| paint.popover_side)
                 } else {
                     0
@@ -307,7 +307,7 @@ impl<const SELECT: u32> super::publication::Sites<SELECT> {
                 .owned(StringProperty::Id)
                 .map_err(|e| format!("{e:?}"))?;
             if columns.is_some() {
-                entry.part = Some((props.clone(), site.is_some_and(|site| site.press)));
+                entry.part = Some((props.clone(), site.press));
             }
         }
         Ok(entry)
@@ -346,9 +346,24 @@ impl Dialogs {
         Some(())
     }
 
-    pub fn has_dialog_binding(&self, node: u32) -> bool {
-        self.roots.contains_key(&node)
-            || self.ids.contains_key(&node)
+    // Invokers resolve the first match in tree order within a scope.
+    #[cfg(exact_invokers)]
+    pub fn repeated_ids(&self) -> bool {
+        self.ids.len() != self.targets.len()
+    }
+
+    pub fn touches_dialog_binding(&self, node: u32, update: Option<&TextNode>) -> bool {
+        // When several nodes share an id, a reorder can change the first match.
+        let same_target = match update.and_then(|row| row.properties.string(StringProperty::Id)) {
+            Some(id) => id.with_str(|name| {
+                self.targets
+                    .get(name)
+                    .is_some_and(|nodes| nodes.len() == 1 && nodes.contains(&node))
+            }),
+            None => !self.ids.contains_key(&node),
+        };
+        !same_target
+            || self.roots.contains_key(&node)
             || self
                 .parts
                 .get(&node)
@@ -540,22 +555,31 @@ impl Dialogs {
         };
         #[cfg(exact_invokers)]
         let find = {
-            // The empty key keeps the first match in tree order across all rows.
-            let mut targets = BTreeMap::new();
-            for (&node, name) in &self.ids {
-                let Some(slot) = numbers.id(node) else {
-                    continue;
-                };
-                let candidate = (rows.index(slot), node);
-                let named = targets.entry(name.as_str()).or_insert_with(BTreeMap::new);
-                for key in [Vec::new(), invocation_scope(_core, slot)] {
-                    let first = named.entry(key).or_insert(candidate);
-                    *first = candidate.min(*first);
-                }
-            }
+            let scopes = std::cell::RefCell::new(BTreeMap::new());
             move |node, id: &str| {
-                let named = targets.get(id)?;
-                let path = invocation_scope(_core, numbers.id(node)?);
+                let slot = numbers.id(node)?;
+                let (name, nodes) = self.targets.get_key_value(id)?;
+                if nodes.len() == 1 {
+                    let target = *nodes.first()?;
+                    return numbers.id(target).map(|_| target);
+                }
+                // Only a repeated id needs the first match in each list scope.
+                let mut scopes = scopes.borrow_mut();
+                let named = scopes.entry(name).or_insert_with(|| {
+                    let mut matches = BTreeMap::new();
+                    for &node in nodes {
+                        let Some(slot) = numbers.id(node) else {
+                            continue;
+                        };
+                        let candidate = (rows.index(slot), node);
+                        for key in [Vec::new(), invocation_scope(_core, slot)] {
+                            let first = matches.entry(key).or_insert(candidate);
+                            *first = candidate.min(*first);
+                        }
+                    }
+                    matches
+                });
+                let path = invocation_scope(_core, slot);
                 let (_, target) = (0..=path.len()).rev().find_map(|i| named.get(&path[..i]))?;
                 Some(*target)
             }

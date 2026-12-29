@@ -455,7 +455,7 @@ pub(super) fn emit_session_hooks(out: &mut String, hooks: &super::SwiftHooks) {
             &body, "nil";
     }
     emit_activity_hooks(out, activity, scenes, hooks.restoration_lookup);
-    let split = hooks.window_host && hooks.route_split;
+    let split = hooks.presents_splits();
     let widths = || {
         let entries = hooks
             .route_splits
@@ -1009,6 +1009,7 @@ impl super::SwiftHooks {
     ) {
         self.select_chrome_badges(chrome, sources);
         self.header_default = chrome && (reloadable || selection::header_default(plan));
+        self.bar_groups = chrome && (reloadable || exact_core_plan::bar_groups(plan, false));
         self.bar_placement = chrome && (reloadable || exact_core_plan::bar_placement(plan));
         self.bar_axis = chrome && (reloadable || exact_core_plan::bar_axis(plan));
         self.bar_priority = chrome && (reloadable || exact_core_plan::visibility_priority(plan));

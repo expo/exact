@@ -1,5 +1,7 @@
 use super::*;
 
+#[path = "admission_tests/commands.rs"]
+mod commands;
 #[path = "admission_tests/scan.rs"]
 mod scan;
 use exact_plan::asm::Asm;

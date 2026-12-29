@@ -236,6 +236,14 @@ pub enum Event {
         node: Node,
         release: MouseRelease,
     },
+    /// The motion of `motion("id", then=action)` with this ticket ended while the host showed
+    /// `revision`. Another motion or a removal can stop it before it has finished.
+    #[cfg(feature = "motion-results")]
+    MotionEnd {
+        revision: u64,
+        ticket: u32,
+        finished: bool,
+    },
     /// A complete key press addressed to the focused control in an authored test.
     #[cfg(not(any(exact_core_no_std, exact_core_product)))]
     Key {

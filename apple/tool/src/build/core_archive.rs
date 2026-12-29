@@ -245,6 +245,7 @@ fn rustflags(plan: &CoreArchivePlan, linked: bool) -> Vec<&'static str> {
             (plan.uikit.leading_titles, "exact_leading_titles"),
             (plan.header_default, "exact_header_default"),
             (plan.bar_priority, "exact_bar_priority"),
+            (plan.bar_groups, "exact_bar_groups"),
             (plan.bar_placement, "exact_bar_placement"),
             (plan.bar_axis, "exact_bar_axis"),
             (plan.back_display, "exact_back_display"),
@@ -323,6 +324,7 @@ pub(super) fn ios_dynamic_recipe(
         (true, "exact_leading_titles"),
         (true, "exact_header_default"),
         (true, "exact_bar_priority"),
+        (true, "exact_bar_groups"),
         (true, "exact_bar_placement"),
         (true, "exact_bar_axis"),
         (true, "exact_back_display"),
@@ -569,6 +571,7 @@ pub struct CoreArchivePlan {
     /// An iOS app has documents of its own in an `iframe` (LLP 1253.002).
     pub reader: bool,
     pub reader_links: bool,
+    pub reader_fetch: bool,
     /// Controls of the app cover an edge of an `iframe`.
     pub reader_edges: bool,
     /// An `iframe` tells the app that its document lost its process.
@@ -664,6 +667,7 @@ pub struct CoreArchivePlan {
     pub playback: crate::admit::Playback,
     pub header_default: bool,
     pub bar_priority: bool,
+    pub bar_groups: bool,
     pub bar_placement: bool,
     pub bar_axis: bool,
     pub back_display: bool,
@@ -1006,6 +1010,7 @@ fn host_cfgs(plan: &CoreArchivePlan, linked: bool) -> impl Iterator<Item = &'sta
         (mac && plan.mac_reader, "exact_mac_reader"),
         (!mac && plan.reader, "exact_reader"),
         (plan.reader_links, "exact_reader_links"),
+        (plan.reader_fetch, "exact_reader_fetch"),
         (plan.reader_edges, "exact_reader_edges"),
         (plan.reader_lost, "exact_reader_lost"),
         (plan.reader_place, "exact_reader_place"),
