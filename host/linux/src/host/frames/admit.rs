@@ -184,6 +184,8 @@ pub(super) fn admit(plan: &Plan) -> Result<(), String> {
                 "showModal" => true,
                 _ => false,
             };
+            let moves = name.starts_with(exact_plan::MOTION_THEN);
+            let name = if moves { "motion" } else { name };
             (!shown).then_some(name)
         }
         Opcode::Call => match Stdlib::from_wire(ins.args[0] as u8)? {

@@ -122,12 +122,14 @@ pub struct Archive {
     pub theme_modes: bool,
     /// Compute the colours that follow a dial while the app runs.
     pub dials: bool,
+    /// List the visits that are not on screen.
+    pub visit_visible: bool,
     /// Whether a routed editor can defer a user move.
     pub confirm_leave: bool,
 }
 
 impl Archive {
-    fn markers(&mut self) -> [(&mut bool, &'static str); 24] {
+    fn markers(&mut self) -> [(&mut bool, &'static str); 25] {
         [
             (&mut self.defaults, "+defaults"),
             (&mut self.functions, FUNCTION_SUFFIX),
@@ -153,6 +155,7 @@ impl Archive {
             (&mut self.theme_modes, "+theme-modes"),
             (&mut self.dials, "+dials"),
             (&mut self.confirm_leave, "+confirm-leave"),
+            (&mut self.visit_visible, "+visit-visible"),
         ]
     }
 
@@ -189,6 +192,7 @@ impl Archive {
             ACCENT_ROLES => self.accent_roles,
             THEME_MODES => self.theme_modes || self.dials,
             CONFIRM_LEAVE => self.confirm_leave,
+            VISIT_VISIBLE => self.visit_visible,
             DIALS => self.dials,
             _ => true,
         }
@@ -301,6 +305,9 @@ pub const THEME_MODES: &str = "// theme modes\n";
 
 /// Select the departure check for routed editors.
 pub const CONFIRM_LEAVE: &str = "// confirm leave\n";
+
+/// Only an app that calls `visitVisible()` lists the visits that are not on screen.
+pub const VISIT_VISIBLE: &str = "// visible visits\n";
 
 /// Fixed products only compute colours when the design has a dial that changes while the app
 /// runs. Its links have [`THEME_MODES`] too, whose code holds and applies those colours.

@@ -2,6 +2,7 @@
 //!
 //! The plan holds every call expanded in place. The lowerer's note beside it says where each body
 //! begins and ends, so equal bodies are found again here, printed once and called.
+use super::printer::{list_work, ListWork};
 use super::{entry, lower_ops, Checked, Entry, Helpers, Scope};
 use crate::plan::Plan;
 use exact_plan::asm::Expansion;
@@ -212,13 +213,13 @@ fn selected<'a>(plan: &'a Plan) -> &'a [Option<usize>] {
         };
         let mut prints = vec![0usize; bodies.all.len()];
         for &code in &crate::active::reached(plan).codes {
-            let calls = bodies.calls.get(plan.code(code));
-            for call in calls
-                .into_iter()
-                .flatten()
-                .filter(|call| call.outer && live(plan, code))
-            {
-                prints[call.body] += 1;
+            let Some(calls) = bodies.calls.get(plan.code(code)) else {
+                continue;
+            };
+            if !calls.is_empty() && live(plan, code) {
+                for call in calls.iter().filter(|call| call.outer) {
+                    prints[call.body] += 1;
+                }
             }
         }
         // Measure each body with every call inside it printed as a call. The lengths and the
@@ -234,9 +235,10 @@ fn selected<'a>(plan: &'a Plan) -> &'a [Option<usize>] {
         for (id, body) in bodies.all.iter().enumerate().rev() {
             let uses = prints[id];
             if uses > 1 {
-                let length = function(&probe, bodies, id, ordered).map_or(0, |(name, _)| {
-                    probe.facts.printed_fns.borrow()[&name].definition.len()
-                });
+                let length = function(&probe, bodies, id, ordered, ListWork::None)
+                    .map_or(0, |(name, _)| {
+                        probe.facts.printed_fns.borrow()[&name].definition.len()
+                    });
                 let call = "f00(),".len() + 2 * body.params.len();
                 let wrapper = "const f00=()=>;".len() + 2 * body.params.len();
                 if (uses - 1) * length.saturating_sub(wrapper) > wrapper + uses * call {
@@ -253,17 +255,39 @@ fn selected<'a>(plan: &'a Plan) -> &'a [Option<usize>] {
     })
 }
 
+impl ListWork {
+    fn parameters(self) -> &'static str {
+        match self {
+            Self::None => "",
+            Self::Steps => "$step,",
+            Self::Callbacks => "$step,$each,",
+        }
+    }
+}
+
 /// The function of a selected body, printed on its first use.
-fn function(plan: &Plan, bodies: &Bodies, id: usize, ordered: bool) -> Option<(String, Function)> {
+fn function(
+    plan: &Plan,
+    bodies: &Bodies,
+    id: usize,
+    ordered: bool,
+    work: ListWork,
+) -> Option<(String, Function)> {
     let place = selected(plan).get(id).copied().flatten()?;
     let body = &bodies.all[id];
-    let refuses = ordered
-        && body
-            .ops
-            .iter()
-            .any(|i| super::printer::ordered_instruction(plan, i));
-    // A read that settles a refusal in place needs the checked body. Another read keeps its own.
-    let name = format!("{}{place}", if refuses { "f" } else { "g" });
+    let counted = work != ListWork::None;
+    let refuses = counted
+        || ordered
+            && body
+                .ops
+                .iter()
+                .any(|i| super::printer::ordered_instruction(plan, i));
+    // A counted action supplies its own counter. Reserve a leading zero for that signature.
+    let name = match (counted, refuses) {
+        (true, _) => format!("f0{place}"),
+        (_, true) => format!("f{place}"),
+        _ => format!("g{place}"),
+    };
     if let Some(known) = plan.facts.printed_fns.borrow().get(&name) {
         return Some((name, known.clone()));
     }
@@ -282,6 +306,7 @@ fn function(plan: &Plan, bodies: &Bodies, id: usize, ordered: bool) -> Option<(S
         turns: ordered,
         ordered,
         shares_fns: true,
+        inherits_steps: counted,
         ..Scope::default()
     };
     let helpers = plan.facts.expr_helpers.take();
@@ -310,8 +335,9 @@ fn function(plan: &Plan, bodies: &Bodies, id: usize, ordered: bool) -> Option<(S
         .strip_prefix("(()=>")
         .and_then(|js| js.strip_suffix(")()"));
     let js = statements.filter(|_| refuses).unwrap_or(&js);
+    let counters = work.parameters();
     let function = Function {
-        definition: format!("const {name}=({params})=>{js};"),
+        definition: format!("const {name}=({counters}{params})=>{js};"),
         helpers: used,
         traps,
         refuses,
@@ -368,6 +394,8 @@ impl Call {
         plan: &Plan,
         locals: &[Entry],
         ordered: bool,
+        counted: bool,
+        each: &mut bool,
         traps: &mut bool,
     ) -> Checked<Option<(Entry, bool)>> {
         let mut args = Vec::with_capacity(self.args.len());
@@ -385,16 +413,23 @@ impl Call {
             return Ok(None);
         }
         let bodies = bodies(plan).expect("a noted call");
-        let Some((name, function)) = function(plan, bodies, self.body, ordered) else {
+        // The expanded body includes nested calls and all their list operations.
+        let work = if counted {
+            list_work(&bodies.all[self.body].ops)
+        } else {
+            ListWork::None
+        };
+        let Some((name, function)) = function(plan, bodies, self.body, ordered, work) else {
             return Ok(None);
         };
+        *each |= work == ListWork::Callbacks;
         *traps |= function.traps;
         let helpers = &plan.facts.expr_helpers;
         helpers.set(helpers.get().union(function.helpers));
         let args = crate::resource::comma(args.iter().map(|arg| arg.js.as_str()));
         let result = bodies.all[self.body].result;
         Ok(Some((
-            typed(format!("{name}({args})"), result),
+            typed(format!("{name}({}{args})", work.parameters()), result),
             function.refuses,
         )))
     }
