@@ -40,8 +40,8 @@ typealias UniformFont =
   private var last: UniformLook?
   /// Whether the views hold a scene that is not laid out yet. They scroll while it is applied.
   private var applying = false
-  /// When a scroll last refreshed the pages.
-  private var scrolledAt: CFTimeInterval = 0
+  /// When a scroll last refreshed the pages, and when the display link last stepped.
+  private var (scrolledAt, steppedAt) = (0 as CFTimeInterval, 0 as CFTimeInterval)
   /// What this went into the background with, until that is back or gone. Nothing may draw there.
   private weak var away: AnyObject?
   /// Whether memory is to be given back soon.
@@ -149,6 +149,7 @@ typealias UniformFont =
   }
 
   @objc private func step() {
+    steppedAt = CACurrentMediaTime()
     guard left > 0 else {
       // A scroll has shown this frame already.
       if scrolledAt <= link?.timestamp ?? .infinity { refresh() }
@@ -223,10 +224,16 @@ typealias UniformFont =
     }
   }
 
+  /// Whether the display link steps, and shows the next frame.
+  private var steps: Bool {
+    guard let link, !link.isPaused else { return false }
+    return uniformLinkIsSteady || CACurrentMediaTime() - steppedAt < link.duration * 2.5
+  }
+
   func scrolled(_ id: UInt32, view: PlatformView) {
     guard let (_, to) = uniformMoved(view) else { return }
     let changes = exact_uniform_scroll(self.view, id, Float(to.x), Float(to.y))
-    guard changes, !applying, link?.isPaused == true || !uniformLinkIsSteady else { return }
+    guard changes, !applying, !steps else { return }
     refresh()
     scrolledAt = CACurrentMediaTime()
   }

@@ -925,17 +925,37 @@ pub fn resolve_for(plan: &Plan, parse: Option<StyleLink>, host: AdmissionHost) -
     rows.into_iter().collect()
 }
 
+// The list presenter carries the pivot even when the resting list is identity.
+// Every choice must select it, or the scale correction could replace a translation.
+fn list_pivot(plan: &Plan, node: &NodesRow) -> bool {
+    node_bindings(plan, node).any(|b| {
+        b.is_style(StyleId::Transform)
+            || (b.is_style(StyleId::Animation) || b.is_style(StyleId::ExitAnimation))
+                && crate::binding_closed_values(plan, &b, |v| {
+                    let animations = crate::paint::named_animations(plan, v.as_str()?.trim())?;
+                    animations
+                        .0
+                        .iter()
+                        .any(|a| a.keyframes.transforms().next().is_some())
+                        .then_some(())
+                })
+                .is_some()
+    })
+}
+
 /// A scale uses the translation channel to keep its pivot still. A separately
 /// authored translation or gesture must retain its own timing and position.
 pub fn scale_origin(plan: &Plan, node: &NodesRow, b: &BindingsRow) -> bool {
     b.is_style(StyleId::TransformOrigin)
         && crate::direct(&plan.code_at(b.expr), Opcode::Str).is_some()
         && !may_have_gesture(plan, node)
-        && !node_bindings(plan, node).any(|b| {
-            rotates(&b)
-                || b.is_style(StyleId::LayoutTransition)
-                || (b.kind == BindingKind::Style && crate::paint::translate_kind(b.id).is_some())
-        })
+        && (list_pivot(plan, node)
+            || !node_bindings(plan, node).any(|b| {
+                rotates(&b)
+                    || b.is_style(StyleId::LayoutTransition)
+                    || (b.kind == BindingKind::Style
+                        && crate::paint::translate_kind(b.id).is_some())
+            }))
 }
 
 pub fn has_gesture(plan: &Plan, node: &NodesRow) -> bool {

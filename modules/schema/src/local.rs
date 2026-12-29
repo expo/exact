@@ -213,11 +213,12 @@ pub fn provider_ids(plan: &exact_plan::Plan) -> impl Iterator<Item = &str> {
         .filter(move |id| id.starts_with("local/") && seen.insert(*id))
 }
 
+pub const PUSH_REGISTRATION: &str = "notifications.push";
 pub const PUSH_REQUIREMENT: &str = "requires notifications.push";
-pub const PUSH_REFUSAL: &str = "Push registration events for app-owned modules are deferred to 1.0. Remove `requires notifications.push` from the module. On iOS and Android, call `subscribePush()` from `@exact/notifications` for one registration result.";
+pub const PUSH_REFUSAL: &str = "Only a Swift provider in a standalone iOS app can receive push registration events. Remove `requires notifications.push` on this host. For one registration result on Android or the web, call `subscribePush()` from `@exact/notifications`.";
 
 pub fn refuses_local_push(target: &str) -> bool {
-    matches!(target, "ios" | "macos" | "android")
+    target != "ios"
 }
 
 /// Map a local export to a host tag without collisions between hyphenated slugs.
@@ -1017,7 +1018,7 @@ pub fn links_call(package: &str, slice: &str, declared: &str, target: &str) -> b
             matches!(target, "ios" | "macos" | "linux")
         }
         (clipboard::PACKAGE_ID, clipboard::IMAGE, clipboard::WRITE_IMAGE) => {
-            matches!(target, "android" | "linux" | "windows")
+            matches!(target, "ios" | "macos" | "android" | "linux" | "windows")
         }
         (clipboard::PACKAGE_ID, clipboard::ITEMS, clipboard::WRITE_ITEMS)
         | (clipboard::PACKAGE_ID, clipboard::DETECT, _) => matches!(target, "ios" | "macos"),

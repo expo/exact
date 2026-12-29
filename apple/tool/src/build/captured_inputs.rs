@@ -67,9 +67,7 @@ impl CapturedInputs {
     pub fn emit_worlds(self, surfaces: bool, header: &mut String, swift: &mut String) {
         let prefix = self.prefix();
         if surfaces {
-            *header += &format!(
-                "const uint8_t *{prefix}surface_args(void *, uint32_t, uint32_t, size_t *, uint32_t *);\n"
-            );
+            *header += &super::surface_args_header(prefix);
             *swift += &format!("let exact_session_surface_args = {prefix}surface_args\n");
         }
         *header += &format!(
@@ -414,6 +412,10 @@ impl super::swift_hooks::SwiftHooks {
         sources.swift(self.field_presses, "fonts/FieldPress");
         sources.swift(self.field_presses, "selection/PressTextArea");
         sources.swift(self.growing_textarea, "swift/GrowingTextArea");
+        sources.swift(
+            self.growing_textarea && self.font_lines,
+            "fonts/EditorLines",
+        );
         sources.swift(self.field_selection, "swift/TextAreaSelection");
         sources.swift(self.padded_fields, "swift/InsetTextField");
         sources.swift(self.spaced_fields, "swift/FieldSpacing");

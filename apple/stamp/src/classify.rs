@@ -435,7 +435,10 @@ fn classify_compiled(
     if remote_notification {
         plist.add_background_modes([local::REMOTE_NOTIFICATION.into()]);
     }
+    let local_push = local_push_registration(req.app_dir, &manifest, &plan)
+        .map_err(|e| StampError::new("stamp.compile-failed", e))?;
     if remote_notification
+        || local_push
         || packages
             .values()
             .any(|id| local::provider_interface(id) == local::calls::PACKAGE_ID)
@@ -500,6 +503,12 @@ fn classify_compiled(
         }
         if manifest.maps_spotlight() {
             standalone("spotlight_unsupported", "app.spotlight support");
+        }
+        if local_push {
+            standalone(
+                "push_unsupported",
+                "support for `requires notifications.push`",
+            );
         }
         if local::push_messages(&plan) {
             standalone("push_unsupported", "support for `pushmessage`");
@@ -628,6 +637,29 @@ fn classify_compiled(
         plan_bytes,
         map,
     })
+}
+
+/// An app grant alone selects neither the registration delegate nor its entitlement.
+pub fn local_push_registration(
+    app: &Path,
+    manifest: &contract::Manifest,
+    plan: &Plan,
+) -> Result<bool, String> {
+    if local::approves(&manifest.json, local::PUSH_REGISTRATION) {
+        let grant = GrantSpec::Capability {
+            name: local::PUSH_REGISTRATION.into(),
+        };
+        for id in local::provider_ids(plan).filter(|id| local::app_owned(id)) {
+            if local::interface(app, id)?
+                .slices
+                .iter()
+                .any(|s| s.grants.contains(&grant))
+            {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
 }
 
 /// Return whether any navigation schemes need registration after reserving authentication callbacks.
@@ -898,6 +930,12 @@ fn scan_dir(
                 refuse("native_module_dir", format!("native directory `{rel}/`"));
             }
         } else if meta.is_file() {
+            if s == "app.rs" {
+                refuse(
+                    "rust_app_code_unsupported",
+                    "An app with app.rs needs a standalone iOS build with the direct profile. Run `exact build ios --sdk simulator` or `exact build ios --sdk device --unsigned` from source without a host pack, and add `--release` for a release.".into(),
+                );
+            }
             if s == "app.ts" && !template.has_ibex_runtime() {
                 refuse(
                     "ibex_runtime_unlinked",

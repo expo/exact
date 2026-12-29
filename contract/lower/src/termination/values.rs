@@ -1,5 +1,5 @@
 use super::origin::Origin;
-use super::{Bound, Input, LIST_STEP_LIMIT};
+use super::{Assumptions, Bound, Input, Site, SiteBound, LIST_STEP_LIMIT};
 use exact_plan::{DerivesId, Plan, StrId, TypeKind, TypesId};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -224,9 +224,6 @@ impl Visits {
     }
 }
 
-/// An open size, where split texts end, and every estimate under those two.
-type Trial = (Option<u64>, Remedy, Vec<Option<u64>>);
-
 /// An open list outside every other open list, or a size found inside an open list.
 #[derive(Clone, Copy, PartialEq)]
 enum Open {
@@ -240,13 +237,7 @@ pub(super) struct Graph {
     remedies: Vec<Remedies>,
     /// Every term after its inputs.
     order: Vec<Quantity>,
-    /// Tried in this order, once a site has an unended split text.
-    trials: Vec<Trial>,
     open: Vec<Option<Open>>,
-    /// Every estimate where each open list has 1, 2, 4 and so on up to 65,536 rows.
-    lengths: Vec<Vec<Option<u64>>>,
-    /// The derive named by `repeated_derive` for each quantity.
-    repeated: Vec<Option<DerivesId>>,
     causes: Vec<Cause>,
     leaves: HashMap<Input, Source>,
     pub(super) work: Visits,
@@ -255,17 +246,11 @@ pub(super) struct Graph {
 impl Graph {
     pub(super) fn new() -> Self {
         Self {
-            terms: vec![
-                Term::Bound(Estimate::AtMost(0)),
-                Term::Bound(Estimate::AtMost(1)),
-            ],
+            terms: [0, 1].map(|n| Term::Bound(Estimate::AtMost(n))).into(),
             visits: Vec::new(),
             remedies: Vec::new(),
             order: Vec::new(),
-            trials: Vec::new(),
             open: vec![None; 2],
-            lengths: Vec::new(),
-            repeated: Vec::new(),
             causes: Vec::new(),
             leaves: HashMap::new(),
             work: Visits::default(),
@@ -383,7 +368,7 @@ impl Graph {
         }
     }
 
-    pub(super) fn solve(&mut self) -> Arc<[Cause]> {
+    fn solve(&mut self) -> Arc<[Cause]> {
         self.visits.resize(self.terms.len(), Visit::New);
         self.remedies.resize(self.terms.len(), Remedies::default());
         let mut stack = Vec::new();
@@ -453,92 +438,130 @@ impl Graph {
         std::mem::take(&mut self.causes).into()
     }
 
-    pub(super) fn remedies(&self, q: Quantity) -> Remedies {
-        self.remedies[q]
-    }
-
-    /// The remedies for the steps `q` of a site that may pass the limit. Where ending each
-    /// split text is enough, that is the only remedy.
-    pub(super) fn step_remedies(&mut self, q: Quantity) -> Remedies {
-        let all = self.remedies[q];
-        if !all.contains(Remedy::Split) {
-            return all;
+    pub(super) fn bounds(&mut self, sites: Vec<(Site, Quantity, Quantity)>) -> Vec<SiteBound> {
+        let sources = self.solve();
+        self.count(sites.len());
+        let mut bounds: Vec<_> = sites
+            .iter()
+            .map(|&(site, steps, instances)| SiteBound {
+                site,
+                steps: self.bound(steps, &sources),
+                instances: self.bound(instances, &sources),
+                assumptions: Assumptions::AdmittedValues,
+                remedies: Remedies::default(),
+                row_remedies: self.remedies[instances],
+                rows: None,
+                repeated: None,
+            })
+            .collect();
+        let steps = sites.into_iter().map(|(_, steps, _)| steps);
+        let mut warnings: Vec<_> = steps
+            .zip(&mut bounds)
+            .filter(|(_, b)| !b.holds_for_all_admitted_values())
+            .collect();
+        if warnings.is_empty() {
+            return bounds;
         }
-        if self.trials.is_empty() {
-            for open in [None, Some(EXAMPLE_ROWS)] {
-                for (end, remedy) in TEXT_ENDS {
-                    let steps = self.estimates(Some(end), |_, _| open);
-                    self.trials.push((open, remedy, steps));
+        // Walk backwards from sites that need a warning. No other terms can
+        // affect the estimates for smaller lists or split texts.
+        self.count(self.order.len());
+        let mut needed = vec![false; self.terms.len()];
+        for (q, site) in &mut warnings {
+            needed[*q] = true;
+            site.remedies = self.remedies[*q];
+        }
+        for &q in self.order.iter().rev() {
+            if needed[q] {
+                for input in self.terms[q].inputs().into_iter().flatten() {
+                    needed[input] = true;
                 }
             }
         }
-        let fits = |(_, _, steps): &&Trial| steps[q].is_some_and(|n| n <= LIST_STEP_LIMIT);
-        match self.trials.iter().find(fits) {
-            Some((None, remedy, _)) => Remedies::default().including(*remedy),
-            Some((_, remedy, _)) => Remedies(all.0 & !(Remedy::Split as u8)).including(*remedy),
-            None => all,
+        self.order.retain(|&q| needed[q]);
+        self.repeated_derives(&mut warnings);
+        self.split_remedies(&mut warnings);
+        warnings.retain(|(_, site)| !matches!(site.steps, Bound::AtMost(_)));
+        if warnings.is_empty() {
+            return bounds;
+        }
+        let mut lengths = vec![[None; LIST_STEP_LIMIT.ilog2() as usize + 1]; warnings.len()];
+        for power in 0..=LIST_STEP_LIMIT.ilog2() {
+            let open = |g: &Self, q| (g.open[q] == Some(Open::List)).then_some(1 << power);
+            let sizes = self.estimates(None, open);
+            for ((q, _), row) in warnings.iter().zip(&mut lengths) {
+                row[power as usize] = sizes[*q];
+            }
+        }
+        for ((_, site), row) in warnings.into_iter().zip(lengths) {
+            site.rows = Self::rows_at_limit(&row);
+        }
+        bounds
+    }
+
+    // End the split at the first size that fits, trying a list of any size first.
+    fn split_remedies(&mut self, sites: &mut [(Quantity, &mut SiteBound)]) {
+        let mut pending: Vec<_> = sites
+            .iter_mut()
+            .filter(|(_, site)| site.remedies.contains(Remedy::Split))
+            .collect();
+        for open in [None, Some(EXAMPLE_ROWS)] {
+            for (end, remedy) in TEXT_ENDS {
+                if pending.is_empty() {
+                    return;
+                }
+                let steps = self.estimates(Some(end), |_, _| open);
+                pending.retain_mut(|(q, site)| {
+                    if steps[*q].is_none_or(|n| n > LIST_STEP_LIMIT) {
+                        return true;
+                    }
+                    let keep = open.map_or(0, |_| site.remedies.0 & !(Remedy::Split as u8));
+                    site.remedies = Remedies(keep).including(remedy);
+                    false
+                });
+            }
         }
     }
 
-    /// About how many rows an open list can have before the steps `q` pass the limit. `None`
-    /// where the steps also depend on a size that is not the length of such a list.
-    pub(super) fn rows_at_limit(&mut self, q: Quantity) -> Option<u64> {
-        if self.lengths.is_empty() {
-            for power in 0..=LIST_STEP_LIMIT.ilog2() {
-                let open = |g: &Self, q| (g.open[q] == Some(Open::List)).then_some(1 << power);
-                let sizes = self.estimates(None, open);
-                self.lengths.push(sizes);
-            }
-        }
-        let steps = |power: usize| self.lengths[power][q];
-        steps(0)?;
-        let over = (0..self.lengths.len()).find(|&p| steps(p).is_some_and(|n| n > LIST_STEP_LIMIT));
-        let Some(over) = over else {
-            return Some(LIST_STEP_LIMIT);
+    /// About how many rows an open list can have before its steps pass the limit.
+    fn rows_at_limit(steps: &[Option<u64>]) -> Option<u64> {
+        steps[0]?;
+        let below = match steps.iter().position(|&n| n > Some(LIST_STEP_LIMIT)) {
+            None => return Some(LIST_STEP_LIMIT),
+            Some(0) => return Some(1),
+            Some(power) => power - 1,
         };
         // Steps grow as a power of the rows between two estimates.
-        let (Some(below), above) = (over.checked_sub(1), steps(over)? as f64) else {
-            return Some(1);
-        };
-        let start = (steps(below)?.max(1) as f64).log2();
-        let part = ((LIST_STEP_LIMIT as f64).log2() - start) / (above.log2() - start);
+        let start = (steps[below]?.max(1) as f64).log2();
+        let end = (steps[below + 1]? as f64).log2();
+        let part = ((LIST_STEP_LIMIT as f64).log2() - start) / (end - start);
         Some((below as f64 + part).exp2() as u64)
     }
 
-    /// The derive that callbacks work out again for each item, where that is at least half of
-    /// the steps `q`.
-    pub(super) fn repeated_derive(&mut self, q: Quantity) -> Option<DerivesId> {
-        if self.repeated.is_empty() {
-            let sizes = self.estimates(None, |_, _| Some(EXAMPLE_ROWS));
-            let mut costs: Vec<Option<(u64, DerivesId)>> = vec![None; self.terms.len()];
-            for &id in &self.order {
-                let times = |of: Quantity, by: Quantity| {
-                    let (cost, derive) = costs[of]?;
-                    Some((cost.saturating_mul(sizes[by]?), derive))
-                };
-                costs[id] = match self.terms[id] {
-                    Term::Repeated(steps, derive) => {
-                        sizes[steps].filter(|n| *n > 0).map(|n| (n, derive))
-                    }
-                    Term::Pair(Op::Sum | Op::Maximum, a, b) => {
-                        let cost = |q: Quantity| costs[q].map(|(cost, _)| cost);
-                        costs[if cost(b) > cost(a) { b } else { a }]
-                    }
-                    Term::Pair(Op::Product, a, b) => times(a, b).or(times(b, a)),
-                    Term::Link(q, _) | Term::Charged(q, _) => costs[q],
-                    _ => None,
-                };
-            }
-            self.repeated = costs
-                .into_iter()
-                .zip(sizes)
-                .map(|(cost, steps)| {
-                    cost.filter(|(cost, _)| steps.is_some_and(|n| *cost >= n / 2))
-                        .map(|(_, derive)| derive)
-                })
-                .collect();
+    /// Name a derive when callbacks evaluating it again account for at least half the work.
+    fn repeated_derives(&mut self, sites: &mut [(Quantity, &mut SiteBound)]) {
+        let sizes = self.estimates(None, |_, _| Some(EXAMPLE_ROWS));
+        let mut costs: Vec<Option<(u64, DerivesId)>> = vec![None; self.terms.len()];
+        for &id in &self.order {
+            let times = |of: Quantity, by: Quantity| {
+                let (cost, derive) = costs[of]?;
+                Some((cost.saturating_mul(sizes[by]?), derive))
+            };
+            costs[id] = match self.terms[id] {
+                Term::Repeated(q, id) => sizes[q].filter(|n| *n > 0).map(|n| (n, id)),
+                Term::Pair(Op::Sum | Op::Maximum, a, b) => {
+                    let cost = |q: Quantity| costs[q].map(|(cost, _)| cost);
+                    costs[if cost(b) > cost(a) { b } else { a }]
+                }
+                Term::Pair(Op::Product, a, b) => times(a, b).or(times(b, a)),
+                Term::Link(q, _) | Term::Charged(q, _) => costs[q],
+                _ => None,
+            };
         }
-        self.repeated[q]
+        for (q, site) in sites {
+            site.repeated = costs[*q]
+                .filter(|(cost, _)| sizes[*q].is_some_and(|n| *cost >= n / 2))
+                .map(|(_, derive)| derive);
+        }
     }
 
     /// Every estimate where each split text ends at `end` and `open` gives each open size.
@@ -580,7 +603,7 @@ impl Graph {
         sizes
     }
 
-    pub(super) fn bound(&self, q: Quantity, causes: &Arc<[Cause]>) -> Bound {
+    fn bound(&self, q: Quantity, causes: &Arc<[Cause]>) -> Bound {
         match self.visits[q] {
             Visit::Done(Estimate::AtMost(n)) => Bound::AtMost(n),
             Visit::Done(Estimate::Missing(root)) => match causes[root] {

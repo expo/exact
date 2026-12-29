@@ -515,11 +515,12 @@ final class ImageDiskCache: @unchecked Sendable {
   ) throws -> LoadedImage? {
     func decode(_ source: CGImageSource?, scale: CGFloat = 1) throws -> LoadedImage {
       let whole = thumbnail.bucket == ImagePixels.whole.width
+      let file = whole ? ImagePixels.undecoded(source) : nil
       let (cg, size) =
-        try (whole ? ImagePixels.undecoded(source) : nil)
+        try file.map { ($0.image, $0.size) }
         ?? ImagePixels.decode(source, limit: thumbnail.limit)
       let natural = CGSize(width: size.width / scale, height: size.height / scale)
-      return LoadedImage(cg, natural: natural, mode: .automatic)
+      return LoadedImage(cg, natural: natural, mode: .automatic, bytes: file?.bytes)
     }
     if let picture { return try decode(ImagePixels.source(picture)) }
     if appFile {
@@ -551,7 +552,12 @@ final class ImageDiskCache: @unchecked Sendable {
   static func decodeRemote(_ data: Data, pixels: CGSize, fit: UInt32, scale: CGFloat) throws
     -> LoadedImage
   {
-    let (cg, natural) = try ImagePixels.decode(ImagePixels.source(data), pixels: pixels, fit: fit)
+    let source = ImagePixels.source(data)
+    if pixels == ImagePixels.whole, let file = ImagePixels.undecoded(source) {
+      return LoadedImage(
+        file.image, natural: file.size, mode: .alwaysOriginal, bytes: file.bytes)
+    }
+    let (cg, natural) = try ImagePixels.decode(source, pixels: pixels, fit: fit)
     if fit == 4, pixels != ImagePixels.whole {
       let safeScale = (scale.isFinite && scale > 0) ? scale : 1.0
       let boxW = max(1, pixels.width.isFinite ? pixels.width : 1)

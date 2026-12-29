@@ -315,3 +315,38 @@ fn a_real_live_clock_is_read_once_at_ingress() {
     let legacy: Arrival = serde_json::from_str("3.0").unwrap();
     assert_eq!((legacy.ms(), legacy.observed_ms()), (3., None));
 }
+
+/// A person's composition can end without a commit, so the text before it must arrive.
+#[cfg(exact_native)]
+#[test]
+fn a_waiting_edit_gives_way_to_the_same_kind_of_edit_of_its_field() {
+    use exact_engine_api::{retire_waiting_edit, WAITING_EDITS};
+    use exact_scene::{NativeEvent, Target};
+
+    let text = |node| Event::Text {
+        node,
+        text: "a".into(),
+    };
+    let marked = |node| Event::Native {
+        target: Target::new(1, node, 1),
+        kind: NativeEvent::MarkedInput,
+        request: 0,
+        value: "か".into(),
+    };
+    for (held, edit, replaced) in [
+        (text(1), text(1), true),
+        (marked(1), marked(1), true),
+        (text(1), marked(1), false),
+        (marked(1), text(1), false),
+        (text(1), text(2), false),
+        (text(1), Event::Press { node: 1 }, false),
+    ] {
+        let mut waiting = std::collections::VecDeque::from(vec![held.clone(); WAITING_EDITS]);
+        retire_waiting_edit(&mut waiting, &edit, |event| event);
+        assert_eq!(
+            waiting.len(),
+            WAITING_EDITS - usize::from(replaced),
+            "{held:?} then {edit:?}"
+        );
+    }
+}

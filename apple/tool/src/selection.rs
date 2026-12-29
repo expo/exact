@@ -850,7 +850,10 @@ pub(crate) fn listens(plan: &Plan, event: EventKind) -> bool {
 }
 
 pub(crate) fn uses_box_transforms(plan: &Plan) -> bool {
-    if exact_core_link::plan_uses_translate(plan) || presentation::hears_pan(plan) {
+    if exact_core_link::plan_uses_box_lists(plan)
+        || exact_core_link::plan_uses_translate(plan)
+        || presentation::hears_pan(plan)
+    {
         return true;
     }
     let vectors = vector_sites(plan);
@@ -982,6 +985,7 @@ pub(crate) fn style_refusals_for_product(
                     if canvas
                         && (id == StyleId::BackgroundImage as u32
                             || id == StyleId::Rotate as u32
+                            || id == StyleId::Transform as u32
                             || id == StyleId::LayoutTransition as u32
                             || (!gesture && id == StyleId::Scale as u32)
                             || exact_core_plan::selection_binding(plan, &b))
@@ -1176,8 +1180,7 @@ pub fn markdown_labels(plan: &Plan) -> bool {
 }
 
 pub fn numerals(plan: &Plan) -> bool {
-    use exact_plan_kernel_helpers::uses::{uses, Capability};
-    uses(plan).has(Capability::Numerals)
+    selects_style(plan, |style| style == StyleId::ContentTransition)
 }
 
 /// Optional typography fields select a separate catalogue; unused styles change no core records.
