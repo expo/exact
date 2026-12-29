@@ -1313,11 +1313,14 @@ A missing record proves nothing about a swipe, a memory kill or a crash.
 [Limit the component](#call-a-package-on-some-platforms-only) to Android,
 iOS and macOS. A browser, Linux and Windows keep no such record for an app.
 
-In `app.test.contract`, `answer call` gives the records:
+In `app.test.contract`, use `answer events` to deliver a report after launch.
 
 ```contract
 test "A crash is new until it is read":
-  answer call "exitReasons" with [{"at":2000,"reason":"crash","foreground":true,"version":"1.2.0","detail":"REASON_CRASH"}]
+  answer events "exits" with [at 0 [], at 100 [{"at":2000,"reason":"native-crash","foreground":null,"version":"1.2.0","detail":"SIGABRT"}]]
+  clock +50
+  expect text "crashes" == "New crashes: 0"
+  clock +100
   expect text "crashes" == "New crashes: 1"
   tap "done"
   expect text "crashes" == "New crashes: 0"
