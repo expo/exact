@@ -275,6 +275,7 @@ routeSplitMedia.addEventListener('change',({matches})=>{
   routeSplitObserve(host);
   const w=routeSplitWidth(),fold=/*split-fold{*/routeFoldMedia.matches/*}else{*/false/*}split-fold*/;
   /*split-columns{*/routeSplitPlace(root,host,stack,w,fold);
+  /*split-covered{*/coverCheck();/*}else{*//*}split-covered*/
 }
 function routeSplitFold(){return /*split-fold{*/routeFoldMedia.matches/*}else{*/false/*}split-fold*/;}
 function routeSplitColumns(stack,w,fold/*field-panes{*/,panes/*}else{*//*}field-panes*/){

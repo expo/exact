@@ -349,10 +349,11 @@ pub(crate) fn has_route_modal(plan: &Plan) -> bool {
     plan.router.is_some() && (0..plan.nodes.len()).any(|site| owns_modal_presentation(plan, site))
 }
 
-/// Whether a page asks for its presentation in an app that repeats a sound. The loop goes on or ends
-/// by it, so the page names its visit (`sounds.js`).
-pub(crate) fn asks_over_loops(plan: &Plan, site: usize) -> bool {
-    owns_modal_presentation(plan, site) && crate::commands::selected(plan).sound_loops
+/// Whether a page that asks for its presentation names its visit. A repeated sound goes on or ends by
+/// it (`sounds.js`), and so does what `visitVisible()` says of the pages below (`route-covered.js`).
+pub(crate) fn names_visit(plan: &Plan, site: usize) -> bool {
+    owns_modal_presentation(plan, site)
+        && (crate::commands::selected(plan).sound_loops || super::covered::enabled(plan))
 }
 
 /// Whether a declared route opens as anything other than a pushed page.
@@ -1311,6 +1312,7 @@ pub(crate) fn runtime_for(
     // replaces its owner takes it over.
     let asks = any_asks(plan);
     let field = composition(plan);
+    let covered = super::covered::enabled(plan);
     if field {
         let excluded = crate::grouped::live_exclusion(plan);
         js.push_str(&format!("const routeSplitExcluded={excluded};"));
@@ -1343,7 +1345,8 @@ pub(crate) fn runtime_for(
         ("split-fold", fold_enabled),
         ("split-reader", plan.reads_split()),
         ("split-field", field),
-        ("split-columns", plan.reads_split() || field),
+        ("split-covered", covered),
+        ("split-columns", plan.reads_split() || field || covered),
         (
             "split-watch",
             plan.reads_split() || plan.facts.binding_graph.get(),

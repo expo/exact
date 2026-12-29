@@ -21,6 +21,8 @@ pub(crate) use codec::{emit_guards, prelude_encodes};
 #[path = "route_instances.rs"]
 mod route_instances;
 pub(crate) use route_instances::instances;
+#[path = "route_covered.rs"]
+pub(crate) mod covered;
 #[path = "route_kept.rs"]
 mod kept;
 pub(crate) use kept::build_note as kept_values_note;

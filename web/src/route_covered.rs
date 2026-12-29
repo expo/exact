@@ -1,0 +1,74 @@
+//! Which visits are not on screen, for `visitVisible()` (LLP 1212.000 D2).
+//!
+//! The page keeps them in the slot that the compiler declares, and counts them again before it
+//! reads the gates of requests and tasks.
+use super::{expanded, select_template, split};
+use crate::{events::Template, plan::Plan};
+
+/// Where a document that opens runs the check, before the tools it registers.
+const CHECK: &str = "coverCheck();";
+
+/// The covered slot's variable, in a document that reads it.
+fn variable(plan: &Plan) -> Option<String> {
+    let slot = plan.covered_slot()?;
+    let index = crate::resource::slots(plan).binary_search(&slot.0).ok()?;
+    Some(format!("s{index}"))
+}
+
+/// Whether the document counts the visits that are not on screen.
+pub(crate) fn enabled(plan: &Plan) -> bool {
+    variable(plan).is_some()
+}
+
+/// Whether only a mounted page tells what it covers, since it can ask for a presentation or a width.
+fn late(plan: &Plan) -> bool {
+    split::has_route_modal(plan) || !plan.route_splits.is_empty() && split::any_asks(plan)
+}
+
+/// Counts the visits as a view is made, for a document without requests.
+pub(crate) fn before_view(plan: &Plan) -> &'static str {
+    crate::control_emission::pick(enabled(plan), "coverVisits();")
+}
+
+/// What runs once the document is adopted.
+pub(crate) fn opened(plan: &Plan) -> &'static str {
+    crate::control_emission::pick(enabled(plan) && late(plan), CHECK)
+}
+
+/// Adds the count to the page's functions.
+///
+/// `coveredVisits` counts as `exact_route::covered_visits` does. `coverVisits` writes the slot before
+/// a turn reads a gate. If only a mounted page tells how it is presented, a visit that opens counts as
+/// covered until its commit. `coverCheck` starts a turn after a change that is no navigation, and does
+/// not repeat one that failed for the same visits.
+pub(crate) fn wire(plan: &Plan, js: &mut String) -> Result<(), String> {
+    let Some(variable) = variable(plan) else {
+        return Ok(());
+    };
+    let split = !plan.route_splits.is_empty();
+    let compact = exact_plan::RoutePresentation::ModalOnCompact;
+    let mut source = include_str!("route-covered.js").to_owned();
+    for (choice, selected) in [
+        // A marker MUST expand before one that encloses it.
+        ("tabs", expanded(plan)),
+        ("leaving", plan.facts.leaving.get().any),
+        ("split", split),
+        ("asks", split::has_route_modal(plan)),
+        ("declared", split::has_presentation(plan)),
+        ("late", late(plan)),
+        (
+            "compact",
+            plan.routes.iter().any(|r| r.presentation == compact),
+        ),
+    ] {
+        source = select_template(&source, choice, selected);
+    }
+    js.push_script(&source.replace("$covered", &variable));
+    if js.contains("function gates(){") {
+        js.after("function gates(){", "coverVisits();")?;
+    }
+    if late(plan) && !split {
+        js.push_str("const coverCommit=commitView;commitView=(...args)=>{coverCommit(...args);coverCheck();};");
+    }
+    Ok(())
+}
