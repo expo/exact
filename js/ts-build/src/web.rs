@@ -36,6 +36,7 @@ type Files = BTreeMap<String, Vec<u8>>;
 #[derive(Default)]
 pub struct AppBundleCache {
     last: Option<Box<(BundleKey, Files)>>,
+    stage: snapshot::StageCache,
     builds: usize,
 }
 
@@ -72,25 +73,7 @@ pub struct RustModule {
 /// Builds the module that answers the named sources.
 pub type RustBuild<'a> = &'a mut dyn FnMut(&[String]) -> Result<RustModule, BuildError>;
 
-// A save can race staging. Hash the private copies that both tools will read.
-fn staged_sources(root: &Path) -> std::io::Result<BTreeMap<PathBuf, [u8; 32]>> {
-    let mut sources = BTreeMap::new();
-    let mut pending = vec![PathBuf::new()];
-    while let Some(dir) = pending.pop() {
-        for entry in fs::read_dir(root.join(&dir))? {
-            let entry = entry?;
-            let path = dir.join(entry.file_name());
-            if entry.file_type()?.is_dir() {
-                pending.push(path);
-            } else {
-                let mut digest = Sha256::new();
-                std::io::copy(&mut fs::File::open(entry.path())?, &mut digest)?;
-                sources.insert(path, digest.finalize().into());
-            }
-        }
-    }
-    Ok(sources)
-}
+
 
 /// Wrap a checked graph in the same per-login factory as named app.ts sources.
 pub fn account_esm<'a>(
@@ -196,17 +179,28 @@ pub fn bundle_app_sources(
     types.push_str(include_str!("web-storage.d.ts"));
     let mut probes = BTreeSet::new();
     let mut roots = snapshot::PackageRoots::default();
-    let staged = snapshot::stage(app, "app.ts", None, Some(&mut roots), Some(&mut probes));
+    let mut cache = cache;
+    let staged = snapshot::stage_cached(
+        app,
+        "app.ts",
+        Some(&mut roots),
+        Some(&mut probes),
+        cache.as_deref_mut().map(|c| &mut c.stage),
+    );
     for path in probes {
         observe(&path);
     }
     let mut snapshot = staged?;
     if snapshot.work.http {
         types.insert_str(0, "/// <reference path=\"./__exact_http.d.ts\" />\n");
-        fs::write(
-            snapshot.path().join("__exact_http.d.ts"),
-            include_str!("web-http.d.ts"),
-        )?;
+        let http_dts = include_str!("web-http.d.ts");
+        fs::write(snapshot.path().join("__exact_http.d.ts"), http_dts)?;
+        if cache.is_some() {
+            snapshot.digests.insert(
+                PathBuf::from("__exact_http.d.ts"),
+                Sha256::digest(http_dts.as_bytes()).into(),
+            );
+        }
     }
     let mut own = expected_sources.to_vec();
     let mut module = None;
@@ -243,7 +237,7 @@ pub fn bundle_app_sources(
             app: app.to_owned(),
             app_id: app_id.to_owned(),
             tools: tools.clone(),
-            sources: staged_sources(snapshot.path())?,
+            sources: std::mem::take(&mut snapshot.digests),
             settings: settings.clone(),
             contract_reads: contract_reads.clone(),
             types: types.clone(),

@@ -9,6 +9,7 @@ use oxc_ast_visit::{walk, Visit};
 use oxc_parser::Parser;
 use oxc_span::SourceType;
 use serde_json::Value;
+use sha2::{Digest, Sha256};
 use std::borrow::Cow;
 use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
@@ -16,10 +17,40 @@ use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 
+const MAX_STAGE_CACHE_ENTRIES: usize = 2_048;
+
+/// Content-addressed per-session cache of scanned JS/TS modules, keyed by
+/// `(canonical_path, sha256(raw_source_bytes))`. Avoids re-parsing unchanged
+/// modules on warm edits without trusting mtime or length alone.
+#[derive(Default)]
+pub(super) struct StageCache {
+    modules: HashMap<(PathBuf, [u8; 32]), CachedModule>,
+    #[cfg(test)]
+    hits: usize,
+    #[cfg(test)]
+    misses: usize,
+}
+
+#[derive(Clone)]
+struct CachedModule {
+    cleaned: String,
+    cleaned_sha256: [u8; 32],
+    refs: ModuleRefs,
+}
+
+#[cfg(test)]
+impl StageCache {
+    pub(super) fn stats(&self) -> (usize, usize) {
+        (self.hits, self.misses)
+    }
+}
+
 #[derive(Debug)]
 pub(super) struct Snapshot {
     dir: tempfile::TempDir,
     pub(super) work: CheckerWork,
+    /// SHA-256 of each private staged copy (populated when `stage_cached` is passed a cache).
+    pub(super) digests: BTreeMap<PathBuf, [u8; 32]>,
 }
 
 #[derive(Debug, Default)]
@@ -190,7 +221,31 @@ pub(super) fn stage(
     entry: &str,
     deps: Option<&Path>,
     roots: Option<&mut PackageRoots>,
+    probes: Option<&mut BTreeSet<PathBuf>>,
+) -> Result<Snapshot, BuildError> {
+    stage_inner(app, entry, deps, roots, probes, None)
+}
+
+/// Like [`stage`], reusing content-addressed module scan results across warm
+/// edits and recording each staged file's SHA-256 during staging when `cache`
+/// is `Some` so callers never re-read the staged tree to hash it.
+pub(super) fn stage_cached(
+    app: &Path,
+    entry: &str,
+    roots: Option<&mut PackageRoots>,
+    probes: Option<&mut BTreeSet<PathBuf>>,
+    cache: Option<&mut StageCache>,
+) -> Result<Snapshot, BuildError> {
+    stage_inner(app, entry, None, roots, probes, cache)
+}
+
+fn stage_inner(
+    app: &Path,
+    entry: &str,
+    deps: Option<&Path>,
+    roots: Option<&mut PackageRoots>,
     mut probes: Option<&mut BTreeSet<PathBuf>>,
+    cache: Option<&mut StageCache>,
 ) -> Result<Snapshot, BuildError> {
     let stage = tempfile::tempdir()?;
     let app = app.canonicalize()?;
@@ -199,6 +254,7 @@ pub(super) fn stage(
         .transpose()?;
 
     let mounts = SourceMounts::load(&app, probes.as_deref_mut())?;
+    let digests = cache.is_some().then(BTreeMap::new);
     let mut stager = Stager {
         app,
         dep_root,
@@ -216,6 +272,8 @@ pub(super) fn stage(
         probes,
         arena: Allocator::default(),
         probe_buf: PathBuf::new(),
+        cache,
+        digests,
     };
 
     let entry_rel = normalize_relative(Path::new(entry))
@@ -235,11 +293,15 @@ pub(super) fn stage(
             paths
                 .extend(exact_module_schema::local::inputs(&stager.app, id).map_err(bundle_error)?);
         }
-        crate::local::stage(&stager.app, &stager.stage, id, *runtime)?;
+        let written = crate::local::stage(&stager.app, &stager.stage, id, *runtime)?;
+        if let Some(digests) = &mut stager.digests {
+            digests.extend(written);
+        }
     }
     Ok(Snapshot {
         dir: stage,
         work: stager.work,
+        digests: stager.digests.unwrap_or_default(),
     })
 }
 
@@ -257,6 +319,8 @@ struct Stager<'a> {
     probes: Option<&'a mut BTreeSet<PathBuf>>,
     arena: Allocator,
     probe_buf: PathBuf,
+    cache: Option<&'a mut StageCache>,
+    digests: Option<BTreeMap<PathBuf, [u8; 32]>>,
 }
 
 impl Stager<'_> {
@@ -404,12 +468,58 @@ impl Stager<'_> {
         }
         if let Ok(source_type) = SourceType::from_path(&dest) {
             let text = fs::read_to_string(&canonical)?;
-            self.arena.reset();
-            let (cleaned, refs) = scan_module(&self.arena, text, source_type)?;
+            let (cleaned, cleaned_sha, refs) = if let Some(cache) = self.cache.as_deref_mut() {
+                let raw_sha: [u8; 32] = Sha256::digest(text.as_bytes()).into();
+                if let Some(hit) = cache.modules.get(&(canonical.clone(), raw_sha)).cloned() {
+                    #[cfg(test)]
+                    {
+                        cache.hits += 1;
+                    }
+                    (hit.cleaned, Some(hit.cleaned_sha256), hit.refs)
+                } else {
+                    #[cfg(test)]
+                    {
+                        cache.misses += 1;
+                    }
+                    let had_map = text.contains("sourceMappingURL");
+                    self.arena.reset();
+                    let (cleaned, refs) = scan_module(&self.arena, text, source_type)?;
+                    let clean_sha = if had_map {
+                        Sha256::digest(cleaned.as_bytes()).into()
+                    } else {
+                        raw_sha
+                    };
+                    if cache.modules.len() >= MAX_STAGE_CACHE_ENTRIES {
+                        cache.modules.clear();
+                    }
+                    cache.modules.insert(
+                        (canonical, raw_sha),
+                        CachedModule {
+                            cleaned: cleaned.clone(),
+                            cleaned_sha256: clean_sha,
+                            refs: refs.clone(),
+                        },
+                    );
+                    (cleaned, Some(clean_sha), refs)
+                }
+            } else {
+                self.arena.reset();
+                let (cleaned, refs) = scan_module(&self.arena, text, source_type)?;
+                (cleaned, None, refs)
+            };
             fs::write(&dest, &cleaned)?;
+            if let (Some(digests), Some(hash)) = (&mut self.digests, cleaned_sha) {
+                digests.insert(rel.to_path_buf(), hash);
+            }
             self.work.account(cleaned.len());
             self.work.expands_types |= refs.expands_types;
             Ok(Some(refs))
+        } else if let Some(digests) = &mut self.digests {
+            let bytes = fs::read(&canonical)?;
+            fs::write(&dest, &bytes)?;
+            self.work.bytes = self.work.bytes.saturating_add(bytes.len() as u64);
+            digests.insert(rel.to_path_buf(), Sha256::digest(&bytes).into());
+            Ok(None)
         } else {
             let copied = fs::copy(&canonical, &dest)?;
             self.work.bytes = self.work.bytes.saturating_add(copied);
@@ -1019,7 +1129,7 @@ fn collect_types_versions_targets(types_versions: &Value, subpath: Option<&str>)
     out
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct ModuleRefs {
     expands_types: bool,
     env_reads: BTreeSet<String>,

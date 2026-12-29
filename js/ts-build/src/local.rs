@@ -4,9 +4,10 @@
 use crate::{bundle_error, BuildError};
 use exact_module_schema::codegen::{declared_ids, id_type, typescript_id};
 use exact_module_schema::{FieldDecl, ModuleSchema, TypeRef};
+use sha2::{Digest, Sha256};
 use std::fmt::Write;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 mod bytes;
 mod standard;
@@ -30,17 +31,28 @@ pub(super) fn enabled(stage: &Path) -> bool {
     stage.join(BRIDGE).is_file()
 }
 
-pub(super) fn stage(app: &Path, stage: &Path, id: &str, runtime: bool) -> Result<(), BuildError> {
+pub(super) fn stage(
+    app: &Path,
+    stage: &Path,
+    id: &str,
+    runtime: bool,
+) -> Result<Vec<(PathBuf, [u8; 32])>, BuildError> {
     let schema = standard::interface(app, id).map_err(bundle_error)?;
-    let file = stage.join(format!("node_modules/{id}.ts"));
+    let rel = PathBuf::from(format!("node_modules/{id}.ts"));
+    let file = stage.join(&rel);
     fs::create_dir_all(file.parent().expect("a package import has a scope"))?;
+    let mut written = Vec::with_capacity(if runtime { 2 } else { 1 });
     if runtime {
         let bridge = stage.join(BRIDGE);
         fs::create_dir_all(bridge.parent().expect("the bridge has a folder"))?;
-        fs::write(bridge, format!("{BRIDGE_TS}{CODEC}"))?;
+        let text = format!("{BRIDGE_TS}{CODEC}");
+        fs::write(bridge, &text)?;
+        written.push((PathBuf::from(BRIDGE), Sha256::digest(text.as_bytes()).into()));
     }
-    fs::write(file, module(&schema, runtime, true))?;
-    Ok(())
+    let text = module(&schema, runtime, true);
+    fs::write(file, &text)?;
+    written.push((rel, Sha256::digest(text.as_bytes()).into()));
+    Ok(written)
 }
 
 /// The TypeScript module behind an import. A native call crosses as JSON,
