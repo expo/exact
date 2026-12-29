@@ -2,6 +2,7 @@
 //! element hatches (`apple/native-views/HatchHost.swift`, `LLP 1075.003.000`).
 use std::fs;
 use std::path::Path;
+#[cfg(target_os = "macos")]
 use std::process::Command;
 
 fn repo_root() -> &'static Path {

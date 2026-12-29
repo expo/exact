@@ -758,3 +758,13 @@ fn focus_follows_moved_and_renamed_rows_before_and_after_publication() {
         check(&host, node, unique);
     }
 }
+
+#[test]
+fn fade_time_is_finite_and_zero_is_immediate() {
+    let duration = |ms| fade_duration(&[Value::Number(ms)]);
+    for invalid in [-1., f64::INFINITY, f64::MAX, f64::NAN] {
+        assert!(duration(invalid).is_nan(), "{invalid}");
+    }
+    assert_eq!(duration(-0.).to_bits(), 0);
+    assert_eq!(duration(200.), 200.);
+}

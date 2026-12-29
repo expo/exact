@@ -757,6 +757,16 @@ func lendPixels(_ view: UIView, from source: UIView) {
 "#];
         live || (owner && hooks.window_host && insets.routed && !insets.below_bar) =>
             [&reader("usesOwnerViewport", super::swift(live, "usesLoadedOwners(view, routed: true)", "true"))];
+        hooks.fold_env && hooks.grouped_rows => [r#"
+@MainActor
+func groupedMargin(_ view: SessionView) -> UInt32 {
+  switch view.window?.rootViewController?.systemMinimumLayoutMargins.leading {
+  case 16: return 1 << 26
+  case 20: return 2 << 26
+  default: return 0
+  }
+}
+"#];
         hooks.fold_env && policy.document_regions => [&reader("usesDocumentRegions", true)];
         live || (insets.regions && mounted) => [&inset_reader("usesOwnerRegions", "regions", true)];
         owner && hooks.window_host => [
@@ -1027,19 +1037,23 @@ impl super::SwiftHooks {
         if self.grouped_rows {
             out.push_str(
                 r#"
-nonisolated private let groupedInsets: (row: CGFloat, floor: CGFloat?) = MainActor.assumeIsolated {
+nonisolated private let groupedInsets: (row: CGFloat, margin: CGFloat, floor: CGFloat?) = MainActor.assumeIsolated {
   let inset = UITableView(frame: .zero, style: .insetGrouped).separatorInset
   let row = max(inset.left, inset.right)
+  // The first viewport sample replaces this estimate with the window margin.
+  let margin: CGFloat = UIDevice.current.userInterfaceIdiom == .pad ? 20 : 16
   // Starting in iOS 27 a collection list consumes the space outside its bounds.
-  if #available(iOS 27, *) { return (row, UIView().layoutMargins.left) }
-  return (row, nil)
+  if #available(iOS 27, *) { return (row, margin, UIView().layoutMargins.left) }
+  return (row, margin, nil)
 }
 nonisolated var groupedSeparatorEnd: CGFloat { groupedInsets.row }
 @_cdecl("exact_uikit_grouped_insets")
 public func exactUIKitGroupedInsets(
-  _ row: UnsafeMutablePointer<Float>, _ floor: UnsafeMutablePointer<Float>
+  _ row: UnsafeMutablePointer<Float>, _ margin: UnsafeMutablePointer<Float>,
+  _ floor: UnsafeMutablePointer<Float>
 ) -> Bool {
   row.pointee = Float(groupedInsets.row)
+  margin.pointee = Float(groupedInsets.margin)
   guard let local = groupedInsets.floor else { return false }
   floor.pointee = Float(local)
   return true

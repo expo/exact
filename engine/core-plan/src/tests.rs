@@ -757,7 +757,13 @@ component App:
                 assert_eq!(lookup(key), None, "{key}");
             }
             if cfg!(any(not(exact_core_product), exact_native)) {
-                let scrolls = ["style.scroll_timeline_name", "style.scroll_timeline_axis"];
+                let scrolls = [
+                    "style.scroll_timeline_name",
+                    "style.scroll_timeline_axis",
+                    "style.view_timeline_name",
+                    "style.view_timeline_axis",
+                    "style.view_timeline_inset",
+                ];
                 let follows = [
                     "style.animation_timeline",
                     "style.animation_range",

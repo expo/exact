@@ -166,7 +166,7 @@ func isGlyphTextHook(_: SessionView, _ view: UIView) -> Bool { view is GlyphText
     let run = Command::new(&bin).output().unwrap();
     assert_eq!(run.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&run.stderr).contains("whole-box clip kept a shape mask"));
-    let seeded = source.replacen("?? inBoundsClipCutout(view.layer, point)", "?? false", 1);
+    let seeded = source.replacen("?? inBoundsClipCutout(view, point)", "?? false", 1);
     assert_ne!(source, seeded);
     fs::write(&path, seeded).unwrap();
     compile_swift(&[&path, &harness], &bin, true);
@@ -298,4 +298,58 @@ final class Card: SceneControl {
         !wrong.status.success()
             && String::from_utf8_lossy(&wrong.stderr).contains("wrong drag owner")
     );
+}
+
+#[test]
+fn rounded_clips_follow_scene_revisions() {
+    let temp = tempfile::tempdir().unwrap();
+    let harness = temp.path().join("CardProbe.swift");
+    let bin = temp.path().join("cards");
+    let clip = root().join("apple/clip/RoundedClip.swift");
+    fs::write(
+        &harness,
+        [
+            BOX_HOST,
+            include_str!("RoundedCards.swift"),
+            r#"
+@main @MainActor struct Cards {
+  static func main() {
+    checkRevisions()
+    checkRoundedCards()
+  }
+}
+"#,
+        ]
+        .concat(),
+    )
+    .unwrap();
+    let run = |reader: &std::path::Path| {
+        compile_scene_with_defines(
+            &[
+                &root().join("apple/swift/Style.swift"),
+                &root().join("apple/swift/RowPreview.swift"),
+                reader,
+                &harness,
+            ],
+            &bin,
+            true,
+            true,
+            &["NATIVE_HINTS", "TYPOGRAPHY", "IMAGES"],
+        );
+        Command::new(&bin).output().unwrap()
+    };
+    let result = run(&clip);
+    assert!(result.status.success(), "{result:?}");
+    let path = temp.path().join("FrameOnly.swift");
+    let source = fs::read_to_string(clip).unwrap();
+    let seeded = source.replacen(
+        "scene.row(id, .boxshadow) as ExactSceneBoxShadow? != nil",
+        "false",
+        1,
+    );
+    assert_ne!(source, seeded);
+    fs::write(&path, seeded).unwrap();
+    let result = run(&path);
+    assert_eq!(result.status.code(), Some(6));
+    assert!(String::from_utf8_lossy(&result.stderr).contains("wrong rounded clip at shadow"));
 }

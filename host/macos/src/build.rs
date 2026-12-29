@@ -601,11 +601,13 @@ fn build_compiled(
     app_dir: &Path,
     mut config: MacosAppConfig,
     options: &MacosBuildOptions,
-    mut compiled: PresentedApp,
+    compiled: PresentedApp,
     release: &ReleaseOptions<'_>,
     product: Product,
     mut decision: Option<(&Path, serde_json::Value)>,
 ) -> Result<(MacosProduct, Option<MacosPackage>), BuildError> {
+    #[cfg(target_os = "macos")]
+    let mut compiled = compiled;
     let plan = &compiled.plan;
     let declared_helper = compiled.resources.helper();
     let origin = compiled.origin_envelope.as_deref();
