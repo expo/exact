@@ -763,8 +763,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                                 value.as_ref(),
                                 Some(&mut journal),
                             ) {
-                                let permissive = cfg!(target_os = "ios") || { #[cfg(not(exact_core_no_std))] { std::env::var_os("EXACT_IOS_PERMISSIVE").is_some() } #[cfg(exact_core_no_std)] { false } };
-                                if !((SELECT & crate::CONTROLS != 0 || permissive)
+                                if !(SELECT & crate::CONTROLS != 0
                                     && matches!(err, CoreFault::MalformedStyle))
                                 {
                                     return Err(err);

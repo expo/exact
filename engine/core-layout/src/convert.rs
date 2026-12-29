@@ -54,7 +54,7 @@ impl CoreLayoutDriver {
                 self.resolve_before_extension(input, signed, initial, None, [0; 4])?
                     .0
             }
-            _ => return if cfg!(target_os = "ios") { Ok(initial) } else { Err(CoreFault::MalformedStyle) },
+            _ => return Err(CoreFault::MalformedStyle),
         })
     }
 

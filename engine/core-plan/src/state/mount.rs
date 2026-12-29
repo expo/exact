@@ -944,8 +944,7 @@ fn stateful<const DATA: bool, const SELECT: u32, const CARRY: bool>(
                         // Nothing was written, so the style has its initial value.
                         let keeps = links.property_mask & crate::CONTROLS != 0
                             || links.columns.is_some_and(crate::ColumnLink::lenient);
-                        let permissive = cfg!(target_os = "ios") || { #[cfg(not(exact_core_no_std))] { std::env::var_os("EXACT_IOS_PERMISSIVE").is_some() } #[cfg(exact_core_no_std)] { false } };
-                        if !((keeps || permissive) && matches!(err, CoreFault::MalformedStyle)) {
+                        if !(keeps && matches!(err, CoreFault::MalformedStyle)) {
                             return Err(err);
                         }
                     }

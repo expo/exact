@@ -943,7 +943,7 @@ impl super::CoreLayoutDriver {
         if !missing
             && size.is_some_and(|(w, h)| !(w.is_finite() && h.is_finite() && w > 0. && h > 0.))
         {
-            return if cfg!(target_os = "ios") { Ok(()) } else { Err(CoreFault::MalformedStyle) };
+            return Err(CoreFault::MalformedStyle);
         }
         if self.intrinsic.get(&id).copied() == size {
             return Ok(());

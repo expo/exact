@@ -885,7 +885,7 @@ impl CoreLayoutDriver {
         padding: Option<usize>,
         by: [i32; 4],
     ) -> Result<(LengthValue, Option<i32>), CoreFault> {
-        let Some(math) = self.math.as_deref() else { return if cfg!(target_os = "ios") { Ok((initial, None)) } else { Err(CoreFault::MalformedStyle) }; };
+        let math = self.math.as_deref().ok_or(CoreFault::MalformedStyle)?;
         let vp = self.viewport_px();
         let env = match self.env.as_deref() {
             Some(held) => LayoutEnv {
