@@ -37,7 +37,8 @@ def jobs():
             J+=[(H/f'narrow/build/Sans{k}.ttf',P/f'Sans{k}.ttf','Explain Sans Narrow',t,4),(H/f'build/weights/ExplainSansSkinny-{t}.ttf',P/f'Sans{k}.ttf','Explain Sans Skinny',t,3)]
             J+=[(H/f'narrow/build/Exeter{k}.ttf',P/f'Exeter{k}.ttf','Exeter Narrow',t,4),(H/f'build/weights/ExeterSkinny-{t}.ttf',P/f'Exeter{k}.ttf','Exeter Skinny',t,3)]
         k='' if s=='Regular' else s
-        J+=[(H/f'build/weights/ExchequerMonoSkinny-{s}.ttf',P/'Mono.ttf','Exchequer Mono Skinny',s,3),(H/f'narrow/build/Mono{k}.ttf',P/'Mono.ttf','Exchequer Mono Narrow',s,4)]
+        J+=[(H/f'build/weights/ExchequerMonoSkinny-{s}.ttf',P/'Mono.ttf','Exchequer Mono Skinny',s,3)]
+        if s in('Regular','Bold'): J+=[(H/f'narrow/build/Mono{k}.ttf',P/'Mono.ttf','Exchequer Mono Narrow',s,4)]
     for i in('','Italic'): J+=[(H/f'build/weights/{a}Skinny-Variable{i}.ttf',P/f'{b}{i}.ttf',c,'Variable'+i,3) for a,b,c in(('ExplainSans','Sans','Explain Sans Skinny'),('Exeter','Exeter','Exeter Skinny'))]
     J+=[(H/'build/weights/ExchequerMonoSkinny-Variable.ttf',P/'Mono.ttf','Exchequer Mono Skinny','Variable',3),(H/'narrow/build/Extra.ttf',P/'Extra.ttf','Extra Narrow','Regular',4),(P/'ExtraSkinny.ttf',P/'Extra.ttf','Extra Skinny','Regular',3)]
     return J
