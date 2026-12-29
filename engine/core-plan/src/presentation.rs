@@ -952,11 +952,9 @@ pub fn resolve_for(plan: &Plan, parse: Option<StyleLink>, host: AdmissionHost) -
             } else if b.kind == BindingKind::Style {
                 row.style(plan, &b, parse);
                 if ANDROID && canvas && b.is_style(StyleId::TouchAction) {
-                    let open = b.direct_text(plan).and_then(open_pans);
-                    // A `scroll` that zooms needs to see the fingers of the pinch.
-                    let zooms = || node_bindings(plan, &node).any(|b| b.is_prop(PropId::MaxZoom));
-                    if let Some(open) = open.filter(|&open| open != 0 || !zooms()) {
-                        row.touch = pan_policy(open);
+                    if let Some(open) = b.direct_text(plan).and_then(open_pans) {
+                        // Bit 5 tells `pinch-zoom` from `none` for a `scroll` that zooms.
+                        row.touch = pan_policy(open) | u32::from(open == 0) << 5;
                     }
                 }
                 if canvas && b.is_style(StyleId::Transition) {

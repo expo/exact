@@ -1381,7 +1381,7 @@ fn only_none_turns_off_the_spring_of_a_gesture() {
     }
 }
 
-/// The canvas refuses the bit on every other element.
+/// The canvas refuses the bit of `manipulation` on every other element.
 #[test]
 fn a_scroll_that_zooms_keeps_manipulation_and_its_pinch() {
     let touches = |zoom: &str, action: &str| {
@@ -1398,8 +1398,8 @@ fn a_scroll_that_zooms_keeps_manipulation_and_its_pinch() {
     };
     let both = |action| [touches("-exact-max-zoom=4", action), touches("", action)];
     assert_eq!(both("manipulation"), [32, 0]);
-    // On any other element the value closes every scroll, as `none` does.
-    assert_eq!(both("pinch-zoom"), [1, 2]);
+    assert_eq!(both("pinch-zoom"), [66, 66]);
+    assert_eq!(both("none"), [2, 2]);
 }
 
 #[test]
