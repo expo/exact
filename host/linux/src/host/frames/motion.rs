@@ -1,6 +1,7 @@
 //! Transitions and keyframes, sampled at the session's own time.
 use super::{Calls, Host, Http};
 use crate::paint::{Effect, Pose};
+use exact_core_plan::paint::Offset;
 use exact_core_plan::{
     binding_closed_values, literal_value, node_bindings,
     presentation::{planar_degrees, transition_text},
@@ -15,8 +16,8 @@ pub(super) struct Motion {
     engine: Engine,
     /// The transitions of each declaration that has some. `None` follows the state.
     declared: HashMap<u32, Option<Transitions>>,
-    /// The nodes that declare motion, by their engine key.
-    nodes: HashMap<u32, u64>,
+    /// The engine key of each node that declares motion, and the calculation of its `translate`.
+    nodes: HashMap<u32, (u64, Option<Offset>)>,
     effects: HashMap<u32, Effect>,
 }
 
@@ -160,10 +161,13 @@ impl Motion {
             let transitions = self.declared.get(&declaration);
             let still = transitions.is_none() && entering.is_empty();
             let at_rest = [px, percent, scale] == [[0.; 2], [0.; 2], [1.; 2]] && degrees == 0.;
-            if still && at_rest && self.nodes.get(&id) != Some(&key) {
+            let before = self.nodes.get(&id).filter(|(held, _)| *held == key);
+            if still && at_rest && before.is_none() {
                 continue;
             }
-            nodes.insert(id, key);
+            let offset = paint.offset();
+            let same = offset.is_some() && before.is_some_and(|(_, held)| *held == offset);
+            nodes.insert(id, (key, offset));
             let transitions = match transitions {
                 Some(Some(fixed)) => fixed.clone(),
                 Some(None) => host
@@ -207,8 +211,12 @@ impl Motion {
                     value,
                     velocity: None,
                 };
+                // The viewport or the box moved the node, and not the app.
+                let resized = same
+                    && property == Property::Translate
+                    && self.engine.target(key, property) != Some(value);
                 self.engine.observe(change).map_err(refused)?;
-                if at_once {
+                if at_once || resized {
                     // A transition that ran before stops too.
                     (self.engine.snap(key, property, value)).map_err(refused)?;
                 }
@@ -233,8 +241,8 @@ impl Motion {
             };
             effects.insert(id, effect);
         }
-        for (id, key) in &self.nodes {
-            if nodes.get(id) != Some(key) {
+        for (id, (key, _)) in &self.nodes {
+            if nodes.get(id).is_none_or(|(held, _)| held != key) {
                 self.engine.remove(*key);
             }
         }

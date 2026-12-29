@@ -2,6 +2,7 @@
 //! that layout has placed, so it draws again and takes the pointer there without a layout.
 use super::*;
 use exact_core_engine::{MotionStyle, TerminalCompanion, TimelineStyle};
+use exact_core_plan::paint::Offset;
 use exact_motion::transform::{invert, Affine, TransformList, IDENTITY};
 use exact_motion::{
     engine::TransformTrack, named_drag, Animations, Change, Engine, NamedTimeline,
@@ -18,6 +19,8 @@ use ends::{tracks, Ends};
 #[derive(Clone, PartialEq)]
 pub(super) struct Motion {
     translate: Value,
+    /// The calculation behind `translate`.
+    offset: Option<Offset>,
     scale: Value,
     rotate: Value,
     /// `None` where neither the box nor its keyframes have a `transform`.
@@ -159,6 +162,7 @@ impl Motion {
             list: listed.transpose()?.or(moved.then(TransformList::default)),
             origin: style.origin,
             translate: Value::four(x, y, across, down),
+            offset: style.offset,
             scale: Value::new(wide, high),
             rotate: Value::scalar(style.degrees.into()),
             transitions: transitions
@@ -200,6 +204,7 @@ pub(super) type Dragged = Rc<dyn Fn(Target, [f64; 2])>;
 struct Moved {
     widget: Widget,
     size: (i32, i32),
+    offset: Option<Offset>,
     animations: Animations,
     follows: Option<Follow>,
     paint: exact_scene::Paint,
@@ -804,11 +809,16 @@ impl Player {
         let played = state.tracks(key);
         let mut before = state.boxes.remove(&key).filter(|m| m.widget == *widget);
         let track = before.as_mut().and_then(|m| m.list.take());
+        // The viewport or the box moved it, and not the app.
+        let resized = motion.offset.is_some()
+            && before.as_ref().is_some_and(|m| m.offset == motion.offset)
+            && state.engine.target(key, Slot::Translate) != Some(motion.translate);
         state.boxes.insert(
             key,
             Moved {
                 widget: widget.clone(),
                 size,
+                offset: motion.offset,
                 animations: motion.animations.clone(),
                 exit: motion.exit.clone(),
                 follows: motion.follows,
@@ -852,6 +862,9 @@ impl Player {
                 value,
                 velocity: None,
             });
+        }
+        if resized {
+            let _ = (state.engine).snap(key, Slot::Translate, motion.translate);
         }
         let moved = state.boxes.get_mut(&key).unwrap();
         match (&motion.list, &mut moved.list) {

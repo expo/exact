@@ -506,6 +506,15 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             });
             self.view.scene.restore_acknowledged_tables(restored);
         }
+        #[cfg(all(exact_native, exact_translate_math))]
+        if let Some(last) = &self.view.last {
+            sites.settle_offsets(
+                &session.style_reader(),
+                &numbers,
+                last,
+                &mut projection.tables.sides,
+            );
+        }
         let mut tables = alloc::borrow::Cow::Borrowed(&projection.tables);
         #[cfg(all(test, debug_assertions))]
         if self.tests.seed == Seed::RevisitComposition {
@@ -561,6 +570,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             self.note_moving_edits(revision.header.revision);
         }
         let session = self.session.as_mut().expect("a booted session");
+        #[cfg(all(exact_native, exact_translate_math))]
+        self.view.sites.publish_offsets(&session.style_reader());
         session
             .taken(&mut self.view.status, next.map(|r| r.header.revision))
             .map_err(|e| format!("freeze published core epoch: {e:?}"))?;

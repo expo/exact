@@ -249,6 +249,8 @@ pub const FAMILY_HEADINGS: &str = "// family headings\n";
 /// The engine's build input for a plan that sets `accent-color` and paints a colour role that
 /// follows it, on a host whose scene carries pairs of colours.
 pub const ACCENT_ROLES: &str = "// accent roles\n";
+/// The code of a `translate` that calculates with the window or the box.
+pub const TRANSLATE_MATH: &str = "translate_math::<Offsets>(";
 
 /// A replaceable plan or one with a direction-dependent edge needs the inline cascade.
 pub const INLINE_SIDES: &str = "// logical inline sides\n";

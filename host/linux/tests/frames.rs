@@ -410,6 +410,33 @@ component App
 }
 
 #[test]
+fn seeded_calculated_translate_reads_the_frame_and_plays_only_the_apps_changes() {
+    let mut frames = open(
+        r##"component App
+  state away = false
+  state wide = false
+  action toggle
+    away = !away
+  action widen
+    wide = true
+  view
+    column align-items="flex-start"
+      box width=10 height=10 background-color="black" translate=(away ? "calc(100vw - 100%)" : "0px") transition="translate 1s linear"
+      box width=(wide ? 20 : 10) height=10 background-color="black" translate="min(100%, 25vw)" transition="translate 1s linear"
+"##,
+    );
+    let left = |frame: Frame<'_>| [5, 15].map(|y| (0..64).find(|&x| pixel(&frame, x, y)[3] == 255));
+    assert_eq!(left(frames.frame()), [Some(0), Some(10)]);
+    frames.act("widen", &[]).unwrap();
+    assert_eq!(left(frames.frame()), [Some(0), Some(16)]);
+    frames.act("toggle", &[]).unwrap();
+    frames.advance(STEP * 25).unwrap();
+    assert_eq!(left(frames.frame()), [Some(27), Some(16)]);
+    frames.advance(STEP * 30).unwrap();
+    assert_eq!(left(frames.frame()), [Some(54), Some(16)]);
+}
+
+#[test]
 fn seeded_refused_surroundings_are_reported_and_change_nothing() {
     // Layout refuses to scroll a reversed column.
     let mut around = Surroundings {

@@ -194,6 +194,46 @@ fn seeded_transition_moves_a_box_and_its_press_together() {
 
 #[gtk4::test]
 #[ignore = "requires a GTK display"]
+fn seeded_resized_window_moves_a_box_without_its_transition() {
+    let host = boot(
+        r##"component App:
+  state open = false
+  action toggle:
+    open = !open
+  view:
+    column:
+      button testId="card" press=toggle appearance="none" padding=0 width=100 height=40 background-color="#ff0000" translate=(open ? "0 0" : "0 min(50vh, 100px)") transition="translate 1s linear":
+        text "Card"
+"##,
+    );
+    let card = super::target(&host, "card");
+    let actions = [
+        Action::Presented(1),
+        Action::Size(400, 120),
+        Action::Presented(2),
+        Action::Press(card),
+        Action::End,
+    ];
+    let frames = replies_with::<true>(host, actions, Options::default());
+    assert_eq!(frames.len(), 3);
+    let mut stage = Stage::show(frames, card, true);
+    let at = |y| (1., [50., y], 100., 0xff0000ff);
+    stage.expect(at(120.));
+    stage.next();
+    stage.wait();
+    stage.expect(at(80.));
+    assert_eq!(stage.player.step(10.), None);
+    // The app's own change plays.
+    stage.next();
+    stage.wait();
+    stage.at(20.);
+    stage.expect(at(80.));
+    stage.at(20.5);
+    stage.expect(at(50.));
+}
+
+#[gtk4::test]
+#[ignore = "requires a GTK display"]
 fn seeded_moved_box_takes_the_press_where_it_is_drawn() {
     let mut stage = Stage::open(CARD, "card", 1, true);
     stage.next();

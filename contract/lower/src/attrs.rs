@@ -131,7 +131,7 @@ use appearance::slider_thumbless;
 use appearance::supplied_appearance;
 use appearance::THUMBLESS;
 pub(super) use appearance::*;
-pub(super) use checks::{check_layout_pan, check_owner_clearance};
+pub(super) use checks::{check_gesture_offset, check_layout_pan, check_owner_clearance};
 
 // Inlining leaves a typed `none` where an optional prop was omitted. Emit
 // the literal fallback alone for `??` and for a match that clears the row.

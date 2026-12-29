@@ -518,6 +518,20 @@ pub(super) fn parse(
     }) {
         return None;
     }
+    if matches!(
+        f,
+        PaintField::Translate | PaintField::TranslatePercent | PaintField::TranslateZ
+    ) {
+        use exact_kernel_style::style::offset::Offset;
+        if let Some(offset) = v.as_str().and_then(Offset::read) {
+            let axes = offset.ok()?.axes;
+            return match f {
+                PaintField::Translate => super::math::offset(axes),
+                PaintField::TranslatePercent => Some(PaintOp::translate_percent([0; 2])),
+                _ => Some(PaintOp::translate_z(0)),
+            };
+        }
+    }
     super::set_binding_style(&mut patch, b, v, p).ok()?;
     if let Some((unit, n)) = patch.relative.get(k) {
         use exact_kernel_style::style::relative::Unit;

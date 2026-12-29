@@ -198,6 +198,7 @@ pub fn colours(declaration: &mut Declaration, visit: &mut dyn FnMut(&mut u32)) {
             | V::Rem(_)
             | V::Percent(_)
             | V::Concentric(_)
+            | V::Math(_)
             | V::Display(_) => {}
         },
         Declaration::PlaceholderColour(pair) => pair.iter_mut().for_each(visit),

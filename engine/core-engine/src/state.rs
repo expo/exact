@@ -803,6 +803,11 @@ impl<const SELECT: u32> PublicationState<SELECT> {
                 self.sites
                     .add_accented(core, numbers, last, &mut change.updated);
             }
+            #[cfg(all(exact_native, exact_translate_math))]
+            if let Some((last, change)) = self.last.as_ref().zip(change.as_mut()) {
+                self.sites
+                    .add_offsets(core, numbers, last, &mut change.updated);
+            }
         }
         let keyed = |row: &exact_core::scene_delta::TextNode| {
             let held = numbers.held(row.id);

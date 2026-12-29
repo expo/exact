@@ -86,6 +86,29 @@ pub(crate) fn resolve_font(
     })
 }
 
+/// Read the calculated `translate`s that this process interned.
+pub(crate) struct Offsets;
+
+impl exact_core_plan::paint::OffsetReader for Offsets {
+    fn read(ids: [u32; 2], viewport: [f32; 2], size: [f32; 2]) -> Option<[f32; 2]> {
+        let axis = |i: usize| {
+            with_entry(ids[i], |entry| {
+                let (root, ops) = entry.ops()?;
+                exact_core_layout::math::eval_offset(ops, [*root; 2], viewport, size)
+            })
+        };
+        Some([axis(0)?[0], axis(1)?[1]])
+    }
+}
+
+/// The operation of a calculated `translate`.
+pub(crate) fn offset(axes: [Dimension; 2]) -> Option<exact_core_plan::paint::PaintOp> {
+    let ids = axes.map(intern);
+    ids.iter()
+        .all(|&id| with_entry(id, |entry| entry.ops().map(drop)).is_some())
+        .then(|| exact_core_plan::paint::PaintOp::translate_math::<Offsets>(ids))
+}
+
 pub fn attach(driver: Box<dyn LayoutDriver>) -> Result<Box<dyn LayoutDriver>, String> {
     exact_core_layout::with_math(driver, resolve_at).and_then(exact_core_layout::with_lines)
 }
