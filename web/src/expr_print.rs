@@ -514,6 +514,7 @@ pub(crate) fn page_read(plan: &Plan, op: Opcode, id: u32) -> Option<String> {
 fn request_scope(plan: &Plan) -> Scope {
     let page = !plan.resource_pages.is_empty();
     Scope {
+        shares_fns: true,
         page,
         turns: page,
         visit: (!plan.visit_inputs.is_empty()).then_some("p0"),
