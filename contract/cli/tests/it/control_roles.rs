@@ -610,6 +610,20 @@ component App:
       section id="favorites" aria-label="Favorites" toolbarPlacement="sidebar-collapsed":
         link "Birds" href="/deck/42"
 "#;
+    for child in [
+        "if true:\n        header:\n          text \"Title\"",
+        r#"row role="toolbar" toolbarPlacement=(true ? "bottom" : ""):
+        button "Add""#,
+    ] {
+        std::fs::write(&path, format!("{sections}      {child}\n")).unwrap();
+        let errors = check("macos").err().expect("unsupported sidebar child");
+        assert!(
+            errors
+                .iter()
+                .any(|e| e.message.contains("supports sections only")),
+            "{errors:?}"
+        );
+    }
     std::fs::write(&path, sections).unwrap();
     let contract::PortCompiled::Ordinary(plan, _) = check("macos").unwrap() else {
         unreachable!()

@@ -6,7 +6,20 @@ routes nav:
     create "/new" modal
   tab review "/review"
 
+type Bars = { isTabBarShowingSections: bool? }
+
 component App:
+  resource bars = exactGeometry("reading-library") as shape Bars
+  derive mode = match bars.isTabBarShowingSections { case some(v) => (v ? "groups" : "flat"), case none => "absent" }
+  state empty = false
+  state hidden = false
+  state locked = false
+  action clear:
+    empty = !empty
+  action hide:
+    hidden = !hidden
+  action lock:
+    locked = !locked
   state extra = false
   state renamed = false
   state actions = 0
@@ -33,18 +46,27 @@ component App:
           column role="tabpanel" id=`panel-${t.name}` position="absolute" inset=0:
             for e in t.stack key=e.id:
               column navigationKey=`${e.id}` position="absolute" inset=0:
-                text e.url
+                text e.url id=`reading-${e.name}`
                 if e.name == "create":
                   text `New Deck ${actions}` testId="count"
                   button "Cancel" press=cancel testId="cancel"
                 if e.name == "deck":
                   button "Insert" press=insert testId="insert"
                   button "Rename" press=rename testId="rename"
-      column toolbarPlacement="sidebar":
+                  button "Back" press=cancel testId="back"
+      text mode testId="mode"
+      button "Clear" press=clear testId="clear"
+      button "Hide" press=hide testId="hide"
+      button "Lock" press=lock testId="lock"
+      button "Open" command="show-modal" commandfor="more" testId="open"
+      dialog id="more" aria-label="More" testId="more" width=200 height=100:
+        button "Close" command="close" commandfor="more" testId="close"
+      column toolbarPlacement="sidebar" display=(hidden ? "none" : "flex"):
         section id="favorites" aria-label="Favorites" toolbarPlacement="sidebar-collapsed":
-          for d in decks key=d.id:
-            link d.name href=path("deck", d.id) testId=`deck-${d.id}`
-          button "New Deck" press=newDeck testId="new"
+          if !empty:
+            for d in decks key=d.id:
+              link d.name aria-label="Open deck" inert=(locked && d.id == "21") href=path("deck", d.id) testId=`deck-${d.id}`
+          button "New Deck" press=newDeck disabled=locked testId="new"
       row role="tablist" toolbarPlacement="sidebar-adaptable":
         button role="tab" aria-controls="panel-library" aria-selected=(nav.tab == "library") press=pick("library"):
           image "symbol:book"

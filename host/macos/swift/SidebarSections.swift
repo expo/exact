@@ -1,5 +1,12 @@
 import AppKit
 
+@MainActor func refreshDialogSections(_ host: SessionView) {
+  guard let sidebar = host.window?.contentViewController as? WindowSidebar,
+    sidebar.hasSections, let scene = host.snapshot
+  else { return }
+  sidebar.sync(scene)
+}
+
 @MainActor final class WindowSidebar: MacTabSidebar {
   private struct Group: Equatable {
     let heading: Tab
@@ -24,6 +31,7 @@ import AppKit
   }
 
   override func updateRows(_ scene: Snapshot, _ bar: UInt32?, _ old: [Tab]) {
+    let blocked = macModalDialog(host) != nil
     var next: [Group] = []
     if let bar, let parent = UInt32(exactly: scene.parent(bar)) {
       func items(_ parent: UInt32, _ flag: UInt32) -> [Tab] {
@@ -32,7 +40,9 @@ import AppKit
             row.bar == bar, row.flags & flag != 0
           else { return nil }
           var item = tab(row, scene)
-          if flag == 256 && !scene.acceptsTarget(id, generation: item.generation) {
+          if blocked || item.inert
+            || (flag == 256 && !scene.acceptsTarget(id, generation: item.generation))
+          {
             item.flags |= 2
           }
           return item
@@ -60,7 +70,9 @@ import AppKit
       return
     }
     let expanded = Dictionary(
-      uniqueKeysWithValues: groups.map { ($0.item, list.isItemExpanded($0.item)) })
+      uniqueKeysWithValues: groups.filter { !$0.links.isEmpty }.map {
+        ($0.item, list.isItemExpanded($0.item))
+      })
     groups = next
     if group(cursor) == nil { cursor = nil }
     restoring = true
@@ -76,9 +88,26 @@ import AppKit
     }
   }
 
+  override func updateAccessibility() {
+    super.updateAccessibility()
+    var row = tabs.count
+    for section in groups {
+      if section.heading.inert { list.inert.insert(row) }
+      row += 1
+      if list.isItemExpanded(section.item) {
+        for link in section.links {
+          if link.inert { list.inert.insert(row) }
+          row += 1
+        }
+      }
+    }
+    list.setAccessibilityElement(list.inert.count < list.numberOfRows)
+  }
+
   private func disclosure(_ note: Notification, expanded: Bool) {
     guard !restoring, let section = group(note.userInfo?["NSObject"]) else { return }
     if let key = preference(section) { UserDefaults.standard.set(expanded, forKey: key) }
+    updateAccessibility()
     selectPublished()
   }
 
@@ -89,7 +118,7 @@ import AppKit
     for section in groups {
       if let link = section.links.first(where: { $0.detail == location }) {
         let row = list.row(forItem: NSNumber(value: link.node))
-        select(row >= 0 ? row : nil)
+        select(row >= 0 ? row : list.row(forItem: section.item))
         return
       }
     }
@@ -134,6 +163,8 @@ import AppKit
         button.bezelStyle = .inline
         button.isEnabled = !action.disabled
         button.setAccessibilityIdentifier(action.identifier)
+        button.setAccessibilityElement(!action.inert)
+        if let spoken = action.spoken { button.setAccessibilityLabel(spoken) }
         cell.stack.addArrangedSubview(button)
       }
       cell.reveal()
@@ -148,6 +179,10 @@ import AppKit
       if child.disabled { label.textColor = .disabledControlTextColor }
       cell.textField = label
       cell.addSubview(label)
+      if let spoken = child.spoken {
+        cell.setAccessibilityLabel(spoken)
+        label.cell?.setAccessibilityElement(false)
+      }
       cell.setAccessibilityIdentifier(child.identifier)
       return cell
     }
@@ -174,11 +209,18 @@ import AppKit
   override func sectionKey(_ event: NSEvent) -> Bool {
     guard hasSections, event.modifierFlags.isDisjoint(with: [.command, .option, .control, .shift])
     else { return false }
+    if macModalDialog(host) != nil { return true }
     let current = cursor.map { list.row(forItem: $0) } ?? list.selectedRow
+    let section = group(list.item(atRow: current))
     switch event.keyCode {
     case 123, 124:
-      if let cursor {
-        if event.keyCode == 123 { list.collapseItem(cursor) } else { list.expandItem(cursor) }
+      if let section {
+        guard !section.heading.disabled else { return true }
+        if event.keyCode == 123 {
+          list.collapseItem(section.item)
+        } else {
+          list.expandItem(section.item)
+        }
       } else if event.keyCode == 123, let item = list.item(atRow: current),
         let parent = group(list.parent(forItem: item))
       {
@@ -190,21 +232,19 @@ import AppKit
       let step = event.keyCode == 125 ? 1 : -1
       var row = current + step
       while row >= 0 && row < list.numberOfRows {
-        if let section = group(list.item(atRow: row)) {
+        if let section = group(list.item(atRow: row)), !section.heading.disabled {
           focus(section.item)
           break
         }
         if let tab = destination(row), !tab.disabled && !tab.inert {
-          focus(nil)
-          press(tab)
+          if press(tab) { focus(nil) }
           break
         }
         row += step
       }
     case 36, 49:
-      guard let section = group(cursor), let action = section.actions.first else { return false }
-      focus(nil)
-      press(action)
+      guard let section else { return false }
+      if !event.isARepeat, let action = section.actions.first, press(action) { focus(nil) }
     default: return false
     }
     return true

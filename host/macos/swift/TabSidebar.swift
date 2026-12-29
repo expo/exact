@@ -113,13 +113,12 @@ class MacTabSidebar: NSSplitViewController, NSOutlineViewDataSource,
     let old = tabs
     tabs = next
     list.setAccessibilityLabel(label)
-    list.inert = IndexSet(next.indices.filter { next[$0].inert })
-    list.setAccessibilityElement(!next.allSatisfy(\.inert))
+    updateRows(snapshot, active, old)
+    updateAccessibility()
     if !list.isAccessibilityElement(), list.window?.firstResponder === list {
       list.window?.makeFirstResponder(nil)
     }
     host.keyViewLoopDirty = true
-    updateRows(snapshot, active, old)
     if old.isEmpty != next.isEmpty {
       showButton(!next.isEmpty)
       if next.isEmpty {
@@ -136,6 +135,11 @@ class MacTabSidebar: NSSplitViewController, NSOutlineViewDataSource,
       }
     }
     selectPublished()
+  }
+
+  func updateAccessibility() {
+    list.inert = IndexSet(tabs.indices.filter { tabs[$0].inert })
+    list.setAccessibilityElement(!tabs.allSatisfy(\.inert))
   }
 
   var hasSections: Bool { false }
@@ -295,9 +299,10 @@ class MacTabSidebar: NSSplitViewController, NSOutlineViewDataSource,
 
   func sectionKey(_ event: NSEvent) -> Bool { false }
 
-  func press(_ tab: Tab) {
-    guard !tab.disabled, host.snapshot?.node(tab.node)?.generation == tab.generation else { return }
-    _ = host.performAccessiblePress(tab.node)
+  @discardableResult func press(_ tab: Tab) -> Bool {
+    guard !tab.disabled, !tab.inert, host.snapshot?.node(tab.node)?.generation == tab.generation
+    else { return false }
+    return host.performAccessiblePress(tab.node)
   }
 
   override func validateUserInterfaceItem(_ item: NSValidatedUserInterfaceItem) -> Bool {
@@ -451,13 +456,13 @@ func macSidebarDivider(_ owner: MacToolbarHost, _ id: NSToolbarItem.Identifier) 
 @inline(__always) private func sampleTabPresentation<T: NSView>(_: T) {}
 
 @MainActor func updateMacSidebar(_ host: SessionView, _ snapshot: Snapshot, _ revision: Revision) {
-  sampleTabPresentation(host)
+  defer { sampleTabPresentation(host) }
   let (bar, label) = (SceneTable.tabbar.rawValue, SceneTable.label.rawValue)
   let isTab = { (id: UInt32) in
     (snapshot.row(id, .tabbaritem) as ExactSceneTabBarItem?) != nil
   }
   guard
-    (!revision.entries.isEmpty
+    (revision.header.tables & (1 << SceneTable.entry.rawValue) != 0
       && (host.window?.contentViewController as? MacTabSidebar)?.hasSections == true)
       || revision.header.whole != 0 || !revision.tab_bars.isEmpty || !revision.tab_bar_items.isEmpty
       || revision.labels.contains(where: { isTab($0.node) })
