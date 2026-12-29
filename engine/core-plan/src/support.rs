@@ -275,10 +275,14 @@ pub(crate) fn lookup_for(
             Some(Column(crate::vocab::PropId::Screencapture as u16, K::Str))
         }
         #[cfg(any(not(exact_core_product), exact_window_requests))]
-        "prop.screenbrightness" if WINDOW_REQUESTS && canvas => Some(Column(
-            crate::vocab::PropId::Screenbrightness as u16,
-            K::Float,
-        )),
+        "prop.screenbrightness"
+            if WINDOW_REQUESTS && (canvas || host == crate::AdmissionHost::UIKit) =>
+        {
+            Some(Column(
+                crate::vocab::PropId::Screenbrightness as u16,
+                K::Float,
+            ))
+        }
         "prop.textAxis" if VERTICAL_INPUT && apple_canvas => Some(Metadata),
         "style.cursor" if appkit => Some(Paint(crate::vocab::StyleId::Cursor as u16)),
         "style.font_smoothing" if appkit => {

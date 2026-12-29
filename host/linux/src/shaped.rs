@@ -504,16 +504,16 @@ impl Measurer {
             (layout.baseline() as f32 / SCALE + (height - h as f32) / 2.).clamp(0., height);
         // Pango can omit the outer letter spacing from the reported width
         // and still count it when deciding where to break the line.
-        if wrap && spacing > 0. && p.line_clamp == 0 {
+        if wrap && spacing > 0. {
             let limit = match layout.width() {
                 -1 => f32::INFINITY,
                 px => px as f32 / SCALE,
             };
             if w < limit {
-                let lines = layout.line_count();
+                let lines = (layout.line_count(), layout.is_ellipsized());
                 layout.set_wrap(pango::WrapMode::WordChar);
                 layout.set_width(units(w));
-                if layout.line_count() > lines {
+                if (layout.line_count(), layout.is_ellipsized()) > lines {
                     w = (w + spacing).min(limit).ceil();
                 }
             }

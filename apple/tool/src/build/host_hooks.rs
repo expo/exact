@@ -380,14 +380,17 @@ func withTabHints(_ host: SessionView, _ scene: Snapshot, _ update: ((UInt32) ->
             out.push_str("extension SearchEvents { @inline(__always) func syncSearchScopes(_: SessionView, _: UISearchBar, _: Snapshot, _: ExactSceneChromeItem?) {} }\n");
         }
         window_hooks::emit_owner_hooks(out, self);
-        out.when(
-            (self.ibex_carrier || self.rust_queries) && !self.app_http,
-            crate::build::APP_HTTP_STUB,
-        );
-        out.when(
-            (self.ibex_carrier || self.rust_queries) && !self.app_socket,
-            crate::build::APP_SOCKET_STUB,
-        );
+        let worker = self.ibex_carrier || self.rust_queries || self.app_code;
+        let queries = self.rust_queries || (self.app_code && !self.ibex_carrier);
+        out.when(worker && !self.app_http, crate::build::APP_HTTP_STUB);
+        out.when(worker && !self.app_socket, crate::build::APP_SOCKET_STUB);
+        if worker {
+            out.push_str(match (self.app_code, self.app_code_loaded) {
+                (true, true) => crate::build::app_code::LOADED,
+                (true, false) => crate::build::app_code::LINKED,
+                (false, _) => crate::build::app_code::NONE,
+            });
+        }
         out.when(
             self.app_http && !self.app_upload,
             crate::build::APP_UPLOAD_STUB,
@@ -411,7 +414,7 @@ func withTabHints(_ host: SessionView, _ scene: Snapshot, _ update: ((UInt32) ->
         );
         crate::build::native_views::calls::pump(
             self.app_modules,
-            (self.ibex_carrier, self.rust_queries),
+            (self.ibex_carrier, queries),
             self.native_views,
             self.hatches,
             out,

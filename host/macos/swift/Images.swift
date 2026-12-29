@@ -757,6 +757,8 @@ final class MacImageLoader {
   }
 }
 
+@inline(__always) private func updateBorrowedPicture<T>(_: T) {}
+
 /// Native macOS layer-backed image view supporting remote HTTP(S), bundled `Resources/assets/`,
 /// SF Symbols (`symbol:sf/<name>`), all 5 `object-fit` modes, tinting, and `RowRecycle`.
 final class SceneImageView: SceneIdentifiedView, MacBorderSurface {
@@ -773,7 +775,8 @@ final class SceneImageView: SceneIdentifiedView, MacBorderSurface {
   private var loadingRaster = false, needsMeasurement = false
   private var source = "", axLabel = ""
   private var kind: UInt32 = 0, fit: UInt32 = 0, imageGeneration: UInt32 = 0
-  private var natural = CGSize.zero
+  private(set) var natural = CGSize.zero
+  var waitsForPicture: Bool { loadingRaster }
   var photoSource: String { source }
   var loadedKind: UInt32 { kind }
   var photoSize: CGSize {
@@ -883,6 +886,7 @@ final class SceneImageView: SceneIdentifiedView, MacBorderSurface {
     (interest, rasterTarget, symbolDrawing, currentImage) = (nil, nil, nil, nil)
     (loadingRaster, needsMeasurement, vectorFit) = (false, false, nil)
     (natural, imageLayer.contents) = (.zero, nil)
+    updateBorrowedPicture(self)
   }
 
   func resetForRecycle(newId: UInt32, bundledSource: @autoclosure () -> String? = nil) {
@@ -999,6 +1003,7 @@ final class SceneImageView: SceneIdentifiedView, MacBorderSurface {
     let finish: (Result<MacLoadedImage, Error>) -> Void = { [weak self] result in
       guard let self, self.incarnation == expected else { return }
       (self.interest, self.loadingRaster) = (nil, false)
+      updateBorrowedPicture(self)
       switch result {
       case .success(let loaded):
         pictureArrived(self)
@@ -1177,6 +1182,7 @@ final class SceneImageView: SceneIdentifiedView, MacBorderSurface {
     }
     if rasterTarget != nil && bounds.width > 0 && bounds.height > 0 { sizeRaster(bounds.size) }
     applyImageLayer()
+    updateBorrowedPicture(self)
   }
 
   func applyBoxChrome(_ paint: ExactScenePaint?, dark: Bool) {

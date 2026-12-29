@@ -163,6 +163,7 @@ storage = ["reads", "display/web-writes", "display/saved-state"]
 # What an app hands to the rest of the computer (LLP 1271.005 D3).
 outside = ["dep:exact-fs", "dep:tempfile", "windows/System", "windows/Storage_Streams", "windows/Win32_System_WinRT", "shell", "text-export", "display/web-links", "windows-sys/Win32_System_Registry", "windows-sys/Win32_UI_Shell"]
 artwork = ["web-pictures", "system-codecs", "display/artwork", "dep:exact-vector", "dep:exact-windows-raster", "exact-core-link/desktop"]
+dialog-blur = ["shell", "appearance", "dep:image", "windows-sys/Win32_System_Power", "windows-sys/Win32_System_SystemServices"]
 # Text scale, high contrast and the window's state (LLP 1271.005 D4).
 appearance = ["system-theme", "display/contrast", "windows-sys/Win32_UI_Accessibility"]
 # An app that goes on while its window is hidden (LLP 1271.005 D6).
@@ -398,6 +399,7 @@ windows-sys = { version = "0.61", features = [
 ] }
 
 [dev-dependencies]
+windows-sys = { version = "0.61", features = ["Win32_System_Power", "Win32_System_SystemServices", "Win32_UI_WindowsAndMessaging"] }
 display = { package = "exact-linux", path = "../linux", features = ["bitmap-wrap"] }
 exact-schema = { path = "../../kernel/schema" }
 png = "0.18"

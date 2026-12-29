@@ -140,6 +140,7 @@ fn seeded_high_contrast_keeps_the_default_dimming_behind_a_dialog() {
         r#"component App:
   view:
     column:
+      view width=200 height=80 box-sizing="border-box" border-width=16 border-style="solid" border-color="black"
       button "Plain" commandfor="plain" command="show-modal" testId="plain"
       button "Edit" commandfor="edit" command="show-modal" testId="edit"
       dialog id="plain" aria-label="Plain":
@@ -156,6 +157,15 @@ fn seeded_high_contrast_keeps_the_default_dimming_behind_a_dialog() {
     display.host.set_contrast(Some(SYSTEM));
     show(&mut display);
     let dimmed = pixel(&display, 390, 390);
+    // Windows maps the border to the text colour and the page to the window colour.
+    let edge = |d: &Display<Standard>| [199, 200].map(|x| pixel(d, x, 40));
+    let edit_edge = edge(&display);
+    assert_ne!(edit_edge[0], edit_edge[1]);
+    display
+        .dispatch(Input::EffectsChanged, |_, _| {
+            panic!("high contrast skips blur")
+        })
+        .unwrap();
     send(
         &mut display,
         Input::Stroke("Escape", Held::default(), false),
@@ -164,6 +174,7 @@ fn seeded_high_contrast_keeps_the_default_dimming_behind_a_dialog() {
     assert_ne!(pixel(&display, 390, 390), dimmed);
     click(&mut display, "plain");
     assert_eq!(pixel(&display, 390, 390), dimmed);
+    assert_eq!(edge(&display), edit_edge);
 }
 
 /// The picture itself stays as it is, and each tint shows as text of its colour does.

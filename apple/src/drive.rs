@@ -32,6 +32,9 @@ pub fn parse_fixture_rows(text: &str) -> Result<Vec<exact_loader::faults::Row>, 
 impl<E: Engine> SessionState<E> {
     #[doc(hidden)]
     pub fn drive(&mut self, step: &Value) -> Result<Value, String> {
+        if step["outstanding"] == true {
+            return Ok(json!({"requests": self.engine()?.loader.outstanding()}));
+        }
         if step["inspect"] == true {
             return Ok(json!({"url": self.engine()?.url(), "turns": self.engine()?.turns(0)}));
         }
@@ -45,6 +48,9 @@ impl<E: Engine> SessionState<E> {
                     else {
                         return Err("source lookup returned no files; rebuild the engine".into());
                     };
+                    if step["full"] == true {
+                        return Ok(json!({"file": files[site.source.file as usize], "site": site}));
+                    }
                     Ok(
                         json!({"file": files[site.source.file as usize], "start": site.source.start, "end": site.source.end}),
                     )

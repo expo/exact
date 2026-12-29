@@ -64,7 +64,7 @@ private struct PushLocation: Equatable {
   }
   var presented = screen.presentedViewController
   while let controller = presented {
-    guard let group = view.modals.group(of: controller), !controller.isBeingDismissed else {
+    guard let group = pushModalGroup(view, controller), !controller.isBeingDismissed else {
       return false
     }
     presented = controller.presentedViewController

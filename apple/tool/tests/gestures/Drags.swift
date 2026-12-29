@@ -1071,6 +1071,21 @@ final class Observe: XCTestCase {
     XCTAssertEqual(editor.value as? String, value)
   }
 
+  func testListMenu() {
+    let app = XCUIApplication(bundleIdentifier: "PRODUCT_IDENTIFIER")
+    app.launch()
+    defer { app.terminate() }
+    for (row, keys) in [("D", "D"), ("B", "A,B,C")] {
+      let target = app.descendants(matching: .any)[row].firstMatch
+      XCTAssertTrue(target.waitForExistence(timeout: 5))
+      target.press(forDuration: 1)
+      let archive = app.buttons["Archive"]
+      XCTAssertTrue(archive.waitForExistence(timeout: 4))
+      archive.tap()
+      XCTAssertTrue(app.staticTexts["Archived [\(keys)]"].waitForExistence(timeout: 4))
+    }
+  }
+
   func testOneKey() {
     let app = XCUIApplication(bundleIdentifier: "PRODUCT_IDENTIFIER")
     app.launch()

@@ -157,6 +157,9 @@ pub trait Native {
         false
     }
 
+    /// Filter the finished page before the dialog's tint. The radius is in layout pixels.
+    fn blur_backdrop(&mut self, _frame: &mut Frame, _radius: f32) {}
+
     /// The host lays the colour of a dialog's `::backdrop` over the page, so the frame has none.
     fn veils(&self) -> bool {
         false
