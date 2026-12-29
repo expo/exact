@@ -286,7 +286,7 @@ pub(crate) const APPLE_ONLY: &[AppleOnly] = &[
         hosts: PAGES,
         used: |plan| plan.component_def_timers.iter().any(|row| plan.visit_timers(row.def)),
         site: |sites| sites.page_task,
-        message: "cannot run a task in a component on a page. Move the task and the state that it uses to the root component, and take them with `inject`",
+        message: "cannot run a task in a component on a route screen. Move the task and the state that it uses to the root component, `provide` them there and take them with `inject` (`contract vocab task`)",
     },
 ];
 

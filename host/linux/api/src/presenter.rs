@@ -461,6 +461,8 @@ impl Provider {
             Self::TimedCommands => Self::TimedFacts,
             #[cfg(feature = "script")]
             Self::ScriptHttp => Self::Script,
+            #[cfg(feature = "picture-cache")]
+            Self::CachedReads => Self::Reads,
             Self::Transfer => Self::Commands,
             Self::DataTransfer(window) => window.identity().0.presenter(false).base(),
             Self::MotionWindow(window) => window.identity().0.base(),
@@ -624,6 +626,8 @@ impl Provider {
             Self::Plain => "plain-v2",
             Self::Commands => "commands-v8",
             Self::Local => "local-v1",
+            #[cfg(feature = "picture-cache")]
+            Self::CachedReads => "picture-cache-v1",
             Self::Reads => "reads-v1",
             Self::Sends => "sends-v1",
             Self::LocalCommands => "local-commands-v5",
@@ -687,6 +691,8 @@ impl Provider {
             Self::Plain => "exact-linux-desktop",
             Self::Commands => "exact-linux-commands",
             Self::Local => "exact-linux-local",
+            #[cfg(feature = "picture-cache")]
+            Self::CachedReads => "exact-linux-picture-cache",
             Self::Reads => "exact-linux-reads",
             Self::Sends => "exact-linux-sends",
             Self::LocalCommands => "exact-linux-local-commands",
@@ -819,7 +825,12 @@ impl App {
         {
             select(Provider::Sends, DataWindow::Sends)
         } else {
-            select(Provider::Reads, DataWindow::Reads)
+            let reads = select(Provider::Reads, DataWindow::Reads);
+            #[cfg(feature = "picture-cache")]
+            if self.images.cache.is_some() && reads == Provider::Reads {
+                return Provider::CachedReads;
+            }
+            reads
         }
     }
 }

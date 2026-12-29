@@ -588,7 +588,7 @@ fn check_node_features(
         errors.push(error);
     }
     errors.extend(value_refusals(plan, target, map));
-    errors.extend(group_drop_refusals(plan, target, map));
+    errors.extend(reorder_refusals(plan, target, map));
     errors.extend(status_place_refusals(plan, target, map));
     errors.extend(drag_refusals(plan, target, map));
     if target != "macos" {
@@ -698,20 +698,35 @@ fn route_result_refusal(
     }.into())
 }
 
-/// Only the lists of iOS and macOS lift their selected rows together.
-fn group_drop_refusals(plan: &Plan, target: &str, map: Option<&SourceMap>) -> Vec<CompileError> {
+/// Only iOS and macOS move clips in a strip or lift selected rows together.
+pub(crate) fn reorder_refusals(
+    plan: &Plan,
+    target: &str,
+    map: Option<&SourceMap>,
+) -> Vec<CompileError> {
     let refusal = |(index, node): (usize, exact_plan::NodesRow)| {
         let drops = |id: &_| plan.handler(*id).event == exact_plan::EventKind::Reorderdrop;
         let id = node.handlers.iter().find(drops)?;
-        if !exact_core_plan::lists::drops_several(plan, &node) {
+        let list = NodesId(index as u32);
+        let site = exact_core_plan::AdmissionSite::Handler(list, id);
+        let source = map.and_then(|m| m.admission_source(plan, site));
+        let span = source.map_or(Span::default(), |(_, span)| span);
+        use exact_core_plan::{node_bindings, BindingKey};
+        if exact_core_plan::lists::enabled(plan, list)
+            && node_bindings(plan, &node)
+                .any(|b| b.is_style(StyleId::Display) && b.direct_text(plan) == Some("flex"))
+        {
+            return Some(
+                contract_lower::strip_reorder_refusal(&format!("`{target}`"), span).into(),
+            );
+        }
+        if target == "preview" || !exact_core_plan::lists::drops_several(plan, &node) {
             return None;
         }
         let name = plan.str(plan.action(plan.handler(id).action).name);
-        let site = exact_core_plan::AdmissionSite::Handler(NodesId(index as u32), id);
-        let source = map.and_then(|m| m.admission_source(plan, site));
         let refusal = contract_lower::LowerError {
             id: "lower-handler-type",
-            span: source.map_or(Span::default(), |(_, span)| span),
+            span,
             message: format!("`{target}` moves one row at a time, so `reorderdrop={name}` cannot take `string[]`. Take the key of the row, `action {name}(key: string, before: string?)`, or target iOS or macOS."),
         };
         Some(refusal.into())

@@ -1095,6 +1095,7 @@ struct HistoryPop {
             gesture_hooks::emit_face(out, self.transform);
             out.push_str("  @MainActor func syncReorderScene() { GestureSessionHost.forHost(self).syncReorder(in: self) }\n");
             methods! { out, "@inline(__always) ";
+                self.owner.list_strip, "reorderStrips() -> Bool" => "true", "false";
                 self.window_host, "reorderView(_ layer: CALayer?) -> UIView" => "modals.reorderView(layer) ?? self", "self";
                 self.appearance, "reorderPaintLayer(_ id: UInt32) -> CALayer?" => self.paint_layer(), "nil";
             }

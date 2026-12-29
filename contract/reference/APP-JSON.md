@@ -655,7 +655,10 @@ and phone-only grants in a separate module. In shared components, test
 The [pulse sample](../../apple/tool/tests/fixtures/watch-pulse/) uses simulated readings.
 It reads the initial value once, subscribes to a `latest-value` stream and starts a
 call from a button. The stream keeps its last sample in memory while the app sleeps.
-It sends nothing to the phone. For a HealthKit provider, declare `requires device.health-read`
+It sends nothing to the phone. To [show live heart rate on both screens](../../modules/AUTHORING.md#show-apple-watch-heart-rate-on-iphone),
+install `watch-workout` and `watch-pulse` and leave out `watch.sync`.
+
+For a HealthKit provider, declare `requires device.health-read`
 and include that grant in `grants` with `apple.permissions.NSHealthShareUsageDescription`.
 Writing workouts also needs `device.health-write` and `NSHealthUpdateUsageDescription`.
 For a workout that continues in the background, add `requires device.workout-processing`

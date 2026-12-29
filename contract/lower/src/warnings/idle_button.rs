@@ -11,8 +11,8 @@ use std::collections::BTreeSet;
 
 /// What lets a button act without a handler. A tab shows the panel of its `aria-controls`, a
 /// member of a composite widget follows the widget's keys, and the page's own JavaScript can
-/// listen to a button with an `id` or a `data-` attribute.
-const ACTS: [&str; 10] = [
+/// listen to a button with an `id` or a `data-` attribute. A grip is dragged, not pressed.
+const ACTS: [&str; 13] = [
     "id",
     "role",
     "aria-controls",
@@ -23,6 +23,9 @@ const ACTS: [&str; 10] = [
     "-exact-menu",
     "app-region",
     "hatch",
+    "reorderFor",
+    "heightDragFor",
+    "transformDragFor",
 ];
 
 pub(super) fn check(nodes: &[Node], seen: &mut BTreeSet<Span>, out: &mut Vec<LowerError>) {

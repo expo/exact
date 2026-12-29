@@ -224,7 +224,7 @@ pub fn documents(
             &refuse,
         )?;
         if setting(plan, &node, PropId::NativeViewProps).is_some() {
-            if host != "macOS" {
+            if !matches!(host, "macOS" | "iOS") {
                 return Err(refuse(FETCH));
             }
             if illustration(plan, &node).is_none() || sandbox != Some("") || messages || closes {
