@@ -17,6 +17,7 @@ pub(crate) struct Defects {
     /// It leaves the created nodes' side rows out of its revision and the kept tables.
     pub drop_fresh_side: bool,
     /// It keeps the snap rows of every other node, whatever changed.
+    #[cfg(exact_native)]
     pub stand: bool,
 }
 
@@ -588,7 +589,7 @@ impl<const SELECT: u32> Sites<SELECT> {
         rows: &exact_scene::Sides,
         removals: &[exact_scene::Removal],
     ) -> bool {
-        #[cfg(test)]
+        #[cfg(all(test, exact_native))]
         if self.defects.stand {
             return true;
         }

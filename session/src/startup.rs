@@ -182,11 +182,12 @@ pub(super) fn start_chosen(
         let carriers = carrying.into();
         let plan = prepare(app.expect("app session"), data, mode, &carriers, suite)?;
         let case = case
-            .map(|(case, lines)| case.prepare(&plan, lines))
+            .map(|(case, lines)| case.prepare(&plan, lines, mode.platform()))
             .transpose()?;
         let build = suite.map(|s| s.build.clone()).unwrap_or_default();
         Ok(move |mut begun: Begun, ready| {
             begun.test_faults = case.as_ref().map(|test| test.faults.clone());
+            begun.test_window = case.as_ref().and_then(|test| test.settings.clone());
             begun.compile_mode = mode;
             let launch = case
                 .as_ref()

@@ -61,6 +61,22 @@ Put an `Info.plist` key that a native SDK asks for in `host.macos.infoPlist`, as
 }
 ```
 
+### Ignore the click that activates the window
+
+By default, a click on an enabled button in an inactive window activates the window and presses the button. To only activate the window, set `-exact-accepts-first-click=false` on the button. A click in the active window still presses it.
+
+```contract
+component App:
+  state count = 0
+  action grade:
+    count = count + 1
+  view:
+    button "Good" press=grade -exact-accepts-first-click=false
+```
+
+- Put the button in the window's content. Native toolbar and alert buttons refuse the attribute.
+- `exact check` refuses the attribute for any other host, whether you name it (as in `exact check ios`) or configure it under `host` in `app.json`. In an app that also ships there, put the Mac button under `if page.platform == "macos":`, with `page` from `exactPage()`, or in a [component file for macOS](../contract.md#use-another-file-on-one-platform).
+
 ### What a relaunch opens
 
 A relaunch opens the main window and no other. It does so whether or not **Close windows when quitting an application** is on in System Settings.
@@ -1162,7 +1178,9 @@ Return `false` on `.cancel`. If the destination is missing or the write fails, t
 
 ## Preview a document
 
-On macOS, Space in a list can open [Quick Look](https://developer.apple.com/documentation/quicklookui/qlpreviewpanel), with the preview following the selection. On iOS, a button can show the selected document. A module of your app keeps the files and Contract passes their IDs.
+For files under `app:/`, call [`showFile("app:/data/plan.pdf", title="Plan")`](../../../@main/modules/BUILTINS.md#show-a-file) in a standalone app with `"fs.read app:/data"` in the `grants` of `app.json`. Quick Look sends the arrow keys to the control that had focus. Call `showFile` for the next row to replace the document and title without moving the window. Space and Escape close it and return focus to the control.
+
+If Swift keeps the files, Space in a list can open [Quick Look](https://developer.apple.com/documentation/quicklookui/qlpreviewpanel), with the preview following the selection. On iOS, a button can show the selected document. A module of your app keeps the files and Contract passes their IDs.
 
 ```json app.json
 {

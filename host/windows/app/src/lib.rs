@@ -51,7 +51,7 @@ pub fn request(mut args: impl Iterator<Item = OsString>) -> Result<Asked, String
 }
 
 /// Everything this program keeps for an app is under one folder.
-#[cfg(any(windows, feature = "script"))]
+#[cfg(any(windows, feature = "standard"))]
 pub(crate) fn folder(app: &App) -> Result<PathBuf, String> {
     let data = std::env::var_os("LOCALAPPDATA").ok_or("LOCALAPPDATA is not set")?;
     let data = PathBuf::from(data);
@@ -207,6 +207,14 @@ impl Sources for Standard {
     const FORMS: bool = true;
     #[cfg(feature = "standard")]
     const OUTSIDE: bool = true;
+    #[cfg(feature = "standard")]
+    const FILE_VIEWER: bool = true;
+    #[cfg(feature = "standard")]
+    fn preview_files(&self) -> Option<(PathBuf, String)> {
+        let app = self.app.as_ref()?;
+        let grants: Vec<_> = app.preview_reads().collect();
+        Some((folder(app).ok()?, grants.join("\n")))
+    }
     #[cfg(feature = "standard")]
     const TEXT_EXPORT: bool = true;
 

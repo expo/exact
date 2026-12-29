@@ -333,7 +333,12 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
         .filter(|node| {
             node.bindings.iter().any(|id| {
                 photos.contains(&id)
-                    && crate::style::moves_by_percent(p, id.0 as usize, &p.binding(id), false)
+                    && crate::open_lengths::moves_by_percent(
+                        p,
+                        id.0 as usize,
+                        &p.binding(id),
+                        false,
+                    )
             })
         })
         .flat_map(|node| node.bindings.iter())
@@ -396,7 +401,7 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
             }
         } else if b.style_id().and_then(slop_edge).is_some() && !carries(p, &b) {
             record(Gap::HitSlop, site);
-        } else if crate::style::invalid_initial_colour(p, &b) {
+        } else if crate::open_colours::invalid_initial_colour(p, &b) {
             record(Gap::InitialColour, site);
         }
     }

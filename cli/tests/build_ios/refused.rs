@@ -76,7 +76,7 @@ fn seeded_background_modes_without_host_code_are_refused_at_their_lines() {
     for (finding, (line, mode, repair)) in refused.iter().zip([
         (4, "fetch", "background_tasks"),
         (5, "voip", "device.calls"),
-        (6, "remote-notification", "Only audio works"),
+        (6, "remote-notification", "notifications.push"),
     ]) {
         let range = finding.range.as_ref().unwrap();
         assert_eq!((range.file.as_str(), range.line), ("app.json", line));

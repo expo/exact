@@ -1,0 +1,17 @@
+prepare = "bun install --frozen-lockfile"
+tool_build = "cargo build --locked -p exact-cli --bin exact"
+check = "CHROME_NO_SANDBOX=1 bun test --timeout 120000 web/tests/rust-module-browser.test.mjs web/tests/rust-upload-browser.test.mjs"
+
+builds = "Build the publisher before Chromium opens the Rust module and upload fixtures."
+exclusive = ["build-directory", "browser", "bun-install"]
+
+gate = false
+package = "exact-static-web"
+paths = ["web", "cli", "data/seam", "logic/abi", "js/ts-build", "modules/schema", "rust-toolchain.toml", "tools/browser", "package.json", "bun.lock"]
+requires = [
+    "command -v bun",
+    "rustup target list --installed | grep -qx wasm32-unknown-unknown",
+    'root="${EXACT_TS_TOOLS_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/exact/ts-tools/esbuild-0.28.2-tsc-7.0.2}"; test -x "$root/bin/esbuild" && { test -x "$root/lib/tsc" || test -x "$root/bin/tsc"; }',
+]
+
+reason = "Check module calls, worker failures, offline use and uploads from a picked file in Chromium."

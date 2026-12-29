@@ -42,8 +42,14 @@ pub(super) fn stage(
             };
             body.push_str(&format!("                out.{method}(result.{key})\n"));
         }
+        // The session saves the window's `restore` values for this subject (`local_calls.rs`).
+        let subject = if name == "exactAccount" && plan.has_restoration_state() {
+            "                out.text(result.subject)\n"
+        } else {
+            ""
+        };
         branches.push_str(&format!(
-            "            \"{name}\" -> out.record({}) {{\n{body}            }}\n",
+            "            \"{name}\" -> {{\n{subject}                out.record({}) {{\n{body}                }}\n            }}\n",
             fields.len
         ));
     }

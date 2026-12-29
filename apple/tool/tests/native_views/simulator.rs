@@ -955,3 +955,14 @@ fn dictionary_is_a_child_of_each_sheet() -> exact_apple_tool::Result<()> {
     assert_eq!(log?, format!("book\n{cycle}tree\n{cycle}"));
     Ok(())
 }
+
+#[test]
+#[ignore = "presses Contract buttons in a SwiftUI card on an owned simulator"]
+fn native_slot_card() -> exact_apple_tool::Result<()> {
+    check_native_fixture(
+        "d2-native-children",
+        "native_views/slots/app.contract",
+        "testSlotCard",
+        include_str!("SlotCard.swift"),
+    )
+}

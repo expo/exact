@@ -227,9 +227,15 @@ pub(crate) fn action_call(
             }
         }
 
-        // Use first occurrence order so the same pattern shares one body. No other
-        // generated name is a dollar and a digit, and a name this short rarely
-        // costs a handler without a twin any bytes.
+        // Values saved for deferred writes are also named $0, $1 and so on. A parameter
+        // takes a name that no scope of the action declares and that the action does not
+        // read from outside, so nothing can replace or hide an address.
+        let taken = |name: &str| {
+            scope.symbol_names().any(|declared| declared == name)
+                || scope.root_unresolved_references().contains_key(name)
+        };
+        // Use first occurrence order so the same pattern shares one body. A name this
+        // short rarely costs a handler without a twin any bytes.
         sites.sort_unstable();
         let mut args = params.clone();
         let mut slots = BTreeMap::new();
@@ -242,7 +248,10 @@ pub(crate) fn action_call(
             }
             let at = slots.len();
             let name = slots.entry(value).or_insert_with(|| {
-                let name = format!("${at}");
+                let mut name = format!("${at}");
+                while taken(&name) {
+                    name.insert(0, '$');
+                }
                 params.push(name.clone());
                 args.push(value.to_owned());
                 name
