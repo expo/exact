@@ -827,6 +827,9 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                 {
                     Some("handlers.contextmenu-conditional")
                 }
+                E::Hover if host != AppKit && p.hover_pointer(p.handler(id)) => {
+                    Some("handlers.hover-pointer")
+                }
                 E::Hover
                     if !matches!(host, UIKit | AppKit | AdmissionHost::Gtk)
                         && p.takes_record(core::iter::once(p.handler(id)), 1, |_| true) =>

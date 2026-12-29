@@ -9,15 +9,19 @@ use std::collections::BTreeMap;
 #[cfg(exact_event_streams)]
 use std::collections::VecDeque;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    Module,
+    AccountRead,
+    AccountChange,
+}
+
 #[derive(Default)]
 pub(crate) struct LocalCalls {
     serial: u64,
     activation: Activation,
-    active: BTreeMap<u64, Capability>,
+    active: BTreeMap<u64, (Capability, Kind)>,
     sequences: BTreeMap<u64, u64>,
-    account_change: Option<u64>,
-    #[cfg(any(exact_event_streams, exact_restoration_state, not(exact_core_product)))]
-    account_reads: Vec<u64>,
     /// What the streams brought while the account is being read.
     #[cfg(exact_event_streams)]
     pub(crate) heard: VecDeque<crate::streams::Heard>,
@@ -119,7 +123,12 @@ impl LocalCalls {
             frame.extend_from_slice(s.as_bytes());
         }
         frame.extend_from_slice(args);
-        self.active.insert(id, cap);
+        let kind = match (package, name) {
+            ("exact/account", "exactAccount") => Kind::AccountRead,
+            ("exact/account", _) => Kind::AccountChange,
+            _ => Kind::Module,
+        };
+        self.active.insert(id, (cap, kind));
         self.pending.push((id, frame));
         id
     }
@@ -208,30 +217,13 @@ impl Session {
                     0
                 };
                 if exact_plan::is_account_source(&call.source) {
-                    let id = self.local_calls.issue(
+                    self.local_calls.issue(
                         call.capability,
                         "exact/account",
                         &call.source,
                         &call.args,
                         activated,
                     );
-                    if call.source != "exactAccount" {
-                        self.local_calls.account_change = Some(id);
-                    }
-                    #[cfg(any(
-                        exact_event_streams,
-                        exact_restoration_state,
-                        not(exact_core_product)
-                    ))]
-                    if call.source == "exactAccount" {
-                        let LocalCalls {
-                            account_reads,
-                            active,
-                            ..
-                        } = &mut self.local_calls;
-                        account_reads.retain(|id| active.contains_key(id));
-                        account_reads.push(id);
-                    }
                     continue;
                 }
                 if let Some(row) = plan.module_named(&call.source) {
@@ -318,11 +310,11 @@ impl Session {
     #[cfg(any(exact_restoration_state, not(exact_core_product)))]
     fn name_window_account<'a>(
         &mut self,
-        id: u64,
+        kind: Kind,
         bytes: Result<Vec<u8>, Option<&'a str>>,
     ) -> Result<Vec<u8>, Option<&'a str>> {
         let restores = self.engine.plan().has_restoration_state();
-        if !restores || !self.local_calls.account_reads.contains(&id) {
+        if !restores || kind != Kind::AccountRead {
             return bytes;
         }
         let answer = bytes.and_then(|bytes| subject_first(&bytes).ok_or(None));
@@ -335,10 +327,9 @@ impl Session {
     /// Whether the app still shows the account from before a sign-in or a sign-out.
     #[cfg(exact_event_streams)]
     pub(crate) fn reads_account(&self) -> bool {
-        let calls = &self.local_calls;
-        (calls.account_reads.iter())
-            .filter_map(|id| calls.active.get(id))
-            .any(|cap| self.engine.check_reply_admitted(cap).is_ok())
+        self.local_calls.active.values().any(|(cap, kind)| {
+            *kind == Kind::AccountRead && self.engine.check_reply_admitted(cap).is_ok()
+        })
     }
 
     /// The nearest mount around a press that its own turn left in place. That turn can
@@ -358,7 +349,7 @@ impl Session {
         self.engine.sync_auth_fence();
         let calls = &mut self.local_calls;
         let mut bytes = Vec::new();
-        calls.active.retain(|&id, cap| {
+        calls.active.retain(|&id, (cap, _)| {
             if self.engine.check_reply_admitted(cap).is_ok() {
                 return true;
             }
@@ -410,7 +401,7 @@ impl Session {
         now_ms: u64,
     ) -> Option<Verdict> {
         self.engine.sync_auth_fence();
-        let cap = self.local_calls.active.get(&id)?;
+        let (cap, _) = self.local_calls.active.get(&id)?;
         let previous = self.local_calls.sequences.get_mut(&id)?;
         if previous.checked_add(1)? != sequence {
             return None;
@@ -440,7 +431,7 @@ impl Session {
         bytes: Result<Vec<u8>, Option<&str>>,
         now_ms: u64,
     ) -> bool {
-        let Some(cap) = self.local_calls.active.remove(&id) else {
+        let Some((cap, kind)) = self.local_calls.active.remove(&id) else {
             return false;
         };
         self.local_calls.sequences.remove(&id);
@@ -455,7 +446,7 @@ impl Session {
             return verdict == Verdict::Accepted;
         }
         #[cfg(any(exact_restoration_state, not(exact_core_product)))]
-        let bytes = self.name_window_account(id, bytes);
+        let bytes = self.name_window_account(kind, bytes);
         let result = bytes.map_err(failed);
         #[cfg(all(exact_app_http, feature = "ibex-carrier"))]
         if self.complete_app_http(id, &result) {
@@ -478,9 +469,14 @@ impl Session {
         };
         #[cfg(not(feature = "ibex-carrier"))]
         let reply = Reply::Called(result);
+        // Each reply can start a request in its own `then` action, even when
+        // another sign-in or sign-out is already waiting.
+        let changed = kind == Kind::AccountChange;
+        if changed && self.engine.account_seal().is_some() {
+            self.engine.enable_accounts();
+        }
         let verdict = self.engine.deliver(&cap, reply);
-        if self.local_calls.account_change == Some(id) {
-            self.local_calls.account_change = None;
+        if changed {
             let _ = self.engine.refresh_terminal_sources(&["exactAccount"]);
         }
         self.pump_loader(now_ms);

@@ -250,7 +250,7 @@ Use this path for resource queries in an app without a collection or signed upda
 
 On iOS, macOS and Android, a resource or mutation can also call [a local module](../../@main/modules/AUTHORING.md). For example, run `exact module new meter`, add `use read from "local/meter"` above `type Article`, and add `mutation answer as shape string` inside `App`. Replace the reader’s `next` action to ask the module for a reading and Rust for the next page.
 
-```contract
+```text
   action next:
     send answer = read()
     page = page + 1

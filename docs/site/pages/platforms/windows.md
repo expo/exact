@@ -234,6 +234,21 @@ The icon is the button's first `image` or `svg`. A `symbol:` image takes the col
 
 While the app has an icon, closing the window hides it, without `keepRunning`. Opening the app again brings its window forward. Windows may keep a new icon behind the arrow of the notification area, and only the person can move it out.
 
+To add **Start at login**, run `exact module install login-item`. Import
+`loginItem`, `LoginItem` and `setLoginItem` from `"@exact/login-item"`. Read
+`resource login = loginItem() as shape LoginItem` and bind the menu row's
+`aria-checked` to `login.enabled` once `current(login)` is true. From the
+row's press action, send `setLoginItem(enabled=!login.enabled)`.
+
+Windows starts the registered executable with its tray window hidden.
+Wait for `current(login)` and check `!login.launchedAtLogin` before starting
+work such as a screen capture. Changing the setting leaves the launch reason
+alone. Opening an already running app brings its window forward.
+
+The setting tracks registration for this user and executable. Turn it off
+before moving the executable. Windows can also block a registered app in
+**Settings → Apps → Startup**. Call `openLoginItemSettings()` to open that page.
+
 ## Hear a shortcut in any program
 
 A shortcut in `aria-keyshortcuts` works while the app's window has the focus. The `global-shortcuts` module hears one while the person works in another program. Install it from the app's folder:
@@ -346,6 +361,28 @@ component App:
 `captureScreens()` answers after it has saved a PNG for each display, and the overlay opens then. `left`, `top`, `width` and `height` are pixels of the display, also in the snapshot around all of them. A display to the left of or above the primary one has negative values. `scale` is the display's scale in Windows, such as 1.5, and the primary display comes first.
 
 The overlay uses one scale for all displays. Divide the snapshot width in pixels by the window width in layout units to get that scale. DirectWrite uses whole layout cells for hit testing. The `pointerdown`, `pointermove`, `pointerup` and `press` events report fractional offsets. Finish a drag with the offsets from `pointerup` because the pointer can travel beyond the last move. The bitmap renderer scales coordinates by the displayed frame size. Multiply each offset by the scale and round to the nearest pixel before adding the display origin. At 150% scale, offsets of 0 and ⅔ in the same layout cell identify pixels 0 and 1.
+
+### Save an existing screenshot
+
+To save an existing PNG without opening a picker, run `exact module install screenshots`. In `app.json`, give the app permission to read the source and create files in Screenshots. For this example, set `"grants": ["fs.read app:/data/shot.png", "fs.write screenshots:/"]`. Write `fs.write screenshots:/` exactly as shown, with one space. The file must already exist in the app’s data folder.
+
+```contract
+use saveScreenshot from "local/screenshots"
+
+component App:
+  mutation result as shape string
+  action save:
+    send result = saveScreenshot(path="app:/data/shot.png", destination="screenshots:/Shot.png")
+  view:
+    column:
+      button "Save" press=save disabled=pending(result)
+      if failed(result):
+        text "Save failed"
+      else:
+        text (result ?? "")
+```
+
+Windows supplies the current Screenshots folder on each save, including when it points to OneDrive. Give `destination` a single file name after `screenshots:/`. The result is `"saved"` for a new file or `"exists"` if the name was taken. The first file stays intact. Other errors fail the mutation.
 
 ### Mark a region
 

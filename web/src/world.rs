@@ -49,6 +49,8 @@ pub(crate) struct Worlds {
     colours: BTreeMap<usize, (String, Sides)>,
     /// Whether a canvas is drawn from a worker of the page's origin.
     workers: bool,
+    /// Whether a game compiles its sound mixer on the page.
+    mixer: bool,
 }
 
 impl Worlds {
@@ -143,6 +145,7 @@ impl Worlds {
                 }
                 plan.facts.worlds.names.insert(name.clone());
                 plan.facts.worlds.workers |= bundle.delivery.worker;
+                plan.facts.worlds.mixer |= bundle.delivery.mixer;
                 plan.facts
                     .worlds
                     .bundles
@@ -180,6 +183,11 @@ impl Worlds {
 
     pub(crate) fn has_workers(&self) -> bool {
         self.workers
+    }
+
+    /// Whether the page compiles a game's mixer, so that its policy must admit Wasm.
+    pub(crate) fn links_wasm(&self) -> bool {
+        self.mixer
     }
 
     pub(crate) fn has_live_values(&self) -> bool {
