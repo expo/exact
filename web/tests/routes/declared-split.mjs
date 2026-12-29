@@ -778,6 +778,7 @@ export function declaredSplitTests({ test, afterAll }) {
     await page.mouse.move(x + 8, y + height / 2);
     await page.mouse.down();
     await page.mouse.move(x + 120, y + height / 2);
+    await level.focus();
     assert.notEqual(await level.inputValue(), '0');
     await page.getByRole('button', { name: 'Two', exact: true }).evaluate(node => node.click());
     await frames(page);
