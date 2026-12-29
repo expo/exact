@@ -33,6 +33,37 @@ extension UniformPages {
   }
 }
 
+extension UniformPages {
+  /// An app in the background [may not use the GPU](https://developer.apple.com/documentation/metal/gpu_devices_and_work_submission/preparing_your_metal_app_to_run_in_the_background),
+  /// and the less memory it holds, the longer iOS keeps it.
+  func watch() {
+    let center = NotificationCenter.default
+    center.addObserver(
+      self, selector: #selector(sceneLeft), name: UIScene.didEnterBackgroundNotification,
+      object: nil)
+    center.addObserver(
+      self, selector: #selector(sceneReturns), name: UIScene.willEnterForegroundNotification,
+      object: nil)
+  }
+
+  @objc private func sceneLeft(_ change: Notification) {
+    guard let scene = change.object as? UIScene, scene === host?.window?.windowScene
+    else { return }
+    leave(with: scene)
+    // iOS takes its picture for the app switcher first, and would then suspend the app.
+    let app = UIApplication.shared
+    let time = app.beginBackgroundTask(withName: "Give back the page's memory")
+    DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
+      self?.hide()
+      app.endBackgroundTask(time)
+    }
+  }
+
+  @objc private func sceneReturns(_ change: Notification) {
+    if let scene = change.object as? UIScene { comeBack(with: scene) }
+  }
+}
+
 @MainActor func uniformIsOpen(_ host: SessionView) -> Bool { host.session != nil }
 
 @MainActor func uniformDrawings(_ host: SessionView) -> Data {
