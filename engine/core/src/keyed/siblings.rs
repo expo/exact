@@ -631,14 +631,7 @@ impl Replaced {
             let skip = before - consumed;
             if !part.reuse {
                 let first = dropped.len();
-                // Walk dense spans once. Seek sparse edits without walking a long unchanged gap.
-                if skip <= part.old_rows {
-                    dropped.extend(order.by_ref().skip(skip).take(part.old_rows));
-                } else {
-                    for at in before..before + part.old_rows {
-                        dropped.push(current.order().select_logical(at as u32)?);
-                    }
-                }
+                dropped.extend(order.by_ref().skip(skip).take(part.old_rows));
                 if part.below().is_empty() && previous.has_fields() {
                     self.fields.extend_from_slice(&dropped[first..]);
                 }

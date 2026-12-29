@@ -373,9 +373,10 @@ remain in order, including repeated keys. Delete an old tail or insert a
 new one at the sites’ absolute positions. Only changed and inserted
 rows need owned fields. Appending or trimming a sibling copies the
 retained child’s label zero times
-(`a_fresh_child_only_copies_its_label_into_the_scene`). To read a span
-of old slots, walk the order if the gap is no longer than the span.
-Otherwise look up the positions directly.
+(`a_fresh_child_only_copies_its_label_into_the_scene`). Read the old slots of each
+span in one walk. Across an unchanged gap, the order cursor skips
+whole subtrees by logical count, including rows of zero width
+(`skipping_a_subtree_counts_hidden_rows_and_keeps_the_remaining_length`).
 
 The collection directory groups sixteen consecutive parent slots so
 nearby parents share one directory entry. A group holds its first
