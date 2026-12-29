@@ -57,7 +57,9 @@ use leaf::CoreLeaf;
 use leaf::{auto_ratio, field_padding};
 pub use leaf::{with_text_fit, with_typography};
 pub use math::{with_lines, with_math, MathResolver};
-use modal::{refused, viewport_style};
+use modal::refused;
+#[cfg(exact_native_slots)]
+use modal::viewport_style;
 use state::{FlushMarks, PublishedDelta, RootMeta};
 pub use terminal::driver_terminal;
 use text_edit::{DriverText, TextEdit};
