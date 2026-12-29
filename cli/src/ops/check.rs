@@ -12,10 +12,10 @@ use std::path::Path;
 use super::check_admit::{self as admit, rel_display};
 #[path = "check_overlays.rs"]
 pub(super) mod overlays;
-#[path = "check_stdin.rs"]
 mod report;
 use report::check_report;
 
+#[path = "check_stdin.rs"]
 mod stdin;
 #[path = "check_widgets.rs"]
 mod widgets;
