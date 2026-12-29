@@ -280,24 +280,34 @@ fn only_hatches_handled_on_ios_require_a_native_host() {
     let root = app.path();
     fs::write(
         root.join("app.contract"),
-        "component App:\n  view:\n    column hatch=\"swatch\":\n      text \"Hi\"\n",
+        "component App:\n  view:\n    column hatch=\"swatch\" data-color=\"red\":\n      text \"Hi\"\n",
     )
     .unwrap();
+    for platform in ["android", "linux", "windows", "web"] {
+        fs::create_dir_all(root.join("modules").join(platform)).unwrap();
+    }
     for (hatches, native) in [
-        (serde_json::json!({"swatch":["android"]}), false),
         (serde_json::json!({"swatch":["ios"]}), true),
         (serde_json::json!({"swatch":["android","ios"]}), true),
         (serde_json::json!(["swatch"]), true),
+        (serde_json::json!({"swatch":["android"]}), false),
     ] {
         let meta = serde_json::json!({
             "app": {"id":"org.example.swatch","name":"Swatch"},
             "hatches": hatches,
+            "data": ["color"],
         });
         fs::write(root.join("app.json"), meta.to_string()).unwrap();
         for sdk in [SdkTarget::Device, SdkTarget::Simulator] {
             let plan = classify_template(root, sdk, &HostPackManifest::default_for(sdk));
             assert_eq!(plan.stampable, !native, "{sdk:?} {meta} {plan:?}");
             assert!(!plan.module_link);
+            assert_eq!(
+                plan.native_reasons
+                    .iter()
+                    .any(|r| r.key.as_deref() == Some("/data")),
+                native
+            );
             assert_eq!(
                 plan.native_reasons
                     .iter()
@@ -310,6 +320,13 @@ fn only_hatches_handled_on_ios_require_a_native_host() {
             );
         }
     }
+    fs::create_dir(root.join("modules/apple")).unwrap();
+    let sdk = SdkTarget::Simulator;
+    let plan = classify_template(root, sdk, &HostPackManifest::default_for(sdk));
+    assert!(plan
+        .native_reasons
+        .iter()
+        .any(|r| r.kind == "native_module_dir"));
 }
 
 #[test]
