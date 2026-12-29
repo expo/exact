@@ -36,8 +36,8 @@ export function talk() {
 export function amount() { return "" + socket.bufferedAmount; }
 export function close() {
   const refused = [() => socket.close(1001), () => socket.close(3000, "x".repeat(124))].map(caught);
-  socket.close(3001, "bye");
-  socket.close();
+  socket.close("3001", "bye");
+  socket.close("1000");
   socket.send("late");
   return refused.join() + socket.readyState;
 }

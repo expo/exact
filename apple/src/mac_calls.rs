@@ -266,6 +266,8 @@ impl Worker {
                     let Some(request) = request else {
                         break;
                     };
+                    #[cfg(feature = "data-actor")]
+                    let mut wake_empty = true;
                     let answers = match request {
                         #[cfg(all(feature = "ibex-carrier", any(exact_app_http, test)))]
                         Request::Configure(sender) => {
@@ -285,14 +287,23 @@ impl Worker {
                             jobs.actor.fetched(reply, lease, cap, &jobs.dispatch)
                         }
                         #[cfg(feature = "data-actor")]
-                        Request::Timer => jobs.actor.timer(&jobs.dispatch),
+                        Request::Timer => {
+                            let (answers, dispatched) = jobs.actor.timer(&jobs.dispatch);
+                            wake_empty = dispatched;
+                            answers
+                        }
                         #[cfg(all(feature = "data-actor", any(exact_app_socket, test)))]
                         Request::Sockets(transport) => {
                             jobs.actor.sockets.transport = Some(transport);
                             continue;
                         }
                         #[cfg(feature = "data-actor")]
-                        Request::Socket(id, event) => jobs.actor.socket(id, event, &jobs.dispatch),
+                        Request::Socket(id, event) => {
+                            let (answers, dispatched) =
+                                jobs.actor.socket(id, event, &jobs.dispatch);
+                            wake_empty = dispatched;
+                            answers
+                        }
                         #[cfg(feature = "data-actor")]
                         Request::Reset(scope) => jobs.actor.reset(scope),
                         #[cfg(feature = "data-actor")]
@@ -331,6 +342,10 @@ impl Worker {
                             continue;
                         }
                     };
+                    #[cfg(feature = "data-actor")]
+                    if answers.is_empty() && !wake_empty {
+                        continue;
+                    }
                     if !answers.is_empty() && send.send(answers).is_err() {
                         break;
                     }

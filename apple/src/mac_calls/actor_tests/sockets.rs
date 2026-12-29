@@ -7,13 +7,14 @@ const LIMIT: Duration = Duration::from_secs(10);
 
 /// The actor echoes each message, and `count` returns how many events it heard.
 const APP: &str = r#"
-let events = 0;
+let events = 0, retained;
 const ask = (name, ...args) => __exact_turn_host("@actor." + name, ...args);
 const run = (id, data, kind) => {
   events++;
   if (kind !== "close") ask("send", id, kind + " " + data);
 };
 export function count(input) {
+  if (input === "fill") retained = new ArrayBuffer(62 * 1024 * 1024);
   if (input === "open") ask("open", "wss://a.example.test/NAME", "v2,v1", run);
   if (input === "close") ask("close", 1, 3001, "bye");
   return events;
@@ -88,14 +89,14 @@ struct Window {
     worker: Worker,
     batch: Batch,
     name: &'static str,
-    _woken: mpsc::Receiver<bool>,
+    woken: mpsc::Receiver<bool>,
 }
 
 impl Window {
     fn new(name: &'static str, linked: bool) -> Self {
         let grants = ["net.websocket wss://a.example.test".to_owned()];
         let code = compile_module("app.ts", &APP.replace("NAME", name)).unwrap();
-        let (wake, _woken) = signal();
+        let (wake, woken) = signal();
         let mut worker = Worker::start(
             BootBytes::from(plan().as_slice()),
             code.with_fetch_grants(&grants).bytes,
@@ -114,7 +115,7 @@ impl Window {
             worker,
             batch,
             name,
-            _woken,
+            woken,
         }
     }
 
@@ -167,6 +168,30 @@ fn a_worker_gives_each_socket_event_a_turn() {
     server.hear(4, 3001, "bye");
     assert_eq!(server.command(), "free");
     assert_eq!(window.count("read"), 4.);
+    drop(window.worker);
+    // Only the three calls had answers. Neither events nor send receipts wake the UI.
+    for _ in 0..3 {
+        assert!(!window.woken.recv_timeout(LIMIT).unwrap());
+    }
+    assert_eq!(
+        window.woken.recv_timeout(LIMIT),
+        Err(mpsc::RecvTimeoutError::Disconnected)
+    );
+}
+
+#[test]
+fn a_message_that_will_not_fit_ends_the_reads() {
+    let window = Window::new("full", true);
+    let server = window.connect();
+    server.hear(0, 0, "v1");
+    assert_eq!(server.command(), "send open v1");
+    assert_eq!(window.count("fill"), 1.);
+    server.hear(2, 0, &"a".repeat(1 << 20));
+    assert_eq!(server.command(), "close 1009 ");
+    server.hear(1, 0, "late");
+    server.hear(4, 1009, "");
+    assert_eq!(server.command(), "free");
+    assert_eq!(window.count("read"), 3.);
 }
 
 #[test]

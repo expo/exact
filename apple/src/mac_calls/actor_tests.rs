@@ -774,7 +774,7 @@ fn seeded_data_actor_http_settles_callers_when_a_reset_precedes_the_request() {
         .calls
         .insert(ticket.id, (ticket, cap.clone(), "count".into()));
     h.scope.invalidate();
-    let answers = actor.drain(token, cap.clone(), &lease, &h.jobs.dispatch);
+    let (answers, _) = actor.drain(token, cap.clone(), &lease, &h.jobs.dispatch);
     let [(answered, Reply::Called(Err(error)))] = answers.as_slice() else {
         panic!("the caller still waits: {answers:?}")
     };
@@ -806,7 +806,11 @@ fn seeded_data_actor_http_reset_cancels_the_active_task_and_blocks_redirects() {
 
 const TIMERS: &str = r#"
 let n = 0, id;
-const run = () => { if (++n < 4) return; __exact_turn_host("@actor.clear", id); };
+const run = () => {
+  if (++n < 4) return;
+  __exact_turn_host("@actor.clear", id);
+  __exact_turn_host("local/probe#wait", "{}");
+};
 export function count(input) {
   if (input === "set") id = __exact_turn_host("@actor.set", 5, true, run);
   return n;
@@ -837,11 +841,18 @@ fn a_waiting_worker_runs_the_timers_of_its_actor() {
         worker.replies.recv_timeout(limit).unwrap().remove(0).1
     };
     assert_eq!(ask("set"), value(0.));
-    // One wake for the call and one for each turn of the timer, which clears itself.
-    for _ in 0..5 {
+    // Only the last turn dispatches work to the UI.
+    worker.nested.recv_timeout(limit).unwrap();
+    assert_eq!(ask("read"), value(4.));
+    drop(worker);
+    // Two calls and one dispatch.
+    for _ in 0..3 {
         assert!(!woken.recv_timeout(limit).unwrap());
     }
-    assert_eq!(ask("read"), value(4.));
+    assert_eq!(
+        woken.recv_timeout(limit),
+        Err(mpsc::RecvTimeoutError::Disconnected)
+    );
 }
 
 mod sockets;

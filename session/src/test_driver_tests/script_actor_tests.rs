@@ -792,7 +792,9 @@ function join() {
   socket.onmessage = ({ data }) => { log += data + ";"; };
   socket.onclose = ({ code }) => {
     log += code + ";";
-    if (code !== 1000) setTimeout(join, 1000 * 2 ** tries++);
+    if (code === 4000) {
+      if (tries++ < 1000) join();
+    } else if (code !== 1000) setTimeout(join, 1000 * 2 ** tries++);
   };
   return "joined";
 }
@@ -893,5 +895,8 @@ test "a client that never waits":
     let last = r#"but the last one was {"type":"hello","n":1}"#;
     assert!(failures[1].contains(last), "{failures:?}");
     assert!(failures[1].contains("expected 3 messages"), "{failures:?}");
-    assert_eq!(failures[2], "", "a delay lets the clock move");
+    assert!(
+        failures[2].contains("opened more than 1000 WebSockets without the clock moving"),
+        "{failures:?}"
+    );
 }

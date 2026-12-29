@@ -216,12 +216,12 @@ impl Actor {
                     .insert(ticket.id, (ticket, cap.clone(), call.source));
             }
             Err(error) => {
-                let mut answers = self.drain(token, cap.clone(), lease, dispatch);
+                let mut answers = self.drain(token, cap.clone(), lease, dispatch).0;
                 answers.push((cap, Reply::Called(Err(error.to_call_failure(&call.source)))));
                 return answers;
             }
         }
-        self.drain(token, cap, lease, dispatch)
+        self.drain(token, cap, lease, dispatch).0
     }
 
     /// The next request, or a timer that is due while none waits.
@@ -235,11 +235,16 @@ impl Actor {
         }
     }
 
-    pub fn timer(&mut self, dispatch: &Sender<Dispatch>) -> Answers {
+    pub fn timer(&mut self, dispatch: &Sender<Dispatch>) -> (Answers, bool) {
         self.turn(dispatch, IbexActorRuntime::run_timer)
     }
 
-    pub fn socket(&mut self, id: u64, event: SocketEvent, dispatch: &Sender<Dispatch>) -> Answers {
+    pub fn socket(
+        &mut self,
+        id: u64,
+        event: SocketEvent,
+        dispatch: &Sender<Dispatch>,
+    ) -> (Answers, bool) {
         #[cfg(any(exact_app_socket, test))]
         let read = matches!(event, SocketEvent::Message(_));
         #[cfg(any(exact_app_socket, test))]
@@ -259,14 +264,14 @@ impl Actor {
         &mut self,
         dispatch: &Sender<Dispatch>,
         run: impl FnOnce(&mut IbexActorRuntime) -> Option<ActorInstance>,
-    ) -> Answers {
+    ) -> (Answers, bool) {
         let Some((cap, lease)) = self.caller.clone().filter(|(_, lease)| lease.current()) else {
             self.vm.retire();
-            return self.answers();
+            return (self.answers(), false);
         };
         match run(&mut self.vm) {
             Some(token) => self.drain(token, cap, &lease, dispatch),
-            None => vec![],
+            None => (vec![], false),
         }
     }
 
@@ -287,7 +292,7 @@ impl Actor {
             ))
         });
         self.vm.complete_reply(&op, reply);
-        self.drain(token, cap, &lease, dispatch)
+        self.drain(token, cap, &lease, dispatch).0
     }
 
     pub(super) fn drain(
@@ -296,7 +301,8 @@ impl Actor {
         cap: Ticket,
         lease: &Lease,
         dispatch: &Sender<Dispatch>,
-    ) -> Answers {
+    ) -> (Answers, bool) {
+        let mut dispatched = false;
         for (op, request) in self.vm.take_requests() {
             if dispatch
                 .send(Dispatch {
@@ -309,6 +315,7 @@ impl Actor {
                 self.vm.retire();
                 break;
             }
+            dispatched = true;
         }
         #[cfg(any(exact_app_http, test))]
         while let Some(fetch) = self.vm.take_fetch() {
@@ -319,7 +326,7 @@ impl Actor {
         if self.vm.instance() != token {
             self.scope.invalidate();
         }
-        self.answers()
+        (self.answers(), dispatched)
     }
 
     pub fn answers(&mut self) -> Answers {
@@ -403,6 +410,6 @@ impl Actor {
         }
         let token = self.vm.instance();
         self.vm.complete_fetch(reply);
-        self.drain(token, cap, &lease, dispatch)
+        self.drain(token, cap, &lease, dispatch).0
     }
 }

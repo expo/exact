@@ -52,14 +52,18 @@ unsafe extern "C" fn event(out: *const c_void, kind: u8, code: u16, data: *const
     let _ = requests.send(Request::Socket(*id, event));
 }
 
-struct Socket(*mut c_void, Control);
+struct Socket {
+    handle: *mut c_void,
+    control: Control,
+    closing: bool,
+}
 
 // The handle takes commands from any thread.
 unsafe impl Send for Socket {}
 
 impl Socket {
     fn control(&self, kind: u8, code: u16, bytes: &[u8]) {
-        unsafe { (self.1)(self.0, kind, code, bytes.as_ptr(), bytes.len()) }
+        unsafe { (self.control)(self.handle, kind, code, bytes.as_ptr(), bytes.len()) }
     }
 }
 
@@ -85,16 +89,24 @@ impl Sockets {
             let head = [&[url.clone()], &protocols[..]].concat().join("\n");
             let out: *mut Context = Box::into_raw(Box::new((id, requests.clone())));
             let handle = unsafe { (to.open)(head.as_ptr(), head.len(), out.cast(), event) };
-            self.open.insert(id, Socket(handle, to.control));
+            self.open.insert(
+                id,
+                Socket {
+                    handle,
+                    control: to.control,
+                    closing: false,
+                },
+            );
             return true;
         }
-        if let Some(socket) = self.open.get(&id) {
+        if let Some(socket) = self.open.get_mut(&id).filter(|s| !s.closing) {
             match request {
                 SocketRequest::Send(SocketMessage::Text(text)) => {
                     socket.control(0, 0, text.as_bytes())
                 }
                 SocketRequest::Send(SocketMessage::Binary(bytes)) => socket.control(1, 0, bytes),
                 SocketRequest::Close { code, reason } => {
+                    socket.closing = true;
                     socket.control(3, *code, reason.as_bytes())
                 }
                 SocketRequest::Open { .. } => {}
@@ -105,7 +117,7 @@ impl Sockets {
 
     /// The actor is done with a message, so the host can hold another.
     pub fn read(&self, id: u64) {
-        if let Some(socket) = self.open.get(&id) {
+        if let Some(socket) = self.open.get(&id).filter(|s| !s.closing) {
             socket.control(2, 0, &[]);
         }
     }

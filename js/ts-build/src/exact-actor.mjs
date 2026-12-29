@@ -98,6 +98,7 @@ class Socket extends EventTarget {
   }
 
   close(code = 1000, reason = "") {
+    code = Number(code)
     if (code !== 1000 && !(code >= 3000 && code <= 4999)) {
       throw new DOMException("A WebSocket closes with 1000 or a code from 3000 to 4999", "InvalidAccessError")
     }
