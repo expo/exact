@@ -5,7 +5,7 @@ use exact_session::test_driver::{NativeAnswers, SuitePlan};
 use exact_session::Issued;
 use exact_session_verify::{verify_with_native, NativeModel};
 
-fn desk_app() -> (tempfile::TempDir, AppBuilder) {
+pub(super) fn desk_app() -> (tempfile::TempDir, AppBuilder) {
     fn build(_: TypeScriptInput) -> Result<Vec<u8>, String> {
         use exact_js_ibex_compile::{compile_bundle, BundleInput};
         let script = r#"import { fetch } from "exact:http";

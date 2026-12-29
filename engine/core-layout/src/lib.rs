@@ -66,6 +66,8 @@ use modal::refused;
 #[cfg(exact_native_slots)]
 use modal::viewport_style;
 use state::{FlushMarks, PublishedDelta, RootMeta};
+#[cfg(test)]
+use styled::style_candidate;
 use styled::KEPT_STYLES;
 pub use terminal::driver_terminal;
 use text_edit::{DriverText, TextEdit};

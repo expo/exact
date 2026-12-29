@@ -4,7 +4,7 @@ use super::*;
 pub(super) const KEPT_STYLES: usize = 8;
 const TURN_STYLES: usize = 48;
 
-fn style_candidate(old: &ComputedStyle, new: &ComputedStyle) -> bool {
+pub(super) fn style_candidate(old: &ComputedStyle, new: &ComputedStyle) -> bool {
     old.width == new.width && (new.position != 2 || old.insets[0] == new.insets[0])
 }
 
@@ -102,7 +102,7 @@ impl CoreLayoutDriver {
         Ok(true)
     }
 
-    fn styled_cached(
+    pub(super) fn styled_cached(
         &mut self,
         kind: LayoutKind,
         style: &ComputedStyle,
