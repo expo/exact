@@ -577,16 +577,12 @@ fn define(plan: &Plan, root: u32) -> Result<(), String> {
             });
         let mut body = crate::expr::lower(plan, d.body, &declared)?;
         let thunk = crate::expr::capture_thunk(plan, d);
-        let trivial_tx = !plan.facts.development
+        // A literal has no input that could change it. Development still counts its evaluation.
+        let literal = !plan.facts.development
             && !d.unsettled
-            && !thunk
             && instructions(plan.code(d.body))
                 .map(Result::unwrap)
-                .all(|i| {
-                    use Opcode::*;
-                    literal_op(i.op) && !matches!(i.op, List | Record)
-                        || matches!(i.op, LoadItem | LoadIndex | Field)
-                });
+                .all(|i| literal_op(i.op) && !matches!(i.op, Opcode::List | Opcode::Record));
         let frames = d.owner.is_some() && needs_frames(plan, d.body);
         let params = optional(frames, || {
             crate::shapes::environment(plan, &declared).join(",")
@@ -597,7 +593,6 @@ fn define(plan: &Plan, root: u32) -> Result<(), String> {
         // A row projection and its negation each depend on just one value.
         let mut ops = instructions(plan.code(d.body)).map(Result::unwrap);
         let direct = joined
-            && !trivial_tx
             && !thunk
             && ops.next().is_some_and(|op| match op.op {
                 Opcode::LoadItem | Opcode::LoadIndex => true,
@@ -610,7 +605,6 @@ fn define(plan: &Plan, root: u32) -> Result<(), String> {
             && ops.all(|op| matches!(op.op, Opcode::Field | Opcode::Not | Opcode::Return));
         let scalar = joined
             && !thunk
-            && !trivial_tx
             && !plan.facts.development
             && !plan.facts.test_hooks
             && matches!(
@@ -618,7 +612,7 @@ fn define(plan: &Plan, root: u32) -> Result<(), String> {
                 TypeKind::Bool | TypeKind::String | TypeKind::Number
             )
             && (direct || row_scalar(plan, d.body, &mut 64));
-        if trivial_tx || scalar {
+        if literal || scalar {
             if scalar {
                 finite_writes::finish_derive(plan, id, &mut body, true);
             }
