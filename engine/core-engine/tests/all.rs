@@ -29,5 +29,6 @@ mod scroll_speed_1250;
 mod shared_settings;
 mod surface_messages;
 mod targets;
+mod translate_math;
 mod wave2_image_sizes;
 mod window_close;

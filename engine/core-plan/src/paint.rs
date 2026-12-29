@@ -62,6 +62,8 @@ pub enum PaintValue {
     /// The least radius of a corner that follows the box around.
     Concentric(u32),
     Display(DisplayRadius),
+    /// The calculations of x and y, one-based in the product's math table.
+    Math([u32; 2]),
 }
 
 /// A product needs just the matrix. The Linux player reads the original list as well.
@@ -186,6 +188,8 @@ mod concentric;
 mod display;
 pub use concentric::{Concentric, Corners, Declared, Following};
 pub use display::DisplayRadius;
+mod offset;
+pub use offset::{Calculation, Offset, OffsetReader};
 #[path = "gradients.rs"]
 mod gradients;
 #[cfg(any(
@@ -248,6 +252,9 @@ pub struct PaintInputs<'a> {
     pub translate: Option<[f32; 2]>,
     pub translate_percent: Option<[f32; 2]>,
     pub translate_z: Option<f32>,
+    /// The calculation that gives `translate`, if any.
+    #[cfg(exact_translate_math)]
+    pub offset: Option<Offset>,
     pub scale: Option<[f32; 2]>,
     pub rotation: Option<Rotation>,
     /// An authored none cancels playback without discarding the latest pose.
@@ -489,7 +496,7 @@ impl Op {
                 };
                 let value = match op.value {
                     V::None | V::Current => [0; 2],
-                    V::Pair(pair) | V::Accent(pair) => pair,
+                    V::Pair(pair) | V::Accent(pair) | V::Math(pair) => pair,
                     V::Rotation([x, y, z], degrees) => {
                         detail = [z, degrees];
                         [x, y]
