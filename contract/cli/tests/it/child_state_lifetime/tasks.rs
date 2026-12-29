@@ -92,7 +92,9 @@ component Clock(onTick: action):
             .err()
             .expect("the timer cannot reach count in the outer arm");
         assert_eq!(err.id, "syntax-child-request-state", "{err}");
-        assert!(err.message.contains("`count`"), "{err}");
+        for part in ["`count`", "Declare the task in the component", "`key=`"] {
+            assert!(err.message.contains(part), "{part}: {err}");
+        }
     }
     let valid = src
         .replace("if true:\n        Outer()", "Outer()")
@@ -100,6 +102,39 @@ component Clock(onTick: action):
     let mut r = boot(&valid);
     r.advance_timed(1_000.0);
     assert_eq!(text(&r, "count"), "1");
+}
+
+#[test]
+fn a_task_beside_an_arms_state_keeps_it_or_starts_over_with_a_key() {
+    let src = r#"component App:
+  state open = true
+  action toggle:
+    open = !open
+  view:
+    column:
+      if open:
+        Outer()
+component Outer:
+  state count = 0
+  action bump:
+    count = count + 1
+  task refresh mount:
+    every(1000, bump)
+  view:
+    text(count.toString(), testId="count")
+"#;
+    let keyed = src.replace("Outer()\n", "Outer() key=\"outer\"\n");
+    for (src, reopened, later) in [(src, "2", "3"), (&keyed, "0", "1")] {
+        let mut r = boot(src);
+        r.advance_timed(2_000.0);
+        assert_eq!(text(&r, "count"), "2");
+        r.act("toggle", vec![]).unwrap();
+        r.advance_timed(5_000.0);
+        r.act("toggle", vec![]).unwrap();
+        assert_eq!(text(&r, "count"), reopened);
+        r.advance_timed(6_000.0);
+        assert_eq!(text(&r, "count"), later);
+    }
 }
 
 #[test]

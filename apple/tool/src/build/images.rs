@@ -147,18 +147,23 @@ pub(super) fn uses_edges(plan: &exact_plan::Plan) -> bool {
 }
 
 impl swift_hooks::SwiftHooks {
-    pub(super) fn needs_app_files(&self, audio: bool) -> bool {
+    pub(super) fn needs_app_files(&self, config: &CoreArchivePlan) -> bool {
         self.images
             || self.video
             || self.canvas_capture
-            || audio
+            || config.playback.audio
+            || config.uikit.show_file
             || self.app_upload
             || self.app_download
             || self.drag_files
     }
 
-    pub(super) fn attach_image_sources(&self, sources: &mut Vec<PathBuf>, audio: bool) {
-        sources.swift(self.needs_app_files(audio), "image-pipeline/ExactAppFiles");
+    pub(super) fn attach_image_sources(
+        &self,
+        sources: &mut Vec<PathBuf>,
+        config: &CoreArchivePlan,
+    ) {
+        sources.swift(self.needs_app_files(config), "image-pipeline/ExactAppFiles");
         if !self.images {
             return;
         }
@@ -178,6 +183,12 @@ impl swift_hooks::SwiftHooks {
         header: &mut String,
         registry: &mut String,
     ) -> Result<()> {
+        if self.image_fade {
+            emit_image_fade(self.image_companion, header, registry);
+        }
+        if self.image_events.any() {
+            *registry += load_size_swift(config.load_sizes);
+        }
         if account_images {
             *header += "bool exact_account_view_image_sizes(void *, const ExactSceneNaturalImageSize *, size_t, const uint8_t *, size_t);\n";
             *registry += core_product::CORE_IMAGE_SHIMS;
@@ -205,6 +216,7 @@ impl swift_hooks::SwiftHooks {
 
     pub(super) fn select_image_readers(&mut self, plan: &exact_plan::Plan, reloadable: bool) {
         self.image_data = self.images && (reloadable || uses_image_data(plan));
+        self.image_fade = self.images && (reloadable || exact_core_plan::image_fade(plan));
         self.image_cache_only =
             self.images && (reloadable || contract::cache_only_image(plan).is_some());
         self.image_edges = self.images && (reloadable || uses_edges(plan));
@@ -264,12 +276,36 @@ impl ImageEvents {
         self.load || self.error
     }
 
-    pub(super) fn emit(self, out: &mut String) {
+    pub fn emit(self, out: &mut String) {
         crate::swift_sources! {out;
             self.any() => [IMAGE_LOAD_HOOKS];
             self.load => [IMAGE_LOADED];
             self.error => [IMAGE_FAILED];
         }
+    }
+}
+
+/// Only a plan that reads the size stores it while a result waits for its turn.
+pub fn load_size_swift(enabled: bool) -> &'static str {
+    if enabled {
+        r#"struct ImageLoadResult {
+  let event: SceneNativeEvent
+  let size: CGSize?
+  init(_ event: SceneNativeEvent, _ size: CGSize?) {
+    self.event = event
+    self.size = size
+  }
+  var value: String { size.map { "\($0.width),\($0.height)" } ?? "" }
+}
+"#
+    } else {
+        r#"typealias ImageLoadResult = SceneNativeEvent
+extension SceneNativeEvent {
+  init(_ event: SceneNativeEvent, _: CGSize?) { self = event }
+  var event: SceneNativeEvent { self }
+  var value: String { "" }
+}
+"#
     }
 }
 
@@ -285,10 +321,10 @@ const IMAGE_LOAD_HOOKS: &str = "\
 @MainActor @inline(__always) func closeImageLoadHost(_ view: SessionView) { ImageLoadHost.detach(from: view) }
 ";
 const IMAGE_LOADED: &str = "\
-@MainActor @inline(__always) func notifyImageLoadedHook(_ view: SessionView, _ id: UInt32, _ generation: UInt32, _ kind: UInt32, _ source: String, _ imageView: UIView?) { ImageLoadHost.notify(view, id: id, generation: generation, kind: kind, source: source, view: imageView, event: .load) }
+@MainActor @inline(__always) func notifyImageLoadedHook(_ view: SessionView, _ id: UInt32, _ generation: UInt32, _ kind: UInt32, _ source: String, _ imageView: UIView?, _ size: CGSize) { ImageLoadHost.notify(view, id: id, generation: generation, kind: kind, source: source, view: imageView, result: ImageLoadResult(.load, size)) }
 ";
 const IMAGE_FAILED: &str = "\
-@MainActor @inline(__always) func notifyImageFailedHook(_ view: SessionView, _ id: UInt32, _ generation: UInt32, _ kind: UInt32, _ source: String, _ imageView: UIView?) { ImageLoadHost.notify(view, id: id, generation: generation, kind: kind, source: source, view: imageView, event: .imageerror) }
+@MainActor @inline(__always) func notifyImageFailedHook(_ view: SessionView, _ id: UInt32, _ generation: UInt32, _ kind: UInt32, _ source: String, _ imageView: UIView?) { ImageLoadHost.notify(view, id: id, generation: generation, kind: kind, source: source, view: imageView, result: ImageLoadResult(.imageerror, nil)) }
 ";
 
 pub(super) fn refresh_assets(
@@ -306,7 +342,7 @@ pub(super) fn refresh_assets(
     if copy && app_dir.join("assets").is_dir() {
         copy_assets(&app_dir.join("assets"), &assets)?;
         contract::Manifest::read(app_dir)?.omit_assets(app_dir, "ios", bundle, plan)?;
-        exact_apple_stamp::stamp::bake_svg_images(bundle, map)
+        exact_apple_stamp::stamp::bake_svg_images(bundle, plan, map)
             .map_err(|e| Failure::check(e.to_string()))?;
     }
     Ok(())
@@ -406,6 +442,38 @@ pub(super) fn declared(manifest: &contract::Manifest) -> bool {
 
 pub(super) fn copy_assets(from: &Path, to: &Path) -> Result<()> {
     resident::copy_dir(from, to, false)
+}
+
+/// The table number depends on the other sparse rows in this archive.
+pub fn emit_image_fade(companion: bool, header: &mut String, swift: &mut String) {
+    let prefix = if companion { "exact_images" } else { "exact" };
+    *header += &format!(
+        "typedef struct {{ uint32_t node; float fade; uint32_t offset, count; }} ExactImageStandIn;\n\
+         const ExactImageStandIn *{prefix}_revision_image_stand_ins(const void *, size_t *);\n\
+         const uint8_t *{prefix}_snapshot_image_stand_in(const void *, uint32_t, float *, size_t *);\n"
+    );
+    *swift += &format!(
+        r#"
+func withImageArrivals(_ nodes: [UInt32], _ revision: Revision) -> [UInt32] {{
+  var count = 0
+  let rows = {prefix}_revision_image_stand_ins(revision.raw, &count)
+  if count == 0 {{ return nodes }}
+  return nodes + UnsafeBufferPointer(start: rows, count: count).lazy.map(\.node)
+}}
+
+func imageStandIn(_ scene: Snapshot, _ id: UInt32) -> (String, Float) {{
+  var fade: Float = 0
+  let name = stringBytes {{ {prefix}_snapshot_image_stand_in(scene.raw, id, &fade, $0) }}
+  return (name, fade)
+}}
+
+@MainActor func prepareImageArrival(_ view: SceneImageView, _ scene: Snapshot, _ id: UInt32, _ source: String, _ kind: UInt32) {{
+  let (name, fade) = imageStandIn(scene, id)
+  view.prepareArrival(source, kind, name, fade)
+}}
+"#
+    );
+    *swift += include_str!("../../../image-pipeline/ImageArrival.swift");
 }
 
 #[cfg(test)]

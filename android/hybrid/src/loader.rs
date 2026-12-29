@@ -33,8 +33,11 @@ impl Session {
         #[cfg(any(exact_collection, not(any(target_os = "android", exact_core_product))))]
         self.engine.settle();
         let end = self.engine.next_turn_index();
-        #[cfg(exact_android_diagnostics)]
+        #[cfg(any(test, exact_android_diagnostics))]
         for index in std::mem::replace(&mut self.next_report, end)..end {
+            if self.error.is_empty() {
+                self.error = turn_refusal(&self.engine, index).unwrap_or_default();
+            }
             log_warning(turn_warning(&self.engine, index));
             log_warning(self.engine.next_limit());
         }

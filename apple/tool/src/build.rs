@@ -75,9 +75,9 @@ fn build_at(
         .transpose()
         .map_err(|error| Failure::check(error.message))?;
     let launch_link = launch_link(&manifest.json)?;
-    let (app_worlds, contact_surfaces) = world::checked_contacts(app_dir, &manifest.json)
+    let (mut app_worlds, contact_surfaces) = world::checked_contacts(app_dir, &manifest.json)
         .map_err(|finding| Failure::Admission(vec![finding]))?;
-    let default_world = app_worlds.keys().next().map_or("world", String::as_str);
+    let mut given = GivenToSurfaces::default();
     let Options {
         simulator,
         development,
@@ -110,7 +110,8 @@ fn build_at(
             shared_host,
             resident,
             selected_canvas,
-            app_worlds: &app_worlds,
+            app_worlds: &mut app_worlds,
+            given: &mut given,
         },
     )?;
     let manifest = compiled
@@ -124,11 +125,17 @@ fn build_at(
     }
     // Account apps dispatch through the door. Their view is never a Session pointer.
     // A shared host links both before it has seen an app's code.
-    let live = own.module_host || resident.is_some_and(|(_, _, recipe)| recipe.live);
+    let resident_live = resident.is_some_and(|(_, _, recipe)| recipe.live);
+    let live = own.module_host || resident_live;
+    let app_code_present = !shared_host && app_code::file(app_dir).is_some();
+    let app_code = app_code_present || resident_live;
     let ibex_carrier = live || origin.is_none() && app_bytecode.is_some();
-    let app_http = live || ibex_carrier && app_http(app_bytecode.as_deref());
+    let app_http = live
+        || ibex_carrier && app_http(app_bytecode.as_deref())
+        || app_code_present && app_code::sends(&manifest.json);
     let app_upload = live || app_http && app_upload(app_bytecode.as_deref());
     let app_download = live || app_http && app_download(app_bytecode.as_deref());
+    own.config.app_code = app_code;
     own.config.app_http = app_http;
     own.config.app_upload = app_upload;
     own.config.app_download = app_download;
@@ -259,11 +266,10 @@ fn build_at(
         BuildAction::LinkWithLaunchAudit(source) => Some(source),
         _ => None,
     };
-    let given = compiled
-        .as_ref()
-        .map_or_else(Default::default, |((plan, map), ..)| {
-            given_to_surfaces(plan, map)
-        });
+    let default_world = app_worlds
+        .keys()
+        .find(|s| !s.starts_with(exact_shader_build::SHADER))
+        .map_or("world", String::as_str);
     let hooks = if let Some(((plan, map), bytes, vector_data)) = compiled {
         let vectors = vector_data.is_some();
         let vector_acceptance = vectors && development && app.starts_with("apple-vectors");
@@ -289,7 +295,8 @@ fn build_at(
         )?;
         hooks.images = images;
         hooks.image_events = image_events;
-        stage_file_reads(&bundle, &plan, &map, None).map_err(Failure::check)?;
+        exact_apple_stamp::drag_files::stage_ios_file_reads(&bundle, &plan, &map)
+            .map_err(Failure::check)?;
         hooks.select_plan_readers(&plan, &own, simulator_checks);
         let accessibility_fixture = hooks.select_fixtures(app, options, is_resident);
         hooks.sdui = selection::sdui(&plan);
@@ -341,7 +348,7 @@ fn build_at(
         own.config.uikit.title_editor = enabled(exact_core_plan::title_editor);
         flags.nav_chrome |= own.config.uikit.title_editor;
         sources.swift(own.config.uikit.title_editor, "title/TitleEditor");
-        flags.nav_chrome |= header_controls.wordmark
+        flags.nav_chrome |= header_controls.custom_title()
             || (own.config.uikit.bar_menus && plan.router.is_some())
             || owner.route_bar
             || search
@@ -395,6 +402,9 @@ fn build_at(
             dialogs.map_or((false, false), |dialog| (dialog.commands, dialog.guards));
         hooks.alerts |= flags.dialog_commands;
         hooks.accessibility |= hooks.alerts;
+        if exact_core_plan::show_file_required(&plan) && draws_with_gpu(&manifest, &plan) {
+            return Err(Failure::check(sharing::SHOW_FILE.1));
+        }
         let mut commands = sharing::select(&plan, canvas, origin.is_some(), reloadable)
             .map_err(|(_, message)| Failure::check(message))?;
         commands.restart &= !is_resident;
@@ -475,6 +485,7 @@ fn build_at(
         own.config.event_facts = reloadable || plan.reads_event_facts();
         own.config.uikit.press_detail = hooks.press_detail;
         hooks.surfaces = has_drawer(&app_worlds);
+        hooks.shaders = has_shader(&plan);
         hooks.surface_events =
             hooks.surfaces && (reloadable || hooks.canvas_capture || hears_surfaces(&plan));
         sources.swift(
@@ -538,7 +549,13 @@ fn build_at(
         );
         let wordmark = flags.nav_chrome && images && (reloadable || header_controls.wordmark);
         sources.swift(wordmark, "title/Wordmark");
-        let title_view = wordmark || own.config.title_segments || own.config.uikit.leading_titles;
+        own.config.uikit.title_group =
+            flags.nav_chrome && (reloadable || header_controls.title_group);
+        sources.swift(own.config.uikit.title_group, "title/TitleGroup");
+        let title_view = own.config.uikit.title_group
+            || wordmark
+            || own.config.title_segments
+            || own.config.uikit.leading_titles;
         sources.swift(title_view, "title/TitleView");
         native_hints = hooks.select_native_hints(native_hints, own.config.geometry_observers);
         own.config.uikit.shortcut_rows = !native_hints && shortcuts;
@@ -704,7 +721,7 @@ fn build_at(
             "transport"
         } else if session_archive.is_none()
             && catalogue == "rust"
-            && (!dedicated || own.is_record() && origin.is_none() && !ibex_carrier)
+            && (!dedicated || own.is_record() && origin.is_none() && !ibex_carrier && !app_code)
         {
             own.base_session(&plan)
         } else {
@@ -749,6 +766,8 @@ fn build_at(
             worlds: !app_worlds.is_empty(),
             development,
             ibex_carrier,
+            app_code,
+            app_code_loaded: app_code && simulator && development,
             secret_unlocks: own.config.app_secrets && own.packages.local_auth(),
             rust_queries: own.config.queries.is_some(),
             app_http,
@@ -952,7 +971,7 @@ fn build_at(
             images && development && matches!(app, "apple-images" | "apple-image-mount");
         sources.swift(hooks.image_acceptance, "tool/tests/images/ProductChecks");
         hooks.source_pictures = plan.has_pictures() || reloadable && transport;
-        hooks.attach_image_sources(&mut sources, own.config.playback.audio);
+        hooks.attach_image_sources(&mut sources, &own.config);
         let (measure_type, measure) = swift_hooks::measurement(text_styles);
         if !is_resident && captured && !worker_engine {
             header += &format!(
@@ -1097,9 +1116,11 @@ fn build_at(
             hooks.image_accessibility_acceptance,
             "tool/tests/images/MixedChecks",
         );
-        sources.swift(
-            hooks.gestures || hooks.layout_pan.is_some() || flags.back_guards || hooks.snap,
-            "swift/GestureScroll",
+        hooks.scroll_policy(
+            &plan,
+            flags.back_guards || hooks.snap,
+            &mut sources,
+            &mut registry,
         );
         if app_http {
             registry += http_reader_link(!own.config.data_actor.is_empty());
@@ -1318,6 +1339,7 @@ fn build_at(
                 || selection::drag_assets(&plan)
                 || exact_module_schema::local::maps::has_layers(&plan),
         )?;
+        given.omit_shader_sources(&bundle)?;
         haptics.stage(&bundle)?;
         publication::stage_font_stacks(&bundle, &plan)?;
         delivery::stage_bundle_assets(

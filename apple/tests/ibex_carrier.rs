@@ -244,6 +244,8 @@ void exact_mac_calls_close(void *);\n",
             "import Foundation\n\
 func installIbexHTTP(_ worker: UnsafeMutableRawPointer) -> UnsafeMutableRawPointer? { worker }\n\
 func installIbexSockets(_ worker: UnsafeMutableRawPointer) {}\n\
+let hasAppCode = false\n\
+func installAppCode(_: UnsafeMutableRawPointer) -> Bool { true }\n\
 final class SessionView: NSObject {\n\
   func transferIbexImports(_: UnsafeMutableRawPointer?) -> Bool { false }\n\
   func dispatchIbexImports() {}\n\
@@ -1407,4 +1409,68 @@ fn identical_activations_reach_only_the_bound_session() {
             0,
         )
     });
+}
+
+#[cfg(feature = "app-modules")]
+#[test]
+fn reminder_show_runs_only_in_view_and_never_as_an_activation() {
+    use exact_apple_session::app_modules::{exact_app_module_activation, exact_app_module_emit};
+    let entry = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../modules/packages/notifications/tests/shows/app.contract");
+    let contract::PortCompiled::Ordinary(plan, _) =
+        contract::compile_path_ported_for_target(&entry, "ios").unwrap()
+    else {
+        panic!()
+    };
+    let mut session = worker_session(&plan.encode());
+    let package = std::ffi::CString::new(plan.str(plan.module_events[0].package)).unwrap();
+    use exact_engine_api::Engine;
+    let mut scene = exact_scene::Snapshot::default();
+    let revision = session.take().unwrap();
+    scene.apply(&revision).unwrap();
+    assert!(
+        session.acknowledge_revision(exact_engine_api::Acknowledgement {
+            session: revision.header.session,
+            revision: revision.header.revision,
+            generation: revision.header.generation,
+        })
+    );
+    let body =
+        br#"{"id":"gate","title":"Visitor","body":"Here","action":"","reply":"","data":"{}"}"#;
+    let send = |session: &mut _, activation| unsafe {
+        let deliver = if activation {
+            exact_app_module_activation
+        } else {
+            exact_app_module_emit
+        };
+        deliver(
+            native::raw(session),
+            package.as_ptr(),
+            c"notificationshow".as_ptr(),
+            body.as_ptr(),
+            body.len(),
+        )
+    };
+    assert!(!send(&mut session, true));
+    session
+        .engine()
+        .unwrap()
+        .engine
+        .set_window_visibility(false, true)
+        .unwrap();
+    assert!(!send(&mut session, false));
+    session
+        .engine()
+        .unwrap()
+        .engine
+        .set_window_visibility(true, false)
+        .unwrap();
+    assert!(send(&mut session, false));
+    scene.apply(&session.take().unwrap()).unwrap();
+    assert!(scene
+        .tables()
+        .sides
+        .texts
+        .values()
+        .any(|(_, text)| text == "gateVisitorHere{}"));
 }

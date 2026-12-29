@@ -3,103 +3,34 @@ package exact.android
 import android.content.Context
 import java.io.File
 
-internal const val APP_CODE = true
 internal const val APP_CODE_DEV = true
 
-internal object AppCodeNative {
-    @JvmStatic external fun install(
-        handle: Long,
-        path: String?,
-        classLoader: ClassLoader,
-        waker: AuthFenceWaker,
-        nowMs: Long,
-    ): Boolean
-
-    @JvmStatic external fun wake(handle: Long, nowMs: Long): Boolean
-}
-
-internal fun installAppCode(handle: Long, context: Context, waker: AuthFenceWaker, nowMs: Long) {
-    val path = stageDevLibrary(context)
-    check(AppCodeNative.install(handle, path, context.classLoader, waker, nowMs)) {
-        "Could not load app.rs library"
-    }
-}
-
-internal fun wakeAppCode(handle: Long, nowMs: Long): Boolean = AppCodeNative.wake(handle, nowMs)
-
-private fun devLibraryPointer(context: Context): File? {
-    val extRoot = context.getExternalFilesDir(null) ?: return null
-    return File(File(extRoot, "exact-app-code"), "current")
-}
-
 /**
- * Stages an updated development library into app-private `codeCacheDir` under a new filename
- * marked read-only (`0400`) before `dlopen` (Android 17 DCL).
+ * The library of the last edit. `exact dev` writes each one under a new name and read-only, which
+ * Android requires of code that an app loads, and names it in `current`. Only this app and the
+ * shell of a debuggable app reach the folder. Android empties it as it installs another APK.
  */
-internal fun stageDevLibrary(context: Context): String? {
-    val current = devLibraryPointer(context) ?: return null
-    if (!current.isFile) return null
-    val name = current.readText().trim()
-    if (name.isEmpty() || '/' in name || '\\' in name || name == "." || name == "..") return null
-    val src = File(current.parentFile, name)
-    if (!src.isFile) return null
-    val cacheDir = File(context.codeCacheDir, "exact-app-code")
-    cacheDir.mkdirs()
-    val target = File(cacheDir, name)
-    if (!target.isFile) {
-        val tmp = File(cacheDir, "$name.tmp")
-        tmp.delete()
-        src.inputStream().use { input ->
-            tmp.outputStream().use { output -> input.copyTo(output) }
-        }
-        tmp.setReadable(false, false)
-        tmp.setReadable(true, true)
-        tmp.setWritable(false, false)
-        check(tmp.setReadOnly() && !tmp.canWrite()) {
-            "Could not mark app.rs library read-only"
-        }
-        check(tmp.renameTo(target)) {
-            "Could not place app.rs library at ${target.absolutePath}"
-        }
-    }
-    cacheDir.listFiles()?.forEach { old ->
-        if (old.name != name) old.delete()
-    }
-    return target.absolutePath
+internal fun editedAppCode(context: Context): String? {
+    val folder = File(context.codeCacheDir, "exact-app-code")
+    val current = File(folder, "current")
+    return if (current.isFile) File(folder, current.readText().trim()).path else null
 }
 
-internal fun loadDevNav(context: Context): ByteArray? {
-    val dst = File(context.filesDir, "exact-dev-nav")
-    val current = devLibraryPointer(context)
-    if (current == null || !current.isFile) {
-        dst.delete()
-        return null
-    }
-    return if (dst.isFile) {
-        runCatching { dst.readBytes() }.getOrNull()?.takeIf { it.isNotEmpty() }
-    } else {
-        null
-    }
-}
+internal fun keptPage(context: Context): PageSlot? = PageSlot(context)
 
-internal fun saveDevNav(context: Context, handle: Long) {
-    val bytes = try {
-        Native.exportNav(handle)
-    } catch (_: UnsatisfiedLinkError) {
-        return
-    } ?: return
-    if (bytes.isEmpty()) return
-    val dst = File(context.filesDir, "exact-dev-nav")
-    if (
-        dst.isFile &&
-        dst.length() == bytes.size.toLong() &&
-        runCatching { dst.readBytes().contentEquals(bytes) }.getOrDefault(false)
-    ) {
-        return
-    }
-    val tmp = File(context.filesDir, "exact-dev-nav.tmp")
-    runCatching {
-        tmp.writeBytes(bytes)
-        tmp.renameTo(dst)
+/** `exact dev` ends the process without a callback, so each new page is written at once. */
+internal class PageSlot(context: Context) {
+    // An activity has no folder while it is constructed.
+    private val file by lazy { File(context.filesDir, "exact-dev-page") }
+    private var written: ByteArray? = null
+
+    fun read(): ByteArray? = if (file.isFile) file.readBytes() else null
+
+    fun write(handle: Long) {
+        val page = Native.exportNav(handle) ?: return
+        if (written.contentEquals(page)) return
+        val next = File(file.path + ".next")
+        next.writeBytes(page)
+        if (next.renameTo(file)) written = page
     }
 }

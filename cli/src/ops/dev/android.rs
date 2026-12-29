@@ -1,408 +1,367 @@
-//! Android live-reload runner for `exact dev android` (LLP 1279).
-//!
-//! Builds the development APK once, then on edits that change only `app.rs` compiles only `app.rs`
-//! into a stripped `.so` with a new filename, pushes only that file to the selected device, and
-//! restarts `ExactActivity` at the same URL without compiling any part of the Android host.
+//! `exact dev android` (LLP 1279 D2). An edit of `app.rs` alone compiles only that, puts the
+//! library into the installed app and starts the app again at its page. Any other edit builds and
+//! installs the app.
 
-use super::dev_cache;
+use super::{dev_cache, refused};
+use contract::Manifest;
 use exact_android_tool::app_code;
 use exact_diag::Diagnostic;
 use exact_op::Verdict;
-use std::collections::BTreeMap;
-use std::fs;
-use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::{
+    collections::BTreeSet,
+    fs,
+    path::{Path, PathBuf},
+    process::{Command, Output, Stdio},
+};
 
-#[derive(Clone, Debug)]
+type Refusals = Vec<Diagnostic>;
+
+#[derive(Clone)]
 struct Device {
     adb: PathBuf,
     serial: String,
-    abi: String,
-    rust_target: String,
+    abi: &'static str,
 }
 
-struct Running {
-    pkg: String,
-    api_level: u32,
-    non_code_digest: String,
-    code_digest: Option<String>,
-    pushed_name: Option<String>,
+/// The app on the device, as the last whole build made it.
+struct Installed {
+    package: String,
+    minimum: u32,
+    /// What `app.rs` answers there. The rest of the app was built for these.
+    sources: Vec<String>,
 }
 
 pub(super) struct AndroidRunner {
     app: PathBuf,
-    cache_dir: PathBuf,
     pub(super) generation: u64,
     pub(super) active: bool,
     device: Option<Device>,
-    running: Option<Running>,
+    installed: Option<Installed>,
+    /// What `app.rs` was compiled from.
+    pub(super) code_files: Vec<PathBuf>,
 }
 
 impl AndroidRunner {
     pub(super) fn new(app: PathBuf) -> Self {
-        let cache_dir = dev_cache(&app, "dev-android");
         Self {
             app,
-            cache_dir,
             generation: 0,
             active: false,
             device: None,
-            running: None,
+            installed: None,
+            code_files: Vec::new(),
         }
     }
 
-    pub(super) fn launch(&mut self) -> Result<(), Vec<Diagnostic>> {
+    pub(super) fn launch(&mut self) -> Result<(), Refusals> {
         self.active = true;
-        if self.device.is_none() {
-            self.device = Some(select_device().map_err(|e| vec![super::refused(e, None)])?);
-        }
-        self.reload(true)
+        self.device = Some(find_device(&self.app).map_err(refusal)?);
+        self.install(false)
     }
 
-    pub(super) fn build_once(&self) -> Result<PathBuf, Vec<Diagnostic>> {
-        check_android(&self.app)?;
-        let apk = self.cache_dir.join("app.apk");
-        build_dev_apk(&self.app, "arm64-v8a", &apk).map_err(|e| vec![super::refused(e, None)])?;
-        Ok(apk)
+    pub(super) fn build_once(&self) -> Result<PathBuf, Refusals> {
+        let abi = abis(&self.app).map_err(refusal)?[0];
+        let work = dev_cache(&self.app, "dev-android").join("once");
+        self.build(abi, &work)
     }
 
-    pub(super) fn reload(&mut self, force_full: bool) -> Result<(), Vec<Diagnostic>> {
+    /// `changed` is what a save touched, or `None` when a person asked for a build.
+    pub(super) fn reload(&mut self, changed: Option<&BTreeSet<PathBuf>>) -> Result<(), Refusals> {
         if !self.active {
             return Ok(());
         }
+        let only_code = changed.is_some_and(|changed| {
+            !changed.is_empty() && changed.iter().all(|path| self.code_files.contains(path))
+        });
+        if only_code {
+            if let Some(done) = self.reload_app_code() {
+                return done.map_err(refusal);
+            }
+        }
+        self.install(true)
+    }
+
+    fn work(&self, device: &Device) -> PathBuf {
+        let name = |c: char| if c.is_ascii_alphanumeric() { c } else { '-' };
+        let serial: String = device.serial.chars().map(name).collect();
+        dev_cache(&self.app, "dev-android").join(serial)
+    }
+
+    /// `None` means that the edit needs a whole build.
+    fn reload_app_code(&mut self) -> Option<Result<(), String>> {
+        let (device, installed) = (self.device.clone()?, self.installed.as_ref()?);
+        match app_code::sources(&self.app) {
+            Ok(sources) if sources == installed.sources => {}
+            Ok(_) => return None,
+            Err(why) => return Some(Err(why)),
+        }
+        let work = self.work(&device);
+        let library = work.join("libexact_app_code.so");
+        let code = work.join("app-code");
+        let built = app_code::build(
+            &self.app,
+            &code,
+            device.target(),
+            installed.minimum,
+            false,
+            &library,
+        );
+        match built {
+            Ok(files) => self.code_files = files,
+            Err(why) => return Some(Err(why)),
+        }
+        self.generation += 1;
+        let name = format!("{}-{}.so", std::process::id(), self.generation);
+        let sent = device.send(&installed.package, &library, &name);
+        if sent.is_ok() {
+            eprintln!("exact dev (Android): reloaded app.rs on {}", device.serial);
+        }
+        Some(sent)
+    }
+
+    fn install(&mut self, again: bool) -> Result<(), Refusals> {
         let Some(device) = self.device.clone() else {
             return Ok(());
         };
-        let non_code = non_code_digest(&self.app);
-        let code = code_digest(&self.app);
-
-        // Fast path: only `app.rs` changed. Compile only `app.rs`, push only the new `.so`, and
-        // restart `ExactActivity` without rebuilding any part of the Android host.
-        if !force_full {
-            if let Some(running) = self.running.as_mut() {
-                if running.non_code_digest == non_code && running.code_digest == code {
-                    eprintln!(
-                        "exact dev (Android): nothing in the app changed, so it keeps running"
-                    );
-                    return Ok(());
-                }
-                if running.non_code_digest == non_code
-                    && app_code::present(&self.app)
-                    && running.code_digest.is_some()
-                    && code != running.code_digest
-                {
-                    let next_gen = self.generation + 1;
-                    let work = self.cache_dir.join("app-code");
-                    let out_dir = work.join("out");
-                    let name = format!("libexact_app_code_{}_{}.so", std::process::id(), next_gen);
-                    let local_so = out_dir.join(&name);
-                    app_code::build(
-                        &self.app,
-                        &work,
-                        &device.rust_target,
-                        running.api_level,
-                        false,
-                        &local_so,
-                    )
-                    .map_err(|e| vec![super::refused(e, None)])?;
-
-                    let remote_dir =
-                        format!("/sdcard/Android/data/{}/files/exact-app-code", running.pkg);
-                    let remote_so = format!("{remote_dir}/{name}");
-                    run_adb(
-                        &device,
-                        &["push", &local_so.to_string_lossy(), &remote_so],
-                        "push app.rs library",
-                    )
-                    .map_err(|e| vec![super::refused(e, None)])?;
-
-                    let cleanup = running
-                        .pushed_name
-                        .as_deref()
-                        .map(|prev| format!("rm -f '{remote_dir}/{prev}' && "))
-                        .unwrap_or_default();
-                    let script = format!(
-                        "mkdir -p '{remote_dir}' && chmod 0755 '{remote_dir}' && printf '%s\\n' '{name}' > '{remote_dir}/current' && chmod 0644 '{remote_dir}/current' '{remote_so}' && {cleanup}am start -S -n '{}/exact.android.ExactActivity'",
-                        running.pkg
-                    );
-                    run_adb(&device, &["shell", &script], "restart Android app")
-                        .map_err(|e| vec![super::refused(e, None)])?;
-
-                    if let Some(prev) = running.pushed_name.replace(name.clone()) {
-                        let _ = fs::remove_file(out_dir.join(prev));
-                    }
-                    running.code_digest = code;
-                    self.generation = next_gen;
-                    eprintln!(
-                        "exact dev (Android): reloaded {} ({name}) on {}",
-                        running.pkg, device.serial
-                    );
-                    return Ok(());
-                }
-            }
-        }
-
-        // Full path: initial launch or non-`app.rs` files changed.
-        check_android(&self.app)?;
-        let settings = exact_android_tool::hybrid_settings(&self.app, false)
-            .map_err(|e| vec![super::refused(e, None)])?;
-        let app_id = settings
-            .split(':')
-            .nth(1)
-            .ok_or_else(|| vec![super::refused("invalid Android manifest settings", None)])?;
-        let pkg = app_id.replace('-', "_");
-        let manifest =
-            contract::Manifest::read(&self.app).map_err(|e| vec![super::refused(e, None)])?;
-        let draws = manifest.json.pointer("/worlds/world").is_some()
-            || manifest.json["surfaces"]
-                .as_object()
-                .is_some_and(|rows| !rows.is_empty());
-        let api_level = exact_android_tool::minimum_sdk(&manifest.json, draws)
-            .map_err(|e| vec![super::refused(e, None)])?;
-
-        eprintln!(
-            "exact dev (Android): building APK for {} ({})...",
-            device.serial, device.abi
-        );
-        let apk = self.cache_dir.join("app.apk");
-        build_dev_apk(&self.app, &device.abi, &apk).map_err(|e| vec![super::refused(e, None)])?;
-
-        run_adb(
-            &device,
-            &["install", "-r", &apk.to_string_lossy()],
-            "install Android APK",
-        )
-        .map_err(|e| vec![super::refused(e, None)])?;
-
-        let remote_dir = format!("/sdcard/Android/data/{pkg}/files/exact-app-code");
-        let launch_cmd = format!(
-            "rm -rf '{remote_dir}' && mkdir -p '{remote_dir}' && chmod 0755 '{remote_dir}' && am start -S -n '{pkg}/exact.android.ExactActivity'"
-        );
-        run_adb(&device, &["shell", &launch_cmd], "launch Android app")
-            .map_err(|e| vec![super::refused(e, None)])?;
-
+        // Without a full success below, the next build is a whole one.
+        self.installed = None;
+        let work = self.work(&device);
+        let apk = self.build(device.abi, &work)?;
+        let settings = exact_android_tool::hybrid_settings(&self.app, false).map_err(refusal)?;
+        let package = settings.split(':').nth(1).unwrap_or_default();
+        let package = package.replace('-', "_");
+        device
+            .run(
+                &["install", "-r", &apk.to_string_lossy()],
+                "install the app",
+            )
+            .and_then(|_| device.start(&package, again))
+            .map_err(refusal)?;
         self.generation += 1;
-        self.running = Some(Running {
-            pkg: pkg.clone(),
-            api_level,
-            non_code_digest: non_code,
-            code_digest: code,
-            pushed_name: None,
-        });
-        eprintln!("exact dev (Android): running {pkg} on {}", device.serial);
+        eprintln!(
+            "exact dev (Android): running {package} on {}",
+            device.serial
+        );
+        if app_code::present(&self.app) {
+            let manifest = Manifest::read(&self.app).map_err(refusal)?;
+            let minimum = exact_android_tool::minimum_sdk(&manifest.json, manifest.draws_in_rust());
+            self.code_files = app_code::files(&work.join("app-code"), device.target());
+            self.installed = Some(Installed {
+                package,
+                minimum: minimum.map_err(refusal)?,
+                sources: app_code::sources(&self.app).map_err(refusal)?,
+            });
+        }
         Ok(())
     }
-}
 
-fn check_android(app: &Path) -> Result<(), Vec<Diagnostic>> {
-    let argv = ["check", "android"].map(String::from);
-    let outcome = crate::parse::parse(&crate::grammar(), &argv, app)
-        .map_or_else(exact_op::Outcome::refused, |(op, req)| (op.handler)(&req));
-    if Verdict::of(&outcome.findings, false) != Verdict::Pass {
-        return Err(outcome.findings);
+    fn build(&self, abi: &str, work: &Path) -> Result<PathBuf, Refusals> {
+        let argv = ["check", "android"].map(String::from);
+        let checked = crate::parse::parse(&crate::grammar(), &argv, &self.app)
+            .map_or_else(exact_op::Outcome::refused, |(op, req)| (op.handler)(&req));
+        if Verdict::of(&checked.findings, false) != Verdict::Pass {
+            return Err(checked.findings);
+        }
+        if std::env::var_os("EXACT_TOOLCHAIN_ROOT").is_some() {
+            let why = "Run `exact dev android` from an Exact checkout. An installed toolchain cannot build this host yet.";
+            return Err(refusal(why));
+        }
+        eprintln!("exact dev (Android): building the app for {abi}...");
+        fs::create_dir_all(work).map_err(|e| refusal(format!("{}: {e}", work.display())))?;
+        let apk = work.join("app.apk");
+        let exact = std::env::current_exe().map_err(|e| refusal(e.to_string()))?;
+        let mut build = Command::new("sh");
+        build
+            .current_dir(contract::root::checkout())
+            .arg("android/hybrid/build.sh")
+            .arg(&self.app)
+            .arg("--out")
+            .arg(&apk)
+            .args(["--profile", "host-dev", "--core", "--steps"])
+            .args(["--all-features", "--abis", abi])
+            .envs(exact_android_tool::builder_java().map_err(refusal)?)
+            .env("EXACT_ANDROID_TOOLS", exact)
+            .env("EXACT_APP_CODE_WORK", work.join("app-code"))
+            .stdout(Stdio::inherit());
+        output(build, "build the app").map_err(refusal)?;
+        Ok(apk)
     }
-    Ok(())
 }
 
-fn build_dev_apk(app: &Path, abi: &str, out_apk: &Path) -> Result<(), String> {
-    if std::env::var_os("EXACT_TOOLCHAIN_ROOT").is_some() {
-        return Err(
-            "Android cannot use app.rs with a prebuilt host pack yet; build from an Exact checkout on macOS or Linux without --host-pack."
-                .into(),
+fn refusal(why: impl Into<String>) -> Refusals {
+    vec![refused(why, None)]
+}
+
+fn output(mut command: Command, step: &str) -> Result<Output, String> {
+    let out = command.output().map_err(|e| format!("{step}: {e}"))?;
+    if out.status.success() {
+        return Ok(out);
+    }
+    let (stdout, stderr) = (&out.stdout, &out.stderr);
+    let text = [stderr, stdout].map(|bytes| String::from_utf8_lossy(bytes).trim().to_owned());
+    Err(format!("{step}: {}", text.join("\n").trim()))
+}
+
+impl Device {
+    fn target(&self) -> &'static str {
+        match self.abi {
+            "armeabi-v7a" => "armv7-linux-androideabi",
+            _ => "aarch64-linux-android",
+        }
+    }
+
+    fn command(&self, args: &[&str]) -> Command {
+        let mut adb = Command::new(&self.adb);
+        adb.args(["-s", &self.serial]).args(args);
+        adb
+    }
+
+    fn run(&self, args: &[&str], step: &str) -> Result<Output, String> {
+        output(self.command(args), step)
+    }
+
+    /// Writes the library where only the app and the shell of a debuggable app can, under a new
+    /// name and read-only, and starts the app again.
+    fn send(&self, package: &str, library: &Path, name: &str) -> Result<(), String> {
+        let write = format!(
+            "set -e; mkdir -p code_cache/exact-app-code; cd code_cache/exact-app-code; \
+             cat > {name}; chmod 400 {name}; echo {name} > next; mv next current; \
+             for old in *.so; do [ $old = {name} ] || rm -f $old; done"
         );
+        let mut adb = self.command(&["shell", "-T", "run-as", package, "sh", "-c"]);
+        let file = fs::File::open(library).map_err(|e| format!("{}: {e}", library.display()))?;
+        adb.arg(format!("'{write}' && {}", starting(package, true)))
+            .stdin(file);
+        started(&output(adb, "send app.rs to the app")?.stdout)
     }
-    if let Some(parent) = out_apk.parent() {
-        fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
+
+    fn start(&self, package: &str, again: bool) -> Result<(), String> {
+        let out = self.run(&["shell", &starting(package, again)], "start the app")?;
+        started(&out.stdout)
     }
-    let root = contract::root::checkout();
-    let exact = std::env::current_exe().map_err(|e| e.to_string())?;
-    let mut cmd = Command::new("sh");
-    cmd.current_dir(&root)
-        .arg("android/hybrid/build.sh")
-        .arg(app)
-        .arg("--out")
-        .arg(out_apk)
-        .args([
-            "--profile",
-            "host-dev",
-            "--core",
-            "--steps",
-            "--all-features",
-        ])
-        .args(["--abis", abi])
-        .envs(exact_android_tool::builder_java()?)
-        .env("EXACT_ANDROID_TOOLS", exact)
-        .stdout(Stdio::inherit());
-    let output = cmd
-        .output()
-        .map_err(|e| format!("start Android builder: {e}"))?;
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        return Err(stderr.trim().to_owned());
-    }
-    Ok(())
 }
 
-fn find_adb() -> PathBuf {
-    for var in ["ANDROID_HOME", "ANDROID_SDK_ROOT"] {
-        if let Some(sdk) = std::env::var_os(var) {
-            let candidate = PathBuf::from(sdk).join("platform-tools/adb");
-            if candidate.is_file() {
-                return candidate;
-            }
-        }
-    }
-    if let Some(home) = std::env::home_dir() {
-        for rel in [
-            "Library/Android/sdk/platform-tools/adb",
-            "Android/Sdk/platform-tools/adb",
-        ] {
-            let candidate = home.join(rel);
-            if candidate.is_file() {
-                return candidate;
-            }
-        }
-    }
-    PathBuf::from("adb")
+/// Ends the app and opens it, `again` at the page that it showed.
+fn starting(package: &str, again: bool) -> String {
+    let extra = if again {
+        " --ez exact_keep_page true"
+    } else {
+        ""
+    };
+    format!("am start -S -n {package}/exact.android.ExactActivity{extra} 2>&1")
 }
 
-fn select_device() -> Result<Device, String> {
-    let adb = find_adb();
-    let out = Command::new(&adb)
-        .arg("devices")
-        .output()
-        .map_err(|e| format!("run {}: {e}", adb.display()))?;
-    if !out.status.success() {
-        return Err(format!(
-            "adb devices failed: {}",
-            String::from_utf8_lossy(&out.stderr).trim()
-        ));
+/// `am` reports most failures only in its text.
+fn started(text: &[u8]) -> Result<(), String> {
+    let text = String::from_utf8_lossy(text);
+    match text.lines().rfind(|line| line.starts_with("Error")) {
+        Some(why) => Err(format!("start the app: {why}")),
+        None => Ok(()),
     }
-    let stdout = String::from_utf8_lossy(&out.stdout);
-    let online: Vec<String> = stdout
-        .lines()
-        .skip(1)
-        .filter_map(|line| {
-            let mut parts = line.split_whitespace();
-            let serial = parts.next()?;
-            let state = parts.next()?;
-            (state == "device").then(|| serial.to_owned())
-        })
-        .collect();
+}
 
-    let wanted = std::env::var("ANDROID_SERIAL")
-        .ok()
-        .filter(|s| !s.trim().is_empty());
-    let serial =
-        match wanted {
-            Some(serial) => {
-                if !online.iter().any(|s| s == &serial) {
-                    return Err(format!(
-                    "Android device `{serial}` from ANDROID_SERIAL is not online (connected: {}).",
-                    if online.is_empty() {
-                        "none".to_owned()
-                    } else {
-                        online.join(", ")
-                    }
-                ));
-                }
-                serial
-            }
-            None => match online.as_slice() {
-                [only] => only.clone(),
-                [] => return Err(
-                    "No Android device or emulator is connected; start one or set ANDROID_SERIAL."
-                        .into(),
-                ),
-                many => {
-                    return Err(format!(
-                        "Multiple Android devices are connected ({}); set ANDROID_SERIAL=<serial>.",
-                        many.join(", ")
-                    ))
-                }
-            },
-        };
+/// What the app is built for, in its own order.
+fn abis(app: &Path) -> Result<Vec<&'static str>, String> {
+    let declared = exact_android_tool::android_abis(&Manifest::read(app)?.json)?;
+    let declared = declared.as_deref().unwrap_or("arm64-v8a").split(',');
+    let known = |abi| match abi {
+        "armeabi-v7a" => "armeabi-v7a",
+        _ => "arm64-v8a",
+    };
+    Ok(declared.map(known).collect())
+}
 
-    let abi_out = Command::new(&adb)
-        .args(["-s", &serial, "shell", "getprop", "ro.product.cpu.abilist"])
-        .output()
-        .map_err(|e| format!("query ABI on {serial}: {e}"))?;
-    let abilist = String::from_utf8_lossy(&abi_out.stdout);
-    let abi = abilist
-        .trim()
-        .split(',')
-        .find(|name| matches!(*name, "arm64-v8a" | "armeabi-v7a"))
-        .unwrap_or("arm64-v8a")
-        .to_owned();
-    let rust_target = match abi.as_str() {
-        "armeabi-v7a" => "armv7-linux-androideabi",
-        _ => "aarch64-linux-android",
-    }
-    .to_owned();
-
-    Ok(Device {
+fn find_device(app: &Path) -> Result<Device, String> {
+    let sdk = exact_toolchain_api::android_sdk::root();
+    let adb = sdk.map(|sdk| sdk.join("platform-tools/adb"));
+    let adb = adb
+        .filter(|adb| adb.is_file())
+        .unwrap_or_else(|| "adb".into());
+    let mut list = Command::new(&adb);
+    list.arg("devices");
+    let list = output(list, "list the Android devices")?;
+    let wanted = std::env::var("ANDROID_SERIAL").ok();
+    let serial = choose(&String::from_utf8_lossy(&list.stdout), wanted.as_deref())?;
+    let mut device = Device {
         adb,
         serial,
-        abi,
-        rust_target,
-    })
+        abi: "arm64-v8a",
+    };
+    let runs = device.run(
+        &["shell", "getprop", "ro.product.cpu.abilist"],
+        "read the ABIs of the device",
+    )?;
+    let runs = String::from_utf8_lossy(&runs.stdout).trim().to_owned();
+    let built = abis(app)?;
+    device.abi = built
+        .iter()
+        .copied()
+        .find(|abi| runs.split(',').any(|name| name == *abi))
+        .ok_or_else(|| {
+            let built = built.join(", ");
+            format!("The device runs {runs}, and the app is built for {built}.")
+        })?;
+    Ok(device)
 }
 
-fn run_adb(device: &Device, args: &[&str], step: &str) -> Result<(), String> {
-    let out = Command::new(&device.adb)
-        .args(["-s", &device.serial])
-        .args(args)
-        .output()
-        .map_err(|e| format!("{step}: {e}"))?;
-    if !out.status.success() {
-        let stderr = String::from_utf8_lossy(&out.stderr);
-        let stdout = String::from_utf8_lossy(&out.stdout);
-        return Err(format!(
-            "{step} on {} failed: {}{}",
-            device.serial,
-            stderr.trim(),
-            stdout.trim()
-        ));
+/// The one device in the text of `adb devices`, or the one that `ANDROID_SERIAL` names.
+fn choose(list: &str, wanted: Option<&str>) -> Result<String, String> {
+    let rows = list.lines().skip(1).filter_map(|row| row.split_once('\t'));
+    let online: Vec<_> = rows
+        .filter(|(_, state)| state.trim() == "device")
+        .map(|(serial, _)| serial)
+        .collect();
+    match (wanted.filter(|serial| !serial.is_empty()), &online[..]) {
+        (Some(serial), _) if online.contains(&serial) => Ok(serial.to_owned()),
+        (Some(serial), _) => Err(format!(
+            "The Android device {serial} of ANDROID_SERIAL is not connected."
+        )),
+        (None, [only]) => Ok((*only).to_owned()),
+        (None, []) => Err("Connect an Android device or start an emulator.".into()),
+        (None, many) => Err(format!(
+            "Set ANDROID_SERIAL to one of the connected Android devices: {}.",
+            many.join(", ")
+        )),
     }
-    Ok(())
 }
 
-fn code_digest(app: &Path) -> Option<String> {
-    let bytes = fs::read(app.join("app.rs")).ok()?;
-    Some(exact_toolchain::digest(&bytes))
-}
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-fn non_code_digest(app: &Path) -> String {
-    let mut files = BTreeMap::new();
-    collect_inputs(app, app, &mut files);
-    exact_toolchain::digest(format!("{files:?}").as_bytes())
-}
+    #[test]
+    fn a_build_goes_to_the_named_device_or_the_only_one() {
+        let one = "List of devices attached\nemulator-5554\tdevice\nR5\tunauthorized\n\n";
+        let two = "List of devices attached\nemulator-5554\tdevice\nR5\tdevice\n";
+        assert_eq!(choose(one, None).unwrap(), "emulator-5554");
+        assert_eq!(choose(two, Some("R5")).unwrap(), "R5");
+        assert!(choose(one, Some("R5")).unwrap_err().contains("R5"));
+        assert!(choose(two, None).unwrap_err().contains("emulator-5554, R5"));
+        assert!(choose("List of devices attached\n", Some("")).is_err());
+    }
 
-fn collect_inputs(root: &Path, dir: &Path, out: &mut BTreeMap<PathBuf, String>) {
-    let Ok(read) = fs::read_dir(dir) else { return };
-    for entry in read.flatten() {
-        let name = entry.file_name();
-        let Some(name_str) = name.to_str() else {
-            continue;
+    #[test]
+    fn a_failure_that_am_only_prints_is_an_error() {
+        let start = "Stopping: a.b\nStarting: Intent { cmp=a.b/exact.android.ExactActivity }\n";
+        assert_eq!(started(start.as_bytes()), Ok(()));
+        let missing = format!("{start}Error type 3\nError: Activity class does not exist.\n");
+        assert_eq!(
+            started(missing.as_bytes()),
+            Err("start the app: Error: Activity class does not exist.".into())
+        );
+    }
+
+    #[test]
+    fn the_app_is_built_for_an_abi_of_its_manifest() {
+        let app = tempfile::tempdir().unwrap();
+        let mut found = |host: &str| {
+            let text = format!(r#"{{"app":{{"id":"dev.exact.x","name":"X"}}{host}}}"#);
+            fs::write(app.path().join("app.json"), text).unwrap();
+            abis(app.path())
         };
-        if name_str.starts_with('.')
-            || matches!(name_str, "target" | "node_modules")
-            || name_str.ends_with(".log")
-        {
-            continue;
-        }
-        let path = entry.path();
-        if path == root.join("app.rs") {
-            continue;
-        }
-        let Ok(meta) = entry.metadata() else { continue };
-        if meta.is_dir() {
-            collect_inputs(root, &path, out);
-        } else if meta.is_file() {
-            if let Ok(bytes) = fs::read(&path) {
-                let rel = path.strip_prefix(root).unwrap_or(&path).to_owned();
-                out.insert(rel, exact_toolchain::digest(&bytes));
-            }
-        }
+        assert_eq!(found("").unwrap(), ["arm64-v8a"]);
+        let old = r#","host":{"android":{"abis":["armeabi-v7a"]}}"#;
+        assert_eq!(found(old).unwrap(), ["armeabi-v7a"]);
+        assert!(found(&old.replace("armeabi-v7a", "x86")).is_err());
     }
 }

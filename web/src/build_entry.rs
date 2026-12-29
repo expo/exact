@@ -66,6 +66,7 @@ pub struct DevSession {
 struct DevCache {
     assets: std::sync::Arc<crate::assets::Cache>,
     app_bundle: exact_js_ts_build::AppBundleCache,
+    app_code: crate::app_data::code::Cache,
     surfaces: Option<crate::world::Compile>,
 }
 
@@ -80,6 +81,11 @@ impl DevSession {
     #[cfg(test)]
     pub(crate) fn bundle_builds(&self) -> usize {
         self.cache.app_bundle.builds()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn app_code_builds(&self) -> usize {
+        self.cache.app_code.builds()
     }
 
     /// Report the actual lookups of this generation even when publication fails.
@@ -119,6 +125,7 @@ fn build_cached(
     if let Some(cache) = &mut cache {
         census.asset_cache = Some(std::mem::take(&mut cache.assets));
         census.app_bundle = Some(std::mem::take(&mut cache.app_bundle));
+        census.app_code = Some(std::mem::take(&mut cache.app_code));
         census.surfaces = crate::world::Compiler::new(cache.surfaces);
     }
     let start = Instant::now();
@@ -133,9 +140,12 @@ fn build_cached(
         &mut Path::canonicalize,
     );
     let result = publish(options, &mut census, measure, start, prepared);
-    if let Some(cache) = cache.filter(|_| result.exit_code == 0) {
-        cache.assets = census.asset_cache.unwrap_or_default();
-        cache.app_bundle = census.app_bundle.unwrap_or_default();
+    if let Some(cache) = cache {
+        cache.app_code = census.app_code.unwrap_or_default();
+        if result.exit_code == 0 {
+            cache.assets = census.asset_cache.unwrap_or_default();
+            cache.app_bundle = census.app_bundle.unwrap_or_default();
+        }
     }
     result
 }
@@ -222,13 +232,16 @@ fn publish(
         Ok(mut prepared) => {
             #[cfg(test)]
             crate::unbound_tests::check(&prepared.files);
-            match output::publish_recorded(
-                &options.out,
-                prepared.files,
-                prepared.receipt,
-                &mut prepared.assets,
-                measure,
-            ) {
+            let published = output::emit_plan(&options.out, &prepared.plan).and_then(|()| {
+                output::publish_recorded(
+                    &options.out,
+                    prepared.files,
+                    prepared.receipt,
+                    &mut prepared.assets,
+                    measure,
+                )
+            });
+            match published {
                 Ok(mut outcome) => {
                     if census.asset_cache.is_some() || census.paint.is_some() {
                         census.asset_cache = Some(std::sync::Arc::new(prepared.assets));

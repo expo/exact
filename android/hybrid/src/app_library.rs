@@ -109,7 +109,9 @@ impl Session {
             })?;
         }
         #[cfg(not(exact_app_http))]
-        libraries.install(app, platform, |_| Ok(exact_library_session::NoNetwork))?;
+        libraries.install(app, platform, |_| {
+            Ok((exact_library_session::NoNetwork, ()))
+        })?;
 
         let queued = match std::mem::replace(&mut self.app_libraries.state, State::Ready(libraries))
         {
@@ -211,7 +213,7 @@ impl Session {
             };
             #[cfg(exact_local_calls)]
             {
-                if self.finish_non_library_local_call(call, activation) {
+                if self.answer_by_script(call, activation) {
                     progressed = true;
                 }
             }

@@ -5,11 +5,9 @@ pub use exact_library_carrier::{
     abi, Answer, Carrier, Failure, Library, Replies, Reply, Request, Services, Table, Token,
 };
 use std::{
+    any::Any,
     collections::BTreeMap,
-    sync::{
-        atomic::{AtomicBool, Ordering},
-        mpsc, Arc,
-    },
+    sync::{Arc, Mutex},
 };
 
 #[cfg(feature = "http")]
@@ -24,7 +22,7 @@ pub struct AppLibraries {
 }
 
 impl AppLibraries {
-    pub const fn linked(entries: &'static [abi::Entry], grants: &'static str) -> Self {
+    pub const fn linked(entries: &'static [abi::Entry], grants: &str) -> Self {
         Self {
             entries: entries.as_ptr(),
             count: entries.len(),
@@ -52,13 +50,14 @@ pub struct Libraries<Cap> {
     /// The calls that a library has, by ticket: which library, its number there, and the capability.
     asked: BTreeMap<u64, (usize, u64, Cap)>,
     answered: Arc<Answered>,
-    answers: mpsc::Receiver<(u64, EngineReply)>,
+    /// Ends the services of each library as the session closes, though a library's own thread can
+    /// still be in a turn.
+    _closes: Vec<Box<dyn Any + Send>>,
 }
 
 struct Answered {
-    answers: mpsc::Sender<(u64, EngineReply)>,
-    /// Whether the session has a wake that it has not acted on.
-    posted: AtomicBool,
+    /// The session has a wake for the first answer, and takes all of them at once.
+    answers: Mutex<Vec<(u64, EngineReply)>>,
     wake: Box<dyn Fn() + Send + Sync>,
 }
 
@@ -76,14 +75,11 @@ impl Answered {
             Failure::Unavailable(message) => failure(None, message),
             Failure::Unknown(message) => failure(Some("E_UNKNOWN"), message),
         });
-        if self
-            .answers
-            .send((ticket, EngineReply::Called(answer)))
-            .is_err()
-        {
-            return;
-        }
-        if !self.posted.swap(true, Ordering::AcqRel) {
+        let mut answers = self.answers.lock().unwrap();
+        answers.push((ticket, EngineReply::Called(answer)));
+        let first = answers.len() == 1;
+        drop(answers);
+        if first {
             (self.wake)();
         }
     }
@@ -93,33 +89,33 @@ impl<Cap> Libraries<Cap> {
     /// `wake` runs on a library's thread after an answer is queued and must hold only a weak
     /// reference to the session's own wake target so closing a session releases it.
     pub fn new(wake: impl Fn() + Send + Sync + 'static) -> Self {
-        let (send, answers) = mpsc::channel();
         Self {
             open: Vec::new(),
             asked: BTreeMap::new(),
             answered: Arc::new(Answered {
-                answers: send,
-                posted: AtomicBool::new(false),
+                answers: Mutex::default(),
                 wake: Box::new(wake),
             }),
-            answers,
+            _closes: Vec::new(),
         }
     }
 
-    /// Opens the libraries of `app` with `platform`, refusing duplicate source names.
+    /// Opens the libraries of `app` with `platform`, refusing duplicate source names. `services`
+    /// gives what a library asks for, and a value whose drop ends that.
     ///
     /// # Safety
     /// `app` is what the build linked or packed for this app, and `platform` remains valid until
     /// the process ends.
-    pub unsafe fn install<S, F>(
+    pub unsafe fn install<S, F, C>(
         &mut self,
         app: &AppLibraries,
         platform: &abi::Platform,
-        mut make_services: impl FnMut(&str) -> Result<F, String>,
+        mut services: impl FnMut(&str) -> Result<(F, C), String>,
     ) -> Result<(), String>
     where
         S: Services + 'static,
         F: FnOnce(Replies) -> S,
+        C: Any + Send,
     {
         let grants = app.grants_str()?;
         for at in 0..app.count {
@@ -128,7 +124,8 @@ impl<Cap> Libraries<Cap> {
             if let Some(name) = library.sources().find(|name| self.owner(name).is_some()) {
                 return Err(format!("two libraries offer the source `{name}`"));
             }
-            let services = make_services(grants)?;
+            let (services, closes) = services(grants)?;
+            self._closes.push(Box::new(closes));
             let carrier = Carrier::start(library.clone(), services);
             self.open.push((library, carrier));
         }
@@ -166,28 +163,21 @@ impl<Cap> Libraries<Cap> {
             return;
         }
         for call in std::mem::take(calls) {
-            let ticket = ticket_of(&call.capability);
-            let Some(owner) = self.owner(&call.source) else {
+            if self.owner(&call.source).is_none() {
                 calls.push(call);
                 continue;
-            };
-            let answered = self.answered.clone();
-            let id = self.open[owner]
-                .1
-                .ask(&call.source, call.args, Vec::new(), move |answer| {
-                    answered.give(ticket, answer);
-                });
-            self.asked.insert(ticket, (owner, id, call.capability));
+            }
+            let ticket = ticket_of(&call.capability);
+            self.ask(ticket, call.capability, &call.source, call.args);
         }
     }
 
     /// The answers that came since the last time, without those that the session dropped.
     pub fn answers(&mut self) -> Vec<(Cap, EngineReply)> {
-        // An answer that arrives after this posts another wake.
-        self.answered.posted.store(false, Ordering::Release);
+        let answers = std::mem::take(&mut *self.answered.answers.lock().unwrap());
         let asked = &mut self.asked;
         let of = |(ticket, reply)| asked.remove(&ticket).map(|(_, _, cap)| (cap, reply));
-        self.answers.try_iter().filter_map(of).collect()
+        answers.into_iter().filter_map(of).collect()
     }
 
     /// Drops the calls that `live` refuses, which also stops their requests.

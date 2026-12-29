@@ -113,6 +113,8 @@ fi
 if [ -n "$version_name" ]; then
     set -- "$@" --version-name "$version_name"
 fi
+# Only the shell of a debuggable app can put an edited library into the app's own folder.
+if [ "$app_code_dev" = 1 ]; then set -- "$@" --debug-mode; fi
 "$build_tools/aapt2" link \
     -I "$android_jar" \
     --manifest "$stage/AndroidManifest.xml" \

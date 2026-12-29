@@ -35,6 +35,7 @@ pub enum SourceTarget {
     Web = 1,
     Macos = 2,
     Ios = 4,
+    Android = 8,
 }
 
 pub struct InputWatch {
@@ -50,6 +51,7 @@ pub struct InputWatch {
     /// The last capture began before the build read any inputs.
     captured: SystemTime,
     fresh: Fresh,
+    changed: Option<BTreeSet<PathBuf>>,
 }
 
 /// The contents of the inputs up to [`FRESH_SIZE`] that changed shortly before a capture. A second
@@ -141,6 +143,7 @@ impl InputWatch {
                 since: captured,
                 files: Vec::new(),
             },
+            changed: None,
         };
         watch.remember();
         watch
@@ -154,6 +157,47 @@ impl InputWatch {
             .chain(self.ts_imports.iter().flatten().map(|(path, _)| path))
             .chain(self.data.iter().flat_map(|data| data.seen.keys()))
             .chain([&self.surface_path])
+    }
+
+    /// The inputs that the running build has to look at again. `None` means all of them, because a
+    /// person asked for the build.
+    pub fn changed(&self) -> Option<&BTreeSet<PathBuf>> {
+        self.changed.as_ref()
+    }
+
+    /// The inputs that are not as the last build found them.
+    fn differing(&self) -> BTreeSet<PathBuf> {
+        fn between<T: PartialEq>(old: &[(PathBuf, T)], new: &[(PathBuf, T)]) -> Vec<PathBuf> {
+            let [old, new] = [old, new].map(|all| {
+                let all = all.iter().map(|(path, stamp)| (path, stamp));
+                all.collect::<BTreeMap<_, _>>()
+            });
+            let paths = old.keys().chain(new.keys());
+            let paths = paths.filter(|path| old.get(*path) != new.get(*path));
+            paths.map(|path| path.to_path_buf()).collect()
+        }
+        let (old, new) = (&self.seen, &self.scratch);
+        let mut paths: BTreeSet<_> = between(&old.files, &new.files).into_iter().collect();
+        paths.extend(between(&old.imports, &new.imports));
+        let typescript = self.ts_imports.iter().flatten();
+        let typescript = typescript.filter(|(path, stamp)| probe(path) != *stamp);
+        paths.extend(typescript.map(|(path, _)| path.clone()));
+        if let Some(data) = &self.data {
+            let now = data.read();
+            let all = data.seen.keys().chain(now.keys());
+            let all = all.filter(|path| data.seen.get(*path) != now.get(*path));
+            paths.extend(all.cloned());
+        }
+        let fresh = self.fresh.files.iter();
+        let fresh = fresh.filter(|(path, known)| digest(path) != *known);
+        paths.extend(fresh.map(|(path, _)| path.clone()));
+        if old.surface != new.surface {
+            paths.insert(self.surface_path.clone());
+        }
+        if old.has_locale_directory != new.has_locale_directory {
+            paths.insert(self.root.join("strings"));
+        }
+        paths
     }
 
     /// Keep the contents of each input whose stamp a later save could repeat.
@@ -189,7 +233,7 @@ impl InputWatch {
 
     /// Watch what `exact dev` builds for `host`. The web build reports the files that it read.
     pub fn opens(&mut self, host: Option<&str>) {
-        if matches!(host, Some("macos" | "ios")) {
+        if matches!(host, Some("macos" | "ios" | "android")) {
             self.watch_typescript();
             self.remember();
         }
@@ -319,6 +363,7 @@ impl InputWatch {
             {
                 return;
             }
+            self.changed = (!manual).then(|| self.differing());
             if self.ts_imports.is_some() {
                 self.watch_typescript();
             }

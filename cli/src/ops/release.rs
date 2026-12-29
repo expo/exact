@@ -574,6 +574,11 @@ fn links_drawing(request: &Request, manifest: &contract::Manifest) -> bool {
         || request.flag("export-host-pack");
     let checkout =
         super::check::direct_profile(request) && std::env::var_os("EXACT_TOOLCHAIN_ROOT").is_none();
+    if manifest.lists_package("@exact/shader")
+        && ios_plan(request).is_some_and(|plan| exact_apple_tool::build::has_shader(&plan))
+    {
+        return true;
+    }
     if !manifest.draws_in_rust() {
         let app = &request.cwd;
         return checkout
@@ -668,7 +673,8 @@ fn build_admitted(request: &Request) -> Outcome {
     // The prebuilt iOS hosts keep no secrets (LLP 1172.009.000 P9).
     let standalone = contract::Manifest::needs_standalone_build(&manifest, host_str, release)
         || host_str == "ios"
-            && (!release && exact_apple_tool::build::keeps_secrets(&request.cwd)
+            && (exact_apple_tool::build::app_code::file(&request.cwd).is_some()
+                || !release && exact_apple_tool::build::keeps_secrets(&request.cwd)
                 || manifest
                     .as_ref()
                     .is_ok_and(|m| links_queries(request, m) || links_drawing(request, m)));
@@ -737,6 +743,15 @@ fn build_admitted(request: &Request) -> Outcome {
 
 /// What the options of a build have wrong by themselves, whatever the app and this machine are.
 fn refused_options(request: &Request, host: &str, standalone: bool) -> Option<Outcome> {
+    if host != "macos"
+        && ["notary-key", "notary-key-id", "notary-issuer"]
+            .iter()
+            .any(|flag| request.string(flag).is_some())
+    {
+        return Some(usage(
+            "--notary-key, --notary-key-id and --notary-issuer require macos",
+        ));
+    }
     if host == "linux" {
         return super::linux::refused_options(request);
     }
@@ -770,6 +785,14 @@ fn refused_options(request: &Request, host: &str, standalone: bool) -> Option<Ou
         "macos" => macos::refused_options(request, profile),
         "windows" => refused_windows_options(request, profile),
         "ios" | "android" => refused_mobile_options(request, host == "ios", profile),
+        "web"
+            if request.string("host-pack").is_some()
+                || request.flag("allow-unpinned-host-pack") =>
+        {
+            Some(usage(
+                "Web builds do not use a host pack; omit --host-pack.",
+            ))
+        }
         _ => None,
     }
 }

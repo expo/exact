@@ -1,6 +1,6 @@
 /// One owner-thread Android session holding the engine, loader, and retained scene snapshot.
 pub struct Session {
-    #[cfg(exact_android_diagnostics)]
+    #[cfg(any(test, exact_android_diagnostics))]
     next_report: u64,
     pub(crate) engine: ActiveEngine,
     #[cfg(exact_native)]
@@ -38,7 +38,7 @@ pub struct Session {
     pub(crate) delta_buf: Vec<u8>,
     /// The elements that the next delta removes and that play keyframes on their way out.
     #[cfg(all(exact_native, any(exact_exit_motion, not(target_os = "android"))))]
-    leaving: Vec<(u32, String)>,
+    leaving: Vec<crate::exit_motion::Leaving>,
     dark: bool,
     /// The bits of the screen's position that the next resize carries.
     #[cfg(any(test, exact_screen_turn))]
@@ -115,6 +115,9 @@ pub struct Session {
     /// The scene to encode shows its changes without a transition.
     #[cfg(exact_motion_transaction)]
     still: bool,
+    /// The motions that actions await in the scene to encode: a ticket and an element.
+    #[cfg(exact_motion_results)]
+    awaited: Vec<(u32, u32)>,
     #[cfg(all(exact_native, exact_native_views))]
     pub(crate) live_native_views: BTreeSet<u32>,
     #[cfg(all(exact_native, exact_native_views))]

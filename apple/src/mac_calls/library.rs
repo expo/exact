@@ -11,19 +11,23 @@ use std::sync::Arc;
 
 pub(super) struct Libraries {
     inner: SessionLibraries<Ticket>,
+    /// The session's own, because the thread of the other calls can end earlier.
+    _wake: Arc<Wake>,
     #[cfg(exact_app_http)]
     sender: Arc<std::sync::OnceLock<crate::url_session::Sender<()>>>,
 }
 
 impl Libraries {
     pub fn new(wake: &Arc<Wake>) -> Self {
-        let wake = Arc::downgrade(wake);
+        // A library's thread can outlive the session.
+        let weak = Arc::downgrade(wake);
         Self {
             inner: SessionLibraries::new(move || {
-                if let Some(wake) = wake.upgrade() {
+                if let Some(wake) = weak.upgrade() {
                     wake.post(false);
                 }
             }),
+            _wake: wake.clone(),
             #[cfg(exact_app_http)]
             sender: Arc::default(),
         }
@@ -49,7 +53,7 @@ impl Libraries {
         #[cfg(not(exact_app_http))]
         {
             self.inner
-                .install(app, &abi::Platform::NONE, |_| Ok(NoNetwork))
+                .install(app, &abi::Platform::NONE, |_| Ok((NoNetwork, ())))
         }
     }
 

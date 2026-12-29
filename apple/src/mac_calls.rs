@@ -154,7 +154,11 @@ impl Runtime {
         Value::from_bytes(&bytes).ok() == Some(Value::Bool(true))
     }
 
-    #[cfg(any(exact_mac_store, exact_live_queries, not(feature = "app-modules")))]
+    #[cfg(any(
+        exact_mac_store,
+        exact_live_queries,
+        not(all(feature = "app-modules", feature = "ibex-carrier"))
+    ))]
     fn call(
         &mut self,
         #[cfg(exact_live_queries)] ticket: u64,
@@ -595,10 +599,10 @@ impl Worker {
                         .map_err(|_| "actor worker closed")?;
                 }
             }
-            // No query is out here, so a source that wakes faster than it answers still
-            // gets its answers shown.
+            // With no query out, a source that wakes faster than it answers still gets its answers
+            // shown.
             #[cfg(exact_live_queries)]
-            if _worker.woken.swap(false, Ordering::AcqRel) {
+            if _worker.waiting == 0 && _worker.woken.swap(false, Ordering::AcqRel) {
                 let settle = session.settler();
                 let loaded = session.engine()?;
                 if loaded.engine.refresh_app_sources() {
@@ -844,7 +848,9 @@ pub unsafe extern "C" fn exact_mac_calls_start(
         notify,
         release,
     };
-    if (!cfg!(exact_live_queries) && (plan.is_null() || plan_len == 0))
+    if (!(cfg!(exact_live_queries)
+        || (cfg!(exact_app_library) && !cfg!(feature = "ibex-carrier") && !cfg!(exact_mac_store)))
+        && (plan.is_null() || plan_len == 0))
         || (input_len != 0 && input.is_null())
         || !cfg!(exact_app_library) && cfg!(feature = "ibex-carrier") != (input_len > 0)
         || cfg!(exact_mac_store) != !library.is_null()

@@ -185,11 +185,17 @@ final class HostListener {
       act(record)
     }
   }
-  // The interactive socket accepts one length-prefixed plan per connection.
+  // The interactive socket accepts one length-prefixed plan per connection, or a zero-length
+  // query that returns the running session's current URL so an app.rs restart reopens there.
   // It never dispatches the automation commands of a verification session.
   private func receiveEdit() {
     guard buffer.count >= 4 else { return }
     let length = buffer.prefix(4).reduce(0) { ($0 << 8) | Int($1) }
+    if length == 0, buffer.count == 4 {
+      let url = host.session.map { session in stringBytes { exact_session_url(session, $0) } } ?? ""
+      send(["url": url])
+      return disconnect()
+    }
     guard length > 0, length <= 2_097_152, buffer.count <= length + 4 else {
       disconnect()
       return

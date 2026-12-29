@@ -44,7 +44,8 @@ const IDLE: usize = 4;
 /// After how many refreshes the window system has shown a frame, and no longer reads its textures. A
 /// window has at most four buffers, so one is free by then that a later frame has replaced.
 const READ: u64 = 6;
-const MANIFEST: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/page.shader"));
+/// The compiled shaders.
+pub const MANIFEST: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/page.shader"));
 
 unsafe extern "C" {
     // It takes any numbers. The last is how much later than others this thread runs.
@@ -299,7 +300,7 @@ impl Gpu {
             // SAFETY: The host names a file in the app's own directory for compiled code, and only
             // `Cache::save` writes it.
             let device = unsafe {
-                VulkanDevice::with_trusted_pipeline_cache(Capabilities::default(), &kept.bytes)
+                VulkanDevice::with_trusted_pipeline_cache(Capabilities::BASE_INSTANCE, &kept.bytes)
             };
             let mut device =
                 device.and_then(|mut device| device.register_manifest(MANIFEST).map(|()| device));
@@ -511,7 +512,11 @@ impl Gpu {
         let first = FIRST + self.surfaces * RANGE;
         self.surfaces += 1;
         Surface {
-            tiles: Tiles::new(Renderer::new(self.shader, Format::Rgba8Unorm, first).with(KIT)),
+            tiles: Tiles::new(
+                Renderer::new(self.shader, Format::Rgba8Unorm, first)
+                    .with(KIT)
+                    .on(Capabilities::BASE_INSTANCE),
+            ),
             changed: true,
             read: None,
             lowered: None,

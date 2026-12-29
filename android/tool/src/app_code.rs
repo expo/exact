@@ -4,9 +4,8 @@
 //! development.
 
 use crate::Result;
-use exact_library_build::{CargoBuild, FILE};
+use exact_library_build::{CrateType, Package, FILE};
 use exact_plan::Plan;
-use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -14,6 +13,8 @@ use std::process::Command;
 pub const LIB: &str = "lib/arm64-v8a/libexact_app_code.so";
 pub const NATIVE_CLASS: &str = "exact.android.AppCodeNative";
 pub const STUB_CLASS: &str = "exact.android.AppCodeStubKt";
+/// Only a development build opens a library by its path.
+pub const DEV_CLASS: &str = "exact.android.AppCodeDevKt";
 pub const EXPORT: &str = "exact_app_libraries";
 pub const JNI_EXPORTS: [&str; 2] = [
     "Java_exact_android_AppCodeNative_install",
@@ -67,19 +68,11 @@ pub fn check_android(app: &Path, plan: &Plan, has_collection: bool, has_pack: bo
                     .into(),
             );
         }
-        exact_library_build::allows_plain_http(&manifest.json)?;
+        exact_library_build::grants(&manifest.json)?;
     }
     let exported = sources(app)?;
-    let mut seen = BTreeSet::new();
-    for name in &exported {
-        if !seen.insert(name.as_str()) {
-            return Err(format!(
-                "app.rs exports `{name}` more than once; list each source once in exact_app::export!."
-            ));
-        }
-    }
     let mut remaining = exact_core_plan::app_sources(plan);
-    remaining.retain(|name| !seen.contains(name.as_str()));
+    remaining.retain(|name| !exported.contains(name));
     if !remaining.is_empty() && !app.join("app.ts").is_file() {
         return Err(format!(
             "Android cannot answer {}; add them to exact_app::export! in app.rs or export them from app.ts.",
@@ -98,7 +91,7 @@ pub struct Info {
     pub plain_http: bool,
 }
 
-pub fn info(app: &Path, plan: &Plan) -> Result<Info> {
+pub fn info(app: &Path, plan: &Plan, has_collection: bool, has_pack: bool) -> Result<Info> {
     if !present(app) {
         return Ok(Info {
             has_app_code: false,
@@ -107,7 +100,7 @@ pub fn info(app: &Path, plan: &Plan) -> Result<Info> {
             plain_http: false,
         });
     }
-    check_android(app, plan, false, false)?;
+    check_android(app, plan, has_collection, has_pack)?;
     let config = crate::hybrid_verify::app_config(app)?;
     let exported = sources(app)?;
     let needs_ts =
@@ -116,7 +109,7 @@ pub fn info(app: &Path, plan: &Plan) -> Result<Info> {
         has_app_code: true,
         needs_ts,
         sends_http: exact_library_build::sends(&config),
-        plain_http: exact_library_build::allows_plain_http(&config)?,
+        plain_http: exact_library_build::sends_plain_http(&config)?,
     })
 }
 
@@ -124,11 +117,26 @@ pub(crate) fn plain_http(app: &Path, config: &serde_json::Value) -> Result<bool>
     if !present(app) {
         return Ok(false);
     }
-    exact_library_build::allows_plain_http(config)
+    exact_library_build::sends_plain_http(config)
 }
 
 pub(crate) fn sends_http(app: &Path, config: &serde_json::Value) -> bool {
     present(app) && exact_library_build::sends(config)
+}
+
+/// The files that the last development library in `work` was compiled from.
+pub fn files(work: &Path, target: &str) -> Vec<PathBuf> {
+    let package = Package {
+        app: work,
+        root: work,
+        work,
+        target,
+        crate_type: CrateType::StaticLib,
+        env: &[],
+    };
+    package
+        .built(false)
+        .map_or_else(|_| Vec::new(), |built| built.files)
 }
 
 fn ndk_bin() -> Result<PathBuf> {
@@ -148,7 +156,8 @@ fn ndk_bin() -> Result<PathBuf> {
 }
 
 /// Compiles `app.rs` into a stripped shared library at `out_so` exporting only
-/// `exact_app_libraries`. Does not compile any part of the Android host.
+/// `exact_app_libraries`, and returns the files that it was compiled from. Does not compile any part
+/// of the Android host.
 pub fn build(
     app: &Path,
     work: &Path,
@@ -156,14 +165,13 @@ pub fn build(
     api_level: u32,
     release: bool,
     out_so: &Path,
-) -> Result<()> {
+) -> Result<Vec<PathBuf>> {
     if !present(app) {
         return Err(format!("{} is missing in {}", FILE, app.display()));
     }
     let root = crate::workspace()?;
     let config = crate::hybrid_verify::app_config(app)?;
-    let grants = exact_library_build::grants(&config);
-    let entry = exact_library_build::write_entry(work, &grants)?;
+    let entry = exact_library_build::write_entry(work, &config)?;
     let map = work.join("exports.map");
     exact_library_build::write_changed(
         &map,
@@ -200,26 +208,26 @@ pub fn build(
 
     let lower = target.replace('-', "_");
     let upper = lower.to_ascii_uppercase();
-    let archive = CargoBuild {
+    let mut tools = Vec::new();
+    if let Some(ar) = &ar {
+        let text = |path: &Path| path.to_str().map(str::to_owned).ok_or("non-UTF-8 NDK path");
+        tools = vec![
+            (format!("CARGO_TARGET_{upper}_LINKER"), text(&clang)?),
+            (format!("CC_{lower}"), text(&clang)?),
+            (format!("AR_{lower}"), text(ar)?),
+        ];
+    }
+    let env: Vec<_> = tools.iter().map(|(k, v)| (&k[..], &v[..])).collect();
+    let built = Package {
         app,
         root: &root,
         work,
         target,
-        release,
+        crate_type: CrateType::StaticLib,
+        env: &env,
     }
-    .build(|cargo| {
-        // Keep host RUSTFLAGS (such as panic=immediate-abort) out of app.rs, which unwinds.
-        cargo
-            .env_remove("RUSTFLAGS")
-            .env_remove("CARGO_ENCODED_RUSTFLAGS")
-            .env("CARGO_INCREMENTAL", "0");
-        if let Some(ar) = &ar {
-            cargo
-                .env(format!("CARGO_TARGET_{upper}_LINKER"), &clang)
-                .env(format!("CC_{lower}"), &clang)
-                .env(format!("AR_{lower}"), ar);
-        }
-    })?;
+    .build(release)?;
+    let archive = built.library;
 
     let unstripped = work.join(format!("unstripped-{target}.so"));
     let mut link = Command::new(&clang);
@@ -271,7 +279,7 @@ pub fn build(
             fs::copy(&unstripped, out_so).map_err(|e| format!("{}: {e}", out_so.display()))?;
         }
     }
-    Ok(())
+    Ok(built.files)
 }
 
 #[cfg(test)]

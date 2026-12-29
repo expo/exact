@@ -636,16 +636,17 @@ fn tooltips_on_inline_links_link_for_a_titled_link_beside_runs() {
 fn image_results_link_only_the_events_the_image_reads() {
     let config =
         MacosAppConfig::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/select")).unwrap();
-    for handlers in [
-        "",
-        "load=loaded",
-        "error=failed",
-        "load=loaded error=failed",
+    for (handlers, parameter) in [
+        ("", ""),
+        ("load=loaded", ""),
+        ("load=loaded", "(e: ImageLoadEvent)"),
+        ("error=failed", ""),
+        ("load=loaded error=failed", ""),
     ] {
         let source = format!(
             r#"component App:
   state status = ""
-  action loaded:
+  action loaded{parameter}:
     status = "loaded"
   action failed(message: string):
     status = message
@@ -659,14 +660,26 @@ fn image_results_link_only_the_events_the_image_reads() {
         for release in [true, false] {
             let selected = select_for_plan(&plan, &config, release);
             let (_, swift) = emit_links(&selected);
+            let reads = !parameter.is_empty();
+            assert_eq!(
+                selected
+                    .archive_plan
+                    .product_rustflags()
+                    .contains(&"exact_load_sizes"),
+                reads
+            );
+            assert_eq!(swift.contains("let size: CGSize?"), reads);
             assert_eq!(swift.contains("class ImageLoadHost"), !handlers.is_empty());
             assert_eq!(
                 swift.contains("scene.sideText(id, .imagesource)"),
                 !handlers.is_empty()
             );
-            assert_eq!(swift.contains("event: .load)"), handlers.contains("load="));
             assert_eq!(
-                swift.contains("event: .imageerror)"),
+                swift.contains("ImageLoadResult(.load,"),
+                handlers.contains("load=")
+            );
+            assert_eq!(
+                swift.contains("ImageLoadResult(.imageerror,"),
                 handlers.contains("error=")
             );
             if !handlers.is_empty() {

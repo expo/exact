@@ -28,7 +28,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc;
 use std::sync::{Arc, Weak};
 
-#[cfg(exact_app_upload)]
+#[cfg(all(exact_app_upload, feature = "ibex-carrier"))]
 pub mod upload;
 
 #[cfg(not(any(all(feature = "ibex-carrier", exact_local_calls), exact_app_library)))]
@@ -165,7 +165,7 @@ impl<T: Send + Sync + 'static> HttpTransport for Sender<T> {
         FILE_BODIES
     }
 
-    #[cfg(exact_app_upload)]
+    #[cfg(all(exact_app_upload, feature = "ibex-carrier"))]
     fn open_file(&self, path: &str) -> Result<exact_js_ibex::upload::AppFile, String> {
         upload::open(&self.client, path)
     }
@@ -228,7 +228,7 @@ impl<T: Send + Sync + 'static> HttpTransport for Sender<T> {
         // `Head` reports the failure that ends the body early.
         let write = |part: &[u8]| (self.client)(Step::Write, id, part).is_some();
         match &request.file {
-            #[cfg(exact_app_upload)]
+            #[cfg(all(exact_app_upload, feature = "ibex-carrier"))]
             Some(file) => upload::send(file, write).map_err(|e| error(&e))?,
             _ => drop(request.body.chunks(PART).all(write)),
         }

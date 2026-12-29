@@ -70,6 +70,7 @@ impl SwiftHooks {
             && !self.owner.view_geometry
             && !self.owner.scroll_geometry
             && !self.ibex_carrier
+            && !self.app_code
             && !self.rust_queries
             && !self.tier2_text
             && !self.worlds
@@ -142,10 +143,11 @@ pub(super) fn emit_row_raster_hooks(out: &mut String, hooks: &SwiftHooks) {
              }\n",
         );
     }
-    if hooks.image_cache_only {
+    if hooks.image_cache_only || hooks.image_fade {
+        out.push_str("func rowRasterNeedsImageView(_ view: SessionView, _ scene: Snapshot, _ id: UInt32) -> Bool {\n");
+        out.when(hooks.image_fade, "  let (name, fade) = imageStandIn(scene, id)\n  if !name.isEmpty || fade > 0 { return true }\n");
         out.push_str(
-            r#"func rowRasterNeedsImageView(_ view: SessionView, _ scene: Snapshot, _ id: UInt32) -> Bool {
-  let source: ExactSceneImageSource? = scene.row(id, .imagesource)
+            r#"  let source: ExactSceneImageSource? = scene.row(id, .imagesource)
   return cacheOnlyImage(source?.kind ?? 0) || cacheOnlyImage((view.views[id] as? SceneImageView)?.loadedKind ?? 0)
 }
 "#,
@@ -261,13 +263,13 @@ impl SwiftHooks {
             sources.swift(self.native_views, "transform/TouchOwner");
             pan.companions(sources);
         }
+        let worker = self.ibex_carrier || self.rust_queries || self.app_code;
+        let queries = self.rust_queries || (self.app_code && !self.ibex_carrier);
         header.when(self.ibex_carrier, IBEX_CARRIER_C_HEADER);
-        header.when(self.ibex_carrier || self.rust_queries, APP_WORKER_HEADER);
-        sources.swift(
-            self.ibex_carrier || self.rust_queries,
-            "native-views/AppWorker",
-        );
-        sources.swift(self.rust_queries, "queries/Queries");
+        header.when(worker, APP_WORKER_HEADER);
+        header.when(self.app_code, super::super::app_code::HEADER);
+        sources.swift(worker, "native-views/AppWorker");
+        sources.swift(queries, "queries/Queries");
         sources.swift(self.ibex_carrier, "swift/IbexCarrier");
         header.when(self.secret_unlocks, "const void *exact_secret_begin(const void *, const uint8_t *, size_t, const void **);\n\
             bool exact_secret_set(const void *, const uint8_t *, size_t, const void *, void (*)(const void *), const void **);\n");

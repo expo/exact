@@ -26,6 +26,18 @@ pub(super) fn check_image_roots(
     Ok(())
 }
 
+pub(in crate::build) fn app_code_build<'a>(
+    ctx: &'a SwiftLinkInputs<'_>,
+) -> Option<app_code::Build<'a>> {
+    (!ctx.shared_host && ctx.own.config.app_code).then(|| app_code::Build {
+        app: ctx.app_dir,
+        manifest: &ctx.manifest.json,
+        work: ctx.out.join("app-code"),
+        target: catalogue::target(ctx.options.simulator),
+        minimum: ctx.minimum_os,
+    })
+}
+
 pub(super) fn link_and_finalize(
     ctx: &SwiftLinkInputs<'_>,
     package_build: &native_views::local::Build<'_>,
@@ -149,6 +161,13 @@ pub(super) fn link_and_finalize(
         let frameworks = ["Metal", "MetalPerformanceShaders", "Accelerate"];
         args.extend(swift_args("-framework", frameworks));
     }
+    let linked_app_code = app_code_build(ctx);
+    if !ctx.hooks.app_code_loaded {
+        if let Some(code) = &linked_app_code {
+            let objects = code.objects(!development).map_err(Failure::check)?;
+            args.extend(objects.iter().map(|path| path.display().to_string()));
+        }
+    }
     sdui::link_if_selected(&root(), ctx.hooks.sdui, simulator, ctx.out, &mut args)?;
     args.push("-liconv".into());
     // LLP 1177.013: re-read on a new OS/device; withdraw below 15 ms paired saving,
@@ -222,6 +241,7 @@ pub(super) fn link_and_finalize(
     }
     // Use only Exact's own symbols here. App modules may use any system class or function.
     check_hosts! {
+        ctx.own.config.uikit.show_file, "showFile", "apple/share-files" => ["ShownFile", "ShareCopies", "FilePreview", "FilePreviewCommand"];
         ctx.own.tools.is_some(), "intents.tools", "Tool.swift" => ["ExactTool_", "exact_session_tool"];
         ctx.own.activity_presses, "`press` in live_activities", "Press.swift and ActivityPress.swift" => ["ExactActivityPress", "pressActivity"];
         ctx.own.placed_widgets.is_some(), "placedWidgets", "Placed.swift" => ["PlacedWidgets"];
@@ -254,7 +274,8 @@ pub(super) fn link_and_finalize(
         hooks.date_picker.wall_time(), "time inputs", "TimePicker.swift" => ["SceneTimePicker"];
         hooks.date_picker.date_time, "date and time inputs", "DateTimePicker.swift" => ["SceneDateTimePicker"];
         hooks.video, "video", "VideoView.swift" => ["SceneVideoView"];
-        hooks.canvas_capture || hooks.images || hooks.video || ctx.own.config.playback.audio || ctx.own.packages.picked_files || hooks.app_upload || hooks.app_download || hooks.drag_files, "images, video, audio, app files in requests or temporary file grants", "ExactAppFiles.swift" => ["ExactAppFiles"];
+        hooks.canvas_capture || hooks.images || hooks.video || ctx.own.config.playback.audio || ctx.own.config.uikit.show_file || ctx.own.packages.picked_files || hooks.app_upload || hooks.app_download || hooks.drag_files, "images, video, audio, app files in requests or temporary file grants", "ExactAppFiles.swift" => ["ExactAppFiles"];
+        hooks.ibex_carrier, "app.ts", "IbexCarrier.swift" => ["exact_ibex_carrier_create", "IbexCarrierHost"];
         hooks.app_http && !hooks.background_tasks.is_empty(), "background_tasks and `exact:http`", "WakeHTTP.swift" => ["WakeHTTP", "exact_wake_http_install", "exact_wake_http_cancel", "exact_wake_http_free"];
         hooks.app_upload, "an uploaded app file", "HttpUpload.swift" => ["HttpUpload"];
         hooks.app_download, "a reply saved to an app file", "HttpDownload.swift" => ["exact_http_download_install"];
@@ -269,6 +290,7 @@ pub(super) fn link_and_finalize(
         hooks.scroll_edge, "scroll-edge effects", "ScrollEdgeHost.swift" => ["ScrollEdgeHost"];
         ctx.own.config.list_selection, "list selection", "ListSelection.swift" => [SELECTION_GESTURE];
         hooks.refresh, "pull-to-refresh", "RefreshHost.swift" => ["RefreshHost"];
+        hooks.route_motion, "route animations", "RouteMotion.swift" => ["RouteAnimator", "RouteMotion", "RouteSwipe", "exact_snapshot_route_motion"];
         hooks.motion, "press feedback or keyframe animations", "MotionHost.swift, MotionKeyframes.swift, and MotionWire.swift" => ["MotionHost", "MotionPose", "MotionWire"];
         hooks.native_tab_bar, "native tab bar", "TabBarHost.swift" => ["TabBarHost"];
         hooks.custom_fonts, "custom fonts", "FontsHost.swift" => ["CustomFontsHost"];
@@ -357,6 +379,9 @@ pub(super) fn link_and_finalize(
             (entitlements, ctx.manifest, reads)
         }),
         exported_hooks,
+        linked_app_code
+            .as_ref()
+            .filter(|_| ctx.hooks.app_code_loaded),
     )?;
     delivery::record_links(&product, ctx.delivery_json, delivery_links)?;
     Ok(Some(product))

@@ -1,6 +1,7 @@
 package exact.android
 
 import java.io.File
+import java.lang.reflect.InvocationTargetException
 import java.net.URLClassLoader
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -62,44 +63,26 @@ fun main(args: Array<String>) {
     }
     check(found) { "probe library never returned classloader result" }
 
-    // Null classLoader must be refused cleanly (fail closed).
-    @Suppress("UNCHECKED_CAST")
-    val nullRefused = runCatching {
-        val method = AppCodeNative::class.java.getDeclaredMethod(
-            "install",
-            Long::class.javaPrimitiveType,
-            String::class.java,
-            ClassLoader::class.java,
-            AuthFenceWaker::class.java,
-            Long::class.javaPrimitiveType,
-        )
-        method.invoke(null, session, probeLib, null, waker, 0L)
-    }
-    check(nullRefused.isFailure) { "null ClassLoader must fail closed" }
+    val install = AppCodeNative::class.java.getDeclaredMethod(
+        "install",
+        Long::class.javaPrimitiveType,
+        String::class.java,
+        ClassLoader::class.java,
+        AuthFenceWaker::class.java,
+        Long::class.javaPrimitiveType,
+    )
+    val refused = runCatching { install.invoke(null, session, probeLib, null, waker, 0L) }
+    val why = (refused.exceptionOrNull() as? InvocationTargetException)?.cause?.message
+    check(why?.contains("ClassLoader") == true) { "A null ClassLoader gave $why" }
 
     Native.destroy(session)
     Native.appDestroy(app)
 
-    // Verify AppCodeDev stages under a new filename marked read-only BEFORE dlopen (Android 17 DCL).
-    val staging = File(appOnlyDir.parentFile, "dcl-stage").apply { mkdirs() }
-    val ctx = android.content.Context(staging)
-    val extAppCode = File(ctx.getExternalFilesDir(null)!!, "exact-app-code").apply { mkdirs() }
-    File(extAppCode, "edit_1.so").writeBytes(byteArrayOf(1, 2, 3, 4))
-    File(extAppCode, "current").writeText("edit_1.so\n")
-    val firstPath = stageDevLibrary(ctx)!!
-    val firstFile = File(firstPath)
-    check(firstFile.name == "edit_1.so" && firstFile.isFile && !firstFile.canWrite()) {
-        "staged dev library must exist with new name and be read-only: $firstPath"
-    }
-
-    File(extAppCode, "edit_2.so").writeBytes(byteArrayOf(5, 6, 7, 8))
-    File(extAppCode, "current").writeText("edit_2.so\n")
-    val secondPath = stageDevLibrary(ctx)!!
-    val secondFile = File(secondPath)
-    check(secondFile.name == "edit_2.so" && secondFile.isFile && !secondFile.canWrite()) {
-        "second staged dev library must use new name and be read-only: $secondPath"
-    }
-    check(!firstFile.exists()) { "prior staged dev library should be cleaned up" }
+    val context = android.content.Context(File(appOnlyDir.parentFile, "device"))
+    check(editedAppCode(context) == null) { "The app takes the library in its APK until an edit" }
+    val folder = File(context.codeCacheDir, "exact-app-code").apply { mkdirs() }
+    File(folder, "current").writeText("7-2.so\n")
+    check(editedAppCode(context) == File(folder, "7-2.so").path) { "It takes the library that current names" }
 }
 
 private fun containsSubarray(haystack: ByteArray, needle: ByteArray): Boolean {

@@ -53,7 +53,11 @@ session_jni!(Java_exact_android_AppCodeNative_install(
         return 0;
     };
     let soname = if path.is_null() {
-        CString::new("libexact_app_code.so").unwrap()
+        c"libexact_app_code.so".to_owned()
+    } else if cfg!(not(exact_app_code_dev)) {
+        delete_global_ref(env, global_loader);
+        throw_refusal(env, "this app opens only the app.rs library in its APK");
+        return 0;
     } else {
         let Some(text) = try_read_jstring(env, path) else {
             delete_global_ref(env, global_loader);
@@ -89,7 +93,7 @@ session_jni!(Java_exact_android_AppCodeNative_install(
         throw_refusal(env, "exact_app_libraries returned null");
         return 0;
     }
-    // Valid until the process ends (exact_library.h); no process-wide mutable state (P12).
+    // The library can keep it until the process ends (`exact_library.h`), so each window leaves one.
     let platform: &'static abi::Platform = Box::leak(Box::new(abi::Platform {
         java_vm: vm as *mut c_void,
         class_loader: global_loader,

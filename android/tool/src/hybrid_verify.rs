@@ -24,7 +24,7 @@ mod symbols;
 pub(crate) mod uniform;
 mod version;
 pub(crate) mod widgets;
-pub use identity::{check_secret_owner, SECRET_OWNER};
+pub use identity::{app_package, check_secret_owner, SECRET_OWNER};
 pub(crate) use identity::{hybrid_package, normalize_package};
 
 use crate::build::linked_symbols;
@@ -986,7 +986,7 @@ fn verify_folder(
                 "{HYBRID_IBC} is present in a multi-window build but {HYBRID_LIB} is missing JNI export {IBEX_NATIVE_IN_APP_EXPORT}");
         } else {
             reject_if!(ibc_bytes.is_some() =>
-                "{HYBRID_IBC} present on plan with no app.ts sources (violates P9)");
+                "{HYBRID_IBC} present on plan with no app sources (violates P9)");
             reject_if!(has_ibex_native_class =>
                 "non-ibc APK DEX leaked {IBEX_NATIVE_CLASS} (violates P9)");
             if let Some(leaked) = android_exports.iter().find(|&&sym| {

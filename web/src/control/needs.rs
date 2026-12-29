@@ -65,6 +65,17 @@ pub(super) fn editable(plan: &Plan, site: usize, completion: bool) -> bool {
     })
 }
 
+pub(crate) fn tracks_composition(plan: &Plan, site: usize, node: &exact_plan::NodesRow) -> bool {
+    node.node_type == NodeType::TextInput as u8
+        && (reads_control(plan, node)
+            || bound_value(plan, node)
+                && editable(
+                    plan,
+                    site,
+                    plan.events(node).any(|event| event == Compositionend),
+                ))
+}
+
 /// Model parts selected by each managed control and their per-document union.
 pub(crate) fn needs(plan: &Plan, map: &contract::SourceMap, app: &Path) -> Needs {
     let turns = crate::projection::nodes::turns(plan);
@@ -91,14 +102,13 @@ pub(crate) fn needs(plan: &Plan, map: &contract::SourceMap, app: &Path) -> Needs
         let bound = bound_value(plan, &node);
         let reader = reads_control(plan, &node);
         let change = plan.events(&node).any(|event| event == Change);
-        let completion = plan.events(&node).any(|event| event == Compositionend);
         let changed_choice = (change && !text)
             .then(|| props::literal(plan, site, PropId::Type))
             .flatten();
         #[rustfmt::skip]
         let parts: Vec<_> = [
             ("cancel", matches!(changed_choice.as_deref(), Some("range" | "select"))),
-            ("composition", text && (reader || bound && editable(plan, site, completion)) && turns),
+            ("composition", turns && tracks_composition(plan, site, &node)),
             ("early", reader),
             ("hold", text && reader && turns),
             ("offer", change),

@@ -40,6 +40,17 @@ fn app_ts_answers_what_app_rs_does_not() {
 }
 
 #[test]
+fn a_source_that_both_files_answer_is_refused() {
+    let both = "export const quick = (n: number) => `${n}`;\nexport const script = quick;\n";
+    let (app, plan, config) = app(&[("app.ts", both)]);
+    let refusal = compile(&plan, app.path(), &config, false, false).unwrap_err();
+    assert_eq!(
+        refusal,
+        "app.rs and app.ts both answer `quick`. Remove it from one of them."
+    );
+}
+
+#[test]
 fn app_rs_is_refused_where_it_cannot_run() {
     let (app, plan, mut config) = app(&[]);
     let refusal =
@@ -55,6 +66,11 @@ fn app_rs_is_refused_where_it_cannot_run() {
 fn only_an_app_with_app_rs_links_a_library() {
     let (_app, plan, config) = app(&[]);
     let links = |config: &_| {
+        // A development host of its own, for an app that the shared one cannot open.
+        let mut development = crate::select::select_for_plan(&plan, config, false);
+        development.archive_plan.ibex_carrier = true;
+        let swift = crate::build::emit_links(&development).1;
+        assert!(swift.contains("let hasAppCode"));
         let selected = crate::select::select_for_plan(&plan, config, true);
         (
             selected.archive_plan.app_code,

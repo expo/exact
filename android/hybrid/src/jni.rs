@@ -898,8 +898,12 @@ session_jni!(Java_exact_android_CompositionNative_report(
     secure: JBoolean,
     now_ms: JLong,
 ) -> JBoolean, fallback(0) {
-    let Some(mut segment) = try_read_jstring_utf16(env, data) else { return 0 };
     let Some(text) = try_read_jstring_utf16(env, value) else { return 0 };
+    // The selection at start or the marked range at end can split a surrogate pair.
+    let mut segment = match try_read_utf16(env, data) {
+        Some(units) => crate::fields::decode_utf16_strict(&units).unwrap_or_default(),
+        None => return 0,
+    };
     let target = exact_scene::Target::new(revision as u64, node as u32, generation as u32);
     let request = (segment.len() as u64) << 1 | u64::from(secure != 0);
     segment.push_str(&text);
@@ -1061,6 +1065,16 @@ session_jni!(Java_exact_android_ScreenTurnNative_set(
     turn: JInt,
 ) -> (), fallback(()) {
     session.set_screen_turn(turn as u32);
+});
+
+#[cfg(all(exact_native, exact_dialogs, exact_point_reads))]
+session_jni!(Java_exact_android_LayerNative_show(
+    env, session: &mut Session,
+    layers: JByteArray,
+) -> (), fallback(()) {
+    if let Some(rows) = read_byte_array(env, layers) {
+        session.show_layers(&rows);
+    }
 });
 
 #[cfg(exact_pointers)]

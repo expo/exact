@@ -1,13 +1,12 @@
 //! Real JVM JNI test proving `exact_platform` delivers the real `JavaVM *` and a global
 //! reference to the app's `ClassLoader` to a compiled library's own native thread (LLP 1279),
-//! and proving `AppCodeDev` stages edited `.so` files read-only under a new filename.
+//! and that a development app takes the library of the last edit.
 use super::*;
 
 #[test]
 #[ignore = "loads the selected hybrid JNI library into the desktop JVM"]
 fn exact_platform_finds_app_class_from_library_native_thread() {
     let jdk = tools::Jdk::resolve(&["java", "javac"]);
-    let android = tools::android_jar(36, false);
     let (kotlinc, stdlib) = tools::kotlin(&jdk);
     let lib = std::env::var_os("EXACT_ANDROID_JNI").expect("set EXACT_ANDROID_JNI");
     let root = repo_root();
@@ -79,8 +78,6 @@ import java.io.File
 open class Context(root: File) {
     val filesDir: File = File(root, "files").apply { mkdirs() }
     val codeCacheDir: File = File(root, "code_cache").apply { mkdirs() }
-    private val extFiles: File = File(root, "ext_files").apply { mkdirs() }
-    fun getExternalFilesDir(type: String?): File? = if (type == null) extFiles else File(extFiles, type)
     val classLoader: ClassLoader get() = javaClass.classLoader
 }
 "#,
@@ -91,6 +88,7 @@ open class Context(root: File) {
     let sources = [
         context_stub,
         hybrid.join("app/src/main/java/exact/android/appcode/AppCodeDev.kt"),
+        hybrid.join("app/src/main/java/exact/android/appcode/AppCodeNative.kt"),
         hybrid.join("tests/jvm/url/Native.kt"),
         hybrid.join("tests/jvm/app_library/AppLibraryTest.kt"),
     ];
@@ -112,7 +110,6 @@ open class Context(root: File) {
     let plan = dir.join("app.plan");
     fs::write(&plan, plan_bytes).unwrap();
 
-    let _ = android;
     run_checked(
         jdk.command("java")
             .arg("-cp")

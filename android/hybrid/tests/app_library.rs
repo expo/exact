@@ -11,7 +11,7 @@ use exact_engine_api::{SafeAreaInsets, Viewport};
 use std::cell::{Cell, RefCell};
 use std::future::poll_fn;
 use std::rc::Rc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{mpsc, Arc, OnceLock};
 use std::task::{Poll, Waker};
 use std::time::Duration;
@@ -195,23 +195,14 @@ fn a_source_that_waits_holds_no_other_source() {
   view:
     column:
       button "Go" press=go testId="go"
-      text `${second}`
-      text `${first}`
+      text `second=${second}`
+      text `first=${first}`
 "#,
     );
-    window.wait_text("1");
-    assert!(!window.session.app_libraries_idle());
+    let texts = window.wait_text("second=1");
+    assert!(!texts.contains(&"first=1".into()), "{texts:?}");
     window.press("go");
-    let texts = window.wait_text("1");
-    // Once released, both resources have resolved and the library is idle.
-    let deadline = std::time::Instant::now() + LIMIT;
-    while !window.session.app_libraries_idle() {
-        let remaining = deadline.saturating_duration_since(std::time::Instant::now());
-        assert!(!remaining.is_zero(), "library never became idle: {texts:?}");
-        window.wakes.recv_timeout(remaining).unwrap();
-        let _ = window.session.wake_app_libraries(3);
-    }
-    assert!(window.session.app_libraries_idle());
+    window.wait_text("first=1");
 }
 
 #[test]
@@ -348,6 +339,7 @@ mod network {
     fn a_source_sends_a_write_and_waits_for_the_reply() {
         let written = Arc::new(Mutex::new(Vec::<u8>::new()));
         let sink = written.clone();
+        let read = AtomicBool::new(false);
         let mut window = boot_http(
             r#"component App:
   mutation saved as shape string
@@ -369,9 +361,7 @@ mod network {
                     Some(encode_http_headers(&[(":status".into(), "201".into())]).unwrap())
                 }
                 Step::Read => {
-                    static BODY_SENT: std::sync::atomic::AtomicBool =
-                        std::sync::atomic::AtomicBool::new(false);
-                    if BODY_SENT.swap(true, Ordering::AcqRel) {
+                    if read.swap(true, Ordering::AcqRel) {
                         Some(Vec::new())
                     } else {
                         Some(b"saved".to_vec())
@@ -410,29 +400,37 @@ mod network {
 
     #[test]
     fn a_dropped_call_and_a_closed_session_cancel_in_flight_requests() {
-        let state = Arc::new((Mutex::new((0usize, 0usize)), Condvar::new()));
-        let make_client = |state: Arc<(Mutex<(usize, usize)>, Condvar)>| {
-            move |step: Step, _id: u64, _data: &[u8]| match step {
-                Step::Open => {
-                    let mut guard = state.0.lock().unwrap();
-                    guard.0 += 1;
-                    state.1.notify_all();
-                    None
-                }
-                Step::Write => Some(Vec::new()),
-                Step::Head => {
-                    let guard = state.0.lock().unwrap();
-                    let _ = state.1.wait_timeout_while(guard, LIMIT, |s| s.1 == 0);
-                    None
-                }
-                Step::Close => {
-                    let mut guard = state.0.lock().unwrap();
-                    guard.1 += 1;
-                    state.1.notify_all();
-                    None
-                }
-                _ => None,
+        /// A server that never answers. Its request ends only as the host closes it.
+        #[derive(Default)]
+        struct Server {
+            seen: Mutex<(usize, usize)>,
+            changed: Condvar,
+        }
+        impl Server {
+            fn wait(&self, done: impl Fn(&(usize, usize)) -> bool) -> bool {
+                let seen = self.seen.lock().unwrap();
+                let waited = self.changed.wait_timeout_while(seen, LIMIT, |s| !done(s));
+                !waited.unwrap().1.timed_out()
             }
+
+            fn step(&self, step: Step) -> Option<Vec<u8>> {
+                match step {
+                    Step::Open => self.seen.lock().unwrap().0 += 1,
+                    Step::Close => self.seen.lock().unwrap().1 += 1,
+                    Step::Head => {
+                        // Not a failure of the request, which would also close it.
+                        assert!(self.wait(|s| s.1 > 0), "nothing closed the request");
+                        return None;
+                    }
+                    _ => return Some(Vec::new()),
+                }
+                self.changed.notify_all();
+                None
+            }
+        }
+        let client = |server: &Arc<Server>| {
+            let server = server.clone();
+            move |step: Step, _: u64, _: &[u8]| server.step(step)
         };
         let app = r#"component App:
   state shown = true
@@ -445,54 +443,14 @@ mod network {
       text added
 "#;
         let grants = "net.fetch http://127.0.0.1:4799";
-        let state_hide = state.clone();
-        let mut hides = boot_http(app, grants, make_client(state_hide));
-        let state_close = Arc::new((Mutex::new((0usize, 0usize)), Condvar::new()));
-        let closes = boot_http(app, grants, make_client(state_close.clone()));
-
-        // Wait until both HTTP requests have opened.
-        {
-            let g = state.0.lock().unwrap();
-            let (g, _) = state.1.wait_timeout_while(g, LIMIT, |s| s.0 < 1).unwrap();
-            assert_eq!(g.0, 1);
-            let g2 = state_close.0.lock().unwrap();
-            let (g2, _) = state_close
-                .1
-                .wait_timeout_while(g2, LIMIT, |s| s.0 < 1)
-                .unwrap();
-            assert_eq!(g2.0, 1);
-        }
-
-        // Dropping a call via UI state cancels its HTTP request before Head times out.
-        let cancel_limit = Duration::from_secs(2);
+        let (hidden, closed) = (Arc::<Server>::default(), Arc::<Server>::default());
+        let mut hides = boot_http(app, grants, client(&hidden));
+        let closes = boot_http(app, grants, client(&closed));
+        assert!(hidden.wait(|s| s.0 == 1) && closed.wait(|s| s.0 == 1));
         hides.press("hide");
-        {
-            let g = state.0.lock().unwrap();
-            let (g, wait) = state
-                .1
-                .wait_timeout_while(g, cancel_limit, |s| s.1 < 1)
-                .unwrap();
-            assert!(
-                !wait.timed_out(),
-                "dropped call did not cancel HTTP request"
-            );
-            assert_eq!(g.1, 1);
-        }
-
-        // Closing a session cancels its in-flight HTTP request without hanging or crashing.
+        assert!(hidden.wait(|s| s.1 == 1), "the dropped call");
         drop(closes);
-        {
-            let g = state_close.0.lock().unwrap();
-            let (g, wait) = state_close
-                .1
-                .wait_timeout_while(g, cancel_limit, |s| s.1 < 1)
-                .unwrap();
-            assert!(
-                !wait.timed_out(),
-                "closed session did not cancel HTTP request"
-            );
-            assert_eq!(g.1, 1);
-        }
+        assert!(closed.wait(|s| s.1 == 1), "the closed session");
     }
 
     #[test]

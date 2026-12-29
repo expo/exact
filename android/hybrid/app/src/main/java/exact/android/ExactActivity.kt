@@ -54,7 +54,7 @@ open class ExactActivity : SourcePictureActivity() {
         results.post(action)
     }
 
-    internal val owner = OwnerGate("ExactOwner")
+    internal val owner = PressOwner("ExactOwner")
     private val restOwner = Runnable { owner.rest() }
     private val deadlineWake = DeadlineWake(
         this, owner, { sessionHandle }, { nowMs() }, { window.fastestRefreshRate() },
@@ -113,6 +113,8 @@ open class ExactActivity : SourcePictureActivity() {
     private val widgets: WidgetSlot? = if (WIDGET_VALUES) widgetHost(this, ::readPlaced) else null
     private val liveUpdates: LiveUpdateSlot? =
         if (LIVE_UPDATES) liveUpdateHost(this, owner, { sessionHandle }, { nowMs() }) { drainOwner() } else null
+
+    private val keptPage: PageSlot? = if (APP_CODE_DEV) keptPage(this) else null
 
     private var streams: StreamSlot? = null
 
@@ -198,9 +200,7 @@ open class ExactActivity : SourcePictureActivity() {
         isRootedWindow = launchSpec.isRooted
         val initialUrl = launchSpec.initialUrl
         val savedNav = savedInstanceState?.getByteArray("exact_nav")
-            ?: if (APP_CODE_DEV && intent.action != Intent.ACTION_VIEW && !intent.hasExtra(EXTRA_EXACT_URL)) {
-                loadDevNav(this)
-            } else null
+            ?: if (APP_CODE_DEV && intent.hasExtra(EXTRA_KEEP_PAGE)) keptPage?.read() else null
         if (appHost != null) {
             windowSessionId = appHost.nextSessionId()
             appHost.registerActivity(windowSessionId, this)
@@ -288,7 +288,7 @@ open class ExactActivity : SourcePictureActivity() {
                 foldBridge?.latestGeometry?.takeIf { it.dualScreen }?.send(h)
                 sessionHandle = h
                 if (APP_HTTP) installAppHttp(h, applicationContext, waker)
-                if (APP_CODE) installAppCode(h, this@ExactActivity, waker, nowMs())
+                if (APP_CODE && !owner.isClosed()) installAppCode(h, this@ExactActivity, waker, nowMs())
                 if (LIVE_UPDATES) liveUpdates?.open(h)
                 run { reserved.join() }
                 drainOwner()
@@ -354,9 +354,13 @@ open class ExactActivity : SourcePictureActivity() {
             }
         }
         if (SHARED_ELEMENTS) scene.shared.view = canvasView
-        if (EXIT_MOTION) {
-            scene.exits.view = canvasView
-            scene.exits.sheet = { if (::dialogHost.isInitialized) dialogHost.sheetCanvasFor(it) else null }
+        if (EXIT_MOTION || MOTION_RESULTS) {
+            val sheet = { node: SceneNode -> if (::dialogHost.isInitialized) dialogHost.sheetCanvasFor(node) else null }
+            if (EXIT_MOTION) {
+                scene.exits.view = canvasView
+                scene.exits.sheet = sheet
+            }
+            if (MOTION_RESULTS) scene.motionResults = MotionResults(scene, canvasView, sheet)
         }
         scene.layoutMotion.onFrame {
             canvasView.layoutFrame()
@@ -722,7 +726,7 @@ open class ExactActivity : SourcePictureActivity() {
         super.dump(prefix, fd, writer, args)
         writer.print(prefix)
         writer.println("ExactSession: scrollWakes=$scrollWakeCount revision=${scene.revision}")
-        dumpScreen(writer)
+        dumpScreen(writer, args)
     }
 
     private fun updateRefreshRate(displayChanged: Boolean = false) {
@@ -992,6 +996,7 @@ open class ExactActivity : SourcePictureActivity() {
         val err = Native.lastError(h)
         if (err.isNotEmpty()) {
             android.util.Log.w("Exact", "session error: $err")
+            owner.noteRefusal(err)
         }
         val aborted = try {
             Native.takeAbortedHttp(h)
@@ -1052,7 +1057,7 @@ open class ExactActivity : SourcePictureActivity() {
             }
         }
         if (delta != null && syncViewportFit(h)) owner.scheduleDrain { drainOwner() }
-        if (APP_CODE_DEV && delta != null) saveDevNav(this, h)
+        if (APP_CODE_DEV && delta != null && isPrimaryWindow) keptPage?.write(h)
         deadlineWake.syncOnOwner(h)
         if (WIDGET_VALUES && !activityResumed) saveWidgetValues(this, h)
         val settled = httpCoordinator.tracker.isSettled(hasNewRequests = reqs != null)
@@ -1171,6 +1176,7 @@ open class ExactActivity : SourcePictureActivity() {
                             }
                         },
                         finishAndAcknowledge = {
+                            if (MOTION_RESULTS) scene.motionResults?.settle()
                             if (CANVAS_CAPTURE) finishCaptures(true)
                             if (WINDOW_REQUESTS) applyCapture(capture)
                             if (!isPosOnly && ExactPredictiveBack.ENABLED) {
@@ -1375,6 +1381,8 @@ open class ExactActivity : SourcePictureActivity() {
         /** An activity whose application is no [ExactAppHost] makes an app of its own for these features. */
         private const val OWNS_APP = EXACT_OPEN_URL || EVENT_STREAMS || COLLECTION
         const val EXTRA_EXACT_URL = "exact_url"
+        /** `exact dev` starts the app again at the page that it showed. */
+        const val EXTRA_KEEP_PAGE = "exact_keep_page"
         const val EXTRA_EXACT_ROOTED = "exact_rooted"
         const val EXTRA_INTERNAL_TOKEN = "exact_launch_token"
         const val NATIVE_EVENT_FOCUS = 4

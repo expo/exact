@@ -2,7 +2,7 @@
 
 use super::{collection, delivery, native, HybridTools, HybridVerifyOptions, HYBRID_LIB};
 use crate::app_code::{
-    self, EXPORT, JNI_EXPORTS, JNI_EXPORT_PREFIX, LIB, NATIVE_CLASS, STUB_CLASS,
+    self, DEV_CLASS, EXPORT, JNI_EXPORTS, JNI_EXPORT_PREFIX, LIB, NATIVE_CLASS, STUB_CLASS,
 };
 use crate::game::check_needed;
 use crate::verify;
@@ -18,6 +18,8 @@ pub(super) fn check(
     android_exports: &HashSet<&str>,
     tools: &dyn HybridTools,
 ) -> Result<Option<Vec<String>>> {
+    reject_if!(!options.host_dev && dex.contains(DEV_CLASS) =>
+        "DEX has {DEV_CLASS}, which only a development build may have");
     let app_has_code = options.app_dir.as_deref().is_some_and(app_code::present);
     let Some(lib) = entries.get(LIB).copied() else {
         reject_if!(app_has_code =>
@@ -142,6 +144,11 @@ mod tests {
         assert!(check(&options, &empty, &no_dex, &leaked_jni, &tools)
             .unwrap_err()
             .contains("violates P9"));
+
+        let dev = HashSet::from([DEV_CLASS.to_owned()]);
+        assert!(check(&options, &empty, &dev, &no_exports, &tools)
+            .unwrap_err()
+            .contains("development build"));
 
         // With app.rs: missing libexact_app_code.so fails; valid lib + DEX + JNI passes.
         std::fs::write(

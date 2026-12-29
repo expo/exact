@@ -28,6 +28,7 @@ pub(super) struct SessionArchive {
     pub motion_transaction: bool,
     pub layout_pan: bool,
     pub ibex_carrier: bool,
+    pub app_code: bool,
     pub update_script: bool,
     pub app_http: bool,
     pub app_upload: bool,
@@ -52,6 +53,7 @@ pub(super) struct SessionArchive {
     pub button_hints: bool,
     pub access_options: bool,
     pub list_rotors: bool,
+    pub route_motion: bool,
     pub accessibility_actions: bool,
     pub access_focus: bool,
     pub focus_pairs: bool,
@@ -67,6 +69,7 @@ pub(super) struct SessionArchive {
     pub scroll_clip: bool,
     pub hover_look: bool,
     pub scroll_zoom: bool,
+    pub image_fade: bool,
     pub localized: bool,
     pub wall_clock: bool,
     pub page: bool,
@@ -92,9 +95,19 @@ pub fn prebuild_ibex_carrier(simulator: bool) -> Result<()> {
 }
 
 impl SessionArchive {
+    #[cfg(test)]
     pub(super) fn for_plan(
         plan: &exact_plan::Plan,
         ibex_carrier: bool,
+        development_app: Option<&Path>,
+    ) -> Option<Self> {
+        Self::for_plan_with_code(plan, ibex_carrier, false, development_app)
+    }
+
+    pub(super) fn for_plan_with_code(
+        plan: &exact_plan::Plan,
+        ibex_carrier: bool,
+        app_code: bool,
         development_app: Option<&Path>,
     ) -> Option<Self> {
         let archive = Self {
@@ -126,6 +139,7 @@ impl SessionArchive {
             motion_results: exact_core_plan::uses_motion_results(plan),
             motion_transaction: exact_core_plan::uses_motion_transaction(plan),
             ibex_carrier,
+            app_code,
             update_script: false,
             app_http: false,
             app_upload: false,
@@ -150,6 +164,7 @@ impl SessionArchive {
             button_hints: crate::selection::control_hints(plan),
             access_options: exact_core_plan::access_options(plan),
             list_rotors: exact_core_plan::list_rotors(plan),
+            route_motion: exact_core_plan::page_motion::has_page_motion(plan),
             accessibility_actions: exact_core_plan::accessibility_actions(plan),
             access_focus: crate::selection::accessibility_focus(plan),
             focus_pairs: plan.reads_focus_pairs(),
@@ -165,6 +180,7 @@ impl SessionArchive {
             scroll_clip: exact_core_plan::scroll_clip_margin(plan),
             hover_look: exact_core_plan::hover_looks(plan),
             scroll_zoom: exact_core_plan::max_zoom(plan),
+            image_fade: exact_core_plan::image_fade(plan),
             markdown_runs: crate::selection::markdown_labels(plan),
             update_refusals: exact_core_plan::host_facts::reads_delivery_refusal(plan),
             bundle_version: exact_core_plan::host_facts::reads_bundle_version(plan),
@@ -279,6 +295,7 @@ impl SessionArchive {
             (self.button_hints, "-advisory", "exact_advisory"),
             (self.access_options, "-access", "exact_access_options"),
             (self.list_rotors, "-list-rotors", "exact_list_rotors"),
+            (self.route_motion, "-route-motion", "exact_route_motion"),
             (
                 self.accessibility_actions,
                 "-access-actions",
@@ -312,6 +329,7 @@ impl SessionArchive {
             ),
             (catalogue.ends_with("-images"), "", "exact_vector_images"),
             (self.update_script, "-update-script", "exact_update_script"),
+            (self.app_code, "-app-code", "exact_app_library"),
             (self.app_http, "-http", "exact_app_http"),
             (self.app_upload, "-upload", "exact_app_upload"),
             (self.app_download, "-download", "exact_app_download"),
@@ -336,6 +354,7 @@ impl SessionArchive {
             (self.scroll_clip, "-scroll-clip", "exact_scroll_clip"),
             (self.hover_look, "-hover-look", "exact_hover_look"),
             (self.scroll_zoom, "-scroll-zoom", "exact_scroll_zoom"),
+            (self.image_fade, "-image-fade", "exact_image_fade"),
             (self.inset_clip, "-inset-clip", "exact_inset_clip"),
             (self.text_size_limit, "-text-size", "exact_text_size_limit"),
             (

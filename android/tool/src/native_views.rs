@@ -729,7 +729,18 @@ pub(crate) fn stage_or_check_with_cleartext(
             let mut plain = schema.clone();
             plain.slices.retain(|slice| slice.name != device::CORE);
             plain.operations.retain(|op| op.slice != device::CORE);
-            plain.streams.clear();
+            // Android only records exits of previous processes. The initial
+            // list is the final answer for the lifetime of this process.
+            for stream in plain.streams.drain(..).filter(|s| s.slice == device::EXITS) {
+                plain
+                    .operations
+                    .push(exact_module_schema::OperationDecl::reading(
+                        &stream.name,
+                        &stream.slice,
+                        stream.args,
+                        stream.item,
+                    ));
+            }
             if !plain.slices.is_empty() {
                 let slices: Vec<_> = plain.slices.iter().map(|s| s.name.as_str()).collect();
                 let types = exact_module_schema::codegen::reachable_types(&schema, &slices);

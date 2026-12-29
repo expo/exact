@@ -3,7 +3,7 @@ use super::super::property_owner;
 use super::{binding, literal, Printer};
 use crate::{expr::Scope, plan::Plan, resource::quote};
 use exact_kernel_style::PropId;
-use exact_plan::{Code, NodesId, Opcode, RegionKind, Value};
+use exact_plan::{ArmsId, Code, NodesId, Opcode, RegionKind, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
 #[path = "field_ids.rs"]
@@ -11,11 +11,11 @@ pub(crate) mod field;
 
 pub(crate) const ALERT_PREFIX: &str = "_exact_alert_";
 
-pub(crate) fn reserved_alert_id(plan: &Plan, site: usize, code: Code) -> bool {
+pub(crate) fn reserved_alert_id(plan: &Plan, ids: &Scope, arm: Option<ArmsId>, code: Code) -> bool {
     if let Some(name) = crate::plan::literal_string(plan, code) {
         return name.starts_with(ALERT_PREFIX);
     }
-    let mut scope = id_scope(plan, site);
+    let mut scope = ids.clone().in_arms(plan, arm);
     match crate::expr::id_text(plan, code, &scope) {
         Some(IdText::Constant(name)) => return name.starts_with(ALERT_PREFIX),
         Some(IdText::Edges { prefix, .. }) if prefix.starts_with(ALERT_PREFIX) => return true,

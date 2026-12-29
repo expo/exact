@@ -9,7 +9,7 @@ pub struct Picture {
 }
 
 /// Whether every pixel is opaque.
-fn is_opaque(pixels: &[[u8; 4]]) -> bool {
+pub(crate) fn is_opaque(pixels: &[[u8; 4]]) -> bool {
     pixels.chunks(256).all(|pixels| {
         let bits = pixels.iter().map(|pixel| u32::from_ne_bytes(*pixel));
         bits.fold(!0, |all, bits| all & bits).to_ne_bytes()[3] == 255
@@ -167,45 +167,71 @@ impl RasterKey {
     /// # Panics
     /// When `picture` does not have four bytes for each pixel.
     pub fn resample(&self, picture: &Picture) -> Bytes {
+        if self.is_as_it_is(picture) {
+            return picture.pixels.clone();
+        }
+        let mut out = Bytes::zeros(self.pixels() as usize * 4);
+        self.resample_into(picture, &mut out, self.size[0] as usize * 4);
+        out
+    }
+
+    /// Whether the raster has the pixels of the picture.
+    fn is_as_it_is(&self, picture: &Picture) -> bool {
+        let [width, height] = self.size.map(|side| (side as f32).to_bits());
+        let edges = [0, 0, width, height];
+        self.size == picture.size
+            && [self.whole, self.shape] == [edges; 2]
+            && is_opaque(picture.pixels.as_chunks::<4>().0)
+    }
+
+    /// The same into `out`, whose rows have `pitch` bytes. Gives whether every pixel is opaque.
+    ///
+    /// # Panics
+    /// When `picture` does not have four bytes for each pixel, or `out` too few.
+    pub fn resample_into(&self, picture: &Picture, out: &mut [u8], pitch: usize) -> bool {
         let area = picture.size.map(|side| side as usize);
         assert_eq!(picture.pixels.len(), area[0] * area[1] * 4);
         let pixels = picture.pixels.as_chunks::<4>().0;
-        let is_opaque = is_opaque(pixels);
-        let [width, height] = self.size.map(|side| (side as f32).to_bits());
-        let edges = [0, 0, width, height];
-        if is_opaque && self.size == picture.size && [self.whole, self.shape] == [edges; 2] {
-            return picture.pixels.clone();
+        if self.is_as_it_is(picture) {
+            let row = area[0] * 4;
+            for (to, from) in out.chunks_mut(pitch).zip(picture.pixels.chunks(row)) {
+                to[..row].copy_from_slice(from);
+            }
+            return true;
         }
         let [across, down] = [0, 1].map(|axis| {
             let side = |edges: &[u32; 4]| [axis, axis + 2].map(|i| f32::from_bits(edges[i]));
             let sides = (side(&self.shape), side(&self.whole));
             weights(self.size[axis], sides, picture.size[axis])
         });
-        if is_opaque {
+        if is_opaque(pixels) {
             let lines = |lines: Range<usize>| {
                 let bytes = lines.start * area[0] * 4..lines.end * area[0] * 4;
                 Cow::Borrowed(&picture.pixels[bytes])
             };
-            return mean::<_, { SHIFT - 8 }>(lines, area[0], &across, &down);
+            mean::<_, { SHIFT - 8 }>(lines, area[0], &across, &down, out, pitch);
+        } else {
+            let multiplied = |lines: Range<usize>| -> Cow<[u16]> {
+                let lines = &pixels[lines.start * area[0]..lines.end * area[0]];
+                let mut parts = vec![0u16; lines.len() * 4];
+                for (to, &[red, green, blue, alpha]) in
+                    parts.as_chunks_mut::<4>().0.iter_mut().zip(lines)
+                {
+                    let alpha = u16::from(alpha);
+                    let part = |c: u8| {
+                        let whole = u16::from(c) * alpha;
+                        // The nearest to a 255th of it, without a division.
+                        let near = whole + 128;
+                        whole + ((near + (near >> 8)) >> 8)
+                    };
+                    *to = [part(red), part(green), part(blue), alpha << 8];
+                }
+                parts.into()
+            };
+            mean::<_, SHIFT>(multiplied, area[0], &across, &down, out, pitch);
         }
-        let multiplied = |lines: Range<usize>| -> Cow<[u16]> {
-            let lines = &pixels[lines.start * area[0]..lines.end * area[0]];
-            let mut parts = vec![0u16; lines.len() * 4];
-            for (to, &[red, green, blue, alpha]) in
-                parts.as_chunks_mut::<4>().0.iter_mut().zip(lines)
-            {
-                let alpha = u16::from(alpha);
-                let part = |c: u8| {
-                    let whole = u16::from(c) * alpha;
-                    // The nearest to a 255th of it, without a division.
-                    let near = whole + 128;
-                    whole + ((near + (near >> 8)) >> 8)
-                };
-                *to = [part(red), part(green), part(blue), alpha << 8];
-            }
-            parts.into()
-        };
-        mean::<_, SHIFT>(multiplied, area[0], &across, &down)
+        let mut rows = out.chunks(pitch).take(down.len());
+        rows.all(|pixels| is_opaque(pixels[..across.len() * 4].as_chunks::<4>().0))
     }
 }
 
@@ -223,8 +249,9 @@ fn mean<'a, T: Copy + Into<u32> + 'a, const BY: u32>(
     width: usize,
     across: &[Weights],
     down: &[Weights],
-) -> Bytes
-where
+    out: &mut [u8],
+    pitch: usize,
+) where
     [T]: ToOwned<Owned = Vec<T>>,
 {
     let shown = across.iter().filter(|column| !column.parts.is_empty());
@@ -235,12 +262,7 @@ where
     let mut sums = vec![0u32; taken];
     let mut row = vec![0u16; taken];
     let mut weighed = vec![[[0u16; 4]; ROWS]; end - first];
-    let mut out = Bytes::zeros(across.len() * down.len() * 4);
-    let pixels = out.as_chunks_mut::<4>().0;
-    for (rows, out) in down
-        .chunks(ROWS)
-        .zip(pixels.chunks_mut(across.len() * ROWS))
-    {
+    for (rows, out) in down.chunks(ROWS).zip(out.chunks_mut(pitch * ROWS)) {
         let used = rows.iter().filter(|row| !row.parts.is_empty());
         let top = used.clone().map(|row| row.first).min().unwrap_or(0);
         let bottom = used.map(|row| row.first + row.parts.len()).max();
@@ -287,12 +309,12 @@ where
                     row[x] = *pixel;
                 }
             }
-            for (row, pixels) in out.chunks_exact_mut(across.len()).zip(&square) {
-                row[x * ROWS..][..columns.len()].copy_from_slice(&pixels[..columns.len()]);
+            for (row, pixels) in out.chunks_mut(pitch).zip(&square).take(rows.len()) {
+                let row = &mut row[x * ROWS * 4..][..columns.len() * 4];
+                row.copy_from_slice(pixels[..columns.len()].as_flattened());
             }
         }
     }
-    out
 }
 
 /// Adds the weighted values of `lines` to `from`, and gives `out` what `end` makes of each sum. It takes four

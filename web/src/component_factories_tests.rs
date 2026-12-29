@@ -202,6 +202,91 @@ component Quote(points: number):
     );
 }
 
+/// A shared body prints a length, or refuses it, as a body with one use does.
+#[test]
+fn a_reused_component_checks_each_arm_of_a_changing_length() {
+    let build = |style: &str| {
+        crate::expr_tests::build(&format!(
+            r#"component App:
+  state points = 12
+  action enlarge:
+    points = 20
+  view:
+    column:
+      button "Enlarge" press=enlarge
+      Sample(points=points)
+      Sample(points=16)
+
+component Sample(points: number):
+  state wide = "2rem"
+  view:
+    text "Sample" {style}
+
+fn pick(points: number) -> string = points >= 16 ? "1rem" : `${{points}}%`
+"#
+        ))
+    };
+    let cases = [
+        (
+            r#"padding-left=(points >= 16 ? "1rem" : `${points}%`)"#,
+            ["padding-left:12%;", "padding-left:1rem;"],
+        ),
+        (
+            r#"padding-left=(points >= 16 ? `${points}%` : `${points}px`)"#,
+            ["padding-left:12px;", "padding-left:20%;"],
+        ),
+        (
+            "padding-left=pick(points)",
+            ["padding-left:12%;", "padding-left:1rem;"],
+        ),
+        (
+            r#"padding-left=(points >= 16 ? wide.slice(0, 4) : "4px")"#,
+            ["padding-left:4px;", "padding-left:2rem;"],
+        ),
+        (
+            r#"margin-left=(points >= 16 ? "1rem" : points)"#,
+            ["margin-left:12px;", "margin-left:1rem;"],
+        ),
+        (
+            r#"font-size=(points >= 16 ? `${points}rem` : "4px")"#,
+            ["font-size:4px;", "font-size:20rem;"],
+        ),
+        (
+            r#"z-index=(points >= 16 ? "auto" : points)"#,
+            ["z-index:12;", "z-index:auto;"],
+        ),
+    ];
+    for (style, expected) in cases {
+        let js = extract_scripts(&build(style).unwrap());
+        assert!(js.contains("function _c0("), "{style} must be shared");
+        assert!(!js.contains("$slice"), "{style} folds its slice");
+        let before_text = js.split_once(r#"},text:"Sample""#).unwrap().0;
+        let value = before_text.rsplit_once("attrs:{style:").unwrap().1;
+        let output = crate::tests::run_js(&format!(
+            "console.log(JSON.stringify([12, 20].map(points => (($p) => {value})([points]))))"
+        ));
+        let actual: [String; 2] = serde_json::from_slice(&output).unwrap();
+        assert_eq!(actual, expected, "{style}");
+    }
+    for (style, refusal) in [
+        (
+            r#"font-size=(points >= 16 ? "1rem" : `${points}%`)"#,
+            "FontSize",
+        ),
+        (
+            r#"letter-spacing=(points >= 16 ? "1rem" : `${points}px`)"#,
+            "value needs finite constant alternatives",
+        ),
+        (
+            r#"font-stretch=(points >= 16 ? "condensed" : `${points}%`)"#,
+            "value needs finite constant alternatives",
+        ),
+    ] {
+        let error = build(style).expect_err(style);
+        assert!(error.contains(refusal), "{style}: {error}");
+    }
+}
+
 #[test]
 fn a_derive_in_a_slot_fill_reads_the_callers_match_value() {
     let source = r#"type Item = { id: number, title: string }
@@ -700,6 +785,9 @@ component Tally(label: string):
     button `${label} ${taps}` press=add
 "#;
     let js = extract_scripts(&crate::expr_tests::build(source).unwrap());
+    // The call outside every row and slot has a constant key. The other three share a definition.
+    assert_eq!(js.matches("k.slice(0,-1)+',':'['").count(), 1);
+    assert_eq!(js.matches("($uk(k,").count(), 3);
     super::component_dom::run(
         &js,
         r#"
@@ -1313,6 +1401,94 @@ assert.deepEqual(walk(root).slice(-4), ['a', 'a', 'Marked', 'a']);
 press(1);
 press(16);
 assert.equal(walk(root)[1], 'picked aba');
+"#,
+    );
+}
+
+/// The callbacks bind their own arguments and call one copy of the action. The button that runs
+/// the action itself calls that copy too.
+#[test]
+fn callbacks_with_their_own_arguments_share_the_action() {
+    let source = r#"component App:
+  state names = ["a", "b"]
+  state picked = ""
+  action pick(from: string, name: string):
+    picked = `${picked} picked ${name} from the display case of ${from};`
+  view:
+    column:
+      text picked
+      button "Own" press=pick("App", "own")
+      for name in names key=name:
+        Card(name=name, choose=pick(name))
+        Card(name=name, choose=pick("shop"))
+component Card(name: string, choose: action(string)):
+  view:
+    row:
+      button name press=choose(name)
+"#;
+    for development in [false, true] {
+        let (dir, result) = crate::tests::build_app(CALLS, source, development);
+        assert_eq!(result.exit_code, 0, "{result:?}");
+        let page = std::fs::read_to_string(dir.path().join("out/index.html")).unwrap();
+        let js = super::component_dom::extract_scripts(&page);
+        assert_eq!(js.matches("from the display case of").count(), 1);
+        if development {
+            continue;
+        }
+        super::component_dom::run(
+            &js,
+            r#"
+const assert = require('node:assert/strict');
+for (const at of [0, 3, 4]) buttons(root)[at].onclick(ev());
+const from = (name, place) => ` picked ${name} from the display case of ${place};`;
+assert.equal(walk(root)[0], from('own', 'App') + from('b', 'b') + from('b', 'shop'));
+"#,
+        );
+    }
+}
+
+/// A large callback that reads its row leaves its body outside the view, even with one use. One
+/// that reads nothing of its view is passed by name, with no second function around it.
+#[test]
+fn a_large_callback_stays_out_of_the_view() {
+    let padding = |letter: &str| letter.repeat(crate::chunk_api::HOIST_THRESHOLD_BYTES);
+    let (long, other) = (padding("x"), padding("y"));
+    let source = format!(
+        r#"component App:
+  state names = ["a", "b"]
+  state picked = ""
+  action pick(from: string, name: string):
+    picked = name == "" ? "{long}" : `${{from}}:${{name}}`
+  action only(name: string):
+    picked = name == "" ? "{other}" : `only:${{name}}`
+  view:
+    column:
+      text picked
+      for name in names key=name:
+        Card(name=name, choose=pick(name))
+        Card(name=name, choose=only)
+component Card(name: string, choose: action(string)):
+  view:
+    row:
+      button name press=choose(name)
+"#
+    );
+    let page = super::tests::component_page(CALLS, &source);
+    let js = super::component_dom::extract_scripts(&page);
+    let spans = super::tests::collect_function_spans(&js);
+    crate::chunk_api::check_chunk_ratchets(js.len(), &spans).unwrap();
+    let before = &js[..js.find(&other).unwrap()];
+    let (_, only) = before.rsplit_once("function ").unwrap();
+    let (name, _) = only.split_once('(').unwrap();
+    assert!(js.contains(&format!("[{name}]")), "{name}");
+    super::component_dom::run(
+        &js,
+        r#"
+const assert = require('node:assert/strict');
+for (const [at, text] of [[2, 'b:b'], [3, 'only:b'], [0, 'a:a']]) {
+  buttons(root)[at].onclick(ev());
+  assert.equal(walk(root)[0], text);
+}
 "#,
     );
 }

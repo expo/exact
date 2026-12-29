@@ -1,6 +1,6 @@
 [package]
 name = "exact-library-build"
-description = "Shared build helpers for an app's compiled Rust code beside app.contract (LLP 1279 D1, D2)."
+description = "Compiles app.rs as a library for a host target (LLP 1279 D2, D5)."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -13,3 +13,7 @@ bench = false
 [dependencies]
 exact-grants = { path = "../../grants" }
 serde_json = "1"
+toml = "1"
+
+[dev-dependencies]
+tempfile = "3"

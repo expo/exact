@@ -1,6 +1,110 @@
 use super::*;
 
 #[test]
+fn dev_server_reads_public_url_from_environment() {
+    const EXPECTED: &str = "EXACT_TEST_EXPECTED_PUBLIC_URL";
+    if let Ok(expected) = std::env::var(EXPECTED) {
+        let dir = tempfile::tempdir().unwrap();
+        let result = DevServer::bind(dir.path().into(), Some(0), false);
+        if expected.is_empty() {
+            assert!(result
+                .err()
+                .is_some_and(|e| e.contains("EXACT_DEV_PUBLIC_URL")));
+        } else {
+            assert_eq!(result.unwrap().url(), expected);
+        }
+        return;
+    }
+
+    let check = |value: &std::ffi::OsStr, expected: &str| {
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .arg("dev_server_reads_public_url_from_environment")
+            .env("EXACT_DEV_PUBLIC_URL", value)
+            .env(EXPECTED, expected)
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            output.status.success() && stdout.contains("1 passed"),
+            "{value:?}: {stdout}"
+        );
+    };
+    check(
+        "  https://localhost:8888/  ".as_ref(),
+        "https://localhost:8888/",
+    );
+    check("file:///tmp/index.html".as_ref(), "");
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        check(std::ffi::OsStr::from_bytes(b"\xff"), "");
+    }
+}
+
+#[test]
+fn dev_public_url_override_trims_and_falls_back_to_loopback() {
+    assert_eq!(
+        public_url_for(8444, None).unwrap(),
+        "http://127.0.0.1:8444/"
+    );
+    assert_eq!(
+        public_url_for(8444, Some("   ")).unwrap(),
+        "http://127.0.0.1:8444/"
+    );
+    assert_eq!(
+        public_url_for(8444, Some("  https://localhost:8888/a b  ")).unwrap(),
+        "https://localhost:8888/a%20b"
+    );
+}
+
+#[test]
+fn dev_public_url_refuses_non_web_targets() {
+    for value in [
+        "--help",
+        "file:///tmp/index.html",
+        "https://",
+        "http://localhost/\npath",
+    ] {
+        assert!(public_url_for(8444, Some(value))
+            .unwrap_err()
+            .contains("EXACT_DEV_PUBLIC_URL"));
+    }
+}
+
+#[test]
+fn dev_server_recovers_a_large_script_after_a_failed_build() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::create_dir(dir.path().join("regions")).unwrap();
+    let size = 32 * 1024 * 1024 + 1;
+    let digest = exact_static_web::chunk_api::digest(&vec![0; size]);
+    let path = format!("regions/{digest}.js");
+    fs::File::create(dir.path().join(&path))
+        .unwrap()
+        .set_len(size as u64)
+        .unwrap();
+    let state = ActiveState {
+        retained: vec![dir.path().into()],
+        error_html: Some("Build failed".into()),
+        ..ActiveState::default()
+    };
+    assert!(matches!(
+        resolve_request(&state, &format!("/{path}")),
+        Resolved::Inline(200, JAVASCRIPT, body) if body.len() == size
+    ));
+
+    // SHA-256 of 256 MiB plus one zero byte, so only the size check rejects it.
+    let oversized = "regions/2mzodVFRrNBRldtn684-4PtfQBLnHoIcxXUPMwTq9B4.js";
+    fs::File::create(dir.path().join(oversized))
+        .unwrap()
+        .set_len(256 * 1024 * 1024 + 1)
+        .unwrap();
+    assert!(matches!(
+        resolve_request(&state, &format!("/{oversized}")),
+        Resolved::Inline(500, HTML, body) if body == b"Build failed"
+    ));
+}
+
+#[test]
 fn dev_binds_loopback_by_default_and_checks_peers_on_the_wildcard_listener() {
     let private = Ipv4Addr::new(172, 31, 0, 1);
     let link_local = Ipv4Addr::new(169, 254, 1, 2);
@@ -290,4 +394,125 @@ fn a_font_outlives_the_removal_of_every_build() {
     write("Two");
     let edited = server.refresh();
     assert!(edited.passed, "{}", edited.summary);
+}
+
+#[test]
+fn app_rs_edit_updates_wasm_and_compile_error_keeps_running_app() {
+    let app = tempfile::tempdir().unwrap();
+    let root = app.path();
+    fs::write(
+        root.join("app.json"),
+        r#"{"app":{"id":"dev.exact.appcode.dev","name":"AppCodeDev"}}"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("app.contract"),
+        "component App:\n  resource greeting = greeting() as shape string\n  view:\n    text greeting testId=\"greeting\"\n",
+    )
+    .unwrap();
+    let write_rs = |text: &str| {
+        let src = format!(
+            r#"use exact_app::{{Answering, App, Error, Table, Value}};
+use std::rc::Rc;
+struct Demo;
+exact_app::export!(Demo: greeting);
+impl App for Demo {{
+    fn open(_: bool) -> Self {{ Demo }}
+    fn call(self: Rc<Self>, source: &str, args: Vec<Value>, _: Vec<Table>) -> Answering {{
+        let source = source.to_owned();
+        Box::pin(async move {{
+            match (source.as_str(), &args[..]) {{
+                ("greeting", []) => Ok(Value::Text("{text}".into())),
+                _ => Err(Error::code("E_ARGUMENTS", source)),
+            }}
+        }})
+    }}
+}}
+"#
+        );
+        fs::write(root.join("app.rs"), src).unwrap();
+    };
+    let wasm_asset = |server: &DevServer| -> String {
+        let dir = server
+            .state
+            .active
+            .lock()
+            .unwrap()
+            .retained
+            .last()
+            .unwrap()
+            .join("assets");
+        fs::read_dir(&dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .find(|n| n.ends_with(".wasm"))
+            .expect(".wasm asset")
+    };
+
+    let current_rev = |server: &DevServer| server.state.active.lock().unwrap().revision.clone();
+
+    write_rs("v1");
+    let mut server = DevServer::bind(root.into(), Some(0), false).unwrap();
+    let first = server.refresh();
+    assert!(first.passed, "{}", first.summary);
+    let rev1 = current_rev(&server);
+    assert_eq!(first.revision, rev1);
+    let wasm1 = wasm_asset(&server);
+    let (status, head, _) = request(&server, "HEAD", &format!("/assets/{wasm1}"), "");
+    assert_eq!(status, 200);
+    assert!(head.contains("application/wasm"), "{head}");
+
+    write_rs("v2");
+    let second = server.refresh();
+    assert!(second.passed, "{}", second.summary);
+    let rev2 = current_rev(&server);
+    assert_ne!(rev1, rev2);
+    let wasm2 = wasm_asset(&server);
+    assert_ne!(wasm1, wasm2);
+
+    // A compile error in app.rs leaves the running app untouched (same revision, HTTP 200).
+    fs::write(
+        root.join("app.rs"),
+        "exact_app::export!(Demo: greeting);\nfn broken() { let x: u32 = \"nope\"; }\n",
+    )
+    .unwrap();
+    let failed = server.refresh();
+    assert!(!failed.passed, "expected app.rs compile failure");
+    assert_eq!(current_rev(&server), rev2);
+    let (status, _, html) = request(&server, "GET", "/", "");
+    assert_eq!(
+        status, 200,
+        "running app must remain served on app.rs error"
+    );
+    assert!(html.contains("greeting"), "{html}");
+    let (wstatus, _, _) = request(&server, "HEAD", &format!("/assets/{wasm2}"), "");
+    assert_eq!(wstatus, 200);
+
+    // Fixing app.rs recovers and serves the new .wasm.
+    write_rs("v3");
+    let third = server.refresh();
+    assert!(third.passed, "{}", third.summary);
+    let rev3 = current_rev(&server);
+    assert_ne!(rev2, rev3);
+    let wasm3 = wasm_asset(&server);
+    assert_ne!(wasm2, wasm3);
+
+    // So does a wrong name in the export line.
+    let source = fs::read_to_string(root.join("app.rs")).unwrap();
+    let misspelled = source.replace("Demo: greeting", "Demo: greetng");
+    fs::write(root.join("app.rs"), misspelled).unwrap();
+    assert!(!server.refresh().passed);
+    assert_eq!(current_rev(&server), rev3);
+
+    // Development watches every file that app.rs includes, also after one of them broke the build.
+    let other = tempfile::tempdir().unwrap();
+    let part = other.path().canonicalize().unwrap().join("part.rs");
+    let with_part = format!("{source}\n#[path = {part:?}]\nmod part;\n");
+    fs::write(root.join("app.rs"), with_part).unwrap();
+    for (text, passes) in [("", true), ("broken", false), ("", true)] {
+        fs::write(&part, text).unwrap();
+        let built = server.refresh();
+        assert_eq!(built.passed, passes, "{}", built.summary);
+        assert!(built.source_paths.contains(&part), "{text:?}");
+    }
 }

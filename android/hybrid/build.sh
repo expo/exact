@@ -318,20 +318,12 @@ if [ -f "$stage/assets/app.collection" ]; then has_collection=1; else has_collec
 has_app_code=0
 app_code_ts=0
 app_code_http=0
+app_code_dev=0
 if [ -f "$app_dir/app.rs" ]; then
-    if [ "$installed" = 1 ] || [ -n "$export_kit" ]; then
-        echo "Android cannot use app.rs with a prebuilt host pack yet; build from an Exact checkout on macOS or Linux without --host-pack." >&2
-        exit 2
-    fi
-    if [ "$has_collection" = 1 ]; then
-        echo "Android cannot use app.rs with a collection yet; remove app.rs or remove the collection declaration." >&2
-        exit 2
-    fi
-    if [ -f "$app_dir/delivery.json" ]; then
-        echo "Android cannot use app.rs with signed updates yet; remove delivery.json or move the sources to app.ts." >&2
-        exit 2
-    fi
-    host_tool exact-android-tool app-code-info "$app_dir" "$stage/assets/app.plan" > "$stage/app-code.meta"
+    app_code_pack=0
+    if [ "$installed" = 1 ] || [ -n "$export_kit" ]; then app_code_pack=1; fi
+    host_tool exact-android-tool app-code-info \
+        "$app_dir" "$stage/assets/app.plan" "$has_collection" "$app_code_pack" > "$stage/app-code.meta"
     has_app_code=$(awk -F= '$1=="has_app_code"{print $2}' "$stage/app-code.meta")
     app_code_ts=$(awk -F= '$1=="needs_ts"{print $2}' "$stage/app-code.meta")
     app_code_http=$(awk -F= '$1=="sends_http"{print $2}' "$stage/app-code.meta")
@@ -378,11 +370,9 @@ done
 . "$root/android/hybrid/plan-features.sh"
 . "$root/android/hybrid/rust-queries.sh"
 if [ "$has_app_code" = 1 ]; then
-    if [ "$rust_queries" = 1 ]; then
-        echo "Android cannot combine app.rs with rust.module.package; remove rust.module.package from app.json or remove app.rs." >&2
-        exit 2
-    fi
     has_ibc=$app_code_ts
+    # An app to give to someone opens only the library in its APK.
+    app_code_dev=$development
 fi
 app_ibc=$has_ibc app_vectors=$has_vectors
 dev_host=0
@@ -579,12 +569,15 @@ for option in \
     "$has_file_input:--cfg exact_file_input --cfg exact_file_cancel --cfg exact_file_error" \
     "$has_show_picker:--cfg exact_show_picker" \
     "$has_motion_transaction:--cfg exact_motion_transaction" \
+    "$has_motion_results:--cfg exact_motion_results --cfg exact_reveal_results" \
+    "$((has_motion_results * gestures)):--cfg exact_motion_tracks" \
     "$has_audio_level:--cfg exact_audio_level" \
     "$has_field_commands:--cfg exact_field_commands" \
     "$has_markdown_field:--cfg exact_markdown_field" \
     "$has_event_facts:--cfg exact_event_facts" \
     "$has_focus_pairs:--cfg exact_focus_pairs" \
     "$has_list_reveals:--cfg exact_list_reveals" \
+    "$has_list_strip:--cfg exact_list_strip" \
     "$has_forget:--cfg exact_forget" \
     "$has_reveal_results:--cfg exact_reveal_results" \
     "$has_scroll_metrics:--cfg exact_scroll_metrics" \
@@ -716,6 +709,7 @@ if [ "$has_local_calls" = 1 ] || { [ "$has_ibc" = 1 ] && [ "$has_app_http" = 1 ]
 fi
 if [ "$has_app_code" = 1 ]; then
     rustflags="--cfg exact_app_library $rustflags"
+    [ "$app_code_dev" = 0 ] || rustflags="--cfg exact_app_code_dev $rustflags"
 fi
 if [ "$has_app_http" = 1 ]; then
     rustflags="--cfg exact_app_http $rustflags"
@@ -793,6 +787,7 @@ for option in \
     "$has_keyframes:keyframes:Java_exact_android_KeyframesNative_*;" \
     "$has_layout_motion:layout:Java_exact_android_LayoutNative_*;" \
     "$has_exit_motion:exit:Java_exact_android_ExitNative_*;" \
+    "$((has_motion_results * gestures)):motion-results:Java_exact_android_MotionResultsNative_*;" \
     "$has_page_keyframes:page-keyframes:Java_exact_android_PageKeyframesNative_sample;" \
     "$rust_queries:queries:Java_exact_android_RustSources_*;" \
     "$has_app_code:app-code:Java_exact_android_AppCodeNative_*;" \
@@ -825,6 +820,7 @@ for option in \
     "$has_display_corner:corner:Java_exact_android_CornerNative_set;" \
     "$has_screen_turn:turn:Java_exact_android_ScreenTurnNative_set;" \
     "$has_pointers:pointers:Java_exact_android_PointersNative_set;" \
+    "$((has_dialogs * has_point_reads)):layers:Java_exact_android_LayerNative_show;" \
     "$has_set_scheme:scheme:Java_exact_android_SchemeNative_take;" \
     "$has_composition:composition:Java_exact_android_CompositionNative_report;" \
     "$has_atoms:atoms:Java_exact_android_AtomNative_tokens;" \
@@ -1046,7 +1042,8 @@ for abi in $(printf '%s' "$abis" | tr ',' ' '); do
         echo "[2b/6] Building libexact_app_code.so ($rust_target, profile=$profile)..." >&3
         app_code_mode=dev
         [ "$profile" = host-dev ] || app_code_mode=release
-        app_code_work="$storage/app-code-$pkg"
+        # Builds for two devices can run at once.
+        app_code_work="${EXACT_APP_CODE_WORK:-$storage/app-code-$pkg}"
         host_tool exact-android-tool build-app-code \
             "$app_dir" "$app_code_work" "$rust_target" "$api_level" "$app_code_mode" \
             "$stage/lib/$abi/libexact_app_code.so"
@@ -1107,7 +1104,7 @@ case "$has_gradients$has_background_layers" in
     10) set -- "$@" "$host_dir/gradients/BackgroundLayersStub.kt" ;;
     11) set -- "$@" "$host_dir/gradients/BackgroundLayers.kt" ;;
 esac
-if [ "$has_key_routes$has_key_shortcuts" != 00 ]; then
+if [ "$has_key_routes$has_key_shortcuts$has_surfaces" != 000 ]; then
     set -- "$@" "$host_dir/keyboard/KeyNames.kt"
 fi
 case $has_event_streams$has_socket_streams in

@@ -9,6 +9,7 @@ build = "../../plan/build/field_defaults.rs"
 
 [[example]]
 name = "profile_call"
+required-features = ["vm"]
 test = true
 
 [features]
@@ -25,6 +26,8 @@ vm = [
     "dep:ibex-seam",
     "dep:ibex-value",
     "dep:ibex-vm",
+    "dep:libc",
+    "dep:getrandom",
 ]
 test-zone = ["vm", "dep:tz-rs", "ibex-vm/host-time-zone"]
 intl = ["vm", "dep:exact-js-intl-catalogue"]
@@ -51,10 +54,10 @@ ibex-vm = { workspace = true, features = ["web-apis"], optional = true }
 
 [target.'cfg(any(target_vendor = "apple", target_os = "android", target_os = "linux"))'.dependencies]
 ibex-vm = { workspace = true, features = ["host-time-zone"], optional = true }
-libc = "0.2"
+libc = { version = "0.2", optional = true }
 
 [target.'cfg(not(unix))'.dependencies]
-getrandom = "0.4"
+getrandom = { version = "0.4", optional = true }
 
 [dev-dependencies]
 ibex-compile.workspace = true

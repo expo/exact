@@ -437,7 +437,7 @@ internal class ScrollRequest(
     val across: Boolean,
     previous: ScrollRequest?,
 ) {
-    val writeX = left != null && left != previous?.left
+    @JvmField var writeX = left != null && left != previous?.left
     var writeY = top != null && top != previous?.top
     var reportDue: Boolean = previous != null && previous.across == across && previous.reportDue
 }
@@ -490,7 +490,7 @@ internal fun SceneState.readScrollRequest(node: SceneNode, geometry: Int, buf: B
 
 @JvmOverloads
 internal fun SceneNode.applyScrollBounds(
-    saved: SavedScroll?, request: ScrollRequest?, deferY: Boolean, owesReport: () -> Unit = {},
+    saved: SavedScroll?, request: ScrollRequest?, placed: Boolean, owesReport: () -> Unit = {},
 ): Boolean {
     if (saved != null && saved.gen == generation) {
         scrollX = saved.x
@@ -515,8 +515,9 @@ internal fun SceneNode.applyScrollBounds(
     // Content that ends above the offset moves it, and the app hears of that too (CSSOM View).
     val fromX = if (request?.writeX == true) beforeX else scrollX
     val fromY = if (request?.writeY == true) beforeY else scrollY
-    scrollX = scrollX.coerceIn(0f, maxScrollX)
-    if (!deferY || request?.writeY == true) scrollY = scrollY.coerceIn(0f, maxScrollY)
+    // Placement bounds the axis of its rows when it commits, unless the app wrote that offset.
+    if (!LIST_STRIP || !placed || !placesAcross || request?.writeX == true) scrollX = scrollX.coerceIn(0f, maxScrollX)
+    if (!placed || LIST_STRIP && placesAcross || request?.writeY == true) scrollY = scrollY.coerceIn(0f, maxScrollY)
     if (if (reportsScrollX) scrollX != fromX else scrollY != fromY) {
         if (request != null) request.reportDue = true else owesReport()
     }
@@ -548,8 +549,8 @@ internal fun SceneState.queueScrollWrites(
         val node = nodes[id] ?: continue
         if (node.generation != request.generation || !canReplayScroll(node, root)) continue
         request.reportDue = false
-        // Placement reports authored vertical writes when it commits the mount.
-        if (LIST_PLACEMENT && !node.reportsScrollX && placements.owns(node)) {
+        // Placement reports authored writes along its rows when it commits the mount.
+        if (LIST_PLACEMENT && (LIST_STRIP || !node.reportsScrollX) && placements.owns(node)) {
             if (SNAP_CHANGES) onWrite(node)
             continue
         }
@@ -621,7 +622,7 @@ internal class ObservedMount(node: SceneNode) {
 internal fun SceneState.survivingMounts(removed: IntArray, renewed: IntArray): Map<Int, ObservedMount>? {
     var observed: HashMap<Int, ObservedMount>? = null
     for (node in nodes.values) {
-        if (LIST_PLACEMENT) placements.remember(this, node, node.y, node.height)
+        if (LIST_PLACEMENT) placements.remember(this, node)
         if (node.inputToken == null) continue
         val saved = observed ?: HashMap<Int, ObservedMount>().also { observed = it }
         saved[node.id] = ObservedMount(node)

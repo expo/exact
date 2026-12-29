@@ -92,7 +92,7 @@ getrandom = "0.4"
 exact-origin-state = { path = "../../engine/origin-state" }
 
 [target.'cfg(exact_app_download)'.dependencies]
-exact-js-ibex = { path = "../../js/ibex", features = ["reply-files"] }
+exact-js-ibex = { path = "../../js/ibex", default-features = false, features = ["reply-files"] }
 
 [target.'cfg(exact_activities)'.dependencies]
 exact-js-value = { path = "../../js/value" }
@@ -155,6 +155,7 @@ unexpected_cfgs = { level = "warn", check-cfg = [
   'cfg(exact_clock)',
   'cfg(exact_collection)',
   'cfg(exact_root_settings)',
+  'cfg(exact_restoration_state)',
   'cfg(exact_widget_values)',
   'cfg(exact_orientationlock)',
   'cfg(exact_wakelock)',
@@ -179,6 +180,8 @@ unexpected_cfgs = { level = "warn", check-cfg = [
   'cfg(exact_file_input)',
   'cfg(exact_show_picker)',
   'cfg(exact_motion_transaction)',
+  'cfg(exact_motion_results)',
+  'cfg(exact_motion_tracks)',
   'cfg(exact_audio_level)',
   'cfg(exact_video_alpha)',
   'cfg(exact_video_part)',
@@ -259,6 +262,7 @@ unexpected_cfgs = { level = "warn", check-cfg = [
   'cfg(exact_local_calls)',
   'cfg(exact_no_module_calls)',
   'cfg(exact_app_library)',
+  'cfg(exact_app_code_dev)',
   'cfg(exact_app_http)',
   'cfg(exact_app_upload)',
   'cfg(exact_app_download)',

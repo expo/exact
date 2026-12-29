@@ -1,7 +1,9 @@
 #if canImport(UIKit)
   import UIKit
+  private let taskHeight: CGFloat = 44
 #else
   import AppKit
+  private let taskHeight: CGFloat = 24
 #endif
 
 typealias MarkdownEdit = (span: NSRange, text: NSAttributedString, selections: [NSRange])
@@ -117,6 +119,10 @@ struct MarkdownTask: Sendable, Equatable {
   let prefix: NSRange
   let label: String
   let checked: Bool
+  let quoteLength: Int
+  var boxRange: NSRange {
+    NSRange(location: prefix.location + quoteLength, length: prefix.length - quoteLength)
+  }
 
   static func read(
     _ source: String, _ paragraphs: [[Int]], _ content: [Int], _ hidden: [[Int]], _ spans: [[Any]]
@@ -140,8 +146,14 @@ struct MarkdownTask: Sendable, Equatable {
       text.getLineStart(nil, end: nil, contentsEnd: &end, for: NSRange(location: word, length: 0))
       end = min(end, p[1])
       let label = title(text, word, end, syntax)
+      var start = p[0]
+      if p[5] > 0 {
+        for offset in start..<word where text.character(at: offset) == 0x3E {
+          start = offset + 1
+        }
+      }
       return Self(
-        prefix: NSRange(p[0]..<word), label: label, checked: p[3] == 1)
+        prefix: NSRange(p[0]..<word), label: label, checked: p[3] == 1, quoteLength: start - p[0])
     }
     return (tasks, syntax)
   }
@@ -171,8 +183,8 @@ struct MarkdownTask: Sendable, Equatable {
     -> CGRect?
   {
     guard let content = layout.textContentManager,
-      let start = content.location(content.documentRange.location, offsetBy: prefix.location),
-      let end = content.location(start, offsetBy: prefix.length),
+      let start = content.location(content.documentRange.location, offsetBy: boxRange.location),
+      let end = content.location(start, offsetBy: boxRange.length),
       let range = NSTextRange(location: start, end: end)
     else { return nil }
     var first: CGRect?
@@ -182,6 +194,8 @@ struct MarkdownTask: Sendable, Equatable {
       return false
     }
     guard var box = first, !box.isEmpty else { return nil }
+    box.size.height = max(taskHeight, box.height)
+    if quoteLength > 0 { return box.offsetBy(dx: origin.x, dy: origin.y) }
     // Alignment alone cannot tell us which side the words are on.
     let line = layout.textLayoutFragment(for: start)?.textLineFragments.first
     let rtl =
@@ -193,15 +207,14 @@ struct MarkdownTask: Sendable, Equatable {
     } else {
       box = CGRect(x: 0, y: box.minY, width: box.maxX, height: box.height)
     }
-    box.size.height = max(24, box.height)
     return box.offsetBy(dx: origin.x, dy: origin.y)
   }
 }
 
 extension NSMutableParagraphStyle {
   func fitTask(_ prefix: NSAttributedString) {
-    minimumLineHeight = max(24, minimumLineHeight)
-    if maximumLineHeight > 0 { maximumLineHeight = max(24, maximumLineHeight) }
+    minimumLineHeight = max(taskHeight, minimumLineHeight)
+    if maximumLineHeight > 0 { maximumLineHeight = max(taskHeight, maximumLineHeight) }
     headIndent = firstLineHeadIndent + prefix.size().width
   }
 }

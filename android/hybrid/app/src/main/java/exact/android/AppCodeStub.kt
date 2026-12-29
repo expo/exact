@@ -10,6 +10,10 @@ internal inline fun installAppCode(handle: Long, context: Context, waker: AuthFe
 
 internal inline fun wakeAppCode(handle: Long, nowMs: Long): Boolean = false
 
-internal inline fun loadDevNav(context: Context): ByteArray? = null
+internal typealias PageSlot = Any
 
-internal inline fun saveDevNav(context: Context, handle: Long) {}
+internal inline fun keptPage(context: Context): PageSlot? = null
+
+internal inline fun PageSlot.read(): ByteArray? = null
+
+internal inline fun PageSlot.write(handle: Long) {}

@@ -14,24 +14,7 @@ pub fn check_module(
     map: &contract::SourceMap,
     release: bool,
 ) -> Result<(), String> {
-    check_module_excluding(plan, map, release, &[])
-}
-
-pub fn check_module_excluding(
-    plan: &exact_plan::Plan,
-    map: &contract::SourceMap,
-    release: bool,
-    excluding: &[String],
-) -> Result<(), String> {
-    app_bytecode::resolve_excluding(
-        map.compiled_app_root(),
-        plan,
-        map,
-        !release,
-        false,
-        excluding,
-    )
-    .map(drop)
+    app_bytecode::resolve(map.compiled_app_root(), plan, map, !release, false).map(drop)
 }
 
 /// Link the app of `exact dev ios` that no prebuilt host runs. The next build in `out` keeps the
