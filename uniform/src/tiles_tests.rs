@@ -709,6 +709,28 @@ fn a_picture_is_kept_until_the_tiles_near_the_screen_show_it() {
     assert!(window.pictures <= 2);
 }
 
+#[test]
+fn a_page_at_rest_lets_go_of_the_pictures_in_its_tiles() {
+    let mut window = Window::new(&album(40));
+    window.plan(0);
+    // Not while a tile waits for one.
+    assert!(window.tiles.forget().commands.is_empty());
+    window.rest(0);
+    window.tiles.show(&album(40)).unwrap();
+    window.rest(0);
+
+    let kept = window.pictures;
+    let frame = window.tiles.forget();
+    let [made, ended] = pictures::made(&frame);
+    assert_eq!((made, ended), (0, kept));
+    window.submit(&frame);
+    window.pictures = 0;
+    // What shows is drawn already.
+    let (drawn, _) = window.plan(0);
+    assert!(drawn.is_empty() && window.wanted.is_empty());
+    assert!(window.tiles.forget().commands.is_empty());
+}
+
 /// Such a host keeps no tile that is scrolled away, and a scroll back draws it without making its
 /// pictures again.
 #[test]

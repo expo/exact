@@ -331,6 +331,7 @@ pub fn ios_needs(plan: &exact_plan::Plan) -> std::collections::BTreeSet<String> 
         .filter_map(|row| exact_core_plan::host_facts::literal_target(plan, row))
         .map(|kind| format!("{PLACED_KIND}{kind}"));
     let routes = route_settings(plan);
+    let screen = selection::screen_turn(plan).then(|| SCREEN_TURN.to_owned());
     let controls = exact_core_plan::native_controls(plan).map(|kind| match kind {
         "handlers.swipe-toggle" => SWIPE_TOGGLES.to_owned(),
         _ => format!("{CONTROL}{kind}"),
@@ -339,7 +340,9 @@ pub fn ios_needs(plan: &exact_plan::Plan) -> std::collections::BTreeSet<String> 
         .chain(fonts)
         .chain(placed)
         .chain(routes)
+        .chain(screen)
         .chain(controls)
+        .chain(exact_core_plan::show_file_required(plan).then(|| SHOW_FILE.to_owned()))
         .chain(
             exact_core_plan::host_facts::reads_delivery_refusal(plan)
                 .then(|| DELIVERY_REFUSALS.into()),
@@ -391,6 +394,8 @@ pub fn font_table(table: &[u8]) -> String {
     format!("file:font-stacks.json#{:x}", Sha256::digest(table))
 }
 
+const SHOW_FILE: &str = "host.ios.v1.show_file";
+const SHARE_READS: &str = "file:ExactShareReads.json#";
 const DRAG_READS: &str = "file:ExactDragReads.json#";
 
 fn file_grants(
@@ -405,16 +410,14 @@ fn file_grants(
     }
     let share = bundle.join("ExactShareReads.json");
     if share.try_exists()? {
-        caps.insert(format!(
-            "{host}.file:ExactShareReads.json#{}",
-            digest(fs::read(share)?)
-        ));
+        caps.insert(format!("{host}.{SHARE_READS}{}", digest(fs::read(share)?)));
     }
     Ok(())
 }
 
 const CONTROL: &str = "host.ios.v1.control:";
 const SECRET_STORE: &str = "host.ios.v1.exact:secrets";
+const SCREEN_TURN: &str = "host.ios.v1.screen_turn";
 const DELIVERY_REFUSALS: &str = "host.ios.v1.delivery-refusals";
 const SWIPE_TOGGLES: &str = "host.ios.v1.swipe_toggles";
 const PLACED_KIND: &str = "host.ios.v1.placed:";
@@ -473,12 +476,23 @@ pub fn check_ios_update(
     const COPY: &str = "Copy linked_capabilities from delivery.json and the assets from delivery-assets.json, both in the app that the candidate was built as.";
     let needs = ios_needs(plan);
     let listed = &manifest.linked_capabilities;
-    if needs_drag_reads(plan)
-        && !listed.iter().any(|name| {
+    let has_table = |prefix: &str| {
+        listed.iter().any(|name| {
             name.strip_prefix("host.ios.v1.")
-                .is_some_and(|file| file.starts_with(DRAG_READS))
+                .is_some_and(|file| file.starts_with(prefix))
         })
-    {
+    };
+    if needs.contains(SHOW_FILE) {
+        if !listed.contains(SHOW_FILE) {
+            return Err(format!("The update uses `showFile` without listing Quick Look. Ship a binary with `showFile`. {COPY}"));
+        }
+        if !has_table(SHARE_READS) {
+            return Err(format!(
+                "The update uses `showFile` but lists no digest for ExactShareReads.json. {COPY}"
+            ));
+        }
+    }
+    if needs_drag_reads(plan) && !has_table(DRAG_READS) {
         return Err(format!("The update needs the installed app’s readable folders for file drags but lists no digest for ExactDragReads.json. {COPY}"));
     }
     let vectors = needs
@@ -526,6 +540,9 @@ pub fn check_ios_update(
     match missing.find(|name| !kept(name)) {
         Some(name) if name.starts_with(CONTROL) => Err(format!(
             "plan.kind-unlinked: {} needs a native control absent from the recovery release. Ship a new binary. {COPY}", &name[CONTROL.len()..]
+        )),
+        Some(name) if name == SCREEN_TURN => Err(format!(
+            "The update reads orientationType or orientationAngle. Ship a binary that reads either field from exactViewport(). {COPY}"
         )),
         Some(name) if name == DELIVERY_REFUSALS => Err(format!(
             "The update reads refusedReason or refusedSeq but does not list {name}. Ship a binary with the update refusal reader. {COPY}"

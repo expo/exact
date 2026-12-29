@@ -554,6 +554,9 @@ fn prepare_inner(
     plan.facts.asset_dims = std::sync::Arc::new(collected.dims());
     plan.facts.asset_urls = std::sync::Arc::new(collected.urls());
     plan.facts.templates = std::sync::Arc::new(collected.templates);
+    if let Some(client) = &app_module.client {
+        collected.head_sources.connect(&client.sockets);
+    }
     if plan.has_pictures() {
         collected.head_sources.pictures();
     }

@@ -23,6 +23,11 @@ final class PinchTest {
     private long time;
 
     private PinchTest() {
+        this(false);
+    }
+
+    /** With [sheet], the page is a sheet that hands its drag to the grid. */
+    private PinchTest(boolean sheet) {
         var context = new Context();
         context.getResources().getDisplayMetrics().density = 2f;
         var page = new SceneNode(1);
@@ -43,6 +48,10 @@ final class PinchTest {
         scene.setRoots(new int[]{1});
         scene.getScrollableIds().add(GRID);
         scene.getGestureNodeIds().add(GRID);
+        if (sheet) {
+            page.setGestureSpec("detents(translate, 0, 100, scroll=handoff)");
+            scene.getGestureNodeIds().add(1);
+        }
         canvas = new ExactCanvasView(context, scene, new TextMeasurer(2, null, null),
                 new ImageStore(), new ExactVectorRenderer(new AssetManager()), new ExactThemeState(),
                 (revision, id, generation) -> Unit.INSTANCE, (id, y) -> Unit.INSTANCE,
@@ -82,6 +91,20 @@ final class PinchTest {
         if (Native.takes != before + 1) throw new AssertionError("a frame took " + (Native.takes - before) + " reports");
     }
 
+    private static void aSecondFingerEndsTheScroll(PinchTest test) {
+        test.send(ACTION_DOWN, 400);
+        test.send(ACTION_MOVE, 360);
+        test.send(ACTION_MOVE, 260);
+        if (test.grid.getScrollY() <= 0) throw new AssertionError("one finger did not scroll");
+        // A second finger ends that scroll and can pinch.
+        test.send(ACTION_POINTER_DOWN | 1 << 8, 260, 400, 400);
+        float stopped = test.grid.getScrollY();
+        reports(77, "0.5,-10.0,20.0");
+        test.send(ACTION_MOVE, 200, 400, 340);
+        test.expect("77 0.5,130.0,270.0");
+        if (test.grid.getScrollY() != stopped) throw new AssertionError("the pinch scrolled");
+    }
+
     static void run() {
         var test = new PinchTest();
         test.spread();
@@ -108,18 +131,7 @@ final class PinchTest {
         test.canvas.onSceneUpdated();
         test.expect("78 1.0,160.0,330.0");
 
-        test = new PinchTest();
-        test.send(ACTION_DOWN, 400);
-        test.send(ACTION_MOVE, 360);
-        test.send(ACTION_MOVE, 260);
-        if (test.grid.getScrollY() <= 0) throw new AssertionError("one finger did not scroll");
-        // A second finger ends that scroll and can pinch.
-        test.send(ACTION_POINTER_DOWN | 1 << 8, 260, 400, 400);
-        float stopped = test.grid.getScrollY();
-        reports(77, "0.5,-10.0,20.0");
-        test.send(ACTION_MOVE, 200, 400, 340);
-        test.expect("77 0.5,130.0,270.0");
-        if (test.grid.getScrollY() != stopped) throw new AssertionError("the pinch scrolled");
+        for (boolean sheet : new boolean[]{false, true}) aSecondFingerEndsTheScroll(new PinchTest(sheet));
         System.out.println("PinchTest passed");
     }
 }

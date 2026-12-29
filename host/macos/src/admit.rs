@@ -601,12 +601,13 @@ pub(super) fn plan_refusals(
     )));
     out.extend(picture.map(|(key, message)| keyed(key, message)));
     if exact_core_plan::show_file_required(plan) {
-        let grants = if is_origin {
-            Err("Use `showFile` in a standalone Mac app.".into())
-        } else {
-            contract::Manifest::read(app_dir)
-                .and_then(|m| contract::file_commands::show_file(plan, &m.json))
-        };
+        let grants = contract::Manifest::read(app_dir).and_then(|m| {
+            if is_origin || m.draws_in_rust() {
+                Err("Use a standalone Mac app for `showFile`, or offer a web link.".into())
+            } else {
+                contract::file_commands::show_file(plan, &m.json)
+            }
+        });
         if let Err(message) = grants {
             out.push(keyed("command.showFile", message));
         }

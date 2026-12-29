@@ -1488,3 +1488,20 @@ fn check_read_update(mac: bool, share: bool) {
 
 #[path = "delivery_link_tests.rs"]
 mod links;
+
+#[test]
+fn an_ios_file_preview_needs_quick_look_and_the_read_table() {
+    let before = contract::compile("component App:\n  view:\n    text \"Plan\"\n").unwrap();
+    let plan = contract::compile("component App:\n  action read:\n    showFile(\"app:/data/plan.pdf\")\n  view:\n    button \"Read\" press=read\n").unwrap();
+    let mut update = signed::Fixture::new().manifest(&[("hello.plan", &plan.encode())]);
+    let check =
+        |update: &exact_delivery::BundleManifest| check_ios_update(Some(&before), &plan, update);
+    assert!(check(&update).unwrap_err().contains("showFile"));
+    update.linked_capabilities = ios_needs(&plan);
+    assert!(check(&update).unwrap_err().contains("ExactShareReads.json"));
+    update.linked_capabilities.insert(format!(
+        "host.ios.v1.file:ExactShareReads.json#{}",
+        digest("[]")
+    ));
+    check(&update).unwrap();
+}

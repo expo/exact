@@ -15,7 +15,8 @@ internal class SettingsNative(private val preferences: SharedPreferences) {
     fun setting(key: String, value: String?, limit: Int): String? {
         if (value != null) {
             // Publish to other windows now and schedule the disk write on Android's writer.
-            preferences.edit().putString(key, value).apply()
+            // Empty text requests removal. JSON encodes an empty string as two quotes.
+            preferences.edit().putString(key, value.ifEmpty { null }).apply()
             return null
         }
         return try {

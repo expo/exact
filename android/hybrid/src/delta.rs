@@ -17,7 +17,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use crate::dynamic_colours;
 #[cfg(exact_native)]
 use crate::{fields::uses_insets, material};
-use crate::{Session, AX_VALUE_MAX, AX_VALUE_TAIL_MAGIC, MAX_SCENE_DEPTH};
+use crate::{Session, AX_VALUE_MAX, AX_VALUE_TAIL_MAGIC};
 
 use bytes::{push_f32, push_floats, push_ids, push_records, push_row_str, push_u16};
 pub(crate) use bytes::{push_str, push_u32};

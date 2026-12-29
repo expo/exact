@@ -551,3 +551,29 @@ component App:
     let flags = prebuilt::Recipe::new(ResidentKind::Core).rust_flags(true, None);
     assert!(!flags.contains("exact_restart_session"), "{refusal}");
 }
+
+#[test]
+fn remote_notification_requires_a_standalone_app() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    std::fs::write(
+        app.join("app.contract"),
+        "component App:\n  view:\n    text \"Sync\"\n",
+    )
+    .unwrap();
+    std::fs::write(
+        app.join("app.json"),
+        serde_json::json!({
+            "app":{"id":"org.example.sync","name":"Sync"},
+            "grants":["notifications.push"],
+            "host":{"ios":{"backgroundModes":["remote-notification"]}}
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let message = Resident::check("sync", app).unwrap_err().to_string();
+    assert!(
+        message.contains("remote-notification") && message.contains("standalone"),
+        "{message}"
+    );
+}

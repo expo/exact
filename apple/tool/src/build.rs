@@ -289,7 +289,8 @@ fn build_at(
         )?;
         hooks.images = images;
         hooks.image_events = image_events;
-        stage_file_reads(&bundle, &plan, &map, None).map_err(Failure::check)?;
+        exact_apple_stamp::drag_files::stage_ios_file_reads(&bundle, &plan, &map)
+            .map_err(Failure::check)?;
         hooks.select_plan_readers(&plan, &own, simulator_checks);
         let accessibility_fixture = hooks.select_fixtures(app, options, is_resident);
         hooks.sdui = selection::sdui(&plan);
@@ -395,6 +396,9 @@ fn build_at(
             dialogs.map_or((false, false), |dialog| (dialog.commands, dialog.guards));
         hooks.alerts |= flags.dialog_commands;
         hooks.accessibility |= hooks.alerts;
+        if manifest.draws_in_rust() && exact_core_plan::show_file_required(&plan) {
+            return Err(Failure::check(sharing::SHOW_FILE.1));
+        }
         let mut commands = sharing::select(&plan, canvas, origin.is_some(), reloadable)
             .map_err(|(_, message)| Failure::check(message))?;
         commands.restart &= !is_resident;
@@ -620,6 +624,8 @@ fn build_at(
             navigation && appearance && hooks.native_tab_bar,
             "tabs/ListPlace",
         );
+        let rounded_clips = enabled(selection::rounded_clips);
+        sources.swift(appearance && rounded_clips, "clip/RoundedClip");
         let plan_paints = selection::emits_paint(&plan);
         flags.box_paint = plan_paints || reloadable || hooks.notes_acceptance;
         flags.routed_paint = navigation && (reloadable || plan_paints);
@@ -951,7 +957,7 @@ fn build_at(
             images && development && matches!(app, "apple-images" | "apple-image-mount");
         sources.swift(hooks.image_acceptance, "tool/tests/images/ProductChecks");
         hooks.source_pictures = plan.has_pictures() || reloadable && transport;
-        hooks.attach_image_sources(&mut sources, own.config.playback.audio);
+        hooks.attach_image_sources(&mut sources, &own.config);
         let (measure_type, measure) = swift_hooks::measurement(text_styles);
         if !is_resident && captured && !worker_engine {
             header += &format!(
@@ -1289,39 +1295,14 @@ fn build_at(
         if let Some(target) = app_target {
             share_target::link(&target.json, &identifier, &mut registry, &mut sources);
         }
-        if own.config.motion_results && hooks.gestures {
-            header += "bool exact_gesture_style_active(void *, uint64_t, uint32_t);\n";
-            sources.swift(true, "motion/GestureResults");
-        }
-        if own.config.motion_transaction
-            && (hooks.transform || hooks.gestures || hooks.vector_motion)
-        {
-            if companion {
-                header += "bool exact_images_revision_still(const void *);\n";
-                registry += "let exact_revision_still = exact_images_revision_still\n";
-            } else {
-                header += "bool exact_revision_still(const void *);\n";
-            }
-            sources.swift(true, "transform/MotionTransaction");
-            if hooks.vector_motion {
-                registry += r#"
-import ExactVectors
-@MainActor func updateVectorAnimation(_ host: SessionView, _ vector: VectorView) {
-  vector.animation = skipsTransitions(host) ? nil : ExactSceneTransitionTiming.animation
-}
-"#;
-            }
-            if hooks.gestures {
-                header += "void exact_gesture_finish_style(void *, uint64_t, uint32_t);\n";
-                registry += r#"
-@MainActor func finishGestureStyle(_ host: SessionView?, _ raw: UnsafeMutableRawPointer, _ node: UInt64, _ property: UInt32) -> Bool {
-  guard let host, skipsTransitions(host) else { return false }
-  exact_gesture_finish_style(raw, node, property)
-  return true
-}
-"#;
-            }
-        }
+        motion::link(
+            &hooks,
+            &own.config,
+            companion,
+            &mut header,
+            &mut registry,
+            &mut sources,
+        );
         fs::write(out.join("Links.h"), header).map_err(|e| e.to_string())?;
         fs::write(out.join("Links.swift"), registry).map_err(|e| e.to_string())?;
         sources.push(out.join("Links.swift"));
@@ -1363,8 +1344,7 @@ import ExactVectors
             typography,
             images || companion,
         );
-        let wires = (own.is_tier2(), hooks.box_shadow, hooks.motion);
-        scene_headers::write(&out, headers, wires, &mut sources)?;
+        scene_headers::write(&out, headers, own.is_tier2(), &hooks, &mut sources)?;
         sources.extend(appliers.map(|file| root().join("apple").join(file)));
         hooks.attach_window_sources(&mut sources);
         link_moments(&out, &mut sources).map_err(|e| e.to_string())?;

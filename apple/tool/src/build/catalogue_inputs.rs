@@ -367,7 +367,7 @@ impl Snapshot {
         (self.files.iter()).filter_map(|(path, state)| state.as_ref().map(|_| path.as_path()))
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, target_os = "macos"))]
     pub(super) fn watched(&self) -> usize {
         self.files.len()
     }
