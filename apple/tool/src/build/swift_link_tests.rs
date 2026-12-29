@@ -1129,7 +1129,7 @@ component App:
 "#
         )
     };
-    let selects = |source: &str, dynamic_core| {
+    let check = |source: &str, dynamic_core, sidebar_content: Option<bool>| {
         let mut sources = Vec::new();
         let plan = contract::compile(source).unwrap();
         let mut own = Selected::of(&BuildAction::Link);
@@ -1152,11 +1152,14 @@ component App:
             linked("tabs/TabBarHost.swift")
         );
         let enabled = |flag: &str| args.iter().any(|arg| arg.contains(flag));
-        let sections = dynamic_core || source.contains(r#"toolbarPlacement="sidebar""#);
+        let sections = dynamic_core || sidebar_content.is_some();
         let compact = dynamic_core || source.contains("compact-in(");
         let separate = dynamic_core || source.contains("tabPlacement");
         assert_eq!(linked("tabs/SidebarSections.swift"), sections);
-        let supplements = dynamic_core || sections && source.contains("footer");
+        let supplements = dynamic_core || sidebar_content == Some(true);
+        if supplements && !dynamic_core {
+            assert!(crate::selection::accessibility(&plan));
+        }
         assert_eq!(linked("tabs/SidebarContent.swift"), supplements);
         assert_eq!(enabled("exact_sidebar_content"), supplements);
         assert_eq!(linked("tabs/TabPages.swift"), sections || compact);
@@ -1174,17 +1177,49 @@ component App:
             hooks.native_tab_bar && crate::selection::tab_fade(&plan, routed, dynamic_core),
         )
     };
+    let selects = |source: &str, dynamic| check(source, dynamic, None);
     let editable = include_str!("../../../../apps/apple-tabs/custom-v1.contract");
     assert!(selects(editable, false).0);
     let compact = include_str!("../../../../apps/duo-lab/compact.contract");
     assert!(selects(compact, false).0);
     let favorites = include_str!("../../../../apps/duo-lab/favorites.contract");
-    assert!(selects(favorites, false).0);
+    assert!(check(favorites, false, Some(true)).0);
     let groups = favorites
         .replace("header testId", "column testId")
         .replace("footer testId", "column testId")
         .replace(r#"toolbarPlacement="bottom""#, "");
-    assert!(selects(&groups, false).0);
+    assert!(check(&groups, false, Some(false)).0);
+    let adaptive = page(r#" toolbarPlacement="sidebar-adaptable""#)
+        .replace(r#" aria-selected=(nav.tab == tab)"#, "");
+    for (slot, linked) in [
+        ("header", true),
+        ("footer", true),
+        (r#"row role="toolbar" toolbarPlacement="bottom""#, true),
+        (
+            r#"row role="toolbar" toolbarPlacement=(nav.tab == "home" ? "bottom" : "")"#,
+            true,
+        ),
+        (r#"row toolbarPlacement="bottom""#, false),
+    ] {
+        let source = adaptive.replace(
+            r#"text "Home""#,
+            &format!(
+                "column toolbarPlacement=\"sidebar\":\n        {slot}:\n          text \"Home\""
+            ),
+        );
+        assert!(check(&source, false, Some(linked)).0);
+    }
+    let component = adaptive.replace(
+        r#"text "Home""#,
+        r#"column toolbarPlacement=(nav.tab == "home" ? "sidebar" : ""):
+        Profile()"#,
+    ) + r#"
+component Profile:
+  view:
+    header:
+      text "Home"
+"#;
+    assert!(check(&component, false, Some(true)).0);
     assert_eq!(selects(&page(""), false), (true, false, false));
     assert_eq!(selects(&page(""), true), (true, true, true));
     let plain = page("");

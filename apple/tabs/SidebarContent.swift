@@ -76,6 +76,7 @@ private final class SidebarView: UIView, UIContentView {
 private final class SidebarContent {
   static let key = unsafeBitCast(SidebarContent.self, to: UnsafeRawPointer.self)
   var panes: [SidebarSlot: ContentPane] = [:]
+  var unavailable: Set<UInt32> = []
   weak var tabs: UITabBarController?
 
   static func installed(_ host: SessionView) -> SidebarContent? {
@@ -84,8 +85,8 @@ private final class SidebarContent {
 
   var shown: Bool {
     guard #available(iOS 18.0, *), let tabs, tabs.mode == .tabSidebar,
-      tabs.traitCollection.userInterfaceIdiom == .pad, !tabs.sidebar.isHidden,
-      !tabs.isTabBarHidden, tabs.viewIfLoaded?.window != nil
+      tabs.traitCollection.horizontalSizeClass == .regular, !tabs.sidebar.isHidden,
+      tabs.viewIfLoaded?.window != nil
     else { return false }
     return true
   }
@@ -132,12 +133,45 @@ private final class SidebarContent {
   }
 }
 
+@available(iOS 18.0, *)
+@MainActor func observeSidebarContent(_ host: SessionView, _ tabs: UITabBarController) {
+  guard tabs.traitCollection.userInterfaceIdiom == .pad else { return }
+  tabs.registerForTraitChanges([UITraitHorizontalSizeClass.self]) {
+    [weak host] (controller: UITabBarController, _: UITraitCollection) in
+    guard let host, let content = SidebarContent.installed(host), content.tabs === controller else {
+      return
+    }
+    content.visibility()
+  }
+}
+
+// A phone or an older OS has no sidebar container. Keep these roots out of the page.
+@MainActor func skipSidebarMount(_ host: SessionView, _ id: UInt32) -> Bool {
+  guard let content = SidebarContent.installed(host), !content.unavailable.isEmpty,
+    let scene = host.snapshot
+  else { return false }
+  var node: UInt32? = id
+  while let current = node {
+    if content.unavailable.contains(current) {
+      host.views[id]?.removeFromSuperview()
+      #if APPEARANCE
+        host.independentPaint(id)?.removeFromSuperlayer()
+      #endif
+      return true
+    }
+    node = UInt32(exactly: scene.parent(current))
+    if let node, host.views[node] != nil { break }
+  }
+  return false
+}
+
 @MainActor func sidebarParent(_ host: SessionView, _ id: UInt32) -> UIView? {
   SidebarContent.installed(host)?.panes.values.first { $0.root == id }?.view
 }
 
 @MainActor func hiddenSidebarRoots(_ host: SessionView) -> Set<UInt32>? {
   guard let content = SidebarContent.installed(host) else { return nil }
+  if !content.unavailable.isEmpty { return content.unavailable }
   let hidden = !content.shown
   let roots = content.panes.values.compactMap { pane in
     hidden || pane.viewIfLoaded?.window == nil ? pane.root : nil
@@ -148,17 +182,21 @@ private final class SidebarContent {
 @MainActor func syncSidebarContent(
   _ host: SessionView, _ tabs: UITabBarController?, _ bar: UInt32
 ) {
-  guard let scene = host.snapshot else { return }
   let current = SidebarContent.installed(host)
   var previous = current?.panes ?? [:]
   var next: [SidebarSlot: ContentPane] = [:]
   var added: [ContentPane] = []
-  if tabs != nil, let parent = UInt32(exactly: scene.parent(bar)) {
+  var unavailable: Set<UInt32> = []
+  if let tabs, let scene = host.snapshot, let parent = UInt32(exactly: scene.parent(bar)) {
     for column in scene.children(parent) where column != bar {
       for id in scene.children(column) {
         guard let row: ExactSceneTabBarItem = scene.row(id, .tabbaritem), row.bar == bar,
           let slot = SidebarSlot(rawValue: row.flags), next[slot] == nil, let node = scene.node(id)
         else { continue }
+        guard #available(iOS 18, *), tabs.traitCollection.userInterfaceIdiom == .pad else {
+          unavailable.insert(id)
+          continue
+        }
         if let pane = previous[slot], pane.root == id, pane.generation == node.generation {
           next[slot] = previous.removeValue(forKey: slot)
         } else {
@@ -170,21 +208,32 @@ private final class SidebarContent {
       }
     }
   }
-  guard current != nil || !next.isEmpty else { return }
+  let empty = next.isEmpty && unavailable.isEmpty
+  guard current != nil || !empty else { return }
   let content = current ?? SidebarContent()
-  let changed = content.tabs !== tabs || !previous.isEmpty || !added.isEmpty
+  let moved = unavailable.symmetricDifference(content.unavailable)
+  let oldTabs = content.tabs
   content.panes = next
-  content.tabs = tabs
-  if current == nil || next.isEmpty {
+  content.unavailable = unavailable
+  content.tabs = next.isEmpty ? nil : tabs
+  if current == nil || empty {
     objc_setAssociatedObject(
-      host, SidebarContent.key, next.isEmpty ? nil : content, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+      host, SidebarContent.key, empty ? nil : content, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
   }
   for pane in previous.values {
     pane.view.endEditing(true)
     pane.view.removeFromSuperview()
     pane.releaseOwner()
   }
-  if changed {
+  if #available(iOS 18, *), let oldTabs, oldTabs !== content.tabs {
+    oldTabs.sidebar.headerContentConfiguration = nil
+    oldTabs.sidebar.footerContentConfiguration = nil
+    oldTabs.sidebar.bottomBarView = nil
+    if oldTabs !== tabs { oldTabs.sidebar.delegate = nil }
+  }
+  if let scene = host.snapshot, host.session != nil,
+    !moved.isEmpty || !previous.isEmpty || !added.isEmpty
+  {
     var views: [ObjectIdentifier: UIView] = [:]
     var layers: [ObjectIdentifier: CALayer] = [:]
     func mount(_ id: UInt32) {
@@ -194,11 +243,12 @@ private final class SidebarContent {
         for child in host.paintChildren(id, in: scene) { mount(child) }
       }
     }
+    for id in moved where scene.node(id) != nil { mount(id) }
     for pane in added + previous.values where scene.node(pane.root)?.generation == pane.generation {
       mount(pane.root)
     }
   }
-  if #available(iOS 18.0, *), let tabs {
+  if #available(iOS 18.0, *), let tabs = content.tabs, let scene = host.snapshot {
     tabs.sidebar.delegate = host
     content.configure(tabs, scene)
   }

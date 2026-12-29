@@ -10,6 +10,11 @@ component App:
   state extra = false
   state renamed = false
   state accounts = 0
+  state editing = false
+  action begin:
+    editing = true
+  action endEdit:
+    editing = false
   state actions = 0
   derive birds = Deck(id="42", name=(renamed ? "Bird calls" : "Birds"))
   derive decks = extra ? [Deck(id="21", name="Trees"), birds] : [birds]
@@ -38,6 +43,7 @@ component App:
               column navigationKey=`${e.id}` position="absolute" inset=0:
                 text e.url
                 text `Opened ${accounts}`
+                text (editing ? "Editing" : "Idle")
                 button "Refresh" press=rename
                 if e.name == "create":
                   text `New Deck ${actions}` testId="count"
@@ -48,6 +54,7 @@ component App:
       column toolbarPlacement="sidebar":
         header testId="profile":
           text "Profile"
+          input aria-label="Name" placeholder="Name" focus=begin blur=endEdit height=44
         section id="favorites" aria-label="Favorites" toolbarPlacement="sidebar-collapsed":
           for d in decks key=d.id:
             link d.name href=path("deck", d.id) testId=`deck-${d.id}`
@@ -57,7 +64,7 @@ component App:
             link `Deck ${i}` href=path("deck", `${i}`)
         footer testId="sync":
           text (renamed ? "Synced" : "Last sync today")
-        row role="toolbar" toolbarPlacement="bottom" testId="pinned":
+        row role="toolbar" toolbarPlacement="bottom" testId="pinned" padding-bottom=(accounts == 1 ? 40 : 0):
           button "Account" aria-keyshortcuts="Mod+J" press=account
       row role="tablist" toolbarPlacement="sidebar-adaptable":
         button role="tab" aria-controls="panel-library" aria-selected=(nav.tab == "library") press=pick("library"):

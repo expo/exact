@@ -14,6 +14,16 @@ final class Observe: XCTestCase {
     XCTAssertTrue(account.waitForExistence(timeout: 5), app.debugDescription)
     XCTAssertTrue(account.isHittable && profile.isHittable, app.debugDescription)
     XCTAssertLessThanOrEqual(profile.frame.maxY, library.frame.minY)
+    XCTAssertEqual(app.buttons.matching(identifier: "Account").count, 1)
+    XCTAssertEqual(app.staticTexts.matching(identifier: "Profile").count, 1)
+    let name = app.textFields["Name"]
+    name.tap()
+    XCTAssertTrue(app.staticTexts["Editing"].waitForExistence(timeout: 5))
+    app.buttons["ToggleSidebar"].tap()
+    XCTAssertTrue(app.staticTexts["Idle"].waitForExistence(timeout: 5))
+    XCTAssertFalse(name.exists)
+    app.buttons["ToggleSideBar"].tap()
+    XCTAssertTrue(account.waitForExistence(timeout: 5))
     let pinned = account.frame
     let footer = app.staticTexts["Last sync today"]
     let x = account.frame.midX / app.frame.width
@@ -24,6 +34,7 @@ final class Observe: XCTestCase {
       from.press(forDuration: 0.05, thenDragTo: to)
     }
     let last = app.cells["Deck 39"]
+    XCTAssertEqual(app.staticTexts.matching(identifier: "Last sync today").count, 1)
     XCTAssertTrue(last.isHittable && footer.isHittable, app.debugDescription)
     XCTAssertLessThanOrEqual(last.frame.maxY, footer.frame.minY)
     XCTAssertLessThanOrEqual(footer.frame.maxY, account.frame.minY)
@@ -31,6 +42,7 @@ final class Observe: XCTestCase {
     XCTAssertFalse(profile.exists && profile.isHittable)
     account.tap()
     XCTAssertTrue(app.staticTexts["Opened 1"].waitForExistence(timeout: 5))
+    XCTAssertEqual(account.frame.minY, pinned.minY - 40, accuracy: 1)
     app.typeKey("j", modifierFlags: .command)
     XCTAssertTrue(app.staticTexts["Opened 2"].waitForExistence(timeout: 5))
     app.buttons["ToggleSidebar"].tap()
@@ -42,5 +54,12 @@ final class Observe: XCTestCase {
     app.buttons["ToggleSideBar"].tap()
     XCTAssertTrue(account.waitForExistence(timeout: 5))
     XCTAssertTrue(app.staticTexts["Opened 2"].exists)
+    let synced = app.staticTexts["Synced"]
+    for _ in 0..<10 {
+      if synced.exists && synced.isHittable { break }
+      from.press(forDuration: 0.05, thenDragTo: to)
+    }
+    XCTAssertTrue(synced.isHittable)
+    XCTAssertLessThanOrEqual(synced.frame.maxY, account.frame.minY)
   }
 }

@@ -8,7 +8,32 @@ func exact_session_url(_ raw: UnsafeMutableRawPointer, _ length: UnsafeMutablePo
   return path.utf8Start
 }
 
+extension ExactSceneNode {
+  var height: Float { 44 }
+}
+
+@MainActor final class ContentPane: UIViewController {
+  weak var host: SessionView?
+  let root: UInt32
+  let generation: UInt32
+  init(
+    _ host: SessionView, _ root: UInt32, _ generation: UInt32,
+    mounted: @escaping @MainActor (SessionView, UInt32) -> UIView?
+  ) {
+    (self.host, self.root, self.generation) = (host, root, generation)
+    super.init(nibName: nil, bundle: nil)
+  }
+  required init?(coder: NSCoder) { nil }
+  func report() {}
+  func releaseOwner() {}
+}
+
 extension SessionView {
+  func paintChildren(_ id: UInt32, in scene: Snapshot) -> [UInt32] { scene.children(id) }
+  func mount(
+    _ id: UInt32, ordering: Bool, tail: Bool, framing: Bool,
+    lastView: inout [ObjectIdentifier: UIView], lastLayer: inout [ObjectIdentifier: CALayer]
+  ) {}
   func testIdentifier(_ id: UInt32) -> String? { "node-\(id)" }
   var session: UnsafeMutableRawPointer? { Unmanaged.passUnretained(self).toOpaque() }
 }
@@ -366,7 +391,39 @@ struct SidebarProbe {
     } else {
       check(false, "missing Favorites")
     }
+    item(15, 4096, "")
+    func supplement(_ present: Bool) {
+      snap.kids[9] = present ? [15] : []
+      session.syncTabBarHost()
+      window.layoutIfNeeded()
+    }
+    bar.sidebar.isHidden = false
+    supplement(true)
+    check(sidebarParent(session, 15)?.isHidden == false, "missing pinned toolbar")
+    owner.traitOverrides.horizontalSizeClass = .compact
+    window.layoutIfNeeded()
+    check(sidebarParent(session, 15)?.isHidden == true, "compact toolbar stays visible")
+    check(hiddenSidebarRoots(session)?.contains(15) == true, "compact toolbar accepts commands")
+    owner.traitOverrides.horizontalSizeClass = .regular
+    window.layoutIfNeeded()
+    check(sidebarParent(session, 15)?.isHidden == false, "toolbar stayed hidden after widening")
+    supplement(false)
+    check(
+      sidebarParent(session, 15) == nil && bar.sidebar.bottomBarView == nil, "removed toolbar stays"
+    )
+    owner.traitOverrides.userInterfaceIdiom = .phone
+    supplement(true)
+    check(
+      sidebarParent(session, 15) == nil && bar.sidebar.bottomBarView == nil,
+      "phone mounted a toolbar")
+    check(
+      skipSidebarMount(session, 15) && hiddenSidebarRoots(session) == [15], "phone exposed Account")
+    owner.traitOverrides.userInterfaceIdiom = .pad
+    supplement(true)
     session.detachTabBarHost()
+    check(
+      sidebarParent(session, 15) == nil && bar.sidebar.bottomBarView == nil,
+      "detached toolbar stays")
 
     for failure in failures { fputs("FAIL: \(failure)\n", stderr) }
     if failures.isEmpty { print("SIDEBAR_PASSED") }

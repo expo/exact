@@ -79,6 +79,8 @@ private func placeAtList(
 // Apps with `inert` link InertTabs.swift.
 @inline(__always) private func hideInertTabs(_: some NSObject) {}
 
+@inline(__always) private func observeSidebarContent(_: some UIView, _: UITabBarController) {}
+
 @inline(__always) private func syncSidebarContent(_: some UIView, _: UITabBarController?, _: UInt32)
 {}
 
@@ -325,7 +327,10 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
       tabController = tbc
       ensureTabController(tbc: tbc, outlet: bar.outlet, on: session)
       selectTab(tbc: tbc, index: selectedTabIndex)
-      if #available(iOS 18.0, *) { observeCompactTabs(self, tbc) }
+      if #available(iOS 18.0, *) {
+        observeCompactTabs(self, tbc)
+        observeSidebarContent(session, tbc)
+      }
     }
     bindTabMenus(self)
     #if os(iOS)
@@ -584,7 +589,7 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
       iconSlot = nil
       for id in iconLoads.keys { cancelIcon(id, restoring: session) }
     #endif
-    if let session { syncSidebarContent(session, nil, 0) }
+    if let sessionView { syncSidebarContent(sessionView, nil, 0) }
     let releasedAccessory = accessoryNode
     releaseAccessory()
     if let session, releasedAccessory != 0, session.views[releasedAccessory] != nil {
