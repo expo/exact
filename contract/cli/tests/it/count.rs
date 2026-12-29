@@ -173,33 +173,10 @@ link href="/badge" testId="badge"
 }
 
 #[test]
-fn a_host_without_the_count_refuses_each_call_and_says_what_works() {
-    let source = app(
-        "link href=\"/a\"\n  text \"A\"\n  Count(value=3)\nNavRow(title=\"B\")\nNavRow(title=\"C\")",
-        "",
-    ) + "component NavRow\n  props\n    title: string\n  view\n    link href=\"/b\"\n      text title\n      Count(value=4)\n";
-    for host in [
-        None,
-        Some("web"),
-        Some("android"),
-        Some("ios"),
-        Some("macos"),
-    ] {
+fn every_host_takes_a_count() {
+    let source = app("link href=\"/a\"\n  text \"A\"\n  Count(value=3)", "");
+    for host in [None].into_iter().chain(HOSTS.map(Some)) {
         assert_eq!(refused(&source, host), [], "{host:?}");
-    }
-    for host in ["linux", "windows"] {
-        let found = refused(&source, Some(host));
-        assert_eq!(found.len(), 2, "{host}: {found:?}");
-        for (at, message) in &found {
-            assert!(at.starts_with("Count"), "{at}");
-            assert!(message.starts_with("`Count` works on the web, Android, iOS and macOS."));
-        }
-        // The row that the refusal names.
-        let written = app(
-            "link href=\"/a\"\n  text \"A\"\n  if on\n    text \"3\"\n  image \"symbol:forward-chevron\" alt=\"\"",
-            "",
-        );
-        assert_eq!(refused(&written, Some(host)), []);
     }
 }
 
