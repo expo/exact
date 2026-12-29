@@ -259,7 +259,7 @@ fn a_login_that_ends_while_the_store_is_busy_copies_nothing() {
         drop(held);
         // The page outside asks for the kinds as it opens.
         sent.call(CHANGES);
-        wait_for(input, pages, |f| target(f, "Profile north").is_none());
+        wait_for(input, pages, |f| target(f, "Sign in").is_some());
         assert!(sent.none());
     });
 }
