@@ -160,6 +160,7 @@ fn main() {
     product::marked("exact_visit_visible", product::code_links::VISIT_VISIBLE);
     product::fixed_boxes();
     product::marked("exact_numerals", product::code_links::NUMERALS);
+    product::marked("exact_view_timelines", product::code_links::VIEW_TIMELINES);
     product::marked("exact_vertical_text", ".with_vertical_text()");
     product::marked("exact_accent_roles", product::code_links::ACCENT_ROLES);
     println!("cargo:rustc-check-cfg=cfg(exact_family_headings)");

@@ -683,19 +683,23 @@ pub(super) fn keyframe_anim_row(
     };
     let [enter, exit] = &paint.animations;
     let t = &paint.timeline;
-    let timeline = (t.view_name != 0
+    #[cfg(exact_view_timelines)]
+    let view = (t.view_name != 0).then(|| exact_scene::motion::WireViewSource {
+        name: t.view_name,
+        horizontal: t.view_horizontal,
+        inset: t.view_inset.0,
+        percent_mask: t.view_inset.1,
+    });
+    #[cfg(not(exact_view_timelines))]
+    let view = None;
+    let timeline = (view.is_some()
         || t.source != 0
         || !t.scope.is_empty()
         || t.consumer != 0 && !enter.is_empty())
     .then(|| {
         let (range, percent_mask) = t.range.unwrap_or(([0., 100.], 3));
         WireTimeline {
-            view: (t.view_name != 0).then(|| exact_scene::motion::WireViewSource {
-                name: t.view_name,
-                horizontal: t.view_horizontal,
-                inset: t.view_inset.0,
-                percent_mask: t.view_inset.1,
-            }),
+            view,
             source: t.source,
             horizontal: t.horizontal,
             drag: t.drag,

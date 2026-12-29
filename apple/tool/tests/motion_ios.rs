@@ -307,6 +307,12 @@ fn ios_linked_products_verify_p9_motion_symbol_isolation() {
     let motion_product = build::build_app_core_from(opts, "motion-p9-linked", &motion_contract)
         .expect("link motion core product");
     let motion_syms = nm_symbols(&motion_product.executable);
+    let motion_bytes = fs::read(&motion_product.executable).unwrap();
+    let view_key = b"style.view_timeline_";
+    assert!(
+        !motion_bytes.windows(view_key.len()).any(|b| b == view_key),
+        "timed keyframes retained view timeline admission keys"
+    );
     assert!(
         !motion_syms.contains("ScrollTimelines"),
         "timed keyframes pulled in the scroll driver"

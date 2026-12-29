@@ -337,11 +337,9 @@ pub(crate) fn lookup_for(
         "style.field_sizing" if !apple_canvas => None,
         "style.scroll_behavior" if !uikit => None,
         #[cfg(any(not(exact_core_product), exact_native))]
-        "style.scroll_timeline_name"
-        | "style.scroll_timeline_axis"
-        | "style.view_timeline_name"
-        | "style.view_timeline_axis"
-        | "style.view_timeline_inset"
+        "style.scroll_timeline_name" | "style.scroll_timeline_axis" if !uikit => None,
+        #[cfg(all(exact_view_timelines, any(not(exact_core_product), exact_native)))]
+        "style.view_timeline_name" | "style.view_timeline_axis" | "style.view_timeline_inset"
             if !uikit =>
         {
             None
