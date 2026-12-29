@@ -57,11 +57,9 @@ What to know:
   for a window with no name), is refused; a bound one that starts with `_`
   navigates in place.
 - **iPad.** The link above runs `follow` and opens New Message in the
-  current window. To request a second scene, replace the link with a button
-  whose action calls `openWindow("/compose")`. A standalone iOS app built
-  with `core` can open a second scene rooted at `/compose`. An app stamped
-  on a prebuilt host (`exact build ios --host-pack`) keeps one scene and
-  opens `/compose` in the current window.
+  current window. To open a second scene rooted at `/compose`, call
+  `openWindow(url)` in `follow` in place of `nav = go(nav, url)`. This works
+  in a standalone iOS app and in an app stamped with `exact build ios --host-pack`.
 - **Which window.** On the Mac, `exactPage().name` is `main` in the first
   window, the `target` in a named window and empty in a `_blank` window.
   On iPad it is empty in every scene. Each window runs the root's tasks.
