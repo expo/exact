@@ -226,6 +226,7 @@ where
     /// last read whole, and the one the shown engine opened under.
     pub(crate) verified: u64,
     pub(crate) opened: u64,
+    signed_out: Option<u64>,
     /// The last read of the record found the store's lease held: account work waits.
     pub(crate) contended: bool,
     /// Replies delivered while the lease was held, delivered once the record reads again.
@@ -484,6 +485,7 @@ impl<'a, B: LeasedBackend + 'static, D: StoreDirectory + 'static, W: Windows>
             id: u128::from_ne_bytes(id),
             verified,
             opened: verified,
+            signed_out: None,
             contended: false,
             plan: opened.plan().clone(),
             name: opened.declaration().name.clone(),
@@ -608,12 +610,10 @@ impl<'a, B: LeasedBackend + 'static, D: StoreDirectory + 'static, W: Windows>
         self.contended
     }
 
-    /// Read the record again. Whether the store is free and the login of the shown engine still
-    /// stands, before the next pump answers a sign-out.
-    pub fn stands(&mut self) -> bool {
-        let generation = self.generation();
-        self.follow();
-        !self.contended && self.generation() == generation
+    /// The generation that the app's own last `exactSignOut` ended. A login that ended in
+    /// another way, such as in another process, leaves this as it was.
+    pub fn signed_out(&self) -> Option<u64> {
+        self.signed_out
     }
 
     /// Whether nothing waits on a writer or a retry: a host waits for a wake, or until
@@ -951,8 +951,12 @@ impl<'a, B: LeasedBackend + 'static, D: StoreDirectory + 'static, W: Windows>
                     if W::LEAVES_FIRST {
                         self.follow_failed(&outcome);
                     }
+                    let own = outcome.is_ok();
                     let outcome = outcome.unwrap_or_else(AuthOutcome::from);
                     self.conclude(&call.source, &call.capability, &outcome);
+                    if own && self.generation() != generation {
+                        self.signed_out = Some(generation);
+                    }
                 }
                 _ => {
                     let capability = self.capabilities()(call.capability, false);
