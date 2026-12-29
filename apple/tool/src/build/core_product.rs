@@ -290,10 +290,7 @@ impl Selected {
         self.config.playback =
             crate::admit::playback(plan, manifest, per_app).map_err(|(_, message)| message)?;
         self.config.clipboard_writer = super::clipboard::select(plan, manifest, standalone)?;
-        use exact_module_schema::local::{clipboard, sanitizes_clipboard};
-        self.config.clipboard_html = [clipboard::WRITE_HTML, clipboard::WRITE_PNG]
-            .into_iter()
-            .any(|call| sanitizes_clipboard(plan, call));
+        self.config.clipboard_html = native_views::local::needs_clipboard_sanitizer(plan);
         let tasks = manifest["background_tasks"].as_array();
         self.background_tasks =
             self.activity_presses || tasks.is_some_and(|entries| !entries.is_empty());
@@ -426,6 +423,8 @@ impl Selected {
         self.config.load_sizes =
             self.links_every_reader(resident) || exact_core_plan::load_sizes(plan);
         self.config.box_edges = resident || self.is_dynamic_core() || selection::box_edges(plan);
+        self.config.box_transforms = !has_canvas
+            && (resident || self.is_dynamic_core() || exact_core_link::plan_uses_box_lists(plan));
         self.config.image_fade =
             resident || self.is_dynamic_core() || exact_core_plan::image_fade(plan);
         self.config.background_layers =

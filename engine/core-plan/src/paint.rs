@@ -66,6 +66,14 @@ pub enum PaintValue {
     Math([u32; 2]),
 }
 
+/// The matrix places the box. The list selects its implicit keyframe endpoints.
+#[cfg(any(not(exact_core_product), exact_box_transforms))]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BoxList {
+    pub text: alloc::borrow::Cow<'static, str>,
+    pub matrix: [u32; 6],
+}
+
 pub use motion::{Rotation, IDENTITY_ROTATION};
 
 pub fn rotates(b: &BindingsRow) -> bool {
@@ -255,8 +263,10 @@ pub struct PaintInputs<'a> {
     /// The duration a mount's layout choice selects, in seconds.
     pub layout_duration: Option<f32>,
     /// The text of a `transform` list, for a host that draws one on a box.
-    #[cfg(not(exact_core_product))]
+    #[cfg(any(not(exact_core_product), exact_box_transforms))]
     pub transform_list: Option<&'a str>,
+    #[cfg(exact_box_transforms)]
+    pub matrix: Option<[f32; 6]>,
     pub scale_origin: Option<ScaleOrigin>,
     pub color_scheme: Option<u8>,
     pub accent_color: Option<ScopeColor>,
@@ -412,8 +422,8 @@ enum Op {
         #[cfg(exact_dials)]
         dialed: Option<Box<crate::modes::Moded>>,
     },
-    #[cfg(not(exact_core_product))]
-    TransformList(alloc::sync::Arc<str>),
+    #[cfg(any(not(exact_core_product), exact_box_transforms))]
+    TransformList(alloc::sync::Arc<crate::paint::BoxList>),
     #[cfg(not(exact_core_no_std))]
     Transition(crate::presentation::CssList),
     #[cfg(not(exact_core_product))]
@@ -531,7 +541,7 @@ impl Op {
             Declaration::Dashes(d) => Some(Self::Dashes(d)),
             Declaration::Gradient(g) => Some(Self::Gradient(g)),
             Declaration::Shadows(s) => Some(Self::Shadows(s)),
-            #[cfg(not(exact_core_product))]
+            #[cfg(any(not(exact_core_product), exact_box_transforms))]
             Declaration::TransformList(text) => Some(Self::TransformList(text)),
             #[cfg(not(exact_core_no_std))]
             Declaration::Transition(list) => Some(Self::Transition(list)),
@@ -956,8 +966,14 @@ fn read<'a, const BOUND: bool, const DYNAMIC: bool>(
             Op::Dashes(d) => out.dashes = Some(d.clone()),
             Op::Gradient(g) => out.gradient = g.clone(),
             Op::Shadows(s) => (s.read)(s, &mut out),
-            #[cfg(not(exact_core_product))]
-            Op::TransformList(text) => out.transform_list = Some(text),
+            #[cfg(any(not(exact_core_product), exact_box_transforms))]
+            Op::TransformList(list) => {
+                out.transform_list = Some(&list.text);
+                #[cfg(exact_box_transforms)]
+                {
+                    out.matrix = Some(list.matrix.map(f32::from_bits));
+                }
+            }
             #[cfg(not(exact_core_no_std))]
             Op::Transition(list) => out.transition = Some(list),
             Op::Timeline(t) => t.apply(&mut out.timeline),

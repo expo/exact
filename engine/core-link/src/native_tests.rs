@@ -340,7 +340,7 @@ component App:
 }
 
 #[test]
-fn no_native_link_takes_a_transform_in_keyframes() {
+fn only_apple_scene_links_take_transform_lists() {
     use AdmissionHost::{AndroidCanvas, AndroidHybrid, AppKit, Gtk, UIKit};
 
     let link = |stop: &str, host| {
@@ -354,7 +354,10 @@ fn no_native_link_takes_a_transform_in_keyframes() {
         };
         emit_for(&plan, false, false, false, Some(target), true, false)
     };
-    for host in [UIKit, AppKit, AndroidCanvas, AndroidHybrid, Gtk] {
+    for host in [UIKit, AppKit] {
+        link("transform=\"skewX(5deg)\"", host).unwrap();
+    }
+    for host in [AndroidCanvas, AndroidHybrid, Gtk] {
         link("transform=\"skewX(5deg)\"", host).unwrap_err();
     }
     link("rotate=\"5deg\"", UIKit).unwrap();

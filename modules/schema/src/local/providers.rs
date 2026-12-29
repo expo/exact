@@ -48,7 +48,11 @@ const CLIPBOARD_FILES: [(&str, &[&str]); 6] = [
     ("swift/ReadText.swift", &[clipboard::READ_TEXT]),
     (
         "swift/Sanitizer.swift",
-        &[clipboard::WRITE_HTML, clipboard::WRITE_PNG],
+        &[
+            clipboard::WRITE_HTML,
+            clipboard::WRITE_PNG,
+            clipboard::WRITE_IMAGE,
+        ],
     ),
     ("swift/WritePng.swift", &[clipboard::WRITE_PNG]),
     (
@@ -58,6 +62,7 @@ const CLIPBOARD_FILES: [(&str, &[&str]); 6] = [
             clipboard::WRITE_HTML,
             clipboard::WRITE_URL,
             clipboard::WRITE_ITEMS,
+            clipboard::WRITE_IMAGE,
         ],
     ),
     ("swift/WriteHtml.swift", &[clipboard::WRITE_HTML]),

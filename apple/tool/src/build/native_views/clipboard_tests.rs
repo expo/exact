@@ -85,6 +85,16 @@ fn each_clipboard_write_links_only_its_own_files() {
     for (name, call, own, sanitizes) in [
         ("writeText", r#"writeText(text="a")"#, None, false),
         (
+            "writeImage",
+            r#"writeImage(source="assets/map.jpg")"#,
+            Some(vec![
+                "ExactAppFiles.swift",
+                "Sanitizer.swift",
+                "WriteImage.swift",
+            ]),
+            true,
+        ),
+        (
             "writeText",
             r#"writeText(text="a", localOnly=true)"#,
             Some(vec!["WriteText.swift"]),
@@ -121,7 +131,7 @@ component App:
             let contract::PortCompiled::Ordinary(plan, _) = compiled else {
                 panic!("expected an ordinary app")
             };
-            assert_eq!(writes_clipboard_html(&plan), sanitizes, "{call}");
+            assert_eq!(needs_clipboard_sanitizer(&plan), sanitizes, "{call}");
             // The host writes a text without options itself.
             assert_eq!(
                 exact_core_plan::clipboard_writer_required(&plan),
@@ -129,6 +139,7 @@ component App:
                 "{call}"
             );
             let packages = resolve(&plan, app.path(), target).unwrap();
+            assert_eq!(packages.writes_clipboard_image(), name == "writeImage");
             let linked = packages.providers.iter().flat_map(|provider| {
                 let names = provider
                     .sources
@@ -263,7 +274,7 @@ fn clipboard_item_calls_check_bounds_and_compile_with_text_and_html() {
         }
         let package_id = local::clipboard::PACKAGE_ID;
         let select = |other: &str| {
-            fs::write(&entry, format!(r#"use writeItems, ClipboardItem, readText, ClipboardText, writeHtml, writeText from "{package_id}"
+            fs::write(&entry, format!(r#"use writeItems, ClipboardItem, readText, ClipboardText, writeHtml, writeText, writeImage from "{package_id}"
 component App:
   state items: ClipboardItem[] = []
   mutation copied as shape bool
@@ -291,6 +302,7 @@ component App:
         };
         let mut mixed = select(
             r#"    send pasted = readText()
+    writeImage(source="assets/map.jpg")
     send html = writeHtml(html="<b>a</b>")
     writeText(text="b", localOnly=true)"#,
         );
@@ -452,4 +464,27 @@ final class Probe: ExactModule {
         .status()
         .unwrap()
         .success());
+}
+
+#[test]
+#[ignore = "links development and release apps with the iOS simulator SDK"]
+fn clipboard_image_alone_links_and_bundles_assets() {
+    let app = root().join("modules/packages/clipboard/tests/image");
+    let badge = "assets/badge.png";
+    for development in [true, false] {
+        let product = crate::build::build_app_from(
+            crate::build::Options {
+                simulator: true,
+                development,
+                reference: false,
+            },
+            "clipboard-image",
+            &app.join("app.contract"),
+        )
+        .unwrap();
+        assert_eq!(
+            fs::read(product.bundle.join(badge)).unwrap(),
+            fs::read(app.join(badge)).unwrap()
+        );
+    }
 }
