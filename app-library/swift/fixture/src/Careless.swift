@@ -89,8 +89,11 @@ private final class Careless: App {
       // `first` has left scope, so a premature `EXACT_RELEASE` would free `table` before the
       // reply arrives on the next turn.
       _ = try? await HTTP.get("https://notes.test/").send()
-      let total = keptTwo.withUnsafeBytes { bytes in
-        bytes.reduce(0) { $0 + Int($1) }
+      let total = keptTwo.withUnsafeBytes { bytes -> Int in
+        guard let base = bytes.baseAddress?.assumingMemoryBound(to: UInt8.self) else { return 0 }
+        var sum = 0
+        for i in 0..<bytes.count { sum += Int(base[i]) }
+        return sum
       }
       return .number(Double(total))
 
@@ -113,8 +116,11 @@ private final class Careless: App {
       } catch is StopEarly {}
       let kept = try await keptTwo
       _ = try? await HTTP.get("https://notes.test/").send()
-      let total = kept.withUnsafeBytes { bytes in
-        bytes.reduce(0) { $0 + Int($1) }
+      let total = kept.withUnsafeBytes { bytes -> Int in
+        guard let base = bytes.baseAddress?.assumingMemoryBound(to: UInt8.self) else { return 0 }
+        var sum = 0
+        for i in 0..<bytes.count { sum += Int(base[i]) }
+        return sum
       }
       return .number(Double(total))
 
