@@ -70,9 +70,10 @@ impl Entry {
         }
     }
 
-    pub(super) fn project(&self, plan: &Plan, id: u32) -> Self {
-        let mut field = entry(format!("{}[{id}]", self.js), false);
-        field.projection = Some((self.js.clone(), id));
+    pub(super) fn project(self, plan: &Plan, id: u32) -> Self {
+        let js = [self.js.as_str(), "[", &id.to_string(), "]"].concat();
+        let mut field = entry(js, false);
+        field.projection = Some((self.js, id));
         field.style_type = match self.style_type {
             Some(StyleType::Record(ty)) => plan
                 .field_type(ty, id as usize)

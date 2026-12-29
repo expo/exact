@@ -56,8 +56,15 @@ impl swift_hooks::SwiftHooks {
         }
         if self.popover_side {
             *bridge += "#define EXACT_POPOVER_SIDE 1\n";
+        }
+        self.link_popover_sources(sources);
+    }
+
+    pub(super) fn link_popover_sources(&self, sources: &mut Vec<PathBuf>) {
+        if self.popover_side {
             sources.swift(self.alerts, "swift/PopoverSide");
             sources.swift(self.alerts && self.popover_anchor, "controls/PopoverAnchor");
+            sources.swift(self.alerts && self.popover_rect, "controls/PopoverRect");
         }
     }
 
@@ -462,6 +469,7 @@ pub(super) fn select_opt_in_hosts(
         apple_backdrop: own.config.apple_backdrop,
         popover_side: own.config.popover_side,
         popover_anchor: own.config.popover_anchor,
+        popover_rect: own.config.popover_rect,
         background_layers: own.config.background_layers,
         pane_choice: own.config.pane_choice,
         button,

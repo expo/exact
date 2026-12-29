@@ -369,6 +369,7 @@ pub fn measure_leaf_cached(
         }
         let m = Some(m).filter(|m| m.cacheable(known[0]) && fits(m))?;
         let inv = known[0].and_then(|_| invariant_from(src, tree, node, m.widest_line));
+        debug_assert!(keeps_natural_height(tree.style(node), src, known, &m));
         record_memo(memo, known, &m, inv);
         Some(m)
     };
