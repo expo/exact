@@ -1,6 +1,41 @@
 import XCTest
 
 final class Observe: XCTestCase {
+  func testStripReorder() throws {
+    let app = XCUIApplication(bundleIdentifier: "PRODUCT_IDENTIFIER")
+    app.launch()
+    defer { app.terminate() }
+    for rtl in [false, true] {
+      let name = rtl ? "backward" : "forward"
+      let strip = app.scrollViews[name]
+      XCTAssertTrue(strip.waitForExistence(timeout: 10), app.debugDescription)
+      let port = strip.frame
+      func point(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
+        CGPoint(x: rtl ? port.maxX - x : port.minX + x, y: port.minY + y)
+      }
+      let last = app.descendants(matching: .any)[name + "-grip-D"]
+      let result = app.staticTexts[name + "-drop"]
+      XCTAssertFalse(last.isHittable)
+      try touches([[(point(200, 54), 0), (point(12, 54), 0.3), (point(12, 54), 0.5)]])
+      XCTAssertTrue(last.wait(for: \.isHittable, toEqual: true, timeout: 5), app.debugDescription)
+      try touches([[(point(12, 54), 0), (point(210, 54), 0.3), (point(210, 54), 0.5)]])
+      let first = app.descendants(matching: .any)[name + "-grip-A"]
+      XCTAssertTrue(first.wait(for: \.isHittable, toEqual: true, timeout: 5))
+      XCTAssertEqual(first.label, "Move A")
+      XCTAssertEqual(result.label, "Ready")
+      try touches([
+        [
+          (point(18, 15), 0), (point(210, 15), 0.3), (point(210, 15), 1.4),
+          (point(108, 15), 1.65), (point(108, 15), 1.8),
+        ]
+      ])
+      XCTAssertTrue(
+        result.wait(for: \.label, toEqual: "1 moved A before D", timeout: 5), app.debugDescription)
+      XCTAssertEqual(app.staticTexts[name + "-order"].label, "B C A D")
+      XCTAssertTrue(last.isHittable)
+    }
+  }
+
   func testPinchGrid() throws {
     let app = XCUIApplication(bundleIdentifier: "PRODUCT_IDENTIFIER")
     app.launch()

@@ -6841,7 +6841,9 @@ this target cannot open the origin collection `…`
 ### `lower-collection-reorder`
 
 ```text
-a virtualized list takes `reorderdrop` only in vertical flow. Remove `display="flex"` or use a fully mounted tile grid on iOS, Android or web
+A horizontal strip moves items within one list. Remove `reorderGroup` or use vertical lists.
+The terminal cannot reorder a horizontal strip. Remove `reorderdrop` and `reorderFor` or target iOS or macOS.
+`…` cannot reorder a horizontal strip. Remove `reorderdrop` and `reorderFor` or target iOS or macOS.
 reordering is not built for a virtualized list in another's row
 ```
 

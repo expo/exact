@@ -1,0 +1,27 @@
+component App:
+  view:
+    column padding=64 gap=32:
+      Strip(name="forward", flow="ltr")
+      Strip(name="backward", flow="rtl")
+
+component Strip(name: string, flow: string):
+  state clips = ["A", "B", "C", "D"]
+  state drops = 0
+  state last = "Ready"
+  action moved(item: string, before: string?):
+    let rest = clips.filter(key => key != item)
+    let at = match before { case some(key) => rest.indexOf(key), case none => rest.length }
+    let next = match before { case some(key) => key, case none => "end" }
+    clips = rest.slice(0, at).concat([item]).concat(rest.slice(at, rest.length))
+    let count = drops + 1
+    drops = count
+    last = `${count} moved ${item} before ${next}`
+  view:
+    column gap=16:
+      text last testId=`${name}-drop`
+      text clips.join(" ") testId=`${name}-order`
+      list id=name testId=name direction=flow virtualized=true display="flex" flex-direction="row" height=72 width=220 gap=8 estimated-item-width=90 reorderdrop=moved:
+        for clip in clips key=clip:
+          column width=(clip == "A" ? 60 : clip == "C" ? 140 : 90) height=72 background-color="#dedede":
+            box reorderFor=name touch-action="none" width=36 height=30 aria-label=`Move ${clip}` background-color="#1166aa" testId=`${name}-grip-${clip}`
+            text clip

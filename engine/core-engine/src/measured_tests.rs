@@ -481,3 +481,78 @@ fn a_reveal_holds_prefetch_only_for_its_own_list() {
     host.node("inbox-33");
     host.node("archive-90");
 }
+
+#[test]
+fn a_reorder_strip_windows_from_its_reading_edge() {
+    for rtl in [false, true] {
+        let source = r#"type Port = { visibleKeys: string[] }
+type Seen = { scroll: Port? }
+component App:
+  resource seen = exactGeometry("s", threshold=0.5) as shape Seen
+  state last = 0
+  action moved(x: number, y: number):
+    last = x
+  action drop(item: string, before: string?):
+    last = 1
+  view:
+    column:
+      list id="s" testId="s" virtualized=true display="flex" direction="ltr" width=220 height=72 gap=8 estimated-item-width=90 scroll=moved reorderdrop=drop:
+        for i in range(2000) key=`${i}`:
+          column width=(i == 0 ? 60 : i == 2 ? 140 : 90) height=72:
+            box reorderFor="s" touch-action="none" width=36 height=30 testId=`grip-${i}`
+      text (seen.scroll?.visibleKeys ?? []).join(",") testId="keys"
+"#;
+        let source = source.replace("ltr", if rtl { "rtl" } else { "ltr" });
+        let mut host = open_column(&source, false);
+        let node = host.node("s");
+        let extent = 2000. * 98. - 8. + 20.;
+        let maximum = extent - 220.;
+        assert!(host.engine.holds_window(node));
+        scroll_within(&mut host, if rtl { maximum } else { 0. }, maximum);
+        host.apply(&Op::Present);
+        assert_eq!(
+            host.engine.probe_window_position(node).unwrap().maximum,
+            maximum
+        );
+        for distance in [98000., maximum, 0.] {
+            let x = if rtl { maximum - distance } else { distance };
+            scroll_within(&mut host, x, maximum);
+            host.apply(&Op::Present);
+            let expected = if rtl { -distance } else { distance };
+            assert_eq!(
+                host.engine.slot_by_name("last"),
+                Some(&Value::Number(expected))
+            );
+            let index = if distance == maximum {
+                1999
+            } else if distance == 0. {
+                0
+            } else {
+                1000
+            };
+            let label = host.node("keys");
+            let keys = &host.scene.row::<exact_scene::Text>(label).unwrap().1;
+            let expected_keys = match index {
+                0 => "0,1",
+                1000 => "1000,1001",
+                _ => "1998,1999",
+            };
+            assert_eq!(keys, expected_keys, "rtl={rtl}, distance={distance}");
+            let grip = host.node(&format!("grip-{index}"));
+            let clip = host.scene.parent(host.scene.parent(grip).unwrap()).unwrap();
+            let row = &host.scene.item(clip).unwrap().node;
+            let start = if rtl {
+                extent - f64::from(row.x + row.width)
+            } else {
+                f64::from(row.x)
+            };
+            let expected = if index == 0 {
+                0.
+            } else {
+                index as f64 * 98. + 20.
+            };
+            assert_eq!(start, expected);
+            assert!(host.scene.item(node).unwrap().children.len() < 40);
+        }
+    }
+}

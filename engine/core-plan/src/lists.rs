@@ -328,7 +328,7 @@ pub(crate) const ACROSS: bool = exact_list_index::GAPS;
 
 fn windows_across(links: &crate::Links, host: AdmissionHost) -> bool {
     let presents = match host {
-        AdmissionHost::UIKit => true,
+        AdmissionHost::UIKit | AdmissionHost::AppKit => true,
         #[cfg(any(not(exact_core_product), exact_android_placement))]
         AdmissionHost::AndroidHybrid => true,
         _ => false,
@@ -342,7 +342,7 @@ pub fn uses_strip(p: &Plan) -> bool {
         .any(|id| enabled(p, id) && runs_across(p, id))
 }
 
-/// Whether a windowed list is one row of items that starts at the left and keeps the order of
+/// Whether a windowed list is one row of items that keeps the order of
 /// its keys (LLP 1070).
 pub fn runs_across(p: &Plan, id: NodesId) -> bool {
     let word = |key, word: &str| {
@@ -352,10 +352,9 @@ pub fn runs_across(p: &Plan, id: NodesId) -> bool {
     word(StyleId::Display, "flex") == Some(true)
         && word(StyleId::FlexDirection, "row") != Some(false)
         && word(StyleId::FlexWrap, "nowrap") != Some(false)
-        && !scrolls_left(p)
+        && (!scrolls_left(p) || crate::handles(p, &p.node(id), EventKind::Reorderdrop))
         && !has_style(p, id)
         && !(ACROSS && orders_rows(p, id))
-        && !crate::handles(p, &p.node(id), EventKind::Reorderdrop)
 }
 
 /// Whether a flex row places an item apart from its neighbours in the collection.
@@ -1163,7 +1162,7 @@ fn repairs() -> impl Iterator<Item = (&'static str, &'static str)> {
         ("list.root-inset", "Place the list inside a positioned container and move that container"),
         ("list.root-direction", "Put the right-to-left list inside a full-width container"),
         ("list.percentage-box", "Give the list fixed lengths for percentage flex basis, horizontal flex padding and rounded corners"),
-        ("list.window-axis", "Use a vertical block list, or omit `virtualized=true` so that the strip builds every item. The web, standalone UIKit and Android apps and the test runner window one row, from left to right, without `reorderdrop`"),
+        ("list.window-axis", "Use a vertical block list, or omit `virtualized=true` so that the strip builds every item. Use one unwrapped row in key order. Only standalone iOS and macOS apps reorder a strip"),
         ("list.window-insets", "Put padding and spacing inside each row"),
         ("list.keep-mounted", "Omit `keep-mounted` on this host. For a bounded collection, use a keyed loop in a `scroll` to keep every row mounted."),
         ("list.window-policy", "Use `scroll-start=\"start\"`, or `\"end\"` on iOS or in standalone macOS and Android apps, and omit `scroll-restoration` and `estimated-item-width`. `scrollFollowEnd` controls later updates separately."),

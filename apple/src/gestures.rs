@@ -6,7 +6,7 @@
 use crate::{let_or_return, return_if};
 use core::ffi::c_void;
 use exact_motion::gesture::program::SwipeHaptic;
-use exact_motion::gesture::reorder::ReorderViewport;
+use exact_motion::gesture::reorder::{ReorderAxis, ReorderViewport};
 use exact_motion::gesture::{
     observe_style, EdgeDistances, GestureCommit, GestureCommitKind, GestureDsl, GestureEventKind,
     GestureId, GestureProgramEvent, GestureRuntime, HapticCue, HapticKind, PlatformFeel,
@@ -614,7 +614,7 @@ pub unsafe extern "C" fn exact_gesture_take_commits(
 }
 
 /// Query each mounted tile for its root-space box in the first four entries.
-/// Query each reorderable list to fill `[vp_x, vp_y, vp_w, vp_h, scroll_y, max_scroll_y, content_extent, document_x, top_clip]`.
+/// Query each reorderable list to fill `[vp_x, vp_y, vp_w, vp_h, travel, maximum, extent, cross_origin, leading_clip]`.
 /// A grid below the top of its scrolling page has a negative top_clip.
 pub type ExactReorderListQuery =
     extern "C" fn(ctx: *mut c_void, list_node: u32, out9: *mut f64) -> bool;
@@ -749,7 +749,22 @@ pub unsafe extern "C" fn exact_gesture_reorder_sync_snapshot(
                 }
                 tiles
             };
+            let axis = match row.flags & 24 {
+                8 => ReorderAxis::Horizontal,
+                24 => ReorderAxis::HorizontalRtl,
+                _ => ReorderAxis::Vertical,
+            };
+            // Pinned rows can be disjoint. Only neighbours measure the used column gap.
+            let gap = if axis == ReorderAxis::Vertical {
+                0.
+            } else {
+                rows.windows(2)
+                    .find(|w| w[1].logical_index == w[0].logical_index + 1)
+                    .map_or(0., |w| (w[1].y - w[0].y - w[0].height).max(0.))
+            };
             Some(ReorderListDesc {
+                axis,
+                gap,
                 #[cfg(any(not(exact_core_product), exact_tile_reorder))]
                 tiles,
                 list_node: u64::from(row.node),
@@ -766,7 +781,6 @@ pub unsafe extern "C" fn exact_gesture_reorder_sync_snapshot(
                 total_count: row.index as usize,
                 slots: rows,
                 several: row.flags & 2 != 0,
-                ..Default::default()
             })
         })
         .collect();

@@ -253,6 +253,11 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             return Some(port);
         }
         let [top, right, bottom, left] = port.padding;
+        let (leading, trailing) = if self.strip_leftward(id) {
+            (right, left)
+        } else {
+            (left, right)
+        };
         Some(exact_core::layout_seam::ScrollPort {
             left: port.top,
             top: port.left,
@@ -260,11 +265,20 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             height: port.width,
             horizontal_maximum: port.maximum,
             maximum: port.horizontal_maximum,
-            padding: [left, bottom, right, top],
+            padding: [leading, bottom, trailing, top],
         })
     }
 
-    /// Whether a windowed list places its rows from left to right.
+    /// Whether the first item is at the right edge of a horizontal window.
+    pub fn strip_leftward(&self, id: SlotId) -> bool {
+        self.lists_across(id)
+            && self
+                .core
+                .computed_style(id)
+                .is_some_and(|s| s.scrolls_left())
+    }
+
+    /// Whether a windowed list places its items side by side.
     pub fn lists_across(&self, id: SlotId) -> bool {
         crate::lists::ACROSS && self.list(id).is_some_and(|list| list.options.across())
     }
