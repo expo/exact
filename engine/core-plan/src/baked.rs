@@ -430,19 +430,26 @@ pub fn prepare_with<const SELECT: u32>(p: &Plan, links: Links) -> Option<Box<dyn
                 store(&raw)?;
             } else if forest && crate::code::Scan::scalar(&p.code_at(b.expr)).is_none() {
                 let unit = links.styles?;
-                // A closed set of scalar numbers needs no mounted declarations.
-                if crate::code::guarded_values::<SELECT>(p, &b, |v| match v {
-                    Value::Number(_) => scalar(prop, &v, unit.named).map(drop),
-                    _ => None,
+                // A slot can yield an initial value before a writer opens its domain.
+                // Finish the proof even after a value needs the linked parser.
+                let mut scalar_numbers = true;
+                let closed = crate::code::guarded_values::<SELECT>(p, &b, |v| {
+                    scalar_numbers = scalar_numbers
+                        && matches!(v, Value::Number(_))
+                        && scalar(prop, &v, unit.named).is_some();
+                    Some(())
                 })
-                .is_some()
-                {
-                    continue;
-                }
-                if let Some(forms) =
-                    crate::guarded_forms::<SELECT>(p, &b, unit.reader(links.style_column))
-                {
-                    for (v, d) in forms {
+                .is_some();
+                if !closed {
+                    if links.product.is_some() {
+                        unit.prepare(p, &b, false, None, links.style_column)?;
+                    }
+                    if !crate::computed::open_style_supported(prop) {
+                        return None;
+                    }
+                } else if !scalar_numbers {
+                    let parse = unit.reader(links.style_column);
+                    for (v, d) in crate::guarded_forms::<SELECT>(p, &b, parse)? {
                         let value = match d {
                             Declaration::Clear if table_clear(&v).is_some() => None,
                             _ => match selected_in(prop, &v, &d, unit.named) {
@@ -452,14 +459,6 @@ pub fn prepare_with<const SELECT: u32>(p: &Plan, links: Links) -> Option<Box<dyn
                         };
                         table.store((prop, b.written), &v, value)?;
                     }
-                } else if (links.product.is_some()
-                    && unit
-                        .prepare(p, &b, false, None, links.style_column)
-                        .is_none())
-                    || !crate::computed::open_style_supported(prop)
-                    || crate::code::guarded_values::<SELECT>(p, &b, |_| Some(())).is_some()
-                {
-                    return None;
                 }
             }
         }

@@ -1,0 +1,4 @@
+module:
+  view glass-card:
+    prop title: string
+    slot

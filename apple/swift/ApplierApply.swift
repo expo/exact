@@ -607,6 +607,7 @@ extension SessionView {
       containers.formUnion((unpaired + reordered + entryScope).compactMap(containerID))
     }
     var (ordered, tailOrdered) = ([UInt32](), [UInt32]())
+    updateSlotHeights(self, revision)
     var stacked = Set<Int64>()
     #if APPEARANCE
       if whole || !containers.isEmpty {
@@ -672,7 +673,9 @@ extension SessionView {
       #endif
       let placeField = placeFieldAgain(in: self, framing: frameSet)
       func resizeScroll(_ scroll: UIScrollView, _ id: UInt32, _ size: CGSize) {
-        guard scroll.contentSize != size, !zoomOwnsExtent(scroll) else { return }
+        // Under `display: none` a scroll view has no box. Its extent stays, and so its place.
+        guard scroll.contentSize != size, scroll.bounds.size != .zero, !zoomOwnsExtent(scroll)
+        else { return }
         #if VIEWPORT && SCROLL
           if positions[id] == nil, scrollInsets.cover || usesScrollPadding(self) {
             positions[id] = .init(scroll, sameChildren: oldChildren[id] == nil)
@@ -1076,3 +1079,5 @@ private func withLanguages<T>(_ nodes: T, _: some SceneRevision) -> T { nodes }
 @inline(__always) private func noteSnapStarts<T>(_: T, _: Snapshot, _: Revision) {}
 
 @inline(__always) private func beginMotionResults(_: some UIView) {}
+
+@inline(__always) private func updateSlotHeights<T>(_: T, _: Revision) {}

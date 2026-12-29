@@ -1,0 +1,7 @@
+check = "cargo test -p exact-app"
+measured_ms = 185
+budget_ms = 400
+readings_ms = [185, 175, 178, 180, 167]
+gate = true
+package = "exact-app"
+reason = "The values of the Rust SDK are the plan's encoding, byte for byte, and a cut value is refused."

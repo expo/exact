@@ -99,6 +99,7 @@ pub(super) fn target_gone() -> CallFailure {
 
 impl ViewCommand {
     /// Keep the caller's answer until the view gives it. Returns that of a command without one.
+    #[cfg(feature = "providers")]
     pub(crate) fn hold(&mut self, answer: Answer) -> Option<Answer> {
         if self.result.is_none() {
             return Some(answer);
@@ -107,10 +108,12 @@ impl ViewCommand {
         None
     }
 
+    #[cfg(feature = "providers")]
     pub(crate) fn answers(&self) -> bool {
         self.result.is_some()
     }
 
+    #[cfg(feature = "providers")]
     pub(crate) fn finish(&mut self, result: Result<Json, String>) {
         if let (Some(answer), Some(shape)) = (self.answer.take(), &self.result) {
             answer.give(result.and_then(|value| from_json(&value, shape)));

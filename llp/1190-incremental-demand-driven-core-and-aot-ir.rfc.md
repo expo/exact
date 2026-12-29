@@ -385,10 +385,12 @@ span in one walk. Across an unchanged gap, the order cursor skips
 whole subtrees by logical count, including rows of zero width
 (`skipping_a_subtree_counts_hidden_rows_and_keeps_the_remaining_length`).
 
-When a keyed list among siblings grows at the end, every old occurrence
-keeps its index. Check its item, reads and local writes as for an unchanged
-order. Appending a third counter skips the two earlier buttons and both
-labels. A press on a retained button updates its count as in a full render
+In a keyed list among siblings, the prefix before the first changed key
+keeps its indices. Check each item, its reads and local writes as in an
+unchanged list. Replace the remaining rows together, including the last
+surviving row on a trim. Retire the old paths even if they emitted no
+rows. Replacing a third counter skips both earlier buttons and labels.
+Restoring the removed counter starts its count at zero
 (`keyed_siblings_retain_local_writes_across_insertions_and_key_changes`).
 
 The collection directory groups sixteen consecutive parent slots so
@@ -1471,14 +1473,15 @@ Hello is built on each engine by one recipe as an arm64 macOS release example (d
 
 ### C9.2. Work that follows what a turn changed
 
-A region that reads a field directly from a resource record subscribes to
-that field of the record type. A turn compares the fields of changed
-records with their committed values. Changing the same field of another
-resource of that type can also wake the reader. Reading the whole record
-keeps the subscription to the resource. When list selection is enabled,
-a plan with a selectable window keeps whole-resource subscriptions so
-it can reconcile keys against the committed cells. The window reader
-index reserves field entries only when a resource has record fields.
+A region that reads a whole record or its sole field subscribes to the
+resource. An update to a second resource of that type leaves the first
+resource’s readers alone. For a wider record, a direct field read
+subscribes to that field of the type. A turn compares each field with
+its committed value. Changing the same field of another resource of that
+type can also wake the reader. A selectable window keeps whole-resource
+subscriptions when list selection is enabled so it can reconcile keys
+against the committed cells. The window reader index reserves field
+entries only when a resource has multiple fields.
 In the catalog fixture, changing the title runs one binding for either
 an eager or a virtual list. Changing availability reaches all three rows.
 

@@ -37,6 +37,7 @@ mod layout;
 pub(crate) use exact_core_plan::literal_value;
 use layout::driver;
 pub use layout::layout_link;
+mod lengths;
 mod links;
 pub use links::{android_accounts, dynamic, dynamic_images, ios_target, DYNAMIC, STATUS_COLUMNS};
 #[cfg(not(exact_core_product))]
@@ -60,17 +61,21 @@ pub use native::{
     MOTION_THEN_REPAIR, UIKIT_FILTER_REPAIR, UIKIT_PAINT_REPAIR,
 };
 use native::{emit_for, NativeTarget};
+mod open_colours;
+mod open_lengths;
 mod post_stream;
 pub use post_stream::PostStream;
 mod predicates;
 mod reach;
 pub use reach::{instruction, kinds, Reach};
 pub mod reader;
+#[cfg(exact_route_results)]
+mod returned_lengths;
 mod style;
 mod style_entries;
-pub use style::{
-    accent_follows_dial, app_accent, follows_view, font_stack, loaded_input, record_texts,
-};
+pub use lengths::{loaded_input, record_texts};
+pub use open_colours::follows_view;
+pub use style::{accent_follows_dial, app_accent, font_stack};
 use style_entries::style_entries;
 mod terminal;
 pub mod tier2;
@@ -367,6 +372,9 @@ fn link_product<const EMIT: bool>(
     }
     if any || exact_core_plan::uses_fixed(p) {
         out.push_str(exact_plan::code_links::FIXED_BOXES);
+    }
+    if any || plan_uses_native_slots(p) {
+        out.push_str(exact_plan::code_links::NATIVE_SLOTS);
     }
     if any || has("style.fit") {
         out.push_str(exact_plan::code_links::TEXT_FIT);
