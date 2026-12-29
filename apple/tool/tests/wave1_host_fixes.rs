@@ -1220,6 +1220,7 @@ const TAB_SWITCH_SEEDS: &[(&str, &str, &str, &str)] = &[
 fn tab_switch_source() -> String {
     tab_bar_source()
         + include_str!("../../tabs/SidebarDelegate.swift")
+        + include_str!("../../tabs/SidebarVisibility.swift")
         + include_str!("../../tabs/TabPresentation.swift")
         + include_str!("../../swift/AccessoryEnvironment.swift")
         + include_str!("../../swift/ViewGeometry.swift")

@@ -152,7 +152,13 @@ pub(super) fn emit(
             let item_scope = scope
                 .with(Some(item.into()), index.map(str::to_owned), false)
                 .in_region(id as u32);
-            let key_expr = key(&item_scope)?;
+            // In an indexed view each key would copy both parent arrays.
+            let key_arguments = joined && index.is_some() && !census.development;
+            let key_expr = if key_arguments {
+                key(&item_scope.clone().key_arguments())?
+            } else {
+                key(&item_scope)?
+            };
             let parent =
                 if joined && scope.instances && unused_tab(plan, scope, RegionsId(id as u32)) {
                     choose(index.is_some(), ",[[],indices]", ",[],").into()
@@ -199,9 +205,15 @@ pub(super) fn emit(
                     .view_functions
                     .declare("v", &format!("return {value}{path}"))
             } else {
+                // Calls to a derived value can still pass the complete frame.
+                let key_frames = choose(
+                    !key_arguments || key_expr.contains("items") || key_expr.contains("indices"),
+                    &frames,
+                    "",
+                );
                 census.view_functions.declare(
                     &format!("{pattern},[k{layout}]"),
-                    &format!("{frames}return {key_expr}"),
+                    &format!("{key_frames}return {key_expr}"),
                 )
             };
             let compared = plan.facts.compared_rows.borrow();

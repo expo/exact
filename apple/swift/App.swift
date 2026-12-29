@@ -315,17 +315,17 @@ class ScreenController: WindowScreen {
     openSessions(in: area)
   }
 
-  /// Called at each layout that finds no session.
-  func openSessions(in area: CGRect) {
-    count = CommandLine.arguments.contains("--two") ? 2 : 1
+  @inline(__always) final func mountSessions(
+    _ indices: Range<Int>, location: String, frame: (Int) -> CGRect
+  ) {
     let appDelegate = UIApplication.shared.delegate as? AppDelegate
     let sharedApp = appDelegate?.sharedExactApp()
-    for i in 0..<count {
+    for i in indices {
       let sessionId = appDelegate?.allocateSessionId() ?? UInt64(i + 1)
       let session = SessionView(
-        frame: slot(i, of: area), identity: sessionId, openAtCreation: false,
+        frame: frame(i), identity: sessionId, openAtCreation: false,
         exactApp: sharedApp, isPrimary: isPrimaryScene && i == 0, rooted: rootedLaunch)
-      sessions.append(session)
+      recordSession(&sessions, i, session)
       #if ACCEPTANCE
         session.prepareAcceptanceTraitsOnMount()
       #endif
@@ -344,6 +344,12 @@ class ScreenController: WindowScreen {
         }
       #endif
     }
+  }
+
+  /// Called at each layout that finds no session.
+  func openSessions(in area: CGRect) {
+    count = CommandLine.arguments.contains("--two") ? 2 : 1
+    mountSessions(0..<count, location: location) { slot($0, of: area) }
     #if RESIDENT
       if let first = sessions.first, first.session != nil, let path = argument("--host-socket") {
         do { listener = try ResidentListener(first, path) } catch {
@@ -570,6 +576,11 @@ class ScreenController: WindowScreen {
     #endif
   }
 #endif
+
+@inline(__always)
+private func recordSession<T>(_ sessions: inout [T], _: Int, _ session: T) {
+  sessions.append(session)
+}
 
 @inline(__always)
 private func ownsScene(_ session: some AnyObject) -> Bool { true }
