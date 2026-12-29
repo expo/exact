@@ -235,6 +235,34 @@ component App:
 
 When the app becomes active again, `login` reflects the person's choice in System Settings. Use `login.launchedAtLogin` to decide whether to show your usual startup content. A person can open the app by hand even when `login.enabled` is true.
 
+### Let people arrange the window's toolbar
+
+Put one `row` with `role="toolbar"` and `toolbarPlacement="window"` directly under the root element of the app's view. A person can then rearrange, remove and add back its buttons. AppKit saves the order, the visible buttons and the display mode.
+
+```contract
+type Page = { platform: string }
+
+component App:
+  resource page = exactPage() as shape Page
+  state last = "Nothing yet"
+  action archive:
+    last = "Archived"
+  action share:
+    last = "Shared"
+  view:
+    main:
+      row id="mail" role=(page.platform == "macos" ? "toolbar" : "group") toolbarPlacement=(page.platform == "macos" ? "window" : "") aria-label="Message":
+        button "Archive" id="archive" press=archive
+        button "Share" id="share" press=share
+      text last
+```
+
+- Give the row a literal `id` and each button its own. AppKit saves the arrangement under them, so keep them the same in later versions.
+- Put only buttons with a `press` directly in the row, without an `if` or `for` around them. To hide a button for a while, set its `display`, as in `display=(last == "Archived" ? "none" : "flex")`.
+- Windows that show this row share the arrangement. Each window supplies its own titles, disabled buttons and actions.
+
+The other hosts refuse `"window"`, and iOS also refuses `role="toolbar"` on this row. With the two choices above, every other host draws the row in the page.
+
 ## Lay out a window with panes and a table
 
 Set `host.macos.workspace` in `app.json` for a window that shows a list beside an editor. AppKit then draws the dividers between the panes and saves their widths. The app also gets the menu commands below. Each value is the `testId` of an element in the view:

@@ -933,6 +933,9 @@ pub fn apple_provider(
         } else {
             vec![folder.join("PushOnly.swift")]
         };
+        if hears_reminders(plan).is_some() {
+            sources.push(folder.join("ReminderShows.swift"));
+        }
         if calls(SCHEDULE) || calls(SUBSCRIBE) {
             sources.push(folder.join("NotificationPath.swift"));
         }

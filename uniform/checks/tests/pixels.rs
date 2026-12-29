@@ -1,5 +1,5 @@
 //! Pages drawn on this machine's GPU. `uniform/README.md` says how to run it.
-#![cfg(any(target_os = "linux", target_os = "macos"))]
+#![cfg(any(target_os = "android", target_os = "linux", target_os = "macos"))]
 #[path = "support/area.rs"]
 mod area;
 #[path = "support/device.rs"]

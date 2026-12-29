@@ -33,6 +33,7 @@ const SCENE: &[&str] = &[
     "no_scene_colours",
     "popover_side",
     "popovers",
+    "route_motion",
     "scene_admission",
     "scroll_clip",
     "scroll_zoom",

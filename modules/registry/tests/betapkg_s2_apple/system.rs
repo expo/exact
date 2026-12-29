@@ -44,7 +44,7 @@ pub const PROBES: &[Probe] = &[
         swift: "notifications.swift",
         support: &[],
         rust_core: None,
-        checks: 50,
+        checks: 58,
     },
     Probe {
         name: "background",
@@ -511,6 +511,30 @@ pub const SEEDS: &[Seed] = &[
         file: "ExactMediaCamera.swift",
         edits: &[("    if destroyed {\n", "    if destroyed, packageId.isEmpty {\n")],
         message: "a destroyed camera session captured",
+    },
+    Seed {
+        tag: "notifications-push-show",
+        probe: "notifications",
+        dir: "notifications",
+        file: "ReminderShows.swift",
+        edits: &[("guard !remote, ", "guard ")],
+        message: "a push raised a local show",
+    },
+    Seed {
+        tag: "notifications-no-banner",
+        probe: "notifications",
+        dir: "notifications",
+        file: "ReminderShows.swift",
+        edits: &[("!options.intersection([.banner, .list]).isEmpty,", "")],
+        message: "a silent presentation raised a show",
+    },
+    Seed {
+        tag: "notifications-reused-session",
+        probe: "notifications",
+        dir: "notifications",
+        file: "ReminderShows.swift",
+        edits: &[("let key = UUID().uuidString", r#"let key = "1""#)],
+        message: "a reused session number inherited the previous reminder",
     },
     // Teardown returns before a post that passed its check is swept.
     Seed {

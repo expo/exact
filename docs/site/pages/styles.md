@@ -622,6 +622,28 @@ A press eases `opacity` and `scale` in and out over 120 ms, or changes them at o
 
 "Not yet" means that `exact check` accepts the look and the host shows the resting style. A native button, one without its own background, border or corner radius, keeps the platform's states: it takes `:active` only, and other states on it are refused with `lower-state-target`. So is `:checked` on `input type="checkbox"`. The [controls reference](controls.md) says when a button is native.
 
+### Colour a selected row like the system
+
+Use `SelectedItem` for the fill of a selected row and `SelectedItemText` for the text on it:
+
+```contract
+component App:
+  state active = "Inbox"
+  action pick(name: string):
+    active = name
+  view:
+    column:
+      for name in ["Inbox", "Sent"] key=name:
+        button press=pick(name) aria-pressed=(active == name) background-color=(active == name ? "SelectedItem" : "transparent"):
+          text name color=(active == name ? "SelectedItemText" : "CanvasText")
+```
+
+- On macOS, the row has the system's emphasized selection colours in the window that takes the keys, and the quieter ones in every other window. Moving the focus inside the window changes neither.
+- On the web, the browser chooses the two colours.
+- iOS, Android, Linux and Windows show a blue fill, with white text in light mode and black text on a lighter blue in dark mode.
+
+In a Windows contrast theme, the selected row takes the theme's window and text colours, like the rows around it. Mark it in another way too, such as with a symbol.
+
 ## Parts
 
 A part block styles a piece of an element that has no element of its own. Write it like a state, with two colons: `::placeholder:`.
@@ -664,7 +686,7 @@ This app passes `exact check` on the web, iOS, Android and macOS. Linux refuses 
 | `::slider-*` | Yes | Not yet | Not yet | All but `box-shadow` and `transition` | Refused |
 | `::backdrop` | Yes | Painted panels | Panel previews | Yes | The colour |
 | `::color-swatch` | Yes | Not yet | Not yet | Not yet | Refused |
-| `::view-transition-new`, `::view-transition-old` | One client stack | Refused | At once | Yes | At once |
+| `::view-transition-new`, `::view-transition-old` | One client stack | Yes | At once | Yes | At once |
 
 "Not yet" means that `exact check` accepts the part, but the host does not draw it. A terminal app draws a hint in its `::placeholder` colour, or the nearest one that the terminal has.
 
@@ -941,6 +963,30 @@ With a template SVG at `assets/icons/split.svg`, this app passes `exact check` o
 | `symbol:icon.<name>` with an `svg` | Yes | Yes | Yes | Yes | Yes | Yes |
 | `symbol:sf/<name>` with no matching icon or role | Refused | Yes | Yes | Not yet | Refused | Refused |
 
+### Animate a change of symbol
+
+When an `image` changes from one symbol to another, iOS and macOS can animate the change in place. Set `-exact-symbol-effect="replace"` on the `image` itself, also inside a `button`. `exact check` refuses it on the `button` or on another container.
+
+```contract
+component App:
+  state playing = false
+  action toggle:
+    playing = !playing
+  view:
+    button press=toggle aria-label=(playing ? "Pause" : "Play"):
+      image (playing ? "symbol:pause-fill" : "symbol:play-fill") -exact-symbol-effect="replace"
+```
+
+The animation needs iOS 17 or macOS 14. On earlier versions, and for a person who has turned on Reduce Motion, the new symbol appears at once. `"none"`, the default, turns the effect off.
+
+These symbols also change at once:
+
+- An icon drawn from an SVG file.
+- An icon in a native tab bar or toolbar.
+- On macOS, a symbol in a disabled native button, or one with `-exact-safe-area-extend`.
+
+The web, Android, Linux and Windows refuse the property, even with `"none"`. For an app that also runs there, set it in a style that only the iOS and macOS files declare with it, as in [Give a platform its own styles](#give-a-platform-its-own-styles). On the other platforms, the symbol changes without an animation.
+
 ### Scale a symbol and badge with Dynamic Type
 
 Set `font` on the `row` because a font on `text` alone leaves its siblings unchanged. Leave `width` and `height` off the symbol so it takes its natural size from the row’s font size and weight.
@@ -1149,6 +1195,31 @@ These apps pass `exact check` on the web, iOS, Android, macOS and Linux. iOS 26 
 On the web, set `background-color` on the app's full-width root to extend it behind the iPhone status bar, below a short page and into the area revealed by overscrolling. Use an opaque color in both light and dark mode. If the color is dark in both modes, also set `color-scheme="dark"` there: colors that you leave unset, such as a link's, follow the scheme and not the background. A background on an inset or rounded panel or on an individual route stays inside it. If a media query controls the root’s background or width, the background also stays inside the root.
 
 An iPhone or iPad app also continues the root's background behind the status bar and the home indicator. The background must be opaque with square corners, and the root must cover the screen. On the same conditions, a [`background-color` on a route's outer element](navigation.md#hide-the-bar-or-make-it-clear) takes the place of the root's, except on a `fullscreen` route. Without either, those strips show the system's background, white or black.
+
+### Extend a picture or a chart under a bar
+
+On iOS 26, macOS 26 and later, `-exact-safe-area-extend` continues an `image`, `column`, `row` or `view` into the safe area beside it, such as the strip under a bar. The box and its children keep their place and size. Only a reflection of them fills the strip.
+
+```contract
+component App:
+  view:
+    column width="10rem" -exact-safe-area-extend="start":
+      row:
+        view width="6rem" height=20 background-color="AccentColor"
+      text "12 days"
+```
+
+Place the box against the edge of the safe area. The reflection starts at the box's own edge and reaches as far as the safe area's inset on that side. Where the inset is 0, there is no reflection.
+
+Write the edges as a literal list of `top`, `end`, `bottom` and `start`, such as `"top start"`, or write `"none"`. `start` and `end` follow the reading direction. Put the attribute on the element itself, because a `style` cannot hold it.
+
+Other versions and platforms differ:
+
+- **Earlier versions of iOS and macOS:** the box shows without the reflection.
+- **Web and Android:** an `image` shows without the reflection. `exact check` refuses the attribute on a `column`, `row` or `view`, even with `"none"`.
+- **Linux and Windows:** `exact check` refuses the attribute on all four elements, even with `"none"`.
+
+For an app that also runs where the attribute is refused, put the element in a component of its own. Write the attribute only in that component's iOS and macOS files, and load them with `by platform`, as in [Give a platform its own styles](#give-a-platform-its-own-styles).
 
 ## Foldables
 
