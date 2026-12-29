@@ -1053,6 +1053,34 @@ fn repeated_rows_share_their_declarations_paint_classification() {
     assert_eq!(sites.repeated_reads.get(), 2);
 }
 
+#[cfg(all(exact_native, debug_assertions))]
+#[test]
+fn ranking_reads_the_parent_only_for_order_or_an_unpositioned_z_index() {
+    let plan = contract::compile(
+        r#"component App
+  view
+    row
+      view
+      view order=1
+      view z-index=0
+      view position="relative" z-index=2
+"#,
+    )
+    .unwrap();
+    let mut engine = grid_engine(&plan, 7, 640.);
+    engine.open("/").unwrap();
+    present_revision(&mut engine, 7);
+    let core = engine.session.as_ref().unwrap().style_reader();
+    let rows = core.reader();
+    for (at, expected) in [0, 1, 1, 0].into_iter().enumerate() {
+        let row = rows.node_at(at as u32 + 1).unwrap();
+        let (_, site) = engine.view.sites.site(&core, row.id).unwrap();
+        let before = core.counters().reader_row_reads;
+        crate::stacking::read(&core, &row, site, false, Default::default());
+        assert_eq!(core.counters().reader_row_reads - before, expected, "{at}");
+    }
+}
+
 /// The page of the scrolls below: a list in the first entry's panel of each of two declared
 /// tabs, or of none, with `rows` nodes beside the panels.
 #[cfg(not(exact_native))]
