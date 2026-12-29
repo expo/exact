@@ -378,7 +378,8 @@ pub(super) fn find_first(plan: &Plan, ops: &[Instruction], end: usize) -> bool {
         }
         match op.op {
             LoadLocal | LoadParam | LoadSlot | LoadItem | LoadIndex | LoadBound | Field
-            | Number | Bool | Str | Eq | Ne | Lt | Le | Gt | Ge | Not => (),
+            | Number | Bool | Str | Eq | Ne | Lt | Le | Gt | Ge | Not | BindLocal | DropLocal
+            | JumpIfFalse | Jump => (),
             LoadDerive if !crate::derive::read_may_refuse(plan, op.args[0] as u32) => (),
             _ => return false,
         }

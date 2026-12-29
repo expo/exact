@@ -123,19 +123,20 @@ fn find_stops_at_the_first_match_only_for_an_unmetered_comparison() {
         plan.facts.development = development;
         crate::expr::expr(&plan, plan.derives[0].body).unwrap()
     };
-    let find = "rows.find(x => x == 2)";
+    assert!(lower("rows.find(x => x == 2)", false).contains(".find("));
+    let find = "rows.find(x => x > 1 && (x == 2 || x == 3))";
     let js = lower(find, false);
     crate::tests::run_js(&format!(
         r#"function lookup(s0) {{ return {js}; }}
         let visited = 0;
-        const rows = [1, 2, 2];
-        Object.defineProperty(rows, 2, {{ get() {{ visited++; return 2; }} }});
-        if (lookup(rows) !== 2 || visited || lookup([1]) !== null || lookup([]) !== null)
+        const rows = [1, 2, 3];
+        Object.defineProperty(rows, 2, {{ get() {{ visited++; return 3; }} }});
+        if (lookup(rows) !== 2 || visited || lookup([3]) !== 3 || lookup([1]) !== null || lookup([]) !== null)
             throw Error("first match");"#
     ));
     assert!(lower(find, true).contains("$each("));
     for other in [
-        "rows.find(x => 10 / x > 1)",
+        "rows.find(x => x == 2 || 10 / x > 1)",
         "first(rows.length == 2 ? rows : rows.filter(x => x == 2))",
     ] {
         assert!(lower(other, false).contains(".filter("));
