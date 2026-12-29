@@ -339,6 +339,7 @@ impl SwiftHooks {
         self.language_checks = app == "languages" && config.text_language;
         self.selected_run_checks = app == "selected-runs";
         self.measured_checks = app == "measured" && config.range_frames;
+        self.format_checks = app == "formats" && self.field;
         for (linked, file) in [
             (self.atom_checks, "AtomChecks"),
             (self.field_atom_checks, "FieldAtomChecks"),
@@ -349,6 +350,8 @@ impl SwiftHooks {
             (self.language_checks, "LanguageChecks"),
             (self.selected_run_checks, "SelectedRunChecks"),
             (self.measured_checks, "MeasuredChecks"),
+            (self.format_checks, "FormatProbe"),
+            (self.format_checks, "FormatChecks"),
         ] {
             sources.swift(linked, &format!("tool/tests/fields/{file}"));
         }

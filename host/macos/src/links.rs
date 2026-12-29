@@ -264,6 +264,10 @@ func deliverySessionRefusal(_ plan: Data) -> String? {
         );
         swift.push_str(include_str!("../swift/MarkdownImages.swift"));
         swift.push_str(include_str!("../swift/MarkdownPaste.swift"));
+        swift_sources!(swift; selected.markdown_format => [
+            include_str!("../../../apple/selection/WaitingFormats.swift"),
+            include_str!("../swift/FormatMarkdown.swift")
+        ]);
         swift_sources!(swift; selected.block_moves => [
             include_str!("../../../apple/selection/BlockMove.swift"),
             include_str!("../swift/BlockMoves.swift")
@@ -273,8 +277,7 @@ func deliverySessionRefusal(_ plan: Data) -> String? {
         swift.push_str(
             "@inline(__always) func macMarkdownCommand(_ key: String) -> String? { nil }\n\
              @inline(__always) func macEditsMarkdown(_ editor: NSTextView?) -> Bool { false }\n\
-             @inline(__always) func macMarkdownText(_: NSTextView, _: NSPasteboard) -> String? { nil }\n\
-             @inline(__always) func macMarkdownFormat(_: NSView, _: String) -> (() -> Void)? { nil }\n",
+             @inline(__always) func macMarkdownText(_: NSTextView, _: NSPasteboard) -> String? { nil }\n",
         );
     }
     swift_sources!(swift; selected.archive_plan.field_decorations => [

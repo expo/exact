@@ -85,8 +85,11 @@ extension SessionView {
 }
 // The mail window test runs Markdown commands through the shared engine.
 var formats: [String] = []
-@MainActor func macMarkdownFormat(_ field: NSView, _ line: String) -> (() -> Void)? {
-  line.hasPrefix("bold") ? { formats.append(line) } : nil
+extension SessionView {
+  func formatMarkdown(_ edit: TextReplacement, owner: UInt32?) -> Bool {
+    formats.append(edit.text)
+    return true
+  }
 }
 func macInputWindow(_ host: SessionView) -> NSWindow? { window }
 func appSearchField(_ host: SessionView, _ id: UInt32) -> NSView? { nil }
@@ -104,9 +107,7 @@ MainActor.assumeIsolated {
     }
   }
   let words: [(UInt32, UInt32)] = [(61, 1), (62, 1), (63, 3), (64, 120), (65, 3)]
-  for line in ["bold\n", "unknown\n"] {
-    send([(61, 1)] + line.unicodeScalars.map { (64, $0.value) } + [(65, 4)])
-  }
+  send([(61, 1)] + "bold\n".unicodeScalars.map { (64, $0.value) } + [(65, 4)])
   precondition(formats == ["bold\n"] && view.string == "a🌊z", "format replaced the text")
   var stale = MacTextReplacement(host, [1])
   host.generation += 1

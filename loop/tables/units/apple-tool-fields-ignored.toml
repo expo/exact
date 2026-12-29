@@ -9,7 +9,7 @@ platform = "macos"
 
 package = "exact-apple-tool"
 
-paths = ["apple", "scene", "apps/apple-fields"]
+paths = ["apple", "scene", "markdown", "apps/apple-fields"]
 
 requires = ["xcrun --find simctl"]
 

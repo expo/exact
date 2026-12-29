@@ -18,6 +18,7 @@ paths = [
     "web/tests/fixtures/video-part",
     "layout/corpus/data/flow-square.ttf",
     "apple",
+    "markdown",
     "modules/packages/clipboard",
     "modules/packages/dictionary",
     "engine",

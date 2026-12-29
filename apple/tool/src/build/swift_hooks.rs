@@ -462,6 +462,7 @@ pub(super) struct SwiftHooks {
     pub language_checks: bool,
     pub selected_run_checks: bool,
     pub measured_checks: bool,
+    pub format_checks: bool,
     /// A label can own the selection of its paragraph.
     pub selected_labels: bool,
     pub vertical_input: bool,
@@ -797,6 +798,7 @@ impl SwiftHooks {
             language_checks, "languages", "LanguageChecks";
             selected_run_checks, "selected-runs", "SelectedRunChecks";
             measured_checks, "measured", "MeasuredChecks";
+            format_checks, "formats", "FormatProbe";
             fields_acceptance, "fields", "FieldChecks";
             image_acceptance, "image", "ImageProductChecks";
             list_acceptance, "list", "ListChecks";

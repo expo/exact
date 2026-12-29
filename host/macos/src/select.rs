@@ -492,6 +492,7 @@ selection_flags! {
         bare_field: true from selection::bare_field(plan),
         spaced_field: true from selection::spaced_field(plan),
         markdown_editor: true [hint, standard_library] from selection::markdown_editor(plan),
+        markdown_format: true derived(base.markdown_editor && selection::markdown_format(plan)),
         block_moves: true derived(base.markdown_editor && selection::block_moves(plan)),
         field_atoms: false [hint, standard_library] from exact_core_plan::field_atoms(plan),
         block_handles: true derived(base.markdown_editor && selection::block_handles(plan)),
