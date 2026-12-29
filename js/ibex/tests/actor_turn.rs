@@ -167,8 +167,20 @@ fn seeded_actor_profile_binds_the_module_and_limits() {
     let m = module().confined_actor();
     assert!(ibex_bc::verify_module_header(&m.bytes).is_err());
     let call = |a: &mut Actor, m| a.call_turn(&a.instance(), m, "count", &[], None);
+    let stateless = ExecutionMode::StatelessCall;
+    let mut ordinary = Actor::new(limits(), 1, stateless, []).unwrap();
+    for _ in 0..2 {
+        assert_eq!(count(&mut ordinary, &m), Value::Number(1.));
+    }
     let stateful = ExecutionMode::StatefulActor;
     for (mode, config) in [
+        (
+            stateless,
+            EngineConfig {
+                freeze_intrinsics: false,
+                ..limits()
+            },
+        ),
         (ExecutionMode::BuildBake, limits()),
         (ExecutionMode::DrivenVerify, limits()),
         (

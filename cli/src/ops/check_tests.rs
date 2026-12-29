@@ -1,5 +1,8 @@
 use super::*;
 
+#[path = "check_app_code_tests.rs"]
+mod app_code;
+
 #[test]
 fn seeked_names_the_unsupported_target_and_its_repair() {
     let app = tempfile::tempdir().unwrap();
@@ -333,6 +336,20 @@ fn a_watch_app_needs_a_source_build_and_a_profile_of_its_own() {
         let named = findings.iter().any(|f| f.message.contains(said));
         assert!(named, "{cmd}: {findings:?}");
     }
+    let file = app.path().join("app.json");
+    let original = std::fs::read_to_string(&file).unwrap();
+    write(
+        "app.json",
+        &original.replace(
+            r#""component": "Workout""#,
+            r#""component": "Workout", "bundleIdSuffix": "watch""#,
+        ),
+    );
+    let refusal = run("build ios --sdk device --sign-identity me --provisioning-profile gym");
+    assert!(refusal.findings.iter().any(|f| f
+        .message
+        .contains("`org.example.gym.watch` needs its own provisioning profile")));
+    write("app.json", &original);
     write(
         "watch.contract",
         "type Set = { reps: number }\ncomponent Workout\n  resource set = currentSet() as shape Set\n  view\n    text `${set.reps}`\n",
@@ -488,12 +505,17 @@ component Gym:
     std::fs::remove_file(app.path().join("delivery.json")).unwrap();
     let next = "derive next = [Entry(date=0, props=NextProps(set=set))]";
     source(next, "text set");
-    let findings = run("check ios --strict");
-    assert!(findings.is_empty(), "{findings:?}");
+    write("delivery.json", "{}");
+    refused("macos", "Remove delivery.json or the Mac widgets");
+    std::fs::remove_file(app.path().join("delivery.json")).unwrap();
+    for cmd in ["check ios --strict", "check macos --strict"] {
+        let findings = run(cmd);
+        assert!(findings.is_empty(), "{cmd}: {findings:?}");
+    }
     for (cmd, said) in [
         (
             "check web",
-            "no effect on web. An iPhone app and an Android app have them",
+            "no effect on web. Build widgets with `exact build ios`, `exact build macos`",
         ),
         (
             "build ios --sdk device --sign-identity me --provisioning-profile gym",
@@ -1245,7 +1267,7 @@ component Notice(shown: bool):
 }
 
 #[test]
-fn apple_bakes_only_still_shader_canvases_in_standalone_apps() {
+fn apple_bakes_shader_canvases_in_standalone_apps() {
     let app = tempfile::tempdir().unwrap();
     let write = |name: &str, text: &str| std::fs::write(app.path().join(name), text).unwrap();
     std::fs::create_dir(app.path().join("assets")).unwrap();
@@ -1299,14 +1321,13 @@ component Fog:
         };
         let good = check(fixture);
         assert!(good.is_empty(), "{host}: {good:?}");
-        for (name, why) in [("time", "still"), ("level", "level")] {
-            let file = fixture.replace("resolution: ", &format!("{name}: f32, resolution: "));
-            let findings = check(&file);
-            assert!(
-                findings.iter().any(|f| f.message.contains(why)),
-                "{host}: {findings:?}"
-            );
-        }
+        let moving = check(&fixture.replace("resolution: ", "time: f32, resolution: "));
+        assert!(moving.is_empty(), "{host}: {moving:?}");
+        let missing = check(&fixture.replace("resolution: ", "level: f32, resolution: "));
+        assert!(
+            missing.iter().any(|f| f.message.contains("level")),
+            "{host}: {missing:?}"
+        );
     }
     write("assets/fog.wgsl", fixture);
     write(

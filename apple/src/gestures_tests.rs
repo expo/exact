@@ -362,6 +362,31 @@ fn seeded_apple_hybrid_scroll_arbitration_and_haptics() {
 }
 
 #[test]
+fn reorder_axis_ignores_strip_flags_in_a_vertical_product() {
+    let slot = |logical_index, y| ReorderSlot {
+        logical_index,
+        y,
+        height: 60.,
+        key: String::new(),
+        row_node: 0,
+        selected: false,
+    };
+    let rows = [slot(0, 0.), slot(4, 320.), slot(5, 388.)];
+    assert_eq!(
+        reorder_axis::<false>(24, &rows),
+        (ReorderAxis::Vertical, 0.)
+    );
+    assert_eq!(
+        reorder_axis::<true>(24, &rows),
+        (ReorderAxis::HorizontalRtl, 8.)
+    );
+    assert_eq!(
+        reorder_axis::<true>(8, &rows[..2]),
+        (ReorderAxis::Horizontal, 0.)
+    );
+}
+
+#[test]
 fn seeded_apple_reorder_c_abi_drag_commit_and_a11y() {
     extern "C" fn collect_commit(
         ctx: *mut c_void,
@@ -856,9 +881,14 @@ fn retuning_a_held_swipe_keeps_its_pose_crossings_and_release() {
     assert!(step(&mut s, Move, 95.).is_empty());
     assert_eq!(step(&mut s, Move, 35.), [HapticKind::ImpactLight]);
     assert_eq!(step(&mut s, Move, 95.), [HapticKind::ImpactLight]);
-    assert!(!retune(&mut s, both, "swipe(both, knee=100)"));
-    assert!(retune(&mut s, both, none));
-    assert!(step(&mut s, Up, 95.).is_empty());
+    let far = "swipe(both, knee=100)";
+    assert!(retune(&mut s, both, far));
+    assert_eq!(s.sample_transform(7, 0.7).0[0], held);
+    assert!(step(&mut s, Move, 100.).is_empty());
+    assert_eq!(s.sample_transform(7, 0.8).0[0], held + 5.);
+    assert!(!retune(&mut s, far, "swipe(left)"));
+    assert!(retune(&mut s, far, none));
+    assert!(step(&mut s, Up, 100.).is_empty());
     let commits = s.take_commits();
     assert_eq!(commits.len(), 1);
     assert!(matches!(commits[0].kind, GestureCommitKind::SwipeRight));
@@ -1000,5 +1030,94 @@ fn a_grid_measures_scrolled_boxes_and_moves_a_sibling_across_the_break() {
         step(3, 80., 218., 0.2);
         assert_eq!(exact_gesture_take_commits(raw, null, None), 0);
         exact_gesture_session_free(raw);
+    }
+}
+
+#[test]
+fn pinch_reports_the_midpoint_and_resets_on_cancel() {
+    use PointerPhase::*;
+    let mut s = AppleGestureSession::new();
+    s.register_dsl(5, "pinch(min-delta=0.05)").unwrap();
+    for (i, (id, phase, x)) in [
+        (1, Down, 50.),
+        (2, Down, 150.),
+        (2, Move, 154.),
+        (2, Move, 156.),
+        (1, Cancel, 50.),
+        (2, Up, 156.),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        s.step_pointer(
+            PointerSample::new(id, phase, x, 120., i as f64 * 0.01),
+            &[5],
+        )
+        .unwrap();
+        if i == 2 {
+            assert!(s.take_commits().is_empty());
+        }
+    }
+    let reports: Vec<_> = s
+        .take_commits()
+        .into_iter()
+        .map(|c| {
+            let GestureCommitKind::Pinch(p) = c.kind else {
+                panic!()
+            };
+            p.parts()
+        })
+        .collect();
+    assert_eq!(reports.last(), Some(&([1., 103., 120.], true)));
+    assert_eq!(reports[0], ([1.06, 103., 120.], false));
+    assert_eq!(reports.iter().filter(|r| r.1).count(), 1);
+}
+
+#[test]
+fn clearing_a_pinch_keeps_its_release_and_another_nodes_commit() {
+    use PointerPhase::*;
+    for replacing in [true, false] {
+        for cancelled in [false, true] {
+            let mut s = AppleGestureSession::new();
+            s.register_dsl(5, "pinch").unwrap();
+            s.register_dsl(6, "long-press()").unwrap();
+            for (i, (id, phase, x)) in [(1, Down, 0.), (2, Down, 100.), (2, Move, 150.)]
+                .into_iter()
+                .enumerate()
+            {
+                s.step_pointer(PointerSample::new(id, phase, x, 0., i as f64 * 0.01), &[5])
+                    .unwrap();
+            }
+            assert!(!s.take_commits().is_empty());
+            s.pending_commits.push(GestureCommit {
+                node: 6,
+                kind: GestureCommitKind::LongPress,
+            });
+            if cancelled {
+                s.step_pointer(PointerSample::new(1, Cancel, 0., 0., 0.03), &[])
+                    .unwrap();
+            }
+            s.unregister(5, replacing);
+            let commits = s.take_commits();
+            assert_eq!(commits.len(), 2, "{replacing} {cancelled} {commits:?}");
+            assert_eq!(commits[0].node, 6);
+            let GestureCommitKind::Pinch(p) = commits[1].kind else {
+                panic!()
+            };
+            assert_eq!(p.parts(), ([1., 75., 0.], true));
+        }
+    }
+}
+
+#[test]
+fn a_pinch_leaves_one_finger_arbitration_to_the_pan_in_either_order() {
+    for dsl in ["pan(x, scroll=yield); pinch", "pinch; pan(x, scroll=yield)"] {
+        unsafe {
+            let raw = exact_gesture_session_create();
+            let result = exact_gesture_register_dsl(raw, 1, dsl.as_ptr(), dsl.len());
+            let mask = exact_gesture_scroll_arbitration(raw, result.primary, 1);
+            exact_gesture_session_free(raw);
+            assert_eq!(mask, SCROLL_REQUIRE_FAILURE, "{dsl}");
+        }
     }
 }

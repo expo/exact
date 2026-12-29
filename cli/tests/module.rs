@@ -5,6 +5,8 @@ use std::fs;
 mod collection;
 #[path = "module/compiler.rs"]
 mod compiler;
+#[path = "module/desktop.rs"]
+mod desktop;
 #[path = "module/groups.rs"]
 mod groups;
 #[path = "module/installed.rs"]
@@ -743,7 +745,7 @@ fn modules_created_at_once_are_listed_or_rolled_back() {
 }
 
 #[test]
-fn seeded_local_push_requirement_is_refused_at_its_declaration() {
+fn local_push_registration_requires_ios_and_the_app_grant() {
     let tmp = tempfile::tempdir().unwrap();
     let app = tmp.path();
     let file = "modules/probe/module.contract";
@@ -788,18 +790,47 @@ component App:
         write("app.json", &manifest.to_string());
         for host in hosts {
             write(file, &declaration);
-            let errors = contract::preflight(app, Some(host)).unwrap_err();
-            assert_eq!(errors.len(), 1);
-            assert!(errors[0].file.ends_with(file));
-            let expected = errors[0].to_json();
-            assert_eq!(expected["line"], 3);
-            assert_eq!(expected["col"], 3);
             let commands: &[&[&str]] = &[
                 &["check", host],
                 &["check", host, "--strict"],
                 &["module", "inspect", host],
                 &["build", host, "--plan"],
             ];
+            if *host == "ios" {
+                contract::preflight(app, Some(host)).unwrap();
+                for args in commands {
+                    let result = run(args);
+                    assert_eq!(
+                        result.verdict,
+                        Verdict::Pass,
+                        "{args:?}: {:?}",
+                        result.findings
+                    );
+                }
+                let mut denied = manifest.clone();
+                denied["grants"] = serde_json::json!([]);
+                write("app.json", &denied.to_string());
+                for args in commands {
+                    let result = run(args);
+                    assert_ne!(result.exit_code, 0, "{args:?}");
+                    assert!(
+                        result
+                            .findings
+                            .iter()
+                            .any(|f| f.message.contains("notifications.push")),
+                        "{args:?}: {:?}",
+                        result.findings
+                    );
+                }
+                write("app.json", &manifest.to_string());
+                continue;
+            }
+            let errors = contract::preflight(app, Some(host)).unwrap_err();
+            assert_eq!(errors.len(), 1);
+            assert!(errors[0].file.ends_with(file));
+            let expected = errors[0].to_json();
+            assert_eq!(expected["line"], 3);
+            assert_eq!(expected["col"], 3);
             for args in commands {
                 let result = run(args);
                 assert_eq!(result.exit_code, 1, "{args:?}: {:?}", result.findings);
@@ -809,9 +840,7 @@ component App:
                 assert_eq!(finding.id, "check.finding");
                 assert_eq!(finding.actual, Some(format!("[{}]", errors[0].code)));
                 assert!(finding.message.contains(&errors[0].remedy));
-                assert!(finding
-                    .message
-                    .contains("app-owned modules are deferred to 1.0"));
+                assert!(finding.message.contains("standalone iOS"));
                 assert!(finding.message.contains("@exact/notifications"));
                 assert!(finding.message.contains("subscribePush()"));
                 let range = finding.range.as_ref().unwrap();
@@ -838,7 +867,7 @@ component App:
         std::os::unix::fs::symlink("../shared", app.join("modules/probe")).unwrap();
         write(file, &declaration);
         write("app.contract", local);
-        let result = run(&["check", "ios"]);
+        let result = run(&["check", "macos"]);
         let range = result.findings[0].range.as_ref().unwrap();
         assert_eq!((range.line, &*range.file), (3, file));
     }
@@ -1053,7 +1082,10 @@ component App:
   action readValue:
     send answer = read()
   view:
-    button "Read" press=readValue
+    column:
+      button "Read" press=readValue
+      if failed(answer):
+        text "Could not read" testId="failure"
 "#,
     )
     .unwrap();
@@ -1340,4 +1372,30 @@ fn android_inspection_lists_what_the_apk_records() {
         let entries = expected.iter().filter(|id| **id != "@exact/webview");
         assert!(listed.iter().eq(entries), "{source}: {listed:?}");
     }
+}
+
+#[cfg(target_os = "macos")]
+#[path = "module/swift.rs"]
+mod swift;
+
+#[test]
+fn swift_module_test_refuses_receipts_and_lists_its_host_refusal() {
+    let app = tempfile::tempdir().unwrap();
+    let args = ["module", "test", "words", "--receipt", "out.json"].map(String::from);
+    let out = exact_cli::run(&args, app.path());
+    let finding = &out.findings[0];
+    assert_eq!(finding.id, "cli.argument-malformed");
+    assert!(finding.message.contains("--receipt"), "{finding:?}");
+    assert!(finding.message.contains("module inspect"));
+    assert!(!finding.fixes.is_empty());
+    let ops = exact_cli::run(&["ops".into(), "module".into()], app.path());
+    let refusals = ops.result["refusals"].as_array().unwrap();
+    assert!(refusals.iter().any(|id| id == &finding.id));
+    if !cfg!(target_os = "macos") {
+        let unsupported = exact_cli::run(&args[..3], app.path());
+        let finding = &unsupported.findings[0];
+        assert_eq!(finding.id, "cli.host-unsupported");
+        assert!(!finding.fixes.is_empty());
+    }
+    assert!(refusals.iter().any(|id| id == "cli.host-unsupported"));
 }

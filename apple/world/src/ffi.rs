@@ -507,6 +507,14 @@ live_world! {
         session.action(code, down, timestamp_s)
     }
 
+    /// Posts one recognized gesture for the current binding.
+    ///
+    /// # Safety
+    /// `handle` must be null or a live handle returned by `exact_world_mount`.
+    unsafe fn exact_world_shake(&session, generation: u32, timestamp_s: f64) -> bool {
+        session.shake(generation, timestamp_s)
+    }
+
     /// Publishes the binding decision once the input queue is ready.
     ///
     /// # Safety
@@ -841,10 +849,25 @@ pub unsafe extern "C" fn exact_world_take_refusal(
 /// `handle` must be null or a live pointer returned by `exact_world_mount`.
 #[no_mangle]
 pub unsafe extern "C" fn exact_world_ended(handle: *mut ExactWorldHandle) -> bool {
-    unsafe { handle.as_ref() }.is_some_and(|h| match &h.inner {
-        HandleInner::Live { session, .. } => session.ended(),
-        HandleInner::Ended { .. } => true,
-    })
+    unsafe { exact_world_status(handle, std::ptr::null_mut()) }
+}
+
+/// Read the binding with the existing end-of-world check on each wake.
+///
+/// # Safety
+/// `handle` must be null or a live pointer returned by `exact_world_mount`.
+/// `shake_generation` must be null or point to a writable u32.
+#[no_mangle]
+pub unsafe extern "C" fn exact_world_status(
+    handle: *mut ExactWorldHandle,
+    shake_generation: *mut u32,
+) -> bool {
+    let handle = unsafe { handle.as_ref() };
+    let session = handle.and_then(ExactWorldHandle::live_session);
+    if let Some(out) = unsafe { shake_generation.as_mut() } {
+        *out = session.map_or(0, WorldSession::shake_generation);
+    }
+    session.map_or(handle.is_some(), WorldSession::ended)
 }
 
 live_world! {

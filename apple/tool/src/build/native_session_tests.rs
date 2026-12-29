@@ -195,46 +195,8 @@ fn only_a_style_that_reads_the_display_corner_links_the_probe() {
     }
 }
 
-#[test]
-fn only_a_plan_with_room_between_lines_links_it() {
-    for (height, linked) in [("1.5", false), ("\"-exact-gap(4px)\"", true)] {
-        let plan = plan(&format!("text \"One\" line-height={height}"));
-        let mut sources = Vec::new();
-        super::super::swift_link::text_sources(&mut sources, true, true, &plan, None);
-        for files in [
-            sources,
-            host_without("").emit(&plan).unwrap().required_sources,
-        ] {
-            let room = files.iter().any(|path| path.ends_with("LineRoom.swift"));
-            assert_eq!(room, linked, "{height}: {files:?}");
-        }
-    }
-}
-
-#[test]
-fn only_a_plan_with_type_options_links_them() {
-    for (style, options, variants) in [
-        ("font-variant-numeric=\"tabular-nums\"", false, false),
-        ("font-variant-caps=\"small-caps\"", true, false),
-        ("-exact-allows-tightening=\"true\"", true, false),
-        ("-exact-symbol-variant=\"fill\"", false, true),
-    ] {
-        let swift = host_without("")
-            .emit(&plan(&format!("text \"One\" {style}")))
-            .unwrap()
-            .swift;
-        assert_eq!(
-            swift.contains("kLowerCaseSmallCapsSelector"),
-            options,
-            "{style}"
-        );
-        assert_eq!(
-            swift.contains("name.hasSuffix(\"+fill\")"),
-            variants,
-            "{style}"
-        );
-    }
-}
+#[path = "native_session_text_tests.rs"]
+mod text;
 
 /// An update can bring a value to an app that takes updates.
 #[test]
@@ -1212,7 +1174,8 @@ fn only_a_plan_with_a_text_size_limit_links_it_and_captures_its_categories() {
         assert_eq!(cfg, linked, "{limit}");
         let source = |path: &std::path::PathBuf| path.ends_with("text-size/TextSizeLimit.swift");
         assert_eq!(host.required_sources.iter().any(source), linked, "{limit}");
-        let found: Vec<_> = super::super::button_metrics::limits(&page)
+        let found: Vec<_> = super::super::button_metrics::content(&page)
+            .limits
             .into_iter()
             .collect();
         assert_eq!(found, sizes, "{limit}");
@@ -1220,22 +1183,20 @@ fn only_a_plan_with_a_text_size_limit_links_it_and_captures_its_categories() {
 }
 
 #[test]
-fn title_sizing_is_opt_in() {
-    let plan = plan(r#"text "The next train to the city leaves in ten minutes""#);
-
-    for (host, expected) in [
-        (Host::default(), false),
-        (Host::default().title_sizing(), true),
+fn embedding_adapters_link_independently() {
+    let plan = plan(r#"text "Notes""#);
+    for (host, title, visits) in [
+        (Host::default(), false, false),
+        (Host::default().title_sizing(), true, false),
+        (Host::default().host_visits(), false, true),
     ] {
-        let bindings = host.emit(&plan).unwrap();
-        for source in [
-            "embedding/TitleSurface",
-            "embedding/TitleFit",
-            "swift/FittingWidth",
-        ] {
-            let file = crate::root().join(format!("apple/{source}.swift"));
-            assert_eq!(bindings.required_sources.contains(&file), expected);
-        }
+        let files = host.emit(&plan).unwrap().required_sources;
+        let linked =
+            |name: &str| files.contains(&crate::root().join(format!("apple/{name}.swift")));
+        assert_eq!(linked("embedding/TitleSurface"), title);
+        assert_eq!(linked("embedding/TitleFit"), title);
+        assert_eq!(linked("swift/FittingWidth"), title);
+        assert_eq!(linked("embedding/HostVisits"), visits);
     }
 }
 
@@ -1497,4 +1458,14 @@ fn rounded_clips_require_both_a_radius_and_overflow() {
             .any(|p| p.ends_with("clip/RoundedClip.swift"));
         assert_eq!(selected, linked, "{attrs}");
     }
+}
+
+#[test]
+fn embedded_hosts_refuse_a_checkbox_without_a_presenter() {
+    let page = plan(r#"input type="checkbox" press=go aria-label="Done""#);
+    let error = host_without("")
+        .emit(&page)
+        .err()
+        .expect("missing checkbox");
+    assert!(error.to_string().contains("checkbox"), "{error}");
 }

@@ -95,10 +95,10 @@ resource northBoard = board(selectedId, "north", nowMs) as shape Departure[]
 When `selectedId` or `nowMs` changes, the resource asks again. In `data/`, one
 `query` function receives the name and the arguments.
 
-The crate also answers `nextTrains`, the `refresh` that `app.json` names for the
-widget. A widget of an iPhone or an Android device does not call a crate. It shows
-[a value of the app's root component](../../@main/contract/reference/APP-JSON.md#iphone-widgets),
-and Caltrain has none with that name.
+Once the device clock answers, the app asks the crate for `nextTrains` and
+renews the timeline every hour. The widget reads
+[the dated entries saved by the app](../../@main/contract/reference/APP-JSON.md#iphone-widgets)
+and can show the next departures while the app is closed.
 
 The [app.json reference](../../@main/contract/reference/APP-JSON.md#system-integration)
 describes the `widgets` and `live_activities` entries.

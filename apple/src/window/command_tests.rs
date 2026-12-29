@@ -27,6 +27,8 @@ fn fixed_width_commands_keep_each_argument_with_its_command() {
             pictures: Vec::new(),
             html: "é".into(),
             preview: Some(6),
+            #[cfg(exact_share_files)]
+            paths: vec![(0, "海".into())],
         }))),
         HostCommand::RevealInsets(7, [1, 2, 3, 4]),
         HostCommand::FlashScrollIndicators(17),
@@ -63,6 +65,10 @@ fn fixed_width_commands_keep_each_argument_with_its_command() {
         (53, 0),
         (12, b'X' as u32),
         (83, 0xe9),
+        #[cfg(exact_share_files)]
+        (132, 0),
+        #[cfg(exact_share_files)]
+        (133, '海' as u32),
         (105, 6),
         (15, 1),
         (48, 7),

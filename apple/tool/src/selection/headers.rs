@@ -1,4 +1,4 @@
-//! The controls of a page's `header` that the native bar takes.
+//! Section labels and the controls that the native bar takes from a page header.
 
 use super::bars::{bottom_toolbar, is_header, search_fields};
 use super::{has_prop, literal_string, may_return_word, names_role, node_styles};
@@ -12,6 +12,17 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::iter::successors;
 
 pub(super) use exact_core_plan::native_bars as bars;
+
+pub fn grouped_labels(plan: &Plan) -> bool {
+    plan.bindings.iter().any(|b| {
+        !b.written
+            && b.is_style(StyleId::FontSize)
+            && matches!(
+                b.direct_text(plan),
+                Some("-exact-grouped-header-font" | "-exact-grouped-footer-font")
+            )
+    })
+}
 
 /// The pages that show a header as their bar in every state.
 pub(super) fn always(plan: &Plan, mounts: &Mounts) -> BTreeSet<NodesId> {

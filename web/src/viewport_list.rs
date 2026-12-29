@@ -5,6 +5,7 @@ use crate::events::Template;
 use crate::{expr::Scope, plan::Plan};
 use exact_plan::{Opcode, RegionKind};
 use std::collections::BTreeSet;
+use std::rc::Rc;
 
 type Checked<T> = Result<T, String>;
 
@@ -230,15 +231,9 @@ pub(crate) fn retain_events(plan: &Plan) -> bool {
 
 pub(crate) const TOP: &str = "row.group?row.top:row.attrs['data-route-top']===true";
 
-pub(crate) fn region(
-    plan: &Plan,
-    id: usize,
-    scope: &Scope,
-    value: String,
-    census: &mut crate::census::Census,
-) -> Checked<String> {
+pub(crate) fn inputs(plan: &Plan, id: usize, scope: &Scope) -> Checked<Option<Rc<str>>> {
     if !retained(plan, id) {
-        return Ok(value);
+        return Ok(None);
     }
     let r = &plan.regions[id];
     let mut codes = vec![r.subject, r.key];
@@ -253,7 +248,20 @@ pub(crate) fn region(
     if navigation {
         deps.extend(crate::bindings::split_revision(plan));
     }
-    let inputs = crate::shapes::inputs(plan, scope, deps);
+    Ok(Some(crate::shapes::inputs(plan, scope, deps).into()))
+}
+
+pub(crate) fn region(
+    plan: &Plan,
+    id: usize,
+    scope: &Scope,
+    value: String,
+    census: &mut crate::census::Census,
+    inputs: Option<Rc<str>>,
+) -> Checked<String> {
+    let Some(inputs) = inputs else {
+        return Ok(value);
+    };
     let rows = value
         .strip_prefix("...")
         .ok_or("viewport list needs its declared spread")?;
@@ -280,6 +288,15 @@ pub(crate) fn region(
         let name = census
             .view_functions
             .compute(plan, scope, &census.css_sheet, &compute);
+        // The inner frame contains the outer items. If the same version
+        // guards both lists, a miss outside is already a miss inside.
+        if plan.regions[id].parent.is_none()
+            && scope.enclosing_list.as_ref() == Some(&inputs)
+            && metadata.is_empty()
+        {
+            let frame = crate::shapes::inputs(plan, scope, Vec::new());
+            return Ok(format!("{name}(0,k,{frame})"));
+        }
         Ok(format!("viewportList({id},k,{inputs},{name})"))
     } else {
         Ok(format!("viewportList({id},k,{inputs},()=>{{{compute}}})"))

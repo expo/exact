@@ -33,6 +33,24 @@ pub(crate) struct Nested {
     parent: Option<SlotId>,
 }
 
+impl Nested {
+    /// Whether the write at `address` is under one of the rows.
+    fn owns(&self, address: &str) -> bool {
+        address
+            .strip_prefix(self.rows.path.as_str())
+            .is_some_and(|rest| rest.starts_with(':'))
+    }
+
+    fn writes(&self, writes: &LocalWrites<Value>) -> LocalWrites<Value> {
+        exact_core::small_map(
+            writes
+                .iter()
+                .filter(|(address, _)| self.owns(address))
+                .map(|(address, write)| (address.clone(), write.clone())),
+        )
+    }
+}
+
 /// What an occurrence rendered from, and where its rows are.
 pub(crate) struct Kept {
     identity: Rc<str>,
@@ -776,12 +794,7 @@ impl Rows {
                 return Ok(None);
             };
             let kept = &self.kept[idx];
-            let under = |n: &Nested| {
-                address
-                    .strip_prefix(n.rows.path.as_str())
-                    .is_some_and(|t| t.starts_with(':'))
-            };
-            if kept.nested.iter().any(under) {
+            if kept.nested.iter().any(|n| n.owns(address)) {
                 let at = inner.entry(id).or_default();
                 at.insert(address.clone(), write.clone());
             } else {
@@ -820,7 +833,8 @@ impl Rows {
             let items = items.unwrap_or_default();
             // Stable membership lets one direct leaf keep its layout fields.
             // A host-only update can also skip the layout publisher.
-            if stationary
+            if cfg!(exact_leaf_refresh)
+                && stationary
                 && width == 1
                 && (all_readers_dirty || !dirty.is_empty())
                 && !self.kept.is_empty()

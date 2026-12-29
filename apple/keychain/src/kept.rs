@@ -142,6 +142,26 @@ impl<S: SecOps> KeptStore<S> {
         self.read_in(&guarded, self.item(&service, name), guarded_refusal)
     }
 
+    /// An extension may read an unprotected name but cannot create the unlock marker.
+    pub fn read_only(&self, name: &str) -> Result<Option<String>, String> {
+        check_name(name)?;
+        if self.protection(name).is_some() {
+            return Err(format!("{PRESENCE}: the extension cannot authenticate"));
+        }
+        Self::read_confirming(
+            &self.ops,
+            self.item(&self.service, name),
+            refusal,
+            || match self.ops.copy(self.mark_item()) {
+                Ok(_) => Ok(()),
+                Err(ITEM_NOT_FOUND) => {
+                    Err(format!("{UNAVAILABLE}: cannot confirm Keychain unlock"))
+                }
+                Err(status) => Err(refusal(status, "read")),
+            },
+        )
+    }
+
     /// Keep `value` as `name`, or remove it for `None`, under the lease. With `seen`, change the
     /// item only while it still holds that value: `Ok(false)` leaves another writer's. A
     /// protected name takes the unlock that `authenticate` left for it, for the whole write.
@@ -174,10 +194,21 @@ impl<S: SecOps> KeptStore<S> {
         item: Item,
         refuse: fn(i32, &str) -> String,
     ) -> Result<Option<String>, String> {
+        Self::read_confirming(ops, item, refuse, || {
+            self.unlocked().map_err(|status| refusal(status, "read"))
+        })
+    }
+
+    fn read_confirming(
+        ops: &impl SecOps,
+        item: Item,
+        refuse: fn(i32, &str) -> String,
+        confirm_unlock: impl FnOnce() -> Result<(), String>,
+    ) -> Result<Option<String>, String> {
         let copied = match ops.copy(item) {
             // The device can be unlocked after this answer, so only a later one means absent.
             Err(ITEM_NOT_FOUND) => {
-                self.unlocked().map_err(|status| refusal(status, "read"))?;
+                confirm_unlock()?;
                 ops.copy(item)
             }
             copied => copied,

@@ -155,6 +155,7 @@ macro_rules! admission {
                 emit(&format!("prop.{}", prop.name()), rule);
             }
             let host_tool = env::var_os("CARGO_CFG_EXACT_CORE_PRODUCT").is_none();
+            let lists = host_tool || env::var_os("CARGO_CFG_EXACT_BOX_TRANSFORMS").is_some();
             let vectors = host_tool || env::var_os("CARGO_CFG_EXACT_VECTORS").is_some();
             let inset = host_tool || env::var_os("CARGO_CFG_EXACT_INSET_CLIP").is_some();
             let clips = host_tool || env::var_os("CARGO_CFG_EXACT_VECTOR_CLIPS").is_some();
@@ -174,7 +175,7 @@ macro_rules! admission {
                     continue;
                 }
                 // A product reads the lists of an `svg` from its vector catalogue.
-                if id == StyleId::Transform && !host_tool {
+                if id == StyleId::Transform && !lists {
                     continue;
                 }
                 let text = match id {
@@ -213,7 +214,7 @@ macro_rules! admission {
                 && (styles.contains(&StyleId::ContentTransition) || $key != "style.content_transition")
                 && (decoration_ink || !matches!($key, "style.text_decoration_color" | "style.text_underline_offset"))
                 && (image_nodes || $key != "node.Image")
-                && (vectors && !host_tool || $key != "style.transform")
+                && (vectors && !lists || $key != "style.transform")
                 && (clips || !matches!($key, "node.SvgClipPath" | "node.SvgMask" | "style.svg_mask"))
                 && (clips || inset || $key != "style.clip_path")
                 && (gradients || !matches!($key, "node.SvgLinearGradient" | "node.SvgRadialGradient" | "node.SvgStop" | "style.stop_color" | "style.stop_opacity"))
@@ -344,6 +345,12 @@ fn update_kinds() {
 }
 
 fn main() {
+    product::marked("exact_swipe_groups", product::code_links::SWIPE_GROUPS);
+    product::marked("exact_layout_reads", product::code_links::LAYOUT_READS);
+    product::marked("exact_leaf_refresh", product::code_links::LEAF_REFRESH);
+    product::marked("exact_dialog_rows", product::code_links::DIALOG_ROWS);
+    product::marked("exact_out_of_flow", product::code_links::OUT_OF_FLOW);
+    println!("cargo:rustc-check-cfg=cfg(exact_box_transforms)");
     println!("cargo:rustc-check-cfg=cfg(exact_android_frames)");
     println!("cargo:rustc-check-cfg=cfg(exact_hover_look)");
     println!("cargo:rustc-check-cfg=cfg(exact_modal_blur)");
@@ -488,6 +495,7 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_tile_reorder)");
     println!("cargo:rustc-check-cfg=cfg(exact_no_section_rows)");
     println!("cargo:rustc-check-cfg=cfg(exact_field_length)");
+    println!("cargo:rustc-check-cfg=cfg(exact_editor_find)");
     println!("cargo:rustc-check-cfg=cfg(exact_field_graphemes)");
     println!("cargo:rustc-check-cfg=cfg(exact_mac_table)");
     println!("cargo:rustc-check-cfg=cfg(exact_mac_paragraph_menus)");

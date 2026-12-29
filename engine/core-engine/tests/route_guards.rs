@@ -1092,3 +1092,40 @@ fn restoring_equal_values_waits_for_the_background_tab() {
         .contains("route_guards"));
     assert_eq!(denied.url(), "/");
 }
+
+#[test]
+fn refused_split_hides_its_default_under_a_sheet() {
+    let source = r#"
+routes nav:
+  library "/" split Library default=all:
+    when allowed else redirect login
+    all "/all" Decks
+  login "/login" modal Login
+component App:
+  state allowed = false
+  action enter:
+    allowed = true
+  view:
+    column:
+      button "Enter" press=enter testId="enter"
+      outlet
+component Library:
+  view:
+    text "Library" testId="list"
+component Decks:
+  view:
+    text "Decks" testId="detail"
+component Login:
+  view:
+    text "Login" testId="login"
+"#;
+    let mut engine = opened(source, "/");
+    assert!(find(&mut engine, "login").is_some());
+    for id in ["list", "detail"] {
+        assert_eq!(find(&mut engine, id), None, "{id}");
+    }
+    press(&mut engine, "enter");
+    for id in ["list", "detail"] {
+        assert!(find(&mut engine, id).is_some(), "{id}");
+    }
+}

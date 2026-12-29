@@ -81,7 +81,7 @@ private fun WindowManager.LayoutParams.fillWindow() {
 private fun ExactDialogHost.shownBox(id: Int, whole: Rect): Rect? {
     val page = hostCanvas()
     val node = page.scene.nodes[id] ?: return null
-    val canvas = sheetCanvasFor(node) ?: page
+    val canvas = activity.canvasOf(node)
     val place = FieldPlacement(turns = true)
     if (!place.resolve(page.scene, node, canvas.renderRootOverride, canvas.density, canvas.gestures::transformFor)) return null
     val origin = IntArray(2).also(canvas::getLocationOnScreen)

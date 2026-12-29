@@ -183,8 +183,8 @@ fn opening_and_closing_an_unsaved_app_moves_the_open_member() {
 fn relative_module_diagnostics_use_the_app_directory() {
     let dir = tempfile::tempdir().unwrap();
     let module = dir.path().join("modules/probe");
-    std::fs::create_dir_all(module.join("ios")).unwrap();
-    std::fs::write(module.join("ios/Probe.swift"), "").unwrap();
+    std::fs::create_dir_all(module.join("macos")).unwrap();
+    std::fs::write(module.join("macos/Probe.swift"), "").unwrap();
     let declaration = module.join("module.contract");
     std::fs::write(&declaration, "module:\n  requires notifications.push\n  view probe-view:\n    prop title: string = \"APNs\"\n").unwrap();
     std::fs::write(
@@ -197,7 +197,7 @@ fn relative_module_diagnostics_use_the_app_directory() {
     )
     .unwrap();
     let app = uri(&dir.path().join("app.contract"));
-    let mut editor = Editor::start(json!({"hosts":["ios"]}), json!([]));
+    let mut editor = Editor::start(json!({"hosts":["macos"]}), json!([]));
     editor.edit(&app, 1, "use probe-view from \"local/probe\"\ncomponent App:\n  view:\n    probe-view(width=350, height=140)\n");
     assert_eq!(editor.diagnostics(&app)["diagnostics"], json!([]));
     let refusal = editor.diagnostics(&uri(&declaration));

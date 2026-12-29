@@ -45,7 +45,7 @@ impl Exchange {
 }
 
 pub(crate) struct Waiter<C> {
-    exchange: Exchange,
+    pub(crate) exchange: Exchange,
     pub(crate) capability: C,
 }
 
@@ -62,7 +62,7 @@ pub(crate) struct WireGroup<C> {
     wire_id: u64,
     wire_exchange: Exchange,
     key: CanonicalKey,
-    request: Request,
+    pub(crate) request: Request,
     revalidating: Option<Stored>,
     pub(crate) waiters: Vec<Waiter<C>>,
     pub(crate) background_swr: bool,

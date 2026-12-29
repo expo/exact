@@ -100,7 +100,7 @@ internal fun SceneState.tapPositions(
             if (--index < 0) return positions
         }
         if (node.isScrollable) {
-            x += node.scrollX
+            x += shownScrollX(node)
             y += shownScrollY(node)
         }
     }

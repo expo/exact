@@ -60,7 +60,7 @@ internal inline fun SceneState.scrollByWheel(
 
 /** Keep a list's rows until the last step so it sends one completion. */
 internal fun SceneState.holdForWheel(node: SceneNode, axis: Int, hit: CanvasHitResult) {
-    if (LIST_PLACEMENT && axis == ExactCanvasView.SCROLL_AXIS_Y) placements.begin(this, node.id, hit)
+    if (LIST_PLACEMENT && axis == placementAxis(node.id)) placements.begin(this, node.id, hit)
 }
 
 internal inline fun SceneState.dispatchWheel(

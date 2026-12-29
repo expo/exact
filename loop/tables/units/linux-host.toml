@@ -1,4 +1,4 @@
-check = "cargo test -p exact-linux --lib --test answers --test keyboard --test native --test pictures --test pixels --test pointer --test regressions --test remote --test session --test split --test typing"
+check = "cargo test -p exact-linux --lib --test all"
 measured_ms = 3375
 budget_ms = 6800
 readings_ms = [3375, 1885, 1703, 1595, 1635]

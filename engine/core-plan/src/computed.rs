@@ -29,8 +29,8 @@ pub enum Declaration {
     Transition(crate::presentation::CssList),
     KeyframeAnims(crate::paint::AnimList),
     /// The text of a box's `transform` list.
-    #[cfg(not(exact_core_product))]
-    TransformList(alloc::sync::Arc<str>),
+    #[cfg(any(not(exact_core_product), exact_box_transforms))]
+    TransformList(alloc::sync::Arc<crate::paint::BoxList>),
     Timeline(crate::paint::Timeline),
     Paint(crate::paint::PaintOp),
     PlaceholderColour([u32; 2]),
@@ -1080,7 +1080,7 @@ impl<F: Fn(&Plan, &BindingsRow, &Value) -> Option<Declaration>> BoundStyle for D
         // A host links the room between lines for a plan that names it. A word that the plan
         // cannot foresee, such as one from a server, gives none.
         let unforeseen = matches!(d, Declaration::Set(StyleValue::Length(..=-1)))
-            && !crate::gaps_lines(write.plan, &self.binding);
+            && !crate::gaps_lines(write.plan)(self.binding);
         if self.open_height.is_some()
             && (unforeseen || matches!(d, Declaration::Invalid(_) | Declaration::MalformedHeight))
         {

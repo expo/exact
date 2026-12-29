@@ -9,14 +9,13 @@ edition = "2024"
 license = "MIT"
 publish = false
 
-[dependencies]
-exact-vector = { path = "../../vector" }
-
 [target.'cfg(target_os = "linux")'.dependencies]
 exact-uniform = { path = ".." }
 exact-gpu-device = { path = "../../gpu/device" }
 exact-gpu-manifest = { path = "../../gpu/manifest" }
 exact-gpu-vulkan = { path = "../../gpu/vulkan" }
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
 exact-painted = { path = "../../painted" }
 exact-scene = { path = "../../scene" }
 

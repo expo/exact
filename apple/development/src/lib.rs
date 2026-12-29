@@ -25,6 +25,9 @@ struct Listener {
     output: Vec<u8>,
     kept: bool,
     live: bool,
+    /// The first turn the last input can have caused, in an app that a person opened. The
+    /// app's own transport sends its requests there, so this listener takes none.
+    attached: Option<u64>,
     selections: Option<Vec<u8>>,
     #[cfg(test)]
     lookup_visits: usize,
@@ -32,10 +35,15 @@ struct Listener {
     seed_rescan: bool,
 }
 /// # Safety
-/// Return is owned until freed exactly once.
+/// Return is owned until freed exactly once. `attached` names an app that a person opened.
 #[no_mangle]
-pub unsafe extern "C" fn exact_host_create() -> *mut c_void {
-    Box::into_raw(Box::new(Listener::default())).cast()
+pub unsafe extern "C" fn exact_host_create(attached: bool) -> *mut c_void {
+    let listener = Listener {
+        live: attached,
+        attached: attached.then_some(0),
+        ..Listener::default()
+    };
+    Box::into_raw(Box::new(listener)).cast()
 }
 /// # Safety
 /// Bytes are readable for len. Whether the plan routes, so its first scene mounts navigation.
@@ -45,22 +53,47 @@ pub unsafe extern "C" fn exact_host_routes(bytes: *const u8, len: usize) -> bool
 }
 
 /// # Safety
-/// The interactive session is exclusive and the plan is readable for len bytes.
+/// Both owners are exclusive and the save is readable for len bytes. It holds the plan, its
+/// source table and its style table, each after its length as a big-endian u32.
 #[no_mangle]
-pub unsafe extern "C" fn exact_host_edit(raw: *mut c_void, bytes: *const u8, len: usize) -> bool {
+pub unsafe extern "C" fn exact_host_edit(
+    listener: *mut c_void,
+    raw: *mut c_void,
+    bytes: *const u8,
+    len: usize,
+) -> bool {
     if raw.is_null() || bytes.is_null() || cfg!(exact_apple_canvas) {
         return false;
     }
+    let mut rest = slice::from_raw_parts(bytes, len);
+    let [Some(plan), Some(sites), Some(selections)] = [(); 3].map(|()| {
+        let (count, after) = rest.split_first_chunk::<4>()?;
+        let (part, after) = after.split_at_checked(u32::from_be_bytes(*count) as usize)?;
+        rest = after;
+        Some(part)
+    }) else {
+        return false;
+    };
     #[cfg(not(exact_apple_canvas))]
     if exact_apple_images::drain_input(raw).is_err() {
         return false;
     }
-    (*raw.cast::<Session>()).engine().is_ok_and(|session| {
-        session
-            .engine
-            .replace_presentation(slice::from_raw_parts(bytes, len))
-            .is_ok()
-    })
+    let host = &mut *raw.cast::<Session>();
+    let Ok(session) = host.engine() else {
+        return false;
+    };
+    if let Err(why) = session.engine.replace_presentation(plan) {
+        *host.image_error() = why;
+        return false;
+    }
+    // The save is on screen. Without its tables, a read of a source position is refused.
+    if let Err(why) = session.engine.development_sites(sites) {
+        eprintln!("the save has no source table: {why}");
+    }
+    let listener = &mut *listener.cast::<Listener>();
+    listener.selections = Some(selections.to_vec());
+    listener.state_schema = None;
+    true
 }
 
 pub const PLAN_FLAG_DIALOG_COMMANDS: u32 = 1 << 0;
@@ -208,6 +241,9 @@ impl Listener {
     }
     /// Take the released work. The loader can deliver a cached response here.
     fn take_work(&mut self, s: &mut Session) -> Result<(), String> {
+        if self.attached.is_some() {
+            return Ok(());
+        }
         self.work.extend(s.engine()?.take_work());
         let cancelled = s.engine()?.take_cancelled();
         self.ended.extend(cancelled.iter().copied());
@@ -324,6 +360,9 @@ impl Listener {
                 Answered::Texts(serde_json::from_value(shown).map_err(|e| e.to_string())?)
             }
             Record::Url => Answered::Url(s.engine()?.url()),
+            Record::Requests | Record::LiveRequests if self.attached.is_some() => {
+                Answered::Requests(s.engine()?.loader.outstanding())
+            }
             Record::Requests | Record::LiveRequests => {
                 let work = self
                     .work
@@ -341,6 +380,11 @@ impl Listener {
                     })
                     .collect();
                 Answered::Requests(work)
+            }
+            Record::Cancelled if self.attached.is_some() => {
+                let turns = s.engine()?.turns(self.attached.unwrap_or_default());
+                let cancelled = turns.into_iter().flat_map(|turn| turn.cancelled);
+                Answered::Cancelled(cancelled.collect())
             }
             Record::Cancelled => Answered::Cancelled(std::mem::take(&mut self.cancelled)),
             Record::Reply { capability, reply } => {
@@ -579,6 +623,17 @@ unsafe fn host_begin<const SKIP_DRAIN: bool>(
             }
         }
         let s = &mut *s;
+        let input = matches!(
+            record,
+            Record::Press(_)
+                | Record::Action { .. }
+                | Record::Type { .. }
+                | Record::Back
+                | Record::Scroll { .. }
+        );
+        if l.attached.is_some() && input {
+            l.attached = Some(s.engine()?.next_turn_index());
+        }
         let mut action = match &record {
             Record::OpenLive(_) => json!({"liveOpen":true}),
             Record::StartFrames { span, scroll } => {

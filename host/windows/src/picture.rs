@@ -71,6 +71,49 @@ pub(crate) struct Shown {
     pub natural: (f32, f32),
     /// Its own size, while a larger box would get more pixels.
     pub held: Option<(u32, u32)>,
+    /// What the uniform renderer decodes, which then has the pixels.
+    #[cfg(all(windows, feature = "uniform"))]
+    pub file: Option<crate::uniform::File>,
+}
+
+/// The bytes of a file, wherever they are kept.
+#[cfg(feature = "web-pictures")]
+pub(crate) type FileBytes = Arc<dyn AsRef<[u8]> + Send + Sync>;
+
+/// A picture for the page, which draws it in a box of `cover` device pixels.
+#[cfg(feature = "web-pictures")]
+pub(crate) fn shown(
+    bytes: FileBytes,
+    file: File,
+    codec: &Codec,
+    cover: Option<(u32, u32)>,
+) -> Result<Shown, String> {
+    #[cfg(all(windows, feature = "uniform"))]
+    {
+        let _ = cover;
+        let read = (*bytes).as_ref();
+        let (width, height) = if !heif(read) {
+            exact_linux_api::still_size(read)?
+        } else {
+            if file != File::Saved {
+                exact_linux_api::heif_fits(read)?;
+            }
+            let (_, width, height) = codec.0.lock().unwrap()(read, 1)?;
+            (width, height)
+        };
+        return Ok(Shown {
+            picture: Picture {
+                width: 1,
+                height: 1,
+                pixels: vec![0],
+            },
+            natural: (width as f32, height as f32),
+            held: None,
+            file: Some(crate::uniform::File::new(bytes, (width, height), codec)),
+        });
+    }
+    #[cfg(not(all(windows, feature = "uniform")))]
+    still((*bytes).as_ref(), file, codec, cover)
 }
 
 /// Large JPEGs of the package that threads decode, `None` until one is done.
@@ -133,6 +176,7 @@ pub(crate) enum File {
 /// Decode a still for a box of `cover` device pixels, or bound its longer side to `EDGE`.
 /// Only a large JPEG follows the box.
 #[cfg(feature = "web-pictures")]
+#[cfg_attr(all(windows, feature = "uniform"), expect(dead_code))]
 pub(crate) fn still(
     bytes: &[u8],
     file: File,
@@ -149,6 +193,8 @@ pub(crate) fn still(
             picture: fit(raster, limit)?,
             natural: (width as f32, height as f32),
             held: None,
+            #[cfg(all(windows, feature = "uniform"))]
+            file: None,
         });
     }
     let decode = if file == File::Named {
@@ -170,6 +216,8 @@ pub(crate) fn still(
         held: less.then_some((picture.width, picture.height)),
         natural: (width as f32, height as f32),
         picture,
+        #[cfg(all(windows, feature = "uniform"))]
+        file: None,
     })
 }
 

@@ -187,6 +187,7 @@
     super.revalidate(host)
     guard !cards.isEmpty, let scene = host.snapshot else { return }
     var moved = false
+    var interrupted = false
     for (id, card) in cards {
       guard let row: ExactSceneGesture = scene.row(id, .gesture),
         scene.node(id)?.generation == card.generation
@@ -196,11 +197,15 @@
         place(id, host, scene)
         continue
       }
-      if changesSwipeCues {
+      if changesSwipes && chain.contains(id) {
         let next = scene.sideText(id, .gesture)
-        // Cues can change during a hold. Other changes take effect at the next press.
-        if next != card.spec, retune(UInt64(id), from: card.spec, to: next) {
-          cards[id]?.spec = next
+        if next != card.spec {
+          if retune(UInt64(id), from: card.spec, to: next) {
+            cards[id]?.spec = next
+            cards[id]?.keepsPress = next.contains("cancel-press")
+          } else {
+            interrupted = true
+          }
         }
       }
       if timing(id, scene) { moved = true }
@@ -212,7 +217,7 @@
       host.views[id]?.layer?.removeAnimation(forKey: "exact.transform.translation.y")
       moved = true
     }
-    if moved { settle() }
+    if interrupted { cancel() } else if moved { settle() }
   }
 
   override fileprivate func animate() -> Bool {

@@ -263,14 +263,6 @@ impl StylePropId {
     pub fn padding_side(self) -> Option<usize> {
         self.physical(Direction::Ltr).side(Self::PAD_TOP)
     }
-    pub fn admission_gap(
-        self,
-        value: StyleValue,
-        unmeasured_control: bool,
-    ) -> Option<&'static str> {
-        (unmeasured_control && self == Self::APPEARANCE && value == StyleValue::Keyword(1))
-            .then_some("layout.native-control-size")
-    }
     pub fn custom(token: u16) -> Result<Self, CoreFault> {
         if token >= 0x8000 {
             return Err(MalformedStyle);
@@ -423,11 +415,10 @@ impl StylePropId {
             Self::ALLOWS_TIGHTENING => matches!(v, Keyword(0..=2)),
             #[cfg(exact_text_limit)]
             Self::MAX_TEXT_SIZE => matches!(v, Keyword(n) if named::body_at(n).is_some()),
+            #[cfg(all(exact_decoration_ink, exact_theme_modes))]
+            Self::TEXT_DECORATION_COLOR if matches!(v, ModeColor(1.., false)) => true,
             #[cfg(exact_decoration_ink)]
-            Self::TEXT_DECORATION_COLOR => {
-                matches!(v, ColorPair(_))
-                    || cfg!(exact_theme_modes) && matches!(v, ModeColor(1.., false))
-            }
+            Self::TEXT_DECORATION_COLOR => matches!(v, ColorPair(_)),
             #[cfg(exact_decoration_ink)]
             Self::TEXT_UNDERLINE_OFFSET => {
                 matches!(

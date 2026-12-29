@@ -116,6 +116,18 @@ pub enum EasingError {
     TooManyStops,
 }
 
+impl Easing {
+    /// Whether the value is between the two ends at `progress` and stays there until 1, or back
+    /// until 0.
+    pub(crate) fn between(&self, progress: f64) -> bool {
+        use Easing::*;
+        // Close to an end, the result can round to it.
+        let inside = |eased: f64| 0.0 < eased && eased < 1.0;
+        matches!(self, Linear | Ease | EaseIn | EaseOut | EaseInOut)
+            && inside(self.progress(progress))
+    }
+}
+
 impl std::fmt::Display for EasingError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {

@@ -217,3 +217,32 @@ fn palette_code_requires_grouped_radio_choices() {
         );
     }
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn pointer_drag_keeps_the_direction_at_the_threshold() {
+    use exact_macos::build::{emit_links, SelectedPlan};
+    let mut plan = SelectedPlan::default();
+    plan.pointer = true;
+    let links = emit_links(&plan).1;
+    let between = |from: &str, to: &str| {
+        let start = links.find(from).unwrap();
+        &links[start..start + links[start..].find(to).unwrap()]
+    };
+    let hit = include_str!("../../swift/WindowHit.swift");
+    let input = [
+        hit.split_once("extension NSEvent").unwrap().0,
+        between("struct MacMovement", "struct MacPointerTarget"),
+        between("fileprivate class Listener", "fileprivate var held:"),
+        include_str!("../PointerDrag.swift"),
+    ];
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("main.swift");
+    std::fs::write(&source, input.join("\n")).unwrap();
+    assert!(std::process::Command::new("xcrun")
+        .arg("swift")
+        .arg(source)
+        .status()
+        .unwrap()
+        .success());
+}

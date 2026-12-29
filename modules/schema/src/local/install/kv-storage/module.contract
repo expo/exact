@@ -1,0 +1,6 @@
+module:
+  requires storage.files
+  async getItem(key: string, persistent: boolean) -> option<string>
+  async setItem(key: string, value: string, persistent: boolean) -> boolean
+  async removeItem(key: string, persistent: boolean) -> boolean
+  async listKeys(prefix: string, persistent: boolean) -> string[]

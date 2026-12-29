@@ -52,7 +52,7 @@ addEventListener('pageshow',e=>{if(e.persisted){accountPaused=false;accountAsk()
 function accountGate(indices,blocked){
   for(const i of indices){
     const gate=resources[i].gate;
-    resources[i].gate=function(item){return !blocked()&&gate.call(this,item);};
+    resources[i].gate=function(...args){return !blocked()&&gate.apply(this,args);};
   }
 }
 accountGate(accountScoped,()=>accountHold);
@@ -168,6 +168,7 @@ function accountFence(error=''){
   }
   accountGen++;/*views{*/
   accountViews();/*}else{*//*}views*//*esm{*/
+  /*library{*/$appModP?.then(m=>m['exact:close']?.(),()=>{});/*}else{*//*}library*/
   $appMod=$appModP=null;/*}else{*//*}esm*/
   accountAsked++;
   if(accountLease)accountLease.logout=null;

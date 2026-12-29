@@ -9,7 +9,141 @@ fn break_run(run: &str) -> bool {
             .all(|ch| ch.is_ascii_alphanumeric() || *ch == b' ')
 }
 
+#[derive(Default)]
+struct ParagraphWrapping {
+    interrupted: bool,
+    mixed_anywhere: bool,
+    bidi: bool,
+    mixed_rules: bool,
+    edge: RunEdge,
+}
+
+#[derive(Default)]
+enum RunEdge {
+    #[default]
+    Plain,
+    Atom,
+    MixedAtom,
+    Other,
+}
+
+impl RunEdge {
+    fn text(ch: char) -> Self {
+        if ch.is_ascii_alphanumeric() {
+            Self::Plain
+        } else {
+            Self::Other
+        }
+    }
+
+    // A break after an atom can use the atom's wrapping mode instead of
+    // the enclosing box's. A trailing atom needs no such break.
+    fn cross_mode(&mut self, a: WhiteSpace, b: WhiteSpace) {
+        let wraps = |mode| !matches!(mode, WhiteSpace::Pre | WhiteSpace::Nowrap);
+        if matches!(self, Self::Atom) && wraps(a) != wraps(b) {
+            *self = Self::MixedAtom;
+        }
+    }
+
+    fn append_text(&mut self, text: &str, mode: WhiteSpace) -> Result<(), String> {
+        let keeps_breaks = !matches!(mode, WhiteSpace::Normal | WhiteSpace::Nowrap);
+        let forced = |c| keeps_breaks && matches!(c, '\n' | '\r');
+        for (index, line) in text.split(forced).enumerate() {
+            if index != 0 {
+                *self = Self::Plain;
+            }
+            let trimmed = line.trim_matches(inline_spacing::collapsible_space);
+            if let (Some(first), Some(last)) = (trimmed.chars().next(), trimmed.chars().next_back())
+            {
+                self.append(Self::text(first), Self::text(last))?;
+            } else if matches!(self, Self::MixedAtom)
+                && !line.is_empty()
+                && keeps_breaks
+                && mode != WhiteSpace::PreLine
+            {
+                return Err("inline wrapping".into());
+            }
+        }
+        Ok(())
+    }
+
+    // Punctuation and nonbreaking spaces can change the break next to
+    // an atom even when ordinary spaces or span edges intervene.
+    fn append(&mut self, first: Self, last: Self) -> Result<(), String> {
+        if matches!(
+            (&*self, first),
+            (Self::MixedAtom, _) | (Self::Atom, Self::Other) | (Self::Other, Self::Atom)
+        ) {
+            return Err("inline wrapping".into());
+        }
+        *self = last;
+        Ok(())
+    }
+}
+
 impl Build<'_, '_, '_> {
+    // At an interruption the solver can read the wrong style for a
+    // min-content break. Bidi controls also participate in line breaking
+    // at definite widths, where break-word and white-space matter too.
+    pub(super) fn validate_inline_wrapping(&self, block: usize) -> Result<(), String> {
+        let mut run = ParagraphWrapping::default();
+        self.walk_inline_runs(block, &mut run)?;
+        if run.interrupted && run.mixed_anywhere || run.bidi && run.mixed_rules {
+            return Err("inline wrapping".into());
+        }
+        Ok(())
+    }
+
+    fn walk_inline_runs(&self, parent: usize, run: &mut ParagraphWrapping) -> Result<(), String> {
+        let outer = &self.computed[parent].text;
+        for child in &self.doc.elements[parent].children {
+            let i = match child {
+                Child::Text(text) if self.styles[parent].font.ready(self.doc) => {
+                    run.edge.append_text(text, outer.white_space)?;
+                    continue;
+                }
+                Child::Text(_) => continue,
+                Child::Element(i) => *i,
+            };
+            let s = &self.styles[i];
+            if s.hidden {
+                continue;
+            }
+            let node = &self.doc.elements[i];
+            let text = &self.computed[i].text;
+            let placeholder = s.positioned || s.float != FloatSide::None;
+            let span = s.display == Display::Inline && s.replaced.is_none() && node.name != "br";
+            if span || placeholder {
+                let empty = node.children.iter().all(|child| match child {
+                    Child::Element(id) => self.styles[*id].hidden,
+                    Child::Text(text) => text.is_empty(),
+                });
+                let space_changes = text.white_space != outer.white_space;
+                run.interrupted |= placeholder || empty || space_changes;
+                run.mixed_anywhere |= (text.overflow_wrap == OverflowWrap::Anywhere)
+                    != (outer.overflow_wrap == OverflowWrap::Anywhere);
+                run.bidi |= span && s.bidi != UnicodeBidi::Normal;
+                run.mixed_rules |= space_changes || text.overflow_wrap != outer.overflow_wrap;
+            }
+            if span {
+                run.edge.cross_mode(outer.white_space, text.white_space);
+                self.walk_inline_runs(i, run)?;
+            } else {
+                self.validate_inline_wrapping(i)?;
+                if placeholder {
+                    continue;
+                }
+                if !inline(s.display) || node.name == "br" {
+                    run.edge = RunEdge::Plain;
+                    continue;
+                }
+                run.edge.append(RunEdge::Atom, RunEdge::Atom)?;
+            }
+            run.edge.cross_mode(text.white_space, outer.white_space);
+        }
+        Ok(())
+    }
+
     // At zero line height a single tall atom can determine the height
     // of the whole line without measuring any text.
     pub(super) fn atomic_lines(&self, index: usize, children: &[Child]) -> bool {

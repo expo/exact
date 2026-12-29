@@ -19,7 +19,7 @@ import AppKit
 @MainActor func paintMacField(
   _ field: any MacTextDraft, _ editor: NSTextView?, owner: SessionView? = nil, clear: Bool = false
 ) {
-  if let editor { clearMacFieldPaint(editor) }
+  let hadFonts = editor.map(clearMacFieldPaint) ?? false
   guard !clear else { return }
   let id = field.nodeId
   guard let host = owner ?? field.host, let scene = host.snapshot else { return }
@@ -28,7 +28,13 @@ import AppKit
     host.presentRefusal("Invalid field decoration spans")
     return
   }
-  if let editor, !spans.isEmpty, editor.hasMarkedText() {
+  if let editor, !spans.isEmpty || hadFonts, editor.hasMarkedText() {
+    // The validator is gone, but the storage still needs its fonts restored after composition.
+    if hadFonts, let layout = editor.textLayoutManager {
+      let key = unsafeBitCast(MacFieldPaint.self, to: UnsafeRawPointer.self)
+      objc_setAssociatedObject(
+        layout, key, MacFieldPaint(true) { _ in }, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+    }
     FieldPaintCompletion.watch(
       editor, marked: { $0.hasMarkedText() },
       repaint: { [weak field] editor in
@@ -43,9 +49,26 @@ import AppKit
   func colour(_ day: UInt32, _ night: UInt32) -> NSColor { packedNSColor(dark ? night : day) }
   if let editor, let layout = editor.textLayoutManager {
     let key = unsafeBitCast(MacFieldPaint.self, to: UnsafeRawPointer.self)
+    let hasFonts = spans.contains { $0.flags >= 256 }
+    if hasFonts || hadFonts, let area = editor as? SceneTextAreaView,
+      let base = area.authoredStyle?.font, let storage = area.textStorage
+    {
+      let row: ExactSceneTextStyle? = scene.row(id, .textstyle)
+      let style = row.map(snapshotTextStyleExtra)
+      applyFieldFonts(storage, base, spans) { requested, italic in
+        let weight = requested == 0 ? row?.weight ?? 0 : requested
+        let slant = italic ?? style?.slant ?? 0
+        let family = style?.family ?? 0
+        let numeric = style?.numeric ?? 0
+        return resolveMacCustomFont(host, family, base.pointSize, weight, slant, numeric)
+          ?? resolveMacFont(
+            size: base.pointSize, weight: weight, slant: slant, numeric: numeric, family: family)
+      }
+      if area.typingAttributes[.font] as? NSFont != base { area.typingAttributes[.font] = base }
+    }
     guard !spans.isEmpty else { return }
     let validate = layout.renderingAttributesValidator
-    let paint = MacFieldPaint { $0.renderingAttributesValidator = validate }
+    let paint = MacFieldPaint(hasFonts) { $0.renderingAttributesValidator = validate }
     objc_setAssociatedObject(layout, key, paint, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
     layout.renderingAttributesValidator = { [weak editor] manager, fragment in
       validate?(manager, fragment)
@@ -85,7 +108,7 @@ import AppKit
   }
 }
 
-@MainActor private func clearMacFieldPaint(_ editor: NSTextView) {
+@MainActor private func clearMacFieldPaint(_ editor: NSTextView) -> Bool {
   FieldPaintCompletion.cancel(editor)
   if let layout = editor.textLayoutManager {
     let key = unsafeBitCast(MacFieldPaint.self, to: UnsafeRawPointer.self)
@@ -93,6 +116,7 @@ import AppKit
       previous.restore(layout)
       objc_setAssociatedObject(layout, key, nil, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
       layout.invalidateRenderingAttributes(for: layout.documentRange)
+      return previous.hasFonts
     }
   } else if editor.isFieldEditor, let layout = editor.layoutManager {
     let whole = NSRange(location: 0, length: editor.string.utf16.count)
@@ -113,9 +137,14 @@ import AppKit
       index = max(index + 1, NSMaxRange(run))
     }
   }
+  return false
 }
 
 private final class MacFieldPaint {
+  let hasFonts: Bool
   let restore: (NSTextLayoutManager) -> Void
-  init(_ restore: @escaping (NSTextLayoutManager) -> Void) { self.restore = restore }
+  init(_ hasFonts: Bool, _ restore: @escaping (NSTextLayoutManager) -> Void) {
+    self.hasFonts = hasFonts
+    self.restore = restore
+  }
 }

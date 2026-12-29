@@ -20,7 +20,7 @@ pub(crate) mod codec;
 pub(crate) use codec::{emit_guards, prelude_encodes};
 #[path = "route_instances.rs"]
 mod route_instances;
-pub(crate) use route_instances::instances;
+pub(crate) use route_instances::{covered, instances};
 #[path = "route_kept.rs"]
 mod kept;
 pub(crate) use kept::build_note as kept_values_note;
@@ -345,7 +345,7 @@ fn document_path(url: &str) -> String {
 }
 
 /// An address deeper than every route, for the document of the `notfound` route.
-fn unmatched_address(plan: &Plan) -> String {
+pub(crate) fn unmatched_address(plan: &Plan) -> String {
     let depth = |r: &RoutesRow| plan.str(r.pattern).split('/').count();
     let deepest = plan.routes.iter().map(depth).max().unwrap_or_default();
     "/__exact_notfound".repeat(deepest + 1)
@@ -966,7 +966,7 @@ pub(crate) fn reopens(plan: &Plan) -> Result<bool, String> {
 
 pub(crate) fn activated(plan: &Plan, development: bool) -> bool {
     plan.router.is_some()
-        && (development || enabled(plan) || moving_stack(plan))
+        && (development || enabled(plan) || moving_stack(plan) || split::watched(plan))
         && plan.facts.cold_region.is_none()
 }
 

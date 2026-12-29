@@ -20,6 +20,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 mod activities;
 #[cfg(exact_app_http)]
 pub mod app_http;
+#[cfg(exact_app_library)]
+pub mod app_library;
 #[cfg(any(exact_app_scheme, not(exact_core_product)))]
 mod app_scheme;
 #[cfg(all(exact_native, exact_markdown_labels))]
@@ -583,8 +585,10 @@ impl Session {
             activity_sends: Vec::new(),
             #[cfg(exact_local_calls)]
             local_calls: Default::default(),
-            #[cfg(exact_app_http)]
+            #[cfg(all(exact_app_http, feature = "ibex-carrier", exact_local_calls))]
             app_http: Default::default(),
+            #[cfg(exact_app_library)]
+            app_libraries: Default::default(),
             #[cfg(all(exact_native, exact_transforms))]
             live_transforms: BTreeSet::new(),
             #[cfg(all(exact_native, exact_gradients))]
@@ -766,11 +770,8 @@ impl Session {
         let v = self.drain_engine();
         #[cfg(exact_local_calls)]
         if _activates {
-            self.pump_after_activation(v, now_ms);
-        } else {
-            self.pump_loader(now_ms);
+            self.activate_input(v);
         }
-        #[cfg(not(exact_local_calls))]
         self.pump_loader(now_ms);
         matches!(v, Verdict::Accepted | Verdict::Idle)
     }
@@ -877,8 +878,7 @@ impl Session {
         let edited = edit(self.engine_mut()) == Ok(true);
         #[cfg(exact_local_calls)]
         if edited {
-            self.pump_after_activation(Verdict::Accepted, now_ms);
-            return true;
+            self.local_calls.activate(None);
         }
         self.pump_loader(now_ms);
         edited
@@ -906,8 +906,7 @@ impl Session {
             }
             let v = self.drain_engine();
             #[cfg(exact_local_calls)]
-            self.pump_after_activation(v, now_ms);
-            #[cfg(not(exact_local_calls))]
+            self.activate_input(v);
             self.pump_loader(now_ms);
             v == Verdict::Accepted
         }
@@ -1290,10 +1289,15 @@ fn last_layout_error(engine: &ActiveEngine, index: u64) -> Option<String> {
     last.then(|| engine.layout_error()).flatten()
 }
 
-/// Why the engine refused the action of a turn. One that it runs again later is not refused.
+/// Why the engine refused the action of a turn. One that it runs again later is not refused, and
+/// an event that nothing listens to has no action, such as the press of a switch after its `change`.
 #[cfg(any(test, exact_android_diagnostics))]
 fn turn_refusal(engine: &ActiveEngine, index: u64) -> Option<String> {
+    use exact_core_plan::{ActionError, EventError::MissingHandler};
     let refused = engine.action_refusal(index).filter(|r| !r.retry)?;
+    if matches!(refused.error, ActionError::Event(MissingHandler(_))) {
+        return None;
+    }
     last_layout_error(engine, index).or_else(|| Some(refused.message(engine.plan())))
 }
 

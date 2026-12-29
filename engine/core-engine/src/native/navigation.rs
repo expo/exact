@@ -184,7 +184,7 @@ impl crate::publication::Projection {
         } else {
             Vec::new()
         };
-        if dialogs {
+        if exact_core_plan::DIALOG_ROWS && dialogs {
             self.dialogs
                 .publish(&mut self.tables, links, numbers, &self.rows, &reader, core)?;
         }

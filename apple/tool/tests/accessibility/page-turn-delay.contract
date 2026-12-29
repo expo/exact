@@ -1,0 +1,29 @@
+component App:
+  state page = 1
+  state loading = false
+  state ticks = 0
+  state ready = false
+  action request:
+    loading = true
+  action tick:
+    ticks = ticks + 1
+  action release:
+    ready = true
+  action loaded:
+    page = page + 1
+    ready = false
+    ticks = 0
+    loading = false
+  task clock when loading:
+    every(50, tick)
+  task load when ready && loading:
+    after(50, loaded)
+  view:
+    column padding=32:
+      text `Page ${page}` user-select="text"
+      if page < 3:
+        button "Next" press=request -exact-accessibility-action="page-next"
+      if page == 2 && loading:
+        text "Loading"
+      text `Tick ${ticks}`
+      button "Release" press=release testId="release"

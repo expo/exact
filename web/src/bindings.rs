@@ -2,7 +2,7 @@
 use crate::control_emission::{choose, optional, pick, select, CLAIM};
 use crate::events::Template;
 use crate::{expr::Scope, plan::Plan};
-use exact_plan::{ArmsId, BindingsId, Code, NodesId, Opcode, Stdlib, TypeKind};
+use exact_plan::{ArmsId, BindingsId, Code, NodesId, Opcode, TypeKind};
 use std::collections::{BTreeMap, BTreeSet};
 #[path = "binding-constants.rs"]
 mod constants;
@@ -91,7 +91,7 @@ fn changing_slots<'a>(plan: &'a Plan<'_>) -> &'a BTreeSet<u32> {
     plan.facts.changing_slots.get_or_init(|| {
         // Resource values have their own table. Mutation replies also write a slot.
         let delivered = plan.mutations.iter().map(|mutation| mutation.slot);
-        let host = [plan.router, plan.locale, plan.format];
+        let host = [plan.router, plan.locale, plan.format, plan.covered_slot()];
         let others = delivered.chain(host.into_iter().flatten());
         crate::active::writable(plan)
             .iter()
@@ -629,7 +629,9 @@ fn version_inputs(
         values.insert("!!liveReader".to_owned());
     }
     let mut router = navigation && plan.router.is_some();
-    let mut counts = BTreeSet::new();
+    let mut counts = BTreeMap::new();
+    // One exact count anywhere in the view needs the full length.
+    let mut record_count = |value, presence| *counts.entry(value).or_insert(true) &= presence;
     let mut slots = BTreeMap::new();
     let mut choices = Vec::new();
     let mut pending = codes;
@@ -647,22 +649,20 @@ fn version_inputs(
         while let Some(i) = ops.next() {
             callback |= matches!(i.op, Opcode::Map | Opcode::Filter);
             let id = i.args[0] as u32;
-            let count = kind != Version::Resource
+            let count = if kind != Version::Resource
                 && !callback
                 && matches!(i.op, Opcode::LoadSlot | Opcode::LoadDerive)
-                && ops.peek().is_some_and(|next| {
-                    next.op == Opcode::Call
-                        && matches!(
-                            Stdlib::from_wire(next.args[0] as u8),
-                            Some(Stdlib::Length | Stdlib::IsEmpty)
-                        )
-                });
+            {
+                crate::derive::count_input(&mut ops)
+            } else {
+                None
+            };
             if i.op == Opcode::LoadDerive {
-                if count
-                    && plan.type_(plan.derives[id as usize].ty).kind == TypeKind::List
-                    && crate::derive::validates(plan, id)
-                {
-                    counts.insert(crate::derive::call(plan, id, scope)?);
+                if let Some(presence) = count.filter(|_| {
+                    plan.type_(plan.derives[id as usize].ty).kind == TypeKind::List
+                        && crate::derive::validates(plan, id)
+                }) {
+                    record_count(crate::derive::call(plan, id, scope)?, presence);
                     continue;
                 }
                 if !derives.insert(id) {
@@ -710,11 +710,11 @@ fn version_inputs(
                         .map_err(|_| missing::why(plan, id, code))?;
                     if plan.instance_value(id) {
                         format!("$bv[{index}]")
-                    } else if count
-                        && plan.slots[id as usize].owner.is_none()
-                        && plan.type_(plan.slots[id as usize].ty).kind == TypeKind::List
-                    {
-                        counts.insert(format!("s{index}"));
+                    } else if let Some(presence) = count.filter(|_| {
+                        plan.slots[id as usize].owner.is_none()
+                            && plan.type_(plan.slots[id as usize].ty).kind == TypeKind::List
+                    }) {
+                        record_count(format!("s{index}"), presence);
                         continue;
                     } else {
                         // Avoid watching unrelated fields. For wide or complete
@@ -768,11 +768,11 @@ fn version_inputs(
     }
     // A whole-list read covers the count. Membership also reuses a whole
     // list from the visible view so its inputs stay a suffix of that view.
-    for value in counts {
+    for (value, presence) in counts {
         if matches!(kind, Version::Membership(view) if view.contains(&value)) {
             values.insert(value);
         } else if !values.contains(&value) {
-            values.insert(format!("{value}?.length"));
+            values.insert(format!("{value}{}", crate::derive::count_field(presence)));
         }
     }
     // A direct read anywhere in the subtree already invalidates the row on every move.
@@ -848,8 +848,11 @@ fn visit_inputs(
         }
     }
     for dep in &mut deps.values {
-        // A count follows the reply of the list it counts.
-        if let Some(names) = excluded.get(dep.strip_suffix("?.length").unwrap_or(dep)) {
+        // A count or an empty test follows the reply of its list.
+        let list = [true, false]
+            .into_iter()
+            .find_map(|presence| dep.strip_suffix(crate::derive::count_field(presence)));
+        if let Some(names) = excluded.get(list.unwrap_or(dep)) {
             // Replace can change the name while keeping the visit's key.
             let guard = names
                 .iter()
@@ -881,6 +884,16 @@ pub(crate) fn codes(
     arm: Option<ArmsId>,
 ) -> (Vec<Code>, bool) {
     Reads::View(&|_| true).collect(plan, parent, arm)
+}
+
+/// Whether a component beneath `site` runs tasks of its own.
+fn runs_tasks(plan: &Plan, site: NodesId) -> bool {
+    let timed = &plan.component_def_timers;
+    let mut inputs = Subtree::default();
+    if !timed.is_empty() {
+        Reads::View(&|_| true).visit(plan, Some(site), plan.node(site).arm, &mut inputs);
+    }
+    timed.iter().any(|row| inputs.entered.contains(&row.def.0))
 }
 
 enum Reads<'a> {
@@ -996,10 +1009,9 @@ pub(crate) fn keep_with_inputs(
 /// The input that changes when a column opens. The route stays the same then, and the column can
 /// have kept stale bindings while it was hidden.
 pub(crate) fn split_revision(plan: &Plan) -> Option<String> {
-    (plan.facts.split_navigation
-        && !plan.route_splits.is_empty()
-        && (!plan.reads_split() || crate::routes::split::any_asks(plan)))
-    .then(|| "routeSplitRevision".into())
+    use crate::routes::split;
+    (split::watched(plan) && (!plan.reads_split() || split::any_asks(plan)))
+        .then(|| "routeSplitRevision".into())
 }
 
 /// A leaf updates without its row, so the row leaves its slot out. Put back the slots that

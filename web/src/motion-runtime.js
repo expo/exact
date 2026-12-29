@@ -455,6 +455,7 @@ export async function engine({
   };
   /*haptic{*/// How often a swipe that now stands at `x` crossed its knee, as `Paired` in the motion crate counts it.
   const crossings = (rule, x) => {
+    rule.position = x;
     const past = rule.sides.map(side => side * x - rule.knee);
     // 2 is past the knee and -2 short of it. 1 and -1 are the same for a drag that crossed
     // and has not gone `slack` on. A drag that began that near is at 0.
@@ -465,9 +466,10 @@ export async function engine({
     return rule.zones.filter((now, i) => now * before[i] < 0).length;
   };
   const vibrate = kind => globalThis.navigator?.vibrate?.(kind === 'commit' ? [12, 60, 12] : 12);
-  /*}else{*//*}haptic*//*}else{*//*}rules*/const gestureProgram = {
+  /*}else{*//*}haptic*//*}else{*//*}rules*/const programText = dsl => /*haptic{*/withoutCues(/*}else{*//*}haptic*/dsl/*knee{*/?.replace(CANCEL, '')/*}else{*//*}knee*/ ?? ''/*haptic{*/)/*}else{*//*}haptic*/;
+  const gestureProgram = {
     registerDsl(node, dsl) {
-      return w.m_gp_register_dsl?.(node, put(/*haptic{*/withoutCues(/*}else{*//*}haptic*/dsl/*knee{*/?.replace(CANCEL, '')/*}else{*//*}knee*/ ?? ''/*haptic{*/)/*}else{*//*}haptic*/)) ?? 0;
+      return w.m_gp_register_dsl?.(node, put(programText(dsl))) ?? 0;
     },
     registerSwipe(node, direction = 0, knee = 64, resistance = 0.2, committedTarget = null) {
       return w.m_gp_register_swipe?.(node, direction, knee, resistance, committedTarget != null ? 1 : 0, committedTarget ?? 0) ?? 0;
@@ -597,7 +599,9 @@ export async function engine({
           } else if (ev.type === 'commit') {
             if (canAct(targetEl)/*pinch{*/ || ev.wireKind === 78 && targetEl?.isConnected/*}else{*//*}pinch*/) {
               const v = ev.values;
-              if (ev.wireKind === 9) targetEl.$swipe?.();
+              /*retune{*//*knee{*/// A smaller knee can commit on release without another move.
+              if ((ev.wireKind === 9 || ev.wireKind === 10) && sample?.isTrusted && targetEl.$press?.pointer === sample.pointerId) takeClick(targetEl);
+              /*}else{*//*}knee*//*}else{*//*}retune*/if (ev.wireKind === 9) targetEl.$swipe?.();
               else if (ev.wireKind === 10) targetEl.$swipeleft?.();
               else if (ev.wireKind === 11 && Number.isFinite(v[0]) && Number.isFinite(v[1])) targetEl.$detentrelease?.(v[0], v[1]);
               else if (ev.wireKind === 12 && Number.isFinite(v[0]) && Number.isFinite(v[1])) targetEl.$heightrelease?.(v[0], v[1]);
@@ -658,8 +662,10 @@ export async function engine({
         if (phase === 0) {
           /*percent{*/for (const key of hitChainOf(el)) {
             const box = views.get(key), dsl = box?.$gestureDsl;
-            if (!dsl?.includes('%') || box.$held()) continue;
-            const sized = withKnee(dsl, box.offsetWidth);
+            if (!dsl || box.$held()) continue;
+            /*retune{*/box.$swipeWidth = box.offsetWidth;
+            /*}else{*//*}retune*/if (!dsl.includes('%')) continue;
+            const sized = withKnee(dsl, box.$swipeWidth ?? box.offsetWidth);
             if (sized === box.$sized) continue;
             gestureProgram.cancelNode(key);
             /*rules{*/const first = /*}else{*//*}rules*/gestureProgram.registerDsl(key, box.$sized = sized);/*rules{*/
@@ -731,7 +737,10 @@ export async function engine({
         /*}else{*//*}pinch*/if (contacts) stopTracking();
         /*surface{*/if (!handleBinding) el.$touchAction = el.$touchStyle = el.$live = undefined;
         /*}else{*//*}surface*/if (!handleBinding && el.style) el.style.touchAction = prevTouchAction;
-        if (cancelNodeOnDetach) gestureProgram.cancelNode(id);
+        if (cancelNodeOnDetach) {
+          const batch = gestureProgram.cancelNode(id);
+          /*retune{*/if (batch.status & 4) dispatchBatch(batch);/*}else{*//*}retune*/
+        }
         else if (programId) gestureProgram.remove(programId);
         const set = gpDetachers.get(id);
         if (set) { set.delete(detach); if (!set.size) gpDetachers.delete(id); }
@@ -818,16 +827,27 @@ export async function engine({
       el.$gestureDetach = detach;
       return detach;
     },
-    /*haptic{*/// Whether `dsl` changes only what the swipes of `el` play. A held one goes on.
-    retune(el, dsl) {
-      const kept = [...rules.get(viewId(el))?.values() ?? []];
-      const rest = dsl => dsl && withoutCues(dsl).replace(/\s*([(),;=])\s*/g, '$1').trim();
-      if (!kept.length || !dsl || rest(el.$gestureDsl) !== rest(dsl)) return false;
-      for (const {haptic} of rulesOf(dsl, 0).values()) kept.shift().haptic = haptic;
-      el.$gestureDsl = dsl;
+    /*retune{*/retune(el, dsl) {
+      if (!dsl || !el.$gestureDsl) return false;
+      const id = viewId(el);
+      const old = el.$sized ?? el.$gestureDsl;
+      const next = /*liveKnee{*/withKnee(dsl, el.$swipeWidth) || /*}else{*//*}liveKnee*/dsl;
+      if (!w.m_gp_retune(id, put(programText(old) + '\0' + programText(next)))) return false;
+      /*rules{*/const updated = rulesOf(next, 0).values();
+      for (const [pid, rule] of rules.get(id)) {
+        const value = updated.next().value;
+        /*knee{*/if (el.$live?.translate?.[0] === pid) el.$began = !value.takesPress;
+        /*}else{*//*}knee*//*haptic{*/if (rule.knee !== value.knee || rule.haptic !== value.haptic || String(rule.sides) !== String(value.sides)) {
+          rule.zones = null;
+          if (rule.position != null) crossings(value, rule.position);
+        }
+        /*}else{*//*}haptic*/Object.assign(rule, value);
+      }
+      /*}else{*//*}rules*//*liveKnee{*/el.$sized = next;
+      /*}else{*//*}liveKnee*/el.$gestureDsl = dsl;
       return true;
     },
-    /*}else{*//*}haptic*/swipe(el) {
+    /*}else{*//*}retune*/swipe(el) {
       if (el.$swiping) return;
       el.$swiping = true;
       const id = viewId(el);
@@ -1034,8 +1054,8 @@ export async function mountMotion(root, options = {}) {
     /*photo{*/const name = el.getAttribute('data-transformdragfor');
     if (name) { updatePhoto(el, name, key, record); return; }
     /*}else{*//*}photo*/
-    /*haptic{*/if (record && dsl !== record.dsl && key === record.key && mo.retune(el, dsl)) record.dsl = dsl;
-    /*}else{*//*}haptic*/if (record && (!dsl || key !== record.key /*photo{*/ || record.target /*}else{*//*}photo*/)) {
+    /*retune{*/if (record && dsl !== record.dsl && key === record.key && mo.retune(el, dsl)) record.dsl = dsl;
+    /*}else{*//*}retune*/if (record && (!dsl || key !== record.key /*photo{*/ || record.target /*}else{*//*}photo*/)) {
       retire(el);
       record = undefined;
     }
