@@ -193,7 +193,7 @@ fn a_macos_collection_app_binds_the_scroll_entries_of_its_own_view() {
                     header.contains(&format!("int32_t {own}(")),
                     swift.contains("final class MacScrollGeometry"),
                 ];
-                assert_eq!(found, [reads; 3], "{owner} {entry}");
+                assert_eq!(found, [selected.scroll; 3], "{owner} {entry} reads={reads}");
             }
         }
     }

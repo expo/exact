@@ -162,6 +162,50 @@ struct ListPlaceProbe {
       other.addSubview(column)
       bar.frame = CGRect(x: 333, y: 0, width: 69, height: tabs.view.bounds.height)
       bar.layoutIfNeeded()
+      // UIKit's first layout has the column, and no tab in it that a touch reaches.
+      other.isUserInteractionEnabled = false
+      func afterRetry(_ verify: @escaping @MainActor () -> Void) {
+        var done = false
+        DispatchQueue.main.async {
+          verify()
+          done = true
+        }
+        let limit = Date().addingTimeInterval(5)
+        while !done && Date() < limit {
+          RunLoop.main.run(mode: .default, before: limit)
+        }
+        check(done, "the main queue did not drain")
+      }
+
+      tabs.view.addSubview(other)
+      session.frames[20] = CGRect(x: 0, y: root.bounds.height - 85, width: 402, height: 0)
+      session.layoutTabBarHost()
+      tabs.view.layoutIfNeeded()
+      afterRetry {
+        check(column.frame == other.bounds, "the bar resized a view beside the page")
+      }
+      barParent.addSubview(other)
+      let second = UIView(frame: other.bounds)
+      other.addSubview(second)
+      session.frames[20] = CGRect(x: 0, y: root.bounds.height - 80, width: 402, height: 0)
+      session.layoutTabBarHost()
+      tabs.view.layoutIfNeeded()
+      afterRetry {
+        check(
+          column.frame == other.bounds && second.frame == other.bounds,
+          "the bar resized one of two possible columns")
+      }
+      second.removeFromSuperview()
+      for gap: CGFloat in [70, 0] {
+        session.frames[20] = CGRect(x: 0, y: root.bounds.height - gap, width: 402, height: 0)
+        session.layoutTabBarHost()
+        tabs.view.layoutIfNeeded()
+        check(
+          column.frame.height == root.bounds.height - gap,
+          "the first layout leaves an empty column under the list")
+      }
+      other.removeFromSuperview()
+      other.isUserInteractionEnabled = true
       // Queue the buttons just before the retry. Read the result just after it, before a
       // later UIKit layout can place the column on its own.
       DispatchQueue.main.async {
@@ -179,12 +223,7 @@ struct ListPlaceProbe {
         tabs.view.layoutIfNeeded()
         var height: CGFloat?
         if other.superview == nil {
-          DispatchQueue.main.async { height = column.frame.height }
-          let limit = Date().addingTimeInterval(5)
-          while height == nil && Date() < limit {
-            RunLoop.main.run(mode: .default, before: limit)
-          }
-          check(height != nil, "the main queue did not drain")
+          afterRetry { height = column.frame.height }
         }
         check(
           (height ?? column.frame.height) == root.bounds.height - gap,

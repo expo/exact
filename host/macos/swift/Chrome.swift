@@ -13,7 +13,7 @@ final class MacToolbarHost: NSObject, NSToolbarDelegate, NSToolbarItemValidation
     let toolTip: String?
     let symbolName: String?
     let nodeId: UInt32
-    let enabled: Bool
+    var enabled: Bool
     let leading: Bool
     var flags: UInt32 = 0
     var searchFlags: UInt32 { flags & ~macHeaderDefaultFlag }
@@ -24,7 +24,7 @@ final class MacToolbarHost: NSObject, NSToolbarDelegate, NSToolbarItemValidation
   struct Action: Equatable {
     let route: UInt32
     let ordinal: UInt32
-    let item: ItemSpec
+    var item: ItemSpec
     var field = false
   }
 
@@ -365,7 +365,8 @@ final class MacWindowRegistry: NSObject, NSWindowDelegate {
   @MainActor func openAuxiliaryWindow(
     planData: Data, url: String, title: String, size: NSSize, targetId: String? = nil,
     reuse: Bool, epoch: UInt64, present: Bool = true,
-    placement: Placement = .automatic, source: NSWindow? = nil
+    placement: Placement = .automatic, source: NSWindow? = nil,
+    prepare: (NSWindow) -> Void = { _ in }
   ) -> ExactWindow {
     let named = macosHasNamedWindows && targetId?.hasPrefix("exact:window:") == true
     let settings = targetId == "exact:window:settings"
@@ -426,6 +427,7 @@ final class MacWindowRegistry: NSObject, NSWindowDelegate {
       win.appearance = ap
       view.appearance = ap
     }
+    prepare(win)
     placeMacPage(win, view)
     win.sessionView = view
     win.initialFirstResponder = view

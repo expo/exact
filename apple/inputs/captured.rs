@@ -613,6 +613,12 @@ macro_rules! host {
             exact_apple_session::window_entries!($prefix, E);
             #[cfg(exact_native)]
             exact_apple_session::viewport_entries!($prefix, E);
+            #[cfg(all(exact_host_appkit, not(exact_native)))]
+            exact_apple_session::scroll_geometry_entries!(
+                Session<E>,
+                export_name = concat!($prefix, "next_scroll_sample"),
+                export_name = concat!($prefix, "update_scroll_geometry")
+            );
             $(enable!($extra, $prefix $(, $flag)?);)*
             #[cfg(not(exact_apple_canvas))]
             exact_apple_session::input_constructors!(@archive $prefix, create, registry = not(exact_core_product);

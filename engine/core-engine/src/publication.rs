@@ -118,47 +118,6 @@ pub(super) struct Sites<const SELECT: u32> {
 }
 
 impl<const SELECT: u32> Sites<SELECT> {
-    pub(super) fn stacking_inputs(
-        &self,
-        core: &exact_core_plan::paint::Reader<'_>,
-        row: &TextNode,
-        kind: Kind,
-        site: Site,
-    ) -> crate::stacking::Inputs {
-        let button = SELECT & exact_core_plan::CARRIED != 0
-            && kind == Kind::Button
-            && site.node_type == NodeType::Control as u8
-            && crate::carried::button_policy(&row.properties);
-        #[cfg(not(exact_fixed_boxes))]
-        let fixed = Default::default();
-        #[cfg(exact_fixed_boxes)]
-        let fixed = match self.fixed {
-            true => crate::stacking::fixed(&self.plan, row, site),
-            false => Default::default(),
-        };
-        crate::stacking::read(core, row, site, button, fixed)
-    }
-
-    fn keep_paint_order(&self, node: u32, held: &exact_scene::Sides, new: &mut exact_scene::Sides) {
-        if const { SELECT & exact_core_plan::PAINT_ORDER != 0 } && self.stacking {
-            let key = u64::from(node);
-            if let Some(row) = held.stacking.get(&key) {
-                new.stacking.insert(key, row.clone());
-            }
-        }
-    }
-
-    /// One node's item and side rows.
-    fn row(
-        &self,
-        core: &exact_core_plan::paint::Reader<'_>,
-        host: HostRow,
-        sides: &mut exact_scene::Sides,
-    ) -> Result<Item, String> {
-        let site_pair = self.site(core, host.row.id).ok_or("missing mounted site")?;
-        self.row_with_site(core, host, site_pair, sides)
-    }
-
     fn row_with_site(
         &self,
         core: &exact_core_plan::paint::Reader<'_>,
@@ -296,6 +255,37 @@ impl<const SELECT: u32> Sites<SELECT> {
         let accented = self.accent(core, row, paint.as_mut());
         #[cfg(exact_accent_roles)]
         let row = accented.as_ref().map_or(row, accents::Accented::row);
+        // Style expressions can be shared by a drawing and a label. Only drawings carry role ink.
+        #[cfg(exact_host_appkit)]
+        let paired_text = row
+            .layout
+            .filter(|l| l.text.role_ink() && !matches!(kind, Kind::Svg | Kind::SvgPart))
+            .map(|mut l| {
+                let mut row = row.clone();
+                [l.color, l.dark] = crate::border::apple_pair(l.color as u8);
+                l.text = l.text.with_pair();
+                row.layout = Some(l);
+                row
+            });
+        #[cfg(exact_host_appkit)]
+        let row = paired_text.as_ref().unwrap_or(row);
+        #[cfg(exact_host_appkit)]
+        if let Some(paint) = paint.as_mut().filter(|p| p.roles[0] != 0) {
+            let run = kind == Kind::Text
+                && row
+                    .layout
+                    .and_then(|l| l.parent)
+                    .and_then(|id| self.site(core, id))
+                    .is_some_and(|(parent, _)| parent == Kind::Text);
+            if cfg!(feature = "uniform")
+                || kind == Kind::Scroll
+                || run
+                || helpers::header_flags::<SELECT>(&self.plan, site, row) != 0
+            {
+                paint.background = crate::border::apple_pair(paint.roles[0]);
+                paint.roles[0] = 0;
+            }
+        }
         #[cfg(exact_native)]
         {
             let linked = self.native.copied();
@@ -344,6 +334,26 @@ impl<const SELECT: u32> Sites<SELECT> {
                         sides,
                     );
                 }
+            }
+            #[cfg(any(exact_host_appkit, not(exact_core_product)))]
+            if kind == Kind::Scroll
+                && carried_ref
+                    .and_then(|set| carried::column_text(set, PropId::ScrollerStyle))
+                    .is_some_and(|value| value.with_str(|s| s == "overlay"))
+            {
+                use exact_scene::{ScrollPolicy, Side};
+                let (policy, _) = ScrollPolicy::of_mut(sides)
+                    .entry(node.into())
+                    .or_insert_with(|| {
+                        (
+                            ScrollPolicy {
+                                node,
+                                ..Default::default()
+                            },
+                            String::new(),
+                        )
+                    });
+                policy.indicators |= 4;
             }
             let insets = extended.and_then(|e| e.content_insets());
             let ignores = extended.is_some_and(|e| e.ignores_bottom());

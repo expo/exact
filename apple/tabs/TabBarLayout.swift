@@ -69,35 +69,23 @@ final class PageTabController: UITabBarController {
     if let column, column.frame.height != bottom { column.frame.size.height = bottom }
   }
 
-  /// UIKit draws the vertical capsule beside UITabBar. Follow a tab up to its full-size
-  /// host. Leave the layout alone if that would resize the bar itself or the page.
+  /// UIKit draws the vertical capsule in a full-size view beside the bar, which is there before
+  /// any tab has a place in it. Leave the layout alone unless exactly one view can be that host.
   @available(iOS 27.0, *)
   func columnHost() -> UIView? {
     guard let page = selectedViewController?.viewIfLoaded else { return nil }
-    // Tabs under More have no frame in the capsule.
-    for tab in tabs.reversed() {
-      guard let rect = tab.frame(in: view), !rect.isEmpty,
-        let hit = view.hitTest(CGPoint(x: rect.midX, y: rect.midY), with: nil)
-      else { continue }
-      if let host = columnHost(from: hit, beside: page) { return host }
-    }
-    return nil
-  }
-
-  private func columnHost(from button: UIView, beside page: UIView) -> UIView? {
-    var hit = button
-    while let parent = hit.superview, !tabBar.isDescendant(of: parent),
-      !page.isDescendant(of: parent)
-    {
-      if let outer = parent.superview, tabBar.isDescendant(of: outer),
-        !page.isDescendant(of: outer), hit.frame == parent.bounds,
-        parent.bounds.size == view.bounds.size
+    var hosts: [UIView] = []
+    var at: UIView = tabBar
+    while at !== view, let outer = at.superview, !page.isDescendant(of: outer) {
+      for parent in outer.subviews
+      where parent !== at && !parent.isHidden && !page.isDescendant(of: parent)
+        && parent.bounds.size == view.bounds.size
       {
-        return hit
+        hosts += parent.subviews.filter { !$0.isHidden && $0.frame == parent.bounds }
       }
-      hit = parent
+      at = outer
     }
-    return nil
+    return hosts.count == 1 ? hosts[0] : nil
   }
 }
 

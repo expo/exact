@@ -174,7 +174,9 @@ pub(crate) const APPKIT_LITERAL_COLOURS: Links = Links {
     styles: Some(&StyleUnit {
         metric: Some(style::appkit_metric),
         parse: style::appkit_literal,
-        paint: Some(&const { paired(loader_paint::<BOUND_ROWS, true>()) }),
+        paint: Some(
+            &const { loader_paint::<BOUND_ROWS, true>().with_accent_roles(style::appkit_pair) },
+        ),
         ..DYNAMIC_STYLES
     }),
     ..DYNAMIC_LITERAL_COLOURS

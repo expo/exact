@@ -15,6 +15,7 @@ mod resolve;
 mod slots;
 mod state;
 mod tree;
+pub(crate) use tree::PageWalk;
 mod undo;
 pub use overflow::SAFE_ALIGNMENT;
 pub use resolve::*;

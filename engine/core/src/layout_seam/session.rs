@@ -870,6 +870,21 @@ impl Turn<'_> {
             Ok(())
         })
     }
+    #[cfg(target_os = "macos")]
+    pub fn set_scroll_gutters(&mut self, id: SlotId, gutters: [u8; 2]) -> Result<(), CoreFault> {
+        self.stage(|s| {
+            let driver = s
+                .layout_links
+                .driver
+                .as_mut()
+                .ok_or(CoreFault::InvalidPlan)?;
+            driver.set_scroll_gutters(id, gutters)?;
+            s.layout.clear_mount_memo();
+            s.layout.needs_flush = true;
+            Ok(())
+        })
+    }
+
     /// The source stays available for bindings when a label switches markup.
     pub fn set_markdown(&mut self, id: SlotId, enabled: bool) -> Result<(), CoreFault> {
         #[cfg(exact_markdown_runs)]

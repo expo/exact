@@ -14,6 +14,14 @@ impl SwiftHooks {
         self.press_caps = reads("MouseEvent", caps);
     }
 
+    pub(in crate::build) fn checks_script(&self) -> bool {
+        match self.delivery {
+            DeliveryHooks::None => false,
+            DeliveryHooks::Account { script } => script,
+            DeliveryHooks::View | DeliveryHooks::Origin => self.ibex_carrier,
+        }
+    }
+
     pub(super) fn emit_host_hooks(&self, out: &mut String) {
         gesture_hooks::emit_host_hooks(out, self);
         if self.press_detail {
@@ -342,9 +350,11 @@ func withTabHints(_ host: SessionView, _ scene: Snapshot, _ update: ((UInt32) ->
         swift_sources! { out;
             delivery_view && !self.canvas && !self.resident && !self.worker_engine =>
                 [include_str!("../../../delivery/swift/SessionCheck.swift")];
+            self.checks_script() =>
+                [include_str!("../../../delivery/swift/ScriptCheck.swift")];
             self.delivery != DeliveryHooks::None && !shared_delivery => [DELIVERY_HOOKS];
             self.delivery == DeliveryHooks::Origin => [ORIGIN_DELIVERY_HOOKS];
-            self.delivery == DeliveryHooks::Account => [account_delivery_hooks()];
+            matches!(self.delivery, DeliveryHooks::Account { .. }) => [account_delivery_hooks()];
             self.delivery != DeliveryHooks::None && self.vectors => [PLAN_FILE_HOOKS];
         }
         if let Some(hooks) = &self.auth {
@@ -396,7 +406,7 @@ func withTabHints(_ host: SessionView, _ scene: Snapshot, _ update: ((UInt32) ->
                 out.push_str("  func prepareIbexCarrier() -> AnyObject? { WindowDelivery.current()?.makeCarrier() }\n");
             } else if self.delivery != DeliveryHooks::None {
                 let plan_name = match self.delivery {
-                    DeliveryHooks::Origin | DeliveryHooks::Account => "origin.plan",
+                    DeliveryHooks::Origin | DeliveryHooks::Account { .. } => "origin.plan",
                     DeliveryHooks::View | DeliveryHooks::None => "hello.plan",
                 };
                 let _ = writeln!(

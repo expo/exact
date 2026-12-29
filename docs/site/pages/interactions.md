@@ -1010,6 +1010,10 @@ component Chapters:
 - On iOS, the vertical offset of a `scroll` goes below 0 while the content bounces at the top and past the end while it bounces at the bottom. For a value that must stay in range, such as a progress bar, clamp it: `max(0, min(y, e.scrollHeight - e.clientHeight))`, where `e` is the action's [`ScrollEvent`](contract-grammar.md#scrolling-and-layout).
 - There is no `scrollTo`.
 
+On macOS, scrollbars follow the system setting. A legacy scrollbar takes space away from the rows. To keep the full width of a compact pane, write `scroll height=300 -exact-scroller-style="overlay"`. Omit the attribute or set it to `"system"` to follow the system again.
+
+To test either layout, launch the development app’s executable with `--exact-scroller-style legacy` or `--exact-scroller-style overlay`. Use `--exact-scroller-style system` to test the system preference even on a view that requests overlays. The argument applies to every window, including views mounted later. Taking a snapshot keeps the same style.
+
 On iOS, a right safe area can put the vertical scroll indicator over the last column of data. To draw it at the window edge, set `viewport-fit="cover"` on the root. Put `padding-right="env(safe-area-inset-right)"` and `overflow-x="hidden"` on the `scroll` itself. The padding narrows the rows while the scroll view, its document and its touch area span the window.
 
 With `screen` from [`exactViewport()`](styles.md), set `-exact-scroll-indicator-adjustment=(screen.safeAreaRight > 0 ? "none" : "auto")` on that scroller. This restores automatic adjustment when the right inset disappears. While adjustment is off, supply any clearance you need for both tracks with `-exact-scroll-vertical-indicator-insets` and `-exact-scroll-horizontal-indicator-insets`.
@@ -1305,7 +1309,7 @@ On iOS, macOS and Android it also works on a vertical `scroll`, where it shows m
 
 ### Zoom a photo
 
-On the web and Android, set `-exact-max-zoom` on a `scroll` to let people zoom its child. The number is the most that the child grows, so this photo zooms up to four times its size:
+On the web, Android, iOS and macOS, set `-exact-max-zoom` on a `scroll` to let people zoom its child. The number is the most that the child grows, so this photo zooms up to four times its size:
 
 ```contract
 component App:
@@ -1315,16 +1319,16 @@ component App:
       image photo width="100%" height="100%" object-fit="contain" alt="A lake between hills"
 ```
 
-- A pinch zooms around the fingers. A double tap zooms to the point under the finger, and a second one returns to the full photo. With Reduce Motion the double tap changes the size at once. In a browser, Control with the wheel and a pinch on a trackpad zoom too.
+- A pinch zooms around the fingers. A double tap doubles the size around the tapped point, up to the limit. Another double tap returns to full view. With Reduce Motion the double tap changes the size at once. On macOS you can also double-click to zoom and drag the enlarged photo. In a browser, Control with the wheel and a pinch on a trackpad zoom too.
 - The `scroll` moves over the enlarged photo. While the photo is smaller than the `scroll`, it stays in the middle.
 - In a [row of pages](#rest-on-a-card-or-a-page), a swipe turns the page. On an enlarged photo, a swipe moves the photo first, and a swipe that begins at its edge turns the page.
 - Put one element in the `scroll`. To zoom a photo together with its caption, put both in a `column`. The `scroll` moves and scales that element, so give it no `transform`, `translate`, `rotate`, `scale` or `gesture`.
 - A new image source starts again at the full size.
 - Two taps on a button, a link or a field inside press it and do not zoom. To turn the double tap off everywhere, set `touch-action="manipulation"` on the `scroll`.
-- TalkBack offers "Zoom in" and "Zoom out" as actions of the photo.
+- TalkBack offers "Zoom in" and "Zoom out" as actions of the photo. On iOS 17 and later, VoiceOver can zoom the `scroll` in and out.
 - On Android a `scroll` action receives positions within the size before the zoom.
 
-`exact check` refuses `-exact-max-zoom` for iOS, macOS, Linux and Windows. On iOS, use [`gesture="photo-transform(...)"`](motion.md#gestures). On the others, let a button give the photo a larger `width` and `height`.
+`exact check` refuses `-exact-max-zoom` for Linux and Windows. On those hosts, let a button give the photo a larger `width` and `height`.
 
 ### Open a sideways scroll at its end
 
@@ -2016,7 +2020,7 @@ On Linux, an app with drags needs [presenters with the `transfers` feature](plat
 
 On Linux the drop target needs a source in the same app. Give both the same literal type, such as `dataTransfer=DataTransfer(text="Peak", type="x-exact/card", data="item-41")` on the link and `dropAccept="x-exact/card"` on the target.
 
-The `text` is public: any app can take it. On Linux, leave it out to keep the item inside the app. Such an item can also move. This app moves a card between two decks:
+The `text` is public: any app can take it. On iOS, iPadOS, macOS and Linux, leave it out to keep the item in the session where the drag started. Such an item can also move. This app moves a card between two decks:
 
 ```contract
 component App:
