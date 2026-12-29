@@ -93,6 +93,5 @@
 # A shared element moves between two sliding pages, with a second transition for a push (+139 lines).
 # A client shell fades between two pages, with its script, its styles and the place of the window (+50 lines).
 # Long lists of scroll boxes test one key prefix before the selectors under it (+23 lines).
-# A router expression saves the departing entry at its write (+24 lines).
 # Changes land side by side, so the limit keeps room for about thirty lines.
-lines = 5938
+lines = 5914

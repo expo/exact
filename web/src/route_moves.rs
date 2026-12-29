@@ -1,5 +1,6 @@
 use crate::plan::Plan;
-use exact_plan::{bytecode::Instruction, Opcode, Stdlib};
+use exact_plan::bytecode::{instructions, Instruction};
+use exact_plan::{Opcode, Stdlib};
 
 fn shortens(f: Stdlib) -> bool {
     use Stdlib::{Back, Go, Open, Reset, Select};
@@ -37,22 +38,18 @@ pub(crate) fn declared<'a>(plan: &'a Plan) -> &'a Operations {
         let mut ops = Operations::default();
         let router = plan.router.map(|id| u64::from(id.0));
         plan.each_code(&mut |code| {
-            let instructions = exact_plan::bytecode::instructions(plan.code(code))
-                .flatten()
-                .collect::<Vec<_>>();
-            let stores =
-                |op: &Instruction| op.op == Opcode::StoreSlot && Some(op.args[0]) == router;
-            // The arms of a conditional value jump to the instruction that uses it.
-            let written = |i: usize| {
-                let mut next = instructions.get(i + 1)?;
+            let body: Vec<_> = instructions(plan.code(code)).flatten().collect();
+            let stores = |i: &Instruction| i.op == Opcode::StoreSlot && Some(i.args[0]) == router;
+            // Both arms of a conditional can jump to the same router write.
+            let written = |at: usize| {
+                let mut rest = body[at + 1..].iter();
+                let mut next = rest.next()?;
                 while next.op == Opcode::Jump {
-                    next = instructions
-                        .iter()
-                        .find(|op| op.pc as u64 == next.args[0])?;
+                    next = rest.find(|op| op.pc as u64 == next.args[0])?;
                 }
                 stores(next).then_some(())
             };
-            let calls = instructions.iter().enumerate();
+            let calls = body.iter().enumerate();
             for (i, op) in calls.filter(|(_, op)| op.op == Opcode::Call) {
                 let Some(f) = Stdlib::from_wire(op.args[0] as u8) else {
                     continue;
@@ -64,11 +61,10 @@ pub(crate) fn declared<'a>(plan: &'a Plan) -> &'a Operations {
                 ops.reset |= f == Stdlib::Reset;
                 ops.shorten |= shortens(f);
             }
-            if let Some(router) = router.filter(|_| instructions.iter().any(stores)) {
+            if let Some(router) = router.filter(|_| body.iter().any(stores)) {
                 ops.store = true;
-                ops.shorten |=
-                    !ops.shorten && stores_live(plan, &instructions, router, false).is_none();
-                ops.saved |= !ops.saved && stores_live(plan, &instructions, router, true).is_none();
+                ops.shorten |= !ops.shorten && stores_live(plan, &body, router, false).is_none();
+                ops.saved |= !ops.saved && stores_live(plan, &body, router, true).is_none();
             }
         });
         ops.capture_on_write = !plan.facts.tx_split && (ops.capture_on_write || ops.saved);
@@ -104,17 +100,7 @@ pub(crate) fn operations(plan: &Plan) -> Operations {
 enum RouterOperand {
     Other,
     Live,
-    LiveMove,
-}
-
-fn merge_router_operands(values: &mut [RouterOperand], other: &[RouterOperand]) -> Option<()> {
-    (values.len() == other.len()).then_some(())?;
-    for (value, other) in values.iter_mut().zip(other) {
-        if value != other {
-            *value = RouterOperand::Other;
-        }
-    }
-    Some(())
+    Direct,
 }
 
 // Track only the origin of the router argument and statically join alternatives.
@@ -127,7 +113,17 @@ pub(super) fn stores_live(
 ) -> Option<()> {
     use RouterOperand::*;
     use exact_plan::Opcode as O;
-    let join = |values: &mut Vec<_>, incoming: Vec<_>| merge_router_operands(values, &incoming);
+    // One arm can keep the live router while the other moves it.
+    let direct = |value| value == Direct || allow_shrinking && value == Live;
+    let join = |values: &mut Vec<RouterOperand>, incoming: Vec<RouterOperand>| {
+        (values.len() == incoming.len()).then_some(())?;
+        for (value, other) in values.iter_mut().zip(incoming) {
+            if *value != other {
+                *value = if direct(*value) && direct(other) { Direct } else { Other };
+            }
+        }
+        Some(())
+    };
     super::forward(code.iter().copied().map(Some), join, |values, inst| {
         let id = inst.args[0];
         let (pop, produces) = plan.stack_effect(inst)?;
@@ -135,21 +131,15 @@ pub(super) fn stores_live(
         let push = match inst.op {
             O::Call => {
                 let f = Stdlib::from_wire(id as u8)?;
-                let direct = values.get(first) == Some(&Live)
+                let moves_live = values.get(first) == Some(&Live)
                     && moves_router(f)
                     && (allow_shrinking || !shortens(f));
-                Some(if direct { LiveMove } else { Other })
+                Some(if moves_live { Direct } else { Other })
             }
             O::LoadSlot if id == router => Some(Live),
+            O::StoreSlot if id == router && !direct(*values.last()?) => return None,
             _ => produces.then_some(Other),
         };
-        if inst.op == O::StoreSlot
-            && id == router
-            && values.last() != Some(&LiveMove)
-            && !(allow_shrinking && values.last() == Some(&Live))
-        {
-            return None;
-        }
         values.truncate(first);
         values.extend(push);
         if statement(inst.op) {

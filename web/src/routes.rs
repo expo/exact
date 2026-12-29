@@ -800,46 +800,28 @@ pub(crate) fn call(
 ) -> Result<String, String> {
     use exact_plan::Stdlib::*;
     let arg = |i: usize| args.get(i).map(AsRef::as_ref).ok_or("route argument");
-    let step = choose(declared(plan).capture_on_write, "routeNext", "routeMove");
+    let first = arg(0)?;
+    let step = || choose(declared(plan).capture_on_write, "routeNext", "routeMove");
     Ok(match f {
         EncodeRouteSegment => {
             plan.facts.route_encode.set(true);
-            format!("((v)=>{{if(!v||v==='.'||v==='..'||/[\\/\\\\\\0]/.test(v))throw Error('PathParameter: Use a path segment without separators or NUL');return urlEncode(v)}})({})",arg(0)?)
+            format!("((v)=>{{if(!v||v==='.'||v==='..'||/[\\/\\\\\\0]/.test(v))throw Error('PathParameter: Use a path segment without separators or NUL');return urlEncode(v)}})({first})")
         }
-        Select => {
-            let name = arg(1)?;
-            let nav = arg(0)?;
-            format!("{step}('select',{nav},{name})")
-        }
-        Back => format!("{step}('back',{},'')", arg(0)?),
-        Stack => format!("{}.stack", arg(0)?),
-        Depth | Top => {
-            let router = arg(0)?;
-            match f {
-                Depth if !plan.facts.development && !stateful(plan) => "visitCount".into(),
-                Depth => format!("{router}.stack.length"),
-                _ if router == "nav" => "routeTop()".into(),
-                _ => format!("{router}.stack.at(-1)"),
-            }
-        }
+        Select => format!("{}('select',{first},{})", step(), arg(1)?),
+        Back => format!("{}('back',{first},'')", step()),
+        Stack => format!("{first}.stack"),
+        Depth if !plan.facts.development && !stateful(plan) => "visitCount".into(),
+        Depth => format!("{first}.stack.length"),
+        Top if first == "nav" => "routeTop()".into(),
+        Top => format!("{first}.stack.at(-1)"),
         SearchParam => {
-            let name = arg(1)?;
-            let entry = arg(0)?;
+            let (entry, name) = (first, arg(1)?);
             query_param(entry, name)
         }
         Push | Replace | Go | Open | Reset => {
-            let url = arg(1)?;
-            let nav = arg(0)?;
-            let verb = match f {
-                Push => "push",
-                Replace => "replace",
-                Go => "go",
-                Reset => "reset",
-                _ => "open",
-            };
-            format!(r#"{step}("{verb}", {nav}, {url})"#)
+            format!(r#"{}("{}", {first}, {})"#, step(), f.name(), arg(1)?)
         }
-        Fragment => format!("{}[5]", arg(0)?),
+        Fragment => format!("{first}[5]"),
         _ => return Err(format!("route {f:?} standard function")),
     })
 }
