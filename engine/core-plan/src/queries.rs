@@ -389,8 +389,9 @@ pub fn shares_streams(plan: &Plan) -> bool {
 
 /// Whether an app declares or commands short sounds (LLP 1096).
 pub fn sounds_required(plan: &Plan) -> bool {
+    let sound = |name: &str| exact_plan::SOUND_COMMANDS.contains(&name);
     !plan.sounds.is_empty()
-        || any_command(plan, |name, _| exact_plan::SOUND_COMMANDS.contains(&name))
+        || possible_name(plan, sound) && any_command(plan, |name, _| sound(name))
 }
 
 /// Select the native feedback carrier only when a native host can run a `haptic(kind)` call.

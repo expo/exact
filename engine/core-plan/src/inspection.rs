@@ -270,6 +270,9 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
         if !cfg!(exact_transitions) && needs_transitions(|k| key == k) {
             emit("transitions.unlinked");
         }
+        if !cfg!(exact_out_of_flow) && out_of_flow_binding(&b) {
+            emit("layout.position.unlinked");
+        }
         // A product for one app draws what its build has admitted.
         #[cfg(not(exact_core_no_std))]
         if styled && native && crate::fixed_position(p, &b) {
@@ -493,6 +496,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                                 || chosen_transition
                                 || b.is_style(StyleId::Cursor)
                                 || b.is_style(StyleId::FontSmoothing)
+                                || (links.carries_visibility() && visibility::declaration(&b))
                                 || theme::contextual(links)
                                 || (SELECT & COMPONENTS != 0 && !p.component_defs.is_empty())))
                         && !(matches!(rule, Lower::ControlType) && theme::contextual(links))
@@ -1397,6 +1401,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
             }
             if SELECT & links.property_mask & HIDDEN_TEXT != 0
                 && visibility::declaration(&b)
+                && !links.carries_visibility()
                 && !hidden_content(node_id)
             {
                 mark(

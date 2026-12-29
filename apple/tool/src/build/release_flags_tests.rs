@@ -223,6 +223,7 @@ component App:
         "<plist/>",
         Some((entitlements, &Default::default(), false)),
         &hooks,
+        None,
     )
     .unwrap();
     let dyld = run(

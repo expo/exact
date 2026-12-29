@@ -69,6 +69,9 @@ impl Running {
             Asked::Input(verb) => format!(
                 "`{verb}` needs permission, because a person uses the app that `exact dev {name}` opened. They press a in that terminal, or start it with --agent-input."
             ),
+            Asked::Other(verb) if name == "macos" => format!(
+                "`{verb}` cannot run in the shared Mac app. Use `exact close macos` to stop sharing and leave the app open."
+            ),
             Asked::Other(verb) => format!(
                 "`{verb}` does not run here, because a person owns the app that `exact dev {name}` opened. For a copy of your own, run `exact close {name}`, then `exact open {name} /`."
             ),
@@ -109,6 +112,19 @@ impl Running {
         self.held.insert(name, held);
         self.sent += 1;
         Ok(())
+    }
+
+    pub fn needs_host(&self, op: &Op) -> bool {
+        matches!(
+            op,
+            Op::Show(_)
+                | Op::PublishedSite(_)
+                | Op::Outstanding
+                | Op::Selection { host: None, .. }
+                | Op::Sync(exact_engine_api::Question::Find { .. })
+        ) && ["ios", "macos"]
+            .iter()
+            .all(|name| self.held.get(*name).is_some_and(|h| h.attached.is_some()))
     }
 
     /// The process that opened these apps has gone.

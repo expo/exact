@@ -695,3 +695,169 @@ fn only_inexpensive_mac_scans_use_the_terminal_tick() {
     );
     assert_eq!(poll_interval(false, Duration::ZERO).as_millis(), 300);
 }
+
+#[test]
+fn ios_app_code_check_and_build_plans_admit_valid_apps_and_refuse_unsupported_ones() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let write = |name: &str, text: &str| fs::write(root.join(name), text).unwrap();
+    let run = |args: &[&str]| {
+        let argv: Vec<String> = args.iter().map(|s| (*s).to_owned()).collect();
+        crate::run(&argv, root)
+    };
+    let messages = |env: &exact_op::Envelope| {
+        env.findings
+            .iter()
+            .map(exact_diag::render)
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+
+    let base_manifest = r#"{"app":{"id":"dev.exact.notes","name":"Notes"},"grants":["net.fetch http://127.0.0.1:9"]}"#;
+    let contract = "component App:\n  resource greeting = greeting() as shape string\n  view:\n    text greeting\n";
+    let rust = "use exact_app::{Answering, App, Table, Value};\nuse std::rc::Rc;\nstruct Notes;\nexact_app::export!(Notes: greeting);\nimpl App for Notes {\n  fn open(_: bool) -> Self { Notes }\n  fn call(self: Rc<Self>, _: &str, _: Vec<Value>, _: Vec<Table>) -> Answering { Box::pin(async { Ok(Value::Text(\"hi\".into())) }) }\n}\n";
+    write("app.json", base_manifest);
+    write("app.contract", contract);
+    write("app.rs", rust);
+
+    for args in [
+        &["check", "ios"][..],
+        &["build", "ios", "--sdk", "simulator", "--plan"][..],
+        &["build", "ios", "--sdk", "device", "--unsigned", "--plan"][..],
+        &[
+            "build",
+            "ios",
+            "--sdk",
+            "device",
+            "--unsigned",
+            "--release",
+            "--plan",
+        ][..],
+    ] {
+        let env = run(args);
+        assert_eq!(env.verdict, Verdict::Pass, "{args:?}: {}", messages(&env));
+    }
+
+    // Refused: host pack, non-direct profile, signed device build.
+    for (args, expected) in [
+        (
+            &["check", "ios", "--host-pack", "pack"][..],
+            exact_apple_tool::build::app_code::IOS_STANDALONE,
+        ),
+        (
+            &["build", "ios", "--host-pack", "pack", "--plan"][..],
+            exact_apple_tool::build::app_code::IOS_STANDALONE,
+        ),
+        (
+            &[
+                "build",
+                "ios",
+                "--profile",
+                "app-store",
+                "--release",
+                "--plan",
+            ][..],
+            exact_apple_tool::build::app_code::IOS_STANDALONE,
+        ),
+        (
+            &["build", "ios", "--sdk", "device", "--plan"][..],
+            "exact build ios --sdk device --unsigned",
+        ),
+    ] {
+        let env = run(args);
+        assert_ne!(env.verdict, Verdict::Pass, "{args:?}");
+        assert!(
+            messages(&env).contains(expected),
+            "{args:?}: {}",
+            messages(&env)
+        );
+    }
+
+    // Refused: delivery.json.
+    write("delivery.json", "{}");
+    for args in [
+        &["check", "ios"][..],
+        &["build", "ios", "--sdk", "simulator", "--plan"][..],
+    ] {
+        let env = run(args);
+        assert_ne!(env.verdict, Verdict::Pass, "{args:?}");
+        assert!(
+            messages(&env).contains(exact_apple_tool::build::app_code::NO_DELIVERY),
+            "{args:?}: {}",
+            messages(&env)
+        );
+    }
+    fs::remove_file(root.join("delivery.json")).unwrap();
+
+    // Refused: collections.
+    write(
+        "app.contract",
+        "type Note = { id: string, title: string }\ncollection notes: Note key id origin:\n  order (id)\ncomponent App:\n  view:\n    column:\n      list virtualized=true height=384 estimated-item-height=48:\n        for n in notes:\n          row height=48:\n            text n.title\n",
+    );
+    for args in [
+        &["check", "ios"][..],
+        &["build", "ios", "--sdk", "simulator", "--plan"][..],
+    ] {
+        let env = run(args);
+        assert_ne!(env.verdict, Verdict::Pass, "{args:?}");
+        assert!(
+            messages(&env).contains(exact_apple_tool::build::app_code::NO_COLLECTIONS),
+            "{args:?}: {}",
+            messages(&env)
+        );
+    }
+    write("app.contract", contract);
+
+    // Refused: rust.module.package, dataActor, background_tasks.
+    write("app.ts", "export function greeting() { return 'ts'; }\n");
+    for (manifest, expected) in [
+        (
+            r#"{"app":{"id":"dev.exact.notes","name":"Notes"},"rust":{"module":{"package":"data"}}}"#,
+            exact_apple_tool::build::app_code::NO_QUERIES,
+        ),
+        (
+            r#"{"app":{"id":"dev.exact.notes","name":"Notes"},"dataActor":{"scope":"session-reset","sources":["greeting"]}}"#,
+            exact_apple_tool::build::app_code::NO_DATA_ACTOR,
+        ),
+        (
+            r#"{"app":{"id":"dev.exact.notes","name":"Notes"},"background_tasks":[{"id":"sync","kind":"refresh","handler":"greeting"}]}"#,
+            exact_apple_tool::build::app_code::NO_BACKGROUND_TASKS,
+        ),
+    ] {
+        write("app.json", manifest);
+        for args in [
+            &["check", "ios"][..],
+            &["build", "ios", "--sdk", "simulator", "--plan"][..],
+        ] {
+            let env = run(args);
+            assert_ne!(env.verdict, Verdict::Pass, "{args:?}");
+            assert!(
+                messages(&env).contains(expected),
+                "{args:?}: {}",
+                messages(&env)
+            );
+        }
+    }
+    fs::remove_file(root.join("app.ts")).unwrap();
+    write("app.json", base_manifest);
+
+    // Refused: missing source not covered by app.rs or app.ts.
+    write(
+        "app.contract",
+        "component App:\n  resource greeting = greeting() as shape string\n  resource other = other() as shape string\n  view:\n    column:\n      text greeting\n      text other\n",
+    );
+    let missing = run(&["check", "ios"]);
+    assert_ne!(missing.verdict, Verdict::Pass);
+    assert!(
+        messages(&missing).contains("other"),
+        "{}",
+        messages(&missing)
+    );
+
+    // Mixed app.rs + app.ts passes check when TypeScript tools are available.
+    if exact_js_ts_build::Tools::resolve().is_ok() {
+        write("app.ts", "export function other() { return 'ts'; }\n");
+        let mixed = run(&["check", "ios"]);
+        assert_eq!(mixed.verdict, Verdict::Pass, "{}", messages(&mixed));
+    }
+}

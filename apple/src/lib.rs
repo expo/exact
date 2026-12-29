@@ -852,42 +852,8 @@ pub unsafe extern "C" fn exact_session_take_clipboard(
     }
 }
 
-/// The session's committed wake result, which an Apple host reads after each take
-/// (LLP 1172.008.001 D2). `incarnation` and `revision` order deliveries, so the host can
-/// skip intermediate ones and drop stale or repeated ones.
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct WakeRecord {
-    pub incarnation: u64,
-    pub revision: u64,
-    pub held: bool,
-}
-
-#[cfg(all(any(exact_wakelock, test), not(exact_apple_canvas)))]
-impl WakeRecord {
-    pub fn read(engine: &CoreEngine) -> Self {
-        let state = engine.wakelock();
-        Self {
-            incarnation: state.incarnation,
-            revision: state.revision,
-            held: state.held,
-        }
-    }
-}
-
-/// # Safety
-/// The session is live and `out` is writable. Returns false, leaving `out` as it was,
-/// where the session has no engine.
-#[cfg(all(any(exact_wakelock, test), not(exact_apple_canvas)))]
-#[cfg_attr(not(feature = "captured-archive"), no_mangle)]
-pub unsafe extern "C" fn exact_session_wakelock(raw: *const Session, out: *mut WakeRecord) -> bool {
-    let (Some(loaded), Some(out)) = (raw.as_ref().and_then(|s| s.engine.as_ref()), out.as_mut())
-    else {
-        return false;
-    };
-    *out = WakeRecord::read(&loaded.engine);
-    true
-}
+mod window_requests;
+pub use window_requests::*;
 
 /// A scene supplies its allowed directions and actual interface orientation together.
 /// Zero is an unknown observation. All masks use the plan's orientation bit order.
@@ -1231,7 +1197,7 @@ fn take_facts<T>(
 }
 #[cfg(any(exact_activities, all(test, not(exact_core_product))))]
 mod activities;
-#[cfg(any(exact_page, all(test, not(exact_core_product))))]
+#[cfg(any(exact_page, exact_scene_capture, all(test, not(exact_core_product))))]
 mod page;
 #[cfg(all(
     target_vendor = "apple",

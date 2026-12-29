@@ -538,7 +538,7 @@ fn menu_nodes(
             && !has(id, Href)
             && !has(id, Commandfor)
             && !has(id, Command);
-        (link || row)
+        (link || row || crate::classify::list_menu(plan, &n))
             && !has(id, Popovertarget)
             && !has(id, Popover)
             && handles(&n, EventKind::Contextmenu)

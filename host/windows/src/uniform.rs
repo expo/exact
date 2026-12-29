@@ -270,6 +270,8 @@ impl Uniform {
             layers: &layers,
             links: &made.links,
             faded: &faded,
+            // The host has no states of `:hover` or `:active` to draw.
+            looks: &[],
         };
         let scheme = match palette.dark {
             true => uniform::Scheme::Dark,

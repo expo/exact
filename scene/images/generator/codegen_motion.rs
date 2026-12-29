@@ -194,6 +194,9 @@ pub mod anim_flag {{
     pub const HAS_EXIT: u32 = {anim_has_exit};
 }}
 
+/// Whether the scene can carry the EXKA payload.
+pub const KEYFRAME_WIRE: bool = cfg!(exact_keyframe_wire);
+
 pub const WIRE_MAGIC: [u8; 4] = [{m0}, {m1}, {m2}, {m3}];
 pub const WIRE_VERSION: u8 = {ver};
 pub const WIRE_HEADER_BYTES: usize = {header_bytes};

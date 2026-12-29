@@ -533,6 +533,41 @@ impl BodyFont {
     }
 }
 
+// Only UIKit section labels use these two slots below the system title face.
+const SECTION_HEADER: u16 = TITLE_FAMILY - 1;
+const SECTION_FOOTER: u16 = TITLE_FAMILY - 2;
+
+impl TextFace {
+    /// Only the host paragraph can reproduce the table's line breaks and baseline pitch.
+    #[inline]
+    pub fn is_section_label(self) -> bool {
+        cfg!(any(exact_grouped_labels, not(exact_core_product)))
+            && matches!(self.family, SECTION_HEADER | SECTION_FOOTER)
+    }
+}
+
+#[cfg(any(exact_grouped_labels, not(exact_core_product)))]
+impl ComputedStyle {
+    pub(super) fn finish_section_font(&mut self, kind: crate::layout_seam::LayoutKind) {
+        use crate::layout_seam::LayoutKind::{AbsentText, Text};
+        if !self.text.face.is_section_label() {
+            return;
+        }
+        if self.written(StylePropId::FONT_SIZE)
+            || self.written(StylePropId::WEIGHT)
+            || self.text.face.slant != 0
+            || self.text.face.numeric & 7 != 0
+            || self.text.start.leading_kind != LeadingKind::Fallback
+        {
+            self.text.face.family = 0;
+        } else if self.text.face.family == SECTION_FOOTER && matches!(kind, Text | AbsentText) {
+            // A child that changes its size inherits the footer's pitch ratio.
+            // Only the label using the preferred footnote takes its natural first line.
+            self.text.start.leading = 0;
+        }
+    }
+}
+
 /// Start a style from a named style: its size is the style's row read at the body, kept
 /// in binary32; its weight and leading are the column's, where the box declares none.
 fn start(style: &mut ComputedStyle, named: Start) -> Result<(), CoreFault> {
@@ -564,6 +599,21 @@ fn start(style: &mut ComputedStyle, named: Start) -> Result<(), CoreFault> {
         style.system_line = SystemLine((ratio * size.min(cap)).to_bits());
     }
     style.inherits &= !2;
+    #[cfg(any(exact_grouped_labels, not(exact_core_product)))]
+    if index == IOS_COLUMN && !style.written(StylePropId::FONT_SIZE) {
+        // A grouped heading already has its weight. An authored headline still
+        // takes the named style's usual line height.
+        match NAMES[usize::from(id)].0 {
+            "headline" => {
+                if style.text.face.family == 0 {
+                    style.text.face.family = SECTION_HEADER;
+                }
+                return Ok(());
+            }
+            "list-footer" if style.text.face.family == 0 => style.text.face.family = SECTION_FOOTER,
+            _ => {}
+        }
+    }
     if shorthand {
         style.inherits &= !(32 | 64);
     }

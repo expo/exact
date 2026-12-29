@@ -837,7 +837,7 @@ fn snapshot_apply_refuses_invalid_press_feedback_and_keyframe_anim_rows() {
     );
     assert!(Snapshot::default().apply(&make_rev(&mismatch)).is_err());
 
-    // Valid KeyframeAnim passes Snapshot::apply
+    // A valid row still requires its codec in this product.
     let enter = vec![WireAnim {
         name: "ok".into(),
         duration_ms: 200.0,
@@ -855,7 +855,7 @@ fn snapshot_apply_refuses_invalid_press_feedback_and_keyframe_anim_rows() {
         1,
         (KeyframeAnim::new(1, anim_flag::HAS_ENTER), encode_base64_wire(&enter, &[]).unwrap()),
     );
-    assert!(Snapshot::default().apply(&make_rev(&ok)).is_ok());
+    assert_eq!(Snapshot::default().apply(&make_rev(&ok)).is_ok(), motion::KEYFRAME_WIRE);
 }
 
 #[test]
