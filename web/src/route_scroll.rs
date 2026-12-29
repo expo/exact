@@ -418,13 +418,15 @@ fn shared_paths(plan: &Plan, (places, shown): (&[Place], usize)) -> bool {
         })
 }
 
+const MIN_SCROLL_GROUP: usize = 5;
+
 // Test a common prefix before the alternatives that imply it. The browser
 // can then reject a branch without trying every scroll box in that branch.
 fn scroll_keys(keys: &[(String, String)], depth: usize) -> String {
     let mut selectors = Vec::new();
     for group in keys.chunk_by(|a, b| a.0.get(..depth) == b.0.get(..depth)) {
         match group[0].0.get(..depth) {
-            Some(prefix) if group.len() >= 8 => {
+            Some(prefix) if group.len() >= MIN_SCROLL_GROUP => {
                 let inner = scroll_keys(group, depth + 1);
                 selectors.push(format!("[data-k^={prefix}]:is({inner})"));
             }
@@ -453,7 +455,7 @@ pub(crate) fn scroll_selector(plan: &Plan, kinds: &[usize], literal: bool) -> St
             keys.push((format!("m{id}"), format!("[data-k^=m{id}-]")));
         }
     }
-    if keys.len() >= 8 {
+    if keys.len() >= MIN_SCROLL_GROUP {
         keys.sort_unstable();
     }
     let selector = if keys.is_empty() {
