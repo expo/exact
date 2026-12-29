@@ -73,6 +73,24 @@ extension ExactMacAppDelegate {
       require(actions("D").first?.name == earlier)
       require(actions("D").first?.handler?() == true)
       until(earlier) { text("drop") == "2 moved D before A" && text("order") == "B C D A" }
+
+      func moveD(left: Bool) {
+        let view = grip("D")
+        require(window.makeFirstResponder(view) && window.firstResponder === view)
+        let arrow = left ? "\u{f702}" : "\u{f703}"
+        for repeated in [false, true] {
+          window.sendEvent(
+            NSEvent.keyEvent(
+              with: .keyDown, location: .zero, modifierFlags: [.command, .option],
+              timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+              context: nil, characters: arrow, charactersIgnoringModifiers: arrow,
+              isARepeat: repeated, keyCode: left ? 123 : 124)!)
+        }
+      }
+      moveD(left: rtl)
+      until("key to end") { text("drop") == "3 moved D before end" && text("order") == "B C A D" }
+      moveD(left: !rtl)
+      until("key before A") { text("drop") == "4 moved D before A" && text("order") == "B C D A" }
     }
   }
 }

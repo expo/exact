@@ -2,7 +2,7 @@
 
 **Type:** RFC
 **Status:** Implemented in part, 2026-12-28
-**Systems:** Windowed lists, layout, the web window, UIKit, the test runner
+**Systems:** Windowed lists, layout, the web window, UIKit, AppKit, the test runner
 **Related:** LLP 1172.002, LLP 1172.002.001, LLP 1070.000
 **Scope:** A virtualized list that scrolls horizontally builds only the items near its port. The public text for a virtualized list inside another list's row (N1 to N6) is pending.
 
@@ -43,7 +43,9 @@ its sides exchanged, and `Options::size_edge` names the side of a row's frame
 that the index records. The window, the anchor, both reached edges, pinned rows,
 reveals and the placement at the end share one path. To report visible keys,
 compare row boxes with the physical clip and return the interval in which
-those keys stay visible as distances from the first key.
+those keys stay visible as distances from the first key. Use the same
+distance to find the first visible key and its offset in a `ScrollEvent`.
+Only `scrollLeft` and the handler’s x argument take the CSS sign.
 
 A keyed reveal takes its edge from `inline`, whose default is `nearest`. `block`
 names the edge of a vertical list. On the web, a reveal first builds the item and
@@ -87,8 +89,10 @@ those out of view:
 
 ## H6. The hosts
 
-The web, the test runner, and standalone UIKit, AppKit and Android apps window a
-horizontal list. The native hosts use the axis of the published scroll extent
+The web, the test runner, and standalone UIKit and Android apps window a
+horizontal list. Standalone AppKit apps window a strip only when that
+list handles `reorderdrop`. Other strips on macOS report `list.window-axis`.
+The native hosts use the axis of the published scroll extent
 for placement, and UIKit includes the leading and trailing insets. Only list
 placement restores that axis after an edit. On iOS a status bar tap leaves a
 strip alone. An `x` snap port with aligned cards describes even unmounted

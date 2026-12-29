@@ -939,11 +939,12 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let record = if params.checked_sub(handler.args.len) == Some(3) {
             let port = session.core().scroll_port(id).ok_or(Verdict::Dropped)?;
             let (w, h) = (f64::from(port.width), f64::from(port.height));
-            let (at, page) = if horizontal { (left, w) } else { (top, h) };
+            // The index measures from the first key, even when scrollLeft is negative.
+            let page = if horizontal { w } else { h };
             let shown = if cfg!(exact_native) {
-                (at + drawn).max(0.)
+                (position.offset + drawn).max(0.)
             } else {
-                at
+                position.offset
             };
             let (key, within) = session
                 .first_visible_row(id, shown, page)

@@ -490,8 +490,10 @@ type Seen = { scroll: Port? }
 component App:
   resource seen = exactGeometry("s", threshold=0.5) as shape Seen
   state last = 0
-  action moved(x: number, y: number):
+  state first = ""
+  action moved(x: number, y: number, e: ScrollEvent):
     last = x
+    first = `${e.scrollLeft}:${e.firstVisibleKey ?? "-"}:${e.firstVisibleOffset}`
   action drop(item: string, before: string?):
     last = 1
   view:
@@ -514,29 +516,26 @@ component App:
             host.engine.probe_window_position(node).unwrap().maximum,
             maximum
         );
-        for distance in [98000., maximum, 0.] {
+        for (distance, index, first, expected_keys) in [
+            (98000., 1000, "999:78", "1000,1001"),
+            (maximum, 1999, "1997:66", "1998,1999"),
+            (0., 0, "0:0", "0,1"),
+        ] {
             let x = if rtl { maximum - distance } else { distance };
             scroll_within(&mut host, x, maximum);
             host.apply(&Op::Present);
-            let expected = if rtl { -distance } else { distance };
+            let expected = if rtl { 0. - distance } else { distance };
             assert_eq!(
                 host.engine.slot_by_name("last"),
                 Some(&Value::Number(expected))
             );
-            let index = if distance == maximum {
-                1999
-            } else if distance == 0. {
-                0
-            } else {
-                1000
-            };
+            assert_eq!(
+                host.engine.slot_by_name("first").and_then(Value::as_str),
+                Some(format!("{expected}:{first}").as_str()),
+                "rtl={rtl}, distance={distance}"
+            );
             let label = host.node("keys");
             let keys = &host.scene.row::<exact_scene::Text>(label).unwrap().1;
-            let expected_keys = match index {
-                0 => "0,1",
-                1000 => "1000,1001",
-                _ => "1998,1999",
-            };
             assert_eq!(keys, expected_keys, "rtl={rtl}, distance={distance}");
             let grip = host.node(&format!("grip-{index}"));
             let clip = host.scene.parent(host.scene.parent(grip).unwrap()).unwrap();

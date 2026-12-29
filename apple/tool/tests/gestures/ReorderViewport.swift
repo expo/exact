@@ -57,6 +57,8 @@ struct TileSnapshot {
 }
 
 final class SessionView: UIView {
+  var hasStrip = false
+  func reorderStrips() -> Bool { hasStrip }
   let snapshot: TileSnapshot? = TileSnapshot()
   var views: [UInt32: UIView] = [:]
   let modals = ModalChain()
@@ -211,6 +213,8 @@ func reorderCredit(_ host: SessionView, _ id: UInt32) -> UIEdgeInsets {
     list.contentSize = CGSize(width: 404, height: 72)
     list.contentOffset.x = 30
     host.views = [12: list, 13: list]
+    precondition(host.reorderAxis(12) == .vertical)
+    host.hasStrip = true
     var g = [Double](repeating: 0, count: 9)
     precondition(host.measureReorder(12, &g))
     precondition(g == [0, 20, 180, 72, 40, 206, 404, 20, 14], "rightward strip \(g)")

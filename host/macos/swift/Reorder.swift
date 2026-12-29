@@ -1,4 +1,5 @@
 extension SessionView {
+  @inline(__always) func reorderStrips() -> Bool { macosHasListStrip }
   func reorderRoot(forList _: UInt32) -> CALayer? { pointerRoot.layer }
   func reorderPaintLayer(_ id: UInt32) -> CALayer? { nil }
 

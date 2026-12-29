@@ -10,7 +10,9 @@ enum ReorderAxis {
 
 extension SessionView {
   func reorderAxis(_ id: UInt32) -> ReorderAxis {
-    guard let list: ExactSceneReorder = snapshot?.row(id, .reorder), list.flags & 8 != 0 else {
+    guard reorderStrips(), let list: ExactSceneReorder = snapshot?.row(id, .reorder),
+      list.flags & 8 != 0
+    else {
       return .vertical
     }
     return list.flags & 16 == 0 ? .right : .left

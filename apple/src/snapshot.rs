@@ -814,9 +814,13 @@ pub unsafe extern "C" fn exact_snapshot_visit_reorders(
             let Some(item) = scene.item(row.row_node) else {
                 continue;
             };
-            let flags = scene
-                .row::<exact_scene::Reorder>(row.parent_list)
-                .map_or(0, |(list, _)| list.flags);
+            let flags = if LIST_STRIP {
+                scene
+                    .row::<exact_scene::Reorder>(row.parent_list)
+                    .map_or(0, |(list, _)| list.flags)
+            } else {
+                0
+            };
             if flags & 8 != 0 {
                 let mut start = item.node.x;
                 if flags & 16 != 0 {
