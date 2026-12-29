@@ -11,9 +11,15 @@ use std::{cell::LazyCell, sync::Arc};
 
 const LABEL_RELEASE: &str = "exact-checkbox-label-release";
 
-fn take_label_release(input: &Widget) -> Option<(gdk::Event, u32)> {
-    // SAFETY: Only label_click sets this key, to (Event, u32) on the GTK thread.
-    unsafe { input.steal_data(LABEL_RELEASE) }
+#[derive(Default)]
+struct LabelPress {
+    clicks: native::aim::Clicks,
+    release: Cell<Option<exact_engine_api::MouseRelease>>,
+}
+
+fn label_press(input: &Widget) -> Option<&LabelPress> {
+    // SAFETY: input() sets this key once, to a LabelPress that lives as long as the widget.
+    unsafe { input.data::<LabelPress>(LABEL_RELEASE).map(|p| p.as_ref()) }
 }
 
 pub(super) fn label_click(row: &Widget) {
@@ -47,11 +53,14 @@ pub(super) fn label_click(row: &Widget) {
     click.set_button(1);
     let pressed = Rc::new(Cell::new(None));
     let start = pressed.clone();
-    click.connect_pressed(move |click, _, x, y| {
-        start.set(label_target(click, x, y).map(|w| w.downgrade()));
+    click.connect_pressed(move |click, n, x, y| {
+        let input = label_target(click, x, y);
+        if let Some(state) = input.as_ref().and_then(label_press) {
+            state.clicks.pressed(click, n);
+        }
+        start.set(input.map(|w| w.downgrade()));
     });
-    let taps = RefCell::<native::aim::Tapped>::default();
-    click.connect_released(move |click, n, x, y| {
+    click.connect_released(move |click, _, x, y| {
         let Some(input) = pressed.take().and_then(|w| w.upgrade()) else {
             return;
         };
@@ -59,15 +68,10 @@ pub(super) fn label_click(row: &Widget) {
             return;
         }
         input.grab_focus();
-        if input.is::<gtk4::CheckButton>() {
-            if let Some(event) = click.current_event() {
-                let touch = event.event_type() == gdk::EventType::TouchEnd;
-                let detail = taps.borrow_mut().count(n, touch);
-                // SAFETY: See take_label_release. Activation emits toggled synchronously.
-                unsafe { input.set_data(LABEL_RELEASE, (event, detail)) }
-            }
+        if let Some(state) = label_press(&input) {
+            state.release.set(state.clicks.release(click, &input));
             input.activate();
-            take_label_release(&input);
+            state.release.take();
         } else if !input.is::<gtk4::Editable>() && !input.is::<gtk4::TextView>() {
             input.activate();
         }
@@ -288,14 +292,14 @@ pub(super) fn input(
         Kind::Checkbox => {
             let button = gtk4::CheckButton::new();
             let release = native::aim::button_release(&button, c)?;
+            if release.is_some() {
+                // SAFETY: See label_press. Only a checkbox that reads MouseEvent needs it.
+                unsafe { button.set_data(LABEL_RELEASE, LabelPress::default()) }
+            }
             button.connect_toggled(move |button| {
                 if !applying.get() {
                     let sample = release.as_ref().and_then(|read| {
-                        read().or_else(|| {
-                            let input = button.upcast_ref();
-                            let (event, detail) = take_label_release(input)?;
-                            native::aim::place(input, &event, detail)
-                        })
+                        read().or_else(|| label_press(button.upcast_ref())?.release.take())
                     });
                     let _ = tx.send(Action::Check(target, sample));
                 }

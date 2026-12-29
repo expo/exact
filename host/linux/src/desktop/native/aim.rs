@@ -654,7 +654,7 @@ mod field {
 
 /// GTK counts taps and clicks on one button as one sequence. Holds its count at the last tap.
 #[derive(Default)]
-pub(in super::super) struct Tapped(i32);
+pub(super) struct Tapped(i32);
 
 impl Tapped {
     pub fn count(&mut self, n: i32, touch: bool) -> u32 {
@@ -686,23 +686,22 @@ pub(in super::super) fn button_release(
         .transpose()
 }
 
-// Read the button's own gesture while it emits clicked or toggled. A keyboard or
-// accessibility activation has no current release, even after a cancelled drag.
-fn release_reader(button: &Widget) -> Result<impl Fn() -> Option<MouseRelease>, String> {
-    use gdk::EventType;
-    let gesture = click(button).ok_or("button has no click gesture")?;
-    let count = Rc::new(Cell::new(1));
-    let presses = count.clone();
-    let tapped = RefCell::<Tapped>::default();
-    gesture.connect_pressed(move |gesture, n, _, _| {
+#[derive(Default)]
+pub(in super::super) struct Clicks {
+    taps: RefCell<Tapped>,
+    detail: Cell<u32>,
+}
+
+impl Clicks {
+    pub fn pressed(&self, gesture: &gtk4::GestureClick, n: i32) {
         let touch = gesture
             .current_event()
-            .is_some_and(|e| e.event_type() == EventType::TouchBegin);
-        presses.set(tapped.borrow_mut().count(n, touch));
-    });
-    let gesture = gesture.downgrade();
-    Ok(move || {
-        let gesture = gesture.upgrade()?;
+            .is_some_and(|e| e.event_type() == gdk::EventType::TouchBegin);
+        self.detail.set(self.taps.borrow_mut().count(n, touch));
+    }
+
+    pub fn release(&self, gesture: &gtk4::GestureClick, widget: &Widget) -> Option<MouseRelease> {
+        use gdk::EventType;
         let event = gesture.current_event()?;
         if !matches!(
             event.event_type(),
@@ -710,7 +709,20 @@ fn release_reader(button: &Widget) -> Result<impl Fn() -> Option<MouseRelease>, 
         ) {
             return None;
         }
-        place(&gesture.widget()?, &event, count.get())
+        place(widget, &event, self.detail.get().max(1))
+    }
+}
+
+// A keyboard or accessibility activation has no current release, even after a cancelled drag.
+fn release_reader(button: &Widget) -> Result<impl Fn() -> Option<MouseRelease>, String> {
+    let gesture = click(button).ok_or("button has no click gesture")?;
+    let clicks = Rc::<Clicks>::default();
+    let presses = clicks.clone();
+    gesture.connect_pressed(move |gesture, n, _, _| presses.pressed(gesture, n));
+    let gesture = gesture.downgrade();
+    Ok(move || {
+        let gesture = gesture.upgrade()?;
+        clicks.release(&gesture, &gesture.widget()?)
     })
 }
 

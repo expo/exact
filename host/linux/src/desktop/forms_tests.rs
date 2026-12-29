@@ -43,6 +43,9 @@ fn first<W: IsA<Widget>>(root: &Widget) -> Option<W> {
 }
 
 const CHECKBOX: &str = r#"component App:
+  state point = ""
+  state bound = false
+  state hidden = false
   state checked = false
   state shifted = false
   state selected = false
@@ -53,6 +56,13 @@ const CHECKBOX: &str = r#"component App:
   action mark(e: MouseEvent):
     checked = !checked
     shifted = e.shiftKey
+    point = `${round(e.clientX - e.offsetX)} ${round(e.clientY - e.offsetY)} ${e.detail}`
+  action hide(value: bool):
+    hidden = value
+  action cover(value: bool):
+    showModal("confirm")
+  action reset:
+    bound = false
   action preview(value: bool):
     selected = value
     log = log + " input"
@@ -69,7 +79,7 @@ const CHECKBOX: &str = r#"component App:
     column:
       label width=240:
         text "Mark row" width=130
-        input type="checkbox" aria-label="Mark" checked=checked press=mark width=30 height=30
+        input type="checkbox" aria-label="Mark" checked=checked press=mark margin-left=48 width=30 height=30
       text (shifted ? "Shift-click" : "Ordinary click")
       input type="checkbox" aria-label="Select" checked=selected disabled=locked input=preview change=save press=count
       text `${checked} ${selected}${log}`
@@ -80,6 +90,20 @@ const CHECKBOX: &str = r#"component App:
         label width=240:
           text id width=130
           input type="checkbox" change=replace press=count width=30 height=30
+      text point
+      label width=240:
+        text "Bound" width=130
+        input type="checkbox" bind=bound press=count width=30 height=30
+      button "Reset" press=reset
+      text (bound ? "On" : "Off")
+      label width=240:
+        text (hidden ? "Hidden" : "Hide") width=130
+        input type="checkbox" display=(hidden ? "none" : "flex") input=hide press=count width=30 height=30
+      label width=240:
+        text "Cover" width=130
+        input type="checkbox" change=cover press=count width=30 height=30
+      dialog id="confirm" aria-label="Confirm":
+        text `Dialog${log}`
 "#;
 
 async fn check_box() {
@@ -132,9 +156,42 @@ async fn check_box() {
     hand.run(&["keyup", "Shift_L"]).await;
     hand.shows("Shift-click").await;
     assert!(!button.is_active());
+    // Even outside the checkbox, offsets start at the handler's padding edge.
+    let at = native::aim::bounds(button.upcast_ref()).unwrap();
+    hand.shows(&format!("{} {} 1", at.x().round(), at.y().round()))
+        .await;
     hand.key("space").await;
     hand.shows("Ordinary click").await;
     assert!(button.is_active());
+    hand.shows("0 0 0").await;
+
+    // A release signal with a button-down event cannot supply a pointer.
+    let label = row("Mark row");
+    let click = native::aim::click(&label).unwrap();
+    click.connect_pressed(|click, n, x, y| {
+        click.emit_by_name::<()>("released", &[&n, &x, &y]);
+    });
+    hand.click_in("1", &label, 0.85).await;
+    hand.shows("false false input change press input change")
+        .await;
+    hand.shows("0 0 0").await;
+
+    let bound = check("Bound");
+    assert!(label_press(bound.upcast_ref()).is_none());
+    hand.click_in("1", &row("Bound"), 0.85).await;
+    hand.shows("On").await;
+    hand.click("1", "Reset").await;
+    hand.shows("Off").await;
+    assert!(!bound.is_active());
+
+    let hide = check("Hide");
+    hand.click_in("1", hide.upcast_ref(), 0.5).await;
+    hand.shows("Hidden").await;
+    assert!(!hide.is_mapped());
+    hand.click_in("1", check("Cover").upcast_ref(), 0.5).await;
+    // Only the click on Bound added a press. Reset, Hide and Cover added none.
+    hand.shows("Dialog input change press input change press")
+        .await;
     hand.0.close();
 }
 
@@ -151,6 +208,38 @@ fn a_checkbox_hears_shift_only_on_the_click_in_a_real_window() {
 fn a_checkbox_hears_shift_only_on_the_click_beside_a_collection() {
     let name = "forms::tests::a_checkbox_hears_shift_only_on_the_click_beside_a_collection";
     beside_a_collection(name, CHECKBOX, check_box());
+}
+
+#[test]
+#[ignore = "requires an isolated X11 display with xdotool"]
+fn seeded_checkbox_press_stops_when_change_covers_its_page() {
+    let name = "forms::tests::seeded_checkbox_press_stops_when_change_covers_its_page";
+    let source = r#"routes nav:
+  home "/":
+    other "/other"
+component App:
+  state pressed = false
+  action leave(value: bool):
+    nav = push(nav, "/other")
+  action mark:
+    pressed = true
+  view:
+    main navigationBack="back" width="100%" height="100%":
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${e.id}` position="absolute" inset=0 navigationBar="none":
+          if e.name == "home":
+            text "Here"
+            input type="checkbox" aria-label="Leave" change=leave press=mark
+          else:
+            text (pressed ? "Pressed" : "Skipped")
+"#;
+    in_window(name, contract::compile(source).unwrap(), async {
+        let hand = Hand::opened("Here").await;
+        let button = first::<gtk4::CheckButton>(hand.0.upcast_ref()).unwrap();
+        hand.click_in("1", button.upcast_ref(), 0.5).await;
+        hand.shows("Skipped").await;
+        hand.0.close();
+    });
 }
 
 fn slider(root: &Widget) -> Option<gtk4::Scale> {
