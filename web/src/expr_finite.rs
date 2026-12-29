@@ -127,6 +127,11 @@ fn subject_type(plan: &Plan, scope: &Scope, depth: u64) -> Option<StyleType> {
     probe.facts.reached = plan.facts.styles.reached.take();
     probe.facts.finite_writes = plan.facts.styles.writes.take();
     probe.facts.styles.clone_from(&plan.facts.styles);
+    #[cfg(test)]
+    probe
+        .facts
+        .publication_work
+        .clone_from(&plan.facts.publication_work);
     probe.facts.derive_cache.set(plan.facts.derive_cache.get());
     let mut outer = scope.clone().probe();
     outer.shift += depth as u32 + 1;
