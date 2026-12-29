@@ -330,11 +330,17 @@ fn only_the_pressed_glass_gets_room_outside_the_scroll_clip() {
         true,
         true,
     );
-    let run = Command::new(bin).output().unwrap();
+    let run = Command::new(&bin).output().unwrap();
     assert!(
         run.status.success(),
         "{}",
         String::from_utf8_lossy(&run.stderr)
+    );
+    let direct = Command::new(bin).arg("direct").output().unwrap();
+    let error = String::from_utf8_lossy(&direct.stderr);
+    assert!(
+        !direct.status.success() && error.contains("the material scrolled"),
+        "{error}"
     );
 }
 

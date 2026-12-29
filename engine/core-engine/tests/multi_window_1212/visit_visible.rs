@@ -480,3 +480,139 @@ fn a_timer_in_an_option_arm_of_a_page_runs() {
     press(&mut engine, "open");
     assert_eq!(after(&mut engine, 2), [2, 4]);
 }
+
+#[test]
+fn each_reader_runs_its_own_clock_until_popped() {
+    let source = r#"
+routes nav:
+  home "/" Home:
+    reader "/reader/:book: uint" Reader
+component App:
+  view:
+    main navigationKey=`${top(nav).id}`:
+      outlet
+component Home:
+  view:
+    text "Home"
+component Reader(book: number):
+  state seconds = 0
+  action tick:
+    seconds = seconds + book
+  action next:
+    nav = push(nav, "/reader/2")
+  task clock when visitVisible():
+    every(1000, tick)
+  view:
+    column:
+      text `${seconds} s` testId=`book${book}`
+      button "Next" press=next testId="next"
+"#;
+    let mut engine = open(source, "/reader/1", 500.);
+    fn read(engine: &mut CoreEngine, seconds: f64, book: &str) -> String {
+        send(
+            engine,
+            Event::Clock {
+                by_ms: Some(seconds * 1000.),
+            },
+        );
+        let node = find_node(engine, book);
+        let Ok(Answered::Texts(text)) = engine.sync(Question::Text { node }) else {
+            panic!("missing reading time")
+        };
+        text.concat()
+    }
+    assert_eq!(read(&mut engine, 0., "book1"), "0 s");
+    assert_eq!(read(&mut engine, 3., "book1"), "3 s");
+    press(&mut engine, "next");
+    assert_eq!(read(&mut engine, 0., "book2"), "0 s");
+    assert_eq!(read(&mut engine, 5., "book2"), "10 s");
+    send(&mut engine, Event::Back);
+    assert_eq!(read(&mut engine, 0., "book1"), "3 s");
+    assert_eq!(read(&mut engine, 1., "book1"), "4 s");
+    send(&mut engine, Event::Back);
+    assert!(engine.armed_deadline().is_none());
+}
+
+#[test]
+fn unread_timer_inputs_take_effect_on_the_press() {
+    for (task, expected) in [
+        ("when input == 2:\n    after(1000, tick)", 1100.),
+        ("when true key=input:\n    after(1000, tick)", 1100.),
+        ("when true key=input:\n    after(input * 1000, tick)", 2100.),
+    ] {
+        for child in [
+            "  view:\n    column:\n      Timer()\ncomponent Timer:\n",
+            "",
+        ] {
+            let source = format!(
+                r#"
+routes nav:
+  reader "/" Reader
+component App:
+  view:
+    main navigationKey=`${{top(nav).id}}`:
+      outlet
+component Reader:
+{child}  state input = 1
+  state ticks = 0
+  action update:
+    input = 2
+  action tick:
+    ticks = ticks + 1
+  task clock {task}
+  view:
+    column:
+      text `${{ticks}}`
+      button "Update" press=update testId="update"
+"#
+            );
+            let mut engine = open(&source, "/", 500.);
+            send(&mut engine, Event::Clock { by_ms: Some(100.) });
+            press(&mut engine, "update");
+            assert_eq!(
+                engine.armed_deadline().map(|d| d.time.at_ms),
+                Some(expected),
+                "{task} in {source}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_detached_child_does_not_start_its_providers_clock() {
+    let source = r#"
+routes nav:
+  home "/" Home
+  reader "/reader" Reader:
+    note "/note" Note
+component App:
+  view:
+    main navigationKey=`${top(nav).id}`:
+      outlet
+component Home:
+  view:
+    text "Home"
+component Reader:
+  state seconds = 0
+  action skip:
+    nav = replace(nav, "/note")
+  provide:
+    elapsed = seconds
+  action tick:
+    seconds = seconds + 1
+  task clock mount:
+    every(1000, tick)
+  view:
+    button `${seconds}` press=skip testId="skip"
+component Note:
+  inject:
+    elapsed: number
+  view:
+    text `${elapsed}` testId="note"
+"#;
+    let mut engine = open(source, "/reader", 500.);
+    assert!(engine.armed_deadline().is_some());
+    press(&mut engine, "skip");
+    find_node(&mut engine, "note");
+    assert!(engine.armed_deadline().is_none());
+}

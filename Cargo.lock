@@ -1621,7 +1621,6 @@ dependencies = [
  "exact-core-plan",
  "exact-delivery",
  "exact-engine-carrier",
- "exact-gpu-bake",
  "exact-js-ibex",
  "exact-js-ibex-compile",
  "exact-loader",

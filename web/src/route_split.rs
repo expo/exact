@@ -557,6 +557,8 @@ pub(crate) fn sheet_style(plan: &Plan, selector: &str) -> String {
         "dialog",
         declared_sheets(plan),
     );
+    // Declared sheets are dialogs with their own backdrop.
+    let css = super::select_template(&css, "pane", has_route_modal(plan));
     let placed = !plan.route_sheet_placements.is_empty();
     let css = super::select_template(&css, "placement", placed);
     let css = limit_template(plan, &css);
