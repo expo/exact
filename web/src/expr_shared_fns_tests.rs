@@ -504,7 +504,8 @@ fn a_shared_route_builder_checks_each_segment() {
     let html = build(ROUTE_BUILDER).unwrap();
     assert_eq!(shared(&html).len(), 1);
     assert!(html.contains("PathParameter:"));
-    assert!(html.contains("$step(a.length+b.length)"));
+    assert!(!html.contains("$countConcat("));
+    assert!(html.contains("$step(a.length+b.length);return a.concat(b)"));
 }
 
 const ITEM_ROUTES: &str = r#"routes nav:
@@ -810,5 +811,29 @@ component Rows(kind: string, n: number):
     assert_eq!(shown, in_place);
     for (id, text) in engine(source, &ids) {
         assert_eq!(shown[&id], text);
+    }
+}
+
+#[test]
+fn list_calls_share_their_code_and_charge_the_callers_counter() {
+    let html = build(
+        r#"component App:
+  state tags: string[] = []
+  action add:
+    tags = tags.includes("north") ? tags.slice(1) : tags.concat(["north"])
+  action remove:
+    tags = tags.includes("south") ? tags.slice(1) : tags.concat(["south"])
+  view:
+    column:
+      button "North" press=add
+      button "South" press=remove
+      text `${tags.length}`
+"#,
+    )
+    .unwrap();
+    for name in ["$countIncludes", "$countSlice", "$countConcat"] {
+        assert_eq!(html.matches(&format!("function {name}(")).count(), 1);
+        let calls = html.replace(&format!("function {name}("), "");
+        assert_eq!(calls.matches(&format!("{name}($step,")).count(), 2);
     }
 }
