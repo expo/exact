@@ -128,7 +128,7 @@ fn check_wasm_accepts_valid_library_and_refuses_bad_imports_or_exports() {
         Some(SIMPLE_APP_RS),
         None,
     );
-    let wasm = compile_wasm(&app, false, None).unwrap();
+    let wasm = compile_wasm(&app, false, None, &mut Path::canonicalize).unwrap();
     check_wasm(&wasm).expect("valid compiled app.rs wasm");
 
     assert!(check_wasm(b"not wasm").is_err());
@@ -230,6 +230,38 @@ fn standalone_app_rs_builds_in_dev_and_release_without_app_ts_and_preloads_wasm(
 
     let check = check_diagnostics(&app);
     assert!(check.is_empty(), "check_session failed: {check:?}");
+}
+
+#[test]
+fn a_page_closes_the_library_of_a_login_that_ends() {
+    let temp = tempfile::tempdir().unwrap();
+    let app = temp.path().join("app");
+    let account = include_str!("../tests/auth-cookie/app.contract");
+    let declare = "component Notebook:\n";
+    assert!(account.contains(declare));
+    let contract = account.replacen(
+        declare,
+        "component Notebook:\n  resource compiled = compiled() as shape string\n",
+        1,
+    );
+    let manifest = include_str!("../tests/auth-cookie/app.json");
+    let ts = "export function compiled(): string { return 'from ts'; }\n";
+    let rs = SIMPLE_APP_RS.replace("greeting", "compiled");
+    for (rs, ts, closes) in [(Some(rs.as_str()), None, 1), (None, Some(ts), 0)] {
+        write_app(&app, manifest, &contract, rs, ts);
+        let out = temp.path().join(closes.to_string());
+        let built = crate::build(&Build {
+            app: app.clone(),
+            out: out.clone(),
+            development: true,
+            fragment: None,
+        });
+        assert_eq!(built.verdict, Verdict::Pass, "{built:?}");
+        let html = fs::read_to_string(out.join("index.html")).unwrap();
+        let fence = html.split_once("function accountFence(").unwrap().1;
+        let fence = fence.split_once("function accountFenceTurn(").unwrap().0;
+        assert_eq!(fence.matches("m['exact:close']?.()").count(), closes);
+    }
 }
 
 #[test]
@@ -618,12 +650,15 @@ type Bundle = {
   pair: Pair,
 }
 
+type Odd = { __proto__: string }
+
 component App:
   state flag = true
   state textVal = "hi"
   state optVal: string? = some("opt")
   state nums: number[] = [1, 2]
   resource pairVal = makePair() as shape Pair
+  resource oddVal = odd() as shape Odd
   resource echoed = echo(42, flag, textVal, optVal, nums, pairVal) as shape Bundle
   mutation wrongShape as shape number
   mutation slowWrite as shape string
@@ -645,7 +680,7 @@ use std::rc::Rc;
 
 struct TypesApp;
 
-exact_app::export!(TypesApp: makePair, echo, badShape, writeSlow, crash, blocked);
+exact_app::export!(TypesApp: makePair, odd, echo, badShape, writeSlow, crash, blocked);
 
 impl App for TypesApp {
     fn open(_: bool) -> Self {
@@ -660,6 +695,7 @@ impl App for TypesApp {
                     Value::Text("init".into()),
                     Value::Number(1.0),
                 ])),
+                ("odd", []) => Ok(Value::Record(vec![Value::Text("own".into())])),
                 ("echo", [n, b, s, opt, items, pair]) => Ok(Value::Record(vec![
                     n.clone(),
                     b.clone(),
@@ -716,6 +752,20 @@ impl App for TypesApp {
         .find(|p| p.extension().is_some_and(|e| e == "wasm"))
         .unwrap();
 
+    let module = build_module(
+        &contract::compile(contract).unwrap(),
+        &["odd".into(), "writeSlow".into()],
+        fs::read(&wasm).unwrap(),
+        &parse_fetch_grants(&serde_json::from_str(&manifest).unwrap()).unwrap(),
+        true,
+        "account",
+    )
+    .unwrap();
+    for (path, bytes) in &module.assets {
+        fs::write(out.join(path), bytes).unwrap();
+    }
+    let account = out.join(&module.asset_path);
+
     let script = format!(
         r#"
 import {{ readFileSync }} from 'node:fs';
@@ -725,6 +775,16 @@ const wasmBytes = readFileSync({wasm_path});
 let writeCount = 0;
 let deniedHits = 0;
 let releaseWrite = null;
+let holdFile = null;
+let leave = null;
+globalThis.addEventListener = (name, listener) => {{ if (name === 'pagehide') leave = listener; }};
+const limit = (promise) => {{
+  let timer;
+  const late = new Promise((_, reject) => {{ timer = setTimeout(() => reject(new Error('no answer')), 5000); }});
+  return Promise.race([promise, late]).finally(() => clearTimeout(timer));
+}};
+const said = (promise) => limit(promise).then((value) => 'answer ' + value, (e) => e.code ?? e.message);
+const same = (got, want) => {{ if (got !== want) throw new Error('expected ' + want + ', got ' + got); }};
 let notifyWrite = null;
 const waitWrite = (expected) =>
   writeCount >= expected
@@ -743,6 +803,7 @@ const waitWrite = (expected) =>
 globalThis.fetch = async (input, init = {{}}) => {{
   const url = String(input);
   if (url.endsWith('.wasm')) {{
+    await holdFile;
     return new Response(wasmBytes, {{
       status: 200,
       headers: {{ 'Content-Type': 'application/wasm' }},
@@ -754,6 +815,7 @@ globalThis.fetch = async (input, init = {{}}) => {{
   }}
   if (url === 'http://allowed.test/write') {{
     writeCount++;
+    if (init.redirect !== 'error') throw new Error('a redirect could leave the grants');
     notifyWrite?.();
     return await new Promise((resolve, reject) => {{
       init.signal?.addEventListener('abort', () => reject(new Error('aborted')));
@@ -828,10 +890,50 @@ await secondWrite;
 releaseWrite();
 const reply = await nextWrite;
 if (reply !== '201:ok') throw new Error('expected 201:ok, got ' + reply);
+
+// 7. A field with the name of an accessor is a field.
+const odd = await mod.odd();
+if (!Object.hasOwn(odd, '__proto__') || odd['__proto__'] !== 'own') throw new Error('lost a field');
+
+// 8. A page that the browser keeps for Back keeps its library. One that it drops does not.
+const third = waitWrite(3);
+const kept = said(mod.writeSlow());
+await third;
+leave({{ persisted: true }});
+releaseWrite();
+same(await kept, 'answer 201:ok');
+const fourth = waitWrite(4);
+const dropped = said(mod.writeSlow());
+await fourth;
+leave({{ persisted: false }});
+same(await dropped, 'E_UNKNOWN');
+
+// 9. A login that ends takes its requests with it, and its functions reach no later library.
+const accounts = await import(pathToFileURL({account_path}).href);
+const first = accounts.create();
+const fifth = waitWrite(5);
+const theirs = said(first.writeSlow());
+await fifth;
+first['exact:close']();
+same(await theirs, 'E_UNKNOWN');
+same(await said(first.odd().then(() => 'ran')), 'the session closed');
+const second = accounts.create();
+if (!Object.hasOwn(await second.odd(), '__proto__')) throw new Error('no library for the next login');
+
+// 10. A call that still waits for the file sends nothing after the page closed.
+let fileArrives;
+holdFile = new Promise((resolve) => {{ fileArrives = resolve; }});
+const late = await import(pathToFileURL({entry_path}).href + '?late');
+const waiting = said(late.writeSlow());
+late['exact:close']();
+fileArrives();
+same(await waiting, 'the session closed');
+same(writeCount, 5);
 console.log('ALL_OK');
 "#,
         wasm_path = serde_json::to_string(&wasm.to_string_lossy().as_ref()).unwrap(),
         entry_path = serde_json::to_string(&entry.to_string_lossy().as_ref()).unwrap(),
+        account_path = serde_json::to_string(&account.to_string_lossy().as_ref()).unwrap(),
     );
     let output = crate::tests::run_js(&script);
     assert_eq!(String::from_utf8_lossy(&output).trim(), "ALL_OK");

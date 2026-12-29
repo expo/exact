@@ -50,7 +50,10 @@ pub(crate) const CREDENTIAL_ADDRESS: Id = error(
     "A credential value can reach an address",
 );
 pub(crate) const INPUT: Id = error("web.input-invalid", "The static build input is invalid");
-pub(crate) const APP_CODE: Id = error("web.app-code", "The app.rs module failed to compile");
+pub(crate) const APP_CODE: Id = error(
+    "web.app-code",
+    "The app.rs module did not compile or answers other sources than the Contract asks for",
+);
 pub(crate) const URL_CONTINUITY: Id = error(
     "web.url-continuity",
     "A previously published static URL was removed without a redirect",

@@ -15,6 +15,7 @@ use std::{
     fmt::Write as _,
     fs,
     path::{Path, PathBuf},
+    time::SystemTime,
 };
 use wasmparser::{ExternalKind, Parser as WasmParser, Payload, Validator};
 
@@ -35,8 +36,16 @@ const REQUIRED_EXPORTS: &[(&str, ExternalKind)] = &[
 /// files it was compiled from does not start Cargo.
 #[derive(Default)]
 pub(crate) struct Cache {
-    last: Option<(Vec<(PathBuf, [u8; 32])>, bool, Vec<u8>)>,
+    last: Option<Compiled>,
     builds: usize,
+}
+
+struct Compiled {
+    app: PathBuf,
+    release: bool,
+    /// Every file it was compiled from. One that changed while Cargo ran has no digest.
+    files: Vec<(PathBuf, Option<[u8; 32]>)>,
+    wasm: Vec<u8>,
 }
 
 impl Cache {
@@ -307,18 +316,26 @@ fn digest(file: &Path) -> Option<[u8; 32]> {
     Some(Sha256::digest(fs::read(file).ok()?).into())
 }
 
-/// Compiles `app.rs` to WebAssembly, unless `cache` holds the result for the same files.
+/// Compiles `app.rs` to WebAssembly, unless `cache` holds the result for the same files. Shows each
+/// of those files to `resolve`, so that development watches it.
 pub(crate) fn compile_wasm(
     app: &Path,
     release: bool,
     cache: Option<&mut Cache>,
+    resolve: &mut crate::ResolveInput,
 ) -> Result<Vec<u8>, String> {
-    if let Some((files, of_release, wasm)) = cache.as_deref().and_then(|c| c.last.as_ref()) {
-        let same = |(file, was): &(PathBuf, _)| digest(file).as_ref() == Some(was);
-        if *of_release == release && files.iter().all(same) {
-            return Ok(wasm.clone());
+    let last = cache.as_deref().and_then(|cache| cache.last.as_ref());
+    if let Some(last) = last.filter(|last| last.app == app && last.release == release) {
+        // Also when this build fails, because the error can be in one of them.
+        for (file, _) in &last.files {
+            let _ = resolve(file);
+        }
+        let mut files = last.files.iter();
+        if files.all(|(file, was)| was.is_some() && digest(file) == *was) {
+            return Ok(last.wasm.clone());
         }
     }
+    let began = SystemTime::now();
     let built = Package {
         app,
         root: &exact_root(),
@@ -328,18 +345,24 @@ pub(crate) fn compile_wasm(
         env: &[],
     }
     .build(release)?;
+    for file in &built.files {
+        let _ = resolve(file);
+    }
     let library = &built.library;
     let wasm = fs::read(library).map_err(|e| format!("{}: {e}", library.display()))?;
     check_wasm(&wasm)?;
     if let Some(cache) = cache {
-        // A file that changed while Cargo ran has no digest here, so the next build compiles again.
-        let compiled = fs::metadata(library).and_then(|file| file.modified()).ok();
         let files = built.files.into_iter().map(|file| {
-            let changed = fs::metadata(&file).and_then(|file| file.modified()).ok();
-            let of = digest(&file).filter(|_| changed <= compiled);
-            (file, of.unwrap_or_default())
+            let changed = fs::metadata(&file).and_then(|file| file.modified());
+            let of = digest(&file).filter(|_| changed.is_ok_and(|changed| changed < began));
+            (file, of)
         });
-        cache.last = Some((files.collect(), release, wasm.clone()));
+        cache.last = Some(Compiled {
+            app: app.to_owned(),
+            release,
+            files: files.collect(),
+            wasm: wasm.clone(),
+        });
         cache.builds += 1;
     }
     Ok(wasm)
@@ -523,7 +546,7 @@ pub(crate) fn combine_modules(
         for (i, name) in rust_sources.iter().enumerate() {
             let local = format!("$r{i}");
             names.push(format!("{} as {local}", quote(name)));
-            bindings.push(format!("{}:{local}", quote(name)));
+            bindings.push(format!("[{}]:{local}", quote(name)));
         }
         writeln!(
             js,
@@ -536,6 +559,13 @@ pub(crate) fn combine_modules(
             js,
             "export function bind(c){{return Object.assign($b(c),{{{}}});}}",
             bindings.join(",")
+        )
+        .unwrap();
+        writeln!(
+            js,
+            "export {{{0} as {0}}} from {1};",
+            quote(CLOSE),
+            quote(&format!("./{rs_rel}"))
         )
         .unwrap();
     } else if account {
@@ -689,34 +719,24 @@ fn generate_esm(
         .unwrap();
     }
 
+    js.push_str(LIBRARY_JS);
+    js.push_str(&body);
+    let close = quote(CLOSE);
     if account {
-        js.push_str(
-            "export function create(){\n\
-             let $car=null;\n\
-             const $close=()=>{if($car){const c=$car;$car=null;c.close();}};\n\
-             globalThis.addEventListener?.('pagehide',$close);\n\
-             async function $ask(s,a){const m=await $load(),c=$car??=$open(m);try{return await c.ask(s,a);}catch(e){if(e&&e.unknown)e.code='E_UNKNOWN';throw e;}}\n",
-        );
-        js.push_str(&body);
-        let props: Vec<String> = rows
-            .iter()
-            .enumerate()
-            .map(|(i, (name, _))| format!("{}:$f{i}", quote(name)))
-            .collect();
-        writeln!(js, "return {{{}}};\n}}", props.join(",")).unwrap();
+        let sources = rows.iter().enumerate();
+        let sources = sources.map(|(i, (name, _))| format!("[{}]:of($f{i})", quote(name)));
+        let sources: Vec<String> = sources.collect();
+        writeln!(
+            js,
+            "export function create(){{const g=$g,of=f=>async(...a)=>{{if(g!==$g)throw $gone();return f(...a);}};return {{{},{close}:$close}};}}",
+            sources.join(",")
+        )
+        .unwrap();
     } else {
-        js.push_str(
-            "let $car=null;\n\
-             globalThis.addEventListener?.('pagehide',()=>{if($car){const c=$car;$car=null;c.close();}});\n\
-             async function $ask(s,a){const m=await $load(),c=$car??=$open(m);try{return await c.ask(s,a);}catch(e){if(e&&e.unknown)e.code='E_UNKNOWN';throw e;}}\n",
-        );
-        js.push_str(&body);
-        let exports: Vec<String> = rows
-            .iter()
-            .enumerate()
-            .map(|(i, (name, _))| format!("$f{i} as {}", quote(name)))
-            .collect();
-        writeln!(js, "export {{{}}};", exports.join(",")).unwrap();
+        let sources = rows.iter().enumerate();
+        let sources = sources.map(|(i, (name, _))| format!("$f{i} as {}", quote(name)));
+        let sources: Vec<String> = sources.collect();
+        writeln!(js, "export {{{},$close as {close}}};", sources.join(",")).unwrap();
     }
     Ok(js)
 }
@@ -728,7 +748,7 @@ fn emit_fetch_service(js: &mut String, grants: &FetchGrants) {
         .map(|rule| {
             let target = match &rule.target {
                 RuleTarget::SelfOrigin => {
-                    "(typeof location==='object'&&u.origin===location.origin)".to_owned()
+                    "u.origin===globalThis.location?.origin".to_owned()
                 }
                 RuleTarget::Origin(origin) => format!("u.origin==={}", quote(origin)),
                 RuleTarget::Subdomains { proto, host, port } => {
@@ -826,8 +846,9 @@ fn decode_value(plan: &Plan, ty: TypesId, depth: usize) -> Result<String, String
                 .iter()
                 .map(|fid| {
                     let field = plan.field(fid);
+                    // `__proto__` is a field like any other in a computed key.
                     Ok(format!(
-                        "{}:{}",
+                        "[{}]:{}",
                         quote(plan.str(field.name)),
                         decode_value(plan, field.ty, depth + 1)?
                     ))
@@ -847,6 +868,19 @@ fn verify_esm(js: &str) -> Result<(), String> {
     }
     Ok(())
 }
+
+/// What the page calls as a login ends. No source can have this name.
+const CLOSE: &str = "exact:close";
+
+/// One library for the page. Closing ends its calls and requests, also those that still wait for
+/// the file, and the next call opens a new one. A page that the browser keeps for Back keeps its library.
+const LIBRARY_JS: &str = "\
+let $car=null,$g=0;\n\
+const $gone=()=>Error('the session closed');\n\
+function $close(){$g++;const c=$car;$car=null;c?.close();}\n\
+globalThis.addEventListener?.('pagehide',e=>{if(!e.persisted)$close();});\n\
+async function $ask(s,a){const g=$g,m=await $load();if(g!==$g)throw $gone();\
+try{return await ($car??=$open(m)).ask(s,a);}catch(e){if(e?.unknown)e.code='E_UNKNOWN';throw e;}}\n";
 
 const WRITER_JS: &str = "\
 const $e=new TextEncoder();\n\
@@ -869,7 +903,7 @@ class $Rd{\n\
 constructor(b){this.b=b;this.v=new DataView(b.buffer,b.byteOffset,b.byteLength);this.i=0;}\n\
 t(e){if(this.i>=this.b.length)throw $bad($K[e]);const g=this.b[this.i++];if(g!==e)throw $bad($K[e],g);}\n\
 k(){if(this.i+4>this.b.length)throw $bad('a length');const n=this.v.getUint32(this.i,true);this.i+=4;return n;}\n\
-f(){this.t(0);if(this.i+8>this.b.length)throw $bad($K[0]);const n=this.v.getFloat64(this.i,true);this.i+=8;if(!Number.isFinite(n))throw $bad($K[0]);return n;}\n\
+f(){this.t(0);if(this.i+8>this.b.length)throw $bad($K[0]);const n=this.v.getFloat64(this.i,true);this.i+=8;return n;}\n\
 o(){this.t(1);if(this.i>=this.b.length)throw $bad($K[1]);const b=this.b[this.i++];if(b>1)throw $bad($K[1]);return b===1;}\n\
 s(){this.t(2);const n=this.k();if(this.i+n>this.b.length)throw $bad($K[2]);try{const s=$d.decode(this.b.subarray(this.i,this.i+n));this.i+=n;return s;}catch{throw $bad($K[2]);}}\n\
 u(){this.t(3);return undefined;}\n\
@@ -887,6 +921,7 @@ stop(){},\n\
 }));\n\
 }\n";
 
+/// A browser follows a redirect before a page can compare it with the grants, so none is followed.
 const FETCH_JS: &str = "\
 async function $read(res){\n\
 const limit=16<<20;\n\
@@ -905,8 +940,7 @@ if(!$allow(target,method)){replies.give(token,{ok:false,reason:'Grant net.fetch 
 const key=token.opening+':'+token.request,ac=new AbortController();\n\
 active.set(key,ac);\n\
 const body=req.body&&req.body.byteLength&&method!=='GET'&&method!=='HEAD'?req.body:undefined;\n\
-fetch(target,{method,body,credentials:'omit',signal:ac.signal}).then(async(res)=>{\n\
-if(res.url){const fin=new URL(res.url);if(!$allow(fin,method))throw TypeError('Grant net.fetch for '+fin.origin);}\n\
+fetch(target,{method,body,credentials:'omit',redirect:'error',signal:ac.signal}).then(async(res)=>{\n\
 const bytes=await $read(res);\n\
 if(active.delete(key))replies.give(token,{ok:true,status:res.status,body:bytes});\n\
 }).catch((err)=>{\n\

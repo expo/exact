@@ -199,8 +199,7 @@ test('Rust and C wasm32 modules run end-to-end in real Chrome', async () => {
   await send('Page.navigate', { url: server.url.href });
   await loaded;
 
-  const targets = [['Rust', '/rust.wasm']];
-  if (fixtures.cPath) targets.push(['C', '/c.wasm']);
+  const targets = [['Rust', '/rust.wasm'], ['C', '/c.wasm']];
 
   for (const [language, wasmUrl] of targets) {
     const evaluated = await send('Runtime.evaluate', {

@@ -1,7 +1,7 @@
 // Real-Chrome end-to-end tests for Rust app code (`app.rs`) on the web host (LLP 1279).
 import { expect, test } from 'bun:test';
 import { spawn } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -216,8 +216,6 @@ test('standalone app.rs works in dev and release: first screen, net.fetch write,
   const api = startApiServer();
   let browser;
   try {
-    writeFileSync(join(work, '.keep'), '');
-    const { mkdirSync } = await import('node:fs');
     mkdirSync(app, { recursive: true });
     writeFileSync(join(app, 'app.json'), notesManifest(api.origin));
     writeFileSync(join(app, 'app.contract'), NOTES_CONTRACT);
@@ -264,7 +262,6 @@ test('app.ts and app.rs coexist and answer their own sources in dev and release'
   const app = join(work, 'app');
   let browser;
   try {
-    const { mkdirSync } = await import('node:fs');
     mkdirSync(app, { recursive: true });
     writeFileSync(join(app, 'app.json'), JSON.stringify({ app: { id: 'dev.exact.coexist', name: 'Coexist' } }));
     writeFileSync(
@@ -336,7 +333,6 @@ test('panic during write gives E_UNKNOWN with 1 write and working next call; clo
   const api = startApiServer();
   let browser, site;
   try {
-    const { mkdirSync } = await import('node:fs');
     mkdirSync(app, { recursive: true });
     writeFileSync(join(app, 'app.json'), notesManifest(api.origin));
     writeFileSync(join(app, 'app.contract'), NOTES_CONTRACT);
@@ -407,7 +403,6 @@ test('denied net.fetch origin and wrong-type answer fail like app.ts in Chrome',
   });
   let browser, site;
   try {
-    const { mkdirSync } = await import('node:fs');
     mkdirSync(app, { recursive: true });
     writeFileSync(
       join(app, 'app.json'),
@@ -486,7 +481,6 @@ test('exact dev web reloads on app.rs edit and keeps running app on app.rs compi
   const port = await freePort();
   let dev, browser;
   try {
-    const { mkdirSync } = await import('node:fs');
     mkdirSync(app, { recursive: true });
     writeFileSync(join(app, 'app.json'), notesManifest(api.origin));
     writeFileSync(join(app, 'app.contract'), NOTES_CONTRACT);
