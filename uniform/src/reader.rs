@@ -1,12 +1,12 @@
 //! Turns each scene of the engine into a page, for a window that knows its scene as the engine has it.
 use crate::{
-    Encoded, Face, Letter, LetterKey, Page, Picture, Pictures, Scheme, Vectors, lower_rest,
+    Encoded, Face, Letter, LetterKey, Page, Picture, Pictures, Scheme, Texts, Vectors, lower_rest,
     mark_links,
 };
 use exact_painted::{APART, Part};
 use exact_scene::{Snapshot, exgl::ExglDocument};
 use exact_vector::record::Seg;
-use std::{collections::HashSet, ops::Range};
+use std::{collections::HashSet, ops::Range, sync::Arc};
 
 /// What a letter of one of the system's fonts draws. Positions are in CSS pixels, right and down from the
 /// pen on the baseline.
@@ -53,6 +53,7 @@ pub struct Reader<P> {
     pictures: Pictures,
     vectors: Vectors,
     letter: fn(LetterKey) -> Option<Drawn>,
+    texts: Texts,
     /// The numbers and the data of the pictures since the last sheet.
     new: Vec<(u32, Kept<P>)>,
     gone: Vec<u32>,
@@ -66,6 +67,7 @@ impl<P> Reader<P> {
             pictures: Pictures::default(),
             vectors,
             letter,
+            texts: Texts::default(),
             new: vec![],
             gone: vec![],
             said: HashSet::new(),
@@ -103,26 +105,32 @@ impl<P> Reader<P> {
     ) -> Option<Sheet<P>> {
         let others = known.layers.iter().copied();
         let apart = &others.filter(|node| Some(*node) != top).collect::<Vec<_>>();
-        let faded = known.faded;
-        let read = exact_painted::read_part(scene, Part { top, apart, faded });
+        let part = Part {
+            top,
+            apart,
+            faded: known.faded,
+            ..Part::default()
+        };
+        let read = self.texts.read(scene, part);
         let mut read = read.map_err(|why| self.say(why)).ok()?;
         read.display.retain(|drawing| drawing.unread != Some(APART));
         for (node, links, dark) in known.links {
             let mut texts = read.display.iter_mut().filter(|text| text.node == *node);
             if let Some(text) = texts.next().and_then(|text| text.glyphs.as_mut()) {
-                mark_links(text, links, *dark);
+                mark_links(Arc::make_mut(text), links, *dark);
             }
         }
         for text in read.display.iter().filter_map(|text| text.glyphs.as_ref()) {
             self.letters(text);
         }
         let (page, refused) = lower_rest(
-            read.display,
+            &read.display,
             &read.clippers,
             &self.pictures,
             &self.vectors,
             scheme,
             scale,
+            [0.; 2],
         );
         refused.into_iter().for_each(|why| self.say(why));
         Some(Sheet {

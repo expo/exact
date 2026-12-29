@@ -1321,6 +1321,34 @@ fn shared_label_on_appkit() {
 }
 
 #[test]
+#[ignore = "opens a photo, reverses and opens again in an AppKit window"]
+fn shared_picture_on_appkit() {
+    exercise_list_fixture(
+        false,
+        "SharedPhoto",
+        r#"style Move:
+  -exact-layout-transition="1s linear"
+component App:
+  state open = false
+  action flip:
+    open = !open
+  view:
+    column:
+      view position="absolute" left=125 top=45 z-index=5 width=20 height=20 background-color="white" testId="shade"
+      if open:
+        button press=flip aria-label="Close" testId="toggle" padding=0 width=240 height=120 margin-left=120:
+          image "assets/photo.png" aria-label="Photo" width=240 height=120 object-fit="contain" sharedElement="photo" class=Move testId="large"
+      else:
+        scroll width=80 height=80:
+          button press=flip aria-label="Open" testId="toggle" padding=0 width=80 height=80 opacity=0.5:
+            image "assets/photo.png" aria-label="Photo" width=80 height=80 object-fit="cover" border-radius=16 sharedElement="photo" class=Move testId="thumb"
+      image "" aria-label="Loading" width=20 height=20 object-fit="scale-down" sharedElement="pending" class=Move testId="pending"
+"#,
+        include_str!("SharedPhotoWindow.swift"),
+    );
+}
+
+#[test]
 #[ignore = "settles a shelf in an AppKit window with each engine owner"]
 fn snap_changes_on_appkit() {
     let shelf = include_str!("../../../../apple/tool/tests/list/shelf.contract");

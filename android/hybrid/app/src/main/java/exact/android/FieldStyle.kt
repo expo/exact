@@ -116,7 +116,7 @@ internal fun ExactFieldHost.syncFieldInsets(binding: FieldBinding, node: SceneNo
     val edit = binding.view
     val field = node.fieldHints
     val room = if (LINE_ROOM && binding.isMultiline) roomPx(lineRoom(node.lineHeight), density) else 0
-    val above = if (FONT_LINES || LINE_ROOM) syncFontLines(node, edit, density, room) else 0
+    val above = if (binding.isMultiline) syncFontLines(node, edit, density, room) else 0
     if (SINGLE_LINE_INPUTS && !binding.isMultiline) edit.syncOutline(binding)
     val left = ((field?.left ?: 0f) * density).roundToInt()
     val top = ((field?.top ?: 0f) * density).roundToInt()
@@ -132,7 +132,7 @@ internal fun ExactFieldHost.syncFieldInsets(binding: FieldBinding, node: SceneNo
     }
     if (!edit.isLayoutRequested || (SINGLE_LINE_INPUTS && !binding.isMultiline)) return
     // Two pitches count the room after the last line, which an editor does not draw.
-    val inner = if (LINE_ROOM && room > 0 && !node.growsWithContent) {
+    val inner = if (!node.growsWithContent && (room > 0 || lineOf(node.lineHeight) > 0f)) {
         edit.lineSpacingExtra.roundToInt() - edit.paddingTop - edit.paddingBottom
     } else {
         room - top - inset

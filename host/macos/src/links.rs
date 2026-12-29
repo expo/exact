@@ -234,7 +234,7 @@ func deliverySessionRefusal(_ plan: Data) -> String? {
                 "bool exact_session_set_surface_record(void *, const uint8_t *, size_t, const uint8_t *, size_t);\n\
                  bool exact_session_take_surface_message(void *, const uint8_t **, size_t *, const uint8_t **, size_t *);\n",
             );
-            swift_sources!(header; selected.surfaces => ["const uint8_t *exact_session_surface_args(void *, uint32_t, uint32_t, size_t *, uint32_t *);\n"]);
+            swift_sources!(header; selected.surfaces => [&exact_apple_tool::build::surface_args_header("exact_session_")]);
         }
     }
     if selected.archive_plan.tier2 {
@@ -432,6 +432,7 @@ func deliverySessionRefusal(_ plan: Data) -> String? {
     }
     crate::links_desktop::emit_selection(selected, &mut swift);
     swift_sources!(swift; selected.growing_textarea => [include_str!("../swift/GrowingEditor.swift")]);
+    swift_sources!(swift; selected.growing_textarea && selected.custom_fonts => [include_str!("../../../apple/fonts/EditorLines.swift")]);
     emit_field_and_tier2_links(selected, &mut swift);
     emit_media_and_vector_links(selected, &mut header, &mut swift);
     if selected.source_pictures {
