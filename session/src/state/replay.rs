@@ -182,8 +182,11 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
             while b_idx < cursor && self.between[b_idx].0 == i {
                 let record = &self.between[b_idx].1;
                 b_idx += 1;
-                if matches!(record, Between::Reread) {
-                    engine.reread();
+                if matches!(record, Between::Reread | Between::RereadAccount) {
+                    match record {
+                        Between::Reread => engine.reread(),
+                        _ => engine.reread_account(),
+                    };
                     books.take(&mut engine, None, None);
                     continue;
                 }

@@ -4168,6 +4168,7 @@ dependencies = [
  "exact-core",
  "exact-engine-wire",
  "exact-markdown",
+ "exact-pkg-webview",
  "exact-plan",
  "exact-schema",
  "exact-sdui-host",

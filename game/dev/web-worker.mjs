@@ -231,7 +231,7 @@ const handlers = {
     }
     const { actions, publications, bridgeWire, messagesIn, messagesOut } = schema;
     const [publishes, receives] = config.observe ?? [];
-    if (receives && !(bridgeWire && wasm.messages_attach)) {
+    if (receives && !(bridgeWire && wasm.bridge_new && wasm.messages_attach)) {
       throw new Error('the game exports no messages for onMessage; fix: call exact_game_web::export_bridge!() and export_messages!() in the game, and declare each topic in examples/schema.rs with schema::Bridge');
     }
     if (publishes && !(bridgeWire && wasm.bridge_new)) {

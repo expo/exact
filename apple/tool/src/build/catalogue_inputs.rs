@@ -37,7 +37,10 @@ fn declared_sources(package: &str) -> &'static [&'static str] {
             "apple/src/image_fade.rs",
             "apple/src/snapshot.rs",
         ],
-        "exact-core-plan" => &["modules/packages/clipboard/src/identity.rs"],
+        "exact-core-plan" => &[
+            "modules/packages/clipboard/src/identity.rs",
+            "modules/registry/declarations/notifications.json",
+        ],
         "exact-image-api" => &["engine/api/src/images.rs"],
         "exact-schema" => &[SCHEMA, "kernel/tables/scale-measured.md"],
         "contract-lower" => &[SCHEMA],

@@ -5,7 +5,7 @@ fn build_pair(root: &Path, stamp: &str) -> std::path::PathBuf {
     fs::create_dir_all(&app).unwrap();
     fs::write(
         app.join("app.json"),
-        r#"{"app":{"id":"example.widgets","name":"Widgets"},"packages":["local/one","local/two","local/unused"],"grants":["media.camera","media.microphone"]}"#,
+        r#"{"app":{"id":"example.widgets","name":"Widgets"},"packages":["local/one","local/two","local/unused"],"grants":["media.camera","media.microphone","storage.files"]}"#,
     )
     .unwrap();
     fs::write(
@@ -44,7 +44,7 @@ component Meter(prefix: string):
         fs::write(dir.join("module.contract"), "module:\n  async read(label: string) -> unit\n  view meter-view:\n    prop label: string\n    event changed(value: string)\n    command focus() once\n").unwrap();
         if slug != "two" {
             let capability = if slug == "one" {
-                "media.microphone"
+                "media.microphone\n  requires storage.files"
             } else {
                 "media.camera"
             };
@@ -135,6 +135,8 @@ fn local_views_and_calls_pin_only_the_reached_packages_and_their_dependencies() 
         assert!(!html.contains("targetGone"));
         assert!(!html.contains("media.camera"));
         assert!(html.contains("media.microphone"));
+        assert!(html.contains(r#""local/one":{"appId":"example.widgets"}"#));
+        assert!(!html.contains(r#""local/two":{"appId""#));
         for slug in ["one", "two"] {
             assert!(html.contains(&format!("local-s3-{slug}-meter-view")));
             assert!(html.contains(asset(out, slug).to_str().unwrap()));

@@ -1465,3 +1465,33 @@ component App:
         }
     }
 }
+
+#[test]
+fn only_authored_swipe_groups_move_cell_insets() {
+    use exact_plan::code_links::SWIPE_GROUPS;
+    let group = r#"swipeContent="body" swipeTrailing=SwipeActions(ids=["save"])"#;
+    for (attrs, linked) in [("", false), (group, true)] {
+        let plan = contract::compile(&format!(
+            r#"component App:
+  state saved = ""
+  action save(key: string):
+    saved = key
+  view:
+    list virtualized=true height=120:
+      for item in ["A", "B"] key=item:
+        scroll height=56 {attrs}:
+          row id="body" width="100%" flex-shrink=0:
+            text item
+          button "Save" id="save" press=save(item)
+"#
+        ))
+        .unwrap();
+        assert_eq!(crate::archive_code(&plan).links(SWIPE_GROUPS), linked);
+        for emit in [emit_uikit, emit_appkit] {
+            let mut links = emit(&plan, false, false, true, false).unwrap();
+            assert_eq!(links.contains(SWIPE_GROUPS), linked, "{attrs}");
+            enable_plan_updates(&mut links);
+            assert_eq!(links.matches(SWIPE_GROUPS).count(), 1);
+        }
+    }
+}

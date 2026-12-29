@@ -10,7 +10,7 @@ use exact_module_schema::{
 use exact_plan::{Plan, Value};
 pub use serde_json::Value as Json;
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
@@ -25,9 +25,14 @@ use std::{
     thread,
 };
 
+struct Folders {
+    app: PathBuf,
+    package: PathBuf,
+}
+
 pub struct Context {
     pub call: CallContext,
-    data_dir: Option<Arc<Path>>,
+    folders: Option<Arc<Folders>>,
     cancelled: Arc<AtomicBool>,
     output: Option<Arc<Output>>,
     /// The session and the key of a call that can answer later.
@@ -36,11 +41,20 @@ pub struct Context {
 }
 
 impl Context {
-    /// The package owns this directory. Merely resolving the path creates no files.
-    pub fn data_dir(&self) -> Result<&Path, String> {
-        self.data_dir
+    fn folders(&self) -> Result<&Folders, String> {
+        self.folders
             .as_deref()
             .ok_or_else(|| "this session has no folder for the app's data".into())
+    }
+
+    /// The package owns this directory. Merely resolving the path creates no files.
+    pub fn data_dir(&self) -> Result<&Path, String> {
+        Ok(&self.folders()?.package)
+    }
+
+    /// The root of app:/data for operations that check the app's file grants.
+    pub fn app_data_dir(&self) -> Result<&Path, String> {
+        Ok(&self.folders()?.app)
     }
 
     pub fn cancelled(&self) -> bool {
@@ -126,7 +140,7 @@ use stream::Output;
 pub use stream::Sender;
 
 struct Export {
-    data_dir: Option<Arc<Path>>,
+    folders: Option<Arc<Folders>>,
     package: String,
     operation: String,
     access: LinuxAccess,
@@ -253,7 +267,7 @@ impl Session {
             badge: None,
             context: Context {
                 call,
-                data_dir: export.data_dir.clone(),
+                folders: export.folders.clone(),
                 cancelled: Arc::default(),
                 output: None,
                 owner: None,
@@ -538,11 +552,21 @@ impl Services {
             }
             let streams = schema.streams.iter().map(StreamDecl::call);
             schema.operations.extend(streams.collect::<Vec<_>>());
-            let data_dir = if schema.kind == exact_module_schema::ModuleKind::AppLocal {
+            let folders = if schema.kind == exact_module_schema::ModuleKind::AppLocal {
                 let slug = exact_module_schema::local::slug(package)?;
-                app_dir.map(|dir| Arc::<Path>::from(dir.join("modules").join(slug)))
+                app_dir.map(|dir| {
+                    Arc::new(Folders {
+                        app: dir.into(),
+                        package: dir.join("modules").join(slug),
+                    })
+                })
             } else if package == NOTIFICATIONS {
-                app_dir.map(Arc::from)
+                app_dir.map(|dir| {
+                    Arc::new(Folders {
+                        app: dir.into(),
+                        package: dir.into(),
+                    })
+                })
             } else {
                 None
             };
@@ -578,7 +602,7 @@ impl Services {
                 exports.insert(
                     source.to_string(),
                     Export {
-                        data_dir: data_dir.clone(),
+                        folders: folders.clone(),
                         package: package.clone(),
                         operation: op.name.clone(),
                         access,
