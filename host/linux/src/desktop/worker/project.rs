@@ -266,6 +266,7 @@ pub(super) fn project<const MOTION: bool>(
                     rect,
                     title: name,
                     alert: role == Role::Alertdialog,
+                    meta: Box::new(meta),
                 });
             }
             // The card covers the frame, and shows it while it fades. Its widgets draw all of it.
@@ -349,6 +350,31 @@ pub(super) fn project<const MOTION: bool>(
         }
         // A widget of its own keeps it out of the content that scrolls.
         let lifted = fixed(node).is_some();
+        #[cfg(feature = "context-menus")]
+        let around = fixed(node).and_then(|f| {
+            let past = f.path.len() - usize::from(!f.pinned);
+            let path = f.path[..past].iter().copied();
+            let path = path.take_while(|&id| Some(id) != card);
+            let nearest = |hears: fn(&exact_core_engine::TerminalNodeMeta) -> bool| {
+                let node = (!hears(&meta)).then_some(path.clone())?;
+                let node = { node }.find(|&id| companion.node(id).is_some_and(hears))?;
+                let generation = scene.item(node)?.node.generation;
+                Some(Target {
+                    node,
+                    generation,
+                    ..target
+                })
+            };
+            let around = Around {
+                #[cfg(feature = "commands")]
+                pointer: nearest(layers::hears_pointer)
+                    .and_then(|t| Some((t, companion.node(t.node)?.pointer))),
+                context: nearest(layers::asks_context),
+            };
+            around.hears().then(|| Box::new(around))
+        });
+        #[cfg(not(feature = "context-menus"))]
+        let around = None::<()>;
         let hovered = paint::hover_paints(scene, companion, node);
         // The widget of the box applies its opacity to everything in it at once. A box whose
         // opacity can change keeps the widget at 1, so that a change rebuilds nothing in it. One
@@ -633,6 +659,7 @@ pub(super) fn project<const MOTION: bool>(
                     && !meta.has_hover
                     && !layers::hears_pointer(&meta)
                     && !layers::asks_context(&meta)
+                    && around.is_none()
                     && !bound
                     && meta.id.is_none()
                     && meta.live.is_none()
@@ -763,6 +790,8 @@ pub(super) fn project<const MOTION: bool>(
         let routed = routed || link.is_some();
         controls.push(Control {
             palette,
+            #[cfg(feature = "context-menus")]
+            around,
             #[cfg(all(feature = "providers", not(exact_native)))]
             child: None,
             #[cfg(all(feature = "providers", exact_native))]

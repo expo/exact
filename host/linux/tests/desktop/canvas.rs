@@ -349,7 +349,8 @@ fn seeded_canvas_field_events_follow_the_current_edit() {
         Action::Editor(field, 2, false, None),
         Action::FieldKey(field, "late".into(), 0),
     ] {
-        edit.apply(&mut engine, &display, action).unwrap();
+        let said = |_: &TerminalCompanion, _| String::new();
+        edit.apply(&mut engine, &display, said, action).unwrap();
     }
     publish(&mut engine, &mut display, &mut scene);
     assert_eq!(crate::paint::label(&scene, trace.node), "inA+-out");
@@ -1294,6 +1295,128 @@ fn seeded_canvas_app_reports_a_size_after_the_frame_that_shows_it() {
         logs.push(crate::paint::label(&app.scene, named(&app.display, "log")));
     }
     assert_eq!(logs, ["", " 50", " 50", " 50"]);
+    drop(app);
+    thread.join().unwrap();
+}
+
+const FEED: &str = r#"component App:
+  state pages = 0
+  state log = ""
+  action more(e: IntersectionObserverEntry):
+    if e.isIntersecting:
+      pages = pages + 1
+  action say(name: string, value: string):
+    log = log + name + value + ";"
+  view:
+    column width=300:
+      scroll height=100:
+        column:
+          view height=400 flex-shrink=0
+          column height=20 flex-shrink=0 intersect=more:
+            text "Next page"
+      text `Pages ${pages}`
+      input id="search" aria-label="Search" input=say("input ") change=say("change ")
+      text log id="log"
+      if pages > 5:
+        canvas surface=chart(1) width=140 height=80
+"#;
+
+/// The window of an app with a drawer.
+#[cfg(feature = "context-menus")]
+#[test]
+#[ignore = "requires an isolated X11 display with xdotool"]
+fn seeded_canvas_window_tells_an_element_that_it_scrolled_into_view() {
+    use crate::desktop::layers::tests::{alone, labelled, Hand};
+    let plan = contract::compile(FEED).unwrap();
+    alone(
+        "canvas::tests::seeded_canvas_window_tells_an_element_that_it_scrolled_into_view",
+        async {
+            let hand = Hand::opened("Pages 0").await;
+            let next = labelled(hand.0.upcast_ref(), "Next page").unwrap();
+            let port = next.ancestor(gtk4::ScrolledWindow::static_type());
+            let axis = port.and_downcast::<gtk4::ScrolledWindow>().unwrap();
+            let axis = axis.vadjustment();
+            axis.set_value(200.);
+            axis.set_value(320.);
+            hand.shows("Pages 1").await;
+            axis.set_value(315.);
+            axis.set_value(0.);
+            axis.set_value(320.);
+            hand.shows("Pages 2").await;
+            hand.0.close();
+        },
+        |name| {
+            let ready = Ready {
+                images: api::Images::default(),
+                entry: LaunchUrl::default(),
+                dev: false,
+                name,
+                plan,
+                file: PathBuf::new(),
+                drawers: vec![("chart".into(), 1)],
+                providers: Default::default(),
+                pages: Default::default(),
+                #[cfg(feature = "activity-queries")]
+                placements: None,
+                #[cfg(feature = "drawing-activities")]
+                installed: None,
+                #[cfg(feature = "drawing-activities")]
+                commands: None,
+                #[cfg(all(feature = "signed-network", feature = "vulkan-canvas"))]
+                witness: None,
+                #[cfg(all(
+                    feature = "signed-live",
+                    feature = "signed-network",
+                    feature = "vulkan-canvas"
+                ))]
+                active: None,
+            };
+            let hosts = Hosts::<Motion> {
+                projector: None,
+                artwork: None,
+            };
+            let painter = || -> Result<Factory, String> { Ok(Box::new(|_| unreachable!())) };
+            present(ready, (), 1.0.into(), painter, hosts)
+                .map(|exit| assert_eq!(exit, Exit::Closed))
+        },
+    );
+}
+
+#[test]
+fn seeded_canvas_field_tells_of_a_change_when_the_focus_leaves() {
+    let (mut app, thread) = mounted(drawing(FEED));
+    let show = |app: &mut Session<Motion>| {
+        let painted = crate::paint::paint(&app.surface().view);
+        app.hold();
+        app.present(painted, &[]).unwrap();
+        app.picture(0.).unwrap();
+        crate::paint::label(&app.scene, named(&app.display, "log"))
+    };
+    let node = named(&app.display, "search");
+    let field = Target {
+        visit: 1,
+        node,
+        generation: app.scene.item(node).unwrap().node.generation,
+    };
+    let mut serial = 0;
+    let mut edits = |app: &mut Session<Motion>, texts: &[&str]| {
+        serial += 1;
+        app.input(Action::Editor(field, serial, true, None))
+            .unwrap();
+        for text in texts {
+            app.input(Action::Edit(field, serial, (*text).into()))
+                .unwrap();
+        }
+        app.input(Action::Editor(field, serial, false, None))
+            .unwrap();
+        show(app)
+    };
+    let first = "input a;input ab;change ab;";
+    assert_eq!(edits(&mut app, &["a", "ab"]), first);
+    assert_eq!(edits(&mut app, &[]), first);
+    // As on the web, a text that is back where it was is no change.
+    let back = format!("{first}input a;input ab;");
+    assert_eq!(edits(&mut app, &["a", "ab"]), back);
     drop(app);
     thread.join().unwrap();
 }

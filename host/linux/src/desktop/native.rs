@@ -34,6 +34,58 @@ pub(super) struct DialogWidgets {
     pub card: gtk4::Frame,
     pub content: gtk4::Overlay,
     popup: Fixed,
+    heard: Cell<Option<Heard>>,
+}
+
+/// The dialog whose events the content reports.
+struct Heard {
+    target: Target,
+    unmap: Option<glib::SignalHandlerId>,
+}
+
+impl DialogWidgets {
+    /// Report what the dialog itself hears. All dialogs share these widgets.
+    pub(super) fn listen(&self, modal: &worker::Modal, tx: &Sender<Action>) {
+        let (target, meta) = (modal.target, &modal.meta);
+        let last = self.heard.take();
+        if last.as_ref().is_some_and(|last| last.target == target) {
+            return self.heard.set(last);
+        }
+        if let Some(last) = last {
+            let old = self.content.observe_controllers();
+            let old: Vec<_> = old.iter::<glib::Object>().flatten().collect();
+            for controller in old {
+                let controller = controller.downcast::<gtk4::EventController>().unwrap();
+                // This ends a press.
+                controller.reset();
+                self.content.remove_controller(&controller);
+            }
+            last.unmap.map(|unmap| self.content.disconnect(unmap));
+        }
+        let content = self.content.upcast_ref();
+        if meta.has_hover {
+            watch_hover(content, target, tx.clone());
+        }
+        #[cfg(feature = "context-menus")]
+        if layers::asks_context(meta) {
+            layers::watch_context(content, target, false, tx);
+        }
+        #[cfg(feature = "commands")]
+        let unmap = (meta.pointer.any())
+            .then(|| {
+                contacts::attach(
+                    content,
+                    target,
+                    meta.pointer,
+                    contacts::Over::Own,
+                    tx.clone(),
+                )
+            })
+            .flatten();
+        #[cfg(not(feature = "commands"))]
+        let unmap = None;
+        self.heard.set(Some(Heard { target, unmap }));
+    }
 }
 
 impl DialogSlot {
@@ -73,6 +125,7 @@ impl DialogSlot {
                     card,
                     content,
                     popup,
+                    heard: Cell::default(),
                 }
             })
         } else {
@@ -106,6 +159,24 @@ pub(super) fn wheel_step(
 ) -> bool {
     // A shifted document still needs its rows from the worker.
     shift == 0 && events.any(|(unit, stop)| unit == gdk::ScrollUnit::Wheel && !stop)
+}
+
+/// Tell `target` when the pointer comes over the widget and leaves it.
+fn watch_hover(widget: &Widget, target: Target, tx: Sender<Action>) {
+    let controller = gtk4::EventControllerMotion::new();
+    let enter = tx.clone();
+    controller.connect_enter(move |controller, _, _| {
+        if let Some(r) = controller.widget().and_then(|w| aim::bounds(&w)) {
+            let _ = enter.send(Action::Hover(
+                target,
+                Some([r.x(), r.y(), r.width(), r.height()]),
+            ));
+        }
+    });
+    controller.connect_leave(move |_| {
+        let _ = tx.send(Action::Hover(target, None));
+    });
+    widget.add_controller(controller);
 }
 
 #[derive(Default)]
@@ -523,6 +594,8 @@ mod sets;
 pub(super) mod veil;
 use content::replace_entry;
 pub(super) use content::{draw_input, mark_paint, replace_text};
+#[cfg(feature = "commands")]
+pub(super) use fields::named;
 pub(super) use fields::{editor, focused_node, keep_language, Editors};
 use fields::{field_hints, field_state, FieldEdit};
 pub(super) use pressable::{plain_caption, solid};
@@ -809,28 +882,15 @@ impl Native {
             forms::label_click(&widget);
         }
         if c.meta.has_hover {
-            let controller = gtk4::EventControllerMotion::new();
-            let enter = motion.clone();
-            controller.connect_enter(move |controller, _, _| {
-                if let Some(r) = controller.widget().and_then(|w| aim::bounds(&w)) {
-                    let _ = enter.send(Action::Hover(
-                        target,
-                        Some([r.x(), r.y(), r.width(), r.height()]),
-                    ));
-                }
-            });
-            controller.connect_leave(move |_| {
-                let _ = motion.send(Action::Hover(target, None));
-            });
-            widget.add_controller(controller);
+            watch_hover(&widget, target, motion);
         }
         #[cfg(feature = "commands")]
         if c.meta.pointer.any() {
-            let slider = match &kept {
-                Some(forms::Kept::Range(slide)) => Some(slide.trail.clone()),
-                _ => None,
+            let over = match &kept {
+                Some(forms::Kept::Range(slide)) => contacts::Over::Slider(slide.trail.clone()),
+                _ => contacts::Over::Own,
             };
-            contacts::attach(&widget, target, c.meta.pointer, slider, contacts.clone());
+            contacts::attach(&widget, target, c.meta.pointer, over, contacts.clone());
         }
         #[cfg(feature = "commands")]
         if let Some(paragraph) = widget.downcast_ref::<inline::Paragraph>() {
@@ -841,6 +901,22 @@ impl Native {
         #[cfg(feature = "context-menus")]
         if layers::asks_context(&c.meta) {
             layers::watch_context(&widget, target, c.kind == Kind::Field, &context);
+        }
+        #[cfg(feature = "context-menus")]
+        if let Some(around) = &c.around {
+            #[cfg(feature = "commands")]
+            if let Some((owner, hears)) = around.pointer {
+                contacts::attach(
+                    &widget,
+                    owner,
+                    hears,
+                    contacts::Over::Fixed,
+                    context.clone(),
+                );
+            }
+            if let Some(owner) = around.context {
+                layers::watch_context(&widget, owner, false, &context);
+            }
         }
         if c.kind == Kind::Box && c.meta.tab_index == Some(0) {
             mounts.focus_ring(&widget);
