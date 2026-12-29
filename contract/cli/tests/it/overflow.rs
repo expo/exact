@@ -140,9 +140,25 @@ fn a_popover_scrolls_inside_its_box_and_takes_no_room() {
 
 #[test]
 fn a_popover_with_a_ratio_and_visible_overflow_grows_with_its_content() {
-    let source =
-        r#"column id="panel" popover="manual" width=240 aspect-ratio="2" overflow="visible""#;
-    assert_root_view(source, "ios");
+    for host in ["ios", "macos", "android"] {
+        let plan = native(
+            r#"component App:
+  view:
+    column:
+      column id="panel" popover="manual" width=240 aspect-ratio="2" overflow="visible" testId="panel":
+        view height=200 flex-shrink=0
+      view height=10 testId="after"
+"#,
+            host,
+        );
+        let (snapshot, scene) = crate::exact_runner::first_scene(plan, 390., 844.);
+        let node = |name| {
+            let id = snapshot.find_by_test_id(name).unwrap();
+            scene.item(id).unwrap().node
+        };
+        assert_eq!(node("panel").height, 200., "{host}");
+        assert_eq!(node("after").y, 0., "{host}");
+    }
 }
 
 fn assert_root_view(body: &str, host: &str) {

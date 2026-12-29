@@ -153,30 +153,51 @@ component Tool(open: string):
 
 #[test]
 fn a_panel_with_overflow_scrolls_and_a_native_menu_stays_a_menu() {
-    let source = r#"component App:
+    let source = |panel: &str| {
+        format!(
+            r#"component App:
   state on = false
   action turn:
     on = !on
   view:
     main:
       button "Open" popovertarget="details"
-      column id="details" ROLE popover="auto" max-height=300 overflow="auto":
+      {panel} id="details" popover="auto" max-height=300:
         button "Turn" press=turn popovertarget="details" popovertargetaction="hide"
-"#;
-    for (role, kind) in [
-        (r#"role="group""#, NodeType::ScrollView),
-        (r#"role="menu""#, NodeType::View),
+"#
+        )
+    };
+    for (panel, kind) in [
+        (
+            r#"column overflow="auto" role="group""#,
+            NodeType::ScrollView,
+        ),
+        (r#"column overflow="auto" role="menu""#, NodeType::View),
+        (
+            r#"column overflow="auto" position-area="bottom span-left""#,
+            NodeType::ScrollView,
+        ),
+        (
+            r#"column overflow="auto" navigationDetent="medium large" navigationGrabber="visible""#,
+            NodeType::ScrollView,
+        ),
+        (r#"scroll position-area="top""#, NodeType::ScrollView),
+        (r#"list role="group" position-area="top""#, NodeType::List),
+        (r#"scroll navigationDetent="medium""#, NodeType::ScrollView),
+        (
+            r#"list role="group" navigationDetent="medium""#,
+            NodeType::List,
+        ),
     ] {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("app.contract");
-        let source = source.replace("ROLE", role);
-        let (mut plan, map) = contract::compile_path_source_mapped(&path, &source).unwrap();
+        let (mut plan, map) = contract::compile_path_source_mapped(&path, &source(panel)).unwrap();
         select_scroll_views(&mut plan, &map);
-        admit_ios_plan(&plan, dir.path(), false).unwrap();
+        admit_ios_plan(&plan, dir.path(), false).unwrap_or_else(|e| panic!("{panel}: {e:?}"));
         let popover = plan
             .nodes
             .iter()
             .find(|n| last_prop(&plan, n, PropId::Popover).is_some());
-        assert_eq!(popover.unwrap().node_type, kind as u8, "{role}");
+        assert_eq!(popover.unwrap().node_type, kind as u8, "{panel}");
     }
 }
