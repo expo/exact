@@ -1172,6 +1172,8 @@ impl Links {
                 .or_else(|| metadata((apple || host == AdmissionHost::AndroidCanvas) && matches!(key, "handlers.event.compositionstart" | "handlers.event.compositionend")))
                 .or_else(|| metadata(apple && key == support::TAB_PRESENTATION))
                 .or_else(|| metadata(uikit && matches!(key, support::TAB_ACCESSORY | support::SIZE_CLASSES | support::SCROLL_PHASE)))
+                // A test sends the event itself. No engine host does.
+                .or_else(|| metadata(self.columns.is_some_and(ColumnLink::lenient) && matches!(key, "table.module_events" | "completion.module_events")))
                 // A test has no layout and reads `none`.
                 .or_else(|| metadata(key == support::VISIBLE_KEYS))
                 .or_else(|| metadata(PASTES && apple && key == "handlers.event.paste"))

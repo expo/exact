@@ -876,14 +876,15 @@ pub(super) fn lower_ops(
                 }
                 Opcode::LoadBound => {
                     scope.record_outer_item_read(plan, i.args[0], None);
-                    let (name, _, failure, _) =
-                        frame.filter(|f| f.0.is_some()).ok_or_else(unlowered)?;
+                    let Some((Some(name), _, failure, _)) = frame else {
+                        return Err(unlowered());
+                    };
                     let js = if (scope.flat || scope.shift > 0 || id > 0)
                         && scope.uses_route_frames(plan)
                     {
                         format!("items[{}]", scope.frame_offset(plan, i.args[0]))
                     } else {
-                        name.clone().unwrap()
+                        name.clone()
                     };
                     Some(Entry {
                         failure: *failure,

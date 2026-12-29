@@ -444,3 +444,26 @@ fn an_item_of_a_literal_list_is_one_of_its_literals() {
         "{js}"
     );
 }
+
+#[test]
+fn joined_bound_value_requires_a_binding_at_the_requested_depth() {
+    let compiled = contract::compile("component App:\n  view:\n    text \"a\"\n").unwrap();
+    let mut builder = PlanBuilder::from_plan(compiled);
+    let mut body = Asm::new();
+    body.load_bound(1);
+    let code = builder.code(body);
+    let raw = builder.finish().unwrap();
+    let plan = Plan::new(&raw);
+    plan.facts.joined.set(true).unwrap();
+    plan.facts.indexed.set(true).unwrap();
+    let nested = |outer: Scope| outer.with(Some("v".into()), Some("x".into()), false);
+    let scope = nested(Scope::default().with(Some("outer".into()), None, false));
+    assert_eq!(crate::expr::lower(&plan, code, &scope).unwrap(), "items[2]");
+    let missing = Scope::default();
+    let unbound = missing
+        .with(Some("farther".into()), None, false)
+        .with(None, None, false);
+    let refused =
+        [missing, unbound].map(|outer| crate::expr::lower(&plan, code, &nested(outer)).is_err());
+    assert_eq!(refused, [true, true]);
+}
