@@ -168,6 +168,7 @@ fn a_value_of_every_host_needs_no_branch() {
   state on = false
   state level = 3
   state name = "a"
+  state size = "shrink"
   action press:
     on = !on
   action slide(value: number):
@@ -185,6 +186,7 @@ fn a_value_of_every_host_needs_no_branch() {
         (look("0.9"), 5),
         (look("\"shrink\""), 5),
         (look("(on ? \"shrink\" : \"rest\")"), 5),
+        (look("size"), 5),
         ("text \"**Plain**\" markup=\"none\"".into(), 6),
         (
             "textarea bind=name markup=\"none\" aria-label=\"Name\"".into(),
@@ -222,4 +224,13 @@ fn a_value_of_every_host_needs_no_branch() {
             );
         }
     }
+    // Only a press takes a number of the design as its `scale`.
+    let app = app("text \"Go\" scale=size");
+    let files: Files = &[
+        ("app.contract", app.as_bytes()),
+        ("app.forma", design),
+        ("app.json", MANIFEST),
+    ];
+    let (out, _) = run("exact check web", files);
+    assert_ne!(out.exit_code, 0, "{:?}", out.findings);
 }

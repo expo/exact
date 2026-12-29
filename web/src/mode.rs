@@ -291,17 +291,19 @@ pub(crate) fn read(
             };
             bridge::set_binding_style(&mut style, &other, value, plan)?;
         }
-        // Only `:active` admits a number token as a `scale`, by the rule of its own row.
-        let token = |text| exact_kernel_style::style::space::scale(text).is_none();
-        if b.id == StyleId::Scale as u16 && value.as_str().is_some_and(token) {
-            let press = BindingsRow {
-                id: StyleId::PressScale as u16,
+        // The page paints a press as `scale`, but only the press's own row reads a number token.
+        if b.id == StyleId::PressScale as u16 {
+            let scale = BindingsRow {
+                id: StyleId::Scale as u16,
                 ..*b
             };
-            let mut held = StyleProps::default();
-            bridge::set_binding_style(&mut held, &press, value, plan)?;
-            let factor = Value::Number(held.press_scale.into());
-            return bridge::set_binding_style(&mut style, b, &factor, plan);
+            let token = |text| exact_kernel_style::style::space::scale(text).is_none();
+            if !value.as_str().is_some_and(token) {
+                return bridge::set_binding_style(&mut style, &scale, value, plan);
+            }
+            bridge::set_binding_style(&mut style, b, value, plan)?;
+            let factor = Value::Number(style.press_scale.into());
+            return bridge::set_binding_style(&mut style, &scale, &factor, plan);
         }
         bridge::set_binding_style(&mut style, b, value, plan)
     });
@@ -496,7 +498,10 @@ pub(crate) fn leaf(
     census: &mut Census,
 ) -> Lowered<(Declaration, bool)> {
     let first_tuple = *tuples.first().expect("a style has a tuple");
-    let id = StyleId::from_bit(b.id as u32).expect("validated style");
+    let id = match StyleId::from_bit(b.id as u32).expect("validated style") {
+        StyleId::PressScale => StyleId::Scale,
+        id => id,
+    };
     if let Some(text) = styles::offset(id, value) {
         let declaration = Declaration {
             text: text?,

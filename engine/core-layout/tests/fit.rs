@@ -109,8 +109,8 @@ fn stretching_a_fitted_box_to_available_width_is_refused() {
 #[test]
 fn a_control_with_automatic_appearance_keeps_its_box() {
     use LayoutKind::{
-        Checkbox, Color, Date, DateTimeLocal, File, Progress, ProgressBar, Range, Select, Stepper,
-        Switch, Time,
+        Checkbox, Color, Date, DateTimeLocal, Dates, File, Progress, ProgressBar, Range, Select,
+        Stepper, Switch, Time,
     };
     const AUTO: StyleValue = StyleValue::Keyword(1);
     let padded = [
@@ -123,6 +123,7 @@ fn a_control_with_automatic_appearance_keeps_its_box() {
         Switch,
         Select,
         Date,
+        Dates,
         Time,
         DateTimeLocal,
         Color,
