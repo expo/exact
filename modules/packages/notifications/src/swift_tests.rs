@@ -16,8 +16,16 @@ import ExactModules
 import Foundation
 import UserNotifications
 
-final class Center: ExactNotificationCenter, @unchecked Sendable {
+final class Center: ExactNotificationCenter, NotificationCategories, @unchecked Sendable {
   weak var delegate: (any UNUserNotificationCenterDelegate)?
+  var category = ""
+  var categories = Set<UNNotificationCategory>()
+  var writes = 0
+  func notificationCategories() async -> Set<UNNotificationCategory> { categories }
+  func setNotificationCategories(_ value: Set<UNNotificationCategory>) {
+    writes += 1
+    categories = value
+  }
   var permitted = false
   var asked: (@Sendable () -> Void)?
   var prompts = 0
@@ -31,6 +39,7 @@ final class Center: ExactNotificationCenter, @unchecked Sendable {
   }
   func add(_ request: UNNotificationRequest) async throws {
     destination = request.content.userInfo["exact.tapUrl"] as? String
+    category = request.content.categoryIdentifier
     bodies.append(request.content.body)
   }
   func removePendingNotificationRequests(withIdentifiers identifiers: [String]) {}
@@ -102,6 +111,57 @@ struct Probe {
     } catch is CancellationError {
       precondition(center.bodies == ["Chapter 3"], "a cancelled reminder was posted")
     } catch { fatalError("unexpected refusal") }
+
+    let approve = NotificationAction(action: "approve", title: "Approve", foreground: false)
+    func answer(_ title: String, submit: String = "Send") -> NotificationAction {
+      NotificationAction(
+        action: "reply", title: title, destructive: true, authenticationRequired: true,
+        placeholder: "Where did you find it?", textInputButtonTitle: submit)
+    }
+    func post(_ actions: [NotificationAction]) async throws {
+      let reminder = ExactLocalReminder(id: "visitor", title: "Visitor", body: "")
+      try await session.scheduleLocal(reminder, actions: actions, context: call)
+    }
+    do {
+      let later = ExactLocalReminder(id: "waiting", title: "Later", body: "", time: .daily(hour: 8, minute: 0))
+      try await session.scheduleLocal(later, actions: [approve], context: call)
+      fatalError("a scheduled action could outlive its handler")
+    } catch ModuleCallError.invalidArgument {
+      precondition(center.writes == 0)
+    } catch { fatalError("unexpected refusal") }
+    let other = UNNotificationCategory(
+      identifier: "other", actions: [], intentIdentifiers: [], options: [])
+    center.categories.insert(other)
+    for invalid in [
+      [NotificationAction(action: "no", title: "No", textInputButtonTitle: "Send")],
+      [approve, approve],
+    ] {
+      do {
+        try await post(invalid)
+        fatalError("accepted invalid actions")
+      } catch ModuleCallError.invalidArgument {
+        precondition(center.categories == [other] && center.bodies == ["Chapter 3"])
+      } catch { fatalError("unexpected refusal") }
+    }
+    try! await post([approve, answer("Reply")])
+    let first = center.category
+    let actions = center.categories.first { $0.identifier == first }!.actions
+    precondition(actions.map(\.identifier) == ["approve", "reply"] && actions[0].options.isEmpty)
+    let input = actions[1] as! UNTextInputNotificationAction
+    precondition(input.options == [.foreground, .destructive, .authenticationRequired])
+    precondition(input.title == "Reply" && input.textInputButtonTitle == "Send", "wrong submit title")
+    precondition(input.textInputPlaceholder == "Where did you find it?")
+    try! await post([approve, answer("Reply")])
+    precondition(first == center.category && center.writes == 1)
+    try! await post([approve, answer("Answer")])
+    precondition(first != center.category, "stale action title")
+    try! await post([approve, answer("Reply", submit: "Post")])
+    precondition(center.categories.contains(other) && center.categories.count == 4)
+    let key = session.scopedIdentifier(for: "visitor")
+    precondition(router.deliverTap(identifier: key, actionId: "approve", userInfo: [:]))
+    precondition(router.deliverTap(identifier: key, actionId: "reply", userInfo: [:], reply: "Gate"))
+    let pair = taps.lock.withLock { taps.taps.suffix(2) }
+    precondition(pair.map(\.actionId) == ["approve", "reply"] && pair.last?.reply == "Gate")
 
     // The last session out restores the prior delegate; its taps stop.
     await session.destroy().value
@@ -213,6 +273,13 @@ fn run_slice_probe(slice: &str, adapter: &str, probe: &str, tag: &str) -> Result
 #[ignore = "hourly: compiles ExactNotifications.swift with swiftc"]
 fn ios_tap_reaches_a_session_delivered_right_after_initialization() {
     assert_eq!(run_probe(ADAPTER, "real"), Ok(()));
+
+    let coupled = ADAPTER.replace(
+        "textInputButtonTitle: textInputButtonTitle ?? title",
+        "textInputButtonTitle: title",
+    );
+    let error = run_probe(&coupled, "coupled-title").unwrap_err();
+    assert!(error.contains("wrong submit title"), "{error}");
 
     // Seeded: the join posted to a later main-actor turn misses the cold-launch tap.
     let anchor = "self.router = ExactNotificationsCenterRouter.attach(proxy, to: center)";
@@ -379,6 +446,11 @@ fn a_reminder_opens_its_page_once_for_each_delivery() {
     run_slice_probe("local", &sources, probe, "tap").unwrap();
 
     let seeds = [
+        (
+            "reply: (response as? UNTextInputNotificationResponse)?.userText",
+            "reply: nil",
+            "reply lost",
+        ),
         (
             "entry.route == fallback",
             "entry.route != fallback",

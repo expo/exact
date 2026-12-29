@@ -4,6 +4,7 @@
 // per notification center chains to the app's prior delegate (never replaces
 // UIApplication.delegate).
 
+import CryptoKit
 import ExactAppModules
 import ExactModules
 import Foundation
@@ -77,6 +78,76 @@ public enum ExactReminderTime: Sendable, Equatable {
   }
 }
 
+/// An action on a local Apple notification. A placeholder selects text input.
+public struct NotificationAction: Encodable, Sendable {
+  public let action: String
+  public let title: String
+  public let foreground: Bool
+  public let destructive: Bool
+  public let authenticationRequired: Bool
+  public let placeholder: String?
+  public let textInputButtonTitle: String?
+
+  public init(
+    action: String, title: String, foreground: Bool = true, destructive: Bool = false,
+    authenticationRequired: Bool = false, placeholder: String? = nil,
+    textInputButtonTitle: String? = nil
+  ) {
+    self.action = action
+    self.title = title
+    self.foreground = foreground
+    self.destructive = destructive
+    self.authenticationRequired = authenticationRequired
+    self.placeholder = placeholder
+    self.textInputButtonTitle = textInputButtonTitle
+  }
+
+  private func button() throws -> UNNotificationAction {
+    guard !action.isEmpty, !title.isEmpty,
+      action != UNNotificationDefaultActionIdentifier,
+      action != UNNotificationDismissActionIdentifier
+    else {
+      throw ModuleCallError.invalidArgument(
+        field: "actions", detail: "Give each action a title and an identifier of its own.")
+    }
+    var options: UNNotificationActionOptions = []
+    if foreground { options.insert(.foreground) }
+    if destructive { options.insert(.destructive) }
+    if authenticationRequired { options.insert(.authenticationRequired) }
+    if let placeholder {
+      return UNTextInputNotificationAction(
+        identifier: action, title: title, options: options,
+        textInputButtonTitle: textInputButtonTitle ?? title, textInputPlaceholder: placeholder)
+    }
+    guard textInputButtonTitle == nil else {
+      throw ModuleCallError.invalidArgument(
+        field: "textInputButtonTitle", detail: "Add a placeholder to accept a reply.")
+    }
+    return UNNotificationAction(identifier: action, title: title, options: options)
+  }
+
+  fileprivate static func category(_ actions: [Self]) throws -> UNNotificationCategory {
+    guard actions.count <= 4, Set(actions.map(\.action)).count == actions.count else {
+      throw ModuleCallError.invalidArgument(
+        field: "actions", detail: "Use up to four actions with distinct identifiers.")
+    }
+    let buttons = try actions.map { try $0.button() }
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = [.sortedKeys]
+    let digest = SHA256.hash(data: try encoder.encode(actions))
+    let id = "exact.actions." + digest.map { String(format: "%02x", $0) }.joined()
+    return UNNotificationCategory(
+      identifier: id, actions: buttons, intentIdentifiers: [], options: [])
+  }
+}
+
+protocol NotificationCategories: Sendable {
+  func notificationCategories() async -> Set<UNNotificationCategory>
+  func setNotificationCategories(_ categories: Set<UNNotificationCategory>)
+}
+
+extension UNUserNotificationCenter: NotificationCategories {}
+
 public struct ExactLocalReminder: Sendable, Equatable {
   public let id: String
   public let title: String
@@ -102,11 +173,13 @@ public struct ExactLocalReminder: Sendable, Equatable {
 public struct ExactNotificationTap: Sendable, Equatable {
   public let notificationId: String
   public let actionId: String
+  public let reply: String?
   public let tapUrl: String?
 
-  public init(notificationId: String, actionId: String, tapUrl: String?) {
+  public init(notificationId: String, actionId: String, tapUrl: String?, reply: String? = nil) {
     self.notificationId = notificationId
     self.actionId = actionId
+    self.reply = reply
     self.tapUrl = tapUrl
   }
 }
@@ -267,7 +340,7 @@ public final class ExactNotificationsDelegateProxy: @unchecked Sendable {
     lock.withLock { onTap = nil }
   }
 
-  func handle(identifier fullId: String, actionId: String, rawUrl: String?) {
+  func handle(identifier fullId: String, actionId: String, rawUrl: String?, reply: String?) {
     let localId = String(fullId.dropFirst(prefix.count))
     let validatedUrl = rawUrl.flatMap {
       try? exactValidateNotificationTapUrl(
@@ -278,7 +351,8 @@ public final class ExactNotificationsDelegateProxy: @unchecked Sendable {
     }
     let handler = lock.withLock { onTap }
     handler?(
-      ExactNotificationTap(notificationId: localId, actionId: actionId, tapUrl: validatedUrl)
+      ExactNotificationTap(
+        notificationId: localId, actionId: actionId, tapUrl: validatedUrl, reply: reply)
     )
   }
 }
@@ -364,12 +438,14 @@ public final class ExactNotificationsCenterRouter: NSObject, UNUserNotificationC
   }
 
   /// Hands a response to the session whose prefix `identifier` carries; false when none does.
-  func deliverTap(identifier: String, actionId: String, userInfo: [AnyHashable: Any]) -> Bool {
+  func deliverTap(
+    identifier: String, actionId: String, userInfo: [AnyHashable: Any], reply: String? = nil
+  ) -> Bool {
     guard let proxy = route(for: identifier) else { return false }
     proxy.handle(
       identifier: identifier,
       actionId: actionId,
-      rawUrl: userInfo["exact.tapUrl"] as? String
+      rawUrl: userInfo["exact.tapUrl"] as? String, reply: reply
     )
     return true
   }
@@ -419,7 +495,8 @@ public final class ExactNotificationsCenterRouter: NSObject, UNUserNotificationC
     } else if deliverTap(
       identifier: request.identifier,
       actionId: response.actionIdentifier,
-      userInfo: request.content.userInfo
+      userInfo: request.content.userInfo,
+      reply: (response as? UNTextInputNotificationResponse)?.userText
     ) || request.identifier.hasPrefix(exactReminderPrefix) {
       completionHandler()
     } else if let prior,
@@ -526,6 +603,46 @@ public final class ExactNotificationsSession: ExactNotificationsLocalSlice, @unc
     context: CallContext,
     claimed: UInt64? = nil
   ) async throws {
+    try await post(reminder, context: context, claimed: claimed, prepare: nil)
+  }
+
+  public func scheduleLocal(
+    _ reminder: ExactLocalReminder, actions: [NotificationAction], context: CallContext
+  ) async throws {
+    if actions.isEmpty { return try await scheduleLocal(reminder, context: context) }
+    guard reminder.time == nil, lock.withLock({ delegateProxy != nil }) else {
+      throw ModuleCallError.invalidArgument(
+        field: "actions", detail: "Use an immediate reminder in a session with an onTap handler.")
+    }
+    try await post(reminder, context: context, claimed: nil) { [self] targetCenter, request, call in
+      let category = try NotificationAction.category(actions)
+      guard let registry = targetCenter as? any NotificationCategories else {
+        throw ModuleCallError.invalidArgument(
+          field: "actions", detail: "Use a notification center that supports categories.")
+      }
+      // The center replaces its entire set. Serialize the read and write across windows.
+      let key = "categories"
+      try await beginPost(request, call: call, context: context, resource: key)
+      defer { postSettled(key) }
+      var installed = await registry.notificationCategories()
+      try Task.checkCancellation()
+      try lock.withLock {
+        guard !destroyed, router.pending[request]?.contains(call) == true else {
+          throw ModuleCallError.cancelled(requestId: context.requestId)
+        }
+      }
+      if !installed.contains(where: { $0.identifier == category.identifier }) {
+        installed.insert(category)
+        registry.setNotificationCategories(installed)
+      }
+      return category.identifier
+    }
+  }
+
+  private func post(
+    _ reminder: ExactLocalReminder, context: CallContext, claimed: UInt64?,
+    prepare: (@Sendable (any ExactNotificationCenter, String, UInt64) async throws -> String)?
+  ) async throws {
     guard context.sessionId == sessionId, context.generation == generation else {
       throw ModuleCallError.staleLease(leaseId: context.requestId)
     }
@@ -556,6 +673,9 @@ public final class ExactNotificationsSession: ExactNotificationsLocalSlice, @unc
     defer { postSettled(ids.added) }
 
     let content = UNMutableNotificationContent()
+    if let prepare {
+      content.categoryIdentifier = try await prepare(targetCenter, ids.added, call)
+    }
     content.title = reminder.title
     content.body = reminder.body
     content.sound = .default
@@ -579,14 +699,18 @@ public final class ExactNotificationsSession: ExactNotificationsLocalSlice, @unc
     }
   }
 
-  /// Wait only for an add already at the center. Its cleanup must finish before another
-  /// add with the same identifier can land. A permission prompt never holds this place.
-  private func beginPost(_ id: String, call: UInt64, context: CallContext) async throws {
+  /// Serialize posts by request identifier and category updates by center.
+  /// A permission prompt never holds either place.
+  private func beginPost(
+    _ id: String, call: UInt64, context: CallContext, resource: String? = nil
+  ) async throws {
+    let key = resource ?? id
     while true {
       let ready = try lock.withLock {
         guard !destroyed, router.pending[id]?.contains(call) == true else {
           throw ModuleCallError.cancelled(requestId: context.requestId)
         }
+        let id = key
         guard router.posting[id] == nil else { return false }
         router.posting[id] = []
         postsInFlight += 1
@@ -594,7 +718,7 @@ public final class ExactNotificationsSession: ExactNotificationsLocalSlice, @unc
       }
       if ready { return }
       await withCheckedContinuation { waiter in
-        let queued = lock.withLock { router.posting[id]?.append(waiter) != nil }
+        let queued = lock.withLock { router.posting[key]?.append(waiter) != nil }
         if !queued { waiter.resume() }
       }
       try Task.checkCancellation()
