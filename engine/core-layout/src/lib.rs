@@ -18,7 +18,7 @@ use exact_core::{
     layout_seam::{
         font_size, Constraints, DriverStats, LayoutDelta, LayoutDriver, LayoutFlush,
         LayoutInterior, LayoutKind, LayoutRefusalKey, OwnedTextRun, Rect, ScrollBounds, TextSource,
-        BASELINE_NOT_KNOWN, BUTTON_SUBTITLES, SIZING_TITLES,
+        BASELINE_NOT_KNOWN, BUTTON_SUBTITLES, FIELD_MARGINS, SIZING_TITLES,
     },
     style_ir::ComputedStyle,
     CoreFault, SlotId,
@@ -74,14 +74,6 @@ fn set_member(set: &mut BTreeSet<SlotId>, slot: SlotId, present: bool) -> bool {
     } else {
         set.remove(&slot)
     }
-}
-
-fn captions_children(kind: LayoutKind) -> bool {
-    matches!(
-        kind,
-        LayoutKind::Button | LayoutKind::Svg | LayoutKind::WebView | LayoutKind::Video
-    ) || kind.is_form_control()
-        || (!cfg!(exact_native_slots) && kind == LayoutKind::NativeView)
 }
 
 fn slot_key(slot: SlotId) -> NodeKey {
@@ -577,17 +569,6 @@ impl CoreLayoutDriver {
         Ok((key, viewport, shared))
     }
 
-    /// Keep a box's record as it stood before the turn first changed it. A box the turn
-    /// inserted keeps none: undoing the insertion drops it.
-    fn save_meta(&mut self, slot: SlotId) {
-        if !self.txn_active || !self.meta_saved.insert(slot_key(slot)) {
-            return;
-        }
-        if let Some(old) = self.nodes.find(&slot_key(slot)).cloned() {
-            self.undo.push(DriverUndo::Meta { slot, old });
-        }
-    }
-
     /// The solvers' key of a slot's box; a caption has none.
     fn key_of(&self, slot: SlotId) -> Option<NodeKey> {
         self.nodes.find(&slot_key(slot)).and_then(|meta| meta.key)
@@ -847,7 +828,7 @@ impl LayoutDriver for CoreLayoutDriver {
             && parent_meta.is_some_and(|p| p.kind == LayoutKind::NativeView);
         let is_caption = kind == LayoutKind::Metadata
             || parent_meta.is_some_and(|p| {
-                captions_children(p.kind)
+                captions::captions_children(p.kind)
                     || (matches!(p.kind, LayoutKind::Text | LayoutKind::AbsentText)
                         && matches!(
                             kind,
@@ -1481,6 +1462,13 @@ impl LayoutDriver for CoreLayoutDriver {
     #[cfg(any(not(exact_core_product), exact_geometry_observers))]
     fn text_baseline(&self, id: SlotId) -> Option<i32> {
         self.first_line_in_box(id)
+    }
+
+    fn expect_env_revision(&mut self, rev: u64) {
+        // Without a shaper, every layout keeps the first revision.
+        if self.inline.is_some() {
+            self.job.set_environment(EnvRevision(rev));
+        }
     }
 
     fn set_env_revision(&mut self, rev: u64) {

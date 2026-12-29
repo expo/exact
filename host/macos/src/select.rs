@@ -138,10 +138,7 @@ macro_rules! selection_flags {
                         ..Default::default()
                     },
                     $($($flag: $predicate,)?)*
-                    illustrations: $plan.nodes.iter().enumerate().filter_map(|(i, node)| {
-                        let (operation, path) = exact_core_link::reader::illustration($plan, &node)?;
-                        Some((i + 1, operation, path))
-                    }).collect(),
+                    illustrations: exact_apple_tool::build::reader::illustrations($plan),
                     reader_loads: crate::reader::listeners($plan, Load),
                     reader_navigations: crate::reader::listeners($plan, Navigate),
                     reader_losses: crate::reader::listeners($plan, Navigateerror),
@@ -243,7 +240,7 @@ selection_flags! {
         reader_links: false [shown] derived(!base.reader_navigations.is_empty()),
         reader_edges: false from exact_core_link::reader::covered(plan),
         reader_lost: false [shown] derived(!base.reader_losses.is_empty()),
-        reader_selection: false,
+        reader_selection: false [shown] from exact_core_link::reader::selection(plan),
         reader_place: false [shown] derived(!base.reader_scrolls.is_empty()
             || crate::reader::opens_at_a_place(plan)),
         mac_sidebar_sections: true derived(base.tab_sidebar && exact_core_link::plan_uses_sidebar_sections(plan)),
@@ -252,6 +249,7 @@ selection_flags! {
             node.node_type == NodeType::View as u8 && can_have_role(plan, &node, "meter")),
         mac_access_sets: false [hint] from mac_access_sets(plan),
         list_selection: false [input] from exact_core_plan::lists::uses_selection(plan),
+        list_strip: false [input] from exact_core_plan::lists::uses_strip(plan),
         list_pins: false [input] from exact_core_plan::lists::uses_pins(plan),
         mac_type_select: false [hint] from selection::native_property(plan, &[PropId::TypeSelect]),
         mac_first_click: true [hint] from exact_core_plan::accepts_first_click(plan),
@@ -389,6 +387,7 @@ selection_flags! {
         reveal_results: true [input] from !plan.result_actions().is_empty(),
         text_ranges: true [input] from plan.uses_text_ranges(),
         share_results: true [input] from exact_core_plan::share_results_required(plan),
+        share_files: true [standard_library] from selection::share_files_required(plan, "macos"),
         share_html: true from selection::share_html_required(plan),
         share_preview: true from exact_core_plan::share_preview_required(plan),
         forget: true from exact_core_plan::calls_command(plan, exact_plan::FORGET),
@@ -439,6 +438,7 @@ selection_flags! {
         // A reveal that names an action is answered even where nothing scrolls.
         scroll: true => "macosHasScroll" from selection::native(plan, "Scroll")
             || !plan.reveal_actions().is_empty(),
+        strip_placement: false => "macosHasListStrip" derived(base.archive_plan.list_strip),
         overscroll: true [hint] derived(base.scroll && has_style(plan, StyleId::OverscrollBehaviorY)),
         virtual_lists: true derived(base.scroll && exact_core_plan::lists::uses_window(plan)),
         pinned_headers: true derived(base.scroll && selection::pinned_headers(plan)),
@@ -861,6 +861,7 @@ pub fn swift_defines(selected: &SelectedPlan) -> Vec<String> {
     [
         (shown, "CAPTURED_SHOWN"),
         (selected.archive_plan.reader_fetch, "READER_ILLUSTRATIONS"),
+        (selected.archive_plan.reader_selection, "READER_SELECTION"),
         (selected.system_backgrounds, "MAC_SYSTEM_BACKGROUNDS"),
         (selected.vector_colours, "VECTOR_SYSTEM_COLOURS"),
         (selected.vector_dashes, "VECTOR_DASHES"),

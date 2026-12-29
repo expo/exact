@@ -5,17 +5,17 @@ extension ExactVisionModule {
   func detectBarcodes(context call: CallContext, args: ExactVision_DetectBarcodesArgs) async throws
     -> DetectedBarcodes
   {
-    try await scan(args.image, call) { picture in
-      let names: [VNBarcodeSymbology: String] = [
-        .aztec: "aztec", .codabar: "codabar", .code39: "code_39", .code93: "code_93",
-        .code128: "code_128", .dataMatrix: "data_matrix", .ean8: "ean_8", .ean13: "ean_13",
-        .i2of5: "itf", .itf14: "itf", .pdf417: "pdf417", .qr: "qr_code", .upce: "upc_e",
-      ]
-      let formats = Set(args.formats ?? [])
-      guard formats.isSubset(of: names.values) else {
-        throw ModuleCallError.custom(
-          code: "NotSupportedError", message: "Choose supported barcode formats.")
-      }
+    let names: [VNBarcodeSymbology: String] = [
+      .aztec: "aztec", .codabar: "codabar", .code39: "code_39", .code93: "code_93",
+      .code128: "code_128", .dataMatrix: "data_matrix", .ean8: "ean_8", .ean13: "ean_13",
+      .i2of5: "itf", .itf14: "itf", .pdf417: "pdf417", .qr: "qr_code", .upce: "upc_e",
+    ]
+    let formats = Set(args.formats ?? [])
+    guard formats.isSubset(of: names.values) else {
+      throw ModuleCallError.custom(
+        code: "NotSupportedError", message: "Choose supported barcode formats.")
+    }
+    return try await scan(args.image, call) { picture in
       let request = VNDetectBarcodesRequest()
       #if targetEnvironment(simulator)
         // Revisions 3 and 4 miss both QR and EAN-13 on the iOS 26.5 simulator.

@@ -1,4 +1,5 @@
 extension SessionView {
+  @inline(__always) func reorderStrips() -> Bool { macosHasListStrip }
   func reorderRoot(forList _: UInt32) -> CALayer? { pointerRoot.layer }
   func reorderPaintLayer(_ id: UInt32) -> CALayer? { nil }
 
@@ -21,11 +22,24 @@ extension SessionView {
       width: m.port.width - i.left - i.right, height: m.port.height - i.top - i.bottom)
     guard port.size.width > 0, port.size.height > 0 else { return false }
     let rect = clip.convert(clip.visibleRect.intersection(port), to: pointerRoot)
+    let axis = reorderAxis(id)
+    let visible = clip.convert(port, to: pointerRoot)
+    let document = clip.convert(CGPoint.zero, to: pointerRoot)
+    if axis.across {
+      let x = axis == .left ? m.range.width - m.position.x : m.position.x
+      let covered = axis == .left ? visible.maxX - rect.maxX : rect.minX - visible.minX
+      out.update(
+        from: [
+          rect.minX, rect.minY, rect.width, rect.height,
+          x, m.range.width, clip.documentRect.width, document.y, max(0, covered),
+        ], count: 9)
+      return !rect.isEmpty
+    }
     let geometry: [Double] = [
       rect.minX, rect.minY, rect.width, rect.height,
       m.position.y, m.range.height, clip.documentRect.height,
-      clip.convert(CGPoint.zero, to: pointerRoot).x,
-      max(0, rect.minY - clip.convert(port, to: pointerRoot).minY),
+      document.x,
+      max(0, rect.minY - visible.minY),
     ]
     out.update(from: geometry, count: geometry.count)
     return !rect.isEmpty
@@ -81,7 +95,7 @@ extension SessionView {
       if box.axLabel.isEmpty { box.setAccessibilityLabel("Reorder \(grip.key)") }
       setElementActions(
         .reorder,
-        reorderActions(UInt64(id)) { title, kind, _, message in
+        reorderActions(UInt64(id), grip.axis) { title, kind, _, message in
           ElementAction(name: title) { [weak self] in
             guard let self, let host = sessionView, held == nil, grips[id] == grip,
               let box = grip.view as? SceneBoxView, !box.axHidden,
@@ -145,12 +159,15 @@ extension SessionView {
       return false
     }
     if event.keyCode == 53, source != nil { return end(host) }
-    guard held == nil, event.keyCode == 125 || event.keyCode == 126, macMouseModifiers(event) == 12,
+    guard held == nil, macMouseModifiers(event) == 12,
       let box = window.firstResponder as? SceneBoxView, let grip = grips[box.nodeId],
       grip.view === box, !box.visibleContentBounds.isEmpty
     else { return false }
+    let earlier: UInt16 = grip.axis.across ? (grip.axis == .left ? 124 : 123) : 126
+    let later: UInt16 = grip.axis.across ? (grip.axis == .left ? 123 : 124) : 125
+    guard event.keyCode == earlier || event.keyCode == later else { return false }
     return event.isARepeat
-      || (moveGrip(box.nodeId, event.keyCode == 125 ? 1 : 0) && dispatch(host, grip))
+      || (moveGrip(box.nodeId, event.keyCode == later ? 1 : 0) && dispatch(host, grip))
   }
 
   private func dispatch(_ host: SessionView, _ grip: Grip) -> Bool {
@@ -172,7 +189,9 @@ extension SessionView {
 
   override fileprivate func animate() -> Bool { preview.tick(self, CACurrentMediaTime()) }
 
-  func scrollReorder(_ host: SessionView, _ id: UInt32?, _ dy: CGFloat, _ now: Double) {
+  func scrollReorder(
+    _ host: SessionView, _ id: UInt32?, _ delta: CGFloat, _ now: Double, across: Bool = false
+  ) {
     if let old = preview.scrolling, old != id {
       (host.views[old] as? SceneScrollView)?.finishScrollSettle(scripted: false)
     }
@@ -180,8 +199,13 @@ extension SessionView {
     if preview.scrolling == nil { list.beginScrollGesture() }
     let clip = list.contentView
     let range = clip.scrollRange
-    let y = min(range.maxY, max(range.minY, clip.bounds.minY + dy))
-    list.moveClip(to: CGPoint(x: clip.bounds.minX, y: y))
+    var point = clip.bounds.origin
+    if across {
+      point.x = min(range.maxX, max(range.minX, point.x + delta))
+    } else {
+      point.y = min(range.maxY, max(range.minY, point.y + delta))
+    }
+    list.moveClip(to: point)
     refreshReorder(now: now)
   }
 

@@ -65,7 +65,7 @@ const PLACES: &[(&str, Place, &[&str])] = &[
         Beside,
         &["write", "cancel", "deliver_shaping", "drain_releases"],
     ),
-    ("LayoutJob", Between, &["settle"]),
+    ("LayoutJob", Between, &["settle", "set_environment"]),
     (
         "LayoutJob",
         Read,
@@ -255,7 +255,7 @@ const PLACES: &[(&str, Place, &[&str])] = &[
     ),
     ("CoreLayoutDriver", Read, &["solver_box", "state_text"]),
     ("LayoutDriver", Operation, &["unmount"]),
-    ("LayoutDriver", Between, &["settle"]),
+    ("LayoutDriver", Between, &["settle", "expect_env_revision"]),
     (
         "LayoutDriver",
         Outside,

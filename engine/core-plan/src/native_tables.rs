@@ -1314,6 +1314,15 @@ mod workspace;
 #[cfg(any(not(exact_core_product), exact_core_dynamic, exact_mac_table))]
 pub use workspace::*;
 
+/// The scroller's direction determines the start edge (CSS Scroll Snap 1 §6.1).
+#[cfg(exact_native)]
+pub(crate) fn physical_snap_align(align: u32, rtl: bool) -> u32 {
+    match align {
+        1 | 2 if rtl => 3 - align,
+        _ => align,
+    }
+}
+
 /// Resolve scroll spacing for both reveal and snap, in 1/64 points.
 /// Percentages use the settled scrollport, before native insets.
 pub fn scroll_edges(
