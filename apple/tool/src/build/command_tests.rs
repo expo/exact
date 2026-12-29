@@ -840,3 +840,58 @@ fn only_motion_with_an_action_links_completion_even_without_fields() {
         }
     }
 }
+
+#[test]
+fn only_a_canvas_capture_links_the_png_writer() {
+    for save in [false, true] {
+        let command = if save {
+            r#"    captureScreenshot("ink", "app:/tmp/picture.png")"#
+        } else {
+            ""
+        };
+        let plan = contract::compile(&format!(
+            r#"component App:
+  state level = 0
+  action draw:
+    level = 1
+{command}
+  task launch mount:
+    after(500, draw)
+  view:
+    canvas surface=board(level=level) id="ink" width=40 height=20
+"#
+        ))
+        .unwrap();
+        let commands = select(&plan, false, false, false).unwrap();
+        let mut archive = crate::build::CoreArchivePlan::default();
+        commands.configure_archive(&mut archive);
+        assert_eq!(archive.canvas_capture, save);
+        let hooks = crate::build::swift_hooks::SwiftHooks {
+            canvas_capture: commands.canvas_capture,
+            ..Default::default()
+        };
+        let inputs =
+            CapturedInputs::for_plan(&plan, true, false, false, hooks.needs_shown_input(false))
+                .unwrap();
+        assert_eq!(inputs.shown, save);
+        let mut sources = Vec::new();
+        emit(
+            None,
+            commands,
+            &mut sources,
+            &mut String::new(),
+            &mut String::new(),
+        );
+        if save {
+            assert_sources(&sources, &["FieldCommands.swift", "CanvasCapture.swift"]);
+            for (canvas, origin) in [(true, false), (false, true)] {
+                assert_eq!(
+                    command_refusal(&plan, canvas, origin).unwrap().0,
+                    "command.captureScreenshot"
+                );
+            }
+        } else {
+            assert!(sources.is_empty());
+        }
+    }
+}

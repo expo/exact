@@ -99,6 +99,21 @@ To end a long title with dots, put `white-space="nowrap" overflow="hidden" text-
 
 For a wrapping paragraph, use `line-clamp=2` to show at most two lines. Exact supplies the clipping and ellipsis. Leave out `overflow="visible"` so the browser keeps that clipping.
 
+The number can change with state. Here the text shows as many whole lines as the card has room for:
+
+```contract
+component App:
+  state height = 0
+  derive lines = max(1, floor(height / 12))
+  action resized(w: number, h: number):
+    height = h
+  view:
+    column height="40vh" resize=resized:
+      text "Bone is the hard tissue that supports the body, protects its organs and lets the muscles move it." font-size=10 line-height=1.2 line-clamp=lines
+```
+
+The number must be whole and not negative, so round it with `floor` and give it a lower bound with `max`. `0` sets no limit. An update that computes any other number is refused, and the screen keeps its last state.
+
 ### Keep the end of a long file name
 
 On iOS, macOS, Android and Linux, `-exact-middle` puts the ellipsis in the middle of a line that is too long, so names that differ at the end stay apart.
@@ -245,7 +260,7 @@ The action runs once when the text mounts and then each time the answer changes,
 - Use `line-clamp` for a paragraph. For a line that does not wrap, use `white-space="nowrap"` or `"pre"` with `overflow="hidden"` and `text-overflow="ellipsis"`. A line that can overflow visibly reports `false`.
 - With `text-fit`, the answer is that of the text at its smaller size.
 - Put the event on the whole paragraph. An inline run cannot report it.
-- With `-exact-allows-tightening`, iOS and macOS can squeeze a line that is slightly too wide until it fits, and the answer is still `true`.
+- On iOS and macOS, a single line that fits with `-exact-allows-tightening` reports `false`, even when the letters move closer together. It reports `true` when an ellipsis replaces letters.
 - Keep the button from changing the width of the text. If the button makes the text narrower, the two can turn each other on and off.
 - Linux and Windows do not report it, and `exact check` refuses it there. Offer the full text always, or in a component for those hosts.
 
@@ -305,7 +320,7 @@ The inner radius is 16, the radius of the card less the 8 points between the two
 
 ### Follow the corners of the display
 
-A card near the edge of the screen looks right when its corners run parallel to those of the display. On Android 12 and later, `env(-exact-display-corner-radius)` is the largest corner radius of the display, in the same points as every length.
+A card near the edge of the screen looks right when its corners run parallel to those of the display. On iOS 26 and later and Android 12 and later, `env(-exact-display-corner-radius)` is the largest corner radius of the display, in the same points as every length.
 
 ```contract
 component App:
@@ -318,8 +333,8 @@ On a display with corners of 48 points, the card's radius is 40: the display's r
 
 - It is one number for all four corners. It changes when the window moves away from a corner, as in split screen.
 - In a corner, use it alone, in `calc()` with numbers and pixels, or in `max()` with them. A percentage is a fallback only for the name alone. `width`, `padding` and the other lengths take it too.
-- Android 11 and earlier, macOS, Windows, Linux and the web do not report a radius, so the fallback applies. Without a fallback the corner is square.
-- `exact check` refuses the name on iOS. Write a length there, such as `border-radius=44`.
+- On iOS 26 and later a square window reports zero, even with a nonzero fallback.
+- Versions before iOS 26 or Android 12, macOS, Windows, Linux and the web do not report a radius, so the fallback applies. Without a fallback the corner is square.
 
 ### Cast a shadow from text or artwork
 
@@ -826,7 +841,7 @@ This app passes `exact check` on the web, iOS, Android, macOS, Windows and Linux
 
 `exact check` refuses a path that is absolute, uses `..` or is outside `assets/` (`lower-font-path`), a file that is not TTF or OTF, such as WOFF2 (`lower-font-format`), a missing file (`lower-font-unreadable`), a family that repeats a generic or declared family (`lower-font-duplicate`), and a weight outside 1 to 1000 or a range that runs backwards (`syntax-font-weight`).
 
-Declare the TTF or OTF file even if you have a WOFF2 copy. The web build encodes each face as WOFF2 and loads it with `@font-face` and `font-display: swap`. iOS and macOS register the files with Core Text. Keep font files in `assets/fonts/` so macOS (`ATSApplicationFontsPath`) and Android bundle them. Android takes up to 32 MiB a face and 128 MiB in all. Windows reads the files from the app's package, installs nothing on the computer and takes up to 32 MiB a face. A list there has to start with a bundled family, `system-ui` or `sans-serif`. A character that the first font lacks comes from the next one that has it, and then from the system. `exact build linux` puts the files beside the app, which gives them to Fontconfig when it opens.
+Declare the TTF or OTF file even if you have a WOFF2 copy. The web build encodes each face as WOFF2 and loads it with `@font-face` and `font-display: swap`. It also splits a TTF face into Latin, Greek, Cyrillic and all other characters, and a browser downloads only what a page draws. iOS and macOS register the files with Core Text. Keep font files in `assets/fonts/` so macOS (`ATSApplicationFontsPath`) and Android bundle them. Android takes up to 32 MiB a face and 128 MiB in all. Windows reads the files from the app's package, installs nothing on the computer and takes up to 32 MiB a face. A list there has to start with a bundled family, `system-ui` or `sans-serif`. A character that the first font lacks comes from the next one that has it, and then from the system. `exact build linux` puts the files beside the app, which gives them to Fontconfig when it opens.
 
 ## Reserve space for changing text
 

@@ -103,14 +103,18 @@ pub(crate) fn conditional(condition: &str, yes: &str, no: &str) -> String {
     let negated = condition
         .strip_prefix("(!")
         .and_then(|test| test.strip_suffix(')'));
-    // A known right side that decides nothing leaves the left side.
+    // The short arm supplies a literal. Older plans repeat the left operand.
+    if yes == "true" && no == "false" {
+        return condition.into();
+    }
     if yes == "true" && condition == no || yes == "false" && negated == Some(no) {
         return no.into();
     }
-    // A short-circuit branch keeps its left operand on the stack.
-    // Read it once even when the first test decides the result.
-    if condition == no {
-        return format!("({no}&&{yes})");
+    if no == "false" || condition == no {
+        return format!("({condition}&&{yes})");
+    }
+    if yes == "true" {
+        return format!("({condition}||{no})");
     }
     if negated == Some(no) {
         return format!("({no}||{yes})");
@@ -417,8 +421,20 @@ pub(super) fn membership_count(visible: &str, selected: &str, budget: Option<boo
     }
 }
 
-pub(super) fn joins_strings(instruction: &Instruction) -> bool {
-    instruction.op == Opcode::Call && instruction.args[0] == Stdlib::Join as u64
+// A flat list has one root and one node per item. Only text consumes bytes.
+pub(super) fn bounded_list(values: &[Entry]) -> bool {
+    MAX_VALUE_DEPTH > 0
+        && values.len() < MAX_VALUE_NODES as usize
+        && values
+            .iter()
+            .try_fold(MAX_VALUE_BYTES, |left, item| {
+                let bytes = match item.value.as_ref()? {
+                    Value::Bool(_) | Value::Number(_) => 0,
+                    s => s.as_str()?.len(),
+                };
+                left.checked_sub(bytes as u64)
+            })
+            .is_some()
 }
 
 pub(super) fn check_list(plan: &Plan, value: &mut Entry) {
@@ -782,8 +798,7 @@ pub(super) fn call(
                 e.scalar = true;
                 Ok(e)
             } else {
-                let mut args = args.into_iter().map(|a| a.js).collect();
-                Ok(entry(crate::routes::call(plan, f, &mut args)?, false))
+                Ok(entry(crate::routes::call(plan, f, &args)?, false))
             }
         }
         _ => Err(format!("resource standard function:{f:?}")),

@@ -104,17 +104,18 @@ Put a `header` first in the route's component, after an optional `head`. Give it
 | In the header | On iOS and macOS |
 | --- | --- |
 | The heading | The title. On iOS, `aria-level=1` is a large title and any other level a small one. macOS has one size. |
-| A group containing only an `image "assets/mark.png" alt=""` followed by an `h2 "Library"` | On iOS the image replaces the centered inline title. macOS keeps the heading. |
+| A group containing only an `image "assets/mark.png" alt=""` followed by an `h2 "Library"` | The image replaces the centered inline title on iOS and sits in the center of the window toolbar on macOS. |
 | On a pushed screen, the control that [`navigationBack`](#going-back) names | The platform's Back button, which presses that control. With no such control, the platform adds its own. |
 | Other buttons and links before the heading | Items on the leading side |
 | The same after the heading | Items on the trailing side |
 | `role="status"` text | An item on the corresponding side on iOS. The Mac toolbar skips it. |
+| A [single-choice `select`](#show-the-current-choice-in-the-header) | A pop-up on the corresponding side, showing the chosen option |
 | The first other text after the heading | The subtitle, on macOS and on iOS 26 and later |
 | The first `input type="search"` | The search field |
 | The first `role="tablist"` | A segmented control, one segment for each tab: in place of the title on iOS, in the middle of the toolbar on macOS. Keep the heading. It still names the page for the Back button’s history and for screen readers. |
 | A menu or a `dialog`, and on macOS another `popover` | Nothing in the bar. It opens from its button, as it does elsewhere in the page. |
 
-For a wordmark, put the image and heading together in their own row. Use a transparent image whose opaque pixels form the lettering. UIKit fits it at 24 points high, preserves its proportions and tints it with the system label color. The heading still names the page for VoiceOver and Back history. Keep the buttons outside the row and leave the title position free of tabs.
+For a wordmark, put the image and heading together in their own row. Use a transparent image whose opaque pixels form the lettering. Both platforms fit it at 24 points high, preserve its proportions and tint it with the system label color. The heading still names the page for VoiceOver and Back history. On macOS, the Window menu and VoiceOver use the title from `head` if present and the heading otherwise. The window shows that text while the image loads or if it fails to load, unless you set `hiddenTitle: true`. When space runs short, the wordmark yields to the toolbar buttons. Keep the buttons outside the row and leave the title position free of tabs.
 
 ```text
 header:
@@ -137,6 +138,55 @@ On these hosts the `header` is an ordinary box, so its title and buttons stand u
 - To be told when a refactor takes the bar away, add `requires="navigation-bar"` to the `header`, for example in a component that your screens share. `exact check` then refuses the header with the reason, such as a view that comes before it. The attribute adds nothing to the app.
 - On iOS and macOS, a pushed screen with no `header` still gets a bar with a Back button. The first screen of a stack gets none.
 - A `header` in the navigation root, beside the screens, is no bar. Every host draws it as you wrote it, and it stays when the screen changes. On iOS, it starts below the navigation bar of the current screen. With `viewport-fit="cover"` on the root, or `navigationBar="transparent"` on that screen, the bar takes no space from the root, so a header at the top overlaps it. It also overlaps the bar if the header itself reads `var(--exact-safe-area-inset-top)`, which starts it at the top of the window. To show only the shared header, set `navigationBar="none"` on the screens.
+
+### Show the current choice in the header
+
+Put a single-choice `select` before the heading for a leading item or after it for a trailing item. iOS shows a pop-up in the navigation bar and macOS shows one in the window toolbar. Android, Linux, Windows and the web keep the control in the page.
+
+```contract
+routes nav:
+  appearance "/"
+
+component App:
+  state mode = "system"
+  action pick(value: string):
+    mode = value
+  view:
+    main navigationKey=`${top(nav).id}` width="100%" height="100%":
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${e.id}` position="absolute" inset=0:
+          header display="flex" align-items="center":
+            h2 "Style" flex=1
+            select value=mode change=pick aria-label="Appearance":
+              option "System" value="system"
+              option "Light" value="light"
+              option "Dark" value="dark"
+          scroll flex=1 min-height=0:
+            text `Mode: ${mode}`
+          row role="toolbar" toolbarPlacement="bottom":
+            button "Use system setting" press=pick("system")
+```
+
+Choosing Dark sends `"dark"` to `pick`. The bar shows **Dark** and reads it as the value of **Appearance**. Pressing Use system setting changes the same control back to **System**. Bar options use text alone. An image on a UIKit menu action would hide the selected title, so the bar leaves out option symbols. To group the pop-up with nearby buttons on iOS, put them together in a `row role="group"`. Keep a select with `optgroup` in the page.
+
+The last row belongs to this screen. On iOS and iPadOS it becomes the [bottom toolbar](#put-actions-and-search-at-the-bottom). When the tabs are at the bottom, the toolbar sits above them. Omit `toolbarPlacement` on Linux and Windows.
+
+For controls shared across tabs, put an accessory beside the tab list. For example, a player can show the current track and a Pause button above the tabs on iOS 26 and later and on Android.
+
+```text
+row navigationTabAccessory=true height=52 align-items="center":
+  text track flex=1
+  button "Pause" press=pause
+row role="tablist" aria-label="Music" tab-bar-minimize="on-scroll-down":
+  button role="tab" aria-controls="panel-library" aria-selected=(nav.tab == "library") press=choose("library"):
+    image "symbol:play"
+    text "Library"
+  button role="tab" rel="search" aria-controls="panel-search" aria-selected=(nav.tab == "search") press=choose("search"):
+    image "symbol:search"
+    text "Search"
+```
+
+On iOS 26 and later, `tab-bar-minimize="on-scroll-down"` lets the tab bar shrink as the page scrolls down. Use `"on-scroll-up"` for the other direction or `"never"` to keep the full bar. See [Tabs](#tabs) for the search tab and its placement.
 
 ### Offer recent searches on macOS
 
@@ -444,11 +494,30 @@ So the example has a native tab bar on iOS and a drawn row on the Mac. Without t
 - `toolbarPlacement="sidebar-adaptable"` on the `tablist` asks for a sidebar. On iOS 18 and later a person can turn the tab bar of a wide iPad window into one and back. iPadOS picks the one that shows first. The selected tab and the screens in it stay, also if other tabs come, go or change their names. A narrow window and an iPhone keep the ordinary bar.
 - On iPadOS 18 and later, use `row role="tablist" id="workspace" toolbarPlacement="sidebar-adaptable customizable"` for the first native tab bar outside the keyed screens. Each visible tab needs an icon and a name, either visible text or an `aria-label`. Keep the row’s literal `id` and each tab’s distinct literal `id` stable across updates. For example, give Library `id="library" toolbarPlacement="fixed"` to keep it in place and Stats `id="stats" toolbarPlacement="optional"` to start it in the sidebar. UIKit remembers where people put Stats even if you translate its label. Reset restores the current defaults. One `rel="search"` tab can omit its ID and uses the system placement.
 - A long press or a secondary click on a tab opens the menu that its [`contextPopover`](interactions.md#open-a-menu-from-a-tab) names, and a tab with `dropAccept` [takes what is dragged](interactions.md#drop-on-a-tab), in the bar and in the sidebar.
+- On iOS 18 and later, a tab of the native bar can leave the bar while the window has a compact width. For example, give Library `id="library"` and History `id="history" toolbarPlacement="compact-in(library)"`. At a compact width, the bar leaves History out and highlights Library while History is selected. Put a link to History on a Library page, so people can still reach it. While Library itself is hidden, History shows in the bar.
+- For `compact-in`, both tabs need unique literal `id`s in the same horizontal `tablist`, and the named tab takes no `toolbarPlacement` of its own. The web, Android, macOS, Linux and Windows refuse it, and every host refuses a value chosen by a condition. In a shared app, write the History button twice: with the placement under `if page.platform == "ios":`, and without the placement and the `id` under `else:`, with `page` from [`exactPage()`](../../@main/modules/BUILTINS.md).
 - To hide a tab, set `display="none"` on it. An `if` around it changes which tabs exist.
 
-On macOS the same word moves a tab bar whose tabs each have a symbol or bundled PNG out of the page and into the sidebar of the window, with their images, badges and order. The page gets the rest of the width. The arrow keys choose a tab. The button in the toolbar, **View > Show Sidebar** and Control-Command-S hide the sidebar and show it again. The main window and each [named window](windows.md#three-ways-to-open-one) remember the width of their sidebar and whether it was hidden. A page that hides the `tablist` hides the sidebar with it, and the button too.
+On macOS, `toolbarPlacement="sidebar-adaptable"` moves a tab bar whose tabs each have a symbol or bundled PNG out of the page and into the sidebar of the window, with their images, badges and order. The page gets the rest of the width. The arrow keys choose a tab. The button in the toolbar, **View > Show Sidebar** and Control-Command-S hide the sidebar and show it again. The main window and each [named window](windows.md#three-ways-to-open-one) remember the width of their sidebar and whether it was hidden. A page that hides the `tablist` hides the sidebar with it, and the button too.
 
 On a Mac, if any tab has an `https://` photo, the whole bar stays in the page.
+
+On iOS 18 and later, the sidebar of a wide iPad window can also list links below the tabs, such as favorites. After the `tablist` with `toolbarPlacement="sidebar-adaptable"`, add one `column toolbarPlacement="sidebar"` in the same parent. Name each section with `aria-label`:
+
+```text
+column toolbarPlacement="sidebar":
+  section id="favorites" aria-label="Favorites" toolbarPlacement="sidebar-collapsed":
+    for d in decks key=d.id:
+      link d.name href=path("deck", d.id)
+    button "New Deck" press=newDeck
+```
+
+- Put each `link` and `button` directly in the section. A `link` becomes a row, and a `button` becomes an action of the section.
+- `sidebar-collapsed` starts the section closed on iOS 26.1 and later.
+- These rows appear only in the sidebar. Repeat important links in a page for an iPhone and for windows that show the tab bar.
+- The web, Android, macOS, Linux and Windows refuse `sidebar` and `sidebar-collapsed`. In a shared app, write the column under `if page.platform == "ios":`, with `page` from [`exactPage()`](../../@main/modules/BUILTINS.md), and show ordinary links in the page on the other hosts.
+
+The `tablist` itself can keep `sidebar-adaptable` on both iOS and macOS.
 
 The web, Android, Linux and Windows refuse the word, so an app for them too writes `toolbarPlacement=(page.platform == "ios" || page.platform == "macos" ? "sidebar-adaptable" : "")`, with `page` from `exactPage()`. For a Mac that keeps the row in the page, leave `"macos"` out.
 

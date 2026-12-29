@@ -47,7 +47,7 @@ pub fn format_number(n: f64) -> String {
     exact_num::push_js(n, &mut s);
     s
 }
-use exact_plan::{bytes::Reader, ActionsId, Opcode, Operand, Plan, SlotsId, Stdlib, StrId, Value};
+use exact_plan::{bytes::Reader, ActionsId, Opcode, Plan, SlotsId, Stdlib, StrId, Value};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum QuestionSite {

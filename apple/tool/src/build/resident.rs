@@ -588,12 +588,14 @@ fn inspect(
         classify::unlinked_video_policy(plan),
         classify::unlinked_video_seek(plan),
         classify::unlinked_video_events(plan),
+        classify::unlinked_video_poster(plan),
         classify::unlinked_video_part(plan),
         classify::unlinked_video_picture(plan),
         classify::unlinked_orientationlock(plan),
         classify::unlinked_delivery(plan),
         classify::unlinked_split_reader(plan).filter(|_| !canvas.drawers.is_empty()),
         classify::unlinked_pane_choice(plan),
+        classify::unlinked_sidebar(plan),
         classify::unlinked_reader(plan),
     ];
     for (_, message) in checks.into_iter().flatten() {

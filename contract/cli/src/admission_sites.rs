@@ -126,13 +126,10 @@ fn middle_ellipsis_refusals(
 
 /// The values that a target has no way to draw. The engine gives a corner that follows the box
 /// around its radius, but a browser has no such value, and a terminal draws no arc. The room between
-/// the lines of a font is the paragraph's own setting on Apple's platforms and Android. A host that
-/// has not learned to report the display's corners is refused instead of showing a fallback for a
-/// value that its platform has.
+/// the lines of a font is the paragraph's own setting on Apple's platforms and Android.
 fn value_refusals(plan: &Plan, target: &str, map: Option<&SourceMap>) -> Vec<CompileError> {
     use exact_core_plan::{gaps_lines, node_bindings, BindingKey};
     let follows_box = exact_core_plan::follows_box_test(plan);
-    let reads_display_corner = exact_core_plan::display_corner_test(plan);
     let intervals = matches!(target, "ios" | "macos" | "android");
     let corners = matches!(target, "web" | "terminal");
     let lines = !matches!(target, "ios" | "macos" | "android" | "windows" | "terminal");
@@ -143,9 +140,6 @@ fn value_refusals(plan: &Plan, target: &str, map: Option<&SourceMap>) -> Vec<Com
             }
             if corners && follows_box(&b) {
                 return Some((b, crate::terminal::no_concentric_corner(target)));
-            }
-            if target == "ios" && reads_display_corner(&b) {
-                return Some((b, crate::terminal::no_display_corner(target)));
             }
             (lines && gaps_lines(plan, &b)).then(|| (b, crate::terminal::no_line_gap(target)))
         })?;
@@ -485,6 +479,53 @@ fn check_layout_and_press(
     errors.extend(second_press_refusal(plan, target, map));
 }
 
+fn check_sidebar(
+    plan: &Plan,
+    target: &str,
+    map: Option<&SourceMap>,
+    errors: &mut Vec<CompileError>,
+) {
+    use exact_core_plan::{enclosing_row, node_bindings, BindingKey};
+    for (index, node) in plan.nodes.iter().enumerate() {
+        let prop =
+            |node: &exact_plan::NodesRow, key| node_bindings(plan, node).find(|b| b.is_prop(key));
+        if prop(&node, PropId::ListStyle).and_then(|b| b.direct_text(plan)) != Some("sidebar") {
+            continue;
+        }
+        let message = if target != "ios" {
+            format!(
+                r#"`listStyle="sidebar"` needs an iOS split. Use `listStyle="inset-grouped"` on {target}."#
+            )
+        } else {
+            let id = prop(&node, PropId::Id);
+            let scroll = std::iter::successors(Some(node), |n| {
+                enclosing_row(plan, n).map(|id| plan.node(id))
+            })
+            .find(|n| prop(n, PropId::NavigationKey).is_some())
+            .and_then(|n| prop(&n, PropId::NavigationScroll));
+            if let (Some(id), Some(scroll)) = (id, scroll) {
+                // UIKit compares computed names after evaluating the visit.
+                if id
+                    .direct_text(plan)
+                    .zip(scroll.direct_text(plan))
+                    .is_none_or(|(a, b)| a == b)
+                {
+                    continue;
+                }
+            }
+            r#"Give the `listStyle="sidebar"` list an `id` and set its split primary’s `navigationScroll` to that id."#.into()
+        };
+        let at = map.and_then(|m| m.named_binding_source(index, "listStyle"));
+        let mut error = CompileError::from(contract_lower::LowerError {
+            id: "lower-attr-value",
+            message,
+            span: at.map_or_else(Span::default, |(_, span)| span),
+        });
+        error.file = at.map(|(file, _)| file.into());
+        errors.push(error);
+    }
+}
+
 fn check_window_placement(
     plan: &Plan,
     target: &str,
@@ -521,6 +562,25 @@ fn check_node_features(
     map: Option<&SourceMap>,
     errors: &mut Vec<CompileError>,
 ) {
+    if !matches!(target, "ios" | "macos") && exact_core_plan::native_tables::popover_range(plan) {
+        let site = map.and_then(|map| {
+            let actions = (0..plan.actions.len() as u32).map(ActionsId);
+            map.call_sites(plan, actions, |op, id| {
+                op.op == Opcode::Command && op.args[1] == 4 && plan.str(id) == "showPopover"
+            })
+            .into_iter()
+            .next()
+        });
+        let mut error = CompileError::from(contract_lower::LowerError {
+            id: "type-popover-command",
+            span: site.map_or(Span::default(), |(_, span)| span),
+            message: format!(
+                r#"`showPopover` cannot use selectionStart and selectionEnd on {target}. Use `popovertarget="reading"` on a button or, on the web, `showPopover("reading", source="sentence")`."#
+            ),
+        });
+        error.file = site.map(|(file, _)| file.into());
+        errors.push(error);
+    }
     errors.extend(value_refusals(plan, target, map));
     errors.extend(group_drop_refusals(plan, target, map));
     errors.extend(status_place_refusals(plan, target, map));
@@ -543,6 +603,7 @@ pub(crate) fn check_saved_host_support(
     errors.extend(crate::surface_colors::refusals(plan, target, None));
     errors.extend(route_result_refusal(plan, target, None));
     check_window_placement(plan, target, None, &mut errors);
+    check_sidebar(plan, target, None, &mut errors);
     check_node_features(plan, target, None, &mut errors);
     if exact_core_plan::lists::uses_section_reorder(plan) {
         errors.extend(section_reorder_error(target, Span::default()));
@@ -793,6 +854,7 @@ impl SourceMap {
         errors.extend(crate::surface_colors::refusals(full, target, Some(map)));
         if selected {
             check_window_placement(plan, target, Some(self), &mut errors);
+            check_sidebar(plan, target, Some(self), &mut errors);
         }
         check_node_features(full, target, Some(map), &mut errors);
         let refusal = |id, span, message| {
@@ -1169,10 +1231,12 @@ impl SourceMap {
             }
         }
         let within = sites.event_fields.get("FocusEvent.within");
-        if let Some(read) = within.filter(|_| !matches!(target, "android" | "linux")) {
+        if let Some(read) =
+            within.filter(|_| !matches!(target, "ios" | "macos" | "android" | "linux"))
+        {
             errors.push(refusal(
                 "focus-within-target", read.first,
-                format!("`{target}` does not say whether the other element of a focus move is inside the listener. Comparing whole events also reads `FocusEvent.within`. Target web, Android or Linux. On macOS you can compare the `relatedTarget` of `blur` or `focusout`, and on every host the `target` of `focus`."),
+                format!("`{target}` does not say whether the other element of a focus move is inside the listener. Comparing whole events also reads `FocusEvent.within`. Omit `within` or target web, iOS, macOS, Android or Linux."),
             ));
         }
         if let Some(span) = sites.section_reorder {

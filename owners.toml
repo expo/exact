@@ -12,6 +12,10 @@ array = "copy"
 key = "path"
 
 [[owner]]
+path = "app-library"
+owner = "data"
+
+[[owner]]
 path = "agent/mcp"
 owner = "contract"
 

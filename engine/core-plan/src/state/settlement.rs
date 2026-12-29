@@ -100,7 +100,7 @@ impl State {
                 Destination::Resource(_) => return Err(Trap::Malformed { pc: 0 }),
             };
             const RET: u8 = Opcode::Return as u8;
-            if standard {
+            if standard && code.len == 6 {
                 if let [op, a, b, c, d, RET] = *plan.code_at(code) {
                     let id = u32::from_le_bytes([a, b, c, d]);
                     if op == Opcode::LoadDerive as u8
@@ -1196,7 +1196,9 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                         | ("hidePopover", [id]) => ok(id, Popover),
                         (
                             "showPopover" | "togglePopover",
-                            [id, src] | [Value::Record(_), id, src],
+                            [id, src]
+                            | [Value::Record(_), id, src]
+                            | [Value::Number(_), Value::Number(_), id, src],
                         ) => id != src && ok(id, Popover) && ok(src, Anchor),
                         ("showModal" | "showPopover" | "togglePopover" | "hidePopover", _) => false,
                         _ => true,

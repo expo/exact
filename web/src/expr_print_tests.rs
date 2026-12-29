@@ -2,6 +2,9 @@ use super::*;
 
 #[test]
 fn short_circuit_chains_print_each_operand_once() {
+    assert_eq!(conditional("ready", "true", "false"), "ready");
+    assert_eq!(conditional("ready", "allow", "false"), "(ready&&allow)");
+    assert_eq!(conditional("ready", "true", "allow"), "(ready||allow)");
     let mut js = "(start)".to_owned();
     for _ in 0..6 {
         js = conditional(&js, "ready", &js);
@@ -30,6 +33,51 @@ fn badge_ink_tests_presence_without_structural_equality() {
     assert!(html.contains("color-scheme:light;"));
     assert!(!html.contains("color-scheme:dark;"));
     assert!(!html.contains("const equal="));
+}
+
+#[test]
+fn bounded_lists_count_each_occurrence_in_utf8_bytes() {
+    let chunk = Value::str(&"é".repeat(32_768));
+    let mut list = vec![
+        Entry {
+            value: Some(chunk),
+            ..Default::default()
+        };
+        (MAX_VALUE_BYTES / 65_536) as usize
+    ];
+    assert!(bounded_list(&list));
+    list.push(known(Value::str("x")).unwrap());
+    assert!(!bounded_list(&list));
+    list[0].value = None;
+    assert!(!bounded_list(&list));
+    list[0].value = Some(Value::Option(None));
+    assert!(!bounded_list(&list));
+}
+
+#[test]
+fn joining_a_literal_list_checks_the_result_and_keeps_dynamic_list_checks() {
+    let compiled = contract::compile(
+        r#"component App:
+  state result = ""
+  action update(v: string):
+    let label = ["茶", "柿"].join(v)
+    result = [label, v].join("/")
+  view:
+    main:
+      input input=update aria-label="Separator"
+      text result
+"#,
+    )
+    .unwrap();
+    let plan = Plan::new(&compiled);
+    let scope = Scope {
+        turns: true,
+        ..Scope::default()
+    };
+    let js = crate::expr::lower(&plan, plan.actions[0].body, &scope).unwrap();
+    assert!(js.contains(r#"$checkedJoin(["茶","柿"],"#), "{js}");
+    assert_eq!(js.matches("$checkedJoin(").count(), 2, "{js}");
+    assert_eq!(js.matches("$checkedList(").count(), 1, "{js}");
 }
 
 #[test]
@@ -178,4 +226,34 @@ component App:
         .find(|values| values.contains(",p1="))
         .expect("both arguments in one declaration");
     assert!(!values.contains("=>"), "{values}");
+}
+
+#[test]
+fn a_checked_choice_runs_only_the_selected_initializer_before_writing() {
+    let compiled = contract::compile(
+        r#"component App:
+  state name = "item"
+  state first = true
+  action pick:
+    name = first ? name + "!" : (name + "?").trim()
+  view:
+    button press=pick:
+      text name
+"#,
+    )
+    .unwrap();
+    let plan = Plan::new(&compiled);
+    let mut scope = Scope::default();
+    scope.turns = true;
+    let pick = crate::expr::lower(&plan, plan.actions[0].body, &scope).unwrap();
+    assert_eq!(pick.matches("var ").count(), 1, "{pick}");
+    crate::tests::run_js(&format!(
+        r#"for (const s1 of [true, false]) {{
+    const s0 = " item", trace = [];
+    const $concat = (a,b) => {{ trace.push(b); return a+b; }};
+    const write = (id, value) => trace.push(value);
+    {pick}
+    if (trace.join() !== (s1 ? "!, item!" : "?,item?")) throw Error(trace);
+}}"#
+    ));
 }

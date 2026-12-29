@@ -277,11 +277,17 @@ pub(crate) const APPLE_ONLY: &[AppleOnly] = &[
         message: "cannot tell with `visitVisible()` whether a page is on screen. Move the task or request to the root component and compare `top(nav).name` in its `when`",
     },
     // A page's state is kept apart from its instance in a browser, and the clock that runs an
-    // instance's tasks reads only the instance. A web build always has the source map that `site`
-    // needs, so a saved plan is not checked.
+    // instance's tasks reads only the instance. The mount slot identifies a screen task.
+    // For a child on the page, only the source map identifies its placement.
     AppleOnly {
         hosts: NATIVE,
-        used: |_| false,
+        used: |plan| {
+            plan.component_def_timers.iter().any(|row| {
+                plan.def_frame(row.def).is_some_and(|frame| {
+                    frame.slots.iter().any(|id| plan.str(plan.slot(id).name) == contract_lower::VISIT_TIMER_SLOT)
+                })
+            })
+        },
         site: |sites| sites.page_task,
         message: "cannot run a task in a component on a page. Move the task and the state that it uses to the root component, and take them with `inject`",
     },
@@ -378,7 +384,17 @@ pub(crate) fn saved_suggestions_refusal(plan: &Plan, target: &str) -> Option<Com
 }
 
 pub(crate) fn reminder_refusal(plan: &Plan, target: &str) -> Option<CompileError> {
-    let message = if !matches!(target, "ios" | "macos" | "android" | "linux")
+    let clicks = local::notification_clicks(plan);
+    let message = if clicks && !matches!(target, "ios" | "macos") {
+        format!("Remove notificationclick on {target}. Only iOS and macOS deliver reminder clicks.")
+    } else if clicks
+        && !plan.modules.iter().any(|m| {
+            local::provider_interface(plan.str(m.package)) == local::NOTIFICATIONS
+                && plan.str(m.declared) == local::SCHEDULE
+        })
+    {
+        "Use notificationclick with scheduleLocal in the same app.".into()
+    } else if !matches!(target, "ios" | "macos" | "android" | "linux")
         && local::routed_reminders(plan)
     {
         format!("Remove tapUrl from scheduleLocal on {target}. Only iOS, macOS, Android and Linux open reminder paths.")
