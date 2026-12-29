@@ -2524,7 +2524,11 @@ or its nearest ancestor with an ID. On entry and exit, `movementX` and
 `movementY` are zero. Use `pointermove=` for movement within the element.
 The offsets start just inside its border. When a page is restored or a row
 is removed and the host sends a leave without a pointer position, both
-client coordinates and both offsets are zero.
+client coordinates and both offsets are zero. On the web, that leave has no
+samples. On macOS, hover follows left, right and other mouse drags. `buttons`
+reports the held buttons and `pressure` is zero with none held. While a button
+is held, a device that supplies no pressure gives 0.5.
+
 For the element's size, take a `HoverEvent` instead. The width and height of a
 `PointerEvent` measure the contact.
 

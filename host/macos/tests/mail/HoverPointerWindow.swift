@@ -16,13 +16,16 @@ extension ExactMacAppDelegate {
         _ = RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.05))
       }
     }
-    func move(_ x: Int, _ y: Int, drag: Bool = false, cursor: Bool = false) {
+    func move(
+      _ x: Int, _ y: Int, kind: NSEvent.EventType = .mouseMoved, pressure: Float = 0,
+      cursor: Bool = false
+    ) {
       let point = host.pointerRoot.convert(NSPoint(x: x, y: y), to: nil)
       let mouse = NSEvent.mouseEvent(
-        with: drag ? .leftMouseDragged : .mouseMoved, location: point, modifierFlags: [.shift],
+        with: kind, location: point, modifierFlags: [.shift],
         timestamp: 1, windowNumber: window.windowNumber, context: nil, eventNumber: 0,
-        clickCount: 0, pressure: 0)!
-      if drag {
+        clickCount: 0, pressure: pressure)!
+      if kind != .mouseMoved {
         precondition(mouse.belongs(to: window), "wrong window")
         precondition(host.activePointerRoot(in: window) != nil, "inactive root")
         precondition(host.isWindowKey, "window lost the key")
@@ -42,16 +45,6 @@ extension ExactMacAppDelegate {
     }
     let list = host.views[find("list")] as! NSScrollView
     list.contentView.scroll(to: NSPoint(x: 0, y: 10))
-    for drag in [false, true] {
-      let buttons = drag ? "1 0.5" : "0 0"
-      for (x, inside) in [(30, true), (180, false)] {
-        move(x, 25, drag: drag)
-        expect(
-          "report",
-          "\(inside) pad mouse 1 1 true true \(x - 4) 31 \(x) 25 0 0 -1 \(buttons) 1 false false false false false"
-        )
-      }
-    }
     move(30, 25, cursor: true)
     expect(
       "report",
@@ -66,6 +59,25 @@ extension ExactMacAppDelegate {
       expect("mixed", "true " + enter)
       move(180, y)
       expect("mixed", "false " + leave)
+    }
+    move(5, 214)
+    expect("report", "parent -1")
+    move(5, 254)
+    expect("report", "parent 0")
+    for (kind, pressure, buttons) in [
+      (NSEvent.EventType.mouseMoved, Float(0), "0 0"),
+      (.leftMouseDragged, 0, "1 0.5"),
+      (.leftMouseDragged, 0.75, "1 0.75"),
+      (.rightMouseDragged, 0, "2 0.5"),
+      (.otherMouseDragged, 0, "4 0.5"),
+    ] {
+      for (x, inside) in [(30, true), (180, false)] {
+        move(x, 25, kind: kind, pressure: pressure)
+        expect(
+          "report",
+          "\(inside) pad mouse 1 1 true true \(x - 4) 31 \(x) 25 0 0 -1 \(buttons) 1 false false false false false"
+        )
+      }
     }
   }
 }

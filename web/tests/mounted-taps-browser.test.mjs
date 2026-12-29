@@ -1255,6 +1255,36 @@ test('hover reports the pointer on entry and exit', async () => {
       await page.mouse.move(x + 180, y + dy);
       await mixed.getByText('false ' + leave).waitFor({timeout:5000});
     }
+    for (const [dy, index] of [[214, -1], [254, 0]]) {
+      await page.mouse.move(x + 5, y + dy);
+      await report.getByText('parent ' + index).waitFor({timeout:5000});
+    }
+  });
+}, 60000);
+
+test('hover drops movement on crossings and samples on a reset', async () => {
+  await withPage(`component App:
+  state result = ""
+  action over(inside: bool, e: PointerEvent):
+    result = \`\${inside} \${e.movementX} \${e.movementY} \${e.samples.length}\`
+  view:
+    column padding=20:
+      box testId="pad" width=100 height=40 hover=over
+      text result testId="result"
+`, async page => {
+    const values = [];
+    for (const type of ['pointerenter', 'pointerleave', 'pointerenter', 'pageshow']) {
+      await page.getByTestId('pad').evaluate((node, type) => {
+        if (type === 'pageshow') dispatchEvent(new PageTransitionEvent(type, {persisted:true}));
+        else node.dispatchEvent(new PointerEvent(type, {
+          pointerType:'mouse', clientX:30, clientY:30, movementX:15, movementY:-3,
+        }));
+      }, type);
+      const result = page.getByTestId('result');
+      await result.getByText(type === 'pointerenter' ? 'true' : 'false').waitFor({timeout:5000});
+      values.push(await result.textContent());
+    }
+    expect(values).toEqual(['true 0 0 1', 'false 0 0 1', 'true 0 0 1', 'false 0 0 0']);
   });
 }, 60000);
 

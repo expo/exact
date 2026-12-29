@@ -32,10 +32,26 @@ import AppKit
   let x = reset ? 0 : local.x - CGFloat(border?.left ?? 0)
   let y = reset ? 0 : local.y - CGFloat(border?.top ?? 0)
   let flags = event.map { macPointerModifiers($0) } ?? 0
-  let down = event?.type == .leftMouseDown || event?.type == .leftMouseDragged
+  let buttons = reset ? 0 : hoverButtons(event)
+  let force = buttons == 0 ? 0 : event?.pressure ?? 0
+  let pressure = buttons == 0 ? 0 : (force > 0 ? min(force, 1) : 0.5)
   var sample = "\(x),\(y),\(client.x),\(client.y),"
-  sample += "\(down ? 0.5 : 0),\(down ? 1 : 0),\(flags)"
+  sample += "\(pressure),\(buttons),\(flags)"
   sample += macCharacterRange(view, reset ? nil : point)
   if macPointerTarget { sample += "!\(id)" }
   return bounds + "|" + sample
+}
+
+// The live mask can already reflect a release queued after this drag.
+private func hoverButtons(_ event: NSEvent?) -> Int {
+  var buttons = NSEvent.pressedMouseButtons & 0xffff
+  switch event?.type {
+  case .leftMouseDown, .leftMouseDragged: buttons |= 1
+  case .rightMouseDragged: buttons |= 2
+  case .otherMouseDragged:
+    let number = max(2, event?.buttonNumber ?? 2)
+    if number < 16 { buttons |= 1 << number }
+  default: break
+  }
+  return buttons
 }

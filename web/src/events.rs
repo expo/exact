@@ -795,10 +795,11 @@ fn runtime_for(
     {
         let owner = pick(pointers, "pointerOwner??");
         let payload = include_str!("pointer-payload.js").replace("/*pointer.owner*/", owner);
+        let payload = payload.replace("/*optional*/", &hooks.pointer_fields);
         let payload = select_template(&payload, "hover", hover && hooks.hover_pointer);
         let payload = select_template(&payload, "character", hooks.character);
         let payload = select_template(&payload, "primary", hooks.primary);
-        removal.push_str(&payload.replace("/*optional*/", &hooks.pointer_fields));
+        removal.push_str(&payload);
         removal.push_if(hooks.character, include_str!("character-range.js"));
     }
     if pointers {

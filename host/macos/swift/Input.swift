@@ -206,7 +206,10 @@ extension SessionView {
     let handled = pointerInput.route(self, event, from: sender)
     // Pointer down can present a sheet before the hover hit.
     if macosHasHover,
-      event.type == .leftMouseDown || (macHoverPointer && event.type == .leftMouseDragged),
+      event.type == .leftMouseDown
+        || (macHoverPointer
+          && (event.type == .leftMouseDragged || event.type == .rightMouseDragged
+            || event.type == .otherMouseDragged)),
       event.belongs(to: sender),
       activePointerRoot(in: sender) != nil, tracksPointer(event)
     {
