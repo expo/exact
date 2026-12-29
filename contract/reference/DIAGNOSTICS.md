@@ -6988,7 +6988,7 @@ component Card:
 ```
 
 ```text
-11:18 [lower-component-style] `color` reads `tone`, which stays in the component that writes it. A call with `key=` keeps a component frame, so this `with style` cannot reach the `text` on its other side. Write `color` in the component that draws the `text`, from its own state or a prop.
+11:18 [lower-component-style] `color` reads `tone`, which stays in the component that writes it. A call with `key=` keeps a component frame, so this inherited style cannot reach the `text` on its other side. Write `color` in the component that draws the `text`, from its own state or a prop.
 ```
 
 ### `lower-confirm-leave`
@@ -7926,7 +7926,7 @@ component A:
 ```
 
 ```text
-2:8 [lower-keyframe-property] `width` cannot animate: keyframes take opacity, translate, scale, rotate, transform, stroke-dashoffset, r, cx, cy, x, y, rx, ry, color, background-color, border-color and its sides, -exact-tint-color, box-shadow, fill, stroke, font-weight, font-stretch, font-variation-settings and animation-timing-function
+2:8 [lower-keyframe-property] `width` cannot animate: keyframes take opacity, visibility, translate, scale, rotate, transform, stroke-dashoffset, r, cx, cy, x, y, rx, ry, color, background-color, border-color and its sides, -exact-tint-color, box-shadow, fill, stroke, font-weight, font-stretch, font-variation-settings and animation-timing-function
 ```
 
 ### `lower-keyframes`
@@ -10884,7 +10884,7 @@ component A:
 ```
 
 ```text
-5:3 [bake-page-field] exactPage() has no field `focused`. Choose from platform, visibilityState, frozen, onLine, canShare, canShareFiles, canSharePictures, canOpenFiles, pictureInPictureEnabled, hasFocus, navigationType, persisted, restores, iframePartition, name.
+5:3 [bake-page-field] exactPage() has no field `focused`. Choose from platform, visibilityState, frozen, onLine, canShare, canShareFiles, canSharePictures, canOpenFiles, pictureInPictureEnabled, screenCaptured, hasFocus, navigationType, persisted, restores, iframePartition, name.
 ```
 
 ### `bake-picker-id`

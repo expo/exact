@@ -152,6 +152,9 @@ fn declared_split_regression_publication() {
         return;
     };
     let name = std::env::var("EXACT_DECLARED_SPLIT_VARIANT").unwrap();
+    let with_viewport = |source: String| {
+        source.replacen("component App:\n", "type Window = { width: number }\ncomponent App:\n  resource viewport = exactViewport() as shape Window\n", 1)
+    };
     let source = match name.as_str() {
         "panel-scroll" => CONTRACT.replacen(
             "            scroll height=170 overflow=\"auto\" testId=\"detail-scroll\":\n              text \"Detail extent\" height=900 min-height=900",
@@ -191,6 +194,7 @@ fn declared_split_regression_publication() {
             .replace("empty=Books", "empty=Nothing")
             .replace("component Books:", "component Nothing:\n  view:\n    text `Nothing ${splitCollapsed(nav, \"home\")}` testId=\"nothing\"\ncomponent Books:"),
         "split-composition" => composition(),
+        "split-composition-range" => with_viewport(composition()).replace("text \"List extent\"", "text `${viewport.width}`"),
         "filter-removed" => composition().replace("input autofocus", "if top(nav).name == \"home\":\n              input autofocus"),
         "filter-unfocused" => composition().replace("autofocus=true", "autofocus=(top(nav).name == \"home\")"),
         "filter-disabled" => composition().replace("input autofocus", "input disabled=(top(nav).name != \"home\") autofocus"),
@@ -345,20 +349,17 @@ fn declared_split_regression_publication() {
             .replacen("  action rename:", "  action replaceRoot:\n    nav = replace(nav, \"/?q=new\")\n  action rename:", 1)
             .replacen("            scroll height=170", "            button press=replaceRoot testId=\"replace-root\":\n              text \"Replace root\"\n            text searchParam(top(nav), \"q\") testId=\"root-query\"\n            scroll height=170", 1),
         "list-press" => LIST_PRESS.to_owned(),
-        "viewport" => law(8, false, true).replacen(
-            "component App:\n",
-            "type Window = { width: number }\ncomponent App:\n  resource viewport = exactViewport() as shape Window\n",
-            1,
-        ).replace("text \"Other\"", "text `${viewport.width}`"),
+        "viewport" => with_viewport(law(8, false, true)).replace("text \"Other\"", "text `${viewport.width}`"),
         _ => panic!("unknown split fixture {name}"),
     };
     let root = Path::new(&directory);
     fixture(root, &name, &source);
-    if matches!(name.as_str(), "split-composition" | "split-editor") {
-        let tracked = name == "split-composition";
-        let html = fs::read_to_string(root.join(name).join("release/index.html")).unwrap();
+    let tracked = name.starts_with("split-composition");
+    if tracked || name == "split-editor" || name == "viewport" {
+        let html = fs::read_to_string(root.join(&name).join("release/index.html")).unwrap();
         assert!(!html.contains("routeBlur.retry"), "no deferred module");
         assert_eq!(html.contains("routeSplitKeepsField"), tracked);
+        assert_eq!(html.contains("findRow"), name == "split-composition-range");
     }
 }
 

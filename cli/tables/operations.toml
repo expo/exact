@@ -2347,7 +2347,7 @@ flags = [
 ]
 args = [
   { name = "port", type = "integer", required = false, min = 0, max = 65535, help = "HTTP port (0 for ephemeral, default scans 8765–8864)." },
-  { name = "preview", type = "string", required = false, help = "Open a named Contract preview using the Mac window’s settings." },
+  { name = "preview", type = "string", required = false, help = "Open a named Contract preview on macOS or the iOS Simulator." },
   { name = "sim", type = "string", required = false, help = "iOS Simulator UDID, exact name, or unambiguous iOS substring." },
 ]
 side_effects = ["writes-files", "network", "spawns", "device"]

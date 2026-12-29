@@ -1310,6 +1310,10 @@ fn emit_uniform_links(selected: &SelectedPlan, swift: &mut String) {
         @MainActor "showMacUniform(_ host: SessionView)" => "UniformPages.of(host)?.show()";
         @MainActor "scrollMacUniform(_ host: SessionView, _ node: UInt32, _ view: NSView)" =>
             "UniformPages.of(host)?.scrolled(node, view: view)";
+        @MainActor "turnMacUniform(_ host: SessionView, over node: UInt32, _ on: Bool)" =>
+            "UniformPages.of(host)?.state(.over, node, on)";
+        @MainActor "turnMacUniform(_ host: SessionView, held node: UInt32, _ on: Bool)" =>
+            "UniformPages.of(host)?.state(.held, node, on)";
         @MainActor "closeMacUniform(_ host: SessionView)" => "UniformPages.close(host)";
         @MainActor "stillMacUniform(_ host: SessionView, _ view: NSView) -> [(CALayer, Any?)]" =>
             ["{ uniformStill(host, view) }"], "[]";

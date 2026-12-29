@@ -40,13 +40,20 @@ impl Selected {
             }
             registry.push_str("}\n");
         }
-        return_if!(!self.config.wakelock && !self.config.uikit.orientationlock => Ok(()));
+        return_if!(!self.config.screen_requests() => Ok(()));
         reject_if!(prefix == "exact_worker_" =>
             "Screen requests need a main-thread UIKit session. Set apple.workerEngine to false in app.json.");
+        if self.config.wakelock || self.config.uikit.brightness {
+            sources.extend(visibility_sources());
+        }
+        if self.config.uikit.brightness {
+            writeln!(header, "double {prefix}screen_brightness(void *);").unwrap();
+            writeln!(registry, "let readBrightness = {prefix}screen_brightness").unwrap();
+            sources.push(crate::root().join("apple/wakelock/Brightness.swift"));
+        }
         if self.config.wakelock {
             register(prefix, header, registry);
             let dir = crate::root().join("apple/wakelock");
-            sources.extend(visibility_sources());
             sources.push(dir.join("WakeCombiner.swift"));
             sources.push(dir.join("Wakelock.swift"));
         }
@@ -62,10 +69,13 @@ impl Selected {
             sources.push(dir.join("OrientationPolicy.swift"));
             sources.push(dir.join("OrientationLock.swift"));
         }
-        let mut hook = |name: &str, wake: &str, lock: &str| {
+        let mut hook = |name: &str, wake: &str, brightness: &str, lock: &str| {
             writeln!(registry, "@MainActor func {name}(_ view: SessionView) {{").unwrap();
             if self.config.wakelock {
                 writeln!(registry, "  {wake}(view)").unwrap();
+            }
+            if self.config.uikit.brightness {
+                writeln!(registry, "  {brightness}(view)").unwrap();
             }
             if self.config.uikit.orientationlock {
                 writeln!(registry, "  {lock}(view)").unwrap();
@@ -75,12 +85,19 @@ impl Selected {
         hook(
             "updateScreenWindow",
             "updateWakelockWindow",
+            "syncBrightness",
             "syncOrientationLock",
         );
-        hook("syncScreenRequests", "syncWakelock", "syncOrientationLock");
+        hook(
+            "syncScreenRequests",
+            "syncWakelock",
+            "syncBrightness",
+            "syncOrientationLock",
+        );
         hook(
             "closeScreenRequests",
             "closeWakelock",
+            "closeBrightness",
             "closeOrientationLock",
         );
         Ok(())

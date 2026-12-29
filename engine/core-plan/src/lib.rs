@@ -176,6 +176,8 @@ pub const PASTES: bool = cfg!(any(
     exact_core_dynamic,
     exact_paste
 ));
+/// Whether a fixed product can validate sheets and publish dialog rows.
+pub const DIALOG_ROWS: bool = cfg!(exact_dialog_rows);
 /// Whether the host tells the hours that a person chose.
 pub const FORMAT_HOURS: bool = cfg!(exact_format_hours);
 /// Whether the host tells the first day of the week that a person chose.
@@ -354,8 +356,8 @@ pub use links::{
 };
 pub(crate) use links::{forest, held};
 pub use regions::{
-    option_groups, option_lines, paragraph_regions, select_mounts, DescriptionMargins, RegionLinks,
-    RegionTree,
+    option_groups, option_lines, paragraph_regions, refreshes_leaves, select_mounts,
+    DescriptionMargins, RegionLinks, RegionTree,
 };
 pub use theme::{
     colour_with as theme_colour_with, css_colours as theme_css_colours,
@@ -787,7 +789,7 @@ pub fn atom_faces(plan: &Plan) -> bool {
 
 /// Whether a text can have room between lines that keep their height.
 pub fn line_room(plan: &Plan) -> bool {
-    plan.bindings.iter().any(|b| gaps_lines(plan, &b))
+    plan.bindings.iter().any(gaps_lines(plan))
 }
 
 /// Whether a text can show Markdown.
@@ -1391,7 +1393,8 @@ use rows::Sources;
 pub use tags::{fixed_boundary, fixed_transition};
 pub use tags::{needs_conditional_descriptions, FIXED_EFFECTS};
 pub use translate::{
-    fixed_position, href, mount_order, uses_fixed, uses_safe_alignment, valid_href_scheme,
+    fixed_position, href, mount_order, out_of_flow_binding, uses_fixed, uses_safe_alignment,
+    valid_href_scheme,
 };
 
 use exact_plan::{BindingKind, Opcode, Plan, SlotsId, Stdlib, Value};
