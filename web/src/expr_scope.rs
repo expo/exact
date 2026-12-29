@@ -68,23 +68,33 @@ impl Scope {
     pub(crate) fn shift(&self) -> u32 {
         self.shift
     }
-    pub(crate) fn values(&self, plan: &Plan) -> Vec<String> {
-        self.visible_frames()
+    /// Every arm counts toward lexical depth. Only arms that bind a value
+    /// occupy a position in the route's `items` and `indices` arrays.
+    pub(crate) fn route_depth(&self, depth: u64) -> usize {
+        self.frames
             .iter()
-            .enumerate()
-            .flat_map(|(i, (value, index, ..))| {
-                if self.uses_route_frames(plan) {
-                    let at = self.frames.len() - 1 - i;
-                    let mut values = vec![format!("items[{at}]")];
-                    if crate::expr::indexed(plan) {
-                        values.push(format!("indices[{at}]"));
-                    }
-                    values
-                } else {
-                    value.iter().chain(index.iter()).cloned().collect()
-                }
-            })
-            .collect()
+            .rev()
+            .take(self.shift as usize + depth as usize)
+            .filter(|frame| frame.0.is_some())
+            .count()
+    }
+    pub(crate) fn values(&self, plan: &Plan) -> Vec<String> {
+        if !self.uses_route_frames(plan) {
+            return self
+                .visible_frames()
+                .iter()
+                .flat_map(|(value, index, ..)| value.iter().chain(index.iter()).cloned())
+                .collect();
+        }
+        let mut values = Vec::new();
+        let end = self.route_depth(self.visible_frames().len() as u64);
+        for at in (self.route_depth(0)..end).rev() {
+            values.push(format!("items[{at}]"));
+            if crate::expr::indexed(plan) {
+                values.push(format!("indices[{at}]"));
+            }
+        }
+        values
     }
     /// A flat key receives the row separately from its parent's item and index arrays.
     pub(crate) fn key_arguments(mut self) -> Self {

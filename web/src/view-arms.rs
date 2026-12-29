@@ -94,14 +94,6 @@ pub(super) fn emit(
     let compact = !census.development && plan.router.is_none();
     let env = environment(plan, scope);
     let params: String = env.iter().map(|name| format!(",{name}")).collect();
-    let frame = |value: &str, row_index: &str| {
-        if joined {
-            let indices = index.map_or_else(String::new, |_| format!(",[{row_index},...indices]"));
-            format!(",[{value},...items]{indices}")
-        } else {
-            params.clone()
-        }
-    };
     let mut render = |expr: &Option<String>, arm: &Scope, args: &str| {
         let Some(expr) = expr else {
             return "[]".to_owned();
@@ -129,9 +121,8 @@ pub(super) fn emit(
     };
     let got = match (kind, arms) {
         (RegionKind::When, arms) => {
-            let args = frame("undefined", "undefined");
             let mut side = |index: usize| match arms.get(index) {
-                Some((arm, scope)) => render(arm, scope, &args),
+                Some((arm, scope)) => render(arm, scope, &params),
                 None => "[]".into(),
             };
             if let Some(&branch) = plan.baked_arms().get(&RegionsId(id as u32)) {
@@ -144,13 +135,13 @@ pub(super) fn emit(
         }
         (RegionKind::Match, [(some, some_scope), (none, none_scope)]) => {
             let some_args = if joined {
-                frame(item, "undefined")
+                let indices = choose(index.is_some(), ",[undefined,...indices]", "");
+                format!(",[{item},...items]{indices}")
             } else {
                 format!("{params},{item}")
             };
-            let none_args = frame("undefined", "undefined");
             let some = render(some, some_scope, &some_args);
-            let none = render(none, none_scope, &none_args);
+            let none = render(none, none_scope, &params);
             let select = census.view_functions.declare(
                 &format!("k{params},{item}"),
                 &format!("return {item}===null?{none}:{some}"),
@@ -516,14 +507,7 @@ pub(super) fn regions(
                 let key = || key(&scope.with(Some(v.clone()), index.clone(), false));
                 Ok(match (region.kind, arms.as_slice()) {
                     (RegionKind::When, arms) => {
-                        let side = |index: usize| match arms.get(index) {
-                            None => "[]".into(),
-                            Some(a) if indexed => format!(
-                                "((items,indices)=>{a})([undefined,...items],[undefined,...indices])"
-                            ),
-                            Some(a) if joined => format!("((items)=>{a})([undefined,...items])"),
-                            Some(a) => a.clone(),
-                        };
+                        let side = |index: usize| arms.get(index).map_or("[]", String::as_str);
                         match plan.baked_arms().get(&RegionsId(id as u32)) {
                             Some(&branch) => format!("...{}", side(branch)),
                             None => format!("...({subject}?{}:{})", side(0), side(1)),
@@ -565,7 +549,7 @@ pub(super) fn regions(
                         }
                     }
                     (RegionKind::Match, [a, b]) if indexed => format!(
-                        "...(({v})=>((items,indices)=>{v}===null?{b}:{a})([{v},...items],[undefined,...indices]))({subject})"
+                        "...(({v})=>{v}===null?{b}:((items,indices)=>{a})([{v},...items],[undefined,...indices]))({subject})"
                     ),
                     (RegionKind::Match, [a, b]) => format!("...(({v})=>{v}===null?{b}:{a})({subject})"),
                     _ => return Err("resource region beyond keyed each and option match".into()),
