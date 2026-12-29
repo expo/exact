@@ -93,6 +93,19 @@ impl Lowerer<'_> {
         shorthands::check_text_box(tag, parent_tag, expanded, vertical.is_some())?;
         // @ref LLP 1011.002 D3 — the one box `vertical-align` moves.
         let inline_image = tag == "image" && parent_tag.is_some_and(tags::paragraph);
+        if let Some(a) = expanded.iter().find(|a| a.name == "-exact-video-start") {
+            if tag != "video" || !matches!(self.cx.shortcut_platform, None | Some("ios" | "macos"))
+            {
+                return err("lower-attr-tag", "Remove `-exact-video-start`. It belongs on a video in a standalone iOS or macOS app.", a.span);
+            }
+            if !matches!(&a.value, Expr::Str(word, _) if word == "best") {
+                return err(
+                    "lower-attr-value",
+                    r#"Write `-exact-video-start="best"` or omit it for the ordinary start."#,
+                    a.span,
+                );
+            }
+        }
         crate::images::check_tag(tag, expanded, self.cx.shortcut_platform)?;
         if inline_image {
             crate::images::check_box_in_text(expanded)?;

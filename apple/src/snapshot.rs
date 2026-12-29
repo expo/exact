@@ -814,14 +814,35 @@ pub unsafe extern "C" fn exact_snapshot_visit_reorders(
             let Some(item) = scene.item(row.row_node) else {
                 continue;
             };
-            let (mut y, mut node) = (item.node.y, row.row_node);
-            if SECTION_REORDER && row.flags != 0 {
-                while let Some(parent) = scene.parent(node).filter(|p| *p != row.parent_list) {
-                    y += scene.item(parent).expect("mounted ancestor").node.y;
-                    node = parent;
+            let flags = if LIST_STRIP {
+                scene
+                    .row::<exact_scene::Reorder>(row.parent_list)
+                    .map_or(0, |(list, _)| list.flags)
+            } else {
+                0
+            };
+            if flags & 8 != 0 {
+                let mut start = item.node.x;
+                if flags & 16 != 0 {
+                    let width = scene
+                        .row::<exact_scene::ScrollExtent>(row.parent_list)
+                        .map_or(0., |(e, _)| e.width);
+                    let port = scene
+                        .item(row.parent_list)
+                        .map_or(0., |list| list.node.width);
+                    start = width.max(port) - start - item.node.width;
                 }
+                (start, item.node.width)
+            } else {
+                let (mut y, mut node) = (item.node.y, row.row_node);
+                if SECTION_REORDER && row.flags != 0 {
+                    while let Some(parent) = scene.parent(node).filter(|p| *p != row.parent_list) {
+                        y += scene.item(parent).expect("mounted ancestor").node.y;
+                        node = parent;
+                    }
+                }
+                (y, item.node.height)
             }
-            (y, item.node.height)
         } else {
             (row.first_y, 0.0)
         };

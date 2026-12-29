@@ -271,6 +271,17 @@ worker_ffi! {
         }
     }
 
+    #[cfg(any(exact_frame_counts, test))]
+    unsafe fn exact_worker_frame_counts(&mut session, counts: *const exact_apple_session::FrameCounts) -> bool {
+        match session.queue_signal(WorkerSignal::FrameCounts((*counts).clone())) {
+            Ok(_) => true,
+            Err(error) => {
+                session.error = format!("frame counter refused ({error:?})");
+                false
+            }
+        }
+    }
+
     /// The worker publishes what changes, so main has nothing to take yet.
     ///
     /// # Safety

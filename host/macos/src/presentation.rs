@@ -106,6 +106,9 @@ impl PresentedApp {
             views,
             self.packages.calls,
             self.account.is_some(),
+            self.packages
+                .declared_widgets()
+                .is_some_and(|w| w.saves_values()),
         );
         selected.rust_streams = self.packages.rust_streams();
         selected.module_launch = self.packages.launches();

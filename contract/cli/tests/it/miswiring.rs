@@ -847,6 +847,68 @@ fn a_computed_id_is_only_a_name_that_its_text_allows() {
     }
 }
 
+/// An attribute that acts on another element by its literal id does nothing without one.
+#[test]
+fn an_attribute_that_names_a_missing_element_is_named_with_the_nearest_id() {
+    let app = |attr: &str, id: &str| {
+        format!("component App\n  state n = 1\n  view\n    column\n      button {attr}\n        text \"Act\"\n      if n > 1\n        column {id} popover=\"auto\" role=\"menu\"\n          text \"Body\"\n")
+    };
+    for (attr, so) in [
+        (
+            "command=\"toggle-popover\" commandfor",
+            "so the button's command does nothing",
+        ),
+        ("popovertarget", "so the button controls no popover"),
+        (
+            "contextPopover",
+            "so a long press or a right click opens no menu",
+        ),
+        (
+            "aria-controls",
+            "so the element controls nothing by that id",
+        ),
+    ] {
+        let name = attr.split_whitespace().last().unwrap();
+        let src = app(&format!("{attr}=\"dialgo\""), "id=\"dialog\"");
+        assert_eq!(warned(&src), [(COMMAND.to_string(), 5)], "{src}");
+        let m = &messages(&src)[0];
+        assert!(
+            m.starts_with(&format!("`{name}=\"dialgo\"` names no element")),
+            "{m}"
+        );
+        assert!(m.contains(so), "{m}");
+        assert!(
+            m.contains(&format!("did you mean `{name}=\"dialog\"`?")),
+            "{m}"
+        );
+        // The popover is in another branch, an id is computed or the name is empty.
+        for (value, id) in [
+            ("\"dialog\"", "id=\"dialog\""),
+            ("`dialgo${n}`", "id=\"dialog\""),
+            ("(n > 1 ? \"dialgo\" : \"dialog\")", "id=\"dialog\""),
+            ("\"dialog-1\"", "id=`dialog-${n}`"),
+            ("\"\"", "id=\"dialog\""),
+        ] {
+            let src = app(&format!("{attr}={value}"), id);
+            let named = warned(&src).into_iter().any(|(id, _)| id == COMMAND);
+            assert!(!named, "{src}");
+        }
+    }
+}
+
+/// `aria-controls` is a list of ids, and each one is looked up.
+#[test]
+fn each_missing_id_of_aria_controls_is_named_once() {
+    let src = "component App\n  view\n    column\n      Pick()\n      Pick()\n      text \"One\" id=\"one\"\ncomponent Pick\n  view\n    button aria-controls=\"one  tow two\" aria-label=\"Pick\" disabled=true\n      text \"Pick\"\n";
+    assert_eq!(
+        warned(src),
+        [(COMMAND.to_string(), 9), (COMMAND.to_string(), 9)]
+    );
+    let found = messages(src);
+    assert!(found[0].contains("`id=\"tow\"`"), "{found:?}");
+    assert!(found[1].contains("`id=\"two\"`"), "{found:?}");
+}
+
 const NAVIGATION_BACK: &str = "lower-navigation-back-id";
 
 fn back_id(name: &str, view: &str) -> String {
