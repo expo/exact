@@ -208,6 +208,80 @@ fn selection_count_shares_a_length_with_another_branch() {
     assert_eq!(run.stdout, b"2 3\n", "{js}");
 }
 
+/// A shared list is printed once, whichever `map` or `filter` reads it, and every value stays the
+/// engine's. A list that one place reads, and one that the page can change, stay where they are.
+#[test]
+fn repeated_constant_lists_are_printed_once() {
+    let source = r##"type Entry = { glyph: string, icon: string, filled: bool, note: option<string> }
+
+fn icons() -> Entry[] = [
+  Entry(glyph="a", icon="person.crop.circle", filled=true, note=some("first")),
+  Entry(glyph="b", icon="storefront.circle", filled=true, note=none),
+  Entry(glyph="c", icon="plus.circle", filled=true, note=none),
+  Entry(glyph="d", icon="photo.badge.plus", filled=false, note=some("fourth"))
+]
+
+fn single() -> Entry[] = [
+  Entry(glyph="a", icon="single.one", filled=true, note=none),
+  Entry(glyph="b", icon="single.two", filled=false, note=none),
+  Entry(glyph="c", icon="single.three", filled=true, note=none),
+  Entry(glyph="d", icon="single.four", filled=false, note=none)
+]
+
+fn within(glyph: string) -> string = [
+  Entry(glyph="a", icon="within.one", filled=true, note=none),
+  Entry(glyph="b", icon="within.two", filled=false, note=none),
+  Entry(glyph="c", icon="within.three", filled=true, note=none),
+  Entry(glyph="d", icon="within.four", filled=false, note=none)
+].filter(x => x.glyph == glyph).map(x => x.icon).join(",")
+
+type Row = { id: string }
+source load() -> Row[]:
+  url "https://expr.example/rows"
+
+component App:
+  resource rows = load() as shape Row[] else empty()
+  derive on = rows.length > 1
+  derive q = on ? "a" : "d"
+  derive r1 = icons().filter(x => x.glyph == q).map(x => x.icon).join(",")
+  derive r2 = icons().filter(x => x.filled && x.glyph != q).map(x => x.icon).join(",")
+  derive r3 = icons().map(x => `${x.glyph == q}:${x.note ?? "-"}`).join(",")
+  derive one = single().filter(x => x.glyph == q).map(x => x.icon).join(",")
+  derive in1 = within(q)
+  derive in2 = within(on ? "b" : "c")
+  derive b1 = [on ? "a branch supplies the first item, this one" : "a branch supplies the first item, that one", "the second item is long enough to be a constant list on its own", "and so is the third item"].map(x => x + q).join(",")
+  derive b2 = [!on ? "a branch supplies the first item, this one" : "a branch supplies the first item, that one", "the second item is long enough to be a constant list on its own", "and so is the third item"].map(x => q + x).join(",")
+  view:
+    column:
+      if on:
+        text r1 testId="r1"
+        text r2 testId="r2"
+        text r3 testId="r3"
+        text one testId="one"
+        text in1 testId="in1"
+        text in2 testId="in2"
+        text b1 testId="b1"
+        text b2 testId="b2"
+"##;
+    let html = build(source).unwrap();
+    let definitions: Vec<_> = html.split("const $list").skip(1).collect();
+    assert_eq!(definitions.len(), 1, "{html}");
+    assert!(definitions[0].contains("person.crop.circle"));
+    for (text, copies) in [
+        ("photo.badge.plus", 1),
+        ("single.four", 1),
+        ("within.four", 1),
+    ] {
+        assert_eq!(html.matches(text).count(), copies, "{text}\n{html}");
+    }
+    assert!(html.matches("$list0").count() >= 4, "{html}");
+    let ids = ["r1", "r2", "r3", "one", "in1", "in2", "b1", "b2"].map(String::from);
+    let expected = engine(source, &ids);
+    assert_eq!(expected["r1"], "person.crop.circle");
+    let [shown] = pages(&[html], &ids).try_into().unwrap();
+    assert_eq!(shown, expected);
+}
+
 /// The page prints each body once for the actions, which read in order, and once for the other sites.
 #[test]
 fn requests_and_root_timers_call_shared_functions() {

@@ -315,13 +315,21 @@ fn seeded_std_leak_in_ios_no_std_crate_is_refused() {
 fn fixed_products_refuse_unlinked_readers() {
     use exact_plan::code_links::*;
     // The tests compile their input plans, so keep the compiler’s
-    // plan tables while omitting the request, time, transition and grid code.
+    // plan tables while omitting individual readers.
     let dir = check_target_dir("readers");
     fs::create_dir_all(&dir).unwrap();
     let links = dir.join("fixed.links");
     let plan = contract::compile("component App\n  view\n    view\n").unwrap();
     let mut selection = exact_core_link::emit_module_development(&plan, false, false).unwrap();
-    for marker in [REQUEST_BODIES, LIVE_TIME, TRANSITIONS] {
+    for marker in [
+        REQUEST_BODIES,
+        LIVE_TIME,
+        TRANSITIONS,
+        OUT_OF_FLOW,
+        DIALOG_ROWS,
+        LAYOUT_READS,
+        KEYFRAME_WIRE,
+    ] {
         selection = selection.replace(marker, "");
     }
     selection = selection.replace("grid: true", "grid: false");
@@ -342,31 +350,28 @@ fn fixed_products_refuse_unlinked_readers() {
     if fs::read_to_string(&links).ok().as_deref() != Some(&selection) {
         fs::write(&links, selection).unwrap();
     }
-    let out = Command::new("cargo")
-        .current_dir(repo_root())
-        .args([
-            "test",
-            "--offline",
-            "--lib",
-            "-p",
-            "exact-core-plan",
-            "-p",
-            "exact-core-fetch",
-            "-p",
-            "exact-core-layout",
-            "--target-dir",
-        ])
-        .arg(dir)
-        .arg("fixed_reader")
-        .env("EXACT_CORE_LINKS", links)
-        .output()
-        .unwrap();
-    let stdout = String::from_utf8_lossy(&out.stdout);
-    assert!(
-        out.status.success() && stdout.matches("::fixed_reader_").count() == 5,
-        "{stdout}\n{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    for (packages, flags, count) in [
+        (&["exact-core-plan", "exact-core-fetch", "exact-core-layout"][..], "", 8),
+        (&["exact-core-engine", "exact-scene"][..], "--cfg exact_native --cfg exact_dialogs", 3),
+    ] {
+        let out = Command::new("cargo")
+            .current_dir(repo_root())
+            .args(["test", "--offline", "--lib"])
+            .args(packages.iter().flat_map(|&name| ["-p", name]))
+            .arg("--target-dir")
+            .arg(&dir)
+            .args(["--", "fixed_reader", "snapshot_apply_refuses_invalid_press_feedback"])
+            .env("RUSTFLAGS", flags)
+            .env("EXACT_CORE_LINKS", &links)
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        assert!(
+            out.status.success() && stdout.matches(" ... ok").count() == count,
+            "{stdout}\n{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
 }
 
 #[test]

@@ -1202,7 +1202,14 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 all(exact_host_appkit, exact_mac_file_drops)
             ))]
             NativeEvent::FileError => {
-                if request != 0 || !value.is_empty() {
+                #[cfg(any(not(exact_core_product), all(exact_file_folders, exact_file_error)))]
+                let reason = controls::import_failure(value);
+                #[cfg(all(exact_core_product, not(all(exact_file_folders, exact_file_error))))]
+                let reason = value.is_empty().then_some(controls::COPY_FAILED);
+                let Some(reason) = reason else {
+                    return Verdict::AppRefused;
+                };
+                if request != 0 {
                     return Verdict::AppRefused;
                 }
                 let Some(id) = listener(event_kind) else {
@@ -1221,12 +1228,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 if !file && !finder {
                     return Verdict::Dropped;
                 }
-                self.deliver_action(
-                    id,
-                    event_kind,
-                    Some(Value::str(controls::COPY_FAILED)),
-                    writes,
-                )
+                if !file && !value.is_empty() {
+                    return Verdict::AppRefused;
+                }
+                self.deliver_action_args(id, event_kind, &[Value::str(reason)], writes)
             }
             #[cfg(any(not(exact_core_product), exact_file_cancel))]
             NativeEvent::FileCancel => {

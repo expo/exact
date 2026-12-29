@@ -249,6 +249,11 @@ func deliverySessionRefusal(_ plan: Data) -> String? {
     emit_transport_and_clock_links(selected, &mut header, &mut swift);
     emit_feature_flags_and_rows(selected, &mut swift);
     emit_dialog_and_origin_links(selected, &mut swift);
+    swift_sources!(swift; selected.archive_plan.editor_find && selected.field => [
+        include_str!("../swift/TextAreaFind.swift")
+    ] else r#"@inline(__always) func macEditorFind(_ host: SessionView, _ event: NSEvent) -> Bool { false }
+@inline(__always) func macReleaseFindBar(_ scroll: NSScrollView) {}
+"#);
     if selected.markdown_editor || selected.field_atoms {
         header.push_str(include_str!("../../../apple/include/Markdown.h"));
     }
@@ -1226,6 +1231,7 @@ func matchesMacFieldView(_ view: NSView, multiline: Bool, hints: MacFieldHints?)
     area.isEditable = editable
     area.isSelectable = enabled
 "#,
+        optional(selected.archive_plan.editor_find, "    area.configureFind(snapshot, enabled: enabled)\n"),
         if selected.markdown_editor {
             r#"    let row: ExactSceneFieldHints? = snapshot.row(id, .fieldhints)
     let markdown = row?.markdown ?? 0
@@ -1310,6 +1316,10 @@ fn emit_uniform_links(selected: &SelectedPlan, swift: &mut String) {
         @MainActor "showMacUniform(_ host: SessionView)" => "UniformPages.of(host)?.show()";
         @MainActor "scrollMacUniform(_ host: SessionView, _ node: UInt32, _ view: NSView)" =>
             "UniformPages.of(host)?.scrolled(node, view: view)";
+        @MainActor "turnMacUniform(_ host: SessionView, over node: UInt32, _ on: Bool, _ scales: Bool)" =>
+            "UniformPages.of(host)?.state(.over, node, on, scales: scales)";
+        @MainActor "turnMacUniform(_ host: SessionView, held node: UInt32, _ on: Bool, _ scales: Bool)" =>
+            "UniformPages.of(host)?.state(.held, node, on, scales: scales)";
         @MainActor "closeMacUniform(_ host: SessionView)" => "UniformPages.close(host)";
         @MainActor "stillMacUniform(_ host: SessionView, _ view: NSView) -> [(CALayer, Any?)]" =>
             ["{ uniformStill(host, view) }"], "[]";

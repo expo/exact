@@ -1,4 +1,4 @@
-# test: exact-core-link unread a_plan_that_declares_an_unselected_row_is_refused_by_its_key
+# test: exact-core-link all unread::a_plan_that_declares_an_unselected_row_is_refused_by_its_key
 # expect: a product that selects no row admits one
 --- a/engine/core-plan/src/lib.rs
 +++ b/engine/core-plan/src/lib.rs
