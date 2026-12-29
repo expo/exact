@@ -79,6 +79,12 @@ impl Load {
                 }
                 Err(error) => Loaded::Failed(error),
             },
+            #[cfg(feature = "uniform")]
+            Some(bytes) => match api::still_size(&bytes) {
+                Ok(natural) => Loaded::File(bytes, natural),
+                Err(error) => Loaded::Failed(error),
+            },
+            #[cfg(not(feature = "uniform"))]
             Some(bytes) => {
                 let source = self.source.trim_start_matches(raster::ICON);
                 let own = cfg!(feature = "providers") && api::own_file(source)

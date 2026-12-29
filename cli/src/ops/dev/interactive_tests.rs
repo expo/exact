@@ -733,6 +733,61 @@ fn a_mac_app_keeps_running_until_an_edit_changes_it() {
     expect("Base caption");
 }
 
+/// Starting a program that macOS has not checked takes half a second longer.
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "opens an app in the shared macOS development host"]
+fn an_edit_of_app_rs_starts_the_same_program_with_the_new_library() {
+    let app = tempfile::tempdir().unwrap();
+    let write = |file: &str, text: &str| fs::write(app.path().join(file), text).unwrap();
+    let code = |text: &str| {
+        let call = "fn call(self: Rc<Self>, _: &str, _: Vec<Value>, _: Vec<Table>) -> Answering";
+        format!(
+            "use exact_app::{{Answering, App, Table, Value}};\nuse std::rc::Rc;\n\nstruct Kept;\n\n\
+             exact_app::export!(Kept: greeting);\n\nimpl App for Kept {{\n    fn open(_: bool) -> Self {{\n        Kept\n    }}\n\n    \
+             {call} {{\n        Box::pin(async {{ Ok(Value::Text({text}.into())) }})\n    }}\n}}\n"
+        )
+    };
+    let view = "component App:\n  resource greeting = greeting() as shape string\n  view:\n    text greeting\n";
+    write(
+        "app.json",
+        r#"{"app":{"id":"org.example.kept","name":"Kept"}}"#,
+    );
+    write("app.contract", view);
+    write("app.rs", &code("\"first\""));
+    let mut inputs = InputWatch::new(app.path());
+    let mut runner = MacosRunner::new(app.path().to_owned());
+    runner.launch(&mut inputs).unwrap();
+    let running = |runner: &MacosRunner| {
+        let bundle = runner.current_bundle.clone().unwrap();
+        let library = fs::read(bundle.join(app_code::BUNDLED)).unwrap();
+        (runner.child.as_ref().unwrap().id(), bundle, library)
+    };
+    let holds =
+        |library: &[u8], text: &str| library.windows(text.len()).any(|w| w == text.as_bytes());
+    let first = running(&runner);
+    assert!(holds(&first.2, "first"));
+
+    write("app.rs", &code("missing"));
+    let error = runner.reload(&mut inputs).unwrap_err().to_string();
+    assert!(error.contains("app.rs:14:"), "{error}");
+    assert_eq!(running(&runner).0, first.0);
+
+    write("app.rs", &code("\"second\""));
+    runner.reload(&mut inputs).unwrap();
+    let second = running(&runner);
+    assert_ne!(second.0, first.0);
+    assert_eq!(second.1, first.1);
+    assert!(holds(&second.2, "second"));
+
+    write(
+        "app.contract",
+        &view.replace("text greeting", "text \"Now\""),
+    );
+    runner.reload(&mut inputs).unwrap();
+    assert_ne!(running(&runner).1, first.1);
+}
+
 #[test]
 fn ios_names_the_other_booted_simulators() {
     let sim = |name: &str, state: &str| HumanSimulator {

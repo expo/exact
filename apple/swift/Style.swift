@@ -189,8 +189,9 @@ class SceneControl: SceneControlBase {
 private let boxCorners: [CACornerMask] = [
   .layerMinXMinYCorner, .layerMaxXMinYCorner, .layerMaxXMaxYCorner, .layerMinXMaxYCorner,
 ]
-func inBoundsClipCutout(_ layer: CALayer, _ point: CGPoint) -> Bool {
-  guard layer.masksToBounds, layer.cornerRadius > 0 else { return false }
+func inBoundsClipCutout(_ view: UIView, _ point: CGPoint) -> Bool {
+  let layer = view.layer
+  guard layer.cornerRadius > 0, view.clipsToBounds else { return false }
   let (r, b) = (layer.cornerRadius, layer.bounds)
   if b.insetBy(dx: r, dy: 0).contains(point) || b.insetBy(dx: 0, dy: r).contains(point) {
     return false
@@ -198,6 +199,7 @@ func inBoundsClipCutout(_ layer: CALayer, _ point: CGPoint) -> Bool {
   let radii = boxCorners.map { layer.maskedCorners.contains($0) ? (r, r) : (0, 0) }
   return !roundedBoxPath(b.minX, b.minY, b.width, b.height, radii).contains(point)
 }
+
 class SceneBox: UIView {
   override func traitCollectionDidChange(_ previous: UITraitCollection?) {
     super.traitCollectionDidChange(previous)
@@ -313,7 +315,7 @@ func sceneHit(_ view: UIView, _ point: CGPoint, _ event: UIEvent?) -> UIView? {
     || ((view as? SceneScroll)?.portBorder ?? 0 > 0 && view.clipsToBounds
       && !view.bounds.contains(point))
     || (mask.flatMap { m in m.path.map { !$0.contains(view.layer.convert(point, to: m)) } }
-      ?? inBoundsClipCutout(view.layer, point))
+      ?? inBoundsClipCutout(view, point))
   // A module can tag its own views. Only UIKit knows how to hit-test that subtree.
   if isNativeViewContainer(view) { return clipped ? nil : view.hitTest(point, with: event) }
   var scrollSurface: UIView?
@@ -872,9 +874,11 @@ extension SessionView {
     paintGroupedLines(self, id)
   }
   func refreshStyles() {
-    for id in Set(views.keys).union(layers.keys) { style(id) }
+    let styled = Set(views.keys).union(layers.keys)
+    for id in styled { style(id) }
     refreshLinkedStyles(self)
     refreshChromeBadges(self, nil, nil)
+    settleRoundedClips(self, styled)
   }
   func paint(
     _ p: ExactScenePaint, _ size: CGSize, on layer: CALayer, fill: UIColor? = nil,
@@ -1228,3 +1232,5 @@ private func sheetMaterial(_: some UIView, _: UInt32) -> Bool { false }
 private func rasterRow(_: some UIView, _: UInt32) -> (boundary: Bool, view: UIView?) {
   (false, nil)
 }
+
+@inline(__always) private func settleRoundedClips(_: some UIView, _: Set<UInt32>) {}

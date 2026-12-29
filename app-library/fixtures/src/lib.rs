@@ -214,7 +214,7 @@ fn notes_library() -> *const abi::Library {
 /// The library in Rust.
 #[cfg(not(target_arch = "wasm32"))]
 #[no_mangle]
-pub extern "C" fn exact_library_notes_rust() -> *const abi::Library {
+pub extern "C" fn exact_library_notes_rust(_: *const abi::Platform) -> *const abi::Library {
     notes_library()
 }
 
@@ -232,7 +232,7 @@ pub unsafe extern "C" fn exact_function_best(table: *const abi::View, out: *mut 
 #[cfg(not(target_arch = "wasm32"))]
 extern "C" {
     /// The library in C. It also has the source `misbehave`.
-    pub fn exact_library_notes_c() -> *const abi::Library;
+    pub fn exact_library_notes_c(platform: *const abi::Platform) -> *const abi::Library;
     /// The sizes and offsets of the header's structs, for a comparison with `exact-library-abi`.
     pub fn notes_layout(out: *mut usize) -> usize;
 }

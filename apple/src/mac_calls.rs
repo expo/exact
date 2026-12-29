@@ -1,15 +1,20 @@
 //! Off-main app work for Apple sessions (LLP 1208, LLP 1252, P2, P14).
 //! Only owned requests cross the thread boundary. Session pointers stay on the caller's thread.
-#[cfg(all(feature = "ibex-carrier", any(exact_app_http, test)))]
+#[cfg(any(
+    all(feature = "ibex-carrier", any(exact_app_http, test)),
+    all(exact_app_library, exact_app_http)
+))]
 use crate::url_session;
 use crate::{BootBytes, Interim, Session};
 use exact_engine_api::{Call, CallFailure, CallFailureKind, Engine, Reply};
 #[cfg(feature = "ibex-carrier")]
 use exact_js_ibex::IbexAppCarrier;
+#[cfg(any(exact_live_queries, exact_app_library))]
+use std::sync::Arc;
 #[cfg(exact_live_queries)]
 use std::sync::{
     atomic::{AtomicBool, Ordering},
-    Arc, Mutex,
+    Mutex,
 };
 use std::{
     ffi::{c_char, c_void, CStr},
@@ -187,12 +192,17 @@ impl Runtime {
             (self.queries)(name, args, &waits)
         }
         #[cfg(not(any(feature = "ibex-carrier", exact_live_queries)))]
-        unreachable!()
+        let _ = (target, args);
+        #[cfg(not(any(feature = "ibex-carrier", exact_live_queries)))]
+        Self::unavailable(&format!("No code of this app answers `{name}`"))
     }
 }
 
 #[cfg(all(feature = "app-modules", feature = "ibex-carrier"))]
 mod modules;
+
+#[cfg(exact_app_library)]
+mod library;
 
 #[cfg(feature = "data-actor")]
 pub(crate) mod actor;
@@ -237,6 +247,8 @@ struct Worker {
     #[cfg(feature = "data-actor")]
     scope: actor::Scope,
     waiting: usize,
+    #[cfg(exact_app_library)]
+    libraries: library::Libraries,
     #[cfg(exact_live_queries)]
     woken: Arc<AtomicBool>,
     #[cfg(exact_live_queries)]
@@ -269,8 +281,12 @@ impl Worker {
         )?;
         #[cfg(exact_app_secrets)]
         let store = unlocks.clone();
+        #[cfg(any(exact_live_queries, exact_app_library))]
+        let wake = Arc::new(wake);
+        #[cfg(exact_app_library)]
+        let libraries = library::Libraries::new(&wake);
         #[cfg(exact_live_queries)]
-        let (wake, woken) = (Arc::new(wake), Arc::new(AtomicBool::new(false)));
+        let woken = Arc::new(AtomicBool::new(false));
         #[cfg(exact_live_queries)]
         let reread: QueryWake = {
             // A thread of the source can outlive the worker, so it must not keep the callback.
@@ -294,6 +310,9 @@ impl Worker {
                     wake.post(true);
                     return;
                 };
+                // The shared development host has the script engine, and an app can have only libraries.
+                #[cfg(feature = "ibex-carrier")]
+                let scripted = !bytecode.is_empty();
                 let mut runtime = Runtime::open(
                     &plan,
                     bytecode,
@@ -313,7 +332,7 @@ impl Worker {
                     actor,
                 );
                 #[cfg(feature = "ibex-carrier")]
-                if runtime.ibex.is_err() {
+                if scripted && runtime.ibex.is_err() {
                     wake.post(true);
                 }
                 loop {
@@ -335,7 +354,7 @@ impl Worker {
                             runtime.ibex = runtime.ibex.and_then(|ibex| {
                                 ibex.with_http_transport(std::sync::Arc::new(sender))
                             });
-                            if runtime.ibex.is_err() {
+                            if scripted && runtime.ibex.is_err() {
                                 wake.post(true);
                             }
                             continue;
@@ -430,6 +449,8 @@ impl Worker {
             #[cfg(all(feature = "ibex-carrier", any(exact_app_download, test)))]
             download: None,
             waiting: 0,
+            #[cfg(exact_app_library)]
+            libraries,
             #[cfg(exact_live_queries)]
             woken,
             #[cfg(exact_live_queries)]
@@ -464,16 +485,24 @@ impl Worker {
                 }
             };
         }
-        #[cfg(not(all(feature = "app-modules", feature = "ibex-carrier")))]
+        #[cfg(not(any(
+            all(feature = "app-modules", feature = "ibex-carrier"),
+            exact_app_library
+        )))]
         if self.waiting != 0 {
             return Ok(());
         }
+        #[cfg(exact_app_library)]
+        answers.extend(self.libraries.answers());
         #[cfg(all(feature = "ibex-carrier", any(exact_app_http, test)))]
         self.http
             .finish(answers.iter().map(|a| Interim::info(&a.0).ticket));
         #[cfg(exact_live_queries)]
         self.forget(answers.iter().map(|a| Interim::info(&a.0).ticket));
-        let calls = next(self, answers)?;
+        #[cfg_attr(not(exact_app_library), allow(unused_mut))]
+        let mut calls = next(self, answers)?;
+        #[cfg(exact_app_library)]
+        self.libraries.take(&mut calls);
         #[cfg(all(feature = "ibex-carrier", any(exact_app_http, test)))]
         for call in &calls {
             let ticket = Interim::info(&call.capability).ticket;
@@ -514,6 +543,11 @@ impl Worker {
     }
 
     fn pump(&mut self, session: &mut Session) -> Result<(), String> {
+        #[cfg(exact_app_library)]
+        {
+            let engine = &session.engine()?.engine;
+            self.libraries.retain(|cap| engine.accepts_reply(cap));
+        }
         #[cfg(all(feature = "ibex-carrier", any(exact_app_http, test)))]
         {
             let engine = &session.engine()?.engine;
@@ -630,7 +664,10 @@ pub unsafe extern "C" fn exact_mac_calls_transfer(raw: *mut c_void, session: *mu
 /// The owner exclusively borrows a live worker before pumping it. The callbacks live for the
 /// worker's lifetime. The sender borrows the buffers only during preparation. The delegate
 /// serializes events off the worker and waits for resume before reporting any response.
-#[cfg(all(feature = "ibex-carrier", any(exact_app_http, test)))]
+#[cfg(any(
+    all(feature = "ibex-carrier", any(exact_app_http, test)),
+    all(exact_app_library, exact_app_http)
+))]
 #[no_mangle]
 pub unsafe extern "C" fn exact_http_sender_install(
     raw: *mut c_void,
@@ -640,16 +677,31 @@ pub unsafe extern "C" fn exact_http_sender_install(
     let Some(worker) = raw.cast::<Worker>().as_ref() else {
         return false;
     };
-    let sender = url_session::Sender {
-        owner: std::sync::Arc::downgrade(&worker.http),
+    #[cfg(all(exact_app_library, exact_app_http))]
+    worker.libraries.send_with(url_session::Sender {
+        owner: std::sync::Weak::new(),
         start,
         control,
         #[cfg(any(exact_app_upload, test))]
-        upload: worker.upload,
+        upload: None,
         #[cfg(any(exact_app_download, test))]
-        download: worker.download.clone(),
-    };
-    worker.requests.send(Request::Configure(sender)).is_ok()
+        download: None,
+    });
+    #[cfg(not(feature = "ibex-carrier"))]
+    return true;
+    #[cfg(feature = "ibex-carrier")]
+    {
+        let sender = url_session::Sender {
+            owner: std::sync::Arc::downgrade(&worker.http),
+            start,
+            control,
+            #[cfg(any(exact_app_upload, test))]
+            upload: worker.upload,
+            #[cfg(any(exact_app_download, test))]
+            download: worker.download.clone(),
+        };
+        worker.requests.send(Request::Configure(sender)).is_ok()
+    }
 }
 
 /// Let the sender that is installed next send app files.
@@ -708,6 +760,26 @@ pub unsafe extern "C" fn exact_actor_socket_install(
     }
 }
 
+/// Give the session the libraries of its app. Null means that it has none.
+///
+/// # Safety
+/// The live worker is exclusively borrowed, and has no call yet. `libraries` is what the build
+/// linked for this app, and lives as long as the process.
+#[cfg(exact_app_library)]
+#[no_mangle]
+pub unsafe extern "C" fn exact_app_libraries_install(
+    raw: *mut c_void,
+    libraries: *const library::AppLibraries,
+) -> bool {
+    let (Some(worker), libraries) = (raw.cast::<Worker>().as_mut(), libraries.as_ref()) else {
+        return false;
+    };
+    let installed = libraries.map_or(Ok(()), |libraries| worker.libraries.install(libraries));
+    installed
+        .inspect_err(|why| eprintln!("exact: this app's compiled code did not open: {why}"))
+        .is_ok()
+}
+
 /// Exchange owned application calls. Only the engine thread can redeem the answers.
 ///
 /// # Safety
@@ -718,6 +790,7 @@ pub unsafe fn exchange_worker_calls(
     raw: *mut c_void,
     #[cfg(any(
         exact_live_queries,
+        exact_app_library,
         all(feature = "ibex-carrier", any(exact_app_http, test))
     ))]
     retired: &[u64],
@@ -728,6 +801,10 @@ pub unsafe fn exchange_worker_calls(
     worker.http.finish(retired.iter().copied());
     #[cfg(exact_live_queries)]
     worker.forget(retired.iter().copied());
+    #[cfg(exact_app_library)]
+    worker
+        .libraries
+        .retain(|cap| !retired.contains(&Interim::info(cap).ticket));
     worker.exchange(|_, answers| next(answers))
 }
 
@@ -769,7 +846,7 @@ pub unsafe extern "C" fn exact_mac_calls_start(
     };
     if (!cfg!(exact_live_queries) && (plan.is_null() || plan_len == 0))
         || (input_len != 0 && input.is_null())
-        || cfg!(feature = "ibex-carrier") != (input_len > 0)
+        || !cfg!(exact_app_library) && cfg!(feature = "ibex-carrier") != (input_len > 0)
         || cfg!(exact_mac_store) != !library.is_null()
     {
         return std::ptr::null_mut();
@@ -823,9 +900,13 @@ pub unsafe extern "C" fn exact_mac_calls_pump(raw: *mut c_void, session: *mut c_
 /// Only the owning window may inspect the live worker on the main thread.
 #[no_mangle]
 pub unsafe extern "C" fn exact_mac_calls_idle(raw: *mut c_void) -> bool {
-    raw.cast::<Worker>()
-        .as_ref()
-        .is_some_and(|worker| worker.waiting == 0)
+    raw.cast::<Worker>().as_ref().is_some_and(|worker| {
+        #[cfg(exact_app_library)]
+        if !worker.libraries.idle() {
+            return false;
+        }
+        worker.waiting == 0
+    })
 }
 
 /// An acknowledged discard is never queued behind a save already publishing.

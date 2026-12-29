@@ -326,8 +326,14 @@ pub(crate) fn places_end(host: AdmissionHost) -> bool {
 /// Whether this build can window a horizontal list.
 pub(crate) const ACROSS: bool = exact_list_index::GAPS;
 
-fn windows_across(links: &crate::Links) -> bool {
-    ACROSS && links.regions.is_some_and(|r| r.hostless_lists())
+fn windows_across(links: &crate::Links, host: AdmissionHost) -> bool {
+    ACROSS && (links.regions.is_some_and(|r| r.hostless_lists()) || host == AdmissionHost::UIKit)
+}
+
+pub fn uses_strip(p: &Plan) -> bool {
+    (0..p.nodes.len() as u32)
+        .map(NodesId)
+        .any(|id| enabled(p, id) && runs_across(p, id))
 }
 
 /// Whether a windowed list is one row of items that starts at the left and keeps the order of
@@ -361,7 +367,7 @@ fn window_gap(
     host: AdmissionHost,
     end: bool,
 ) -> Option<&'static str> {
-    if across && !windows_across(links) {
+    if across && !windows_across(links, host) {
         return b.is_style(StyleId::Display).then_some("list.window-axis");
     }
     if !across && unsupported_window_inset(p, b, places_vertical_padding(host, links)) {
@@ -623,6 +629,8 @@ pub fn enabled(p: &Plan, id: NodesId) -> bool {
 #[derive(Clone, Default)]
 pub(crate) struct PolicyReader {
     pub follow: Option<Rc<[exact_core_eval::Step]>>,
+    #[cfg(any(not(exact_core_product), exact_list_strip))]
+    pub width: Option<Rc<[exact_core_eval::Step]>>,
     #[cfg(exact_list_pins)]
     pub pins: Option<ListPins>,
     pub reads: BTreeSet<usize>,
@@ -719,12 +727,12 @@ impl Options {
             policy: None,
             start_end: false,
         };
-        let mut initial = None;
         for b in bindings(p, id).filter(|b| b.kind == BindingKind::Prop) {
             let Some(prop) = PropId::from_wire(b.id) else {
                 continue;
             };
             let expr = match prop {
+                EstimatedItemWidth if horizontal => b.expr,
                 _ if prop == estimated => estimate_expr(p, b.expr)?,
                 PropId::KeepMounted => {
                     match follow {
@@ -763,11 +771,32 @@ impl Options {
                     }
                     opt.estimate = n;
                 }
+                #[cfg(any(not(exact_core_product), exact_list_strip))]
+                (EstimatedItemWidth, Err(_)) if horizontal => match follow {
+                    Follow::Check(_, lower) => {
+                        #[cfg(not(exact_core_no_std))]
+                        if !crate::code::scalar_choice::<{ crate::GUARD_CALLS }>(
+                            p,
+                            p.node(id).arm,
+                            &b,
+                            true,
+                            true,
+                        ) {
+                            return Err("list.estimate");
+                        }
+                        lower(&bytes).map_err(|_| "list.estimate")?;
+                    }
+                    Follow::Mount(bodies) => {
+                        let reader = opt.policy.get_or_insert_with(Default::default);
+                        Rc::make_mut(reader).width =
+                            Some(bodies.resolve(p, expr).map_err(|_| "list.estimate")?);
+                    }
+                },
                 (EstimatedItemHeight | EstimatedItemWidth, _) => return Err("list.estimate"),
                 (InitialItemCount, Ok(Literal::Number(n)))
                     if crate::vocab::f64_fract_is_zero(n) && (1.0..=64.0).contains(&n) =>
                 {
-                    initial = Some(n as usize);
+                    opt.initial = n as usize;
                 }
                 (InitialItemCount, _) => return Err("list.initial-count"),
                 (ReachMargin, Ok(Literal::Str(s))) => {
@@ -797,9 +826,6 @@ impl Options {
                 _ => {}
             }
         }
-        opt.initial = initial.unwrap_or_else(|| {
-            crate::vocab::float::ceil(512.0 / opt.estimate).clamp(1.0, 16.0) as usize
-        });
         Ok(opt)
     }
 }
@@ -1039,7 +1065,7 @@ fn repairs() -> impl Iterator<Item = (&'static str, &'static str)> {
         #[cfg(not(exact_core_product))]
         ("command.restartSession", "This host cannot replace a session. Use the account lifecycle or close and reopen the window"),
         #[cfg(not(exact_core_product))]
-        ("command.forget", "Assign the state its initial value here, which this host keeps. Only the web and Linux can remove a kept value"),
+        ("command.forget", "Assign the state its initial value here, which this host keeps."),
         #[cfg(not(exact_core_product))]
         ("resource.exactMIDI", MIDI),
         #[cfg(not(exact_core_product))]
@@ -1055,7 +1081,7 @@ fn repairs() -> impl Iterator<Item = (&'static str, &'static str)> {
         #[cfg(not(exact_core_product))]
         ("command.flashScrollIndicators", "Only iOS and macOS flash scroll indicators. Omit `flashScrollIndicators` on this host"),
         #[cfg(not(exact_core_product))]
-        ("command.scrollBy.page", "Give the page's scroller an `id` and write `scrollBy(id, x, y)`, which works on the web, iOS, macOS, Android and Linux. Only the web, Android and Linux scroll the page without an `id`."),
+        ("command.scrollBy.page", "The web, iOS, macOS, Android and Linux run `scrollBy(x, y)`. Here, use `scrollIntoView(id)` with the element to show"),
         #[cfg(not(exact_core_product))]
         ("command.scrollBy", "The web, iOS, macOS, Android and Linux run `scrollBy`. Here, use `scrollIntoView(id)` with the element to show"),
         #[cfg(not(exact_core_product))]
@@ -1131,12 +1157,12 @@ fn repairs() -> impl Iterator<Item = (&'static str, &'static str)> {
         ("list.root-inset", "Place the list inside a positioned container and move that container"),
         ("list.root-direction", "Put the right-to-left list inside a full-width container"),
         ("list.percentage-box", "Give the list fixed lengths for percentage flex basis, horizontal flex padding and rounded corners"),
-        ("list.window-axis", "Use a vertical block list, or omit `virtualized=true` so that the strip builds every item. Only the web keeps a horizontal list to the items near the screen. There it is one row, from left to right, without `reorderdrop`"),
+        ("list.window-axis", "Use a vertical block list, or omit `virtualized=true` so that the strip builds every item. The web, standalone UIKit apps and the test runner window one row, from left to right, without `reorderdrop`"),
         ("list.window-insets", "Put padding and spacing inside each row"),
         ("list.keep-mounted", "Omit `keep-mounted` on this host. For a bounded collection, use a keyed loop in a `scroll` to keep every row mounted."),
         ("list.window-policy", "Use `scroll-start=\"start\"`, or `\"end\"` on iOS or in standalone macOS and Android apps, and omit `scroll-restoration` and `estimated-item-width`. `scrollFollowEnd` controls later updates separately."),
         ("list.edge-without-window", "Attach reachend to a virtualized list"),
-        ("list.estimate", "Give the row estimate a positive number, or one from a derive without inputs"),
+        ("list.estimate", "Give the row estimate a positive number. A vertical list also accepts a derive without inputs. On a horizontal list, `estimated-item-width` can depend on state"),
         ("list.estimate-precision", "Give the estimate in 1/64-point steps within the signed layout range"),
         ("list.initial-count", "Use a literal initial row count from 1 through 64"),
         ("list.reach-margin", "Use one or two nonnegative px or percent lengths"),
