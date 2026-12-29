@@ -22,7 +22,7 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
 // Load libraries, decode the plan and run layout and network work off the UI thread (LLP 1207 Q2).
-open class ExactActivity : DumpActivity() {
+open class ExactActivity : SourcePictureActivity() {
     // One FIFO for every owner result. A pending traversal can still draw a ready scene.
     private val presentations = presentationHandler(Looper.getMainLooper())
 
@@ -54,7 +54,7 @@ open class ExactActivity : DumpActivity() {
         results.post(action)
     }
 
-    internal val owner = OwnerGate("ExactOwner")
+    internal val owner = PressOwner("ExactOwner")
     private val restOwner = Runnable { owner.rest() }
     private val deadlineWake = DeadlineWake(
         this, owner, { sessionHandle }, { nowMs() }, { window.fastestRefreshRate() },
@@ -988,7 +988,7 @@ open class ExactActivity : DumpActivity() {
         val err = Native.lastError(h)
         if (err.isNotEmpty()) {
             android.util.Log.w("Exact", "session error: $err")
-            noteRefusal(err)
+            owner.noteRefusal(err)
         }
         val aborted = try {
             Native.takeAbortedHttp(h)

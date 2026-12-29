@@ -5,31 +5,55 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.inspector.WindowInspector
-import exact.android.images.SourcePictureActivity
 import java.io.PrintWriter
 
-open class DumpActivity : SourcePictureActivity() {
-    /** The session's last error. Only the owner's thread uses it. */
-    internal var refusal = ""
-}
+/** Only tasks posted by the accessibility call can refuse its press. A timer or HTTP reply
+ * can run on the same owner between those tasks. */
+internal class PressOwner(threadName: String) : OwnerGate(threadName) {
+    private class Press { var refusal: String? = null }
+    private val ui = Thread.currentThread()
+    private var sending: Press? = null // UI thread
+    private var running: Press? = null // owner thread
 
-internal fun DumpActivity.noteRefusal(error: String) {
-    refusal = error
+    override fun post(block: Runnable): Boolean {
+        if (Thread.currentThread() !== ui) return super.post(block)
+        val press = sending ?: return super.post(block)
+        return super.post {
+            running = press
+            try {
+                block.run()
+            } finally {
+                running = null
+            }
+        }
+    }
+
+    fun noteRefusal(error: String) {
+        running?.let { if (it.refusal == null) it.refusal = error }
+    }
+
+    fun perform(action: () -> List<String>): List<String> {
+        val press = Press()
+        sending = press
+        val answer = try {
+            action()
+        } finally {
+            sending = null
+        }
+        if (answer.first() != "done") return answer
+        return submitSync { press.refusal?.let { listOf("refused", it) } ?: answer } ?: listOf("failed")
+    }
 }
 
 /** Answers `dumpsys activity <package>`, and `press <testId> [<action>]` after it for `exact press android`. */
 internal fun ExactActivity.dumpScreen(writer: PrintWriter, args: Array<String>?) {
-    // The activity's own page comes before the windows over it and those of other activities.
-    val windows = WindowInspector.getGlobalWindowViews().sortedByDescending { it === window.decorView }
-    if (args?.getOrNull(0) != "press" || args.size < 2) return dumpScreen(writer, windows)
-    // A refusal that came before this press is not its own.
-    owner.submitSync { refusal = "" }
-    var answer = pressElement(args[1], args.getOrNull(2), windows)
-    if (answer == listOf("done")) {
-        // The press runs on the owner's thread, before this.
-        val why = owner.submitSync { refusal }.orEmpty()
-        if (why.isNotEmpty()) answer = listOf("refused", why)
+    if (args?.getOrNull(0) != "press" || args.size < 2) {
+        return dumpScreen(writer, WindowInspector.getGlobalWindowViews())
     }
+    val windows = dialogHost.exposedWindows().map { it.decorView } + window.decorView
+    val answer = if (activityResumed && windows.first().hasWindowFocus()) {
+        owner.perform { pressElement(args[1], args.getOrNull(2), windows) }
+    } else listOf("background")
     writer.println("  press " + answer[0])
     for (line in answer.drop(1)) writer.println("  press-detail " + line.oneLine())
 }
@@ -47,8 +71,8 @@ private class Element(private val view: View, private val virtual: Int?, val inf
         if (virtual == null) view.performAccessibilityAction(action, null)
         else (view as ExactCanvasView).ax.performAction(virtual, action, null)
 
-    fun isDisabledAction(name: String) =
-        ELEMENT_ACTIONS && node != null && (view as ExactCanvasView).scene.isActionDisabled(node, name)
+    fun isDisabledAction(matches: (CharSequence) -> Boolean) =
+        ELEMENT_ACTIONS && node != null && (view as ExactCanvasView).scene.isActionDisabled(node, matches)
 }
 
 private fun View.elements(): Sequence<Element> = sequence {
@@ -77,11 +101,13 @@ internal fun pressElement(testId: String, name: String?, windows: List<View>): L
         return listOf(if (element.perform(AccessibilityNodeInfo.ACTION_CLICK)) "done" else "failed")
     }
     val offered = element.info.actionList.filter { !it.label.isNullOrEmpty() }
-    val named = offered.filter { it.label.oneLine() == name.oneLine() }
+    val requested = name.oneLine()
+    fun matches(label: CharSequence) = label.oneLine() == requested
+    val named = offered.filter { matches(it.label) }
     return when {
         named.size > 1 -> listOf("ambiguous")
         named.size == 1 -> listOf(if (element.perform(named[0].id)) "done" else "failed")
-        element.isDisabledAction(name) -> listOf("disabled")
+        element.isDisabledAction(::matches) -> listOf("disabled")
         else -> listOf("unoffered") + offered.map { it.label.toString() }
     }
 }

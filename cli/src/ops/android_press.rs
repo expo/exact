@@ -74,29 +74,43 @@ fn quoted(word: &str) -> String {
 /// The record of the package's activity in front. An app can have several activities, and
 /// `dumpsys activity <package>` would press in each.
 fn in_front<'a>(activities: &'a str, package: &str) -> Option<&'a str> {
-    let resumed = activities
-        .lines()
-        .filter(|line| line.contains("ResumedActivity"));
-    let mut records = resumed.filter_map(|line| line.split_once("ActivityRecord{"));
-    records.find_map(|(_, record)| {
-        let mut words = record.split_whitespace();
+    // Prefer the top activity to a task's resumed activity. Older releases only
+    // report the latter. If several activities qualify, do not guess a display.
+    for label in [
+        "topResumedActivity=",
+        "ResumedActivity:",
+        "mResumedActivity:",
+    ] {
+        let mut records = activities
+            .lines()
+            .filter_map(|line| line.trim_start().strip_prefix(label));
+        let Some(record) = records.next() else {
+            continue;
+        };
+        if records.next().is_some() {
+            return None;
+        }
+        let mut words = record
+            .trim_start()
+            .strip_prefix("ActivityRecord{")?
+            .split_whitespace();
         let id = words.next()?;
         let ours = |word: &str| word.split_once('/').is_some_and(|(of, _)| of == package);
-        words.any(ours).then_some(id)
-    })
+        return words.any(ours).then_some(id);
+    }
+    None
 }
 
 fn answered(dump: &str, target: &str, name: Option<&str>) -> Result<(), Refusal> {
+    // Android writes the activity hierarchy before Exact writes its own section.
     let mut lines = dump.lines().map(str::trim_start);
-    let Some(answer) = lines.find_map(|line| line.strip_prefix("press ")) else {
-        // The system waits a few seconds for the app, whose main thread may still run the press.
-        if dump.contains("Failure while dumping the activity: java.io.IOException: Timeout") {
-            let message = format!("the app did not answer the press of {target:?} in time. Read the screen before you press again");
-            let late = refusal(ids::SESSION_REFUSED, message);
-            return Err(Box::new(late.lost("The press may still run.")));
-        }
-        let message = "the installed app does not answer `exact press`. Install a development build, which `exact build android` makes without --profile";
-        return Err(refusal(ids::SESSION_REFUSED, message));
+    lines.find(|line| line.starts_with("ExactSession: "));
+    let Some(answer) = lines.next().and_then(|line| line.strip_prefix("press ")) else {
+        // Android can stop reading while the app is still handling the request.
+        let message = format!("the app did not answer the press of {target:?} in time. Read the screen before you press again. Install a development build with `exact build android` if needed");
+        return Err(Box::new(
+            refusal(ids::SESSION_REFUSED, message).lost("The press may still run."),
+        ));
     };
     let details: Vec<_> = lines
         .filter_map(|line| line.strip_prefix("press-detail "))
@@ -104,6 +118,12 @@ fn answered(dump: &str, target: &str, name: Option<&str>) -> Result<(), Refusal>
     let action = name.map_or_else(String::new, |name| format!(" action {name:?}"));
     let why = match (answer.trim_end(), name) {
         ("done", _) => return Ok(()),
+        ("background", _) => {
+            return Err(refusal(
+                ids::SESSION_NOT_RUNNING,
+                "the app is no longer in front. Open it and try again",
+            ));
+        }
         ("missing", _) => {
             let message = format!("no node carries the test id `{target}`");
             return Err(refusal(ids::SESSION_NO_TARGET, message));

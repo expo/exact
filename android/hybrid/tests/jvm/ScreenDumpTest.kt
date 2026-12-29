@@ -54,6 +54,22 @@ fun testScreenDump(create: (SceneState) -> ExactCanvasView) {
 
 /** What `exact press android` answers. [presses] has the node of each press that the canvas sent. */
 fun testElementPresses(presses: List<Int>, create: (SceneState) -> ExactCanvasView) {
+    val owner = PressOwner("press")
+    try {
+        val done = listOf("done")
+        fun press(error: String?) = owner.perform {
+            owner.execute { if (error != null) owner.noteRefusal(error) }
+            // A task posted on another thread before the call returns belongs to another turn.
+            owner.submitSync { owner.execute { owner.noteRefusal("timer") } }
+            done
+        }
+        requireHybridEquals(listOf("refused", "overflow"), press("overflow"), "the press's own refusal")
+        requireHybridEquals(done, press(null), "an unrelated refusal")
+        requireHybridEquals(done, owner.perform { done }, "a picker with no owner task")
+    } finally {
+        owner.close {}
+    }
+
     val scene = SceneState()
     scene.publish(1, true, listOf(
         ToggleBox(1, 0, listOf(0f, 0f, 200f, 200f), children = listOf(2, 3, 4, 5)),
@@ -85,6 +101,8 @@ fun testElementPresses(presses: List<Int>, create: (SceneState) -> ExactCanvasVi
     expect("qty", "Reset quantity", "ambiguous")
     node(4).label = "Break"
     node(3).flags = FLAG_PRESSABLE or FLAG_DISABLED
+    expect("qty", "Reset quantity", "disabled")
+    node(3).label = "Reset\nquantity"
     expect("qty", "Reset quantity", "disabled")
     expect("reset", null, "disabled")
     expect("qty", "Zero", "unoffered", "Break")

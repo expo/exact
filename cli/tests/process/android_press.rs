@@ -5,10 +5,10 @@ use std::path::Path;
 use std::process::Command;
 use std::time::{Duration, Instant};
 
-/// The line of Android 10, then the two that later systems print, with another app beside ours.
+/// A secondary task beside the app in front.
 const FRONT: &str = "  mResumedActivity: ActivityRecord{1c7f0 u0 com.example.other/.Main t7}
   topResumedActivity=ActivityRecord{9a6e51f u0 org.example.my_app/exact.android.ExactActivity t12}
-  ResumedActivity: ActivityRecord{2b2b2b2 u0 org.example.my_app/exact.android.ExactActivity t13}
+  ResumedActivity: ActivityRecord{9a6e51f u0 org.example.my_app/exact.android.ExactActivity t12}
 ";
 
 fn exact(root: &Path) -> Command {
@@ -50,7 +50,13 @@ fn press_android_runs_an_action_in_the_app_in_front() {
     std::fs::set_permissions(root.join("platform-tools/adb"), executable).unwrap();
 
     write("front", FRONT);
-    write("answer", "ACTIVITY x\n    ExactSession: \n  press done\n");
+    let answer = |text: &str| {
+        write(
+            "answer",
+            &format!("ACTIVITY x\n    ExactSession: scrollWakes=0 revision=7\n{text}"),
+        )
+    };
+    answer("  press done\n");
     let press = |words: &[&str]| {
         let mut command = exact(root);
         command.env("ANDROID_HOME", root);
@@ -72,7 +78,7 @@ fn press_android_runs_an_action_in_the_app_in_front() {
 
     let refused = |words: &[&str], id, why| assert_refused(&press(words), id, why);
     let zero = ["qty", "--action", "Zero"];
-    for (answer, id, why) in [
+    for (line, id, why) in [
         (
             "  press unoffered\n  press-detail Reset quantity\n  press-detail Break\n",
             "session.refused",
@@ -93,6 +99,11 @@ fn press_android_runs_an_action_in_the_app_in_front() {
             "session.refused",
             r#""qty" action "Zero" was refused: NonFiniteValue"#,
         ),
+        (
+            "  press background\n",
+            "session.not-running",
+            "no longer in front",
+        ),
         ("  press missing\n", "session.no-target", "`qty`"),
         (
             "  press hidden\n",
@@ -110,9 +121,36 @@ fn press_android_runs_an_action_in_the_app_in_front() {
             "did not answer the press of \"qty\" in time",
         ),
     ] {
-        write("answer", answer);
+        answer(line);
         refused(&zero, id, why);
     }
+    write(
+        "answer",
+        "  press done\n    ExactSession: scrollWakes=0 revision=7\n  press disabled\n",
+    );
+    refused(&zero, "session.refused", "disabled");
+    for missing in ["", "DUMP TIMEOUT: activity", "  press done\n"] {
+        write("answer", missing);
+        let reply = press(&zero);
+        assert_refused(&reply, "session.refused", "before you press again");
+        assert_eq!(reply["findings"][0]["lost"], "The press may still run.");
+    }
+
+    answer("  press done\n");
+    let ours = "ActivityRecord{9a6e51f u0 org.example.my_app/.Main t12}";
+    write("front", &format!("  mResumedActivity: {ours}"));
+    assert_eq!(press(&zero)["verdict"], "pass");
+    let other = "topResumedActivity=ActivityRecord{e7 u0 com.example.other/.Main t7}";
+    for label in [
+        "mLastResumedActivity",
+        "mResumedActivity",
+        "ResumedActivity",
+    ] {
+        write("front", &format!("  {label}: {ours}\n  {other}"));
+        refused(&zero, "session.not-running", "is not in front");
+    }
+    write("front", &format!("{FRONT}  {other}"));
+    refused(&zero, "session.not-running", "is not in front");
     write("front", FRONT.lines().next().unwrap());
     refused(
         &zero,
@@ -208,5 +246,11 @@ fn seeded_android_element_actions_use_the_names_talkback_offers() {
     assert_eq!(more["verdict"], "pass", "{more}");
     presses("close");
     shows(r#"testId="status" text="1:RBDB:"#);
+    // The popover and the page both expose `total`. Only the front one offers Extra.
+    presses("menu-open");
+    shows(r#"testId="total" text="Subtotal""#);
+    let extra = action("total", "Extra");
+    assert_eq!(extra["verdict"], "pass", "{extra}");
+    shows(r#"testId="status" text="1:RBDBB:"#);
     adb(&["uninstall", "org.exact.elementactions"]);
 }

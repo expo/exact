@@ -19,7 +19,7 @@ import java.util.concurrent.atomic.AtomicBoolean
  *   final owner-thread teardown block after all previously accepted FIFO tasks, and shuts
  *   down the executor without throwing [RejectedExecutionException] to late UI/network callbacks.
  */
-internal class OwnerGate(threadName: String) : Executor {
+internal open class OwnerGate(threadName: String) : Executor {
     private val executor = Executors.newSingleThreadExecutor { r ->
         // Android runs this priority at its urgent display level.
         Thread(r, threadName).apply { priority = Thread.MAX_PRIORITY }
@@ -37,7 +37,7 @@ internal class OwnerGate(threadName: String) : Executor {
     }
 
     /** Post a FIFO task on the owner thread; returns false (no-op) once closed. */
-    fun post(block: Runnable): Boolean {
+    open fun post(block: Runnable): Boolean {
         synchronized(lock) {
             if (closed.get()) return false
             return try {

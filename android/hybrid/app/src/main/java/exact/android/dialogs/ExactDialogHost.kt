@@ -232,6 +232,11 @@ internal class ExactDialogHost(
 
     fun hasDesiredOpenDialog(): Boolean = openOrder.any(::isDialogOpen)
 
+    /** Windows a screen reader reaches, starting with the front dialog. */
+    fun exposedWindows(): List<Window> = openOrder.asReversed().mapNotNull { id ->
+        if (isExposed(id)) presented[id]?.dialog?.window else null
+    }
+
     fun topFields(): ExactFieldHost? = presented[topmostPresentedId()]?.sheetFieldHost
     fun topWindow(): Window? = presented[topmostPresentedId()]?.dialog?.window
     fun topCanvas(): ExactCanvasView? = presented[topmostPresentedId()]?.sheetCanvas
