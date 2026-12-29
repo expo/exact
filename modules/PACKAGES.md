@@ -1029,7 +1029,8 @@ On Linux and the web, the writes of a Contract action run in order, and
 the last successful one stays on the clipboard. For example, `writeHtml`
 then `writeText` leaves only plain text. On the web this includes the
 built-in `copyText`, but a `send` to a `queue` mutation that is still busy
-copies when its turn comes. Calls to `@exact/clipboard` from one `app.ts`
+copies when its turn comes. In a `copy` or `cut` action, `copyText` fills
+the event at once, so another copy in that action replaces it. Calls to `@exact/clipboard` from one `app.ts`
 function run in order too. On the web they are not ordered with the copies
 of the action that called it. On other hosts, make one copy per press.
 

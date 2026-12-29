@@ -685,8 +685,9 @@ test('the last copy of a press stays on the clipboard', async () => {
     'copyText, writeUrl': ['copyText("text")', 'writeUrl(url="https://a.example/", title="A")'],
     // The second send leaves the queue when the first has its answer, after the rest of the action.
     'queue, copyText': ['send queued = writeHtml(html="<b>first</b>")', 'send queued = writeHtml(html="<b>second</b>")', 'copyText("text")'],
+    'queue, copyText, send': ['send queued = writeHtml(html="<b>first</b>")', 'send queued = writeHtml(html="<b>second</b>")', 'copyText("text")', 'send copied = writeHtml(html="<b>html</b>")'],
   };
-  const last = ['text', 'html', 'text', 'html', 'text', 'https://a.example/', 'second'];
+  const last = ['text', 'html', 'text', 'html', 'text', 'https://a.example/', 'second', 'second'];
   const names = Object.keys(cases);
   await published(`use writeHtml, writeText, writeUrl from "${clipboardPackage.name}"
 component App:
@@ -698,20 +699,23 @@ ${names.map((name, i) => `      button "${name}" press=copy${i}\n`).join('')}`, 
     const {clipboard} = await clipboardOf(page);
     // The provider is ready at once on the second press.
     for (const round of ['first', 'second']) for (const [i, name] of names.entries()) {
-      await page.evaluate(() => { window.ended = 0; });
+      await page.evaluate(() => { window.ended = []; });
       await page.getByRole('button', {name, exact: true}).click();
-      await page.waitForFunction(count => window.ended === count, cases[name].length);
+      await page.waitForFunction(count => window.ended.length === count, cases[name].length);
       expect(await clipboard(), `${name}, ${round} press`).toBe(last[i]);
+      // The send that waits in the queue takes no place from the send after `copyText`.
+      if (name === 'queue, copyText, send') expect(await page.evaluate(() => window.ended.join())).toBe('write,writeText,write,write');
     }
   }, null, [
     ['copyNext(()=>new Promise(', '(write=>write())(()=>new Promise('],
     ['if(entry)entry.copy=copyPlace();', ''],
+    ['e.args===args&&', ''],
     ['ready?ready.then(start):start();', 'start();'],
   ], {grants: ['clipboard.write'], packages: [clipboardPackage.name], init: () => {
     for (const name of ['write', 'writeText']) {
       const write = Clipboard.prototype[name];
       Clipboard.prototype[name] = function (...args) {
-        return write.apply(this, args).finally(() => { window.ended++; });
+        return write.apply(this, args).finally(() => { window.ended.push(name); });
       };
     }
   }});

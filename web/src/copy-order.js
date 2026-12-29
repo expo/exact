@@ -17,11 +17,14 @@ function copyNext(write){
   ready?ready.then(start):start();
 }
 /*commands{*/function copyCommand(call){copyNext(()=>moduleCommand(call));}
-/*}else{*//*}commands*//*sends{*/// A send starts by itself, after the commands of its action. This command keeps its place among them.
-function copySent(){
-  const entry=mutations.flatMap(m=>m.active).sort((a,b)=>a.number-b.number)
-    .find(e=>e.capability&&!e.copy&&copyWrites.includes(e.request.appSource));
-  if(entry)entry.copy=copyPlace();
+/*}else{*//*}commands*//*sends{*/// A send starts by itself, after the commands of its action. A command keeps its place among them.
+function copySend(args){
+  browserCommands.push([()=>{
+    const entry=mutations.flatMap(m=>m.active).find(e=>e.args===args&&e.capability);
+    // A send that was replaced never copies, and one in a queue copies later.
+    if(entry)entry.copy=copyPlace();
+  }]);
+  return args;
 }
 // A send that waited in a queue takes its place when it starts.
 function copyTurn(entry){

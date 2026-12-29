@@ -134,6 +134,14 @@ pub(crate) fn orders_copies(plan: &Plan) -> bool {
 pub(crate) fn orders_sent_copies(plan: &Plan) -> bool {
     orders_copies(plan) && selected(plan).copy_sends
 }
+/// The arguments of a send, which keeps its place among the copies of its action.
+pub(crate) fn ordered_send(plan: &Plan, name: &str, args: String) -> String {
+    if crate::modules::copies(plan, name) && orders_sent_copies(plan) {
+        format!("copySend({args})")
+    } else {
+        args
+    }
+}
 /// Lets a send wait for the copies before it, and lets the next copy go on when the send ends.
 pub(crate) fn place_sent_copies(send: &mut String, ordered: bool) -> Result<(), String> {
     let wait = "await copyTurn(entry);if(!current())return;";
