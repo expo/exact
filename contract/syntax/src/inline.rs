@@ -633,6 +633,7 @@ fn expand_once<'a>(
         string_inputs: BTreeMap::new(),
         clock_readers: std::cell::OnceCell::new(),
         hidden_data: std::cell::OnceCell::new(),
+        app_root,
         hidden_router: match root_kind {
             Root::Body(router) => router.filter(|name| source.declares(name)),
             Root::App => None,
@@ -789,6 +790,8 @@ struct Ctx<'a> {
     string_inputs: BTreeMap<crate::Span, &'a TypeExpr>,
     clock_readers: std::cell::OnceCell<BTreeSet<use_node::Reader<'a>>>,
     hidden_data: std::cell::OnceCell<Vec<&'a str>>,
+    /// Whether this expands the app, whose providers are all known, or one shared body.
+    app_root: bool,
     /// The router's name, when the shared body being expanded declares it.
     hidden_router: Option<&'a str>,
     file: &'a File,

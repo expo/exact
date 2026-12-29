@@ -331,6 +331,7 @@ pub fn ios_needs(plan: &exact_plan::Plan) -> std::collections::BTreeSet<String> 
         .filter_map(|row| exact_core_plan::host_facts::literal_target(plan, row))
         .map(|kind| format!("{PLACED_KIND}{kind}"));
     let routes = route_settings(plan);
+    let screen = selection::screen_turn(plan).then(|| SCREEN_TURN.to_owned());
     let controls = exact_core_plan::native_controls(plan).map(|kind| match kind {
         "handlers.swipe-toggle" => SWIPE_TOGGLES.to_owned(),
         _ => format!("{CONTROL}{kind}"),
@@ -339,6 +340,7 @@ pub fn ios_needs(plan: &exact_plan::Plan) -> std::collections::BTreeSet<String> 
         .chain(fonts)
         .chain(placed)
         .chain(routes)
+        .chain(screen)
         .chain(controls)
         .chain(
             exact_core_plan::host_facts::reads_delivery_refusal(plan)
@@ -415,6 +417,7 @@ fn file_grants(
 
 const CONTROL: &str = "host.ios.v1.control:";
 const SECRET_STORE: &str = "host.ios.v1.exact:secrets";
+const SCREEN_TURN: &str = "host.ios.v1.screen_turn";
 const DELIVERY_REFUSALS: &str = "host.ios.v1.delivery-refusals";
 const SWIPE_TOGGLES: &str = "host.ios.v1.swipe_toggles";
 const PLACED_KIND: &str = "host.ios.v1.placed:";
@@ -526,6 +529,9 @@ pub fn check_ios_update(
     match missing.find(|name| !kept(name)) {
         Some(name) if name.starts_with(CONTROL) => Err(format!(
             "plan.kind-unlinked: {} needs a native control absent from the recovery release. Ship a new binary. {COPY}", &name[CONTROL.len()..]
+        )),
+        Some(name) if name == SCREEN_TURN => Err(format!(
+            "The update reads orientationType or orientationAngle. Ship a binary that reads either field from exactViewport(). {COPY}"
         )),
         Some(name) if name == DELIVERY_REFUSALS => Err(format!(
             "The update reads refusedReason or refusedSeq but does not list {name}. Ship a binary with the update refusal reader. {COPY}"
