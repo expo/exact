@@ -672,7 +672,12 @@ impl WindowState {
                     native.widget.clone().downcast().ok()
                 }
             };
-            self.stages.present(frame.sheets, around, ports);
+            let widget = |node: u32| {
+                let mut shown = self.widgets.iter();
+                let (_, native) = shown.find(|(target, _)| target.node == node)?;
+                Some(native.widget.clone())
+            };
+            self.stages.present(frame.sheets, widget, around, ports);
         }
         details::relate(&mut self.details, frame.details, &self.widgets);
         let folded = frame.folded;

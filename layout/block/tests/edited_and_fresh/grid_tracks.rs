@@ -514,6 +514,35 @@ fn text_that_turns_horizontal_stays_in_the_middle_of_its_row() {
     assert_fresh(root, &[Edit::Style(4, horizontal)]);
 }
 
+/// On a vertical page, a grid at its maximum height follows horizontal text that gets a height.
+#[test]
+fn rows_at_a_maximum_follow_horizontal_text_on_a_vertical_page() {
+    let vertical = |display| {
+        let mut s = style(display);
+        s.writing.mode = WritingMode::VerticalRl;
+        s
+    };
+    let words = BoxStyle {
+        leaf_sizing: LeafSizing::BlockText,
+        ..style(Display::Block)
+    };
+    let mut high = words.clone();
+    high.size[1] = px(50.);
+    let mut item = vertical(Display::Block);
+    item.min_size[1] = px(20.);
+    let mut limit = vertical(Display::Grid);
+    limit.max_size[1] = px(40.);
+    let mut page = vertical(Display::Flex);
+    page.flex_direction = FlexDirection::Column;
+    let beside = node(sized(LengthValue::Auto, px(80.)), vec![]);
+    let item = node(item, vec![text(words.clone(), 3), beside]);
+    let root = block(vec![node(page, vec![node(limit, vec![item])])]);
+    assert_fresh(
+        root,
+        &[high.clone(), words, high].map(|s| Edit::Style(4, s)),
+    );
+}
+
 /// A column with a grid of twelve texts.
 fn tiles(columns: Vec<GridTrackSize>, tile: impl Fn(usize) -> BoxStyle) -> Node {
     in_grid(columns, (0..12).map(|i| text(tile(i), 3)).collect())

@@ -404,9 +404,9 @@ component App:
 - An `image` with either attribute takes no `background-image`. Put it on a box around the image.
 - Firefox replaces the stand-in without a fade, and fades in a picture that has none.
 
-Use both attributes on the web and in the default renderer on iOS, macOS and Android. Linux shows the stand-in and then the picture, without a fade. Windows refuses both attributes. There, put a smaller `image` under the picture.
+Use both attributes on the web and in the default renderer on iOS, macOS and Android. With the default renderer, Linux shows the stand-in and then the picture, without a fade. Windows refuses both attributes. There, put a smaller `image` under the picture.
 
-If you set `"renderer": "uniform"` in `app.json`, run `exact check ios` or `exact check macos`. A check without a target can miss this conflict. Remove `renderer` to use the platform’s image view.
+If you set `"renderer": "uniform"` in `app.json`, `exact check ios`, `exact check macos` and the Android build refuse both attributes. `exact check android` does not report this, and a check without a target can miss it. On Linux, the stand-in does not show. Remove `renderer` to use the attributes.
 
 ### Layer gradients behind a container
 
@@ -941,6 +941,16 @@ component Filter(icon: string, title: string):
 ```
 
 The star is filled while the button is selected. Wi-Fi has no filled form and stays as it is, and so does a name that already has `fill` in it. Colour, rendering mode and accessible name do not change. `-exact-symbol-variant="none"` on an image or a box inside keeps the names as written. The icons of a tab bar follow the system. Symbols in native toolbars and inline text keep their original names. SVG files have no variants. The web, Android, Linux and Windows refuse the style.
+
+On iOS and macOS, `-exact-symbol-scale` draws a symbol `small`, `medium` or `large` beside its text. The font size does not change, so the symbol stays centred on the capital letters and follows the reader's text size. Write it on the image. Leave it out for the platform's default. The other hosts refuse the style.
+
+```contract
+component App:
+  view:
+    row gap=8 align-items="center":
+      image "symbol:star" -exact-symbol-scale="large" aria-hidden=true
+      text "Starred"
+```
 
 To keep an SF Symbol on Apple devices and use an existing role elsewhere, pair `sf` with `role` in `app.forma`. Apple devices draw `hand.tap` for Gestures. Other hosts draw their own pencil. The compiler checks the role at its declaration. Use either `role` or `svg` for the fallback.
 

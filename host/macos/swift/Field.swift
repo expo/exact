@@ -998,6 +998,7 @@ final class SceneTextAreaScroll: NSScrollView, MacBorderSurface {
     else { return }
     if editor.isContinuousSpellCheckingEnabled { editor.isContinuousSpellCheckingEnabled = false }
     editor.host = nil
+    macReleaseFindBar(self)
     sparePlaceholder = editor.placeholderField
     editor.placeholderField = nil
     sparePlaceholder?.removeFromSuperview()

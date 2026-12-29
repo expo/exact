@@ -565,6 +565,18 @@ export function declaredSplitTests({ test, afterAll }) {
     }
   });
 
+  for (const role of ['link', 'button']) regressionTest('split-' + role, 800,
+    `refreshes a revealed list after opening a detail with a ${role}`, async (page, url) => {
+      await page.goto(url.href);
+      await page.getByRole(role).click();
+      await page.getByTestId('detail').waitFor();
+      await resizeAndPaint(page, 599);
+      assert.deepEqual(await columns(page), [[0, 599]]);
+      await resizeAndPaint(page, 600);
+      assert.deepEqual(await columns(page), [[0, 320], [320, 280]]);
+      assert.equal(await page.getByTestId('list').textContent(), 'Open 600');
+    }, engines);
+
   regressionTest('split-widths', 900, 'reads splitCollapsed for independent split routes', async (page, url, engine) => {
     const layout = page.getByTestId('layout');
     await page.goto(new URL('/book?cold', url).href);
@@ -630,34 +642,11 @@ export function declaredSplitTests({ test, afterAll }) {
     assert.equal(await list.evaluate(node => node.scrollTop), 127, 'the root keeps its position');
   }, engines);
 
-  async function compose(page, url, input) {
-    await page.goto(url.href);
-    const field = page.getByRole('textbox', { name: 'Filter' });
-    await field.focus();
-    await input.send('Input.imeSetComposition', { text: 'に', selectionStart: 1, selectionEnd: 1 });
-    assert.equal(await field.inputValue(), 'に');
-    return field;
-  }
-
-  regressionTest('split-composition', 900, 'keeps marked text across the first and next detail', async (page, url) => {
-    const input = await page.context().newCDPSession(page);
-    const field = await compose(page, url, input);
-    const saved = page.getByTestId('saves');
-    // Open each detail without a pointer press moving focus first.
-    for (const [link, pane] of [['first-link', 'pane-first'], ['more', 'pane-second']]) {
-      await page.getByTestId(link).evaluate(button => button.click());
-      await page.getByTestId(pane).waitFor();
-      await frames(page);
-    }
-    await input.send('Input.insertText', { text: '二' });
-    assert.equal(await field.inputValue(), '二');
-    assert.equal(await saved.textContent(), '0');
-    await page.keyboard.press('Tab');
-    assert.equal(await saved.textContent(), '1');
-  });
-
-  for (const [reason, variant, start, button, destination, width = 900, folded = false] of [
+  for (const [reason, variant, start = '/', button, destination, width = 900, folded = false] of [
+    ['across the first and next detail', 'split-composition'],
+    ['in a list with viewport groups', 'split-composition-range'],
     ['a sheet', 'split-composition', '/', 'sheet-link', 'sheet'],
+    ['a sheet over viewport groups', 'split-composition-range', '/', 'sheet-link', 'sheet'],
     ['a conditional modal', 'split-departure', '/', 'sheet-link', 'sheet'],
     ['a removed filter', 'filter-removed', '/', 'first-link', 'pane-first'],
     ['a filter losing autofocus', 'filter-unfocused', '/', 'first-link', 'pane-first'],
@@ -671,24 +660,43 @@ export function declaredSplitTests({ test, afterAll }) {
     ['a tab change', 'split-departure', '/first', 'back', 'other'],
     ['a fragment', 'split-fragment', '/', 'first-link', 'pane-first'],
   ]) {
-    regressionTest(variant, width, `ends marked text before mounting the destination for ${reason}`, async (page, url) => {
+    const title = button ? `ends marked text before mounting the destination for ${reason}` : `keeps marked text ${reason}`;
+    regressionTest(variant, width, title, async (page, url) => {
       const input = await page.context().newCDPSession(page);
       if (folded) await input.send('Emulation.setDeviceMetricsOverride', {
         width, height: 760, deviceScaleFactor: 1, mobile: true,
         displayFeature: { orientation: 'vertical', offset: 450, maskLength: 1 },
       });
-      const field = await compose(page, new URL(start, url), input);
+      await page.goto(new URL(start, url).href);
+      const field = page.getByRole('textbox', { name: 'Filter' });
+      await field.focus();
+      await input.send('Input.imeSetComposition', { text: 'に', selectionStart: 1, selectionEnd: 1 });
+      assert.equal(await field.inputValue(), 'に');
+      const saved = page.getByTestId('saves');
+      if (!button) {
+        // Open each detail without a pointer press moving focus first.
+        for (const [link, pane] of [['first-link', 'pane-first'], ['more', 'pane-second']]) {
+          await page.getByTestId(link).evaluate(button => button.click());
+          await page.getByTestId(pane).waitFor();
+          await frames(page);
+        }
+        await input.send('Input.insertText', { text: '二' });
+        assert.equal(await field.inputValue(), '二');
+        assert.equal(await saved.textContent(), '0');
+        await page.keyboard.press('Tab');
+        assert.equal(await saved.textContent(), '1');
+        return;
+      }
       await field.evaluate((node, destination) => {
         window.mountedAtBlur = [];
-        node.addEventListener('blur', () => {
-          window.mountedAtBlur.push(!!document.querySelector(`[data-testid="${destination}"]`));
-        });
+        node.addEventListener('blur', () =>
+          window.mountedAtBlur.push(!!document.querySelector(`[data-testid="${destination}"]`)));
       }, destination);
       await page.getByTestId(button).evaluate(node => node.click());
       await frames(page);
       assert.ok(await page.getByTestId(destination).isVisible(), 'the push committed');
       assert.deepEqual(await page.evaluate(() => window.mountedAtBlur), [false], 'blur once before mount');
-      if (variant.startsWith('filter-')) assert.equal(await page.getByTestId('saves').textContent(), '1');
+      if (variant.startsWith('filter-')) assert.equal(await saved.textContent(), '1');
     });
   }
 

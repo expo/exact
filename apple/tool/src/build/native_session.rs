@@ -46,6 +46,7 @@ pub struct Host {
     links: LinkSelection,
     command_drain: bool,
     title_sizing: bool,
+    host_visits: bool,
 }
 
 /// Generated source for the host's build.
@@ -104,6 +105,12 @@ macro_rules! capabilities {
 }
 
 impl Host {
+    /// Link ExactHostVisits for a navigation controller owned by the app.
+    pub fn host_visits(mut self) -> Self {
+        self.host_visits = true;
+        self
+    }
+
     /// Link ExactTitleSurface and its SwiftUI view for a single wrapping title.
     /// Publish the resolved UILabel after each applied scene, including Dynamic Type changes.
     pub fn title_sizing(mut self) -> Self {
@@ -401,7 +408,7 @@ impl Host {
         hooks.tap_positions = plan.uses_tap_positions();
         // An embedded host can receive its first swipe after the seed plan.
         hooks.gesture_cues = hooks.gestures;
-        hooks.swipe_haptics = hooks.gestures;
+        hooks.changes_swipes = hooks.gestures;
         hooks.percent_knees = exact_core_plan::presentation::percent_knees(plan);
         hooks.destructive_button = exact_core_link::plan_uses_destructive_button(plan);
         hooks.field_length = selection::field_length(plan);
@@ -422,6 +429,7 @@ impl Host {
         hooks.text_line_ink = exact_core_plan::decoration_ink(plan);
         hooks.symbol_variants = selection::symbol_variants(plan);
         hooks.symbol_value = hooks.images && selection::symbol_value(plan);
+        hooks.symbol_scale = hooks.images && selection::symbol_scale(plan);
         hooks.symbol_replace = hooks.images && selection::symbol_replace(plan);
         hooks.owner.scroll_geometry = selection::geometry_scroll(plan);
         hooks.owner.scroll_phase = exact_core_plan::geometry_scroll_phase(plan);
@@ -482,6 +490,7 @@ impl Host {
                 (hooks.accessibility_actions, "exact_accessibility_actions"),
                 (selection::access_disabled(plan), "exact_access_disabled"),
                 (hooks.text_size_limit, "exact_text_size_limit"),
+                (selection::grouped_labels(plan), "exact_grouped_labels"),
                 (hooks.text_line_ink, "exact_text_line_ink"),
                 (hooks.vertical_input, "exact_vertical_input"),
                 (hooks.list_rotors, "exact_list_rotors"),
@@ -543,6 +552,7 @@ impl Host {
                 (colours, "VECTOR_SYSTEM_COLOURS"),
             ]));
         }
+        files.swift(self.host_visits, "embedding/HostVisits");
         files.swift(self.title_sizing, "embedding/TitleSurface");
         files.swift(self.title_sizing, "embedding/TitleFit");
         files.swift(self.title_sizing, "swift/FittingWidth");
@@ -560,10 +570,14 @@ impl Host {
         hooks.link_popover_sources(files);
         files.swift(selection::modal_panels(plan), "controls/ModalPanels");
         files.swift(hooks.line_room, "fonts/LineRoom");
+        files.swift(selection::grouped_labels(plan), "fonts/GroupedLabel");
         files.swift(selection::rounded_clips(plan), "clip/RoundedClip");
         files.swift(hooks.inset_clip, "clip/InsetClip");
         files.swift(hooks.inset_clip && hooks.button, "clip/ButtonClip");
-        files.swift(hooks.text_size_limit, "text-size/TextSizeCategory");
+        files.swift(
+            hooks.text_size_limit || selection::grouped_labels(plan),
+            "text-size/TextSizeCategory",
+        );
         files.swift(hooks.text_size_limit, "text-size/TextSizeLimit");
         files.swift(hooks.text_line_ink, "fonts/TextLineInk");
         files.swift(hooks.key_releases, "keyboard/KeyRelease");

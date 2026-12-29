@@ -896,7 +896,7 @@ component App:
         &bare.method,
         &bare.headers
     ));
-    let notes = exact_android::launch_urls(&crate::plan("notes").unwrap(), "/");
+    let notes = exact_android::launch_urls(&crate::apps::plan("notes").unwrap(), "/");
     assert_eq!(notes, ["https://notes.example/notes"]);
 
     // Seed: the old rule, any GET, preloads the keyed request without its key.

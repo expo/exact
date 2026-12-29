@@ -119,3 +119,17 @@ fn font_sources_are_portable_local_relative_paths() {
         );
     }
 }
+
+#[test]
+fn font_stacks_stop_before_the_system_faces() {
+    let mut plan = PlanBuilder::new(0, 0).finish().unwrap();
+    let first_reserved = usize::from(u16::MAX) - 2;
+    let stack = plan.stacks[0].clone();
+    plan.stacks.resize(first_reserved, stack.clone());
+    assert_eq!(plan.validate(), Ok(()));
+    plan.stacks.push(stack);
+    assert_eq!(
+        plan.validate(),
+        Err(PlanError::TooManyStacks(first_reserved + 1))
+    );
+}
