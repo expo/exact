@@ -21,33 +21,55 @@ import AppKit
     }
   }
 
-  private func columnPixels(_ host: SessionView, _ id: UInt32, _ owner: NSWindow)
-    -> NSBitmapImageRep?
+  /// The place of an element that has no view of its own.
+  private func placeWithoutView(_ host: SessionView, _ id: UInt32, _ owner: NSWindow)
+    -> (parent: NSView, frame: CGRect)?
   {
     guard host.views[id] == nil, let scene = host.snapshot else { return nil }
     let place = host.placement(id, in: scene)
     let parent = place.parent
-    let frame = place.grid.snapRect(place.frame, origin: place.origin)
-    guard parent.window === owner, !parent.isHiddenOrHasHiddenAncestor, !frame.isEmpty
+    let frame = place.grid.snapRect(place.frame, origin: place.origin, in: parent)
+    guard parent.window === owner, !parent.isHiddenOrHasHiddenAncestor, !isTransparent(parent),
+      !frame.isEmpty
     else { return nil }
-    let views = scene.pictureParts(id, in: parent.subviews) { mountedMacView(host, $0) }
-      .filter { !$0.isHidden && $0.alphaValue > 0 }
-    guard !views.isEmpty, let pixels = parent.bitmapImageRepForCachingDisplay(in: frame),
+    return (parent, frame)
+  }
+
+  private func boxPixels(_ host: SessionView, _ id: UInt32, _ owner: NSWindow)
+    -> NSBitmapImageRep?
+  {
+    guard let (parent, frame) = placeWithoutView(host, id, owner) else { return nil }
+    let parts = host.snapshot?.pictureParts(
+      id, in: parent.subviews, view: { mountedMacView(host, $0) },
+      paint: { appOuterShadowCarriers(host, $0) })
+    let views = (parts ?? []).filter { !$0.isHidden && $0.alphaValue > 0 }
+    guard !views.isEmpty, views.allSatisfy(macPictureReady),
+      let pixels = parent.bitmapImageRepForCachingDisplay(in: frame),
       let context = NSGraphicsContext(bitmapImageRep: pixels)?.cgContext
     else { return nil }
-    pixels.size = frame.size
+    context.clear(context.boundingBoxOfClipPath)
+    // Draw in the parent's coordinates, and each view in its own.
+    context.concatenate(context.ctm.inverted())
     context.scaleBy(
-      x: CGFloat(pixels.pixelsWide) / frame.width,
-      y: CGFloat(pixels.pixelsHigh) / frame.height)
-    context.clear(CGRect(origin: .zero, size: frame.size))
+      x: CGFloat(pixels.pixelsWide) / frame.width, y: CGFloat(pixels.pixelsHigh) / frame.height)
+    if parent.isFlipped {
+      context.translateBy(x: 0, y: frame.height)
+      context.scaleBy(x: 1, y: -1)
+    }
+    context.translateBy(x: -frame.minX, y: -frame.minY)
     for view in views {
-      guard let image = picturePixels(view)?.cgImage else { return nil }
-      let rect = view.convert(view.bounds, to: parent)
-      context.draw(
-        image,
-        in: CGRect(
-          x: rect.minX - frame.minX, y: frame.maxY - rect.maxY,
-          width: rect.width, height: rect.height))
+      let origin = view.convert(CGPoint.zero, to: parent)
+      let x = view.convert(CGPoint(x: 1, y: 0), to: parent)
+      let y = view.convert(CGPoint(x: 0, y: 1), to: parent)
+      context.saveGState()
+      context.concatenate(
+        CGAffineTransform(
+          a: x.x - origin.x, b: x.y - origin.y, c: y.x - origin.x, d: y.y - origin.y,
+          tx: origin.x, ty: origin.y))
+      view.displayIgnoringOpacity(
+        view.convert(frame, from: parent),
+        in: NSGraphicsContext(cgContext: context, flipped: view.isFlipped))
+      context.restoreGState()
     }
     return pixels
   }
@@ -59,7 +81,7 @@ import AppKit
     guard var items = request.initialItems() else { return false }
     func picture(_ id: UInt32) -> NSImage? {
       let view = host.mountedPictureView(id, in: owner)
-      guard let pixels = view.flatMap(picturePixels) ?? columnPixels(host, id, owner)
+      guard let pixels = view.flatMap(picturePixels) ?? boxPixels(host, id, owner)
       else { return nil }
       let image = NSImage(size: view?.bounds.size ?? pixels.size)
       image.addRepresentation(pixels)
@@ -84,9 +106,14 @@ import AppKit
       let rect = view.visibleContentBounds
       return rect.isEmpty ? nil : (view, rect)
     }
+    func boxAnchor(_ id: UInt32) -> (NSView, NSRect)? {
+      guard let (parent, frame) = placeWithoutView(host, id, owner) else { return nil }
+      let rect = frame.intersection(parent.visibleContentBounds)
+      return rect.isEmpty ? nil : (parent, rect)
+    }
     let source =
       request.origin.flatMap { anchor($0) ?? toolbarAnchor($0, owner) }
-      ?? request.pictures.lazy.compactMap(anchor).first
+      ?? request.pictures.lazy.compactMap { anchor($0) ?? boxAnchor($0) }.first
     let (view, rect) =
       source ?? (
         content, NSRect(x: content.bounds.midX, y: content.bounds.midY, width: 1, height: 1)

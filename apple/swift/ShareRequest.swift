@@ -70,19 +70,22 @@ struct AppleShareDecoder {
 }
 
 extension Snapshot {
-  /// A layout-only box has no native surface. Each mounted child already draws
-  /// its subtree, so stop there and keep siblings outside the box out of the picture.
+  /// What draws a box that has no view, in the order of `order`. A child with a view draws its
+  /// own subtree. `paint` gives what a node draws beside its view, such as a border or a shadow.
+  /// `order` is read last, because asking for a view can mount it.
   @MainActor func pictureParts<Part: AnyObject>(
-    _ id: UInt32, in order: @autoclosure () -> [Part], mounted: (UInt32) -> Part?
+    _ id: UInt32, in order: @autoclosure () -> [Part], view: (UInt32) -> Part?,
+    paint: (UInt32) -> [Part]
   ) -> [Part] {
     guard node(id)?.kind == SceneKind.box.rawValue else { return [] }
     var parts = Set<ObjectIdentifier>()
-    var pending = children(id)
-    while let child = pending.popLast() {
-      if let part = mounted(child) {
-        parts.insert(ObjectIdentifier(part))
+    var pending = [id]
+    while let next = pending.popLast() {
+      parts.formUnion(paint(next).map { ObjectIdentifier($0) })
+      if let view = view(next) {
+        parts.insert(ObjectIdentifier(view))
       } else {
-        pending.append(contentsOf: children(child))
+        pending += children(next)
       }
     }
     return order().filter { parts.contains(ObjectIdentifier($0)) }

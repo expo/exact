@@ -312,6 +312,9 @@ final class SessionView: UIView {
   var session: UnsafeMutableRawPointer? = nil
   var snapshot: Snapshot?
   var views: [UInt32: UIView] = [:]
+  var layers: [UInt32: CALayer] = [:]
+  var shadows: [UInt32: [CALayer]] = [:]
+  var boxParent: UIView?
   var departingLayers = Set<CALayer>()
   lazy var dialogues = DialogHost(self)
   func worked(_ name: String, _ id: UInt32) {}
@@ -487,6 +490,7 @@ struct DialogPopoverAnchorMain {
       check(child.shares.count == 6, "copy without presenting a share sheet")
       checkExcerpt(in: host)
       checkPreview(in: host, report: hero)
+      checkBox(in: host)
       host.views[77] = nil
       host.views[78] = nil
       host.session = nil

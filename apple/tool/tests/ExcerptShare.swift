@@ -3,8 +3,12 @@ import UIKit
 
 extension SessionView {
   func placement(_ id: UInt32) -> (UIView, CGRect)? {
-    snapshot?.node(id).map { (self, $0.frame.offsetBy(dx: 8, dy: 8)) }
+    snapshot?.node(id).map { (boxParent ?? self, $0.frame.offsetBy(dx: 8, dy: 8)) }
   }
+}
+
+@MainActor func outerShadowLayers(_ host: SessionView, _ id: UInt32) -> [CALayer] {
+  host.shadows[id] ?? []
 }
 
 extension DialogPopoverAnchorMain {
@@ -56,6 +60,26 @@ extension DialogPopoverAnchorMain {
     }
   }
 
+  static func request(_ words: [(UInt32, UInt32)]) -> AppleShareDecoder.Request {
+    var decoder = AppleShareDecoder()
+    for (kind, argument) in words { _ = decoder.read(kind, argument) }
+    return decoder.read(15, 1)!
+  }
+
+  static func loadPreview(_ metadata: LPLinkMetadata?) -> UIImage? {
+    var image: UIImage?
+    var done = false
+    _ = metadata?.imageProvider?.loadObject(ofClass: UIImage.self) { read, _ in
+      let read = read as? UIImage
+      DispatchQueue.main.async { (image, done) = (read, true) }
+    }
+    let deadline = Date().addingTimeInterval(10)
+    while metadata?.imageProvider != nil && !done && Date() < deadline {
+      RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.05))
+    }
+    return image
+  }
+
   /// The sheet shows the chart, and a receiver gets the report alone.
   static func checkPreview(in host: SessionView, report: UIView) {
     let chart = UIView(frame: CGRect(x: 300, y: 20, width: 48, height: 48))
@@ -69,23 +93,8 @@ extension DialogPopoverAnchorMain {
       chart.removeFromSuperview()
       report.removeFromSuperview()
     }
-    func request(_ words: [(UInt32, UInt32)]) -> AppleShareDecoder.Request {
-      var decoder = AppleShareDecoder()
-      for (kind, argument) in words { _ = decoder.read(kind, argument) }
-      return decoder.read(15, 1)!
-    }
     func shown(_ metadata: LPLinkMetadata?) -> CGSize? {
-      var image: UIImage?
-      var done = false
-      _ = metadata?.imageProvider?.loadObject(ofClass: UIImage.self) { read, _ in
-        let read = read as? UIImage
-        DispatchQueue.main.async { (image, done) = (read, true) }
-      }
-      let deadline = Date().addingTimeInterval(10)
-      while metadata?.imageProvider != nil && !done && Date() < deadline {
-        RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.05))
-      }
-      return image.map {
+      loadPreview(metadata).map {
         CGSize(width: $0.size.width * $0.scale, height: $0.size.height * $0.scale)
       }
     }
@@ -100,33 +109,6 @@ extension DialogPopoverAnchorMain {
       let size = shown(metadata)!
       check(metadata?.title == "W" && (size.width == size.height) == square, "sheet shows \(size)")
     }
-    let label = UILabel(frame: CGRect(x: 80, y: 20, width: 100, height: 48))
-    label.text = "Today"
-    host.addSubview(label)
-    host.views[82] = label
-    defer {
-      label.removeFromSuperview()
-      host.views[82] = nil
-    }
-    host.snapshot?.childIDs[81] = [80, 82]
-    host.snapshot?.sizes[81] = (360, 96)
-    let column = request([(53, 0), (14, 81), (105, 81)])
-    guard let sheet = column.activity(in: host)?.1,
-      let item = (sheet.value(forKey: "activityItems") as? [UIActivityItemSource])?.first,
-      let image = item.activityViewController(sheet, itemForActivityType: nil) as? UIImage
-    else { fatalError("share a column without a view") }
-    check(image.size == CGSize(width: 360, height: 96), "keep the column padding")
-    let pixels = CGContext(
-      data: nil, width: 360, height: 96, bitsPerComponent: 8, bytesPerRow: 360 * 4,
-      space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
-    pixels.draw(image.cgImage!, in: CGRect(origin: .zero, size: image.size))
-    let bytes = pixels.data!.assumingMemoryBound(to: UInt8.self)
-    check(
-      (0..<96).contains { y in
-        (72..<172).contains { x in bytes[(y * 360 + x) * 4 + 3] > 0 }
-      }, "draw the label")
-    check(bytes[(48 * 360 + 320) * 4 + 3] == 255, "include the chart")
-    check(bytes[(48 * 360 + 20) * 4 + 3] == 0, "exclude the adjacent report")
     let rich = request([(53, 0), (12, 0x57), (83, 0x57), (105, 80)])
     let configuration = rich.excerpt.configuration(
       rich.initialItems()!, "Week", renderSharePicture(chart))
@@ -139,5 +121,113 @@ extension DialogPopoverAnchorMain {
     check(
       request([(53, 0), (14, 78), (105, 80)]).activity(in: host) == nil,
       "a hidden preview refuses the entire request")
+  }
+
+  /// A box without a view, 10 points from the corner of a page. Its children stand in the page.
+  static func checkBox(in host: SessionView) {
+    let page = UIView(frame: CGRect(x: 20, y: 30, width: 300, height: 200))
+    let port = UIScrollView(frame: CGRect(x: 400, y: 100, width: 320, height: 240))
+    port.contentSize = CGSize(width: 320, height: 1000)
+    port.addSubview(page)
+    host.addSubview(port)
+    host.boxParent = page
+    func box(_ id: UInt32, _ frame: CGRect, _ color: UIColor?) -> UIView {
+      let view = UIView(frame: frame.offsetBy(dx: 8, dy: 8))
+      view.backgroundColor = color
+      page.addSubview(view)
+      host.views[id] = view
+      return view
+    }
+    func paint(_ frame: CGRect, _ color: UIColor) -> CALayer {
+      let layer = CALayer()
+      layer.frame = frame.offsetBy(dx: 8, dy: 8)
+      layer.backgroundColor = color.cgColor
+      return layer
+    }
+    _ = box(190, CGRect(x: 0, y: 0, width: 200, height: 100), .yellow)
+    let front = box(191, CGRect(x: 10, y: 10, width: 20, height: 20), .blue)
+    front.layer.zPosition = 2
+    let back = box(192, CGRect(x: 20, y: 10, width: 20, height: 20), .red)
+    back.layer.zPosition = 1
+    let half = box(193, CGRect(x: 50, y: 10, width: 20, height: 20), .red)
+    half.alpha = 0.5
+    // The border of this child is a layer below its view.
+    let framed = box(194, CGRect(x: 80, y: 10, width: 20, height: 20), nil)
+    let border = paint(CGRect(x: 80, y: 10, width: 20, height: 20), .green)
+    page.layer.insertSublayer(border, below: framed.layer)
+    host.layers[194] = border
+    let shadow = paint(CGRect(x: 75, y: 5, width: 30, height: 30), .blue)
+    page.layer.insertSublayer(shadow, below: border)
+    host.shadows[194] = [shadow]
+    // This child paints a layer and has no view, so its own child stands in the page too.
+    let ground = paint(CGRect(x: 110, y: 10, width: 30, height: 30), .green)
+    page.layer.addSublayer(ground)
+    host.layers[195] = ground
+    _ = box(196, CGRect(x: 120, y: 10, width: 20, height: 20), .red)
+    let picture = UIImageView(frame: CGRect(x: 158, y: 18, width: 20, height: 20))
+    page.addSubview(picture)
+    host.views[197] = picture
+    host.snapshot?.childIDs = [200: [191, 192, 193, 194, 195, 197], 195: [196]]
+    host.snapshot?.sizes[200] = (180, 40)
+    defer {
+      port.removeFromSuperview()
+      for id: UInt32 in 190...197 { host.views[id] = nil }
+      (host.boxParent, host.layers, host.shadows) = (nil, [:], [:])
+    }
+
+    let share = request([(53, 0), (11, 0x57), (14, 200), (105, 200)])
+    check(share.activity(in: host) == nil, "a picture that is still loading refuses the box")
+    picture.image = UIGraphicsImageRenderer(size: CGSize(width: 20, height: 20)).image {
+      UIColor.green.setFill()
+      $0.fill(CGRect(x: 0, y: 0, width: 20, height: 20))
+    }
+    guard let sheet = share.activity(in: host)?.1,
+      let item = (sheet.value(forKey: "activityItems") as? [UIActivityItemSource])?.first,
+      let sent = item.activityViewController(sheet, itemForActivityType: nil) as? UIImage,
+      let preview = loadPreview(item.activityViewControllerLinkMetadata?(sheet))
+    else { fatalError("share a box without a view") }
+    check(sent.size == CGSize(width: 180, height: 40), "keep the padding of the box")
+    for (name, image) in [("attachment", sent), ("preview", preview)] {
+      let pixels = CGContext(
+        data: nil, width: 180, height: 40, bitsPerComponent: 8, bytesPerRow: 180 * 4,
+        space: CGColorSpaceCreateDeviceRGB(),
+        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+      pixels.draw(image.cgImage!, in: CGRect(x: 0, y: 0, width: 180, height: 40))
+      let bytes = pixels.data!.assumingMemoryBound(to: UInt8.self)
+      for (x, y, color, what) in [
+        (4, 20, [0, 0, 0, 0], "the sibling under the box is left out"),
+        (15, 20, [0, 0, 255, 255], "the front child"),
+        (25, 20, [0, 0, 255, 255], "the higher z-index is on top"),
+        (35, 20, [255, 0, 0, 255], "the back child"),
+        (60, 20, [128, 0, 0, 128], "half opacity"),
+        (90, 20, [0, 255, 0, 255], "the paint below a child's view"),
+        (77, 20, [0, 0, 255, 255], "the shadow of a child"),
+        (115, 20, [0, 255, 0, 255], "a child that only paints"),
+        (130, 20, [255, 0, 0, 255], "the child of one that only paints"),
+        (160, 20, [0, 255, 0, 255], "a loaded picture"),
+      ] {
+        let seen = (0..<4).map { Int(bytes[(y * 180 + x) * 4 + $0]) }
+        check(
+          zip(seen, color).allSatisfy { abs($0 - $1) < 12 }, "\(name): \(what), got \(seen)")
+      }
+    }
+
+    let place = CGRect(x: 8, y: 8, width: 180, height: 40)
+    // An iPhone keeps the rectangle of a share sheet and drops its view.
+    let point = sheet.popoverPresentationController!
+    check(point.sourceRect == place, "the popover points at the box, not at \(point.sourceRect)")
+    let plain = UIViewController()
+    plain.modalPresentationStyle = .popover
+    let popover = plain.popoverPresentationController!
+    share.anchor(popover, in: host, source: page, box: place, button: nil)
+    check(popover.sourceView === page && popover.sourceRect == place, "the box is in the page")
+    port.contentOffset.y = 100
+    let away = share.activity(in: host)!.1.popoverPresentationController!
+    check(
+      away.sourceRect.size == CGSize(width: 1, height: 1) && away.permittedArrowDirections.isEmpty,
+      "a box that is scrolled away is no source")
+    port.contentOffset.y = 0
+    port.alpha = 0
+    check(share.activity(in: host) == nil, "an invisible ancestor refuses the box")
   }
 }

@@ -93,11 +93,16 @@ extension ExactMacAppDelegate {
     }
     until("preview") { preview != nil }
     precondition(preview == NSSize(width: 20, height: 20), "\(preview!)")
+    checkCard(host, find, until) { press("card", from: $0, rect: $1).items }
     let quote = press("excerpt").items
     until("next quote") { host.snapshot!.text(find("quote")!) == "Quote 次" }
     checkExcerpt(quote, ["<meta charset=\"utf-8\"><meta name=a content=charset><b>日本</b>", "日本"])
     checkExcerpt(
       press("excerpt").items, ["<meta charset=\"utf-8\"><meta charset=UTF-8><b>次</b>", "次"])
+    // No bitmap stands in for a picture that is still loading.
+    let broken = host.views[find("broken")!] as! SceneImageView
+    broken.resetForRecycle(newId: broken.nodeId)
+    guard !broken.hasPicture else { fatalError("the picture stayed") }
     let last = press("invalid").items
     precondition(last as? [String] == ["After"])
 
@@ -180,6 +185,52 @@ extension ExactMacAppDelegate {
     host.retireWindow()
     precondition(host.sharing.results.pending.isEmpty, "retired window kept the share delegate")
   }
+}
+
+/// A box without a view, in a document whose rows have moved together.
+@MainActor private func checkCard(
+  _ host: SessionView, _ find: (String) -> UInt32?, _ until: (String, () -> Bool) -> Void,
+  _ share: (NSView, NSRect) -> [Any]
+) {
+  func expect(_ holds: Bool, _ what: String) { if !holds { fatalError(what) } }
+  let deck = host.views[find("deck")!] as! NSScrollView
+  let document = host.views[find("first")!]!.superview!
+  expect(host.performAccessiblePress(find("move")!), "move")
+  until("moved document") { document.bounds.minY != 0 }
+  let rows = document.subviews.count
+  expect(host.performAccessiblePress(find("deal")!), "deal")
+  until("card") { document.subviews.count == rows + 3 }
+  // The control is scrolled away, so the picker points at the card.
+  let card = NSRect(x: 0, y: 26 + document.bounds.minY, width: 60, height: 20)
+  let item = share(document, card)[0] as! NSPreviewRepresentingActivityItem
+  var preview: NSImage?
+  _ = item.imageProvider?.loadObject(ofClass: NSImage.self) { image, _ in
+    let image = image as? NSImage
+    DispatchQueue.main.async { preview = image }
+  }
+  until("card preview") { preview != nil }
+  for image in [item.item as! NSImage, preview!] {
+    expect(image.size == card.size, "card size \(image.size)")
+    let bitmap = NSBitmapImageRep(data: image.tiffRepresentation!)!
+    let scale = CGFloat(bitmap.pixelsWide) / card.width
+    func color(_ x: CGFloat, _ y: CGFloat) -> [CGFloat] {
+      let color = bitmap.colorAt(x: Int(x * scale), y: Int(y * scale))!
+      let alpha = color.alphaComponent
+      return [color.redComponent * alpha, color.blueComponent * alpha, alpha].map {
+        ($0 * 10).rounded() / 10
+      }
+    }
+    expect(color(5, 10) == [0, 0, 0] && color(25, 2) == [0, 0, 0], "clear padding")
+    expect(color(15, 10) == [0, 1, 1], "blue at its place: \(color(15, 10))")
+    expect(color(25, 10) == [1, 0, 1], "the later child is on top: \(color(25, 10))")
+    expect(color(35, 10) == [1, 0, 1], "red at its place: \(color(35, 10))")
+    expect(color(50, 10) == [0.5, 0, 0.5], "half red: \(color(50, 10))")
+  }
+  deck.contentView.scroll(to: NSPoint(x: 0, y: document.bounds.minY + 100))
+  until("card scrolled away") { !document.visibleRect.intersects(card) }
+  let content = host.window!.contentView!
+  let middle = NSRect(x: content.bounds.midX, y: content.bounds.midY, width: 1, height: 1)
+  _ = share(content, middle)
 }
 
 /// A receiver finds one item and asks it for each version, after the page has moved on.
