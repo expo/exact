@@ -222,7 +222,7 @@ fn seeded_data_actor_sources_share_one_realm() {
     h.scope.advance(1);
 
     // Each caller learns its own source, whether its call was queued or already answered.
-    let mut issued = actor::Issued::new(actor::Sources(SOURCES));
+    let mut issued = actor::Issued::new(actor::Sources(SOURCES), mpsc::channel().1);
     issued.record(&batch, 0);
     let settled = batch
         .iter()
@@ -856,3 +856,87 @@ fn a_waiting_worker_runs_the_timers_of_its_actor() {
 }
 
 mod sockets;
+
+#[test]
+fn a_reset_overtaking_an_iterator_reopens_it_and_its_last_value_is_idle() {
+    use exact_engine_api::{Answered, Event, Question, Verdict};
+    let plan = contract::compile(
+        r#"
+routes nav:
+  home "/"
+component App:
+  resource line = notes() as shape string else empty()
+  action again:
+    nav = reset(nav, path("home"))
+  view:
+    column:
+      text line testId="line"
+      button("Reset", press=again, testId="reset")
+"#,
+    )
+    .unwrap()
+    .encode();
+    let module = compile_module(
+        "app.ts",
+        r#"
+export function notes() {
+  let n = 0;
+  return { async next() {
+    if (++n > 2) await new Promise(() => {});
+    return {value: "row" + n};
+  }};
+}
+"#,
+    )
+    .unwrap();
+    let engine = crate::core_engine(&plan, 1, Box::new(Fixed), crate::DEFAULT_VIEWPORT).unwrap();
+    let mut session = Session::prepared::<true>(engine).unwrap();
+    let (wake, rx) = signal();
+    let mut worker = Worker::start(
+        BootBytes::from(plan.as_slice()),
+        module.bytes,
+        String::new(),
+        wake,
+        actor::Sources("notes"),
+    )
+    .unwrap();
+    let find = |s: &mut Session, id: &str| {
+        let Ok(Answered::Node(Some(n))) = s
+            .engine()
+            .unwrap()
+            .sync(Question::Find { test_id: id.into() })
+        else {
+            panic!("{id}")
+        };
+        n
+    };
+    let receive = || assert!(!rx.recv_timeout(std::time::Duration::from_secs(10)).unwrap());
+    worker.pump(&mut session).unwrap();
+    assert!(!worker.idle());
+    // The first iterator has reached the inbox, but the engine has not seen it yet.
+    receive();
+    for _ in 0..2 {
+        let node = find(&mut session, "reset");
+        let loaded = session.engine().unwrap();
+        assert_eq!(loaded.post(Event::Press { node }), Verdict::Queued);
+        assert_eq!(loaded.run(), Verdict::Accepted);
+        worker.pump(&mut session).unwrap();
+        for wanted in ["row1", "row2"] {
+            loop {
+                receive();
+                worker.pump(&mut session).unwrap();
+                let node = find(&mut session, "line");
+                let Ok(Answered::Texts(text)) =
+                    session.engine().unwrap().sync(Question::Text { node })
+                else {
+                    panic!()
+                };
+                if text.join("") == wanted {
+                    break;
+                }
+            }
+            assert!(worker.idle());
+            assert_eq!(worker.waiting, 1);
+        }
+    }
+}

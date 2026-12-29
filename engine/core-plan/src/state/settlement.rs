@@ -505,6 +505,13 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 staging.mutations::<SELECT>(turn, mutations, &observing, context, &mut locals)?;
             }
             if let (true, Some(data)) = (DATA, &state.data) {
+                #[cfg(any(exact_data_actor, not(exact_core_product)))]
+                if did_reset {
+                    for resource in data.resources().actor_reads() {
+                        demands.entry(resource).or_insert(Demand::Refresh);
+                        staging.value(turn, resource, data.stand_in(resource).clone())?;
+                    }
+                }
                 staging
                     .affected
                     .extend(demands.keys().map(|&resource| data.binding(resource)));

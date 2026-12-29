@@ -412,11 +412,11 @@ impl SourceMap {
         if !needed_locally && !retain {
             return Ok(None);
         }
-        let text = crate::typescript_exporting(
-            widget_plan.as_ref().unwrap_or(plan),
-            exports.as_deref(),
-            rust_sources,
-        )?;
+        let plan = widget_plan.as_ref().unwrap_or(plan);
+        let mut text = crate::typescript_exporting(plan, exports.as_deref(), rust_sources)?;
+        if let Some((manifest, _)) = self.admitted_manifest() {
+            manifest.declare_actor_reads(plan, &mut text);
+        }
         Ok(Some(PublicationDeclarations {
             text,
             replay: retain,

@@ -900,3 +900,138 @@ test "a client that never waits":
         "{failures:?}"
     );
 }
+
+#[test]
+fn an_actor_resource_follows_one_iterator_per_question() {
+    let app = r#"routes nav:
+  home "/" Home
+  away "/away" Home
+  notfound Home
+
+component App:
+  state channel = "a"
+  resource feed = notes(channel) when top(nav).name == "home" as shape string else empty()
+  mutation count as shape number
+  action next:
+    channel = "b"
+  action leave:
+    nav = push(nav, "/away")
+  action check:
+    send count = addNote()
+  action resetAll:
+    nav = reset(nav, path("home"))
+  view:
+    column:
+      text feed testId="feed"
+      button("Next", press=next, testId="next")
+      button("Leave", press=leave, testId="leave")
+      button("Check", press=check, testId="check")
+      button("Reset", press=resetAll, testId="reset")
+      outlet
+component Home:
+  view:
+    text "Home"
+"#;
+    let source = with_globals(
+        r#"
+let closed = 0, starts = 0;
+function notes(channel) {
+  const id = ++starts;
+  let reads = 0;
+  return {
+    async next() {
+      const n = ++reads;
+      if (n > 1) await new Promise(resolve => setTimeout(resolve, 10));
+      return { value: channel + id + "/" + n, done: false };
+    },
+    async return() { closed++; return { done: true }; }
+  };
+}
+function addNote() { return closed; }
+export { notes, addNote };
+"#,
+    );
+    let rows = reported_of(&[
+        (
+            "app.json",
+            r#"{"app":{"id":"dev.exact.notes","name":"Notes"},"dataActor":{"scope":"session-reset","sources":["notes","addNote"]}}"#,
+        ),
+        ("app.contract", app),
+        ("app.ts", &source),
+        ("grants.txt", "net.fetch https://api.example.test"),
+        (
+            "app.test.contract",
+            r#"test "pending reads":
+  expect state feed == "a1/1"
+  clock +10
+  expect state feed == "a1/2"
+  clock +5
+  tap "next"
+  tap "check"
+  expect state count == 1
+  clock +5
+  expect state feed == "b2/1"
+  clock +5
+  expect state feed == "b2/2"
+  tap "reset"
+  expect state feed == "b1/1"
+  tap "leave"
+  tap "check"
+  expect state count == 1
+  clock +10
+  tap "check"
+  expect state count == 1
+  expect no failures
+"#,
+        ),
+    ]);
+    assert_eq!(rows.len(), 1);
+    assert!(rows[0].2.is_empty(), "{rows:?}");
+}
+
+#[test]
+fn an_actor_iterator_keeps_its_last_value_and_checks_every_result() {
+    let app = r#"
+component App:
+  resource last = notes("ok") as shape string else empty()
+  resource emptyRead = notes("empty") as shape string else empty()
+  resource refused = notes("error") as shape string else empty()
+  resource bad = notes("shape") as shape string else empty()
+  view:
+    text `${last} ${pending(last)} ${failed(emptyRead)} ${failed(refused)} ${failed(bad)}` testId="result"
+"#;
+    let script = with_globals(
+        r#"
+function notes(mode) {
+  let first = true;
+  return {
+    async next() {
+      if (mode === "empty") return { done: true };
+      if (first) { first = false; return { value: "last" }; }
+      if (mode === "error") throw Error("read failed");
+      if (mode === "shape") return { value: 5 };
+      return { done: true };
+    }
+  };
+}
+export { notes };
+"#,
+    );
+    let rows = reported_of(&[
+        (
+            "app.json",
+            r#"{"app":{"id":"dev.exact.notes","name":"Notes"},"dataActor":{"scope":"session-reset","sources":["notes"]}}"#,
+        ),
+        ("app.contract", app),
+        ("app.ts", &script),
+        ("grants.txt", "net.fetch https://api.example.test"),
+        (
+            "app.test.contract",
+            r#"test "last":
+  expect text "result" == "last false true true true"
+"#,
+        ),
+    ]);
+    assert_eq!(rows.len(), 1);
+    assert!(rows[0].2.is_empty(), "{rows:?}");
+}

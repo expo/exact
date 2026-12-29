@@ -230,7 +230,7 @@ With `exact:http`, use `await fetch(url, {})` for a GET. The options also accept
 
 The client can answer other calls while it waits. Resetting navigation, closing the session or replacing the code cancels its requests. Losing one caller leaves a shared refresh running. A cancelled write may already have reached the server.
 
-On iOS and macOS and in `exact test`, the actor returns one answer per call. Save anything you need after a restart separately.
+Save anything you need after a restart separately.
 
 A source that `dataActor` names can call `setTimeout`, `setInterval`, `clearTimeout` and `clearInterval`. Use them to try a request again after a pause or to refresh a token before it expires, here with a `refresh` function of your own:
 
@@ -297,7 +297,7 @@ In the browser, `app.ts` cannot import npm packages or send HTTP requests unless
 
 Those instances also run the top level of `app.ts`, but they have no timers and no `WebSocket`: `new WebSocket` or `setTimeout` at the top level makes their functions fail with a `ReferenceError`. If `app.ts` has such functions, open the connection in the first call of a source that `dataActor` names.
 
-On the web, a resource can keep receiving answers from a source in `dataActor.sources`. Return an async iterator directly. Each value must match the resource shape. Exact waits for one value at a time and keeps the last one when the iterator finishes. An empty iterator or a rejected read sets `failure`. A mutation or a page of results still takes one answer.
+On the web, in standalone iOS and macOS development apps and in `exact test`, a resource can keep receiving answers from a source in `dataActor.sources`. Return an async iterator directly. Each value must match the resource shape. Exact waits for one value at a time and keeps the last one when the iterator finishes. An empty iterator or a rejected read sets `failure`. Each mutation, page of results or member of an `each` resource takes one answer.
 
 When the resource leaves the page, its arguments change or navigation resets, Exact calls `return()` even if `next()` is waiting. If the resource stays on screen after a reset, Exact subscribes again on the new client even when the arguments are unchanged. Unsubscribe before the first `await` in `return()`. An async generator waiting for a message can delay its `finally` block until that message arrives.
 
@@ -327,22 +327,27 @@ if (!url) throw Error("Set CONVEX_URL before building")
 const client = new ConvexClient(url, { unsavedChangesWarning: false })
 
 export function messages(channel: string): AsyncIterator<string[]> {
-  let stop: () => void
-  const reader = new ReadableStream<string[]>({
-    start(stream) {
-      stop = client.onUpdate(api.messages.list, { channel },
-        (rows: string[]) => stream.enqueue(rows),
-        error => stream.error(error))
-    }
-  }).getReader()
+  const pending: string[][] = []
+  let wake: (() => void) | undefined
+  let failure: Error | undefined
+  let closed = false
+  const stop = client.onUpdate(api.messages.list, { channel },
+    (rows: string[]) => { pending.push(rows); wake?.() },
+    error => { failure = error; wake?.() })
   return {
     async next(): Promise<IteratorResult<string[]>> {
-      const { done, value } = await reader.read()
-      return done ? { done, value: undefined } : { done, value }
+      while (!closed && !failure && !pending.length) {
+        await new Promise<void>(resolve => { wake = resolve })
+      }
+      wake = undefined
+      if (closed) return { done: true, value: undefined }
+      if (failure) throw failure
+      return { done: false, value: pending.shift()! }
     },
     async return() {
+      closed = true
       stop()
-      await reader.cancel()
+      wake?.()
       return { done: true, value: undefined }
     }
   }
@@ -372,24 +377,6 @@ component App:
 With `unsavedChangesWarning: false`, the client skips a page listener that a reset cannot remove. The client connects again after a drop.
 
 In standalone iOS and macOS development apps, omit `app-sources`. The same client uses the clock for timeouts and randomness for its session ID and retry delays. Leave `reportDebugInfoToConvex` off. Its HTTP fallback would call global `fetch`, which the native actor cannot use.
-
-On those hosts and in `exact test`, replace the iterator above with a function that returns the latest result and use `refresh list` to read it again.
-
-```ts
-let current: string | undefined
-let latest: string[] = []
-let stop: (() => void) | undefined
-
-export function messages(channel: string): string[] {
-  if (channel !== current) {
-    stop?.()
-    latest = []
-    stop = client.onUpdate(api.messages.list, { channel }, rows => { latest = rows })
-    current = channel
-  }
-  return latest
-}
-```
 
 ### Read a reply as it arrives
 
@@ -421,7 +408,7 @@ export function soFar(): string {
 }
 ```
 
-Each source call still returns one answer. To show the text while it grows, refresh a resource over `soFar` from an [`every` task](contract.md#timers). Send one question at a time, because two calls to `ask` would mix their replies in `text`. For a mutation named `answer`, put `disabled=pending(answer)` on the button that sends it.
+In this example, each call to `soFar` returns one answer. To show the text while it grows, refresh a resource over `soFar` from an [`every` task](contract.md#timers). Send one question at a time, because two calls to `ask` would mix their replies in `text`. For a mutation named `answer`, put `disabled=pending(answer)` on the button that sends it.
 
 - Each part is a `Uint8Array` of up to 64 KiB. `{ stream: true }` keeps a UTF-8 character that is split between two parts whole.
 - A body takes one reader. In place of `for await`, you can call `reply.body.getReader()`, then `read()` and `cancel()` on the reader.

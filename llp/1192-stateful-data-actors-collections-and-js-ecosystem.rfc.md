@@ -66,10 +66,10 @@ that thread free for other calls of the actor. `exact open` and `exact verify`
 refuse the declaration: they restore a session by replaying its journal, which
 does not record what the module kept.
 
-Standalone iOS and macOS apps and `exact test` use request and reply only.
-On the web a resource can read successive answers from an actor's async
-iterator (LLP 1209.001 D1). The wider wire protocol below
-remains unmeasured. LLP 1209.001 D1 specifies the supported operations and
+On the web, in standalone iOS and macOS development apps and in `exact test`,
+a resource can read successive answers from an actor's async iterator
+(LLP 1209.001 D1). The wider wire protocol below remains unmeasured.
+LLP 1209.001 D1 specifies the supported operations and
 the effect of a failure.
 
 #### Design

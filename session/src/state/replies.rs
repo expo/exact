@@ -30,6 +30,28 @@ impl<E: Carries + crate::Resolved + crate::Provenance> crate::scripts::Door for 
         self.test_live(ticket)
     }
 
+    fn publish(&mut self, ticket: Ticket, read: exact_js_ibex::actor::ActorRead) -> bool {
+        use exact_core_engine::StreamTurn;
+        use exact_js_ibex::actor::ActorRead;
+        let (cap, _) = &self.books.held[&ticket];
+        let event = match read {
+            ActorRead::Open => StreamTurn::ActorRead,
+            ActorRead::Value(bytes) => {
+                let Ok(value) = exact_plan::Value::from_bytes(&bytes) else {
+                    return false;
+                };
+                StreamTurn::Sample(value)
+            }
+            ActorRead::End => StreamTurn::End(None, None),
+        };
+        let verdict = self.engine.test_stream(cap, &event);
+        if matches!(event, StreamTurn::End(..)) && verdict == Verdict::Accepted {
+            self.books.outstanding.remove(&ticket);
+        }
+        self.absorb(Some((ticket, Entry::Stream(ticket, event))));
+        verdict == Verdict::Accepted
+    }
+
     fn epoch(&self) -> u64 {
         self.engine.read_engine().navigation_epoch()
     }

@@ -705,7 +705,7 @@ component App:
     'app.ts': 'export async function* batch() { yield { token: null } }',
   }));
   expect(out.ok).toBe(false);
-  expect(out.text).toContain('Check `batch`. Only a web dataActor resource without pages');
+  expect(out.text).toContain('Check `batch`. Only dataActor sources used exclusively for resources without pages or `each`');
 });
 
 test('an iterator must answer an actor resource with its declared shape', () => {

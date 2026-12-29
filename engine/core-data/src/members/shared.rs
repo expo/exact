@@ -41,7 +41,7 @@ impl ResourceRows<'_> {
         let find = |args: &[Value]| {
             plan.answer_peers(index).find_map(|peer| {
                 let row = &self.rows[peer];
-                if row.sample != SampleKind::None {
+                if row.sample.get() != SampleKind::None {
                     return None;
                 }
                 let Some(family) = row.family() else {

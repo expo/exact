@@ -852,6 +852,38 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     }
 
     #[cfg(feature = "app-modules")]
+    pub fn retry_actor_read(&mut self, index: usize) -> bool {
+        self.settle_intents(super::turns::refresh_rows(&[index]))
+            .is_ok()
+    }
+
+    #[cfg(feature = "app-modules")]
+    pub fn open_actor_read(&mut self, cap: Capability) -> bool {
+        self.data_mut().is_some_and(|d| d.open_actor_read(cap))
+    }
+
+    /// A nonempty iterator already committed its last value and its settled flags.
+    #[cfg(feature = "app-modules")]
+    pub fn finish_actor_read(&mut self, cap: Capability) -> Result<(), ActionError> {
+        use exact_core::door::{CapabilityClass, Completion};
+        let Some(crate::WorkTarget::Resource(index)) = self.work_target(cap) else {
+            return Err(ActionError::MissingRouter);
+        };
+        if self.next_module_sequence(index).is_none_or(|n| n <= 1) {
+            return Err(ActionError::MissingRouter);
+        }
+        let completion = Completion {
+            class: CapabilityClass::Resource,
+            seq: None,
+        };
+        self.core
+            .deliver(cap.record(), completion, |_| Ok(()))
+            .map_err(ActionError::Core)?;
+        self.data_mut().unwrap().spent(cap, None, Ok(()));
+        Ok(())
+    }
+
+    #[cfg(feature = "app-modules")]
     pub fn next_module_sequence(&self, index: usize) -> Option<u64> {
         self.data()?.stream_sequence(index)?.checked_add(1)
     }
