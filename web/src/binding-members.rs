@@ -122,7 +122,7 @@ pub(super) fn tree(
     let mut rows = Vec::new();
     if let (None, Some(arm)) = (parent, arm) {
         for (i, _) in plan.local_slots(arm) {
-            rows.push(format!("'l|'+JSON.stringify([{i},JSON.parse(k)])"));
+            rows.push(format!("'l|[{i},'+k+']'"));
         }
     }
     let mut observes = !rows.is_empty();
@@ -140,11 +140,7 @@ pub(super) fn tree(
             continue;
         }
         let (child, observed) = tree(plan, Some(NodesId(id as u32)), arm, scope, membership)?;
-        if membership.omit_empty {
-            rows.extend(child);
-        } else {
-            rows.push(format!("...[{}]", child.join(",")));
-        }
+        rows.extend(child);
         observes |= observed;
     }
     let joined = scope.uses_route_frames(plan);
@@ -243,31 +239,37 @@ pub(super) fn tree(
                     region.key,
                     &scope.with(Some(v.clone()), x.clone(), false),
                 )?;
-                let body = a.map_or_else(|| "['p|'+k]".into(), |a| format!("['p|'+k,...{a}]"));
-                let prefix = format!(
-                    "const k=JSON.stringify([...JSON.parse(parentKey||'[]'),[{id},key]]);return {body}"
-                );
-                if joined && indexed {
-                    format!(
-                        "each({subject}.map((v,i)=>[v,i]),([v,x])=>{},([v,x],key)=>((items,indices,parentKey)=>{{{prefix}}})([v,...items],[x,...indices],k))",
-                        frame(Some(&key), "v", "x")
-                    )
-                } else if joined {
-                    format!(
-                        "each({subject},v=>{},(v,key)=>((items,parentKey)=>{{{prefix}}})([v,...items],k))",
-                        frame(Some(&key), "v", "undefined")
-                    )
+                let (subject, row) = if let Some(x) = x {
+                    (format!("{subject}.map((v,i)=>[v,i])"), format!("[{v},{x}]"))
                 } else {
-                    let row = x.as_ref().map_or(v.clone(), |x| format!("[{v},{x}]"));
-                    let subject = if indexed {
-                        format!("{subject}.map((v,i)=>[v,i])")
-                    } else {
-                        subject
-                    };
-                    format!(
-                        "each({subject},{row}=>{key},({row},key)=>((parentKey)=>{{{prefix}}})(k))"
-                    )
-                }
+                    (subject, v.clone())
+                };
+                // Only a key that reads the row itself can drop the joined frame.
+                let key = if joined && key == "items[0]" {
+                    v
+                } else {
+                    frame(Some(&key), "v", "x")
+                };
+                // Extend the encoded path once. A leaf needs no child frame.
+                let path = format!(
+                    "(k?.length>2?k.slice(0,-1)+',':'[')+'[{id},'+JSON.stringify(key)+']]'"
+                );
+                let emit = match a {
+                    None | Some("[]") => format!("['p|'+{path}]"),
+                    Some(a) => {
+                        let body = format!("['p|'+k,...{a}]");
+                        if joined && indexed {
+                            format!(
+                                "((items,indices,k)=>{body})([v,...items],[x,...indices],{path})"
+                            )
+                        } else if joined {
+                            format!("((items,k)=>{body})([v,...items],{path})")
+                        } else {
+                            format!("(k=>{body})({path})")
+                        }
+                    }
+                };
+                format!("each({subject},{row}=>{key},({row},key)=>{emit})")
             }
         };
         rows.push(format!("...{value}"));
