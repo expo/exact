@@ -378,6 +378,17 @@ mod activation {
 }
 
 #[test]
+fn a_seek_clock_turn_does_not_confirm_a_shown_input() {
+    let (mut session, _) = mounted_press(COUNTER);
+    assert!(session.post(Event::Clock { by_ms: Some(5.) }));
+    let raw = std::ptr::from_mut(&mut session).cast();
+    let (mut publish, mut delivered) = (false, false);
+    assert!(unsafe { captured::both::run_shown_with_delivery(raw, &mut publish, &mut delivered) });
+    assert!(publish);
+    assert!(!delivered);
+}
+
+#[test]
 fn a_due_timer_can_publish_without_delivering_the_press() {
     let source = r#"component App
   state expired = false

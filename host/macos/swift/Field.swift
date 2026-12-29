@@ -1275,10 +1275,7 @@ extension SessionView {
     else { return false }
     let target = ExactSceneTarget(
       revision: snapshot.header.revision, node: nodeId, generation: node.generation)
-    guard postAppFieldSubmit(session, target, snapshot) else { return false }
-    activateNativeModules(self)
-    take()
-    return true
+    return finishActivation(postAppFieldSubmit(session, target, snapshot))
   }
 
   func noteFieldBlur(_ nodeId: UInt32) {

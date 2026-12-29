@@ -12,6 +12,7 @@ func capturedInputChecks(_ container: UIView, frame: CGRect) async {
         "text", in: container, frame: frame, failures: &failures, observations: &observations)
     #endif
     #if CLOCK
+      try await checkRefusedBack(in: container, frame: frame, failures: &failures)
       try await checkLinkMenu(in: container, frame: frame, failures: &failures)
       try await checkClock(
         in: container, frame: frame, failures: &failures, observations: &observations)
@@ -197,6 +198,38 @@ private func checkShown(
 
 #if CLOCK
   private let fixtureUptime = TaskLocal<Double>(wrappedValue: 1_000_000_000_000)
+
+  @MainActor
+  private func checkRefusedBack(in container: UIView, frame: CGRect, failures: inout [String])
+    async throws
+  {
+    let host = testHost(in: container, frame: frame)
+    defer {
+      host.dispose()
+      host.removeFromSuperview()
+    }
+    try await settle(host)
+    var press = try target(host, kind: "press")
+    guard let session = host.session, let shown = host.snapshot?.shown(press) else {
+      throw NSError(domain: "missing press target", code: 1)
+    }
+    var first: Bool?
+    for slot in 0..<16 {
+      var queued = false
+      guard exact_session_press(session, &press, shown.authority.raw, &queued), queued else {
+        throw NSError(domain: "press did not enter the queue", code: 1)
+      }
+      host.runPosted(shown: true) { if slot == 0 { first = $0 } }
+    }
+    host.postBack(0)
+    if host.failure?.text?.contains("QueueFull") != true || host.postedRuns != 16 {
+      failures.append("a refused Back scheduled a turn")
+    }
+    try await settle(host)
+    if first != true || host.views.values.contains(where: { $0 is UITextField }) {
+      failures.append("a refused Back took the first press's turn")
+    }
+  }
 
   @MainActor
   private func checkLinkMenu(in container: UIView, frame: CGRect, failures: inout [String])

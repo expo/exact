@@ -221,7 +221,10 @@ pub fn run_posted(
     let result = run(engine);
     let input = engine
         .latest_turn()
-        .filter(|turn| turn.index >= before && matches!(turn.cause, Cause::Event(_)))
+        .filter(|turn| {
+            turn.index >= before
+                && matches!(&turn.cause, Cause::Event(event) if !matches!(event, Event::Clock { .. }))
+        })
         .map_or(Verdict::Idle, |turn| turn.verdict);
     (result, input)
 }

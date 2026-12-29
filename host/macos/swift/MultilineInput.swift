@@ -104,8 +104,7 @@ class MacInputArea: MacInputBase {
     let record = "\(kind)\n\(macReplacement(inserted, caret, text, macTextName(selectionWatch)))"
     inserted = ""
     let delivered = postAppNativeEventWithRequest(
-      session, target, SceneNativeEvent.rangereplacement.rawValue, 0, record, scene,
-      requireRun: true)
+      session, target, SceneNativeEvent.rangereplacement.rawValue, 0, record, scene)
     if delivered { selectionWatch.reported(range) }
     host.take()
     return delivered

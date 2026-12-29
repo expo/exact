@@ -407,38 +407,64 @@ fn vertical_input() {
 }
 
 #[test]
-#[ignore = "runs the linked AppKit field and clock"]
-fn a_due_timer_can_retire_a_mac_field() {
+#[ignore = "runs a linked direct AppKit session with a live clock"]
+fn a_due_timer_can_retire_a_mac_field_or_button() {
     super::exercise_list_fixture(
         false,
         "InputReceipt",
         r#"component App:
   state draft = ""
-  state expired = false
-  action expire:
-    expired = true
+  state step = 0
+  action next:
+    step = step + 1
     draft = "closed"
   action edit(value: string):
     draft = value
-  task alarm mount:
-    after(60000, expire)
+  action send:
+    draft = "sent"
+  action refuse:
+    step = 1 / (step - step)
+  task alarm when step < 5 key=step:
+    after(60000, next)
   view:
     column:
-      input value=draft input=edit disabled=expired aria-label="Name" testId="draft"
-      text draft testId="label"
+      input value=draft input=edit disabled=(step >= 1) aria-label="Name" testId="draft"
+      if step < 2:
+        button "Send" press=send testId="send"
+      input value=draft submit=send disabled=(step >= 3) aria-label="Subject" testId="subject"
+      input value="" paste=send disabled=(step >= 4) aria-label="Body" testId="body"
+      input value="" paste=refuse aria-label="Paste" testId="paste"
+      text `${draft} ${step}` testId="label"
 "#,
         r#"extension ExactMacAppDelegate {
   @MainActor func exerciseWindow() {
     applicationDidFinishLaunching(Notification(name: NSApplication.didFinishLaunchingNotification))
-    guard let host = sessionView, !macCoreOffMain, let session = host.session,
-      let id = host.testIds.first(where: { $0.value == "draft" })?.key,
-      let label = host.testIds.first(where: { $0.value == "label" })?.key
-    else { fatalError("missing field or label") }
-    precondition(host.deliverFieldText(nodeId: id, value: "first"))
-    precondition(host.snapshot?.text(label) == "first")
+    guard let host = sessionView, !macCoreOffMain, let session = host.session else {
+      fatalError("missing direct session")
+    }
+    func id(_ name: String) -> UInt32 { host.testIds.first { $0.value == name }!.key }
+    func check(_ step: Int, _ confirmed: Bool) {
+      let label = host.snapshot!.text(id("label"))
+      precondition(!confirmed && label == "closed \(step)", "step \(step) confirmed=\(confirmed) label=\(label)")
+    }
+    precondition(host.deliverFieldText(nodeId: id("draft"), value: "first"))
+    precondition(host.snapshot?.text(id("label")) == "first 0")
     precondition(exact_session_live_clock(session, { macHostNowMs() + 120_000 }))
-    precondition(!host.deliverFieldText(nodeId: id, value: "late"))
-    precondition(host.snapshot?.text(label) == "closed")
+    check(1, host.deliverFieldText(nodeId: id("draft"), value: "late"))
+    precondition(exact_session_live_clock(session, { macHostNowMs() + 240_000 }))
+    check(2, host.performAccessiblePress(id("send")))
+    precondition(exact_session_live_clock(session, { macHostNowMs() + 360_000 }))
+    check(3, host.deliverFieldSubmit(nodeId: id("subject")))
+    precondition(exact_session_live_clock(session, { macHostNowMs() + 480_000 }))
+    let scene = host.snapshot!
+    let body = scene.node(id("body"))!
+    let target = ExactSceneTarget(
+      revision: scene.header.revision, node: body.node, generation: body.generation)
+    let delivered = postAppNativeEvent(session, target, SceneNativeEvent.paste.rawValue, "body", scene)
+    host.take()
+    check(4, delivered)
+    precondition(exact_session_live_clock(session, { macHostNowMs() + 600_000 }))
+    check(5, host.post(paste: "text", PasteHTML(), files: [], to: host.snapshot!.node(id("paste"))!))
   }
 }"#,
     );

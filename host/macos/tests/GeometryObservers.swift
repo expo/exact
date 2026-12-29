@@ -339,8 +339,8 @@ final class SessionView: SessionViewBase {
   host.apply(true)
   host.expect(["size"])
   precondition(host.takes == 1 && scene.attempts == [2, 3] && scene.reported == ["CommitRefused"])
-  // Other native events still report admission when the run refuses.
-  precondition(postAppNativeEvent(host.session!, scene.node(2)!, 8, "", scene))
+  // Admission alone cannot confirm a refused native event.
+  precondition(!postAppNativeEvent(host.session!, scene.node(2)!, 8, "", scene))
   precondition(host.sessionError() == "CommitRefused")
 }
 

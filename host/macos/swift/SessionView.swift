@@ -515,6 +515,11 @@ final class SessionView: SessionViewBase {
       }
       return
     }
+    // A timer may publish even when the following input refuses. Acknowledging clears the error.
+    if macTimedInputs {
+      let error = sessionError()
+      if !error.isEmpty { presentRefusal(error) }
+    }
     // Capture calls published between the first pump and this mailbox drain
     // while the previous scene still owns its views.
     captureMacViewCommands(self)
@@ -778,9 +783,7 @@ final class SessionView: SessionViewBase {
       macFocusEvents && macOrderedKeys
       ? shortcutInput.postFocus(session, target, snapshot, wire, related)
       : postAppNativeEvent(session, target, wire, related, snapshot)
-    if posted {
-      take()
-    }
+    if posted || !macCoreOffMain { take() }
   }
 
   private func ownsMacFocus(_ nodeId: UInt32) -> Bool {

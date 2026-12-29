@@ -154,7 +154,7 @@ final class MacAreaView: MacPasteBase {
 }
 
 extension SessionView {
-  fileprivate func post(
+  func post(
     paste text: String, _ html: PasteHTML, files: [PastedFile], to field: ExactSceneNode
   ) -> Bool {
     guard let session, let snapshot, let node = snapshot.node(field.node),
@@ -165,7 +165,7 @@ extension SessionView {
       ExactSceneTarget(
         revision: snapshot.header.revision, node: node.node, generation: node.generation),
       SceneNativeEvent.paste.rawValue, html.request,
-      PastedFile.payload(files, html.payload(text)), snapshot, requireRun: true)
+      PastedFile.payload(files, html.payload(text)), snapshot)
     take()
     return delivered
   }
