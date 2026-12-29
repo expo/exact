@@ -1351,7 +1351,7 @@ component App:
 }
 
 #[test]
-fn seeded_sdui_style_updates_cover_initial_and_continuation_scripts() {
+fn seeded_sdui_documents_guard_style_updates_and_have_one_import_map() {
     let source = r#"routes nav:
   home "/" render=build:
     other "/other" render=request
@@ -1395,15 +1395,10 @@ component App:
         let site = crate::prepare(&req).unwrap();
         let html = std::str::from_utf8(&site.files["index.html"]).unwrap();
         assert!(check_script(html), "{render} initial activation");
-        let mut continuation = false;
-        for (path, bytes) in &site.files {
-            if path.starts_with("regions/") && path.ends_with(".js") {
-                continuation |= check_script(std::str::from_utf8(bytes).unwrap());
-            }
-        }
-        if render == "request" {
-            assert!(continuation, "missing continuation writer");
-        }
+        // Firefox before 162 reads only the first import map of a page.
+        let maps = html.matches("<script type=\"importmap\">").count();
+        assert_eq!(maps, 1, "{render} import maps");
+        assert!(site.regions.is_none(), "{render} records one policy");
     }
 }
 

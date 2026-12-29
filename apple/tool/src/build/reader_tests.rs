@@ -220,3 +220,73 @@ fn only_a_reader_under_a_bar_links_the_insets() {
         assert_eq!(face.contains("reader.covered ="), expected);
     }
 }
+
+#[test]
+fn only_a_reader_with_fetch_links_the_image_provider() {
+    use crate::build::{
+        core_product::{Own, Selected},
+        swift_flags::swift_defines,
+        swift_link, BuildAction,
+    };
+    let app = app();
+    let root = app.path();
+    let module = root.join("modules/library");
+    fs::create_dir_all(module.join("ios")).unwrap();
+    fs::write(module.join("ios/Library.swift"), "import Foundation").unwrap();
+    fs::write(module.join("module.contract"), "type Illustration = { type: string, body: bytes }\nmodule:\n  async illustration(book: string, path: string) -> Illustration\n").unwrap();
+    fs::write(
+        root.join("app.json"),
+        r#"{"app":{"name":"Book","id":"example.book"},"packages":["local/library"]}"#,
+    )
+    .unwrap();
+    let path = root.join("app.contract");
+    let illustrated = r#"use illustration from "local/library"
+component App:
+  state book = "a"
+  view:
+    iframe "/chapter.html" sandbox="" fetch=illustration(book)
+"#;
+    let plain = r#"component App:
+  view:
+    iframe "/chapter.html" sandbox=""
+"#;
+    for (source, expected) in [(illustrated, true), (plain, false)] {
+        fs::write(&path, source).unwrap();
+        let contract::PortCompiled::Ordinary(plan, _) =
+            contract::compile_path_ported_for_target(&path, "ios").unwrap()
+        else {
+            panic!("expected an ordinary reader");
+        };
+        admit_ios_plan(&plan, root, false).unwrap();
+        let mut own = Selected::of(&BuildAction::LinkOwn(Own::Core));
+        own.select_app_providers(&plan, &serde_json::Value::Null, true)
+            .unwrap();
+        let archive = own.ios_plan(false, ("rust-native", "aarch64-apple-ios", "session"), true);
+        assert_eq!(
+            archive.product_rustflags().contains(&"exact_reader_fetch"),
+            expected
+        );
+        let mut sources = vec![];
+        let hooks =
+            swift_link::select_opt_in_hosts(&plan, root, false, false, false, &mut sources, &own)
+                .unwrap();
+        let flags = swift_link::host_defines(&hooks, &Default::default());
+        assert_eq!(
+            swift_defines(flags).any(|s| s == "READER_ILLUSTRATIONS"),
+            expected
+        );
+        for file in ["ReaderImages.swift", "ReaderProvider.swift"] {
+            assert_eq!(sources.iter().any(|p| p.ends_with(file)), expected);
+        }
+        let inputs = CapturedInputs::for_plan(
+            &plan,
+            false,
+            hooks.scroll,
+            false,
+            hooks.needs_shown_input(false),
+        );
+        let mut swift = String::new();
+        emit(&hooks, inputs, &mut String::new(), &mut swift);
+        assert_eq!(swift.contains("local/library.illustration"), expected);
+    }
+}

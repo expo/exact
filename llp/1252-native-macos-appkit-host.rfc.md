@@ -1612,8 +1612,10 @@ ends tracking without a drop. A changed position sends one drop to the
 original list generation.
 
 Offer Move up and Move down as `NSAccessibilityCustomAction` entries
-where the adjacent move is available. Command+Option+Up or Down on a
-focused grip makes the same move once per key press. Both require part
+where the adjacent move is available. On a strip offer Move left and
+Move right, reversing key order in right-to-left flow. Command+Option
+with the corresponding arrow on a focused grip makes the same move
+once per key press. Both require part
 of the grip inside its AppKit clip and the window’s content layout
 rectangle when invoked. Preserve the authored button role, name,
 selection and click action.
@@ -2323,7 +2325,9 @@ under its bundle identifier in Application Support. It invokes
 `Store::call(&str, &[u8]) -> Reply` with encoded plan values. With only a
 store, all ordinary app calls go to the store. With both a store and
 `app.ts`, `host.macos.storeSources` must name a nonempty, distinct, proper
-subset of the app's sources. These names are fixed in the archive. All
+subset of the app's sources. When only a widget runs `app.ts` (LLP 1126.001
+WP16), list every app source in `storeSources`. Only the extension needs
+the TypeScript carrier. These names are fixed in the archive. All
 remaining app sources must have exactly one TypeScript export. An error
 never retries through the other provider. Origin collections use a separate
 archive. A standalone app with a live `rust.module.package` can instead link

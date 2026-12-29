@@ -911,6 +911,20 @@ fn only_a_plan_with_room_between_lines_links_it() {
 }
 
 #[test]
+fn only_a_frame_reader_links_the_zero_counts_in_a_release() {
+    let config = MacosAppConfig::defaults_for("Clock");
+    let clock = "component App:\n  resource wall = exactTime()\n  view:\n    text wall.timeZone\n";
+    let frames = "type Frames = { late: number }\ncomponent App:\n  resource frames = exactFrames() as shape Frames\n  view:\n    text `${frames.late}`\n";
+    for (source, reads) in [(clock, false), (frames, true)] {
+        let plan = contract::compile(source).unwrap();
+        let selected = select_for_plan(&plan, &config, true);
+        let flags = selected.archive_plan.product_rustflags();
+        assert_eq!(flags.contains(&"exact_zero_frames"), reads);
+        assert!(!flags.contains(&"exact_frame_counts"));
+    }
+}
+
+#[test]
 fn wall_clock_follows_the_resource_even_without_a_timer() {
     let app = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/select");
     let config = MacosAppConfig::load(&app).unwrap();

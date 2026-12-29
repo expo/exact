@@ -628,6 +628,29 @@ component Notes:
 }
 
 #[test]
+fn linux_names_a_link_for_an_open_url_without_an_iframe() {
+    let source = r#"component App:
+  action help:
+    openURL("https://help.example/")
+  view:
+    button "Help" press=help
+"#;
+    let app = br#"{"app":{"id":"org.example.help","name":"Help"}}"#;
+    let files: Files = &[("app.contract", source.as_bytes()), ("app.json", app)];
+    let (out, _) = run("exact check linux", files);
+    let [found] = &out.findings[..] else {
+        panic!("{:?}", out.findings)
+    };
+    let range = found.range.as_ref().expect("a place in the source");
+    assert!(
+        source[range.start..range.end].contains("openURL"),
+        "{range:?}"
+    );
+    let repair = found.expected.as_deref().unwrap_or_default();
+    assert!(repair.contains("in `href`"), "{repair}");
+}
+
+#[test]
 fn linux_names_the_source_of_each_style_and_property_it_refuses() {
     let styles = r#"style Plain:
   border="1px solid -exact-separator"

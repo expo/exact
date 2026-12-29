@@ -204,6 +204,53 @@ fn a_macos_collection_app_binds_the_scroll_entries_of_its_own_view() {
 }
 
 #[test]
+fn account_widgets_are_refused_before_staging_and_in_the_signing_plan() {
+    use super::{compile_presented_app, record_signing_plan, MacosBuildOptions};
+    use serde_json::json;
+
+    let app = tempfile::tempdir().unwrap();
+    let dir = app.path();
+    let path = editor_control(
+        dir,
+        "  derive entries = [ReadingEntry(date=1, props=Props(title=draft))]\n",
+        "",
+    );
+    let mut source = fs::read_to_string(&path).unwrap();
+    source.push_str(
+        r#"
+type Props = { title: string }
+type ReadingEntry = { date: number, props: Props }
+component Reading:
+  props:
+    title: string
+  view:
+    text title
+"#,
+    );
+    fs::write(path, source).unwrap();
+    let file = dir.join("app.json");
+    let mut manifest: serde_json::Value =
+        serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+    manifest["widgets"] = json!([{"kind":"reading","families":["systemSmall"],
+        "component":"Reading","props":"Props","refresh":"entries","preview":{"title":""}}]);
+    fs::write(file, manifest.to_string()).unwrap();
+    let options = MacosBuildOptions {
+        unsigned: true,
+        release: true,
+        ..Default::default()
+    };
+    let error = record_signing_plan(&mut json!({}), dir, &options, false, &mut Vec::new())
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.contains("cannot publish account collection data"),
+        "{error}"
+    );
+    let build = compile_presented_app(dir, None, true).err().unwrap();
+    assert_eq!(build.to_string(), error);
+}
+
+#[test]
 fn a_macos_account_collection_refuses_shader_canvases() {
     use exact_module_schema::local::shader::PACKAGE_ID;
 

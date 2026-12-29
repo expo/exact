@@ -238,7 +238,11 @@ impl crate::Lowerer<'_> {
         scope: &contract_types::Scope,
         mut locals: u16,
     ) -> Result<exact_plan::BindingsRow, LowerError> {
-        if self.cx.shortcut_platform.is_some_and(|p| p != "macos") {
+        if self
+            .cx
+            .shortcut_platform
+            .is_some_and(|p| !matches!(p, "macos" | "ios"))
+        {
             return err("lower-attr-value", "This host cannot use `fetch=` on an iframe. Put the pictures into the page as data: addresses on this host.", a.span);
         }
         let Expr::Call(record, ..) = &a.value else {
