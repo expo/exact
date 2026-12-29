@@ -231,7 +231,8 @@ pub type Session = SessionState<Interim>;
 /// URLs in schemes it registers (`exact3`, its own `exact3-<slug>`, and those it declares), so
 /// every scheme but http and https names this app, and `location_of` reads what follows it with
 /// an authority as the first segment: `lab://links?from=sim` opens `/links?from=sim`. A web URL
-/// and a location without a scheme stay as they are.
+/// (a Universal Link) and a location without a scheme stay as they are: the engine admits the
+/// first by the web's rule and the second strictly.
 pub fn strip_app_scheme(original: &str) -> Cow<'_, str> {
     match original.split_once(':') {
         Some((scheme, _))

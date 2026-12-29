@@ -76,7 +76,7 @@ pub(super) fn admit(
             | BuildAction::LinkOwn(core_product::Own::Core | core_product::Own::DynamicCore)
             | BuildAction::LinkObserved(core_product::Own::Core) => origin::Target::Core,
             #[cfg(test)]
-            BuildAction::ListSwift(..) => origin::Target::Core,
+            BuildAction::ListSwift(..) if own.is_core() => origin::Target::Core,
             _ => origin::Target::Standalone(app_dir, compile_only),
         };
         let (mut compiled, selected) =

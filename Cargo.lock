@@ -3361,6 +3361,7 @@ dependencies = [
  "exact-core-eval",
  "exact-core-link",
  "exact-core-plan",
+ "exact-core-route",
  "exact-engine-api",
  "exact-engine-slice",
  "exact-kernel-style",

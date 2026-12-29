@@ -331,6 +331,18 @@ func widgetFolder() -> URL? { folder }
     precondition(intent.choices[1].1 == nil)
     try Data("[]".utf8).write(to: file)
     precondition(intent.choices[1].1 == "a")
+    let names = #"[{"id":"\u00e9","title":"Rennes","description":"Bretagne","within":"fr"},{"id":"e\u0301","title":"Lyon","description":"Rhône","within":"fr"}]"#
+    try Data(names.utf8).write(to: file)
+    let request = ["e\u{301}", "missing", "é", "e\u{301}"]
+    precondition(Row_city.chosen([]).isEmpty)
+    precondition(Row_city.chosen([request[0]]).map(\.title) == ["Lyon"])
+    precondition(Row_city.chosen(["missing"]).map(\.title) == ["City"])
+    precondition(Row_city.offered("lyon", within: "fr").map(\.title) == ["Lyon"])
+    let chosen = try await Rows_city().entities(for: request)
+    precondition(chosen.map { Data($0.id.utf8) } == request.map { Data($0.utf8) })
+    precondition(chosen.map(\.title) == ["Lyon", "City", "Rennes", "Lyon"])
+    precondition(Row_city.offered("RHONE", within: "fr").map(\.title) == ["Lyon"])
+    precondition(Row_city.offered("RHONE", within: "it").isEmpty)
     print("passed")
   }
 }

@@ -9,8 +9,8 @@ use exact_core_plan::{
 };
 use exact_kernel_style::{style::theme::typeface, StyleValue};
 use exact_plan::{
-    launch_set::is_readonly_graphql_document, BindingKind, BindingsRow, EventKind, FamiliesId,
-    FetchesRow, NodesId, NodesRow, Plan, StackMemberKind, Value,
+    BindingKind, BindingsRow, EventKind, FamiliesId, NodesId, NodesRow, Plan, StackMemberKind,
+    Value,
 };
 use exact_schema::{NodeType, PositionArea, PropId, StyleId};
 use sha2::{Digest, Sha256};
@@ -462,6 +462,7 @@ const STANDARD: &[&str] = &[
     "links to the browser",
     "search tabs",
     "a client header to loopback",
+    "a page that asks with POST",
 ];
 
 /// The engine compares the plan's own schema digest when it admits the plan.
@@ -1263,21 +1264,10 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
             .fetches
             .iter()
             .filter(|r| plan.sources[r.source.0 as usize].name == resource.source);
-        // The one other request the carrier sends for a page is a GraphQL document
-        // that only reads. The build has to see each document that can be sent.
-        let reads = |r: &FetchesRow| {
-            let mut names = plan.fetch_parts(r.params).map(|(name, _)| name);
-            let at = names.position(|name| name == "query");
-            let argument = at.and_then(|at| resource.args.iter().nth(at));
-            let documents = argument.and_then(|a| result_literals(plan, plan.arg(a).expr));
-            let read = |v: &Value| v.as_str().is_some_and(is_readonly_graphql_document);
-            (plan.str(r.method), plan.str(r.body)) == ("POST", "json")
-                && documents.is_some_and(|all| all.iter().all(read))
-        };
-        if named.any(|r| plan.str(r.method) != "GET" && !reads(r)) {
+        if named.any(|r| !matches!(plan.str(r.method), "GET" | "POST")) {
             let name = plan.str(resource.source);
             report.refuse(
-                format!("Windows loads a page's data with GET, or with POST and a literal GraphQL query. Change `{name}`, or send it from an action."),
+                format!("Windows loads a page's data with GET, or with a POST that only reads. Change `{name}`, or send it from an action."),
                 None,
             );
         }

@@ -1069,8 +1069,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         // product opens no route and links no route code.
         let routed = ROUTES && self.plan.router.is_some();
         let canonical = match (routed, url) {
-            (true, _) => exact_core_route::canonical_url(&self.plan, Some(url))?,
+            (true, _) => exact_core_route::entry_url(&self.plan, url)?,
             (false, "/") => url.into(),
+            // Without routes, every web address opens the app's one page.
+            (false, _) if exact_location::is_web_url(url) => "/".into(),
             _ => {
                 return Err(Refusal {
                     reason: Reason::UnknownRoute,
