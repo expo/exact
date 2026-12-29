@@ -97,16 +97,23 @@ pub fn text_method(name: &str) -> Option<TextMethod> {
     }
 }
 
+/// AppKit reports a full-width, zero-height title bar in the window display word.
+/// This geometry bit is outside the display preferences mask.
+pub const NO_WINDOW_BUTTONS: u32 = 1 << 31;
+
+pub const MAC_WINDOW_CONTROLS: [&str; 3] = [
+    "setWindowOpacity",
+    "setWindowAlwaysOnTop",
+    "setWindowIgnoreMouseEvents",
+];
+
 /// Commands whose host is an AppKit window. Bare focus is shared with other hosts.
 pub fn appkit_command(name: &str) -> bool {
-    matches!(
-        name,
-        "hideWindow"
-            | "setWindowOpacity"
-            | "exitFullscreen"
-            | "requestFullscreen.window"
-            | PAGE_ZOOM_COMMAND
-    )
+    MAC_WINDOW_CONTROLS.contains(&name)
+        || matches!(
+            name,
+            "hideWindow" | "exitFullscreen" | "requestFullscreen.window" | PAGE_ZOOM_COMMAND
+        )
 }
 
 #[cfg(not(exact_core_no_std))]
@@ -503,6 +510,14 @@ impl Decoder {
     }
 }
 
+/// The cell inset and the default controller margin in 1/64 points. Both fit in the
+/// space of one layout length. Mounted controllers supply their own margins.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct UIKitRowInsets {
+    pub inner: u16,
+    pub outer: u16,
+}
+
 #[derive(Clone, Copy)]
 pub struct Links {
     pub decoder: Decoder,
@@ -511,8 +526,8 @@ pub struct Links {
     pub clipboard: Option<fn(&Plan, ClipboardSite<'_>, bool, &mut Option<bool>) -> bool>,
     /// The host may name a metric column distinct from its typography column.
     pub style_column: Option<StyleColumn>,
-    /// The UIKit grouped cell’s text inset in layout units, sampled at session creation.
-    pub uikit_row_inset: Option<i32>,
+    /// UIKit list defaults sampled before layout starts.
+    pub uikit_row_inset: Option<UIKitRowInsets>,
     /// The plan sets a property whose words select layout, publication or secure input, has a
     /// list, a region at a delivered list's places ([`delivers`]) or a row of the admission
     /// table with no unit, makes a call in a guard, toggles display, matches an option, computes position, sets a
@@ -843,8 +858,17 @@ impl Links {
         self.with_provider(links::SURFACE_ERRORS, linked)
     }
 
-    pub const fn with_windows_fields(self, linked: bool) -> Self {
-        self.with_provider(links::WINDOWS_FIELDS, linked)
+    pub const fn with_windows_events(self) -> Self {
+        self.with_provider(links::WINDOWS_EVENTS, true)
+    }
+
+    pub const fn windows_events(self) -> bool {
+        self.property_mask & links::WINDOWS_EVENTS != 0
+    }
+
+    pub fn windows_display(self) -> bool {
+        self.native
+            .is_some_and(|tables| tables.windows_display.is_some())
     }
 
     pub const fn with_clipboard_writer(self, linked: bool) -> Self {
@@ -1046,8 +1070,10 @@ impl Links {
                 return Some(Lower::Metadata);
             }
             let selected = SELECT & self.property_mask;
-            let windows_fields =
-                host == AdmissionHost::Portable && self.property_mask & links::WINDOWS_FIELDS != 0;
+            let windows_fields = host == AdmissionHost::Portable
+                && self
+                    .native
+                    .is_some_and(|tables| tables.windows_display == Some(true));
             if windows_fields
                 && matches!(
                     key,
@@ -1153,6 +1179,8 @@ impl Links {
                 .or_else(|| metadata((apple || host == AdmissionHost::AndroidCanvas) && matches!(key, "handlers.event.compositionstart" | "handlers.event.compositionend")))
                 .or_else(|| metadata(apple && key == support::TAB_PRESENTATION))
                 .or_else(|| metadata(uikit && matches!(key, support::TAB_ACCESSORY | support::SIZE_CLASSES | support::SCROLL_PHASE)))
+                // A test sends the event itself. No engine host does.
+                .or_else(|| metadata(self.columns.is_some_and(ColumnLink::lenient) && matches!(key, "table.module_events" | "completion.module_events")))
                 // A test has no layout and reads `none`.
                 .or_else(|| metadata(key == support::VISIBLE_KEYS))
                 .or_else(|| metadata(PASTES && apple && key == "handlers.event.paste"))
@@ -1164,7 +1192,7 @@ impl Links {
                 .or_else(|| metadata(support::FRAME_ROWS && host == AdmissionHost::AndroidCanvas && matches!(key,
                     "handlers.event.currententrychange" | "handlers.event.navigatesuccess" | "handlers.event.navigateerror" | "handlers.event.newwindow")))
                 .or_else(|| metadata(support::LOST_ROWS && appkit && key == "handlers.event.navigateerror"))
-                .or_else(|| metadata(support::CAPTURE_ROWS && host == AdmissionHost::AndroidCanvas && key == "handlers.event.capture"))
+                .or_else(|| metadata(support::CAPTURE_ROWS && (apple || host == AdmissionHost::AndroidCanvas) && key == "handlers.event.capture"))
                 .or_else(|| metadata(image_errors && key == "handlers.event.error"))
                 .or_else(|| metadata(players
                     && (native_tables::PLAYER_EVENTS.iter().any(|row| row.1 == key)
@@ -1183,8 +1211,8 @@ impl Links {
                 .or_else(|| metadata(selected & HOST_COMMANDS != 0 && match key {
                     "command.saveFile.text" => appkit && MAC_TEXT_EXPORT,
                     "command.fastSeek" => (apple && AUDIO_REPORTS) || (support::SEEK_ROWS && host == AdmissionHost::AndroidCanvas),
-                    "command.captureScreenshot" => support::CAPTURE_ROWS && host == AdmissionHost::AndroidCanvas,
-                    "command.showFile" => support::SHOW_ROWS && host == AdmissionHost::AndroidCanvas,
+                    "command.captureScreenshot" => support::CAPTURE_ROWS && (apple || host == AdmissionHost::AndroidCanvas),
+                    "command.showFile" => support::SHOW_ROWS && (appkit || host == AdmissionHost::AndroidCanvas),
                     "command.motion" => support::MOTION_ROWS && (apple || host == AdmissionHost::AndroidCanvas),
                     "command.motion.then" => support::motion_results(apple, host == AdmissionHost::Gtk),
                     "command.requestPictureInPicture" | "command.exitPictureInPicture" => (apple || host == AdmissionHost::AndroidCanvas) && VIDEO_PICTURE,
@@ -1198,7 +1226,7 @@ impl Links {
                     "command.setRangeText" => apple,
                     "command.flashScrollIndicators" => apple,
                     "command.scrollBy" => apple || matches!(host, AdmissionHost::Gtk | AdmissionHost::AndroidCanvas),
-                    "command.scrollBy.page" => matches!(host, AdmissionHost::Gtk | AdmissionHost::AndroidCanvas),
+                    "command.scrollBy.page" => (apple && cfg!(any(exact_page_scroll, not(exact_core_product)))) || matches!(host, AdmissionHost::Gtk | AdmissionHost::AndroidCanvas),
                     "command.navigate" | "command.traverseHistory" | "command.stopLoading" | "command.clearStorageData" | "command.replyMessage" => support::FRAME_ROWS && host == AdmissionHost::AndroidCanvas,
                     "command.openFind" => apple && support::FIND_ROWS,
                     "command.showPicker" => {

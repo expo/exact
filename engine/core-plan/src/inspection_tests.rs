@@ -1,5 +1,45 @@
 use super::*;
 
+/// A dictionary of distinct bindings answers a feature query as the flat table does,
+/// wherever the one binding with the feature stands.
+#[test]
+fn feature_queries_answer_alike_for_shared_and_flat_bindings() {
+    use crate::native_tables::selection_for_native;
+    let queries = |p: &Plan| {
+        (
+            crate::uses_text_selection(p),
+            crate::measures_typography(p),
+            crate::unread_rows(p),
+            crate::grid_style_links(p),
+            selection_for_native(p, true),
+        )
+    };
+    for feature in [
+        "user-select=\"text\"",
+        "letter-spacing=2",
+        "grid-template-columns=\"1fr 1fr\"",
+        "width=8",
+    ] {
+        let mut expected = None;
+        for at in [0, 199] {
+            let mut source = String::from("component App\n  view\n    view\n");
+            for i in 0..200 {
+                let row = if i == at { feature } else { "height=8" };
+                source.push_str(&format!("      view {row}\n"));
+            }
+            let bytes = contract::compile(&source).unwrap().encode();
+            let shared = Plan::decode(&bytes).unwrap();
+            assert!(shared.bindings.fact_slots().0 < shared.bindings.len());
+            let mut flat = shared.clone();
+            flat.bindings.to_mut();
+            assert_eq!(flat.bindings.fact_slots().0, flat.bindings.len());
+            let expected = *expected.get_or_insert_with(|| queries(&flat));
+            assert_eq!(queries(&flat), expected, "flat, {feature} at {at}");
+            assert_eq!(queries(&shared), expected, "shared, {feature} at {at}");
+        }
+    }
+}
+
 #[test]
 fn inspection_keeps_solver_caption_and_binding_refusals_in_wire_order() {
     let plan = contract::compile(
@@ -486,4 +526,47 @@ fn unstyled_product_refuses_a_plain_table_before_boot() {
     };
     let report = links.admit_linked::<false, PROPERTY_WORDS>(&plan).unwrap();
     assert_eq!(report.missing.get("layout.solver.grid"), Some(&1));
+}
+
+#[test]
+fn text_choices_do_not_allocate_style_values() {
+    let plan = contract::compile(
+        "component App:\n  state on = true\n  view:\n    text (on ? \"Day\" : \"Night\")\n",
+    )
+    .unwrap();
+    let with_styles = state::work_tests::allocations(|| {
+        DYNAMIC.admit(&plan).unwrap().require_supported().unwrap();
+    });
+    let without_styles = state::work_tests::allocations(|| {
+        DYNAMIC
+            .admit_linked::<true, { !BOUND_STYLE }>(&plan)
+            .unwrap()
+            .require_supported()
+            .unwrap();
+    });
+    assert_eq!(with_styles, without_styles);
+}
+
+#[test]
+fn a_fixed_product_names_the_reader_that_a_closed_paint_lacks() {
+    let plan = contract::compile(
+        "component App:\n  state on = true\n  view:\n    view background-color=(on ? \"red\" : \"blue\")\n",
+    )
+    .unwrap();
+    let unread = StyleUnit {
+        parse: |_, _, _| None,
+        ..*DYNAMIC.styles.unwrap()
+    };
+    let links = Links {
+        styles: Some(Box::leak(Box::new(unread))),
+        product: Some(&Product {
+            flex: false,
+            grid: false,
+            buttons: false,
+            bound_edges: &[],
+        }),
+        ..DYNAMIC
+    };
+    let missing = links.admit(&plan).unwrap().missing;
+    assert_eq!(missing.get("style.value-unlinked"), Some(&1), "{missing:?}");
 }

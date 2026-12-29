@@ -30,7 +30,7 @@ component App:
       column class=Raised padding=24:
         text "A raised card with its own padding"
       text "New" style=[Card, Badge(true)]
-      with style(color="-exact-secondary-label", font-size=13):
+      with style(color="-exact-secondary-label", font-size="max(13px, 0.8125rem)"):
         text "Updated today"
 ```
 
@@ -62,6 +62,8 @@ component App:
 You can also write `top=(open ? some("3px") : none)`. Use one kind of present value, either numbers or strings. A quoted `"none"` is a CSS keyword, as in `display="none"`. Each host's limits on computed values still apply.
 
 A state can also show or hide a text, as in `display=(shown ? "block" : "none")`, and clip what is inside a box or a text, as in `overflow=(open ? "visible" : "hidden")`. The clip can choose between `visible`, `hidden` and `clip`. For content that scrolls, use a `scroll`. To remember the choice with `persist`, save the `bool` and not the keyword.
+
+A `scroll` or a virtualized list inside a part that `display="none"` hides keeps its place on the web, iOS, macOS and Android. A person who switches between two such parts finds each where they left it.
 
 ### Size a component where it is used
 
@@ -258,7 +260,7 @@ The action runs once when the text mounts and then each time the answer changes,
 - Use `line-clamp` for a paragraph. For a line that does not wrap, use `white-space="nowrap"` or `"pre"` with `overflow="hidden"` and `text-overflow="ellipsis"`. A line that can overflow visibly reports `false`.
 - With `text-fit`, the answer is that of the text at its smaller size.
 - Put the event on the whole paragraph. An inline run cannot report it.
-- With `-exact-allows-tightening`, iOS and macOS can squeeze a line that is slightly too wide until it fits, and the answer is still `true`.
+- On iOS and macOS, a single line that fits with `-exact-allows-tightening` reports `false`, even when the letters move closer together. It reports `true` when an ellipsis replaces letters.
 - Keep the button from changing the width of the text. If the button makes the text narrower, the two can turn each other on and off.
 - Linux and Windows do not report it, and `exact check` refuses it there. Offer the full text always, or in a component for those hosts.
 
@@ -539,17 +541,21 @@ component App:
       text "Cut"
 ```
 
-This app passes `exact check` on the web, iOS, macOS, Android and Linux, so one style serves all five. The web, Android and Linux draw the `:hover` look, and only the web draws this `:focus-visible` look, an outline. The other hosts accept both and show the resting style. To show a hover look on a Mac, set a state from the element's [`hover` event](interactions.md#gestures-and-pointer-events) and choose the colour from it. Linux draws a `:focus-visible` look of the rows in the table below, and shows GTK's own focus ring too.
+All five hosts draw the button's `light-dark()` background under a pointer. A tap on a touchscreen leaves the resting colour in place. You don't need a [`hover` action](interactions.md#gestures-and-pointer-events). Only the web draws the outline in this `:focus-visible` block. Linux draws a `:focus-visible` look of the rows in the table below, and shows GTK's own focus ring too.
 
 On Android and Linux, `:hover` shows while a pointer is over the element or anything inside it, and none of your app's code runs for it. On Android the pointer is a mouse, a trackpad or a stylus, so a tap never leaves the look on. The look follows the content: when a list scrolls under a still pointer, the row that arrives takes it. A disabled element doesn't show one. While the element is pressed, its `:active` rows go over its `:hover` rows. On Linux, `:focus-visible` rows go between the two.
 
 On Linux, `:focus-visible` shows on an element that took the focus after a key, such as Tab, and not after a click. A text field shows it for any focus, as on the web.
 
-A `:hover` look appears and goes away at once, unless the element has a [`transition`](motion.md#animate-a-change-with-transition) for that property. On Android that eases `opacity` and `scale` only, and the colours change at once. A `color` in `:hover` also reaches the text inside that inherits it. Android and Linux don't draw a state block on a `text` inside another `text`.
+On iOS and macOS the look changes at once. For a hover background, use a literal colour such as `#9ac6ff` or a `light-dark()` pair. A colour role such as `AccentColor` leaves the resting background in place.
+
+On the web, Android and Linux it changes at once unless the element has a [`transition`](motion.md#animate-a-change-with-transition) for that property. On Android that eases `opacity` and `scale` only, and the colours change at once. On these three hosts a `color` in `:hover` also reaches the text inside that inherits it. Android and Linux don't draw a state block on a `text` inside another `text`.
 
 | State | Web | iOS | macOS | Android | Linux |
 | --- | --- | --- | --- | --- | --- |
-| `:hover` with `background-color`, `color`, `border-color`, `opacity` or `scale` | Yes | Not yet | Not yet | Yes | Yes |
+| `:hover` with `background-color` | Yes | Literal or light and dark pair | Literal or light and dark pair | Yes | Yes |
+| `:hover` with `opacity` or `scale` | Yes | Yes | Yes | Yes | Yes |
+| `:hover` with `color` or `border-color` | Yes | Not yet | Not yet | Yes | Yes |
 | `:hover` with `box-shadow` or `outline` | Yes | Not yet | Not yet | Not yet | Not yet |
 | `:hover` with `#name:`, a child's rows | Yes | Not yet | Not yet | Yes | Yes |
 | `:focus-visible` with `background-color`, `color`, `border-color`, `opacity` or `scale`, or with `#name:` | Yes | Not yet | Not yet | Not yet | Yes |
@@ -774,7 +780,9 @@ On iOS, macOS and Linux, `exact check` refuses any other image there, and a marg
 
 ## Font sizes
 
-A plain number, such as `font-size=14`, is the same size on every host and ignores the reader's text size. A size in `rem` follows it, where the host has one. `1rem` is the platform's body size: 16 on the web and Android, 17 on iOS and 13 on macOS, before the reader changes it. The same `rem` text is therefore smaller on a Mac, like the text of other Mac apps. To set a floor, write `font-size="max(14px, 0.875rem)"`.
+A plain number, such as `font-size=14`, is the same size on every host and ignores the reader's text size. A size in `rem` follows it, where the host has one. `1rem` is the platform's body size: 16 on the web and Android, 17 on iOS and 13 on macOS, before the reader changes it. The same `rem` text is therefore smaller on a Mac, like the text of other Mac apps. To set a floor, write `font-size="max(14px, 0.875rem)"`. That is never smaller than 14 and grows with the reader's text size. On iOS it starts at 14.9.
+
+`exact check` for the web, iOS or Android warns once when most of an app's text sizes, and at least 10, are plain numbers (`lower-fixed-text`). It names the first one. A size that has to stay, as in a badge of a fixed width, can say so with `font-size="14px"`.
 
 To scale a word with its split column, write `text "東京駅" font-size="clamp(28px, 15cqw, 96px)"`. At 400 points wide the column gives the word a size of 60 points. At 600 it gives 90. Use `vw` when the window should set the size. Without a fixed pane width, `cqw` falls back to the viewport.
 
@@ -819,7 +827,7 @@ A `font` declaration, outside any component, bundles a font file with the app. N
 font "Inter" = "assets/fonts/InterVariable.ttf"
 
 style Body:
-  font-family="Inter, system-ui"  font-size=16
+  font-family="Inter, system-ui"  font-size="max(16px, 1rem)"
 
 component App:
   view:
@@ -837,7 +845,7 @@ This app passes `exact check` on the web, iOS, Android, macOS, Windows and Linux
 
 `exact check` refuses a path that is absolute, uses `..` or is outside `assets/` (`lower-font-path`), a file that is not TTF or OTF, such as WOFF2 (`lower-font-format`), a missing file (`lower-font-unreadable`), a family that repeats a generic or declared family (`lower-font-duplicate`), and a weight outside 1 to 1000 or a range that runs backwards (`syntax-font-weight`).
 
-Declare the TTF or OTF file even if you have a WOFF2 copy. The web build encodes each face as WOFF2 and loads it with `@font-face` and `font-display: swap`. iOS and macOS register the files with Core Text. Keep font files in `assets/fonts/` so macOS (`ATSApplicationFontsPath`) and Android bundle them. Android takes up to 32 MiB a face and 128 MiB in all. Windows reads the files from the app's package, installs nothing on the computer and takes up to 32 MiB a face. A list there has to start with a bundled family, `system-ui` or `sans-serif`. A character that the first font lacks comes from the next one that has it, and then from the system. `exact build linux` puts the files beside the app, which gives them to Fontconfig when it opens.
+Declare the TTF or OTF file even if you have a WOFF2 copy. The web build encodes each face as WOFF2 and loads it with `@font-face` and `font-display: swap`. It also splits a TTF face into Latin, Greek, Cyrillic and all other characters, and a browser downloads only what a page draws. iOS and macOS register the files with Core Text. Keep font files in `assets/fonts/` so macOS (`ATSApplicationFontsPath`) and Android bundle them. Android takes up to 32 MiB a face and 128 MiB in all. Windows reads the files from the app's package, installs nothing on the computer and takes up to 32 MiB a face. A list there has to start with a bundled family, `system-ui` or `sans-serif`. A character that the first font lacks comes from the next one that has it, and then from the system. `exact build linux` puts the files beside the app, which gives them to Fontconfig when it opens.
 
 ## Reserve space for changing text
 

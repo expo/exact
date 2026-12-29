@@ -27,9 +27,6 @@ pub(crate) fn elide_value_binding(
     if development {
         return Ok(false);
     }
-    if !plan.facts.tx_split && !plan.facts.release_single_session && !plan.resources.is_empty() {
-        return Ok(false);
-    }
     if let Some(enclosing) = scope.enclosing_kept.as_deref() {
         // A row can compare the entire viewport while this binding reads only its width.
         let norm = if crate::resource::sources::platforms(plan) {
@@ -58,13 +55,28 @@ fn scalar_leaf(plan: &Plan, code: Code, cached_condition: bool) -> Option<()> {
     (1..=MAX_LEAF_OPS).contains(&ops.len()).then_some(())?;
     // A flat row already reads the cached condition. Neither literal adds
     // another input, so the choice needs no cache entry of its own.
-    if cached_condition
-        && matches!(ops.as_slice(), [test, branch, yes, jump, no, end]
-        if test.op == Opcode::LoadDerive && branch.op == Opcode::JumpIfFalse
-            && matches!(yes.op, Opcode::Bool | Opcode::Number | Opcode::Str)
-            && jump.op == Opcode::Jump && no.op == yes.op && end.op == Opcode::Return)
-    {
-        return Some(());
+    if cached_condition && ops[0].op == Opcode::LoadDerive {
+        use Opcode as Op;
+        let literal = |op| matches!(op, Op::Bool | Op::Number | Op::Str | Op::None);
+        let (end, body) = ops[1..].split_last()?;
+        let choice = match body {
+            // An inlined function can bind its argument to a local.
+            [bind, read, inner @ .., drop]
+                if bind.op == Op::BindLocal
+                    && read.op == Op::LoadLocal
+                    && read.args[0] == 0
+                    && drop.op == Op::DropLocal =>
+            {
+                inner
+            }
+            _ => body,
+        };
+        if matches!(choice, [branch, yes, jump, no]
+            if branch.op == Op::JumpIfFalse && jump.op == Op::Jump && end.op == Op::Return
+                && literal(yes.op) && literal(no.op))
+        {
+            return Some(());
+        }
     }
     let mut remaining = MAX_LEAF_OPS - ops.len();
 

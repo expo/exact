@@ -100,6 +100,9 @@ pub fn command_args<'e>(name: &str, args: &'e [Expr]) -> Vec<Option<&'e Expr>> {
         if let Some(rect) = named("sourceRect") {
             out.insert(0, Some(rect));
         }
+        if let Some(start) = named("selectionStart") {
+            out.splice(..0, [Some(start), named("selectionEnd")]);
+        }
         return out;
     }
     // `saveFile(id, text=, suggestedName=)` lowers as `(id, none,
@@ -1009,26 +1012,18 @@ fn compile_binary(
 ) -> Result<Ty, LowerError> {
     match op {
         BinOp::And | BinOp::Or => {
-            // Short-circuit: evaluate `a`; if it decides, keep it.
             compile(l, asm, a, scope, locals)?;
-            let end = asm.label();
             let other = asm.label();
-            // Stack: [a]. Duplicate by re-evaluating is wrong (effects are none, but cost);
-            // instead branch on a copy via BindLocal/LoadLocal.
-            asm.bind_local();
-            asm.load_local(*locals);
+            let end = asm.label();
+            // The deciding branch already knows the left operand's value.
+            asm.jump_if_false(other);
             if op == BinOp::And {
-                asm.jump_if_false(other);
+                compile(l, asm, b, scope, locals)?;
+                asm.jump(end).place(other).bool(false);
             } else {
-                asm.simple(Opcode::Not);
-                asm.jump_if_false(other);
+                asm.bool(true).jump(end).place(other);
+                compile(l, asm, b, scope, locals)?;
             }
-            asm.drop_local();
-            compile(l, asm, b, scope, locals)?;
-            asm.jump(end);
-            asm.place(other);
-            asm.load_local(*locals);
-            asm.drop_local();
             asm.place(end);
             Ok(Ty::Bool)
         }

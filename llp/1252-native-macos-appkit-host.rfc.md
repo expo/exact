@@ -158,11 +158,18 @@ when no override is set. An explicit selection takes precedence over the default
 The iOS readiness check and the Mac development snapshot follow the same rule.
 A plan without navigation chrome has no dependency on the covered-header scene table.
 The engine with native properties takes the header of a page with a `navigationKey` out
-of the page. A button, a link, a search field or a tab list in that header therefore
+of the page. A button, a link, a select, a search field or a tab list in that header therefore
 selects the toolbar too. A page at the root of the app has no outlet, and its route entry has no
 node, so the toolbar takes the page from the rows of its own buttons.
 `header_buttons_show_without_navigation_chrome` presses such buttons in a window and its
 sheet.
+
+A single-choice `select` in a route header uses an `NSPopUpButton`. When the
+window narrows, the toolbar’s overflow menu offers the same choices in a
+submenu. Both show the published selection and disable unavailable options.
+An empty select is disabled. The label names both the pop-up and its submenu.
+`mail::header_select_in_the_window_toolbar` checks both controls, a refused
+pick and an external write with each session owner.
 
 A window can declare one `row role="toolbar" toolbarPlacement="window" id="mail"`
 directly under its root. Give each button a distinct literal `id` and a `press`
@@ -192,6 +199,7 @@ toolbar, restores Add and checks that only Add reaches both saved toolbars.
 Both Apple hosts share the Origin session bindings and select the clock and
 identifier entries only when needed. Origin windows omit the text-scale entry
 that requires a Core or worker session.
+
 The content layout rectangle bounds pointer hits while a toolbar is visible,
 including while AppKit installs it. An empty toolbar in a transparent title bar
 only makes room for the window buttons, so full-size content owns the controls it
@@ -372,7 +380,7 @@ Every structural bottleneck observed in exact2's AppKit host is prevented by des
 native input and AppKit observer together (LLP 1047.001). After acknowledgement, sample
 only mounted listener sites. Deliver the displayed content size. Compare the live size
 immediately before and after each callback to suppress only that callback's own resize.
-Deliver whether a listening `text` is cut, which the layout decides (LLP 1258.003 D4).
+Deliver whether a listening `text` is cut after line tightening (LLP 1258.003 D4).
 Report the initial intersection and crossings of the nearest scroll clip or viewport,
 including edge contact. Resolve all percentage margins against the unexpanded root
 width, following [Intersection Observer](https://www.w3.org/TR/intersection-observer/#intersectionobserver-root-intersection-rectangle).
@@ -806,6 +814,16 @@ Keep the control in the toolbar while other items change, so that it keeps the k
 focus. The arrow keys pass over disabled tabs. The overflow menu lists the same tabs. The
 control is one accessibility group and takes the list's label, or the page's heading when
 the list has none. A tab list in the body of the page stays in the page.
+
+An inline wordmark (LLP 1172.007 E7) takes the same centered position when there
+are no segments. The document title from `head` names the window for accessibility
+and the Window menu. Fall back to the heading when the document has no title.
+A loaded template hides the text. When the image leaves, restore the window's
+title visibility and clear the heading fallback. A window with `hiddenTitle`
+keeps its title hidden even if decoding fails. Only that setting reserves
+space for the window buttons.
+Give the image low visibility priority so the actions keep their space. Check
+sidebar changes, a narrow window and Back with `images::toolbar_wordmark`.
 
 #### The subtitle in a native header
 
@@ -2857,21 +2875,30 @@ leave the empty toolbar in place.
 reopenings with and without cover, then removes the last toolbar item and
 checks all three window buttons in both toolbar styles.
 
+`host.macos.window.trafficLights` defaults to true. When false, a named
+window uses full-size content and hides the title, separator and three
+buttons before opening. Keep the titled, resizable, closable and
+miniaturizable style masks and the app menu. Require a literal
+`app-region="drag"` on a box in every window view so a person can move the window.
+The AppKit display word carries the hidden buttons in bit 31, outside
+the display preferences. Report the title bar at (0, 0) with the page
+width and zero height. Test the frame and buttons with the player strip.
+
 CSS's `app-region` on a box says whether its empty space moves the window.
 `drag` and `no-drag` are states of the box's `Authored` row, and either gives
-the box a view that takes hits. AppKit offers a press to each view from the
-one under the pointer to the window, so a control, selectable text and a
-scroll bar take theirs first. `ExactWindow` starts
-`NSWindow.performDrag(with:)` for a press that reaches it if the nearest
-region says `drag`. A focusable box or one with a pointer, swipe or
-double-click handler between the press and the region keeps the press. The
-handlers of the region itself and of the boxes around it do not, as in a
-browser. A press in the region starts the drag also when it activates the
-window, and in the title bar the same rule answers `mouseDownCanMoveWindow`.
+the box a view that takes hits. In the content area, the nearest region decides. A control,
+selectable text, a scroll bar or a box with its own pointer, swipe or
+focus handling inside the region keeps its press. On a draggable strip
+the window uses the same four-point threshold as pointer drags before calling
+`NSWindow.performDrag(with:)` with the original press. A window drag sends
+no pointer events to ancestors. Below the threshold, deliver the usual
+pointer events to ancestors and keep `press` and `dblclick` on the page.
+Leave Control-clicks, covered windows and another window's events to AppKit.
+AppKit keeps its double-click action in the title bar.
 `isMovableByWindowBackground` would open the whole window to a drag.
 `mail::empty_space_in_a_region_moves_the_window` presses each kind of
 element on both engine paths. The web prints the CSS property and keeps
-controls out of the region. iOS has no use for it and accepts it.
+controls out of the region. iOS and Android accept and ignore it.
 
 Set `host.macos.window.background` to a pair of `light` and `dark` colors in
 `#rrggbb` form to match the page before the first scene. The default is the

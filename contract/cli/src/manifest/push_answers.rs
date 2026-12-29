@@ -62,11 +62,11 @@ impl Manifest {
 
     /// What `exact check` says for a host that shows a push without its buttons.
     pub(crate) fn push_answer_warning(&self, host: Option<&str>) -> Option<String> {
-        let host = host.filter(|host| *host != "ios")?;
+        let host = host.filter(|host| !matches!(*host, "ios" | "android"))?;
         self.push_answers().next()?;
         Some(format!(
-            "The buttons of notification_actions show only on iOS yet. On {host} a notification \
-             has none. Let people answer in the app too."
+            "The buttons of notification_actions show only on iOS and Android. On {host} a \
+             notification has none. Let people answer in the app too."
         ))
     }
 }

@@ -2,7 +2,7 @@
 use exact_core_plan::{node_bindings, BindingKey, ComponentCache, Mounts};
 use exact_kernel_style::style::sides::is_padding;
 use exact_plan::bytecode::instructions_of;
-use exact_schema::{PropId, StyleId};
+use exact_schema::{NodeType, PropId, StyleId};
 use std::collections::BTreeSet;
 
 #[repr(C)]
@@ -67,7 +67,9 @@ pub fn inset_readers(plan: &exact_plan::Plan) -> InsetReaders {
             region || reads_local_safe_area(text) || text.contains("--exact-keyboard-inset-bottom");
         result.regions |= region;
         result.controller |= local
-            || result.routed && (grouped_section_top(text) || text == "-exact-grouped-card-inset");
+            || result.routed
+                && (grouped_section_top(text)
+                    || exact_core_plan::presentation::grouped_margin(text));
         if local || reads_window_safe_area(text) {
             result.padding = true;
             if StyleId::from_bit(id.into()).is_some_and(is_padding) {
@@ -93,7 +95,8 @@ fn stands_beside_pages(plan: &exact_plan::Plan) -> bool {
     let mounts = Mounts::new(plan, &mut cache);
     let mut free = BTreeSet::new();
     for (i, node) in plan.nodes.iter().enumerate() {
-        let (mut outside, mut within) = (false, false);
+        let mut outside = node.node_type == NodeType::Head as u8;
+        let mut within = false;
         for b in node_bindings(plan, &node) {
             let word = |words: &[&str]| b.direct_text(plan).is_none_or(|w| words.contains(&w));
             outside |= b.is_prop(PropId::Popover)

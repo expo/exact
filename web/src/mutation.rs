@@ -634,7 +634,7 @@ pub(crate) fn script(
         (shaped, offsets, focus, development),
     );
     let viewport_lists = crate::viewport_list::enabled(plan);
-    // The viewport patch leaves every child without a key in place, the sheet included.
+    // The viewport scan excludes fragment stylesheets from row removal.
     let sheet = census.fragment.is_some() && !viewport_lists;
     let ordered = root_only
         && plan.facts.fixed_buttons.get().is_none()
@@ -787,6 +787,7 @@ pub(crate) fn script(
     // Register derives read only by stream callbacks before selecting the caches to retire.
     let callbacks = crate::live_replies::stream_callbacks(plan, census);
     let tools = crate::webmcp::runtime(plan)?;
+    let module_events = crate::modules::events(plan)?;
     if f.binding_graph.get() {
         js.push_str(&crate::bindings::cache_runtime(
             plan,
@@ -812,6 +813,7 @@ pub(crate) fn script(
     }
     js.push_str(&crate::app_data::esm::runtime(plan));
     js.push_str(&crate::world::runtime(plan, development));
+    js.push_str(&module_events);
     js.push_str(&crate::modules::runtime(plan, census));
     js.push_str(&crate::motion::runtime(plan));
     js.push_str(&crate::media::runtime(plan, page.cold));
@@ -845,7 +847,7 @@ pub(crate) fn script(
     let mut definitions = String::new();
     if has_derives {
         definitions.push_str(equality);
-        definitions.push_str(&crate::derive::runtime(scoped, journal, root_only));
+        definitions.push_str(&crate::derive::for_page(plan, scoped, journal, root_only));
         plan.facts
             .derive_functions
             .borrow()
@@ -1004,6 +1006,7 @@ pub(crate) fn script(
     js.push_str(&dom);
     js.push_str(&row_hooks.listeners);
     if census.list_windows.enabled() {
+        let scoped_ids = crate::projection::nodes::scoped_ids(plan);
         let mut windows = crate::list_window::runtime(
             development,
             // Kept heights serve a restore. A page with only `manual` boxes has none.
@@ -1028,7 +1031,8 @@ pub(crate) fn script(
             (
                 crate::bindings::scoped(plan),
                 crate::resource::repeat_keys_qualified(plan, instances, census),
-                crate::projection::nodes::scoped_ids(plan),
+                scoped_ids,
+                scoped_ids && crate::projection::props::idref::shared_suffix(plan),
             ),
         )?;
         crate::list_window::wire_recycling(&mut windows, plan, census, page.boot.rows)?;

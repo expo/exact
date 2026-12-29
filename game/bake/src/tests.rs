@@ -111,6 +111,46 @@ fn drift_and_greybox_bake_and_verify_end_to_end() {
     }
 }
 
+/// Android recognizes a shake and draws with baked shaders.
+#[test]
+fn a_game_whose_bindings_name_shake_bakes() {
+    use exact_game_greybox as greybox;
+    use exact_game_session::{core::data, core::Player, Origin, Session};
+    let spec = BakeSpec {
+        make_world: |caps, eager| {
+            let refused = |why: exact_game_session::Refusal| Refusal(why.to_string());
+            let mut session = Session::new(0, 0);
+            session
+                .make_with(
+                    || {
+                        let args = data::encode(&greybox::Args::default());
+                        let producers = greybox::host::producers;
+                        Ok(Origin::of::<greybox::Greybox>(
+                            greybox::IDENTITY,
+                            args,
+                            greybox::SEED,
+                            producers,
+                        ))
+                    },
+                    move |generation, lifetime| {
+                        let mut renderer = Renderer::for_post(caps, generation, lifetime);
+                        if eager {
+                            renderer.materialize_pipelines();
+                        }
+                        renderer
+                    },
+                )
+                .map_err(refused)?;
+            let mut bindings = greybox::bindings();
+            bindings.bind_action(Player(0), "act", "Shake").unwrap();
+            session.devices(bindings).map_err(refused)?;
+            HostedWorld::new(session, None)
+        },
+        ..greybox_spec()
+    };
+    capture_shaders(&spec, TargetKind::Vulkan).expect("the bake draws the world");
+}
+
 /// W1 seed 2(a): Swapped two row values in EXGSKEY1 with an intact pinned manifest
 /// must be refused by verify_bundle.
 #[test]

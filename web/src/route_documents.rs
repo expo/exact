@@ -979,7 +979,7 @@ pub(crate) fn threads(
         .publication_work
         .available_threads
         .unwrap_or(available);
-    available.min(8).min(shared.routes.len() / 4)
+    census.jobs.workers(available).min(shared.routes.len() / 4)
 }
 
 /// The stack of a projection thread: Rust's 2 MiB default, or more when `RUST_MIN_STACK`
@@ -1060,6 +1060,8 @@ pub(crate) fn project_parallel(
             .collect::<Vec<Result<_, Box<Diagnostic>>>>()
     });
     drop(worker_census);
+    #[cfg(feature = "worker-counts")]
+    census.jobs.record("project", results.len());
     for (index, result) in results.into_iter().enumerate() {
         let (part, delta) = result?;
         census.merge_worker(delta, index * chunk);

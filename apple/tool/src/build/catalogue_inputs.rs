@@ -32,6 +32,7 @@ fn declared_sources(package: &str) -> &'static [&'static str] {
             "apple/src/observation.rs",
             "apple/src/revision.rs",
             "apple/src/scroll_clip.rs",
+            "apple/src/hover_look.rs",
             "apple/src/scroll_zoom.rs",
             "apple/src/snapshot.rs",
         ],

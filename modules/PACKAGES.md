@@ -121,7 +121,7 @@ Check each package's entry for browser requirements.
 | [`@exact/location`](#exactlocation) | Find where the device is | `getCurrentPosition`, `geolocationPermission` |
 | [`@exact/maps`](#exactmaps) | Draw routes, areas, markers and thousands of places and read the visible bounds | `Map` with MapLibre GL JS |
 | [`@exact/media`](#exactmedia) | Record audio or video, take photos and read the level of a playing sound | `startAudioRecording`, `stopAudioRecording`, `audioLevel`, `takePhoto`, `takeStillPhoto`, `playbackLevel`, the `Viewfinder` view |
-| [`@exact/notifications`](#exactnotifications) | Local reminders, push notifications and the number on the app's icon | `scheduleLocal`, `subscribePush`, `unsubscribePush`, `pushEvents`, `setAppBadge`, `clearAppBadge` |
+| [`@exact/notifications`](#exactnotifications) | Local reminders, push notifications and the number on the app's icon | `scheduleLocal`, `subscribePush`, `unsubscribePush`, `pushEvents`, `notificationshow`, `setAppBadge`, `clearAppBadge` |
 | [`@exact/oauth`](#exactoauth) | OAuth 2.0 and OpenID Connect | Refused |
 | [`@exact/passkeys`](#exactpasskeys) | Create a passkey and sign in with it | `create`, `get`, `isSupported`, `getClientCapabilities`, `signalCurrentUserDetails` |
 | [`@exact/pencil`](#exactpencil) | Handle Apple Pencil double taps and squeezes on iPad | Refused |
@@ -822,7 +822,8 @@ on white. The other hosts supply a PNG. Each host applies the orientation
 and leaves out the place, dates and other data of the file. Android
 turns a PNG only if `image` shows it turned there. The colors of a file with a
 color profile, such as Display P3, can change a little on Linux, and in a PNG
-on every host.
+on every host. A PNG turns only if its EXIF data comes before its pixels, as in
+a browser.
 
 The web publishes only the pictures that Contract names in full or that
 [`assets`](../contract/reference/APP-JSON.md) in `app.json` lists. If `app.ts`
@@ -831,7 +832,7 @@ names the picture, or your app computes the name, list the picture there.
 A picture can have at most 64 MiB and 64 million pixels. In the app
 package, a Linux app can hold 32 MiB per picture and 64 MiB in total.
 The Linux build leaves out a picture that is larger, damaged or a symbolic
-link, and stops if Contract names it. A Windows package can hold 64 MiB
+link and names it in a warning. It stops if Contract names the picture. A Windows package can hold 64 MiB
 of pictures used only for copying. A picture shown on the page must also
 meet the display limits. On Windows, leaving the window or copying something
 else while a picture loads cancels the copy.
@@ -2703,8 +2704,8 @@ because Android draws the opaque parts in one color.
 On iOS, macOS and Android, pass `tapUrl=path("note", note.id)` to open a declared route when the
 person taps the reminder. The path reaches the running app as an external
 navigation, or starts the app there. If the installed version no longer has
-the route, the app starts at its start page. Without `tapUrl`, a tap only
-opens the app. On iOS, macOS, Android and Linux the path can end in a section of
+the route, the app starts at its start page. Without `tapUrl`, a tap opens the app and can
+[run an action](#hear-a-reminder-tap) on iOS and macOS. On iOS, macOS, Android and Linux the path can end in a section of
 the page, as in `tapUrl="/notes/1#tasks"`.
 
 On iOS and macOS the [Imports example](packages/notifications/tests/route/app.contract)
@@ -2803,6 +2804,79 @@ first test to set a default for the file. The `denied` preference fails
 `answer call "scheduleLocal" with null` or
 `fail call "scheduleLocal" as unavailable times 1`. Without a preference
 or a reply, the test fails when the app makes one of these calls.
+
+#### NotificationEvent
+
+Both handlers receive the same record. All six fields are strings.
+`id`, `title` and `body` come from the reminder. An omitted body is empty.
+For local reminders, `data` is the JSON string `"{}"`. Only a button sets
+`action`, and only a text reply sets `reply`. Both are empty on display
+and on an ordinary tap.
+
+| Root attribute | Host | When the handler runs |
+|---|---|---|
+| [`notificationshow`](#hear-that-a-reminder-appeared) | Web and `exact test` | A local reminder appears while the page is visible |
+| [`notificationclick`](#hear-a-reminder-tap) | Standalone iOS and macOS | The person activates a local reminder without a destination |
+
+#### Hear a reminder tap
+
+On iOS and macOS, import `notificationclick` and [`NotificationEvent`](#notificationevent)
+alongside `scheduleLocal`. Write `column notificationclick=receive` on the
+root component's outermost node. The [clicks example](packages/notifications/tests/clicks/app.contract)
+reads all six fields in `action receive(e: NotificationEvent)`.
+A reminder with `tapUrl` opens that destination instead.
+
+#### Hear that a reminder appeared
+
+On the web, an app can update itself when one of its reminders appears while
+the person has the page in view. Import `notificationshow` and
+[`NotificationEvent`](#notificationevent), and name an action of the root component on its outermost
+node:
+
+```contract
+use scheduleLocal, notificationshow, NotificationEvent from "@exact/notifications"
+component App:
+  state latest = "No reminder yet"
+  action remind:
+    scheduleLocal(id="review", title="Read", body="Chapter 3", requestPermission=true)
+  action arrived(e: NotificationEvent):
+    latest = `${e.title}: ${e.body}`
+  view:
+    column notificationshow=arrived:
+      text latest testId="latest"
+      button "Notify" press=remind testId="remind"
+```
+
+`e.id`, `e.title` and `e.body` are what the app gave to `scheduleLocal`. The
+body is empty if the app gave none. The other three strings are `e.action`
+and `e.reply`, both empty on show, and `e.data`, the reminder’s data as JSON
+or `"{}"` if it has none. The action runs when the browser
+[shows the notification](https://developer.mozilla.org/en-US/docs/Web/API/Notification/show_event)
+and the page is visible. It does not run for a reminder that appears while the
+page is hidden, for one that another page or an earlier load of this page
+posted, or for a push, which [`pushEvents`](#web-push) reports. The person did not
+press anything, so the action cannot do what a browser
+[allows only after a press](https://developer.mozilla.org/en-US/docs/Web/Security/User_activation),
+such as asking for permission.
+
+`exact check` refuses `notificationshow` for iOS, macOS, Android, Linux and
+Windows. To open a page when the person taps the reminder on the first four, pass
+`tapUrl` to `scheduleLocal`.
+
+`exact test` without a target also accepts `at`, and shows the reminder when
+`clock` reaches that time:
+
+```contract
+test "a reminder in view":
+  prefer permission.notifications granted
+  tap "remind"
+  clock +5000
+  expect text "latest" == "Read: Chapter 3"
+```
+
+Put `prefer visibility-state hidden` before the `clock` step to test that a
+hidden page stays as it was. A reminder without `at` appears at once. One with
+`daily` does not appear in a test.
 
 #### Show a number on the app's icon
 
@@ -2947,11 +3021,12 @@ from your server when the user opts out. The OS delivers visible alerts.
 Silent background wakes are outside this API.
 See [Registering your app with APNs](https://developer.apple.com/documentation/usernotifications/registering-your-app-with-apns).
 
-#### Answer a push from its buttons on iOS
+#### Answer a push from its buttons
 
-A push can carry buttons, such as Accept and Refuse, that answer without opening
-the app. A press sends one POST from native code, also with the app closed. No
-app code runs. Declare the address, the login and the buttons in `app.json`:
+On iOS and Android a push can carry buttons, such as Accept and Refuse, that
+answer without opening the app. A press sends one POST from native code, also
+with the app closed. No app code runs. Declare the address, the login and the
+buttons in `app.json`:
 
 ```json
 "notification_actions": {
@@ -2979,7 +3054,7 @@ made for this person and this request, works once and expires soon.
 
 The push names the row in `category`. `answer` is text of at most a few hundred
 bytes that tells your service what the person answers, such as the ID of a
-request:
+request. On iOS:
 
 ```json
 {
@@ -2992,9 +3067,29 @@ request:
 }
 ```
 
+On Android, send a message that carries only `data`. With a `notification`
+part, Android shows the message itself, without buttons, unless the app is open.
+`priority` wakes a sleeping phone, and `tag` names the request:
+
+```json
+{
+  "message": {
+    "token": "<token>",
+    "data": {
+      "title": "Swap request", "body": "Friday 15 January, night", "tag": "swap-17",
+      "category": "swap", "navigate": "/requests/17", "answer": "17"
+    },
+    "android": { "priority": "high" }
+  }
+}
+```
+
 A press on Accept sends `{"action": "accept", "answer": "17"}` as JSON to `url`.
 A push cannot change the address. The request has no cookies, follows no
-redirect and ends after 8 seconds. iOS asks the person to unlock the phone first.
+redirect and ends after 8 seconds, or 6 on Android. A locked phone must be
+unlocked first. Before Android 12, a press on a locked phone sends nothing. It
+asks for the unlock and opens `navigate`, and the buttons stay on the
+notification.
 
 | The service answers | The person sees |
 | --- | --- |
@@ -3016,13 +3111,15 @@ Your service has four things to do:
 - Tell the person's other devices. Send them a push with the same
   [`apns-collapse-id`](https://developer.apple.com/documentation/usernotifications/sending-notification-requests-to-apns),
   the new `badge`, `"interruption-level": "passive"`, and no `sound` or `category`. It
-  replaces the request with a quiet notice. APNs does not promise delivery, so
-  the app also needs to show the current state when it opens.
+  replaces the request with a quiet notice. On Android, send `data` with the same `tag`,
+  no `category`, and a `channelId` whose `importance` is `low`. Neither service promises
+  delivery, so the app also needs to show the current state when it opens.
 
-Apple can read a push, so keep private details out of `answer`. Buttons show only
-on iOS yet: `exact check` warns for other hosts. Send `category` and `answer` only to
-iOS devices, because elsewhere [`pushEvents`](#push-on-android) can give the data of a
-push to app code. Titles are fixed text and do not follow the app's translations.
+Apple and Google can read a push, so keep private details out of `answer`. On Android,
+[`pushEvents`](#push-on-android) leaves `answer` out of the `data` that app code reads.
+Other hosts show no buttons, and `exact check` warns for them. Send `category` and
+`answer` only to iOS and Android. Titles are fixed text and do not follow the app's
+translations.
 
 #### Push on Android
 
@@ -3724,8 +3821,9 @@ has drawn, and `error` says why it cannot.
 
 ### `@exact/sign-in`
 
-Sign in with Apple on iOS, macOS or the web. Sign in with Google on the
-web. Both operations return an identity token for your server.
+Sign in with Apple on iOS, macOS or the web. Sign in with Google on
+Android or the web. `exact check` refuses each operation on the other
+hosts. Both return an identity token for your server.
 
 | Operation | Options | Result | Grants |
 |---|---|---|---|
@@ -3739,6 +3837,11 @@ nonce of 16 to 256 bytes to each sign-in. The Apple operations need
 `apple.clientId` under `config["@exact/sign-in"]`, and the Google operation
 needs `google.serverClientId` in the same object.
 
+Apple and Google receive the lowercase hex SHA-256 digest of the nonce,
+and the token's `nonce` claim is that digest. Hash the nonce that your
+server issued and compare the two there. A call fails with `NonceMismatch`
+if the token has another nonce.
+
 For native Apple sign-in, use a standalone app without collections. Set
 `apple.clientId` to the signed app’s bundle identifier.
 The build uses `--bundle-id` when supplied, then `host.ios.bundleId`
@@ -3747,8 +3850,7 @@ and sign with a profile that allows it. The build adds
 `com.apple.developer.applesignin` with the value `["Default"]`.
 On macOS use a development or Mac App Store profile.
 
-Start sign-in from a press. AuthenticationServices receives the lowercase
-hex SHA-256 digest of the nonce. Send the token and single-use
+Start sign-in from a press. Send the token and single-use
 `authorizationCode` to your server. Verify the signature, issuer, audience,
 expiry and nonce there before trusting the subject. Clear the mutation
 after the exchange and keep only the verified account ID. For a token
@@ -3760,6 +3862,69 @@ the current state of the returned `userId`.
 A dismissed sheet reports `Cancelled`. Check the account on the device for
 `AccountUnavailable` and the signing profile for `MissingEntitlement`.
 When the system gives no specific reason, the call reports `SignInFailed`.
+
+On Android, `signInWithGoogle` shows the accounts on the device in the
+system's [Credential Manager](https://developer.android.com/identity/sign-in/credential-manager-siwg).
+It needs Android 14 or later with Google Play services and adds no library
+to the app. In one Google Cloud project, create two OAuth clients:
+
+- A **Web application** client for your server. Set its ID as
+  `google.serverClientId`. The token names it as its audience.
+- An **Android** client with the app's package name and the SHA-1 digest of
+  its signing certificate. Its ID goes nowhere in the app. Add one for each
+  certificate you sign with, such as Play App Signing's.
+
+The credential has no `authorizationCode`, `email` or `fullName`. Read the
+address from the token on your server. Verify the token there as for Apple,
+and clear the mutation after the exchange. `failure(cred)?.code` is one of
+these:
+
+| Code | Reason |
+|---|---|
+| `Cancelled` | The person closed the sheet, or the screen went away |
+| `AccountUnavailable` | Android found no account that can sign in to the app |
+| `Unavailable` | The device runs Android 13 or earlier, or has no Credential Manager. Offer another way to sign in |
+| `NonceMismatch`, `InvalidCredential` | The token does not answer this call |
+| `InvalidNonce` | The nonce is shorter than 16 or longer than 256 bytes |
+| `SignInFailed` | Anything else. Check both OAuth clients if every attempt fails |
+
+This app takes a nonce from its server and exchanges the token for the
+server's own account ID:
+
+```contract
+use signInWithGoogle, SignInCredential from "@exact/sign-in"
+
+type Challenge = { nonce: string }
+type Session = { accountId: string }
+
+source issue() -> Challenge:
+  url "https://example.org/nonce"
+
+source exchange(identityToken: string) -> Session:
+  url "https://example.org/session"
+  method "POST"
+  body json
+
+component App:
+  resource challenge = issue() as shape Challenge else empty()
+  mutation google as shape SignInCredential then submit
+    on failed(e):
+      refresh challenge
+  mutation session as shape Session
+    on failed(e):
+      refresh challenge
+  action start:
+    send google = signInWithGoogle(nonce=challenge.nonce)
+  action submit:
+    send session = exchange(match google { case some(g) => g.identityToken, case none => "" })
+    google = none
+  view:
+    column:
+      button "Continue with Google" press=start disabled=(pending(google) || pending(challenge) || challenge.nonce == "")
+      if failure(google)?.code == some("AccountUnavailable"):
+        text "Add a Google account to this device, then try again." role="status"
+      text (match session { case some(s) => s.accountId, case none => "" })
+```
 
 On the web, load Sign in with Apple JS (`AppleID.auth`) or Google Identity
 Services (`google.accounts.id`) before calling the corresponding operation.

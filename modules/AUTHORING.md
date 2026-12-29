@@ -4335,6 +4335,42 @@ and exported view `item-entry`.
   return it from `widget`, update it in `update(&mut self, props: Props)` and
   call `events.emit_entered(value)` from its signal handler.
 
+On iOS and macOS, a view can place Contract children. Declare one unnamed
+`slot` in `modules/card/module.contract` and add `"local/card"` to `packages`
+in `app.json`.
+
+```contract
+module:
+  view glass-card:
+    prop title: string
+    slot
+```
+
+Import `glass-card` with `use glass-card from "local/card"`. Put the children
+under the tag in the app’s `view` and keep their actions in Contract.
+
+```contract
+glass-card title="Total" width="100%" height=220:
+  button "Add one" press=add width="100%" height=44
+```
+
+In the [card provider](../apple/tool/tests/native_views/slots/modules/card/apple/Card.swift),
+override `slotChange(_ assigned: [ExactSlotted])`. Exact calls it after the
+first props and when children enter, move or leave. Each keyed row keeps
+its `id` and its `view` across moves. Place each view once in the order
+received. Exact detaches a departing view even if the provider retains it.
+
+In [SwiftUI](../apple/tool/tests/native_views/slots/modules/card/ios/Face.swift),
+use `ForEach(assigned) { child in ExactSlottedView(child) }`. In UIKit
+or [AppKit](../apple/tool/tests/native_views/slots/modules/card/macos/Face.swift),
+add `child.view` as a subview. During layout, call
+`child.view.sizeThatFits(CGSize(width: available, height: 0))` and place
+the view at the returned size. The first fit uses the last known height.
+Exact lays out the child at the offered width and requests layout again
+if its size changes. Until the card places them, children stack at the
+card’s width, even while the provider is loading. Other hosts can use
+the same declaration with their own provider if the card has no children.
+
 For a folder hierarchy on iOS or macOS, copy [the outline module](https://github.com/expo/exact/tree/main/apps/apple-list/outline/modules/outline)
 into your app’s `modules/` directory. Add `"local/outline"` to `packages` in
 `app.json`. The [example](https://github.com/expo/exact/blob/main/apps/apple-list/outline/app.contract) imports

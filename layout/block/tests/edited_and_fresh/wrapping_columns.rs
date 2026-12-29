@@ -181,11 +181,14 @@ pub struct Uneven(&'static [i32]);
 pub const UNEVEN: [i32; 2] = [998, 999];
 /// As wide as each other on one line. The first cannot break.
 pub const UNBROKEN: [i32; 2] = [996, 997];
+/// One word of 10px, which is higher than it is wide.
+pub const NARROW: i32 = 993;
 /// One word of 160, 40 and 120px.
 pub const ONE_WORD: [i32; 3] = [994, 995, 996];
 impl Uneven {
     pub fn of(n: i32) -> Option<Self> {
-        let words: [&[i32]; 6] = [
+        let words: [&[i32]; 7] = [
+            &[10],
             &[160],
             &[40],
             &[120],
@@ -193,7 +196,7 @@ impl Uneven {
             &[60, 40, 40, 40],
             &[60, 60, 60],
         ];
-        let at = usize::try_from(n - ONE_WORD[0]).ok()?;
+        let at = usize::try_from(n - NARROW).ok()?;
         words.get(at).copied().map(Self)
     }
 }
@@ -773,4 +776,74 @@ fn an_item_of_a_wrapping_column_takes_its_width_from_its_height_after_an_edit() 
             assert_widths(&page, &edits, at, &[width, 40., width, 40., width]);
         }
     }
+}
+
+/// Beside a box with a ratio, an edit still ends in a wrapping column that had its width when it was
+/// asked, and in a column that cannot wrap: it costs the same beside no box and beside six.
+#[test]
+fn an_edit_ends_in_a_column_that_had_its_width_or_cannot_wrap() {
+    let auto = LengthValue::Auto;
+    let squared = |s: BoxStyle, words| {
+        let ratio = BoxStyle {
+            aspect_ratio: Some(AspectRatio::new(2., 1.)),
+            ..s
+        };
+        text(ratio, words)
+    };
+    let beside = |column: &Node, boxes: usize| {
+        let mut all = vec![column.clone()];
+        all.extend((0..boxes).map(|_| rigid(20., 20.)));
+        all
+    };
+    let costs_the_same = |page: &dyn Fn(usize) -> Node, edits: &[Edit]| {
+        let [alone, among] = [0, 6].map(|boxes| assert_fresh(page(boxes), edits));
+        assert_eq!(alone[0][1..], among[0][1..]);
+    };
+
+    let wraps = BoxStyle {
+        min_size: [px(120.), auto],
+        ..as_wide_as_its_content(FlexWrap::Wrap)
+    };
+    let inside = squared(style(Display::Block), UNBROKEN[1]);
+    let column = node(wraps, vec![inside]);
+    costs_the_same(
+        &|boxes| node(sized(px(60.), auto), beside(&column, boxes)),
+        &[Edit::Text(2, UNEVEN[0]), Edit::Text(2, UNBROKEN[0])],
+    );
+
+    let padded = |s| BoxStyle {
+        padding: [px(3.); 4],
+        ..s
+    };
+    let high = BoxStyle {
+        flex_basis: px(0.),
+        margin: [px(0.), px(4.), px(0.), px(0.)],
+        ..sized(auto, px(40.))
+    };
+    let wide = BoxStyle {
+        flex_basis: px(20.),
+        min_size: [px(120.), auto],
+        max_size: [px(100.), auto],
+        ..sized(LengthValue::Percent(1.), auto)
+    };
+    let centered = BoxStyle {
+        size: [px(100.), auto],
+        align_self: AlignSelf::Center,
+        ..super::column()
+    };
+    let inside = vec![squared(padded(high), 3), squared(padded(wide), UNBROKEN[0])];
+    let column = node(centered, inside);
+    let grid = BoxStyle {
+        size: [auto, px(40.)],
+        ..style(Display::Grid)
+    };
+    costs_the_same(
+        &|boxes| {
+            node(
+                sized(px(260.), auto),
+                vec![node(grid.clone(), beside(&column, boxes))],
+            )
+        },
+        &[Edit::Text(3, 1), Edit::Text(3, UNEVEN[0])],
+    );
 }

@@ -63,7 +63,13 @@ fn unused_tab(plan: &Plan, scope: &Scope, visit: RegionsId) -> bool {
     let Some(tab) = crate::route_scroll::entry_tabs(plan, visit).flatten() else {
         return false;
     };
-    if !scope.only_item_frame(tab) || plan.facts.outer_item_reads.borrow().contains(&(tab, visit)) {
+    if !scope.only_item_frame(tab)
+        || plan
+            .facts
+            .outer_item_reads
+            .borrow()
+            .contains_key(&(tab, visit))
+    {
         return false;
     }
     // A surrounding declaration can read the tab from its own scope even
@@ -75,9 +81,9 @@ fn unused_tab(plan: &Plan, scope: &Scope, visit: RegionsId) -> bool {
         && !plan.derives.iter().any(|derive| inherited(derive.owner))
 }
 
-// The subject reads the group, but a key and body that never read it
-// need not compare all the siblings once per row.
-fn unused_group(plan: &Plan, scope: &Scope, row: RegionsId) -> Option<usize> {
+// A key and body reading only a group label need not compare the entire
+// list of siblings once per row. Project the group once, outside the loop.
+fn group_inputs(plan: &Plan, scope: &Scope, row: RegionsId) -> Option<String> {
     use exact_plan::Opcode;
     let subject = plan.region(row).subject;
     let (base, offset) = match crate::plan::direct(plan, subject) {
@@ -93,13 +99,31 @@ fn unused_group(plan: &Plan, scope: &Scope, row: RegionsId) -> Option<usize> {
     }
     let depth = load.args[0] + u64::from(offset);
     let group = scope.frame_region(depth)?;
-    (plan.region(group).kind == RegionKind::Each
-        && crate::route_scroll::visits(plan, row).is_none()
-        && !crate::route_scroll::router_tabs(plan, group)
-        && crate::route_scroll::visits(plan, group).is_none()
-        && plan.presenting_stack(group).is_none()
-        && !plan.facts.outer_item_reads.borrow().contains(&(group, row)))
-    .then(|| scope.frame_offset(plan, depth))
+    if plan.region(group).kind != RegionKind::Each
+        || crate::route_scroll::visits(plan, row).is_some()
+        || crate::route_scroll::router_tabs(plan, group)
+        || crate::route_scroll::visits(plan, group).is_some()
+        || plan.presenting_stack(group).is_some()
+    {
+        return None;
+    }
+    let value = match plan.facts.outer_item_reads.borrow().get(&(group, row)) {
+        None => "undefined".into(),
+        Some(fields) if fields.contains(&None) || fields.contains(&Some(field.args[0])) => {
+            return None
+        }
+        Some(fields) => {
+            let used = fields
+                .iter()
+                .flatten()
+                .map(|i| format!("j==={i}"))
+                .collect::<Vec<_>>()
+                .join("||");
+            format!("v.map((x,j)=>{used}?x:undefined)")
+        }
+    };
+    let at = scope.frame_offset(plan, depth);
+    Some(format!(",items.map((v,i)=>i==={at}?{value}:v)"))
 }
 
 #[allow(clippy::too_many_arguments, reason = "Grouping adds a one-use type.")]
@@ -134,7 +158,7 @@ pub(super) fn emit(
         let Some(expr) = expr else {
             return "[]".to_owned();
         };
-        if (compact && expr == "[]") || (inline && expr.len() <= 128) {
+        if expr == "[]" || (inline && expr.len() <= 128) {
             return expr.clone();
         }
         let names = environment(plan, arm);
@@ -165,6 +189,9 @@ pub(super) fn emit(
                 side(branch)
             } else {
                 let (yes, no) = (side(0), side(1));
+                if yes == "[]" && no == "[]" {
+                    return Ok("...[]".into());
+                }
                 selects(census, &yes);
                 format!("({subject}?{yes}:{no})")
             }
@@ -178,6 +205,9 @@ pub(super) fn emit(
             };
             let some = render(some, some_scope, &some_args);
             let none = render(none, none_scope, &params);
+            if some == "[]" && none == "[]" {
+                return Ok("...[]".into());
+            }
             let select = census.view_functions.declare(
                 &format!("k{params},{item}"),
                 &format!("return {item}===null?{none}:{some}"),
@@ -204,11 +234,8 @@ pub(super) fn emit(
                     ",[],",
                 )
                 .into()
-            } else if let Some(at) = (joined && scope.flat && lazy.is_none())
-                .then(|| unused_group(plan, scope, row))
-                .flatten()
-            {
-                format!(",items.map((v,i)=>i==={at}?undefined:v)")
+            } else if joined && scope.flat && lazy.is_none() {
+                group_inputs(plan, scope, row).unwrap_or_else(|| capture(plan, scope))
             } else {
                 capture(plan, scope)
             };

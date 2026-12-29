@@ -14,12 +14,17 @@ fn transform_and_hover_reads_follow_the_selected_scene() {
     ];
     for (attrs, transform, hover) in [
         ("", false, false),
-        ("scale=0.5", true, false),
-        ("hover=point", false, true),
-        ("scale=0.5 hover=point", true, true),
+        (" scale=0.5", true, false),
+        (" hover=point", false, true),
+        (
+            ":\n      :hover:\n        background-color=\"#9ac6ff\"",
+            false,
+            true,
+        ),
+        (" scale=0.5 hover=point", true, true),
     ] {
         let plan = contract::compile(&format!(
-            "component App:\n  state over = false\n  action point(inside: bool):\n    over = inside\n  view:\n    view width=40 height=40 {attrs}\n"
+            "component App:\n  state over = false\n  action point(inside: bool):\n    over = inside\n  view:\n    view width=40 height=40{attrs}\n"
         ))
         .unwrap();
         let selected = select_for_plan(&plan, &config, true);

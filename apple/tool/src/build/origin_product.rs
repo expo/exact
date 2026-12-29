@@ -235,6 +235,7 @@ pub(super) fn account_archive<'a>(
         list_rotors: hooks.list_rotors,
         accessibility_actions: hooks.accessibility_actions,
         access_focus: hooks.access_focus,
+        focus_pairs: hooks.focus_pairs,
         access_disabled: hooks.access_disabled,
         link_moves: hooks.link_moves,
         drag_results: hooks.drag_results,
@@ -347,6 +348,7 @@ pub(super) fn command(
             "exact_accessibility_actions",
         ),
         (hooks.access_focus, "-access-focus", "exact_access_focus"),
+        (hooks.focus_pairs, "-focus-pairs", "exact_focus_pairs"),
         (
             hooks.access_disabled,
             "-access-disabled",
@@ -362,6 +364,7 @@ pub(super) fn command(
         (selected.text_language, "-language", "exact_text_language"),
         (selected.box_edges, "-box-edges", "exact_box_edges"),
         (selected.scroll_clip, "-scroll-clip", "exact_scroll_clip"),
+        (selected.hover_look, "-hover-look", "exact_hover_look"),
         (selected.scroll_zoom, "-scroll-zoom", "exact_scroll_zoom"),
         (selected.inset_clip, "-inset-clip", "exact_inset_clip"),
         (
@@ -391,6 +394,11 @@ pub(super) fn command(
             "exact_shared_labels",
         ),
         (selected.list_pins, "-list-pins", "exact_list_pins"),
+        (
+            selected.update_refusals,
+            "-refusals",
+            "exact_update_refusals",
+        ),
         (selected.bundle_version, "-version", "exact_bundle_version"),
         (
             selected.list_selection,

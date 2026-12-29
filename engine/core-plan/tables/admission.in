@@ -170,6 +170,7 @@ admission! {
         ("table.writes", Metadata),
         ("table.timers", Metadata),
         ("table.modules", Metadata),
+        ("table.module_events", Metadata),
         ("modules.live", Metadata),
         ("modules.request", Metadata),
         ("modules.substitute", Metadata),

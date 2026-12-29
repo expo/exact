@@ -1010,7 +1010,7 @@ fn main() {
         let _ = writeln!(w, "pub struct {p}Range {{ pub start: u32, pub len: u32 }}");
         let _ = writeln!(w, "impl {p}Range {{");
         let _ = writeln!(w, "    /// The row ids in the run.");
-        let _ = writeln!(w, "    pub fn iter(self) -> impl Iterator<Item = {p}Id> {{ (self.start..self.start + self.len).map({p}Id) }}");
+        let _ = writeln!(w, "    pub fn iter(self) -> impl DoubleEndedIterator<Item = {p}Id> {{ (self.start..self.start + self.len).map({p}Id) }}");
         let _ = writeln!(w, "    /// Whether the run is empty.");
         let _ = writeln!(w, "    pub fn is_empty(self) -> bool {{ self.len == 0 }}");
         let _ = writeln!(w, "}}");

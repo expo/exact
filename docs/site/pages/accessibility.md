@@ -417,6 +417,31 @@ component App:
 - A listener that leaves the page hears nothing more. If you remove it while VoiceOver may be in it, set your own state back in that action.
 - The web, macOS, Android, Linux and Windows refuse the event. Keep the controls on screen there.
 
+### Let VoiceOver move between some rows of a list
+
+On iOS, `-exact-rotor` adds a named entry to VoiceOver's rotor that moves between the rows you choose. Here a person can go from one missed answer to the next:
+
+```contract
+component App:
+  state rows: string[4] = ["A", "B", "C", "D"]
+  state missedIds: string[4] = ["A", "C"]
+  state picked = ""
+  action choose(id: string):
+    picked = id
+  view:
+    column:
+      list id="answers" height=240 -exact-rotor=Rotor(name="Missed answers", keys=missedIds):
+        for row in rows key=row:
+          button row press=choose(row) height=44
+      text picked
+```
+
+- `name` is a nonempty string literal. `keys` is a list of strings that match the `key` of each row, so the row keys must be strings too.
+- The rotor follows the order of the rows in the list, not the order of `keys`. When no row matches, VoiceOver does not offer the entry.
+- Moving to a row does not press it. In a row with several controls, VoiceOver goes to the first one.
+- Put one keyed `for` in the list and one element, such as a `button` or `column`, in each row. The compiler refuses a header beside the loop, a section, and a component or an `if` as the row. It also refuses `virtualized=true`, so leave that out.
+- The web, macOS, Android, Linux and Windows refuse the attribute. There, add a button that toggles a state such as `onlyMissed`, and show the chosen rows with `for row in rows.filter(r => !onlyMissed || missedIds.includes(r)) key=row:`.
+
 ## Actions beyond a press
 
 On iOS, let VoiceOver's two-finger double tap play or stop audio while
@@ -525,7 +550,7 @@ component App:
           text w.word
           text w.meaning
           if w.seen > 0:
-            dl id="history" margin=0 font-size=13:
+            dl id="history" margin=0 font-size="max(13px, 0.8125rem)":
               dt:
                 text "Seen"
               dd margin=0:
@@ -675,7 +700,7 @@ component App:
 
 On macOS, the cards of a list with `listStyle="inset-grouped"` or `"grouped"` get an outline by themselves while Show Borders is on. No row moves, and a section with a transparent background gets none.
 
-**Text size.** Text set in `rem` or in a named font, such as `font="-exact-body"`, follows the reader's text size on iOS, Android and the web. A plain number does not. macOS and Linux keep one size. [Font sizes](styles.md#font-sizes) says how large `1rem` is on each host.
+**Text size.** Text set in `rem` or in a named font, such as `font="-exact-body"`, follows the reader's text size on iOS, Android and the web. A plain number does not. `font-size="max(16px, 1rem)"` does, and is never smaller than 16. macOS and Linux keep one size. [Font sizes](styles.md#font-sizes) says how large `1rem` is on each host.
 
 **Touch targets.** Give a small button padding. `-exact-hit-slop=12` enlarges the target without moving anything on the web, iOS, Android and macOS, also on a native button with a `buttonStyle`. Where two targets overlap, the later element in the page takes the tap. iOS and Android take only a fixed length, such as `12` or `12px`, and Linux refuses the style. An `input` refuses it too. Put the `input` and its title in a [`label`](controls.md#accessible-names-and-roles), which hands it a tap anywhere inside. iOS passes no tap to a `range`, and Android passes one to a checkbox or a switch only. On iOS a switch also takes the taps just above and below it, in an area 44 points high. A button or another control beside the switch keeps its own taps, but a row that holds the switch gives way. On Android a switch or a checkbox takes the taps in the 48 dp square around its middle. Nothing warns about a small target or low contrast between text and its background.
 

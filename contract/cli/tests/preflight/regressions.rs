@@ -1038,7 +1038,7 @@ component App:
 }
 
 #[test]
-fn interestfor_requires_host_tooltip_presentation() {
+fn interestfor_admission_by_host() {
     let app = App::new();
     app.manifest(&json!({"app": {"id": "example.hint", "name": "Hint"}}));
     app.write(
@@ -1053,10 +1053,10 @@ fn interestfor_requires_host_tooltip_presentation() {
 "#,
     );
     let path = app.0.join("app.contract");
-    for target in ["web", "macos", "linux", "windows", "android"] {
+    for target in ["web", "ios", "macos", "linux", "windows", "android"] {
         contract::compile_path_ported_for_target(&path, target).unwrap();
     }
-    let target = "ios";
+    let target = "tvos";
     let errors = contract::compile_path_ported_for_target(&path, target)
         .err()
         .unwrap();
@@ -1138,4 +1138,38 @@ fn saved_web_plans_refuse_list_selection() {
         errors.iter().any(|e| e.message.contains("Remove `bind`")),
         "{errors:?}"
     );
+}
+
+#[test]
+fn popover_offsets_require_an_apple_editor() {
+    let app = App::new();
+    app.manifest(&json!({"app": {"id": "example.range", "name": "Reading"}}));
+    app.write(
+        "app.contract",
+        r#"component App:
+  action point:
+    showPopover("reading", source="sentence", selectionStart=1, selectionEnd=3)
+  view:
+    column:
+      textarea id="sentence" aria-label="Sentence" value="a漢字"
+      button "Point" press=point
+      column id="reading" popover="auto":
+        text "Reading"
+"#,
+    );
+    let path = app.0.join("app.contract");
+    for target in ["ios", "macos"] {
+        contract::compile_path_ported_for_target(&path, target).unwrap();
+    }
+    for target in ["web", "linux", "windows", "android"] {
+        let errors = contract::compile_path_ported_for_target(&path, target)
+            .err()
+            .unwrap();
+        assert!(
+            errors.iter().any(
+                |e| e.message.contains("selectionStart") && e.message.contains("popovertarget")
+            ),
+            "{errors:?}"
+        );
+    }
 }

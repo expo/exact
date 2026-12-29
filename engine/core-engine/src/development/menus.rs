@@ -320,7 +320,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let any = !commands.is_empty();
         for (name, args) in commands {
             let args = match args.as_slice() {
-                [Data::Record(_), ids @ ..] => ids,
+                [Data::Record(_), ids @ ..] | [Data::Number(_), Data::Number(_), ids @ ..] => ids,
                 ids => ids,
             };
             let targets = self.command_targets();

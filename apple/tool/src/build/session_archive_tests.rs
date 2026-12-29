@@ -189,8 +189,8 @@ fn selected_archive_keeps_other_session_features_and_isolates_the_cache() {
         }
     }
     let mut directories = std::collections::BTreeSet::new();
-    // The last bit joins only the first 12, so that it does not double the loop.
-    for mask in (1..524288).chain(524288..528384) {
+    // Pair each of the last two bits with the first 12 to bound the loop.
+    for mask in (1..528384).chain(1_048_576..1_052_672) {
         let selected = SessionArchive {
             functions: mask & 4096 != 0,
             scalars: mask & 65536 != 0,
@@ -208,6 +208,7 @@ fn selected_archive_keeps_other_session_features_and_isolates_the_cache() {
             app_upload: mask & 32 != 0,
             app_download: mask & 64 != 0,
             app_secrets: mask & 524288 != 0,
+            update_refusals: mask & 1_048_576 != 0,
             bundle_version: mask & 128 != 0,
             development: mask & 256 != 0,
             markdown_runs: mask & 512 != 0,
@@ -240,6 +241,7 @@ fn selected_archive_keeps_other_session_features_and_isolates_the_cache() {
             list_rotors: false,
             accessibility_actions: false,
             access_focus: false,
+            focus_pairs: false,
             access_disabled: false,
             press_detail: mask & 2048 != 0,
             layout_pan: mask & 4096 != 0,
@@ -251,6 +253,7 @@ fn selected_archive_keeps_other_session_features_and_isolates_the_cache() {
             background_layers: false,
             box_edges: false,
             scroll_clip: false,
+            hover_look: false,
             scroll_zoom: false,
             localized: mask & 8192 != 0,
             wall_clock: mask & 8 != 0,
@@ -377,6 +380,10 @@ fn selected_archive_keeps_other_session_features_and_isolates_the_cache() {
         assert_eq!(flags.contains("exact_wall_clock"), selected.wall_clock);
         assert_eq!(flags.contains("exact_page"), selected.page);
         assert_eq!(flags.contains("exact_activities"), selected.activities);
+        assert_eq!(
+            flags.contains("exact_update_refusals"),
+            selected.update_refusals
+        );
         assert_eq!(
             flags.contains("exact_bundle_version"),
             selected.bundle_version
@@ -926,6 +933,47 @@ fn only_reading_the_sample_list_links_the_touch_history() {
             args.iter().any(|arg| arg.contains("exact_pointer_samples")),
             samples
         );
+    }
+}
+
+#[test]
+fn only_an_action_that_reads_the_other_element_links_the_focus_pairs() {
+    for (read, linked) in [
+        ("e.target", false),
+        ("e.relatedTarget ?? \"\"", true),
+        ("e.within ? \"in\" : \"out\"", true),
+    ] {
+        let plan = contract::compile(&format!(
+            r#"component App:
+  state last = ""
+  action left(e: FocusEvent):
+    last = {read}
+  view:
+    column focusout=left:
+      input id="name" aria-label="Name"
+"#
+        ))
+        .unwrap();
+        let bindings = crate::build::native_session::Host::default()
+            .field()
+            .native_hints()
+            .accessibility()
+            .command_drain()
+            .emit(&plan)
+            .unwrap();
+        let path = crate::root().join("apple/focus/FocusPairs.swift");
+        assert_eq!(bindings.required_sources.contains(&path), linked, "{read}");
+        assert_eq!(
+            bindings.required_cfgs.contains(&"exact_focus_pairs"),
+            linked,
+            "{read}"
+        );
+        let archive = SessionArchive::for_plan(&plan, false, None).unwrap_or_default();
+        for catalogue in ["rust-native", "rust-admission"] {
+            let (_, _, args) = archive.recipe("out", "aarch64-apple-ios", catalogue, "session");
+            let flagged = args.iter().any(|arg| arg.contains("exact_focus_pairs"));
+            assert_eq!(flagged, linked, "{read}");
+        }
     }
 }
 
