@@ -219,6 +219,8 @@ impl BoxGeometry {
         let late = asked_late
             && space.fixed[1].is_none()
             && !style.size[1].reads_basis(calc)
+            && (space.ignore_own_size[1]
+                || matches!(style.size[1], LengthValue::Auto | LengthValue::Keyword(_)))
             && style.min_size[1].reads_basis(calc);
         let mut limits = [[LayoutUnit::ZERO, LayoutUnit::MAX]; 2];
         let mut repeat_limits = limits;

@@ -21,6 +21,23 @@ struct Reads {
     sources: BTreeSet<String>,
 }
 
+/// The resource source names reached by a page under `arms` (or the whole plan when `None`).
+pub(crate) fn reached_resource_sources(
+    plan: &Plan,
+    arms: Option<BTreeMap<u32, usize>>,
+) -> BTreeSet<String> {
+    let mut view = plan.selection();
+    if let Some(arms) = arms {
+        view.facts.route_arms = Some(arms).into();
+    }
+    let reads = Reads::of(&view);
+    reads
+        .resources
+        .into_iter()
+        .map(|id| plan.str(plan.resources[id as usize].source).to_owned())
+        .collect()
+}
+
 /// The plan of each route, and the sources that it requests. A route without a document has
 /// none.
 pub(crate) struct Selected(Vec<Option<(exact_plan::Plan, BTreeSet<String>)>>);

@@ -164,8 +164,9 @@ fn failed_actor_initialization_discards_queued_work() {
         &["net.websocket wss://a.example.test"],
     ));
     let args = Value::list(vec![]).to_bytes();
+    let batch = h.0.instance();
     let error =
-        h.0.start_local_call(&h.0.instance(), &h.1, "read", &args)
+        h.0.start_local_call(&batch, &h.1, "read", &args)
             .unwrap_err();
     assert!(
         error.to_string().contains("initialization failed"),
@@ -174,6 +175,10 @@ fn failed_actor_initialization_discards_queued_work() {
     assert!(h.0.take_sockets().is_empty());
     assert_eq!(h.0.next_timer_ms(), None);
     assert_eq!(h.0.live_vm_count(), 0);
+    let next =
+        h.0.start_local_call(&batch, &h.1, "read", &args)
+            .unwrap_err();
+    assert!(next.to_string().contains("initialization failed"), "{next}");
     h.1 = app();
     assert_eq!(h.call("read"), "");
 }
