@@ -413,6 +413,8 @@ component App:
     // A page that lost its connection after it opened can still copy.
     let html = std::fs::read_to_string(request.out.join("index.html")).unwrap();
     assert!(html.contains("function copyText(") && !html.contains("import("));
+    // Copies that take one way need no queue.
+    assert!(!html.contains("copyNext") && !html.contains("copyPlace"));
     assert!(crate::tests::addressed(&request.out, "exact-modules.*.mjs").is_none());
 
     let shared_source = format!(
@@ -433,10 +435,18 @@ component App:
     let html = std::fs::read_to_string(shared.out.join("index.html")).unwrap();
     assert_eq!(html.matches("import(\"./exact-pkg/clipboard/").count(), 1);
     assert_eq!(
-        html.matches("[moduleCommand,[\"clipboard\",\"writeText\",")
+        html.matches("[copyCommand,[\"clipboard\",\"writeText\",")
             .count(),
         1
     );
+
+    let (_only, only) = fixture(&shared_source.replace("copyText(title)\n    ", ""));
+    std::fs::write(only.app.join("app.json"), declared.to_string()).unwrap();
+    let result = build(&only);
+    assert_eq!(result.verdict, Verdict::Pass, "{:?}", result.findings);
+    let html = std::fs::read_to_string(only.out.join("index.html")).unwrap();
+    assert!(html.contains("[moduleCommand,[\"clipboard\",\"writeText\","));
+    assert!(!html.contains("copyCommand") && !html.contains("copyPlace"));
 
     let (_quiet, quiet) = fixture(&source.replace("button \"Copy\" press=copy", "text title"));
     std::fs::write(quiet.app.join("app.json"), grant("clipboard.write")).unwrap();
