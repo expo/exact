@@ -29,6 +29,9 @@ typedef struct {
     FakeNode nodes[MAX_NODES];
     uint32_t order[MAX_NODES];
     size_t order_count;
+    uint32_t array_children;
+    uint32_t children[MAX_NODES];
+    size_t children_count;
     ExactSceneNode touched_nodes[MAX_NODES];
     size_t touched_count;
     uint32_t press_calls;
@@ -48,12 +51,12 @@ typedef struct {
 
 static FakeScene g_scene;
 
-void test_scene_reset(void) {
+void test_scene_reset(uint32_t array_children) {
     memset(&g_scene, 0, sizeof(g_scene));
     g_scene.header.session = 1;
     g_scene.header.revision = 0;
     g_scene.header.whole = 1;
-    g_scene.header.roots = 1;
+    g_scene.array_children = array_children;
     g_scene.dummy_side_row = 1;
     for (int i = 0; i < MAX_NODES; ++i) {
         g_scene.nodes[i].parent = -1;
@@ -141,11 +144,26 @@ void test_scene_commit_revision(uint64_t revision, uint32_t whole, const uint32_
     g_scene.header.base = g_scene.header.revision;
     g_scene.header.revision = revision;
     g_scene.header.whole = whole;
+    // Include unchanged child lists so a whole snapshot need not reorder any siblings.
+    g_scene.children_count = 0;
+    for (size_t i = 0; i < g_scene.order_count; ++i) {
+        uint32_t id = g_scene.order[i];
+        if (g_scene.nodes[id].parent < 0) g_scene.children[g_scene.children_count++] = id;
+    }
+    g_scene.header.roots = g_scene.children_count;
     g_scene.touched_count = 0;
     for (size_t i = 0; i < touched_count && i < MAX_NODES; ++i) {
         uint32_t id = touched[i];
         if (id < MAX_NODES && g_scene.nodes[id].present) {
-            g_scene.touched_nodes[g_scene.touched_count++] = g_scene.nodes[id].node;
+            const FakeNode *n = &g_scene.nodes[id];
+            ExactSceneNode *row = &g_scene.touched_nodes[g_scene.touched_count++];
+            *row = n->node;
+            row->children_offset = g_scene.children_count;
+            row->children_count = n->children_count;
+            if (g_scene.children_count + n->children_count > MAX_NODES) abort();
+            memcpy(g_scene.children + g_scene.children_count, n->children,
+                   n->children_count * sizeof(uint32_t));
+            g_scene.children_count += n->children_count;
         }
     }
     g_scene.pending_revision = 1;
@@ -173,6 +191,10 @@ void exact_session_free(void *s) { (void)s; }
 const ExactSceneHeader *exact_revision_header(const void *r) { (void)r; return &g_scene.header; }
 const void *exact_revision_rows(const void *r, uint32_t array, size_t *count) {
     (void)r;
+    if (array == g_scene.array_children) {
+        *count = g_scene.children_count;
+        return g_scene.children;
+    }
     // SceneArray.node == 0
     if (array == 0) {
         *count = g_scene.touched_count;

@@ -288,12 +288,14 @@ final class RowRasterHost {
         let image = RowRasterPainter.render(captured.snapshot, cache: host.renderCache)
       else {
         host.restoreNative(rowId, view, scene)
+        host.dirtyPanes.insert(tile.owner.scrollId)
         continue
       }
       host.shelf.storeRendered(key: captured.snapshot.key, image: image)
       host.installTile(captured, image, view, scene)
     }
     host.exposeRows(view)
+    host.orderDirtyPanes(view, scene)
   }
 
   static func prepareApply(
@@ -579,13 +581,6 @@ final class RowRasterHost {
       guard let node = snapshot.node(id) else { return false }
       return node.flags & SceneFlag.scrolls != 0
     }
-    for id in activeScrollers.union(lastScrollSample.keys)
-    where !isScroller(id) || view.views[id] == nil {
-      lastScrollSample.removeValue(forKey: id)?.end?.cancel()
-      activeScrollers.remove(id)
-      shelf.isScrolling = !activeScrollers.isEmpty
-    }
-
     func restore(_ row: UInt32) {
       for id in retireTile(row) where snapshot.node(id) != nil { restored.append(id) }
     }
@@ -637,9 +632,11 @@ final class RowRasterHost {
       cancelWarmAssets(rowId, view: view)
       warmDecodedImages.removeValue(forKey: rowId)
       outcomes.removeValue(forKey: rowId)
-      if activeScrollers.contains(rowId) {
-        Self.setScrollerActive(view, scrollId: rowId, active: false)
-      }
+    }
+    // Retire the departing rows before trimming so their tiles are unpinned.
+    for id in activeScrollers.union(lastScrollSample.keys)
+    where !isScroller(id) || view.views[id] == nil {
+      Self.setScrollerActive(view, scrollId: id, active: false)
     }
 
     var candidateRows = Set<UInt32>()
@@ -1183,7 +1180,7 @@ final class RowRasterHost {
     view.applyInputGates(Set(ids), scene, scene.inert, scene.inert)
   }
 
-  // Native rows may flatten into several siblings. Move only the tiles between them.
+  // The mount pass orders native siblings, including flattened rows. Insert tiles between them.
   private func orderTiles(_ scroll: UIScrollView, _ view: SessionView, _ scene: Snapshot) {
     let id = UInt32(clamping: scroll.tag)
     let target = view.mountTarget(scroll)
@@ -1232,19 +1229,24 @@ final class RowRasterHost {
   }
 
   private func repositionActiveTiles(view: SessionView, snapshot: Snapshot) {
+    // A whole snapshot can drop a sibling's rank without reporting a removal.
+    let whole = snapshot.header.whole != 0
     for (rowId, tile) in activeTiles {
       guard let (parent, frame) = view.placement(rowId) else {
         retireTile(rowId)
         continue
       }
-      if tile.view.superview !== parent {
-        parent.addSubview(tile.view)
-        if let pane = scrollOwner(rowId, snapshot) { dirtyPanes.insert(pane) }
-      }
+      let moved = tile.view.superview !== parent
+      if moved { parent.addSubview(tile.view) }
+      if moved || whole { dirtyPanes.insert(tile.owner.scrollId) }
       if tile.view.frame != frame {
         tile.view.frame = frame
       }
     }
+    orderDirtyPanes(view, snapshot)
+  }
+
+  private func orderDirtyPanes(_ view: SessionView, _ snapshot: Snapshot) {
     for id in dirtyPanes {
       if let scroll = view.views[id] as? UIScrollView { orderTiles(scroll, view, snapshot) }
     }

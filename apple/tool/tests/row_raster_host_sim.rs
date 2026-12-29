@@ -68,7 +68,7 @@ final class TestScroll: CompletionScroll {
 }
 
 @_silgen_name("test_scene_reset")
-func test_scene_reset()
+func test_scene_reset(_ children: UInt32)
 @_silgen_name("test_scene_set_node")
 func test_scene_set_node(
   _ id: UInt32, _ gen: UInt32, _ kind: UInt32, _ flags: UInt32,
@@ -176,9 +176,11 @@ func hasButtonCaptions(_: Snapshot) -> Bool { true }
 
 @main
 struct RowRasterHostSimTests {
+  enum Change { case swap, whole, restore }
+
   @MainActor
-  static func checkRestoration(_ window: UIWindow, swap: Bool) {
-    test_scene_reset()
+  static func checkRestoration(_ window: UIWindow, _ change: Change) {
+    test_scene_reset(SceneArray.children.rawValue)
     let view = SessionView(frame: window.bounds, identity: 1, openAtCreation: false)
     view.session = exact_session_create(nil, 0, 1, 390, 844, 17, measureText, nil)
     window.addSubview(view)
@@ -198,7 +200,7 @@ struct RowRasterHostSimTests {
           scroll.topEdgeEffect.isHidden = false
         }
       #endif
-      setNode(id, kind: .box, flags: SceneFlag.scrolls, frame: scroll.frame, parent: 1)
+      setNode(id, kind: .scroll, flags: SceneFlag.scrolls, frame: scroll.frame, parent: 1)
       scroll.contentInsetAdjustmentBehavior = .never
       scroll.tag = Int(id)
       scroll.contentSize.height = 2000
@@ -224,8 +226,10 @@ struct RowRasterHostSimTests {
       setNode(id, kind: .pressable, flags: flags, frame: button, parent: 22)
     }
     #if APPEARANCE
-      test_scene_set_rank(25, SceneTable.paintorder.rawValue)
-      view.paintOrderNodes.insert(25)
+      if change != .whole {
+        test_scene_set_rank(25, SceneTable.paintorder.rawValue)
+        view.paintOrderNodes.insert(25)
+      }
       nativeButton(32)
     #else
       setNode(31, kind: .box, frame: view.bounds, parent: 3)
@@ -247,7 +251,7 @@ struct RowRasterHostSimTests {
       if #available(iOS 26, *) {
         _ = view.preparePaintOrder(scene, changed: nil)
         check(view.applyPaintOrder(29, scene) == 0, "a deferred child lowered a visible control")
-        if swap {
+        if change != .restore {
           test_scene_set_rank(32, SceneTable.paintorder.rawValue)
           view.paintOrderNodes.insert(32)
           _ = view.preparePaintOrder(scene, changed: [3])
@@ -269,7 +273,7 @@ struct RowRasterHostSimTests {
         let tile = host.activeTiles[22]!.view
         let layers = first.layer.sublayers!
         _ = view.preparePaintOrder(scene, changed: [3])
-        let depth: CGFloat = swap ? -1 : 0
+        let depth: CGFloat = change == .restore ? 0 : -1
         check(view.applyPaintOrder(29, scene) == depth && tile.layer.zPosition == depth,
           "a tile must share the depth of its unpositioned sibling")
         check(layers.firstIndex(of: tile.layer)! < layers.firstIndex(of: edge)!
@@ -286,12 +290,23 @@ struct RowRasterHostSimTests {
     check(first.hitTest(CGPoint(x: 60, y: 260), with: nil) === host.activeTiles[22]?.view,
       "the preceding control covered the tile")
 
-    if swap {
-      // A side-table change can replace the view during update, after raster preparation.
+    if change != .restore {
       #if APPEARANCE
-        view.paintOrderNodes.remove(32)
         test_scene_set_rank(32, 0)
+        if change == .whole {
+          let tile = host.activeTiles[22]!.view
+          setNode(3, kind: .scroll, flags: SceneFlag.scrolls, frame: first.frame, parent: 1)
+          let ids = scene.all
+          test_scene_commit_revision(1, 1, ids, ids.count)
+          view.take()
+          check(host.activeTiles[22]?.view === tile && tile.layer.zPosition == 0
+            && first.hitTest(CGPoint(x: 60, y: 260), with: nil) === tile,
+            "a whole snapshot left a retained tile behind its predecessor")
+          return
+        }
+        view.paintOrderNodes.remove(32)
       #endif
+      // A side-table change can replace the view during update, after raster preparation.
       let old = UIButton(frame: view.views[32]!.frame)
       old.tag = 32
       view.views[32]?.removeFromSuperview()
@@ -306,6 +321,9 @@ struct RowRasterHostSimTests {
       return
     }
 
+    #if APPEARANCE
+      first.layer.insertSublayer(edge, at: 0)
+    #endif
     test_scene_set_side(23, SceneTable.href.rawValue)
     view.overrideUserInterfaceStyle =
       view.traitCollection.userInterfaceStyle == .dark ? .light : .dark
@@ -316,6 +334,11 @@ struct RowRasterHostSimTests {
         && view.views[22]?.layer.zPosition == 0 && view.views[25]?.superview === view.views[22],
         "the restored child's rank escaped the row")
       check(view.views[25]?.layer.zPosition == 1, "lost the child's rank inside the row")
+      if #available(iOS 26, *) {
+        let layers = first.layer.sublayers!
+        check(layers.firstIndex(of: view.views[22]!.layer)! < layers.firstIndex(of: edge)!,
+          "the restored native row covered the soft edge")
+      }
       test_scene_set_rank(25, 0)
       view.paintOrderNodes.remove(25)
     #else
@@ -375,13 +398,20 @@ struct RowRasterHostSimTests {
     test_scene_move(33, 1)
     check(prepare([], moved: [33]) == [33, 34], "lost a child of a deferred row")
 
+    let shelf = host.shelf
+    let resting = shelf.maxBytes / 4
+    let filler = RowRasterKey(contentDigest: 0, envEpoch: shelf.envEpoch,
+      widthPx: 4, heightPx: Int32(resting / 16 + 1))
+    shelf.storeRendered(key: filler, image: host.activeTiles[22]!.view.layer.contents as! CGImage)
+    check(shelf.residentBytes > resting, "expected a shelf above its resting budget")
     RowRasterHost.setScrollerActive(view, scrollId: 3, active: true)
     setNode(3, kind: .box, frame: view.bounds, parent: 1)
     test_scene_commit_revision(1, 0, [3], 1)
     view.take()
     check(host.activeTiles[22] == nil && (view.views[23] as? UILabel)?.text == "Moved",
       "removing only the scroll flag lost the unchanged label")
-    check(!host.shelf.isScrolling, "the lost scroll owner kept its drag")
+    check(!shelf.isScrolling && shelf.residentBytes <= resting,
+      "losing the last scroll owner must return the shelf to its resting budget")
     guard let top = view.views[25], let parent = top.superview else {
       return check(false, "missing restored control")
     }
@@ -502,7 +532,7 @@ struct RowRasterHostSimTests {
 
   @MainActor
   static func main() {
-    test_scene_reset()
+    test_scene_reset(SceneArray.children.rawValue)
 
     // Root (1) -> Scrolling List (2, flags = SceneFlag.scrolls) -> 5 rows:
     //   Row 10: eligible static box + text (11)
@@ -1185,8 +1215,11 @@ struct RowRasterHostSimTests {
     check(RowRasterHost.attached(to: view) == nil, "SessionView.dispose must detach RowRasterHost")
     check(collectRasterHostViews(in: view).isEmpty, "dispose must remove all RasterRowHostView subviews")
 
-    checkRestoration(window, swap: true)
-    checkRestoration(window, swap: false)
+    checkRestoration(window, .swap)
+    #if APPEARANCE
+      checkRestoration(window, .whole)
+    #endif
+    checkRestoration(window, .restore)
     print("ROW_RASTER_HOST_SIM_TESTS_PASSED")
   }
 }
