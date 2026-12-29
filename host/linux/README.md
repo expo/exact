@@ -64,7 +64,7 @@ The CPU draws the picture, so a program that composites on a GPU uploads it. Wit
 
 ## Open an app's window from your own program
 
-With the `providers` feature, a Rust program opens an app in a GTK window of its own process, for example beside the service that the app reads. The window passes the checks of an app from `exact build linux`: the package, the release and the linked providers must belong together. It reads neither the program's arguments nor a file beside the program.
+With the `providers` feature, a Rust program opens an app in a GTK window of its own process, for example beside the service that the app reads. The window passes the checks of an app from `exact build linux`: the package, the release and the linked providers must belong together. It reads neither the program's arguments nor a package beside the program.
 
 The program's build packs the app. This one shows the app in the folder `app`:
 
@@ -85,6 +85,8 @@ Pin all of them to the same revision and copy its `rust-toolchain.toml`. The bui
 - `clipboard` if the app calls `copyText` or `writeText`, and only then. An app that opens this way calls one of them or a native module.
 - `reads` if it has `GET` sources or images from the web. Use `sends` instead if a source has another method.
 - `commands` if it uses the window's commands, such as `aria-keyshortcuts`.
+
+Give `exact-linux-api` the same `commands`, `context-menus`, `tray`, `reader` and `surfaces` as `exact-linux`. Without them the build can refuse to pack an app that uses them.
 
 ```rust
 // build.rs
@@ -134,8 +136,8 @@ fn main() -> Result<(), String> {
 ```
 
 - **`folder`** holds the app's font files under the paths that the app declares. With `font "Square" = "assets/Square.ttf"`, the file is `/usr/share/notes/assets/Square.ttf`. Pictures are in the package.
-- **`size`** is the first width and height of the window in logical pixels. `None` gives 540 by 480.
+- **`size`** is the first width and height of the window in logical pixels. `None` gives 540 by 480. GTK keeps the window within the screen and at least as wide as its title bar.
 - **`packages`** and **`factories`** hold the providers and the views of the app's native modules, in the order of the release.
-- **`entry`** is the route to open first.
+- **`entry`** is the route to open first, such as `LaunchUrl::at("/notes/2")`. `LaunchUrl::default()` opens the start page.
 
-`present_providers` returns when the window closes, or with the reason if the app cannot open. Call it on the thread that uses GTK. The app's fonts apply to all text that the process draws. An app with `surfaces` still loads `surface.so` from the folder of the program.
+`present_providers` returns when the window closes, or with the reason if the app cannot open. Call it on the thread that uses GTK. If a copy of the program already shows an app with a status item, the call shows that window and returns, and it refuses an `entry` with a route. The app's fonts apply to all text that the process draws. An app with `surfaces` still loads `surface.so` from the folder of the program.

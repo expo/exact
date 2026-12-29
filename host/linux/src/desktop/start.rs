@@ -220,10 +220,6 @@ pub(super) fn show_providers(
     if flag.as_deref() == Some(std::ffi::OsStr::new("--verify")) {
         return entry::check_surfaces(&app);
     }
-    match folder {
-        Some(folder) => fonts::register(&plan, folder)?,
-        None => fonts::load(&plan)?,
-    }
     let Some(entry) = entry.first(&plan, dev)? else {
         return Ok(());
     };
@@ -253,9 +249,15 @@ pub(super) fn show_providers(
             calls.run_script(&plan, module.clone())?;
         }
     }
+    // All text of the process sees the fonts, so they enter it after the last refusal.
+    let fonts = || match folder {
+        Some(folder) => fonts::register(&plan, folder),
+        None => fonts::load(&plan),
+    };
     #[cfg(feature = "origin")]
     if let Some(api::Payload::Providers(data)) = &app.payload {
         if let Some(envelope) = data.envelope()? {
+            fonts()?;
             let mut options = Options::collection(&app.id, commands, &plan, dev);
             options.entry = entry;
             options.size = size;
@@ -290,6 +292,16 @@ pub(super) fn show_providers(
         }
     }
     use api::providers::Transport;
+    let transport = api::providers::transport(&app, &plan);
+    let linked = match transport {
+        Transport::Offline => true,
+        Transport::Reads => cfg!(feature = "reads"),
+        Transport::Sends => cfg!(feature = "sends"),
+    };
+    if !linked {
+        return Err("Linux module presenter lacks the required HTTP transport".into());
+    }
+    fonts()?;
     let options = Options {
         settings: settings::open(&plan, || data_dir(&app)),
         #[cfg(feature = "notifications")]
@@ -313,7 +325,7 @@ pub(super) fn show_providers(
         hint_delays: app.hint_delays,
         ..Default::default()
     };
-    match api::providers::transport(&app, &plan) {
+    match transport {
         Transport::Offline => {
             let start = worker::work::<false, _, _>(plan, false, catalogue, move |_| {
                 Ok((app.images, calls, ()))
@@ -331,7 +343,7 @@ pub(super) fn show_providers(
         #[cfg(feature = "sends")]
         Transport::Sends => with_sends(app, plan, calls, catalogue, options),
         #[cfg(not(feature = "sends"))]
-        _ => Err("Linux module presenter lacks the required HTTP transport".into()),
+        _ => unreachable!("refused above"),
     }
 }
 
