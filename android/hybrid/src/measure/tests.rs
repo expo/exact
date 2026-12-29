@@ -671,3 +671,29 @@ fn a_pill_alone_in_its_text_is_measured_as_a_styled_run() {
     });
     assert_ne!(cache.inner.0.get(), 0);
 }
+
+#[test]
+fn an_area_rounds_each_line_without_reusing_a_label_height() {
+    let cache = CachedMeasure::new(Calls::default());
+    let style = ResolvedStyle::initial();
+    let runs = [TextRun::new("H\nH", style)];
+    let request = Measurement {
+        runs: &runs,
+        paragraph: Paragraph::initial(style),
+        width: AxisOffer::Definite(200.),
+        height: AxisOffer::MaxContent,
+        exclusions: &[],
+        atoms: Default::default(),
+    };
+    cache.measure(&request);
+    cache.measure_field(&request);
+    cache.measure_single_line_field(&request);
+    let limits: std::collections::HashSet<_> = cache
+        .cache
+        .borrow()
+        .keys()
+        .map(|key| key.max_lines)
+        .collect();
+    assert_eq!(limits, [0, i32::MAX as u32].into());
+    assert!(!limits.contains(&line_limit(WhiteSpace::Normal as u32, u32::MAX)));
+}

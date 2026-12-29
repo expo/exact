@@ -28,6 +28,15 @@ fn leaf_updates_require_direct_leaf_reads_and_refuse_every_missing_hook() {
     for to in [String::new(), attach.repeat(2)] {
         assert!(wire(&plan, to).is_err());
     }
+    let shared = include_str!("../../apps/web-fixture/turn-shop/app.contract")
+        .replace(
+            "  derive rows =",
+            "  derive count = quantity.trim()\n  derive rows =",
+        )
+        .replace("if item.id == 0:", "if item.id == 0 && count != \"\":");
+    let compiled = fixture(&shared);
+    assert!(slots(&Plan::new(&compiled)).is_empty());
+
     for expression in ["quantity.trim()", "quantity + \"x\""] {
         let source = include_str!("../../apps/web-fixture/turn-shop/app.contract").replace(
             "text quantity testId=",

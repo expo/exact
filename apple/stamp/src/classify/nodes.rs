@@ -93,6 +93,18 @@ pub fn node_styles<'p>(plan: &'p Plan, node: &NodesRow) -> impl Iterator<Item = 
     node_bindings(plan, node).filter(|b| b.kind == BindingKind::Style)
 }
 
+/// Only the generated context handler captures the keys of a held row.
+pub(crate) fn list_menu(plan: &Plan, node: &NodesRow) -> bool {
+    node.node_type == exact_schema::NodeType::List as u8
+        && node.handlers.iter().any(|id| {
+            let handler = plan.handler(id);
+            handler.event == exact_plan::EventKind::Contextmenu
+                && plan
+                    .str(plan.action(handler.action).name)
+                    .starts_with("@listMenu/")
+        })
+}
+
 pub fn has_heading(plan: &Plan, node: &NodesRow) -> bool {
     node_props(plan, node).any(|b| u32::from(b.id) == exact_scene::UIKIT_HEADING_PROPERTY)
 }

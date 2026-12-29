@@ -382,3 +382,24 @@ fn a_fixed_line_colour_compiles_without_theme_modes() {
         .expect("check an archive with line colours and no theme modes");
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
 }
+
+/// A game with a world compiles the linker beside the engine of its own plan.
+#[test]
+fn a_linker_compiles_beside_a_plan_without_view_timelines() {
+    let plan = contract::compile_path(&repo_root().join("apps/hello/app.contract"))
+        .expect("compile apps/hello");
+    let dir = check_target_dir("linker-of-a-product");
+    fs::create_dir_all(&dir).expect("make the target directory");
+    let links = dir.join("core-links.rs");
+    let source = exact_core_link::emit(&plan).expect("emit the links");
+    assert!(!source.contains("named view timelines"), "Hello has no view timeline");
+    fs::write(&links, source).expect("write the links");
+    let out = Command::new("cargo")
+        .current_dir(repo_root())
+        .args(["check", "--offline", "--lib", "-p", "exact-core-link", "--target-dir"])
+        .arg(&dir)
+        .env("EXACT_CORE_LINKS", &links)
+        .output()
+        .expect("check the linker beside a plan");
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+}

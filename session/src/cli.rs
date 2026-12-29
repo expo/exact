@@ -305,7 +305,7 @@ fn host_requests(
 ) -> Result<Vec<Work<CapabilityInfo>>, Diagnostic> {
     let op = match before {
         _ if live => host_op(host, Record::LiveRequests)?,
-        Some(verb) if crate::is_ios(host) => Op::RequestsBefore {
+        Some(verb) if crate::is_ios(host) || host == "macos" => Op::RequestsBefore {
             host: host.into(),
             verb: verb.into(),
         },
@@ -633,7 +633,7 @@ fn start(app: &Path, how: &[&str]) -> Result<Client, Diagnostic> {
 
 /// The app's session, started if none runs. It opens no host.
 pub fn resident(app: &Path) -> Result<Client, String> {
-    start(app, &["ios"]).map_err(|refused| refused.message)
+    start(app, &["dev"]).map_err(|refused| refused.message)
 }
 
 /// What a session prints once it answers, or why it does not start.
@@ -652,6 +652,12 @@ pub(crate) fn started(out: impl std::io::Read) -> Result<(), String> {
 
 pub fn press(request: &Request) -> Outcome {
     run(request, |r, client| match (r.host, r.string("action")) {
+        (Some("macos"), Some(name)) => Err(explained(
+            ids::SESSION_REFUSED,
+            format!(
+                "macOS cannot press the named action `{name}`. Omit --action for a default press."
+            ),
+        )),
         (Some(host), None) => step(client, host, Record::Press(target(r).into())),
         (Some(host), Some(name)) => {
             let (test_id, name) = (target(r).into(), name.into());
@@ -780,7 +786,7 @@ pub fn show(request: &Request) -> Outcome {
             if texts.is_empty() && r.target.is_some() {
                 return Err(missing());
             }
-            let selected = (host != "ios")
+            let selected = (!matches!(host, "ios" | "macos"))
                 .then(|| selection::ask_selection(r, client, Query::Current))
                 .transpose()?;
             (texts, selected)

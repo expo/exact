@@ -6,7 +6,7 @@ use skrifa::{
 };
 
 /// All that a glyph's coverage depends on.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct GlyphKey {
     pub face: Face,
     pub glyph: u16,
@@ -15,6 +15,16 @@ pub struct GlyphKey {
     pub scale: u32,
     /// Quarters of a device pixel that the glyph stands right of a whole one.
     pub quarter: u8,
+}
+
+/// In two words, because a page looks up each of its letters.
+impl std::hash::Hash for GlyphKey {
+    #[inline]
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        let glyph = u64::from(self.glyph) | u64::from(self.quarter) << 16;
+        state.write_u64(u64::from(self.face.index()) | u64::from(self.size) << 32);
+        state.write_u64(u64::from(self.scale) | glyph << 32);
+    }
 }
 
 /// The part of each device pixel that a glyph covers, in steps of 1/255. The mask's left and

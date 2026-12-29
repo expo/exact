@@ -65,6 +65,17 @@ impl Session {
         let is_dialog_root = self.dialogs.has_own_window(id);
         #[cfg(not(all(exact_native, exact_dialogs)))]
         let is_dialog_root = false;
+        // Its own view shows a child that the page gives to a native view.
+        #[cfg(all(
+            exact_native,
+            exact_native_views,
+            any(exact_native_slots, not(exact_core_product))
+        ))]
+        let is_dialog_root = is_dialog_root
+            || self
+                .snapshot
+                .item(parent)
+                .is_some_and(|p| p.node.kind == Kind::NativeView as u32);
         let covered = self.cover_roots.contains(&id) || ax & state::DISPLAYNONE != 0;
         let valued = ax & state::VALUED != 0;
         let bare = n.flags & flag::FIELDBARE != 0;

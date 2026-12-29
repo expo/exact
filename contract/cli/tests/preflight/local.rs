@@ -1126,16 +1126,16 @@ fn only_the_view_that_declares_a_slot_can_place_children() {
             std::fs::write(dir.join(file), "").unwrap();
         }
     }
-    for target in ["web", "android"] {
-        let errors = contract::preflight(&app.0, Some(target)).unwrap_err();
-        assert!(
-            errors.iter().any(|e| e.remedy.contains("left-meter")
-                && e.source_span().is_some_and(|span| span.line == 12)
-                && e.remedy.contains("`slot`")
-                && e.remedy.contains("column")),
-            "{errors:?}"
-        );
-    }
+    contract::preflight(&app.0, Some("android")).unwrap();
+    let errors = contract::preflight(&app.0, Some("web")).unwrap_err();
+    assert!(
+        errors.iter().any(|e| e.remedy.contains("left-meter")
+            && e.source_span().is_some_and(|span| span.line == 12)
+            && e.remedy.contains("`slot`")
+            && e.remedy.contains("column")
+            && e.remedy.contains("Android")),
+        "{errors:?}"
+    );
     app.write("app.contract", TWO);
     for target in ["web", "android"] {
         contract::preflight(&app.0, Some(target)).unwrap();
