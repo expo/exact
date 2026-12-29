@@ -141,13 +141,7 @@ pub(crate) fn inputs(plan: &Plan, code: Code, scope: &Scope) -> Result<Vec<Strin
             let value = match i.op {
                 Opcode::LoadIndex if rows => scope.index(plan, depth()).ok_or("derive index")?,
                 Opcode::LoadItem | Opcode::LoadBound if rows => {
-                    let value = scope.item(plan, depth()).ok_or("derive item")?;
-                    // A failure record can reorder fields when projected.
-                    if scope.failure_frame(depth()) {
-                        inputs.insert(value);
-                        continue;
-                    }
-                    value
+                    scope.item(plan, depth()).ok_or("derive item")?
                 }
                 Opcode::LoadItem | Opcode::LoadIndex | Opcode::LoadBound => {
                     lexical = true;

@@ -56,9 +56,6 @@ impl Scope {
             .ok_or("derive owner is outside its lexical scope")?;
         Ok((self.visible_frames().len() - frames.len()) as u32)
     }
-    pub(crate) fn failure_frame(&self, depth: u64) -> bool {
-        self.frame(depth).is_some_and(|frame| frame.2)
-    }
     pub(crate) fn index(&self, plan: &Plan, depth: u64) -> Option<String> {
         if self.uses_route_frames(plan) {
             Some(format!("items[{}]", self.frame_offset(plan, depth) + 1))

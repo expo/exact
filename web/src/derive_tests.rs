@@ -673,3 +673,60 @@ if($work.derives[2]!==5)throw Error(JSON.stringify($work));
         crate::tests::run_js(&script);
     }
 }
+
+#[test]
+fn a_nested_reader_tracks_the_outer_index_across_a_condition() {
+    let compiled = contract::compile(
+        r#"type Rate = { unit: number, fee: number }
+type Group = { id: number, rate: Rate, title: string }
+component App:
+  state groups = [Group(id=1, rate=Rate(unit=2, fee=0), title="Goods")]
+  view:
+    column:
+      for group, position in groups key=group.id:
+        let price = (group.rate.unit + position) / group.rate.unit + group.rate.fee
+        if group.id >= 0:
+          match groups.at(position):
+            some(extra):
+              for item, line in [1, 2] key=item:
+                let amount = item > 1 ? price + extra.rate.unit : 0
+                text `${line}: ${amount}`
+            none:
+              text "Missing"
+"#,
+    )
+    .unwrap();
+    let mut plan = Plan::new(&compiled);
+    plan.facts.development = true;
+    plan.facts.derive_cache.set(true);
+    plan.facts.joined.set(true).unwrap();
+    let scope = Scope::at_arm(&plan, plan.derives[1].owner);
+    let read = call(&plan, 1, &scope).unwrap();
+    crate::tests::run_js(&format!(
+        r#"{}{}
+const $work={{derives:{{}}}};
+function check(item,line,extra,group,position,expected,other=0,fee=0) {{
+    const items=[item,line,[1,[extra,other],"Goods"],undefined,[1,[group,fee],String(other)],position];
+    const k='row';
+    if ({read} !== expected) throw Error("stale amount");
+}}
+check(1,0,2,0,1,0);
+check(2,0,2,2,0,3);
+check(2,1,2,2,0,3);
+check(2,1,2,2,0,3,7);
+check(2,1,2,2,1,3.5);
+check(2,1,2,4,1,3.25);
+check(2,1,3,4,1,4.25);
+check(2,1,3,4,1,5.25,0,1);
+if ($work.derives[1]!==6) throw Error("an unused input invalidated amount");
+try {{
+    check(2,1,3,0,1,0);
+    throw Error("expected division by zero");
+}} catch (error) {{
+    if (!error.message.includes("NonFiniteValue")) throw error;
+}}
+"#,
+        prelude(&plan),
+        runtime(false, false, false)
+    ));
+}
