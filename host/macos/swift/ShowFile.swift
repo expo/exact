@@ -23,13 +23,15 @@ import QuickLookUI
           NSLog("showFile could not copy the file. Check the path and its fs.read grant.")
           return
         }
-        let window = panel ?? FilePanel(owner)
+        let window = panel ?? FilePanel()
         window.delegate = self
         panel = window
         window.title = title.isEmpty ? copy.url.lastPathComponent : title
         window.preview.previewItem = copy.url as NSURL
         window.file = copy
-        if !window.isVisible { window.makeKeyAndOrderFront(nil) }
+        // The person can have moved to another control or to a sheet since the preview opened.
+        if !window.isKeyWindow || window.owner !== owner { window.serve(owner) }
+        window.makeKeyAndOrderFront(nil)
       }
     default: return false
     }
@@ -60,11 +62,9 @@ import QuickLookUI
   fileprivate weak var owner: NSWindow?
   private weak var focus: NSResponder?
 
-  init(_ window: NSWindow) {
+  init() {
     let rect = NSRect(x: 0, y: 0, width: 640, height: 480)
     preview = QLPreviewView(frame: rect)
-    owner = window
-    focus = window.firstResponder
     super.init(
       contentRect: rect, styleMask: [.titled, .closable, .resizable], backing: .buffered,
       defer: true)
@@ -74,6 +74,11 @@ import QuickLookUI
   }
 
   override var canBecomeKey: Bool { true }
+
+  func serve(_ window: NSWindow) {
+    owner = window
+    focus = window.firstResponder
+  }
 
   override func sendEvent(_ event: NSEvent) {
     guard event.type == .keyDown || event.type == .keyUp, let owner else {
@@ -86,7 +91,8 @@ import QuickLookUI
     case 49, 53:
       if event.type == .keyDown {
         close()
-        owner.makeKey()
+        // Ordering a closed sheet to the front would open it again.
+        if owner.isVisible { owner.makeKeyAndOrderFront(nil) }
         restore()
       }
     case 123...126:
@@ -130,11 +136,14 @@ private final class PreviewCopy: Sendable {
         at: dir, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
     } catch { return nil }
     let copy = PreviewCopy(dir.appendingPathComponent((opened.path as NSString).lastPathComponent))
-    guard fclonefileat(opened.file.fileDescriptor, AT_FDCWD, copy.url.path, 0) == 0,
-      chmod(copy.url.path, 0o400) == 0
-    else {
-      return nil
+    let source = opened.file.fileDescriptor
+    if fclonefileat(source, AT_FDCWD, copy.url.path, 0) == 0 {
+      return chmod(copy.url.path, 0o400) == 0 ? copy : nil
     }
-    return copy
+    // A home on another volume or file system cannot be cloned from.
+    let target = Darwin.open(copy.url.path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0o400)
+    guard target >= 0 else { return nil }
+    defer { Darwin.close(target) }
+    return fcopyfile(source, target, nil, copyfile_flags_t(COPYFILE_DATA)) == 0 ? copy : nil
   }
 }

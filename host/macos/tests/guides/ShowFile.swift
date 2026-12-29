@@ -6,18 +6,48 @@ enum CheckLaunch: ExactLaunchPart {
     let folder = URL(fileURLWithPath: NSHomeDirectory())
       .appendingPathComponent("Library/Application Support/org.example.plans/data/plans")
     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-    for file in ["budget", "minutes"] {
+    for file in ["budget", "minutes", "../private"] {
       try Data(file.utf8).write(to: folder.appendingPathComponent("\(file).txt"))
     }
+    // A volume without symbolic links has a missing file here, which is refused too.
+    try? FileManager.default.createSymbolicLink(
+      atPath: folder.path + "/link.txt", withDestinationPath: "budget.txt")
+    freopen(log, "w", stderr)
     Task { @MainActor in await check() }
     return {}
   }
 }
 
+private let log = NSHomeDirectory() + "/log.txt"
+private var logged: String { (try? String(contentsOfFile: log, encoding: .utf8)) ?? "" }
+
+/// Send the words of one command, so that several can start in one turn.
+@MainActor private func show(
+  _ preview: MacFilePreview, _ host: SessionView, _ path: String, _ title: String
+) {
+  _ = preview.apply(host, 114, 0)
+  for scalar in path.unicodeScalars { _ = preview.apply(host, 115, scalar.value) }
+  for scalar in title.unicodeScalars { _ = preview.apply(host, 116, scalar.value) }
+  _ = preview.apply(host, 117, 0)
+}
+
+/// In an inactive app, AppKit soon undoes `makeKeyAndOrderFront`. Read the order inside the call.
+@MainActor private func afterOrderFront(_ body: @escaping @MainActor (NSWindow) -> Void) {
+  typealias Call = @convention(c) (NSWindow, Selector, Any?) -> Void
+  let name = #selector(NSWindow.makeKeyAndOrderFront(_:))
+  let method = class_getInstanceMethod(NSWindow.self, name)!
+  let original = unsafeBitCast(method_getImplementation(method), to: Call.self)
+  let replacement: @convention(block) (NSWindow, Any?) -> Void = { window, sender in
+    original(window, name, sender)
+    MainActor.assumeIsolated { body(window) }
+  }
+  method_setImplementation(method, imp_implementationWithBlock(replacement))
+}
+
 @MainActor private func check() async {
   func require(_ condition: Bool, line: Int = #line) {
     if !condition {
-      fputs("showFile failed at line \(line)\n", stderr)
+      print("showFile failed at line \(line)\n\(logged)")
       exit(1)
     }
   }
@@ -52,6 +82,13 @@ enum CheckLaunch: ExactLaunchPart {
   }
   func file(_ panel: NSWindow) -> URL? {
     (panel.contentView as? QLPreviewView)?.previewItem?.previewItemURL
+  }
+  func inFront(_ window: NSWindow, of other: NSWindow) -> Bool {
+    let order = NSWindow.windowNumbers(options: []) ?? []
+    guard let first = order.firstIndex(of: window.windowNumber as NSNumber),
+      let second = order.firstIndex(of: other.windowNumber as NSNumber)
+    else { return false }
+    return first < second
   }
   await until { selected("budget") }
   let owner = window!
@@ -88,5 +125,70 @@ enum CheckLaunch: ExactLaunchPart {
   press(" ", 49, in: panels[0])
   await until { panels.isEmpty }
   require(owner.firstResponder === list)
+
+  // A preview behind the window comes forward and serves the control that now has the focus.
+  press(" ", 49, in: owner)
+  await until { panels.count == 1 }
+  let reused = panels[0]
+  // The order can be read while another app is active, as under a locked screen.
+  reused.hidesOnDeactivate = false
+  await until { inFront(reused, of: owner) }
+  owner.makeKey()
+  owner.orderFrontRegardless()
+  await until { inFront(owner, of: reused) }
+  let other = (view("others") as! SceneScrollView).flippedDoc
+  require(owner.makeFirstResponder(other))
+  var cameForward = false
+  afterOrderFront { window in
+    if window === reused { cameForward = inFront(reused, of: owner) }
+  }
+  press(" ", 49, in: owner)
+  await until { cameForward }
+  require(reused.title == "Other")
+  press("\u{F701}", 125, in: reused)
+  await until { selected("second") }
+  require(selected("budget") && panels.count == 1 && panels.first === reused)
+
+  // Its window comes forward when the preview closes.
+  let between = NSWindow(
+    contentRect: owner.frame, styleMask: .titled, backing: .buffered, defer: false)
+  between.isReleasedWhenClosed = false
+  between.orderFrontRegardless()
+  reused.orderFrontRegardless()
+  await until { inFront(between, of: owner) }
+  press("\u{1B}", 53, in: reused)
+  await until { panels.isEmpty && inFront(owner, of: between) }
+  require(owner.firstResponder === other)
+  between.close()
+
+  let host = owner.sessionView!
+  let preview = host.editorData.filePreview
+  show(preview, host, "app:/data/plans/budget.txt", "Budget")
+  await until { panels.first?.title == "Budget" }
+  let open = panels[0]
+  let shown = file(open)
+  let refused = ["private", "plans/../private", "plans/link", "plans/missing"]
+  for (index, name) in refused.enumerated() {
+    show(preview, host, "app:/data/\(name).txt", "Refused")
+    await until { logged.components(separatedBy: "showFile could not").count == index + 2 }
+    require(panels == [open] && open.title == "Budget" && file(open) == shown)
+  }
+
+  var titles = [String]()
+  let watch = open.observe(\.title, options: .new) { _, change in titles.append(change.newValue!) }
+  for _ in 0..<50 { show(preview, host, "app:/data/plans/budget.txt", "Replaced") }
+  show(preview, host, "app:/data/plans/minutes.txt", "Last")
+  await until { open.title == "Last" }
+  require(titles == ["Last"] && file(open)?.lastPathComponent == "minutes.txt")
+  watch.invalidate()
+
+  // A separate preview that starts later shows when the dismissed request has had its time.
+  show(preview, host, "app:/data/plans/budget.txt", "Dismissed")
+  open.close()
+  let later = MacFilePreview()
+  show(later, host, "app:/data/plans/budget.txt", "Later")
+  await until { panels.contains { $0.title == "Later" } }
+  require(panels.count == 1)
+  later.close()
   exit(0)
 }

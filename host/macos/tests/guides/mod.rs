@@ -29,8 +29,7 @@ fn run(app: &Path, out: &str, args: &[&str], folder: Option<&Path>) {
 }
 
 fn status(app: &Path, out: &str, args: &[&str], folder: Option<&Path>) -> std::process::ExitStatus {
-    let out = workspace_root().join("target/macos-guides").join(out);
-    let executable = build_app(app, &release_in(out)).unwrap().executable;
+    let executable = build(app, out);
     let home = tempfile::tempdir().unwrap();
     run_probe_command(
         &executable,
@@ -39,6 +38,11 @@ fn status(app: &Path, out: &str, args: &[&str], folder: Option<&Path>) -> std::p
             .envs(folder.map(|path| ("EXPORTS", path)))
             .env("CFFIXED_USER_HOME", home.path().canonicalize().unwrap()),
     )
+}
+
+fn build(app: &Path, out: &str) -> PathBuf {
+    let out = workspace_root().join("target/macos-guides").join(out);
+    build_app(app, &release_in(out)).unwrap().executable
 }
 
 #[test]
@@ -140,6 +144,11 @@ fn show_file_follows_the_list() {
   state files = ["budget", "minutes"]
   state selected: string? = some("budget")
   state hold = true
+  state others = ["first", "second"]
+  state another: string? = some("first")
+  action pressedOther(key: string):
+    if key == " ":
+      showFile("app:/data/plans/budget.txt", title="Other")
   action pressed(key: string):
     if key == "ArrowUp" && hold:
       preventDefault()
@@ -150,11 +159,23 @@ fn show_file_follows_the_list() {
     if key == "ArrowDown":
       showFile("app:/data/plans/minutes.txt", title="Minutes")
   view:
-    list virtualized=true bind=selected keydown=pressed height=240 testId="plans":
-      for file in files key=file:
-        button file height=48 testId=file
+    column:
+      list virtualized=true bind=selected keydown=pressed height=240 testId="plans":
+        for file in files key=file:
+          button file height=48 testId=file
+      list virtualized=true bind=another keydown=pressedOther height=120 testId="others":
+        for file in others key=file:
+          button file height=48 testId=file
 "#,
     )
     .unwrap();
-    run(app.path(), "show-file", &[], None);
+    let executable = build(app.path(), "show-file");
+    let home = tempfile::tempdir().unwrap();
+    // The temporary folder is on another volume than this home, so no clone is possible.
+    let stick = export::Stick::insert();
+    for home in [home.path().canonicalize().unwrap(), stick.volume()] {
+        let mut command = Command::new(&executable);
+        let status = run_probe_command(&executable, command.env("CFFIXED_USER_HOME", &home));
+        assert!(status.success(), "{}: {status}", home.display());
+    }
 }
