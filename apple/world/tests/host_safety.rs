@@ -692,7 +692,7 @@ fn shake_binding_on_a_rendered_apple_world() {
             let n = exact_world_take_refusal(handle, buf.as_mut_ptr(), buf.len());
             let reason = String::from_utf8_lossy(&buf[..n]);
             assert!(
-                reason.contains("Shake") && reason.contains("E0528"),
+                reason.contains("Shake") && reason.contains("bind another control"),
                 "{reason}"
             );
         }
