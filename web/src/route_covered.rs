@@ -47,21 +47,25 @@ pub(crate) fn opened(plan: &Plan) -> &'static str {
 
 /// Adds the count to the page's functions.
 ///
-/// `coveredVisits` counts as `exact_route::covered_visits` does. `coverVisits` writes the slot before
-/// a turn reads a gate. If only the commit tells whether a visit shows, one that opens counts as covered
-/// until then. `coverCheck` starts a turn after a change that is no navigation, and does
-/// not repeat one that failed for the same visits.
+/// `coveredVisits` counts as `exact_route::covered_visits` does, from what the browser draws. Without
+/// a split, it draws a declared sheet as a whole page if the page below was never shown
+/// (`routeSheet`), what a page asks for replaces the declared presentation, and `modal-on-compact`
+/// is a pushed page.
+///
+/// `coverVisits` writes the slot before a turn reads a gate. If only the commit tells whether a visit
+/// shows, one that opens counts as covered until then. `coverCheck` starts a turn after a change that
+/// is no navigation, and does not repeat one that failed for the same visits.
 pub(crate) fn wire(plan: &Plan, js: &mut String) -> Result<(), String> {
     let Some(variable) = variable(plan) else {
         return Ok(());
     };
     let split = plan.facts.split_navigation && !plan.route_splits.is_empty();
-    let compact = exact_plan::RoutePresentation::ModalOnCompact;
     let mut source = include_str!("route-covered.js").to_owned();
     for (choice, selected) in [
         // A marker MUST expand before one that encloses it.
         ("tabs", expanded(plan)),
         ("leaving", plan.facts.leaving.get().any),
+        ("sheets", split::declared_sheets(plan)),
         ("split", split),
         ("asks", split::has_route_modal(plan)),
         ("declared", split::has_presentation(plan)),
@@ -69,10 +73,6 @@ pub(crate) fn wire(plan: &Plan, js: &mut String) -> Result<(), String> {
         // A split's first commit tells the width of its host, and any commit which pane a hinge hides.
         ("asking", late(plan)),
         ("late", late(plan) || split),
-        (
-            "compact",
-            plan.routes.iter().any(|r| r.presentation == compact),
-        ),
     ] {
         source = select_template(&source, choice, selected);
     }

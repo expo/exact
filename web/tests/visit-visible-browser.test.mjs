@@ -90,13 +90,13 @@ afterAll(async () => {
   if (dir) rmSync(dir, {recursive: true, force: true});
 });
 
-async function open(name, source, path, {width = 900, flags = [], items, timers = true, fold = false} = {}) {
+async function open(name, source, path, {width = 900, flags = [], items, timers = true, fold = false, embed = false} = {}) {
   const at = join(dir, name), site = join(at, 'site');
   mkdirSync(at);
   writeFileSync(join(at, 'app.contract'), source);
   const id = 'com.example.visible';
   writeFileSync(join(at, 'app.json'), JSON.stringify({name, id, app: {id, name}}));
-  const build = Bun.spawnSync([webPublisher(process.env.EXACT_BIN), '--static-web', 'build', at, '--out', site, ...flags]);
+  const build = Bun.spawnSync([webPublisher(process.env.EXACT_BIN), '--static-web', 'build', at, '--out', site, ...flags, ...(embed ? ['--embed', '--history', 'memory'] : [])]);
   if (build.exitCode !== 0) throw new Error(build.stdout.toString() + build.stderr.toString());
   const page = await browser.newPage();
   page.setDefaultTimeout(5000);
@@ -117,6 +117,8 @@ async function open(name, source, path, {width = 900, flags = [], items, timers 
   });
   await page.route('https://app.test/**', route => {
     const file = new URL(route.request().url()).pathname;
+    if (embed && file === '/') return route.fulfill({contentType: 'text/html', body: `<!doctype html><div style="height: 500px"></div>
+      <script type="module">import {mount} from '/index.js'; mount(document.querySelector('div'));</script>`});
     return route.fulfill({path: join(site, /\.\w+$/.test(file) ? file : join(file, 'index.html'))});
   });
   await page.goto('https://app.test' + path);
@@ -226,10 +228,14 @@ for (const flags of [[], ['--dev']]) {
     }, 60000);
 
   test(`a page that is a sheet only in a narrow window follows its width, ${form}`, async () => {
-    const at = await open(`compact-resize-${form}`, edit(['"/note" Note', '"/note" modal-on-compact Note']), '/', {flags});
+    // At 700 px the split has no room for two panes, and the page is not a sheet yet.
+    const at = await open(`compact-resize-${form}`, edit(
+      ['"/" Reader:', '"/" split Reader width=320 minWidth=800 empty=Note:'], ['"/note" Note', '"/note" modal-on-compact Note\n    other "/other" Note'],
+    ), '/', {flags, width: 700});
     await at.press('note');
+    await at.settled();
     expect(await at.after(1000)).toBe('0 0 1');
-    for (const [width, reading] of [[500, '1 1 2'], [900, '1 1 3']]) {
+    for (const [width, reading] of [[500, '1 1 2'], [700, '1 1 3']]) {
       await at.page.setViewportSize({width, height: 600});
       await at.settled();
       expect(await at.after(1000)).toBe(reading);
@@ -260,14 +266,19 @@ for (const flags of [[], ['--dev']]) {
     await at.close();
   }, 60000);
 
+  const computed = value => `inset=0 navigationPresentation=(big ? "modal" : "${value}"):\n      text "Note"`;
+  const noteState = ['component Note:\n', 'component Note:\n  state big = false\n'];
   // A sheet leaves the page below it on screen, and a full-screen page covers it.
   for (const [name, change, shown, width, ...more] of [
     ['sheet', ['"/note" Note', '"/note" modal Note'], true],
     ['fullscreen', ['"/note" Note', '"/note" fullscreen Note'], false],
-    ['compact-sheet', ['"/note" Note', '"/note" modal-on-compact Note'], true, 500],
+    ['compact-page', ['"/note" Note', '"/note" modal-on-compact Note'], false, 500],
     ['wide-push', ['"/note" Note', '"/note" modal-on-compact Note'], false, 900],
     ['asked-sheet', ['inset=0:\n      text "Note"', 'inset=0 navigationPresentation="sheet":\n      text "Note"'], true],
     ['asked-fullscreen', ['inset=0:\n      text "Note"', 'inset=0 navigationPresentation="fullscreen":\n      text "Note"'], false],
+    ['computed-none', ['inset=0:\n      text "Note"', computed('none')], false, 900, noteState],
+    ['computed-none-over-modal', ['inset=0:\n      text "Note"', computed('none')], false, 900, noteState, ['"/note" Note', '"/note" modal Note']],
+    ['computed-empty-over-modal', ['inset=0:\n      text "Note"', computed('')], false, 900, noteState, ['"/note" Note', '"/note" modal Note']],
     ['asked-push', ['"/note" Note', '"/note" modal Note'], false, 900,
       ['inset=0:\n      text "Note"', 'inset=0 navigationPresentation="push":\n      text "Note"']],
     ['asked-push-in-split', ['"/" Reader:\n    note "/note" Note', '"/" split Reader empty=Blank:\n    note "/note" modal Note\n    other "/other" Blank'], false, 900,
@@ -281,6 +292,19 @@ for (const flags of [[], ['--dev']]) {
     // The interval goes on where it was. It does not start again as the page opens.
     expect(await at.after(500)).toBe(shown ? '2 2 2' : '1 1 2');
     expect(await at.after(1000)).toBe(shown ? '3 3 3' : '1 1 3');
+    await at.close();
+  }, 60000);
+
+  // An embedded app draws a sheet as a whole page, and a list by the width of its own box.
+  for (const [name, ...change] of [
+    ['sheet', ['"/note" Note', '"/note" modal Note']],
+    ['detail', ['inset=0:\n      text `${seconds}`', 'inset=0 navigationSplit=320:\n      text `${seconds}`']],
+  ]) test(`an embedded page below a ${name} pauses, ${form}`, async () => {
+    const at = await open(`embed-${name}-${form}`, edit(...change), '/', {flags, width: 1000, embed: true});
+    await at.press('note');
+    await at.settled();
+    expect(await at.page.locator('[data-testid=screen]').isVisible()).toBe(false);
+    expect(await at.after(1000)).toBe('0 0 1');
     await at.close();
   }, 60000);
 
@@ -345,6 +369,8 @@ for (const flags of [[], ['--dev']]) {
 
   for (const [name, ...split] of [
     ['a stack'],
+    // Over a page that was never shown, the browser draws a sheet as a whole page.
+    ['a sheet', ['"/note" Note', '"/note" modal Note']],
     // The window has room for both panes, and the box that holds them does not.
     ['a narrow split', ['"/" Reader:', '"/" split Reader empty=Note:'], ['width="100%"', 'width=400']],
   ]) test(`a page that ${name} covers as the app opens waits, ${form}`, async () => {
@@ -361,9 +387,13 @@ for (const flags of [[], ['--dev']]) {
     await at.page.locator('[data-testid=item]').getByText('item 1').waitFor();
     expect(await at.after(1000)).toBe('1 1 3');
     await at.press('note');
-    await at.press('back');
-    await at.page.locator('[data-testid=item]').getByText('item 2').waitFor();
-    expect(items.length).toBe(2);
+    if (name === 'a sheet') {
+      expect(await at.after(1000)).toBe('2 2 4');
+    } else {
+      await at.press('back');
+      await at.page.locator('[data-testid=item]').getByText('item 2').waitFor();
+      expect(items.length).toBe(2);
+    }
     await at.close();
   }, 60000);
 }

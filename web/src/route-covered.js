@@ -3,12 +3,16 @@ function coveredVisits(){
   /*asks{*/const asked=new Map([...r.querySelectorAll('[data-exact-visit][navigationpresentation]')]/*leaving{*/.filter(n=>!isLeaving(n))/*}else{*//*}leaving*/.map(n=>[n.dataset.exactVisit,n.getAttribute('navigationpresentation')]));
   /*}else{*//*}asks*/const kinds=stack.map(([id,name],i)=>{
     /*asks{*/const own=asked.get(String(id));
-    if(own)return own==='push'?0:own==='fullscreen'?own:'sheet';
+    if(own==='fullscreen')return own;
+    if(own==='modal'||own==='sheet')return 'sheet';
+    if(/*split{*/own==='push'/*}else{*/own!==undefined/*}split*/)return 0;
     /*}else{*//*}asks*//*declared{*/const kind=i&&routeRows.find(row=>row.name===name)?.presentation;
-    return kind==='modalOnCompact'?coveredCompact()&&'sheet':kind;/*}else{*/return 0;/*}declared*/
+    /*split{*/return kind==='modalOnCompact'?routeSplitWidth()<600&&'sheet':kind;
+    /*}else{*/return kind==='fullscreen'/*sheets{*/||kind==='sheet'&&sheetShown.has(stack[i-1][0])/*}else{*//*}sheets*/?kind:0;
+    /*}split*//*}else{*/return 0;/*}declared*/
   });
   /*split{*/const {cols}=routeSplitColumns(stack,routeSplitWidth(),routeSplitFold());
-  /*}else{*//*}split*//*beside{*/const beside=routeSplitPane?.isConnected&&(routeSplitPane.dataset.routeWidth||routeSplitMedia.matches)&&routeSplitPane.dataset.exactVisit;
+  /*}else{*//*}split*//*beside{*/const beside=routeSplitPane?.isConnected&&getComputedStyle(routeSplitPane).visibility!=='hidden'&&routeSplitPane.dataset.exactVisit;
   /*}else{*//*}beside*/const pushed=new Set(),hidden=[];
   let full=false;
   for(let i=stack.length;i--;){
@@ -37,6 +41,4 @@ function coverCheck(){
     queueMicrotask(()=>turn(()=>{}));
   }
 }
-/*compact{*/const coveredCompact=()=>/*split{*/routeSplitWidth()<600/*}else{*/coverMedia.matches/*}split*/;
-/*split{*//*}else{*/const coverMedia=matchMedia('(max-width:599px)');coverMedia.addEventListener('change',coverCheck);/*}split*//*}else{*//*}compact*/
 /*beside{*/routeSplitMedia.addEventListener('change',coverCheck);/*}else{*//*}beside*/
