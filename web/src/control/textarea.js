@@ -14,8 +14,13 @@ function writeTextarea(n,value){
   }
   // A new character can span an end of the selection. Put the caret after it.
   if(Intl.Segmenter)for(const p of [a,b]){
-    const c=new Intl.Segmenter().segment(value).containing(p);
-    if(c?.index<p)a=b=c.index+c.segment.length
+    const chars=new Intl.Segmenter().segment(value);
+    let c=chars.containing(p);
+    if(c?.index<p){
+      // The new text can extend the character before the caret and go on after it.
+      if(to>p&&c.index+c.segment.length>i)c=chars.containing(to-1);
+      a=b=c.index+c.segment.length
+    }
   }
 /*atoms{*/  if(n._styled)return n._styled.rewrite(value,a,b);
 /*}else{*//*}atoms*/  n.setRangeText(value.slice(i,to),i,end);
