@@ -2,7 +2,7 @@ import CoreText
 import Foundation
 
 /// The height that every line of `text` has. Where its lines can differ, `text` takes its strut and
-/// `workerLineBox` gives the height of each. An editor's lines all have the height of its font.
+/// `workerLineBox` gives the height of each. A single-line input keeps the height of its font.
 func workerNormalLine(
   _: WorkerCoreTextMeasurer, _ text: inout CFAttributedString, _ strut: CTFont, field: Bool
 ) -> CGFloat? {

@@ -29,6 +29,9 @@ class GrowingTextArea: SceneTextArea {
         return Line(
           font: font, height: height, spacing: CGFloat(r.spacing), alignment: textAlignment)
       }
+      let normal = row.map { $0.line_height_set == 0 || fixedLine(CGFloat($0.line_height)) == nil }
+      editorFallback(
+        textLayoutManager, hints?.content_sizing == 1 && normal == true && next?.height != nil)
       if line != next {
         line = next
         applyEditorLineMetrics(self, font, next?.height, next?.spacing ?? 0)

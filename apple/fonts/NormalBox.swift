@@ -10,7 +10,7 @@ import CoreText
 /// paragraphs that take the height of each line from its fonts.
 let lineStrut = NSAttributedString.Key("ExactLineStrut")
 
-/// Holds the font of an editor, which alone gives the height of each line.
+/// A single-line input takes its height from this font.
 private let editorStrut = NSAttributedString.Key("ExactEditorStrut")
 
 /// The room above and below the baseline that a line needs for `fonts` without a `line-height`:
@@ -37,7 +37,7 @@ func normalBox(_ font: CTFont) -> (above: CGFloat, below: CGFloat)? {
 }
 
 /// The fonts that draw `line`, also those that stand in for a missing glyph, and its strut.
-private func lineFonts(_ line: CTLine) -> (fonts: [CTFont], strut: Bool) {
+func lineFonts(_ line: CTLine) -> (fonts: [CTFont], strut: Bool) {
   var (fonts, strut) = ([CTFont](), false)
   for run in CTLineGetGlyphRuns(line) as! [CTRun] {
     let style = CTRunGetAttributes(run) as NSDictionary
@@ -79,7 +79,7 @@ func normalLineHeight(_ text: NSAttributedString, _ strut: CTFont) -> CGFloat? {
 }
 
 /// Give a paragraph with CSS line boxes its strut. An atom keeps the platform’s lines.
-/// The lines of an editor, a `field`, all have the height of its own font.
+/// A single-line input keeps the height of its own font.
 func strutted(_ text: NSAttributedString, _ strut: CTFont, field: Bool = false)
   -> NSAttributedString
 {

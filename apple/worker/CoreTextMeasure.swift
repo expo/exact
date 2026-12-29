@@ -201,12 +201,7 @@ final class WorkerCoreTextMeasurer {
     let nowrap = paragraph.whitespace == Self.whiteSpaceNoWrap
     let preserveNoWrap = paragraph.whitespace == Self.whiteSpacePre
     let clamp = nowrap ? 1 : Int(paragraph.clamp)
-    #if os(macOS)
-      let oneLine = nowrap
-    #else
-      // One line that ends in an ellipsis takes the height of all its text, as in its label.
-      let oneLine = nowrap || (clamp == 1 && paragraph.overflow != 0)
-    #endif
+    let oneLine = nowrap
     // A definite zero is unbounded. An offer that stays zero asks for the narrowest width, and
     // labels cache under the offer, so that answer keeps an entry of its own.
     let unbounded = offer == 0 && (offer.sign == .plus || nowrap || preserveNoWrap)
@@ -243,7 +238,7 @@ final class WorkerCoreTextMeasurer {
             clamp: oneLine ? .max : UInt32(clamp), spacing: run.style.spacing.bitPattern,
             whitespace: paragraph.whitespace,
             alignment: paragraph.alignment, direction: paragraph.direction,
-            wrap: offer == 0 ? paragraph.wrap : 0, field: paragraph.field != 0)
+            wrap: offer == 0 ? paragraph.wrap : 0, field: paragraph.field == 1)
           if short, let entry = labels[key], let advance = entry.advance, entry.matches(normalized)
           {
             let offer = entry.host ? labelOffer : offer
@@ -273,7 +268,7 @@ final class WorkerCoreTextMeasurer {
         let ctFont = resolveFont(run.style)
         var content = inLanguage(attributed(text, ctFont, run.style.spacing), run, bytes)
         let fixedLH =
-          fixedLH ?? workerNormalLine(self, &content, ctFont, field: paragraph.field != 0)
+          fixedLH ?? workerNormalLine(self, &content, ctFont, field: paragraph.field == 1)
         let label = workerParagraph(self, content, paragraph.whitespace)
         let width = fittingWidth(offer, label, paragraph.wrap, &breaks)
         let labelWidth = offer == 0 ? width : labelOffer
@@ -534,13 +529,13 @@ func measureWorkerCoreText(
 @inline(__always) private func workerFieldBorder<T: AnyObject>(
   _: T, _ metrics: ExactSceneMetrics, _: ExactSceneMeasureParagraph
 ) -> ExactSceneMetrics { metrics }
+@inline(__always) private func workerLabelText<T: AnyObject>(_: T, _: String, _: UInt32) -> String?
+{ nil }
 @inline(__always) private func workerVertical<T>(
   _: T, _: UnsafeBufferPointer<ExactSceneMeasureRun>, _: ExactSceneMeasureParagraph,
   _: UnsafeBufferPointer<UInt8>, _: Float
 ) -> ExactSceneMetrics? { nil }
 
-@inline(__always) private func workerLabelText<T: AnyObject>(_: T, _: String, _: UInt32) -> String?
-{ nil }
 @inline(__always) private func trimWorkerMetrics<P>(
   _: P, _ metrics: ExactSceneMetrics, _: @autoclosure () -> CTFont
 ) -> ExactSceneMetrics { metrics }

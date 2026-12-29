@@ -130,7 +130,7 @@ func measureStyledTextMac(
           as CFDictionary
       let content = CFAttributedStringCreate(nil, text as CFString, attrs)! as NSAttributedString
       let label = strutted(
-        inLanguage(content, run, arena), font as CTFont, field: p.field != 0)
+        inLanguage(content, run, arena), font as CTFont, field: p.field == 1)
       if let metrics = verticalMetrics(p, label, runFont(p.strut), lineHeight, offer) {
         out.pointee = metrics
         return

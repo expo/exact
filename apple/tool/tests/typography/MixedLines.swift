@@ -40,6 +40,10 @@ extension MultilineLineHeightMain {
       (
         "a hidden larger word", [word("H\nH\nH "), word("H", 8, 64)], 2, [[normal], [normal]]
       ),
+      (
+        "a larger word that wraps past one line", [word("H H H H "), word("H", 8, 64)], 1,
+        [[normal]]
+      ),
       ("a larger word below the only line", [word("H\n"), word("H", 8, 64)], 1, [[normal]]),
       (
         "a larger word that wraps to the hidden line", [word("H H H H "), word("H", 8, 64)], 2,
@@ -107,9 +111,9 @@ extension MultilineLineHeightMain {
         }
       }
     }
-    // One line with an ellipsis takes the height of all its text, as text that never wraps does.
+    // Only nowrap counts words that would wrap beyond the first line.
     let long = "H H H H H H H H H "
-    for (runs, box) in [
+    for (runs, full) in [
       ([word(long + "🧩")], box([normal, face])),
       ([word(long), word("H", 8, 64)], box([normal, large])),
     ] {
@@ -122,6 +126,7 @@ extension MultilineLineHeightMain {
           whitespace.rawValue, UInt32(clamp), overflow.rawValue
         )
         for worker in [false, true] {
+          let box = clamp == 1 ? box([normal]) : full
           let m = gapMeasure(runs, p, worker: worker, width: 200)
           check(
             m.height == Float(box.above + box.below) && m.baseline == Float(box.above),
@@ -254,7 +259,7 @@ extension MultilineLineHeightMain {
         let line = Float(sides.above + sides.below)
         check(
           off.height == on.height && off.baseline == on.baseline
-            && (on.height == Float(lines) * line) == (field != 0),
+            && (on.height == Float(lines) * line) == (field == 1),
           "field \(field) of \(text.debugDescription) measured \(on), off-main \(off)")
       }
     }
@@ -286,10 +291,22 @@ extension MultilineLineHeightMain {
       }
       let (area, own) = (editor(normalLineHeight(font)), editor(nil))
       let emoji = editor(normalLineHeight(font), "H\n🧩H\nH")
+      editorFallback(emoji.textLayoutManager, true)
+      let middle = box([font, UIFont(name: "AppleColorEmoji", size: CGFloat(size))!])
       let whole = emoji.sizeThatFits(CGSize(width: 200, height: CGFloat.greatestFiniteMagnitude))
       check(
-        abs(whole.height - 3 * line) < 0.01,
+        abs(whole.height - 2 * line - middle.above - middle.below) < 0.01,
         "text area of \(size) with an emoji drew \(whole.height)")
+      let offer = CGSize(width: 200, height: CGFloat.greatestFiniteMagnitude)
+      emoji.text = "H\nH\nH"
+      applyEditorLineMetrics(emoji, font, line, 0)
+      check(emoji.sizeThatFits(offer).height == 3 * line, "text area kept a removed emoji")
+      emoji.selectedRange = NSRange(location: 2, length: 0)
+      emoji.insertText("🧩")
+      check(emoji.sizeThatFits(offer).height == whole.height, "text area missed a typed emoji")
+      editorFallback(emoji.textLayoutManager, false)
+      applyEditorLineMetrics(emoji, font, line, 0)
+      check(emoji.sizeThatFits(offer).height == 3 * line, "text area lost its authored height")
       let fit = area.sizeThatFits(CGSize(width: 200, height: CGFloat.greatestFiniteMagnitude))
       check(abs(fit.height - 3 * line) < 0.01, "text area of \(size) drew \(fit.height)")
       for n in 0..<3 {
