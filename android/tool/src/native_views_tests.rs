@@ -684,6 +684,9 @@ fn passkeys_signal_through_generated_calls() {
     run_generated_calls("passkeys", "details", "exact.android.DetailsTestKt");
 }
 
+#[path = "native_views/sign_in_tests.rs"]
+mod sign_in;
+
 #[path = "native_views/language_model_tests.rs"]
 mod language_model;
 

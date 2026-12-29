@@ -1640,6 +1640,7 @@ dependencies = [
  "exact-pkg-notifications",
  "exact-pkg-passkeys",
  "exact-pkg-photos",
+ "exact-pkg-sign-in",
  "exact-plan",
  "exact-plan-analysis",
  "exact-schema",
