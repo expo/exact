@@ -290,15 +290,15 @@ final class SessionView: SessionViewBase {
     draggingUpdated(sender)
   }
   override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
-    if let accepted = localLinkDrop(sender, commit: false) { return accepted ? .copy : [] }
-    return validateAppDrag(self, sender)
+    localLinkDrop(sender, commit: false) ?? validateAppDrag(self, sender)
   }
   override func draggingExited(_ sender: NSDraggingInfo?) {
     exitLocalDrag(sender)
     super.draggingExited(sender)
   }
   override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
-    localLinkDrop(sender, commit: true) ?? performAppDrop(self, sender)
+    if let operation = localLinkDrop(sender, commit: true) { return !operation.isEmpty }
+    return performAppDrop(self, sender)
   }
 
   override func performKeyEquivalent(with event: NSEvent) -> Bool {

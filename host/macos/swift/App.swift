@@ -65,7 +65,7 @@ private func refuseMacFlags() {
     "probe", "probe-wait-ms", "snapshot-png", "script", "exit-after-probe", "settings-dir",
   ].map { "--exact-" + $0 }
   let known =
-    reporting
+    reporting + macScrollerFlags
     + ["background", "appearance", "control-socket", "fixtures", "origin-dir"]
     .map { "--exact-" + $0 }
   let args = CommandLine.arguments

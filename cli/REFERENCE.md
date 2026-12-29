@@ -102,7 +102,7 @@ Run `exact --static-web build APP --out DIRECTORY` to publish a site. See the [w
 | `contract migrate <file.contract>` | Rewrites the Exact 2 spellings in one file in place. See [Migrate from Exact 2](../docs/site/pages/migrate.md#update-contract-files). |
 | `contract forma check <app>` | Checks the app's design tokens. See [Forma's commands](../docs/site/pages/forma.md#commands). |
 | `contract types <file.contract> [-o app.d.ts]` | Writes the TypeScript types of the file's data shapes. |
-| `contract rust <file.contract> [-o shapes.rs]` | Writes the Rust structs of the file's data shapes. |
+| `contract rust <file.contract> [-o shapes.rs] [--sources]` | Writes the Rust structs of the file's data shapes. `--sources` adds a `Sources` trait with a method for each data source of the app, and `dispatch_source`, which calls them. The crate that includes that output depends on `exact-plan`. |
 | `contract symbols <file.contract>` | Prints each definition and reference in the file and its imports, with its file, line and column, as JSON. |
 | `contract sources <file.contract>` | Lists the files the compiler reads, as JSON. |
 | `contract why <file.contract> <name>` | Prints what a state, derive or other name reads, what reads it and which actions write it, as JSON. |
@@ -1313,8 +1313,8 @@ Linux process
 Mac desktop-accessibility, shortcut-holds, system-audio
 Mac/Windows desktop-window, window-capture
 Apple/Android storage
-Android/web microphone
-iOS/Android/web audio, midi
+Apple/Android/web audio, microphone
+iOS/Android/web midi
 Apple/web gamepad, reading-text
 Apple/Android/web speech-synthesis
 `inspect HOST` lists members and grants.

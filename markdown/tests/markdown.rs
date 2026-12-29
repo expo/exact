@@ -34,6 +34,27 @@ mod titles;
 use commands::run;
 
 #[test]
+fn block_markers_stay_as_dimmed_source_while_inline_markers_hide() {
+    let source = "# 🌊\n\n> > **a**\n> > b\n\n- [ ] c\n\n```\nd\n```";
+    let shown = |reveal| {
+        let styled = style_with_block_markers(source, reveal);
+        let texts = |ranges: Vec<Range>| -> Vec<String> {
+            ranges.iter().map(|r| utf16(source, *r)).collect()
+        };
+        let dim = styled.spans.iter().filter(|s| s.style & MARKER != 0);
+        let dim = texts(dim.map(|s| s.range).collect());
+        (dim, texts(styled.hidden))
+    };
+    let (dim, hidden) = shown(None);
+    assert_eq!(dim, ["# ", "> > ", "> > ", "- ", "```", "```"]);
+    assert_eq!(hidden, ["**", "**"]);
+    let bold = source.encode_utf16().position(|c| c == u16::from(b'a'));
+    let (dim, hidden) = shown(bold.map(|at| Range::caret(at as u32)));
+    assert_eq!(dim.concat(), "# > > ****> > - ``````");
+    assert!(hidden.is_empty());
+}
+
+#[test]
 fn reading_hides_every_marker() {
     let source =
         "# Title\n\nSome **bold**, *italic*, `code`, ~~gone~~ and [a link](https://example.com).";

@@ -618,10 +618,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
         .native
         .filter(|t| host == AdmissionHost::Portable && t.desktop_audio);
     #[cfg(not(exact_core_product))]
-    let keeps_no_drags = matches!(
-        host,
-        UIKit | AppKit | AndroidCanvas | AdmissionHost::AndroidHybrid
-    );
+    let keeps_no_drags = matches!(host, AndroidCanvas | AdmissionHost::AndroidHybrid);
     let has_drag_start = lookup("handlers.event.scrolldragstart").is_some();
     let has_drag_end = lookup("handlers.event.scrolldragend").is_some();
     let has_refresh = lookup("handlers.event.refresh").is_some();

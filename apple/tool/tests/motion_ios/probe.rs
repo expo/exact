@@ -1334,6 +1334,10 @@ MainActor.assumeIsolated {{ runProbe() }}
                 .join("apple/motion/DragTimeline.swift")
                 .to_str()
                 .unwrap(),
+            concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../controls/LinkFeedbackControl.swift"
+            ),
             motion_host.to_str().unwrap(),
             shadow_exit.to_str().unwrap(),
             shadows.to_str().unwrap(),

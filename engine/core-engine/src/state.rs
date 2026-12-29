@@ -43,6 +43,9 @@ pub(super) use host_commands::PendingHostCommand;
 /// Viewport constraints, split geometry, window identity, and outbound window/surface queues.
 #[derive(Default)]
 pub(super) struct WindowState {
+    // A release can be refused on the worker after the host queued it.
+    #[cfg(all(exact_native, any(test, exact_drag_results)))]
+    pub(super) drops: transfer::Deliveries,
     pub(super) viewport: Constraints,
     #[cfg(feature = "display-list-seek")]
     pub(super) display_list_seek: bool,
@@ -219,7 +222,10 @@ pub(super) struct KeptStore {
 /// Host measurement, layout driver hooks, style column, and host-supplied facts.
 pub(super) struct HostConfig {
     pub(super) facts: Option<Box<exact_core_plan::host_facts::HostFacts>>,
-    pub(super) measure: MeasurePoints,
+    #[cfg(not(all(target_os = "ios", exact_button_subtitles)))]
+    measure: MeasurePoints,
+    #[cfg(all(target_os = "ios", exact_button_subtitles))]
+    pub(super) measure: Box<SubtitleMeasure>,
     #[cfg(exact_host_appkit)]
     pub(super) text_scale: alloc::rc::Rc<core::cell::Cell<f32>>,
     /// The display's pixels to a point.
@@ -247,11 +253,24 @@ pub(super) struct HostConfig {
     pub(super) border_grid: Option<exact_core::style_ir::BorderGrid>,
 }
 
+#[cfg(all(target_os = "ios", exact_button_subtitles))]
+#[derive(Clone)]
+pub(super) struct SubtitleMeasure {
+    text: MeasurePoints,
+    pub(super) scales: bool,
+}
+
 impl HostConfig {
     pub(super) fn new(measure: MeasurePoints, column: usize) -> Self {
         Self {
             facts: None,
+            #[cfg(not(all(target_os = "ios", exact_button_subtitles)))]
             measure,
+            #[cfg(all(target_os = "ios", exact_button_subtitles))]
+            measure: Box::new(SubtitleMeasure {
+                text: measure,
+                scales: false,
+            }),
             #[cfg(exact_host_appkit)]
             text_scale: alloc::rc::Rc::new(core::cell::Cell::new(1.)),
             #[cfg(all(
@@ -278,13 +297,22 @@ impl HostConfig {
         }
     }
 
+    fn text_measure(&self) -> MeasurePoints {
+        #[cfg(all(target_os = "ios", exact_button_subtitles))]
+        return self.measure.text.clone();
+        #[cfg(not(all(target_os = "ios", exact_button_subtitles)))]
+        self.measure.clone()
+    }
+
     #[cfg(not(exact_core_no_std))]
     pub(super) fn sibling(&self) -> Self {
-        let host = Self::new(self.measure.clone(), self.column);
+        let host = Self::new(self.text_measure(), self.column);
         #[cfg(exact_host_appkit)]
         host.text_scale.set(self.text_scale.get());
         Self {
             facts: self.facts.clone(),
+            #[cfg(all(target_os = "ios", exact_button_subtitles))]
+            measure: self.measure.clone(),
             #[cfg(all(
                 target_vendor = "apple",
                 not(any(exact_host_appkit, exact_no_system_spacing))
@@ -315,7 +343,7 @@ impl HostConfig {
         }
         #[cfg(not(exact_host_appkit))]
         {
-            inputs.measure = Some(self.measure.clone());
+            inputs.measure = Some(self.text_measure());
         }
         #[cfg(exact_host_appkit)]
         {
@@ -333,6 +361,10 @@ impl HostConfig {
                 metrics[0] = ceil(metrics[0] * factor) / factor;
                 metrics
             }));
+        }
+        #[cfg(all(target_os = "ios", exact_button_subtitles))]
+        {
+            inputs.scales_small_subtitles = self.measure.scales;
         }
         inputs.body = window.body;
         inputs.viewport_points = window.points;
