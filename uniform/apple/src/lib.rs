@@ -148,8 +148,13 @@ pub unsafe extern "C" fn exact_uniform_carry(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn exact_uniform_part(view: *mut c_void, top: u32, layer: *mut c_void) {
-    unsafe { held(view).part(top, given(layer)) };
+pub unsafe extern "C" fn exact_uniform_part(
+    view: *mut c_void,
+    top: u32,
+    layer: *mut c_void,
+    moves: bool,
+) {
+    unsafe { held(view).part(top, given(layer), moves) };
 }
 
 #[unsafe(no_mangle)]
@@ -193,6 +198,11 @@ pub unsafe extern "C" fn exact_uniform_tidy(view: *mut c_void) -> bool {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn exact_uniform_hide(view: *mut c_void) {
     unsafe { held(view) }.hide()
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn exact_uniform_draw(view: *mut c_void) {
+    unsafe { held(view) }.draw()
 }
 
 #[unsafe(no_mangle)]

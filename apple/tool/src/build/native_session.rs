@@ -8,7 +8,7 @@
 //!
 //! Declare the presenters that you link. The emitter refuses a plan that needs one you
 //! did not declare, as well as `format` and route animations. Your host must exclude
-//! selects, sliders, switches, pickers, video and element animations. It also observes
+//! selects, sliders, switches, checkboxes, pickers, video and element animations. It also observes
 //! wall-clock changes if a plan reads the time and checks the final link.
 //!
 //! Compile the presenters with [Bindings::required_sources] and
@@ -218,6 +218,11 @@ impl Host {
             &mut sources,
             &own,
         )?;
+        if need.checkbox {
+            return Err(Failure::check(
+                "Use the standalone UIKit app builder for an input of type `checkbox`. The embedded host has no checkbox presenter.",
+            ));
+        }
         need.select_gestures(plan, &own, None);
         need.gesture_commits = plan
             .nodes
@@ -408,7 +413,7 @@ impl Host {
         hooks.tap_positions = plan.uses_tap_positions();
         // An embedded host can receive its first swipe after the seed plan.
         hooks.gesture_cues = hooks.gestures;
-        hooks.swipe_haptics = hooks.gestures;
+        hooks.changes_swipes = hooks.gestures;
         hooks.percent_knees = exact_core_plan::presentation::percent_knees(plan);
         hooks.destructive_button = exact_core_link::plan_uses_destructive_button(plan);
         hooks.field_length = selection::field_length(plan);
@@ -424,11 +429,12 @@ impl Host {
         hooks.image_fade = exact_core_plan::image_fade(plan);
         let scroll_clip = exact_core_plan::scroll_clip_margin(plan);
         hooks.inset_clip = exact_core_plan::inset::inset_clip(plan);
-        hooks.accessibility_actions = exact_core_plan::accessibility_actions(plan);
+        hooks.select_system_actions(plan, false);
         hooks.text_size_limit = exact_core_plan::text_size_limit(plan);
         hooks.text_line_ink = exact_core_plan::decoration_ink(plan);
         hooks.symbol_variants = selection::symbol_variants(plan);
         hooks.symbol_value = hooks.images && selection::symbol_value(plan);
+        hooks.symbol_scale = hooks.images && selection::symbol_scale(plan);
         hooks.symbol_replace = hooks.images && selection::symbol_replace(plan);
         hooks.owner.scroll_geometry = selection::geometry_scroll(plan);
         hooks.owner.scroll_phase = exact_core_plan::geometry_scroll_phase(plan);

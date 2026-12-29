@@ -115,6 +115,18 @@ impl<S: Shader> Canvas<S> {
         }
     }
     fn take(&mut self, name: &str, args: &Args) -> Result<(), &'static str> {
+        // The Apple host appends this after playbackRate. The link can skip bindings,
+        // so each one carries all the time earned up to the latest rate change.
+        if name == "$clock" {
+            let Ok(&[at, time, rate]) = args.list(name) else {
+                return Err("the display timestamp, elapsed time and rate");
+            };
+            self.timeline.last =
+                Some(Duration::try_from_secs_f64(at).map_err(|_| "a display timestamp")?);
+            self.timeline.time = time;
+            self.rate = rate;
+            return Ok(());
+        }
         let number = args.number(name).ok();
         let hold = |holds: fn(f64) -> bool, expected| number.filter(|n| holds(*n)).ok_or(expected);
         match name {
@@ -191,6 +203,7 @@ fn put(bytes: &mut [u8], at: usize, value: impl IntoIterator<Item = [u8; 4]>) {
 }
 
 impl<S: Shader> Surface for Canvas<S> {
+    const DISPLAY_CLOCK: bool = cfg!(target_vendor = "apple");
     const ARGS: &'static [Arg] = S::ARGS;
     const PIPELINES: &'static [Pipeline] = S::PIPELINES;
 

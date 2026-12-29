@@ -35,10 +35,12 @@ pub enum SourceTarget {
     Web = 1,
     Macos = 2,
     Ios = 4,
+    Android = 8,
 }
 
 pub struct InputWatch {
     root: PathBuf,
+    data_dir: Option<PathBuf>,
     app_dirs: Option<Vec<(u64, u64)>>,
     surface_path: PathBuf,
     /// Each path stays until the last target that reads it retires it.
@@ -91,9 +93,10 @@ impl Snapshot {
         root: &Path,
         surface: &Path,
         imports: impl Iterator<Item = &'a PathBuf>,
+        data_dir: Option<&Path>,
     ) {
         self.files.clear();
-        walk(root, &mut self.files);
+        walk(root, &mut self.files, data_dir);
         // The walk follows no links, but `modules/<slug>` can be one to a shared module.
         for entry in fs::read_dir(root.join("modules"))
             .into_iter()
@@ -103,7 +106,7 @@ impl Snapshot {
             let (path, name) = (entry.path(), entry.file_name());
             let linked = || linked::module(root, name.to_str()?, None).ok();
             if path.is_symlink() && linked().is_some_and(|dir| dir.is_dir()) {
-                walk(&path, &mut self.files);
+                walk(&path, &mut self.files, data_dir);
             }
         }
         // Every build writes to stderr. To watch a file that receives it would build without end.
@@ -123,16 +126,22 @@ impl Snapshot {
 
 impl InputWatch {
     pub fn new(app: &Path) -> Self {
+        Self::excluding(app, None)
+    }
+
+    /// Skip the provider's data in the directory walk. Explicit imports stay watched.
+    pub fn excluding(app: &Path, data_dir: Option<&Path>) -> Self {
         let root = app.canonicalize().unwrap_or_else(|_| app.to_owned());
         let surface_path = root.join(contract::SURFACE_ARGUMENTS_FILE);
         let captured = SystemTime::now();
         let mut seen = Snapshot::default();
-        seen.capture_into(&root, &surface_path, std::iter::empty());
+        seen.capture_into(&root, &surface_path, std::iter::empty(), data_dir);
         let mut watch = Self {
             seen,
             scratch: Snapshot::default(),
             app_dirs: directory_ids(&root),
             root,
+            data_dir: data_dir.map(Path::to_owned),
             surface_path,
             readers: BTreeMap::new(),
             ts_imports: None,
@@ -232,7 +241,7 @@ impl InputWatch {
 
     /// Watch what `exact dev` builds for `host`. The web build reports the files that it read.
     pub fn opens(&mut self, host: Option<&str>) {
-        if matches!(host, Some("macos" | "ios")) {
+        if matches!(host, Some("macos" | "ios" | "android")) {
             self.watch_typescript();
             self.remember();
         }
@@ -346,8 +355,12 @@ impl InputWatch {
     pub fn rebuild(&mut self, mut manual: bool, mut build: impl FnMut(&mut Self)) {
         loop {
             self.captured = SystemTime::now();
-            self.scratch
-                .capture_into(&self.root, &self.surface_path, self.readers.keys());
+            self.scratch.capture_into(
+                &self.root,
+                &self.surface_path,
+                self.readers.keys(),
+                self.data_dir.as_deref(),
+            );
             if !manual
                 && self.scratch == self.seen
                 && self
@@ -478,7 +491,7 @@ fn changed(_meta: &fs::Metadata) -> Option<SystemTime> {
     None
 }
 
-fn walk(dir: &Path, entries: &mut Vec<(PathBuf, Stamp)>) {
+fn walk(dir: &Path, entries: &mut Vec<(PathBuf, Stamp)>, data_dir: Option<&Path>) {
     let Ok(read) = fs::read_dir(dir) else { return };
     for entry in read.flatten() {
         let name = entry.file_name();
@@ -493,7 +506,9 @@ fn walk(dir: &Path, entries: &mut Vec<(PathBuf, Stamp)>) {
         let Ok(meta) = entry.metadata() else { continue };
         let path = entry.path();
         if meta.is_dir() {
-            walk(&path, entries);
+            if data_dir != Some(path.as_path()) {
+                walk(&path, entries, data_dir);
+            }
         } else if meta.is_file() {
             let s = stamp(&path, meta, false);
             entries.push((path, s));

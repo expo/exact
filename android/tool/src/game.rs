@@ -404,6 +404,7 @@ pub(crate) fn verify_game(bytes: &[u8], tools: &impl Tools) -> Result<GameSizes>
     let (sizes, library, shaders) = measure(bytes)?;
     let (badge, tree) = tools.inspect()?;
     launchable(&badge, PACKAGE, MIN_SDK, GAME_TARGET_SDK, Some(ACTIVITY))?;
+    crate::verify::debuggable(&badge, false)?;
     if let Some(line) = badge
         .lines()
         .find(|line| line.starts_with("uses-permission"))

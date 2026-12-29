@@ -76,10 +76,7 @@ fn same(a: &Attr, b: &Attr) -> bool {
 /// The strings that `value` can be, as far as the source gives them.
 fn strings(value: &Expr, out: &mut Vec<Expr>) {
     for result in crate::components_frames::style_results(value) {
-        match result {
-            Expr::Typed(inner, ..) => strings(inner, out),
-            _ => out.extend(constant_string(result)),
-        }
+        out.extend(constant_string(result));
     }
 }
 
