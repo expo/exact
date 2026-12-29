@@ -109,6 +109,21 @@ fn cache_leaves_distinguish_signed_zero_and_retain_nan() {
 }
 
 #[test]
+fn a_replacement_list_is_compared_by_content_only_once() {
+    let plain = runtime(false, false, false);
+    let equality = crate::bindings::EQUALITY;
+    assert!(execute(&format!(
+        r#"{equality}{plain}
+let reads=0, calls=0;
+const read=list=>derived(0,'',[list],()=>{{calls++;return list}});
+const first=read([1]), copy=[1];
+Object.defineProperty(copy,0,{{get(){{reads++;return 1;}}}});
+if(read(copy)!==first||read(copy)!==first||reads!==1||calls!==1)process.exit(1);
+if(read([2])[0]!==2||calls!==2)process.exit(2);"#
+    )));
+}
+
+#[test]
 fn a_refused_dependency_leaves_its_caller_uncached() {
     let compiled = contract::compile(
         r#"component App:

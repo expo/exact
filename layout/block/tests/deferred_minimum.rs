@@ -573,6 +573,117 @@ fn a_text_that_fits_the_least_width_of_its_box_is_not_asked_for_its_minimum() {
     }
 }
 
+/// `width: max-content` is as wide as the text on one line (CSS Sizing 3 §3.2). A limit narrows it
+/// as it does a length.
+#[test]
+fn a_text_as_wide_as_its_one_line_is_not_asked_for_its_minimum() {
+    let asked = |position, width, limit: fn(&mut BoxStyle)| {
+        let mut style = text();
+        (style.position, style.size[0]) = (position, LengthValue::Keyword(width));
+        limit(&mut style);
+        let (mut counts, mut widths) = (vec![], vec![]);
+        for (display, direction) in [
+            (Display::Block, FlexDirection::Row),
+            (Display::Flex, FlexDirection::Row),
+            (Display::Flex, FlexDirection::Column),
+            (Display::Grid, FlexDirection::Row),
+        ] {
+            let mut around = row(Some(70));
+            (around.display, around.flex_direction) = (display, direction);
+            around.position = Position::Relative;
+            let root = Node::Box(around, vec![Node::Text(style.clone(), 150)]);
+            counts.push(minimums_asked(&root, 400));
+            widths.push(lay_out_tree(FAST, &root, 400, true).0[0][2]);
+        }
+        (counts, widths)
+    };
+    let absolute = Position::Absolute;
+    let widest = SizeKeyword::MaxContent;
+    type Case = (
+        Position,
+        SizeKeyword,
+        fn(&mut BoxStyle),
+        [usize; 4],
+        [i32; 4],
+    );
+    let cases: [Case; 8] = [
+        (absolute, widest, |_| (), [0; 4], [150; 4]),
+        (
+            absolute,
+            widest,
+            |s| s.max_size[0] = LengthValue::Px(40.),
+            [0; 4],
+            [40; 4],
+        ),
+        (
+            absolute,
+            widest,
+            |s| s.min_size[0] = LengthValue::Px(200.),
+            [0; 4],
+            [200; 4],
+        ),
+        (
+            absolute,
+            widest,
+            |s| s.padding = [LengthValue::Px(5.); 4],
+            [0; 4],
+            [160; 4],
+        ),
+        // An item of a row or of an `auto` column can be narrower (CSS Flexbox 1 §4.5, CSS Grid 2
+        // §6.6).
+        (
+            Position::Static,
+            widest,
+            |_| (),
+            [0, 1, 0, 1],
+            [150, 70, 150, 150],
+        ),
+        (absolute, SizeKeyword::MinContent, |_| (), [1; 4], [30; 4]),
+        (absolute, SizeKeyword::FitContent, |_| (), [1; 4], [70; 4]),
+        (
+            absolute,
+            widest,
+            |s| s.max_size[0] = LengthValue::Keyword(SizeKeyword::MinContent),
+            [1; 4],
+            [30; 4],
+        ),
+    ];
+    for (position, width, limit, counts, widths) in cases {
+        assert_eq!(
+            asked(position, width, limit),
+            (counts.to_vec(), widths.map(px).to_vec()),
+            "{position:?} {width:?}"
+        );
+    }
+}
+
+/// A `max-content` column is as wide as its items on one line, which is over every minimum
+/// (CSS Grid 2 §12.5).
+#[test]
+fn a_max_content_column_asks_no_minimum() {
+    use GridTrackSize::{Fr, MaxContent, MinContent};
+    let free = || GridTrackSize::MinMax(Box::new((MaxContent, Fr(1.))));
+    let to = |min, max| GridTrackSize::MinMax(Box::new((min, max)));
+    for (first, count) in [
+        (MaxContent, 0),
+        (free(), 0),
+        (to(MaxContent, GridTrackSize::Auto), 0),
+        (to(MinContent, MaxContent), 2),
+        (MinContent, 2),
+    ] {
+        let grid = columns(vec![first, length(50.)], Some(400), &[60, 40, 150, 40]);
+        assert_eq!(minimums_asked(&grid, 400), count);
+    }
+    // Over two columns an item's minimum can go to one of them alone.
+    let mut grid = columns(vec![MaxContent, MaxContent], Some(400), &[150]);
+    let Node::Box(_, items) = &mut grid else {
+        unreachable!()
+    };
+    let (Node::Box(style, _) | Node::Text(style, _)) = &mut items[0];
+    style.grid_item.placement[0] = [GridLine::Auto, GridLine::Span(2)];
+    assert_eq!(minimums_asked(&grid, 400), 1);
+}
+
 /// Only the first row of a grid that does not fit is asked a second time, and none where one
 /// column takes the room.
 #[test]

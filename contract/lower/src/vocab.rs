@@ -176,6 +176,12 @@ pub struct CompileAttr {
 /// Attributes that affect expansion or the compiler's default sheet.
 pub const COMPILE_ATTRS: &[CompileAttr] = &[
     CompileAttr {
+        name: "fetch",
+        accepts: "an async operation from a local package with its last argument omitted, as in fetch=illustration(book)",
+        only: r#"an `iframe` with sandbox="" on macOS"#,
+        note: "The reader supplies the image path. Answer with { type: string, body: bytes }.",
+    },
+    CompileAttr {
         name: crate::menu_rows::INDICATOR,
         accepts: r#""automatic", "visible" or "hidden", optionally chosen by a boolean name or its negation"#,
         only: r#"a native page button opening a role="menu" popover on iOS or macOS"#,

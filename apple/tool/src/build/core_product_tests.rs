@@ -813,9 +813,11 @@ fn bar_menu_reader_only_enters_selected_products() {
         own.config.header_default = enabled;
         own.config.bar_axis = enabled;
         own.config.bar_priority = enabled;
+        own.config.bar_groups = enabled;
         own.config.bar_placement = enabled;
         own.config.back_display = enabled;
         own.config.uikit.leading_titles = !enabled;
+        own.config.uikit.title_editor = enabled;
         own.config.title_segments = enabled;
         own.config.uikit.sheet_stops = enabled;
         own.config.uikit.shared_elements = enabled;
@@ -825,10 +827,12 @@ fn bar_menu_reader_only_enters_selected_products() {
         assert_eq!(selected("exact_header_default"), enabled);
         assert_eq!(selected("exact_bar_axis"), enabled);
         assert_eq!(selected("exact_bar_priority"), enabled);
+        assert_eq!(selected("exact_bar_groups"), enabled);
         assert_eq!(selected("exact_bar_placement"), enabled);
         assert_eq!(selected("exact_back_display"), enabled);
         assert_eq!(selected("exact_bar_menus"), enabled);
         assert_eq!(selected("exact_leading_titles"), !enabled);
+        assert_eq!(selected("exact_title_editor"), enabled);
         assert_eq!(selected("exact_title_segments"), enabled);
         assert_eq!(selected("exact_sheet_stops"), enabled);
         assert_eq!(selected("exact_shared_elements"), enabled);

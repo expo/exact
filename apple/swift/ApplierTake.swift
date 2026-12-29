@@ -50,6 +50,11 @@ extension SessionView {
   private func applyFieldCommands<T>(_ session: T, _ ack: ExactSceneAcknowledgement?) -> Bool {
     false
   }
+  @inline(__always) private func finishFieldCommands<T>(
+    _ session: T, _ ack: ExactSceneAcknowledgement, pending: ArraySlice<(UInt32, UInt32)>?,
+    blur: inout UInt32?
+  ) -> Bool { false }
+  @inline(__always) private func applyFocusCommand<T>(_ kind: UInt32, _ argument: T) {}
   private func applyAutofocus<T>(_ ids: T, owner: UnsafeMutableRawPointer) {}
   func fieldCompletionAcknowledged<T>(_ accepted: T) {}
   func fieldCompletionDidRun<T>(_ session: T, reported: Bool? = nil) {}
@@ -349,11 +354,15 @@ extension SessionView {
       // Placement precedes the turn's reveals, which supersede it (LLP 1172.002.001).
       if accepted && !fields.placed { applyListPlacementsHook(self) }
       guard hatchObserverAlive(self, session, snapshot, observer) else { return }
-      if accepted, !(fields.finish(self, session) ?? self.applyFieldCommands(session, ack)) {
+      var blur: UInt32?
+      if accepted, !self.finishFieldCommands(session, ack, pending: fields.pending, blur: &blur),
+        !fields.placed
+      {
         self.applyAutofocus(autofocus, owner: session)
       }
       guard hatchObserverAlive(self, session, snapshot, observer) else { return }
       intersections.apply(self, accepted)
+      if blur != nil, self.session != session || self.acknowledgement !== observer { return }
       self.acknowledgement = nil
       setViewportAck(self, nil)
       settleSheetReturn(self, accepted)
@@ -373,6 +382,12 @@ extension SessionView {
         self.heldDialogPresses = []
         held.forEach { $0(accepted) }
       #endif
+      // Finish this frame's commands first. Resigning can take the keyboard layout synchronously.
+      if let blur {
+        guard self.session == session, self.snapshot?.header.revision == h.revision else { return }
+        self.applyFocusCommand(3, blur)
+        guard self.session == session else { return }
+      }
       if accepted { self.notifyCanvasImageMountAcknowledged() }
       if accepted { offerDefaultFocus(self) }
       if accepted { watchAccessFocus(self) }
@@ -667,7 +682,7 @@ private struct NoModalFields {
     _: UInt32, _: SessionView, _: UnsafeMutableRawPointer, _: ExactSceneAcknowledgement,
     _: () -> Bool
   ) -> Bool { true }
-  @inline(__always) func finish(_: SessionView, _: UnsafeMutableRawPointer) -> Bool? { nil }
+  var pending: ArraySlice<(UInt32, UInt32)>? { nil }
 }
 
 @inline(__always) private func modalFields(_: some UIView) -> NoModalFields { .init() }

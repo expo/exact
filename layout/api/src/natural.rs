@@ -20,7 +20,8 @@ fn keeps_rows(s: &BoxStyle, flexible: bool, calc: &CalcTable) -> bool {
 }
 
 /// Whether flexible rows can share a minimum height of the grid. They are as high as before once
-/// the height of the grid is given, but only then do they give a ratio in them a width.
+/// the height of the grid is given, but only then do they give a ratio in them a width, or a
+/// wrapping column the height that sets how many lines wide it is.
 fn shares_minimum(s: &BoxStyle) -> bool {
     let flexible = |track: &GridTrackSize| match track {
         GridTrackSize::Fr(_) => true,
@@ -664,10 +665,11 @@ pub fn breaks_at_content_height(
 }
 
 /// Whether the height of `node`, once definite, can widen a box with a ratio in it, give the
-/// percentage heights in one another base, or give a grid more rows and so fewer columns. A row that
-/// does not wrap and a grid pass their height on to an item that they stretch, a column to its rows
-/// and grids, and all three, like a block, to a child whose own height reads it. With `laid_out`, in the
-/// layout of `node`, where a grid's width can be given. `arena` keeps the answers.
+/// percentage heights in one another base, give a grid more rows and so fewer columns, or give a
+/// wrapping column in a grid another width (see [`shares_minimum`]). A row that does not wrap and a
+/// grid pass their height on to an item that they stretch, a column to its rows and grids, and all
+/// three, like a block, to a child whose own height reads it. With `laid_out`, in the layout of
+/// `node`, where a grid's width can be given. `arena` keeps the answers.
 pub fn stretches_a_ratio(
     tree: &dyn LayoutTree,
     arena: &FragmentArena,
@@ -688,7 +690,8 @@ pub fn stretches_a_ratio(
     }
     // Rows can give a ratio or a percentage in them another height, or fill the height in fewer
     // columns.
-    if !flex && !block && !keeps_rows(s, true, tree.calc_table()) {
+    let widens_columns = || shares_minimum(s) && holds_wrapping_column(tree, arena, node);
+    if !flex && !block && (!keeps_rows(s, true, tree.calc_table()) || widens_columns()) {
         return true;
     }
     // The rows of a grid give a ratio its width at either height. Only a row or a grid can ask for

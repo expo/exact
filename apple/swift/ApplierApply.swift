@@ -638,6 +638,7 @@ extension SessionView {
           continue
         }
         let cid = UInt32(c)
+        noteRasterContainer(self, cid)
         let kids = paintChildren(cid, in: snapshot)
         if !stacked.contains(c), let old = oldChildren[cid], !kids.isEmpty {
           let dirty = dirtyDirect[cid] ?? []
@@ -971,6 +972,7 @@ private func noteMountMove(_: some UIView, _: UInt32, _: Int64, _: inout Bool) {
 private func movingMountRoots(_: some UIView, _ ids: [UInt32], _: Bool, _: Bool) -> [UInt32] {
   ids
 }
+private func noteRasterContainer(_: some UIView, _: UInt32) {}
 private func prepareRowRasterApply(
   _: some UIView, _: Snapshot, _: inout Set<UInt32>, _: inout Set<UInt32>, _: inout [UInt32],
   _: inout [UInt32], _: inout [UInt32], _: inout [UInt32], _: [UInt32]

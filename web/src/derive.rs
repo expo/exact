@@ -171,7 +171,7 @@ pub(crate) fn inputs(plan: &Plan, code: Code, scope: &Scope) -> Result<Vec<Strin
             inputs.insert(projected(&ops[at + 1..], value));
         }
     }
-    // Shared derives read neither the row nor its index.
+    // The definition of a derive that all rows share has no row parameter to name.
     if !scope.flat && (scope.pending_derives.is_none() || !share_across_rows(plan, code)) {
         inputs.extend(scope.values(plan));
     }

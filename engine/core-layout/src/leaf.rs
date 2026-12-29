@@ -202,6 +202,33 @@ impl CoreLeaf {
         ))
     }
 
+    fn text_offer_with(
+        &self,
+        width: Option<LayoutUnit>,
+        typography: Option<&TypographyRows>,
+        runs: Option<&[OwnedTextRun]>,
+    ) -> Result<Option<[LayoutUnit; 3]>, LeafFailure> {
+        if self.kind != LayoutKind::Text
+            || self.multiple_widths.get()
+            || self.intrinsic.get().is_some()
+            || self.extras.is_some()
+            || !self.natural_block_is_final()
+        {
+            return Ok(None);
+        }
+        // At a known width only the natural height and unclamped baseline can
+        // vary with the label. They determine the answer at every block cap.
+        if let Some(w) = width {
+            self.measure_with([Some(w), None], typography, runs)?;
+        }
+        Ok(self
+            .at_width
+            .get()
+            // The box does not tell how far a wider line reaches.
+            .filter(|(w, m)| m.width <= w.saturating_add(1))
+            .map(|(w, m)| [w, m.height, m.baseline].map(LayoutUnit::from_raw)))
+    }
+
     fn measure_with(
         &self,
         known: [Option<LayoutUnit>; 2],
@@ -561,25 +588,7 @@ impl MeasureLeaf for CoreLeaf {
         &self,
         width: Option<LayoutUnit>,
     ) -> Result<Option<[LayoutUnit; 3]>, LeafFailure> {
-        if self.kind != LayoutKind::Text
-            || self.multiple_widths.get()
-            || self.intrinsic.get().is_some()
-            || self.extras.is_some()
-            || !self.natural_block_is_final()
-        {
-            return Ok(None);
-        }
-        // At a known width only the natural height and unclamped baseline can
-        // vary with the label. They determine the answer at every block cap.
-        if let Some(w) = width {
-            self.measure([Some(w), None])?;
-        }
-        Ok(self
-            .at_width
-            .get()
-            // The box does not tell how far a wider line reaches.
-            .filter(|(w, m)| m.width <= w.saturating_add(1))
-            .map(|(w, m)| [w, m.height, m.baseline].map(LayoutUnit::from_raw)))
+        self.text_offer_with(width, None, None)
     }
 
     fn text_can_overflow(&self) -> bool {

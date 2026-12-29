@@ -8,6 +8,8 @@ let uniformDepth = -CGFloat(1 << 20)
 let uniformLinkIsSteady = true
 /// For how many refreshes after a change UIKit still moves what is in a window, as when a bar comes in.
 let uniformSettling = 30
+/// What says that a window has other colours. Tiles are in sRGB here, whatever the display has.
+let uniformDisplayChange: Notification.Name? = nil
 
 extension UniformPages {
   /// Whether the renderer draws what this view shows. UIKit draws every other control itself.
@@ -122,7 +124,9 @@ let uniformFont: UniformFont = { exact_session_font_ref($0, $1, $2) }
   }
 }
 
-@MainActor func uniformLook(_ host: SessionView, _ view: UIView) -> UniformLook {
+@MainActor func uniformLook(_ host: SessionView, _ view: UIView, _ last: UniformLook?)
+  -> UniformLook
+{
   let traits = view.traitCollection
   return UniformLook(
     scale: traits.displayScale, dark: traits.userInterfaceStyle == .dark,

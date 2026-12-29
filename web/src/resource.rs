@@ -689,15 +689,8 @@ impl<'a> NodeContext<'a> {
                             editor_rows = Some(keep(census, value.clone())?);
                         }
                         let expr = props::expression_scoped(
-                            plan,
-                            node_site,
-                            prop,
-                            b.expr,
-                            &value,
-                            tag,
-                            namespace,
-                            scope,
-                            || keep(census, value.clone()),
+                            plan, node_site, prop, b.expr, &value, tag, namespace, scope, census,
+                            keep,
                         )?;
                         if tag == "img" && prop == PropId::Loading {
                             attrs.insert(0, expr);
@@ -725,14 +718,13 @@ impl<'a> NodeContext<'a> {
         }
         let crate::bindings::styles::Parts {
             static_css: styles,
-            live_css: mut live_style_pairs,
+            live_css,
             declared,
             tokens,
             link_ink,
             paint_parts,
         } = style_parts;
-        live_style_pairs.sort_by_key(|(style_id, _)| *style_id);
-        let mut live_styles: Vec<String> = live_style_pairs.into_iter().map(|(_, s)| s).collect();
+        let mut live_styles = style_site.live(plan, live_css, census);
         // `live_replies::FONTS` reads the height of the field from this.
         live_styles.extend(
             editor_rows.map(|v| format!("(({v})>=1?'--exact-rows:'+Math.trunc({v})+';':'')")),
