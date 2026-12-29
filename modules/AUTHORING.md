@@ -4354,15 +4354,15 @@ glass-card title="Total" width="100%" height=220:
   button "Add one" press=add width="100%" height=44
 ```
 
-In the [card provider](../apple/tool/tests/native_views/slots/modules/card/apple/Card.swift),
+In the [card provider](https://github.com/expo/exact/blob/main/apple/tool/tests/native_views/slots/modules/card/apple/Card.swift),
 override `slotChange(_ assigned: [ExactSlotted])`. Exact calls it after the
 first props and when children enter, move or leave. Each keyed row keeps
 its `id` and its `view` across moves. Place each view once in the order
 received. Exact detaches a departing view even if the provider retains it.
 
-In [SwiftUI](../apple/tool/tests/native_views/slots/modules/card/ios/Face.swift),
+In [SwiftUI](https://github.com/expo/exact/blob/main/apple/tool/tests/native_views/slots/modules/card/ios/Face.swift),
 use `ForEach(assigned) { child in ExactSlottedView(child) }`. In UIKit
-or [AppKit](../apple/tool/tests/native_views/slots/modules/card/macos/Face.swift),
+or [AppKit](https://github.com/expo/exact/blob/main/apple/tool/tests/native_views/slots/modules/card/macos/Face.swift),
 add `child.view` as a subview. During layout, call
 `child.view.sizeThatFits(CGSize(width: available, height: 0))` and place
 the view at the returned size. The first fit uses the last known height.

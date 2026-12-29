@@ -297,3 +297,36 @@ fn a_fixed_theme_length_can_replace_a_base_name_without_reading_the_process_scal
         parse(&plan, &binding, &Value::Number(32.))
     );
 }
+
+#[test]
+fn numeric_box_lengths_match_the_row_setter() {
+    use exact_kernel_style::StyleCodec;
+    use exact_plan::{builder::PlanBuilder, BindingKind, Code};
+
+    let plan = PlanBuilder::new(0, 0).finish().unwrap();
+    for id in StyleId::ALL {
+        let Some(p) = crate::style_operand(id).filter(|&p| box_values::supports(p)) else {
+            continue;
+        };
+        if id.codec() != StyleCodec::Dimension {
+            continue;
+        }
+        let binding = BindingsRow {
+            kind: BindingKind::Style,
+            id: id as u16,
+            expr: Code { offset: 0, len: 0 },
+            written: true,
+        };
+        for value in [
+            Value::Number(-0.),
+            Value::Number(0.1),
+            Value::str("12.25px"),
+            Value::str("1e-2px"),
+        ] {
+            let mut patch = StyleProps::default();
+            set_binding_style(&mut patch, &binding, &value, &plan).unwrap();
+            let expected = box_values::lower(p, id, &patch, &value).map(Declaration::Set);
+            assert_eq!(parse(&plan, &binding, &value), expected, "{id:?} {value:?}");
+        }
+    }
+}

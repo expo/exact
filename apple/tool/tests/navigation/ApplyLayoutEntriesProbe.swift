@@ -104,6 +104,8 @@ typealias Revision = SceneRevision
 func withTextSizeLimits<T>(_ nodes: T, _: Revision) -> T { nodes }
 final class SceneRevision {
   var header = ExactSceneHeader()
+  var transformsOnly = false
+  var clipCandidates: Set<UInt32>?
   var nodes: [ExactSceneNode] = []
   var children: [UInt32] = []
   var entries: [ExactSceneEntry] = []
@@ -241,6 +243,17 @@ typealias RecycledViews = [(new: UInt32, view: UIView?, layer: CALayer?)]
   host.replacements = replaced
 }
 @MainActor func keepsLeavingField(_: SessionView, _: UIView) -> Bool { false }
+@MainActor func applyTransformOnlyHook(
+  _: SessionView, _ revision: SceneRevision, _: UInt64, _: Bool
+) -> Bool { revision.transformsOnly }
+
+@MainActor func settleRoundedClips(
+  _ host: SessionView, _ touched: Set<UInt32>, _ ancestors: Set<UInt32> = [],
+  _ frames: Set<UInt32> = [], _ revision: Revision? = nil
+) {
+  revision?.clipCandidates = touched.union(ancestors).union(frames)
+}
+
 @MainActor func settleFoldDisplay(_: SessionView) {}
 
 struct ScrollPositionWrites {
@@ -426,6 +439,17 @@ struct ApplyLayoutEntriesProbeMain {
     swap.nodes[0].flags |= SceneFlag.fieldMultiline
     try! host.apply(swap)
     check(host.replacements == [1], "same-generation field swap missed the keyboard hold")
+
+    let child = makeRev(6, whole: 0, width: 669)
+    child.nodes = [ExactSceneNode(node: 2, width: 42, height: 20)]
+    host.snapshot!.parents[2] = 1
+    try! host.apply(child)
+    check(child.clipCandidates == [1, 2], "placement missed the enclosing clip")
+    let transition = makeRev(7, whole: 0, width: 669)
+    transition.nodes = []
+    transition.transformsOnly = true
+    try! host.apply(transition)
+    check(transition.clipCandidates == [], "transform-only revision skipped clip settlement")
 
     print("APPLY_LAYOUT_ENTRIES_PASSED")
     exit(0)

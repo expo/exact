@@ -1014,7 +1014,7 @@ describe('covered collection membership', () => {
         fixture: 'member-owned-version-' + size, counted: true, perVisit: true,
         mutate: source => {
           if (!seed) return source;
-          const read = source.match(/m\?\[bindingVersions\[\d+\](?=[,\]])/);
+          const read = source.match(/m\?\[\$bv\[\d+\](?=[,\]])/);
           expect(read).not.toBeNull();
           return once(source, read[0], 'm?[0');
         },

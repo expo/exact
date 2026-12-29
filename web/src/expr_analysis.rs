@@ -361,9 +361,15 @@ impl Scope {
             .iter()
             .any(|frame| frame.3 == Some(region.0))
     }
-    // A derive sees only its declaring scope. Across the gap to its caller,
-    // retain each outer row that the declaration could have read.
-    pub(crate) fn record_inherited_rows(&self, plan: &Plan) {
+    // A direct field read has the same dependency through a declaration as
+    // it does inline. Other declarations can reach more rows through callees.
+    pub(crate) fn record_inherited_rows(&self, plan: &Plan, body: Code) {
+        if let Some([load, field]) = crate::plan::pair(plan, body) {
+            if load.op == Opcode::LoadItem && field.op == Opcode::Field {
+                self.record_outer_item_read(plan, load.args[0], Some(field.args[0]));
+                return;
+            }
+        }
         let (outer, inner) = self.frames.split_at(self.visible_frames().len());
         let rows = |frame: &super::Frame| {
             let id = RegionsId(frame.3?);

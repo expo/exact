@@ -6,7 +6,7 @@ use crate::cli::{AppBuilder, TypeScriptInput};
 const SECRETS: AppBuilder = AppBuilder {
     typescript: compile,
     rust: |_, _| Ok(None),
-    web: |_| false,
+    web: |_, _, _| false,
 };
 
 /// Bind the import as the TypeScript build does, with the app's one grant line.

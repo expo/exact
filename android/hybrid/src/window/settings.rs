@@ -14,6 +14,12 @@ impl<F: Fn(&str, Option<&str>) -> Option<String> + Send + Sync> RootSettings for
         })
     }
 
+    #[cfg(any(not(exact_core_product), exact_forget))]
+    fn forget(&self, plan: &Plan, id: SlotsId, _: &Value) {
+        // None reads. Empty text cannot encode a JSON value, even an empty string.
+        (self.0)(plan.str(plan.slot(id).name), Some(""));
+    }
+
     fn save(&self, plan: &Plan, id: SlotsId, value: &Value) {
         let slot = plan.slot(id);
         let Some(text) = save(plan, slot.ty, value) else {

@@ -476,7 +476,10 @@ fn seeded_probe_settings_stay_in_the_selected_directory() {
         r#"component App:
   state n = 0 persist
   action inc():
-    n = n + 1
+    if n == 1:
+      forget n
+    else:
+      n = n + 1
   view:
     button(testId="inc", press=inc()):
       text `Count ${n}`
@@ -553,6 +556,9 @@ fn seeded_probe_settings_stay_in_the_selected_directory() {
         .unwrap()
         .path();
     assert_eq!(fs::read(&slot).unwrap(), b"1");
+    in_dir("A", true, Ok("Count 0"));
+    assert!(!slot.exists());
+    in_dir("A", false, Ok("Count 0"));
     let mut value = vec![b'1'];
     value.resize(256 * 1024, b' ');
     fs::write(&slot, &value).unwrap();

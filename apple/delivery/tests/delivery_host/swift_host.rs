@@ -2,7 +2,6 @@
 
 use super::*;
 
-#[cfg(target_os = "macos")]
 #[test]
 fn swift_delivery_host_streams_bounded_update_refuses_redirects_and_rolls_back() {
     use std::ffi::{c_char, c_void, CString};
@@ -56,6 +55,19 @@ fn swift_delivery_host_streams_bounded_update_refuses_redirects_and_rolls_back()
         "/redirect.json".to_string(),
         (302, Vec::new(), Some("/metadata.json".to_string())),
     );
+    let mut bad = v2_meta.clone();
+    bad.targets = flip_signature_nibble(&bad.targets);
+    bad.timestamp = Some(build_timestamp(&keys, 2, base_now + 100, &bad.targets));
+    routes.insert(
+        "/bad.json".into(),
+        (200, serde_json::to_vec(&bad).unwrap(), None),
+    );
+    for digest in v2.blobs.keys() {
+        routes.insert(
+            format!("/wrong/{digest}"),
+            (200, b"swift-x2".to_vec(), None),
+        );
+    }
     let server = MockServer::start(routes);
     let meta_url = format!("{}/metadata.json", server.base_url);
     let redir_url = format!("{}/redirect.json", server.base_url);
@@ -120,6 +132,11 @@ fn swift_delivery_host_streams_bounded_update_refuses_redirects_and_rolls_back()
             "-Xlinker",
             "dynamic_lookup",
         ])
+        .args(if cfg!(feature = "refusals") {
+            vec!["-D", "EXACT_UPDATE_REFUSALS"]
+        } else {
+            vec![]
+        })
         .args(["-import-objc-header", &s(&header)])
         .args(["-module-cache-path", &s(&cache), "-o", &s(&library)])
         .args([s(&swift_host), s(&harness)])
@@ -167,7 +184,6 @@ const SWIFT_SEED: &str = "EXACT_DELIVERY_SWIFT_SEED";
 /// Each mutation of the Swift host fails the harness above, run as a child so a trap ends only
 /// the child: deinit waiting on its own queue, a followed redirect, and a refused plan read
 /// that leaves its host attached.
-#[cfg(target_os = "macos")]
 #[test]
 fn seeded_swift_host_mutations_are_refused() {
     use std::os::unix::process::ExitStatusExt;
@@ -318,6 +334,16 @@ public func exactSwiftVerifyDelivery(
     if !error.localizedDescription.contains("InsufficientSignatures") { host1.close(); return -22 }
   }
   do { _ = try host1.fetchAndApplyUpdateSync(from: redir, nowUnixSeconds: nowSec); host1.close(); return -23 } catch {}
+  #if EXACT_UPDATE_REFUSALS
+    let base = url.deletingLastPathComponent()
+    guard host1.refusal() == ("network", 0) else { return -81 }
+    _ = try? host1.fetchAndApplyUpdateSync(from: base.appendingPathComponent("bad.json"), nowUnixSeconds: nowSec)
+    guard host1.refusal() == ("signature", 0) else { return -82 }
+    _ = try? host1.fetchAndApplyUpdateSync(from: url, blobsBaseURL: base.appendingPathComponent("wrong"), nowUnixSeconds: nowSec)
+    guard host1.refusal() == ("content", 2) else { return -83 }
+    _ = try? host1.fetchAndApplyUpdateSync(from: base.appendingPathComponent("absent"), nowUnixSeconds: nowSec)
+    guard host1.refusal() == ("content", 2) else { return -84 }
+  #endif
   // First pixel starts one background check of the configured origin, which streams v2.
   let box = Box()
   let updated = DispatchSemaphore(value: 0)
@@ -328,6 +354,9 @@ public func exactSwiftVerifyDelivery(
   host1.notifyFirstPixelAndScheduleHealth()
   host1.notifyFirstPixelAndScheduleHealth()
   guard updated.wait(timeout: .now() + 20) == .success, box.sequence == 2 else { host1.close(); return -3 }
+  #if EXACT_UPDATE_REFUSALS
+    guard host1.refusal() == ("", 0) else { return -85 }
+  #endif
   host1.close()
   // An origin start reads the active release's plan from a file before any view exists, and
   // the view it mounts takes the host, reports first pixel and exits cleanly.
