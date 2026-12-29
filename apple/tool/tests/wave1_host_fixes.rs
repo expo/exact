@@ -1167,8 +1167,20 @@ fn tab_bar_host_propagates_accent_color_and_refuses_seed() {
 
 const TAB_SWITCH_PROBE_SWIFT: &str = include_str!("navigation/TabSwitchProbe.swift");
 
-/// Edits to `TabBarHost.swift` that bring back a tab bar glitch, with the failure the probe gives.
+/// Each mutation must reproduce the named failure in the tab probe.
 const TAB_SWITCH_SEEDS: &[(&str, &str, &str, &str)] = &[
+    (
+        "accessory-report",
+        "arrangement | classes | accessory",
+        "arrangement | classes",
+        "wrong placement",
+    ),
+    (
+        "accessory-observer",
+        "host.scheduleViewportUpdate()",
+        "_ = host",
+        "missed accessory trait change",
+    ),
     (
         "forces-tab-layout",
         "    if tbc.view.frame != targetBounds {",
@@ -1211,7 +1223,9 @@ const TAB_SWITCH_SEEDS: &[(&str, &str, &str, &str)] = &[
 
 #[test]
 fn a_tab_switch_shows_its_stack_and_a_hidden_bar_stays_hidden() {
-    let tab_src = tab_bar_source();
+    let tab_src = tab_bar_source()
+        + include_str!("../../swift/AccessoryEnvironment.swift")
+        + include_str!("../../swift/ViewGeometry.swift");
     let tmp = tempfile::tempdir().unwrap();
     let compile = |src: &str, name: &str| {
         compile_tab_bar_host(
@@ -1219,7 +1233,7 @@ fn a_tab_switch_shows_its_stack_and_a_hidden_bar_stays_hidden() {
             src,
             TAB_SWITCH_PROBE_SWIFT,
             name,
-            &["NAVIGATION"],
+            &["NAVIGATION", "VIEWPORT"],
         )
     };
     let bin = compile(&tab_src, "tab_switch");
@@ -1250,6 +1264,9 @@ fn a_tab_switch_shows_its_stack_and_a_hidden_bar_stays_hidden() {
         String::from_utf8_lossy(&res.stderr)
     );
     for (name, bin, failure) in seeded {
+        if name.starts_with("accessory-") && stdout.contains("ACCESSORY_UNAVAILABLE") {
+            continue;
+        }
         let res = run_on_sim(&sim, &bin);
         let stderr = String::from_utf8_lossy(&res.stderr);
         assert!(

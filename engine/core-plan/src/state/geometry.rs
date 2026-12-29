@@ -111,6 +111,15 @@ const VIEW_ARRANGEMENT: u16 = 1 << 6;
 const VIEW_BAR: u16 = 1 << 7;
 const VIEW_CLASSES: u16 = 1 << 8;
 
+const VIEW_ACCESSORY: u16 = 1 << 9;
+
+pub fn geometry_tab_accessory(plan: &Plan, row: &ResourcesRow) -> bool {
+    plan.str(row.source) == "exactGeometry"
+        && plan
+            .field_index(row.ty, "tabAccessoryEnvironment")
+            .is_some()
+}
+
 pub fn geometry_size_classes(plan: &Plan, row: &ResourcesRow) -> bool {
     plan.str(row.source) == "exactGeometry"
         && ["horizontalSizeClass", "verticalSizeClass"]
@@ -126,6 +135,7 @@ fn measurement_fields(plan: &Plan, row: &ResourcesRow, family: &str) -> u16 {
     }
     let own = |name| family == "observations" && plan.field_index(row.ty, name).is_some();
     let view = u16::from(own("arrangement")) * VIEW_ARRANGEMENT
+        | u16::from(own("tabAccessoryEnvironment")) * VIEW_ACCESSORY
         | u16::from(family == "observations" && geometry_size_classes(plan, row)) * VIEW_CLASSES;
     let Some(ty) = named_fields(plan, row.ty)
         .find(|&(name, _)| name == family)
@@ -371,11 +381,19 @@ pub(crate) fn project(plan: &Plan, row: &ResourcesRow, reading: Option<&Reading>
     let frame = reading.frame.unwrap_or_default();
     project_record::<4>(plan, ty, |name, ty| match name {
         "available" => Some(Value::Bool(available)),
+        "tabAccessoryEnvironment" => {
+            let environment = reading.classes >> 6;
+            fields.optional(ty, environment != 0, |_| {
+                Some(Value::str(
+                    ["", "regular", "inline"].get(environment as usize)?,
+                ))
+            })
+        }
         "horizontalSizeClass" | "verticalSizeClass" => {
             let class = if name == "horizontalSizeClass" {
                 reading.classes & 15
             } else {
-                reading.classes >> 4
+                (reading.classes >> 4) & 3
             };
             fields.optional(ty, class != 0, |_| {
                 Some(Value::str(["", "compact", "regular"].get(class as usize)?))
@@ -902,11 +920,13 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             0 => 0,
             _ => sample.arrangement,
         };
-        let classes = if view.fields & VIEW_CLASSES != 0 {
-            sample.classes
-        } else {
-            0
-        };
+        let mut classes = 0;
+        if view.fields & VIEW_CLASSES != 0 {
+            classes |= sample.classes & 0x3f;
+        }
+        if view.fields & VIEW_ACCESSORY != 0 {
+            classes |= sample.classes & 0xc0;
+        }
         let measured = classes != 0
             || regions.is_some()
             || guide.is_some()

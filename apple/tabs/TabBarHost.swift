@@ -238,7 +238,7 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
   func sync(on session: SessionView) {
     let wasActive = tabController != nil
     let wasHidden = hidden
-    let hadAccessory = accessoryNode != 0
+    let previousAccessory = accessoryNode
     guard let snapshot = session.snapshot, let bar = findTabBar(in: snapshot) else {
       teardown(restoringSession: session)
       if wasActive { notifyViewportIfNeeded(on: session) }
@@ -369,7 +369,7 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
     }
     syncAccessory(accessoryId: bar.accessory, tbc: tbc, on: session)
     layout(on: session)
-    if !wasActive || wasHidden != hidden || hadAccessory != (accessoryNode != 0) {
+    if !wasActive || wasHidden != hidden || previousAccessory != accessoryNode {
       notifyViewportIfNeeded(on: session)
     }
   }

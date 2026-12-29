@@ -303,6 +303,7 @@ pub(super) fn command(
     }
     for (needed, suffix, flag) in [
         (development, "-development", IOS_DEVELOPMENT),
+        (selected.widget_values, "-widgets", "exact_widget_values"),
         (hooks.link_moves, "-link-moves", "exact_link_drags"),
         (hooks.drag_results, "-drag-results", "exact_drag_results"),
         (selected.markdown_runs, "-markdown", "exact_apple_markdown"),
@@ -342,6 +343,11 @@ pub(super) fn command(
             hooks.access_disabled,
             "-access-disabled",
             "exact_access_disabled",
+        ),
+        (
+            selected.button_subtitles,
+            "-subtitles",
+            "exact_button_subtitles",
         ),
         (selected.root_settings, "-settings", "exact_root_settings"),
         (selected.localized, "-localized", "exact_localized"),
