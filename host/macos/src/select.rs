@@ -278,6 +278,7 @@ selection_flags! {
         text_language: true from exact_core_plan::text_language(plan),
         shared_labels: true from selection::shared_labels(plan),
         scroll_clip: true from exact_core_plan::scroll_clip_margin(plan),
+        hover_look: true from exact_core_plan::hover_looks(plan),
         scroll_zoom: true from exact_core_plan::max_zoom(plan),
         box_edges: true from selection::box_edges(plan),
         apple_backdrop: true from exact_core_plan::backdrops::has_backdrops(plan),
@@ -439,7 +440,7 @@ selection_flags! {
         show_borders: true from selection::reads_resource(plan, "exactViewport", &["showBorders"]),
         system_scheme: true derived(base.screen_reader || base.fullscreen || base.color_scheme
             || base.reduced_motion || base.reduced_transparency || base.contrast
-            || base.color_differentiation || base.show_borders),
+            || base.color_differentiation || base.show_borders || !config.window.traffic_lights),
         default_focus: true from exact_core_plan::default_focus(plan),
         access_actions: true from exact_core_plan::access_actions(plan),
         access_details: true from exact_core_plan::access_details(plan),
@@ -461,6 +462,7 @@ selection_flags! {
         window_name: true from selection::reads_resource(plan, exact_plan::page::SOURCE, &["name"]),
         keep_running: true from config.window.keep_running,
         hidden_title: true => "macosHasHiddenTitle" from config.window.hidden_title,
+        hide_buttons: true => "macosCanHideButtons" from !config.window.traffic_lights,
         window_background: true => "macosHasWindowBackground" from config.window.background.is_some(),
         accessory: true from config.accessory,
         automatic_activation: true from config.automatic_activation,
@@ -665,7 +667,7 @@ selection_flags! {
         transitions: true,
         layout_transitions: true,
         height_transitions: true from presentation::uses_height_transition(plan),
-        hover: true [input] => "macosHasHover" from handles(plan, &[Hover]),
+        hover: true [input] => "macosHasHover" from handles(plan, &[Hover]) || exact_core_plan::hover_looks(plan),
         hover_record: true from plan.takes_event_record(Hover, 1),
         run_hover: true from selection::appkit::hovered_runs(plan),
         pointer: true [input],

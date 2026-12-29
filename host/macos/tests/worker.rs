@@ -484,6 +484,8 @@ fn window_commands_link_without_a_field_or_a_sibling() {
         ("exitFullscreen()", true),
         ("requestFullscreen()", true),
         ("setWindowOpacity(0.25)", true),
+        ("setWindowAlwaysOnTop(true)", true),
+        ("setWindowIgnoreMouseEvents(false)", true),
         (r#"focus("editor")"#, false),
         ("blur()", false),
         (r#"setScheme("dark")"#, false),

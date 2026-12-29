@@ -71,6 +71,8 @@ pub(crate) struct Sources {
     pub(crate) origins: Vec<Origin>,
     /// Every name a `use` brought, resolved, for navigation.
     pub(crate) imports: Vec<Import>,
+    /// The plan keeps an event's declared name. Its import uses the program-unique name.
+    pub(crate) event_names: Vec<(String, String)>,
     /// The name in each `members` header and its component's resolved name.
     pub(crate) member_owners: Vec<(Span, String)>,
     /// Every package a `use` reached, by each name it was reached by (one
@@ -463,6 +465,12 @@ impl Loader<'_, '_> {
                 });
                 self.sources
                     .select_map_layers(selected.as_deref().unwrap_or(&file));
+                self.sources.event_names = file
+                    .modules
+                    .iter()
+                    .filter(|m| m.handler.is_some() && m.name != m.declared)
+                    .map(|m| (m.declared.clone(), m.name.clone()))
+                    .collect();
                 self.sources.selected = selected;
                 self.sources.entry_names = std::mem::take(&mut scopes[0].names);
                 Ok(file)
@@ -823,6 +831,7 @@ impl<'a, 'b> Loader<'a, 'b> {
                 admitted_watch: None,
                 selected: None,
                 entry_names: HashMap::new(),
+                event_names: Vec::new(),
                 views: Default::default(),
                 #[cfg(test)]
                 declaration_opens: 0,

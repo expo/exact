@@ -493,9 +493,15 @@ pub(crate) fn sections(
             })
         })
         .collect::<Result<Vec<_>, _>>()?;
-    // The other hosts have no readable width.
-    if list.look.readable && class.cx.and_then(|cx| cx.shortcut_platform) == Some("ios") {
-        inset::widen(&mut sections);
+    if class.cx.and_then(|cx| cx.shortcut_platform) == Some("ios") {
+        if list.look.readable {
+            inset::align(
+                &mut sections,
+                exact_kernel_style::style::metrics::READABLE_ROW_INSET,
+            );
+        } else if list.look.style == "grouped" {
+            inset::align(&mut sections, &metric("label-inset-edge"));
+        }
     }
     Ok(sections)
 }

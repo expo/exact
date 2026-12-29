@@ -1730,7 +1730,7 @@ Slider part colours must be 6- or 8-digit hex literals (`#RRGGBB` or `#RRGGBBAA`
 
 | State | Hosts |
 | --- | --- |
-| `:hover` | Web, Android, Linux. Android and Linux draw every row but `box-shadow` and `outline`. iOS and macOS accept the block and show the resting style. |
+| `:hover` | Web, iOS, macOS, Android and Linux. iOS and macOS draw `opacity`, `scale` and a literal or `light-dark()` background colour. For a `background-color` role they keep the resting background. Android and Linux draw every row but `box-shadow` and `outline`. |
 | `:focus-visible` | Web, Linux. Linux draws every row but `box-shadow` and `outline`. The other hosts accept the block and show the resting style. |
 | `:active` | Web, iOS, macOS, Android, Linux. The four native hosts take `background-color`, `opacity` and `scale` only (`color` and `cursor` are web-only). Windows refuses the block. |
 | `#name:` in one of these three | Web. In `:hover` also Android and Linux. In `:focus-visible` also Linux. In `:active` also iOS, Android and Linux, with the rows of the line above; macOS accepts the same rows and shows the child's resting style, and Windows refuses the block. In `:hover` and `:focus-visible`, the other hosts accept it and show the resting style. |
@@ -2677,7 +2677,9 @@ The field’s `maxlength` limits the person, not this text. An insertion leaves 
 | `close()` | Closes the window [that calls it](windows.md#what-each-host-does). | iOS, macOS, Android, Linux, Windows |
 | `showPane(route)`, `hidePane(route)` | Shows and [hides the list](navigation.md#hide-the-list) of a route with `split`. `route` is the literal name of that route, as in `hidePane("library")`. With three columns, only the first can hide. | Standalone iOS, macOS |
 | `hideWindow()` | Hides the window. The app needs `keepRunning` or a status item. On Linux it needs a [status item](platforms/linux.md#put-an-icon-in-the-panel). | macOS, Linux, Windows |
-| `setWindowOpacity(value)` | Sets the window's opacity, from 0 to 1. | macOS |
+| `setWindowOpacity(value[, durationMs])` | Sets opacity from 0 to 1. A fade starts at the current opacity and replaces any earlier fade. Reduce Motion skips the fade. | macOS |
+| `setWindowAlwaysOnTop(flag)` | Switches this window between floating and normal levels in its Space. | macOS |
+| `setWindowIgnoreMouseEvents(flag)` | Passes clicks through this window while true. Use a key or menu to turn it off. | macOS |
 | `requestFullscreen()` | Shows the web page or the window [full screen](windows.md#show-the-window-full-screen). On the web, call it from a press. | Web, macOS, Linux, Windows |
 | `exitFullscreen()` | Leaves full screen for the page or the app's element on the web, or for the window on macOS, Linux and Windows. | Web, macOS, Linux, Windows |
 
