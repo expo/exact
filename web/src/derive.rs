@@ -409,17 +409,18 @@ fn define(plan: &Plan, root: u32) -> Result<(), String> {
                 body = "$input".into();
                 "[$input]".into()
             } else {
+                // A projection above already read its source's slots to produce $input.
+                // Other bodies can reuse one local read across every row of a list.
+                for slot in crate::active::access(plan, d.body, Opcode::LoadSlot) {
+                    if plan.instance_value(slot) {
+                        if let Ok(i) = slots(plan).binary_search(&slot) {
+                            definition.push_str(&format!("const s{i}=routeLocal({i},k).value;"));
+                        }
+                    }
+                }
                 crate::shapes::inputs(plan, &declared, inputs(plan, d.body, &declared)?)
             };
             finite_writes::finish_derive(plan, id, &mut body, true);
-            // Read each visit's slot once. The body can use it for every row of a list.
-            for slot in crate::active::access(plan, d.body, Opcode::LoadSlot) {
-                if plan.instance_value(slot) {
-                    if let Ok(i) = slots(plan).binary_search(&slot) {
-                        definition.push_str(&format!("const s{i}=routeLocal({i},k).value;"));
-                    }
-                }
-            }
             // Without the counter, neither this derive nor one it reads takes a list step.
             if crate::expr::Helper::ListSteps.needed(plan) {
                 definition.push_str(&format!("return $derive('{id}|'+k,{},$run=>", d.unsettled));

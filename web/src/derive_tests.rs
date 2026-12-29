@@ -141,6 +141,22 @@ fn a_cached_derive_reads_a_visit_draft_once() {
 }
 
 #[test]
+fn forwarding_a_derived_row_field_reads_its_draft_once() {
+    let source = include_str!("../tests/fixtures/reply-visits.contract")
+        .replace(
+            "action edit",
+            "derive row = Detail(labels=[draft])\n  derive echo = row.labels\n  action edit",
+        )
+        .replace("value=draft", "value=(echo.at(0) ?? \"\")");
+    let compiled = contract::compile(&source).unwrap();
+    let plan = Plan::new(&compiled);
+    plan.facts.derive_cache.set(true);
+    plan.facts.joined.set(true).unwrap();
+    define(&plan, 1).unwrap();
+    assert_eq!(prelude(&plan).matches("routeLocal(").count(), 1);
+}
+
+#[test]
 fn moving_a_row_preserves_its_field_and_forwarded_argument() {
     let plain = runtime(false, false, false);
     let source = "type Row = {\n  id: number,\n  label: string,\n}\ncomponent App:\n  state rows = [Row(id=1, label=\"one\"), Row(id=2, label=\"two\")]\n  view:\n    column:\n      for row in rows key=row.id:\n        Label(value=row.label)\ncomponent Label(value: string):\n  view:\n    Caption(label=value)\ncomponent Caption(label: string):\n  view:\n    text label\n";
