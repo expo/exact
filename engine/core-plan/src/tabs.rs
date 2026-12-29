@@ -296,7 +296,7 @@ struct Fact {
     /// parent. `direct` when that ancestor is its parent.
     up: Option<u32>,
     direct: bool,
-    strings: [Option<String>; 5],
+    strings: [Option<Value>; 5],
     selected: bool,
     /// The site of a panel.
     site: Option<String>,
@@ -1024,7 +1024,7 @@ fn facts_of(
 struct Entry {
     /// A panel set back to waiting, whose contents the selection does not read.
     reset: bool,
-    strings: [Option<String>; 5],
+    strings: [Option<Value>; 5],
     selected: bool,
     /// The nodes it reads below it, whose nearest such ancestor it is; `direct` where it is
     /// a node's parent.
@@ -1038,14 +1038,14 @@ struct Entry {
 impl Entry {
     #[inline]
     fn str(&self, i: usize) -> Option<&str> {
-        self.strings[i].as_deref()
+        self.strings[i].as_ref().and_then(Value::as_str)
     }
     #[inline]
     fn read(&mut self, i: usize, value: Option<&Value>) {
         if i == READ.len() - 1 {
             self.selected = matches!(value, Some(Value::Bool(true)));
         } else {
-            self.strings[i] = value.and_then(Value::as_str).map(str::to_owned);
+            self.strings[i] = value.filter(|v| v.is_str()).cloned();
         }
     }
 }

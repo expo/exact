@@ -1548,6 +1548,11 @@ skips eight labels until the enclosing item changes under the same key
 (`a_guarded_component_reuses_rows_until_the_enclosing_item_changes`).
 A window that can affect tab selection still supplies its rows’
 panel facts. Check reachable component definitions and slot fills at mount.
+Each row keeps the five text properties used for tab selection as Contract
+values. Copying them into the selection tree reuses inline or shared text
+without allocating (`copying_tab_properties_keeps_inline_and_shared_text_without_allocating`).
+A panel fact occupies 144 bytes on 64-bit hosts
+(`a_tab_fact_has_no_window_path_storage`).
 
 A mounted window row can recheck up to 16 bindings and conditions in the
 row’s scope. Reuse requires equal values, the same cell reads and no
