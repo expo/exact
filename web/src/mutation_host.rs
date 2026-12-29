@@ -422,7 +422,13 @@ fn request_template(source: &str, needs: impl Fn(&str) -> bool) -> String {
         "writes",
         "reads",
     ];
-    select(source, &choices.map(|choice| (choice, needs(choice))))
+    let choices = choices.map(|choice| (choice, needs(choice)));
+    if choices.contains(&("scheduled", true)) {
+        let body = crate::events::compact_script(include_str!("mutation-land.js"));
+        select(&source.replace("/*landing.body*/", &body), &choices)
+    } else {
+        select(source, &choices)
+    }
 }
 
 /// The transaction with every record and queue, for a page that sends writes or only reads.

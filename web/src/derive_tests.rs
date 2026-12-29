@@ -214,6 +214,45 @@ if(deriveCache.size!==6)throw Error('expected two codes and one title per compon
 }
 
 #[test]
+fn an_instance_slot_needs_the_row_key_but_no_frame_arrays() {
+    let compiled = contract::compile(
+        r#"component App:
+  view:
+    column:
+      for row, i in [1, 2] key=row:
+        Entry(seed=row + i)
+component Entry(seed: number):
+  state saved = seed
+  derive doubled = saved + saved
+  view:
+    text doubled.toString()
+"#,
+    )
+    .unwrap();
+    let plan = Plan::new(&compiled);
+    plan.facts.derive_cache.set(true);
+    plan.facts.joined.set(true).unwrap();
+    let id = plan
+        .derives
+        .iter()
+        .position(|d| plan.str(d.name).starts_with("doubled"))
+        .unwrap();
+    let scope = Scope::at_arm(&plan, plan.derives[id].owner.unwrap());
+    let value = call(&plan, id as u32, &scope).unwrap();
+    crate::tests::run_js(&format!(
+        r#"{}{}
+const slots={{a:{{value:1}},b:{{value:2}}}};
+function routeLocal(_,k){{return slots[k]}}
+function read(k){{return {value}}}
+if(read('a')!==2 || read('b')!==4) throw Error('wrong instance');
+slots.a.value=3;
+if(read('a')!==6 || read('b')!==4 || deriveCache.size!==2) throw Error('stale slot');"#,
+        runtime(false, false, false),
+        prelude(&plan),
+    ));
+}
+
+#[test]
 fn moving_a_row_preserves_its_field_and_forwarded_argument() {
     let plain = runtime(false, false, false);
     let source = "type Row = {\n  id: number,\n  label: string,\n}\ncomponent App:\n  state rows = [Row(id=1, label=\"one\"), Row(id=2, label=\"two\")]\n  view:\n    column:\n      for row in rows key=row.id:\n        Label(value=row.label)\ncomponent Label(value: string):\n  view:\n    Caption(label=value)\ncomponent Caption(label: string):\n  derive caption = label + \"!\"\n  view:\n    text caption\n";
@@ -586,6 +625,43 @@ for(const [n,name] of [[0,"ratio"],[2,"inverse"]]){{
 }
 
 #[test]
+fn a_nested_row_reads_its_negated_flag_once() {
+    let compiled = contract::compile(
+        r#"component App:
+  view:
+    column:
+      for flag in [true, false] key=flag:
+        let enabled = flag
+        for n in [1, 2] key=n:
+          let muted = !enabled
+          text (muted ? "off" : "on")
+"#,
+    )
+    .unwrap();
+    let plan = Plan::new(&compiled);
+    plan.facts.derive_cache.set(true);
+    plan.facts.joined.set(true).unwrap();
+    let read = call(&plan, 1, &Scope::at_arm(&plan, plan.derives[1].owner)).unwrap();
+    crate::tests::run_js(&format!(
+        r#"{}{}
+const source = d0;
+let reads = 0;
+d0 = (...args) => {{ reads++; return source(...args) }};
+function check(n, flag) {{
+    const k = "row", items = [n, flag];
+    if ({read} !== !flag) throw Error("stale flag");
+}}
+check(1, true);
+check(2, true);
+check(2, false);
+if (reads !== 3) throw Error("source reads " + reads);
+"#,
+        prelude(&plan),
+        runtime(false, false, false)
+    ));
+}
+
+#[test]
 fn a_row_predicate_reads_current_fields_without_comparing_the_list() {
     let compiled = contract::compile(
         r#"type Product = { id: number, count: number, hidden: bool, label: string, code: string }
@@ -656,4 +732,110 @@ if(before[1][0][1]!==0||after[1][0][1]!==1)process.exit(2);"#
     };
     assert!(check(for_page(&plan, false, false, false)));
     assert!(!check(runtime(false, false, false)));
+}
+
+#[test]
+fn nested_readers_compare_the_fields_they_display() {
+    let compiled = contract::compile(
+        r#"type Product = { name: string, stock: number }
+component App:
+  state products = [Product(name="Ball", stock=1)]
+  view:
+    column:
+      for item, i in products key=item.name:
+        if item.stock > 0:
+          match first(products):
+            some(extra):
+              Show(name=item.name + extra.name, first=i == 0)
+            none:
+              text "empty"
+component Show(name: string, first: bool):
+  derive label = first ? name : "more"
+  view:
+    text label
+"#,
+    )
+    .unwrap();
+    for joined in [true, false] {
+        let mut plan = Plan::new(&compiled);
+        plan.facts.development = true;
+        plan.facts.derive_cache.set(true);
+        plan.facts.joined.set(joined).unwrap();
+        plan.facts.indexed.set(true).unwrap();
+        define(&plan, 2).unwrap();
+        let args = if joined {
+            "[extra,,item,i]"
+        } else {
+            "item,i,extra"
+        };
+        let script = format!(
+            r#"{}{}
+const $work={{derives:{{}}}};
+function read(name,stock,i){{const item=[name,stock],extra=[stock===4?"?":"!",stock];return d2('p',{args});}}
+const seen=[read("A",1,0),read("A",2,0),read("B",2,0),read("B",2,1),read("B",4,0),read("B",2,0)];
+if(seen.join()!=="A!,A!,B!,more,B?,B!")throw Error(seen);
+if($work.derives[2]!==5)throw Error(JSON.stringify($work));
+"#,
+            prelude(&plan),
+            runtime(false, false, false),
+        );
+        crate::tests::run_js(&script);
+    }
+}
+
+#[test]
+fn a_nested_reader_tracks_the_outer_index_across_a_condition() {
+    let compiled = contract::compile(
+        r#"type Rate = { unit: number, fee: number }
+type Group = { id: number, rate: Rate, title: string }
+component App:
+  state groups = [Group(id=1, rate=Rate(unit=2, fee=0), title="Goods")]
+  view:
+    column:
+      for group, position in groups key=group.id:
+        let price = (group.rate.unit + position) / group.rate.unit + group.rate.fee
+        if group.id >= 0:
+          match groups.at(position):
+            some(extra):
+              for item, line in [1, 2] key=item:
+                let amount = item > 1 ? price + extra.rate.unit : 0
+                text `${line}: ${amount}`
+            none:
+              text "Missing"
+"#,
+    )
+    .unwrap();
+    let mut plan = Plan::new(&compiled);
+    plan.facts.development = true;
+    plan.facts.derive_cache.set(true);
+    plan.facts.joined.set(true).unwrap();
+    let scope = Scope::at_arm(&plan, plan.derives[1].owner);
+    let read = call(&plan, 1, &scope).unwrap();
+    crate::tests::run_js(&format!(
+        r#"{}{}
+const $work={{derives:{{}}}};
+function check(item,line,extra,group,position,expected,other=0,fee=0) {{
+    const items=[item,line,[1,[extra,other],"Goods"],undefined,[1,[group,fee],String(other)],position];
+    const k='row';
+    if ({read} !== expected) throw Error("stale amount");
+}}
+check(1,0,2,0,1,0);
+check(2,0,2,2,0,3);
+check(2,1,2,2,0,3);
+check(2,1,2,2,0,3,7);
+check(2,1,2,2,1,3.5);
+check(2,1,2,4,1,3.25);
+check(2,1,3,4,1,4.25);
+check(2,1,3,4,1,5.25,0,1);
+if ($work.derives[1]!==6) throw Error("an unused input invalidated amount");
+try {{
+    check(2,1,3,0,1,0);
+    throw Error("expected division by zero");
+}} catch (error) {{
+    if (!error.message.includes("NonFiniteValue")) throw error;
+}}
+"#,
+        prelude(&plan),
+        runtime(false, false, false)
+    ));
 }

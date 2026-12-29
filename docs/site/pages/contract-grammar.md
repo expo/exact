@@ -580,7 +580,9 @@ A route line takes these fields:
 | `paint` | `settled`, `boot` | Defaults to `settled`. `boot` requires `render=cached` or `render=request`. Neither option enables server rendering. |
 | `pages` | A `string[]` expression or external `source` call | The parameter values to make pages for. Requires a route with exactly one path parameter (`type-route-pages`); needed for `render=build` and refused on `render=client`. |
 | `scroll` | A string or template (referencing `id`) | The ID of the element that scrolls for the screen. |
+| `restore` | A resource declared in the route's component | The local resource whose answer a returning window waits for on iOS and iPadOS 27 and later. |
 | `window` | `current`, `reuse`, `single`, `new` | The window that opens the route. |
+| `handoff` | `true`, `false` | Whether iOS offers the open page's web address to the person's other devices through Handoff. |
 | `pending` | A component | Drawn while a guard waits for an answer. |
 | `detents` | `"medium"`, `"large"`, `"fit-content"`, a height or a percentage, separated by commas or spaces | The heights where a modal rests. |
 | `android.detents` | A second list of detents | Overrides `detents` on Android. Supply both lists. |
@@ -598,6 +600,12 @@ Use `lookup "/lookup" modal detents="medium large" -exact-sheet-placement="trail
 On iOS, put `-exact-detent-change=recordStop` on the sheet’s keyed root. The action `action recordStop(stop: string):` receives the declared word when the sheet opens and whenever the selected stop changes. Dragging leaves `navigationSelectedDetent` unchanged.
 
 Use `results "/results" modal sizing="form" width=640 detents="fit-content"` to fit the height to the text at the width the form gets. Compact presentations use the available width. On macOS, resizing the sheet by hand takes precedence over the preference.
+
+Write `article "/articles/:id" Reader restore=position` to hold restoration until `position` answers, such as a saved reading position. On iOS and iPadOS 27 and later, a returning window waits up to one second, except in an app with an account collection. The web, macOS, Android, Linux and Windows accept the field and do not wait. The resource must call a `read` of an app module (`local/name`) that declares no network grants, and cannot use `when`, `for`, `pages` or `keep`.
+
+On iOS, write `article "/articles/:id" Article handoff=true` to let a person continue an article on another device. Set `app.origin` in `app.json` to your site's HTTPS origin without a path, such as `"https://example.org"`. Handoff offers the page's address on that site.
+
+Only the routes with `handoff=true` are offered. Leave it off pages with private addresses. The web, macOS, Android, Linux and Windows refuse `handoff=true`, so omit it from routes that you also build for another host. An app with a `collection` cannot use the field, even as `handoff=false`.
 
 ### component
 
@@ -866,7 +874,7 @@ component App:
       button(running ? "Stop" : "Start", press=toggle)
 ```
 
-- A route's screen and an optional `match` arm cannot own a task. A component in a tab panel can, under [these conditions](#a-request-or-timer-in-a-tab-panel). [Timers](contract.md#timers) shows where to declare the task otherwise.
+- A route's screen with local state can own [a timer per visit](contract.md#pause-while-a-page-is-covered) on native hosts. A component in an optional `match` arm of the root cannot own a task. A component in a tab panel can, under [these conditions](#a-request-or-timer-in-a-tab-panel). [Timers](contract.md#timers) shows where to declare the task otherwise.
 - `mount` starts the timer when the component appears (at launch in a tab panel, before its tab is selected). `when` runs it while the condition is true. `key=` starts it again when the value changes. Write `when` and `key=` in either order.
 - `every` and `after` can compute their milliseconds, as in `every(pace, poll)`. They read the number when the timer starts and when `key=` changes, never while the timer runs. To slow a poller down, use `key=pace`. The number cannot read `performanceNow()`.
 - A computed number rounds up to a whole millisecond. It must be finite and at most 4,294,967,295. `every` also needs at least 1, and `after` runs a number below 1 as 1. Any other number refuses the action that starts the timer, and undoes its writes.
@@ -2703,7 +2711,7 @@ and returns immediately.
 | --- | --- | --- |
 | `haptic(kind)` | Plays a haptic: `"selection"`, `"impact"`, `"impact-light"`, `"impact-medium"`, `"impact-heavy"`, `"impact-soft"`, `"impact-rigid"`, `"success"`, `"warning"` or `"error"`. | All five |
 | `motion(transition="none")` | Shows the changes of this action [without their transitions](motion.md#skip-the-transitions-of-one-update). | Web, iOS, macOS, Android |
-| `motion(id, then=action)` | Runs `action` once the element [has finished the motion](motion.md#run-an-action-when-a-motion-ends) that this action starts. | Web, standalone iOS and macOS, Linux |
+| `motion(id, then=action)` | Runs `action` once the element [has finished the motion](motion.md#run-an-action-when-a-motion-ends) that this action starts. | Web, Linux, and standalone iOS and macOS without a `collection` or, on iOS, a `canvas` drawer |
 | `setScheme(scheme)` | Uses `"light"`, `"dark"` or `"system"` colours. | All five, Windows |
 | `setRootFontSize(size)` | Sets the size that `rem` follows: a number of pixels, a percentage such as `"125%"`, or `"medium"` for the host's own. | All five |
 | `setMode(axis, value)` | Sets a mode that `app.forma` declares. | All five, Windows. A native app changes [colours only](forma.md#app-modes). |
