@@ -258,7 +258,9 @@ With a host pack or `--profile app-drop`, `audio`, an `app.ts` without the modul
 
 In `exact dev ios` and stamped apps, a [split](../navigation.md#show-a-list-beside-its-detail) shows both panes on a wide iPad. When the window narrows below `minWidth`, the open message stays on screen and `splitCollapsed` becomes true. With an installed toolchain, `exact dev ios` reinstalls and relaunches a split app when a save changes the app. If an older pack lacks the split presenter, run `exact update` in the app directory or rebuild the pack from a checkout with the command above for your target.
 
-On iPad, a stamped app can open a second scene when a button or a link handler calls `openWindow`. On devices that support only one scene, the route opens in the current window. To build a standalone app, run the following command from the root of the clone.
+On iPad, a stamped app can open a second scene when a button or a link handler calls `openWindow`. On devices that support only one scene, the route opens in the current window. The stamped scene opens the route with its parent pages on the stack. Saving a `persist` value in one scene leaves the other scene’s display unchanged.
+
+To open the route as the only page and share saved values across scenes, build a standalone `core` app from the root of the clone.
 
 ```sh
 cargo run --locked -p exact-apple-tool -- build simulator --app ../my-app/app.contract core
