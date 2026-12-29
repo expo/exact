@@ -23,6 +23,7 @@ pub(crate) fn measure_brotli_parallel(
     let total_bytes = blobs.iter().map(|(_, bytes)| bytes.len()).sum();
     let sizes = in_parallel(
         &blobs,
+        None,
         |(_, bytes)| bytes.len(),
         |(_, bytes)| brotli_bytes(bytes),
     );
@@ -31,10 +32,17 @@ pub(crate) fn measure_brotli_parallel(
     Ok((sizes.collect::<Result<_, _>>()?, total_bytes))
 }
 
+pub(crate) fn worker_limit(available: usize, jobs: Option<std::num::NonZeroUsize>) -> usize {
+    available
+        .min(8)
+        .min(jobs.map_or(available, std::num::NonZeroUsize::get))
+}
+
 /// Do `work` for each item on at most 8 threads, and return the results in the order of the
 /// items. The largest goes first, so that it does not run alone at the end.
 pub(crate) fn in_parallel<T: Sync, R: Send>(
     items: &[T],
+    jobs: Option<std::num::NonZeroUsize>,
     size: impl Fn(&T) -> usize,
     work: impl Fn(&T) -> R + Sync,
 ) -> Vec<R> {
@@ -50,7 +58,7 @@ pub(crate) fn in_parallel<T: Sync, R: Send>(
         done
     };
     let mut results = std::thread::scope(|scope| {
-        let workers = 1..threads.min(8).min(items.len());
+        let workers = 1..worker_limit(threads, jobs).min(items.len());
         let workers: Vec<_> = workers.map(|_| scope.spawn(run)).collect();
         let mut results = run();
         for worker in workers {

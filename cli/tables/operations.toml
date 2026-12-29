@@ -2425,26 +2425,27 @@ output = '{"type":"object","required":["capabilities"],"properties":{"capabiliti
 
 [[operation]]
 verb = "check"
-summary = "Check Contract files and host admission or emit editor grammars."
+summary = "Check Contract and hosts or emit editor grammars."
 description = """
-Checks the entry and imports. Omit the host to check configured hosts and
-add --strict for preview. Use --stdin with --stdin-as for editor buffers."""
+Checks imports and configured hosts by default. Use --strict for preview
+and --stdin with --stdin-as for editor buffers."""
 handler = "crate::ops::check::run"
 hosts = ["web", "ios", "macos", "android", "linux", "windows"]
 without_host = "checks Contract and configured hosts"
-target = { name = "path", required = false, help = "Contract file or app folder (default app.contract)." }
+target = { name = "path", required = false, help = "File or app folder (default app.contract)." }
 flags = [
-  { name = "release", help = "Check release requirements for data providers, streams and packaging. Compile app.ts in release mode." },
-  { name = "unsigned", help = "Check an unsigned device build." },
-  { name = "stdin", help = "Read Contract from stdin." },
-  { name = "overlays-stdin", help = "Read web editor buffers as JSON from stdin." },
+  { name = "release", help = "Check release providers, streams and packaging. Compile app.ts for release." },
+  { name = "unsigned", help = "Unsigned device build." },
+  { name = "stdin", help = "Contract on stdin." },
+  { name = "overlays-stdin", help = "Read web buffers as JSON on stdin." },
   { name = "grammar-textmate", help = "Emit TextMate grammar JSON." },
   { name = "grammar-treesitter", help = "Emit Tree-sitter grammar.js." },
 ]
 args = [
   { name = "sdk", type = "string", required = false, help = "iOS SDK for dataActor." },
   { name = "profile", type = "string", required = false, help = "Distribution profile for dataActor." },
-  { name = "host-pack", type = "string", required = false, help = "Host pack that has to hold the app." },
+  { name = "host-pack", type = "string", required = false, help = "Required host pack." },
+  { name = "jobs", type = "integer", required = false, min = 1, max = 9223372036854775807, help = "Web thread limit including caller (default up to 8)." },
   { name = "stdin-as", type = "string", required = false, help = "Virtual path for relative imports." },
 ]
 side_effects = []

@@ -116,12 +116,13 @@ pub(crate) type Cache = BTreeMap<String, Fingerprint>;
 /// bytes of its WOFF2 file. A build that emits its page twice encodes each font once.
 pub(crate) struct Faces {
     quality: brotlic::Quality,
+    jobs: Option<std::num::NonZeroUsize>,
     encoded: BTreeMap<String, (String, Vec<u8>)>,
 }
 
 impl Faces {
     /// Only a published site needs the smallest files, which take much longer to make.
-    pub fn new(published: bool) -> Self {
+    pub fn new(published: bool, jobs: Option<std::num::NonZeroUsize>) -> Self {
         let quality = if published {
             brotlic::Quality::best()
         } else {
@@ -129,6 +130,7 @@ impl Faces {
         };
         Self {
             quality,
+            jobs,
             encoded: BTreeMap::new(),
         }
     }
@@ -140,6 +142,7 @@ impl Faces {
         let new: Vec<_> = fonts.iter().filter(|(_, font, _)| !known(font)).collect();
         let encoded = crate::output_measure::in_parallel(
             &new,
+            self.jobs,
             |(_, _, bytes)| bytes.len(),
             |(_, _, bytes)| {
                 let file = crate::woff2::encode(bytes, self.quality)?;

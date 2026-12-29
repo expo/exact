@@ -102,6 +102,16 @@ fn to_diag_fix(cwd: &Path, fix: &contract::DiagnosticFix) -> Fix {
 }
 
 pub fn run(request: &Request) -> Outcome {
+    if request.integer("jobs").is_some()
+        && (request.host != Some("web")
+            || request.flag("grammar-textmate")
+            || request.flag("grammar-treesitter"))
+    {
+        return Outcome::refused(vec![Diagnostic::new(
+            ids::CLI_ARGUMENT_MALFORMED,
+            "Use --jobs with exact check web <entry>, or omit --jobs.",
+        )]);
+    }
     let mut overlays = None;
     if request.flag("overlays-stdin") {
         if request.host.as_deref() != Some("web")
@@ -522,7 +532,13 @@ fn check_report(
         // Admission needs the same entry the editor checked, even before the first save.
         session.set_contract_overlay(&path, report.files[&report.file].as_str());
         if host == "web" {
-            target_findings = exact_static_web::check_session(&path, session);
+            let jobs = request
+                .args
+                .get("jobs")
+                .and_then(|_| request.integer("jobs"))
+                .and_then(|n| usize::try_from(n).ok())
+                .and_then(std::num::NonZeroUsize::new);
+            target_findings = exact_static_web::check_session_with_jobs(&path, session, jobs);
             let manifest = (path.parent()).and_then(|app| contract::Manifest::read(app).ok());
             target_findings.extend(manifest.and_then(|m| widgets_elsewhere(host, &m.json)));
             // The web refuses what the compile for no host only warns about.

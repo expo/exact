@@ -421,10 +421,18 @@ component App
         let mut census = census::Census::default();
         std::rc::Rc::get_mut(&mut census.publication_work)
             .unwrap()
-            .available_threads = Some(threads);
+            .available_threads = Some(8);
+        census.jobs = std::num::NonZeroUsize::new(threads);
         let publication = prepare_recorded(&request, &mut census).unwrap();
         assert!(census.route_cases.len() >= 25);
         assert_eq!(census.publication_work.native_route_invariants.get(), 1);
+        if threads > 1 {
+            assert!(census
+                .publication_work
+                .projection_threads
+                .borrow()
+                .contains(&std::thread::current().id()));
+        }
         assert_eq!(
             census.publication_work.projection_threads.borrow().len(),
             if threads == 1 { 0 } else { threads }

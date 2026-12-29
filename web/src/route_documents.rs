@@ -979,7 +979,7 @@ pub(crate) fn threads(
         .publication_work
         .available_threads
         .unwrap_or(available);
-    available.min(8).min(shared.routes.len() / 4)
+    crate::output_measure::worker_limit(available, census.jobs).min(shared.routes.len() / 4)
 }
 
 /// The stack of a projection thread: Rust's 2 MiB default, or more when `RUST_MIN_STACK`
@@ -1014,49 +1014,55 @@ pub(crate) fn project_parallel(
     let chunk = routes.len().div_ceil(threads);
     let stack = projection_stack();
     let results = std::thread::scope(|scope| {
-        let handles = routes
-            .chunks(chunk)
-            .map(|docs| {
-                let (routing, checked_locations) = (&routing, &checked_locations);
-                let (facts, worker_census) = (&facts, &worker_census);
-                let worker = std::thread::Builder::new().stack_size(stack);
-                let run = move || {
-                    let mut plan = plan::Plan::with_facts(raw, facts());
-                    plan.expansions = expansions;
-                    plan.moved = moved;
-                    #[cfg(all(test, debug_assertions))]
-                    if let Some(work) = work {
-                        plan.facts.publication_work = std::rc::Rc::new(census::PublicationWork {
-                            routing: Some(work.clone()),
-                            ..Default::default()
-                        });
-                    }
-                    let router_cache = routing.router_cache();
-                    plan.router_cache = Some(&router_cache);
-                    plan.facts.snapshot_index = routing.index();
-                    let locations = routes::CheckedLocations::checked(checked_locations.clone());
-                    plan.locations = Some(&locations);
-                    let mut census = worker_census();
-                    #[cfg(test)]
-                    {
-                        census.publication_work = plan.facts.publication_work.clone();
-                    }
-                    let alone = Alone {
-                        snapshot: None,
-                        without_drawing: None,
-                        readers: &mut Default::default(),
-                    };
-                    let mut part = Out::default();
-                    project(shared, &plan, &mut census, docs, alone, &mut part)?;
-                    Ok((part, census.into_worker_delta()))
+        let mut runs = routes.chunks(chunk).map(|docs| {
+            let (routing, checked_locations) = (&routing, &checked_locations);
+            let (facts, worker_census) = (&facts, &worker_census);
+            move || {
+                let mut plan = plan::Plan::with_facts(raw, facts());
+                plan.expansions = expansions;
+                plan.moved = moved;
+                #[cfg(all(test, debug_assertions))]
+                if let Some(work) = work {
+                    plan.facts.publication_work = std::rc::Rc::new(census::PublicationWork {
+                        routing: Some(work.clone()),
+                        ..Default::default()
+                    });
+                }
+                let router_cache = routing.router_cache();
+                plan.router_cache = Some(&router_cache);
+                plan.facts.snapshot_index = routing.index();
+                let locations = routes::CheckedLocations::checked(checked_locations.clone());
+                plan.locations = Some(&locations);
+                let mut census = worker_census();
+                #[cfg(test)]
+                {
+                    census.publication_work = plan.facts.publication_work.clone();
+                }
+                let alone = Alone {
+                    snapshot: None,
+                    without_drawing: None,
+                    readers: &mut Default::default(),
                 };
-                let handle = worker.spawn_scoped(scope, run);
-                handle.expect("a route projection thread starts")
+                let mut part = Out::default();
+                project(shared, &plan, &mut census, docs, alone, &mut part)?;
+                Ok((part, census.into_worker_delta()))
+            }
+        });
+        let first = runs.next().expect("parallel projection has routes");
+        let handles = runs
+            .map(|run| {
+                std::thread::Builder::new()
+                    .stack_size(stack)
+                    .spawn_scoped(scope, run)
+                    .expect("a route projection thread starts")
             })
             .collect::<Vec<_>>();
-        handles
-            .into_iter()
-            .map(|handle| handle.join().expect("a route projection thread panicked"))
+        std::iter::once(first())
+            .chain(
+                handles
+                    .into_iter()
+                    .map(|handle| handle.join().expect("a route projection thread panicked")),
+            )
             .collect::<Vec<Result<_, Box<Diagnostic>>>>()
     });
     drop(worker_census);
