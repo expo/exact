@@ -344,7 +344,7 @@ used	opcode.JumpIfNone	961
 used	opcode.Le	160
 used	opcode.List	352
 used	opcode.LoadBound	73
-used	opcode.LoadDerive	4388
+used	opcode.LoadDerive	4383
 used	opcode.LoadIndex	112
 used	opcode.LoadItem	1779
 used	opcode.LoadLocal	6524
@@ -369,7 +369,7 @@ used	opcode.Record	419
 used	opcode.Refresh	29
 used	opcode.Rem	218
 used	opcode.RetryResource	2
-used	opcode.Return	43862
+used	opcode.Return	43857
 used	opcode.Send	85
 used	opcode.Some	128
 used	opcode.StoreSlot	2275
@@ -377,9 +377,9 @@ used	opcode.Str	31460
 used	opcode.Sub	1091
 used	opcode.Unit	947
 used	opcode.Unwrap	961
-used	pool.code	341692
+used	pool.code	341662
 used	pool.data	834
-used	pool.strings	21825
+used	pool.strings	21820
 used	prop.accessibilityBusy	3
 used	prop.accessibilityChecked	25
 used	prop.accessibilityControls	25
@@ -718,7 +718,7 @@ used	table.component_defs	20
 used	table.component_use_actions	44
 used	table.component_use_frames	32
 used	table.component_uses	150
-used	table.derives	1144
+used	table.derives	1139
 used	table.fetch_parts	89
 used	table.fetches	84
 used	table.field_defaults	2
