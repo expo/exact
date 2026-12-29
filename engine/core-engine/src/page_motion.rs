@@ -15,26 +15,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     /// changes at once the other way, and one that says neither has the platform's own movement.
     pub fn page_motion(&self, node: u32) -> [Option<PageKeyframes>; 2] {
         let texts = self.page_dataset(node).unwrap_or_default();
-        let says = texts.iter().any(Option::is_some);
-        texts.map(|text| {
-            let Some(text) = text else {
-                return says.then(Default::default);
-            };
-            let text = exact_plan::Value::str(&text);
-            match exact_core_plan::parse_keyframe_animation(&self.plan, true, &text)? {
-                Declaration::KeyframeAnims(list) => {
-                    let ends = |a: &exact_core_plan::paint::AnimEntry| a.animation().end_time();
-                    let end = list.entries().iter().map(ends).fold(0., f64::max);
-                    let paint = PaintInputs {
-                        animations: [&[], list.entries()],
-                        ..Default::default()
-                    };
-                    let (_, wire) = carried::keyframe_anim_row(node, Some(&paint)).ok()??;
-                    Some(((end * 1000.) as f32, wire))
-                }
-                _ => Some(Default::default()),
-            }
-        })
+        resolve(&self.plan, node, texts)
     }
 
     fn page_dataset(&self, node: u32) -> Option<[Option<String>; 2]> {
@@ -46,4 +27,31 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         };
         Some(dataset.with_str(page_motion::page_motion))
     }
+}
+
+pub(super) fn resolve(
+    plan: &exact_plan::Plan,
+    node: u32,
+    texts: [Option<String>; 2],
+) -> [Option<PageKeyframes>; 2] {
+    let says = texts.iter().any(Option::is_some);
+    texts.map(|text| {
+        let Some(text) = text else {
+            return says.then(Default::default);
+        };
+        let text = exact_plan::Value::str(&text);
+        match exact_core_plan::parse_keyframe_animation(plan, true, &text)? {
+            Declaration::KeyframeAnims(list) => {
+                let ends = |a: &exact_core_plan::paint::AnimEntry| a.animation().end_time();
+                let end = list.entries().iter().map(ends).fold(0., f64::max);
+                let paint = PaintInputs {
+                    animations: [&[], list.entries()],
+                    ..Default::default()
+                };
+                let (_, wire) = carried::keyframe_anim_row(node, Some(&paint)).ok()??;
+                Some(((end * 1000.) as f32, wire))
+            }
+            _ => Some(Default::default()),
+        }
+    })
 }

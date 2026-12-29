@@ -1462,3 +1462,38 @@ fn password_products_select_a_native_sheet_and_no_callback_scheme() {
         assert!(!swift.contains("startAuthSignIn("));
     }
 }
+
+#[test]
+fn route_motion_selects_both_origin_archives_and_their_cache_folders() {
+    let (_, _, origin) = account_build();
+    let out = tempfile::tempdir().unwrap();
+    let target = catalogue::target(true);
+    for enabled in [false, true] {
+        let mut hooks = swift_hooks::SwiftHooks::default();
+        hooks.route_motion = enabled;
+        let (_, ordinary) = origin_product::command(
+            out.path(),
+            (target, false),
+            ("rust-native", "shown"),
+            (false, origin.archive, &hooks),
+        )
+        .unwrap();
+        let archive =
+            origin_product::account_archive("rust-native", origin.archive, &origin, &hooks);
+        let (_, account) =
+            delivery::archive_command(target, "account-origin", Some(archive), false).unwrap();
+        for args in [ordinary, account] {
+            let at = args.iter().position(|arg| arg == "--target-dir").unwrap();
+            let folder = Path::new(&args[at + 1])
+                .file_name()
+                .unwrap()
+                .to_str()
+                .unwrap();
+            assert_eq!(folder.contains("-route-motion"), enabled);
+            assert_eq!(
+                args.iter().any(|arg| arg.contains("exact_route_motion")),
+                enabled
+            );
+        }
+    }
+}

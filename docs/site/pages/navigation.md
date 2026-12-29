@@ -115,6 +115,20 @@ Put a `header` first in the route's component, after an optional `head`. Give it
 | The first `role="tablist"` | A segmented control, one segment for each tab: in place of the title on iOS, in the middle of the toolbar on macOS. Keep the heading. It still names the page for the Back button’s history and for screen readers. |
 | A menu or a `dialog`, and on macOS another `popover` | Nothing in the bar. It opens from its button, as it does elsewhere in the page. |
 
+On iOS, keep buttons beside the title by putting them and the level-two heading in a single `row role="group"` directly inside the header. The heading still names the page in Back history. You can also write `h2` or omit the level on `text role="heading"`. A tab list takes the title slot first, then a wordmark, then a group of buttons. Keep buttons that open a menu, popover or dialog outside the row. Inside it, they make all the buttons ordinary bar items. On macOS the heading remains the window title and the buttons stay in the toolbar.
+
+```text
+header:
+  button "Menu" press=menu
+  row role="group" align-items="center":
+    button press=prev aria-label="Previous day":
+      image "symbol:sf/chevron.left"
+    text "Today" role="heading" aria-level=2
+    button press=next aria-label="Next day":
+      image "symbol:sf/chevron.right"
+  button "Upgrade" press=upgrade
+```
+
 For a wordmark, put the image and heading together in their own row. Use a transparent image whose opaque pixels form the lettering. Both platforms fit it at 24 points high, preserve its proportions and tint it with the system label color. The heading still names the page for VoiceOver and Back history. On macOS, the Window menu and VoiceOver use the title from `head` if present and the heading otherwise. The window shows that text while the image loads or if it fails to load, unless you set `hiddenTitle: true`. When space runs short, the wordmark yields to the toolbar buttons. Keep the buttons outside the row and leave the title position free of tabs.
 
 ```text
@@ -556,6 +570,25 @@ column toolbarPlacement="sidebar":
 - `sidebar-collapsed` starts the section closed on iOS 26.1 and later.
 - These rows appear only in the sidebar. Repeat important links in a page for an iPhone and for windows that show the tab bar.
 - The web, Android, macOS, Linux and Windows refuse `sidebar` and `sidebar-collapsed`. In a shared app, write the column under `if page.platform == "ios":`, with `page` from [`exactPage()`](../../@main/modules/BUILTINS.md), and show ordinary links in the page on the other hosts.
+
+On iOS 18 and later, the same sidebar column can also hold one `header`, one `footer` and one toolbar with your own content. Put each one directly in the column:
+
+```text
+column toolbarPlacement="sidebar":
+  header:
+    text "Profile"
+  section aria-label="Decks":
+    for d in decks key=d.id:
+      link d.name href=path("deck", d.id)
+  footer:
+    text "Last sync today"
+  row role="toolbar" toolbarPlacement="bottom":
+    button "Account" press=account
+```
+
+- The `header` shows above the tabs and the `footer` below the sections. Both scroll with the rows.
+- The toolbar stays at the bottom of the sidebar while the rows scroll. It needs both `role="toolbar"` and `toolbarPlacement="bottom"`.
+- All three show only while the sidebar of a wide iPad window is open. An iPhone never shows them. Repeat an important control, such as Account, in a page.
 
 The `tablist` itself can keep `sidebar-adaptable` on both iOS and macOS.
 

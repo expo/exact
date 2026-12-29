@@ -841,6 +841,14 @@ fn compile_call(
         return Ok(Ty::Option(Box::new(held)));
     }
     if let Some((f, shared)) = l.fns.get(name).copied() {
+        let result = &l.types.shapes.fns[name].1;
+        if !motion && matches!(result, Ty::Bool | Ty::Number | Ty::String) {
+            if let Some(value) =
+                contract_syntax::constant_call(name, args, span, |n| Some(l.fns.get(n)?.0))
+            {
+                return compile_value(l, asm, &value, scope, locals, motion);
+            }
+        }
         let share = !motion && l.fn_budget.shared.contains_key(name);
         let base = *locals;
         let param_tys = l.types.shapes.fns[name].0.clone();
