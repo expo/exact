@@ -146,6 +146,12 @@ impl Lowerer<'_> {
         if let Some(attr) = expanded.iter().find(|a| a.name == "toolbarPlacement") {
             let mut words = Vec::new();
             crate::values::string_leaves(&attr.value, &mut words);
+            if words.iter().any(|(word, _)| *word == "title") {
+                controls::check_title_editor(tag, parent_tag, expanded, attr)?;
+                if let Some(sites) = &mut self.sites {
+                    sites.title_editor.get_or_insert(attr.span);
+                }
+            }
             if words
                 .iter()
                 .any(|(word, _)| matches!(*word, "pinned-trailing" | "overflow"))

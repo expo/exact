@@ -5,6 +5,21 @@ pub(super) fn emit_media_and_vector_links(
     header: &mut String,
     swift: &mut String,
 ) {
+    if selected.selection_colours {
+        use std::fmt::Write;
+        for (index, role) in exact_schema::COLOR_ROLES.iter().enumerate() {
+            if role.window_selection() {
+                writeln!(
+                    swift,
+                    "private let mac{}: UInt32 = {}",
+                    role.name,
+                    (index + 1) << 8
+                )
+                .unwrap();
+            }
+        }
+        swift.push_str(include_str!("../../swift/SelectionColours.swift"));
+    }
     if selected.system_backgrounds || selected.vector_colours {
         use std::fmt::Write;
         swift.push_str("func systemColour(_ role: UInt32) -> NSColor? {\n  switch role {\n");

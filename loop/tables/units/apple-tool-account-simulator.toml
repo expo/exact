@@ -13,6 +13,7 @@ paths = [
   "apps/apple-appearance",
   "apps/apple-gestures/ink",
   "apps/apple-list/a-rotor.contract",
+  "apps/apple-navigation/title-editor/app.contract",
   "apps/apple-tabs/custom-v1.contract",
   "apps/apple-vectors/activity",
   "apps/apple-vectors/app.contract",

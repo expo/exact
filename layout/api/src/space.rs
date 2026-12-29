@@ -383,7 +383,7 @@ impl PartialEq for ConstraintSpace {
 pub struct SpaceId([u64; 4]);
 
 /// A bit of the first word that no field takes.
-const NAMED: u64 = 1 << 20;
+const NAMED: u64 = 1 << 22;
 
 impl Default for SpaceId {
     #[inline(always)]
@@ -417,6 +417,24 @@ fn pack_opt_unit(u: Option<LayoutUnit>) -> (u64, u32) {
     }
 }
 
+/// A bit for each flag, from the lowest up. The multiplication moves the lowest bit of byte `i` to
+/// bit `56 + i`.
+#[inline(always)]
+fn pack_flags(space: &ConstraintSpace) -> u64 {
+    let bytes = [
+        space.ignore_own_size[0],
+        space.ignore_own_size[1],
+        space.ignore_own_bounds[0],
+        space.ignore_own_bounds[1],
+        space.layout_root,
+        space.new_formatting_context,
+        space.late_block,
+        false,
+    ]
+    .map(u8::from);
+    u64::from_le_bytes(bytes).wrapping_mul(0x0102_0408_1020_4080) >> 56
+}
+
 #[inline(always)]
 fn pack_fields(
     a0: Available,
@@ -439,15 +457,9 @@ fn pack_fields(
         | (tf1 << 6)
         | (tp0 << 8)
         | (tp1 << 9)
-        | (u64::from(space.ignore_own_size[0]) << 10)
-        | (u64::from(space.ignore_own_size[1]) << 11)
-        | (u64::from(space.ignore_own_bounds[0]) << 12)
-        | (u64::from(space.ignore_own_bounds[1]) << 13)
-        | (u64::from(space.layout_root) << 14)
-        | (u64::from(space.new_formatting_context) << 15)
-        | (u64::from(space.writing.mode as u8) << 16)
-        | (u64::from(space.writing.direction as u8) << 19)
-        | (u64::from(space.late_block) << 21)
+        | (pack_flags(space) << 10)
+        | (u64::from(space.writing.mode as u8) << 18)
+        | (u64::from(space.writing.direction as u8) << 21)
         | (space.env.0 << 32);
     SpaceId([
         w0,
@@ -619,20 +631,20 @@ impl SpaceId {
             layout_root: bit(14),
             new_formatting_context: bit(15),
             writing: Writing {
-                mode: match w0 >> 16 & 7 {
+                mode: match w0 >> 18 & 7 {
                     0 => WritingMode::HorizontalTb,
                     1 => WritingMode::VerticalRl,
                     2 => WritingMode::VerticalLr,
                     3 => WritingMode::SidewaysRl,
                     _ => WritingMode::SidewaysLr,
                 },
-                direction: if bit(19) {
+                direction: if bit(21) {
                     Direction::Rtl
                 } else {
                     Direction::Ltr
                 },
             },
-            late_block: bit(21),
+            late_block: bit(16),
             env: EnvRevision(w0 >> 32),
             ..Default::default()
         }

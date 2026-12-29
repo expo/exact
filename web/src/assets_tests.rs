@@ -646,3 +646,40 @@ icons
         assert!(page.contains(&format!(r#"aria-label="{label}""#)));
     }
 }
+
+/// Two rows can read their items with the same code. The list around each one gives the choices,
+/// so an answer kept for one image must not reach another.
+#[test]
+fn images_keep_their_own_choices() {
+    use crate::projection::props::artwork::{template, templated};
+    let compiled = contract::compile(
+        r#"component App:
+  view:
+    column:
+      for item in ["stamp", "seal"] key=item:
+        image item alt="Badge"
+      for item in ["/a.png", "/b.png"] key=item:
+        image item alt="Photo"
+"#,
+    )
+    .unwrap();
+    let mut plan = Plan::new(&compiled);
+    let badge = template("assets/badge.svg", (8, 8));
+    let names = ["stamp", "seal"].map(|name| (name.to_owned(), badge.clone()));
+    plan.facts.templates = std::sync::Arc::new(names.into());
+    let images: Vec<_> = plan
+        .view_nodes()
+        .filter(|(_, node)| node.node_type == exact_kernel_style::NodeType::Image as u8)
+        .map(|(_, node)| node)
+        .collect();
+    let code = |node| {
+        crate::plan::first_prop(&plan, node, PropId::ImageSource)
+            .unwrap()
+            .expr
+    };
+    assert_eq!(code(&images[0]), code(&images[1]));
+    for _ in 0..2 {
+        assert!(templated(&plan, &images[0]));
+        assert!(!templated(&plan, &images[1]));
+    }
+}
