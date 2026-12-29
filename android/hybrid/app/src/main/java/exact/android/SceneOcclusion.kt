@@ -86,7 +86,7 @@ internal fun SceneState.coveredByLaterSibling(
 /** Within one accessibility pass, skip sibling trees that cannot hide any control. */
 internal class AccessibilityOcclusion(
     private val height: Float,
-    private val transformFor: (Int) -> GestureController.TransformState?,
+    val transformFor: (Int) -> GestureController.TransformState?,
 ) {
     val chain = IntArray(MAX_SCENE_DEPTH)
     val matrices = arrayOfNulls<Matrix>(5)
