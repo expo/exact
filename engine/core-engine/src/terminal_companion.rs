@@ -410,8 +410,12 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     ShowFile(_) => continue,
                     #[cfg(exact_motion_transaction)]
                     StillTransitions => continue,
+                    // It resolves against the revision that starts the motion.
                     #[cfg(exact_motion_results)]
-                    AwaitMotion(..) => continue,
+                    AwaitMotion(..) => {
+                        self.window.pending_host_commands.push(cmd);
+                        continue;
+                    }
                     #[cfg(any(not(exact_core_product), exact_video_picture))]
                     FloatVideo(_) => continue,
                     #[cfg(any(not(exact_core_product), exact_reveal_results))]
@@ -464,6 +468,11 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             }
         }
         if let Some(s) = self.session.as_mut() {
+            #[cfg(exact_motion_results)]
+            for (_, args) in s.drain_matching_commands(|c| c.starts_with(exact_plan::MOTION_THEN)) {
+                let pending = &mut self.window.pending_host_commands;
+                pending.extend(crate::HostCommand::await_motion(&args));
+            }
             out.extend(s.drain_commands());
         }
         out

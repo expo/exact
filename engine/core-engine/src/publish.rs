@@ -537,6 +537,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     pub(super) fn freeze_revision(&mut self, next: Option<&Revision>) -> Result<(), String> {
         // A new projection can replace boxes read earlier at the same live epoch.
         self.view.forget_frames();
+        #[cfg(all(exact_motion_results, not(exact_native)))]
+        if let Some(revision) = next {
+            self.note_moving_edits(revision.header.revision);
+        }
         let session = self.session.as_mut().expect("a booted session");
         session
             .taken(&mut self.view.status, next.map(|r| r.header.revision))
@@ -567,6 +571,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             #[cfg(exact_motion_results)]
             self.remember_exits();
             if let Some(rev) = next {
+                #[cfg(feature = "motion-results")]
+                self.start_motions();
                 let h = rev.header;
                 let ack = exact_scene::Acknowledgement::new(h.session, h.revision, h.generation);
                 let cmds = core::mem::take(&mut self.window.resolved_host_commands);

@@ -74,6 +74,8 @@ pub(super) trait Backend {
     fn take_screen(&mut self) -> Option<bool> {
         None
     }
+    /// The ticket and the element of each motion whose end an action awaits.
+    fn take_motions(&mut self) -> Vec<(u32, u32)>;
     /// Tell the app what its window reports. A game and a drawing cannot read it.
     fn follow_window(&mut self, _facts: WindowFacts) -> Result<(), String> {
         Ok(())
@@ -221,6 +223,9 @@ impl<C: crate::Calls, H: Http> Backend for Host<C, H> {
     }
     fn take_screen(&mut self) -> Option<bool> {
         self.take_screen()
+    }
+    fn take_motions(&mut self) -> Vec<(u32, u32)> {
+        self.engine.take_awaited_motions()
     }
     fn follow_window(&mut self, facts: WindowFacts) -> Result<(), String> {
         self.follow_window(facts)
@@ -400,6 +405,11 @@ impl<C: crate::Calls, H: Http> Backend for Host<C, H> {
             Action::Hover(t, entered) => self.hover(t.node, entered),
             Action::Intersect(t, seen) => {
                 (self.engine).terminal_intersect(t.node, seen.inside, seen.ratio)?;
+                self.settle()
+            }
+            Action::Moved(ended) => {
+                use exact_engine_api::Engine;
+                self.engine.post(ended.event());
                 self.settle()
             }
             Action::Resize(t) => {
