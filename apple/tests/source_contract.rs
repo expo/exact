@@ -39,6 +39,7 @@ const OPTIONAL_HOSTS: &[&str] = &[
     "display-corner",
     "embedding",
     "excerpt",
+    "focus",
     "fold",
     "keyboard",
     "page",

@@ -400,6 +400,7 @@ pub(super) struct SwiftHooks {
     pub popover_side: bool,
     pub popover_anchor: bool,
     pub popover_rect: bool,
+    pub popover_range: bool,
     pub background_layers: bool,
     pub pane_choice: bool,
     pub menu_commands: bool,
@@ -413,6 +414,8 @@ pub(super) struct SwiftHooks {
     pub list_rotors: bool,
     pub accessibility_actions: bool,
     pub access_focus: bool,
+    /// The plan reads the other element of a focus move.
+    pub focus_pairs: bool,
     pub access_disabled: bool,
     pub textarea: bool,
     pub field_selection: bool,

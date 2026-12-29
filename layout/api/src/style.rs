@@ -12,6 +12,7 @@ use exact_layout_unit::*;
 mod order;
 mod overflow;
 mod resolve;
+mod row_users;
 mod slots;
 mod state;
 mod tree;
@@ -19,6 +20,7 @@ pub(crate) use tree::PageWalk;
 mod undo;
 pub use overflow::SAFE_ALIGNMENT;
 pub use resolve::*;
+pub use row_users::always_uses_row;
 use slots::{DependencyWalk, KeywordWalk};
 pub(crate) use undo::{
     AncestorUndo, NodeFieldsSnapshot, RemovedNode, StyleChangeKind, TextFieldUndo,

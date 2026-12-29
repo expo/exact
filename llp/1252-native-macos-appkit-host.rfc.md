@@ -372,7 +372,7 @@ Every structural bottleneck observed in exact2's AppKit host is prevented by des
 native input and AppKit observer together (LLP 1047.001). After acknowledgement, sample
 only mounted listener sites. Deliver the displayed content size. Compare the live size
 immediately before and after each callback to suppress only that callback's own resize.
-Deliver whether a listening `text` is cut, which the layout decides (LLP 1258.003 D4).
+Deliver whether a listening `text` is cut after line tightening (LLP 1258.003 D4).
 Report the initial intersection and crossings of the nearest scroll clip or viewport,
 including edge contact. Resolve all percentage margins against the unexpanded root
 width, following [Intersection Observer](https://www.w3.org/TR/intersection-observer/#intersectionobserver-root-intersection-rectangle).

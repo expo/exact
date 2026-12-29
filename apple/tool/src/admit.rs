@@ -700,20 +700,6 @@ struct SceneAdmission {
     bar_menus: bool,
 }
 
-/// Whether the reader can scroll the box. A bound overflow can change to one that scrolls.
-fn scrolls(plan: &Plan, node: &NodesRow) -> bool {
-    use exact_core_plan::BindingKey as _;
-    use exact_schema::StyleId::{OverflowX, OverflowY};
-
-    NodeType::from_wire(node.node_type).is_some_and(NodeType::scrolls_by_default)
-        || exact_core_plan::node_bindings(plan, node).any(|b| {
-            (b.is_style(OverflowX) || b.is_style(OverflowY))
-                && !all_closed_words(plan, &b, |word| {
-                    matches!(word, "visible" | "hidden" | "clip")
-                })
-        })
-}
-
 /// What to do about an `iframe` that iOS cannot show.
 const FRAME_HINT: &str = "iOS shows documents of the app without scripts. For scripts, messages or hosted pages, use an app-owned widget, see “Build a widget” in `modules/AUTHORING.md`. To keep the `iframe` on other platforms, move it to a component file that you import `by platform`, and add an `.ios.contract` file without it.";
 
@@ -843,15 +829,16 @@ fn inspect_scene(plan: &Plan, canvas: bool, has_world: bool) -> SceneAdmission {
                 });
             }
         };
-        if faded
-            .iter()
-            .any(|&id| node.bindings.iter().any(|b| b == id))
-            && scrolls(plan, &node)
-        {
+        if classify::scrolling_material(plan, &node) {
+            let key = if node.bindings.iter().any(|id| faded.contains(&id)) {
+                "host.ios.progressive-blur"
+            } else {
+                "host.ios.scrolling-material"
+            };
             refuse(
-                "host.ios.progressive-blur".into(),
-                "UIKit would scroll a box's own `progressive-blur` away with its content".into(),
-                "Put the material on a box around the one that scrolls, or on one over it.",
+                key.into(),
+                classify::SCROLLING_MATERIAL.into(),
+                classify::MATERIAL_HINT,
             );
         }
         for r in drags.iter().filter(|r| r.node == node_id) {
