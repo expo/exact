@@ -12,10 +12,13 @@ component App:
       outlet
       button "Present" commandfor="panel" command="show-modal" testId="present"
       dialog id="panel" aria-label="Voice" height=300:
-        button "Show" popovertarget="notice" testId="show"
-        column id="notice" popover="manual" position="absolute" top=140 left=0 right=0 background-color="Canvas" padding=16:
-          button "Listen" press=listen -exact-accessibility-action="magic-tap" testId="listen"
-          text `Heard ${taps}`
+        text "Behind"
+        column role="alertdialog" aria-modal=true aria-label="Playback":
+          button "Show" popovertarget="notice" testId="show"
+          column id="notice" popover="manual" position="absolute" top=140 left=0 right=0 background-color="Canvas" padding=16:
+            button "Listen" id="listen" press=listen -exact-accessibility-action="magic-tap" testId="listen"
+            button "Hide" popovertarget="notice" popovertargetaction="hide" aria-actions="listen" testId="hide"
+            text `Heard ${taps}`
 
 component Home(visitId: string):
   action presentPlayer:
@@ -31,7 +34,10 @@ component Card(visitId: string):
   state playing = false
   state selecting = true
   state competing = false
+  state saves = 0
   state count = 0
+  action save:
+    saves = saves + 1
   action togglePlayback:
     playing = !playing
     count = count + 1
@@ -44,15 +50,17 @@ component Card(visitId: string):
       header:
         h1 "Card"
         if selecting:
-          button "Cancel" press=cancelSelection -exact-accessibility-action="escape" testId="cancel"
+          button "Cancel" id="cancel" press=cancelSelection aria-actions="play" -exact-accessibility-action="escape" testId="cancel"
       text "Definition" testId="definition"
       scroll height=60:
-        button (playing ? "Stop" : "Play") press=togglePlayback -exact-accessibility-action="magic-tap" aria-keyshortcuts="Space" appearance="none" testId="play" height=50
+        button (playing ? "Stop" : "Play") id="play" press=togglePlayback -exact-accessibility-action="magic-tap" aria-keyshortcuts="Space" appearance="none" testId="play" height=50
         box height=160
       button "Compete" press=compete testId="compete"
-      button "Edit" commandfor="sheet" command="show-modal" testId="sheet"
+      button "Edit" commandfor="sheet" command="show-modal" aria-actions="cancel save" testId="sheet"
       dialog id="sheet" aria-label="Edit item" height=240:
-        button "Done" commandfor="sheet" command="close" testId="done"
+        button "Save" id="save" press=save
+        text `Saved ${saves}`
+        button "Done" commandfor="sheet" command="close" aria-actions="save play" testId="done"
       button "Remove" commandfor="confirm" command="show-modal" testId="confirm"
       text `Press count ${count}`
       dialog id="confirm" role="alertdialog" aria-label="Remove item?":

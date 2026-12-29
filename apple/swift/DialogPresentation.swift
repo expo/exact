@@ -127,6 +127,20 @@ extension DialogHost {
   func dialogOrigin(_ id: UInt32, _ frame: CGRect) -> CGPoint {
     guard let panel = controllers[id] as? ContentController else { return .zero }
     let covers = panel.modalPresentationStyle == .overFullScreen
+    if covers, panel.view is Banner, let scene = host?.snapshot {
+      // The scene gives offsets from the logical parent. A banner mounts in the
+      // document, even when UIKit no longer shows the pane that declared it.
+      var origin = frame.origin
+      var parent = scene.parent(id)
+      while let node = UInt32(exactly: parent), let box = scene.node(node) {
+        // A nested presentation already has the document as its origin.
+        if row(node) != nil { return frame.origin }
+        origin.x += box.frame.minX
+        origin.y += box.frame.minY
+        parent = scene.parent(node)
+      }
+      return origin
+    }
     guard covers, let host, panel.view is SceneContent else {
       return covers || panel.lastLayout != nil ? frame.origin : .zero
     }

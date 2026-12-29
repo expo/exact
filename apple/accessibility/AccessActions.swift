@@ -23,10 +23,13 @@ import UIKit
         owners.remove(id)
         continue
       }
-      guard let element: NSObject = host.views[id] ?? host.accessObjects[id]?.1 else { continue }
+      guard
+        let element: NSObject = Self.barButton(host, id) ?? host.views[id]
+          ?? host.accessObjects[id]?.1
+      else { continue }
       let actions = buttons.compactMap { button -> ElementAction? in
         guard let node = scene.node(button),
-          Self.control(host, button, node.generation, in: scene, covered: covered) != nil
+          Self.target(host, button, node.generation, in: scene, covered: covered) != nil
         else { return nil }
         return Self.action(host, button, node.generation, named: scene.name(button))
       }
@@ -47,14 +50,35 @@ import UIKit
     return targets.split(separator: " ").compactMap { UInt32($0) }
   }
 
-  private static func control(
+  private static func barButton(_ host: SessionView, _ id: UInt32) -> UIBarButtonItem? {
+    #if NAV_CHROME
+      guard let item = host.projectedBarItems[id], item.primaryAction != nil else { return nil }
+      return item
+    #else
+      return nil
+    #endif
+  }
+
+  private static func target(
     _ host: SessionView, _ id: UInt32, _ generation: UInt32, in scene: Snapshot,
     covered: Set<UInt32>?
-  ) -> UIControl? {
+  ) -> NSObject? {
     guard scene.acceptsTarget(id, generation: generation),
-      let node = scene.node(id), node.flags & SceneFlag.disabled == 0,
-      host.accessReachable(id, in: scene, covered: covered)
+      let node = scene.node(id), node.flags & SceneFlag.disabled == 0
     else { return nil }
+    let path = sequence(first: id) { UInt32(exactly: scene.parent($0)) }
+    #if ALERTS
+      let dialog = path.first { host.dialogues.row($0) != nil }
+      guard host.dialogues.hearsShortcuts(dialog) else { return nil }
+    #else
+      let dialog: UInt32? = nil
+    #endif
+    if dialog == nil, let modal = host.openModal, !path.contains(modal) { return nil }
+    // The scene admits a native bar button across the header it replaces.
+    if let item = barButton(host, id) {
+      return item.isEnabled && !host.accessPathHidden(id, in: scene, covered: covered) ? item : nil
+    }
+    guard host.accessReachable(id, in: scene, covered: covered, within: dialog) else { return nil }
     return host.views[id] as? UIControl
   }
 
@@ -63,10 +87,14 @@ import UIKit
   ) -> ElementAction {
     let action = ElementAction(name: name) { [weak host] _ in
       guard let host, let scene = host.snapshot,
-        let control = control(
+        let button = target(
           host, id, generation, in: scene, covered: coveredControllerRoots(host))
       else { return false }
-      host.press(control)
+      if let control = button as? UIControl {
+        host.press(control)
+      } else {
+        host.dispatchPress(id, generation: generation, snapshot: scene)
+      }
       return true
     }
     action.button = id

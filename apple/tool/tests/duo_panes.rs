@@ -114,3 +114,24 @@ fn bar_axis_on_duo() -> Result<()> {
         .any(|line| line.contains(" testAxis]") && line.contains("passed")));
     Ok(())
 }
+
+#[test]
+#[ignore = "reads the dialog and banner of a hidden pane on an owned iPhone Duo simulator"]
+fn a_fold_hides_the_pane_but_keeps_its_presentations_reachable() -> Result<()> {
+    let tests = root().join("apple/tool/tests/duo_panes");
+    let product = build::build_simulator_app("duo-overlays", &tests.join("overlays/app.contract"))?;
+    let out = build::product_directory("ui-tests").join("duo-overlays");
+    let phone = own_simulator::acquire_duo_or_ios_simulator().ok_or("no iOS runtime")?;
+    observer::install(&phone.udid, &product.bundle)?;
+    let source = fs::read_to_string(tests.join("Overlays.swift"))?;
+    let log = observer::observe(
+        &phone.udid,
+        &out,
+        &source.replace("BUNDLE_ID", &product.identifier),
+        "DUO",
+    )?;
+    assert!(log
+        .lines()
+        .any(|line| line.contains(" testPresentations]") && line.contains("passed")));
+    Ok(())
+}
