@@ -3994,8 +3994,10 @@ module. Apple can supply `fullName` and `email` only on first consent.
 Save them then if your app needs them. `getAppleCredentialState` asks the system for
 the current state of the returned `userId`.
 
-A dismissed sheet reports `Cancelled`. Check the account on the device for
-`AccountUnavailable` and the signing profile for `MissingEntitlement`.
+A dismissed sheet reports `Cancelled`. On iOS and macOS, Apple sign-in
+reports `invalidArgument` for a nonce outside the 16 to 256 byte range.
+Check the account on the device for `AccountUnavailable` and the signing
+profile for `MissingEntitlement`.
 When the system gives no specific reason, the call reports `SignInFailed`.
 
 On iOS and macOS, use a standalone app without collections. Keep
@@ -4004,7 +4006,9 @@ client registered to the signed app's bundle ID in the same Google Cloud
 project. The system opens Google sign-in over the calling window. The app
 exchanges the code using [PKCE](https://developers.google.com/identity/protocols/oauth2/native-app)
 and returns the ID token. Your server needs no browser callback. Verify
-the iOS client ID as the token audience for this flow.
+the iOS client ID as the token audience for this flow. Changing either
+Google client ID requires a new build. A sandboxed Mac App Store build
+includes outgoing network access for the token exchange.
 
 On Android, `signInWithGoogle` shows the accounts on the device in the
 system's [Credential Manager](https://developer.android.com/identity/sign-in/credential-manager-siwg).
@@ -4028,7 +4032,7 @@ these:
 | `AccountUnavailable` | Android found no eligible account or Google requires an account selection |
 | `Unavailable` | The system could not start sign-in, or Android lacks Credential Manager. Offer another way to sign in |
 | `NonceMismatch`, `InvalidCredential` | The token does not answer this call |
-| `InvalidNonce` | The nonce is shorter than 16 or longer than 256 bytes |
+| `InvalidNonce` | The nonce is shorter than 16 or longer than 256 bytes. On iOS and macOS, the argument check reports `invalidArgument` above 256 bytes |
 | `SignInFailed` | Anything else. Check both OAuth clients if every attempt fails |
 
 This app takes a nonce from its server and exchanges the token for the

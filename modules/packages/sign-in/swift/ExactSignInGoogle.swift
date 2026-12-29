@@ -200,7 +200,8 @@ public final class ExactSignInGoogleSession: ExactSignInGoogleSlice, Sendable {
       let clientId = self.googleClientId
       let reqId = context.requestId
       let created = Task<SignInCredential, Error> { @MainActor in
-        try await bridge.presentGoogleSignIn(
+        try Task.checkCancellation()
+        return try await bridge.presentGoogleSignIn(
           clientId: clientId,
           hashedNonce: hashedNonce,
           requestId: reqId
@@ -218,54 +219,36 @@ public final class ExactSignInGoogleSession: ExactSignInGoogleSlice, Sendable {
       }
     }
 
-    // The presenter may never answer, even when cancelled: the wait ends at whichever comes
-    // first, its answer, task cancellation or `destroy`.
-    let requestId = context.requestId
-    let cancelWait = OSAllocatedUnfairLock<(@Sendable () -> Void)?>(initialState: nil)
-    let credential: SignInCredential = try await withTaskCancellationHandler {
-      try await withCheckedThrowingContinuation {
-        (continuation: CheckedContinuation<SignInCredential, Error>) in
-        let gate = OSAllocatedUnfairLock<CheckedContinuation<SignInCredential, Error>?>(
-          initialState: continuation
-        )
-        let resumeOnce: @Sendable (Result<SignInCredential, Error>) -> Void = { result in
-          let pending = gate.withLock { current -> CheckedContinuation<SignInCredential, Error>? in
-            let taken = current
-            current = nil
-            return taken
-          }
-          pending?.resume(with: result)
-        }
+    // Keep the presenter reserved through cancellation. Only session teardown
+    // can abandon a bridge that never answers.
+    let result: Result<SignInCredential, Error> = await withTaskCancellationHandler {
+      await withCheckedContinuation { continuation in
         let waiting = lock.withLock { st -> Bool in
           guard !st.destroyed else { return false }
-          st.endWait = { resumeOnce(.failure(Self.destroyedError)) }
+          st.endWait = { continuation.resume(returning: .failure(Self.destroyedError)) }
           return true
         }
         guard waiting else {
-          resumeOnce(.failure(Self.destroyedError))
+          continuation.resume(returning: .failure(Self.destroyedError))
           return
         }
-        cancelWait.withLock {
-          $0 = {
-            task.cancel()
-            resumeOnce(.failure(ModuleCallError.cancelled(requestId: requestId)))
+        Task { [lock] in
+          let result = await task.result
+          let pending = lock.withLock { st in
+            defer { st.endWait = nil }
+            return st.endWait != nil
           }
+          if pending { continuation.resume(returning: result) }
         }
-        if Task.isCancelled {
-          task.cancel()
-          resumeOnce(.failure(ModuleCallError.cancelled(requestId: requestId)))
-          return
-        }
-        Task { resumeOnce(await task.result) }
       }
     } onCancel: {
       task.cancel()
-      cancelWait.withLock { $0 }?()
     }
     try ensureAlive()
     if Task.isCancelled {
-      throw ModuleCallError.cancelled(requestId: requestId)
+      throw ModuleCallError.cancelled(requestId: context.requestId)
     }
+    let credential = try result.get()
     try Self.verifyJwtNonce(
       identityToken: credential.identityToken,
       expectedHashedNonce: hashedNonce
@@ -550,6 +533,7 @@ public final class ExactSignInGoogleSession: ExactSignInGoogleSlice, Sendable {
         callbackScheme: callbackScheme,
         requestId: requestId
       )
+      try Task.checkCancellation()
       let code = try Self.extractAuthorizationCode(
         callbackUrl: callback,
         redirectUri: redirectUri,
