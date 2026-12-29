@@ -508,6 +508,22 @@ fn a_shared_route_builder_checks_each_segment() {
     assert!(html.contains("$step(a.length+b.length);return a.concat(b)"));
 }
 
+#[test]
+fn a_mounted_dialog_keeps_the_route_builder_shared() {
+    let manifest = r#"{"app":{"id":"dev.exact.test","name":"Test"},"web_mounted_references":true}"#;
+    let source = ROUTE_BUILDER
+        .replace("seen.concat([", "seen.concat([`count ${seen.length}`, ")
+        .replace("nav = push(nav, address(photo, id))", "showModal(id)")
+        .replace(
+            "text top(nav).url testId=\"url\"",
+            "dialog id=\"1\" aria-label=\"Details\":\n        text id",
+        );
+    let (dir, result) = crate::tests::build_app(manifest, &source, false);
+    assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+    let html = std::fs::read_to_string(dir.path().join("out/index.html")).unwrap();
+    assert_eq!(html.matches("PathParameter:").count(), 2);
+}
+
 const ITEM_ROUTES: &str = r#"routes nav:
   home "/"
     item "/items/:id"

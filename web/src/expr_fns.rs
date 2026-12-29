@@ -236,9 +236,14 @@ fn count_calls(plan: &Plan, probe: &Plan, code: Code, calls: &[Call], prints: &m
     let mut uses = HashMap::new();
     let mut interpolates = false;
     let mut depth = 0;
-    if outer.clone().any(|call| call.encodes_segment) {
+    if let Some(last) = outer.clone().rfind(|call| call.encodes_segment) {
+        // Text made after the last route builder cannot reach it. Visit each derive in full.
+        let mut end = Some(last.end);
         crate::active::visit(plan, vec![code], |ops, _| {
-            interpolates |= calls_stdlib(ops, Stdlib::ToString);
+            let prefix = end
+                .take()
+                .map_or(ops, |end| &ops[..ops.partition_point(|i| i.pc < end)]);
+            interpolates |= calls_stdlib(prefix, Stdlib::ToString);
             for i in ops {
                 if matches!(
                     i.op,
@@ -285,7 +290,8 @@ fn selected<'a>(plan: &'a Plan) -> &'a [Option<usize>] {
         let mut prints = vec![0usize; bodies.all.len()];
         // Measure each body with every call inside it printed as a call. The lengths and the
         // helpers that measuring selects stay out of the page.
-        let probe = plan.selection();
+        let mut probe = plan.selection();
+        probe.facts.mounted_refs = plan.facts.mounted_refs;
         let _ = probe
             .facts
             .shared_fns
