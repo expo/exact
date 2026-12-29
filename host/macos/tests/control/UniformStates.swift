@@ -6,7 +6,7 @@ extension ExactMacAppDelegate {
     guard let host = sessionView else { fatalError("no window") }
     let deadline = Date().addingTimeInterval(8)
     func turn() { _ = RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.05)) }
-    while host.testIds.count < 2, Date() < deadline { turn() }
+    while host.testIds.count < 3, Date() < deadline { turn() }
     func view(_ name: String) -> NSView {
       host.views[host.testIds.first { $0.value == name }!.key]!
     }
@@ -16,11 +16,14 @@ extension ExactMacAppDelegate {
       ("blue", [0, 0, 1]),
     ]
     // The screen's profile moves a colour, so this gives the nearest of those that the page has.
-    func colour(_ x: Int, _ y: Int) -> String {
+    func pixel(_ x: Int, _ y: Int) -> NSColor {
       _ = try! host.captureSnapshotPNG(to: picture)
       let image = NSBitmapImageRep(data: try! Data(contentsOf: picture))!
       let scale = image.pixelsWide / Int(host.bounds.width)
-      let seen = image.colorAt(x: x * scale, y: y * scale)!
+      return image.colorAt(x: x * scale, y: y * scale)!
+    }
+    func colour(_ x: Int, _ y: Int) -> String {
+      let seen = pixel(x, y)
       let parts = [seen.redComponent, seen.greenComponent, seen.blueComponent]
       func away(_ from: [CGFloat]) -> CGFloat {
         zip(from, parts).map { ($0 - $1) * ($0 - $1) }.reduce(0, +)
@@ -39,13 +42,13 @@ extension ExactMacAppDelegate {
     host.updateHover(key)
     shows("under the pointer", "blue", "white")
     // The layer of the key's view, which the host scales, holds the key's drawing.
-    func isLifted() -> Bool {
-      key.layer?.sublayers?.contains { $0.zPosition == uniformDepth } == true
+    func isLifted(_ view: NSView) -> Bool {
+      view.layer?.sublayers?.contains { $0.zPosition == uniformDepth } == true
     }
-    if isLifted() { fatalError("the key is apart before a press") }
+    if isLifted(key) { fatalError("the key is apart before a press") }
     host.press.hold(key, true, host)
     shows("pressed", "red", "white")
-    if !isLifted() { fatalError("the key's drawing does not follow its view") }
+    if !isLifted(key) { fatalError("the key's drawing does not follow its view") }
     if key.layer?.animation(forKey: "exact.press.background") != nil {
       fatalError("the view covers the letter")
     }
@@ -55,7 +58,28 @@ extension ExactMacAppDelegate {
     shows("beside it", "white", "green")
     host.updateHover(nil)
     shows("at rest again", "white", "white")
-    while isLifted(), Date() < deadline { turn() }
-    if isLifted() { fatalError("the key stayed apart") }
+    while isLifted(key), Date() < deadline { turn() }
+    if isLifted(key) { fatalError("the key stayed apart") }
+    let window = host.window!
+    if !window.isKeyWindow { window.becomeKey() }
+    precondition(window.makeFirstResponder(host))
+    window.selectKeyView(following: host)
+    precondition(window.firstResponder === key)
+    // A scaled part has opaque ink. Its view supplies the opacity.
+    while colour(10, 40) != "black", Date() < deadline { turn() }
+    let fade = key.layer?.animation(forKey: "exact.hover.opacity") as? CABasicAnimation
+    guard isLifted(key), colour(10, 40) == "black", fade?.toValue as? Float == 0.5 else {
+      fatalError("the scaled key needs an opaque tile and a half-opacity view")
+    }
+
+    // A box that stays on the page must match the half-opacity box below it.
+    let tile = view("tile")
+    window.selectKeyView(following: key)
+    precondition(window.firstResponder === tile)
+    let reference = pixel(50, 260)
+    while pixel(50, 220) != reference, Date() < deadline { turn() }
+    guard !isLifted(tile), reference.redComponent < 0.9, pixel(50, 220) == reference else {
+      fatalError("the page did not draw the tile at half opacity")
+    }
   }
 }

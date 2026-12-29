@@ -9,12 +9,16 @@
   box.showKeyboardLook(host)
 }
 
-@MainActor private let keyLook = unsafeBitCast(SceneBoxView.self, to: UnsafeRawPointer.self)
+@MainActor private enum KeyboardLook {
+  static let key = unsafeBitCast(KeyboardLook.self, to: UnsafeRawPointer.self)
+}
 
 extension SceneBoxView {
   fileprivate var keyGeneration: UInt32? {
-    get { objc_getAssociatedObject(self, keyLook) as? UInt32 }
-    set { objc_setAssociatedObject(self, keyLook, newValue, .OBJC_ASSOCIATION_RETAIN_NONATOMIC) }
+    get { objc_getAssociatedObject(self, KeyboardLook.key) as? UInt32 }
+    set {
+      objc_setAssociatedObject(self, KeyboardLook.key, newValue, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+    }
   }
 
   fileprivate func showKeyboardLook(_ host: SessionView) {
@@ -51,8 +55,12 @@ extension SceneBoxView {
 }
 
 @MainActor func macPointerLook(_ host: SessionView, _ event: NSEvent) {
-  guard let window = macInputWindow(host), event.belongs(to: window) else { return }
-  (window.firstResponder as? SceneBoxView)?.clearKeyboardLook()
+  // A manual popover leaves its document open to clicks.
+  let window = event.window ?? NSApp.window(withWindowNumber: event.windowNumber)
+  guard let box = window?.firstResponder as? SceneBoxView, host.views[box.nodeId] === box else {
+    return
+  }
+  box.clearKeyboardLook()
 }
 
 @MainActor func macKeyLookID(_ host: SessionView) -> UInt32? {
@@ -68,12 +76,15 @@ extension SceneBoxView {
   let id = box.nodeId
   var paint = row ?? ExactSceneHoverFeedback()
   var flags: UInt32 = 0
-  if let generation = box.keyGeneration, let node = scene.node(id),
-    node.generation == generation, node.flags & SceneFlag.disabled == 0,
-    !scene.inert(id), !box.isHiddenOrHasHiddenAncestor
-  {
-    flags = exact_snapshot_focus_look(scene.raw, id, &paint)
-    if flags != 0 { row = paint }
+  if let generation = box.keyGeneration {
+    if let node = scene.node(id), node.generation == generation,
+      node.flags & SceneFlag.disabled == 0, !scene.inert(id), !box.isHiddenOrHasHiddenAncestor
+    {
+      flags = exact_snapshot_focus_look(scene.raw, id, &paint)
+      if flags != 0 { row = paint }
+    } else {
+      box.keyGeneration = nil
+    }
   }
   turnMacUniform(host, keyed: id, flags != 0, flags & 2 != 0)
 }

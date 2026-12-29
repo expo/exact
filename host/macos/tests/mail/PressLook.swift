@@ -185,6 +185,7 @@ extension ExactMacAppDelegate {
       if !near(hoverValue("opacity") as? CGFloat, 0.45) { failures.append("hover opacity") }
     }
     func tab(to target: NSView, back: Bool = false) {
+      let window = target.window!
       let key = back ? "\u{19}" : "\t"
       window.sendEvent(
         NSEvent.keyEvent(
@@ -209,24 +210,40 @@ extension ExactMacAppDelegate {
     host.updateHover(card)
     guard hoverColour() == yellow else { fatalError("hover hid keyboard focus") }
     checkPose()
+    let tile = view("tile") as! SceneBoxView
+    precondition(!(tile is SceneControlView))
+    tab(to: tile)
+    let fade = "exact.hover.opacity"
+    func fadedByFocus(_ target: NSView, _ opacity: CGFloat) -> Bool {
+      let animation = target.layer?.animation(forKey: fade) as? CABasicAnimation
+      return near(animation?.toValue as? CGFloat, opacity)
+    }
+    if !fadedByFocus(tile, 0.5) { failures.append("no focus on the tile") }
     tab(to: view("kept"))
+    if tile.layer?.animation(forKey: fade) != nil { failures.append("tile kept focus") }
+    tab(to: tile, back: true)
+    if !fadedByFocus(tile, 0.5) { failures.append("no focus on the tile going back") }
     guard hoverColour() == packedCGColor(0x9ac6_ffff) else { fatalError("lost hover on blur") }
     tab(to: card, back: true)
     guard hoverColour() == yellow else { fatalError("missing focus on Shift-Tab") }
     host.updateHover(nil)
-    let keyed = card as! SceneControlView
-    keyed.setPressed(true)
-    guard hoverColour() == nil, held(card, "background") != nil else {
-      fatalError("keyboard focus hid the press")
+    // AppKit can keep the same responder while the control is disabled.
+    let toggle = (view("toggle") as! SceneBoxView).nodeId
+    for disabled in [true, false] {
+      precondition(host.performAccessiblePress(toggle))
+      until("card availability") { (card as! SceneBoxView).isDisabled == disabled }
+      guard hoverColour() == nil else {
+        fatalError("the card kept its keyboard look after disabling")
+      }
     }
-    keyed.setPressed(false)
-    guard hoverColour() == yellow else { fatalError("release lost keyboard focus") }
     precondition(window.makeFirstResponder(host))
     guard hoverColour() == nil else { fatalError("focus survived blur") }
+    tab(to: card)
     host.updateHover(card)
     checkPose()
-    guard hoverColour() == packedCGColor(0x9ac6_ffff) else { fatalError("missing hover") }
+    guard hoverColour() == yellow else { fatalError("missing focus before press") }
     send(.leftMouseDown, card)
+    guard macKeyLookID(host) == nil else { fatalError("mouse down kept the keyboard look") }
     if hoverValue("transform") != nil || hoverValue("opacity") != nil {
       failures.append("hover hid press pose")
     }
@@ -390,18 +407,37 @@ extension ExactMacAppDelegate {
     else { fatalError("a removed button leaves its look behind") }
     send(.leftMouseUp, next)
 
+    let dialogs = MacDialogHost(background: false)
+    dialogs.host = host
+    host.dialogHostStorage = dialogs
+    precondition(host.performAccessiblePress((view("panelButton") as! SceneBoxView).nodeId))
+    until("popover") {
+      guard let panel = find("start")?.window else { return false }
+      return panel !== window && panel === macInputWindow(host)
+    }
+    let start = view("start")
+    let end = view("end")
+    let panel = start.window!
+    precondition(panel.makeFirstResponder(start))
+    tab(to: end)
+    if !fadedByFocus(end, 0.7) { failures.append("popover Tab") }
+    tab(to: start, back: true)
+    if !fadedByFocus(start, 0.6) { failures.append("popover Shift-Tab") }
+    // Tab back in the document while the manual popover is still open.
     let row = view("row")
     precondition(window.makeFirstResponder(next))
     tab(to: row)
-    let fade = "exact.hover.opacity"
-    let focused = row.layer?.animation(forKey: fade) as? CABasicAnimation
-    guard near(focused?.toValue as? CGFloat, 0.35) else { fatalError("missing focus opacity") }
+    guard fadedByFocus(row, 0.35), macInputWindow(host) === panel else {
+      fatalError("missing document focus beside a popover")
+    }
     let words = view("words")
     send(.leftMouseDown, words)
     send(.leftMouseUp, words)
-    guard window.firstResponder === row, row.layer?.animation(forKey: fade) == nil else {
-      fatalError("a click on the focused row kept its keyboard look")
+    if window.firstResponder !== row || row.layer?.animation(forKey: fade) != nil {
+      failures.append("a click on the focused row kept its keyboard look")
     }
+    precondition(host.performAccessiblePress((view("done") as! SceneBoxView).nodeId))
+    until("closed popover") { macInputWindow(host) === window }
 
     // The innermost control decides about a cue, when the button goes down.
     func cues(_ name: String, _ expected: [NSHapticFeedbackManager.FeedbackPattern]) {
