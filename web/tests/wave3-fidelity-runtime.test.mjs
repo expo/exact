@@ -7,7 +7,7 @@ import { implementation as pageBrowser } from '../../modules/packages/in-app-bro
 
 const root = resolve(import.meta.dir, '../..');
 const hoverJs = readFileSync(resolve(root, 'web/src/hover.js'), 'utf8');
-const modulesRs = readFileSync(resolve(root, 'web/src/modules.rs'), 'utf8');
+const modulesRs = readFileSync(resolve(root, 'web/src/modules/runtime.rs'), 'utf8');
 const commands = [...modulesRs.replaceAll(/\\\n\s*/g, '').matchAll(/"(function moduleCommand\([^"]+)"/g)].map(m => m[1]);
 const motionRs = readFileSync(resolve(root, 'web/src/motion.rs'), 'utf8');
 const motionRuntimeJs = readFileSync(resolve(root, 'web/src/motion-runtime.js'), 'utf8');
