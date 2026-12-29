@@ -481,6 +481,7 @@ fn prepare_inner(
             Some(app_data::Input::AppCode {
                 ts_inputs,
                 ts_sources,
+                file_name,
                 app_rs,
                 module,
             }) => {
@@ -489,7 +490,7 @@ fn prepare_inner(
                         app_data::types::check(app, authored, map, &ts_inputs, Some(&ts_sources))?;
                 }
                 inputs.extend(ts_inputs);
-                inputs.insert(exact_library_build::FILE.into(), app_rs);
+                inputs.insert(file_name.into(), app_rs);
                 app_module = module;
                 None
             }

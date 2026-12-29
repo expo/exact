@@ -7,7 +7,9 @@ mod swift;
 mod tests;
 
 pub use c::find_wasm_clang;
-pub use kotlin::{check_kotlin_tools, kotlin_entry_class, KotlinDevCompiler};
+pub use kotlin::{
+    check_kotlin_tools, check_kotlin_wasm_tools, kotlin_entry_class, KotlinDevCompiler,
+};
 
 use std::{
     fs,

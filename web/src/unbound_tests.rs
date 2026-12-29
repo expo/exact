@@ -10,7 +10,7 @@ const BROWSER: &str =
     HTMLImageElement HTMLVideoElement Headers IDBKeyRange Image Infinity InputEvent Int32Array Int8Array \
     IntersectionObserver Intl JSON Map Math MediaMetadata \
     MessageChannel MessageEvent MouseEvent MutationObserver NaN Node Number Object \
-    OffscreenCanvas Promise RangeError ReadableStream Reflect RegExp Request ResizeObserver \
+    OffscreenCanvas Promise Proxy RangeError ReadableStream Reflect RegExp Request ResizeObserver \
     Response Set ShadowRoot String Symbol TextDecoder TextEncoder TypeError URL URLSearchParams \
     Uint16Array Uint32Array Uint8Array Uint8ClampedArray WeakMap WeakSet WebAssembly WebSocket \
     WheelEvent Worker WritableStream \

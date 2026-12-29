@@ -68,7 +68,7 @@ cssparser = { version = "0.37.0", default-features = false }
 exact-session-host = { path = "../session/host" }
 exact-delivery = { path = "../delivery" }
 tempfile = "3"
-wasmparser = { version = "=0.228.0", default-features = false, features = ["std", "validate"] }
+wasmparser = { version = "=0.228.0", default-features = false, features = ["std", "validate", "features"] }
 
 # One program, so one link and one copy of the engine on disk. `events` stays apart
 # because it compiles product files whose `crate::` paths name their own root.

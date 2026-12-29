@@ -1104,3 +1104,340 @@ console.log('HEADERS_OK');
     let output = crate::tests::run_js(&script);
     assert_eq!(String::from_utf8_lossy(&output).trim(), "HEADERS_OK");
 }
+
+const SIMPLE_APP_C: &str = r#"#include "exact_app.h"
+
+typedef struct {
+    uint8_t *buf;
+} SimpleC;
+
+static void *app_open(const exact_host *host) {
+    (void)host;
+    return calloc(1, sizeof(SimpleC));
+}
+
+static uint32_t rd_u32(const uint8_t *p) {
+    uint32_t v;
+    memcpy(&v, p, 4);
+    return v;
+}
+
+static double rd_f64(const uint8_t *p) {
+    double v;
+    memcpy(&v, p, 8);
+    return v;
+}
+
+static void wr_u32(uint8_t *p, uint32_t v) { memcpy(p, &v, 4); }
+static void wr_f64(uint8_t *p, double v) { memcpy(p, &v, 8); }
+
+static void skip_val(const uint8_t *b, size_t len, size_t *at) {
+    if (*at >= len) return;
+    uint8_t tag = b[(*at)++];
+    if (tag == EXACT_NUMBER) *at += 8;
+    else if (tag == EXACT_BOOL) *at += 1;
+    else if (tag == EXACT_TEXT) { uint32_t n = rd_u32(b + *at); *at += 4 + n; }
+    else if (tag == EXACT_SOME) skip_val(b, len, at);
+    else if (tag == EXACT_LIST || tag == EXACT_RECORD) {
+        uint32_t n = rd_u32(b + *at); *at += 4;
+        for (uint32_t i = 0; i < n; i++) skip_val(b, len, at);
+    }
+}
+
+static int32_t app_turn(void *ctx, const exact_batch *events, exact_batch *work) {
+    SimpleC *s = (SimpleC *)ctx;
+    work->records.data = NULL;
+    work->records.length = 0;
+    work->views = NULL;
+    work->view_count = 0;
+    if (!events->records.length) return 0;
+
+    const uint8_t *b = events->records.data;
+    size_t len = events->records.length;
+    size_t at = 0;
+    if (b[at++] != EXACT_LIST) return 0;
+    uint32_t count = rd_u32(b + at); at += 4;
+
+    double call_id = 0;
+    bool got_greeting = false;
+    for (uint32_t i = 0; i < count; i++) {
+        if (b[at++] != EXACT_LIST) return 0;
+        uint32_t fields = rd_u32(b + at); at += 4;
+        at++;
+        double kind = rd_f64(b + at); at += 8;
+        if ((int)kind == EXACT_CALL && fields >= 5) {
+            at++;
+            call_id = rd_f64(b + at); at += 8;
+            at++;
+            uint32_t slen = rd_u32(b + at); at += 4;
+            if (slen == 8 && memcmp(b + at, "greeting", 8) == 0) got_greeting = true;
+            at += slen;
+            for (uint32_t f = 3; f < fields; f++) skip_val(b, len, &at);
+        } else {
+            for (uint32_t f = 1; f < fields; f++) skip_val(b, len, &at);
+        }
+    }
+    if (!got_greeting) return 0;
+
+    const char *msg = "hello from c";
+    uint32_t mlen = (uint32_t)strlen(msg);
+    size_t need = 5 + 5 + 9 + 9 + 5 + mlen;
+    free(s->buf);
+    s->buf = (uint8_t *)malloc(need);
+    size_t o = 0;
+    s->buf[o++] = EXACT_LIST; wr_u32(s->buf + o, 1); o += 4;
+    s->buf[o++] = EXACT_LIST; wr_u32(s->buf + o, 3); o += 4;
+    s->buf[o++] = EXACT_NUMBER; wr_f64(s->buf + o, (double)EXACT_ANSWER); o += 8;
+    s->buf[o++] = EXACT_NUMBER; wr_f64(s->buf + o, call_id); o += 8;
+    s->buf[o++] = EXACT_TEXT; wr_u32(s->buf + o, mlen); o += 4;
+    memcpy(s->buf + o, msg, mlen); o += mlen;
+    work->records.data = s->buf;
+    work->records.length = o;
+    return 0;
+}
+
+static void app_release(void *ctx) {
+    SimpleC *s = (SimpleC *)ctx;
+    free(s->buf);
+    s->buf = NULL;
+}
+
+static void app_close(void *ctx) {
+    SimpleC *s = (SimpleC *)ctx;
+    free(s->buf);
+    free(s);
+}
+
+EXACT_EXPORT(app_open, app_turn, app_release, app_close, "greeting");
+"#;
+
+const SIMPLE_APP_KT: &str = r#"import exact.app.*
+
+class SimpleKt(private val afterFailure: Boolean) : App {
+    override suspend fun call(source: String, args: List<Value>, tables: List<Table>): Value =
+        when (source) {
+            "greeting" -> Value.Text("hello from kotlin")
+            else -> throw ExactError.code("E_ARGUMENTS", source)
+        }
+}
+
+val exactApp = exactExport(::SimpleKt, "greeting")
+"#;
+
+#[test]
+fn app_c_builds_and_runs_on_web_and_swift_or_duplicates_are_refused() {
+    let temp = tempfile::tempdir().unwrap();
+    let app = temp.path().join("app");
+    let manifest = json!({
+        "app": { "id": "dev.exact.ktweb", "name": "KtWeb" },
+        "grants": ["net.fetch http://127.0.0.1:4799"],
+        "host": {
+            "web": {
+                "csp": { "connect-src": ["https://extra.example"] }
+            }
+        }
+    })
+    .to_string();
+    fs::create_dir_all(&app).unwrap();
+    fs::write(app.join("app.json"), &manifest).unwrap();
+    fs::write(app.join("app.contract"), SIMPLE_CONTRACT).unwrap();
+
+    // 1. app.swift is refused on the web in check and build with one actionable sentence.
+    fs::write(
+        app.join("app.swift"),
+        "let exactApp = exactExport(Notes.self, \"greeting\")\n",
+    )
+    .unwrap();
+    let swift_check = first_message(&check_diagnostics(&app));
+    assert!(
+        swift_check.contains("app.swift") && swift_check.contains("web"),
+        "{swift_check}"
+    );
+    let swift_build = crate::build(&Build {
+        app: app.clone(),
+        out: temp.path().join("out-swift"),
+        development: true,
+        fragment: None,
+    });
+    assert_eq!(swift_build.verdict, Verdict::Findings);
+    assert!(first_message(&swift_build.findings).contains("app.swift"));
+    fs::remove_file(app.join("app.swift")).unwrap();
+
+    // 2. Two compiled files beside each other are refused in check and build.
+    fs::write(app.join("app.rs"), SIMPLE_APP_RS).unwrap();
+    fs::write(app.join("app.c"), SIMPLE_APP_C).unwrap();
+    let dup_check = first_message(&check_diagnostics(&app));
+    assert!(
+        dup_check.contains("only one compiled code file")
+            && dup_check.contains("app.rs")
+            && dup_check.contains("app.c"),
+        "{dup_check}"
+    );
+    let dup_build = crate::build(&Build {
+        app: app.clone(),
+        out: temp.path().join("out-dup"),
+        development: true,
+        fragment: None,
+    });
+    assert_eq!(dup_build.verdict, Verdict::Findings);
+    assert!(first_message(&dup_build.findings).contains("only one compiled code file"));
+    fs::remove_file(app.join("app.rs")).unwrap();
+
+    // 3. check_kotlin_wasm refuses invalid wasm and missing exports.
+    assert!(check_kotlin_wasm(b"not wasm").is_err());
+    let empty_wasm = b"\x00asm\x01\x00\x00\x00";
+    let err = check_kotlin_wasm(empty_wasm).unwrap_err();
+    assert!(err.contains("does not export `exact_library`"), "{err}");
+
+    // 4. Standalone app.c builds in dev and release and executes its source via carrier.mjs.
+    if exact_library_build::find_wasm_clang(temp.path()).is_err() {
+        return;
+    }
+    let diags = check_diagnostics(&app);
+    assert!(diags.is_empty(), "{diags:?}");
+    let out = temp.path().join("out-c");
+    let built = crate::build(&Build {
+        app: app.clone(),
+        out: out.clone(),
+        development: false,
+        fragment: None,
+    });
+    assert_eq!(built.verdict, Verdict::Pass, "{built:?}");
+
+    let assets = out.join("assets");
+    let entry = fs::read_dir(&assets)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .find(|p| {
+            let n = p.file_name().unwrap().to_string_lossy();
+            n.starts_with("app.") && n.ends_with(".mjs")
+        })
+        .unwrap();
+    let wasm = fs::read_dir(&assets)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .find(|p| p.extension().is_some_and(|e| e == "wasm"))
+        .unwrap();
+
+    let script = format!(
+        r#"
+import {{ readFileSync }} from 'node:fs';
+import {{ pathToFileURL }} from 'node:url';
+const wasmBytes = readFileSync({wasm_path});
+globalThis.fetch = async () => new Response(wasmBytes, {{ status: 200, headers: {{ 'Content-Type': 'application/wasm' }} }});
+const mod = await import(pathToFileURL({entry_path}).href);
+const answer = await mod.greeting();
+if (answer !== 'hello from c') throw new Error('got ' + answer);
+console.log('C_WEB_OK');
+"#,
+        wasm_path = serde_json::to_string(&wasm.to_string_lossy().as_ref()).unwrap(),
+        entry_path = serde_json::to_string(&entry.to_string_lossy().as_ref()).unwrap(),
+    );
+    let output = crate::tests::run_js(&script);
+    assert_eq!(String::from_utf8_lossy(&output).trim(), "C_WEB_OK");
+}
+
+#[test]
+fn app_kt_builds_browser_wasm_module_in_dev_and_release_and_coexists_with_app_ts() {
+    if exact_library_build::check_kotlin_wasm_tools().is_err() {
+        return;
+    }
+    let temp = tempfile::tempdir().unwrap();
+    let app = temp.path().join("app");
+    let contract = r#"component App:
+  resource greeting = greeting() as shape string
+  resource subtitle = subtitle() as shape string
+  view:
+    column:
+      text greeting
+      text subtitle
+"#;
+    let manifest = json!({
+        "app": { "id": "dev.exact.ktweb", "name": "KtWeb" },
+        "grants": ["net.fetch http://127.0.0.1:4799"],
+        "host": {
+            "web": {
+                "csp": { "connect-src": ["https://extra.example"] }
+            }
+        }
+    })
+    .to_string();
+    fs::create_dir_all(&app).unwrap();
+    fs::write(app.join("app.json"), &manifest).unwrap();
+    fs::write(app.join("app.contract"), contract).unwrap();
+    fs::write(app.join("app.kt"), SIMPLE_APP_KT).unwrap();
+    fs::write(
+        app.join("app.ts"),
+        "export function subtitle(): string { return 'from ts'; }\n",
+    )
+    .unwrap();
+
+    let diags = check_diagnostics(&app);
+    assert!(diags.is_empty(), "{diags:?}");
+
+    let out = temp.path().join("out-kt");
+    let built = crate::build(&Build {
+        app: app.clone(),
+        out: out.clone(),
+        development: false,
+        fragment: None,
+    });
+    assert_eq!(built.verdict, Verdict::Pass, "{built:?}");
+
+    let assets: Vec<String> = fs::read_dir(out.join("assets"))
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    let wasm = assets
+        .iter()
+        .find(|n| n.starts_with("app.") && n.ends_with(".wasm"))
+        .expect("kotlin wasm asset");
+    let adapter = assets
+        .iter()
+        .find(|n| n.starts_with("exact-kotlin.") && n.ends_with(".mjs"))
+        .expect("kotlin adapter asset");
+    let host = assets
+        .iter()
+        .find(|n| n.starts_with("exact-host.") && n.ends_with(".mjs"))
+        .expect("kotlin host stub asset");
+    let builtins = assets
+        .iter()
+        .find(|n| n.starts_with("app-builtins.") && n.ends_with(".mjs"))
+        .expect("kotlin js-builtins asset");
+    let imports = assets
+        .iter()
+        .find(|n| n.starts_with("app-imports.") && n.ends_with(".mjs"))
+        .expect("kotlin import-object asset");
+
+    let imports_js = fs::read_to_string(out.join("assets").join(imports)).unwrap();
+    assert!(
+        imports_js.contains(&format!("from './{host}'")),
+        "{imports_js}"
+    );
+    assert!(
+        imports_js.contains(&format!("from './{builtins}'")),
+        "{imports_js}"
+    );
+    assert!(
+        imports_js.contains("'./exact-host.mjs'"),
+        "object key for adapter.mjs must remain './exact-host.mjs': {imports_js}"
+    );
+
+    let html = fs::read_to_string(out.join("index.html")).unwrap();
+    assert!(
+        html.contains(&format!(
+            r#"<link rel="preload" as="fetch" href="/assets/{wasm}" crossorigin>"#
+        )),
+        "{html}"
+    );
+    assert!(
+        html.contains(&format!(
+            r#"<link rel="modulepreload" href="/assets/{adapter}">"#
+        )),
+        "{html}"
+    );
+    let policy = built.result["head_policies"]["index.html"]
+        .as_str()
+        .unwrap_or_default();
+    assert!(policy.contains("'wasm-unsafe-eval'"), "{policy}");
+}

@@ -10,10 +10,8 @@ use std::{
 
 pub struct KotlinTools {
     pub java_home: PathBuf,
-    pub kotlin_home: PathBuf,
     pub java: PathBuf,
     pub javac: PathBuf,
-    pub kotlinc: PathBuf,
     pub kotlinc_js: PathBuf,
     pub compiler_jar: PathBuf,
     pub stdlib_jar: PathBuf,
@@ -69,10 +67,8 @@ pub fn find_kotlin_tools() -> Result<KotlinTools, String> {
 
     Ok(KotlinTools {
         java_home,
-        kotlin_home,
         java,
         javac,
-        kotlinc,
         kotlinc_js,
         compiler_jar,
         stdlib_jar,
@@ -83,6 +79,18 @@ pub fn find_kotlin_tools() -> Result<KotlinTools, String> {
 /// Verifies `EXACT_JAVA_HOME` and `EXACT_KOTLIN_HOME` are configured for building `app.kt`.
 pub fn check_kotlin_tools() -> Result<(), String> {
     find_kotlin_tools().map(|_| ())
+}
+
+/// Verifies `EXACT_JAVA_HOME` and `EXACT_KOTLIN_HOME` have Kotlin/Wasm web tools.
+pub fn check_kotlin_wasm_tools() -> Result<(), String> {
+    let tools = find_kotlin_tools()?;
+    if !tools.kotlinc_js.is_file() || !tools.stdlib_wasm_klib.is_file() {
+        return Err(format!(
+            "Building app.kt for the web requires kotlinc-js and kotlin-stdlib-wasm-js.klib in EXACT_KOTLIN_HOME ({}); install Kotlin 2.5+ and point EXACT_KOTLIN_HOME to it.",
+            tools.stdlib_wasm_klib.parent().and_then(Path::parent).unwrap_or(Path::new("")).display()
+        ));
+    }
+    Ok(())
 }
 
 /// Extracts the optional `package foo.bar` name declared at the top of `app.kt`.
@@ -235,7 +243,7 @@ fn c_string_literal(s: &str) -> String {
 impl Package<'_> {
     pub(crate) fn build_kotlin(&self, release: bool, source: &Path) -> Result<Built, String> {
         if self.target.starts_with("wasm32") {
-            return Err("Kotlin/Wasm web compilation is not wired yet.".into());
+            return self.build_kotlin_wasm(release, source);
         }
         let tools = find_kotlin_tools()?;
         let mode = if release { "release" } else { "debug" };
@@ -351,6 +359,159 @@ impl Package<'_> {
 
         self.built_in("kotlin", release)
     }
+
+    fn build_kotlin_wasm(&self, release: bool, source: &Path) -> Result<Built, String> {
+        check_kotlin_wasm_tools()?;
+        let tools = find_kotlin_tools()?;
+        let mode = if release { "release" } else { "debug" };
+        let out_dir = self.work.join("kotlin").join(self.target).join(mode);
+        let app_klib_dir = out_dir.join("app-klib");
+        fs::create_dir_all(&app_klib_dir)
+            .map_err(|e| format!("{}: {e}", app_klib_dir.display()))?;
+
+        let source = source
+            .canonicalize()
+            .map_err(|e| format!("{}: {e}", source.display()))?;
+        let text = fs::read_to_string(&source).map_err(|e| format!("{}: {e}", source.display()))?;
+        let _ = Language::Kotlin.sources_in(&text)?;
+
+        // 1. Build or reuse cached `exact_app_wasm` klib so edits compile only `app.kt`.
+        let sdk_klib_dir = ensure_exact_app_wasm_klib(self.root, self.work, &tools)?;
+
+        // 2. Write `ExactWasmEntry.kt` in the same package as `app.kt`.
+        let pkg_header = match kotlin_package(&text) {
+            Some(pkg) => format!("package {pkg}\n\n"),
+            None => String::new(),
+        };
+        let entry_kt = format!(
+            "@file:OptIn(kotlin.wasm.ExperimentalWasmInterop::class)\n\
+             {pkg_header}\
+             import exact.app.WasmLibrary\n\
+             import kotlin.wasm.WasmExport\n\n\
+             private val exactWasmLib: WasmLibrary by lazy {{\n\
+                 WasmLibrary(\n\
+                     exportsBytes = exactApp.encodedExports(),\n\
+                     functionCount = 0,\n\
+                     makeApp = exactApp.makeApp,\n\
+                 )\n\
+             }}\n\n\
+             @WasmExport(\"exact_library\")\n\
+             fun exactLibrary(): Int = exactWasmLib.library()\n\n\
+             @WasmExport(\"exact_reserve\")\n\
+             fun exactReserve(length: Int): Int = exactWasmLib.reserve(length)\n\n\
+             @WasmExport(\"exact_open\")\n\
+             fun exactOpen(hostPtr: Int): Int = exactWasmLib.open(hostPtr)\n\n\
+             @WasmExport(\"exact_turn\")\n\
+             fun exactTurn(app: Int, eventsPtr: Int, workPtr: Int): Int = exactWasmLib.turn(app, eventsPtr, workPtr)\n\n\
+             @WasmExport(\"exact_release\")\n\
+             fun exactRelease(app: Int) = exactWasmLib.release(app)\n\n\
+             @WasmExport(\"exact_close\")\n\
+             fun exactClose(app: Int) = exactWasmLib.close(app)\n"
+        );
+        let entry_path = out_dir.join("ExactWasmEntry.kt");
+        write_changed(&entry_path, &entry_kt)?;
+
+        let sep = if cfg!(windows) { ";" } else { ":" };
+        let libs = format!(
+            "{}{sep}{}",
+            tools.stdlib_wasm_klib.display(),
+            sdk_klib_dir.display()
+        );
+
+        // Compile `app.kt` + `ExactWasmEntry.kt` into `app-klib/`.
+        let mut compile = Command::new(&tools.kotlinc_js);
+        compile
+            .env("JAVA_HOME", &tools.java_home)
+            .args([
+                "-Xwasm",
+                "-Xwasm-target=wasm-js",
+                "-libraries",
+                &libs,
+                "-ir-output-dir",
+            ])
+            .arg(&app_klib_dir)
+            .args([
+                "-ir-output-name",
+                "exact_app_code",
+                "-nopack",
+                "-Xir-module-name=exact_app_code",
+            ])
+            .arg(&source)
+            .arg(&entry_path);
+        run(compile, "compile app.kt")?;
+
+        // Link `app-klib/` + cached `exact_app_wasm` klib into browser Wasm-GC artifacts.
+        let mut link = Command::new(&tools.kotlinc_js);
+        link.env("JAVA_HOME", &tools.java_home)
+            .args(["-Xwasm", "-Xwasm-target=wasm-js", "-libraries", &libs])
+            .arg(format!("-Xinclude={}", app_klib_dir.display()))
+            .arg("-ir-output-dir")
+            .arg(&out_dir)
+            .args([
+                "-ir-output-name",
+                "exact_app_code",
+                "-Xir-produce-js",
+                "-Xir-module-name=exact_app_code",
+                "-Xir-dce",
+            ]);
+        run(link, "link app.kt (wasm)")?;
+
+        let library = out_dir.join(self.crate_type.artifact(self.target));
+        let dep_line = format!(
+            "{}: {}\n",
+            library.to_string_lossy().replace(' ', "\\ "),
+            source.to_string_lossy().replace(' ', "\\ ")
+        );
+        fs::write(library.with_extension("d"), dep_line)
+            .map_err(|e| format!("write kotlin wasm depfile: {e}"))?;
+
+        self.built_in("kotlin", release)
+    }
+}
+
+fn ensure_exact_app_wasm_klib(
+    root: &Path,
+    work: &Path,
+    tools: &KotlinTools,
+) -> Result<PathBuf, String> {
+    let sdk_out = work.join("kotlin-sdk/wasm-klib");
+    fs::create_dir_all(&sdk_out).map_err(|e| format!("{}: {e}", sdk_out.display()))?;
+    let stamp_path = work.join("kotlin-sdk/wasm.stamp");
+
+    let kotlin_root = root.join("app-library/kotlin");
+    let mut sources = collect_kt(&kotlin_root.join("src/common"))?;
+    sources.push(kotlin_root.join("src/wasm/Platform.kt"));
+
+    let stdlib_meta = fs::metadata(&tools.stdlib_wasm_klib)
+        .map_err(|e| format!("{}: {e}", tools.stdlib_wasm_klib.display()))?;
+    let extra = [
+        tools.stdlib_wasm_klib.to_string_lossy().into_owned(),
+        stdlib_meta.len().to_string(),
+    ];
+    let extra_refs: Vec<&str> = extra.iter().map(String::as_str).collect();
+    let stamp = fingerprint(&extra_refs, &sources)?;
+    if sdk_out.join("default").is_dir()
+        && fs::read_to_string(&stamp_path).ok().as_deref() == Some(stamp.as_str())
+    {
+        return Ok(sdk_out);
+    }
+
+    let mut cmd = Command::new(&tools.kotlinc_js);
+    cmd.env("JAVA_HOME", &tools.java_home)
+        .args(["-Xwasm", "-Xwasm-target=wasm-js", "-libraries"])
+        .arg(&tools.stdlib_wasm_klib)
+        .arg("-ir-output-dir")
+        .arg(&sdk_out)
+        .args([
+            "-ir-output-name",
+            "exact_app_wasm",
+            "-nopack",
+            "-Xir-module-name=exact_app_wasm",
+        ])
+        .args(&sources);
+    run(cmd, "compile exact.app (Kotlin/Wasm)")?;
+    fs::write(&stamp_path, stamp).map_err(|e| format!("{}: {e}", stamp_path.display()))?;
+    Ok(sdk_out)
 }
 
 const WORKER_JAVA: &str = r#"import com.android.tools.r8.D8;

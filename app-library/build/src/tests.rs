@@ -398,3 +398,60 @@ val exactApp = exactExport(::Notes, "notes", "addNote")
     assert!(error.starts_with("compile app.kt:\n"), "{error}");
     assert!(error.contains("app.kt:"), "{error}");
 }
+
+#[test]
+fn compiles_app_kt_for_wasm_reusing_exact_app_klib_and_reports_errors() {
+    if check_kotlin_wasm_tools().is_err() {
+        return;
+    }
+    let app_kt = r#"import exact.app.*
+
+class Notes(private val afterFailure: Boolean) : App {
+    override suspend fun call(source: String, args: List<Value>, tables: List<Table>): Value =
+        Value.Text("hello wasm")
+}
+
+val exactApp = exactExport(::Notes, "notes", "addNote")
+"#;
+    let app = tempfile::tempdir().unwrap();
+    fs::write(app.path().join("app.kt"), app_kt).unwrap();
+    let work = tempfile::tempdir().unwrap();
+    let root = root();
+    let pkg = Package {
+        app: app.path(),
+        root: &root,
+        work: work.path(),
+        target: "wasm32-unknown-unknown",
+        crate_type: CrateType::Cdylib,
+        env: &[],
+    };
+    let first = pkg.build(false).unwrap();
+    assert!(fs::read(&first.library).unwrap().starts_with(b"\0asm"));
+    let out_dir = first.library.parent().unwrap();
+    assert!(out_dir.join("exact_app_code.import-object.mjs").is_file());
+    assert!(out_dir.join("exact_app_code.js-builtins.mjs").is_file());
+
+    let stamp = work.path().join("kotlin-sdk/wasm.stamp");
+    let before = fs::metadata(&stamp).unwrap().modified().unwrap();
+    fs::write(
+        app.path().join("app.kt"),
+        app_kt.replace("\"hello wasm\"", "\"edited wasm\""),
+    )
+    .unwrap();
+    let second = pkg.build(false).unwrap();
+    assert!(fs::read(&second.library).unwrap().starts_with(b"\0asm"));
+    let after = fs::metadata(&stamp).unwrap().modified().unwrap();
+    assert_eq!(
+        before, after,
+        "exact_app_wasm klib should be reused on edit"
+    );
+
+    fs::write(
+        app.path().join("app.kt"),
+        app_kt.replace("Value.Text(\"hello wasm\")", "Value.Text(missing)"),
+    )
+    .unwrap();
+    let error = pkg.build(false).err().unwrap();
+    assert!(error.starts_with("compile app.kt:\n"), "{error}");
+    assert!(error.contains("app.kt:"), "{error}");
+}

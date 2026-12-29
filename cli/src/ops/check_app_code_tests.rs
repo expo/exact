@@ -238,4 +238,43 @@ impl App for CheckApp {
         "{:?}",
         coll.findings
     );
+
+    // Restore clean contract and verify duplicate compiled files and `app.swift` are refused on web.
+    std::fs::write(root.join("app.contract"), contract).unwrap();
+    std::fs::write(
+        root.join("app.c"),
+        "EXACT_EXPORT(app_open, app_turn, app_release, app_close, \"greeting\");\n",
+    )
+    .unwrap();
+    for verb in ["check", "build"] {
+        let dup = crate::run(&[verb.into(), "web".into()], root);
+        assert_ne!(dup.exit_code, 0, "{verb} web with app.rs + app.c must fail");
+        assert!(
+            dup.findings
+                .iter()
+                .any(|f| f.message.contains("only one compiled code file")),
+            "{verb}: {:?}",
+            dup.findings
+        );
+    }
+
+    std::fs::remove_file(root.join("app.rs")).unwrap();
+    std::fs::remove_file(root.join("app.c")).unwrap();
+    std::fs::write(
+        root.join("app.swift"),
+        "let exactApp = exactExport(CheckApp.self, \"greeting\")\n",
+    )
+    .unwrap();
+    for verb in ["check", "build"] {
+        let swift = crate::run(&[verb.into(), "web".into()], root);
+        assert_ne!(swift.exit_code, 0, "{verb} web with app.swift must fail");
+        assert!(
+            swift
+                .findings
+                .iter()
+                .any(|f| f.message.contains("app.swift") && f.message.contains("web")),
+            "{verb}: {:?}",
+            swift.findings
+        );
+    }
 }
