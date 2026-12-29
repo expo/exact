@@ -720,7 +720,7 @@ Each `intents.tools` key names a Contract `tool`. Its entry requires a nonempty 
 - `apple.openOnFailure` defaults to `false`. Set it to `true` to offer to open the app when the tool’s `fails when` condition is true after the action.
 - `confirm` is what a web page asks the person before a `destroys` tool runs. It takes a `message` and an optional `cancel`, the label of the button that refuses.
 
-A standalone single-window iOS app targeting iOS 17 or later can offer a local action with one string argument and a numeric result. Use `"doors": ["apple"]` and an `apple` object. Remove `apple.tool` if present.
+A standalone single-window iOS app targeting iOS 17 or later can offer a local action with one or more arguments. Each argument can be a string, a finite number, a safe integer or an entity offered by a declared widget. The result is optional and must be numeric when present. Use `"doors": ["apple"]` and an `apple` object. Remove `apple.tool` if present.
 
 With a valid tool and its metadata, `exact build ios --plan --json` exits 0 with `stampable: false`. The `native_reasons` list identifies two blockers.
 

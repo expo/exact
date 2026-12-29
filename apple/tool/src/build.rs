@@ -573,8 +573,14 @@ fn build_at(
         let mut delivery_header = String::new();
         delivery_json =
             delivery::prepare(app_dir, &mut delivery_header, &mut sources, &own.packages)?;
-        delivery_json =
-            delivery::record_ios_needs(&bundle, delivery_json, &plan, app_dir, &manifest)?;
+        delivery_json = delivery::record_ios_needs(
+            &bundle,
+            delivery_json,
+            &plan,
+            app_dir,
+            &manifest,
+            own.config.app_secrets || origin.as_ref().is_some_and(|app| app.account_secrets),
+        )?;
         own.config.uikit.delivery_check = delivery_json.is_some();
         if let Some(archive) = &mut session_archive {
             archive.update_script = ibex_carrier && delivery_json.is_some();
@@ -1192,6 +1198,15 @@ fn build_at(
         let haptic_commands = own.select_haptic_commands(&plan, &hooks);
         let prefix = haptics::action_prefix(origin.as_ref(), selected_inputs, worker_engine);
         if own.config.uikit.delivery_check {
+            if worker_engine || canvas {
+                header += "size_t exact_apple_check_update(const uint8_t *, size_t, const uint8_t *, size_t, uint8_t *, size_t);\n";
+                let kinds = if canvas {
+                    exact_core_link::kinds(&plan)?.join(" ")
+                } else {
+                    String::new()
+                };
+                registry += &format!("private let deliveryCanvasKinds = {kinds:?}\n");
+            }
             delivery::link_checks(prefix, &mut header, &mut registry);
         }
         hooks.select_foreground_blur(&plan, reloadable, &mut registry, &mut sources);

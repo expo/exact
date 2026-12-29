@@ -107,7 +107,9 @@ pub(crate) fn window_sources(
         if !names.insert(name) {
             return Err("duplicate Linux data source".into());
         }
-        if matches!(name, "exactPage" | "exactViewport") {
+        if matches!(name, "exactPage" | "exactViewport")
+            || name == "exactGeometry" && super::presenter::list_geometry(plan)
+        {
             let window = provider.data_commands() || super::module_commands(app, plan);
             if !window && !plan.split_source(source.name) {
                 return Err("Linux window facts require a window presenter".into());

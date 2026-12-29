@@ -39,6 +39,7 @@ mod dialogs;
 #[cfg(feature = "native-fields")]
 mod fields;
 mod focus;
+pub(crate) use focus::displayed;
 mod follow;
 #[cfg(all(target_os = "linux", feature = "frames"))]
 pub mod frames;
@@ -1141,13 +1142,24 @@ impl<
             }
             return Ok(true);
         }
+        self.dispatch_key(self.live_focus(), name, held, repeat, 0)
+    }
+
+    /// GTK supplies its own focus and runs the default only if the action allows it.
+    pub(crate) fn dispatch_key(
+        &mut self,
+        focus: Option<u32>,
+        name: &str,
+        held: Held,
+        repeat: bool,
+        locks: u8,
+    ) -> Result<bool, String> {
         self.prevented = false;
         let top = self.companion.open_modals.last();
         let dialog = top.and_then(|id| dialog(&self.companion, id));
-        let focus = self.live_focus();
         let modifiers = [held.shift, held.control, held.alt, held.meta];
         self.engine
-            .dispatch_display_key(focus, dialog, name, Some((modifiers, repeat)), 0)?;
+            .dispatch_display_key(focus, dialog, name, Some((modifiers, repeat)), locks)?;
         self.settle()?;
         Ok(self.prevented || self.closed)
     }
