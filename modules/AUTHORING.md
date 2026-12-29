@@ -1032,10 +1032,7 @@ component App:
 ```
 
 `run` answers once, when the program has ended. `start` streams the lines while
-the program goes on. On macOS, `run` holds up the module’s next call until the
-program ends. Use `start` for overlapping commands. On Linux, calls of either
-kind can run together. They take these
-arguments:
+the program goes on. Both can run alongside other commands on macOS and Linux.
 
 | Argument | Value |
 | --- | --- |
@@ -1069,8 +1066,9 @@ closes, its call is cancelled or the app ends, even in a crash. After two
 seconds, those that still run get `SIGKILL`. A program that moved to a process
 group of its own goes on.
 
-Both `exact check macos` and `exact check linux` refuse a `command` in quotes that the grant does not name. A
-computed one fails when the call runs. Granting a program that runs others, such
+For `local/process`, `exact check macos` and `exact check linux` refuse a
+`command` in quotes that the grant does not name. A computed name outside
+the grant fails when the call runs. Granting a program that runs others, such
 as `sh`, `env` or `node`, grants those too.
 
 To write to a program that runs, give `start` an `input` and send texts to that
@@ -1106,7 +1104,8 @@ component App:
 program does not read. `closeInput` ends the input, as Ctrl+D does in a terminal.
 Both take the `command` of the `start` that they belong to, because the grant is
 compared with every call. They take effect in the order in which the page sends
-them.
+them. A full pipe delays writes and closes for that input alone. You can
+still start another command and write to it.
 
 `writeInput` fails if no `start` gave the program an input of that name, if the
 input has ended, or if the program has. When a write finds that the program
@@ -1117,8 +1116,9 @@ need two names. A mutation with `parallel`, as above, lets each write finish
 when the page sends the next one.
 
 The program has no terminal, and some programs then hold their output back until
-they end. On macOS, use direct distribution. A Mac App Store build refuses
-`process.run` because the sandbox restricts child programs. Other hosts refuse
+they end. On macOS, use direct distribution. With `--profile app-store`,
+both `exact check macos` and `exact build macos` refuse `process.run`
+because the sandbox restricts child programs. Other hosts refuse
 the module by name.
 
 ## Highlight the spoken text
@@ -2815,7 +2815,7 @@ The provider compiles only inside the app, where `super::api` exists. Put
 logic that you want to test with `cargo test` in a crate of its own.
 
 Each session has its own provider, which opens on the first call, runs on
-its own thread and answers one call at a time. On Linux and Windows,
+its own thread and takes one call at a time. On macOS, Linux and Windows,
 [`context.later`](#answer-while-other-calls-run) lets others run meanwhile.
 Stop long work when `context.cancelled()` answers `true`. An `Err` or a panic
 fails the call with the message `native provider declined the request` on iOS and macOS and
@@ -2952,11 +2952,11 @@ fn import(&mut self, context: &Context, args: ImportArgs) -> Result<f64, String>
 }
 ```
 
-On Linux and Windows the work gets a thread of its own, and its result is the
-answer of the call. Share what it needs of the provider with an `Arc`, as `rows`
+On macOS, Linux and Windows the work gets a thread of its own. Its result
+answers the call. Share what it needs of the provider with an `Arc`, as `rows`
 here. When the call is cancelled or the session ends, `cancelled()` answers
 `true` and the page no longer gets the answer. A panic in the work fails that
-call alone. On iOS, macOS and Android the work runs before `later` returns, so
+call alone. On iOS and Android the work runs before `later` returns, so
 the module's next call still waits for it. A function that opens a stream
 cannot use `context.later`. Send values through its `Sender` instead.
 

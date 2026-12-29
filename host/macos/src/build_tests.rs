@@ -1152,20 +1152,22 @@ component App:
 #[test]
 fn the_store_profile_refuses_a_process_grant() {
     let dir = tempfile::tempdir().unwrap();
-    fs::write(
-        dir.path().join("app.json"),
-        r#"{"app":{"id":"org.example.site","name":"Site"},"grants":["process.run git"]}"#,
-    )
-    .unwrap();
-    let mut options = crate::MacosBuildOptions::default();
-    super::configured(dir.path(), &options).unwrap();
-    options.profile = Some(exact_toolchain_api::DistributionProfile::AppStore);
-    let reason = super::configured(dir.path(), &options)
-        .err()
-        .unwrap()
-        .to_string();
-    assert!(
-        reason.contains("process.run") && reason.contains("direct"),
-        "{reason}"
-    );
+    for grant in ["process.run git", "process.run"] {
+        fs::write(
+            dir.path().join("app.json"),
+            format!(r#"{{"app":{{"id":"org.example.site","name":"Site"}},"grants":["{grant}"]}}"#),
+        )
+        .unwrap();
+        let mut options = crate::MacosBuildOptions::default();
+        super::configured(dir.path(), &options).unwrap();
+        options.profile = Some(exact_toolchain_api::DistributionProfile::AppStore);
+        let reason = super::configured(dir.path(), &options)
+            .err()
+            .unwrap()
+            .to_string();
+        assert!(
+            reason.contains("process.run") && reason.contains("direct"),
+            "{reason}"
+        );
+    }
 }

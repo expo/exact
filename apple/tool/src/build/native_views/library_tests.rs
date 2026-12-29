@@ -67,19 +67,18 @@ impl Service for Provider {
                 let started = STARTED.lock().unwrap().take().unwrap();
                 started.send(()).unwrap();
                 self.started = Some(started);
-                context.later(|cancelled| {
-                    while !cancelled() {
-                        std::thread::yield_now();
-                    }
-                    Err("stopped".into())
-                })
+                while !context.cancelled() {
+                    std::thread::yield_now();
+                }
+                Err("stopped".into())
             }
             "list" => Ok(vec![Some(self.calls.to_string()), None].into()),
             "infinite" => Ok(f64::INFINITY.into()),
             "later" => {
                 let caller = std::thread::current().id();
                 context.later(move |cancelled| {
-                    Ok((!cancelled() && std::thread::current().id() == caller).into())
+                    let moved = std::thread::current().id() != caller;
+                    Ok((!cancelled() && moved == cfg!(target_os = "macos")).into())
                 })
             }
             "later panic" => context.later(|_| panic!("a call's bug")),
@@ -867,7 +866,7 @@ fn mac_process_checks_the_program_before_calls_and_streams() {
         &[
             (
                 "app.json",
-                r#"{"app":{"id":"org.example.site","name":"Site"},"packages":["local/process"],"grants":["process.run git node echo"]}"#,
+                r#"{"app":{"id":"org.example.site","name":"Site"},"packages":["local/process"],"grants":["process.run git node echo sh"]}"#,
             ),
             (
                 "app.contract",
@@ -889,30 +888,79 @@ extension ExactSDKHost: ModuleServiceLifetime {}
     alarm(30)
     let owner = NSObject()
     let host = AppModuleHost.owned(by: owner)
-    var lines = [String]()
-    @MainActor func invoke(_ id: UInt64, _ method: String, _ command: String) async throws -> Data {
+    let (events, output) = AsyncStream<String>.makeStream()
+    var lines = events.makeAsyncIterator()
+    @MainActor func expect(_ text: String) async {
+      FileHandle.standardError.write(Data("Waiting for \(text)\n".utf8))
+      let got = await lines.next()
+      precondition(got == text, "expected \(text), got \(String(describing: got))")
+    }
+    @MainActor func invoke(_ id: UInt64, _ method: String, _ command: String,
+                           _ fields: [String: Any]) async throws -> Data {
       let context = CallContext(sessionId: 1, generation: 1, owner: 1, requestId: id,
         origin: .app, userActivation: false, foreground: true)
-      let input = Data(#"{"args":["one","two"],"command":"\#(command)","cwd":null,"env":null,"input":null}"#.utf8)
+      var args = fields
+      args["command"] = command
+      if method == "start" || method == "run" {
+        args["cwd"] = NSNull()
+        args["env"] = NSNull()
+        if method == "start" && args["input"] == nil { args["input"] = NSNull() }
+      }
+      let input = try JSONSerialization.data(withJSONObject: args)
       return try await invokeAppModule(host, "local/process." + method, context, input) { data in
         let line = try! JSONSerialization.jsonObject(with: data) as! [String: Any]
-        lines.append(line["text"] as! String)
+        output.yield("\(id) \(line["stream"] as! String) \(line["text"] as! String)")
         return true
       }
     }
-    for (index, method) in ["run", "start"].enumerated() {
+    let echo = ["args": ["one", "two"]]
+    let result = try await invoke(1, "run", "echo", echo)
+    let value = try JSONSerialization.jsonObject(with: result) as! [String: Any]
+    precondition(value["stdout"] as? String == "one two\n")
+
+    // The first line proves that the writer has reached the pipe. Leave the rest unread.
+    let slow = Task {
+      try await invoke(2, "start", "sh",
+        ["args": ["-c", "echo ready; read first; echo $first; exec sleep 60"], "input": "slow"])
+    }
+    await expect("2 stdout ready")
+    let writer = Task {
+      try await invoke(3, "writeInput", "sh",
+        ["input": "slow", "text": "writing\n" + String(repeating: "x", count: 1 << 20)])
+    }
+    await expect("2 stdout writing")
+    let fast = Task {
+      try await invoke(4, "start", "sh", ["args": ["-c", "echo ready; exec cat"], "input": "fast"])
+    }
+    await expect("4 stdout ready")
+    let write = ["input": "fast", "text": "hello\n"]
+    let close = ["input": "fast"]
+    let denied: [(String, [String: Any])] = [
+      ("run", echo), ("start", echo), ("writeInput", write), ("closeInput", close)
+    ]
+    for (index, call) in denied.enumerated() {
       do {
-        _ = try await invoke(UInt64(index + 1), method, "/bin/echo")
-        fatalError("ungranted path ran")
+        _ = try await invoke(UInt64(index + 5), call.0, "/bin/echo", call.1)
+        fatalError("ungranted path accepted for \(call.0)")
       } catch ModuleCallError.declaredRefusal(let reason) {
         precondition(reason.contains("process.run"), reason)
       }
     }
-    let output = try await invoke(3, "run", "echo")
-    let result = try JSONSerialization.jsonObject(with: output) as! [String: Any]
-    precondition(result["stdout"] as? String == "one two\n")
-    _ = try await invoke(4, "start", "echo")
-    precondition(lines == ["one two", "0"])
+    let written = try await invoke(9, "writeInput", "sh", write)
+    precondition(written == Data("true".utf8))
+    _ = try await invoke(10, "closeInput", "sh", close)
+    await expect("4 stdout hello")
+    await expect("4 exit 0")
+    _ = try await fast.value
+    writer.cancel()
+    do {
+      _ = try await writer.value
+      fatalError("the full pipe accepted the write")
+    } catch ModuleCallError.declaredRefusal(let reason) {
+      precondition(reason.contains("cancelled"), reason)
+    }
+    slow.cancel()
+    _ = await slow.result
     print("passed")
   }
 }

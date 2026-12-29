@@ -1053,6 +1053,13 @@ fn the_process_module_checks_each_program_on_linux_and_macos() {
         let (passed, said) = check(source, "macos");
         assert!(passed, "{said}");
     }
+    let (passed, said) = check(page, "macos --profile direct");
+    assert!(passed, "{said}");
+    let (passed, said) = check(page, "macos --profile app-store");
+    assert!(
+        !passed && said.contains("process.run") && said.contains("--profile direct"),
+        "{said}"
+    );
     for (host, instead) in [
         ("windows", "with `std::process::Command`"),
         ("ios", "on a server"),
