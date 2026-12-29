@@ -17,12 +17,16 @@
 mod applier_helpers;
 #[path = "dialog_popover_anchor/apps.rs"]
 mod apps;
+#[path = "dialog_popover_anchor/simulator.rs"]
+mod simulator;
 #[path = "support/ui.rs"]
 mod ui;
 
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+
+use simulator::create_ephemeral_simulator;
 
 fn repo_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -31,122 +35,6 @@ fn repo_root() -> PathBuf {
         .parent()
         .unwrap()
         .to_path_buf()
-}
-
-struct SimulatorLease {
-    udid: String,
-    _guard: std::sync::MutexGuard<'static, ()>,
-}
-
-static SIM_MUTEX: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
-impl Drop for SimulatorLease {
-    fn drop(&mut self) {
-        for command in ["shutdown", "delete"] {
-            let _ = Command::new("xcrun")
-                .args(["simctl", command, &self.udid])
-                .output();
-        }
-    }
-}
-
-fn create_ephemeral_simulator(
-    name: &str,
-    pad: bool,
-) -> exact_apple_tool::Result<Option<SimulatorLease>> {
-    let guard = SIM_MUTEX.lock().unwrap_or_else(|e| e.into_inner());
-    let rt_out = Command::new("xcrun")
-        .args(["simctl", "list", "runtimes", "-j"])
-        .output()
-        .map_err(|e| format!("list runtimes: {e}"))?;
-    if !rt_out.status.success() {
-        return Err(format!(
-            "simctl list runtimes failed: {}",
-            String::from_utf8_lossy(&rt_out.stderr)
-        )
-        .into());
-    }
-    let rt_json: serde_json::Value =
-        serde_json::from_slice(&rt_out.stdout).map_err(|e| format!("parse runtimes: {e}"))?;
-    let mut avail: Vec<&serde_json::Value> = rt_json["runtimes"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter(|r| {
-            r["isAvailable"].as_bool() == Some(true)
-                && r["identifier"]
-                    .as_str()
-                    .is_some_and(|id| id.contains(".SimRuntime.iOS-"))
-        })
-        .collect();
-    avail.sort_by(|a, b| {
-        let ver = |v: &serde_json::Value| -> Vec<u32> {
-            v["version"]
-                .as_str()
-                .unwrap_or("")
-                .split('.')
-                .filter_map(|s| s.parse().ok())
-                .collect()
-        };
-        ver(b).cmp(&ver(a))
-    });
-    if avail.is_empty() {
-        return Ok(None);
-    }
-    let model = if pad { "iPad-Pro-11" } else { "iPhone" };
-    let (runtime_id, device_type) = avail
-        .into_iter()
-        .find_map(|runtime| {
-            let device = runtime["supportedDeviceTypes"]
-                .as_array()?
-                .iter()
-                .filter_map(|d| d["identifier"].as_str())
-                .find(|id| id.contains(model))?;
-            Some((runtime["identifier"].as_str()?, device))
-        })
-        .ok_or("no matching device type for runtime")?;
-    eprintln!("{device_type} on {runtime_id}");
-    let created = Command::new("xcrun")
-        .args(["simctl", "create", name, device_type, runtime_id])
-        .output()
-        .map_err(|e| format!("simctl create: {e}"))?;
-    if !created.status.success() {
-        return Err(format!(
-            "simctl create failed: {}",
-            String::from_utf8_lossy(&created.stderr)
-        )
-        .into());
-    }
-    let udid = String::from_utf8_lossy(&created.stdout).trim().to_owned();
-    let lease = SimulatorLease {
-        udid: udid.clone(),
-        _guard: guard,
-    };
-    let boot = Command::new("xcrun")
-        .args(["simctl", "boot", &udid])
-        .output()
-        .map_err(|e| format!("simctl boot: {e}"))?;
-    let already_booted = String::from_utf8_lossy(&boot.stderr)
-        .contains("Unable to boot device in current state: Booted");
-    if !boot.status.success() && !already_booted {
-        return Err(format!(
-            "simctl boot failed: {}",
-            String::from_utf8_lossy(&boot.stderr)
-        )
-        .into());
-    }
-    let ready = Command::new("xcrun")
-        .args(["simctl", "bootstatus", &udid, "-b"])
-        .output()
-        .map_err(|e| format!("simctl bootstatus: {e}"))?;
-    if !ready.status.success() {
-        return Err(format!(
-            "simctl bootstatus failed: {}",
-            String::from_utf8_lossy(&ready.stderr)
-        )
-        .into());
-    }
-    Ok(Some(lease))
 }
 
 fn compile_swift(files: &[&Path], out_bin: &Path) {
@@ -252,6 +140,8 @@ final class Snapshot {
   var dialogs: [UInt32: ExactSceneDialog] = [:]
   var parts: [UInt32: ExactSceneDialogPart] = [:]
   var sizes: [UInt32: (Float, Float)] = [:]
+  var childIDs: [UInt32: [UInt32]] = [:]
+  func children(_ id: UInt32) -> [UInt32] { childIDs[id] ?? [] }
   func subtree(_ roots: [UInt32]) -> [UInt32] { all }
   func parent(_ id: UInt32) -> Int64 { -1 }
   func node(_ id: UInt32) -> ExactSceneNode? {
@@ -310,6 +200,9 @@ final class SessionView: UIView {
   var session: UnsafeMutableRawPointer? = nil
   var snapshot: Snapshot?
   var views: [UInt32: UIView] = [:]
+  var layers: [UInt32: CALayer] = [:]
+  var shadows: [UInt32: [CALayer]] = [:]
+  var boxParent: UIView?
   var departingLayers = Set<CALayer>()
   lazy var dialogues = DialogHost(self)
   func worked(_ name: String, _ id: UInt32) {}
@@ -485,6 +378,7 @@ struct DialogPopoverAnchorMain {
       check(child.shares.count == 6, "copy without presenting a share sheet")
       checkExcerpt(in: host)
       checkPreview(in: host, report: hero)
+      checkBox(in: host)
       host.views[77] = nil
       host.views[78] = nil
       host.session = nil
@@ -782,6 +676,7 @@ final class Snapshot {
   var parts: [UInt32: ExactSceneDialogPart] = [:]
   var sizes: [UInt32: (Float, Float)] = [2: (260, 140)]
   func parent(_: UInt32) -> Int64 { -1 }
+  func children(_ id: UInt32) -> [UInt32] { [] }
   func subtree(_ roots: [UInt32]) -> [UInt32] { all }
   func node(_ id: UInt32) -> ExactSceneNode? {
     let size = sizes[id] ?? (260, 140)

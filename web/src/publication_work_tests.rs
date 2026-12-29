@@ -380,7 +380,7 @@ component App:
         let site = crate::prepare_recorded(&request, &mut census).unwrap();
         let work = &census.publication_work;
         let scans = work.dialog_row_scans.get();
-        let plans = work.dialog_argument_plans.get();
+        let plans = work.argument_plans.get();
         (site.files, scans, plans)
     };
     let (files, scans, plans) = publish(false);

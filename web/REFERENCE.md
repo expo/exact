@@ -242,6 +242,19 @@ children. A key starts with the route URL and `#`, followed by zero-based
 child indices from the route root. For example, `/#0` identifies the first
 child on the home page. Release builds omit this file.
 
+#### The compiled plan
+
+To inspect the plan that a site was made from, set `EXACT_EMIT_PLAN` to a file
+outside the output directory. The build writes the encoded plan there before it
+publishes the site, creates missing parent directories and replaces an earlier
+file. `exact_plan::Plan::decode` reads it. The published files and their hashes
+stay the same. `exact dev web` writes the file again at each rebuild. A check
+does not write it.
+
+```sh
+EXACT_EMIT_PLAN=target/app.plan exact --static-web build APP --out dist
+```
+
 #### Private TypeScript source maps
 
 To look up a browser stack frame offline, keep the build report outside

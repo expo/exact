@@ -341,6 +341,8 @@ fn a_host_refuses_text_fit_where_it_cannot_shrink_one_line() {
             false,
         ),
         ("text \"A \":\n      Day()", false),
+        ("text:\n      Day()\n      Day()", false),
+        ("column:\n      Day()\n      Day()", true),
     ] {
         // `Day` shrinks in a box and is one of several runs in a paragraph.
         let source = format!(

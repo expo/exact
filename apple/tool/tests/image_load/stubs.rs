@@ -15,7 +15,9 @@ struct ExactSceneHeader {
   var generation: UInt64 = 1
 }
 
+enum SceneKind: UInt32 { case box = 1 }
 struct ExactSceneNode {
+  var kind: UInt32 = 0
   var node: UInt32
   var generation: UInt32
   var flags: UInt32 = 0
@@ -115,6 +117,7 @@ func listSymbolConfiguration(_ snapshot: Snapshot, _ id: UInt32) -> UIImage.Symb
 }
 
 final class Snapshot {
+  func children(_ id: UInt32) -> [UInt32] { [] }
   var raw: UnsafeMutableRawPointer { Unmanaged.passUnretained(self).toOpaque() }
   var header = ExactSceneHeader()
   var nodes: [UInt32: ExactSceneNode] = [:]
@@ -146,6 +149,7 @@ final class Snapshot {
 }
 
 final class SessionView: UIView {
+  func placement(_ id: UInt32) -> (UIView, CGRect)? { nil }
   func platformFont(_ id: UInt32) -> UIFont {
     snapshot?.fonts[id] ?? .systemFont(ofSize: 17)
   }

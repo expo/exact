@@ -157,11 +157,14 @@ impl GridFrame {
     }
 
     /// Whether an item can be lower than what is in it: its rows or the grid have a maximum, or it
-    /// takes a part of its rows.
+    /// takes a part of its rows. With a ratio it counts as lower wherever its rows give its height.
     fn can_be_low(&self, ctx: &StepContext<'_>, item: Item) -> bool {
+        let (style, calc) = (ctx.tree.style(item.node), ctx.tree.calc_table());
         self.known_area_height(item).is_some()
             || self.geometry.as_ref().unwrap().has_maximum_height()
-            || block_reads_percentage(ctx.tree.style(item.node), ctx.tree.calc_table())
+            || block_reads_percentage(style, calc)
+            || style.aspect_ratio.is_some()
+                && block_reads_row(ctx.tree.style(ctx.node), style, calc)
     }
 
     /// When the height that a question for an item's width takes from its rows became known.
@@ -211,7 +214,7 @@ impl GridFrame {
         let waits_for_rows = reads_height
             && !self.stacks_items()
             && (child.leaf_sizing.is_replaced()
-                || holds_row_dependent(ctx, item, self.can_be_low(ctx, item)));
+                || holds_row_dependent(ctx, item, || self.can_be_low(ctx, item)));
         let (block_basis, definite_block) = if !waits_for_rows {
             (
                 self.known_area_height(item)
@@ -581,7 +584,7 @@ impl GridFrame {
                 self.column_review.get_or_insert(ColumnReview::ReplacedOnly);
                 ColumnInput::Remeasure
             } else if !self.stacks_items()
-                && holds_row_dependent(ctx, item, self.can_be_low(ctx, item))
+                && holds_row_dependent(ctx, item, || self.can_be_low(ctx, item))
             {
                 self.column_review = Some(ColumnReview::RowArea);
                 ColumnInput::Remeasure

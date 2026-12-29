@@ -123,7 +123,7 @@ for (const mode of ['release', 'development']) {
 // editor; two fields on one slot are outside admission and publish the ordinary editor.
 const cancellations = {
  single: ['n.oninput=e=>{if(n.composing&&!e.isComposing)return finish(e);', anchor => 'n.onbeforeinput=()=>false;' + anchor],
- shared: ['n.onbeforeinput??=()=>{n._ending=false;};', () => 'n.onbeforeinput??=()=>n._ending=false;'],
+ shared: ['n.onbeforeinput??=()=>{n._ending=null;};', () => 'n.onbeforeinput??=()=>{n._ending=null;return false;};'],
 };
 for (const count of ['single', 'shared']) {
  test(`release typing-${count} detects a missing paste guard`, async () => {

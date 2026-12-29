@@ -275,11 +275,17 @@ component App:
         ("", late, [0, 1 << 15]),
         (stacked, "", [1 << 16, 0]),
         (automatic, "", [0, 0]),
+        ("hidesNavigationBar=false", "", [1 << 27, 0]),
+        (
+            r#"position="sticky" top=0 hidesNavigationBar=true"#,
+            "",
+            [1 << 8, 0],
+        ),
     ] {
         let mut host = presented(&source(field, scopes));
         let flags = ["find", "scopes"].map(|id| {
             let node = host.node(id);
-            host.scene.row::<ChromeItem>(node).unwrap().0.flags & (3 << 15)
+            host.scene.row::<ChromeItem>(node).unwrap().0.flags & ((3 << 15) | (1 << 8) | (1 << 27))
         });
         assert_eq!(flags, bits);
     }

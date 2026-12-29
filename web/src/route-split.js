@@ -366,7 +366,7 @@ function routeSplitColumns(stack,w,fold/*field-panes{*/,panes/*}else{*//*}field-
       delete node.dataset.routeList;
       delete node.dataset.routeMin;
     }
-    const folded=list&&fold&&cols.at(-1)>=2&&c===0;
+    const folded=list&&fold&&cols.at(-1)+widths.has(cols.length-1)>=2&&c===0;
     if(folded)node.dataset.routeSplitFoldHide='';
     else delete node.dataset.routeSplitFoldHide;
     /*split-resize{*/if(isTop&&!list&&offset&&!fold)node.dataset.routeSplitDetail=String(detailMin);

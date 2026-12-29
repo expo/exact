@@ -821,6 +821,11 @@ extension SessionView {{
     let changed = tmp.path().join("HeaderSearch.swift");
     for (from, to, failure) in [
         (
+            "flags & (1 << 27) == 0",
+            "true",
+            "search ignored the visible bar",
+        ),
+        (
             "row.flags & (1 << 8) == 0",
             "false",
             "plain search stayed pinned",
