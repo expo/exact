@@ -108,9 +108,9 @@ component App
     }
 }
 
-/// Only an app that moves the focus itself pays for the claim, in the router and in its sheets.
+/// Back claims the focus for the opener. Only an app that moves the focus itself pays in its sheets.
 #[test]
-fn a_focus_command_alone_adds_the_focus_claim() {
+fn a_focus_command_alone_adds_the_focus_claim_to_sheets() {
     let publish = |command: &str, development| {
         let source = format!(
             r#"routes nav:
@@ -146,7 +146,8 @@ component App:
         }
         let site = publish(r#"note = "left""#, development);
         assert!(site.contains("node.showModal()"));
-        assert!(!site.contains("_claim"));
+        assert!(site.contains("._claim=true"));
+        assert!(!site.contains("node.contains(held)"));
     }
 }
 

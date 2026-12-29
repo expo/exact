@@ -14,6 +14,7 @@ function routeCommit(){publishing++;try{/*commit-blur{*//*}else{*/if(publishing>
   /*saved-router{*/if(published&&nav.next<published.next){const next=published.next;nav=/*tabs{*/routeShape({tabs:nav.tabs,tab:nav.tab,next})/*}else{*/{...nav,next}/*}tabs*/;}/*}else{*//*}saved-router*/
   /*commit-blur{*/if(publishing>1)return;/*}else{*//*}commit-blur*/
   /*split-editor{*/let field;/*}else{*//*}split-editor*/
+  /*focus-held{*/const held=r.getRootNode().activeElement;/*}else{*//*}focus-held*/
   if(published&&/*field-blur{*/(/*}else{*//*}field-blur*/published.stack.at(-1)!==routeTop()&&(traversing===true||nav.stack.length<published.stack.length/*tabs{*/&&nav.tab===published.tab/*}else{*//*}tabs*/)/*route.blur*/
     /*field-blur{*/)/*split-blur{*/||routeBlur.retry/*}else{*//*}split-blur*//*}else{*//*}field-blur*/)/*split-editor{*/field=/*}else{*//*}split-editor*/routeFocus();
   /*field-blur{*/routePaint();/*}else{*//*}field-blur*/
