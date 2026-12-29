@@ -20,13 +20,19 @@ import AppKit
 }
 
 @MainActor func refreshToolbarSelects(
-  _ host: SessionView, _ scene: Snapshot, _ changed: Set<UInt32>?
+  _ window: NSWindow, _ scene: Snapshot, _ changed: Set<UInt32>?
 ) {
-  for item in (host.routeSheets.front ?? host.window)?.toolbar?.items ?? [] {
-    guard let popup = item.view as? ToolbarSelect, changed?.contains(popup.nodeId) != false else {
+  for item in window.toolbar?.items ?? [] {
+    guard let popup = item.view as? ToolbarSelect, popup.revision != scene.header.revision else {
       continue
     }
-    popup.show(scene, in: item)
+    if macosHasTestIdentifiers, let host = popup.toolbar?.host {
+      let identifier = host.testIds[popup.nodeId] ?? ""
+      if popup.accessibilityIdentifier() != identifier {
+        popup.setAccessibilityIdentifier(identifier)
+      }
+    }
+    if changed?.contains(popup.nodeId) != false { popup.show(scene, in: item) }
   }
 }
 
@@ -34,12 +40,14 @@ private final class ToolbarSelect: NSPopUpButton {
   weak var toolbar: MacToolbarHost?
   var nodeId: UInt32 = 0
   var generation: UInt32 = 0
+  var revision: UInt64 = 0
   private var choices: [SceneSelectView.Choice] = []
 
   private let entry = NSMenuItem()
 
   func show(_ scene: Snapshot, in item: NSToolbarItem) {
     guard let spec = toolbar?.items.first(where: { $0.nodeId == nodeId }) else { return }
+    revision = scene.header.revision
     SceneSelectView.updateChoices(scene, nodeId, self, &choices)
     let label = scene.name(nodeId)
     setAccessibilityLabel(label)

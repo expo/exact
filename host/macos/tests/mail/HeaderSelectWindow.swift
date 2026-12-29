@@ -17,12 +17,15 @@ extension ExactMacAppDelegate {
         RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.05))
       }
     }
+    func press(_ name: String) {
+      guard let id = host.testIds.first(where: { $0.value == name })?.key,
+        host.performAccessiblePress(id)
+      else { fatalError("press \(name)") }
+    }
     wait("select") { button()?.window === window }
     guard let popup = button(), popup.titleOfSelectedItem == "System",
       popup.accessibilityLabel() == "Appearance", popup.item(at: 1)?.isEnabled == false,
-      let mode = host.testIds.first(where: { $0.value == "mode" })?.key,
-      let clear = host.testIds.first(where: { $0.value == "clear" })?.key,
-      let reset = host.testIds.first(where: { $0.value == "reset" })?.key
+      let mode = host.testIds.first(where: { $0.value == "mode" })?.key
     else { fatalError("initial option, name or disabled state") }
     popup.selectItem(at: 3)
     guard popup.sendAction(popup.action, to: popup.target), popup.titleOfSelectedItem == "System"
@@ -32,18 +35,38 @@ extension ExactMacAppDelegate {
     wait("change") {
       host.snapshot?.text(mode) == "dark" && button()?.titleOfSelectedItem == "Dark"
     }
-    guard button()?.accessibilityLabel() == "Theme", item()?.label == "Theme",
+    press("rename")
+    wait("name only") { button()?.accessibilityLabel() == "Theme" }
+    guard button()?.accessibilityIdentifier() == "theme" else { fatalError("stale test ID") }
+    guard item()?.label == "Theme",
       item()?.toolTip == "Theme", item()?.menuFormRepresentation?.title == "Theme"
     else { fatalError("renamed select") }
-    guard host.performAccessiblePress(reset) else { fatalError("press Reset") }
+    press("reset")
     wait("external write") {
       button()?.titleOfSelectedItem == "System" && button()?.isEnabled == true
     }
-    guard host.performAccessiblePress(clear) else { fatalError("clear") }
+    press("clear")
     wait("empty") { button()?.numberOfItems == 0 }
     guard button()?.isEnabled == false else { fatalError("empty pop-up enabled") }
-    guard host.performAccessiblePress(clear) else { fatalError("restore") }
+    press("clear")
     wait("restored") { button()?.numberOfItems == 4 && button()?.isEnabled == true }
+    press("hold")
+    wait("inert header") { button()?.isEnabled == false }
+    press("hold")
+    wait("active header") { button()?.isEnabled == true }
+    press("settings")
+    wait("sheet") {
+      host.routeSheets.front?.sheetParent === window && !host.routeSheets.transitioning
+    }
+    press("dark")
+    wait("sheet edit") { host.snapshot?.text(mode) == "dark" }
+    guard button()?.titleOfSelectedItem == "Dark",
+      item()?.menuFormRepresentation?.submenu?.item(at: 2)?.state == .on
+    else { fatalError("stale choice behind sheet") }
+    press("done")
+    wait("sheet closed") { host.routeSheets.front == nil && !host.routeSheets.transitioning }
+    press("reset")
+    wait("reset from sheet") { button()?.titleOfSelectedItem == "System" }
     window.setContentSize(NSSize(width: 130, height: 400))
     wait("overflow") { item().map { window.toolbar?.visibleItems?.contains($0) == false } == true }
     guard let menu = item()?.menuFormRepresentation?.submenu,
@@ -55,9 +78,9 @@ extension ExactMacAppDelegate {
       host.snapshot?.text(mode) == "dark"
         && item()?.menuFormRepresentation?.submenu?.item(at: 2)?.state == .on
     }
-    guard host.performAccessiblePress(reset) else { fatalError("reset in overflow") }
+    press("reset")
     wait("reset in overflow") { button()?.titleOfSelectedItem == "System" }
-    guard host.performAccessiblePress(reset) else { fatalError("disable select") }
+    press("reset")
     wait("disabled") {
       button()?.isEnabled == false
         && item()?.menuFormRepresentation?.submenu?.items.allSatisfy { !$0.isEnabled } == true

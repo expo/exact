@@ -8,6 +8,9 @@ component App:
   state last = "ready"
   state locked = false
   state tools = true
+  state held = false
+  action hold:
+    held = !held
   action toggle:
     tools = !tools
   action pick(value: string):
@@ -34,7 +37,7 @@ component App:
                 column navigationKey=`${e.id}` position="absolute" inset=0:
                   header:
                     h2 "Style"
-                    row role="group":
+                    row role="group" inert=held:
                       select value=mode change=pick disabled=locked aria-label="Appearance":
                         option "System" value="system"
                         option "Light" value="light" disabled=true
@@ -43,6 +46,7 @@ component App:
                       button "Reset" press=reset
                   scroll flex=1 min-height=0:
                     text `Last: ${last}`
+                    button "Hold" press=hold min-height=60
                     button "Toggle toolbar" press=toggle min-height=60
                   if tools:
                     row role="toolbar" toolbarPlacement="bottom":

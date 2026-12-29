@@ -9,17 +9,37 @@ import UIKit
   return button
 }
 
+@MainActor private func refreshBarGroup<T>(_: T) {}
+
 @MainActor func refreshBarSelects(
-  _ host: SessionView, _ scene: Snapshot, _ touched: Set<UInt32>, _ ancestors: Set<UInt32>
+  _ host: SessionView, _ scene: Snapshot, _ touched: Set<UInt32>, _ ancestors: Set<UInt32>,
+  _ gates: Set<UInt32>
 ) {
-  for (id, item) in host.projectedBarItems where touched.contains(id) || ancestors.contains(id) {
-    (item as? HeaderSelect)?.show(host, id, scene)
+  guard !touched.isEmpty || !ancestors.isEmpty || !gates.isEmpty else { return }
+  for (id, item) in host.projectedBarItems {
+    guard let select = item as? HeaderSelect, select.revision != scene.header.revision else {
+      continue
+    }
+    if touched.contains(id) || ancestors.contains(id) {
+      select.show(host, id, scene)
+    } else if gates.contains(id), let node = scene.node(id) {
+      let enabled =
+        select.menu?.children.isEmpty == false
+        && scene.acceptsTarget(id, generation: node.generation)
+      if select.isEnabled != enabled {
+        select.isEnabled = enabled
+        refreshBarGroup(select)
+      }
+    }
   }
 }
 
 private final class HeaderSelect: ProjectedBarButton {
+  var revision: UInt64 = 0
+
   func show(_ host: SessionView, _ id: UInt32, _ scene: Snapshot) {
     guard let node = scene.node(id) else { return }
+    revision = scene.header.revision
     let generation = node.generation
     let options = scene.selectOptions(id)
     let chosen = scene.selectIndex(id, options)
@@ -32,12 +52,13 @@ private final class HeaderSelect: ProjectedBarButton {
         guard let host, let self, isEnabled, !option.disabled,
           host.projectedBarItems[id] === self, let live = host.snapshot,
           live.acceptsTarget(id, generation: generation),
-          menu?.children.contains(where: { ($0 as? UIAction)?.identifier == action.identifier })
-            == true
+          let menu,
+          menu.children.contains(where: { ($0 as? UIAction)?.identifier == action.identifier })
         else { return }
         // UIKit marks the pick even if the app declines it without publishing a frame.
         let restore = { [weak host, weak self] (_: Bool) in
-          guard let host, let self, host.projectedBarItems[id] === self, let live = host.snapshot,
+          guard let host, let self, self.menu === menu, host.projectedBarItems[id] === self,
+            let live = host.snapshot,
             live.node(id)?.generation == generation
           else { return }
           self.show(host, id, live)
@@ -51,9 +72,10 @@ private final class HeaderSelect: ProjectedBarButton {
     title = chosen.map { options[$0].label } ?? ""
     accessibilityLabel = scene.name(id)
     accessibilityValue = title
-    isEnabled = !actions.isEmpty && node.flags & SceneFlag.disabled == 0
+    isEnabled = !actions.isEmpty && scene.acceptsTarget(id, generation: generation)
     for (action, option) in zip(menu?.children ?? [], options) {
       if let name = option.name { action.accessibilityLabel = name }
     }
+    refreshBarGroup(self)
   }
 }

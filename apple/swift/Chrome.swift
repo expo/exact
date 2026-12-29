@@ -11,7 +11,7 @@ let barMenuTap: UInt32 = 1 << 30
 @MainActor private func makeBarSelect(_: some UIView, _: UInt32, _: Snapshot) -> ProjectedBarButton?
 { nil }
 @MainActor private func refreshBarSelects(
-  _: some UIView, _: Snapshot, _: Set<UInt32>, _: Set<UInt32>
+  _: some UIView, _: Snapshot, _: Set<UInt32>, _: Set<UInt32>, _: Set<UInt32>
 ) {}
 
 @MainActor func projectedOverflow(_: some UINavigationItem) -> [UIBarButtonItem] { [] }
@@ -1135,7 +1135,6 @@ extension SessionView {
           (item as? ProjectedBarButton)?.applyFace(id, in: s, host: self)
         }
       #endif
-      refreshBarSelects(self, s, touched, ancestors)
       refreshChromeBadges(self, touched, ancestors)
       if !changed { refreshWordmarks(self, ancestors, itemRoutes) }
     }
@@ -1182,6 +1181,7 @@ extension SessionView {
     if changed || nodesRemoved || !itemRoutes.isEmpty {
       ChromeBarCache.attached(to: self)?.prune(liveControllers: controllers, in: s, on: self)
     }
+    refreshBarSelects(self, s, touched, ancestors, gates)
     if !changed && !touched.isEmpty { refreshChromeTitles(touched) }
     remountReleasedReadoutsHook(self, s)
   }
