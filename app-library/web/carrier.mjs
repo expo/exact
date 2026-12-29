@@ -350,7 +350,7 @@ function decodeWork(records, views) {
     switch (kind) {
       case WORK_ANSWER:
         if (fields !== 3) throw new Error('wrong answer record');
-        out[i] = { kind, call: expectWhole(), value: reader.sliceValue(1) };
+        out[i] = { kind, call: expectWhole(), value: reader.sliceValue(2) };
         break;
       case WORK_FAIL:
         if (fields !== 4) throw new Error('wrong fail record');
@@ -1043,7 +1043,9 @@ export function start(module, services) {
   function ensureDirectInstance() {
     if (directInstance !== null) return directInstance;
     const inert = { exact: { wake() {}, read() { return 1; } } };
-    directInstance = instantiateModule(module, inert);
+    const instance = instantiateModule(module, inert);
+    instance.exports.exact_library();
+    directInstance = instance;
     return directInstance;
   }
 

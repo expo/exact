@@ -5,7 +5,7 @@ use std::{
     cell::{Cell, RefCell},
     future::poll_fn,
     rc::Rc,
-    sync::{mpsc::channel, OnceLock},
+    sync::mpsc::channel,
     task::{Poll, Waker},
     time::Duration,
 };
@@ -78,18 +78,15 @@ impl App for Probe {
 }
 
 unsafe extern "C" fn entry(_: *const abi::Platform) -> *const abi::Library {
-    static LIBRARY: OnceLock<abi::Library> = OnceLock::new();
-    LIBRARY.get_or_init(|| {
-        let source = |name: &str| Value::List(vec![Value::Number(1.), name.into(), "".into()]);
-        let mut exports = Vec::new();
-        Value::List(
-            ["count", "held", "release", "add", "put", "blocks"]
-                .map(source)
-                .into(),
-        )
-        .encode(&mut exports);
-        exact_app::library::<Probe>(exports.leak(), &[])
-    })
+    let source = |name: &str| Value::List(vec![Value::Number(1.), name.into(), "".into()]);
+    let mut exports = Vec::new();
+    Value::List(
+        ["count", "held", "release", "add", "put", "blocks"]
+            .map(source)
+            .into(),
+    )
+    .encode(&mut exports);
+    Box::leak(Box::new(exact_app::library::<Probe>(exports.leak(), &[])))
 }
 
 unsafe extern "C" fn notify(context: *mut c_void, _refused: bool) {

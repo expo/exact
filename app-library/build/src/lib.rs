@@ -24,14 +24,27 @@ pub fn sources(app: &Path) -> Result<Vec<String>, String> {
 
 /// The same from the text of an `app.rs`.
 pub fn sources_in(text: &str) -> Result<Vec<String>, String> {
-    let text = format!("\n{text}");
-    let names = text
-        .split_once("\nexact_app::export!(")
-        .and_then(|(_, rest)| rest.split_once(");")?.0.rsplit_once(':'))
-        .map(|(_, names)| names.split(',').map(str::trim))
+    const EXPORT: &str = "exact_app::export!(";
+    let mut starts = text.match_indices(EXPORT).map(|(at, _)| at);
+    let names = starts
+        .find(|at| {
+            let line = text[..*at].rfind('\n').map_or(0, |end| end + 1);
+            text[line..*at].trim().is_empty()
+        })
+        .and_then(|at| {
+            let lines = text[at + EXPORT.len()..].lines();
+            let code = lines.map(|line| line.split("//").next().unwrap_or_default());
+            let code = code.collect::<Vec<_>>().join("\n");
+            let (_, names) = code.split_once(");")?.0.rsplit_once(':')?;
+            Some(names.to_owned())
+        })
         .ok_or("app.rs names its sources in a line that starts with exact_app::export!, such as exact_app::export!(Notes: notes, addNote);")?;
     let mut sources: Vec<String> = Vec::new();
-    for name in names.filter(|name| !name.is_empty()) {
+    for name in names
+        .split(',')
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+    {
         if sources.iter().any(|source| source == name) {
             return Err(format!(
                 "app.rs names `{name}` twice in exact_app::export!. Name each source once."
@@ -86,8 +99,14 @@ pub struct Built {
 
 impl Package<'_> {
     pub fn build(&self, release: bool) -> Result<Built, String> {
-        let package = self.work.join("package");
-        fs::create_dir_all(&package).map_err(|e| e.to_string())?;
+        // Cargo runs in another folder.
+        let absolute = |path: &Path| {
+            path.canonicalize()
+                .map_err(|e| format!("{}: {e}", path.display()))
+        };
+        fs::create_dir_all(self.work.join("package")).map_err(|e| e.to_string())?;
+        let (app, work) = (absolute(self.app)?, absolute(self.work)?);
+        let package = work.join("package");
         let path = |path: &Path| toml::Value::try_from(path).map_err(|e| e.to_string());
         let release_profile = if self.target.starts_with("wasm32") {
             "opt-level = \"z\"\nlto = true\ncodegen-units = 1\npanic = \"abort\"\nstrip = true"
@@ -100,13 +119,13 @@ impl Package<'_> {
              [dependencies]\nexact-app = {{ path = {} }}\n\n\
              [profile.dev]\ndebug = \"line-tables-only\"\n\n\
              [profile.release]\n{release_profile}\n\n[workspace]\n",
-            path(&self.app.join(FILE))?,
+            path(&app.join(FILE))?,
             self.crate_type.as_str(),
             path(&self.root.join("app-library/sdk"))?,
         );
         let file = package.join("Cargo.toml");
         write_changed(&file, &manifest)?;
-        let target = self.work.join("cargo");
+        let target = work.join("cargo");
         let mut cargo = Command::new("cargo");
         // The checkout names the compiler.
         cargo
@@ -199,6 +218,13 @@ impl App for Notes {
         assert_eq!(sources_in(APP).unwrap(), ["notes", "addNote"]);
         let wrapped = APP.replace("notes, addNote", "\n    notes,\n    addNote,\n");
         assert_eq!(sources_in(&wrapped).unwrap(), ["notes", "addNote"]);
+        let noted = APP.replace(
+            "notes, addNote",
+            "\n    notes, // first, of two\n    addNote,\n",
+        );
+        assert_eq!(sources_in(&noted).unwrap(), ["notes", "addNote"]);
+        let indented = APP.replace("\nexact_app::export!", "\n    exact_app::export!");
+        assert_eq!(sources_in(&indented).unwrap(), ["notes", "addNote"]);
         let first = "exact_app::export!(crate::Notes: notes);";
         assert_eq!(sources_in(first).unwrap(), ["notes"]);
         let twice = sources_in(&APP.replace("addNote", "notes")).unwrap_err();

@@ -2882,6 +2882,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "exact-gpu-d3d11"
+version = "0.1.0"
+dependencies = [
+ "exact-gpu-device",
+ "exact-gpu-manifest",
+ "windows",
+]
+
+[[package]]
 name = "exact-gpu-device"
 version = "0.1.0"
 
@@ -4841,10 +4850,7 @@ dependencies = [
  "exact-gpu-device",
  "exact-gpu-manifest",
  "exact-gpu-vulkan",
- "exact-painted",
- "exact-scene",
  "exact-uniform",
- "exact-vector",
 ]
 
 [[package]]
@@ -4856,6 +4862,25 @@ dependencies = [
  "exact-text-tables",
  "harfrust",
  "skrifa 0.44.0",
+]
+
+[[package]]
+name = "exact-uniform-windows"
+version = "0.1.0"
+dependencies = [
+ "exact-gpu-bake",
+ "exact-gpu-d3d11",
+ "exact-gpu-device",
+ "exact-gpu-manifest",
+ "exact-layout",
+ "exact-uniform",
+ "exact-uniform-text",
+ "exact-vector",
+ "harfrust",
+ "skrifa 0.44.0",
+ "windows",
+ "windows-core",
+ "windows-numerics",
 ]
 
 [[package]]
@@ -4946,6 +4971,8 @@ dependencies = [
  "base64",
  "contract",
  "exact-core",
+ "exact-core-engine",
+ "exact-core-layout",
  "exact-core-link",
  "exact-core-plan",
  "exact-fs",
@@ -4958,6 +4985,7 @@ dependencies = [
  "exact-plan",
  "exact-scene",
  "exact-schema",
+ "exact-uniform-windows",
  "exact-vector",
  "exact-windows-editor",
  "exact-windows-password",

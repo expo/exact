@@ -496,4 +496,23 @@ impl App for Demo {{
     assert_ne!(rev2, rev3);
     let wasm3 = wasm_asset(&server);
     assert_ne!(wasm2, wasm3);
+
+    // So does a wrong name in the export line.
+    let source = fs::read_to_string(root.join("app.rs")).unwrap();
+    let misspelled = source.replace("Demo: greeting", "Demo: greetng");
+    fs::write(root.join("app.rs"), misspelled).unwrap();
+    assert!(!server.refresh().passed);
+    assert_eq!(current_rev(&server), rev3);
+
+    // Development watches every file that app.rs includes, also after one of them broke the build.
+    let other = tempfile::tempdir().unwrap();
+    let part = other.path().canonicalize().unwrap().join("part.rs");
+    let with_part = format!("{source}\n#[path = {part:?}]\nmod part;\n");
+    fs::write(root.join("app.rs"), with_part).unwrap();
+    for (text, passes) in [("", true), ("broken", false), ("", true)] {
+        fs::write(&part, text).unwrap();
+        let built = server.refresh();
+        assert_eq!(built.passed, passes, "{}", built.summary);
+        assert!(built.source_paths.contains(&part), "{text:?}");
+    }
 }

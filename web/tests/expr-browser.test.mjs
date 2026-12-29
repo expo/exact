@@ -1,4 +1,4 @@
-// Compare the expression, math and day-label pages with the hostless engine on the
+// Compare the expression, math and day-label pages in Chromium with the hostless engine on the
 // same rows. EXACT_EXPR_RECORD=1 records only the original expression page's
 // hash and texts in web/tests/expr-chrome.json.
 import { afterAll, beforeAll, expect, test } from 'bun:test';
@@ -93,6 +93,7 @@ test('published math matches the runner across the binary64 range', async () => 
     const batchDiff = await evaluate(`(${compare})(new Float64Array(Uint8Array.fromBase64('${encoded}').buffer), window.math)`);
     batchDiff.forEach((n, j) => differences[j] += n);
   }
+  // Chromium's own sine shows that the pairs tell the two apart. Firefox's sine agrees with the runner.
   expect(differences[0]).toBeGreaterThan(0);
   console.info(version, rows.length / 80, 'pairs matched, Math.sin, Math.cos and Math.cbrt differences', differences);
 }, 60000);

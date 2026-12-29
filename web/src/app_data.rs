@@ -296,8 +296,13 @@ fn specialize_app_code(
             "Remove \"app-sources\" from modules in app.json or remove app.rs",
         ));
     }
-    let (app_rs_bytes, rust_offered) = code::read_and_parse_sources(app)
-        .map_err(|why| refuse(diagnostic::INPUT, why, "Check exact_app::export! in app.rs"))?;
+    let (app_rs_bytes, rust_offered) = code::read_and_parse_sources(app).map_err(|why| {
+        refuse(
+            diagnostic::APP_CODE,
+            why,
+            "Check exact_app::export! in app.rs",
+        )
+    })?;
     let grants = code::parse_fetch_grants(manifest)
         .map_err(|why| refuse(diagnostic::INPUT, why, "Check grants in app.json"))?;
     if names.is_empty() {
@@ -341,14 +346,14 @@ fn specialize_app_code(
             match (in_rs, in_ts) {
                 (true, true) => {
                     return Err(refuse(
-                        diagnostic::INPUT,
+                        diagnostic::APP_CODE,
                         format!("Source `{name}` is exported by both app.ts and app.rs; keep `{name}` in only one of them."),
                         "Remove the duplicate source export from app.ts or app.rs",
                     ));
                 }
                 (false, false) => {
                     return Err(refuse(
-                        diagnostic::INPUT,
+                        diagnostic::APP_CODE,
                         format!("Neither app.ts nor app.rs exports `{name}`; export `{name}` from app.ts or from exact_app::export! in app.rs."),
                         "Export the missing source from app.ts or app.rs",
                     ));
@@ -362,7 +367,7 @@ fn specialize_app_code(
         for name in names {
             if !rust_offered.iter().any(|s| s == name) {
                 return Err(refuse(
-                    diagnostic::INPUT,
+                    diagnostic::APP_CODE,
                     format!("No source exports `{name}`; add `{name}` to exact_app::export! in app.rs or export it from app.ts."),
                     "Export the missing source from app.rs or add app.ts",
                 ));
@@ -404,7 +409,7 @@ fn specialize_app_code(
     }
 
     let release = !development && !check_only;
-    let wasm = code::compile_wasm(app, release, code_cache).map_err(|why| {
+    let wasm = code::compile_wasm(app, release, code_cache, resolve).map_err(|why| {
         refuse(
             diagnostic::APP_CODE,
             why,

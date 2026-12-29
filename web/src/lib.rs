@@ -230,6 +230,8 @@ pub(crate) struct Prepared {
     /// Authored statuses of a publication without a route table, which would carry them.
     statuses: BTreeMap<String, u16>,
     files: BTreeMap<String, Vec<u8>>,
+    /// The encoded plan that `files` were emitted from.
+    plan: Vec<u8>,
     assets: assets::Cache,
     inputs_sha256: String,
     app_data_wasm_sha256: Option<String>,
@@ -721,7 +723,8 @@ fn prepare_inner(
         digest.update(b"exact-app-data-wasm\0");
         digest.update(wasm.as_bytes());
     }
-    digest.update(plan.encode());
+    let encoded_plan = plan.encode();
+    digest.update(&encoded_plan);
     let router_key = digest.clone().finalize().into();
     digest.update([u8::from(options.development)]);
     if census.session_selection {
@@ -1192,6 +1195,7 @@ fn prepare_inner(
             &document_files,
             &mut files,
             expr::dataset::has_custom_properties(&plan),
+            plan.facts.motion.links_wasm() || plan.facts.app_module.links_wasm(),
             plan.facts.modules.workers,
         )
         .map_err(|why| refusal(diagnostic::STATIC, why, "Restore SDUI publication"))?;
@@ -1331,7 +1335,7 @@ fn prepare_inner(
                 &files,
                 &import_map,
                 false,
-                plan.facts.app_module.links_wasm(),
+                plan.facts.motion.links_wasm() || plan.facts.app_module.links_wasm(),
                 plan.facts.modules.workers,
                 &collected.head_sources,
             )
@@ -1368,6 +1372,7 @@ fn prepare_inner(
         warnings,
         layout_warnings: Vec::new(),
         files,
+        plan: encoded_plan,
         assets: collected.fingerprints,
         inputs_sha256: hash,
         receipt,

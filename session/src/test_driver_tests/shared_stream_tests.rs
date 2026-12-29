@@ -35,6 +35,19 @@ fn refusals(app: &Path, script: &str) -> Vec<String> {
 }
 
 #[test]
+fn a_call_answer_for_a_stream_shows_the_resource_and_the_initial_event() {
+    let dir = meter(TWO_READERS);
+    let script = "test \"Initial\":\n  answer call \"samples\" with 42\n";
+    std::fs::write(dir.0.join("app.test.contract"), script).unwrap();
+    let out = exact_test(&dir.0, "app.test.contract");
+    let found = format!("{:?}", out.findings);
+    assert!(
+        found.contains(r#"answer events \"page\" with [at 0 42]"#),
+        "{found}"
+    );
+}
+
+#[test]
 fn one_answer_reaches_a_list_and_its_count_in_one_turn() {
     let dir = meter(TWO_READERS);
     let mut script = String::new();

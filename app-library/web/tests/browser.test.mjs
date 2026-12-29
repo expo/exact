@@ -378,8 +378,7 @@ test('Rust and C wasm32 modules run end-to-end in real Chrome', async () => {
   await send('Page.navigate', { url: server.url.href });
   await loaded;
 
-  const targets = [['Rust', '/rust.wasm', 'plain']];
-  if (fixtures.cPath) targets.push(['C', '/c.wasm', 'plain']);
+  const targets = [['Rust', '/rust.wasm', 'plain'], ['C', '/c.wasm', 'plain']];
   if (fixtures.kotlin) targets.push(['Kotlin', '/kotlin/notes_kotlin.wasm', 'kotlin']);
 
   for (const [language, wasmUrl, kind] of targets) {
