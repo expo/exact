@@ -256,6 +256,7 @@ const RESERVED_SWIFT_MODULES: &[&str] = &[
     "MediaToolbox",
     "Metal",
     "MetalKit",
+    "Network",
     "ObjectiveC",
     "QuartzCore",
     "SQLite3",

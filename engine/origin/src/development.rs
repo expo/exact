@@ -145,6 +145,13 @@ impl Collecting {
         self.dispatch(|engine| engine.test_preference(name, value))
     }
 
+    /// Read the app's data source again as `CoreEngine::refresh_app_sources` does, then
+    /// publish what its turn left owed.
+    #[cfg(feature = "development")]
+    pub fn refresh_app_sources(&mut self) -> bool {
+        self.dispatch(|engine| engine.refresh_app_sources())
+    }
+
     /// Dispatch a development carrier's text as `CoreEngine::type_from_host` does, then
     /// publish what its turns left owed.
     pub fn type_from_host(&mut self, test_id: &str, text: String) -> Result<Option<bool>, Verdict> {

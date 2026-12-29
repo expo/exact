@@ -947,3 +947,39 @@ component Dot(name: string, tone: string):
     ];
     assert_eq!(found, expected);
 }
+
+#[test]
+fn adjacent_styles_share_their_cache_only_for_matching_inputs() {
+    use crate::component_factories::component_dom;
+    let (_dir, request) = crate::regressions_tests::fixture(
+        r##"component App:
+  state n = 0
+  state mark = 0
+  derive wide = n > 0
+  derive dark = mark > 0
+  action grow:
+    n = 1
+  action paint:
+    mark = 1
+  view:
+    column:
+      button "Grow" press=grow
+      button "Paint" press=paint
+      row height=(wide ? 36 : 28) width=(wide ? 88 : 70) color=(dark ? "#000000" : "#ff0000")
+"##,
+    );
+    let html = crate::tests::publish(&request.app, &request.out);
+    let js = component_dom::extract_scripts(&html);
+    assert_eq!(js.matches("kept(\"binding:").count(), 2);
+    component_dom::run(
+        &js,
+        r#"
+const css=()=>root.firstElementChild.children[2].getAttribute('style');
+buttons(root)[0].onclick(ev());
+if(!css().includes('width:88px;') || !css().includes('height:36px;'))throw Error(css());
+const before=css();
+buttons(root)[1].onclick(ev());
+if(css()===before || !css().includes('width:88px;'))throw Error(css());
+"#,
+    );
+}

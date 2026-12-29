@@ -1501,7 +1501,10 @@ key disables narrowing for the whole kept loop or window. Among
 siblings, numbered duplicate occurrences keep ordinary invalidation.
 The first occurrence and unique keys still use their typed identities.
 While a panel waits, sites that can contain a node the tab selection reads
-render again. If one call fills a shared component's slot with a tab, a list
+render again. A role matters if it can be `tab`, `tablist` or `tabpanel`. An unknown
+value can be any role. Selection reads `aria-controls` only on a tab or a
+node with `aria-selected`.
+If one call fills a shared component's slot with a tab, a list
 that calls the same component can render again even with a plain text fill.
 Unrelated sites can stand (`rows_stand_while_a_tab_waits`). A panel that
 starts to wait takes one complete pass first. Each selection pass reads the
