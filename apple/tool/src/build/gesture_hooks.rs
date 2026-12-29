@@ -86,7 +86,7 @@ impl super::SwiftHooks {
         self.gesture_commits = shared_input || plan_uses_gesture_commits(plan);
         self.tap_positions = template || plan.uses_tap_positions();
         self.gesture_cues = shared_input || needs_gesture_cues(plan);
-        self.swipe_haptics = template || exact_core_plan::presentation::changes_swipe_cues(plan);
+        self.changes_swipes = template || exact_core_plan::presentation::changes_swipes(plan);
         self.percent_knees = template || exact_core_plan::presentation::percent_knees(plan);
         self.layout_pan = if shared_input {
             Some(LayoutPan {
@@ -166,7 +166,7 @@ pub(super) fn emit_host_hooks(out: &mut String, hooks: &super::SwiftHooks) {
   if let cue = HapticCue(gesture: kind) { HapticFeedback.forSession(view).play(cue, in: view) }
 }
 "#] else "@inline(__always) func playGestureHaptic(_: UInt32, in _: SessionView) {}\n";
-        hooks.swipe_haptics => ["let changesSwipeCues = true\n"] else "let changesSwipeCues = false\n";
+        hooks.changes_swipes => ["let changesSwipes = true\n"] else "let changesSwipes = false\n";
         hooks.tap_positions => [r#"@MainActor func tapPositions(_ owner: ExactGestureBridge, _ touch: UITouch) -> [UInt64] {
   var rows: [UInt64] = []
   owner.forEachBridge { bridge in

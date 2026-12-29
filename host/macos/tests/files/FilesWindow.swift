@@ -1,3 +1,4 @@
+import PhotosUI
 import UniformTypeIdentifiers
 
 extension NSOpenPanel {
@@ -10,6 +11,9 @@ extension FileManager {
   static let copyMayEnd = DispatchSemaphore(value: 0)
   @objc func fixtureCopy(at source: URL, to target: URL) throws {
     if Thread.isMainThread { fatalError("copied a file on the main thread") }
+    if source.lastPathComponent == "revoked.png" {
+      try setAttributes([.posixPermissions: 0], ofItemAtPath: source.path)
+    }
     try fixtureCopy(at: source, to: target)
     guard source.lastPathComponent == "held.txt" else { return }
     Self.copyStarted.signal()
@@ -80,9 +84,60 @@ extension ExactMacAppDelegate {
     }
 
     let attach = input("attach")
+    let photos = input("photos")
+    photos.performClick(nil)
+    settle("no photo picker") {
+      window.attachedSheet?.contentViewController is PHPickerViewController
+    }
+    let picker = window.attachedSheet!.contentViewController as! PHPickerViewController
+    check(picker.delegate === photos)
+    picker.delegate!.picker(picker, didFinishPicking: [])
+    settle("photos stayed open") { window.attachedSheet == nil && photos.sheet == nil }
+
+    logs("[cancel]")
     check(attach.title == "Attach" && attach.isEnabled)
     check(attach.cell?.accessibilityRole() == .button)
     check(attach.cell?.accessibilityLabel() == "Attach")
+    let album = open("album")
+    check(album.canChooseDirectories && !album.canChooseFiles && !album.allowsMultipleSelection)
+    try! Data().write(to: folder.appendingPathComponent("revoked.png"))
+    answer(album, [folder])
+    logs("\(folder.lastPathComponent)/b.png=b.png")
+    check(copies() == 1)
+    let documents = folder.appendingPathComponent("documents")
+    try! manager.createDirectory(at: documents, withIntermediateDirectories: false)
+    try! manager.linkItem(at: sources[0], to: documents.appendingPathComponent("story.txt"))
+    answer(open("album"), [documents])
+    logs("[]")
+    check(copies() == 1)
+    let large = folder.appendingPathComponent("large")
+    try! manager.createDirectory(at: large, withIntermediateDirectories: false)
+    for index in 0...10_000 {
+      try! manager.linkItem(at: sources[1], to: large.appendingPathComponent("\(index).png"))
+    }
+    answer(open("album"), [large])
+    logs("[too-many-files]")
+    check(copies() == 1)
+    answer(open("folder"), [large])
+    settle("no overflow alert") { window.attachedSheet != nil }
+    func showsLimit(_ view: NSView) -> Bool {
+      if let text = view as? NSTextField, text.stringValue.contains("10,000 matching files") {
+        return true
+      }
+      return view.subviews.contains(where: showsLimit)
+    }
+    check(showsLimit(window.attachedSheet!.contentView!), "missing folder limit")
+    window.endSheet(window.attachedSheet!)
+    settle("the alert stayed") { window.attachedSheet == nil }
+    check(copies() == 1 && text("log") == log)
+
+    photos.performClick(nil)
+    settle("no photo sheet to dismiss") { photos.sheet?.sheetParent === window }
+    window.endSheet(photos.sheet!, returnCode: .cancel)
+    settle("the dismissed photo sheet blocked reopening") {
+      window.attachedSheet == nil && photos.sheet == nil
+    }
+    logs("[cancel]")
     let first = open("attach")
     check(first.sheetParent === window && first.allowsMultipleSelection)
     check(first.canChooseFiles && !first.canChooseDirectories)
@@ -103,19 +158,19 @@ extension ExactMacAppDelegate {
         atPath: picked.appendingPathComponent(String(path.dropFirst("app:/tmp/picked/".count))).path
       )
     }
-    check(bytes == [Data("aaa".utf8), Data("aaaa".utf8)] && copies() == 1)
+    check(bytes == [Data("aaa".utf8), Data("aaaa".utf8)] && copies() == 2)
 
     // A cancelled panel says so and leaves the selection.
     answer(open("attach"), [])
     logs("[cancel]")
-    check(copies() == 1)
+    check(copies() == 2)
 
     // Without `accept` and `multiple` the panel offers every file and takes one.
     let unheard = open("unheard")
     check(!unheard.allowsMultipleSelection && unheard.allowedContentTypes == [.data])
     check(unheard.identifier == nil)
     answer(unheard, [sources[0]])
-    settle("no second copy") { input("unheard").panel == nil && copies() == 2 }
+    settle("no second copy") { input("unheard").panel == nil && copies() == 3 }
 
     // Two windows pick at the same time, and each page gets its own files.
     press("second")
@@ -133,17 +188,17 @@ extension ExactMacAppDelegate {
     settle("nothing in the second window") {
       second.snapshot?.text(node("log")!) == "[b.png image/png 4]"
     }
-    check(window.attachedSheet === waiting && text("log") == log && copies() == 3)
+    check(window.attachedSheet === waiting && text("log") == log && copies() == 4)
     answer(waiting, [])
     logs("[cancel]")
     check(second.snapshot?.text(node("log")!) == "[b.png image/png 4]")
     second.window!.close()
-    settle("kept the copies of the second window") { copies() == 2 }
+    settle("kept the copies of the second window") { copies() == 3 }
 
     // A failed second read leaves the old selection intact. Retry below.
     answer(open("attach"), [sources[0], folder.appendingPathComponent("missing.txt")])
     logs("[copy-failed]")
-    check(window.attachedSheet == nil && attach.title == "Attach" && copies() == 2)
+    check(window.attachedSheet == nil && attach.title == "Attach" && copies() == 3)
     check(paths.allSatisfy { host.testIds.values.contains("file " + String($0)) })
 
     // An input without an error action still shows the alert.
@@ -152,7 +207,7 @@ extension ExactMacAppDelegate {
     check(!(window.attachedSheet is NSOpenPanel))
     window.endSheet(window.attachedSheet!)
     settle("the message stayed") { window.attachedSheet == nil && input("attach").panel == nil }
-    check(copies() == 2 && text("log") == log)
+    check(copies() == 3 && text("log") == log)
 
     // A panel keeps the `multiple` it opened with. The next one takes the new one.
     let several = open("attach")
@@ -162,8 +217,9 @@ extension ExactMacAppDelegate {
     check(several.allowsMultipleSelection)
     answer(several, [sources[1], sources[0]])
     logs("[b.png,été 50%.txt image/png 4 text/plain 3]")
-    check(input("attach").panel == nil && copies() == 3)
+    check(input("attach").panel == nil && copies() == 4)
     let one = open("attach")
+    check(one.allowedContentTypes == [.zip] && one.identifier?.rawValue == "attachments")
     check(!one.allowsMultipleSelection)
     press("several")
     settle("still single") { row().flags & 32 != 0 }
@@ -186,7 +242,7 @@ extension ExactMacAppDelegate {
     press("toggle")
     settle("the input stayed") { find("attach") == nil }
     FileManager.copyMayEnd.signal()
-    settle("kept the copy of an input that left") { copies() == 3 }
+    settle("kept the copy of an input that left") { copies() == 4 }
     check(text("log") == log)
 
     let hidden = input("docs")
@@ -238,12 +294,23 @@ extension ExactMacAppDelegate {
     logs("[cancel]")
     settle("focus after the context menu") { host.activeFocusedMacNodeId() == find("row") }
 
+    struct Photo: FilePhotoResult { let itemProvider: NSItemProvider }
+    photos.performClick(nil)
+    settle("no second photo picker") {
+      window.attachedSheet?.contentViewController is PHPickerViewController
+    }
+    let next = window.attachedSheet!.contentViewController as! PHPickerViewController
+    photos.picker(
+      next, didFinishPicking: [Photo(itemProvider: NSItemProvider(contentsOf: sources[1])!)])
+    logs(" image/png 4]")
+    check(copies() == 6 && photos.sheet == nil)
+
     // The copies last as long as the window, and an unfinished one goes with it.
     press("toggle")
     settle("the input stayed away") { find("attach") != nil }
     answer(open("attach"), [sources[2]])
     settle("no copy") { FileManager.copyStarted.wait(timeout: .now()) == .success }
-    check(copies() == 5)
+    check(copies() == 7)
     host.teardownForTermination()
     settle("kept copies after the window") { copies() == 0 }
     FileManager.copyMayEnd.signal()

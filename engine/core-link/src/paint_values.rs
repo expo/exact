@@ -330,6 +330,7 @@ pub fn plan_uses_drag_timelines(p: &Plan) -> bool {
 
 // A subject need not animate itself. Keep its source if any animation
 // can read the name, including from a sibling through timeline-scope.
+#[cfg(exact_view_timelines)]
 fn reads_view_timeline(plan: &Plan, name: &str) -> bool {
     use exact_core_plan::{binding_closed_values, node_bindings};
     plan.nodes.iter().any(|node| {
@@ -401,15 +402,18 @@ pub(super) fn timeline(
                 None => 0,
             })
         }
+        #[cfg(exact_view_timelines)]
         StyleId::ViewTimelineName => {
             Timeline::ViewName(match patch.rare.view_timeline_name.0.as_deref() {
                 Some(n) if reads_view_timeline(p, n) => key(n)?,
                 _ => 0,
             })
         }
+        #[cfg(exact_view_timelines)]
         StyleId::ViewTimelineAxis => {
             Timeline::ViewHorizontal(timeline::reads_x(patch.rare.view_timeline_axis))
         }
+        #[cfg(exact_view_timelines)]
         StyleId::ViewTimelineInset => {
             let (values, mask) = offsets(
                 patch
@@ -742,6 +746,9 @@ fn parse_row(
         (F::SymbolEffect, RowValue::Enum("none")) => Some(PaintOp::symbol_replace(0)),
         (F::SymbolRendering, RowValue::Enum(_)) => {
             Some(PaintOp::symbol_rendering(patch.symbol_rendering as u32))
+        }
+        (F::SymbolScale, RowValue::Enum(_)) => {
+            Some(PaintOp::symbol_scale(patch.symbol_scale as u32))
         }
         (F::ObjectFit, RowValue::Enum(_)) => Some(PaintOp::fit(patch.object_fit as u32 + 1)),
         (F::Corner(i), RowValue::Dimension(d)) => match d {

@@ -5,8 +5,8 @@ use crate::fs_confined::sorted_entries;
 use crate::host_manifest::{sha256_hex, HostPackManifest, HostPartPin, HostTemplate};
 use crate::manifest_impact::{self, ManifestImpact};
 use crate::plist::{
-    derive_plan_grants, options_from_manifest, render_privacy_manifest, strings, BundleOverrides,
-    Entitlements, PlistOptions, APPLE_SIGN_IN,
+    derive_plan_grants, options_from_manifest, render_host_privacy_manifest, strings,
+    BundleOverrides, Entitlements, PlistOptions, APPLE_SIGN_IN,
 };
 use crate::{Flavor, SdkTarget, StampError};
 use contract::PortCompiled;
@@ -378,11 +378,6 @@ fn classify_compiled(
     };
 
     let grants: Vec<String> = derive_plan_grants(&plan).into_iter().collect();
-    let grant_refs: Vec<&str> = grants.iter().map(String::as_str).collect();
-    let privacy_manifest = render_privacy_manifest(
-        &grant_refs,
-        template.map_or(&[], |t| t.required_privacy_apis.as_slice()),
-    );
     let development = flavor == Flavor::Development;
     let mut plist = options_from_manifest(
         &manifest,
@@ -482,6 +477,7 @@ fn classify_compiled(
             && reasons
                 .iter()
                 .any(|r| matches!(r.kind.as_str(), "ibex_runtime_unlinked" | "app_data_source"));
+    let mut image_reader = false;
     if let Some(host) = template {
         let full = map.unpruned().map_or(&plan, |(full, _)| full);
         let part = if needs_link { "module SDK" } else { "template" };
@@ -594,7 +590,8 @@ fn classify_compiled(
         if lacks(host.has_materials()) && exact_core_link::plan_uses_material(full) {
             unsupported("material_unsupported", "UIKit glass and blur");
         }
-        if lacks(host.has_image_reader()) && exact_core_link::plan_uses_images(full) {
+        image_reader = !lacks(host.has_image_reader());
+        if !image_reader && exact_core_link::plan_uses_images(full) {
             unsupported("images_unsupported", "image");
         }
         if lacks(host.has_font_reader())
@@ -604,6 +601,12 @@ fn classify_compiled(
             unsupported("custom_fonts_unsupported", "custom font");
         }
     }
+    let grant_refs: Vec<&str> = grants.iter().map(String::as_str).collect();
+    let privacy_manifest = render_host_privacy_manifest(
+        &grant_refs,
+        template.map_or(&[], |t| t.required_privacy_apis.as_slice()),
+        image_reader,
+    );
     let stampable = development && reasons.is_empty();
     let build_mode =
         plan_ios_build_mode(req.host_target, !development, stampable, req.host_env).ok();
@@ -1154,6 +1157,8 @@ fn classify_plan(
         ("atom_faces_unlinked", unlinked_atom_faces(plan)),
         ("orientationlock_unlinked", unlinked_orientationlock(plan)),
         ("wakelock_unlinked", unlinked_wakelock(plan)),
+        ("brightness_unlinked", unlinked_brightness(plan)),
+        ("scene_capture_unlinked", unlinked_scene_capture(plan)),
         ("sounds_unlinked", unlinked_sounds(plan)),
         ("reader_unlinked", unlinked_reader(plan)),
     ] {
@@ -1218,6 +1223,13 @@ fn classify_plan(
             ),
             Some("modules/apple"),
             None,
+        );
+    }
+    if exact_core_plan::needs_popup(plan) || exact_core_plan::needs_checkbox(plan) {
+        contract_reason(
+            reasons,
+            "form_metrics_required",
+            "Build from source to measure a select or checkbox before layout.",
         );
     }
     if crate::kinds::date_button(plan) {

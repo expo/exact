@@ -222,6 +222,7 @@ impl swift_hooks::SwiftHooks {
         self.image_edges = self.images && (reloadable || uses_edges(plan));
         self.symbol_paint = self.images && (reloadable || uses_symbol_paint(plan));
         self.symbol_value = self.images && (reloadable || selection::symbol_value(plan));
+        self.symbol_scale = self.images && (reloadable || selection::symbol_scale(plan));
         self.symbol_replace = self.images && (reloadable || selection::symbol_replace(plan));
     }
 }

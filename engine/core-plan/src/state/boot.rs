@@ -83,7 +83,10 @@ pub struct LayoutReads {
 
 #[cfg(not(exact_core_no_std))]
 impl LayoutReads {
-    pub(super) fn of(used: &crate::Counts) -> Self {
+    /// Collections keep the reader for hooks that evaluate arguments outside the plan.
+    pub const LINKED: bool = cfg!(exact_layout_reads);
+
+    pub fn of(used: &crate::Counts) -> Self {
         let langs = used.contains_key("stdlib.langOf");
         let reads = ["frame", "measure", "rangeFrame", "scrollMetrics"];
         let points = crate::support::POINT_KEYS

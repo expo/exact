@@ -2,7 +2,7 @@
 //! lose data or report what it did not do, and checks the files and the
 //! envelope.
 
-mod support;
+use crate::support;
 
 use std::collections::BTreeMap;
 use std::path::Path;

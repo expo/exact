@@ -1,6 +1,21 @@
 use super::*;
 
 #[test]
+fn a_timeline_source_alone_needs_the_animation_wire() {
+    use exact_plan::code_links::KEYFRAME_WIRE;
+    for (attrs, linked) in [("", false), (r#"scroll-timeline="--page y""#, true)] {
+        let plan = contract::compile(&format!(
+            "component App:\n  view:\n    scroll height=80 {attrs}:\n      view height=100\n"
+        ))
+        .unwrap();
+        let mut links = emit_uikit(&plan, false, false, true, false).unwrap();
+        assert_eq!(links.contains(KEYFRAME_WIRE), linked);
+        enable_plan_updates(&mut links);
+        assert_eq!(links.matches(KEYFRAME_WIRE).count(), 1);
+    }
+}
+
+#[test]
 fn ios_scroll_timeline_keeps_point_offsets_and_is_local_to_uikit() {
     let source = r#"keyframes fade
   from opacity=0
@@ -80,6 +95,7 @@ component App:
     let mut timed = emit_uikit(&plan("auto"), false, false, true, false).unwrap();
     let marker = exact_plan::code_links::VIEW_TIMELINES;
     assert!(!timed.contains(marker));
+    assert!(timed.contains(exact_plan::code_links::KEYFRAME_WIRE));
     enable_plan_updates(&mut timed);
     assert!(timed.contains(marker));
     let named =

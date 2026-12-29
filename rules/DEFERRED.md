@@ -434,6 +434,8 @@ than the beta still needs that reason answered.
   with pinned dependencies (LLP 1199 D3). The owner also released shared
   Swift packages under `apple/SDK/` and their macros in Swift providers
   for iOS and macOS under that waiver.
+  The owner waiver of 2026-12-23 also releases Swift libraries linked from
+  the app’s workspace and per-artifact grants and bundle declarations.
   Under the same waiver the owner released checked conversion from
   package rows to Contract records in Swift providers on iOS and macOS.
   The owner released the app-owned circular goal gauge for iOS and macOS
@@ -453,6 +455,8 @@ than the beta still needs that reason answered.
   children in app-owned views on iOS, macOS and Android (LLP 1172.008.003 D5).
   Under the same waiver the owner released child view controllers in
   app-owned iOS views, including dictionary lookups inside a Contract sheet.
+  The owner released Back through a pushed iOS widget’s history under
+  the same waiver (LLP 1172.008.003 D5).
   Qualify macOS independently. Keep the standard package roster locked
   and require separate service and view evidence on each app host.
 

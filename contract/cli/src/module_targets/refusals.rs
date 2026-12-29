@@ -10,7 +10,7 @@ const IOS_AND_WEB: Hosts = (&["ios", "web"], "an iOS or web");
 const APPLE: Hosts = (&["ios", "macos"], "an iOS or macOS");
 const APPLE_AND_WEB: Hosts = (&["ios", "macos", "web"], "an iOS, macOS or web");
 
-const SPOKEN_LISTS: Hosts = (
+const APPLE_WEB_LINUX: Hosts = (
     &["ios", "macos", "web", "linux"],
     "an iOS, macOS, Linux or web",
 );
@@ -21,7 +21,6 @@ const NATIVE: Hosts = (
     &["ios", "macos", "android", "linux", "windows"],
     "an iOS, macOS, Android, Linux or Windows",
 );
-const WEB_AND_LINUX: Hosts = (&["web", "linux"], "a web or Linux");
 
 /// What the UIKit and AppKit hosts do, some of it also in a browser or on Android.
 pub(crate) struct AppleOnly {
@@ -41,7 +40,7 @@ pub(crate) const APPLE_ONLY: &[AppleOnly] = &[
         message: "cannot present `-exact-confirm-leave`. Keep the pending move in root state and apply it on Discard",
     },
     AppleOnly {
-        hosts: IOS,
+        hosts: APPLE,
         used: exact_core_plan::list_rotors,
         site: |sites| sites.list_rotors,
         message: "cannot offer a VoiceOver rotor. Remove `-exact-rotor` to keep ordinary row navigation",
@@ -61,16 +60,16 @@ pub(crate) const APPLE_ONLY: &[AppleOnly] = &[
         message: "cannot select several dates in one calendar. Remove `multiple` and bind each date input to one string",
     },
     AppleOnly {
-        hosts: WEB_AND_LINUX,
+        hosts: APPLE_WEB_LINUX,
         used: exact_core_plan::folder_input,
         site: |sites| sites.folder_input,
-        message: "cannot choose a folder in a file input. On Android, iOS and macOS, replace `webkitdirectory` with `multiple` so that a person can choose the files",
+        message: "cannot choose a folder in a file input. On Android, replace `webkitdirectory` with `multiple` so that a person can choose the files",
     },
     AppleOnly {
-        hosts: WEB_AND_LINUX,
+        hosts: APPLE_WEB_LINUX,
         used: exact_core_plan::computed_accept,
         site: |sites| sites.computed_accept,
-        message: "cannot read a computed `accept` in a file input. On Android, iOS and macOS, write one list, or put a file input with its own list in each branch of an `if`",
+        message: "cannot read a computed `accept` in a file input. On Android, write one list, or put a file input with its own list in each branch of an `if`",
     },
     AppleOnly {
         hosts: IOS,
@@ -258,7 +257,7 @@ pub(crate) const APPLE_ONLY: &[AppleOnly] = &[
         message: "moves a window by its title bar alone. Remove `app-region`",
     },
     AppleOnly {
-        hosts: SPOKEN_LISTS,
+        hosts: APPLE_WEB_LINUX,
         used: exact_core_plan::access_details,
         site: |sites| sites.access_details,
         message: "cannot offer a list as the details of an element. Remove `aria-details`, and keep the list where a screen reader reaches it",
@@ -647,15 +646,6 @@ pub(crate) fn list_selection_refusal(target: &str, span: Span) -> CompileError {
         message: format!("List `bind` is unavailable on `{target}`. Remove `bind`, keep selected IDs in app state and use a button to toggle each row."),
         span,
     }.into()
-}
-
-/// `list_selection_refusal` already answers for a host whose lists have no selection.
-pub(crate) fn list_menu_refusal(target: &str, span: Span) -> Option<CompileError> {
-    (can_select_rows(target) && target != "macos").then(|| name_error(
-        "lower-handler-type",
-        format!("On `{target}`, a menu cannot take the selection of a list. Put the `ListActionEvent` button into the keyed row, or pass the row key explicitly."),
-        span,
-    ))
 }
 
 /// Only the Apple hosts hide a split's pane and hear the system hide it.

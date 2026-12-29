@@ -966,3 +966,14 @@ fn native_slot_card() -> exact_apple_tool::Result<()> {
         include_str!("SlotCard.swift"),
     )
 }
+
+#[test]
+#[ignore = "follows a link and swipes back on an iOS simulator"]
+fn hosted_page_takes_back_while_it_has_history() -> exact_apple_tool::Result<()> {
+    check_native_fixture(
+        "hosted-back",
+        "native_views/hosted/app.contract",
+        "testPageBack",
+        include_str!("hosted/Observe.swift"),
+    )
+}

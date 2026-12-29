@@ -538,7 +538,9 @@ fn build_at(
             || reloadable
             || hooks.needs_native_hints(&plan)
             || own.config.uikit.hatches
-            || (dedicated && !own.is_core() && (shortcuts || own.config.button_hints));
+            || (dedicated
+                && !own.is_core()
+                && (shortcuts || own.config.button_hints || own.config.uikit.pointer_titles));
         sources.swift(flags.nav_chrome, "swift/Chrome");
         let bar_select = hooks.select_control && (reloadable || header_controls.select);
         sources.swift(flags.nav_chrome && bar_select, "controls/BarSelect");
@@ -776,6 +778,7 @@ fn build_at(
             app_download,
             app_socket: own.config.app_socket,
             account_view: account,
+            local_collection: origin.is_some() && !account,
             account_windows: origin.as_ref().is_some_and(|o| o.account_windows),
             ..hooks
         };
@@ -805,9 +808,9 @@ fn build_at(
             && !canvas
             && !companion
             && !own.packages.selected()
-            && !own.config.wakelock
+            && !own.config.screen_requests()
+            && !own.config.uikit.scene_capture
             && own.config.event_streams.is_empty()
-            && !own.config.uikit.orientationlock
             && !commands.requires_direct_session()
             && (!hooks.material || own.config.uikit.button_metrics)
             && !selection::native_hints(&plan)
@@ -903,7 +906,7 @@ fn build_at(
             if !app_worlds.is_empty() {
                 selected.emit_worlds(hooks.surfaces, &mut header, &mut registry);
             }
-            selected.emit(
+            selected.emit_for_host(
                 &mut header,
                 &mut registry,
                 captured_inputs::LinkSelection {
@@ -924,6 +927,8 @@ fn build_at(
                     styled: text_styles,
                     worker: worker_engine,
                 },
+                false,
+                hooks.state_only_scene,
             );
             if hooks.resizable_split() || hooks.hides_panes() {
                 selected.emit_split_width(&mut header, &mut registry);
@@ -1185,7 +1190,6 @@ fn build_at(
         hooks.icon_items = exact_apple_stamp::plist::ios_info_keys(&manifest.json)?
             .keys()
             .any(|key| key.starts_with("UIApplicationShortcutItems"));
-        hooks.local_collection = origin.is_some() && !account;
         hooks.prepare_background(
             &identifier,
             &manifest,
@@ -1395,25 +1399,14 @@ fn build_at(
                 development,
                 carrier_prefix,
                 live_reads,
+                hooks.source_pictures,
                 &mut sources,
             )?;
         }
         hooks
     } else {
         sources.push(root().join("apple/swift/Reference.swift"));
-        swift_hooks::SwiftHooks {
-            typography,
-            native_hints,
-            document_head: is_resident,
-            colour_scopes: is_resident,
-            alerts: is_resident,
-            visual_effects: is_resident,
-            snap: is_resident,
-            scrolls_left: is_resident,
-            hrefs: is_resident,
-            viewport: is_resident,
-            ..Default::default()
-        }
+        swift_hooks::SwiftHooks::without_a_plan(typography, native_hints, is_resident)
     };
     publication::add_launch_sources(&mut sources, &out, options, launch_marks, audit_launch)?;
     let keeps = simulator_dev && matches!(action, BuildAction::LinkPath { core: true, .. });

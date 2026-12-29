@@ -1,5 +1,5 @@
-//! Build simulator bundles for apps with linked Swift providers.
-use super::{dev_cache, stamped_bundle_id};
+//! Watch, build and update iOS Simulator bundles.
+use super::{dev_cache, stamped_bundle_id, InputWatch, IosRunner, SourceTarget};
 use crate::ops::release;
 use exact_apple_stamp::{
     host_manifest::{HostPackManifest, HostPartPin, HOST_MANIFEST_REL_PATH},
@@ -13,6 +13,26 @@ use exact_apple_tool::{
 };
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
+
+pub(super) fn observe(inputs: &mut InputWatch, ios: &IosRunner) {
+    let entry = ios.app.join("app.contract");
+    let (built, mut paths) =
+        contract::CompileSession::new().observe_source_paths(|session| match &ios.preview {
+            Some(name) => session.compile_dev_preview(&entry, "ios", name),
+            None => session.compile_path_ported_for_target(&entry, "ios"),
+        });
+    paths.extend_from_slice(&ios.code_files);
+    if let Ok(product) = &built {
+        let plan = match product {
+            contract::PortCompiled::Ordinary(plan, _) => plan,
+            contract::PortCompiled::Collection(app) => app.plan.plan(),
+        };
+        inputs.draws_ios_canvas(exact_apple_tool::selection::app_drawers_requested(
+            plan, &ios.app, false,
+        ));
+    }
+    inputs.observe(SourceTarget::Ios, paths, built.is_ok());
+}
 
 /// The roster and the simulator archive both build the app's drawing crate.
 pub(super) fn drawing_inputs(app: &Path) -> std::result::Result<BTreeSet<PathBuf>, String> {
@@ -473,4 +493,48 @@ fn ios_app_code_restart_reads_the_running_url_over_the_edit_socket() {
         fs::read(base.join(app_code::IOS_BUNDLED)).unwrap(),
         b"new-bytes"
     );
+}
+
+#[test]
+fn ios_watch_keeps_an_import_until_the_selected_preview_builds_again() {
+    use std::fs;
+    let temp = tempfile::tempdir().unwrap();
+    let app = temp.path().canonicalize().unwrap();
+    fs::create_dir(app.join(".parts")).unwrap();
+    let row = app.join(".parts/row.contract");
+    let sample = "component Row:\n  view:\n    text \"Original\"\npreview \"Sample\":\n  Row()\n";
+    fs::write(&row, sample).unwrap();
+    let entry = app.join("app.contract");
+    let root = "component App:\n  view:\n    text \"Root\"\n";
+    fs::write(
+        &entry,
+        format!("use Row from \"./.parts/row.contract\"\n{root}"),
+    )
+    .unwrap();
+    let mut watch = InputWatch::new(&app);
+    let mut ios = IosRunner::new(app.clone());
+    ios.preview = Some("Sample".into());
+    let mut poll = |manual| {
+        let mut rebuilt = false;
+        watch.rebuild(manual, |inputs| {
+            rebuilt = true;
+            observe(inputs, &ios);
+        });
+        rebuilt
+    };
+    assert!(poll(true));
+    fs::write(&row, sample.replace("Original", "Updated")).unwrap();
+    assert!(poll(false));
+    fs::write(&entry, root).unwrap();
+    assert!(poll(false));
+    fs::write(&row, sample).unwrap();
+    assert!(poll(false));
+    fs::write(
+        &entry,
+        format!("{root}preview \"Sample\":\n  text \"Local\"\n"),
+    )
+    .unwrap();
+    assert!(poll(false));
+    fs::write(&row, sample.replace("Original", "Unused")).unwrap();
+    assert!(!poll(false));
 }

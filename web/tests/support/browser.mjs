@@ -106,13 +106,13 @@ export async function until(predicate,description){
   throw Error('No '+description);
 }
 
-export function publishGestures() {
+export function publishGestures(app = 'apps/apple-gestures') {
   const publisher = webPublisher(process.env.EXACT_WEB_PUBLISHER);
   const dir = mkdtempSync(join(tmpdir(), 'exact-gestures-'));
   const out = join(dir, 'dist');
   try {
     const build = Bun.spawnSync(
-      [publisher, '--static-web', 'build', 'apps/apple-gestures', '--out', out, '--json'],
+      [publisher, '--static-web', 'build', app, '--out', out, '--json'],
       {cwd: root, stdout: 'pipe', stderr: 'pipe'},
     );
     if (build.exitCode !== 0 || JSON.parse(build.stdout.toString()).verdict !== 'pass') {
