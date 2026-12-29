@@ -17,7 +17,7 @@ nothing.
 |---|---|---|---|---|---|---|
 | `exactTime`, `exactViewport`, `exactPage` | Yes | Yes | Yes | Yes | Yes | Yes |
 | `exactDelivery` | Build fields | Yes | Build fields | Build fields | Yes | No |
-| [`exactFrames`](#count-late-screen-updates) | 0 | Yes (0 before iOS 18) | Yes (0 before Android 12) | 0 | 0 | 0 |
+| [`exactFrames`](#count-late-screen-updates) | 0 | Yes (0 before iOS 18) | Yes (0 before Android 12) | 0 | 0 (not in a game) | 0 |
 | `canOpenURL` | No | Standalone only | No | No | No | No |
 | `openURL` | Yes | Yes | Standalone only | Yes | No | Yes |
 | `share` | Yes | Yes | Standalone only | Yes | No | No |
@@ -365,7 +365,8 @@ component App:
 On iOS 18 or later and Android 12 or later, an app can count how many
 updates its window drew and how many finished late. This works in
 distribution builds. Earlier versions, the web, macOS, Linux and Windows
-return 0 for both counts.
+return 0 for both counts. `exact check linux` refuses the resource in a
+game.
 
 ```contract
 type Frames = { updates: number, late: number }

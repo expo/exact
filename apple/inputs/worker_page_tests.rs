@@ -68,6 +68,7 @@ fn a_return_to_the_app_wakes_main_for_the_next_ask_of_a_live_read() {
     }
 }
 
+#[cfg(target_vendor = "apple")]
 #[test]
 fn the_worker_samples_the_shared_counter_with_page_visibility() {
     let plan = contract::compile(

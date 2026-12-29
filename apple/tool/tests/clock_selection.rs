@@ -504,9 +504,9 @@ fn live_frame_span_requires_complete_intervals() -> Result<()> {
 }
 
 #[test]
-#[ignore = "reads the window counter of a release app on an iOS simulator"]
+#[ignore = "reads the window counter on an iOS simulator with and without the report"]
 fn frame_counts_in_a_release_app() -> Result<()> {
-    use exact_apple_tool::{run, simulator::Simulator, strings};
+    use exact_apple_tool::simulator::Simulator;
     let out = tempfile::tempdir()?;
     let source = out.path().join("app.contract");
     fs::write(
@@ -536,30 +536,38 @@ component App:
       test-stall message=sample width=20 height=20
 "#,
     )?;
-    fs::write(
-        out.path().join("app.json"),
-        r#"{"app":{"id":"org.exact.frame-counts","name":"Counts"},"host":{"ios":{"minimumOS":"18.0"}},"modules":["test-stall"]}"#,
-    )?;
     fs::create_dir_all(out.path().join("modules/apple"))?;
     fs::write(
         out.path().join("modules/apple/Stall.swift"),
         include_str!("clock/Stall.swift"),
     )?;
-    let product = build::build_simulator_app("frame-counts", &source)?;
-    let symbols = run(
-        "xcrun",
-        &strings(&["nm", product.executable.to_str().unwrap()]),
-    )?;
-    assert!(symbols.contains("UIUpdateLink"));
-    assert!(!symbols.contains("FrameHealthTap"));
     let mut check = prepare_observer(out.path(), "")?;
-    check.push("-only-testing:Observe/FrameCounts".into());
+    check.push(String::new());
     let mut simulator = Simulator::named("frame-counts")?;
-    simulator.install(&product)?;
-    let result = run_observer(check, &simulator.id);
+    let observed =
+        [("off", "testReleaseReader"), ("core", "testClearedReport")].map(|(report, test)| {
+            let manifest = serde_json::json!({
+                "app": {"id": "org.exact.frame-counts", "name": "Counts"},
+                "host": {"ios": {"minimumOS": "18.0"}},
+                "modules": ["test-stall"],
+                "frame_health": {"mode": report}
+            });
+            fs::write(out.path().join("app.json"), manifest.to_string())?;
+            let product = build::build_simulator_app(&format!("frame-counts-{report}"), &source)?;
+            // A release drops the symbols of private classes and keeps their names.
+            let bytes = fs::read(&product.executable)?;
+            let linked = String::from_utf8_lossy(&bytes);
+            assert!(linked.contains("WindowFrames"));
+            assert_eq!(linked.contains("FrameHealthTap"), report == "core");
+            simulator.install(&product)?;
+            *check.last_mut().unwrap() = format!("-only-testing:Observe/FrameCounts/{test}");
+            run_observer(check.clone(), &simulator.id)
+        });
     simulator.delete()?;
-    for line in result?.lines().filter(|s| s.starts_with("Frame counts")) {
-        eprintln!("{line}");
+    for result in observed {
+        for line in result?.lines().filter(|s| s.starts_with("Frame counts")) {
+            eprintln!("{line}");
+        }
     }
     Ok(())
 }

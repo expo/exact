@@ -64,6 +64,7 @@ fn a_scene_launched_in_the_background_opens_hidden() {
     assert!(text(&mut session).starts_with("hidden false"));
 }
 
+#[cfg(target_vendor = "apple")]
 #[test]
 fn a_frame_reader_samples_visibility_changes_but_not_focus_changes() {
     let source = r#"type Frames = { updates: number, late: number }

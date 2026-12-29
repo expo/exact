@@ -263,9 +263,16 @@ impl Default for HostFacts {
 impl HostFacts {
     /// The Apple scene samples both counts in the turn that changes page visibility.
     pub fn samples_frames_on_visibility(&self) -> bool {
-        #[cfg(any(not(exact_core_product), all(exact_frame_counts, target_os = "ios")))]
+        // Release windows on Linux and Windows are built without `exact_core_product`.
+        #[cfg(any(
+            all(target_vendor = "apple", not(exact_core_product)),
+            all(target_os = "ios", exact_frame_counts)
+        ))]
         return self.frames.0.is_some();
-        #[cfg(not(any(not(exact_core_product), all(exact_frame_counts, target_os = "ios"))))]
+        #[cfg(not(any(
+            all(target_vendor = "apple", not(exact_core_product)),
+            all(target_os = "ios", exact_frame_counts)
+        )))]
         false
     }
 }

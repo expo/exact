@@ -118,7 +118,7 @@ pub(crate) fn window_sources(
         if !names.insert(name) {
             return Err("duplicate Linux data source".into());
         }
-        if matches!(name, "exactPage" | "exactViewport" | exact_plan::FRAMES)
+        if matches!(name, "exactPage" | "exactViewport")
             || name == "exactGeometry" && super::presenter::list_geometry(plan)
         {
             let window = provider.data_commands() || super::module_commands(app, plan);
@@ -127,7 +127,8 @@ pub(crate) fn window_sources(
             }
             ids.insert(id);
         }
-        if name == "exactTime" && clock(app, plan) {
+        // Its two zeros need no window.
+        if name == exact_plan::FRAMES || name == "exactTime" && clock(app, plan) {
             ids.insert(id);
         }
         if name == "exactSurface" && app.surfaces.is_some() {
