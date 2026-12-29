@@ -305,8 +305,10 @@ pub(crate) fn emit_workspace_links(selected: &SelectedPlan, swift: &mut String) 
     }
     swift_sources!(swift; !selected.workspace => ["@inline(__always) func trimMacWorkspaceCaches(_ host: SessionView) {}\n"]);
     if selected.workspace {
-        swift_sources!(swift; selected.archive_plan.accessibility_actions => ["final class MacWorkspaceTable: NSTableView {}\n"]
-            else "typealias MacWorkspaceTable = NSTableView\n");
+        if !selected.workspace_activation {
+            swift_sources!(swift; selected.archive_plan.accessibility_actions => ["final class MacWorkspaceTable: NSTableView {}\n"]
+                else "typealias MacWorkspaceTable = NSTableView\n");
+        }
         use exact_scene::state::*;
         let mask = SELECTED | PRESSED;
         if selected.archive_plan.mac_table {
@@ -671,6 +673,10 @@ extension Revision { var macTransformNodes: EmptyCollection<(UInt32, Bool)> { .i
     if selected.layout_transitions && selected.archive_plan.shared_labels {
         swift.push_str(include_str!("../../../apple/transform/SharedLabels.swift"));
     }
+    swift_sources!(swift; selected.archive_plan.restart_session => [
+        include_str!("../../../apple/restart/Route.swift"),
+        include_str!("../swift/AppKitRestart.swift")
+    ]);
     swift_sources!(swift; selected.archive_plan.motion_results => [
         include_str!("../../../apple/motion/MotionResults.swift"),
         include_str!("../swift/AnswerMotion.swift")

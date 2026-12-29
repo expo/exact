@@ -100,6 +100,10 @@ pub fn search_field(plan: &Plan) -> bool {
     field_property(plan, PropId::Type, |b| can_have_type(plan, b, "search"))
 }
 
+pub(crate) fn number_field(plan: &Plan) -> bool {
+    field_property(plan, PropId::Type, |b| can_have_type(plan, b, "number"))
+}
+
 fn can_have_type(plan: &Plan, b: &BindingsRow, wanted: &str) -> bool {
     let mut found = false;
     let closed = exact_core_plan::closed_words(plan, b, |ty| {

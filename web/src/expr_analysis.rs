@@ -361,6 +361,20 @@ impl Scope {
             .iter()
             .any(|frame| frame.3 == Some(region.0))
     }
+    // A derive sees only its declaring scope. Across the gap to its caller,
+    // retain each outer row that the declaration could have read.
+    pub(crate) fn record_inherited_rows(&self, plan: &Plan) {
+        let (outer, inner) = self.frames.split_at(self.visible_frames().len());
+        let rows = |frame: &super::Frame| {
+            let id = RegionsId(frame.3?);
+            (plan.region(id).kind == RegionKind::Each).then_some(id)
+        };
+        let mut reads = plan.facts.outer_item_reads.borrow_mut();
+        for child in inner.iter().filter_map(rows) {
+            reads.extend(outer.iter().filter_map(rows).map(|parent| (parent, child)));
+        }
+    }
+
     pub(super) fn record_outer_item_read(&self, plan: &Plan, depth: u64) {
         if !plan.facts.flat_view.get() {
             return;
@@ -378,7 +392,7 @@ impl Scope {
     }
     pub(crate) fn row_item(&self, plan: &Plan, depth: u64) -> Option<String> {
         self.record_outer_item_read(plan, depth);
-        self.item(depth, self.uses_route_frames(plan))
+        self.item(plan, depth)
     }
     /// The items of every row around this code, from the innermost.
     pub(crate) fn row_items(&self, plan: &Plan) -> Vec<String> {
@@ -386,10 +400,10 @@ impl Scope {
             .filter_map(|depth| self.row_item(plan, depth))
             .collect()
     }
-    pub(crate) fn item(&self, depth: u64, joined: bool) -> Option<String> {
-        if joined && !self.fixed_fields {
+    pub(crate) fn item(&self, plan: &Plan, depth: u64) -> Option<String> {
+        if self.uses_route_frames(plan) && !self.fixed_fields {
             self.frame(depth)?.0.as_ref()?;
-            Some(format!("items[{}]", self.route_depth(depth)))
+            Some(format!("items[{}]", self.frame_offset(plan, depth)))
         } else {
             self.frame(depth)?.0.clone()
         }

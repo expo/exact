@@ -829,8 +829,17 @@ test('web app-owned native view mounts, updates props, emits events, destroys cl
     `document.querySelector('[data-testid="state"]').textContent === 'loads:1|msg:pin:sf@11|zoom:11'`,
   );
 
-  // Unmount via conditional region -> calls destroy() once and drops post-destroy late event!
-  await evaluate(`document.querySelector('[data-testid="toggle"]').click();`);
+  // A deeper descendant must not start another walk of the same host subtree.
+  await evaluate(`{
+    const label = document.querySelector('[data-testid="map"]').firstElementChild;
+    const nested = label.appendChild(document.createElement('span'));
+    const children = Object.getOwnPropertyDescriptor(Element.prototype, 'children').get;
+    window.visits = [0, 0];
+    [label, nested].forEach((node, i) => Object.defineProperty(node, 'children', {
+      get() { visits[i]++; return children.call(this); },
+    }));
+    document.querySelector('[data-testid="toggle"]').click();
+  }`);
   await fixtureReady({ evaluate }, 'native unmounted', `!document.querySelector('[data-testid="map"]')`);
   await new Promise((r) => setTimeout(r, 80));
 
@@ -838,8 +847,10 @@ test('web app-owned native view mounts, updates props, emits events, destroys cl
     state: document.querySelector('[data-testid="state"]').textContent,
     log: globalThis.__nativeLog,
     destroyed: globalThis.__lastHandle?.destroyed,
+    visits,
   })`);
   expect(afterUnmount.destroyed).toBe(true);
+  expect(afterUnmount.visits[1]).toBe(afterUnmount.visits[0]);
   expect(afterUnmount.state).toBe('loads:1|msg:pin:sf@11|zoom:11');
   expect(afterUnmount.log.map((e) => e[0])).toEqual(['create', 'setProps', 'destroy']);
 }, 60000);
