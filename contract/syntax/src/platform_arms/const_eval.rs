@@ -58,6 +58,20 @@ pub fn constant_call<'a>(
 }
 
 impl Platform<'_> {
+    fn evaluate<T>(&self, facts: &Facts, run: impl FnOnce(&mut Eval<'_, '_>) -> T) -> T {
+        run(&mut Eval {
+            lookup: Some(&|name, span| self.function(name, span)),
+            target: Some(self),
+            facts: Some(facts),
+            steps: LIMIT,
+            uses_fact: false,
+        })
+    }
+
+    pub(super) fn known_argument(&self, expr: &Expr, facts: &Facts) -> bool {
+        self.evaluate(facts, |eval| eval.value(expr, &[], 0).is_some())
+    }
+
     pub(super) fn helper(
         &self,
         name: &str,
@@ -65,26 +79,20 @@ impl Platform<'_> {
         facts: &Facts,
         span: Span,
     ) -> Option<Expr> {
-        let lookup = |name: &str, span: Span| self.function(name, span);
-        let crate::TypeExpr::Named(ty, _) = &lookup(name, span)?.ret else {
+        let crate::TypeExpr::Named(ty, _) = &self.function(name, span)?.ret else {
             return None;
         };
         if !matches!(ty.as_str(), "bool" | "number" | "string") {
             return None;
         }
-        let mut eval = Eval {
-            lookup: Some(&lookup),
-            target: Some(self),
-            facts: Some(facts),
-            steps: LIMIT,
-            uses_fact: false,
-        };
-        let value = eval.call(name, args, span, &[], 0)?;
-        // The selector must leave unrelated calls for the ordinary lowering pass.
-        if !eval.uses_fact {
-            return None;
-        }
-        value.literal(span)
+        self.evaluate(facts, |eval| {
+            let value = eval.call(name, args, span, &[], 0)?;
+            // Leave unrelated calls for ordinary lowering.
+            if !eval.uses_fact {
+                return None;
+            }
+            value.literal(span)
+        })
     }
 }
 

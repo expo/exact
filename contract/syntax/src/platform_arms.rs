@@ -1117,11 +1117,31 @@ component App:
     }
 
     #[test]
+    fn page_arguments_alone_do_not_explain_a_platform_condition() {
+        let file = crate::parse(
+            r#"type Page = { platform: string, path: string }
+fn isHome(p: Page) -> bool = p.path == "/"
+fn home(q: Page) -> bool = isHome(q)
+component App:
+  resource page = exactPage() as shape Page
+  view:
+    column:
+      if isHome(page):
+        text "direct"
+      if home(page):
+        text "indirect"
+"#,
+        )
+        .unwrap();
+        assert_eq!(undecided_platform(&file, "web", &KNOWN), []);
+    }
+
+    #[test]
     fn helpers_share_device_facts_but_keep_runtime_arguments() {
         let source = r#"type Page = { platform: string }
 fn web(p: Page) -> bool = p.platform == "web"
 fn label(p: Page) -> string = web(p) ? "browser" : "native"
-fn ignore(p: Page, busy: bool) -> bool = web(p)
+fn ignore(p: Page, n: number, flag: bool, busy: bool) -> bool = web(p)
 component App:
   resource page = exactPage() as shape Page
   state busy = false
@@ -1131,7 +1151,7 @@ component App:
   view:
     column class=(web(page) ? Big : none):
       text label(page)
-      if ignore(page, busy):
+      if ignore(page, -1, !false, busy):
         text "runtime"
 "#;
         let file = crate::parse(source).unwrap();

@@ -68,17 +68,42 @@ impl Scope<'_> {
             || matches!(self.inputs.get(name), Some(input) if matches!(input.kind, Kind::Page))
     }
 
-    /// Whether `expr` reads the device's platform.
-    fn reads_platform(&self, expr: &Expr) -> bool {
-        expr.walk().any(|expr| match expr {
-            Expr::Ident(name, _) => {
-                matches!(self.facts.get(name), Some(Fact::Platform | Fact::Is(_)))
-                    || self.inputs.get(name).is_some_and(|input| input.platform)
+    /// Follow each page parameter once. A helper sees its parameters, not the caller's names.
+    fn reads_platform(&self, expr: &Expr, target: &Platform<'_>) -> bool {
+        let mut pending = vec![(expr, None)];
+        let mut seen = std::collections::BTreeSet::new();
+        while let Some((body, param)) = pending.pop() {
+            let page = |arg: &Expr| match param {
+                None => self.page(arg),
+                Some(p) => matches!(arg, Expr::Ident(name, _) if name == p),
+            };
+            for part in body.walk() {
+                match part {
+                    Expr::Ident(name, _) if param.is_none() => {
+                        if matches!(self.facts.get(name), Some(Fact::Platform | Fact::Is(_)))
+                            || self.inputs.get(name).is_some_and(|input| input.platform)
+                        {
+                            return true;
+                        }
+                    }
+                    Expr::Member(base, field, _) if field == "platform" && page(base) => {
+                        return true
+                    }
+                    Expr::Call(name, args, span) => {
+                        let Some(f) = target.function(name, *span) else {
+                            continue;
+                        };
+                        for (arg, p) in args.iter().zip(&f.params) {
+                            if page(arg) && seen.insert((&f.name, &p.name)) {
+                                pending.push((&f.body, Some(&p.name)));
+                            }
+                        }
+                    }
+                    _ => {}
+                }
             }
-            Expr::Member(page, field, _) if field == "platform" => self.page(page),
-            Expr::Call(_, args, _) => args.iter().any(|arg| self.page(arg)),
-            _ => false,
-        })
+        }
+        false
     }
 }
 
@@ -145,20 +170,22 @@ impl Platform<'_> {
                 for (name, input) in scopes[at].inputs.iter().filter(|(_, i)| !i.platform) {
                     let platform = match input.kind {
                         Kind::Page => false,
-                        Kind::Derived(expr) => scopes[at].reads_platform(expr),
+                        Kind::Derived(expr) => scopes[at].reads_platform(expr, self),
                         Kind::Changing => {
                             let mut states = component.states.iter();
-                            states.any(|s| s.name == *name && scopes[at].reads_platform(&s.expr))
+                            states.any(|s| {
+                                s.name == *name && scopes[at].reads_platform(&s.expr, self)
+                            })
                         }
                         Kind::Prop => calls.iter().any(|(from, callee, args)| {
                             let given = |a: &Attr| {
-                                a.name == *name && scopes[*from].reads_platform(&a.value)
+                                a.name == *name && scopes[*from].reads_platform(&a.value, self)
                             };
                             **callee == component.name && args.iter().any(given)
                         }),
                         Kind::Injected => components.iter().zip(&scopes).any(|((_, c), scope)| {
                             c.provider_bindings()
-                                .any(|b| b.name == *name && scope.reads_platform(&b.expr))
+                                .any(|b| b.name == *name && scope.reads_platform(&b.expr, self))
                         }),
                     };
                     if platform {
@@ -190,9 +217,7 @@ impl Platform<'_> {
         match expr {
             Expr::Call(_, args, at) => {
                 for arg in args {
-                    if !decided(arg)
-                        && !matches!(arg, Expr::Bool(..) | Expr::Number(..) | Expr::Str(..))
-                    {
+                    if !self.known_argument(arg, &scope.facts) {
                         return self.undecided(arg, scope, derives);
                     }
                 }
@@ -294,7 +319,7 @@ impl Found<'_> {
         let (target, facts) = (&self.target, &scope.facts);
         if target.fact(cond, facts).is_some()
             || target.settles(cond, facts).is_some()
-            || !scope.reads_platform(cond)
+            || !scope.reads_platform(cond, target)
         {
             return;
         }
@@ -392,7 +417,7 @@ impl Found<'_> {
                 let fact = self.target.fact(expr, &scope.facts);
                 let local = Input {
                     kind: Kind::Changing,
-                    platform: scope.reads_platform(expr),
+                    platform: scope.reads_platform(expr, &self.target),
                 };
                 scope.inputs.insert(name.clone(), local);
                 scope.facts.remove(name);
