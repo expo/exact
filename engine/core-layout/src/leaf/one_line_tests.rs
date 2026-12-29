@@ -167,6 +167,19 @@ fn a_text_on_one_line_answers_from_the_width_of_that_line() {
     }
 }
 
+/// A clamp to two lines shows a text of one line whole. Of a longer text it leaves two lines.
+#[test]
+fn a_line_under_a_clamp_of_two_answers_from_its_width() {
+    let clamp = (P::LINE_CLAMP, V::Integer(2));
+    let mut page = Page::new("word word", &[FONT, clamp], 200 * 64);
+    assert!(!page.asks_at(LINE));
+    assert!(page.asks_at(LINE - 1), "two lines");
+    let mut page = Page::new("one two three four five", &[FONT, clamp], 80 * 64);
+    for width in [130 * 64, 200 * 64] {
+        assert!(page.asks_at(width), "{width}");
+    }
+}
+
 #[test]
 fn a_word_broken_inside_is_not_on_one_line() {
     let mut page = Page::new("unbreakable", &[FONT], 80 * 64);
@@ -206,8 +219,9 @@ fn other_texts_are_asked_at_each_width() {
         Page::new(label, &style, 200 * 64).asks_at(100 * 64)
     };
     assert!(!asks("word word", &[]));
+    assert!(!asks("word word", &[(P::LINE_CLAMP, V::Integer(2))]));
     for style in [
-        (P::LINE_CLAMP, V::Integer(2)),
+        (P::LINE_CLAMP, V::Integer(1)),
         (P::TEXT_WRAP_STYLE, V::Keyword(1)),
         (P::LETTER_SPACING, V::Factor(1f32.to_bits())),
         (P::WHITE_SPACE, V::Keyword(1)),
@@ -452,6 +466,49 @@ fn one_word_is_not_asked_for_its_narrowest_width() {
             );
         }
     }
+}
+
+#[test]
+fn a_text_that_never_wraps_is_not_asked_for_its_narrowest_width() {
+    let [nowrap, pre] = [2, 4].map(|n| (P::WHITE_SPACE, V::Keyword(n)));
+    for (label, letters) in [
+        ("two words", 9),
+        ("two  words ", 11),
+        ("a\tb", 3),
+        ("w\u{f6}rd", 4),
+    ] {
+        for space in [nowrap, pre] {
+            for style in [
+                &[][..],
+                &[(P::TEXT_OVERFLOW, V::Keyword(1))],
+                &[(P::OVERFLOW_WRAP, V::Keyword(2))],
+                &[(P::LETTER_SPACING, V::Factor(1f32.to_bits()))],
+            ] {
+                let style = [&[space], style].concat();
+                assert_eq!(
+                    narrowest(label, &style),
+                    (false, 8 * letters),
+                    "{label:?} {style:?}"
+                );
+            }
+            // A clamp lets the box be as narrow as the row.
+            let clamp = (P::LINE_CLAMP, V::Integer(1));
+            assert_eq!(narrowest(label, &[space, clamp]), (false, 10), "{label:?}");
+        }
+    }
+    assert_eq!(
+        narrowest_as(Kind::Plain, "two words", &[nowrap]),
+        (false, 9 * 8)
+    );
+    // These wrap, or a host was not checked.
+    for wraps in [0, 1, 3] {
+        assert!(
+            narrowest("two words", &[(P::WHITE_SPACE, V::Keyword(wraps))]).0,
+            "{wraps}"
+        );
+    }
+    assert!(narrowest("two words", &[nowrap, (P::WRITING_MODE, V::Keyword(1))]).0);
+    assert!(narrowest_as(Kind::Markdown, "two words", &[nowrap]).0);
 }
 
 /// Hosts differ in where they break these texts, and in what these styles do to one word.

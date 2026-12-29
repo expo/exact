@@ -96,13 +96,15 @@ fn middle_ellipsis_refusals(
     target: &str,
     map: Option<&SourceMap>,
 ) -> Vec<CompileError> {
-    use exact_core_plan::{cuts_middle, leaf_test, node_bindings, plain_line};
+    use exact_core_plan::{cuts_middle, leaf_test, node_bindings, plain_line, Mounts};
     let draws = matches!(target, "ios" | "macos" | "android" | "linux");
     let leaf = leaf_test(plan);
+    let mut cache = Default::default();
+    let mounts: Mounts = Mounts::new(plan, &mut cache);
     let mut errors = Vec::new();
     for (index, node) in plan.nodes.iter().enumerate() {
         let asks = node_bindings(plan, &node).any(|b| cuts_middle(plan, &b));
-        if !asks || draws && plain_line(plan, NodesId(index as u32), &leaf) {
+        if !asks || draws && plain_line(&mounts, NodesId(index as u32), &leaf) {
             continue;
         }
         let message = if draws {
@@ -762,9 +764,9 @@ fn transform_list_error(target: &str, function: Option<&str>, span: Span) -> Opt
         Some(name) => format!("`{name}()` in `transform`"),
         None => "this `transform` list".into(),
     };
-    (!matches!(target, "web" | "linux")).then(|| contract_lower::LowerError {
+    (!matches!(target, "web" | "linux" | "ios" | "macos")).then(|| contract_lower::LowerError {
         id: "lower-attr-tag",
-        message: format!("{drawn} is not drawn on `{target}`, only on the web and Linux. For `{target}`, use the `translate`, `rotate` and `scale` properties, which `transition` and `keyframes` take by name."),
+        message: format!("{drawn} is not drawn on `{target}`, only on the web, iOS, macOS and Linux. For `{target}`, use the `translate`, `rotate` and `scale` properties, which `transition` and `keyframes` take by name."),
         span,
     }.into())
 }

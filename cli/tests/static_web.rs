@@ -124,6 +124,51 @@ fn a_private_map_refusal_keeps_the_requested_map_in_the_suggested_command() {
 }
 
 #[test]
+fn emit_plan_writes_the_decodable_plan_of_the_published_site() {
+    let temp = tempfile::tempdir().unwrap();
+    let app = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../apps/hello");
+    let run = |out: &str, plan: &std::path::Path| {
+        let output = Command::new(env!("CARGO_BIN_EXE_exact"))
+            .args(["--static-web", "build"])
+            .arg(&app)
+            .arg("--out")
+            .arg(temp.path().join(out))
+            .arg("--json")
+            .env("EXACT_EMIT_PLAN", plan)
+            .output()
+            .unwrap();
+        let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        (output.status.code(), report)
+    };
+    let plain = run("plain", "".as_ref());
+    assert_eq!(plain.0, Some(0));
+    let plan = temp.path().join("new/app.plan");
+    let emitted = run("emitted", &plan);
+    assert_eq!(emitted.0, Some(0));
+    assert_eq!(plain.1["result"]["files"], emitted.1["result"]["files"]);
+    assert_eq!(
+        plain.1["receipt"]["input"]["inputs_sha256"],
+        emitted.1["receipt"]["input"]["inputs_sha256"]
+    );
+    let decoded = exact_plan::Plan::decode(&std::fs::read(&plan).unwrap()).unwrap();
+    assert!(decoded.strings.iter().any(|text| text == "Hello world"));
+
+    // Neither refusal publishes a site or changes the one that is there.
+    let inside = temp.path().join("emitted/app.plan");
+    let refused = run("emitted", &inside);
+    assert_eq!(refused.0, Some(3));
+    assert!(refused.1["findings"][0]["message"]
+        .as_str()
+        .unwrap()
+        .contains("inside the output directory"));
+    assert!(!inside.exists());
+    let unwritable = run("unpublished", temp.path());
+    assert_eq!(unwritable.0, Some(3));
+    assert!(!temp.path().join("unpublished").exists());
+    assert_eq!(run("emitted", &plan).0, Some(0));
+}
+
+#[test]
 fn a_build_without_bun_reports_its_brotli_counts() {
     let temp = tempfile::tempdir().unwrap();
     let app = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../apps/hello");

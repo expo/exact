@@ -239,7 +239,7 @@ internal class UniformPage {
         val scene = host.scene
         for (id in scene.scrollableIds) {
             val node = scene.nodeById(id) ?: continue
-            UniformNative.scroll(view, id, node.scrollX, scene.shownScrollY(node))
+            UniformNative.scroll(view, id, scene.shownScrollX(node), scene.shownScrollY(node))
         }
         if (!opened) {
             opened = true
@@ -470,7 +470,7 @@ internal class UniformPage {
         if (cuts) shown.cut(canvas, round)
         canvas.translate(port.left.roundToInt().toFloat(), port.top.roundToInt().toFloat())
         if (host.drawsFields(canvas)) {
-            val x = (node.scrollX * density).roundToInt().toFloat()
+            val x = (scene.shownScrollX(node) * density).roundToInt().toFloat()
             val y = (scene.shownScrollY(node) * density).roundToInt().toFloat()
             canvas.translate(-x, -y)
             (host.parent as? FieldScrollLayout)?.drawFields(canvas, node.id)

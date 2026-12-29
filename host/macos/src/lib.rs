@@ -140,7 +140,7 @@ pub struct MacosAppConfig {
     pub version: String,
     pub build_number: String,
     pub minimum_os: String,
-    /// The manifest's language, and the development region of the bundle.
+    /// The manifest's language, used as the development region when the bundle lists no languages.
     pub lang: String,
     pub start_url: String,
     pub window: WindowConfig,
@@ -157,6 +157,9 @@ pub struct MacosAppConfig {
     pub mcp_relay: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rust_package: Option<String>,
+    /// `app.rs` lies beside `app.contract`.
+    #[serde(default)]
+    pub app_code: bool,
     /// Allow the engine worker when the release plan supports it.
     #[serde(default = "enabled")]
     pub worker_engine: bool,
@@ -234,6 +237,15 @@ impl MacosAppConfig {
     }
 
     fn load_mapped(
+        app_dir: &Path,
+        map: Option<&contract::SourceMap>,
+    ) -> Result<Self, MacosAdmissionRefusal> {
+        let mut config = Self::load_manifest(app_dir, map)?;
+        config.app_code = exact_apple_tool::build::app_code::file(app_dir).is_some();
+        Ok(config)
+    }
+
+    fn load_manifest(
         app_dir: &Path,
         map: Option<&contract::SourceMap>,
     ) -> Result<Self, MacosAdmissionRefusal> {
@@ -448,6 +460,7 @@ impl MacosAppConfig {
             store: false,
             mcp_relay: false,
             rust_package: None,
+            app_code: false,
             store_sources: Vec::new(),
             any_expression: false,
             transport_security: TransportSecurity::default(),
@@ -544,6 +557,7 @@ pub struct MacosBuildOptions {
     pub build_number_override: Option<String>,
     /// Optional code-signing identity for hardened-runtime `--release` signing (`LLP 1258.002` D3).
     pub signing_identity: Option<String>,
+    pub provisioning_profile: Option<PathBuf>,
 }
 
 /// Output record of a completed macOS `.app` build.

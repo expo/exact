@@ -213,11 +213,12 @@ pub fn provider_ids(plan: &exact_plan::Plan) -> impl Iterator<Item = &str> {
         .filter(move |id| id.starts_with("local/") && seen.insert(*id))
 }
 
+pub const PUSH_REGISTRATION: &str = "notifications.push";
 pub const PUSH_REQUIREMENT: &str = "requires notifications.push";
-pub const PUSH_REFUSAL: &str = "Push registration events for app-owned modules are deferred to 1.0. Remove `requires notifications.push` from the module. On iOS and Android, call `subscribePush()` from `@exact/notifications` for one registration result.";
+pub const PUSH_REFUSAL: &str = "Only a Swift provider in a standalone iOS app can receive push registration events. Remove `requires notifications.push` on this host. For one registration result on Android or the web, call `subscribePush()` from `@exact/notifications`.";
 
 pub fn refuses_local_push(target: &str) -> bool {
-    matches!(target, "ios" | "macos" | "android")
+    target != "ios"
 }
 
 /// Map a local export to a host tag without collisions between hyphenated slugs.
@@ -359,9 +360,8 @@ fn child(base: &Path, name: &str) -> Result<PathBuf, String> {
     Ok(next)
 }
 
-// A versioned Mac framework exposes its current contents through a fixed set of
-// relative aliases. Walk the real version directories once and pin the alias
-// destinations separately, even when two versions have identical bytes.
+// Walk the physical version once. Pin each alias separately so a change
+// of version counts even when the bytes match.
 pub fn mac_framework_alias(path: &Path) -> Result<PathBuf, String> {
     let invalid = || format!("{}: invalid versioned framework alias", path.display());
     let dir = path.parent().ok_or_else(invalid)?;
@@ -397,12 +397,12 @@ pub fn mac_framework_alias(path: &Path) -> Result<PathBuf, String> {
     if current {
         return Ok(version);
     }
-    if name != stem && !matches!(name, "Resources" | "Headers" | "PrivateHeaders" | "Modules") {
-        return Err(invalid());
-    }
     let alias = path.read_link().map_err(|_| invalid())?;
+    let target = child(&physical, name)?;
+    let directory = matches!(name, "Resources" | "Headers" | "PrivateHeaders" | "Modules");
     if alias.as_os_str() != Path::new("Versions/Current").join(name).as_os_str()
-        || child(&physical, name)?.is_file() != (name == stem)
+        || (name == stem && !target.is_file())
+        || (directory && !target.is_dir())
     {
         return Err(invalid());
     }
@@ -985,6 +985,7 @@ pub fn links_call(package: &str, slice: &str, declared: &str, target: &str) -> b
         | (media::PACKAGE_ID, media::PLAYBACK, media::PLAYBACK_LEVEL)
         | (browser::PACKAGE_ID, browser::CORE, browser::OPEN)
         | (device::PACKAGE_ID, device::CORE, _)
+        | (device::PACKAGE_ID, device::EXITS, device::EXIT_REASONS)
         | (local_auth::PACKAGE_ID, local_auth::CORE, _)
         | (photos::PACKAGE_ID, photos::PICKER, photos::PICK_MEDIA)
         | (language_model::PACKAGE_ID, _, _)
@@ -1005,8 +1006,7 @@ pub fn links_call(package: &str, slice: &str, declared: &str, target: &str) -> b
         (clipboard::PACKAGE_ID, clipboard::CORE, clipboard::WRITE_PNG) => {
             matches!(target, "ios" | "android")
         }
-        (device::PACKAGE_ID, device::EXITS, device::EXIT_REASONS)
-        | (device::PACKAGE_ID, device::PIN, device::REQUEST_PIN_WIDGET) => target == "android",
+        (device::PACKAGE_ID, device::PIN, device::REQUEST_PIN_WIDGET) => target == "android",
         (clipboard::PACKAGE_ID, clipboard::CORE, clipboard::WRITE_TEXT) => {
             matches!(target, "ios" | "macos" | "android")
         }
@@ -1018,13 +1018,13 @@ pub fn links_call(package: &str, slice: &str, declared: &str, target: &str) -> b
             matches!(target, "ios" | "macos" | "linux")
         }
         (clipboard::PACKAGE_ID, clipboard::IMAGE, clipboard::WRITE_IMAGE) => {
-            matches!(target, "android" | "linux" | "windows")
+            matches!(target, "ios" | "macos" | "android" | "linux" | "windows")
         }
         (clipboard::PACKAGE_ID, clipboard::ITEMS, clipboard::WRITE_ITEMS)
         | (clipboard::PACKAGE_ID, clipboard::DETECT, _) => matches!(target, "ios" | "macos"),
         (webview::PACKAGE_ID, webview::BROWSER, _) => target == "macos",
         (app_icon::PACKAGE_ID, app_icon::CORE, app_icon::READ | app_icon::SET) => {
-            matches!(target, "ios" | "android")
+            matches!(target, "ios" | "android" | "macos" | "linux" | "windows")
         }
         (scanner::PACKAGE_ID, _, _) => matches!(target, "ios" | "macos" | "android" | "web"),
         (login_item::PACKAGE_ID, _, _) => target == "macos",

@@ -574,6 +574,11 @@ fn links_drawing(request: &Request, manifest: &contract::Manifest) -> bool {
         || request.flag("export-host-pack");
     let checkout =
         super::check::direct_profile(request) && std::env::var_os("EXACT_TOOLCHAIN_ROOT").is_none();
+    if manifest.lists_package("@exact/shader")
+        && ios_plan(request).is_some_and(|plan| exact_apple_tool::build::has_shader(&plan))
+    {
+        return true;
+    }
     if !manifest.draws_in_rust() {
         let app = &request.cwd;
         return checkout
@@ -737,6 +742,15 @@ fn build_admitted(request: &Request) -> Outcome {
 
 /// What the options of a build have wrong by themselves, whatever the app and this machine are.
 fn refused_options(request: &Request, host: &str, standalone: bool) -> Option<Outcome> {
+    if host != "macos"
+        && ["notary-key", "notary-key-id", "notary-issuer"]
+            .iter()
+            .any(|flag| request.string(flag).is_some())
+    {
+        return Some(usage(
+            "--notary-key, --notary-key-id and --notary-issuer require macos",
+        ));
+    }
     if host == "linux" {
         return super::linux::refused_options(request);
     }
@@ -770,6 +784,14 @@ fn refused_options(request: &Request, host: &str, standalone: bool) -> Option<Ou
         "macos" => macos::refused_options(request, profile),
         "windows" => refused_windows_options(request, profile),
         "ios" | "android" => refused_mobile_options(request, host == "ios", profile),
+        "web"
+            if request.string("host-pack").is_some()
+                || request.flag("allow-unpinned-host-pack") =>
+        {
+            Some(usage(
+                "Web builds do not use a host pack; omit --host-pack.",
+            ))
+        }
         _ => None,
     }
 }

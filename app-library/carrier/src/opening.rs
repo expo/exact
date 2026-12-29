@@ -168,7 +168,7 @@ impl<S: Services> Worker<S> {
         Ok(())
     }
 
-    fn reply(&mut self, token: Token, reply: Reply) {
+    fn reply(&mut self, token: Token, reply: Result<Reply, String>) {
         let Some(opening) = &mut self.opening else {
             return;
         };
@@ -381,7 +381,9 @@ mod tests {
     #[test]
     fn only_the_open_library_can_ask_for_a_turn() {
         // SAFETY: a library's own table.
-        let library = unsafe { Library::new(exact_library_notes_c()) }.unwrap();
+        let library =
+            unsafe { Library::new(exact_library_notes_c(&exact_library_abi::Platform::NONE)) }
+                .unwrap();
         let mut worker = Worker::new(library, Nothing, Waker::new(channel().0));
         let ask = |source: &str| {
             Message::Ask(Asked {

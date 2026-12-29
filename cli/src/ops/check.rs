@@ -553,6 +553,14 @@ fn check_report(
         // Admission needs the same entry the editor checked, even before the first save.
         session.set_contract_overlay(&path, report.files[&report.file].as_str());
         if host == "web" {
+            let pack = (request.args.get("host-pack")).and_then(|_| request.string("host-pack"));
+            if pack.is_some() {
+                target_findings = vec![Diagnostic::new(
+                    ids::CHECK_FINDING,
+                    "Web builds do not use a host pack; omit --host-pack.",
+                )];
+                return None;
+            }
             target_findings = check_web(request, &path, session, Default::default());
             let manifest = (path.parent()).and_then(|app| contract::Manifest::read(app).ok());
             target_findings.extend(manifest.and_then(|m| widgets_elsewhere(host, &m.json)));

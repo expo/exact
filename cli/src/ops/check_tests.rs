@@ -1243,3 +1243,198 @@ component Notice(shown: bool):
 "#;
     check(&source, &[encode; 4]);
 }
+
+#[test]
+fn check_and_build_web_refuse_host_pack_and_unsupported_app_rs_features() {
+    let app = tempfile::tempdir().unwrap();
+    let root = app.path();
+    let manifest = r#"{"app":{"id":"dev.exact.checkapp","name":"CheckApp"}}"#;
+    let contract =
+        "component App:\n  resource greeting = greeting() as shape string\n  view:\n    text greeting\n";
+    let app_rs = r#"use exact_app::{Answering, App, Error, Table, Value};
+use std::rc::Rc;
+struct CheckApp;
+exact_app::export!(CheckApp: greeting);
+impl App for CheckApp {
+    fn open(_: bool) -> Self { CheckApp }
+    fn call(self: Rc<Self>, source: &str, args: Vec<Value>, _: Vec<Table>) -> Answering {
+        let source = source.to_owned();
+        Box::pin(async move {
+            match (source.as_str(), &args[..]) {
+                ("greeting", []) => Ok(Value::Text("ok".into())),
+                _ => Err(Error::code("E_ARGUMENTS", source)),
+            }
+        })
+    }
+}
+"#;
+    std::fs::write(root.join("app.json"), manifest).unwrap();
+    std::fs::write(root.join("app.contract"), contract).unwrap();
+    std::fs::write(root.join("app.rs"), app_rs).unwrap();
+
+    // Standalone app.rs passes `exact check web`.
+    let ok = crate::run(&["check".into(), "web".into()], root);
+    assert!(
+        ok.findings.is_empty(),
+        "check web failed: {:?}",
+        ok.findings
+    );
+
+    // `--host-pack` is refused on both `exact check web` and `exact build web`.
+    let pack = root.join("fake.pack");
+    std::fs::write(&pack, b"").unwrap();
+    for verb in ["check", "build"] {
+        let out = crate::run(
+            &[
+                verb.into(),
+                "web".into(),
+                "--host-pack".into(),
+                pack.to_string_lossy().into_owned(),
+            ],
+            root,
+        );
+        assert_ne!(out.exit_code, 0, "{verb} web --host-pack must fail");
+        assert!(
+            out.findings
+                .iter()
+                .any(|f| f.message.contains("host pack") && f.message.contains("omit --host-pack")),
+            "{verb}: {:?}",
+            out.findings
+        );
+    }
+
+    // `delivery.json` is refused by `exact check web`.
+    std::fs::write(root.join("delivery.json"), r#"{"version":1}"#).unwrap();
+    let del = crate::run(&["check".into(), "web".into()], root);
+    assert!(
+        del.findings
+            .iter()
+            .any(|f| f.message.contains("delivery.json")),
+        "{:?}",
+        del.findings
+    );
+    std::fs::remove_file(root.join("delivery.json")).unwrap();
+
+    // `dataActor` is refused by `exact check web`.
+    std::fs::write(
+        root.join("app.json"),
+        r#"{"app":{"id":"dev.exact.checkapp","name":"CheckApp"},"dataActor":{"sources":["greeting"]}}"#,
+    )
+    .unwrap();
+    let actor = crate::run(&["check".into(), "web".into()], root);
+    assert!(
+        actor
+            .findings
+            .iter()
+            .any(|f| f.message.contains("dataActor")),
+        "{:?}",
+        actor.findings
+    );
+    std::fs::write(root.join("app.json"), manifest).unwrap();
+
+    // `collection` is refused by `exact check web`.
+    std::fs::write(
+        root.join("app.contract"),
+        "type Note = { id: string, title: string }\ncollection notes: Note key id origin:\n  order (id)\ncomponent App:\n  resource greeting = greeting() as shape string\n  view:\n    text greeting\n",
+    )
+    .unwrap();
+    let coll = crate::run(&["check".into(), "web".into()], root);
+    assert!(
+        coll.findings
+            .iter()
+            .any(|f| f.message.contains("collection")),
+        "{:?}",
+        coll.findings
+    );
+}
+
+#[test]
+fn apple_bakes_only_still_shader_canvases_in_standalone_apps() {
+    let app = tempfile::tempdir().unwrap();
+    let write = |name: &str, text: &str| std::fs::write(app.path().join(name), text).unwrap();
+    std::fs::create_dir(app.path().join("assets")).unwrap();
+    write(
+        "app.json",
+        r#"{"app":{"id":"org.example.fog","name":"Fog"},"packages":["@exact/shader"]}"#,
+    );
+    write(
+        "app.contract",
+        r#"use shader from "@exact/shader"
+component Fog:
+  view:
+    canvas surface=shader(src="assets/fog.wgsl",renderScale=0.5) width=200 height=100 aria-hidden=true
+"#,
+    );
+    let fixture = "struct U { resolution: vec2f }\n@group(0) @binding(0) var<uniform> u: U;\n@fragment fn fog(@builtin(position) p: vec4f) -> @location(0) vec4f { return vec4f(p.xy/u.resolution,0,1); }";
+    let run = |args: &str| {
+        crate::run(
+            &args
+                .split_whitespace()
+                .map(str::to_string)
+                .collect::<Vec<_>>(),
+            app.path(),
+        )
+    };
+    write("assets/fog.wgsl", fixture);
+    let plan = run("build ios --plan --sdk simulator");
+    assert_eq!(
+        plan.result["build_mode"], "local-xcode",
+        "{:?}",
+        plan.findings
+    );
+    let refuses = |cmd: &str, reason: &str| {
+        let out = run(cmd);
+        assert_eq!(out.exit_code, 1, "{cmd}: {:?}", out.findings);
+        assert!(
+            out.findings.iter().any(|f| f.message.contains(reason)),
+            "{cmd}: {:?}",
+            out.findings
+        );
+    };
+    let pack = "host packs need a single Core archive";
+    refuses("build macos --plan --host-pack pack", pack);
+    if cfg!(target_os = "macos") {
+        refuses("build macos --host-pack pack", pack);
+    }
+    for host in ["ios", "macos"] {
+        let check = |file: &str| {
+            write("assets/fog.wgsl", file);
+            run(&format!("check {host}")).findings
+        };
+        let good = check(fixture);
+        assert!(good.is_empty(), "{host}: {good:?}");
+        for (name, why) in [("time", "still"), ("level", "level")] {
+            let file = fixture.replace("resolution: ", &format!("{name}: f32, resolution: "));
+            let findings = check(&file);
+            assert!(
+                findings.iter().any(|f| f.message.contains(why)),
+                "{host}: {findings:?}"
+            );
+        }
+    }
+    write("assets/fog.wgsl", fixture);
+    write(
+        "app.json",
+        r#"{"app":{"id":"org.example.fog","name":"Fog"},"packages":["@exact/shader"],"grants":["fs.read app:/data"]}"#,
+    );
+    write(
+        "app.contract",
+        r#"use shader from "@exact/shader"
+component App:
+  action show:
+    showFile("app:/data/plan.pdf")
+  view:
+    column:
+      canvas surface=shader(src="assets/fog.wgsl") width=80 height=40 aria-hidden=true
+      button "Show" press=show
+"#,
+    );
+    for host in ["macos", "ios"] {
+        refuses(&format!("check {host}"), "`showFile`");
+        refuses(&format!("build {host} --plan"), "`showFile`");
+    }
+    if cfg!(target_os = "macos") {
+        refuses("build macos", "`showFile`");
+        refuses("build ios --sdk simulator", "`showFile`");
+    }
+}

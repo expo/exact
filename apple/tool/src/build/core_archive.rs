@@ -164,6 +164,7 @@ fn rustflags(plan: &CoreArchivePlan, linked: bool) -> Vec<&'static str> {
             plan.ibex_carrier && plan.uikit.delivery_check,
             "exact_update_script",
         ),
+        (plan.app_code, "exact_app_library"),
         (plan.app_http, "exact_app_http"),
         (plan.module_emissions, "exact_module_emissions"),
         (plan.app_upload, "exact_app_upload"),
@@ -325,6 +326,7 @@ pub(super) fn ios_dynamic_recipe(
         (true, SELECTS),
         (true, DYNAMIC),
         (true, "exact_layout_pan"),
+        (true, "exact_pinch"),
         (true, "exact_selection_events"),
         (true, "exact_scroll_drags"),
         (true, "exact_snap_changes"),
@@ -364,12 +366,14 @@ pub(super) fn ios_dynamic_recipe(
         (true, "exact_popovers"),
         (true, "exact_popover_anchor"),
         (true, "exact_popover_rect"),
+        (true, "exact_box_transforms"),
         (true, "exact_background_layers"),
         (true, "exact_shared_labels"),
         (true, "exact_box_edges"),
         (true, "exact_scroll_clip"),
         (true, "exact_hover_look"),
         (true, "exact_scroll_zoom"),
+        (true, "exact_image_fade"),
         (true, "exact_pane_choice"),
         (true, "exact_wall_clock"),
         (true, "exact_page"),
@@ -403,6 +407,7 @@ pub(super) fn ios_dynamic_recipe(
         (true, "exact_text_language"),
         (true, "exact_inset_clip"),
         (true, "exact_text_size_limit"),
+        (true, "exact_text_line_ink"),
         (true, "exact_key_routes"),
         (true, "exact_pointer_events"),
         (true, "exact_pointer_samples"),
@@ -640,12 +645,14 @@ pub struct CoreArchivePlan {
     pub modal_panels: bool,
     pub popover_anchor: bool,
     pub popover_rect: bool,
+    pub box_transforms: bool,
     pub background_layers: bool,
     pub shared_labels: bool,
     pub box_edges: bool,
     pub scroll_clip: bool,
     pub hover_look: bool,
     pub scroll_zoom: bool,
+    pub image_fade: bool,
     pub mac_split_resize: bool,
     /// The app shows and hides the first column of a split.
     pub pane_choice: bool,
@@ -665,6 +672,8 @@ pub struct CoreArchivePlan {
     pub paint_order: bool,
     /// Enable `ibex-carrier` when `app.ibc` ships beside `app.contract` (LLP 1208, P9).
     pub ibex_carrier: bool,
+    /// The app has a library of its own code (LLP 1279).
+    pub app_code: bool,
     pub app_http: bool,
     pub app_upload: bool,
     pub app_download: bool,
@@ -709,6 +718,7 @@ pub struct CoreArchivePlan {
     pub title_segments: bool,
     pub invokers: bool,
     pub layout_pan: bool,
+    pub pinch: bool,
     pub interest: bool,
     pub file_picker: bool,
     pub show_picker: bool,
@@ -757,6 +767,7 @@ pub struct CoreArchivePlan {
     pub swipe_toggles: bool,
     pub text_language: bool,
     pub text_size_limit: bool,
+    pub text_line_ink: bool,
     pub forget: bool,
     pub root_settings: bool,
     pub restoration_state: bool,
@@ -837,6 +848,7 @@ impl CoreArchivePlan {
         self.suggestions = hooks.suggestions;
         self.uikit.inset_clip = hooks.inset_clip;
         self.text_size_limit = hooks.text_size_limit;
+        self.text_line_ink = hooks.text_line_ink;
         self.date_picker = hooks.date_picker.any();
         self.uikit.multiple_dates = hooks.date_picker.multiple;
         self.color_well = hooks.color_well;
@@ -872,6 +884,7 @@ impl CoreArchivePlan {
             gaps,
         )?;
         self.restoration_state = plan.has_restoration_state();
+        self.pinch = exact_core_plan::pinches(plan);
         self.layout_pan = exact_core_plan::presentation::conditional_pan(plan);
         self.invokers = exact_core_plan::native_tables::uses_invokers(plan);
         self.paint_order = mask & exact_core_plan::PAINT_ORDER != 0;
@@ -905,6 +918,7 @@ impl CoreArchivePlan {
             && !self.tier2
             && !self.gestures
             && !self.ibex_carrier
+            && !self.app_code
             && !self.app_modules
             && !self.clipboard_writer
             && !self.clipboard_html
@@ -982,12 +996,14 @@ pub(super) fn plan_cfgs(plan: &CoreArchivePlan) -> impl Iterator<Item = &'static
         (plan.modal_panels, "exact_popovers"),
         (plan.popover_anchor, "exact_popover_anchor"),
         (plan.popover_rect, "exact_popover_rect"),
+        (plan.box_transforms, "exact_box_transforms"),
         (plan.background_layers, "exact_background_layers"),
         (plan.shared_labels, "exact_shared_labels"),
         (plan.box_edges, "exact_box_edges"),
         (plan.scroll_clip, "exact_scroll_clip"),
         (plan.hover_look, "exact_hover_look"),
         (plan.scroll_zoom, "exact_scroll_zoom"),
+        (plan.image_fade, "exact_image_fade"),
         (plan.geometry_observers, "exact_geometry_observers"),
         (mac && plan.mac_paragraph_menus, "exact_mac_paragraph_menus"),
         (mac && plan.mac_focus, "exact_mac_focus"),
@@ -1007,11 +1023,13 @@ pub(super) fn plan_cfgs(plan: &CoreArchivePlan) -> impl Iterator<Item = &'static
         (plan.range_frames, "exact_range_frames"),
         (plan.scroll_metrics, "exact_scroll_metrics"),
         (plan.page_scroll, "exact_page_scroll"),
+        (plan.pinch || plan.development, "exact_pinch"),
         (plan.layout_pan || plan.development, "exact_layout_pan"),
         (plan.swipe_toggles, "exact_swipe_toggles"),
         (plan.text_language, "exact_text_language"),
         (plan.uikit.inset_clip, "exact_inset_clip"),
         (plan.text_size_limit, "exact_text_size_limit"),
+        (plan.text_line_ink, "exact_text_line_ink"),
         (plan.slider_limits, "exact_slider_limits"),
         (plan.uikit.keyboard_context, "exact_keyboard_context"),
         (plan.suggestions, "exact_suggestions"),
@@ -1020,7 +1038,11 @@ pub(super) fn plan_cfgs(plan: &CoreArchivePlan) -> impl Iterator<Item = &'static
 
 fn host_cfgs(plan: &CoreArchivePlan, linked: bool) -> impl Iterator<Item = &'static str> {
     let inputs = plan.piece == "inputs";
-    let calls = inputs && (plan.ibex_carrier || plan.mac_store.is_some() || plan.queries.is_some());
+    let calls = inputs
+        && (plan.ibex_carrier
+            || plan.app_code
+            || plan.mac_store.is_some()
+            || plan.queries.is_some());
     let mac = plan.appkit_host;
     cfgs([
         (!mac && plan.development, IOS_DEVELOPMENT),

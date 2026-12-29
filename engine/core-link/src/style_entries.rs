@@ -81,6 +81,8 @@ pub(super) fn style_entries<const EMIT: bool>(
     let styles = base_links.styles?;
     let palette =
         std::cell::LazyCell::new(|| exact_core_plan::theme_css_colours(p).collect::<Vec<_>>());
+    let box_lists = std::cell::LazyCell::new(|| crate::box_lists(p).collect::<BTreeSet<_>>());
+    let lists = std::cell::LazyCell::new(|| !box_lists.is_empty() || crate::animates_list(p));
     let rect_dims = std::cell::LazyCell::new(|| {
         p.nodes
             .iter()
@@ -120,6 +122,7 @@ pub(super) fn style_entries<const EMIT: bool>(
     let mut insets = false;
     let mut font_math = false;
     let mut box_math = false;
+    let mut offset_math = false;
     let mut math_sources = Vec::new();
     let mut math_roots: Vec<u16> = Vec::new();
     let mut math_ops: Vec<exact_core_layout::math::MathOp> = Vec::new();
@@ -233,6 +236,10 @@ pub(super) fn style_entries<const EMIT: bool>(
             if operand.is_some_and(|prop| prop.font_math()) {
                 font_math = true;
                 *insets = true;
+            } else if id == StyleId::Translate {
+                // The session keeps the window's size in the layout environment.
+                offset_math = true;
+                *insets = true;
             } else {
                 box_math = true;
             }
@@ -318,6 +325,12 @@ pub(super) fn style_entries<const EMIT: bool>(
                             format!("display({i}, exact_core_plan::paint::{radius:?})")
                         }
                         (F::Translate, V::Pair(p)) => format!("translate({p:?})"),
+                        (F::Translate, V::Math(ids)) => {
+                            let mut link =
+                                |id| link_math(style::math::Source::Dimension(id), &mut insets);
+                            let ids = [link(ids[0])?, link(ids[1])?];
+                            format!("translate_math::<Offsets>({ids:?})")
+                        }
                         (F::TranslatePercent, V::Pair(p)) => format!("translate_percent({p:?})"),
                         (F::TranslateZ, V::Points(n)) => format!("translate_z({n})"),
                         (F::ForegroundBlur, V::Points(bits)) => format!("foreground_blur({bits})"),
@@ -380,8 +393,10 @@ pub(super) fn style_entries<const EMIT: bool>(
                 Declaration::Palette(p) => format!("Palette(vec!{p:?}.into())"),
                 #[cfg(any(not(exact_core_product), exact_vectors))]
                 Declaration::Dashes(d) => format!("Dashes({d:?}.into())"),
-                #[cfg(not(exact_core_product))]
-                Declaration::TransformList(_) => unreachable!("no product draws a list"),
+                #[cfg(any(not(exact_core_product), exact_box_transforms))]
+                Declaration::TransformList(list) => format!(
+                    "TransformList(exact_core_plan::paint::BoxList {{ text: alloc::borrow::Cow::Borrowed({:?}), matrix: {:?} }}.into())", list.text, list.matrix
+                ),
                 Declaration::Transition(list) => format!(
                     "{{ use exact_core_plan::presentation::{{CssList, TransitionTiming}}; Transition(CssList(std::borrow::Cow::Borrowed(&{:?}))) }}", list.0
                 ),
@@ -393,7 +408,7 @@ pub(super) fn style_entries<const EMIT: bool>(
                     };
                     format!("Timeline(exact_core_plan::paint::Timeline::{expr})")
                 }
-                Declaration::KeyframeAnims(a) => style::paint_values::render_anim_list(&a),
+                Declaration::KeyframeAnims(a) => style::paint_values::render_anim_list(&a, *lists),
                 Declaration::EmptyAnim(is_exit) => format!("EmptyAnim({is_exit})"),
                 Declaration::PlaceholderColour(pair) => format!("PlaceholderColour({pair:?})"),
                 Declaration::MalformedHeight => "MalformedHeight".into(),
@@ -420,8 +435,11 @@ pub(super) fn style_entries<const EMIT: bool>(
         {
             continue;
         }
-        let drawn =
-            matches!(id, StyleId::Cursor | StyleId::FontSmoothing) && host == AdmissionHost::AppKit;
+        let drawn = id == StyleId::Transform
+            && matches!(host, AdmissionHost::UIKit | AdmissionHost::AppKit)
+            && box_lists.contains(&index)
+            || matches!(id, StyleId::Cursor | StyleId::FontSmoothing)
+                && host == AdmissionHost::AppKit;
         if !drawn && exact_core_plan::unread_style(id)
             || exact_core_plan::implicit_control_size(&b)
             || exact_core_plan::visibility::declaration(&b)
@@ -446,7 +464,7 @@ pub(super) fn style_entries<const EMIT: bool>(
         let field = paint::field(id.name());
         let paint = field.is_some() || id == StyleId::PlaceholderColor;
         let mut emit = |v: &Value, d: Declaration, column: Option<StyleColumn>| -> Option<()> {
-            let math = native::math_source(&d);
+            let math = native::math_sources(&d);
             let role = colour_role(&d).is_some();
             #[cfg(exact_theme_modes)]
             let modes = match &d {
@@ -472,12 +490,18 @@ pub(super) fn style_entries<const EMIT: bool>(
             for (alias, guard) in style::guards(p, &b, v, role, inputs)? {
                 let guard = guard + &modes;
                 let entry = format!("{pattern} && {guard} => Some({expr}),");
-                let key = match (&math, column) {
-                    (None, _) => &entry,
-                    (Some(_), None) => &guard,
-                    (Some(_), Some(col)) => &format!("{col:?} {guard}"),
+                let key = match column {
+                    _ if math.is_empty() => &entry,
+                    None => &guard,
+                    Some(col) => &format!("{col:?} {guard}"),
                 };
-                record(index, key, math.as_ref())?;
+                if math.is_empty() {
+                    record(index, key, None)?;
+                }
+                for (axis, source) in math.iter().enumerate() {
+                    let key = if axis == 0 { key } else { &format!("y {key}") };
+                    record(index, key, Some(source))?;
+                }
                 if host == AdmissionHost::AppKit && column.is_none() && id == StyleId::TextColor {
                     // A shared arm must retain the role for SVG. Publication gives labels its pair.
                     let key = (alias, format!("{pattern} && {guard}"));
@@ -612,8 +636,14 @@ pub(super) fn style_entries<const EMIT: bool>(
                     for &(name, _) in palette.iter() {
                         let value = Value::str(name);
                         let declaration = parse_fn(p, &b, &value);
-                        // A placeholder takes no system colour, so a token with one has no arm.
-                        if declaration.is_none() && id == StyleId::PlaceholderColor {
+                        // A placeholder takes no system colour, and a line takes none from a
+                        // token that follows a mode. Such a token has no arm.
+                        if declaration.is_none()
+                            && matches!(
+                                id,
+                                StyleId::PlaceholderColor | StyleId::TextDecorationColor
+                            )
+                        {
                             continue;
                         }
                         arm(&value, declaration?)?;
@@ -710,7 +740,7 @@ pub(super) fn style_entries<const EMIT: bool>(
                             b.id, b.written
                         ));
                     }
-                    if id == StyleId::LetterSpacing
+                    if matches!(id, StyleId::LetterSpacing | StyleId::TextUnderlineOffset)
                         && exact_core_plan::may_return_unit(p, &b, "rem")
                     {
                         body = true;
@@ -1008,7 +1038,11 @@ pub(super) fn style_entries<const EMIT: bool>(
             .map(style::math::format_op)
             .collect::<Vec<_>>()
             .join(", ");
-        out.insert_str(0, &format!("{{ const MATH_TABLE: &exact_core_layout::math::MathTable = &{{ #[allow(unused_imports)] use exact_core_layout::math::{{MathOp as Op, ViewportAxis as Axis}}; exact_core_layout::math::MathTable {{ roots: &{math_roots:?}, ops: &[{ops}] }} }}; "));
+        out.insert_str(0, &format!("{{ const MATH_TABLE: &exact_core_layout::math::MathTable = &{{ #[allow(unused_imports)] use exact_core_layout::math::{{MathOp as Op, ViewportAxis as Axis}}; exact_core_layout::math::MathTable {{ roots: &{math_roots:?}, ops: &[{ops}] }} }}; {}", if offset_math {
+            "struct Offsets; impl exact_core_plan::paint::OffsetReader for Offsets { fn read(ids: [u32; 2], viewport: [f32; 2], size: [f32; 2]) -> Option<[f32; 2]> { MATH_TABLE.offset(ids, viewport, size) } } "
+        } else {
+            ""
+        }));
     }
     let math = selected(
         box_math,

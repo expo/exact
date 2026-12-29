@@ -1,5 +1,6 @@
 //! Build an app-specific Linux presenter from the installed SDK (LLP 1231.000 D29).
-use crate::ops::providers::{quoted, sdk_identity, Sdk, Stage};
+pub(super) use crate::ops::providers::uniform;
+use crate::ops::providers::{quoted, sdk_identity, Sdk, Stage, UNIFORM_FLAGS};
 use exact_linux_api as api;
 use exact_module_schema::{codegen, local, Target};
 use exact_plan::Plan;
@@ -20,11 +21,6 @@ struct Sources {
     stage: Stage,
 }
 
-/// Whether the app chose the uniform renderer, which is in a program of its own (LLP 1172.023.007 D18).
-pub(super) fn uniform(root: &Path) -> Result<bool, String> {
-    Ok(contract::Manifest::read(root)?.json["renderer"] == "uniform")
-}
-
 impl Sources {
     fn collect(root: &Path, plan: &Plan) -> Result<Self, String> {
         let mut out = Self {
@@ -39,6 +35,10 @@ impl Sources {
             _ => None,
         })?;
         for schema in standard {
+            if schema.package_id == local::app_icon::PACKAGE_ID {
+                out.stage.app_icon(&schema, "exact_linux::providers")?;
+                continue;
+            }
             use local::clipboard::{WRITE_HTML, WRITE_IMAGE, WRITE_URL};
             let calls = |name| schema.operations.iter().any(|op| op.name == name);
             out.image |= calls(WRITE_IMAGE);
@@ -149,6 +149,7 @@ impl Sources {
         let mut views = String::new();
         let reminders = self.stage.files.contains_key(REMINDERS);
         // The release lists its packages by name, and `@exact/` comes before `local/`.
+        self.stage.link_icon(&mut main, &mut packages);
         if self.stage.files.contains_key(READER) {
             packages.push_str(
                 "exact_linux::providers::Package::clipboard_reader(include_bytes!(\"clipboard.json\"))?,\n",
@@ -934,19 +935,21 @@ pub(super) fn link(
     sdk.build(&sources.stage, "cargo".as_ref(), release, built, |cargo| {
         cargo.arg("--locked");
         if let Some(digest) = shaders {
-            let rows = [
-                "tier2_text",
-                "typography",
-                "canvas_images",
-                "vectors",
-                "native",
-            ];
-            let flags = rows.map(|row| format!("--cfg exact_{row}")).join(" ");
-            cargo.env("RUSTFLAGS", flags);
+            cargo.env("RUSTFLAGS", format!("{UNIFORM_FLAGS} --cfg exact_native"));
             cargo.env("EXACT_VULKAN_MANIFEST_SHA256", digest.trim());
         } else if !plan.views.is_empty() {
             cargo.env("RUSTFLAGS", "--cfg exact_native");
         }
     })?;
     fs::write(output.join("app.exact"), data).map_err(|e| format!("app.exact: {e}"))
+}
+
+#[test]
+fn app_icon_uses_the_desktop_provider() {
+    let root = contract::root::sdk_root().join("modules/packages/app-icon/tests/settings");
+    let (app, plan, _) = super::compile(&root, false, None).unwrap();
+    let (mut sources, _) = Sources::verified(&root, &plan, &app).unwrap();
+    sources.main(b"");
+    let main = String::from_utf8_lossy(&sources.stage.files["src/main.rs"]);
+    assert!(main.contains("fixed_icon::package("));
 }

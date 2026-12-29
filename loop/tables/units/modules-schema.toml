@@ -16,7 +16,7 @@ paths = [
   "apps/reading-room/app.json",
   "apps/reading-room/modules",
   "modules/packages/app-icon/module.contract",
-  "modules/packages/app-icon/src/schema.rs",
+  "modules/packages/app-icon/src",
   "modules/packages/background/src/identity.rs",
   "modules/packages/background/swift/BackgroundProvider.swift",
   "modules/packages/barcode-scanner",

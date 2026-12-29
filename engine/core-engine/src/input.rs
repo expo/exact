@@ -793,6 +793,26 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         }
     }
 
+    #[cfg(all(
+        exact_native,
+        any(exact_android_frames, exact_reader_links, exact_reader_lost)
+    ))]
+    fn deliver_reader_action(
+        &mut self,
+        id: SlotId,
+        event: EventKind,
+        record: Value,
+        writes: &mut Vec<Write>,
+    ) -> Verdict {
+        // The host already decided the navigation. Spend only this action's veto.
+        let prior = self.session.as_mut().unwrap().drain_commands();
+        let result = self.deliver_action(id, event, Some(record), writes);
+        let session = self.session.as_mut().unwrap();
+        session.drain_named_commands("preventDefault");
+        session.restore_commands(prior);
+        result
+    }
+
     #[cfg(exact_native)]
     fn dispatch_native(
         &mut self,
@@ -934,13 +954,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     {
                         return Verdict::Dropped;
                     }
-                    // The sandbox already cancelled this request. Spend only this action's veto.
-                    let prior = self.session.as_mut().unwrap().drain_commands();
-                    let result = self.deliver_action(id, event_kind, Some(record), writes);
-                    let session = self.session.as_mut().unwrap();
-                    session.drain_named_commands("preventDefault");
-                    session.restore_commands(prior);
-                    return result;
+                    return self.deliver_reader_action(id, event_kind, record, writes);
                 }
                 let link_target = session
                     .reader()

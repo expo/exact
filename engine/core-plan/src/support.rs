@@ -285,7 +285,7 @@ pub(crate) fn lookup_for(
             Some(Paint(crate::vocab::StyleId::FontSmoothing as u16))
         }
         #[cfg(not(exact_core_product))]
-        "style.transform" if host != crate::AdmissionHost::Gtk => Some(Metadata),
+        "style.transform" if !apple && host != crate::AdmissionHost::Gtk => Some(Metadata),
         "style.transition" if !apple => Some(Metadata),
         // The system places UIKit menus, so an app without a panel links no side.
         "style.position_area" if !apple || !POPOVER_SIDE => Some(Metadata),
@@ -319,7 +319,7 @@ pub(crate) fn lookup_for(
         // The text of a Mac app does not follow a size of the reader, so no limit is reached there.
         "style.max_text_size" if appkit => Some(Metadata),
         "style.max_text_size" if !uikit => None,
-        "style.text_decoration_color" if apple => None,
+        "style.text_underline_offset" if !canvas && host != crate::AdmissionHost::Portable => None,
         #[cfg(any(not(exact_core_product), exact_vector_clips, exact_vector_gradients))]
         "node.SvgDefs" if host != crate::AdmissionHost::UIKit => None,
         #[cfg(any(not(exact_core_product), exact_vector_clips, exact_inset_clip))]

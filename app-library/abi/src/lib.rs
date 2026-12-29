@@ -47,6 +47,23 @@ pub struct Library {
     pub close: unsafe extern "C" fn(*mut c_void),
 }
 
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct Platform {
+    pub java_vm: *mut c_void,
+    pub class_loader: *mut c_void,
+}
+
+impl Platform {
+    /// Every system except Android.
+    pub const NONE: Self = Self {
+        java_vm: core::ptr::null_mut(),
+        class_loader: core::ptr::null_mut(),
+    };
+}
+
+pub type Entry = unsafe extern "C" fn(*const Platform) -> *const Library;
+
 // SAFETY: a library's table is constant (LLP 1279 D1).
 unsafe impl Sync for Library {}
 unsafe impl Send for Library {}
@@ -80,4 +97,14 @@ pub mod work {
     pub const RELEASE: u8 = 5;
     pub const AGAIN: u8 = 6;
     pub const REOPEN: u8 = 7;
+}
+
+/// Host imports of the plain WebAssembly interface (LLP 1279 D2).
+#[cfg(target_arch = "wasm32")]
+pub mod wasm {
+    #[link(wasm_import_module = "exact")]
+    extern "C" {
+        pub fn wake(opening: u64);
+        pub fn read(handle: u64, from: usize, length: usize, into: *mut u8) -> i32;
+    }
 }

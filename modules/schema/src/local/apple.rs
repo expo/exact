@@ -885,6 +885,12 @@ pub fn apple_provider(
                 .ok_or_else(|| format!("No {name} provider for {}", target.as_str()))?;
             sources.extend(paths.iter().map(|path| folder.join(path)));
         }
+        if package == clipboard::PACKAGE_ID && schema.slice(clipboard::IMAGE).is_some() {
+            sources.insert(root.join("apple/image-pipeline/ExactAppFiles.swift"));
+        }
+        if package == device::PACKAGE_ID && schema.slice(device::CORE).is_some() {
+            sources.remove(&folder.join("swift/DeviceModule.swift"));
+        }
         (schema, folder, sources.into_iter().collect())
     } else if matches!(target, Target::Ios | Target::Macos) && id == SCANNER_PROVIDER {
         let schema = scanner::linked(plan)?;
@@ -1089,6 +1095,7 @@ pub fn apple_provider(
         for file in &sources {
             let name = file
                 .strip_prefix(&folder)
+                .or_else(|_| file.strip_prefix(root))
                 .map_err(|e| e.to_string())?
                 .display();
             let bytes = fs::read(file).map_err(|e| {

@@ -184,6 +184,11 @@ fn style_hittest_respects_layer_zposition_and_refuses_unsorted_seed() {
         sort,
         "depths.indices.sorted { depth($0) < depth($1) }",
     );
+    let shader = seed(
+        "style_shader_hit",
+        "if isShaderCanvas(view) { return nil }",
+        "",
+    );
     let short_sort = seed(
         "style_short_depth_sort",
         sort,
@@ -236,6 +241,7 @@ fn style_hittest_respects_layer_zposition_and_refuses_unsorted_seed() {
     expect_failure(&unmasked, "offset mask lost its tap");
     expect_failure(&flat_mask, "flattened mask lost its tap");
     expect_failure(&repeated, "unexpected depth reads for 8 rows");
+    expect_failure(&shader, "shader took the hit");
     expect_failure(&short_sort, "later of two raised rows must win");
     expect_failure(&clipped_layout, "clipped list layout lost its tap");
     expect_failure(&overriding, "an overriding hit test lost its tap");
@@ -1305,57 +1311,11 @@ fn reorder_viewport_tracks_the_native_row_during_inset_changes() {
     );
 }
 
-#[test]
-fn pan_reports_incremental_window_points_and_one_release() {
-    let src = include_str!("../../transform/TransformHost.swift");
-    let start = src.find("class ScrollPolicyPan:").unwrap();
-    let end = src.find("private final class PresentationPolicy").unwrap();
-    let gate = src[start..end].trim_end().trim_end_matches("@MainActor");
-    // Let the probe supply location and velocity and observe failure before UIKit resets.
-    let layout = include_str!("../../transform/LayoutPan.swift")
-        .replace("final class LayoutPan:", "class LayoutPan:");
-    let axis = include_str!("../../transform/AxisLayoutPan.swift");
-    let selection = include_str!("../../transform/PanSelection.swift");
-    let ink = include_str!("../../../apps/apple-gestures/ink/modules/ink/ios/InkSurface.swift");
-    let modules = include_str!("../../../modules/apple-runtime/ExactAppModules.swift");
-    let providers = include_str!("../../native-views/NativeProviders.swift");
-    let mount = include_str!("../../native-views/NativeMount.swift");
-    let (container, _) = include_str!("../../native-views/NativeViewHost.swift")
-        .split_once("extension SessionView {")
-        .unwrap();
-    let owner = include_str!("../../transform/TouchOwner.swift");
-    let scroll = include_str!("../../swift/GestureScroll.swift");
-    let probe = include_str!("gestures/Pan.swift");
-    let source = format!("{scroll}\n{modules}\n{providers}\n{mount}\n{container}\n{ink}\n@MainActor {gate}\n{layout}\n{axis}\n{selection}\n{probe}");
-    let sim = acquire_simulator();
-    run_simulator_sources(
-        sim.as_ref(),
-        &[&source, owner],
-        "incremental pan passed",
-        true,
-    );
-    run_simulator_sources(sim.as_ref(), &[&source], "wrong ink decision", false);
-}
+#[path = "gestures/pan.rs"]
+mod pan;
 
-#[test]
-fn outgoing_video_pauses_without_losing_its_frame() {
-    // The probe's session view stands in for the scene that `syncVideoFace` reads.
-    let (view, _) = include_str!("../../video/VideoView.swift")
-        .split_once("  func clipVideoCorners(")
-        .unwrap();
-    let files = include_str!("../../image-pipeline/ExactAppFiles.swift");
-    let clip = include_bytes!("../../../host/macos/tests/mail/clip.mp4");
-    let probe = include_str!("VideoRetirement.swift").replace("CLIP_BYTES", &format!("{clip:?}"));
-    let policy = exact_apple_tool::admit::Playback::default().swift();
-    check_simulator_sources(
-        &[
-            &format!("{policy}{view}}}\n{files}\n{probe}"),
-            include_str!("../../swift/FieldCommands.swift"),
-            include_str!("../../video/VideoSeek.swift"),
-        ],
-        "video retirement passed",
-    );
-}
+#[path = "video/retirement.rs"]
+mod retirement;
 
 #[test]
 fn a_floating_video_tells_the_app_and_outlives_its_page() {
@@ -1374,6 +1334,7 @@ fn a_floating_video_tells_the_app_and_outlives_its_page() {
     let probe = include_str!("VideoPicture.swift").replace("CLIP_BYTES", &format!("{clip:?}"));
     check_simulator_sources(
         &[
+            include_str!("../../video/VideoResolution.swift"),
             &format!("{policy}{view}  func retireVideoView({retire}"),
             include_str!("../../video/VideoPicture.swift"),
             include_str!("../../video/VideoPictureUIKit.swift"),
@@ -1403,6 +1364,7 @@ fn video_reports_what_its_player_does() {
     let probe = include_str!("VideoReports.swift").replace("CLIP_BYTES", &format!("{clip:?}"));
     check_simulator_sources(
         &[
+            include_str!("../../video/VideoResolution.swift"),
             &format!("{policy}{view}}}"),
             include_str!("../../video/VideoReports.swift"),
             include_str!("../../video/PlaybackControls.swift"),

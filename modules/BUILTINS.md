@@ -78,6 +78,10 @@ component App:
   comparisons with `||`, as in
   `page.platform == "ios" || page.platform == "macos"`.
 
+  To reuse a comparison, put it in
+  [a function that takes the page](../docs/site/pages/contract.md#use-another-file-on-one-platform)
+  and write `if onApple(page):`.
+
   Use this for [a package that some hosts lack](PACKAGES.md#call-a-package-on-some-platforms-only).
 
   `exact test`, `exact open` and `exact verify` answer `"web"` on every
@@ -635,15 +639,18 @@ component App:
   action send:
     share(title="Weekly report", files=["#report"], preview="#chart")
   view:
-    column id="report" background-color="-exact-secondary-grouped-background":
-      view id="chart" width=120 height=120 background-color="AccentColor"
-      text "12 reviewed"
+    column:
+      column id="report" padding=12:
+        view id="chart" width=120 height=120 background-color="AccentColor"
+        text "12 reviewed"
       button "Share" press=send
 ```
 
-Both elements must be on screen, and each needs something of its own to draw,
-such as a `background-color`. The web and Android refuse `preview=` in a
-call that can run there.
+Both elements must be on screen. On iOS and macOS, a column can be the
+picture or the preview even without a background. The report includes its
+12 points of transparent padding. The Share button sits outside the report,
+so it stays out of the picture. The web and Android refuse `preview=` in
+a call that can run there.
 
 Android links picture sharing when a `share` call with `files=` can run
 on Android, including inside `if page.canSharePictures`. An app that shares
@@ -741,9 +748,10 @@ On these hosts, `exact check` refuses a literal path that
 no grant covers or that contains `%`, `\` or an empty, `.` or `..` part. Exact checks computed
 paths when the action runs. It refuses missing files and symbolic links, and logs the refusal.
 
-On iOS and macOS, use a standalone app without a Rust world or surface. Quick Look
-reads a private copy and Exact removes it on close. The file can be under `app:/data/`,
-`app:/cache/` or `app:/tmp/`. On iOS the preview opens over the page or sheet.
+On iOS and macOS, use a standalone app without a Rust world or surface, and on iOS
+without a Canvas drawer. Quick Look reads a private copy and Exact removes it on close.
+The file can be under `app:/data/`, `app:/cache/` or `app:/tmp/`. On iOS the preview
+opens over the page or sheet.
 
 On macOS, `showFile` opens Quick Look. A second call changes the document and title in the
 same window. The arrow keys go to the control that had focus when the preview opened. If you
@@ -836,7 +844,7 @@ component App:
 
 ## Copy a picture
 
-To copy an image file on Android, Linux, Windows or the web, use
+To copy an image file on any of the six hosts, use
 [`writeImage`](PACKAGES.md#copy-a-picture-by-its-address).
 
 On iOS and macOS, `copyImage("#chart")` copies the same picture as

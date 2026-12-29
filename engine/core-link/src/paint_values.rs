@@ -477,7 +477,7 @@ pub(super) fn parse_keyframe_anim(
     exact_core_plan::parse_keyframe_animation(plan, id == StyleId::ExitAnimation, value)
 }
 
-pub(crate) fn render_anim_list(list: &super::super::paint::AnimList) -> String {
+pub(crate) fn render_anim_list(list: &super::super::paint::AnimList, lists: bool) -> String {
     use super::super::paint::AnimEasing;
     use std::fmt::Write as _;
     let fmt_easing = |e: &AnimEasing| match e {
@@ -490,7 +490,7 @@ pub(crate) fn render_anim_list(list: &super::super::paint::AnimList) -> String {
     for e in list.entries() {
         let _ = write!(
             out,
-            "exact_core_plan::paint::AnimEntry {{ name: alloc::borrow::Cow::Borrowed({:?}), duration_ms: {}, delay_ms: {}, iterations: {}, infinite: {}, paused: {}, direction: {}, fill_mode: {}, easing: {}, stops: Box::new([",
+            "exact_core_plan::paint::AnimEntry {{ name: alloc::borrow::Cow::Borrowed({:?}), duration_ms: {}, delay_ms: {}, iterations: {}, infinite: {}, paused: {}, direction: {}, fill_mode: {}, easing: {}, ",
             &*e.name,
             e.duration_ms,
             e.delay_ms,
@@ -501,6 +501,22 @@ pub(crate) fn render_anim_list(list: &super::super::paint::AnimList) -> String {
             e.fill_mode,
             fmt_easing(&e.easing),
         );
+        #[cfg(any(not(exact_core_product), exact_box_transforms))]
+        if lists {
+            let _ = write!(
+                out,
+                "transform_stops: {}, transforms: Box::new([",
+                e.transform_stops
+            );
+            for (rest, samples) in &e.transforms {
+                let _ = write!(
+                    out,
+                    "(alloc::borrow::Cow::Borrowed({rest:?}), Box::new({samples:?})),"
+                );
+            }
+            out.push_str("]),");
+        }
+        out.push_str("stops: Box::new([");
         for s in e.stops.iter() {
             let stop_easing = match &s.easing {
                 None => "None".to_owned(),
@@ -572,6 +588,22 @@ pub(super) fn parse(
             && exact_kernel_style::style::roles::role(&s).is_none()
     }) {
         return None;
+    }
+    if matches!(
+        f,
+        PaintField::Translate | PaintField::TranslatePercent | PaintField::TranslateZ
+    ) {
+        use exact_kernel_style::style::offset::Offset;
+        if let Some(offset) = v.as_str().and_then(Offset::read) {
+            // The slot of a computed value holds numbers, so it cannot take a calculation.
+            binding_closed_values_with::<GUARD_CALLS>(p, b, true, |_| Some(()))?;
+            let axes = offset.ok()?.axes;
+            return match f {
+                PaintField::Translate => super::math::offset(axes),
+                PaintField::TranslatePercent => Some(PaintOp::translate_percent([0; 2])),
+                _ => Some(PaintOp::translate_z(0)),
+            };
+        }
     }
     super::set_binding_style(&mut patch, b, v, p).ok()?;
     if let Some((unit, n)) = patch.relative.get(k) {

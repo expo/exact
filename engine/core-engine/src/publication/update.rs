@@ -236,6 +236,8 @@ impl<const SELECT: u32> Sites<SELECT> {
                     return Err("seeded: refused after the first rebuilt row".into());
                 }
             }
+            #[cfg(all(exact_native, exact_translate_math))]
+            self.settle_offsets(core, numbers, last, &mut fresh);
             let compared = last.tables.sides.diff_nodes(
                 &keys[..batch.len()],
                 self.stacking,

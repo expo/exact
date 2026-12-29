@@ -26,6 +26,8 @@ pub(crate) struct ContextKey {
     pub(crate) a11y_merged: bool,
     /// The `with style` rows around the call ([`crate::components_styles`]), 0 for none.
     pub(crate) style: u32,
+    /// The call is among the runs of a paragraph.
+    pub(crate) in_text: bool,
 }
 
 /// A helper can put the same call under a popover and an ordinary parent.
@@ -33,20 +35,21 @@ pub(crate) struct ContextKey {
 pub(crate) type SiteContexts = BTreeMap<(String, Span, bool), ContextKey>;
 
 impl ContextKey {
-    pub(crate) fn suffix(self) -> &'static str {
-        match (self.popover_child, self.a11y_merged) {
-            (false, false) => "",
-            (true, false) => "$pop",
-            (false, true) => "$a11y",
-            (true, true) => "$pop$a11y",
-        }
-    }
-
     pub(crate) fn def_name(self, base: &str) -> String {
-        match self.style {
-            0 => format!("{base}{}", self.suffix()),
-            style => format!("{base}{}$style{style}", self.suffix()),
+        let mut name = base.to_owned();
+        for (set, suffix) in [
+            (self.popover_child, "$pop"),
+            (self.a11y_merged, "$a11y"),
+            (self.in_text, "$text"),
+        ] {
+            if set {
+                name += suffix;
+            }
         }
+        if self.style != 0 {
+            name += &format!("$style{}", self.style);
+        }
+        name
     }
 }
 
@@ -697,7 +700,9 @@ impl<'a> Lowerer<'a> {
             }
             let outer_arm_owners = std::mem::take(&mut self.sharing.svg_arm_owners);
             let view = self.scene_view(&view);
-            self.nodes(&view, None, Some(def.arm), &scope, 0, None);
+            // A run lowers alike in a `text` and in a `p`.
+            let parent_tag = def.context.in_text.then_some("text");
+            self.nodes(&view, None, Some(def.arm), &scope, 0, parent_tag);
             self.sharing.svg_arm_owners = outer_arm_owners;
             self.swap_mappings(&mut tables);
             self.components.mappings.insert(def.id.0, tables);

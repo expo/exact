@@ -85,7 +85,7 @@ impl PreflightDiagnostic {
             file: file.into(),
             pointer: String::new(),
             name: Some(package.into()),
-            remedy: format!("`{target}` cannot place children in the `slot` of `{tag}`. Use a column around the view and its children on this target or build for iOS or macOS."),
+            remedy: format!("`{target}` cannot place children in the `slot` of `{tag}`. Use a column around the view and its children on this target or build for Android, iOS or macOS."),
             call: Some(Box::new((file.into(), span))),
             span: None,
         }
@@ -352,7 +352,10 @@ pub(crate) fn admits_source(package: &str, group: &str, name: &str) -> bool {
             && matches!(
                 (package, name),
                 (local::clipboard::PACKAGE_ID, local::clipboard::CHANGES)
-                    | (local::device::PACKAGE_ID, local::device::CHANGES)
+                    | (
+                        local::device::PACKAGE_ID,
+                        local::device::CHANGES | local::device::EXIT_REASONS
+                    )
                     | (local::bluetooth::PACKAGE_ID, _)
                     | (local::sensors::PACKAGE_ID, local::sensors::HINGE)
                     | (local::login_item::PACKAGE_ID, "loginItem")

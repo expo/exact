@@ -200,7 +200,7 @@ impl Loader<'_, '_> {
                 format!("Remove controls for {host}. Recording controls require a standalone iOS development build."),
             );
         }
-        if let Some(host) = target.filter(|host| !matches!(*host, "ios" | "android")) {
+        if let Some(host) = target.filter(|host| *host == "tvos") {
             if manifest.json["alternate_icons"]
                 .as_array()
                 .is_some_and(|sets| !sets.is_empty())
@@ -712,7 +712,7 @@ impl Loader<'_, '_> {
                 continue;
             };
             for host in crate::preflight::selected_targets(&manifest.json, target) {
-                if !matches!(host, "ios" | "macos") {
+                if !matches!(host, "android" | "ios" | "macos") {
                     self.declaration_diagnostics
                         .push(PreflightDiagnostic::unsupported_slot(
                             self.sources.path(span),

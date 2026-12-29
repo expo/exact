@@ -464,6 +464,18 @@ struct MacExportCommand {
     swift_sources!(swift; selected.run_room => [include_str!("../../../apple/fonts/RunRoom.swift")] else r#"struct RunRoom: Hashable {}
 @inline(__always) func readRoom(_: Snapshot, _: UInt32) -> RunRoom { RunRoom() }
 "#);
+    if selected.archive_plan.text_line_ink {
+        header.push_str(exact_apple_tool::build::text_language::LINE_INK);
+    }
+    swift_sources!(swift; selected.archive_plan.text_line_ink => [
+        include_str!("../../../apple/fonts/TextLineInk.swift")
+    ] else r#"struct TextLineInk: Hashable {
+  var changesWithAppearance: Bool { false }
+  init() {}
+  init(_: Snapshot, _: UInt32) {}
+  func mark(_: inout [NSAttributedString.Key: Any], dark: Bool) {}
+}
+"#);
     if selected.archive_plan.text_language {
         header.push_str(exact_apple_tool::build::text_language::HEADER);
     }
@@ -624,7 +636,7 @@ struct MacShare {
   @inline(__always) func apply(_: SessionView, _: UInt32, _: UInt32) {}
 }
 "#);
-    swift_sources!(swift; selected.fades || selected.press_look => [exact_scene::MOTION_SWIFT]);
+    swift_sources!(swift; selected.fades || selected.press_look => [if selected.archive_plan.box_transforms { exact_scene::LIST_MOTION_SWIFT } else { exact_scene::MOTION_SWIFT }]);
     swift_sources!(swift; selected.fades || selected.transform => [include_str!("../swift/ScaleFactors.swift")]);
     swift_sources!(swift; selected.press_look => [include_str!("../swift/PressLook.swift")] else r#"
 struct MacPress {
@@ -665,6 +677,10 @@ struct MacFades {
   @inline(__always) func apply(_ host: SessionView, _ snapshot: Snapshot, _ updates: [UInt32]) {}
 }
 "#);
+    swift_sources!(swift; selected.archive_plan.box_transforms => [
+        include_str!("../../../apple/transform/BoxList.swift"),
+        include_str!("../swift/BoxList.swift")
+    ]);
     swift_sources!(swift; selected.transform => [include_str!("../swift/Transform.swift")]
         else r#"
 extension Revision { var macTransformNodes: EmptyCollection<(UInt32, Bool)> { .init() } }
@@ -679,6 +695,11 @@ extension Revision { var macTransformNodes: EmptyCollection<(UInt32, Bool)> { .i
 "#);
     if selected.layout_transitions && selected.archive_plan.shared_labels {
         swift.push_str(include_str!("../../../apple/transform/SharedLabels.swift"));
+        if selected.archive_plan.images {
+            swift.push_str(include_str!(
+                "../../../apple/transform/SharedPictures.swift"
+            ));
+        }
     }
     swift_sources!(swift; selected.archive_plan.restart_session => [
         include_str!("../../../apple/restart/Route.swift"),
@@ -837,7 +858,8 @@ struct MacVideoSeek {{
   vid.axHidden = snapshot.isAccessibilityHidden(id)
 "#, ready, report, r#"  vid.configure(
     source: src, flags: row?.flags ?? 1, fit: row?.fit ?? 0, label: snapshot.name(id), paint: paint,
-    volume: row?.volume ?? 1, rate: row?.rate ?? 1, position: row?.position ?? -1)
+    volume: row?.volume ?? 1, rate: row?.rate ?? 1, position: row?.position ?? -1,
+    viewport: (snapshot.node(id)?.frame.size ?? .zero, SceneVideoView.displayScale(host.window)))
 "#, optional(selected.video_poster, r#"  let poster: ExactSceneImageSource? = snapshot.row(id, .imagesource)
   vid.showPoster(poster == nil ? "" : snapshot.sideText(id, .imagesource), kind: poster?.kind ?? 0,
     fit: row?.fit ?? 0, loader: macWindowImages(host).loader,
@@ -856,9 +878,21 @@ struct MacVideoSeek {{
 "#);
 
     swift_sources!(swift; selected.worlds => [&selected.world_selector]);
+    swift_sources!(swift; selected.surfaces && selected.surface_colours => [r#"
+extension SurfaceView {
+  override func viewDidChangeEffectiveAppearance() {
+    super.viewDidChangeEffectiveAppearance()
+    // A scheme command can follow the last scene of a turn. Read after the scope walk.
+    DispatchQueue.main.async { [weak self] in self?.turned() }
+  }
+}
+"#]);
     let surfaces = exact_apple_tool::build::surface_swift_hooks(
         "MacWorldView",
+        selected.shaders,
         selected.surface_events,
+        selected.surface_colours,
+        selected.scene_admission,
         "!retired && snapshot != nil",
         r#"
     flushPendingFocusOut()

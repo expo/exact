@@ -230,6 +230,8 @@ pub(crate) struct Prepared {
     /// Authored statuses of a publication without a route table, which would carry them.
     statuses: BTreeMap<String, u16>,
     files: BTreeMap<String, Vec<u8>>,
+    /// The encoded plan that `files` were emitted from.
+    plan: Vec<u8>,
     assets: assets::Cache,
     inputs_sha256: String,
     app_data_wasm_sha256: Option<String>,
@@ -456,6 +458,9 @@ fn prepare_inner(
                 app,
                 manifest,
                 census.test_hooks,
+                options.development,
+                census.check_only,
+                census.app_code.as_mut(),
                 resolve,
                 app_source_maps.as_mut(),
             )
@@ -467,9 +472,24 @@ fn prepare_inner(
             Some(app_data::Input::TypeScript(modules, module)) => {
                 // bundle_local_esm already checks against the generated local module interfaces.
                 if !module.local_imports {
-                    type_warning = app_data::types::check(app, authored, map, &modules)?;
+                    type_warning = app_data::types::check(app, authored, map, &modules, None)?;
                 }
                 inputs.extend(modules);
+                app_module = module;
+                None
+            }
+            Some(app_data::Input::AppCode {
+                ts_inputs,
+                ts_sources,
+                app_rs,
+                module,
+            }) => {
+                if !ts_inputs.is_empty() && !module.local_imports {
+                    type_warning =
+                        app_data::types::check(app, authored, map, &ts_inputs, Some(&ts_sources))?;
+                }
+                inputs.extend(ts_inputs);
+                inputs.insert(exact_library_build::FILE.into(), app_rs);
                 app_module = module;
                 None
             }
@@ -556,6 +576,9 @@ fn prepare_inner(
     plan.facts.templates = std::sync::Arc::new(collected.templates);
     if let Some(client) = &app_module.client {
         collected.head_sources.connect(&client.sockets);
+    }
+    if !app_module.fetch_origins.is_empty() {
+        collected.head_sources.connect(&app_module.fetch_origins);
     }
     if plan.has_pictures() {
         collected.head_sources.pictures();
@@ -700,7 +723,8 @@ fn prepare_inner(
         digest.update(b"exact-app-data-wasm\0");
         digest.update(wasm.as_bytes());
     }
-    digest.update(plan.encode());
+    let encoded_plan = plan.encode();
+    digest.update(&encoded_plan);
     let router_key = digest.clone().finalize().into();
     digest.update([u8::from(options.development)]);
     if census.session_selection {
@@ -1171,6 +1195,7 @@ fn prepare_inner(
             &document_files,
             &mut files,
             expr::dataset::has_custom_properties(&plan),
+            plan.facts.motion.links_wasm() || plan.facts.app_module.links_wasm(),
             plan.facts.modules.workers,
         )
         .map_err(|why| refusal(diagnostic::STATIC, why, "Restore SDUI publication"))?;
@@ -1310,7 +1335,7 @@ fn prepare_inner(
                 &files,
                 &import_map,
                 false,
-                false,
+                plan.facts.motion.links_wasm() || plan.facts.app_module.links_wasm(),
                 plan.facts.modules.workers,
                 &collected.head_sources,
             )
@@ -1347,6 +1372,7 @@ fn prepare_inner(
         warnings,
         layout_warnings: Vec::new(),
         files,
+        plan: encoded_plan,
         assets: collected.fingerprints,
         inputs_sha256: hash,
         receipt,

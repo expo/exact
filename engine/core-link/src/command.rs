@@ -96,6 +96,7 @@ const FLAGS: &[(&str, Predicate)] = &[
     ("--has-link-role", link::plan_uses_link_role),
     ("--has-list-placement", features::lists::places),
     ("--has-list-reveals", link::plan_uses_element_scroll),
+    ("--has-list-strip", features::lists::uses_strip),
     ("--has-live-options", |plan| {
         features::select_mounts(plan).next().is_some()
     }),
@@ -109,6 +110,7 @@ const FLAGS: &[(&str, Predicate)] = &[
         "--has-motion-transaction",
         features::uses_motion_transaction,
     ),
+    ("--has-native-slots", link::plan_uses_native_slots),
     ("--has-option-groups", |plan| {
         features::option_groups(plan).next().is_some()
     }),

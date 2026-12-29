@@ -836,6 +836,37 @@ fn compact_inline_sharing_and_compact_slot_preserve_semantics() {
 }
 
 #[test]
+fn a_resize_keeps_the_mount_memo_where_no_style_reads_the_viewport() {
+    let mut session = crate::CoreSession::new(72);
+    session.set_layout_driver(Some(Box::new(MockDriver::default())));
+    enable_insets(&mut session, [0; 4]);
+    session
+        .turn(|t| {
+            t.layout_node(
+                "",
+                None,
+                LayoutKind::Container,
+                Constraints::new(400 * 64, 800 * 64),
+                Default::default(),
+            )?;
+            let kept = |t: &crate::Turn<'_>| {
+                let styles = &t.session.layout.styles;
+                styles.iter().filter(|entry| entry.memo.is_some()).count()
+            };
+            assert_eq!(kept(t), 1);
+            t.set_font_viewport([400., 500.])?;
+            assert_eq!(kept(t), 1);
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(session.viewport(), None);
+
+    session.link_viewport(None, [400., 500.]);
+    session.turn(|t| t.set_font_viewport([400., 900.])).unwrap();
+    assert_eq!(session.viewport(), Some([400., 900.]));
+}
+
+#[test]
 fn mount_memo_tracks_insets_and_invalidates_on_env_change_and_rollback() {
     let mut session = crate::CoreSession::new(72);
     session.set_layout_driver(Some(Box::new(MockDriver::default())));

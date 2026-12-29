@@ -103,6 +103,7 @@ import UIKit
       tightening: tightens(row?.numeric ?? 0) ?? false)
     attributes.merge(textDecoration(row?.decoration ?? 0)) { _, new in new }
     attributes[.foregroundColor] = host.labelInk(ink)
+    markLineInk(&attributes, host, id)
     markLanguage(&attributes, snapshot, id)
     display(attributes)
   #else
@@ -127,3 +128,5 @@ import UIKit
 
 // An app with `lang` links the concrete overload.
 @inline(__always) private func markLanguage<T>(_: inout T, _: Snapshot, _: UInt32) {}
+
+@inline(__always) private func markLineInk<T, U>(_: inout T, _: U, _: UInt32) {}

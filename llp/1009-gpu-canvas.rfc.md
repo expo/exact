@@ -114,13 +114,15 @@ keeps the scrollback. Contract passes settings in and hears events.
   literal. The app resolves its own tokens, and the surface receives four 8-bit sRGB numbers. The plan
   keeps the token's name as the argument's text and marks the argument in `surface_colors`, a table
   that only such a plan has. The host resolves the text for the canvas's place, so the nearest
-  `color-scheme` and `setScheme` count, and a changed result is a changed argument. On Android the
+  `color-scheme` and `setScheme` count, and a changed result is a changed argument. On iOS and macOS the
+  surface view supplies its appearance and system colours when the session reads the arguments.
+  The host compares the resolved bytes before waking the drawer. On Android the
   engine's scene gives the scheme and the palette gives the roles. On the web each colour is a
   registered custom property in the style of the canvas. The browser resolves it, and its transition
   tells the page of a new value. `AccentColor` is the nearest `accent-color`, else the design's colour
   for it, else the system's. An Android box whose design sets `AccentColor` does not follow the nearest
   `accent-color` yet, so there the canvas can differ from it. A colour is no value of Contract, so it cannot travel through state as
-  text. A token that follows a mode or a dial is refused, as is every colour on another host.
+  text. A token that follows a mode or a dial is refused, as is every colour on Linux and Windows.
 - **Out:** `cx.send(text)` runs the action of `message=` for each text, in order. The queue holds 64
   messages and 64 KiB; a full one answers `Err(Full)`, since a frame thread that waited for the app
   would hold up its own drawing. `cx.publish(json)` keeps only the newest object, which
@@ -148,7 +150,10 @@ hiding clears. The web combines document visibility with viewport intersection. 
 combine window visibility with app suspension.
 
 A gesture that starts on the canvas is the surface's, also inside a page that scrolls.
-`touch-action` leaves a direction to the page: `pan-y` the scrolls up and down, `auto` all of them.
+`touch-action` leaves directions to the page. For example, `pan-y` leaves up and down to the page,
+and `auto` leaves all four. On macOS, a trackpad can start at rest. The first movement decides
+who receives the start, the rest of the scroll and its momentum. A wheel step decides for itself.
+Check `a_surface_hears_the_mouse_the_wheel_and_a_pinch`.
 
 On Android, a mounted canvas receives points through the same projection as a local tap.
 The topmost canvas under the mouse receives `Hover`. Moving onto another element or out of

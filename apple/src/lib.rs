@@ -75,10 +75,14 @@ pub use settings::store as root_settings;
 mod box_edges;
 #[cfg(exact_hover_look)]
 mod hover_look;
+#[cfg(exact_image_fade)]
+mod image_fade;
 #[cfg(exact_inset_clip)]
 mod inset_clip;
 #[cfg(all(exact_native, exact_keyboard_context))]
 mod keyboard_context;
+#[cfg(exact_text_line_ink)]
+mod line_ink;
 #[cfg(all(exact_native, exact_list_rotors))]
 mod list_rotors;
 #[cfg(exact_mac_meter)]
@@ -425,7 +429,13 @@ impl<E: Engine> SessionState<E> {
         })
     }
 
-    #[cfg(any(test, exact_mac_store, exact_live_queries, feature = "ibex-carrier"))]
+    #[cfg(any(
+        test,
+        exact_mac_store,
+        exact_live_queries,
+        exact_app_library,
+        feature = "ibex-carrier"
+    ))]
     fn ordinary_calls(&mut self) -> Result<Vec<Call<E::Capability>>, String>
     where
         E: Calls,
@@ -1233,6 +1243,39 @@ pub mod widget_values;
 #[cfg(exact_host_appkit)]
 pub use core_product::PAGE_LINKED;
 
+/// Returns the trackpad threshold, or a negative value for a gesture without a pinch.
+///
+/// # Safety
+/// The bytes must be readable for the duration of the call.
+#[cfg(all(
+    exact_host_appkit,
+    not(exact_core_no_std),
+    any(not(exact_core_product), exact_pinch)
+))]
+#[no_mangle]
+pub unsafe extern "C" fn exact_mac_pinch_threshold(bytes: *const u8, len: usize) -> f64 {
+    read(bytes, len)
+        .ok()
+        .and_then(exact_core_plan::presentation::pinch_threshold)
+        .unwrap_or(-1.)
+}
+
+/// Whether a gesture row in a pinch app also tracks the primary mouse button.
+///
+/// # Safety
+/// The bytes must be readable for the duration of the call.
+#[cfg(all(
+    exact_host_appkit,
+    not(exact_core_no_std),
+    any(not(exact_core_product), exact_pinch)
+))]
+#[no_mangle]
+pub unsafe extern "C" fn exact_mac_mouse_gesture(bytes: *const u8, len: usize) -> bool {
+    read(bytes, len).is_ok_and(|spec| {
+        exact_core_plan::presentation::appkit_clauses(spec) != (false, false, false)
+    })
+}
+
 /// # Safety
 /// The caller owns the live AppKit session exclusively for this turn.
 #[cfg(exact_host_appkit)]
@@ -1402,7 +1445,12 @@ pub mod gestures;
 pub mod ibex_carrier;
 #[cfg(exact_app_secrets)]
 pub mod kept_secrets;
-#[cfg(any(exact_mac_store, exact_live_queries, feature = "ibex-carrier"))]
+#[cfg(any(
+    exact_mac_store,
+    exact_live_queries,
+    exact_app_library,
+    feature = "ibex-carrier"
+))]
 pub mod mac_calls;
 #[cfg(any(test, feature = "share-handler"))]
 mod share_handler;
@@ -1410,7 +1458,10 @@ mod share_handler;
 pub mod tier2_text;
 #[cfg(exact_update_script)]
 pub mod update_script;
-#[cfg(all(feature = "ibex-carrier", any(exact_app_http, test)))]
+#[cfg(any(
+    all(feature = "ibex-carrier", any(exact_app_http, test)),
+    all(exact_app_library, exact_app_http)
+))]
 mod url_session;
 #[cfg(any(test, all(exact_live_queries, target_os = "watchos")))]
 mod watch_queries;

@@ -1,4 +1,8 @@
-plugins { id 'com.android.library' version '9.4.1' }
+plugins {
+    id 'com.android.library' version '9.4.1'
+    // SlottedCardTest compiles the card of fixtures/slots.
+    id 'org.jetbrains.kotlin.plugin.compose' version '2.2.21'
+}
 
 def repo = file('../../../..')
 // The fields of an app without `maxlength` end a composition by themselves. An app that reads and sets no
@@ -37,6 +41,10 @@ def host = tasks.register('hostSources', Sync) {
 // OpticalSizesTest needs a font with optical sizes where a build puts an app's own.
 def fonts = tasks.register('fonts', Sync) {
     from("$repo/uniform/text/fonts/InterVariable.ttf") { into 'app_assets' }
+    from("$repo/fonts/exeter") {
+        include 'Exeter-Regular.ttf', 'Exeter-Italic.ttf'
+        into 'app_assets'
+    }
     from('fonts')
     into layout.buildDirectory.dir('fonts')
 }
@@ -63,6 +71,7 @@ android {
         projectDir,
         "$repo/modules/schema/src/local/install/documents",
         "$repo/modules/schema/src/local/install/camera",
+        "$repo/android/hybrid/tests/fixtures/slots/modules/card/android",
     ]
     // CameraReviewTest supplies a lens that has a frame ready at once.
     sourceSets.test.kotlin.exclude '**/Capture.kt'
@@ -81,6 +90,9 @@ tasks.named('preBuild') { dependsOn host, fonts }
 
 dependencies {
     implementation 'com.google.android.material:material:1.14.0'
+    // The plugin wants the runtime of Compose in each part that it compiles.
+    compileOnly 'androidx.compose.runtime:runtime:1.9.0'
+    testImplementation 'androidx.compose.material3:material3:1.4.0'
     testImplementation 'junit:junit:4.13.2'
     testImplementation 'org.robolectric:robolectric:4.17'
 }

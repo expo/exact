@@ -554,3 +554,35 @@ fn a_full_queue_keeps_each_snap_change_before_its_scroll_end() {
         ]
     );
 }
+
+#[test]
+fn typing_ahead_of_a_slow_turn_leaves_room_for_the_press_after_it() {
+    let h = harness(16, true, Seed::None);
+    h.worker.post(Event::Back).unwrap();
+    h.entered.recv_timeout(HANG).unwrap();
+    let edit = |generation, text: String| Event::Shown {
+        revision: 4,
+        generation,
+        input: Box::new(Event::Text { node: 7, text }),
+    };
+    let press = Event::Press { node: 8 };
+    let mut expected = vec!["Back".to_string()];
+    for n in 1..=40 {
+        h.worker
+            .post_pointer_coalesced(edit(1, n.to_string()))
+            .unwrap();
+        if n < 8 || n == 40 {
+            expected.push(format!("{:?}", edit(1, n.to_string())));
+        }
+    }
+    h.worker.post_pointer_coalesced(press.clone()).unwrap();
+    expected.push(format!("{press:?}"));
+    for generation in [1, 2] {
+        let next = edit(generation, "after".into());
+        assert!(!h.worker.post_pointer_coalesced(next.clone()).unwrap().1);
+        expected.push(format!("{next:?}"));
+    }
+    h.release.send(()).unwrap();
+    barrier(&h.worker);
+    assert_eq!(h.log.try_iter().collect::<Vec<_>>(), expected);
+}

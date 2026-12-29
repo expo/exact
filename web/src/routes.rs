@@ -345,7 +345,7 @@ fn document_path(url: &str) -> String {
 }
 
 /// An address deeper than every route, for the document of the `notfound` route.
-fn unmatched_address(plan: &Plan) -> String {
+pub(crate) fn unmatched_address(plan: &Plan) -> String {
     let depth = |r: &RoutesRow| plan.str(r.pattern).split('/').count();
     let deepest = plan.routes.iter().map(depth).max().unwrap_or_default();
     "/__exact_notfound".repeat(deepest + 1)
@@ -1089,10 +1089,11 @@ pub(crate) fn session(plan: &Plan, options: Session) -> Result<String, String> {
     let native = ops.shorten || plan.facts.development || one_document(plan);
     let source = select_template(&source, "retry-receipt", native && after_history);
     let source = select_template(&source, "retry-stamp", after_history);
-    let split_field = adaptive && !blur.is_empty();
+    let editor = split::editor(plan);
     let shell = plan.facts.route_options.client_shell;
-    let autofocus = (shell || split_field) && has_prop(plan.view_bindings(), PropId::Autofocus);
-    let source = select_template(&source, "split-editor", split_field && autofocus);
+    let autofocus = editor || shell && has_prop(plan.view_bindings(), PropId::Autofocus);
+    let source = select_template(&source, "split-editor", editor);
+    let source = select_template(&source, "split-ime", split::composition(plan));
     let source = select_template(&source, "editor-only", !shell);
     let source = select_template(&source, "arrival-autofocus", autofocus);
     let source = select_template(&source, "field-blur", !blur.is_empty());
