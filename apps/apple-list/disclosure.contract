@@ -24,7 +24,7 @@ component App:
                   link "Birds" href=path("deck", "birds") aria-selected=(top(nav).url == path("deck", "birds")) testId="birds"
               section:
                 header:
-                  button "Recent" aria-expanded=recent press=toggleRecent testId="recent"
+                  button "Recent" direction="rtl" aria-expanded=recent press=toggleRecent testId="recent"
                 if recent:
                   link "Trees" href=path("deck", "trees") aria-selected=(top(nav).url == path("deck", "trees")) testId="trees"
         if e.name == "deck":

@@ -183,12 +183,12 @@ import UIKit
       }
       setSceneTraits(self, view, traits)
       syncExpanded(view, state)
-      syncSectionAccessory(view, snapshot, id, state)
       // Under a language read from the right, UIKit mirrors a control and a symbol that have no
       // direction.
       let mirrors = view is UIImageView || view is UIControl && !(view is UITextField)
       view.semanticContentAttribute =
         rtl ? .forceRightToLeft : mirrors ? .forceLeftToRight : .unspecified
+      syncSectionAccessory(view, snapshot, id, state)
       #if STATUS_ANNOUNCEMENTS
         if role == .status || role == .alert, view.accessibilityLabel?.isEmpty ?? true {
           view.accessibilityLabel = snapshot.text(id)

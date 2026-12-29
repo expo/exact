@@ -1357,6 +1357,9 @@ fn only_section_disclosures_link_the_list_accessory() {
     let section = format!("list listStyle=\"inset-grouped\":\n      section:\n        header:\n          {button}\n        if open:\n          text \"Birds\"");
     for (view, linked) in [(button, false), (section.as_str(), true)] {
         let bindings = host_without("").emit(&plan(view)).unwrap();
+        if linked {
+            assert!(crate::selection::uikit_native_hints(&plan(view), false));
+        }
         let path = crate::root().join("apple/panes/SectionDisclosure.swift");
         assert_eq!(bindings.required_sources.contains(&path), linked, "{view}");
     }

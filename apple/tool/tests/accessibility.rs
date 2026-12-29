@@ -1228,7 +1228,7 @@ fn sidebar_sections_keep_the_selected_deck() -> Result<()> {
     let product = build::build_app_core_from(
         Options {
             simulator: true,
-            development: false,
+            development: true,
             reference: false,
         },
         "sidebar-disclosure",
@@ -1238,6 +1238,13 @@ fn sidebar_sections_keep_the_selected_deck() -> Result<()> {
     let mut device = Simulator::pad(&format!("b-disclosure-{}", std::process::id()))?;
     let result = (|| -> Result<()> {
         inline_observer::install(&device.id, &product.bundle)?;
+        let report = device.launch_once(
+            &product,
+            "accessibility.json",
+            &["--accessibility-suite", "--sidebar-disclosure"],
+        )?;
+        eprintln!("{report}");
+        assert_eq!(report["failures"], serde_json::json!([]), "{report}");
         let observe = include_str!("accessibility/SidebarDisclosure.swift")
             .replace("BUNDLE_ID", &product.identifier);
         inline_observer::observe(&device.id, out.path(), &observe, "Sidebar")?;

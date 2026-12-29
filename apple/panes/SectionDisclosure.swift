@@ -30,10 +30,14 @@ import UIKit
 ) {
   guard state & (SceneState.expanded | SceneState.collapsed) != 0,
     let site: ExactSceneSite = snapshot.row(id, .site), site.grouped_edges & (1 << 12) != 0
-  else { return }
+  else {
+    clearSectionAccessory(view)
+    return
+  }
   let cell =
     view.subviews.first { $0 is SectionAccessory } as? SectionAccessory
     ?? SectionAccessory(frame: view.bounds)
+  cell.semanticContentAttribute = view.semanticContentAttribute
   cell.open = state & SceneState.expanded != 0
   if cell.superview == nil { view.addSubview(cell) }
 }

@@ -9,7 +9,7 @@ private final class SectionIndicator: NSButton {
 @MainActor func layoutSectionIndicator(_ view: NSView) {
   guard let arrow = view.subviews.first(where: { $0 is SectionIndicator }) else { return }
   let x =
-    view.userInterfaceLayoutDirection == .rightToLeft ? 0 : view.bounds.width - arrow.frame.width
+    arrow.userInterfaceLayoutDirection == .rightToLeft ? 0 : view.bounds.width - arrow.frame.width
   arrow.setFrameOrigin(NSPoint(x: x, y: (view.bounds.height - arrow.frame.height) / 2))
 }
 
@@ -18,10 +18,19 @@ private final class SectionIndicator: NSButton {
 ) {
   guard let expanded, let site: ExactSceneSite = snapshot.row(view.nodeId, .site),
     site.grouped_edges & (1 << 12) != 0
-  else { return }
+  else {
+    clearSectionIndicator(view)
+    return
+  }
   let indicator =
     view.subviews.first { $0 is SectionIndicator } as? SectionIndicator
     ?? SectionIndicator()
+  let rtl = (snapshot.node(view.nodeId)?.flags ?? 0) & SceneFlag.layoutRtl != 0
+  let direction: NSUserInterfaceLayoutDirection = rtl ? .rightToLeft : .leftToRight
+  if indicator.userInterfaceLayoutDirection != direction {
+    indicator.userInterfaceLayoutDirection = direction
+    view.needsLayout = true
+  }
   if indicator.superview == nil {
     indicator.title = ""
     indicator.setButtonType(.onOff)

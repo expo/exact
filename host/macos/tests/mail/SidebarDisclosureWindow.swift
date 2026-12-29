@@ -32,6 +32,10 @@ extension ExactMacAppDelegate {
         indicators[0].state == (expanded ? .on : .off), indicators[0].frame.width > 0
       else { fatalError("incorrect disclosure accessory \(name) \(indicators)") }
       let arrow = indicators[0]
+      let rtl = name == "recent"
+      guard (arrow.frame.midX < button.bounds.midX) == rtl,
+        arrow.userInterfaceLayoutDirection == (rtl ? .rightToLeft : .leftToRight)
+      else { fatalError("wrong edge for \(name) at \(arrow.frame)") }
       let point = arrow.convert(NSPoint(x: arrow.bounds.midX, y: arrow.bounds.midY), to: nil)
       host.updatePointerTarget(windowPoint: point)
       guard button.bounds.contains(arrow.frame), button.bounds.width > 150,
@@ -73,6 +77,11 @@ extension ExactMacAppDelegate {
           fatalError("lost selection after changing \(name)")
         }
       }
+    }
+    let heading = view("favorites") as! SceneControlView
+    syncSectionIndicator(heading, host.snapshot!, nil)
+    guard !heading.subviews.contains(where: { $0 is NSButton }) else {
+      fatalError("indicator survived removal of aria-expanded")
     }
   }
 }
