@@ -1,0 +1,16 @@
+check = "cargo.exe test --locked --release -p exact-windows --features clipboard-image --test image_copy -- --ignored"
+
+builds = "Run Windows Cargo from the Linux subsystem on the dedicated Windows desktop."
+exclusive = ["build-directory", "windows-desktop"]
+
+gate = false
+daily = true
+platform = "linux"
+paths = ["host/windows", "host/linux/src"]
+requires = [
+    'test "$EXACT_WINDOWS_DESKTOP" = 1',
+    "command -v cargo.exe",
+    "rustc.exe -vV | grep -q 'host: .*windows-msvc'",
+]
+
+reason = "Copy a bitmap on a private window station and check row order, channel order and clipboard contents after a failed copy."

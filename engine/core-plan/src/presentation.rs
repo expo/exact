@@ -256,6 +256,12 @@ pub fn planar_degrees(([x, y, z], angle): ([f32; 3], f32)) -> Option<f32> {
     (x == 0. && y == 0.).then_some(if z < 0. { -angle } else { angle })
 }
 
+/// The matrix of a `transform` list.
+#[cfg(not(exact_core_product))]
+pub fn list_matrix(text: &str) -> Option<[f32; 6]> {
+    exact_motion::transform::TransformList::parse(text).map(|list| list.matrix())
+}
+
 /// Sorted by property after applying the last declaration for each property.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CssList(pub Cow<'static, [(u32, TransitionTiming)]>);
@@ -953,7 +959,8 @@ pub fn resolve_for(plan: &Plan, parse: Option<StyleLink>, host: AdmissionHost) -
                 row.style(plan, &b, parse);
                 if ANDROID && canvas && b.is_style(StyleId::TouchAction) {
                     if let Some(open) = b.direct_text(plan).and_then(open_pans) {
-                        row.touch = pan_policy(open);
+                        // Bit 5 tells `pinch-zoom` from `none` for a `scroll` that zooms.
+                        row.touch = pan_policy(open) | u32::from(open == 0) << 5;
                     }
                 }
                 if canvas && b.is_style(StyleId::Transition) {
@@ -1244,7 +1251,8 @@ const ANDROID: bool = cfg!(any(not(exact_core_product), exact_android_canvas));
 
 /// The directions in which the page may scroll from an element with this `touch-action`: 1 for
 /// left, 2 for right, 4 for up and 8 for down. They name the way the page goes, so `pan-right` is
-/// a finger that moves left. None when the value names no direction. `pinch-zoom` narrows nothing.
+/// a finger that moves left. `pinch-zoom` alone leaves none. None when the value has no `pan-` word
+/// or `pinch-zoom`.
 pub fn open_pans(touch_action: &str) -> Option<u32> {
     let mut open = 0;
     for word in touch_action.split(' ') {
@@ -1258,7 +1266,7 @@ pub fn open_pans(touch_action: &str) -> Option<u32> {
             _ => 0,
         };
     }
-    (open != 0).then_some(open)
+    (open != 0 || touch_action == "pinch-zoom").then_some(open)
 }
 
 /// The bits of [`Presentation::touch`] for a set of [`open_pans`]. Bit 0 closes right, and bit 1

@@ -563,16 +563,24 @@ impl<'a> Lowerer<'a> {
                 tables.resources.push(root_resources[i as usize]);
             }
             let mut scope = scope;
-            // A copy of a child in this body reads the child's device facts by the root's names.
-            if hoists {
+            // Bind page states supplied to nested calls and device facts of copied children.
+            if hoists || !self.file.components[0].provides.is_empty() {
                 let mut names = BTreeSet::new();
                 view_reads(&c.view, true, &mut names, &mut Vec::new());
                 crate::components_frames::extra_framed_reads(c, true, &mut names);
-                for name in names.into_iter().filter(|name| is_hoisted(name)) {
-                    if let Some((Ref::Resource(i), ty)) = self.sharing.root_scope.lookup(name) {
-                        let bound = Ref::Resource(tables.resources.len() as u32);
-                        scope.push(vec![(name.to_owned(), bound, ty.clone())]);
-                        tables.resources.push(root_resources[i as usize]);
+                for name in names {
+                    if let Some(state) = name.strip_prefix(crate::components_inputs::PAGE_STATE) {
+                        if let Some((Ref::Slot(i), ty)) = self.sharing.root_scope.lookup(state) {
+                            let bound = Ref::Slot(tables.slots.len() as u32);
+                            scope.push(vec![(name.to_owned(), bound, ty.clone())]);
+                            tables.slots.push(root_slots[i as usize]);
+                        }
+                    } else if is_hoisted(name) {
+                        if let Some((Ref::Resource(i), ty)) = self.sharing.root_scope.lookup(name) {
+                            let bound = Ref::Resource(tables.resources.len() as u32);
+                            scope.push(vec![(name.to_owned(), bound, ty.clone())]);
+                            tables.resources.push(root_resources[i as usize]);
+                        }
                     }
                 }
             }

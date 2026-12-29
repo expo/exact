@@ -482,6 +482,29 @@ fn seeded_player_bridge_must_match_the_handlers_of_a_player() {
 }
 
 #[test]
+fn seeded_the_layer_bridge_must_match_a_plan_that_finds_points_and_opens_a_dialog() {
+    let dex = ["exact.android.LayerNative".to_owned()].into();
+    let symbol = "00000100 T Java_exact_android_LayerNative_show";
+    let find = r#"at = elementsFromPoint(5, 5).join(" ")"#;
+    let ask = "      dialog id=\"ask\" aria-label=\"Ask\":\n        text \"Ask\"\n";
+    for (step, dialog, required) in [
+        (find, "", false),
+        (r#"at = "none""#, ask, false),
+        (find, ask, true),
+    ] {
+        let plan = contract::compile(&format!(
+            "component App:\n  state at = \"\"\n  action find:\n    {step}\n  view:\n    column:\n      button \"Find\" press=find\n{dialog}"
+        ))
+        .unwrap();
+        let empty = Default::default();
+        assert_eq!(verify(&plan, false, &empty, "").is_ok(), !required);
+        assert_eq!(verify(&plan, false, &dex, symbol).is_ok(), required);
+        assert!(verify(&plan, false, &dex, "").is_err());
+        assert!(verify(&plan, false, &empty, symbol).is_err());
+    }
+}
+
+#[test]
 fn seeded_viewport_bridges_match_their_fields() {
     for (class, fields) in [
         ("MotionNative", &["prefersReducedMotion: bool"][..]),

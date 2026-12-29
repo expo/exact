@@ -842,6 +842,36 @@ fn only_motion_with_an_action_links_completion_even_without_fields() {
 }
 
 #[test]
+fn quick_look_selects_its_own_drain_without_a_share_sheet() {
+    let plan = contract::compile(include_str!(
+        "../../../../contract/corpus/show-file.contract"
+    ))
+    .unwrap();
+    exact_core_link::admit_ios(&plan, false).unwrap();
+    let commands = select(&plan, false, false, false).unwrap();
+    let mut archive = crate::build::CoreArchivePlan::default();
+    commands.configure_archive(&mut archive);
+    assert!(archive.uikit.show_file);
+    let mut sources = Vec::new();
+    emit(
+        None,
+        commands,
+        &mut sources,
+        &mut String::new(),
+        &mut String::new(),
+    );
+    assert_sources(
+        &sources,
+        &[
+            "FieldCommands.swift",
+            "ShareCopies.swift",
+            "ShownFile.swift",
+            "ShowFile.swift",
+        ],
+    );
+}
+
+#[test]
 fn only_a_canvas_capture_links_the_png_writer() {
     for save in [false, true] {
         let command = if save {

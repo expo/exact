@@ -1,5 +1,5 @@
 //! The state of its own visit that a route's request reads (LLP 1212 D2).
-use crate::{control_emission::optional, expr::Scope, plan::Plan, resource::sources};
+use crate::{control_emission::optional, expr::Scope, plan::Plan};
 use exact_plan::{ArmsId, Code, Opcode, RegionKind};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -22,7 +22,7 @@ pub(crate) fn runtime(plan: &Plan, kept: bool, ordinary: bool) -> Result<String,
             .binary_search(&id)
             .map_err(|_| "a route's request reads state that its page does not hold")?;
         let slot = &plan.slots[id as usize];
-        let value = if sources::delayed(plan, slot) {
+        let value = if plan.delayed_slot(id as usize) {
             reads.push(slot.init);
             let value = lower(plan, slot.init, slot.owner)?;
             crate::list_maximum::admit(plan, slot.ty, value, plan.str(slot.name))
