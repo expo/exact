@@ -1331,7 +1331,7 @@ Arguments:
 Global flags: --json, --strict, --help.
 Side effects: writes-files, spawns, network.
 Progress: none. Cancellation: instant.
-Refusals: cli.argument-malformed, cli.host-unsupported, check.finding, build.module-error, session.refused, and the parser's.
+Refusals: check.finding, build.module-error, session.refused, and the parser's.
 `exact explain <id>` explains a refusal.
 ```
 

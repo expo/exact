@@ -1384,7 +1384,8 @@ fn swift_module_test_refuses_receipts_and_lists_its_host_refusal() {
     assert!(finding.message.contains("module inspect"));
     assert!(!finding.fixes.is_empty());
     let ops = exact_cli::run(&["ops".into(), "module".into()], app.path());
-    let refusals = ops.result["operations"][0]["refusals"].as_array().unwrap();
+    let refusals = ops.result["refusals"].as_array().unwrap();
+    assert!(refusals.iter().any(|id| id == &finding.id));
     if !cfg!(target_os = "macos") {
         let unsupported = exact_cli::run(&args[..3], app.path());
         let finding = &unsupported.findings[0];

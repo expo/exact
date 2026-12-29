@@ -2912,7 +2912,7 @@ args = [
 side_effects = ["writes-files", "spawns", "network"]
 progress = "none"
 cancellation = "instant"
-refusals = ["cli.argument-malformed", "cli.host-unsupported", "check.finding", "build.module-error", "session.refused"]
+refusals = ["check.finding", "build.module-error", "session.refused"]
 output = '''
 {"type":"object","additionalProperties":false,"required":["files"],"properties":{"package":{"type":"string"},"target":{"type":"string"},"link":{"type":"array","items":{"type":"string"}},"surface":{"type":"object"},"tests":{"type":"integer","minimum":1},"linked_capabilities":{"type":"array","items":{"type":"string"}},"files":{"type":"array","items":{"type":"string"}}}}
 '''
