@@ -17,7 +17,7 @@ component App:
   action row:
     rowed = rowed + 1
   action begin:
-    draft = begun ? "- [ ] Send the notes to everyone who came to the meeting\n- [X] Book **the** [rooms](who:1)\ncontinuation\n- [x] Milk\n- Bread\n* אורז\n> Tea\n> שלום" : "[Sam](who:1)"
+    draft = begun ? "- [ ] Send the notes to everyone who came to the meeting\n- [X] Book **the** [rooms](who:1)\ncontinuation\n> - [x] Milk\n- Bread\n* אורז\n> Tea\n> שלום\n>> text\n> > text" : "[Sam](who:1)"
     begun = true
     edits = 0
   action edit(value: string):

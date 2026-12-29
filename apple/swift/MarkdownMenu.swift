@@ -51,7 +51,7 @@ final class MarkdownTextArea: MarkdownTextAreaBase, MarkdownTaskEditor, NSTextCo
   private var markers: [MarkdownMarker] = []
   private var tasks: [MarkdownTask] = []
   private var taskSyntax = IndexSet()
-  private var prefixes: [Int: Int] = [:]
+  private var prefixes: [Int: NSRange] = [:]
   private weak var backing: NSTextContentStorageDelegate?
   private(set) var reading = false
   private var stylesMarkdown: Bool { face != nil }
@@ -216,7 +216,8 @@ final class MarkdownTextArea: MarkdownTextAreaBase, MarkdownTaskEditor, NSTextCo
         var end = 0
         text.getLineStart(nil, end: nil, contentsEnd: &end, for: NSRange(location: word, length: 0))
         let label = MarkdownTask.title(text, word, end, taskSyntax)
-        return MarkdownTask(prefix: prefix, label: label, checked: task.checked)
+        return MarkdownTask(
+          prefix: prefix, label: label, checked: task.checked, quoteLength: task.quoteLength)
       })
   }
 
@@ -342,7 +343,9 @@ final class MarkdownTextArea: MarkdownTextAreaBase, MarkdownTaskEditor, NSTextCo
     guard tasks != found else { return setNeedsLayout() }
     tasks = found
     prefixes = Dictionary(
-      uniqueKeysWithValues: found.map { ($0.prefix.location, $0.prefix.length) })
+      uniqueKeysWithValues: found.map {
+        ($0.prefix.location, NSRange(location: $0.quoteLength, length: $0.boxRange.length))
+      })
     if !composing { installParagraphs(tasksChanged: true) }
     setNeedsLayout()
   }
@@ -369,13 +372,14 @@ final class MarkdownTextArea: MarkdownTextAreaBase, MarkdownTaskEditor, NSTextCo
     -> NSTextParagraph?
   {
     let prior = backing?.textContentStorage?(content, textParagraphWith: range)
-    guard let length = prefixes[range.location], length <= range.length else { return prior }
+    guard let marker = prefixes[range.location], NSMaxRange(marker) <= range.length else {
+      return prior
+    }
     let text = prior?.attributedString ?? textStorage.attributedSubstring(from: range)
     let shown = NSMutableAttributedString(attributedString: text)
-    let marker = NSRange(location: 0, length: length)
     let base = shown.attribute(.paragraphStyle, at: 0, effectiveRange: nil) as? NSParagraphStyle
     let style = (base ?? .default).mutableCopy() as! NSMutableParagraphStyle
-    style.fitTask(shown.attributedSubstring(from: marker))
+    style.fitTask(shown.attributedSubstring(from: NSRange(0..<NSMaxRange(marker))))
     shown.addAttribute(.paragraphStyle, value: style, range: NSRange(0..<shown.length))
     shown.addAttribute(.foregroundColor, value: UIColor.clear, range: marker)
     return NSTextParagraph(attributedString: shown)
@@ -459,7 +463,9 @@ final class MarkdownTextArea: MarkdownTextAreaBase, MarkdownTaskEditor, NSTextCo
       delegate = host
       if let index = tasks.firstIndex(where: { NSLocationInRange(range.location, $0.prefix) }) {
         let task = tasks[index]
-        tasks[index] = MarkdownTask(prefix: task.prefix, label: task.label, checked: value != " ")
+        tasks[index] = MarkdownTask(
+          prefix: task.prefix, label: task.label, checked: value != " ",
+          quoteLength: task.quoteLength)
         setNeedsLayout()
       }
     } else {

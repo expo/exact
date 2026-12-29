@@ -82,6 +82,7 @@ func macEditsMarkdown(_ editor: NSTextView?) -> Bool {
           source.utf8.elementsEqual(area.string.utf8)
         {
           current.paint(style)
+          area.needsLayout = true
         } else {
           current.refresh()
         }
@@ -278,11 +279,20 @@ private final class MacTaskBox: NSButton {
 
   required init?(coder: NSCoder) { nil }
 
+  private func checkColor(_ tint: NSColor) -> NSColor {
+    guard let space = CGColorSpace(name: CGColorSpace.linearSRGB),
+      let linear = NSColorSpace(cgColorSpace: space), let rgb = tint.usingColorSpace(linear)
+    else { return .white }
+    let luminance =
+      0.2126 * rgb.redComponent + 0.7152 * rgb.greenComponent + 0.0722 * rgb.blueComponent
+    return luminance > 0.179 ? .black : .white
+  }
+
   // AppKit always paints a switch with the system accent.
   override func draw(_ dirtyRect: NSRect) {
     guard state == .on, let tint = contentTintColor,
       let image = NSImage(systemSymbolName: "checkmark.square.fill", accessibilityDescription: nil)?
-        .withSymbolConfiguration(.init(paletteColors: [tint]))
+        .withSymbolConfiguration(.init(paletteColors: [checkColor(tint), tint]))
     else { return super.draw(dirtyRect) }
     let size = min(18, bounds.width, bounds.height)
     let rect = NSRect(

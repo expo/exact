@@ -68,7 +68,12 @@ struct MarkdownStyle: Sendable {
       var start = pair[0]
       while start > 0 && text.character(at: start - 1) == 0x20 { start -= 1 }
       guard start == 0 || text.character(at: start - 1) == 0x0A else { continue }
-      markers.append(MarkdownMarker(range: NSRange(location: pair[0], length: 1), quote: true))
+      for offset in pair[0]..<pair[1] {
+        let unit = text.character(at: offset)
+        if unit == 0x20 || unit == 0x09 { continue }
+        guard unit == 0x3E else { break }
+        markers.append(MarkdownMarker(range: NSRange(location: offset, length: 1), quote: true))
+      }
     }
     self.markers = markers
     self.rules = replaced.compactMap { row in
@@ -186,7 +191,7 @@ struct MarkdownStyle: Sendable {
       for task in tasks {
         // Keep the same room when the caret reveals other syntax in this line.
         storage.addAttributes(
-          [.font: font, .foregroundColor: MarkdownColor.clear], range: task.prefix)
+          [.font: font, .foregroundColor: MarkdownColor.clear], range: task.boxRange)
       }
     }
     // Measure the rendered marker, including spacing and any hidden syntax.
@@ -239,6 +244,19 @@ struct MarkdownMarker: Sendable, Equatable {
   #if canImport(UIKit)
     override func point(inside point: CGPoint, with event: UIEvent?) -> Bool { false }
   #else
+    private var ink = NSColor.clear { didSet { refreshInk() } }
+
+    override func viewDidChangeEffectiveAppearance() {
+      super.viewDidChangeEffectiveAppearance()
+      refreshInk()
+    }
+
+    private func refreshInk() {
+      effectiveAppearance.performAsCurrentDrawingAppearance {
+        layer?.backgroundColor = ink.cgColor
+      }
+    }
+
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
   #endif
 
@@ -257,7 +275,7 @@ struct MarkdownMarker: Sendable, Equatable {
       #else
         mark.wantsLayer = true
         guard let layer = mark.layer else { continue }
-        layer.backgroundColor = (marker.quote ? NSColor.secondaryLabelColor : color).cgColor
+        mark.ink = marker.quote ? .secondaryLabelColor : color
       #endif
       layer.cornerRadius = frame.width / 2
       if mark.superview == nil { area.addSubview(mark) }

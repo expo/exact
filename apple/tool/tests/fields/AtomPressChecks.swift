@@ -189,19 +189,35 @@ extension AtomPressChecks {
     let marks = area.subviews.filter { $0 is MarkdownMarkerView }
     let dots = marks.filter { $0.frame.height == $0.frame.width && !$0.frame.isEmpty }
     let bars = marks.filter { $0.frame.height > $0.frame.width }
-    check(dots.count == 2 && bars.count == 2, "missing bullets or bars")
+    check(dots.count == 2 && bars.count == 7, "missing bullets or bars")
     if dots.count == 2 {
       check(
         dots[0].frame.midX < area.bounds.midX && dots[1].frame.midX > area.bounds.midX,
         "bullet direction")
     }
-    if bars.count == 2 {
+    if bars.count == 7 {
       check(
-        bars[0].frame.midX < area.bounds.midX && bars[1].frame.midX > area.bounds.midX,
+        bars[1].frame.midX < area.bounds.midX && bars[2].frame.midX > area.bounds.midX,
         "quote direction")
+      check(
+        bars[0].frame.maxX <= boxes()[2].frame.minX
+          && bars[0].frame.intersects(boxes()[2].frame.insetBy(dx: -30, dy: 0)),
+        "quoted task overlaps its bar")
+      for i in [3, 5] {
+        check(
+          bars[i].frame.maxX < bars[i + 1].frame.minX
+            && bars[i].frame.midY == bars[i + 1].frame.midY, "nested quote")
+      }
     }
+    for mark in marks {
+      let point = CGPoint(x: mark.frame.midX, y: mark.frame.midY)
+      area.setContentOffset(CGPoint(x: 0, y: point.y - area.bounds.height / 2), animated: false)
+      let target = area.hitTest(point, with: nil)
+      check(target != nil && target !== mark && !(target is UIButton), "mark intercepted press")
+    }
+    area.setContentOffset(.zero, animated: false)
     let original =
-      "- [ ] Send the notes to everyone who came to the meeting\n- [X] Book **the** [rooms](who:1)\ncontinuation\n- [x] Milk\n- Bread\n* אורז\n> Tea\n> שלום"
+      "- [ ] Send the notes to everyone who came to the meeting\n- [X] Book **the** [rooms](who:1)\ncontinuation\n> - [x] Milk\n- Bread\n* אורז\n> Tea\n> שלום\n>> text\n> > text"
     let checked = original.replacingOccurrences(of: "[ ]", with: "[x]")
     let range = (original as NSString).range(of: "Book")
     area.selectedRange = range
@@ -297,9 +313,28 @@ extension AtomPressChecks {
           self.check(area.text == off, "Undo changed a read-only task")
           area.isEditable = true
           area.becomeFirstResponder()
-          self.compose(area)
+          self.revealMarks(area)
         }
       }
+    }
+  }
+
+  private func revealMarks(_ area: UITextView) {
+    let text = area.text as NSString
+    let bullet = text.range(of: "- Bread").location
+    let quote = text.range(of: "> Tea").location
+    area.selectedRange = NSRange(bullet..<(quote + 2))
+    func revealed() -> Bool {
+      area.layoutIfNeeded()
+      return area.subviews.filter { $0 is MarkdownMarkerView }.count < 9
+        && [bullet, quote].allSatisfy { offset in
+          (area.textStorage.attribute(.foregroundColor, at: offset, effectiveRange: nil) as? UIColor)?
+            .cgColor.alpha ?? 0 > 0
+        }
+    }
+    wait(revealed) {
+      self.check(revealed(), "selected marks stayed hidden")
+      self.compose(area)
     }
   }
 
