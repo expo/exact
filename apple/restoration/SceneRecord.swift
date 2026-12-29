@@ -2,11 +2,6 @@ import UIKit
 
 @inline(__always) func supportsWindowRestoration(_: ScreenController) -> Bool { true }
 
-/// The `start_url` of app.json, unless it is the root (LLP 1212.003 D2).
-func freshWindowLocation(_: ScreenController) -> String {
-  Bundle.main.object(forInfoDictionaryKey: "ExactStartLocation") as? String ?? "exact3:///"
-}
-
 @MainActor enum SceneRecord {
   static func export(_ view: SessionView, target: String? = nil) -> NSUserActivity? {
     guard let session = view.session else { return nil }

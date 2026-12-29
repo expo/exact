@@ -81,8 +81,9 @@ What to know:
   Back in the same tab. On Android they return when the system recreates the
   activity. In an app with Exact's sign-in they return when the same account
   signs in again. On iOS and iPadOS, a standalone app without Exact's sign-in
-  gets the values back when the system restores that scene. A launch link
-  takes precedence. On Linux and macOS the values last until the window closes.
+  or a `collection` gets the values back when the system restores that scene.
+  A launch link takes precedence. With sign-in or a collection on iOS and
+  iPadOS, and on Linux and macOS, the values last until the window closes.
   Windows refuses `restore`. A fresh window starts with the declared
   values. See [the size limits](../../../../docs/site/pages/data.md#keep-a-value-with-its-window).
 - **Closing.** Closing a window ends its session. `main` holds the app: under

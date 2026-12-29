@@ -776,6 +776,7 @@ fn build_at(
             app_download,
             app_socket: own.config.app_socket,
             account_view: account,
+            local_collection: origin.is_some() && !account,
             account_windows: origin.as_ref().is_some_and(|o| o.account_windows),
             ..hooks
         };
@@ -1187,7 +1188,6 @@ fn build_at(
         hooks.icon_items = exact_apple_stamp::plist::ios_info_keys(&manifest.json)?
             .keys()
             .any(|key| key.starts_with("UIApplicationShortcutItems"));
-        hooks.local_collection = origin.is_some() && !account;
         hooks.prepare_background(
             &identifier,
             &manifest,
