@@ -4077,15 +4077,12 @@ type WordReply = { id: string, spelling: string, reading: string? }
 type LeftResult = { items: WordReply[] }
 ```
 
-Put the initializer alongside the provider. Swift checks each property
-access, so renaming `spelling` in the library breaks the build here.
+In the Swift provider, declare that the package row supplies the fields
+of the reply. On iOS and macOS, naming `WordReply.Fields` selects a
+generated protocol and an initializer that copies each property by name.
 
 ```swift
-extension WordReply {
-  init(_ row: Lexicon.WordSummary) {
-    self.init(id: row.id, spelling: row.spelling, reading: row.reading)
-  }
-}
+extension Lexicon.WordSummary: WordReply.Fields {}
 
 func page(_ rows: [Lexicon.WordSummary]) -> LeftResult {
   let items = rows.map(WordReply.init)
@@ -4093,10 +4090,35 @@ func page(_ rows: [Lexicon.WordSummary]) -> LeftResult {
 }
 ```
 
-This skips the intermediate JSON conversion. The generated encoder sends
-`null` for an absent reading and leaves private columns in the library.
-For an `Int64` ID declared as `id: int`, it rejects values outside
-±9,007,199,254,740,991.
+Swift checks every name and type, even if you add a nullable field to
+the reply. The initializer reads only the declared fields and skips the
+intermediate JSON conversion. Private columns stay in the library.
+The generated encoder sends `null` for a `nil` reading. For an `Int64` ID
+declared as `id: int`, the encoder rejects values outside ±9,007,199,254,740,991.
+
+If the row calls the spelling `headword`, supply the missing property in
+the same extension. For a nested record or enum, return the generated
+type. For example, suppose the reply also declares `detail: Detail`
+and `status: Status`, with these types.
+
+```text
+type Detail = { meaning: string }
+enum Status = "active" | "archived"
+```
+
+If the row stores a definition and an archive flag, use this extension
+instead. The computed properties must be public because the package row
+and the protocol are public.
+
+```swift
+extension Lexicon.WordSummary: WordReply.Fields {
+  public var spelling: String { headword }
+  public var detail: Detail { Detail(meaning: definition) }
+  public var status: Status { archived ? .archived : .active }
+}
+```
+
+You can still use the labeled initializer for a custom conversion.
 
 If a package schema adds an **omittable** `tag`, the same call to
 `LeftResult(items: items)` rebuilds with `tag` set to `nil`. The initializer

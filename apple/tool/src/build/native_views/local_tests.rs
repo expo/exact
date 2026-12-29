@@ -199,6 +199,63 @@ fn ios_encodes_every_field_of_records_with_options() {
 }
 
 #[test]
+fn swift_record_protocols_follow_the_provider_sources_on_each_host() {
+    let app = tempfile::tempdir().unwrap();
+    let root = app.path();
+    let dir = root.join("modules/words");
+    for host in ["apple", "ios", "macos"] {
+        fs::create_dir_all(dir.join(host)).unwrap();
+    }
+    fs::write(
+        root.join("app.json"),
+        r#"{"app":{"id":"dev.exact.words"},"packages":["local/words"]}"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.join("module.contract"),
+        "type Fields = { default: string }
+type Page = { words: Fields[] }
+module:
+  view word-list:
+    prop page: Page
+",
+    )
+    .unwrap();
+    let mut plan = contract::compile("component App:\n  view:\n    text \"Hello\"\n").unwrap();
+    let id = "local/words";
+    plan.add_view(&local::view_tag(id, "word-list"), (id, id), false, &[], "");
+    let shared = dir.join("apple/Provider.swift");
+    fs::write(
+        &shared,
+        r#"// Fields.Fields
+let example = "Page.Fields"
+extension Row: OtherFields.Fields, Page.FieldsExtra {}
+"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.join("ios/Row.swift"),
+        "extension Row: `Fields` /* row */ .Fields {}",
+    )
+    .unwrap();
+    let bindings = |target| {
+        resolve(&plan, root, target)
+            .unwrap()
+            .providers
+            .remove(0)
+            .bindings
+    };
+    assert!(!bindings(Target::Macos).contains("protocol Fields"));
+    let ios = bindings(Target::Ios);
+    assert_eq!(ios.matches("public protocol Fields").count(), 1);
+    assert!(ios.contains("var `default`: String { get }"));
+    fs::write(shared, "extension Batch: Page.Fields {}").unwrap();
+    let mac = bindings(Target::Macos);
+    assert!(mac.contains("typealias _ExactFields = Fields"));
+    assert!(mac.contains("var words: [_ExactFields] { get }"));
+}
+
+#[test]
 fn selects_a_live_provider_and_emits_an_ordered_subscription() {
     let app = tempfile::tempdir().unwrap();
     let root = app.path();

@@ -476,6 +476,23 @@ pub(super) fn declares_controller(text: &str) -> bool {
     false
 }
 
+pub(super) fn record_protocols(text: &str, records: &mut std::collections::BTreeSet<String>) {
+    if !text.contains("Fields") {
+        return;
+    }
+    let code = swift_code(text);
+    let boundary = |c: char| !c.is_alphanumeric() && c != '_';
+    for (dot, _) in code.match_indices('.') {
+        let member = code[dot + 1..].trim_start().trim_start_matches('`');
+        if member.split(boundary).next() == Some("Fields") {
+            let owner = code[..dot].trim_end().trim_end_matches('`');
+            if let Some(name) = owner.rsplit(boundary).next() {
+                records.insert(name.to_owned());
+            }
+        }
+    }
+}
+
 /// An error in the generated calls comes from a method that the module's class lacks. Move it to
 /// that class, with the declaration that the calls need.
 pub(super) fn at_class(error: String, provider: &super::local::Provider) -> String {
