@@ -1167,7 +1167,7 @@ On a file input, `accept=".zip"` or `accept="application/zip"` filters that pick
 
 On the web, Linux, iOS and macOS, `accept` also takes a string expression. For example, `accept=kinds` reads the current value of `kinds` each time the picker opens. The host ignores an entry it cannot read and names it in the development log. A list that only joins literals, such as `accept=("." + "zip")`, counts as a literal on every host.
 
-On iOS and macOS a computed list links the document picker. If a branch can return the literal `image/*` or `video/*`, as in `accept=(mode == "photo" ? "image/*" : ".csv, text/csv")`, it also links the system photo picker for that choice. A literal list alone keeps only the document picker.
+On iOS and macOS a computed list links the document picker. If a branch written directly in `accept` returns the literal `image/*` or `video/*`, as in `accept=(mode == "photo" ? "image/*" : ".csv, text/csv")`, it also links the system photo picker for that choice. A literal list or a reference such as `accept=kinds` uses only the document picker, even when `kinds` evaluates to `"image/*"`.
 
 On the web, Linux, iOS and macOS, `input type="file" webkitdirectory=true change=picked` lets a person choose a folder. The action receives every matching file at any depth, sorted by path in UTF-16 code unit order, so `Z.jpg` comes before `a.jpg`. In each `Picked`, `name` is the file name and `relativePath` starts with the chosen folder, as in `"photos/2026/a.jpg"`. For an ordinary file `relativePath` is empty.
 
