@@ -73,7 +73,7 @@ extension FlippedDocumentView {
     switch selector {
     case #selector(selectAll(_:)): return selects
     case #selector(NSText.delete(_:)): return deletes
-    default: return super.responds(to: selector)
+    default: return offersListEdit(selector) ?? super.responds(to: selector)
     }
   }
 

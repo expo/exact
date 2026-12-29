@@ -35,9 +35,6 @@ struct ChoicesProvider<Choices: WidgetChoices>: AppIntentTimelineProvider {
   }
 
   func timeline(for choices: Choices, in context: Context) async -> Timeline<WidgetEntry> {
-    var entries = WidgetProvider(kind: kind).saved(context)
-    let selection = WidgetSelection(choices.choices)
-    for index in entries.indices { entries[index].choices = selection }
-    return Timeline(entries: entries, policy: .never)
+    WidgetProvider(kind: kind).timeline(context, choices: WidgetSelection(choices.choices))
   }
 }

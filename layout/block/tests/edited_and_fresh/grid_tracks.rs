@@ -1332,3 +1332,49 @@ fn a_row_is_as_tall_as_it_was_when_the_column_of_a_percentage_margin_moves() {
     };
     assert_fresh(page, &[edit(50., 12.), edit(150., 10.)]);
 }
+
+/// Whether a grid at its maximum height in a column sizes its rows for that height depends on its
+/// own height, though its `flex-basis` takes the place of it.
+#[test]
+fn an_edit_gives_a_grid_at_its_maximum_in_a_column_a_height() {
+    let half = LengthValue::Percent(0.5);
+    let limited = |height, most| {
+        let mut s = style(Display::Grid);
+        (s.size[1], s.max_size[1], s.flex_basis) = (height, px(most), half);
+        s
+    };
+    let mut clips = style(Display::Block);
+    clips.overflow = [Overflow::Hidden; 2];
+    let part = |height| sized(LengthValue::Auto, px(height));
+    let heights = [LengthValue::Auto, half, px(15.), px(120.)];
+    for first in heights {
+        for then in heights {
+            let items = vec![
+                node(clips.clone(), vec![node(part(40.), vec![])]),
+                node(part(10.), vec![]),
+            ];
+            let page = node(column(), vec![node(limited(first, 20.), items)]);
+            let edit = Edit::Style(1, limited(then, 20.));
+            let back = Edit::Style(1, limited(first, 20.));
+            let space = in_width(320);
+            let edited = turns(&space, &page, &[edit.clone()], Lay::Edited).0;
+            for (boxes, height) in edited.iter().zip([first, then]) {
+                let clipped = if matches!(height, LengthValue::Px(_)) {
+                    10
+                } else {
+                    40
+                };
+                assert_eq!(boxes[2].2.height, units(clipped));
+            }
+            for between in [
+                Edit::Style(1, limited(then, 200.)),
+                Edit::Style(3, part(5.)),
+                Edit::Style(3, part(30.)),
+                Edit::Style(4, part(15.)),
+            ] {
+                assert_fresh(page.clone(), &[edit.clone(), between.clone(), back.clone()]);
+                assert_fresh(page.clone(), &[between, edit.clone()]);
+            }
+        }
+    }
+}
