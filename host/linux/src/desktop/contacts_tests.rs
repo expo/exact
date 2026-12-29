@@ -833,6 +833,8 @@ fn seeded_a_dialog_and_a_fixed_child_tell_of_a_press_in_a_real_window() {
     in_window(name, contract::compile(LIFTED).unwrap(), use_lifted());
 }
 
+const DATE: f32 = 240.;
+
 const CONTROLS: &str = r#"component App:
   state log = ""
   action say(what: string):
@@ -848,6 +850,10 @@ const CONTROLS: &str = r#"component App:
           option "Large" value="l"
         input value="Field" aria-label="Field" position="fixed" left=250 top=320 width=100 height=30
         textarea value="Area" aria-label="Area" position="fixed" left=250 top=360 width=100 height=60
+        input type="checkbox" role="switch" aria-label="Loud" position="fixed" left=20 top=200 width=60 height=30
+        input type="date" value="2028-02-01" aria-label="Date" position="fixed" left=20 top=240 width=150 height=40
+        box position="fixed" left=20 top=300 width=100 height=30 pointer-events="none":
+          text "Ignored"
       text `Log ${log}.`
 "#;
 
@@ -866,6 +872,7 @@ async fn use_fixed_controls() {
     let area = first::<gtk4::TextView>(root);
     let presses = [
         (first::<gtk4::CheckButton>(root), "1"),
+        (first::<gtk4::Switch>(root), "1"),
         (first::<gtk4::Scale>(root), "1"),
         (first::<gtk4::DropDown>(root), "1"),
         (field.clone(), "1"),
@@ -878,6 +885,15 @@ async fn use_fixed_controls() {
         hand.click_in(button, &control.unwrap(), 0.5).await;
         hand.key("Escape").await;
     }
+    // The frame around the text of a `textarea` is a part of the field.
+    let frame = first::<gtk4::TextView>(root).and_then(|w| w.parent());
+    hand.click_in("1", &frame.unwrap(), 0.).await;
+    // A date opens its calendar only for a release over it.
+    at(&hand, DATE, [60., 20.], &["mousedown", "1"]).await;
+    at(&hand, 0., [300., 20.], &["mouseup", "1"]).await;
+    // Nor does the box hear a press that its fixed child ignores.
+    hand.click("1", "Ignored").await;
+    hand.click("3", "Ignored").await;
     // The log would show the press of a control before this one.
     hand.click("1", "Outer").await;
     logs(&hand, "down; ").await;

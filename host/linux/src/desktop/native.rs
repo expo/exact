@@ -1029,8 +1029,12 @@ impl Native {
             if c.meta.tab_index == Some(0) {
                 group.set_focusable(!c.hidden);
             }
-            // What such an element holds can still tell it of the pointer.
-            let ignored = c.meta.pointer_ignored && layers::hears_pointer(&c.meta);
+            // What such an element holds can still tell it, or the element around a fixed box, of
+            // the pointer.
+            let hears = layers::hears_pointer(&c.meta);
+            #[cfg(feature = "context-menus")]
+            let hears = hears || c.around.is_some();
+            let ignored = c.meta.pointer_ignored && hears;
             group.imp().passive.set(c.passive || ignored);
             group.imp().single.set(false);
             // Fixed clips by default, including a child's shadow and focus ring.

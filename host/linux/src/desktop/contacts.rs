@@ -147,8 +147,10 @@ impl Listener {
             .downcast_ref::<gdk::TouchEvent>()
             .is_some_and(|touch| !touch.is_emulating_pointer());
         // A fixed box can itself be a control, which keeps its press as one inside an element does.
-        let control =
-            self.owner.is_some() && (widget.has_css_class(FIELD) || gesture::is_control(widget));
+        let control = self.owner.is_some()
+            && (widget.has_css_class(FIELD)
+                || gesture::is_control(widget)
+                || native::editor(widget).is_some());
         let hit = gesture::gesture_target(widget, event).filter(|hit| {
             !control && !inside(widget, hit).any(|w| w.has_css_class(FIELD) || hears(&w, PRESSES))
         });
