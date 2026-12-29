@@ -1,9 +1,13 @@
 //! `app.rs` beside `app.contract`, as one library (LLP 1279 D1, D2). A development build opens it
 //! as the app starts, so an edit compiles no host. A release links it.
 use super::*;
+pub use exact_library_build::{file, sends, sources};
+use exact_library_build::{grants, run, write_entry, CargoBuild};
 use std::{process::Command, result::Result};
 
-const FILE: &str = "app.rs";
+#[cfg(test)]
+use exact_library_build::FILE;
+
 /// Its place in a development app.
 pub const BUNDLED: &str = "Contents/Frameworks/AppCode.dylib";
 
@@ -39,39 +43,6 @@ func installAppCode(_ worker: UnsafeMutableRawPointer) -> Bool {
 pub const NONE: &str =
     "@inline(__always) func installAppCode(_: UnsafeMutableRawPointer) -> Bool { true }\n";
 
-/// The file of the app's compiled code, if it has one.
-pub fn file(app: &Path) -> Option<PathBuf> {
-    let file = app.join(FILE);
-    file.is_file().then_some(file)
-}
-
-/// The sources that `exact_app::export!` in `app.rs` names. The others are `app.ts`'s.
-pub fn sources(app: &Path) -> Result<Vec<String>, String> {
-    let_or_return!(Some(file) = file(app) => Ok(Vec::new()));
-    let text = fs::read_to_string(&file).map_err(|e| format!("{}: {e}", file.display()))?;
-    let names = text
-        .split_once("\nexact_app::export!(")
-        .and_then(|(_, rest)| rest.split_once(':')?.1.split_once(");"))
-        .ok_or("app.rs names its sources in one line that starts with exact_app::export!, such as exact_app::export!(Notes: notes, addNote);")?;
-    let names = names.0.split(',').map(str::trim);
-    Ok(names.filter(|n| !n.is_empty()).map(str::to_owned).collect())
-}
-
-/// Whether the code can send a request, so that the host links a sender.
-pub fn sends(manifest: &serde_json::Value) -> bool {
-    grants(manifest)
-        .lines()
-        .any(|line| line.starts_with("net.fetch "))
-}
-
-fn grants(manifest: &serde_json::Value) -> String {
-    let lines = manifest["grants"].as_array().into_iter().flatten();
-    lines
-        .filter_map(|line| line.as_str())
-        .collect::<Vec<_>>()
-        .join("\n")
-}
-
 pub struct Build<'a> {
     pub app: &'a Path,
     pub manifest: &'a serde_json::Value,
@@ -91,7 +62,7 @@ impl Build<'_> {
         fs::create_dir_all(folder).map_err(|e| format!("{}: {e}", folder.display()))?;
         let mut link = self.clang();
         link.args(["-dynamiclib", "-O1"])
-            .arg(self.entry()?)
+            .arg(write_entry(&self.work, &grants(self.manifest))?)
             .arg(archive)
             .args([
                 "-Wl,-dead_strip",
@@ -107,7 +78,9 @@ impl Build<'_> {
         let archive = self.cargo(true)?;
         let entry = self.work.join("entry.o");
         let mut compile = self.clang();
-        compile.args(["-c", "-Os"]).arg(self.entry()?);
+        compile
+            .args(["-c", "-Os"])
+            .arg(write_entry(&self.work, &grants(self.manifest))?);
         compile.arg("-o").arg(&entry);
         run(compile, "compile the entry of app.rs")?;
         let object = self.work.join("AppCode.o");
@@ -126,73 +99,17 @@ impl Build<'_> {
     }
 
     fn cargo(&self, release: bool) -> Result<PathBuf, String> {
-        let package = self.work.join("package");
-        fs::create_dir_all(&package).map_err(|e| e.to_string())?;
-        let path = |path: &Path| toml::Value::try_from(path).map_err(|e| e.to_string());
-        let manifest = format!(
-            "[package]\nname = \"exact-app-code\"\nversion = \"0.0.0\"\nedition = \"2021\"\npublish = false\n\n\
-             [lib]\npath = {}\ncrate-type = [\"staticlib\"]\n\n\
-             [dependencies]\nexact-app = {{ path = {} }}\n\n\
-             [profile.dev]\ndebug = \"line-tables-only\"\n\n\
-             [profile.release]\nopt-level = 3\nlto = true\ncodegen-units = 1\n\n[workspace]\n",
-            path(&self.app.join(FILE))?,
-            path(&root().join("app-library/sdk"))?,
-        );
-        let file = package.join("Cargo.toml");
-        write_changed(&file, &manifest)?;
-        let target = self.work.join("cargo");
-        let mut cargo = Command::new("cargo");
-        // The checkout names the compiler.
-        cargo
-            .current_dir(root())
-            .args(["build", "--offline", "--quiet", "--target", self.target])
-            .args(release.then_some("--release"))
-            .arg("--manifest-path")
-            .arg(&file)
-            .arg("--target-dir")
-            .arg(&target)
-            .env("MACOSX_DEPLOYMENT_TARGET", self.minimum);
-        run(cargo, "compile app.rs")?;
-        let profile = if release { "release" } else { "debug" };
-        Ok(target
-            .join(self.target)
-            .join(profile)
-            .join("libexact_app_code.a"))
+        CargoBuild {
+            app: self.app,
+            root: &root(),
+            work: &self.work,
+            target: self.target,
+            release,
+        }
+        .build(|cargo| {
+            cargo.env("MACOSX_DEPLOYMENT_TARGET", self.minimum);
+        })
     }
-
-    /// Names the libraries of this app and its grants, which are fixed when the app is built.
-    fn entry(&self) -> Result<PathBuf, String> {
-        let grants = grants(self.manifest);
-        let bytes: String = grants.bytes().map(|byte| format!("{byte},")).collect();
-        let text = format!(
-            "#include <stddef.h>\n#include <stdint.h>\n\
-             typedef const void *(*library)(const void *);\nconst void *exact_library_app(const void *);\n\
-             static const library entries[] = {{exact_library_app}};\n\
-             static const uint8_t grants[] = {{{bytes}0}};\n\
-             static const struct {{ const library *entries; size_t count; const uint8_t *grants; size_t length; }}\n\
-             libraries = {{entries, 1, grants, {}}};\n\
-             const void *exact_app_libraries(void) {{ return &libraries; }}\n",
-            grants.len()
-        );
-        let file = self.work.join("entry.c");
-        write_changed(&file, &text)?;
-        Ok(file)
-    }
-}
-
-fn write_changed(file: &Path, text: &str) -> Result<(), String> {
-    if fs::read(file).ok().as_deref() == Some(text.as_bytes()) {
-        return Ok(());
-    }
-    fs::write(file, text).map_err(|e| format!("{}: {e}", file.display()))
-}
-
-fn run(mut command: Command, what: &str) -> Result<(), String> {
-    let out = command.output().map_err(|e| format!("{what}: {e}"))?;
-    if out.status.success() {
-        return Ok(());
-    }
-    Err(format!("{what}:\n{}", String::from_utf8_lossy(&out.stderr)))
 }
 
 #[cfg(test)]

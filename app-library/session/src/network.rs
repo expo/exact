@@ -1,21 +1,24 @@
 //! Requests of the app's libraries, with the grants, redirects and address checks of `exact:http`.
-use crate::url_session::Sender;
-use exact_js_ibex::capsec_carriers::{CarrierError, ExactHttpCarrier, HttpCalls};
+use exact_js_ibex::capsec_carriers::{CarrierError, ExactHttpCarrier, HttpCalls, HttpTransport};
 use exact_js_ibex::CapSecSession;
 use exact_library_carrier::{Replies, Reply, Request, Services, Table, Token};
 use std::{
     collections::{BTreeMap, VecDeque},
-    sync::{Arc, Mutex, OnceLock},
+    sync::{Arc, Mutex, Weak},
 };
 
 /// The checks block their thread until the reply is complete. A request above this number waits.
 const AT_ONCE: usize = 16;
 
+/// Builds a host's HTTP transport bound to one cancellable request handle.
+pub type MakeTransport =
+    dyn Fn(Weak<HttpCalls<()>>) -> Result<Arc<dyn HttpTransport>, String> + Send + Sync;
+
 pub struct Network(Arc<Shared>);
 
 struct Shared {
     session: CapSecSession,
-    sender: Arc<OnceLock<Sender<()>>>,
+    transport: Arc<MakeTransport>,
     replies: Replies,
     state: Mutex<State>,
 }
@@ -31,7 +34,7 @@ struct State {
 impl Network {
     pub fn new(
         grants: &str,
-        sender: Arc<OnceLock<Sender<()>>>,
+        transport: Arc<MakeTransport>,
     ) -> Result<impl FnOnce(Replies) -> Self, String> {
         let fetch: Vec<_> = grants
             .lines()
@@ -46,7 +49,7 @@ impl Network {
         Ok(move |replies| {
             Self(Arc::new(Shared {
                 session,
-                sender,
+                transport,
                 replies,
                 state: Mutex::default(),
             }))
@@ -104,12 +107,8 @@ impl Shared {
         }
     }
 
-    fn fetch(&self, call: &std::sync::Weak<HttpCalls<()>>, request: Request) -> Reply {
-        let sender = self
-            .sender
-            .get()
-            .ok_or("the host installed no HTTP sender")?;
-        let sender = Arc::new(sender.owned_by(call.clone()));
+    fn fetch(&self, call: &Weak<HttpCalls<()>>, request: Request) -> Reply {
+        let sender = (self.transport)(call.clone())?;
         let body = request
             .body
             .map_or_else(Vec::new, |body| body.bytes().to_vec());

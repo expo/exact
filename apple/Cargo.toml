@@ -93,11 +93,12 @@ exact-js-ibex = { path = "../js/ibex", features = ["reply-files"] }
 [target.'cfg(any(exact_app_secrets, exact_update_script))'.dependencies]
 exact-js-ibex = { path = "../js/ibex" }
 
-# The libraries of an app use the request checks of the script carrier (LLP 1279.000 D4).
-[target.'cfg(exact_app_library)'.dependencies]
-exact-grants = { path = "../grants" }
-exact-js-ibex = { path = "../js/ibex" }
-exact-library-carrier = { path = "../app-library/carrier" }
+# The libraries of an app use the shared session carrier (LLP 1279.000 D4).
+[target.'cfg(all(exact_app_library, not(exact_app_http)))'.dependencies]
+exact-library-session = { path = "../app-library/session" }
+
+[target.'cfg(all(exact_app_library, exact_app_http))'.dependencies]
+exact-library-session = { path = "../app-library/session", features = ["http"] }
 
 # Only an app whose bytecode keeps a secret links the Keychain store (LLP 1172.009.000 P9).
 [target.'cfg(exact_app_secrets)'.dependencies]
