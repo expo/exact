@@ -1341,3 +1341,7 @@ fn android_inspection_lists_what_the_apk_records() {
         assert!(listed.iter().eq(entries), "{source}: {listed:?}");
     }
 }
+
+#[cfg(target_os = "macos")]
+#[path = "module/swift.rs"]
+mod swift;

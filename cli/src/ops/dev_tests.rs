@@ -695,3 +695,91 @@ fn only_inexpensive_mac_scans_use_the_terminal_tick() {
     );
     assert_eq!(poll_interval(false, Duration::ZERO).as_millis(), 300);
 }
+
+#[test]
+fn data_dir_refuses_a_file_and_a_launch_that_cannot_use_it() {
+    let app = tempfile::tempdir().unwrap();
+    fs::write(app.path().join("app.contract"), SAMPLE_APP).unwrap();
+    for (args, expected) in [
+        ("macos --data-dir app.contract", "app.contract"),
+        ("macos --data-dir missing", "missing"),
+        ("macos --once --data-dir .", "--once"),
+        ("web --data-dir .", "macos"),
+    ] {
+        let argv = format!("dev {args}");
+        let argv = argv
+            .split_whitespace()
+            .map(str::to_owned)
+            .collect::<Vec<_>>();
+        let out = crate::run(&argv, app.path());
+        assert_eq!(out.findings[0].id, "dev.refused");
+        let why = &out.findings[0].message;
+        assert!(
+            why.contains("--data-dir") && why.contains(expected),
+            "{why}"
+        );
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "builds and opens two generations of a Mac app with its own provider"]
+fn data_dir_reopens_the_copy_after_relaunch() {
+    let app = tempfile::tempdir().unwrap();
+    let root = app.path();
+    let write = |name: &str, text: &str| fs::write(root.join(name), text).unwrap();
+    fs::create_dir_all(root.join("modules/meter/macos")).unwrap();
+    write(
+        "app.json",
+        r#"{"app":{"name":"Meter","id":"org.example.meter"},"packages":["local/meter"]}"#,
+    );
+    write(
+        "app.contract",
+        r#"use read from "local/meter"
+component App:
+  resource value = read() as shape string
+  view:
+    text value
+"#,
+    );
+    write(
+        "modules/meter/module.contract",
+        "module:\n  read read() -> string\n",
+    );
+    write(
+        "modules/meter/macos/Meter.swift",
+        r#"import ExactAppModules
+import struct ExactModules.CallContext
+import Foundation
+
+final class MeterModule: ExactModule {
+  func read(context: CallContext, args: LocalMeter_ReadArgs) async throws -> String {
+    let folder = self.context.developmentDataDirectory ?? URL(fileURLWithPath: "INSTALLED")
+    let file = folder.appendingPathComponent("version")
+    let previous = try String(contentsOf: file, encoding: .utf8)
+    try (previous + "+").write(to: file, atomically: true, encoding: .utf8)
+    return previous
+  }
+}
+"#
+        .replace("INSTALLED", root.to_str().unwrap())
+        .as_str(),
+    );
+    write("version", "1");
+    fs::create_dir(root.join("data copy")).unwrap();
+    write("data copy/version", "1");
+    let mut inputs = InputWatch::new(root);
+    for expected in ["1+", "1++"] {
+        let mut mac = MacosRunner::new(root.to_owned());
+        mac.data_dir = Some(root.join("data copy"));
+        mac.launch(&mut inputs).unwrap();
+        let start = Instant::now();
+        while fs::read_to_string(root.join("data copy/version")).unwrap() != expected {
+            assert_eq!(fs::read_to_string(root.join("version")).unwrap(), "1");
+            assert!(mac.child.as_mut().unwrap().try_wait().unwrap().is_none());
+            assert!(start.elapsed() < Duration::from_secs(30), "{expected}");
+            thread::sleep(Duration::from_millis(50));
+        }
+    }
+    assert_eq!(fs::read_to_string(root.join("version")).unwrap(), "1");
+}

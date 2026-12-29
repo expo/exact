@@ -918,6 +918,26 @@ impl Packages {
         Ok(())
     }
 
+    /// A test can import only a Swift provider the app would link.
+    pub fn swift_adapter(&self, package: &str) -> Result<&str, String> {
+        let provider = self
+            .providers
+            .iter()
+            .find(|p| p.package == package)
+            .ok_or_else(|| format!("{package} is not selected. Use it in the Mac app first."))?;
+        if provider.library.is_some()
+            || !self
+                .operations
+                .iter()
+                .any(|op| op.module == provider.module)
+        {
+            return Err(format!(
+                "Choose a Swift module with calls. {package} has no Swift call adapter."
+            ));
+        }
+        Ok(&provider.module)
+    }
+
     pub fn selected(&self) -> bool {
         !self.providers.is_empty() || !self.legacy.is_empty()
     }
@@ -1316,7 +1336,7 @@ impl Packages {
         let mut args = Vec::new();
         // Embedded release SDK modules link statically into one executable; app-owned
         // provider archives keep reflection metadata so Mirror sees their stored fields.
-        let (mode, mut flags, sdk_product, sdk_flags) = match development {
+        let (mode, mut flags, sdk_product, mut sdk_flags) = match development {
             Some(help) => {
                 let flags = development_flags(ctx.sdk_name, ctx.cache, help);
                 (
@@ -1408,6 +1428,9 @@ impl Packages {
             }
             if self.installed_abi || !self.callbacks.is_empty() {
                 runtime.push(sdk.join("ExactAuthentication.swift"));
+            }
+            if mac && !mac_release {
+                sdk_flags.extend(strings(&["-D", "EXACT_MAC_DEVELOPMENT"]));
             }
             ctx.compile("ExactAppModules", &runtime, &[], sdk_product, &sdk_flags)?;
             args.extend(strings(&["-L", &ctx.out.display().to_string()]));

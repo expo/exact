@@ -59,6 +59,20 @@ pub fn run(request: &Request) -> Outcome {
             None,
         )]);
     }
+    let data_dir = match request.string("data-dir") {
+        None => None,
+        Some(_) if host != Some("macos") || request.flag("once") => {
+            return Outcome::refused(vec![refused(
+                "Use --data-dir with exact dev macos without --once so the app opens.",
+                None,
+            )]);
+        }
+        Some("") => return Outcome::refused(vec![refused("Give --data-dir a folder.", None)]),
+        Some(path) => match checked_directory(&app.join(path)) {
+            Ok(folder) => Some(folder),
+            Err(reason) => return Outcome::refused(vec![refused(reason, None)]),
+        },
+    };
     if host == Some("linux") {
         return super::linux::dev(request);
     }
@@ -147,6 +161,7 @@ pub fn run(request: &Request) -> Outcome {
 
     let mut macos = MacosRunner::new(app.clone());
     macos.preview = preview.map(str::to_owned);
+    macos.data_dir = data_dir;
     if let (Some("web"), Some(s)) = (host, server.as_ref()) {
         open_browser(s.url());
     }
@@ -783,7 +798,28 @@ impl Drop for IosRunner {
     }
 }
 
+pub(super) const DATA_DIR: &str = "EXACT_MAC_DEVELOPMENT_DATA";
+
+fn checked_directory(path: &Path) -> Result<PathBuf, String> {
+    let check = || -> io::Result<PathBuf> {
+        let folder = path.canonicalize()?;
+        if folder.to_str().is_none() {
+            return Err(io::Error::other("the path must be UTF-8"));
+        }
+        fs::read_dir(&folder)?;
+        tempfile::tempfile_in(&folder)?.write_all(&[0])?;
+        Ok(folder)
+    };
+    check().map_err(|e| {
+        format!(
+            "--data-dir {}: {e}. Choose an existing folder you can read and write.",
+            path.display()
+        )
+    })
+}
+
 struct MacosRunner {
+    data_dir: Option<PathBuf>,
     preview: Option<String>,
     app: PathBuf,
     cache_dir: PathBuf,
@@ -818,6 +854,7 @@ impl MacosRunner {
             app,
             cache_dir,
             preview: None,
+            data_dir: None,
             generation: 0,
             current_bundle: None,
             running: None,
@@ -857,6 +894,11 @@ impl MacosRunner {
             eprintln!("exact dev (macOS): nothing in the app changed, so it keeps running");
             return Ok(());
         }
+        let folder = self
+            .data_dir
+            .as_deref()
+            .map(checked_directory)
+            .transpose()?;
         // macOS checks a program that it has not run yet for half a second. After an edit to
         // app.rs alone, the same program starts again beside the new library.
         if let (Some(running), Some(new)) = (&self.running, &built) {
@@ -872,7 +914,12 @@ impl MacosRunner {
                 product.bundle = bundle;
             }
         }
-        let child = match Command::new(&product.executable)
+        let mut launch = Command::new(&product.executable);
+        launch.env_remove(DATA_DIR);
+        if let Some(folder) = folder {
+            launch.env(DATA_DIR, folder);
+        }
+        let child = match launch
             .stdout(Stdio::null())
             .stderr(Stdio::inherit())
             .spawn()

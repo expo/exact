@@ -53,7 +53,7 @@ Verbs:
   test             Run Contract tests in fresh sessions.
   verify           Check hostless app facts and print a receipt.
   update           Move the app's toolchain pin to the qualified release.
-  dev              Preview the app with live reload and platform shortcuts.
+  dev              Reload the app on save.
   fmt              Format a Contract source file without changing literal spelling.
   lsp              Serve Contract editors over standard input and output.
   check            Check Contract and hosts or emit editor grammars.
@@ -1189,29 +1189,30 @@ Its result, when it passes:
 ### `dev`
 
 ```text
-exact dev: Preview the app with live reload and platform shortcuts.
+exact dev: Reload the app on save.
 
-Usage: exact dev [host] [--port <integer>] [--preview <string>] [--sim <string>] [--pick] [--no-interactive] [--once] [--agent-input] [--lan]
+Usage: exact dev [host] [--port <integer>] [--data-dir <string>] [--preview <string>] [--sim <string>] [--pick] [--no-interactive] [--once] [--agent-input] [--lan]
 
-Reload on save. Keys open web (w), iOS (i), the Simulator picker (Shift+I)
-or macOS (m). Press r to rebuild, l for logs or q to quit. Web uses loopback.
-While ios runs, show, inspect, style, requests, lookup and wait read that app.
-Press a to let press, type, scroll and back act in it.
-On Mac, w starts the server. Linux and Windows restart on valid edits with
-separate development data.
+Keys open web on loopback (w), iOS (i), the Simulator picker (Shift+I)
+or macOS (m). On Mac, w starts the server.
+Press r to rebuild, l for logs or q to quit.
+On iOS, show, inspect, style, requests, lookup and wait read the app.
+Press a to allow press, type, scroll and back.
+Linux and Windows restart on valid edits with separate data.
 
 Hosts: web, ios, macos, linux, windows; optional (with none, serves the app interactively).
 Target: none.
 Arguments:
-  --port <integer>  optional. HTTP port (0 for ephemeral, default scans 8765–8864).
-  --preview <string>  optional. Open a named Contract preview using the Mac window’s settings.
-  --sim <string>  optional. iOS Simulator UDID, exact name, or unambiguous iOS substring.
+  --port <integer>  optional. HTTP port (default 8765–8864, 0 for any).
+  --data-dir <string>  optional. Existing folder for Mac Swift providers.
+  --preview <string>  optional. Open a named Contract preview in the Mac window.
+  --sim <string>  optional. Simulator UDID, exact name or unique iOS substring.
 Flags:
-  --pick            Choose an iOS Simulator before launch.
-  --no-interactive  Disable TTY single-key controls and interactive pickers.
-  --once            Build for the selected host (default web) and exit without launching.
-  --agent-input     Start ios with agent input on, as key a does.
-  --lan             Share the web preview on a trusted private IPv4 network.
+  --pick            Pick an iOS Simulator.
+  --no-interactive  Disable keys and pickers.
+  --once            Build without launching (default web).
+  --agent-input     Enable iOS agent input (a).
+  --lan             Share web on a trusted IPv4 LAN.
 Global flags: --json, --strict, --help.
 Side effects: writes-files, network, spawns, device.
 Progress: events. Cancellation: instant.
@@ -1306,6 +1307,7 @@ exact module: Manage modules.
 Usage: exact module <action> <name> [--receipt <string>] [--app <string>]
 
 `new NAME` adds modules/NAME and updates app.json.
+`test NAME` runs Swift tests in modules/NAME/tests on Mac.
 `install NAME`
 Apple camera, contacts, live-text, reminders, scanner, speech, window-resize
 iOS reading-editor, scenes
@@ -1322,15 +1324,15 @@ Apple/web gamepad, reading-text
 `inspect HOST` lists members and grants.
 
 Hosts: none; it takes no host.
-Target: <action>, required. Use new, install or inspect.
+Target: <action>, required. new, install, test or inspect.
 Arguments:
   <name>  required. Name or host (ios, android, macos, web).
   --receipt <string>  optional. New file for inspect's push candidate.
   --app <string>  optional. App directory.
 Global flags: --json, --strict, --help.
-Side effects: writes-files.
+Side effects: writes-files, spawns, network.
 Progress: none. Cancellation: instant.
-Refusals: check.finding, and the parser's.
+Refusals: check.finding, build.module-error, session.refused, and the parser's.
 `exact explain <id>` explains a refusal.
 ```
 
@@ -1366,6 +1368,10 @@ Its result, when it passes:
     },
     "target": {
       "type": "string"
+    },
+    "tests": {
+      "minimum": 1,
+      "type": "integer"
     }
   },
   "required": [

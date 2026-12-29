@@ -2326,28 +2326,29 @@ output = '''
 
 [[operation]]
 verb = "dev"
-summary = "Preview the app with live reload and platform shortcuts."
+summary = "Reload the app on save."
 description = """
-Reload on save. Keys open web (w), iOS (i), the Simulator picker (Shift+I)
-or macOS (m). Press r to rebuild, l for logs or q to quit. Web uses loopback.
-While ios runs, show, inspect, style, requests, lookup and wait read that app.
-Press a to let press, type, scroll and back act in it.
-On Mac, w starts the server. Linux and Windows restart on valid edits with
-separate development data."""
+Keys open web on loopback (w), iOS (i), the Simulator picker (Shift+I)
+or macOS (m). On Mac, w starts the server.
+Press r to rebuild, l for logs or q to quit.
+On iOS, show, inspect, style, requests, lookup and wait read the app.
+Press a to allow press, type, scroll and back.
+Linux and Windows restart on valid edits with separate data."""
 handler = "crate::ops::dev::run"
 hosts = ["web", "ios", "macos", "linux", "windows"]
 without_host = "serves the app interactively"
 flags = [
-  { name = "pick", help = "Choose an iOS Simulator before launch." },
-  { name = "no-interactive", help = "Disable TTY single-key controls and interactive pickers." },
-  { name = "once", help = "Build for the selected host (default web) and exit without launching." },
-  { name = "agent-input", help = "Start ios with agent input on, as key a does." },
-  { name = "lan", help = "Share the web preview on a trusted private IPv4 network." },
+  { name = "pick", help = "Pick an iOS Simulator." },
+  { name = "no-interactive", help = "Disable keys and pickers." },
+  { name = "once", help = "Build without launching (default web)." },
+  { name = "agent-input", help = "Enable iOS agent input (a)." },
+  { name = "lan", help = "Share web on a trusted IPv4 LAN." },
 ]
 args = [
-  { name = "port", type = "integer", required = false, min = 0, max = 65535, help = "HTTP port (0 for ephemeral, default scans 8765–8864)." },
-  { name = "preview", type = "string", required = false, help = "Open a named Contract preview using the Mac window’s settings." },
-  { name = "sim", type = "string", required = false, help = "iOS Simulator UDID, exact name, or unambiguous iOS substring." },
+  { name = "port", type = "integer", required = false, min = 0, max = 65535, help = "HTTP port (default 8765–8864, 0 for any)." },
+  { name = "data-dir", type = "string", required = false, omit_if_absent = true, help = "Existing folder for Mac Swift providers." },
+  { name = "preview", type = "string", required = false, help = "Open a named Contract preview in the Mac window." },
+  { name = "sim", type = "string", required = false, help = "Simulator UDID, exact name or unique iOS substring." },
 ]
 side_effects = ["writes-files", "network", "spawns", "device"]
 progress = "events"
@@ -2884,6 +2885,7 @@ verb = "module"
 summary = "Manage modules."
 description = """
 `new NAME` adds modules/NAME and updates app.json.
+`test NAME` runs Swift tests in modules/NAME/tests on Mac.
 `install NAME`
 Apple camera, contacts, live-text, reminders, scanner, speech, window-resize
 iOS reading-editor, scenes
@@ -2900,16 +2902,16 @@ Apple/web gamepad, reading-text
 `inspect HOST` lists members and grants."""
 handler = "crate::ops::module::run"
 hosts = []
-target = { name = "action", required = true, help = "Use new, install or inspect." }
+target = { name = "action", required = true, help = "new, install, test or inspect." }
 args = [
   { name = "name", type = "string", required = true, help = "Name or host (ios, android, macos, web).", positional = true },
   { name = "receipt", type = "string", required = false, help = "New file for inspect's push candidate." },
   { name = "app", type = "string", required = false, help = "App directory." },
 ]
-side_effects = ["writes-files"]
+side_effects = ["writes-files", "spawns", "network"]
 progress = "none"
 cancellation = "instant"
-refusals = ["check.finding"]
+refusals = ["check.finding", "build.module-error", "session.refused"]
 output = '''
-{"type":"object","additionalProperties":false,"required":["files"],"properties":{"package":{"type":"string"},"target":{"type":"string"},"link":{"type":"array","items":{"type":"string"}},"surface":{"type":"object"},"linked_capabilities":{"type":"array","items":{"type":"string"}},"files":{"type":"array","items":{"type":"string"}}}}
+{"type":"object","additionalProperties":false,"required":["files"],"properties":{"package":{"type":"string"},"target":{"type":"string"},"link":{"type":"array","items":{"type":"string"}},"surface":{"type":"object"},"tests":{"type":"integer","minimum":1},"linked_capabilities":{"type":"array","items":{"type":"string"}},"files":{"type":"array","items":{"type":"string"}}}}
 '''
