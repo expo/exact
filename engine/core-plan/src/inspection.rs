@@ -813,7 +813,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
         }
         for id in n.handlers.iter() {
             if let Some(key) = match p.handler(id).event {
-                #[cfg(not(exact_core_product))]
+                #[cfg(not(any(exact_core_product, exact_core_no_std)))]
                 event @ (E::Dblclick | E::Longpress | E::Swipeleft | E::Swiperight)
                     if matches!(host, AppKit | AndroidCanvas | AdmissionHost::Gtk)
                         && !(host == AppKit && event == E::Dblclick)
