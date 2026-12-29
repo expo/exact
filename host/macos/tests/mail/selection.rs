@@ -562,3 +562,17 @@ fn find_in_textarea_on_macos() {
         include_str!("EditorFind.swift"),
     );
 }
+
+#[test]
+#[ignore = "deletes and restores filters in AppKit search fields"]
+fn search_tokens_keep_the_query_and_marked_text() {
+    let page = include_str!("search-tokens.contract");
+    for worker in [false, true] {
+        super::exercise_list_fixture(
+            worker,
+            "SearchTokens",
+            page,
+            include_str!("SearchTokensWindow.swift"),
+        );
+    }
+}

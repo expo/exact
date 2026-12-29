@@ -925,6 +925,12 @@ impl Report<'_> {
             // Each button of a uniform app has one (LLP 1172.023.007 D7). It is not drawn yet.
             None if self.uniform && style == StyleId::PressBackgroundColor => (),
             None if !ANY.contains(&style) => {
+                if style == StyleId::SymbolScale {
+                    return self.refuse(
+                        "Remove `-exact-symbol-scale` from the Windows entry. Only iOS and macOS draw a symbol at another scale of its font.".into(),
+                        Some(site),
+                    );
+                }
                 if style == StyleId::MaxTextSize {
                     return self.refuse(
                         "Omit `-exact-max-text-size` from the Windows entry. Let the row wrap with `flex-wrap=\"wrap\"`.".into(),

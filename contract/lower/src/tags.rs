@@ -1118,6 +1118,7 @@ pub fn renamed(old: &str) -> Option<&'static str> {
         "-exact-press-scale" | "press-scale" => ":active scale",
         "symbol-rendering" => "-exact-symbol-rendering",
         "symbol-palette" => "-exact-symbol-palette",
+        "symbol-scale" | "imageScale" => "-exact-symbol-scale",
         "symbol-variant" => "-exact-symbol-variant",
         "symbol-value" => "-exact-symbol-value",
         "symbol-effect" => "-exact-symbol-effect",

@@ -73,7 +73,7 @@ pub(crate) fn hidden(
         ..Default::default()
     };
     // A detail can be on top while its primary pane still reads live bindings.
-    if !split && !plan.route_splits.is_empty() && split::active(plan, census) {
+    if !split && split::watched(plan) {
         if let Some((_, depth)) = membership.visit {
             let item = scope
                 .item(plan, depth)

@@ -1025,6 +1025,7 @@ fn images_select_native_extension_and_symbol_colors_independently() {
         "",
         " decoding=\"sync\"",
         " -exact-symbol-rendering=\"multicolor\"",
+        " -exact-symbol-scale=\"large\"",
         " -exact-safe-area-extend=\"top start end\"",
     ] {
         let plan = contract::compile(&format!(
@@ -1060,6 +1061,10 @@ fn images_select_native_extension_and_symbol_colors_independently() {
         assert_eq!(
             links.contains("nativeSymbolInk"),
             attr.contains("symbol-rendering")
+        );
+        assert_eq!(
+            links.contains("func symbolScale("),
+            attr.contains("symbol-scale")
         );
     }
 }

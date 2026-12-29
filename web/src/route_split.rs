@@ -244,6 +244,14 @@ pub(crate) fn active(plan: &Plan, census: &Census) -> bool {
     census.fragment.is_none() && selected(plan)
 }
 
+/// A resize can reveal a pane with cached bindings even on a page without actions.
+pub(crate) fn watched(plan: &Plan) -> bool {
+    plan.facts.split_navigation
+        && !plan.route_splits.is_empty()
+        && plan.facts.cold_region.is_none()
+        && (plan.facts.binding_graph.get() || plan.reads_split())
+}
+
 pub(super) fn editor(plan: &Plan) -> bool {
     plan.facts.split_navigation
         && !plan.route_splits.is_empty()
@@ -1347,10 +1355,7 @@ pub(crate) fn runtime_for(
         ("split-field", field),
         ("split-covered", covered),
         ("split-columns", plan.reads_split() || field || covered),
-        (
-            "split-watch",
-            plan.reads_split() || plan.facts.binding_graph.get(),
-        ),
+        ("split-watch", watched(plan)),
         ("split-listen-fold", fold_enabled),
         ("split-resize", resizable),
         ("split-fit", asks || overflows(plan)),

@@ -966,7 +966,7 @@ pub(crate) fn reopens(plan: &Plan) -> Result<bool, String> {
 
 pub(crate) fn activated(plan: &Plan, development: bool) -> bool {
     plan.router.is_some()
-        && (development || enabled(plan) || moving_stack(plan))
+        && (development || enabled(plan) || moving_stack(plan) || split::watched(plan))
         && plan.facts.cold_region.is_none()
 }
 
