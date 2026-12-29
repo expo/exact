@@ -65,14 +65,17 @@ final class SceneNativeViewContainer: ExactNativeView {
 
   func updateFrames() {
     #if os(iOS)
-      syncController()
+      mount.requestPlacement()
     #endif
     mount.events?.updateFrames()
   }
 
   #if os(iOS)
-    private func syncController() {
-      mount.contain(in: session.flatMap { nativeViewOwner($0, nodeId) })
+    private var readyOwner: UIViewController? {
+      guard let window, !bounds.isEmpty, let session, let owner = nativeViewOwner(session, nodeId),
+        !owner.isBeingDismissed, owner.viewIfLoaded?.window === window || owner.isBeingPresented
+      else { return nil }
+      return owner
     }
   #endif
 
@@ -117,6 +120,18 @@ final class SceneNativeViewContainer: ExactNativeView {
 
     override func layoutSubviews() {
       super.layoutSubviews()
+      #if os(iOS)
+        // UIKit can still be forwarding appearance during didMoveToWindow.
+        if mount.contain(in: readyOwner) {
+          #if NAV_CHROME
+            if contentScrollView != nil {
+              DispatchQueue.main.async { [weak self] in
+                self?.session?.applyNavigationChrome(changed: true, coverage: [])
+              }
+            }
+          #endif
+        }
+      #endif
       fitChild()
     }
   #else
@@ -198,9 +213,6 @@ final class SceneNativeViewContainer: ExactNativeView {
         else { return }
         sessionView.deliverNativeViewEvent(nodeId: nodeId, kind: kind, value: value)
       })
-    #if os(iOS)
-      syncController()
-    #endif
     #if canImport(UIKit) && NAV_CHROME
       if instance is ExactNavigationItemObserver {
         NavigationViews.register(self, on: sessionView)

@@ -21,19 +21,21 @@ final class LookupModule: ExactModule {
 
 private final class Lookup: LocalLookup_WordLookup {
   var record: ((String) -> Void)?
-  private var dictionary: DictionaryController!
+  private var dictionary: DictionaryController?
   override var viewController: UIViewController? { dictionary }
 
   override func update(_ props: Props) {
     guard dictionary == nil else { return }
     dictionary = DictionaryController(term: props.term)
-    dictionary.record = record
+    dictionary?.record = record
     record?(props.term)
   }
 
   override func destroy() {
+    guard let dictionary else { return }
     record?(
-      dictionary.parent == nil && dictionary.view.superview == nil ? "destroy" : "still attached")
+      dictionary.parent == nil && dictionary.viewIfLoaded?.superview == nil
+        ? "destroy" : "still attached")
   }
 }
 

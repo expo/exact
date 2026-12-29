@@ -1,5 +1,5 @@
 //! App-owned packages (LLP 1172.008.003 D2–D5).
-use super::calls::{at_class, swift_errors};
+use super::calls::{at_class, declares_controller, swift_errors};
 use super::library::Library;
 use super::sdk::captures_source_location;
 use crate::build::swift_link::{self, SimulatorJobs};
@@ -850,9 +850,7 @@ impl Packages {
                     .iter()
                     .flat_map(|p| &p.sources)
                     .chain(&self.legacy)
-                    .any(|path| {
-                        fs::read_to_string(path).map_or(true, |s| s.contains("viewController"))
-                    }))
+                    .any(|path| fs::read_to_string(path).map_or(true, |s| declares_controller(&s))))
     }
 
     pub fn local_views(&self) -> bool {

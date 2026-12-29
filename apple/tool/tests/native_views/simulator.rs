@@ -810,7 +810,7 @@ fn dictionary_is_a_child_of_each_sheet() -> exact_apple_tool::Result<()> {
     eprintln!("Lookup callbacks {log:?}");
     device.delete()?;
     result?;
-    let cycle = "adding\nadded\nappeared\nswipe\ndisappeared\nremoving\nremoved\ndestroy\n";
+    let cycle = "adding\nappeared\nadded\nswipe\ndisappeared\nremoving\nremoved\ndestroy\n";
     assert_eq!(log?, format!("book\n{cycle}tree\n{cycle}"));
     Ok(())
 }

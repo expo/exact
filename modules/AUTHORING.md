@@ -5458,13 +5458,19 @@ private final class Lookup: LocalLookup_WordLookup {
 }
 ```
 
-When the first `update(_:)` returns, `viewController` must be non-nil.
-Keep that controller for the life of the mount. If the word arrives
+Supply the controller by the end of the first `update(_:)` and keep it
+for the life of the mount. If you supply neither `viewController` nor
+`view`, Exact refuses the mount. If the first update throws, `destroy()`
+still runs, so allow for a controller that was never created.
+
+Exact waits until the widget has a size in the window and its owner is
+on screen or being presented. It then adds the child and sizes its view.
+UIKit forwards appearance callbacks. Closing the route removes the child
+before `destroy()`.
+
+This example looks up one word per sheet visit. If the word arrives
 later, put the widget inside an `if` that waits for a nonempty word.
-This example looks up one word per sheet visit.
-Closing the route removes the child before `destroy()`. Opening it again
-creates a fresh controller for the new word. Exact handles containment
-and sizing. UIKit forwards appearance callbacks.
+Reopening the sheet creates a fresh controller for the new word.
 
 ### Show a hosted page on iOS
 

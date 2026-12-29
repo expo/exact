@@ -97,14 +97,17 @@ final class NativeMount {
       case controller(UIViewController)
     #endif
 
-    @MainActor init(_ instance: ExactNativeInstance) {
+    @MainActor init?(_ instance: ExactNativeInstance) {
       #if os(iOS)
         if embedsControllers(NativeMount.self), let controller = instance.viewController {
           self = .controller(controller)
           return
         }
+        guard let view = instance.view else { return nil }
+      #else
+        let view = instance.view
       #endif
-      self = .view(instance.view)
+      self = .view(view)
     }
   }
 
@@ -144,16 +147,34 @@ final class NativeMount {
   var child: ExactNativeView? { attachment?.child }
 
   #if os(iOS)
+    func requestPlacement() {
+      if embedsControllers(NativeMount.self), let attachment, case .controller = attachment.content
+      {
+        attachment.parent?.setNeedsLayout()
+      }
+    }
+
     // A covered page can lose its window without losing ownership of the mount.
-    func contain(in owner: @autoclosure () -> UIViewController?) {
+    @discardableResult
+    func contain(in owner: @autoclosure () -> UIViewController?) -> Bool {
       guard embedsControllers(NativeMount.self), let attachment,
         case .controller(let controller) = attachment.content,
         let container = attachment.parent, let owner = owner(), controller.parent !== owner
-      else { return }
+      else { return false }
       if controller.parent != nil { attachment.detach() }
       owner.addChild(controller)
       install(controller.view, in: container)
-      controller.didMove(toParent: owner)
+      // UIKit repeats didMove during viewDidAppear if we send it during layout.
+      let finish: @MainActor @Sendable () -> Void = { [weak controller, weak owner] in
+        guard let controller, let owner, controller.parent === owner else { return }
+        controller.didMove(toParent: owner)
+      }
+      if let transition = owner.transitionCoordinator {
+        transition.animate(alongsideTransition: nil) { _ in finish() }
+      } else {
+        DispatchQueue.main.async(execute: finish)
+      }
+      return true
     }
   #endif
 
@@ -342,10 +363,15 @@ final class NativeMount {
       created.destroy()
       return
     }
+    guard let content = Content(created) else {
+      teardown()
+      created.destroy()
+      throw NativeViewRefusal(
+        description: "\(name) must supply viewController or view by the end of the first update")
+    }
     #if !os(macOS)
       syncContainerMask(parent, created.containerAutoresizingMask)
     #endif
-    let content = Content(created)
     if case .view(let view) = content { install(view, in: parent) }
     self.host = host
     self.identifier = identifier
@@ -354,6 +380,9 @@ final class NativeMount {
     tag = String(name)
     propsJSON = json
     attachment = Attachment(parent: parent, content: content, instance: created)
+    #if os(iOS)
+      requestPlacement()
+    #endif
     if let identifier { unbind = host.bind(created, tag: tag, id: identifier) }
   }
 

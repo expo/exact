@@ -314,11 +314,17 @@ enum SceneNativeEvent: UInt32 {
 struct TestError: Error {}
 
 final class MaskModule: ExactModule {
+  var refused = 0
   override class var views: [String: ExactNativeFactory] {
     [
       "masked": ExactNativeFactory(for: MaskModule.self) { _, props, events in
         if props["fail"] == "1" { throw TestError() }
         return MaskedInstance(props, events)
+      },
+      "empty": ExactNativeFactory(for: MaskModule.self) { module, _, events in
+        let instance = EmptyInstance(events: events)
+        instance.onDestroy = { module.refused += 1 }
+        return instance
       },
       "panel": ExactNativeFactory(for: MaskModule.self) { _, _, events in
         PanelInstance(events: events)
@@ -328,6 +334,12 @@ final class MaskModule: ExactModule {
       },
     ]
   }
+}
+
+final class EmptyInstance: ExactNativeInstance {
+  var onDestroy: (() -> Void)?
+  override var viewController: UIViewController? { nil }
+  override func destroy() { onDestroy?() }
 }
 
 final class MaskedInstance: ExactNativeInstance, ExactTouchOwner {
@@ -382,7 +394,8 @@ final class PlainInstance: ExactNativeInstance {
 }
 
 @MainActor func exactAppModule(_ tag: String) -> (ExactModule.Type, String)? {
-  ["masked", "plain", "panel"].contains(tag) ? (MaskModule.self, tag) : nil
+  if tag == "lookup.empty" { return (MaskModule.self, "empty") }
+  return ["masked", "plain", "panel"].contains(tag) ? (MaskModule.self, tag) : nil
 }
 
 @main
@@ -518,6 +531,11 @@ struct ContainerMaskMain {
     mount.teardown(keepingDisplay: true)
     check(container.subviews == [overlay], "departure revealed a hidden native view")
 
+    func finishPlacement() async {
+      await withCheckedContinuation { done in
+        DispatchQueue.main.async { done.resume() }
+      }
+    }
     let first = UIViewController()
     let next = UIViewController()
     let box = UIView(frame: container.bounds)
@@ -527,15 +545,18 @@ struct ContainerMaskMain {
     mount.contain(in: nil)
     check(box.subviews.isEmpty, "installed a view without a parent controller")
     mount.contain(in: first)
+    await finishPlacement()
     check(panel.moves == ["added"], "missing didMove after installing the child")
     box.removeFromSuperview()
     mount.contain(in: nil)
     check(panel.parent === first && panel.view.superview === box, "a temporary detachment retired the child")
     first.view.addSubview(box)
     mount.contain(in: first)
+    await finishPlacement()
     check(panel.moves == ["added"], "reattaching to the same page repeated containment")
     next.view.addSubview(box)
     mount.contain(in: next)
+    await finishPlacement()
     check(first.children.isEmpty && panel.parent === next && panel.view.frame == box.bounds,
           "the controller did not follow its container")
     host.applied(false)
@@ -544,6 +565,7 @@ struct ContainerMaskMain {
 
     try! mount.configure(owner: owner, parent: box, node: 4, generation: 2, payload: "panel", accepted: true) { _, _ in }
     mount.contain(in: next)
+    await finishPlacement()
     let parked = (mount.instance as! PanelInstance).panel
     let parking = UIView()
     parking.addSubview(parked.view)
@@ -551,6 +573,25 @@ struct ContainerMaskMain {
     check(parked.parent == nil && parked.view.superview === parking,
           "teardown must release the controller and leave a parked view in place")
 
+    try! mount.configure(owner: owner, parent: box, node: 4, generation: 3, payload: "panel", accepted: true) { _, _ in }
+    let retired = (mount.instance as! PanelInstance).panel
+    mount.contain(in: next)
+    mount.teardown()
+    await finishPlacement()
+    check(retired.moves == ["removed", "destroyed"], "a late didMove reached a retired child")
+
+    do {
+      try mount.configure(owner: owner, parent: box, node: 5, generation: 1, payload: "lookup.empty") { _, _ in }
+      check(false, "accepted a widget without a view or controller")
+    } catch let error as NativeViewRefusal {
+      check(error.description.contains("lookup.empty") && error.description.contains("viewController or view"),
+            "missing widget refusal must name the module and remedy")
+    } catch {
+      check(false, "wrong refusal for missing view")
+    }
+    host.applied(false)
+    check((host.module(MaskModule.self) as! MaskModule).refused == 1 && mount.events == nil,
+          "the refused instance must be destroyed once")
     let clock = host.module(MaskModule.self)!.context
     await clock.checkFrames(owner)
     print("NATIVE_CONTAINER_MASK_PASSED")
@@ -885,6 +926,7 @@ final class ProbeModule: ExactModule {
 }
 
 final class Panel: LocalProbe_ProbeView {
+  // This widget has no override var viewController.
   let control = PanelView()
   override var view: UIView { control }
   override func update(_ props: Props) throws { control.accessibilityLabel = props.label }

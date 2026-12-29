@@ -401,11 +401,30 @@ fn only_reachable_providers_supply_views_on_the_selected_host() {
     let providers = resolve(&plan, root, Target::Ios).unwrap();
     assert_eq!(providers.providers.len(), 2);
     assert!(providers.independent_providers());
+    let mut installed = Packages::default();
+    installed.enable_installed_abi();
+    assert!(installed.may_embed_controller());
     let sibling = root.join("modules/other/ios/Provider.swift");
+    fs::write(
+        &sibling,
+        r##"class Card {
+        // override var viewController: UIViewController? { nil }
+        /* outer /* nested */ var viewController */
+        let log = "var viewController"
+        let message = "title \(label ?? "var viewController")"
+        let example = #"""
+            class Sample { var viewController: UIViewController? }
+            """#
+        var viewControllerName = ""
+        func show() { var viewController = 0 }
+    }
+    struct State { var viewController: Int }"##,
+    )
+    .unwrap();
     assert!(!providers.may_embed_controller());
     fs::write(
         &sibling,
-        "import LocalFirst\noverride var viewController: UIViewController? { dictionary }",
+        "import LocalFirst\nclass Card: LocalOther_MapView { override var /* child */ viewController: UIViewController? { dictionary } }",
     )
     .unwrap();
     assert!(providers.may_embed_controller());
@@ -418,6 +437,16 @@ fn only_reachable_providers_supply_views_on_the_selected_host() {
     assert!(resolve(&plan, root, Target::Ios)
         .unwrap()
         .may_embed_controller());
+    fs::rename(
+        root.join("modules/first/ios/Frameworks"),
+        root.join("saved"),
+    )
+    .unwrap();
+    let package = root.join("modules/other/apple/SDK/Card");
+    fs::create_dir_all(&package).unwrap();
+    fs::write(package.join("Package.swift"), "").unwrap();
+    let packaged = resolve(&plan, root, Target::Ios).unwrap();
+    assert!(packaged.has_swift_packages() && packaged.may_embed_controller());
     assert!(providers.providers[0].bindings.contains("FirstModule.self"));
     assert!(providers.providers[1].bindings.contains("OtherModule.self"));
     assert!(resolve(&plan, root, Target::Macos).is_err());

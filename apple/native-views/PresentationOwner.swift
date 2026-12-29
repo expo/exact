@@ -3,7 +3,7 @@ import UIKit
 typealias PresentationMount = (node: UInt32, generation: UInt32)
 
 @MainActor func nativeViewOwner(_ host: SessionView, _ node: UInt32) -> UIViewController? {
-  host.presentationOwner(node, starting: false, requireTop: false)
+  host.presentationOwner(node, starting: false, containing: true)
 }
 
 extension SessionView {
@@ -47,13 +47,15 @@ extension SessionView {
   }
 
   fileprivate func presentationOwner(
-    _ node: UInt32, starting: Bool, requireTop: Bool = true
+    _ node: UInt32, starting: Bool, containing: Bool = false
   ) -> UIViewController? {
     var at = Int64(node)
     while let id = UInt32(exactly: at) {
-      if let resolve = dialogPresentationOwner(self, id, starting) { return resolve() }
+      if let resolve = dialogPresentationOwner(self, id, starting, containing: containing) {
+        return resolve()
+      }
       if let entry = entryByNode[id] {
-        return routePresentationOwner(self, entry, starting, requireTop: requireTop)
+        return routePresentationOwner(self, entry, starting, requireTop: !containing)
       }
       guard let snapshot else { return nil }
       at = snapshot.parent(id)
@@ -70,7 +72,9 @@ extension SessionView {
 { nil }
 @MainActor private func isClosedDialog(_: some UIView, _: UInt32) -> Bool { false }
 @MainActor private func addPageBehindDialog(_: some UIView, _: inout [PresentationMount]) {}
-@MainActor private func dialogPresentationOwner(_: some UIView, _: UInt32, _: Bool)
+@MainActor private func dialogPresentationOwner(
+  _: some UIView, _: UInt32, _: Bool, containing: Bool
+)
   -> (() -> UIViewController?)?
 { nil }
 @MainActor private func routePresentationOwner(
