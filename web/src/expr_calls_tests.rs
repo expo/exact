@@ -179,6 +179,7 @@ fn seeded_straight_line_deferred_stores_keep_evaluation_and_write_order() {
 component App
   state count = 0
   state seen = 0
+  state marked = false
   action step
     let next = count + 1
     count = next
@@ -194,7 +195,9 @@ component App
     let next = count + 1
     count = next
     if was == 0
+      marked = true
       count = 2
+    seen = was
     nav = push(nav, path("item", `${next}`))
   view
     main
@@ -203,7 +206,7 @@ component App
       button press=sameSlot
         text "Same"
       button press=branch
-        text "Branch"
+        text `Branch ${marked}`
 "#;
     let compiled = contract::compile(source).unwrap();
     let plan = Plan::new(&compiled);
@@ -217,8 +220,8 @@ component App
         "straight-line actions should emit deferred stores directly without $stores: {straight} / {same_slot}"
     );
     assert!(
-        branch.contains("const $stores=[];"),
-        "a branching action with deferred stores must keep the $stores list: {branch}"
+        branch.contains("$stores.push(2,true)") && !branch.contains("var $s"),
+        "queued writes must carry their inputs directly: {branch}"
     );
     let probe = format!(
         r#"
@@ -241,9 +244,16 @@ const expectedSame = [['nav', 'push', '/items/1'], ['w', 0, 1], ['w', 0, 2]];
 if (JSON.stringify(log) !== JSON.stringify(expectedSame))
   throw Error('wrong same-slot write sequence: ' + JSON.stringify(log));
 s0 = 0; s1 = 0; nav = null; log.length = 0;
-{branch}
-if (s0 !== 2 || nav !== '/items/1')
-  throw Error('wrong branching result: ' + JSON.stringify({{ s0, nav, log }}));
+const choose = () => {{ {branch} }};
+choose();
+const chosen = [['nav', 'push', '/items/1'], ['w', 0, 1], ['w', 2, true], ['w', 0, 2], ['w', 1, 0]];
+if (nav !== '/items/1' || JSON.stringify(log) !== JSON.stringify(chosen))
+  throw Error('wrong branching order: ' + JSON.stringify({{ nav, log }}));
+log.length = 0;
+choose();
+const skipped = [['nav', 'push', '/items/3'], ['w', 0, 3], ['w', 1, 2]];
+if (nav !== '/items/3' || JSON.stringify(log) !== JSON.stringify(skipped))
+  throw Error('wrong skipped branch: ' + JSON.stringify({{ nav, log }}));
 "#
     );
     crate::tests::run_js(&probe);

@@ -177,7 +177,16 @@ pub(super) fn lower_ops(
     let budget = counted.then_some(scope.page);
     let defer_writes = action && analysis::defer_writes(plan, code, ops, ordered, transactional);
     let straight_stores = defer_writes && !ops.iter().any(|i| fns::target(i.op));
-    let mut deferred_stores: Vec<String> = Vec::new();
+    // The loop that dispatches slot and operation pairs pays for itself
+    // only when it replaces several closures.
+    let queued = defer_writes
+        && !straight_stores
+        && ops
+            .iter()
+            .filter(|i| i.op == Opcode::StoreSlot)
+            .nth(4)
+            .is_some();
+    let mut deferred_stores = String::new();
     // Both arms can use the same function-scoped variables. At a join reserve
     // the larger range so later assignments cannot overwrite a captured value.
     let next = std::cell::Cell::new(0usize);
@@ -203,7 +212,7 @@ pub(super) fn lower_ops(
     let store_input = |stack: &mut Slots, out: &mut String| -> Checked<Entry> {
         let mut value = pop(stack)?;
         // An ordered temporary already holds the value until the writes run.
-        if defer_writes && (!ordered || temporary_id(&value.js).is_none()) {
+        if defer_writes && !queued && (!ordered || temporary_id(&value.js).is_none()) {
             save(&mut value, out);
         }
         Ok(value)
@@ -1206,13 +1215,17 @@ pub(super) fn lower_ops(
                                 && joins.is_empty(),
                         );
                     }
-                    let store = if crate::routes::declared(plan).capture_on_write {
-                        format!("nav=routeStore({})", value.js)
+                    let capture = crate::routes::declared(plan).capture_on_write;
+                    let input = if queued { "v" } else { &value.js };
+                    let store = if capture {
+                        format!("nav=routeStore({input})")
                     } else {
-                        format!("nav={}", value.js)
+                        format!("nav={input}")
                     };
-                    if straight_stores {
-                        deferred_stores.push(format!("{store};"));
+                    if queued {
+                        statements.push_str(&format!("$stores.push(v=>{store},{});", value.js));
+                    } else if straight_stores {
+                        deferred_stores.push_str(&format!("{store};"));
                     } else if defer_writes {
                         statements.push_str(&format!("$stores.push(()=>{store});"));
                     } else {
@@ -1222,7 +1235,10 @@ pub(super) fn lower_ops(
                 }
                 Opcode::StoreSlot => {
                     let slot = &plan.slots[id as usize];
-                    let value = store_input(&mut stack, &mut statements)?;
+                    let mut value = store_input(&mut stack, &mut statements)?;
+                    // A queued store evaluates its input here. Only the check and the
+                    // write wait until all the action's reads have completed.
+                    let input = queued.then(|| std::mem::replace(&mut value.js, "v".into()));
                     let value =
                         crate::list_maximum::write(plan, slot.ty, value.js, plan.str(slot.name));
                     let site = finite_writes::Site::Store(code, i.pc);
@@ -1237,7 +1253,7 @@ pub(super) fn lower_ops(
                         true => crate::web_persist::forget(plan, &ops[at + 1..], state()?, value),
                         false => value,
                     };
-                    let store = match transactional {
+                    let store = match (transactional, input.as_deref()) {
                         _ if plan
                             .conditional_mutations()
                             .get(&id)
@@ -1251,15 +1267,21 @@ pub(super) fn lower_ops(
                         {
                             format!("routeWrite({},k,{value});", state()?)
                         }
-                        false => format!("s{}={value};", state()?),
-                        true => format!("write({},{value});", state()?),
-                    };
-                    if defer_writes {
-                        if straight_stores {
-                            deferred_stores.push(store);
-                        } else {
-                            statements.push_str(&format!("$stores.push(()=>{{{store}}});"));
+                        (false, _) => format!("s{}={value};", state()?),
+                        (true, Some(raw)) if value == "v" => {
+                            // A plain write needs just its slot number and input.
+                            let slot = state()?;
+                            statements.push_str(&format!("$stores.push({slot},{raw});"));
+                            return Ok(None);
                         }
+                        (true, _) => format!("write({},{value});", state()?),
+                    };
+                    if let Some(input) = input {
+                        statements.push_str(&format!("$stores.push(v=>{{{store}}},{input});"));
+                    } else if straight_stores {
+                        deferred_stores.push_str(&store);
+                    } else if defer_writes {
+                        statements.push_str(&format!("$stores.push(()=>{{{store}}});"));
                     } else {
                         statements.push_str(&store);
                     }
@@ -1482,11 +1504,17 @@ pub(super) fn lower_ops(
             (true, 0) if action && (ordered || !needs_order()) => Ok(entry(String::new(), false)),
             (true, 1) => Ok(stack.pop().unwrap()),
             (false, 0) if straight_stores => {
-                statements.push_str(&deferred_stores.concat());
+                statements.push_str(&deferred_stores);
                 Ok(entry(statements, false))
             }
-            (false, 0) if defer_writes => Ok(entry(
-                format!("const $stores=[];{statements}for(const $store of $stores)$store();"),
+            (false, 0) if defer_writes && !queued => Ok(entry(
+                format!("const $stores=[];{statements}for(const $store of $stores)$store();"),false,
+            )),
+            (false, 0) if queued => Ok(entry(
+                format!(
+                    "const $stores=[];{statements}for(let i=0;i<$stores.length;){{\
+                        const f=$stores[i++],v=$stores[i++];typeof f==='number'?write(f,v):f(v)}}"
+                ),
                 false,
             )),
             (false, 0) => Ok(entry(statements, false)),
