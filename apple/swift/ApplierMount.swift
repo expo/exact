@@ -363,6 +363,12 @@ extension SessionView {
     let key = ObjectIdentifier(target)
     var moved = false
     let view = views[id]
+    if let view, view.superview !== target,
+      target.isDescendant(of: view) || wouldCycle(view.layer, under: target.layer)
+    {
+      NSLog("Refusing to mount node \(id) inside itself")
+      return nil
+    }
     if framing { rememberPlacement(self, id, target.layer) }
     // Styling can precede placement on a new or recycled view.
     defer { if framing, let view { refreshGradient(view) } }
@@ -465,6 +471,10 @@ extension SessionView {
     }
     #if APPEARANCE
       if let layer = layers[id], !groupedPaint(self, id) {
+        guard !wouldCycle(layer, under: target.layer) else {
+          NSLog("Refusing to mount paint for node \(id) inside itself")
+          return nil
+        }
         if layer.superlayer !== target.layer { joinsLayout = false }
         stackLayer(
           layer, for: view, in: target, ordering: ordering, tail: tail,
@@ -483,6 +493,17 @@ extension SessionView {
 
   private func previousView<T>(_ view: UIView?, in _: T) -> UIView? { view }
 }
+
+func wouldCycle(_ layer: CALayer, under parent: CALayer) -> Bool {
+  if layer.superlayer === parent { return false }
+  var ancestor: CALayer? = parent
+  while let current = ancestor {
+    if current === layer { return true }
+    ancestor = current.superlayer
+  }
+  return false
+}
+
 @inline(__always) private func needsTitleView<T>(_: T, _: UInt32) -> Bool { false }
 @inline(__always) private func pointerView<T>(_: T, _: UInt32) -> Bool { false }
 /// `ContextClick` replaces this for an app that handles `contextmenu`.

@@ -94,6 +94,14 @@ struct ListPlaceProbe {
     sync("start")
     check(order() == ["earlier", "strip", "tabs", "shade", "drawer"], "start: \(order())")
     check(hit(400) === drawer, "the drawer is covered")
+    if let tabs = tabs() {
+      session.placements[2] = nav.view
+      check(!placeAtList(tabs, 2, 1, in: root, on: session), "the list mounted tabs in their page")
+      session.placements[1] = nav.view
+      session.syncTabBarHost()
+      check(tabs.view.superview === root, "a cyclic outlet displaced the tabs")
+      session.placements = [2: root]
+    }
     let moves = root.moves
     sync("again")
     check(root.moves == moves, "an unchanged scene moved the tabs")

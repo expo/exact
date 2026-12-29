@@ -599,17 +599,14 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
       session.mount(releasedAccessory, ordering: true, framing: true)
     }
     let restoreNav: (UINavigationController) -> Void = { nav in
+      if let session, session.isDescendant(of: nav.view) { return }
       Self.detachController(nav)
       guard let session else { return }
-      if let owner = session.hostViewController() {
-        owner.addChild(nav)
-        session.addSubview(nav.view)
-        nav.view.frame = session.bounds
-        nav.didMove(toParent: owner)
-      } else {
-        session.addSubview(nav.view)
-        nav.view.frame = session.bounds
-      }
+      let owner = session.hostViewController()
+      owner?.addChild(nav)
+      session.addSubview(nav.view)
+      nav.view.frame = session.bounds
+      if let owner { nav.didMove(toParent: owner) }
     }
     for sec in adoptedSecondaryNavs {
       restoreNav(sec)
@@ -911,10 +908,12 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
       } else {
         mountTarget = outletParent
       }
+      guard !mountTarget.isDescendant(of: tbc.view) else { return }
       // A painted route sets the stacking order. The outlet still sets the bounds.
       mountParent = routeSibling == nil ? mountTarget : outletParent
     #else
       let _ = outlet
+      guard !session.isDescendant(of: tbc.view) else { return }
       mountTarget = session
       mountParent = session
     #endif
@@ -1272,6 +1271,7 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
       }
       // A tab that this revision adds has no slot yet. `sync` puts its stack there.
       if let slot, nav.parent !== slot {
+        guard !slot.view.isDescendant(of: nav.view) else { return }
         slot.addChild(nav)
         fitPage(nav.view, in: slot.view)
         nav.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
@@ -1296,6 +1296,9 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
         ? session.splitColumnNavs().filter { session.splitColumnOwner($0)?.outlet == outlet }
         : []
       let activeNavs = [nav] + secondaryNavs
+      guard !activeNavs.contains(where: { container.view.isDescendant(of: $0.view) }) else {
+        return false
+      }
       for child in container.children {
         guard let existing = child as? UINavigationController,
           !activeNavs.contains(where: { $0 === existing })
