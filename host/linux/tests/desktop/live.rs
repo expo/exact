@@ -231,8 +231,8 @@ fn seeded_live_worker_delivers_through_the_engine_and_retires() {
     thread.join().unwrap();
 }
 
+#[cfg(all(target_os = "linux", feature = "queries"))]
 #[test]
-#[cfg(feature = "queries")]
 fn a_wake_between_queries_reads_the_live_resources_again() {
     use std::{os::unix::fs::PermissionsExt, sync::mpsc, time::Duration};
     let folder = tempfile::tempdir().unwrap();
