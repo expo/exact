@@ -1112,6 +1112,7 @@ impl Lowerer<'_> {
                         match action {
                             AccessibilityAction::MagicTap => &mut sites.magic_tap,
                             AccessibilityAction::Escape => &mut sites.escape_action,
+                            AccessibilityAction::PageNext => &mut sites.page_next,
                         }
                         .get_or_insert(a.span);
                     }

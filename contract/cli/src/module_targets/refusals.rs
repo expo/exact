@@ -167,6 +167,12 @@ pub(crate) const APPLE_ONLY: &[AppleOnly] = &[
         message: "cannot handle Magic Tap. Remove `-exact-accessibility-action=\"magic-tap\"` and keep the visible button",
     },
     AppleOnly {
+        hosts: IOS,
+        used: |plan| exact_core_plan::has_accessibility_action(plan, exact_kernel_style::AccessibilityAction::PageNext),
+        site: |sites| sites.page_next,
+        message: "cannot turn pages during continuous reading. Remove `-exact-accessibility-action=\"page-next\"` and keep the visible button",
+    },
+    AppleOnly {
         hosts: APPLE,
         used: |plan| exact_core_plan::has_accessibility_action(plan, exact_kernel_style::AccessibilityAction::Escape),
         site: |sites| sites.escape_action,
