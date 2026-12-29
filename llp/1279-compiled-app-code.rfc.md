@@ -107,8 +107,8 @@ Two threads can call it at once, so it keeps nothing between calls. A number oth
 The limit of 1 µs holds for a native library that is called without JNI or an interpreter. On the web the build puts the function in the worker of `app.ts`. A trusted browser source runs in
 the page, so it calls a source instead. LLP 1172.026 §3.2 refuses direct calls between languages, and this is an exception to it.
 
-**Readings on a busy Mac,** with one library in Rust and one in C (`app-library/`, three runs of its example `cost`). A direct call from TypeScript cost at most 0.01 µs more than the function alone. A source answered in 7 to 8 µs, or
-14 µs at the 95th percentile, from the call to the answer on another thread. With 1,000 calls at once it was 0.3 to 0.5 µs for each.
+**Readings on a busy Mac,** with one library in Rust and one in C (`app-library/`, three runs of its example `cost`). With a table of one row, a direct call from TypeScript cost 0.01 µs more than the function alone. A source answered in 7 to 8 µs, or
+20 µs at the 95th percentile, from the call to the answer on another thread. With 1,000 calls at once it was 0.3 to 0.6 µs for each.
 
 *Settled by:* step 1, which repeats this on phones and on the web. It then sets the limit for a turn.
 

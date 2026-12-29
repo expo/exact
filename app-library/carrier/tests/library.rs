@@ -725,6 +725,7 @@ fn a_reply_takes_one_turn() {
 #[test]
 fn a_library_that_fills_every_batch_still_closes() {
     static WORK: OnceLock<Vec<u8>> = OnceLock::new();
+    static TURNS: AtomicU32 = AtomicU32::new(0);
     unsafe extern "C" fn open(_: *const abi::Host) -> *mut c_void {
         std::ptr::dangling_mut()
     }
@@ -735,6 +736,7 @@ fn a_library_that_fills_every_batch_still_closes() {
         ];
         let keeps = vec![Value::list(keep.to_vec()); abi::limit::RECORDS];
         let work = WORK.get_or_init(|| Value::list(keeps).to_bytes());
+        TURNS.fetch_add(1, Ordering::Relaxed);
         unsafe {
             (*out).records = abi::Bytes {
                 data: work.as_ptr(),
@@ -745,6 +747,9 @@ fn a_library_that_fills_every_batch_still_closes() {
     }
     let session = Session::new(unsafe { Library::new(bare(open, turn)) }.unwrap());
     let (_, asked) = session.ask_with("any", vec![], vec![Table::new(&[1])]);
+    while TURNS.load(Ordering::Relaxed) < 3 {
+        assert!(waits(&asked));
+    }
     let (tell, closed) = channel();
     std::thread::spawn(move || {
         session.carrier.close();
