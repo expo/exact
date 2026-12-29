@@ -2,6 +2,7 @@
 #[derive(Debug)]
 pub enum BuildError {
     Admission(String),
+    Signing(String),
     Source(Vec<Diagnostic>),
     ExternalSigning,
     GroupIdentity(String),
@@ -62,7 +63,7 @@ impl std::fmt::Display for BuildError {
                 publish::digest_path(path).display(),
                 path.display()
             ),
-            Self::GroupIdentity(message) | Self::GroupProfile(message) | Self::Admission(message) | Self::Tool(message) => f.write_str(message),
+            Self::GroupIdentity(message) | Self::GroupProfile(message) | Self::Signing(message) | Self::Admission(message) | Self::Tool(message) => f.write_str(message),
             Self::Source(errors) => f.write_str(&errors.iter().map(|e| e.message.as_str()).collect::<Vec<_>>().join("\n")),
             Self::Presentation(failure) => {
                 for (idx, refusal) in failure.refusals.iter().enumerate() {

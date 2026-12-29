@@ -1,0 +1,115 @@
+//! One signing identity for the app, its nested code and the disk image.
+use super::*;
+use package::Notary;
+
+pub(super) struct MacSigner {
+    pub(super) identity: Option<String>,
+}
+
+impl MacSigner {
+    pub(super) fn prepare(
+        options: &MacosBuildOptions,
+        identifier: &str,
+        plan: &Path,
+        contents: &Path,
+        driver: impl FnOnce() -> std::process::Command,
+    ) -> Result<Self, BuildError> {
+        let identity = package::identity(options.signing_identity.as_deref());
+        let selector = if let Some(profile) = &options.provisioning_profile {
+            fs::create_dir_all(contents).map_err(|e| e.to_string())?;
+            Some(
+                exact_apple_tool::sign::mac_profile(
+                    driver(),
+                    profile,
+                    identity.ok_or(BuildError::ExternalSigning)?,
+                    identifier,
+                    plan,
+                    contents,
+                )
+                .map_err(BuildError::Signing)?,
+            )
+        } else {
+            None
+        };
+        Ok(Self {
+            identity: selector.or_else(|| identity.map(str::to_owned)),
+        })
+    }
+
+    pub(super) fn sign(
+        &self,
+        bundle: &Path,
+        identifier: &str,
+        helper: Option<&Path>,
+        entitlements: Option<&Path>,
+        widget: Option<&Path>,
+        groups: &[&str],
+        mut run: impl FnMut(&mut std::process::Command, &str) -> Result<(), String>,
+    ) -> Result<(), BuildError> {
+        let identity = self.identity.as_deref();
+        if let Some(path) = widget {
+            let extension = bundle.join("Contents/PlugIns/ExactWidgets.appex");
+            package::sign_bundle(
+                &extension,
+                &format!("{identifier}.widgets"),
+                None,
+                identity,
+                Some(path),
+                &mut run,
+            )
+            .map_err(BuildError::Signing)?;
+        }
+        package::sign_bundle(bundle, identifier, helper, identity, entitlements, run)
+            .map_err(BuildError::Signing)?;
+        if let Some(group) = groups.iter().find(|g| !g.starts_with("group.")) {
+            let info =
+                run_tool!("codesign", "--display", "--verbose=4", bundle => "read signing team")?;
+            plan::verify_team(group, &String::from_utf8_lossy(&info.stderr))?;
+        }
+        Ok(())
+    }
+}
+
+pub(super) fn select_notary(
+    selected: &mut Option<Notary>,
+    defaults: Result<Option<Notary>, &'static str>,
+    developer_id: bool,
+) -> Result<(), BuildError> {
+    if !developer_id {
+        reject_if!(selected.is_some() => BuildError::Signing(
+            "Notarization requires a Developer ID Application certificate.".into()));
+        eprintln!("Skipping EXACT_NOTARY_* credentials because the certificate is not Developer ID Application.");
+    } else if selected.is_none() {
+        let input = defaults.map_err(|msg| BuildError::Signing(msg.into()))?;
+        if let Some(notary) = &input {
+            notary.check_inputs()?;
+        }
+        *selected = input;
+    }
+    Ok(())
+}
+
+#[test]
+fn notary_defaults_only_apply_to_developer_id() {
+    let file = tempfile::NamedTempFile::new().unwrap();
+    let key = || {
+        Some(Notary::Key {
+            path: file.path().into(),
+            id: "ID".into(),
+            issuer: None,
+        })
+    };
+    let mut selected = None;
+    select_notary(&mut selected, Ok(key()), false).unwrap();
+    assert!(selected.is_none());
+    select_notary(&mut selected, Err("incomplete"), false).unwrap();
+    assert!(selected.is_none());
+    select_notary(&mut selected, Ok(key()), true).unwrap();
+    assert!(selected.is_some());
+    for mut explicit in [key(), Some(Notary::Profile("Local".into()))] {
+        assert!(matches!(
+            select_notary(&mut explicit, Ok(None), false),
+            Err(BuildError::Signing(_))
+        ));
+    }
+}

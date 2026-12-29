@@ -18,6 +18,7 @@ pub struct MacosPackage {
     pub hardened_runtime: bool,
 }
 
+#[derive(Clone)]
 pub enum Notary {
     Profile(String),
     Key {
@@ -28,6 +29,31 @@ pub enum Notary {
 }
 
 impl Notary {
+    pub fn validate(&self) -> Result<(), &'static str> {
+        let blank = |s: &str| s.trim().is_empty();
+        let invalid = match self {
+            Self::Profile(name) => blank(name),
+            Self::Key { path, id, issuer } => {
+                blank(&path.to_string_lossy()) || blank(id) || issuer.as_deref().is_some_and(blank)
+            }
+        };
+        if invalid {
+            Err("Notarization credentials cannot be blank.")
+        } else {
+            Ok(())
+        }
+    }
+
+    pub(super) fn check_inputs(&self) -> Result<(), crate::build::BuildError> {
+        self.validate()
+            .map_err(|reason| crate::build::BuildError::Signing(reason.into()))?;
+        if let Self::Key { path, .. } = self {
+            reject_if!(!path.is_file() => crate::build::BuildError::Signing(
+                "Supply an existing App Store Connect key file with --notary-key or EXACT_NOTARY_KEY.".into()));
+        }
+        Ok(())
+    }
+
     fn submit<T>(&self, upload: &Path, run: impl FnOnce(&mut Command, &str) -> T) -> T {
         let mut command = Command::new("/usr/bin/xcrun");
         command.args(["notarytool", "submit"]).arg(upload);
@@ -47,7 +73,7 @@ impl Notary {
     }
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct ReleaseOptions<'a> {
     pub dmg: bool,
     pub notary: Option<Notary>,

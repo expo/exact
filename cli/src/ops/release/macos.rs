@@ -46,6 +46,10 @@ pub(in crate::ops) fn build_refusal(
         Outcome::refused(vec![Diagnostic::new(id, error.to_string()).fix(fix)])
     };
     match error {
+        BuildError::Signing(reason) => Outcome::refused(vec![Diagnostic::new(
+            ids::BUILD_SIGNING_UNAVAILABLE,
+            reason,
+        )]),
         e @ BuildError::GroupIdentity(_) => {
             let fix = Fix::command(
                 "Sign with the App Group team's identity",
@@ -131,14 +135,28 @@ fn credentials(
     let key = input("notary-key", "EXACT_NOTARY_KEY");
     let id = input("notary-key-id", "EXACT_NOTARY_KEY_ID");
     let issuer = input("notary-issuer", "EXACT_NOTARY_ISSUER");
-    match (request.string("notary-profile").map(str::trim), key, id, issuer) {
-        (None, None, None, None) => Ok(None),
-        (Some(name), None, None, None) if !name.is_empty() => Ok(Some(Notary::Profile(name.into()))),
-        (None, Some(path), Some(id), issuer) if !path.is_empty() && !id.is_empty()
-            && issuer.as_ref().is_none_or(|value| !value.is_empty()) =>
-            Ok(Some(Notary::Key { path: request.cwd.join(path), id, issuer })),
-        _ => Err("choose either --notary-profile or --notary-key with --notary-key-id and an optional --notary-issuer"),
+    let mut notary = match (request.string("notary-profile").map(str::trim), key, id, issuer) {
+        (None, None, None, None) => return Ok(None),
+        (Some(name), None, None, None) => Notary::Profile(name.into()),
+        (None, Some(path), Some(id), issuer) => Notary::Key { path: path.into(), id, issuer },
+        _ => return Err("choose either --notary-profile or --notary-key with --notary-key-id and an optional --notary-issuer"),
+    };
+    notary.validate()?;
+    if let Notary::Key { path, .. } = &mut notary {
+        *path = request.cwd.join(&*path);
     }
+    Ok(Some(notary))
+}
+
+fn explicit_notary(request: &Request) -> bool {
+    [
+        "notary-key",
+        "notary-key-id",
+        "notary-issuer",
+        "notary-profile",
+    ]
+    .iter()
+    .any(|flag| request.string(flag).is_some())
 }
 
 /// What the options of a macOS build have wrong by themselves.
@@ -156,7 +174,12 @@ pub(super) fn refused_options(request: &Request, profile: DistributionProfile) -
         || (request.string("sign-identity").is_some() && matches!(sign_identity, None | Some("-")))
     {
         "specify a signing identity without --unsigned, or omit --sign-identity for ad hoc signing"
-    } else if let Err(reason) = notary {
+    } else if let Some(reason) = notary
+        .as_ref()
+        .err()
+        .copied()
+        .filter(|_| explicit_notary(request))
+    {
         reason
     } else if matches!(notary, Ok(Some(_)))
         && (sign_identity.is_none() || profile.as_str() != "direct")
@@ -273,20 +296,27 @@ pub(super) fn build_macos(
             )])
         }
     };
-    let artifacts = exact_macos::package::ReleaseOptions {
-        dmg,
-        notary: match credentials(request, profile) {
-            Ok(value) => value,
+    let input = credentials(request, profile);
+    let (notary, defaults) = if explicit_notary(request) {
+        match input {
+            Ok(value) => (value, Ok(None)),
             Err(reason) => return usage(reason),
-        },
+        }
+    } else {
+        (None, input)
+    };
+    let mut artifacts = exact_macos::package::ReleaseOptions {
+        dmg,
+        notary,
         host_pack: host_pack.as_deref(),
         export_host_pack,
         shares_caches: true,
     };
-    let (product, packaged) = match build::build_artifacts(&request.cwd, &options, &artifacts) {
-        Ok(p) => p,
-        Err(error) => return build_refusal(request, release, error),
-    };
+    let (product, packaged) =
+        match build::build_with_notary_defaults(&request.cwd, options, &mut artifacts, defaults) {
+            Ok(p) => p,
+            Err(error) => return build_refusal(request, release, error),
+        };
     let summary = artifacts.record(&mut result, &product, packaged.as_ref(), flavor);
     Outcome::new(result, summary)
 }

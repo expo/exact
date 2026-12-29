@@ -711,6 +711,27 @@ fn mac_release_checks_credentials_before_loading_the_native_archive() {
             .unwrap_err()
             .to_string()
     };
+    for invalid in [
+        Notary::Profile(" ".into()),
+        Notary::Key {
+            path: " ".into(),
+            id: "ID".into(),
+            issuer: None,
+        },
+        Notary::Key {
+            path: missing.clone(),
+            id: " ".into(),
+            issuer: None,
+        },
+        Notary::Key {
+            path: missing.clone(),
+            id: "ID".into(),
+            issuer: Some("".into()),
+        },
+    ] {
+        let reason = error(Some(invalid));
+        assert!(reason.contains("blank"), "{reason}");
+    }
     let profile = error(None);
     let key = error(Some(Notary::Key {
         path: missing.clone(),
@@ -720,5 +741,82 @@ fn mac_release_checks_credentials_before_loading_the_native_archive() {
     assert!(
         profile.contains("profile file") && key.contains("--notary-key"),
         "{profile} / {key}"
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn mac_profile_pins_the_widget_helper_and_app_to_one_certificate() {
+    use std::{path::Path, process::Command};
+    let root = tempfile::tempdir().unwrap();
+    let app = root.path().join("Notes.app");
+    let contents = app.join("Contents");
+    let profile = root.path().join("Notes.provisionprofile");
+    let plan = root.path().join("plan.plist");
+    let groups = ["group.notes"];
+    let id = "org.example.notes";
+    fs::write(
+        &plan,
+        crate::plist::module_entitlements(&Default::default(), id, false, &groups),
+    )
+    .unwrap();
+    let mut driver = Command::new("/usr/bin/python3");
+    driver
+        .args([
+            "-IB",
+            concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../cli/tests/build_ios/development.py"
+            ),
+            "mac",
+        ])
+        .arg(&profile);
+    let options = crate::MacosBuildOptions {
+        release: true,
+        signing_identity: Some("Apple Development: José Test (ABC1234567)".into()),
+        provisioning_profile: Some(profile.clone()),
+        ..Default::default()
+    };
+    let signer =
+        super::super::MacSigner::prepare(&options, id, &plan, &contents, || driver).unwrap();
+    assert_eq!(
+        fs::read(contents.join("embedded.provisionprofile")).unwrap(),
+        fs::read(&profile).unwrap()
+    );
+    let expected = fs::read_to_string(profile.with_extension("sha1")).unwrap();
+    let helper = contents.join("Helpers/speech");
+    let widget = Path::new("widget.plist");
+    let mut calls = Vec::new();
+    let mut record = |cmd: &mut Command, _: &str| {
+        let args: Vec<_> = cmd.get_args().collect();
+        if args[0] == "--force" {
+            assert_eq!(args[1], "--sign");
+            assert_eq!(args[2], expected.as_str());
+            calls.push(Path::new(args.last().unwrap()).to_owned());
+        }
+        Ok(())
+    };
+    signer
+        .sign(
+            &app,
+            id,
+            Some(&helper),
+            Some(&plan),
+            None,
+            &groups,
+            &mut record,
+        )
+        .unwrap();
+    signer
+        .sign(&app, id, None, Some(&plan), Some(widget), &[], &mut record)
+        .unwrap();
+    assert_eq!(
+        calls,
+        [
+            helper,
+            app.clone(),
+            contents.join("PlugIns/ExactWidgets.appex"),
+            app
+        ]
     );
 }

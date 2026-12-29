@@ -144,8 +144,19 @@ pub fn prepare(
     }))
 }
 
+/// Pin the certificate whose name determines whether the build can be notarized.
+pub fn mac_identity(identity: &str, profile: Option<&Path>) -> Result<(String, bool), String> {
+    let value = run_driver(
+        development_driver(),
+        json!({"mac_identity":identity,"profile":profile}),
+    )
+    .map_err(|e| e.to_string())?;
+    serde_json::from_value(value).map_err(|_| "Missing Mac signing identity".into())
+}
+
 /// Embed only the bytes that authorized the staged Mac app and pin codesign to the matched leaf.
 pub fn mac_profile(
+    driver: Command,
     profile: &Path,
     identity: &str,
     identifier: &str,
@@ -153,7 +164,7 @@ pub fn mac_profile(
     contents: &Path,
 ) -> Result<String, String> {
     let result = run_driver(
-        development_driver(),
+        driver,
         serde_json::json!({
             "profile": profile, "identity": identity, "identifier": identifier,
             "plan": plan, "contents": contents,

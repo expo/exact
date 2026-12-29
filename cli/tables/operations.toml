@@ -2541,43 +2541,42 @@ output = '''
 
 [[operation]]
 verb = "build"
-summary = "Build for web, desktop or mobile."
+summary = "Build an app."
 description = """
 For play or app-store use --release, --store-input, --expect and a fresh --out.
---plan checks offline without signing and exits zero even if blocked.
-Linux emits a portable GTK 4 app. --release adds an unsigned x86-64 .deb
-with --version. Windows emits an x64 folder. --release adds a zip of it.
-Xcode links Swift modules. Share IPA or APK: --profile app-drop."""
+--plan runs offline and exits zero even if blocked.
+Linux builds a portable GTK 4 app, Windows an x64 folder. Releases add an unsigned x86-64 .deb
+(with --version) or zip. For IPA or APK sharing use --profile app-drop."""
 handler = "crate::ops::release::build"
 hosts = ["web", "ios", "android", "macos", "windows", "linux"]
 without_host = "builds for the web"
 flags = [
-  { name = "release", help = "Package a release." },
-  { name = "plan", help = "List host and blockers offline." },
+  { name = "release", help = "Release build." },
+  { name = "plan", help = "List blockers." },
   { name = "unsigned", help = "Unsigned .app." },
-  { name = "link-resources", help = "Relink Android --host-pack labels and images on Windows." },
-  { name = "allow-unpinned-host-pack", help = "Allow another iOS host commit. ABI and digest checks still apply." },
-  { name = "export-host-pack", help = "Save this macOS Core archive and manifest in MacHostPack." },
-  { name = "dmg", help = "Package a macOS release as a UDZO image." },
+  { name = "link-resources", help = "Relink Android pack resources on Windows." },
+  { name = "allow-unpinned-host-pack", help = "Allow other iOS commits. Check ABI and digest." },
+  { name = "export-host-pack", help = "Export the Mac Core archive and manifest." },
+  { name = "dmg", help = "Mac release disk image." },
 ]
 args = [
-  { name = "abis", type = "string", required = false, help = "Android APK ABIs, comma-separated." },
-  { name = "store-input", type = "string", required = false, help = "Play module or App Store archive directory." },
-  { name = "expect", type = "string", required = false, help = "Independently approved input.json SHA-256." },
+  { name = "abis", type = "string", required = false, help = "Android ABIs, comma-separated." },
+  { name = "store-input", type = "string", required = false, help = "Play module or App Store archive." },
+  { name = "expect", type = "string", required = false, help = "Approved input.json SHA-256." },
   { name = "profile", type = "string", required = false, help = "app-store, play, enterprise, app-drop or direct." },
   { name = "sdk", type = "string", required = false, help = "iOS device or simulator (default for dataActor)." },
   { name = "out", type = "string", required = false, help = "Output directory." },
-  { name = "host-pack", type = "string", required = false, help = "Trusted iOS, macOS or Windows Android stage." },
-  { name = "bundle-id", type = "string", required = false, help = "Set CFBundleIdentifier." },
+  { name = "host-pack", type = "string", required = false, help = "Trusted native host pack." },
+  { name = "bundle-id", type = "string", required = false, help = "CFBundleIdentifier." },
   { name = "version", type = "string", required = false, help = "Debian version or CFBundleShortVersionString." },
-  { name = "build-number", type = "string", required = false, help = "Linux build number or CFBundleVersion." },
-  { name = "notary-key", type = "string", required = false, help = "App Store Connect .p8 path for Mac notarization (EXACT_NOTARY_KEY)." },
-  { name = "notary-key-id", type = "string", required = false, help = "Key ID for --notary-key (EXACT_NOTARY_KEY_ID)." },
-  { name = "notary-issuer", type = "string", required = false, help = "Issuer UUID for a team key (EXACT_NOTARY_ISSUER). Omit for individual keys." },
-  { name = "notary-profile", type = "string", required = false, help = "Keychain profile for Mac notarization and ticket verification." },
-  { name = "sign-identity", type = "string", required = false, help = "macOS release identity or iOS development certificate fingerprint." },
-  { name = "provisioning-profile", type = "string", required = false, help = "iOS development or macOS release provisioning profile path for --sign-identity." },
-  { name = "device", type = "string", required = false, help = "Check the iPhone UDID against the profile." },
+  { name = "build-number", type = "string", required = false, help = "Linux number or CFBundleVersion." },
+  { name = "notary-key", type = "string", required = false, help = "App Store Connect .p8 (EXACT_NOTARY_KEY). Without Developer ID, Exact skips environment defaults and refuses notarization flags." },
+  { name = "notary-key-id", type = "string", required = false, help = "EXACT_NOTARY_KEY_ID." },
+  { name = "notary-issuer", type = "string", required = false, help = "Team issuer UUID (EXACT_NOTARY_ISSUER)." },
+  { name = "notary-profile", type = "string", required = false, help = "Mac Keychain profile." },
+  { name = "sign-identity", type = "string", required = false, help = "Mac identity or iOS certificate fingerprint." },
+  { name = "provisioning-profile", type = "string", required = false, help = "iOS development or Mac release profile." },
+  { name = "device", type = "string", required = false, help = "iPhone UDID." },
 ]
 side_effects = ["writes-files", "network", "spawns"]
 progress = "events"

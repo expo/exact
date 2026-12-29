@@ -4,6 +4,9 @@
 mod compatibility;
 #[path = "prebuilt.rs"]
 mod prebuilt;
+#[path = "build_signing.rs"]
+mod signing;
+use signing::MacSigner;
 #[path = "widgets.rs"]
 mod widgets;
 pub const HOST_PACK_ERROR: &str = "macOS host pack: ";
@@ -500,33 +503,65 @@ pub fn build_artifacts(
     options: &MacosBuildOptions,
     release: &ReleaseOptions<'_>,
 ) -> Result<(MacosProduct, Option<MacosPackage>), BuildError> {
+    build_with_notary_defaults(app_dir, options.clone(), &mut release.clone(), Ok(None))
+}
+
+/// Resolve environment credentials after admission, recording only the credentials actually used.
+pub fn build_with_notary_defaults(
+    app_dir: &Path,
+    mut options: MacosBuildOptions,
+    release: &mut ReleaseOptions<'_>,
+    defaults: Result<Option<package::Notary>, &'static str>,
+) -> Result<(MacosProduct, Option<MacosPackage>), BuildError> {
     reject_if!(!options.release && (release.dmg || release.notary.is_some()) =>
         "packaging requires a macOS release");
-    if let Some(package::Notary::Key { path, .. }) = &release.notary {
-        reject_if!(!path.is_file() => BuildError::Admission(
-            "Supply an existing App Store Connect key file with --notary-key or EXACT_NOTARY_KEY.".into()));
-    }
-    if release.notary.is_some() {
+    let defaults = if options.release
+        && !options.unsigned
+        && options.signing_identity.is_some()
+        && matches!(
+            options.profile,
+            None | Some(exact_toolchain_api::DistributionProfile::Direct)
+        ) {
+        defaults
+    } else {
+        Ok(None)
+    };
+    if let Some(credentials) = &release.notary {
+        credentials.check_inputs()?;
         let id = package::identity(options.signing_identity.as_deref());
         reject_if!(options.unsigned || matches!(id, None | Some("-")) =>
-            "notarization requires a Developer ID identity");
+            BuildError::Signing("Notarization requires a Developer ID identity.".into()));
+    }
+    if let Some(path) = &options.provisioning_profile {
+        reject_if!(!path.is_file() => BuildError::Signing("Supply a Mac provisioning profile file with --provisioning-profile.".into()));
     }
     reject_if!(!cfg!(target_os = "macos") =>
         "building a native macOS .app requires macOS with the Xcode macOS SDK");
     let app_dir = resolve(app_dir)?;
-    let config = configured(&app_dir, options)?;
+    let config = configured(&app_dir, &options)?;
     let use_pack = release.host_pack.is_some() || release.export_host_pack;
-    plan::admit_helpers(&app_dir, options, use_pack)?;
+    plan::admit_helpers(&app_dir, &options, use_pack)?;
     let compiled = compile_presented_app(&app_dir, None, options.release)?;
     plan::check_signing(
-        options,
+        &options,
         compiled.packages.needs_profile(),
         compiled.account.is_some(),
     )?;
+    if release.notary.is_some() || !matches!(defaults, Ok(None)) {
+        let id = options
+            .signing_identity
+            .as_deref()
+            .ok_or(BuildError::ExternalSigning)?;
+        let (selector, developer_id) =
+            exact_apple_tool::sign::mac_identity(id, options.provisioning_profile.as_deref())
+                .map_err(BuildError::Signing)?;
+        signing::select_notary(&mut release.notary, defaults, developer_id)?;
+        options.signing_identity = Some(selector);
+    }
     build_compiled(
         &app_dir,
         config,
-        options,
+        &options,
         compiled,
         release,
         Product::App,
@@ -719,22 +754,13 @@ fn build_compiled(
         )
         .map_err(|e| e.to_string())?;
     }
-    let selector = if let Some(profile) = &options.provisioning_profile {
-        fs::create_dir_all(&contents_dir).map_err(|e| e.to_string())?;
-        Some(
-            exact_apple_tool::sign::mac_profile(
-                profile,
-                identity.ok_or(BuildError::ExternalSigning)?,
-                &config.bundle_id,
-                &entitlements,
-                &contents_dir,
-            )
-            .map_err(BuildError::Admission)?,
-        )
-    } else {
-        None
-    };
-    let identity = selector.as_deref().or(identity);
+    let signer = MacSigner::prepare(
+        options,
+        &config.bundle_id,
+        &entitlements,
+        &contents_dir,
+        exact_apple_tool::sign::development_driver,
+    )?;
     let mut delivery_header = String::new();
     let mut delivery_sources = Vec::new();
     let delivery_json = plan::admit_updates(
@@ -881,7 +907,7 @@ fn build_compiled(
     swift_sources.extend(launch_sources);
     swift_sources.extend(delivery_sources);
     let driver = swift_driver(&swift_triple, &sdk);
-    if let Some(files) = &packages.mac_widgets {
+    let widget = if let Some(files) = &packages.mac_widgets {
         widgets::embed(
             files,
             &contents_dir,
@@ -890,9 +916,10 @@ fn build_compiled(
             &driver,
             (work_dir, stage_root),
             options,
-            identity,
-        )?;
-    }
+        )?
+    } else {
+        None
+    };
     let helper = stage_mcp_relay(&config, &driver, &contents_dir, work_dir, options.release)?;
     let binary =
         compiled
@@ -1036,20 +1063,18 @@ fn build_compiled(
     }
     if signed {
         let child = declared_helper.map(|path| contents_dir.join(path));
-        package::sign_app(
+        signer.sign(
             &stage_bundle,
             &config.bundle_id,
             child.as_deref(),
-            identity,
             capture.then_some(&entitlements),
+            widget.as_deref(),
+            &groups,
+            |cmd, op| package::checked(cmd, op).map(|_| ()),
         )?;
-        if let Some(group) = groups.iter().find(|g| !g.starts_with("group.")) {
-            let info = run_tool!("codesign", "--display", "--verbose=4", &stage_bundle => "read signing team")?;
-            plan::verify_team(group, &String::from_utf8_lossy(&info.stderr))?;
-        }
     }
     if let Some(profile) = release.notary.as_ref() {
-        package::notarize(&stage_bundle, profile)?;
+        package::notarize(&stage_bundle, profile).map_err(BuildError::Signing)?;
     }
     let executable_bytes = fs::metadata(&stage_exec).map_err(|e| e.to_string())?.len();
     let bundle_bytes = directory_bytes(&stage_bundle).map_err(|e| e.to_string())?;
@@ -1072,7 +1097,14 @@ fn build_compiled(
     };
     let mut image = release
         .dmg
-        .then(|| package::stage_image(&product, stage_root, identity, release.notary.as_ref()))
+        .then(|| {
+            package::stage_image(
+                &product,
+                stage_root,
+                signer.identity.as_deref(),
+                release.notary.as_ref(),
+            )
+        })
         .transpose()?;
     let dmg = image.as_ref().map(|pkg| pkg.dmg.as_path());
     let pack = release.export_host_pack.then_some(pack_dir.as_path());

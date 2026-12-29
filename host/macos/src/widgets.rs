@@ -11,8 +11,7 @@ pub(super) fn embed(
     driver: &[String],
     (work, stage): (&Path, &Path),
     options: &MacosBuildOptions,
-    identity: Option<&str>,
-) -> Result<(), String> {
+) -> Result<Option<PathBuf>, String> {
     let bundle = contents.join("PlugIns/ExactWidgets.appex");
     let root = bundle.join("Contents");
     let resources = root.join("Resources");
@@ -83,13 +82,11 @@ pub(super) fn embed(
     let mut grants = local::Packages::default();
     grants.entitlements.insert("com.apple.security.app-sandbox");
     let plist = crate::plist::module_entitlements(&grants, &id, !options.release, groups);
-    if options.unsigned {
-        let path = resources.join("ExactWidgets.entitlements");
-        fs::write(path, plist).map_err(|e| e.to_string())?;
+    let path = if options.unsigned {
+        resources.join("ExactWidgets.entitlements")
     } else {
-        let path = work.join("ExactWidgets.entitlements");
-        fs::write(&path, plist).map_err(|e| e.to_string())?;
-        package::sign_app(&bundle, &id, None, identity, Some(&path))?;
-    }
-    Ok(())
+        work.join("ExactWidgets.entitlements")
+    };
+    fs::write(&path, plist).map_err(|e| e.to_string())?;
+    Ok((!options.unsigned).then_some(path))
 }

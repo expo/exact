@@ -646,3 +646,50 @@ fn mac_notary_environment_completes_flags_and_excludes_a_profile() {
         }
     }
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn mac_signing_files_are_environment_failures() {
+    let app = tempfile::tempdir().unwrap();
+    std::fs::write(
+        app.path().join("app.contract"),
+        "component App:\n  view:\n    text \"hi\"\n",
+    )
+    .unwrap();
+    std::fs::write(app.path().join("bad.provisionprofile"), "invalid").unwrap();
+    for args in [
+        "--provisioning-profile bad.provisionprofile",
+        "--provisioning-profile missing",
+        "--notary-key missing --notary-key-id ID",
+    ] {
+        if args.contains("missing") {
+            std::fs::write(
+                app.path().join("app.ts"),
+                "export function extra() { return 1; }",
+            )
+            .unwrap();
+        }
+        let output = Command::new(env!("CARGO_BIN_EXE_exact"))
+            .current_dir(app.path())
+            .args([
+                "build",
+                "macos",
+                "--release",
+                "--json",
+                "--sign-identity",
+                "Test",
+                "--host-pack",
+                "missing",
+            ])
+            .args(args.split_whitespace())
+            .env_remove("EXACT_TOOLCHAIN_ROOT")
+            .env_remove("EXACT_NOTARY_KEY")
+            .env_remove("EXACT_NOTARY_KEY_ID")
+            .env_remove("EXACT_NOTARY_ISSUER")
+            .output()
+            .unwrap();
+        let envelope: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(output.status.code(), Some(3), "{envelope}");
+        assert_eq!(envelope["findings"][0]["id"], "build.signing-unavailable");
+    }
+}

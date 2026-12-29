@@ -191,11 +191,28 @@ def grants(profile, required, device, now):
     return result
 
 
+def identities():
+    listing = run("Keychain", "security", "find-identity", "-v", "-p", "codesigning")
+    return re.findall(r'^\s*\d+\)\s+([A-Fa-f0-9]{40})\s+"([^"\n]+)"', listing.decode(), re.M)
+
+
+def mac_identity(identity, profile):
+    if profile and re.fullmatch(r"[A-Fa-f0-9]{64}", identity):
+        certs = read_profile(profile)[1].get("DeveloperCertificates", [])
+        matches = [c for c in certs if hashlib.sha256(c).hexdigest() == identity.lower()]
+        require(len(matches) == 1, "DeveloperCertificates")
+        identity = hashlib.sha1(matches[0]).hexdigest()
+    matches = [(h, name) for h, name in identities()
+               if h.lower() == identity.lower() or (identity == name if profile else identity in name)]
+    require(len(matches) == 1, "Keychain identity")
+    selector, name = matches[0]
+    return selector, name.startswith("Developer ID Application: ")
+
+
 def select(profile, identity, team, now, mac=False):
     certs = profile.get("DeveloperCertificates")
     require(isinstance(certs, list) and all(isinstance(c, bytes) for c in certs), "DeveloperCertificates")
-    listing = run("Keychain", "security", "find-identity", "-v", "-p", "codesigning")
-    rows = re.findall(r'^\s*\d+\)\s+([A-Fa-f0-9]{40})\s+"([^"\n]+)"', listing.decode(), re.M)
+    rows = identities()
     named = not re.fullmatch(r"[a-fA-F0-9]{40}|[a-fA-F0-9]{64}", identity)
     if not named:
         digest = hashlib.sha256 if len(identity) == 64 else hashlib.sha1
@@ -326,7 +343,9 @@ def mac_profile(profile, identity, identifier, plan, contents):
 def main():
     try:
         inputs = json.load(sys.stdin)
-        if "contents" in inputs:
+        if "mac_identity" in inputs:
+            answer = mac_identity(inputs["mac_identity"], inputs["profile"])
+        elif "contents" in inputs:
             answer = mac_profile(**inputs)
         else:
             answer = sign(**inputs) if "bundle" in inputs else prepare(**inputs)
