@@ -13,6 +13,21 @@ fn short_circuit_chains_print_each_operand_once() {
 }
 
 #[test]
+fn mutation_pages_compare_lengths_directly_and_lists_by_value() {
+    let source = include_str!("../../apps/web-fixture/requests/scalar.contract").replace(
+        "  action save:",
+        r#"  derive unchanged = answers == [Answer(title="First")]
+  derive ready = answers.length != 0
+  action save:"#,
+    );
+    let compiled = contract::compile(&source).unwrap();
+    let plan = Plan::new(&compiled);
+    let read = |i: usize| crate::expr::expr(&plan, plan.derives[i].body).unwrap();
+    assert!(read(0).contains("equal("));
+    assert!(read(1).contains("!=="));
+}
+
+#[test]
 fn badge_ink_tests_presence_without_structural_equality() {
     let html = crate::expr_tests::build(
         r#"component App:

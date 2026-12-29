@@ -882,7 +882,7 @@ pub(super) fn lower_ops(
                 }
                 Opcode::Eq | Opcode::Ne => {
                     let (b, a) = (pop(&mut stack)?, pop(&mut stack)?);
-                    let scalar = plan.mutations.is_empty() && (a.scalar || b.scalar);
+                    let scalar = a.scalar || b.scalar;
                     if !scalar {
                         Helper::Equal.require(plan);
                     }
