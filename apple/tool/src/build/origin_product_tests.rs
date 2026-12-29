@@ -197,6 +197,7 @@ fn origin_archive_matches_the_swift_readers() {
             apple_backdrop,
             popover_side: popover,
             popover_anchor: popover,
+            popover_rect: popover,
             ..Default::default()
         };
         let mut swift = String::new();
@@ -294,6 +295,7 @@ fn origin_archive_matches_the_swift_readers() {
             ("exact_popover_side", popover),
             ("-popover-side", popover),
             ("exact_popover_anchor", popover),
+            ("exact_popover_rect", popover),
             ("-popover-anchor", popover),
             ("exact_native", native),
             ("exact_typography", native),

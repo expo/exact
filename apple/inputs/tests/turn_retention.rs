@@ -531,7 +531,9 @@ fn command_only_editor_press_requests_a_take_without_a_scene_change() {
     };
     let shown = loaded.engine.shown_identity();
     press(raw, &shown, &target);
+    assert_eq!(unsafe { captured::both::pending_inputs(raw) }, 1);
     run_press(raw);
+    assert_eq!(unsafe { captured::both::pending_inputs(raw) }, 0);
     assert!(session.take().is_none());
     assert_eq!(commands(&mut session, None), [(2, editor), (3, 0)]);
     assert!(commands(&mut session, None).is_empty());

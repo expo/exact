@@ -216,7 +216,9 @@ fn command_refusal(views: &[ViewDecl], target: Target) -> Option<String> {
                 _ if !command.args.is_empty() => false,
                 "destroy" | "view" => true,
                 "keyView" => target == Target::Macos,
-                "contentScrollView" | "containerAutoresizingMask" => target == Target::Ios,
+                "viewController" | "contentScrollView" | "containerAutoresizingMask" => {
+                    target == Target::Ios
+                }
                 _ => view.events.iter().any(|event| {
                     event.payload == TypeRef::Unit && codegen::swift_event(&event.name) == name
                 }),

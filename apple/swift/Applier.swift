@@ -232,7 +232,7 @@ final class SessionView: UIView {
   var publication = initialPublication(SessionView.self)
   var acknowledgement: CFRunLoopObserver?
   #if DIALOG_COMMANDS
-    var heldDialogPresses: [() -> Void] = []
+    var heldDialogPresses: [(Bool) -> Void] = []
   #endif
   #if RESIDENT && (DIALOG_COMMANDS || BACK_GUARDS)
     var dialogFeatures = 0

@@ -864,3 +864,45 @@ fn reading_editor_preserves_annotations() -> exact_apple_tool::Result<()> {
     );
     Ok(())
 }
+
+#[test]
+#[ignore = "swipes away a nested UIKit sheet and looks up a second word"]
+fn dictionary_is_a_child_of_each_sheet() -> exact_apple_tool::Result<()> {
+    let temp = tempfile::tempdir()?;
+    let app = temp.path();
+    let module = app.join("modules/lookup");
+    fs::create_dir_all(module.join("ios"))?;
+    fs::write(
+        app.join("app.json"),
+        r#"{"app":{"id":"dev.exact.lookup","name":"Words"},"packages":["local/lookup"]}"#,
+    )?;
+    fs::write(
+        module.join("module.contract"),
+        "module:\n  view word-lookup:\n    prop term: string\n",
+    )?;
+    fs::write(
+        module.join("ios/Lookup.swift"),
+        include_str!("../navigation/Lookup.swift"),
+    )?;
+    let nested = include_str!("../navigation/nested-sheet.contract")
+        .replace("  action options:", "  state term = \"\"\n  action options:\n    term = term == \"book\" ? \"tree\" : \"book\"")
+        .replace("button press=", "button margin-top=60 press=");
+    let entry = app.join("app.contract");
+    fs::write(
+        &entry,
+        format!("use word-lookup from \"local/lookup\"\n{nested}\n            word-lookup term=term width=\"100%\" flex=1\n"),
+    )?;
+    let product = exact_apple_tool::build::build_simulator_app("lookup-sheet", &entry)?;
+    let test = include_str!("../navigation/LookupSheet.swift")
+        .replace("PRODUCT_IDENTIFIER", &product.identifier);
+    let mut device = Simulator::named_for_automation("lookup-sheet")?;
+    device.install(&product)?;
+    let result = xctest::run_xctest(&device, "testLookupSheet", &test);
+    let log = fs::read_to_string(device.documents(&product)?.join("lookup"));
+    eprintln!("Lookup callbacks {log:?}");
+    device.delete()?;
+    result?;
+    let cycle = "adding\nappeared\nadded\nswipe\ndisappeared\nremoving\nremoved\ndestroy\n";
+    assert_eq!(log?, format!("book\n{cycle}tree\n{cycle}"));
+    Ok(())
+}

@@ -404,6 +404,8 @@ impl Host {
         hooks.captured_shown = carrier.shown;
         hooks.captured_clock = hooks.clock;
         hooks.frame_timers = selection::frame_timers(plan);
+        hooks.popover_rect = selection::popover_rect(plan);
+        hooks.popover_side = hooks.popover_rect;
         let mut sources = Vec::new();
         super::system_colours::attach_colours(hooks, plan, false, false, &mut sources);
         let mut selected = Selected::default();
@@ -434,6 +436,8 @@ impl Host {
                 (commands.share_html, "exact_share_html"),
                 (hooks.destructive_button, "exact_destructive_button"),
                 (hooks.apple_backdrop, "exact_apple_backdrop"),
+                (hooks.popover_side, "exact_popover_side"),
+                (hooks.popover_rect, "exact_popover_rect"),
                 (scroll_clip, "exact_scroll_clip"),
                 (hooks.scroll_zoom, "exact_scroll_zoom"),
                 (hooks.inset_clip, "exact_inset_clip"),
@@ -459,6 +463,7 @@ impl Host {
             (hooks.native_hints, SWIFT_NATIVE_HINTS),
             (flags.scene_admission, SWIFT_SCENE_ADMISSION),
             (hooks.apple_backdrop, SWIFT_APPLE_BACKDROP),
+            (hooks.popover_side, &["-Xcc", "-DEXACT_POPOVER_SIDE"]),
         ] {
             if selected {
                 bindings.required_flags.extend(strings(flag));
@@ -504,6 +509,7 @@ impl Host {
         files.swift(hooks.button, "swift/BoxlessControl");
         files.applier_sources(hooks, false);
         files.swift(hooks.alerts, "swift/AlertUpdate");
+        hooks.link_popover_sources(files);
         files.swift(selection::modal_panels(plan), "controls/ModalPanels");
         files.swift(hooks.line_room, "fonts/LineRoom");
         files.swift(hooks.inset_clip, "clip/InsetClip");
