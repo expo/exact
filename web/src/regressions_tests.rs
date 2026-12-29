@@ -31,6 +31,35 @@ pub(super) fn refused(request: &Build, feature: &str) -> Diagnostic {
 }
 
 #[test]
+fn header_search_bar_visibility_emits_no_web_bytes() {
+    let source = r#"routes nav:
+  home "/" render=build
+  notfound render=build
+component App:
+  state query = ""
+  view:
+    main navigationKey=`${top(nav).id}`:
+      for entry in stack(nav) key=entry.id:
+        column navigationKey=`${entry.id}`:
+          header:
+            h2 "Search"
+            input type="search" bind=query aria-label="Find"
+"#;
+    let pages = |setting: &str| {
+        let (_dir, mut request) = fixture(&format!("{}{}\n", source.trim_end(), setting));
+        request.development = false;
+        prepare(&request).unwrap().files
+    };
+    let plain = pages("");
+    for setting in [
+        " hidesNavigationBar=false",
+        r#" hidesNavigationBar=(query == "")"#,
+    ] {
+        assert!(pages(setting) == plain, "{setting} changed the page");
+    }
+}
+
+#[test]
 fn web_admits_the_photo_picker_and_refuses_library_access_at_the_call() {
     let picker = include_str!("../../modules/packages/photos/tests/picker.contract");
     let (_temp, request) = fixture(picker);
