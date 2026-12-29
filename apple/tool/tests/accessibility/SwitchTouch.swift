@@ -15,6 +15,12 @@ final class SessionView: UIView {
     toggle.node = 1
     host.views[1] = toggle
     host.addSubview(toggle)
+    let native = toggle.sizeThatFits(.zero).width
+    let narrow = native - 1
+    for width in [native, native + 10, narrow, narrow] {
+      toggle.frame = CGRect(x: 0, y: 0, width: width, height: 31)
+    }
+    print("switch has \(narrow) pt but needs \(native) pt")
     // UIKit's own tap recognizer is on the switch itself.
     let tap = toggle.subviews.lazy.compactMap { $0.gestureRecognizers?.first }
       .first { $0 is UITapGestureRecognizer }!

@@ -378,6 +378,7 @@ final class SceneCheckboxView: MacFormView {
 
 final class SceneSwitchView: MacFormView {
   let toggle: NSSwitch = MacSwitch(frame: .zero)
+  private var widthWarning = SwitchWidthWarning()
 
   init(nodeId: UInt32, frame: NSRect = .zero) {
     super.init(nodeId: nodeId, frame: frame, control: toggle, action: #selector(toggled))
@@ -385,6 +386,7 @@ final class SceneSwitchView: MacFormView {
 
   override var controlFrame: NSRect {
     let size = toggle.intrinsicContentSize
+    widthWarning.check(bounds.width, native: size.width)
     return NSRect(
       x: (bounds.width - size.width) * 0.5, y: (bounds.height - size.height) * 0.5,
       width: size.width, height: size.height)
