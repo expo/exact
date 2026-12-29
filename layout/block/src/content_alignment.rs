@@ -51,6 +51,12 @@ impl Alignment {
         self.shift != Z
     }
 
+    /// How far the content moves when `free` is left beside it.
+    pub(super) fn shift_in(mut self, free: U) -> U {
+        self.begin(free);
+        self.shift
+    }
+
     pub(super) fn step(&mut self, f: &mut MeasuredBlockFrame, ctx: &StepContext<'_>) -> bool {
         let dy = self.shift;
         if self.child < f.children.len() {
