@@ -215,9 +215,9 @@ pub(super) fn sign_bundle(
     let relay = contents.join(MCP_RELAY);
     reject_if!(contents.is_symlink() || contents.join("Helpers").is_symlink() || relay.is_symlink() =>
         "build a fresh app with a regular helper inside Contents/Helpers");
-    for relative in exact_apple_stamp::stamp::nested_code(&contents).map_err(|e| e.message)? {
+    for path in exact_apple_tool::build::native_views::framework_signing_order(&contents, true)? {
         run(
-            signer().arg(contents.join(relative)),
+            signer().arg("--preserve-metadata=entitlements").arg(path),
             "sign nested macOS code",
         )?;
     }

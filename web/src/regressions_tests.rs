@@ -877,6 +877,22 @@ fn inline_runs_are_spans_of_their_paragraph() {
     assert!(html.contains("{tag:'span',key:'n2'+k"), "{html}");
 }
 
+/// The body of the component is in the page once, away from the paragraph.
+#[test]
+fn shared_runs_are_spans_of_their_paragraph() {
+    let source = "component App\n  view\n    text line-clamp=2 text-fit=\"shrink 50%\"\n      Chip(name=\"One\")\n      Chip(name=\"Two\")\ncomponent Chip(name: string)\n  view\n    text name text-fit=\"shrink 50%\"\n";
+    let (_temp, request) = fixture(source);
+    let result = build(&request);
+    assert_eq!(result.verdict, Verdict::Pass, "{:?}", result.findings);
+    let html = std::fs::read_to_string(request.out.join("index.html")).unwrap();
+    assert!(html.contains(">One</span><span"), "{html}");
+    assert!(html.contains("function _c0("), "{html}");
+    assert_eq!(html.matches("tag:'span'").count(), 1, "{html}");
+    let body = &html[html.find("<body").unwrap()..];
+    let shrinks = |html: &str| html.matches(" data-exact-text-fit=").count();
+    assert_eq!(shrinks(body), 1, "{html}");
+}
+
 #[test]
 #[ignore = "hourly: percentage height root has a definite document basis"]
 fn percentage_height_root_has_a_definite_document_basis() {

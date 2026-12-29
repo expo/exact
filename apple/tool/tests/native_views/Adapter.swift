@@ -3,11 +3,16 @@ import ExactModules
 import Foundation
 import Lexicon
 
-extension WordReply {
-  init(_ row: Lexicon.WordSummary) {
-    self.init(id: row.id, spelling: row.spelling, reading: row.reading)
+@MainActor private let token = /[^"]+/
+
+#if os(macOS)
+  extension LeftResult {
+    protocol Fields { var items: [WordReply] { get } }
   }
-}
+#endif
+
+extension LeftResult: LeftResult.Fields {}
+extension Lexicon.WordSummary: WordReply.Fields {}
 
 final class WordsModule: ExactModule {
   func left(context: CallContext, args: LocalWords_LeftArgs) async throws -> LeftResult {

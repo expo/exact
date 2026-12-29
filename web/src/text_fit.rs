@@ -21,8 +21,7 @@ pub(crate) const SCRIPT: BoxScript = BoxScript {
 /// Whether the node is a text that can wrap and shrink. Both properties inherit. The runs of a
 /// paragraph shrink with it.
 pub(crate) fn wraps(plan: &Plan, site: usize, node: &NodesRow) -> bool {
-    let text = |node: &NodesRow| node.node_type == NodeType::Text as u8;
-    if !text(node) || mode::parent(plan, node).is_some_and(|id| text(&plan.node(id))) {
+    if node.node_type != NodeType::Text as u8 || mode::run(plan, node) {
         return false;
     }
     let inherited = |style| -> Option<BindingsRow> {
