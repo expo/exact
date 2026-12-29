@@ -68,6 +68,9 @@ let exactQuietPushWhenShown = true
 let exactPushRoutes = true
 let exactPushNotFound: UInt32? = 3
 func stringBytes(_ read: (Int) -> String) -> String { read(0) }
+func answerNotice(_ notification: UNNotification) -> Bool {
+  notification.request.content.userInfo["exact.answered"] != nil
+}
 func exact_session_url(_ session: String, _: Int) -> String { session }
 
 final class UNNotificationRequest: NSObject {
@@ -132,10 +135,11 @@ final class Taps: @unchecked Sendable {
   static func response(
     _ day: Double, id: String = "exact.app.ready", path: String = page,
     action: String = UNNotificationDefaultActionIdentifier, push: Bool = false,
-    navigate: String? = nil, in scene: UIScene? = nil
+    answered: Bool = false, navigate: String? = nil, in scene: UIScene? = nil
   ) -> UNNotificationResponse {
     let content = UNMutableNotificationContent()
     content.userInfo["exact.tapUrl"] = path
+    if answered { content.userInfo["exact.answered"] = true }
     if let navigate { content.userInfo["body"] = ["navigate": navigate] }
     let request = UNNotificationRequest(
       identifier: id, content: content, trigger: push ? UNPushNotificationTrigger() : nil)
@@ -225,10 +229,12 @@ final class Taps: @unchecked Sendable {
     precondition(taps.actions.count == 2 && session.fences == 2)
 
     let shown: UNNotificationPresentationOptions = [.badge, .banner, .list, .sound]
-    func check(_ path: String?, _ expected: UNNotificationPresentationOptions, _ message: String)
-      async
-    {
-      let note = response(8, id: "remote", push: true, navigate: path).notification
+    func check(
+      _ path: String?, _ expected: UNNotificationPresentationOptions, _ message: String,
+      answered: Bool = false
+    ) async {
+      let note = response(8, id: "remote", push: !answered, answered: answered, navigate: path)
+        .notification
       let options = await withCheckedContinuation { done in
         center.delegate!.userNotificationCenter!(center, willPresent: note) {
           done.resume(returning: $0)
@@ -289,11 +295,14 @@ final class Taps: @unchecked Sendable {
     await check(page, shown, "inactive app hid a push")
     UIApplication.shared.applicationState = .active
     await check(page, [], "same page shown")
+    await check(page, shown, "the outcome of a press hidden", answered: true)
     let remote = response(9, id: "remote", push: true, navigate: page)
     await deliver(remote)
     await deliver(remote)
     precondition(
       screen.opened.count == 3 && screen.opened.last == page, "push tap lost or repeated")
+    await deliver(response(10, id: "remote", answered: true, navigate: page))
+    precondition(screen.opened.count == 4, "the outcome of a press opened no page")
 
     await notifications.destroy().value
     precondition(center.delegate === app, "the last window took the delegate with it")

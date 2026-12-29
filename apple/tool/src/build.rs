@@ -1191,6 +1191,7 @@ fn build_at(
             &mut registry,
             &mut sources,
         );
+        push_answers::link(&manifest, &identifier, &mut registry, &mut sources)?;
         sources.applier_sources(&hooks, app == "notes");
         if hooks.checks_script() {
             header += "bool exact_ibex_update_loads(const uint8_t *, size_t, uint8_t *, size_t);\n";

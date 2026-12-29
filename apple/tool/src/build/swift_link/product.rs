@@ -223,6 +223,7 @@ pub(super) fn link_and_finalize(
         ctx.manifest.json.get("share_target").is_some(), "share_target", "the sources in apple/share" => ["ShareInbox", "receiveSharedText", "AccountShare"];
         hooks.shortcuts && hooks.pad_buttons, "a controller button in `aria-keyshortcuts`", "PadKeys.swift" => ["PadKeys"];
         ctx.own.packages.push_notifications(), "`subscribePush`", "PushPresentation.swift" => ["PushLocation", "quietPush"];
+        ctx.manifest.json.get("notification_actions").is_some(), "notification_actions", "PushAnswer.swift and apple/share/Send.swift" => ["PushAnswer", "SealedRequest"];
         ctx.own.packages.reminder_paths, "`tapUrl` or `subscribePush`", "ReminderTap.swift" => ["ReminderTap"];
         hooks.icon_rows, "a row in the menu of the app's icon", "IconMenu.swift" => ["IconMenu"];
         ctx.manifest.frame_health_core(), "frame_health", "FrameHealth.swift" => ["FrameHealthTap"];

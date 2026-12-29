@@ -452,6 +452,7 @@ pub(crate) fn isolate(manifest: &mut crate::Manifest) {
             "dataActor",
             "background_tasks",
             "quiet_push_when_shown",
+            "notification_actions",
             "shortcuts",
             "intents",
         ] {

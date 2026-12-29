@@ -390,6 +390,16 @@ fn a_reminder_opens_its_page_once_for_each_delivery() {
             "different query hidden",
         ),
         (
+            "pushPath(notification), !answered else",
+            "pushPath(notification) else",
+            "the outcome of a press hidden",
+        ),
+        (
+            " || answerNotice(notification)\n",
+            "\n",
+            "the outcome of a press opened no page",
+        ),
+        (
             "UIApplication.shared.applicationState == .active,",
             "",
             "inactive app hid a push",
@@ -458,6 +468,50 @@ fn a_reminder_opens_its_page_once_for_each_delivery() {
                 let seeded = sources.replace(anchor, seeded);
                 let tag = format!("tap-{index}");
                 let error = run_slice_probe("local", &seeded, probe, &tag).unwrap_err();
+                assert!(error.contains(message), "{anchor}: {error}");
+            });
+        }
+    });
+}
+
+#[test]
+#[ignore = "hourly: compiles PushAnswer.swift with swiftc"]
+fn a_press_never_claims_an_outcome_the_server_did_not_give() {
+    let probe = include_str!("../tests/PushAnswerProbe.swift");
+    let source = include_str!("../swift/PushAnswer.swift").replace("import UIKit\n", "");
+    run_slice_probe("settings", &source, probe, "answer").unwrap();
+    let seeds = [
+        (
+            "options: .authenticationRequired",
+            "options: []",
+            "answers while locked",
+        ),
+        (
+            "guard 200..<300 ~= status || 400..<500 ~= status,",
+            "guard",
+            "claimed an outcome",
+        ),
+        (", !reply.body.isEmpty", "", "claimed an outcome"),
+        (
+            "    if status == 204 { return nil }\n",
+            "",
+            "an empty answer shows a notice",
+        ),
+        (
+            "identifier: id, content",
+            "identifier: id + \"n\", content",
+            "not the same notification",
+        ),
+        ("\"navigate\": path", "\"path\": path", "lost its page"),
+    ];
+    std::thread::scope(|scope| {
+        for (index, (anchor, seeded, message)) in seeds.into_iter().enumerate() {
+            let source = &source;
+            scope.spawn(move || {
+                assert_eq!(source.matches(anchor).count(), 1, "{anchor}");
+                let seeded = source.replace(anchor, seeded);
+                let tag = format!("answer-{index}");
+                let error = run_slice_probe("settings", &seeded, probe, &tag).unwrap_err();
                 assert!(error.contains(message), "{anchor}: {error}");
             });
         }
