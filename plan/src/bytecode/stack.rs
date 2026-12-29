@@ -669,6 +669,9 @@ impl<const GUARD_DEPTH: usize> StackTypes<GUARD_DEPTH> {
                 #[cfg(exact_functions)]
                 Op::CallFn if matches!(mode, Expression::Arithmetic | Expression::Producer) => {
                     let row = plan.functions.get(arg as usize)?;
+                    if !plan.is_arithmetic_function(row) {
+                        return None;
+                    }
                     for _ in 0..row.arity {
                         if !fits_kind(stack.pop()?, Number) {
                             return None;

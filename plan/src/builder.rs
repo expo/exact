@@ -50,6 +50,9 @@ pub struct PlanBuilder {
     /// shared. Each reference is validated on its own (`check_code`), so a
     /// shared body is indistinguishable from a copy to every reader.
     bodies: HashMap<Vec<u8>, Code, BuildHasherDefault<BodyHasher>>,
+    /// Every data-pool blob appended so far, by content: identical encoded
+    /// constant values share one `Bytes` span, matching `bodies`.
+    data_blobs: HashMap<Vec<u8>, Bytes, BuildHasherDefault<BodyHasher>>,
     /// The design's values (`theme` rows' and slices'), interned at
     /// [`finish`](Self::finish) after bytecode strings, so a value-only edit
     /// keeps bytecode string ids stable. [`Plan::structure`] sorts the retained
@@ -64,6 +67,15 @@ pub struct PlanBuilder {
     /// Equal `args` and `params` runs share one span (see [`runs::Runs`]).
     args_by: runs::Runs,
     params_by: runs::Runs,
+    writes_by: runs::Runs,
+    source_params_by: runs::Runs,
+    mutation_refreshes_by: runs::Runs,
+    /// Equal `nodes.bindings` runs (literal and dynamic) share one span;
+    /// `looks.bindings` runs share within their own held-state partition so
+    /// resting, pressed (`held() == 3`), and non-pressed look rows never alias.
+    node_bindings_by: runs::Runs,
+    look_bindings_by: [runs::Runs; 3],
+    handlers_by: runs::Runs,
     /// The functions expanded in each code body that has any.
     pub expansions: std::collections::BTreeMap<Vec<u8>, Vec<Expansion>>,
 }
@@ -219,11 +231,20 @@ impl PlanBuilder {
 
     /// Append an assembled code body, or return the identical one already
     /// in the pool.
-    pub fn code(&mut self, mut asm: Asm) -> Code {
+    pub fn code(&mut self, asm: Asm) -> Code {
+        self.code_if(asm, |_, _| true).expect("unconditional accept")
+    }
+
+    /// Finish `asm` once and intern it into the code pool only when `accept(&bytes)` holds.
+    /// Rejected bodies leave the code pool and dedup map untouched.
+    pub fn code_if(&mut self, mut asm: Asm, accept: impl FnOnce(&[u8], &Plan) -> bool) -> Option<Code> {
         let expansions = std::mem::take(&mut asm.expansions);
         let bytes = asm.finish();
+        if !accept(&bytes, &self.plan) {
+            return None;
+        }
         if let Some(code) = self.bodies.get(&bytes) {
-            return *code;
+            return Some(*code);
         }
         let pool = self.plan.code_mut();
         let code = Code {
@@ -235,7 +256,7 @@ impl PlanBuilder {
             self.expansions.insert(bytes.clone(), expansions);
         }
         self.bodies.insert(bytes, code);
-        code
+        Some(code)
     }
 
     /// A one-value code body: the value's literal, then `Return`.
@@ -277,23 +298,33 @@ impl PlanBuilder {
         }
     }
 
-    /// Append a value to the data pool.
-    pub fn data(&mut self, v: &Value) -> Bytes {
-        let bytes = v.to_bytes();
+    /// Append raw bytes to the data pool, sharing an identical existing span.
+    pub(crate) fn push_data_bytes(&mut self, bytes: &[u8]) -> Bytes {
+        if bytes.is_empty() {
+            return self.no_data();
+        }
+        if let Some(&span) = self.data_blobs.get(bytes) {
+            return span;
+        }
         let offset = self.plan.data.len() as u32;
-        self.plan.data.to_mut().extend_from_slice(&bytes);
-        Bytes {
+        self.plan.data.to_mut().extend_from_slice(bytes);
+        let span = Bytes {
             offset,
             len: bytes.len() as u32,
-        }
+        };
+        self.data_blobs.insert(bytes.to_vec(), span);
+        span
+    }
+
+    /// Append a value to the data pool, sharing an identical existing span.
+    pub fn data(&mut self, v: &Value) -> Bytes {
+        let bytes = v.to_bytes();
+        self.push_data_bytes(&bytes)
     }
 
     /// An empty data reference.
     pub fn no_data(&self) -> Bytes {
-        Bytes {
-            offset: self.plan.data.len() as u32,
-            len: 0,
-        }
+        Bytes { offset: 0, len: 0 }
     }
 
     /// A primitive type row.
@@ -715,12 +746,14 @@ impl PlanBuilder {
 
     /// Bind refreshes after declaring the resources (LLP 1054.000.000 D1).
     pub fn mutation_refreshes(&mut self, mutation: MutationsId, resources: &[ResourcesId]) {
-        let start = self.plan.mutation_refreshes.len() as u32;
-        self.plan.mutation_refreshes.extend(
-            resources
-                .iter()
-                .map(|&resource| MutationRefreshesRow { resource }),
-        );
+        let run = resources
+            .iter()
+            .map(|&resource| MutationRefreshesRow { resource })
+            .collect();
+        let word = |r: &MutationRefreshesRow| u64::from(r.resource.0);
+        let start = self
+            .mutation_refreshes_by
+            .share(&mut self.plan.mutation_refreshes, run, word);
         self.plan.mutations[mutation.0 as usize].refreshes = MutationRefreshesRange {
             start,
             len: resources.len() as u32,
@@ -730,10 +763,11 @@ impl PlanBuilder {
     /// A data-source signature (LLP 1027 D2): the parameter types and the
     /// result type every `resource` and `send` naming `name` agree on.
     pub fn source(&mut self, name: &str, params: &[TypesId], ty: TypesId) -> SourcesId {
-        let start = self.plan.source_params.len() as u32;
-        for p in params {
-            self.plan.source_params.push(SourceParamsRow { ty: *p });
-        }
+        let run = params.iter().map(|&ty| SourceParamsRow { ty }).collect();
+        let word = |r: &SourceParamsRow| u64::from(r.ty.0);
+        let start = self
+            .source_params_by
+            .share(&mut self.plan.source_params, run, word);
         let name = self.str(name);
         self.plan.sources.push(SourcesRow {
             name,
@@ -937,10 +971,9 @@ impl PlanBuilder {
             .collect();
         let word = |r: &ParamsRow| u64::from(r.name.0) << 32 | u64::from(r.ty.0);
         let pstart = self.params_by.share(&mut self.plan.params, run, word);
-        let wstart = self.plan.writes.len() as u32;
-        for slot in writes {
-            self.plan.writes.push(WritesRow { slot: *slot });
-        }
+        let wrun = writes.iter().map(|&slot| WritesRow { slot }).collect();
+        let wword = |r: &WritesRow| u64::from(r.slot.0);
+        let wstart = self.writes_by.share(&mut self.plan.writes, wrun, wword);
         let name = self.str(name);
         self.plan.actions.push(ActionsRow {
             name,
@@ -1046,17 +1079,40 @@ impl PlanBuilder {
         handlers: &[(EventKind, ActionsId, &[Code])],
         surface: Option<SurfacesId>,
     ) -> NodesId {
-        let bstart = self.plan.bindings.len() as u32;
-        self.plan.bindings.to_mut().extend_from_slice(bindings);
-        let hstart = self.plan.handlers.len() as u32;
-        for (event, action, args) in handlers {
-            let args = self.args(args);
-            self.plan.handlers.push(HandlersRow {
+        let bstart = if !bindings.is_empty() {
+            let word = |r: &BindingsRow| {
+                (u64::from(r.kind as u8) << 62)
+                    ^ (u64::from(r.written as u8) << 61)
+                    ^ (u64::from(r.id) << 44)
+                    ^ (u64::from(r.expr.offset) << 16)
+                    ^ u64::from(r.expr.len)
+            };
+            self.node_bindings_by
+                .share(self.plan.bindings.to_mut(), bindings.to_vec(), word)
+        } else {
+            self.plan.bindings.len() as u32
+        };
+        let has_input = handlers.iter().any(|(event, ..)| *event == EventKind::Input);
+        let hrun = handlers
+            .iter()
+            .map(|(event, action, args)| HandlersRow {
                 event: *event,
                 action: *action,
-                args,
-            });
-        }
+                args: self.args(args),
+            })
+            .collect();
+        let hstart = if has_input {
+            let start = self.plan.handlers.len() as u32;
+            self.plan.handlers.extend(hrun);
+            start
+        } else {
+            let hword = |r: &HandlersRow| {
+                u64::from(r.event as u8) << 56
+                    | u64::from(r.action.0) << 24
+                    | (u64::from(r.args.start) ^ u64::from(r.args.len).rotate_left(16))
+            };
+            self.handlers_by.share(&mut self.plan.handlers, hrun, hword)
+        };
         self.plan.nodes.to_mut().push(NodesRow {
             node_type,
             parent,
@@ -1083,8 +1139,25 @@ impl PlanBuilder {
         let mut looks: Vec<_> = looks.iter().collect();
         looks.small_sort_by_key(|(state, _)| *state);
         for (state, bindings) in looks {
-            let bstart = self.plan.bindings.len() as u32;
-            self.plan.bindings.to_mut().extend_from_slice(bindings);
+            let held = state & 3;
+            let bstart = if !bindings.is_empty() && (1..=3).contains(&held) {
+                let word = |r: &BindingsRow| {
+                    (u64::from(r.kind as u8) << 62)
+                        ^ (u64::from(r.written as u8) << 61)
+                        ^ (u64::from(r.id) << 44)
+                        ^ (u64::from(r.expr.offset) << 16)
+                        ^ u64::from(r.expr.len)
+                };
+                self.look_bindings_by[(held - 1) as usize].share(
+                    self.plan.bindings.to_mut(),
+                    bindings.clone(),
+                    word,
+                )
+            } else {
+                let start = self.plan.bindings.len() as u32;
+                self.plan.bindings.to_mut().extend_from_slice(bindings);
+                start
+            };
             self.plan.looks.push(LooksRow {
                 node: id,
                 state: *state,
@@ -1294,14 +1367,27 @@ impl PlanBuilder {
         ComponentSlotsId(self.plan.component_slots.len() as u32 - 1)
     }
 
-    /// The plan, validated.
-    pub fn finish(mut self) -> Result<Plan, PlanError> {
+    /// The plan, validated, with immutable subruns compacted.
+    pub fn finish(self) -> Result<Plan, PlanError> {
+        self.finish_inner(true)
+    }
+
+    /// The plan, validated, deferring `compact_immutable_subruns()` to a caller that will
+    /// run post-lowering passes (`prune` / `share_all_code`) before compacting once.
+    pub fn finish_uncompacted(self) -> Result<Plan, PlanError> {
+        self.finish_inner(false)
+    }
+
+    fn finish_inner(mut self, compact: bool) -> Result<Plan, PlanError> {
         for (at, text) in std::mem::take(&mut self.values) {
             let id = self.str(&text);
             match at {
                 ValueAt::Theme(i) => self.plan.theme[i].value = id,
                 ValueAt::Slice(i) => self.plan.theme_slices[i].value = id,
             }
+        }
+        if compact {
+            self.plan.compact_immutable_subruns();
         }
         self.plan.validate()?;
         Ok(self.plan)
@@ -1310,5 +1396,116 @@ impl PlanBuilder {
     /// Read access while building.
     pub fn plan(&self) -> &Plan {
         &self.plan
+    }
+}
+
+impl Plan {
+    /// Fold shorter immutable ranges that are exact contiguous subruns of longer ranges.
+    /// Covers `writes`, `params`, `args`, `source_params`, and `mutation_refreshes`.
+    /// Leaves `bindings` (web/native consumer identity) and `handlers` untouched.
+    pub fn compact_immutable_subruns(&mut self) {
+        let compact_writes = |plan: &mut Plan| {
+            let mut spans: Vec<(u32, u32)> = plan
+                .actions
+                .iter()
+                .map(|a| (a.writes.start, a.writes.len))
+                .collect();
+            let mut refs: Vec<&mut (u32, u32)> = spans.iter_mut().collect();
+            runs::compact_subruns(&mut plan.writes, &mut refs, |r| u64::from(r.slot.0));
+            for (a, (start, len)) in plan.actions.iter_mut().zip(spans) {
+                a.writes.start = start;
+                a.writes.len = len;
+            }
+        };
+        let compact_params = |plan: &mut Plan| {
+            let mut spans: Vec<(u32, u32)> = plan
+                .actions
+                .iter()
+                .map(|a| (a.params.start, a.params.len))
+                .collect();
+            let mut refs: Vec<&mut (u32, u32)> = spans.iter_mut().collect();
+            runs::compact_subruns(&mut plan.params, &mut refs, |r| {
+                u64::from(r.name.0) << 32 | u64::from(r.ty.0)
+            });
+            for (a, (start, len)) in plan.actions.iter_mut().zip(spans) {
+                a.params.start = start;
+                a.params.len = len;
+            }
+        };
+        let compact_args = |plan: &mut Plan| {
+            let mut spans: Vec<(u32, u32)> = Vec::new();
+            for r in &plan.resources {
+                spans.push((r.args.start, r.args.len));
+                spans.push((r.each.start, r.each.len));
+                spans.push((r.gate.start, r.gate.len));
+            }
+            for h in &plan.handlers {
+                spans.push((h.args.start, h.args.len));
+            }
+            for u in &plan.component_uses {
+                spans.push((u.args.start, u.args.len));
+            }
+            for a in &plan.component_use_actions {
+                spans.push((a.curried.start, a.curried.len));
+            }
+            for r in &plan.route_results {
+                spans.push((r.args.start, r.args.len));
+            }
+            let mut refs: Vec<&mut (u32, u32)> = spans.iter_mut().collect();
+            runs::compact_subruns(&mut plan.args, &mut refs, |r| {
+                u64::from(r.expr.offset) << 32 | u64::from(r.expr.len)
+            });
+            let mut it = spans.into_iter();
+            for r in &mut plan.resources {
+                let (s, l) = it.next().unwrap(); r.args = ArgsRange { start: s, len: l };
+                let (s, l) = it.next().unwrap(); r.each = ArgsRange { start: s, len: l };
+                let (s, l) = it.next().unwrap(); r.gate = ArgsRange { start: s, len: l };
+            }
+            for h in &mut plan.handlers {
+                let (s, l) = it.next().unwrap(); h.args = ArgsRange { start: s, len: l };
+            }
+            for u in &mut plan.component_uses {
+                let (s, l) = it.next().unwrap(); u.args = ArgsRange { start: s, len: l };
+            }
+            for a in &mut plan.component_use_actions {
+                let (s, l) = it.next().unwrap(); a.curried = ArgsRange { start: s, len: l };
+            }
+            for r in &mut plan.route_results {
+                let (s, l) = it.next().unwrap(); r.args = ArgsRange { start: s, len: l };
+            }
+        };
+        let compact_source_params = |plan: &mut Plan| {
+            let mut spans: Vec<(u32, u32)> = plan
+                .sources
+                .iter()
+                .map(|s| (s.params.start, s.params.len))
+                .collect();
+            let mut refs: Vec<&mut (u32, u32)> = spans.iter_mut().collect();
+            runs::compact_subruns(&mut plan.source_params, &mut refs, |r| u64::from(r.ty.0));
+            for (s, (start, len)) in plan.sources.iter_mut().zip(spans) {
+                s.params.start = start;
+                s.params.len = len;
+            }
+        };
+        let compact_mutation_refreshes = |plan: &mut Plan| {
+            let mut spans: Vec<(u32, u32)> = plan
+                .mutations
+                .iter()
+                .map(|m| (m.refreshes.start, m.refreshes.len))
+                .collect();
+            let mut refs: Vec<&mut (u32, u32)> = spans.iter_mut().collect();
+            runs::compact_subruns(&mut plan.mutation_refreshes, &mut refs, |r| {
+                u64::from(r.resource.0)
+            });
+            for (m, (start, len)) in plan.mutations.iter_mut().zip(spans) {
+                m.refreshes.start = start;
+                m.refreshes.len = len;
+            }
+        };
+        compact_writes(self);
+        compact_params(self);
+        compact_args(self);
+        compact_source_params(self);
+        compact_mutation_refreshes(self);
     }
 }

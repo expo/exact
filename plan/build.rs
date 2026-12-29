@@ -1198,6 +1198,28 @@ fn main() {
         }
     }
     let _ = writeln!(w, " }}");
+    let _ = writeln!(w, "    /// Visit interned string ids in table fields for pool compaction.");
+    let _ = write!(
+        w,
+        "    pub fn each_table_string_mut(&mut self, f: &mut dyn FnMut(&mut u32)) {{"
+    );
+    for t in &schema.tables {
+        for fl in &t.fields {
+            if matches!(parse_codec(&fl.codec), Codec::Str) {
+                let mutable = if LENT_TABLES.contains(&t.name.as_str()) {
+                    ".to_mut()"
+                } else {
+                    ""
+                };
+                let _ = write!(
+                    w,
+                    " for r in self.{}{mutable}.iter_mut() {{ f(&mut r.{}.0); }}",
+                    t.name, fl.name
+                );
+            }
+        }
+    }
+    let _ = writeln!(w, " }}");
     for (method, ty) in [("code", "Code"), ("bytes", "Bytes")] {
         let _ = writeln!(
             w,

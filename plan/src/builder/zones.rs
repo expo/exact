@@ -18,12 +18,7 @@ impl PlanBuilder {
             };
             let name = self.str(&name);
             let rules = *rules.entry(data.to_vec()).or_insert_with(|| {
-                let offset = self.plan.data.len() as u32;
-                self.plan.data.to_mut().extend_from_slice(data);
-                Bytes {
-                    offset,
-                    len: data.len() as u32,
-                }
+                self.push_data_bytes(data)
             });
             self.plan
                 .time_zones

@@ -76,7 +76,8 @@ mod tests {
     fn schema_and_full_decode_report_the_same_bad_source_references() {
         let mut b = PlanBuilder::new(1, 1);
         let ty = b.primitive(TypeKind::String);
-        b.source("one", &[ty], ty);
+        let num = b.primitive(TypeKind::Number);
+        b.source("one", &[num], ty);
         b.source("two", &[ty, ty], ty);
         b.source("none", &[], ty);
         let plan = b.finish().unwrap();
@@ -91,7 +92,7 @@ mod tests {
         check("sources", 1, "name", |p| {
             p.sources[1].name.0 = p.strings.len() as u32
         });
-        check("sources", 1, "ty", |p| p.sources[1].ty.0 = 1);
+        check("sources", 1, "ty", |p| p.sources[1].ty.0 = 2);
         check("sources", 1, "params", |p| {
             p.sources[1].params.len = u32::MAX
         });
