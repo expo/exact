@@ -7,7 +7,7 @@ import {suiteBrowser} from '../../tools/browser/launch.mjs';
 let sites;
 beforeAll(async () => {
   sites = mkdtempSync(join(tmpdir(), 'exact-disabled-buttons-'));
-  const built = Bun.spawn(['cargo', 'test', '-q', '--locked', '-p', 'exact-static-web', '--test', 'disabled_buttons'], {
+  const built = Bun.spawn(['cargo', 'test', '-q', '--locked', '-p', 'exact-static-web', '--test', 'all', 'disabled_buttons::'], {
     cwd: resolve(import.meta.dir, '../..'), env: {...process.env, EXACT_DISABLED_BUTTONS: sites}, stdout: 'inherit', stderr: 'inherit'
   });
   expect(await built.exited).toBe(0);

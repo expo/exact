@@ -580,7 +580,9 @@ A route line takes these fields:
 | `paint` | `settled`, `boot` | Defaults to `settled`. `boot` requires `render=cached` or `render=request`. Neither option enables server rendering. |
 | `pages` | A `string[]` expression or external `source` call | The parameter values to make pages for. Requires a route with exactly one path parameter (`type-route-pages`); needed for `render=build` and refused on `render=client`. |
 | `scroll` | A string or template (referencing `id`) | The ID of the element that scrolls for the screen. |
+| `restore` | A resource declared in the route's component | The local resource whose answer a returning window waits for on iOS and iPadOS 27 and later. |
 | `window` | `current`, `reuse`, `single`, `new` | The window that opens the route. |
+| `handoff` | `true`, `false` | Whether iOS offers the open page's web address to the person's other devices through Handoff. |
 | `pending` | A component | Drawn while a guard waits for an answer. |
 | `detents` | `"medium"`, `"large"`, `"fit-content"`, a height or a percentage, separated by commas or spaces | The heights where a modal rests. |
 | `android.detents` | A second list of detents | Overrides `detents` on Android. Supply both lists. |
@@ -598,6 +600,12 @@ Use `lookup "/lookup" modal detents="medium large" -exact-sheet-placement="trail
 On iOS, put `-exact-detent-change=recordStop` on the sheet’s keyed root. The action `action recordStop(stop: string):` receives the declared word when the sheet opens and whenever the selected stop changes. Dragging leaves `navigationSelectedDetent` unchanged.
 
 Use `results "/results" modal sizing="form" width=640 detents="fit-content"` to fit the height to the text at the width the form gets. Compact presentations use the available width. On macOS, resizing the sheet by hand takes precedence over the preference.
+
+Write `article "/articles/:id" Reader restore=position` to hold restoration until `position` answers, such as a saved reading position. On iOS and iPadOS 27 and later, a returning window waits up to one second, except in an app with an account collection. The web, macOS, Android, Linux and Windows accept the field and do not wait. The resource must call a `read` of an app module (`local/name`) that declares no network grants, and cannot use `when`, `for`, `pages` or `keep`.
+
+On iOS, write `article "/articles/:id" Article handoff=true` to let a person continue an article on another device. Set `app.origin` in `app.json` to your site's HTTPS origin without a path, such as `"https://example.org"`. Handoff offers the page's address on that site.
+
+Only the routes with `handoff=true` are offered. Leave it off pages with private addresses. The web, macOS, Android, Linux and Windows refuse `handoff=true`, so omit it from routes that you also build for another host. An app with a `collection` cannot use the field, even as `handoff=false`.
 
 ### component
 
@@ -866,7 +874,7 @@ component App:
       button(running ? "Stop" : "Start", press=toggle)
 ```
 
-- A route's screen and an optional `match` arm cannot own a task. A component in a tab panel can, under [these conditions](#a-request-or-timer-in-a-tab-panel). [Timers](contract.md#timers) shows where to declare the task otherwise.
+- A route's screen with local state can own [a timer per visit](contract.md#pause-while-a-page-is-covered) on native hosts. A component in an optional `match` arm of the root cannot own a task. A component in a tab panel can, under [these conditions](#a-request-or-timer-in-a-tab-panel). [Timers](contract.md#timers) shows where to declare the task otherwise.
 - `mount` starts the timer when the component appears (at launch in a tab panel, before its tab is selected). `when` runs it while the condition is true. `key=` starts it again when the value changes. Write `when` and `key=` in either order.
 - `every` and `after` can compute their milliseconds, as in `every(pace, poll)`. They read the number when the timer starts and when `key=` changes, never while the timer runs. To slow a poller down, use `key=pace`. The number cannot read `performanceNow()`.
 - A computed number rounds up to a whole millisecond. It must be finite and at most 4,294,967,295. `every` also needs at least 1, and `after` runs a number below 1 as 1. Any other number refuses the action that starts the timer, and undoes its writes.
@@ -1871,11 +1879,11 @@ A browser offers Undo only while the field has an edit of its own to undo. When 
 
 | Event | On | Values | Record | Hosts |
 | --- | --- | --- | --- | --- |
-| `focus`, `blur` | The control itself | | `FocusEvent` | All five |
+| `focus`, `blur` | The control itself | | `FocusEvent` | All five. On iOS, Android and Linux, only text fields send these events. |
 | `focusin`, `focusout` | The control or an ancestor | | `FocusEvent` | All five. On iOS, Android and Linux, listen for focus on text fields. |
 | `accessibilityfocuschange` | Any element | `within: bool` | | iOS. See [when it runs](accessibility.md#know-when-voiceover-is-in-a-group). |
 
-On the web, Android and Linux, use `within` to close a popup only when focus leaves it. Tabbing from First to Last keeps this popup open. Tabbing to Outside closes it.
+On the web, iOS, macOS, Android and Linux, use `within` to close a popup only when focus leaves it. Moving from First to Last keeps this popup open. Moving to Outside closes it.
 
 ```contract
 component App
@@ -1887,24 +1895,28 @@ component App
     column
       if open
         column focusout=left
-          input aria-label="First"
-          input aria-label="Last"
-      input aria-label="Outside"
+          input aria-label="First" placeholder="First"
+          input aria-label="Last" placeholder="Last"
+      input aria-label="Outside" placeholder="Outside"
 ```
 
 On `focusout` and `blur`, the other element is where focus goes. On `focusin` and `focus`, it is where focus came from. Each listener gets `within = true` if that element is the listener itself or one of its descendants. This follows the document tree even for popovers and dialogs. No IDs are needed. If there is no other element, `within` is false. A move between two elements sends the loss first, and each of the two events names the other element.
 
 On the web, only the nearest listener to the focused control hears `focusin` or `focusout`. The listeners around it hear the event too if a listener outside the nearest one reads `within`. To keep the event from them, call `stopPropagation()` in the action.
 
-`target` is the focused control's ID, or `""` if it has none. On the web, Android and Linux, `relatedTarget` is the other element's ID, or `none` if the element or its ID is missing. If you save a focus event in state, `within` keeps the answer from when the listener ran. Comparing two focus events with `==` or `!=` compares all three fields.
+`target` is the focused control's ID, or `""` if it has none. `relatedTarget` is the other element's ID, or `none` if the element or its ID is missing. If you save a focus event in state, `within` keeps the answer from when the listener ran. Comparing two focus events with `==` or `!=` compares all three fields.
 
 On Android and Linux, text fields send the focus events. On Linux, the other element can also be a button or another control that has the focus. On Android, it can be a `canvas` or `view` with `tabindex` and `keydown` or `keyup`, an `iframe` or a module’s view.
 
 On Android, a press on a button leaves the focus in the field. [Tab also reaches the buttons](accessibility.md#focus) in an app that has a slider, a `canvas` or `view` that takes keys as above, or a text field with its own `keydown`, `keyup` or `keycapture` (or a `keycapture` around it). When Tab moves the focus between a field and a button or slider, `relatedTarget` is `none`. A tab of a tab bar that Android draws itself is the exception: `relatedTarget` then holds the ID of the tab, if it has one.
 
-On Android and Linux, a field that stays focused while its window is in the background sends no event. If the platform does take the focus from it, `relatedTarget` is `none`.
+In a native app, a field that stays focused while its window is in the background sends no event. If the platform does take the focus from it, `relatedTarget` is `none`.
 
-On macOS, `blur` and `focusout` supply the next control’s ID in `relatedTarget` when that control is still mounted and has an ID. Its other focus events, and those of iOS, supply `none`. iOS and macOS refuse reads of `within` at check time, including comparisons of whole events: there you can compare the ID fields or check whether a saved event is `none`. Windows refuses all four focus events.
+On iOS, text fields send the focus events. The other element can also be a `canvas` or `view` with `tabindex` and `keydown` or `keyup`. A press on a button leaves the focus in the field.
+
+On macOS, text fields, toolbar search, buttons and views with `tabindex` can send these events. A control can be the other element even when it has no focus handler.
+
+Windows refuses all four focus events.
 
 ### Keys
 
@@ -2407,7 +2419,7 @@ The fields of each record, in order, with each field's Contract type.
 | `WheelEvent` | `offsetX: number`, `offsetY: number`, `deltaX: number`, `deltaY: number`, `deltaMode: number` (0 pixels, 1 lines, 2 pages), `shiftKey: bool`, `ctrlKey: bool`, `altKey: bool`, `metaKey: bool`, `phase: string`, `momentum: bool` |
 | `KeyboardEvent` | `key: string`, `shiftKey: bool`, `ctrlKey: bool`, `altKey: bool`, `metaKey: bool`, `code: string`, `repeat: bool`, `isComposing: bool` |
 | `InputEvent` | `value: string`, `checked: bool`, `selectionStart: number`, `selectionEnd: number`, `selectionDirection: string` (`"forward"`, `"backward"` or `"none"`), `inputType: string`, `data: string?`, `cancelable: bool`, `isComposing: bool` |
-| `FocusEvent` | `target: string`, `relatedTarget: string?`, `within: bool` ([web, Android and Linux](#focus)) |
+| `FocusEvent` | `target: string`, `relatedTarget: string?`, `within: bool` ([every host but Windows](#focus)) |
 | `CompositionEvent` | `data: string` (at the start, the selected text that the composition replaces; at the end, the committed text) |
 | `Selection` | `text: string`, `start: number`, `end: number`, `rects: Geometry[]` |
 | `TextRange` | `start: number`, `end: number` ([only from a field](#replace-a-range-later)) |
@@ -2703,7 +2715,7 @@ and returns immediately.
 | --- | --- | --- |
 | `haptic(kind)` | Plays a haptic: `"selection"`, `"impact"`, `"impact-light"`, `"impact-medium"`, `"impact-heavy"`, `"impact-soft"`, `"impact-rigid"`, `"success"`, `"warning"` or `"error"`. | All five |
 | `motion(transition="none")` | Shows the changes of this action [without their transitions](motion.md#skip-the-transitions-of-one-update). | Web, iOS, macOS, Android |
-| `motion(id, then=action)` | Runs `action` once the element [has finished the motion](motion.md#run-an-action-when-a-motion-ends) that this action starts. | Web, standalone iOS and macOS, Linux |
+| `motion(id, then=action)` | Runs `action` once the element [has finished the motion](motion.md#run-an-action-when-a-motion-ends) that this action starts. | Web, Linux, and standalone iOS and macOS without a `collection` or, on iOS, a `canvas` drawer |
 | `setScheme(scheme)` | Uses `"light"`, `"dark"` or `"system"` colours. | All five, Windows |
 | `setRootFontSize(size)` | Sets the size that `rem` follows: a number of pixels, a percentage such as `"125%"`, or `"medium"` for the host's own. | All five |
 | `setMode(axis, value)` | Sets a mode that `app.forma` declares. | All five, Windows. A native app changes [colours only](forma.md#app-modes). |

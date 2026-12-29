@@ -1196,7 +1196,9 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                         | ("hidePopover", [id]) => ok(id, Popover),
                         (
                             "showPopover" | "togglePopover",
-                            [id, src] | [Value::Record(_), id, src],
+                            [id, src]
+                            | [Value::Record(_), id, src]
+                            | [Value::Number(_), Value::Number(_), id, src],
                         ) => id != src && ok(id, Popover) && ok(src, Anchor),
                         ("showModal" | "showPopover" | "togglePopover" | "hidePopover", _) => false,
                         _ => true,

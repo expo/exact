@@ -415,6 +415,7 @@ impl Host {
         hooks.frame_timers = selection::frame_timers(plan);
         hooks.popover_rect = selection::popover_rect(plan);
         hooks.popover_side = hooks.popover_rect;
+        hooks.popover_range = exact_core_plan::native_tables::popover_range(plan);
         let mut sources = Vec::new();
         super::system_colours::attach_colours(hooks, plan, false, false, &mut sources);
         let mut selected = Selected::default();
@@ -457,6 +458,7 @@ impl Host {
                 (hooks.vertical_input, "exact_vertical_input"),
                 (hooks.list_rotors, "exact_list_rotors"),
                 (hooks.keyboard_context, "exact_keyboard_context"),
+                (hooks.focus_pairs, "exact_focus_pairs"),
                 (number, "exact_number_field"),
                 (
                     exact_core_plan::presentation::conditional_pan(plan),
@@ -621,6 +623,7 @@ impl Host {
             || answers
             || hooks.paste;
         captured_inputs::add_event_sources(files, plan, hooks.field, false, native);
+        files.swift(hooks.focus_pairs && hooks.field, "focus/FocusPairs");
         if hooks.field {
             files.swift(hooks.field_length, "controls/FieldLength");
             let refuses = hooks.field_length || selection::field_refuses(plan);

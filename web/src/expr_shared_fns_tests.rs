@@ -262,7 +262,10 @@ pub(crate) fn browser_cases() -> serde_json::Value {
         })
         .collect();
     let seeded = swapped(&build(&colors(SHOWN[0])).unwrap());
-    json!({"generated": generated, "colors": pages, "seeded": seeded.unwrap()})
+    json!({
+        "generated": generated, "colors": pages, "seeded": seeded.unwrap(),
+        "routes": build(ROUTE_BUILDER).unwrap(),
+    })
 }
 
 /// `html` with the first two parameters of one shared function swapped.
@@ -467,6 +470,151 @@ component App:
     .unwrap();
     let script = html.split_once("<script").unwrap().1;
     assert_eq!(script.matches("are more than three").count(), 1, "{script}");
+}
+
+const ROUTE_BUILDER: &str = r#"routes nav:
+  home "/"
+    book "/books/:id"
+    photo "/photos/:id"
+  notfound render=build
+
+fn address(photo: bool, id: string) -> string =
+  photo ? path("photo", id) : path("book", id)
+
+component App:
+  state seen: string[] = []
+  state id = "1"
+  action edit(value: string):
+    id = value
+  action open:
+    let photo = seen.length > 0
+    seen = seen.concat([address(photo, id), address(!photo, id)])
+    nav = push(nav, address(photo, id))
+  view:
+    column:
+      input value=id input=edit aria-label="Id"
+      button "Open" press=open
+      text top(nav).url testId="url"
+      text `${seen.length}` testId="seen"
+"#;
+
+#[test]
+fn a_shared_route_builder_checks_each_segment() {
+    let html = build(ROUTE_BUILDER).unwrap();
+    assert_eq!(shared(&html).len(), 1);
+    assert!(html.contains("PathParameter:"));
+    assert!(html.contains("$step(a.length+b.length)"));
+}
+
+const ITEM_ROUTES: &str = r#"routes nav:
+  home "/"
+    item "/items/:id"
+  notfound render=build
+"#;
+
+#[test]
+fn a_route_builder_is_shared_inside_rows_and_match_arms() {
+    let source = format!(
+        r#"{ITEM_ROUTES}
+fn address(id: string) -> string = path("item", id)
+
+component App:
+  state items = ["a", "b"]
+  action add:
+    items = items.concat(["c"])
+  view:
+    column:
+      button "Add" press=add
+      for id, i in items key=i:
+        match items.at(i + 1):
+          case some(next):
+            text `${{i}}: ${{address(id)}} ${{address(next)}}`
+          case none:
+            text id
+"#
+    );
+    let html = build(&source).unwrap();
+    assert_eq!(shared(&html).len(), 1);
+    assert!(html.len() < in_place(&source).unwrap().len());
+}
+
+#[test]
+fn comparing_a_path_does_not_validate_a_returned_field() {
+    let source = format!(
+        r#"{ITEM_ROUTES}
+type Item = {{ n: number, slug: string, url: string }}
+fn selectedId(item: Item) -> number = path("item", item.slug) == item.url ? item.n : 0
+
+component App:
+  state item = Item(n=1, slug="a", url="/items/a")
+  action open:
+    nav = push(nav, path("item", `${{selectedId(item)}}`))
+  action other:
+    nav = replace(nav, path("item", `${{selectedId(item)}}`))
+  view:
+    column:
+      button "Open" press=open
+      button "Other" press=other
+      text top(nav).url
+"#
+    );
+    let html = build(&source).unwrap();
+    assert!(!html.contains(".replace('+','%2B')"));
+    assert_eq!(html.matches("PathParameter:").count(), 4);
+}
+
+#[test]
+fn a_route_builder_cannot_assume_a_record_field_was_checked() {
+    let source = format!(
+        r#"{ITEM_ROUTES}
+type Boxed = {{ n: number }}
+fn address(n: number) -> string = path("item", `${{n}}`)
+
+component App:
+  state n = 1
+  state boxed = Boxed(n=2)
+  action open:
+    nav = push(nav, address(n))
+  action other:
+    nav = push(nav, address(boxed.n))
+  view:
+    column:
+      button "Open" press=open
+      button "Other" press=other
+      text top(nav).url
+"#
+    );
+    let html = build(&source).unwrap();
+    assert!(html.contains("PathParameter:"));
+    assert!(html.contains(".replace('+','%2B')"));
+    assert!(html.len() <= in_place(&source).unwrap().len());
+}
+
+#[test]
+fn a_route_builder_keeps_the_short_encoding_of_numeric_text() {
+    let source = format!(
+        r#"{ITEM_ROUTES}
+fn address(id: string) -> string = path("item", id)
+
+component App:
+  state n = 1e21
+  action open:
+    nav = push(nav, address(`${{n}}`))
+  action next:
+    nav = push(nav, address(`${{n + 1}}`))
+  action bump:
+    n = n + 1
+  view:
+    column:
+      button "Open" press=open
+      button "Next" press=next
+      button "Bump" press=bump
+      text top(nav).url
+"#
+    );
+    let html = build(&source).unwrap();
+    assert!(html.len() <= in_place(&source).unwrap().len());
+    assert!(!html.contains("PathParameter:"));
 }
 
 #[test]

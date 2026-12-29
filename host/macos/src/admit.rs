@@ -249,6 +249,18 @@ pub(super) fn plan_refusals(
     use exact_schema::{NodeType, PropId};
 
     let mut refusals = std::collections::BTreeMap::new();
+    if exact_core_plan::native_tables::popover_range(plan) {
+        use exact_apple_stamp::popovers::unique_range_source;
+        let valid = exact_core_plan::native_tables::range_sources(plan).is_some_and(|sources| {
+            sources
+                .into_iter()
+                .all(|source| unique_range_source(plan, source))
+        });
+        if !valid {
+            let key = "command.showPopover";
+            refusals.insert(key.to_owned(), keyed(key, "For selectionStart and selectionEnd on showPopover, give a plain text input or textarea a unique constant id and name it as source. Otherwise omit both offsets."));
+        }
+    }
     let leaf = exact_core_plan::leaf_test(plan);
     let mut cache = Default::default();
     let mounts = std::cell::LazyCell::new(|| exact_core_plan::Mounts::new(plan, &mut cache));

@@ -23,8 +23,15 @@ pub(crate) fn state_paint(
     // keyboard focus above hover, then press above both.
     let declaration = css.trim_end_matches(';');
     let selector = state_selector(plan, site, property, selector);
+    // A shared control can expand to hundreds of selectors. Reject an idle control
+    // before matching its number. Keep relational selectors behind the number.
+    let (press, state) = if selector == ":active" {
+        (selector, "")
+    } else {
+        ("", selector)
+    };
     format!(
-        r#"[data-exact-control="{site}"]{choice}:not(:disabled,[aria-disabled=true]){selector}{{{declaration}!important}}"#
+        r#"{press}[data-exact-control="{site}"]{choice}:not(:disabled,[aria-disabled=true]){state}{{{declaration}!important}}"#
     )
 }
 
@@ -290,7 +297,7 @@ pub(crate) fn control_paint(
         if dims_disabled(plan, site, &node) && !dims_alike(plan, census) {
             let rule = census.control_paint.entry(site).or_default();
             rule.push_str(&format!(
-                r#"[data-exact-control="{site}"]:disabled{{opacity:.45}}"#
+                r#":disabled[data-exact-control="{site}"]{{opacity:.45}}"#
             ));
         }
         let mut slop = std::collections::BTreeMap::new();

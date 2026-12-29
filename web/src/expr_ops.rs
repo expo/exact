@@ -848,12 +848,8 @@ pub(super) fn lower_ops(
                         item
                     })
                 }
-                Opcode::LoadIndex if scope.uses_route_frames(plan) => Some(entry(
-                    format!("items[{}]", scope.frame_offset(plan, i.args[0]) + 1),
-                    true,
-                )),
                 Opcode::LoadIndex => Some(entry(
-                    frame.and_then(|f| f.1.clone()).ok_or_else(unlowered)?,
+                    scope.index(plan, i.args[0]).ok_or_else(unlowered)?,
                     true,
                 )),
                 Opcode::LoadParam => Some(Entry {

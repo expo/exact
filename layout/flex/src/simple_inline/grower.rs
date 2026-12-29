@@ -87,7 +87,12 @@ fn adds_up(
                     && [cs.size[1], cs.max_size[1]] == [LengthValue::Auto; 2]
                     && adds_up(ctx, cold, ch, given, levels - 1)
             } else {
-                px_or_auto(cs.flex_basis) && !cs.uses_ratio() && cs.gutter_extent(1) == ZERO
+                // A table is as high as its rows need, whatever its basis and minimum are (CSS Tables
+                // 3 §3.9).
+                cs.display != Display::Table
+                    && px_or_auto(cs.flex_basis)
+                    && !cs.uses_ratio()
+                    && cs.gutter_extent(1) == ZERO
             }
         })
 }

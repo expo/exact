@@ -1187,3 +1187,68 @@ component App:
         assert!(!issue.message.contains("other hosts"), "{host}: {issue:?}");
     }
 }
+
+#[test]
+fn web_jobs_reaches_each_admission_and_retry() {
+    let app = tempfile::tempdir().unwrap();
+    let root = app.path();
+    let mut source = String::from(
+        r#"font "Book":
+  400 = "assets/Regular.ttf"
+  500 = "assets/Medium.ttf"
+  700 = "assets/Bold.ttf"
+routes nav:
+  home "/" render=build
+"#,
+    );
+    for n in 0..20 {
+        source += &format!("  page{n} \"/p{n}\" render=build\n");
+    }
+    source += r#"  notfound render=build
+component App:
+  action follow(url: string):
+    nav = go(nav, url)
+  view:
+    main navigationKey=top(nav).id.toString() navigate=follow:
+      text "Book" font-family="Book"
+"#;
+    let entry = root.join("app.contract");
+    std::fs::write(
+        root.join("app.json"),
+        r#"{"app":{"id":"dev.exact.test","name":"Test"}}"#,
+    )
+    .unwrap();
+    std::fs::create_dir(root.join("assets")).unwrap();
+    let square = include_bytes!("../../../layout/corpus/data/flow-square.ttf");
+    for name in ["Regular", "Medium", "Bold"] {
+        std::fs::write(root.join(format!("assets/{name}.ttf")), square).unwrap();
+    }
+    let argv = ["check", "web", "app.contract", "--jobs", "2"].map(String::from);
+    let (_, request) = crate::parse::parse(&crate::grammar(), &argv, root).unwrap();
+    let check = |source: &str, expected: &[(&str, usize)]| {
+        std::fs::write(&entry, source).unwrap();
+        let counts = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let jobs = exact_static_web::CheckJobs {
+            counts: Some(counts.clone()),
+            ..Default::default()
+        };
+        let findings = check_web(&request, &entry, &mut contract::CompileSession::new(), jobs);
+        assert!(findings.is_empty(), "{findings:?}");
+        assert_eq!(counts.lock().unwrap().as_slice(), expected);
+    };
+    // The small release retries without splitting and reuses its encoded faces.
+    let encode = ("encode", 2);
+    let project = ("project", 2);
+    check(&source, &[encode, project, project, encode]);
+
+    // With an omitted arm each pass checks the unpruned page too.
+    source += r#"      Notice(shown=false)
+component Notice(shown: bool):
+  view:
+    column:
+      text "N"
+      if shown:
+        text "Shown"
+"#;
+    check(&source, &[encode; 4]);
+}
