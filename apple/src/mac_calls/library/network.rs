@@ -127,7 +127,11 @@ impl Shared {
         }
     }
 
-    fn fetch(&self, call: &std::sync::Weak<HttpCalls<()>>, request: Request) -> Reply {
+    fn fetch(
+        &self,
+        call: &std::sync::Weak<HttpCalls<()>>,
+        request: Request,
+    ) -> Result<Reply, String> {
         let sender = self
             .sender
             .get()
@@ -141,11 +145,15 @@ impl Shared {
                 exact_grants::policy::APP_PRINCIPAL,
                 &request.url,
                 &request.method,
-                Vec::new(),
+                request.headers,
                 body,
                 usize::MAX,
             )
-            .map(|reply| (reply.status, Table::new(&reply.body)))
+            .map(|reply| Reply {
+                status: reply.status,
+                headers: reply.headers,
+                body: Table::new(&reply.body),
+            })
             .map_err(|why| match why {
                 CarrierError::Denied(denial) => format!(
                     "{} is outside grants in app.json: {}",

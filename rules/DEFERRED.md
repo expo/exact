@@ -262,8 +262,9 @@ than the beta still needs that reason answered.
   builds, with the same limits. The owner also released computed package
   keys in confined actors on iOS and macOS and in `exact test` under the
   waiver of 2026-12-23 (LLP 1192.001 D2). Android remains closed.
-  Other new globals, durable state, streaming source results and heap migration
-  remain deferred.
+  Under that waiver the owner also released streaming source results.
+  Web actor resources can return async iterators (LLP 1209.001 D1).
+  Other new globals, durable state and heap migration remain deferred.
 
 - **Foreground-started iOS location recording** (LLP 1207 D8, LLP 1172.008.003 D2,
   LLP 1266.003 D2). Granted on 2026-12-19 under the owner's delegation,

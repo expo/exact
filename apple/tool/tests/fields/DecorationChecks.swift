@@ -38,6 +38,12 @@ import UIKit
 
   private func next() {
     attempts += 1
+    if let area = host?.views.values.compactMap({ $0 as? DecoratedTextArea }).first(where: {
+      $0.text == "let x = 1;\n// note"
+    }) {
+      checkComment(area)
+      return
+    }
     let expected = stages[stage]
     guard let host, host.acknowledgement == nil,
       let area = host.views.values.compactMap({ $0 as? DecoratedTextArea }).first(where: {
@@ -349,6 +355,43 @@ import UIKit
     }) {
       failures.append("stage \(stage) decoration leaked into the editor")
     }
+  }
+
+  private func checkComment(_ area: DecoratedTextArea) {
+    func face(_ index: Int) -> UIFont? {
+      area.textStorage.attribute(.font, at: index, effectiveRange: nil) as? UIFont
+    }
+    area.becomeFirstResponder()
+    let source = area.text
+    if face(11)?.fontName != "Exeter-Italic"
+      || face(14)?.fontName != "Exeter-BoldItalic"
+      || face(14)?.pointSize != face(0)?.pointSize
+    {
+      failures.append("comment font")
+    }
+    area.selectedRange = NSRange(location: 0, length: 18)
+    area.copy(nil)
+    if UIPasteboard.general.string != source { failures.append("copied source") }
+    area.selectedRange = NSRange(location: 18, length: 0)
+    area.insertText("x")
+    if face(18) != face(0) { failures.append("inherited comment font") }
+    area.undoManager?.undo()
+    if area.text != source || area.selectedRange.location != 18 { failures.append("undo") }
+    area.selectedRange = NSRange(location: 10, length: 2)
+    area.setMarkedText("あい", selectedRange: NSRange(location: 2, length: 0))
+    area.applyDecorations()
+    if area.markedTextRange == nil { failures.append("lost candidate") }
+    area.insertText("あい")
+    if area.text != "let x = 1;あい/ note" || area.selectedRange.location != 12 {
+      failures.append("committed candidate")
+    }
+    area.textInputResetRecycled()
+    if Mirror(reflecting: area).children.contains(where: {
+      $0.label == "fieldFont" && $0.value as? UIFont != nil
+    }) {
+      failures.append("kept recycled font")
+    }
+    finish()
   }
 
   private func finish() {

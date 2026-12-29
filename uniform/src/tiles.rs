@@ -413,6 +413,17 @@ impl Tiles {
         self.renderer.give(key, pixels);
     }
 
+    /// Takes a picture in memory of the host's, as [`Renderer::lend`] does.
+    pub fn lend(&mut self, key: RasterKey, opaque: bool) -> Option<u32> {
+        self.rests = false;
+        self.renderer.lend(key, opaque)
+    }
+
+    /// The textures in the host's memory that ended, as [`Renderer::returned`] gives them.
+    pub fn returned(&mut self) -> Vec<u32> {
+        self.renderer.returned()
+    }
+
     /// Writes a part of the pictures that were given, as [`Renderer::feed`] does.
     pub fn feed(&mut self) -> Option<Frame> {
         self.renderer.feed()
