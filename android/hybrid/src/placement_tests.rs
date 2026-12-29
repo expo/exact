@@ -471,7 +471,7 @@ fn strip(options: &str) -> String {
     column width="100%" height="100%":
       button "Prepend" testId="prepend" press=prepend
       button "Grow" testId="grow" press=grow
-      list id="feed" virtualized=true estimated-item-width=w listStyle="none" display="flex" gap=8 height=(w * 1.5) testId="feed" width="100%" {options}:
+      list id="feed" virtualized=true estimated-item-width=w display="flex" gap=8 height=(w * 1.5) testId="feed" width="100%" {options}:
         for i in range(2000 + before) key=i - before:
           view testId=`item-${{i - before}}` width=w height=40 scroll-snap-align="start":
             text i
