@@ -74,8 +74,11 @@ pub(super) trait Backend {
     fn take_screen(&mut self) -> Option<bool> {
         None
     }
-    /// The ticket and the element of each motion whose end an action awaits.
-    fn take_motions(&mut self) -> Vec<(u32, u32)>;
+    /// The ticket and the element of each motion whose end an action awaits. A drawing admits no
+    /// such action.
+    fn take_motions(&mut self) -> Vec<(u32, u32)> {
+        Vec::new()
+    }
     /// Tell the app what its window reports. A game and a drawing cannot read it.
     fn follow_window(&mut self, _facts: WindowFacts) -> Result<(), String> {
         Ok(())

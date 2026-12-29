@@ -267,6 +267,16 @@ fn an_action_waits_only_for_what_its_own_update_starts() {
     live.expect([(10., 0)]);
     live.press("await");
     live.expect([(10.5, 1), (12., 2)]);
+    // As in a browser, new timing does not start a running animation again. The action that awaits
+    // it runs at its new end, and another action has nothing to wait for.
+    let timing = r#"animation=(away ? (busy ? "pulse 4s linear" : "pulse 2s linear") : "none")"#;
+    let mut live = moves(timing);
+    live.press("go");
+    live.expect([(10., 0), (11., 0)]);
+    live.press("start");
+    live.expect([(12.5, 0)]);
+    live.press("await");
+    live.expect([(13., 1), (14., 2), (30., 2)]);
     // An endless animation never ends, so no action waits for it.
     let endless = r#"animation=(away ? "pulse 1s linear infinite" : "none")"#;
     let mut live = moves(endless);
