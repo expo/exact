@@ -1368,7 +1368,7 @@ fn seeded_push_buttons_need_a_push_a_kept_login_and_a_phone() {
     let read = |file: &str| fs::read_to_string(fixture.join(file)).unwrap();
     let (page, script, manifest) = (read("app.contract"), read("app.ts"), read("app.json"));
     let path = dir.path().join("app.contract");
-    let mut check = |page: &str, script: &str, manifest: &str, host| {
+    let check = |page: &str, script: &str, manifest: &str, host| {
         fs::write(dir.path().join("app.ts"), script).unwrap();
         fs::write(dir.path().join("app.json"), manifest).unwrap();
         // A session keeps what it read, and each case changes the files.

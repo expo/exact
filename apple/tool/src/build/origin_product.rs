@@ -394,6 +394,11 @@ pub(super) fn command(
             "exact_shared_labels",
         ),
         (selected.list_pins, "-list-pins", "exact_list_pins"),
+        (
+            selected.update_refusals,
+            "-refusals",
+            "exact_update_refusals",
+        ),
         (selected.bundle_version, "-version", "exact_bundle_version"),
         (
             selected.list_selection,

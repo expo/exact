@@ -686,7 +686,7 @@ prefix and method. You can change `answer`, `fail` and `prefer` between steps.
 | `at "<path>"`, `open "<path>"` | The URL the app opens at, starting with `/`, with its query and fragment. | `at "/item/7#moves"` |
 | `before data` | The first step runs before the app's first replies land. `exact test` and `exact test web` hold those from `answer fetch`, `fail fetch`, `answer source`, `answer call`, `fail call` and the app's own functions. | `before data` |
 | `stored secret "<name>" "<value>"` | Seed an in-memory `auth.secret` or `secret.keep` name before the opening path. | `stored secret "auth.token" "abc"` |
-| `stored NAME JSON` | The stored value of a root state declared with `persist`. | `stored draft "Soup"` |
+| `stored NAME JSON` | The stored value of a root state declared with `persist` or [`restore`](../../../docs/site/pages/data.md#keep-a-value-with-its-window). A `restore` state takes it once the window has opened, as on Android, after the other states have their first values. | `stored draft "Soup"` |
 | `epoch "<date>"`, `epoch MS`, `epoch now` | Sets the date at clock zero to an ISO date (optionally with a time and offset), whole Unix milliseconds or the current time. Use an instant on or after 1970-01-01 UTC. | `epoch "2026-09-21T12:00:00Z"` |
 | `time-zone "<zone>"` | An IANA time zone. | `time-zone "Asia/Tokyo"` |
 | `locale "<tag>"` | A BCP 47 language tag. The app chooses among the languages it ships as it does on a device. | `locale "fr-FR"` |

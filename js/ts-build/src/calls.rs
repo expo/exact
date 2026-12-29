@@ -68,7 +68,7 @@ pub fn compile(
 }
 
 /// For a session without a host. Exact's own Ibex carrier runs the calls there, and it
-/// enforces stateless confinement (LLP 1192.001 D2). With `kept`, the session has a store for
+/// enforces native confinement (LLP 1192.001 D2). With `kept`, the session has a store for
 /// `exact:secrets`, and the bytecode carries the `secret.keep` names that `kept` leaves free.
 /// The module of a session actor cannot keep secrets, here or on a device.
 pub fn compile_hostless(
@@ -128,7 +128,7 @@ fn publication(sources: &[String], actor: &[String]) -> Result<Publication, Stri
     })
 }
 
-/// The iOS and macOS carriers can enforce stateless confinement.
+/// The iOS and macOS carriers can enforce native confinement.
 pub fn compile_app(
     dir: &Path,
     declarations: &str,

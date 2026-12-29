@@ -618,7 +618,10 @@ pub fn host_command_wire(command: HostCommand) -> impl Iterator<Item = (u32, u32
         HostCommand::FocusWindow => (5, 0),
         HostCommand::HideWindow => (6, 0),
         HostCommand::CloseWindow => (99, 0),
-        HostCommand::SetWindowOpacity(bits) => (7, bits),
+        HostCommand::SetWindowAlwaysOnTop(on) => (116, on.into()),
+        HostCommand::SetWindowIgnoreMouseEvents(on) => (117, on.into()),
+        HostCommand::SetWindowOpacity(bits, 0) => (7, bits),
+        HostCommand::SetWindowOpacity(bits, ms) => fixed(118..=119, ms, &[bits]),
         HostCommand::Fullscreen(on) => (8, u32::from(on)),
         // Kind 9 releases a worker shortcut. Keep the full node id in the second word.
         HostCommand::Reveal(node, position) => {

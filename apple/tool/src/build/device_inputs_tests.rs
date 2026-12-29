@@ -1098,6 +1098,7 @@ fn core_and_origin_archives_run_the_wrapper_snapshot() {
                 collection: crate::selection::OriginCollection::Flat,
                 localized: false,
                 bundle_version: false,
+                update_refusals: false,
                 wall_clock: false,
                 page: false,
                 root_settings: false,

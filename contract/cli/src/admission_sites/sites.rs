@@ -199,10 +199,29 @@ impl SourceMap {
                 .and_then(|span| system_spacing_error(target, span)),
         );
         let apple = matches!(target, "ios" | "macos");
-        let reads = apple
+        let reads = (apple || target == "windows")
             .then(|| map.share_reads(full, target))
             .unwrap_or_default();
-        if !matches!(target, "ios" | "macos") {
+        if matches!(target, "ios" | "windows") {
+            for (&call, (span, path)) in &sites.shown_files {
+                if !skips_share(full, call, target, false)
+                    && (reads.is_empty()
+                        || path.as_ref().is_some_and(|p| {
+                            !crate::grants::share_permitted(&reads, p)
+                                || target == "windows" && !p.starts_with("app:/data/")
+                        }))
+                {
+                    let roots = if target == "windows" {
+                        "app:/data"
+                    } else {
+                        "app:/data, app:/cache or app:/tmp"
+                    };
+                    errors.push(refusal("command.showFile", *span, format!(
+                        "`showFile` needs a file under {roots} and a matching grant in app.json, such as `fs.read app:/data`.")));
+                }
+            }
+        }
+        if !apple {
             for (&call, &span) in &sites.share_previews {
                 if !skips_share(full, call, target, target == "web") {
                     errors.push(refusal(
@@ -457,7 +476,7 @@ impl SourceMap {
         }
         if let Some(span) = sites
             .interest
-            .filter(|_| !matches!(target, "macos" | "linux" | "windows" | "android"))
+            .filter(|_| !matches!(target, "macos" | "ios" | "linux" | "windows" | "android"))
         {
             errors.push(refusal(
                 "lower-attr-tag", span,

@@ -17,14 +17,11 @@ pub trait HostEvent {
     fn input(&self) -> Option<surface::Input<'_>>;
 }
 
-/// Android passes physical keys here. Contacts in canvas points arrive through the surface link.
+/// On Android, contacts and keys arrive through the surface link.
 #[cfg(feature = "device")]
 impl HostEvent for exact_game_session::DeviceEvent {
     fn input(&self) -> Option<surface::Input<'_>> {
-        match self {
-            Self::Key(code, down) => Some(surface::Input::Key(surface::Key { code, down: *down })),
-            _ => None,
-        }
+        None
     }
 }
 
@@ -117,9 +114,11 @@ impl<S: Surface> Hosted<S> {
         for step in self.link.take_steps() {
             self.runner.input(step);
         }
-        #[cfg(feature = "edits")]
-        for edit in self.link.take_edits() {
-            self.runner.input(surface::Input::Edit(&edit));
+        self.take_typed(self.runner.away());
+    }
+    fn take_typed(&mut self, away: bool) {
+        for typed in self.link.take_typed(away) {
+            self.runner.input(typed.input());
         }
     }
     fn take_args(&mut self) {
@@ -177,7 +176,13 @@ impl<S: Surface, E: HostEvent> World<E> for Hosted<S> {
                 self.origin = self.origin.min(origin);
                 self.runner.input(surface::Input::Message(text));
             }
-            Input::Focus { focused, .. } => self.runner.input(surface::Input::Focus(focused)),
+            Input::Focus { focused, .. } => {
+                if !focused {
+                    // A press that still waits belongs to the focus that ends here.
+                    self.take_typed(false);
+                }
+                self.runner.input(surface::Input::Focus(focused));
+            }
         }
         self.admitted += 1;
         Ok(())
@@ -269,6 +274,10 @@ impl<S: Surface, E: HostEvent> World<E> for Hosted<S> {
             if paused {
                 self.reading.clear();
             }
+        }
+        if paused {
+            // What was typed before the surface hides must not come after its return.
+            self.take_typed(self.runner.away());
         }
         self.runner.hide(paused);
         Ok(())

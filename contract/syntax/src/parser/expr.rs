@@ -408,6 +408,20 @@ impl Parser<'_> {
         let called = self.at_punct("(")
             && next.line == span.line
             && next.col == span.col + field.chars().count() as u32;
+        if let Expr::Ident(alias, _) = &e {
+            if self.namespaces.contains_key(alias) {
+                if called {
+                    let name = self.namespace_member(alias, field, span);
+                    return self.namespace_call(name, span);
+                }
+                let error = self.not_a_call(alias, &field);
+                if let Some((_, uncalled)) = self.namespaces.get_mut(alias) {
+                    if !uncalled.contains(&error) {
+                        uncalled.push(error);
+                    }
+                }
+            }
+        }
         // `Enum.Variant(args…)` or `Enum.Variant` (LLP 1196 D2b).
         if matches!(
             &e,
@@ -494,6 +508,15 @@ impl Parser<'_> {
             args,
             span,
         })
+    }
+
+    #[inline(never)]
+    fn namespace_call(&mut self, name: String, span: Span) -> R<Expr> {
+        let below = self.last;
+        self.bump();
+        let args = self.call_args()?;
+        self.built(below.max(self.last), span)?;
+        Ok(Expr::Call(name, args, span))
     }
 
     #[inline(never)]
@@ -991,6 +1014,7 @@ impl Parser<'_> {
         sub.depth = self.depth;
         sub.view_depth = self.view_depth;
         sub.in_block = self.in_block;
+        sub.namespaces.clone_from(&self.namespaces);
         Ok(sub)
     }
 
@@ -1001,6 +1025,7 @@ impl Parser<'_> {
         self.retired.append(&mut sub.retired);
         self.edits.append(&mut sub.edits);
         self.methods.append(&mut sub.methods);
+        self.namespaces = std::mem::take(&mut sub.namespaces);
         if !matches!(sub.peek_kind(), TokenKind::Newline | TokenKind::Eof) {
             self.expression_ranges.truncate(mark);
             return sub.err("syntax-template-expr", "unexpected token in `${…}`");

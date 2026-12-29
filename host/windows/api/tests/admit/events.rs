@@ -57,3 +57,14 @@ fn windows_admits_reachstart_on_a_virtualized_list() {
         assert_eq!(admit(&p, &App::default()).unwrap(), runner);
     }
 }
+
+#[test]
+fn show_file_never_skips_the_read_grant() {
+    let file = plan("component App:\n  action read:\n    showFile(\"app:/data/plan.pdf\")\n  view:\n    button \"Read\" press=read\n");
+    let app = App {
+        id: "org.example.plan".into(),
+        ..App::default()
+    };
+    let errors = admit(&file, &app).unwrap_err();
+    assert!(errors.iter().any(|e| e.message.contains("showFile")));
+}

@@ -97,9 +97,19 @@ pub fn viewport_preferences(plan: &Plan) -> bool {
     )
 }
 
+pub(crate) fn screen_turn(plan: &Plan) -> bool {
+    plan.resources
+        .iter()
+        .any(|row| exact_core_plan::reads_orientation(plan, &row))
+}
+
 /// Opt-in foldable posture & layout-region sampling selection (LLP 1245.000 S1, P9).
 pub fn fold_env(plan: &Plan) -> bool {
-    if !plan.route_splits.is_empty() || keyboard_geometry(plan) || viewport_preferences(plan) {
+    if !plan.route_splits.is_empty()
+        || keyboard_geometry(plan)
+        || viewport_preferences(plan)
+        || screen_turn(plan)
+    {
         return true;
     }
     if reads_viewport(

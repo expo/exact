@@ -97,16 +97,23 @@ pub fn text_method(name: &str) -> Option<TextMethod> {
     }
 }
 
+/// AppKit reports a full-width, zero-height title bar in the window display word.
+/// This geometry bit is outside the display preferences mask.
+pub const NO_WINDOW_BUTTONS: u32 = 1 << 31;
+
+pub const MAC_WINDOW_CONTROLS: [&str; 3] = [
+    "setWindowOpacity",
+    "setWindowAlwaysOnTop",
+    "setWindowIgnoreMouseEvents",
+];
+
 /// Commands whose host is an AppKit window. Bare focus is shared with other hosts.
 pub fn appkit_command(name: &str) -> bool {
-    matches!(
-        name,
-        "hideWindow"
-            | "setWindowOpacity"
-            | "exitFullscreen"
-            | "requestFullscreen.window"
-            | PAGE_ZOOM_COMMAND
-    )
+    MAC_WINDOW_CONTROLS.contains(&name)
+        || matches!(
+            name,
+            "hideWindow" | "exitFullscreen" | "requestFullscreen.window" | PAGE_ZOOM_COMMAND
+        )
 }
 
 #[cfg(not(exact_core_no_std))]
@@ -154,7 +161,10 @@ pub const SCROLL_METRICS: bool = cfg!(any(not(exact_core_product), exact_scroll_
 /// Whether an action can ask the host where a field draws a range of its text.
 pub const RANGE_FRAMES: bool = cfg!(any(not(exact_core_product), exact_range_frames));
 /// Whether this build can remove a kept value.
-const FORGETS: bool = cfg!(not(any(exact_core_no_std, exact_core_product)));
+const FORGETS: bool = cfg!(all(
+    not(exact_core_no_std),
+    any(not(exact_core_product), exact_forget)
+));
 const MAC_TEXT_EXPORT: bool = cfg!(any(not(exact_core_product), exact_mac_text_export));
 
 /// The hybrid builder selects the same bridge for the emitter and the Android library. It opens
@@ -1067,6 +1077,13 @@ impl Links {
                 && self
                     .native
                     .is_some_and(|tables| tables.windows_display == Some(true));
+            #[cfg(feature = "web-links")]
+            if windows_fields
+                && key == "command.showFile"
+                && self.native.is_some_and(|tables| tables.web_links)
+            {
+                return Some(Lower::Metadata);
+            }
             if windows_fields
                 && matches!(
                     key,
@@ -1161,9 +1178,7 @@ impl Links {
                 .or_else(|| metadata(host == AdmissionHost::Gtk && key == "handlers.event.select"))
                 .or_else(|| metadata(REVEAL_RESULTS && host == AdmissionHost::Gtk && key == "command.setSelectionRange.then"))
                 .or_else(|| (SELECT & CARRIED != 0).then(|| support::screen(host, key, self.property_mask)).flatten())
-                .or_else(|| metadata(FORGETS
-                    && (matches!(host, AdmissionHost::Portable | AdmissionHost::Gtk) || authored && !cfg!(exact_native))
-                    && key == "command.forget"))
+                .or_else(|| metadata(FORGETS && key == "command.forget"))
                 .or_else(|| metadata(uikit && matches!(key, "handlers.event.accessibilityfocuschange" | "handlers.event.-exact-detent-change")))
                 .or_else(|| metadata((uikit || matches!(host, AdmissionHost::AndroidCanvas | AdmissionHost::Gtk)) && key == "handlers.event.selectionchange"))
                 .or_else(|| metadata(host == AdmissionHost::Gtk && key == "command.removeAllRanges"))
@@ -1205,7 +1220,7 @@ impl Links {
                     "command.saveFile.text" => appkit && MAC_TEXT_EXPORT,
                     "command.fastSeek" => (apple && AUDIO_REPORTS) || (support::SEEK_ROWS && host == AdmissionHost::AndroidCanvas),
                     "command.captureScreenshot" => support::CAPTURE_ROWS && (apple || host == AdmissionHost::AndroidCanvas),
-                    "command.showFile" => support::SHOW_ROWS && (appkit || host == AdmissionHost::AndroidCanvas),
+                    "command.showFile" => support::SHOW_ROWS && (apple || host == AdmissionHost::AndroidCanvas),
                     "command.motion" => support::MOTION_ROWS && (apple || host == AdmissionHost::AndroidCanvas),
                     "command.motion.then" => support::motion_results(apple, host == AdmissionHost::Gtk),
                     "command.requestPictureInPicture" | "command.exitPictureInPicture" => (apple || host == AdmissionHost::AndroidCanvas) && VIDEO_PICTURE,
@@ -1219,7 +1234,7 @@ impl Links {
                     "command.setRangeText" => apple,
                     "command.flashScrollIndicators" => apple,
                     "command.scrollBy" => apple || matches!(host, AdmissionHost::Gtk | AdmissionHost::AndroidCanvas),
-                    "command.scrollBy.page" => matches!(host, AdmissionHost::Gtk | AdmissionHost::AndroidCanvas),
+                    "command.scrollBy.page" => (apple && cfg!(any(exact_page_scroll, not(exact_core_product)))) || matches!(host, AdmissionHost::Gtk | AdmissionHost::AndroidCanvas),
                     "command.navigate" | "command.traverseHistory" | "command.stopLoading" | "command.clearStorageData" | "command.replyMessage" => support::FRAME_ROWS && host == AdmissionHost::AndroidCanvas,
                     "command.openFind" => apple && support::FIND_ROWS,
                     "command.showPicker" => {

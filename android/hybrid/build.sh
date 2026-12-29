@@ -552,6 +552,7 @@ for option in \
     "$has_event_facts:--cfg exact_event_facts" \
     "$has_focus_pairs:--cfg exact_focus_pairs" \
     "$has_list_reveals:--cfg exact_list_reveals" \
+    "$has_forget:--cfg exact_forget" \
     "$has_reveal_results:--cfg exact_reveal_results" \
     "$has_scroll_metrics:--cfg exact_scroll_metrics" \
     "$has_point_reads:--cfg exact_point_reads" \
@@ -1060,7 +1061,7 @@ case "$has_gradients$has_background_layers" in
     10) set -- "$@" "$host_dir/gradients/BackgroundLayersStub.kt" ;;
     11) set -- "$@" "$host_dir/gradients/BackgroundLayers.kt" ;;
 esac
-if [ "$has_key_routes$has_key_shortcuts" != 00 ]; then
+if [ "$has_key_routes$has_key_shortcuts$has_surfaces" != 000 ]; then
     set -- "$@" "$host_dir/keyboard/KeyNames.kt"
 fi
 case $has_event_streams$has_socket_streams in

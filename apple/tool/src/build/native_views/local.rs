@@ -316,8 +316,8 @@ pub(crate) fn check_with_requests(
             .as_ref()
             .and_then(|j| j.pointer("/host/macos/widgetBundle"))
         {
-            let name = value.as_str().ok_or_else(|| {
-                general("Set host.macos.widgetBundle to the Swift source folder.".into())
+            let name = value.as_str().filter(|s| !s.is_empty()).ok_or_else(|| {
+                general("Set /host/macos/widgetBundle to the Swift source folder.".into())
             })?;
             if result.routes.contains_key("exact3") {
                 return Err(general("host.macos.widgetBundle uses exact3. Choose another scheme in protocol_handlers.".into()));
@@ -570,6 +570,7 @@ impl Packages {
             entitlements.enable_passkeys(domain);
         }
         if self.push_notifications()
+            || self.background_modes.contains(local::REMOTE_NOTIFICATION)
             || self.push_start
             || self.signing_grants.contains_key(local::calls::PUSH)
         {
@@ -1351,6 +1352,17 @@ impl Packages {
             ];
             // The published SDK must support later grants, independent of the
             // example app. Each service checks the current call and manifest.
+            if self.has_module("ExactVision") {
+                runtime.push(sdk.join("ExactImageFiles.swift"));
+                if self
+                    .operations
+                    .iter()
+                    .any(|op| op.module == "ExactMedia" && op.name == local::media::PHOTO)
+                {
+                    runtime.push(sdk.join("ExactCameraShots.swift"));
+                    flags.extend(strings(&["-D", "EXACT_CAMERA_SHOTS"]));
+                }
+            }
             if self.slots {
                 runtime.push(sdk.join("ExactSlotted.swift"));
             }

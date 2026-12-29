@@ -1035,6 +1035,8 @@ fn keyed_siblings_retain_local_writes_across_insertions_and_key_changes() {
     names = ["a:/", "a"]
   action append:
     names = ["a:/", "a", "b"]
+  action replace:
+    names = ["a:/", "a", "b:/"]
   view:
     column:
       if open:
@@ -1058,10 +1060,19 @@ component Counter(label: string):
     .unwrap();
     let mut sessions = pair(&p, FRAMES);
     let slot = sessions[0].target("count-a:/").unwrap();
-    for (turn, id) in [0, 1, 0, 2, 3, 0].into_iter().enumerate() {
+    for (turn, id) in [0, 1, 0, 2, 3, 4, 3, 2, 3, 0].into_iter().enumerate() {
         let kept = action(&mut sessions, id);
-        if id == 3 {
+        if id == 3 || id == 4 {
             assert!(kept >= 4, "both earlier buttons and labels stand");
+        }
+        if id == 3 {
+            saved_nodes(&mut sessions, |s| {
+                let label = s.target("count-b").unwrap();
+                assert_eq!(s.reader().get(label).unwrap().text, "b 0");
+                let button = s.target("b").unwrap();
+                s.dispatch(button, EventKind::Press, None).unwrap();
+                assert_eq!(s.reader().get(label).unwrap().text, "b 1");
+            });
         }
         let saved = saved_nodes(&mut sessions, |s| {
             let button = s.target("a:/").unwrap();

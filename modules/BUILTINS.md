@@ -21,7 +21,7 @@ nothing.
 | `canOpenURL` | No | Standalone only | No | No | No | No |
 | `openURL` | Yes | Yes | Standalone only | Yes | No | Yes |
 | `share` | Yes | Yes | Standalone only | Yes | No | No |
-| [`showFile`](#show-a-file) | With an app module | No | Standalone only | Standalone only | No | No |
+| [`showFile`](#show-a-file) | With an app module | Standalone UIKit | Standalone only | Standalone only | No | From a press |
 | `copyText` | Yes | Not with a canvas drawn in Rust | Yes | Not with a `collection` | [Not with every window](#copy-text) | Yes |
 | [`copyImage`](#copy-a-picture) | No | Not with a `collection` or a canvas drawn in Rust | No | Not with a `collection` | No | No |
 | `openWindow` | Yes | Yes | Yes | Yes | Yes | No |
@@ -148,8 +148,8 @@ account. Changes to those settings take effect on the next mount.
 | `anyPointer` | `string[]` | Web, Android, Linux | `["coarse"]` on iOS, `["fine"]` elsewhere |
 | `anyHover` | `string` | Web, Android, Linux | `"none"` on iOS, `"hover"` elsewhere |
 | `visualViewport` | `width`, `height`, `offsetLeft`, `offsetTop` and `scale`, each a `number` | Web | The size of the window, offsets of 0 and a scale of 1 |
-| `orientationType` | `string` | Web, Android | None. `exact check` refuses it |
-| `orientationAngle` | `number` | Web, Android | None. `exact check` refuses it |
+| `orientationType` | `string` | Web, Android, iOS, macOS | None. `exact check` refuses it |
+| `orientationAngle` | `number` | Web, Android, iOS, macOS | None. `exact check` refuses it |
 | `update` | `string` | None | `"fast"`. The web refuses it |
 | `colorGamut` | `string` | None | `"srgb"`. The web refuses it |
 | `dynamicRange` | `string` | None | `"standard"`. The web refuses it |
@@ -209,7 +209,22 @@ component App:
 does. They tell the two landscapes apart, which `width` and `height` cannot.
 In browsers without `screen.orientation`, the display's dimensions give
 `"landscape-primary"` or `"portrait-primary"` and the angle is 0.
-Android uses the rotation and natural shape of the display. On a phone
+Android uses the rotation and natural shape of the display. macOS uses the
+display that contains the window. A tall window on a wide, unrotated display
+still reports `"landscape-primary"` and 0. On a naturally wide display, a
+rotation of 90° gives `"portrait-primary"` and 270° gives `"portrait-secondary"`.
+
+On iOS and macOS, these fields require a standalone app without collections.
+`exact check` refuses them in apps with local or account collections. The
+embedded UIKit view also refuses them. In those apps, compare `width` and
+`height` to tell whether the window is wide.
+
+An iOS update can use either field if the installed app already reads one
+of them. To add the first orientation read, ship a new binary.
+
+iOS reports the window scene’s interface orientation. As in Safari, on iPad
+the angles for landscape-primary, portrait-primary, landscape-secondary and
+portrait-secondary are 0, 90, 180 and 270 degrees respectively. On a phone
 whose natural position is portrait, the four positions are
 
 | Position | `orientationType` | `orientationAngle` |
@@ -487,7 +502,7 @@ component App:
         button "Update" press=update
 ```
 
-On Android and Linux, read `refusedReason` and `refusedSeq` to say why
+On iOS, Android and Linux, read `refusedReason` and `refusedSeq` to say why
 the device did not take an update.
 
 ```contract
@@ -524,10 +539,10 @@ update is selected. A check that finds nothing new, or no metadata file
 (HTTP 404), leaves them unchanged. The path or address of a failure is
 only in the development log.
 
-On Android, an open window shows a refusal as soon as the check ends. On
+On iOS and Android, an open window shows a refusal as soon as the check ends. On
 Linux, it does so with live updates. With `"nextLaunch"`, the app reads
 the refusal the next time it starts. An app without installed updates
-reads `""` and 0. An installed Android app that does not read these
+reads `""` and 0. An installed iOS or Android app that does not read these
 fields refuses an update that does, because it does not contain them.
 
 See [stage a signed mobile update](../toolchain/guides/app.md) for how a
@@ -544,8 +559,8 @@ release reaches the app.
 | `checkStatus` | `string` | Progress of `deliveryCheck()` on iOS, `"idle"` on Linux. Built Android and macOS apps refuse it at launch even though `exact check` accepts it | Web, and iOS without `delivery.json` |
 | `staged` | `bool` | Whether another release is ready, on iOS and Linux. `false` on Android and macOS | Web |
 | `seq` | `number` | Sequence of the running update on iOS, Android and Linux. 0 for the embedded app and on macOS | Web |
-| `refusedReason` | `string` | Why the device last refused an update, on Android and Linux | Web, iOS, macOS |
-| `refusedSeq` | `number` | Sequence of the refused update, on Android and Linux. 0 if unknown | Web, iOS, macOS |
+| `refusedReason` | `string` | Why the device last refused an update, on iOS, Android and Linux | Web, macOS |
+| `refusedSeq` | `number` | Sequence of the refused update, on iOS, Android and Linux. 0 if unknown | Web, macOS |
 | `stream` | `string` | `"<channel>/<target>"` with Linux live updates. `"embedded"` otherwise | Web |
 | `embeddedSeq` | `number` | Always 0 | Web |
 | `sunset` | `string` | Always `""` | Web |
@@ -707,7 +722,7 @@ component App:
     button "Open the plan" press=open
 ```
 
-On macOS and Android, add a read grant to `app.json` for the folder of the file.
+On iOS, macOS, Android and Windows, add a read grant to `app.json` for the folder of the file.
 
 ```json
 {
@@ -716,9 +731,13 @@ On macOS and Android, add a read grant to `app.json` for the folder of the file.
 }
 ```
 
-Use a standalone app. `exact check macos` and `exact check android` refuse a literal path that
+On these hosts, `exact check` refuses a literal path that
 no grant covers or that contains `%`, `\` or an empty, `.` or `..` part. Exact checks computed
 paths when the action runs. It refuses missing files and symbolic links, and logs the refusal.
+
+On iOS and macOS, use a standalone app without a Rust world or surface. Quick Look
+reads a private copy and Exact removes it on close. The file can be under `app:/data/`,
+`app:/cache/` or `app:/tmp/`. On iOS the preview opens over the page or sheet.
 
 On macOS, `showFile` opens Quick Look. A second call changes the document and title in the
 same window. The arrow keys go to the control that had focus when the preview opened. If you
@@ -757,8 +776,12 @@ not report when the other app is done with it.
 On the web, [your `app.ts` answers with the file](../web/DATA.md#show-a-file). A PDF, a plain
 text, a picture, audio or video opens in a new tab. Other types are saved as a download.
 
-`exact check` refuses `showFile` on iOS, Linux and Windows. On iOS, a module of your app can
-[open Quick Look](../docs/site/pages/platforms/ios.md#preview-a-document).
+On Windows, call `showFile` from a press for a PDF, plain text, raster picture,
+audio or video under `app:/data/`. Windows keeps the copy until the app window closes.
+On iOS and Windows the limit is 16 MiB. If the title cannot name a file, Exact tries
+the original filename.
+
+Linux and the terminal refuse `showFile`.
 
 ## Copy text
 
@@ -778,12 +801,12 @@ iOS refuses `copyText` with
 `surfaces`, `worlds` or a `canvas` drawer, and macOS refuses it with a
 `collection`. On Linux, an app that uses `copyText` can have
 plain views, text fields, HTTP requests, context menus, a status item,
-`local/*` modules and `app.ts`. With `app.ts` it can have no HTTP requests or
-remote images. It can also have a device-local `collection`, but then no HTTP
-requests, remote images or `local/*` modules. `exact check linux` refuses
-`copyText` beside an account collection, Rust queries, reminders, motion,
-`openWindow`, `exactPage()`, live activities, signed updates and games.
-Without a collection it also refuses controls such as `select` or a checkbox.
+`local/*` modules, reminders and `app.ts`. With `app.ts` it can have no HTTP
+requests or remote images. It can also have a `collection`, but then no HTTP
+requests of its own, remote images or `local/*` modules. `exact check linux`
+refuses `copyText` beside Rust queries, motion, `openWindow`, live activities,
+signed updates and games. Beside reminders it also refuses controls such as
+`select` or a checkbox, and beside reminders or a collection `exactPage()`.
 
 On the web, `copyText` in a
 [`copy` action](../docs/site/pages/contract-grammar.md#clipboard) sets the

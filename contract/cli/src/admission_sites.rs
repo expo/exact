@@ -587,6 +587,35 @@ fn check_node_features(
     errors.extend(group_drop_refusals(plan, target, map));
     errors.extend(status_place_refusals(plan, target, map));
     errors.extend(drag_refusals(plan, target, map));
+    if target != "macos" {
+        for name in exact_core_plan::MAC_WINDOW_CONTROLS {
+            if !exact_core_plan::calls_command(plan, name) {
+                continue;
+            }
+            let call = plan.actions.iter().enumerate().find_map(|(id, action)| {
+                let ops: Vec<_> = exact_plan::bytecode::instructions_of(plan.code_at(action.body))
+                    .flatten()
+                    .collect();
+                ops.iter().enumerate().find_map(|(at, op)| {
+                    (op.op == Opcode::Command
+                        && plan.str(StrId(op.args[0] as u32)) == name
+                        && !exact_plan_analysis::page::excluded_by_page(
+                            plan, &ops, at, target, true,
+                        ))
+                    .then_some((ActionsId(id as u32), op.pc))
+                })
+            });
+            let Some((id, pc)) = call else { continue };
+            let site = map.and_then(|map| map.command(id, pc));
+            let mut error = CompileError::from(contract_lower::LowerError {
+                id: "contract-module-target-unsupported",
+                message: format!("Remove `{name}` on {target} or use it in a macOS entry."),
+                span: site.map_or_else(Span::default, |(_, span)| span),
+            });
+            error.file = site.map(|(path, _)| path.into());
+            errors.push(error);
+        }
+    }
 }
 
 pub(crate) fn check_saved_host_support(
