@@ -233,10 +233,19 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         // by number. Charge the extra comparison and paint checks to updates.
         let based = allowed
             && self.view.last.as_ref().is_some_and(|last| {
+                let edits = core.pending_edit_count() as usize;
+                // A large page swap can cost more to stage and copy than to
+                // project from the live tree. Keep size-stable list splices.
+                if EDITS && sites.navigation && edits > last.tables.items.len() / 2 {
+                    let old = last.tables.items.len();
+                    let live = core.reader().len() as usize;
+                    if live * 2 < old || old * 2 < live {
+                        return false;
+                    }
+                }
                 if !sites.snap {
                     return true;
                 }
-                let edits = core.pending_edit_count() as usize;
                 let compared = if sites.stacking {
                     edits
                 } else {
