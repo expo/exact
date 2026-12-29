@@ -411,14 +411,16 @@ struct SidebarProbe {
     check(
       sidebarParent(session, 15) == nil && bar.sidebar.bottomBarView == nil, "removed toolbar stays"
     )
-    owner.traitOverrides.userInterfaceIdiom = .phone
+    bar.traitOverrides.userInterfaceIdiom = .phone
+    window.layoutIfNeeded()
     supplement(true)
     check(
       sidebarParent(session, 15) == nil && bar.sidebar.bottomBarView == nil,
       "phone mounted a toolbar")
     check(
       skipSidebarMount(session, 15) && hiddenSidebarRoots(session) == [15], "phone exposed Account")
-    owner.traitOverrides.userInterfaceIdiom = .pad
+    bar.traitOverrides.userInterfaceIdiom = .pad
+    window.layoutIfNeeded()
     supplement(true)
     session.detachTabBarHost()
     check(
