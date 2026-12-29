@@ -74,6 +74,7 @@ for f in "$host_dir"/*.kt; do
         LoadSizesStub.kt) [ "$has_load_sizes" = 0 ] || f="$host_dir/geometry/LoadSizes.kt" ;;
         PinchesStub.kt) [ "$has_pinch" = 0 ] || f="$host_dir/gestures/Pinches.kt" ;;
         ScrollZoomStub.kt) [ "$has_scroll_zoom" = 0 ] || f="$host_dir/scroll/ScrollZoom.kt" ;;
+        MotionResultsStub.kt) [ "$has_motion_results" = 0 ] || f="$host_dir/motion/MotionResults.kt" ;;
         RevealResultsStub.kt) [ "$has_reveal_results" = 0 ] || f="$host_dir/lists/RevealResults.kt" ;;
         HapticsStub.kt) [ "$has_haptics" = 0 ] || f="$host_dir/haptics/Haptics.kt" ;;
         OpenUrlStub.kt) [ "$has_open_url" = 0 ] || { set -- "$@" "$nv_stage/src/url/OpenUrlGrants.kt"; f="$host_dir/url/OpenUrl.kt"; } ;;
@@ -85,6 +86,7 @@ for f in "$host_dir"/*.kt; do
         PopoverAnchorStub.kt) [ "$has_popover_anchor" = 0 ] || f="$host_dir/dialogs/PopoverAnchor.kt" ;;
         DialogBackdropStub.kt) [ "$has_dialog_backdrop" = 0 ] || f="$host_dir/dialogs/DialogBackdrop.kt" ;;
         PopoverStub.kt) [ "$has_popovers" = 0 ] || f="$host_dir/dialogs/Popover.kt" ;;
+        LayerPlacesStub.kt) [ "$has_dialogs$has_point_reads" != 11 ] || f="$host_dir/dialogs/LayerPlaces.kt" ;;
         FullSizeSheetsStub.kt) [ "$has_full_size_sheets" = 0 ] || f="$host_dir/dialogs/FullSizeSheets.kt" ;;
         SheetStopsStub.kt) [ "$has_sheet_stops" = 0 ] || f="$host_dir/dialogs/SheetStops.kt" ;;
         RouteSheetsStub.kt) [ "$has_route_sheets" = 0 ] || f="$host_dir/dialogs/RouteSheets.kt" ;;
@@ -261,3 +263,8 @@ for f in "$host_dir"/*.kt; do
     done
     set -- "$@" "$f"
 done
+if [ "$has_motion_results" = 1 ]; then
+    tracks=MotionTracks
+    [ "$gestures" = 1 ] || tracks=MotionTracksStub
+    set -- "$@" "$host_dir/motion/$tracks.kt"
+fi

@@ -70,6 +70,8 @@ mod scene;
 mod shown_again;
 #[path = "edited_and_fresh/shown_items.rs"]
 mod shown_items;
+#[path = "edited_and_fresh/sidebars.rs"]
+mod sidebars;
 #[path = "edited_and_fresh/two_roots.rs"]
 mod two_roots;
 #[path = "edited_and_fresh/unloaded_images.rs"]

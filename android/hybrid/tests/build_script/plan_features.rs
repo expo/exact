@@ -19,7 +19,7 @@ plan_answers() {{
     done
     echo
 }}
-rustflags= app_dir=app has_collection=0 has_audio_level=0 has_event_streams=0 has_socket_streams=0 has_canvas_capture=0 has_show_file=0 has_live_updates=0
+rustflags= app_dir=app gestures=0 has_collection=0 has_audio_level=0 has_event_streams=0 has_socket_streams=0 has_canvas_capture=0 has_show_file=0 has_live_updates=0
 {questions}
 {flags}
 done
@@ -47,6 +47,7 @@ printf '%s' "$rustflags""#
         "--has-source-pictures",
         "--has-forget",
         "--has-reveal-results",
+        "--has-motion-results",
         "--has-scroll-metrics",
         "--has-point-reads",
         "--has-pointers",
@@ -78,6 +79,7 @@ printf '%s' "$rustflags""#
             "--cfg exact_source_pictures ",
             "--cfg exact_forget ",
             "--cfg exact_reveal_results ",
+            "--cfg exact_motion_results --cfg exact_reveal_results ",
             "--cfg exact_scroll_metrics ",
             "--cfg exact_point_reads ",
             "--cfg exact_pointers ",
