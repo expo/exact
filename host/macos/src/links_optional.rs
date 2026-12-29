@@ -265,6 +265,11 @@ let macKeyFlags = SceneFlag.fieldKey
                 writeln!(swift, "private let {name} = {enabled}").unwrap();
             }
             let display = selected.display_preferences();
+            if selected.hide_buttons && selected.system_scheme {
+                writeln!(swift, "@MainActor private func reportWindowButtons(_ window: NSWindow, _ scheme: inout SchemeReading) {{
+  if window.hasHiddenWindowButtons {{ scheme.display |= {} }}
+}}", exact_core_plan::NO_WINDOW_BUTTONS).unwrap();
+            }
             if selected.system_scheme {
                 for (name, enabled) in [
                     ("readsColorScheme", selected.color_scheme),

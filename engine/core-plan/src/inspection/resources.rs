@@ -113,9 +113,7 @@ pub(super) fn inspect<const SELECT: u32>(
             }
             // An installed host refuses the unknown fields themselves.
             #[cfg(not(any(exact_core_product, exact_android_delivery)))]
-            if matches!(host, AdmissionHost::UIKit | AdmissionHost::AppKit)
-                && host_facts::reads_refusal(p, r)
-            {
+            if host == AdmissionHost::AppKit && host_facts::reads_refusal(p, r) {
                 missing_resource("resources.delivery-refusal");
             }
         }

@@ -1,5 +1,5 @@
 //! Decode an upright picture for the clipboard.
-use super::jpeg_picture;
+use super::{finish, jpeg_picture, orientation};
 use image::{
     codecs::{jpeg::JpegDecoder, webp::WebPDecoder},
     metadata::Orientation,
@@ -51,22 +51,21 @@ fn check((width, height): (u32, u32)) -> Result<(), &'static str> {
     }
 }
 
-/// Decodes all of a PNG, and keeps its pixels if requested or if it needs turning.
+/// Checks all of a PNG, and holds more than a row of it only if its pixels are requested or need
+/// turning.
 fn turned(bytes: &[u8], pixels: bool) -> Result<Option<DynamicImage>, &'static str> {
     let mut decoder = png::Decoder::new(Cursor::new(bytes));
     decoder.set_transformations(png::Transformations::normalize_to_color8());
     let mut reader = decoder.read_info().map_err(|_| INVALID)?;
     let (width, height) = reader.info().size();
     check((width, height))?;
+    let turn = orientation(reader.info());
+    if !pixels && turn == Orientation::NoTransforms {
+        return finish(reader).map(|()| None).map_err(|_| INVALID);
+    }
     let mut data = vec![0; reader.output_buffer_size().ok_or(INVALID)?];
     let frame = reader.next_frame(&mut data).map_err(|_| INVALID)?;
     reader.finish().map_err(|_| INVALID)?;
-    let exif = reader.info().exif_metadata.as_deref();
-    let turn = exif.and_then(Orientation::from_exif_chunk);
-    let turn = turn.unwrap_or(Orientation::NoTransforms);
-    if !pixels && turn == Orientation::NoTransforms {
-        return Ok(None);
-    }
     use png::ColorType::*;
     let picture = match frame.color_type {
         Grayscale => ImageBuffer::from_raw(width, height, data).map(DynamicImage::ImageLuma8),

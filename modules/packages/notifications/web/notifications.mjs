@@ -106,6 +106,7 @@ export function createNotificationsSession({
   serviceWorker = null,
   notificationCtor = typeof Notification === "function" ? Notification : null,
   onTapUrl = null,
+  /*show{*/onShow = null,/*}else{*//*}show*/
   now = () => Date.now(),
 } = {}) {
   if (!Number.isInteger(sessionId) || sessionId < 0) {
@@ -208,6 +209,16 @@ export function createNotificationsSession({
       active.set(reminder.id, { reminder, handle: null, via: "service-worker", op });
     } else if (notificationCtor) {
       const handle = new notificationCtor(reminder.title, options);
+      /*show{*/// Only page notifications fire show. A service worker posts persistent notifications.
+      handle.onshow = () => {
+        if (isCurrentOp(reminder.id, op) && globalThis.document?.visibilityState === "visible") {
+          onShow?.({
+            id: reminder.id, title: reminder.title, body: reminder.body ?? "",
+            action: "", reply: "", data: JSON.stringify(reminder.data ?? {}),
+          });
+        }
+      };
+      /*}else{*//*}show*/
       handle.onclick = () => {
         dispatchTap(reminder.id, "default");
       };
@@ -392,6 +403,7 @@ export function implementation(context = {}) {
     allowedSchemes: Array.isArray(cfg.allowedSchemes) ? cfg.allowedSchemes : ["https", "exact-notes"],
     allowedOrigins: Array.isArray(cfg.allowedOrigins) ? cfg.allowedOrigins : [],
     serviceWorker: cfg.serviceWorker ?? null,
+    /*show{*/onShow: (event) => context.emit?.("notificationshow", [event]),/*}else{*//*}show*/
     onTapUrl: (event) => {
       if (typeof context.emit === "function") {
         // The host's emit takes the event's argument list; anything else raises it with none.

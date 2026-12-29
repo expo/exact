@@ -266,7 +266,8 @@ fn after_refusal(
     let make = |target, (kind, value): Payload| Event::Native {
         target,
         kind,
-        request: 0,
+        // Navigation 0 of a page reports that the process of its document ended.
+        request: u64::from(kind == Navigate),
         value: value.into(),
     };
     if let Some(begun) = begun {
@@ -392,7 +393,7 @@ fn everything_else_of_a_refused_frame_is_dropped() {
         assert_eq!(seen, heard, "{event:?}");
         live += 1;
     }
-    assert_eq!(live, on_this_host([3, 8, 8]));
+    assert_eq!(live, on_this_host([3, 9, 8]));
 }
 
 /// The host sends the text that a person composes as observations of the field.

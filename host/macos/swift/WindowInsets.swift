@@ -1,5 +1,7 @@
 import AppKit
 
+@inline(__always) private func reportWindowButtons<T>(_: NSWindow, _: inout T) {}
+
 struct WindowSample: Equatable {
   var content, screen: SIMD4<Float>?
   var frames: Frames?
@@ -102,6 +104,7 @@ final class WindowSource: NSObject {
     guard let window else { return result }
     result.scheme.read(fullscreen: fullscreen)
     sampleOrientation(window, &result.scheme)
+    reportWindowButtons(window, &result.scheme)
     // A hierarchy report carries raw edges and the scale for layout together.
     let zoom = readsNativeChain ? MacPageZoom() : pageZoom
     let display = readsScreen ? window.screen : nil

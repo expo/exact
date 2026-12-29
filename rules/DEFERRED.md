@@ -248,8 +248,8 @@ than the beta still needs that reason answered.
   navigation on every account change. Changing only the user in state
   or following a guard redirect to login leaves the client intact.
   Neither `exact check` nor `exact build` can detect a missing reset.
-  Release stays closed until the owner decides whether this contract
-  protects users and the client passes qualification on a physical iPhone.
+  Release for iOS and macOS stays closed until the owner decides whether this
+  contract protects users and the client passes qualification on a physical iPhone.
   The owner waiver of 2026-12-23 covers eight asynchronous requests at
   a time under the actor’s `net.fetch` grants. In standalone Apple development
   apps the owner also released incremental response reads for chat replies.
@@ -258,6 +258,8 @@ than the beta still needs that reason answered.
   clear them, with at most 256 timers waiting in one actor. It also covers the
   web's `WebSocket` under a `net.websocket` grant, with at most eight sockets
   open in one actor and 1 MiB in one message.
+  The same waiver opens the actor to the web, in development and release
+  builds, with the same limits. Android remains closed.
   Other new globals, durable state, streaming source results and heap migration
   remain deferred.
 
@@ -514,6 +516,11 @@ than the beta still needs that reason answered.
   requested improvements, LLP 1225.004 D2). A world or page opts in and receives up
   to sixteen contacts, each in its own slot. The default stays one pointer. Other
   hosts refuse the opt-in.
+
+- **A shake of the phone as a game's control on Android and the web** (owner waiver of
+  2026-12-23 for requested improvements, LLP 1183.000 F5). A binding names `Shake`, and
+  the host sends one action for each shake. Other hosts refuse the name. Tilt, rotation
+  and samples in the world stay out.
 
 - **Declared web SSE and selected Markdown replies** (2026-12-13, LLP 1016.000 and
   LLP 1264.002 D4). The project owner pulled declared streaming HTTP into beta.

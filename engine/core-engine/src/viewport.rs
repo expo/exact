@@ -646,6 +646,15 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         };
         let prev_env = self.window.layout_env();
         core_env.display_corner = prev_env.display_corner;
+        #[cfg(exact_host_appkit)]
+        {
+            let hidden = window
+                .and_then(|w| w.display)
+                .map_or(prev_env.titlebar_area.is_some(), |bits| {
+                    bits & exact_core_plan::NO_WINDOW_BUTTONS != 0
+                });
+            core_env.titlebar_area = hidden.then_some([0., 0., sample_in.width, 0.]);
+        }
         if let Some(window) = window {
             core_env.window_content = window.content.map(inset_edges);
             core_env.screen = window.screen.map(inset_edges);
@@ -781,6 +790,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let default_fold = exact_core::layout_seam::ViewportFold::continuous();
         if chain.is_some()
             || keyboard_reported
+            || core_env.titlebar_area.is_some()
             || core_env.window_content.is_some()
             || core_env.screen.is_some()
             || core_env.regions.present
@@ -1375,7 +1385,9 @@ pub(super) fn publish_overflow<const SELECT: u32>(
     };
     // A native offset is scalar. Send the same axis that will interpret it,
     // even when all travel comes from insets and the layout has no overflow.
-    let report_axis = if SELECT & exact_core_plan::SCROLL_ACTIONS == 0
+    let report_axis = if SELECT & exact_core_plan::WINDOWS != 0 && core.list_across(row.id) {
+        1
+    } else if SELECT & exact_core_plan::SCROLL_ACTIONS == 0
         || item.flags & (flag::SCROLLCHANGES | flag::SCROLLCOMPLETION) == 0
     {
         0

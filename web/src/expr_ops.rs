@@ -167,12 +167,10 @@ pub(super) fn lower_ops(
         && ops
             .iter()
             .any(|i| i.op == Opcode::Call && i.args[0] == Stdlib::FormatNumber as u64);
+    let needs_order = || ops.iter().any(|i| printer::ordered_instruction(plan, i));
     let ordered = scope.inherits_steps
         || scope.page
-        || transactional
-            && !scope.alternatives
-            && (scope.ordered || action)
-            && ops.iter().any(|i| printer::ordered_instruction(plan, i));
+        || transactional && !scope.alternatives && (scope.ordered || action) && needs_order();
     let counted =
         scope.inherits_steps || scope.page || action && ops.iter().any(printer::joins_lists);
     let mut calls = if counted && !ordered { &[] } else { calls };
@@ -876,14 +874,15 @@ pub(super) fn lower_ops(
                 }
                 Opcode::LoadBound => {
                     scope.record_outer_item_read(plan, i.args[0], None);
-                    let (name, _, failure, _) =
-                        frame.filter(|f| f.0.is_some()).ok_or_else(unlowered)?;
+                    let Some((Some(name), _, failure, _)) = frame else {
+                        return Err(unlowered());
+                    };
                     let js = if (scope.flat || scope.shift > 0 || id > 0)
                         && scope.uses_route_frames(plan)
                     {
                         format!("items[{}]", scope.frame_offset(plan, i.args[0]))
                     } else {
-                        name.clone().unwrap()
+                        name.clone()
                     };
                     Some(Entry {
                         failure: *failure,
@@ -1442,26 +1441,9 @@ pub(super) fn lower_ops(
             statements.insert_str(0, &declarations);
         }
         match (statements.is_empty(), stack.len()) {
-            (true, 0)
-                if action
-                    && ops.iter().all(|i| {
-                        matches!(
-                            i.op,
-                            Opcode::Bool
-                                | Opcode::Number
-                                | Opcode::Str
-                                | Opcode::Unit
-                                | Opcode::BindLocal
-                                | Opcode::LoadLocal
-                                | Opcode::LoadParam
-                                | Opcode::DropLocal
-                                | Opcode::Pop
-                                | Opcode::Return
-                        )
-                    }) =>
-            {
-                Ok(entry(String::new(), false))
-            }
+            // Writes and effects emit statements. Ordered lowering also emits
+            // each required check before a local can discard its value.
+            (true, 0) if action && (ordered || !needs_order()) => Ok(entry(String::new(), false)),
             (true, 1) => Ok(stack.pop().unwrap()),
             (false, 0) if straight_stores => {
                 statements.push_str(&deferred_stores.concat());
@@ -1477,7 +1459,10 @@ pub(super) fn lower_ops(
                 result.js = format!("(()=>{{{statements}return {};}})()", result.js);
                 Ok(result)
             }
-            _ => Err("resource expression result".into()),
+            _ if action => Err(
+                "The web build cannot preserve this action’s result. Use the value in a state assignment or remove the unused expression.".into(),
+            ),
+            _ => Err("The web build needs one value here. Move state changes into an action and use a single expression.".into()),
         }
     };
     finish()

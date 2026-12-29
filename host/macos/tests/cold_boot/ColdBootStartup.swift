@@ -13,6 +13,7 @@ extension ExactMacAppDelegate {
   func watchMacActivation() { fatalError() }
   func updateMacActivation() { fatalError() }
 }
+let macosCanHideButtons = true
 let macosHasHiddenTitle = true
 let macosHasWindowBackground = true
 let macosUsesOrigin = false

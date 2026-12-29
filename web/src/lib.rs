@@ -174,7 +174,7 @@ use exact_op::Envelope;
 use serde_json::json;
 use sha2::{Digest, Sha256};
 
-pub use admission::{check_session, check_session_with_jobs, check_source};
+pub use admission::{check_session, check_session_with_jobs, check_source, test_sources_build};
 pub use diagnostic::{build_usage, usage};
 pub use provenance::why;
 pub use tokens::{Design, SourceEdit, TokenEdit};
@@ -554,6 +554,9 @@ fn prepare_inner(
     plan.facts.asset_dims = std::sync::Arc::new(collected.dims());
     plan.facts.asset_urls = std::sync::Arc::new(collected.urls());
     plan.facts.templates = std::sync::Arc::new(collected.templates);
+    if let Some(client) = &app_module.client {
+        collected.head_sources.connect(&client.sockets);
+    }
     if plan.has_pictures() {
         collected.head_sources.pictures();
     }
