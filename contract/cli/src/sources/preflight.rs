@@ -96,6 +96,7 @@ fn finish_admission(mut loader: Loader<'_, '_>, path: &Path, refused: &mut Refus
     #[cfg(test)]
     {
         loader.sources.declaration_opens = loader.declaration_files.opens;
+        loader.sources.resolve_misses = loader.resolve_misses;
     }
     loaded.map(|file| (file, loader.sources))
 }

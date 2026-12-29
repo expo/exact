@@ -263,7 +263,18 @@ impl Loader<'_, '_> {
         from: &Origin,
         unreadable: &mut Option<Unreadable>,
     ) -> Result<Resolved, Refusal> {
-        resolve_reading_in(
+        let bounded = self.declaration_files.boundary.is_some();
+        let key = (dir.to_path_buf(), spec.to_owned(), from.clone(), bounded);
+        if let Some((resolved, consulted)) = self.resolved_uses.get(&key) {
+            self.sources.consulted.extend(consulted.iter().cloned());
+            return Ok(resolved.clone());
+        }
+        #[cfg(test)]
+        {
+            self.resolve_misses += 1;
+        }
+        let before = self.sources.consulted.len();
+        let resolved = resolve_reading_in(
             ResolveInputs {
                 policy: self.cx.policy.as_mut(),
                 contract_overlays: Some(&self.cx.contract_overlays),
@@ -273,9 +284,12 @@ impl Loader<'_, '_> {
             from,
             self.app_root,
             &mut self.sources.consulted,
-            self.declaration_files.boundary.is_some(),
+            bounded,
             unreadable,
-        )
+        )?;
+        let added = self.sources.consulted[before..].to_vec();
+        self.resolved_uses.insert(key, (resolved.clone(), added));
+        Ok(resolved)
     }
 
     /// Resolve the file `u` names, then its sibling for this target. Only a
@@ -656,4 +670,47 @@ fn differences(
         }
     }
     found
+}
+
+#[cfg(test)]
+mod resolve_cache_tests {
+    use std::fs;
+
+    #[test]
+    fn repeated_use_specifiers_in_same_directory_resolve_once() {
+        let root = std::env::temp_dir().join(format!("exact-resolve-cache-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        fs::write(
+            root.join("shared.contract"),
+            "component Shared:\n  view:\n    text \"ok\"\n",
+        )
+        .unwrap();
+        fs::write(
+            root.join("a.contract"),
+            "use Shared from \"./shared.contract\"\ncomponent A:\n  view:\n    Shared()\n",
+        )
+        .unwrap();
+        fs::write(
+            root.join("b.contract"),
+            "use Shared from \"./shared.contract\"\ncomponent B:\n  view:\n    Shared()\n",
+        )
+        .unwrap();
+        fs::write(
+            root.join("app.contract"),
+            "use A from \"./a.contract\"\nuse B from \"./b.contract\"\nuse Shared from \"./shared.contract\"\ncomponent App:\n  view:\n    column:\n      A()\n      B()\n      Shared()\n",
+        )
+        .unwrap();
+        let built = crate::compile_path_for_build(
+            &root.join("app.contract"),
+            contract_lower::Profile::Web,
+            None,
+        )
+        .unwrap();
+        let (_, map) = built.compiled.0.unwrap();
+        let (_, sources) = map.as_ref().unwrap().parts();
+        // 5 `use` lines across app, a, and b, but only 3 distinct (dir, spec, origin, bounded) keys.
+        assert_eq!(sources.resolve_misses, 3);
+        let _ = fs::remove_dir_all(&root);
+    }
 }
