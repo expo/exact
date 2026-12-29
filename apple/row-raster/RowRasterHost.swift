@@ -3,8 +3,13 @@ import ObjectiveC
 import QuartzCore
 import UIKit
 
-@MainActor func rasterRowView(_ host: SessionView, _ id: UInt32) -> UIView? {
-  RowRasterHost.attached(to: host)?.activeTiles[id]?.view
+@MainActor func rasterRow(_ host: SessionView, _ id: UInt32) -> (boundary: Bool, view: UIView?) {
+  RowRasterHost.attached(to: host)?.presentation(id) ?? (false, nil)
+}
+
+// Native mounting resolves the actual container after view swaps and wrapper changes.
+@MainActor func noteRasterContainer(_ view: SessionView, _ id: UInt32) {
+  if view.views[id] is UIScrollView { RowRasterHost.attached(to: view)?.dirtyPanes.insert(id) }
 }
 
 private final class RowRasterAssocKey {
@@ -48,7 +53,7 @@ final class RowRasterHost {
   private var lastScrollSample: [UInt32: (y: CGFloat, t: CFTimeInterval, vel: CGFloat)] = [:]
   private var viewPool: [RasterRowHostView] = []
   private var scrollerViewPool: [UInt32: [RasterRowHostView]] = [:]
-  private var dirtyPanes = Set<UInt32>()
+  fileprivate var dirtyPanes = Set<UInt32>()
   private var batching = false
   private var lastTraitSignature: Int = 0
   private var memoryObserver: NSObjectProtocol?
@@ -327,6 +332,11 @@ final class RowRasterHost {
     let element = UIAccessibilityElement(accessibilityContainer: parent)
     accessElements[node.node] = (node.generation, element)
     return element
+  }
+
+  fileprivate func presentation(_ id: UInt32) -> (boundary: Bool, view: UIView?) {
+    let tile = activeTiles[id]?.view
+    return (tile != nil || pendingOffscreenRows[id] != nil, tile)
   }
 
   private func teardown() {
@@ -1009,13 +1019,13 @@ final class RowRasterHost {
     let placed = view.placement(rowId)
     let parent = placed?.0 ?? view
     let frame = placed?.1 ?? scene.node(rowId)?.frame ?? .zero
-    let scrollParentId = parent is UIScrollView ? UInt32(clamping: parent.tag) : UInt32.max
+    let scrollParentId = scrollOwner(rowId, scene)
     let inserted = activeTiles[rowId]?.view.superview !== parent
     let hostView: RasterRowHostView
     if let old = activeTiles.removeValue(forKey: rowId) {
       shelf.unpin(old.key)
       hostView = old.view
-    } else if scrollParentId != UInt32.max,
+    } else if let scrollParentId,
       var bucket = scrollerViewPool[scrollParentId],
       let reused = bucket.popLast()
     {
@@ -1050,10 +1060,10 @@ final class RowRasterHost {
     activeTiles[rowId] = ActiveTile(
       key: key, nodeGeneration: row.generation, view: hostView, subtree: row.subtree,
       decodedImages: row.decodedImages)
-    if inserted {
+    if inserted, let scrollParentId {
       if batching {
         dirtyPanes.insert(scrollParentId)
-      } else if let scroll = parent as? UIScrollView {
+      } else if let scroll = view.views[scrollParentId] as? UIScrollView {
         orderTiles(scroll, view, scene)
       }
     }
@@ -1097,11 +1107,12 @@ final class RowRasterHost {
     var lastView = [ObjectIdentifier: UIView]()
     var lastLayer = [ObjectIdentifier: CALayer]()
     if let parent = scrollOwner(id, scene), let scroll = view.views[parent] {
-      let key = ObjectIdentifier(scroll)
+      let target = view.mountTarget(scroll)
+      let key = ObjectIdentifier(target)
       var earlier = Array(view.paintChildren(parent, in: scene).prefix { $0 != id })
       while let child = earlier.popLast() {
         if let sibling = view.views[child] ?? activeTiles[child]?.view {
-          guard sibling.superview === scroll else { continue }
+          guard sibling.superview === target else { continue }
           lastView[key] = sibling
           lastLayer[key] = sibling.layer
           break
@@ -1120,22 +1131,23 @@ final class RowRasterHost {
   // Native rows may flatten into several siblings. Move only the tiles between them.
   private func orderTiles(_ scroll: UIScrollView, _ view: SessionView, _ scene: Snapshot) {
     let id = UInt32(clamping: scroll.tag)
+    let target = view.mountTarget(scroll)
     var pending = Array(view.paintChildren(id, in: scene).reversed())
     var ordered: [UIView] = []
     while let child = pending.popLast() {
-      if let tile = activeTiles[child]?.view, tile.superview === scroll {
+      if let tile = activeTiles[child]?.view, tile.superview === target {
         #if APPEARANCE
           let depth = view.mountedRank(child, scene)
           if tile.layer.zPosition != depth { tile.layer.zPosition = depth }
         #endif
         ordered.append(tile)
       } else if let sibling = view.views[child] {
-        if sibling.superview === scroll { ordered.append(sibling) }
+        if sibling.superview === target { ordered.append(sibling) }
       } else if pendingOffscreenRows[child] == nil {
         pending.append(contentsOf: view.paintChildren(child, in: scene).reversed())
       }
     }
-    var live = scroll.subviews.makeIterator()
+    var live = target.subviews.makeIterator()
     func inOrder(_ sibling: UIView) -> Bool {
       while let next = live.next() {
         if next === sibling { return true }
@@ -1147,9 +1159,9 @@ final class RowRasterHost {
       for sibling in ordered {
         if sibling is RasterRowHostView {
           if let previous {
-            scroll.insertSubview(sibling, aboveSubview: previous)
+            target.insertSubview(sibling, aboveSubview: previous)
           } else {
-            scroll.insertSubview(sibling, at: 0)
+            target.insertSubview(sibling, at: 0)
           }
         }
         previous = sibling
@@ -1172,7 +1184,7 @@ final class RowRasterHost {
       }
       if tile.view.superview !== parent {
         parent.addSubview(tile.view)
-        if let scroll = parent as? UIScrollView { dirtyPanes.insert(UInt32(clamping: scroll.tag)) }
+        if let pane = scrollOwner(rowId, snapshot) { dirtyPanes.insert(pane) }
       }
       if tile.view.frame != frame {
         tile.view.frame = frame

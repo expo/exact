@@ -46,6 +46,8 @@ typedef struct {
     uint32_t paint_table;
     ExactSceneTextColour ink;
     ExactScenePaint paint;
+    uint32_t order_table;
+    ExactScenePaintOrder order;
     uint32_t pattern_table;
     ExactSceneBorderPattern pattern;
 } FakeNode;
@@ -134,6 +136,11 @@ void test_scene_move(uint32_t id, int64_t parent) {
         if (to->children_count >= 8) abort();
         to->children[to->children_count++] = id;
     }
+}
+
+void test_scene_set_rank(uint32_t id, uint32_t table) {
+    g_scene.nodes[id].order_table = table;
+    g_scene.nodes[id].order = (ExactScenePaintOrder){.node = id, .rank = 1};
 }
 
 void test_scene_set_side(uint32_t id, uint32_t table) {
@@ -327,6 +334,7 @@ const void *exact_snapshot_row(const void *s, uint32_t table, uint64_t key) {
     if (key >= MAX_NODES || !g_scene.nodes[key].present) return NULL;
     const FakeNode *node = &g_scene.nodes[key];
     if (!table) return NULL;
+    if (table == node->order_table) return &node->order;
     if (table == node->side_table && node->ink.node) return &node->ink;
     if (table == node->side_table) return &g_scene.dummy_side_row;
     if (table == node->pattern_table) return &node->pattern;
@@ -340,7 +348,8 @@ uint64_t exact_snapshot_node_table_mask(const void *s, uint32_t node) {
     (void)s;
     if (node >= MAX_NODES || !g_scene.nodes[node].present) return 0;
     const FakeNode *n = &g_scene.nodes[node];
-    return table_bit(n->side_table) | table_bit(n->pattern_table) | table_bit(n->paint_table);
+    return table_bit(n->side_table) | table_bit(n->order_table)
+        | table_bit(n->pattern_table) | table_bit(n->paint_table);
 }
 bool exact_snapshot_accepts_target(const void *s, uint32_t node, uint32_t generation) {
     (void)s; (void)node; (void)generation;
@@ -392,6 +401,8 @@ func test_scene_set_node(
 )
 @_silgen_name("test_scene_move")
 func test_scene_move(_ id: UInt32, _ parent: Int64)
+@_silgen_name("test_scene_set_rank")
+func test_scene_set_rank(_ id: UInt32, _ table: UInt32)
 @_silgen_name("test_scene_set_side")
 func test_scene_set_side(_ id: UInt32, _ table: UInt32)
 @_silgen_name("test_scene_set_paint")
@@ -453,7 +464,7 @@ func hasButtonCaptions(_: Snapshot) -> Bool { true }
 @main
 struct RowRasterHostSimTests {
   @MainActor
-  static func checkRestoration(_ window: UIWindow) {
+  static func checkRestoration(_ window: UIWindow, swap: Bool) {
     test_scene_reset()
     let view = SessionView(frame: window.bounds, identity: 1, openAtCreation: false)
     view.session = exact_session_create(nil, 0, 1, 390, 844, 17, measureText, nil)
@@ -466,7 +477,14 @@ struct RowRasterHostSimTests {
     let scene = view.snapshot!
     let host = RowRasterHost.ensure(on: view)
     func pane(_ id: UInt32) -> UIScrollView {
-      let scroll = TestScroll(frame: CGRect(x: 0, y: 0, width: 300, height: 100))
+      let scroll = PlatformScroll(frame: CGRect(x: 0, y: 0, width: 300, height: 100))
+      #if APPEARANCE
+        scroll.host = view
+        if #available(iOS 26, *) {
+          scroll.topEdgeEffect.style = .soft
+          scroll.topEdgeEffect.isHidden = false
+        }
+      #endif
       setNode(id, kind: .box, flags: SceneFlag.scrolls, frame: scroll.frame, parent: 1)
       scroll.contentInsetAdjustmentBehavior = .never
       scroll.tag = Int(id)
@@ -478,9 +496,9 @@ struct RowRasterHostSimTests {
     let first = pane(3), second = pane(4)
     let row = CGRect(x: 0, y: 240, width: 300, height: 60)
     let button = CGRect(x: 10, y: 10, width: 100, height: 30)
-    func nativeButton(_ id: UInt32) {
+    func nativeButton(_ id: UInt32, parent: Int64 = 3) {
       setNode(id, kind: .pressable, flags: SceneFlag.pressable,
-        frame: CGRect(x: 0, y: 240, width: id == 29 ? 80 : 40, height: 60), parent: 3)
+        frame: CGRect(x: 0, y: 240, width: id == 29 ? 80 : 40, height: 60), parent: parent)
       test_scene_set_side(id, SceneTable.gesture.rawValue)
       view.update(id)
       view.mount(id, ordering: false)
@@ -492,7 +510,15 @@ struct RowRasterHostSimTests {
       let flags = SceneFlag.pressable | (id == 26 ? SceneFlag.disabled : 0)
       setNode(id, kind: .pressable, flags: flags, frame: button, parent: 22)
     }
-    nativeButton(32)
+    #if APPEARANCE
+      test_scene_set_rank(25, SceneTable.paintorder.rawValue)
+      view.paintOrderNodes.insert(25)
+      nativeButton(32)
+    #else
+      setNode(31, kind: .box, frame: view.bounds, parent: 3)
+      view.update(31)
+      nativeButton(32, parent: 31)
+    #endif
     func prepare(_ ids: Set<UInt32>, moved: [UInt32] = []) -> Set<UInt32> {
       var touched = ids, gates = ids
       var geometry = moved, replaced = [UInt32](), reordered = [UInt32](), moves = moved
@@ -503,6 +529,20 @@ struct RowRasterHostSimTests {
     }
     // Stay in this turn so no worker can fill a missing row.
     check(prepare([22]).isEmpty && host.activeTiles[22] == nil, "expected deferred row")
+    #if APPEARANCE
+      let edge = CALayer()
+      if #available(iOS 26, *) {
+        _ = view.preparePaintOrder(scene, changed: nil)
+        check(view.applyPaintOrder(29, scene) == 0, "a deferred child lowered a visible control")
+        if swap {
+          test_scene_set_rank(32, SceneTable.paintorder.rawValue)
+          view.paintOrderNodes.insert(32)
+          _ = view.preparePaintOrder(scene, changed: [3])
+          view.applyPaintOrder(29, scene)
+        }
+        first.layer.insertSublayer(edge, at: 0)
+      }
+    #endif
     first.contentOffset.y = 1500
     _ = prepare([])
     first.contentOffset = .zero
@@ -511,24 +551,73 @@ struct RowRasterHostSimTests {
     RowRasterHost.finishApply(view, snapshot: scene)
     check(host.activeTiles[22]?.view.superview === first, "viewport growth left a blank row")
 
+    #if APPEARANCE
+      if #available(iOS 26, *) {
+        let tile = host.activeTiles[22]!.view
+        let layers = first.layer.sublayers!
+        _ = view.preparePaintOrder(scene, changed: [3])
+        let depth: CGFloat = swap ? -1 : 0
+        check(view.applyPaintOrder(29, scene) == depth && tile.layer.zPosition == depth,
+          "a tile must share the depth of its unpositioned sibling")
+        check(layers.firstIndex(of: tile.layer)! < layers.firstIndex(of: edge)!
+          && layers.firstIndex(of: view.views[32]!.layer)! < layers.firstIndex(of: edge)!,
+          "row content covered the soft edge")
+      }
+    #endif
+    first.frame.size.height = 255
+    check(first.hitTest(CGPoint(x: 60, y: 260), with: nil) == nil, "hit outside the viewport")
+    first.frame.size.height = 320
     let point = CGPoint(x: 30, y: 260)
     check(view.views[32] != nil && first.hitTest(point, with: nil) === view.views[32],
       "a tile covered the following native control")
     check(first.hitTest(CGPoint(x: 60, y: 260), with: nil) === host.activeTiles[22]?.view,
       "the preceding control covered the tile")
 
+    if swap {
+      // A side-table change can replace the view during update, after raster preparation.
+      #if APPEARANCE
+        view.paintOrderNodes.remove(32)
+        test_scene_set_rank(32, 0)
+      #endif
+      let old = UIButton(frame: view.views[32]!.frame)
+      old.tag = 32
+      view.views[32]?.removeFromSuperview()
+      first.addSubview(old)
+      view.views[32] = old
+      test_scene_commit_revision(1, 0, [32], 1)
+      view.take()
+      check(view.views[32] is PlatformControl && view.views[32] !== old
+        && host.activeTiles[22]?.view.layer.zPosition == 0
+        && first.hitTest(point, with: nil) === view.views[32],
+        "the tile intercepted a tap on the replacement control")
+      return
+    }
+
     test_scene_set_side(23, SceneTable.href.rawValue)
     view.overrideUserInterfaceStyle =
       view.traitCollection.userInterfaceStyle == .dark ? .light : .dark
     if #available(iOS 17, *) { view.updateTraitsIfNeeded() }
     RowRasterHost.refreshTraits(view)
-    check(first.subviews.map(\.tag).filter { (23...32).contains($0) } == [29, 23, 24, 25, 26, 32],
-      "native fallback must keep the controls between their neighbors")
+    #if APPEARANCE
+      check(first.subviews.map(\.tag).filter { (22...32).contains($0) } == [29, 22, 32]
+        && view.views[22]?.layer.zPosition == 0 && view.views[25]?.superview === view.views[22],
+        "the restored child's rank escaped the row")
+      check(view.views[25]?.layer.zPosition == 1, "lost the child's rank inside the row")
+      test_scene_set_rank(25, 0)
+      view.paintOrderNodes.remove(25)
+    #else
+      check(first.subviews.map(\.tag).filter { (23...32).contains($0) } == [29, 23, 24, 25, 26, 32],
+        "native fallback must keep the controls between their neighbors")
+    #endif
     check(view.views[25] != nil && first.hitTest(CGPoint(x: 60, y: 260), with: nil) === view.views[25],
       "the disabled sibling intercepted a restored control")
     test_scene_set_side(23, 0)
     check(prepare([23]).isEmpty && host.activeTiles[22] != nil, "the row must tile again")
 
+    #if APPEARANCE
+      applyBoxEdges(second, 8)
+      nativeButton(36, parent: 4)
+    #endif
     setNode(27, kind: .box, frame: row.offsetBy(dx: 0, dy: 400), parent: 3)
     setNode(28, kind: .text, frame: button, parent: 27, text: "Deferred")
     check(prepare([27]).isEmpty && host.activeTiles[27] == nil, "second row should wait")
@@ -537,9 +626,29 @@ struct RowRasterHostSimTests {
     first.contentOffset.y = 600
     RowRasterHost.materializeApproachingRows(view, scroll: first)
     check(host.activeTiles[27] == nil, "the old pane claimed a moved row")
+    #if APPEARANCE
+      nativeButton(37, parent: 4)
+    #endif
     second.contentOffset.y = 600
     RowRasterHost.materializeApproachingRows(view, scroll: second)
-    check(host.activeTiles[27]?.view.superview === second, "the new pane lost its row")
+    #if APPEARANCE
+      let target = boxEdgeContent(second)
+      let tile = host.activeTiles[27]!.view
+      check(target.subviews.filter { $0 === tile || $0.tag == 36 || $0.tag == 37 }
+          == [view.views[36]!, tile, view.views[37]!], "tile order inside a wrapped scroll view")
+      test_scene_set_side(28, SceneTable.href.rawValue)
+      view.overrideUserInterfaceStyle = .unspecified
+      if #available(iOS 17, *) { view.updateTraitsIfNeeded() }
+      RowRasterHost.refreshTraits(view)
+      check(target.subviews.map(\.tag).filter { [36, 27, 37].contains($0) } == [36, 27, 37],
+        "fallback ignored the scroll view's content container")
+      test_scene_move(37, 1)
+      view.remove(37)
+      test_scene_set_side(28, 0)
+      check(prepare([27]).isEmpty, "the moved row must tile again")
+    #else
+      check(host.activeTiles[27]?.view.superview === second, "the new pane lost its row")
+    #endif
     test_scene_move(27, 1)
     check(prepare([], moved: [27]) == [27, 28] && host.activeTiles[27] == nil,
       "a row leaving its scroll view must restore its label")
@@ -1152,13 +1261,14 @@ struct RowRasterHostSimTests {
     check(RowRasterHost.attached(to: view) == nil, "SessionView.dispose must detach RowRasterHost")
     check(collectRasterHostViews(in: view).isEmpty, "dispose must remove all RasterRowHostView subviews")
 
-    checkRestoration(window)
+    checkRestoration(window, swap: true)
+    checkRestoration(window, swap: false)
     print("ROW_RASTER_HOST_SIM_TESTS_PASSED")
   }
 }
 "#;
 
-fn build_simulator_binary(dir: &Path) -> Result<PathBuf> {
+fn build_simulator_binary(dir: &Path, appearance: bool) -> Result<PathBuf> {
     let scene_swift = dir.join("Scene.swift");
     let links_swift = dir.join("Links.swift");
     let bridge_h = dir.join("Bridge.h");
@@ -1170,7 +1280,8 @@ fn build_simulator_binary(dir: &Path) -> Result<PathBuf> {
 
     fs::write(&scene_swift, exact_scene::NATIVE_SWIFT).map_err(|e| e.to_string())?;
     fs::write(dir.join("Scene.h"), exact_scene::NATIVE_C_HEADER).map_err(|e| e.to_string())?;
-    fs::write(&links_swift, emit_row_raster_list_links(true)).map_err(|e| e.to_string())?;
+    fs::write(&links_swift, emit_row_raster_list_links(true, appearance))
+        .map_err(|e| e.to_string())?;
     fs::write(&bridge_h, "#include \"Session.h\"\n#include \"Clock.h\"\n")
         .map_err(|e| e.to_string())?;
     let app_src =
@@ -1245,6 +1356,16 @@ fn build_simulator_binary(dir: &Path) -> Result<PathBuf> {
         root().join("apple/tool/tests/RaisedContrast.swift"),
         harness_swift,
     ];
+    let mut flags = vec!["-D", "REPORTS", "-D", "SCROLL"];
+    if appearance {
+        flags.extend(["-D", "APPEARANCE"]);
+        sources.extend([
+            root().join("apple/swift/Style.swift"),
+            root().join("apple/appearance/SessionAppearance.swift"),
+            root().join("apple/image-pipeline/BoxEdges.swift"),
+            root().join("apple/image-pipeline/EdgeBands.swift"),
+        ]);
+    }
     link_moments(dir, &mut sources).map_err(|e| e.to_string())?;
 
     let swiftc = Command::new("xcrun")
@@ -1260,10 +1381,6 @@ fn build_simulator_binary(dir: &Path) -> Result<PathBuf> {
             &sdk,
             "-target",
             arch,
-            "-D",
-            "REPORTS",
-            "-D",
-            "SCROLL",
             "-I",
         ])
         .arg(root().join("apple/include"))
@@ -1273,6 +1390,7 @@ fn build_simulator_binary(dir: &Path) -> Result<PathBuf> {
         .arg(&bridge_h)
         .arg("-module-cache-path")
         .arg(root().join("target/swift-cache"))
+        .args(flags)
         .args(&sources)
         .arg(&stub_o)
         .args(["-o", bin.to_str().unwrap()])
@@ -1291,24 +1409,23 @@ fn build_simulator_binary(dir: &Path) -> Result<PathBuf> {
 #[test]
 #[ignore = "runs its harness on a dedicated iOS simulator"]
 fn row_raster_host_eligibility_swap_a11y_and_stale_restore_hold_on_simulator() -> Result<()> {
-    let tmp = tempfile::tempdir().map_err(|e| e.to_string())?;
-    let bin = build_simulator_binary(tmp.path())?;
-
     let sim = exact_apple_tool::simulator::Simulator::named("row-raster")?;
-    eprintln!("Testing raster eligibility on {}", sim.id);
-    let run = Command::new("xcrun")
-        .args(["simctl", "spawn", &sim.id, bin.to_str().unwrap()])
-        .output()
-        .map_err(|e| e.to_string())?;
-    let stdout = String::from_utf8_lossy(&run.stdout);
-    let stderr = String::from_utf8_lossy(&run.stderr);
-    assert!(
-        run.status.success(),
-        "row_raster_host_sim failed:\nstdout:\n{stdout}\nstderr:\n{stderr}"
-    );
-    assert!(
-        stdout.contains("ROW_RASTER_HOST_SIM_TESTS_PASSED"),
-        "missing pass sentinel:\n{stdout}"
-    );
+    for appearance in [true, false] {
+        eprintln!("Testing on {} with appearance={appearance}", sim.id);
+        let tmp = tempfile::tempdir().map_err(|e| e.to_string())?;
+        let bin = build_simulator_binary(tmp.path(), appearance)?;
+
+        let run = sim.run_probe(&bin)?;
+        let stdout = String::from_utf8_lossy(&run.stdout);
+        let stderr = String::from_utf8_lossy(&run.stderr);
+        assert!(
+            run.status.success(),
+            "row_raster_host_sim failed:\nstdout:\n{stdout}\nstderr:\n{stderr}"
+        );
+        assert!(
+            stdout.contains("ROW_RASTER_HOST_SIM_TESTS_PASSED"),
+            "missing pass sentinel:\n{stdout}"
+        );
+    }
     Ok(())
 }

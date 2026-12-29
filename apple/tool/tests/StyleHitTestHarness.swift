@@ -104,11 +104,7 @@ final class Snapshot {
 @MainActor func resultParent(_ host: SessionView, _ id: UInt32) -> UIView? {
   host.resultsRoot == id ? host : nil
 }
-@MainActor func rasterRowView(_ host: SessionView, _ id: UInt32) -> UIView? {
-  host.tiles[id]
-}
 final class SessionView: UIView {
-  var tiles: [UInt32: UIView] = [:]
   var resultsRoot: UInt32?
   var prunesHits = true
   var childTests = 0
@@ -339,21 +335,12 @@ struct StyleHitTestMain {
       let shadows = [CALayer(), CALayer()]
       host.shadows[2] = shadows
       for shadow in shadows { scroll.layer.insertSublayer(shadow, below: backing) }
-      let tile = UIView()
-      host.tiles[6] = tile
-      scroll.addSubview(tile)
-      scene.parents[6] = 5
-      scene.parents[7] = 6
-      scene.ranks[7] = .init(node: 7, rank: 2)
-      host.paintOrderNodes.insert(7)
-      _ = host.preparePaintOrder(scene, changed: [5])
-      check(scroll.topPaintRank == 1, "a tile's internal rank lowered its siblings")
       let edge = CALayer()
       scroll.layer.insertSublayer(edge, at: 0)
       let views = scroll.subviews
       let offset = scroll.contentOffset
       scroll.lowerBarContent()
-      let expected = shadows + [backing, lower.layer, elevated.layer, tile.layer, edge]
+      let expected = shadows + [backing, lower.layer, elevated.layer, edge]
       check(
         scroll.layer.sublayers!.filter(expected.contains) == expected,
         "shadow or edge order changed")

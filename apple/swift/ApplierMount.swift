@@ -253,6 +253,9 @@ extension SessionView {
       if let layer = layers[id], views[id] == nil && layer.superlayer == nil { mount(id) }
     #endif
   }
+  func mountTarget(_ parent: UIView) -> UIView {
+    boxEdgeContent(materialMountTargetHook(self, parent))
+  }
   func placement(_ id: UInt32) -> (UIView, CGRect)? {
     guard let snapshot = snapshot, let n = snapshot.node(id) else { return nil }
     var (at, frame, parent) = (snapshot.parent(id), n.frame, Optional<UIView>.none)
@@ -313,7 +316,7 @@ extension SessionView {
       }
       at = snapshot.parent(at)
     }
-    let resolved = parent.map { boxEdgeContent(materialMountTargetHook(self, $0)) } ?? self
+    let resolved = parent.map(mountTarget) ?? self
     var drawn = snapshot.pixelRect(frame, in: anchor)
     // Keep the paragraph offer intact. Rounding a label's width or height
     // down can wrap a word or hide a line that fit during measurement.
