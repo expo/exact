@@ -1,7 +1,7 @@
 //! Stills an app names by URL (LLP 1197 D1). Their workers are separate from the
 //! data reads, so a page of pictures cannot fill the queue a source needs.
 use crate::detail::Detail;
-use crate::picture::{still, Codec, File, Shown, EDGE};
+use crate::picture::{still, Codec, File, Shown};
 use display::reads::{Reads, SourcePictures};
 use display::Pictures;
 use exact_linux_api::SOURCE_PICTURE;
@@ -141,7 +141,7 @@ pub(crate) fn open(
         let codec = codec.clone();
         sources.decode_with(Box::new(move |bytes| {
             let decode = codec.0.lock().unwrap();
-            decode(bytes, EDGE).map(|(_, width, height)| (width, height))
+            decode(bytes, 1).map(|(_, width, height)| (width, height))
         }));
     }
     let decoding = Arc::new(());

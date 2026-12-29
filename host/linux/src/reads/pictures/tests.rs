@@ -80,7 +80,7 @@ pub(crate) fn serve() -> String {
                     .any(|line| line.eq_ignore_ascii_case("authorization: bearer ana"));
                 let path = first.split(' ').nth(1).unwrap_or_default();
                 let (status, body) = match path {
-                    _ if !signed => ("401 Unauthorized", b"{}".to_vec()),
+                    _ if !signed && path != "/public" => ("401 Unauthorized", b"{}".to_vec()),
                     "/svg" => (
                         "200 OK",
                         br#"<svg xmlns="http://www.w3.org/2000/svg" width="3" height="2"/>"#
@@ -90,6 +90,8 @@ pub(crate) fn serve() -> String {
                     "/cut" => ("200 OK", webp()[..40].to_vec()),
                     "/damaged" => ("200 OK", damaged()),
                     "/heic" => ("200 OK", HEIC.to_vec()),
+                    "/large-heic" => ("200 OK", [HEIC, &vec![0; 8 << 20]].concat()),
+                    "/moved" => ("302 Found\r\nLocation: /public", Vec::new()),
                     "/most" => ("200 OK", padded(super::MOST)),
                     "/more" => ("200 OK", padded(super::MOST + 2)),
                     _ => ("200 OK", webp()),
@@ -198,21 +200,20 @@ fn a_reply_that_is_no_picture_fails_its_resource() {
     ends("ok", "ana", "3");
     ends("most", "ana", "3");
     ends("more", "ana", "refused");
-    for path in ["svg", "html", "cut", "damaged", "heic"] {
+    for path in ["svg", "html", "cut", "damaged", "heic", "moved"] {
         ends(path, "ana", "error");
     }
     ends("ok", "bo", "error");
 }
 
 #[test]
-fn a_heic_has_the_size_that_the_codec_of_the_computer_reads() {
-    let http = Reads::open().unwrap();
-    (http.pictures).decode_with(Box::new(|bytes| {
-        assert_eq!(bytes, HEIC);
-        Ok((2, 3))
-    }));
-    let source = ONE.replace("ORIGIN", &serve()).replace("PATH", "heic");
-    let mut window = Window::reading(&source.replace("TOKEN", "ana"), http);
-    window.until("the photo", |host| host.text("end").as_deref() == Some("2"));
-    assert_eq!(window.held(), 1);
+fn the_codec_of_the_computer_reads_a_heic_of_at_most_8_mib() {
+    for (path, end, held) in [("heic", "2", 1), ("large-heic", "error", 0)] {
+        let http = Reads::open().unwrap();
+        (http.pictures).decode_with(Box::new(|_| Ok((2, 3))));
+        let source = ONE.replace("ORIGIN", &serve()).replace("PATH", path);
+        let mut window = Window::reading(&source.replace("TOKEN", "ana"), http);
+        window.until(path, |host| host.text("end").as_deref() == Some(end));
+        assert_eq!(window.held(), held, "{path}");
+    }
 }

@@ -15,4 +15,4 @@ internal fun SourcePictures.bytes(url: String): ByteArray? = null
 internal fun ExactActivity.showSourcePictures(images: ImageStore) {}
 internal fun ExactActivity.readPicture(id: Long): ((HttpReply, (HttpReply) -> Unit) -> Unit)? = null
 internal fun ExactActivity.releasePicture(id: Long) {}
-internal fun ExactActivity.forgetPictures(images: ImageStore) {}
+internal fun ExactActivity.forgetPictures() {}

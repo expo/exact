@@ -1220,13 +1220,13 @@ open class ExactActivity : SourcePictureActivity() {
                 }
                 scene.keyboardMotion.release()
             }
-            if (SOURCE_PICTURES) forgetPictures(images)
+            if (SOURCE_PICTURES) forgetPictures()
             ownerSettleWaiters?.takeReadyOnDelta(settledFlightSeq, flightSeq)?.let(::dispatchSettledWaiters)
             return DrainOutcome.DELTA
         }
         val withheld = Native.hasPendingRevision(h)
         // The scene that no longer shows a released picture can still wait here.
-        if (SOURCE_PICTURES && !withheld) forgetPictures(images)
+        if (SOURCE_PICTURES && !withheld) forgetPictures()
         val scheme = if (APP_SCHEME) null else themeState.takeScheme(!withheld)
         val palette = themeState.takePalette(!withheld)
         if (scheme != null || palette != null) {

@@ -24,6 +24,9 @@ internal class SourcePictures {
     private val files = ConcurrentHashMap<Long, ByteArray>()
     private var released = ArrayList<String>()
     private val waiting = ByteArray(0)
+
+    /** For the main thread. The owner can drain a session before the activity has made its store. */
+    lateinit var images: ImageStore
     private val readers = ThreadPoolExecutor(2, 2, 15L, TimeUnit.SECONDS, LinkedBlockingQueue()) { task ->
         Thread(task, "ExactPicture").apply { isDaemon = true }
     }.apply { allowCoreThreadTimeOut(true) }
@@ -106,6 +109,7 @@ open class SourcePictureActivity : FileInputActivity() {
 
 internal fun ExactActivity.showSourcePictures(images: ImageStore) {
     images.pictures = sourcePictures
+    sourcePictures.images = images
 }
 
 internal fun ExactActivity.readPicture(id: Long) = sourcePictures.expect(id)
@@ -113,7 +117,7 @@ internal fun ExactActivity.readPicture(id: Long) = sourcePictures.expect(id)
 internal fun ExactActivity.releasePicture(id: Long) = sourcePictures.release(id)
 
 /** Drops the pixels of released pictures. The scene that no longer shows them must have arrived. */
-internal fun ExactActivity.forgetPictures(images: ImageStore) {
+internal fun ExactActivity.forgetPictures() {
     val released = sourcePictures.takeReleased()
-    if (released.isNotEmpty()) postOwnerResult { if (!activityDestroyed) released.forEach(images::forget) }
+    if (released.isNotEmpty()) postOwnerResult { if (!activityDestroyed) released.forEach(sourcePictures.images::forget) }
 }

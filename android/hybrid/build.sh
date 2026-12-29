@@ -1175,6 +1175,8 @@ if [ "$has_symbols" = 1 ]; then
 fi
 if [ "$has_images" = "1" ]; then
     for imf in "$root"/android/hybrid/app/src/main/java/exact/android/images/*.kt; do
+        # host-sources.sh takes this file or its stub.
+        [ "${imf##*/}" != SourcePictures.kt ] || continue
         if [ "$has_image_sizes" != "1" ] && [ "${imf##*/}" = ImageSizes.kt ]; then
             continue
         fi
