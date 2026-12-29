@@ -4581,9 +4581,7 @@ name = "exact-surface-build"
 version = "0.1.0"
 dependencies = [
  "contract",
- "exact-core-eval",
  "exact-core-plan",
- "exact-grants",
  "exact-plan",
  "exact-schema",
  "serde_json",

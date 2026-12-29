@@ -414,7 +414,13 @@ pub(super) fn lower_ops(
                 Opcode::Unit => Some(entry("undefined".into(), true)),
                 Opcode::BindLocal => {
                     let mut value = pop(&mut stack)?;
-                    if !scope.alternatives
+                    // Constant probes discard the script. Give each dynamic binding
+                    // a distinct name so repeated reads do not copy its initializer.
+                    if scope.proof_kind == Some(analysis::ProofKind::Constant)
+                        && value.value.is_none()
+                    {
+                        value.js = format!("l{at}");
+                    } else if !scope.alternatives
                         && value.value.is_none()
                         && !value.simple_read()
                         && reused(&ops[at + 1..], locals.len())
@@ -894,7 +900,7 @@ pub(super) fn lower_ops(
                 }
                 Opcode::Eq | Opcode::Ne => {
                     let (b, a) = (pop(&mut stack)?, pop(&mut stack)?);
-                    let scalar = plan.mutations.is_empty() && (a.scalar || b.scalar);
+                    let scalar = a.scalar || b.scalar;
                     if !scalar {
                         Helper::Equal.require(plan);
                     }

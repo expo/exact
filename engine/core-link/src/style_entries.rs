@@ -199,6 +199,12 @@ pub(super) fn style_entries<const EMIT: bool>(
         let id = StyleId::from_bit(u32::from(b.id))?;
         let operand = style_operand(id);
         let literal = exact_core_plan::literal_value(p, &b);
+        insets |= host == AdmissionHost::UIKit
+            && !b.written
+            && literal
+                .as_ref()
+                .and_then(|v| v.as_str())
+                .is_some_and(exact_core_plan::presentation::grouped_margin);
         // A mounted box takes a new text size only through the body reader.
         if (host == AdmissionHost::UIKit && id == StyleId::MaxTextSize)
             || matches!(
