@@ -1835,6 +1835,12 @@ A product without that pass keeps
 the rank computed from the node itself
 (`a_label_update_keeps_the_verified_rank`).
 
+When a native bar changes which header slots it covers, layout must run
+again. Validate the staged node numbers, rows and sites before changing
+coverage. Skip the stacking pass for the discarded update. With 8 or 64
+siblings, changing coverage adds the same number of comparisons to a
+z-index edit (`changing_header_coverage_ranks_only_the_settled_scene`).
+
 Reordering siblings can change isolation even when their own inputs
 stay fixed. A positioned descendant can affect the sibling after its
 wrapper. Check each changed parent’s previous subtree for paint rows
