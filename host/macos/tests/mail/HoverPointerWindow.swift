@@ -18,17 +18,23 @@ extension ExactMacAppDelegate {
     }
     func move(_ x: Int, _ y: Int, drag: Bool = false, cursor: Bool = false) {
       let point = host.pointerRoot.convert(NSPoint(x: x, y: y), to: nil)
-      let raw = NSEvent.mouseEvent(
+      let mouse = NSEvent.mouseEvent(
         with: drag ? .leftMouseDragged : .mouseMoved, location: point, modifierFlags: [.shift],
         timestamp: 1, windowNumber: window.windowNumber, context: nil, eventNumber: 0,
-        clickCount: 0, pressure: 0)!.cgEvent!
+        clickCount: 0, pressure: 0)!
+      if drag {
+        precondition(mouse.belongs(to: window), "wrong window")
+        precondition(host.activePointerRoot(in: window) != nil, "inactive root")
+        precondition(host.isWindowKey, "window lost the key")
+        _ = host.routePointer(mouse, from: window)
+        return
+      }
+      let raw = mouse.cgEvent!
       raw.setIntegerValueField(.mouseEventDeltaX, value: 15)
       raw.setIntegerValueField(.mouseEventDeltaY, value: 3)
       let event = NSEvent(cgEvent: raw)!
       precondition(event.deltaX == 15 && event.deltaY == 3)
-      if drag {
-        _ = host.routePointer(event, from: window)
-      } else if cursor {
+      if cursor {
         host.cursorUpdate(with: event)
       } else {
         host.mouseMoved(with: event)
