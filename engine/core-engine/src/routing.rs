@@ -1010,7 +1010,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             return Verdict::CommitRefused;
         }
         #[cfg(exact_confirm_leave)]
-        if !session.departing_visits().is_empty() {
+        if session.move_withheld() {
             return Verdict::Accepted;
         }
         let slot = self.plan.router.unwrap();

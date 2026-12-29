@@ -122,6 +122,17 @@ const _: () = {
         at += 1;
     }
 };
+// A selected archive must be able to name the condition even on a shared mobile host.
+const _: () = {
+    let mut found = false;
+    let mut at = 0;
+    while at < crate::catalog::PROPS.len() {
+        found |= crate::catalog::PROPS[at].0 == crate::vocab::PropId::ConfirmLeave as u16;
+        at += 1;
+    }
+    assert!(found == cfg!(exact_confirm_leave));
+};
+
 pub(crate) const KEYBOARD_ACCESSORY: bool =
     cfg!(any(not(exact_core_product), exact_keyboard_accessory));
 /// Whether a field can turn off inline predictions and Writing Tools.

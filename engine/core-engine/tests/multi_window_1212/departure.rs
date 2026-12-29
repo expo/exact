@@ -196,3 +196,124 @@ fn only_participating_plans_link_the_check() {
         }
     }
 }
+
+#[test]
+fn withheld_move_publishes_nothing_and_rolls_back_sibling_writes() {
+    let source = NOTES
+        .replace("  action pick", "  state picks = 0\n  action pick")
+        .replace("    nav =", "    picks = picks + 1\n    nav =")
+        .replace(
+            "      button \"A\"",
+            "      text `${picks}` testId=\"count\"\n      button \"A\"",
+        );
+    let (mut engine, visit) = editor(&source);
+    edit(&mut engine, "Draft");
+    press(&mut engine, "b");
+    assert_eq!(engine.departing_visits(), &[visit]);
+    assert!(engine.take_revision().unwrap().is_none());
+    assert!(engine.take_host_commands().is_empty());
+    assert!(engine.turns(0).last().unwrap().writes.is_empty());
+    press(&mut engine, "a");
+    take_and_ack(&mut engine);
+    let node = find_node(&mut engine, "count");
+    assert!(
+        matches!(engine.sync(Question::Text { node }), Ok(Answered::Texts(t)) if t.join("") == "1")
+    );
+    assert_eq!(engine.departing_visits(), &[visit]);
+}
+
+#[test]
+fn guard_redirect_can_remove_a_reselected_visit() {
+    let source = NOTES
+        .replace(
+            " Editor\n",
+            r#" Editor:
+      when allowed else redirect login
+  login "/login" Login
+"#,
+        )
+        .replace(
+            "component App:",
+            r#"component App:
+  state allowed = true
+  action revoke:
+    allowed = false
+    nav = open(nav, path("note", 1))
+  provide:
+    revoke = revoke"#,
+        )
+        .replace(
+            "component Sidebar:",
+            r#"component Login:
+  view:
+    text "Login"
+
+component Sidebar:
+  inject:
+    revoke: action"#,
+        )
+        .replace("press=pick(1)", "press=revoke");
+    let (mut engine, visit) = editor(&source);
+    edit(&mut engine, "Draft");
+    press(&mut engine, "a");
+    assert_eq!(engine.departing_visits(), &[visit]);
+    assert_eq!(engine.url(), "/notes/1");
+    edit(&mut engine, "");
+    press(&mut engine, "a");
+    assert_eq!(engine.url(), "/login");
+}
+
+#[test]
+fn pending_departure_survives_unrelated_turns() {
+    let source = format!(
+        r#"
+type Item = {{ title: string }}
+source loadItem() -> Item:
+  url "https://notes.example/item"
+{}"#,
+        NOTES
+            .replace(
+                "component App:",
+                r#"component App:
+  resource item = loadItem() as shape Item else empty()
+  state ticks = 0
+  action tick:
+    ticks = ticks + 1
+  task pulse mount:
+    every(10, tick)"#
+            )
+            .replace(
+                "  action pick",
+                "  state n = 0.5\n  action fail:\n    n = range(n).length\n  action pick"
+            )
+            .replace(
+                "      button \"A\"",
+                "      button \"Fail\" testId=\"fail\" press=fail\n      button \"A\""
+            )
+    );
+    let (mut engine, visit) = editor(&source);
+    let work = engine.take_work();
+    edit(&mut engine, "Draft");
+    press(&mut engine, "b");
+    assert_eq!(engine.departing_visits(), &[visit]);
+    send(&mut engine, Event::Clock { by_ms: Some(10.) });
+    assert_eq!(engine.departing_visits(), &[visit]);
+    assert_eq!(
+        engine.deliver(
+            &work[0].capability,
+            Reply::Response {
+                status: 200,
+                headers: vec![("content-type".into(), "application/json".into())],
+                body: br#"{"title":"Reply"}"#.to_vec(),
+            }
+        ),
+        Verdict::Accepted
+    );
+    assert_eq!(engine.departing_visits(), &[visit]);
+    let node = find_node(&mut engine, "fail");
+    assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
+    assert_eq!(engine.run(), Verdict::CommitRefused);
+    assert_eq!(engine.departing_visits(), &[visit]);
+    assert_eq!(engine.resize(host(390.).viewport), Verdict::Accepted);
+    assert_eq!(engine.departing_visits(), &[visit]);
+}

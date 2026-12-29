@@ -1030,7 +1030,10 @@ fn stateful<const DATA: bool, const SELECT: u32, const CARRY: bool>(
                     && used.contains_key("prop.navigationSplit")
                     && splits::asks_width(p))
         {
-            state.split_saved_styles.requests = Some(Default::default());
+            state.split_saved_styles.requests = Some(Box::new(splits::Requests {
+                panes: Some(Default::default()),
+                ..Default::default()
+            }));
         }
         #[cfg(exact_confirm_leave)]
         if p.router.is_some() && used.contains_key("prop.confirmLeave") {

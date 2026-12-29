@@ -15,7 +15,7 @@ fn accessibility_actions() -> bool {
     opens_any_plan() || env::var_os("CARGO_CFG_EXACT_ACCESSIBILITY_ACTIONS").is_some()
 }
 
-fn properties() -> impl Iterator<Item = PropId> {
+fn properties(confirm_leave: bool) -> impl Iterator<Item = PropId> {
     let interest = env::var_os("CARGO_CFG_EXACT_CORE_PRODUCT").is_none()
         || env::var_os("CARGO_CFG_EXACT_INTEREST").is_some();
     let window = env::var_os("CARGO_CFG_EXACT_CORE_PRODUCT").is_none()
@@ -23,6 +23,7 @@ fn properties() -> impl Iterator<Item = PropId> {
     let invokers = opens_invokers() || env::var_os("CARGO_CFG_EXACT_INVOKERS").is_some();
     PropId::ALL
         .into_iter()
+        .filter(move |&id| confirm_leave || id != PropId::ConfirmLeave)
         .filter(|&id| {
             id != PropId::ListRotor
                 || opens_any_plan()
@@ -116,7 +117,7 @@ macro_rules! admission {
                 .collect()
         }
 
-        fn admission(styles: &[StyleId], image_nodes: bool, native: bool, field_events: bool, metadata: bool, dates: bool, results: bool) -> String {
+        fn admission(styles: &[StyleId], image_nodes: bool, native: bool, field_events: bool, metadata: bool, dates: bool, results: bool, confirm_leave: bool) -> String {
             let mut out = String::from("pub(crate) const SUPPORT: &[(&str, Lower)] = &[\n");
             let mut keys = Vec::new();
             let mut emit = |key: &str, rule: &str| {
@@ -127,7 +128,7 @@ macro_rules! admission {
             // kind for it: its ordinal and kind, in ordinal order.
             let mut carried = std::collections::BTreeMap::new();
             let no_std = env::var_os("CARGO_CFG_EXACT_CORE_NO_STD").is_some();
-            for prop in properties() {
+            for prop in properties(confirm_leave) {
                 if prop == PropId::ImageSource && !image_nodes {continue;}
                 let rule = match prop {
                     $(PropId::$prop => stringify!($rule),)*
@@ -228,7 +229,7 @@ macro_rules! admission {
             }
             if field_events { $(emit($field, "Metadata");)* }
             out.push_str("];\n");
-            let props: Vec<_> = properties().map(|v| (v as u16, v.name())).collect();
+            let props: Vec<_> = properties(confirm_leave).map(|v| (v as u16, v.name())).collect();
             binding_index(&mut out, &keys, "prop", &props);
             let rows: Vec<_> = styles.iter().map(|&v| (v as u16, v.name())).collect();
             binding_index(&mut out, &keys, "style", &rows);
@@ -356,7 +357,7 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_window_requests)");
     println!("cargo:rustc-check-cfg=cfg(exact_atom_press)");
     println!("cargo:rustc-check-cfg=cfg(exact_live_options)");
-    product::marked("exact_confirm_leave", product::code_links::CONFIRM_LEAVE);
+    let confirm_leave = product::marked("exact_confirm_leave", product::code_links::CONFIRM_LEAVE);
     product::fixed_boxes();
     product::marked("exact_format_hours", product::code_links::FORMAT_HOURS);
     product::marked("exact_live_time", product::code_links::LIVE_TIME);
@@ -485,6 +486,7 @@ fn main() {
             metadata,
             selected.dates,
             selected.route_results,
+            confirm_leave,
         ),
     )
     .unwrap();
@@ -554,7 +556,7 @@ fn main() {
     names(
         &mut out,
         "PROPS",
-        properties().map(|v| (v as u16, v.name())),
+        properties(confirm_leave).map(|v| (v as u16, v.name())),
     );
     // Tests compare the product's admission keys with every schema row.
     out.push_str("#[cfg(test)]\n");

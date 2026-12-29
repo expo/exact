@@ -1300,9 +1300,15 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             .as_mut()
             .and_then(|r| r.departure.as_mut())
         {
-            check.visits = departing;
-            if !check.visits.is_empty() {
+            check.withheld = !departing.is_empty();
+            if check.withheld {
+                check.visits = departing;
                 return Ok(Vec::new());
+            }
+            if let Ok((_, written)) = &result {
+                if self.plan.router.is_some_and(|id| written.contains(&id)) {
+                    check.visits.clear();
+                }
             }
         }
         let (prepared, written) = result.map_err(|v| refusal.unwrap_or(ActionError::Core(v)))?;
