@@ -259,6 +259,8 @@ fn queries() -> String {
         "--has-clipboard-writer=<app.json>",
         "--has-sounds=<app.json>",
         "--material-sp",
+        "--plan-summary",
+        "--plan-summary-names",
     ]);
     names.sort_unstable();
     names.join(" ")
@@ -273,7 +275,11 @@ pub fn run(args: Vec<String>) -> ExitCode {
         );
         process::exit(2);
     }
-    if args[1].starts_with("--has-") || matches!(args[1].as_str(), "--tier2-text" | "--material-sp")
+    if args[1].starts_with("--has-")
+        || matches!(
+            args[1].as_str(),
+            "--tier2-text" | "--material-sp" | "--plan-summary" | "--plan-summary-names"
+        )
     {
         let plan = read_plan(args.last().unwrap());
         let mut answers = Vec::new();
@@ -295,6 +301,14 @@ pub fn run(args: Vec<String>) -> ExitCode {
                 }
                 "--material-sp" => {
                     answers.push(material_sp(&plan));
+                    continue;
+                }
+                "--plan-summary" => {
+                    answers.push(plan_summary(&plan, false));
+                    continue;
+                }
+                "--plan-summary-names" => {
+                    answers.push(plan_summary(&plan, true));
                     continue;
                 }
                 name => answer(&plan, name).unwrap_or_else(|| {
@@ -349,6 +363,31 @@ fn read_plan(input: &str) -> exact_plan::Plan {
 fn material_sp(plan: &exact_plan::Plan) -> String {
     link::material_sp(plan).unwrap_or_else(|| "0".into())
 }
+
+fn plan_summary(plan: &exact_plan::Plan, include_names: bool) -> String {
+    if include_names {
+        let names: Vec<&str> = plan.component_defs.iter().map(|d| plan.str(d.name)).collect();
+        serde_json::json!({
+            "appId": plan.app_id,
+            "nodes": plan.nodes.len(),
+            "bindings": plan.bindings.len(),
+            "componentDefs": plan.component_defs.len(),
+            "componentUses": plan.component_uses.len(),
+            "componentDefNames": names,
+        })
+        .to_string()
+    } else {
+        serde_json::json!({
+            "appId": plan.app_id,
+            "nodes": plan.nodes.len(),
+            "bindings": plan.bindings.len(),
+            "componentDefs": plan.component_defs.len(),
+            "componentUses": plan.component_uses.len(),
+        })
+        .to_string()
+    }
+}
+
 
 #[cfg(test)]
 #[path = "query_tests.rs"]

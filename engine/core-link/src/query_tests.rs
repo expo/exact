@@ -1,4 +1,4 @@
-use super::material_sp;
+use super::{material_sp, plan_summary};
 
 #[test]
 fn only_named_text_selects_material_samples() {
@@ -58,6 +58,25 @@ fn android_opens_the_menu_of_a_held_button_and_links_that_only_where_asked() {
     assert!(answers(r#"press=back contextPopover="history""#));
     assert!(answers("contextmenu=back"));
     assert!(!answers(r#"press=back popovertarget="history""#));
+}
+
+#[test]
+fn plan_summary_reports_app_id_and_component_counts() {
+    let mut b = exact_plan::builder::PlanBuilder::new(1, 2);
+    let root = b.node(0, None, None, 0, &[], &[], None);
+    let _ = b.node(1, Some(root), None, 0, &[], &[], None);
+    let mut plan = b.finish().unwrap();
+    plan.app_id = "app.example.demo".into();
+    let parsed: serde_json::Value = serde_json::from_str(&plan_summary(&plan, false)).unwrap();
+    assert_eq!(parsed["appId"], "app.example.demo");
+    assert_eq!(parsed["nodes"], 2);
+    assert_eq!(parsed["bindings"], 0);
+    assert_eq!(parsed["componentDefs"], 0);
+    assert_eq!(parsed["componentUses"], 0);
+    assert!(parsed.get("componentDefNames").is_none());
+
+    let with_names: serde_json::Value = serde_json::from_str(&plan_summary(&plan, true)).unwrap();
+    assert_eq!(with_names["componentDefNames"], serde_json::json!([]));
 }
 
 #[test]
