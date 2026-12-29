@@ -706,20 +706,34 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             seed.remove_resource(&self.plan, index);
         }
     }
-    /// Another window called `reset`, so an answer here can be the last person's. Every resource
-    /// goes back to its first value and asks again. The app that signs out may still tell its server
-    /// so. An answer that is asked for now is therefore not kept, and a guard asks for its own later.
-    pub fn end_kept(&mut self) -> Result<Vec<SlotsId>, ActionError> {
-        if let Some(state) = self.state.as_mut() {
-            state.end_kept();
-            state.settled.clean = None;
-            state.settled.end_answers(&self.plan);
-        }
+    /// A sibling fence resets guard dependencies and live actor reads in the router turn.
+    /// Identify the other resources before that turn replaces the iterator tickets.
+    pub fn resources_to_restart(&self, _fenced: bool) -> Vec<usize> {
         let guards = self.state.as_ref().map_or(&[][..], |s| &s.route_guards[..]);
         let mut rows: Vec<_> = (0..self.plan.resources.len()).collect();
         rows.retain(|&i| {
             !exact_plan::host_owned_source(self.plan.str(self.plan.resources[i].source))
                 && !guards.iter().any(|g| g.resources.contains(&i))
+        });
+        #[cfg(any(exact_data_actor, not(exact_core_product)))]
+        if let (true, Some(data)) = (_fenced, self.data()) {
+            let resources = data.resources();
+            rows.retain(|&i| !resources.is_actor_read(i));
+        }
+        rows
+    }
+
+    /// Another window called `reset`. Clear and ask again for every resource that
+    /// the fence did not already reset. Sign-out may still be in flight, so do not
+    /// keep answers to these requests.
+    pub fn end_kept(&mut self, remaining: Option<Vec<usize>>) -> Result<Vec<SlotsId>, ActionError> {
+        let rows = remaining.unwrap_or_else(|| {
+            if let Some(state) = self.state.as_mut() {
+                state.end_kept();
+                state.settled.clean = None;
+                state.settled.end_answers(&self.plan);
+            }
+            self.resources_to_restart(false)
         });
         if !DATA || rows.is_empty() {
             return Ok(Vec::new());
