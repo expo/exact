@@ -2001,7 +2001,14 @@ moved rows a computed `translate`
 
 ### C9.3. Native list callbacks
 
-The product generator writes a native function for the callback of a
+A `map` or `filter` that reads a field path from the item uses one shared
+function per operation, even for a two-step callback. It borrows the row
+and intermediate records and copies only the result. A captured local,
+an index, a missing field or a failed limit check returns the list to
+the original steps. A product with only the ordinary handlers uses them
+directly (`field_callbacks_share_the_native_loop_and_preserve_traps`).
+
+For other callbacks the product generator writes a native function for a
 `map` or `filter` that has at least eight steps and computes numbers,
 booleans and records from its item. The function is found by the bytes
 of the callback's code and may assume only what those bytes say. It

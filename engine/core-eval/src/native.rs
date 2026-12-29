@@ -63,6 +63,32 @@ pub fn filter(
     }
 }
 
+/// Borrow the row until the last field. A capture or an index in place
+/// of the item leaves the list to the ordinary callback.
+pub fn project<const FILTER: bool>(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
+    let Some([local, fields @ ..]) = f.steps.get(f.next..s.operand as usize) else {
+        return Err(Trap::Malformed { pc: s.pc });
+    };
+    let project = |outer: &Outer<'_>, item: &Value, _| {
+        if local.operand as usize != outer.locals.len() {
+            return None;
+        }
+        fields
+            .iter()
+            .try_fold(item, |v, step| field(v, step.operand as usize))
+            .cloned()
+    };
+    let reads = Reads {
+        inputs: &[],
+        records: &[],
+    };
+    if FILTER {
+        filter(f, s, &reads, project)
+    } else {
+        map(f, s, &reads, project)
+    }
+}
+
 #[inline]
 fn apply<const FILTER: bool>(
     f: &mut Frame<'_>,

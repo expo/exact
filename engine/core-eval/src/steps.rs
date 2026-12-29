@@ -18,6 +18,20 @@ pub fn instruction(r: &mut Reader<'_>) -> Result<(Opcode, [u64; 3]), Trap> {
     Ok((op, args))
 }
 
+// Select one shared handler for item.field and longer field paths.
+fn projection(op: Opcode, bytes: &[u8], range: core::ops::Range<usize>) -> Option<Stdlib> {
+    let kind = match op {
+        Opcode::Map => Stdlib::Map,
+        Opcode::Filter => Stdlib::Filter,
+        _ => return None,
+    };
+    let mut body = exact_plan::bytecode::instructions(bytes.get(range)?);
+    (body.next()?.ok()?.op == Opcode::LoadLocal
+        && body.next()?.ok()?.op == Opcode::Field
+        && body.all(|step| step.is_ok_and(|s| s.op == Opcode::Field)))
+    .then_some(kind)
+}
+
 fn resolve(
     bytes: &[u8],
     counts: bool,
@@ -41,6 +55,8 @@ fn resolve(
             && exact_plan::bytecode::membership_count(r.clone(), args[0] as usize).is_some()
         {
             handler(op, Some(Stdlib::Includes))?
+        } else if let Some(kind) = projection(op, bytes, r.position()..args[0] as usize) {
+            handler(op, Some(kind))?
         } else {
             handler(op, call)?
         };
@@ -90,6 +106,12 @@ pub fn resolve_symbols(
             (Opcode::Filter, Some(Stdlib::Includes)) => {
                 (op::membership_count, "op::membership_count")
             }
+            (Opcode::Map, Some(Stdlib::Map)) => {
+                (native::project::<false>, "native::project::<false>")
+            }
+            (Opcode::Filter, Some(Stdlib::Filter)) => {
+                (native::project::<true>, "native::project::<true>")
+            }
             (_, Some(f)) => calls::resolve_call(f).ok_or_else(|| format!("stdlib.{}", f.name()))?,
             (_, None) => select(op).ok_or_else(|| format!("opcode.{op:?}"))?,
         };
@@ -120,6 +142,12 @@ pub fn lower_linked(
     let counts = lookup(Opcode::Filter, Some(Stdlib::Includes)).is_some();
     resolve(bytes, counts, |op, call| {
         lookup(op, call)
+            .or_else(|| match (op, call) {
+                (Opcode::Map, Some(Stdlib::Map)) | (Opcode::Filter, Some(Stdlib::Filter)) => {
+                    lookup(op, None)
+                }
+                _ => None,
+            })
             .ok_or_else(|| "unlinked instruction; regenerate the evaluator links".into())
     })
 }
@@ -143,9 +171,9 @@ pub fn write_linked_body(
         .map(|((op, call, _), step)| native::link::Linked::new(*op, *call, step))
         .collect();
     source.push_str("&[\n");
-    for (at, (step, (op, _, name))) in steps.iter().zip(names).enumerate() {
-        let native = match (plan, op) {
-            (Some(plan), Opcode::Map | Opcode::Filter) => natives.callback(plan, &linked, at),
+    for (at, (step, (op, call, name))) in steps.iter().zip(names).enumerate() {
+        let native = match (plan, op, call) {
+            (Some(plan), Opcode::Map | Opcode::Filter, None) => natives.callback(plan, &linked, at),
             _ => None,
         };
         let run = native.unwrap_or_else(|| format!("exact_core_eval::{name}"));
