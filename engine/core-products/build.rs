@@ -72,6 +72,7 @@ fn main() {
         ("box-math", "fixtures", "box-math"),
         ("row-math", "fixtures", "row-math"),
         ("live-font", "fixtures", "live-font"),
+        ("translate-math", "fixtures", "translate-math"),
         ("grouped-button", "fixtures", "grouped-button"),
         ("list", "fixtures", "list-product"),
         ("optional-footer", "fixtures", "optional-footer"),

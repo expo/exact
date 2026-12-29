@@ -21,7 +21,7 @@ type Shape<F, E extends (...args: any[]) => any> = F extends (...args: any[]) =>
   ? Awaited<R> extends infer A ? A extends Exact<A, Awaited<ReturnType<E>>> ? true : Exact<A, Awaited<ReturnType<E>>> : never : never;
 "#;
 
-pub fn types(
+pub(crate) fn types(
     checker: &Path,
     stage: &Path,
     req: &BuildRequest<'_>,

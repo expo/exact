@@ -148,19 +148,7 @@ fn installed(check: impl Fn(&str, &Packages)) {
     let provider = encoder.with_file_name("Provider.swift");
     let mut source = fs::read_to_string(&provider).unwrap();
     let guide = fs::read_to_string(root().join("modules/AUTHORING.md")).unwrap();
-    let (_, section) = guide.split_once("### Encode the window on macOS").unwrap();
-    let (_, example) = section.split_once("```swift\n").unwrap();
-    let start = source.find("let frames =").unwrap();
-    let end = source.find("capture.choose()").unwrap();
-    source.replace_range(start..end, example.split_once("```").unwrap().0);
-    let color = section
-        .split('`')
-        .find(|s| s.starts_with("options.colorSpaceName ="))
-        .unwrap();
-    source.insert_str(
-        source.find("options.pixelFormat").unwrap(),
-        &format!("{color}\n"),
-    );
+    with_window_encoder(&mut source, &guide);
     source.push_str(
         "\nfunc receive(_ sample: WindowEncoder.Sample) {}\nfunc finish(_ error: Error?) {}\n",
     );
@@ -174,25 +162,16 @@ fn installed(check: impl Fn(&str, &Packages)) {
     let guide = window_audio_guide(&guide);
     let schema = app.join("modules/window-capture/module.contract");
     let mut contract = fs::read_to_string(&schema).unwrap();
-    let scope = guide
-        .split('`')
-        .find(|s| s.starts_with("enum WindowAudioScope ="))
-        .unwrap();
-    let read = guide
-        .split('`')
-        .find(|s| s.starts_with("read windowAudioScope("))
-        .unwrap();
+    let scope = guide_code(guide, "enum WindowAudioScope =");
+    let read = guide_code(guide, "read windowAudioScope(");
     contract.insert_str(0, &format!("{scope}\n"));
     contract.push_str(&format!("\n  {read}\n"));
     fs::write(schema, contract).unwrap();
     let (_, example) = guide.split_once("```contract\n").unwrap();
     fs::write(&entry, example.split_once("```").unwrap().0).unwrap();
-    let source = with_window_audio(source, guide);
-    fs::write(
-        provider,
-        format!("{source}\nfunc receiveAudio(_ sample: WindowAudio.Sample) {{}}\n"),
-    )
-    .unwrap();
+    let mut source = with_window_audio(source, guide);
+    source.push_str("\nfunc receiveAudio(_ sample: WindowAudio.Sample) {}\n");
+    fs::write(provider, source).unwrap();
     let contract::PortCompiled::Ordinary(plan, _) =
         contract::compile_path_ported_for_target(&entry, "macos").unwrap()
     else {
@@ -728,6 +707,21 @@ fn seeded_focused_text_checks_the_caret_before_and_after_the_read() {
     );
 }
 
+fn guide_code<'a>(section: &'a str, prefix: &str) -> &'a str {
+    section.split('`').find(|s| s.starts_with(prefix)).unwrap()
+}
+
+fn with_window_encoder(source: &mut String, guide: &str) {
+    let (_, section) = guide.split_once("### Encode the window on macOS").unwrap();
+    let (_, example) = section.split_once("```swift\n").unwrap();
+    let start = source.find("let frames =").unwrap();
+    let end = source.find("capture.choose()").unwrap();
+    source.replace_range(start..end, example.split_once("```").unwrap().0);
+    let color = guide_code(section, "options.colorSpaceName =");
+    let at = source.find("options.pixelFormat").unwrap();
+    source.insert_str(at, &format!("{color}\n"));
+}
+
 fn window_audio_guide(guide: &str) -> &str {
     let (_, section) = guide.split_once("### Include app audio on macOS").unwrap();
     section.split("\n### ").next().unwrap()
@@ -738,10 +732,7 @@ fn with_window_audio(mut provider: String, section: &str) -> String {
         .split("```swift\n")
         .skip(1)
         .map(|block| block.split_once("```").unwrap().0);
-    let enabled = section
-        .split('`')
-        .find(|s| s.starts_with("options.capturesAudio ="))
-        .unwrap();
+    let enabled = guide_code(section, "options.capturesAudio =");
     provider = provider.replace("options.capturesAudio = false", enabled);
     for before in [
         "  private let frames: WindowFrames",
@@ -754,6 +745,14 @@ fn with_window_audio(mut provider: String, section: &str) -> String {
         provider.insert_str(at, swift.next().unwrap());
     }
     assert!(swift.next().is_none());
+    if let Some(at) = provider.find("worker = frames.output") {
+        let audio = guide_code(section, "audio = ");
+        provider.insert_str(at, &format!("{audio}, "));
+        for call in ["finish(nil)", "finish(error)"] {
+            let queued = guide_code(section, &format!("audio.async {{ {call}"));
+            provider = provider.replace(call, queued);
+        }
+    }
     provider
 }
 
