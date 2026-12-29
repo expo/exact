@@ -436,7 +436,9 @@ final class SceneVideoView: UIView {
   func updateVideoLayout() {
     // A window can stay open while its view has no place.
     if videoFloats(self) && superview == nil { return }
-    let intrinsic = player?.currentItem?.presentationSize ?? .zero
+    let item = player?.currentItem
+    let intrinsic = item?.presentationSize ?? .zero
+    if let item { setResolution(item, picture: intrinsic) }
     let layout = Self.videoLayerLayout(fit: fit, bounds: bounds, presentationSize: intrinsic)
     CATransaction.begin()
     CATransaction.setDisableActions(true)
@@ -539,8 +541,23 @@ final class SceneVideoView: UIView {
     }
   }
 
+  weak var fullScreenPicture: UIView?
+
+  func updateResolution() {
+    guard let item = player?.currentItem else { return }
+    setResolution(item, picture: item.presentationSize)
+  }
+
+  private func setResolution(_ item: AVPlayerItem, picture: CGSize) {
+    let face = fullScreenPicture ?? self
+    item.fitVideo(
+      to: face.bounds.size, scale: face.traitCollection.displayScale, fit: fit, picture: picture,
+      looper: looper)
+  }
+
   private func fillQueue(_ queuePlayer: AVQueuePlayer, _ url: URL) {
     let item = AVPlayerItem(url: url)
+    setResolution(item, picture: .zero)
     // Keep a finished item available for replay and let the system transport show Play.
     queuePlayer.actionAtItemEnd = isLooping ? .advance : .pause
     if isLooping {

@@ -150,6 +150,8 @@ paths = [
     "apple/tool/tests/nested_paging/shelf.contract",
     "apple/tool/tests/sheet_request/app.contract",
     "apple/tool/tests/support/socket.rs",
+    "apple/tool/tests/video",
+    "apple/video/VideoResolution.swift",
     "apple/tool/src/selection.rs",
     "apple/tool/src/selection/access.rs",
     "apple/tool/src/selection/appkit.rs",

@@ -13,11 +13,13 @@ final class SceneVideoView: NSView, MacBorderSurface {
   override func viewDidMoveToWindow() {
     super.viewDidMoveToWindow()
     edgeLayers?.layout(self)
+    updateResolution()
   }
 
   override func viewDidChangeBackingProperties() {
     super.viewDidChangeBackingProperties()
     edgeLayers?.layout(self)
+    updateResolution()
   }
   var nodeId: UInt32
   var incarnation: UInt64 = 1
@@ -324,10 +326,25 @@ final class SceneVideoView: NSView, MacBorderSurface {
     }
   }
 
+  weak var fullScreenPicture: NSView?
+
+  func updateResolution() {
+    guard let item = player?.currentItem else { return }
+    setResolution(item, picture: item.presentationSize)
+  }
+
+  private func setResolution(_ item: AVPlayerItem, picture: CGSize) {
+    let face = fullScreenPicture ?? self
+    item.fitVideo(
+      to: face.bounds.size, scale: face.window?.backingScaleFactor ?? 1, fit: playback.fit,
+      picture: picture, looper: looper)
+  }
+
   private func fillQueue(_ queuePlayer: AVQueuePlayer, _ url: URL) {
     // Keep a finished item so that the transport can replay it.
     queuePlayer.actionAtItemEnd = playback.looping ? .advance : .pause
     let item = AVPlayerItem(url: url)
+    setResolution(item, picture: .zero)
     if playback.looping {
       looper = AVPlayerLooper(player: queuePlayer, templateItem: item)
     } else {
@@ -357,7 +374,9 @@ final class SceneVideoView: NSView, MacBorderSurface {
   }
 
   func updateVideoLayout() {
-    let natural = player?.currentItem?.presentationSize ?? .zero
+    let item = player?.currentItem
+    let natural = item?.presentationSize ?? .zero
+    if let item { setResolution(item, picture: natural) }
     let hasIntrinsic =
       natural.width > 0 && natural.height > 0 && natural.width.isFinite && natural.height.isFinite
     // none centers the natural picture and clips it to bounds. scale-down centers it if it fits.

@@ -1343,25 +1343,8 @@ fn pan_reports_incremental_window_points_and_one_release() {
     run_simulator_sources(sim.as_ref(), &[&source], "wrong ink decision", false);
 }
 
-#[test]
-fn outgoing_video_pauses_without_losing_its_frame() {
-    // The probe's session view stands in for the scene that `syncVideoFace` reads.
-    let (view, _) = include_str!("../../video/VideoView.swift")
-        .split_once("  func clipVideoCorners(")
-        .unwrap();
-    let files = include_str!("../../image-pipeline/ExactAppFiles.swift");
-    let clip = include_bytes!("../../../host/macos/tests/mail/clip.mp4");
-    let probe = include_str!("VideoRetirement.swift").replace("CLIP_BYTES", &format!("{clip:?}"));
-    let policy = exact_apple_tool::admit::Playback::default().swift();
-    check_simulator_sources(
-        &[
-            &format!("{policy}{view}}}\n{files}\n{probe}"),
-            include_str!("../../swift/FieldCommands.swift"),
-            include_str!("../../video/VideoSeek.swift"),
-        ],
-        "video retirement passed",
-    );
-}
+#[path = "video/retirement.rs"]
+mod retirement;
 
 #[test]
 fn a_floating_video_tells_the_app_and_outlives_its_page() {
@@ -1380,6 +1363,7 @@ fn a_floating_video_tells_the_app_and_outlives_its_page() {
     let probe = include_str!("VideoPicture.swift").replace("CLIP_BYTES", &format!("{clip:?}"));
     check_simulator_sources(
         &[
+            include_str!("../../video/VideoResolution.swift"),
             &format!("{policy}{view}  func retireVideoView({retire}"),
             include_str!("../../video/VideoPicture.swift"),
             include_str!("../../video/VideoPictureUIKit.swift"),
@@ -1409,6 +1393,7 @@ fn video_reports_what_its_player_does() {
     let probe = include_str!("VideoReports.swift").replace("CLIP_BYTES", &format!("{clip:?}"));
     check_simulator_sources(
         &[
+            include_str!("../../video/VideoResolution.swift"),
             &format!("{policy}{view}}}"),
             include_str!("../../video/VideoReports.swift"),
             include_str!("../../video/PlaybackControls.swift"),

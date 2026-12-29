@@ -23,12 +23,30 @@ private final class VideoTransport: AVPlayerView {
   override func becomeFirstResponder() -> Bool { enabled && super.becomeFirstResponder() }
 }
 
+extension SceneVideoView: AVPlayerViewDelegate {
+  func playerViewDidEnterFullScreen(_ view: AVPlayerView) {
+    guard view === controls else { return }
+    fullScreenPicture = view
+    updateResolution()
+  }
+
+  func playerViewDidExitFullScreen(_ view: AVPlayerView) {
+    guard view === fullScreenPicture else { return }
+    fullScreenPicture = nil
+    updateResolution()
+  }
+}
+
 extension SceneVideoView {
   /// Show AVKit's inline transport over the picture, or retire it. The queue, its current
   /// item and its playhead stay with the view across changes to `controls` and `object-fit`.
   func presentPlaybackControls(_ shown: Bool) {
     let existing = controls as? AVPlayerView
     guard shown, let player else {
+      if fullScreenPicture != nil {
+        fullScreenPicture = nil
+        updateResolution()
+      }
       existing?.player = nil
       existing?.removeFromSuperview()
       controls = nil
@@ -36,6 +54,7 @@ extension SceneVideoView {
     }
     let face = existing ?? VideoTransport(frame: bounds)
     if existing == nil {
+      face.delegate = self
       face.controlsStyle = .inline
       face.allowsPictureInPicturePlayback = false
       face.updatesNowPlayingInfoCenter = false
@@ -50,7 +69,7 @@ extension SceneVideoView {
       face.videoGravity = playerLayer.videoGravity
     }
     if face.player !== player { face.player = player }
-    if face.frame != bounds { face.frame = bounds }
+    if fullScreenPicture == nil && face.frame != bounds { face.frame = bounds }
 
     // AVKit draws the picture to its own bounds. Intrinsic sizing can leave the picture
     // inside the box or past it, so show this view's layer below the transport instead.

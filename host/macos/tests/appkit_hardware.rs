@@ -703,6 +703,7 @@ private let macSendSplitWidth = ";
     }
     if selected.video {
         compile
+            .arg(ws.join("apple/video/VideoResolution.swift"))
             .arg(host.join("VideoView.swift"))
             .args(["-framework", "AVFoundation"]);
     }

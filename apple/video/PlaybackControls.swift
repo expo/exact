@@ -1,6 +1,21 @@
 import AVKit
 import UIKit
 
+/// AVKit resizes its content overlay independently of the inline view. Follow it
+/// without taking over the controller delegate used by picture in picture.
+private final class VideoViewport: UIView {
+  weak var host: SceneVideoView?
+
+  override func layoutSubviews() {
+    super.layoutSubviews()
+    guard let host, let controller = host.controls as? AVPlayerViewController,
+      superview === controller.contentOverlayView
+    else { return }
+    host.fullScreenPicture = bounds.size == host.bounds.size ? nil : self
+    host.updateResolution()
+  }
+}
+
 /// Keep one queue, current item and playhead across changes to `controls` and `object-fit`.
 @MainActor
 func presentVideoControls(
@@ -12,6 +27,8 @@ func presentVideoControls(
   let existing = current as? AVPlayerViewController
   guard let player, let parent = owner as? UIViewController else {
     if let existing {
+      host.fullScreenPicture = nil
+      host.updateResolution()
       existing.willMove(toParent: nil)
       existing.player = nil
       existing.view.removeFromSuperview()
@@ -45,6 +62,14 @@ func presentVideoControls(
   if moving {
     host.addSubview(controller.view)
     controller.didMove(toParent: parent)
+  }
+
+  if existing == nil, let overlay = controller.contentOverlayView {
+    let viewport = VideoViewport(frame: overlay.bounds)
+    viewport.host = host
+    viewport.isUserInteractionEnabled = false
+    viewport.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+    overlay.addSubview(viewport)
   }
 
   // Intrinsic sizing can put the picture outside the box. Keep the transport bar

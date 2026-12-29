@@ -44,6 +44,10 @@ extension ExactMacAppDelegate {
 
     // `controls=false` keeps the picture on the view's own layer and passes clicks through.
     let plain = ready("plain")
+    precondition(plain.player?.currentItem?.preferredMaximumResolution == .zero)
+    let stream = SceneVideoView(nodeId: 0, frame: NSRect(x: 0, y: 0, width: 200, height: 120))
+    window.contentView!.addSubview(stream)
+    checkPlaylist(stream, scale: window.backingScaleFactor)
     guard transport(plain) == nil, plain.controls == nil, hit(plain) == nil,
       plain.playerLayer.superlayer === plain.layer, plain.playerLayer.player === plain.player
     else { fatalError("a video without controls shows a transport") }

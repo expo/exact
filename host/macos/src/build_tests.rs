@@ -103,7 +103,12 @@ fn images_video_and_file_drags_select_the_app_file_reader() {
         );
         for pictures in [false, true] {
             selected.source_pictures = pictures;
-            let readers = super::host_sources(&selected, dir, false)
+            let sources = super::host_sources(&selected, dir, false);
+            assert_eq!(
+                sources.iter().any(|p| p.ends_with("VideoResolution.swift")),
+                element.starts_with("video")
+            );
+            let readers = sources
                 .iter()
                 .filter(|p| p.ends_with("ExactAppFiles.swift"))
                 .count();

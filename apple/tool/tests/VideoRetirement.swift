@@ -120,6 +120,7 @@ extension SceneVideoView {
   fileprivate func checkPlayback(_ url: URL) {
     installPlayer(url, seekTo: nil)
     guard let player else { fatalError("missing player") }
+    precondition(player.currentItem?.preferredMaximumResolution == .zero)
     waitFor("the clip did not load") { player.currentItem?.status == .readyToPlay }
     let session = SessionView()
     session.views[1] = self
@@ -373,6 +374,9 @@ struct VideoRetirement {
         view.removeFromSuperview()
         window.isHidden = true
       }
+      let stream = SceneVideoView(frame: view.bounds)
+      root.view.addSubview(stream)
+      checkPlaylist(stream, scale: stream.traitCollection.displayScale)
       view.checkPackedFilm(clip)
       view.checkKeptFile(clip)
       retired = view
