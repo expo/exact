@@ -1169,10 +1169,10 @@ fn module_host(plan: &Plan, census: &crate::census::Census) -> String {
         format!("if(fault&&![{read}].includes(row.family??entry.resource))console.error('exact: unhandled resource failure ['+moduleCode(v)+'] '+v.message);")
     });
     let sample = sample.replace("LOG", &log);
-    // V8 reads the whole function around an `import()` again for its position, so this one has a
-    // function of its own.
+    // Start the import after the session script returns. Otherwise V8 can reparse
+    // that script to find the source positions of the callers on the stack.
     format!(
-        "let $modHost=null;const $modReady=(()=>import({host_url}))().then(m=>{{const pinned=m.pinned;$modHost=m.modules({{}},{{{bound}}},{views},{{}},{{configs:{configs},grants:{grants}{login}}});$modHost(r);return $modHost;}});\
+        "let $modHost=null;const $modReady=Promise.resolve().then(()=>import({host_url})).then(m=>{{const pinned=m.pinned;$modHost=m.modules({{}},{{{bound}}},{views},{{}},{{configs:{configs},grants:{grants}{login}}});$modHost(r);return $modHost;}});\
         {command}\
         function moduleRequest(ext,op,args){{return {{module:[ext,op],args}};}}\
         function moduleSample(entry,v){{const row=resources[entry.resource];if(hidden||entry.status!=='Pending'||row?.active!==entry)throw Error('module-cancelled');\

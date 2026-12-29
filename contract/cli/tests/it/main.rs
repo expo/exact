@@ -258,6 +258,7 @@ mod unshown_app;
 mod unused_components;
 mod r#use;
 mod visible_fields;
+mod visit_visible;
 mod visual;
 mod vocab;
 mod wakelock;
