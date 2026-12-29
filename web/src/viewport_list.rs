@@ -302,13 +302,14 @@ pub(crate) fn region(
         Ok(format!("viewportList({id},k,{inputs},()=>{{{compute}}})"))
     }
 }
-// A full patch installs the new slot map before removing anything
-// from the old one. The ordered path keeps its map and skips removal.
+// Keep the slot map through a patch. If a write fails, the next turn still
+// needs to find the rows the walk did not reach. Only a parent with old
+// children can give a new range rows to adopt.
 const DOM_HOOKS:&[(&str,&str)]=&[
         ("let cursor=parent.firstElementChild", "let cursor=viewportCursor(parent,parent.firstChild)"),
-        ("for(const row of rows){", "for(const row of rows){if(row.group){let unit=old.get(row.key);const fresh=!unit;old.delete(row.key);if(!unit)unit=viewportRange(parent,row,old,cursor);next.set(row.key,unit);patch(unit,row.children);if(!fresh&&unit.start!==cursor)viewportMove(parent,unit,cursor);cursor=viewportCursor(parent,unit.end.nextSibling);continue;}"),
-        ("let node=old.get(row.key);", "let node=old.get(row.key);if(node)next.set(row.key,node);"),
-        ("node.dataset.k=row.key;}", "node.dataset.k=row.key;}next.set(row.key,node);"),
+        ("for(const row of rows){", "for(const row of rows){if(row.group){let unit=old.get(row.key);const fresh=!unit;if(!unit){unit=viewportRange(parent,row,claim,cursor);old.set(row.key,unit);}patch(unit,row.children);if(!fresh&&unit.start!==cursor)viewportMove(parent,unit,cursor);cursor=viewportCursor(parent,unit.end.nextSibling);continue;}"),
+        ("const fresh=!node;old.delete(row.key);", "const fresh=!node;"),
+        ("node.dataset.k=row.key;}", "node.dataset.k=row.key;old.set(row.key,node);}"),
     ];
 pub(crate) fn dom(plan: &Plan, mut source: String, retire: &str) -> Checked<String> {
     if !enabled(plan) {
@@ -316,7 +317,7 @@ pub(crate) fn dom(plan: &Plan, mut source: String, retire: &str) -> Checked<Stri
     }
     let hook = crate::active::events::replace_once;
     crate::control_emission::replace_claim(&mut source, |_| {
-        "const old=viewportOld(parent),next=new Map();parent._slots=next;".into()
+        "const old=parent._slots=viewportOld(parent),claim=old.size&&old;".into()
     })?;
     source.patch_all(DOM_HOOKS)?;
     let focused = source.contains("parent.firstChild),focus;");
@@ -375,7 +376,10 @@ pub(crate) fn dom(plan: &Plan, mut source: String, retire: &str) -> Checked<Stri
         if nested {
             // A new range is in its place when it has no rows, or when the cursor is on one of them:
             // the patch puts that row into the range. A move in front of it would never end.
-            source.before("next.set(row.key,unit);","if(fresh&&(!unit._slots.size||unit._slots.has(cursor?.dataset?.k)))cursor=unit.start;")?;
+            source.before(
+                "old.set(row.key,unit);",
+                "if(!unit._slots.size||unit._slots.has(cursor?.dataset?.k))cursor=unit.start;",
+            )?;
             source.patch("if(!fresh&&unit.start!==cursor", "if(unit.start!==cursor")?;
         }
     }
@@ -412,7 +416,7 @@ pub(crate) fn dom(plan: &Plan, mut source: String, retire: &str) -> Checked<Stri
                     "const copy=batch.tree.cloneNode(true);",
                     "if(viewportFill(copy,row,batch.row,rows[position],batch)){",
                     "if(batch.refresh){batch.tree=copy.cloneNode(true);batch.row=row;batch.refresh=false;}",
-                    "next.set(row.key,copy);parent.insertBefore(copy,cursor);continue;}}"
+                    "old.set(row.key,copy);parent.insertBefore(copy,cursor);continue;}}"
                 ),
             )?;
             source.before(
@@ -537,21 +541,18 @@ pub(crate) fn preserve(
     }
 }
 
-// The accepted slot map already names each element and group. Reuse it
-// only when every child key stays in place. Both paths share one writer
-// for text, controls, events and attributes.
+// When every child key stays in place, skip removal and placement. Both
+// paths share one writer for text, controls, events and attributes.
 const ORDERED_HOOKS: &[(&str, &str)] = &[
     (
         "function patch(parent,rows",
         "function patch(parent,rows,changes",
     ),
     (
-        "parent._rows=rows;const old=viewportOld(parent),next=new Map();parent._slots=next;",
+        "parent._rows=rows;",
         concat!(
             "const before=parent._rows,ordered=changes||viewportOrdered(parent,before,rows);",
-            "parent._rows=rows;let position=0;",
-            "const old=ordered?parent._slots:viewportOld(parent),next=ordered?old:new Map();",
-            "parent._slots=next;"
+            "parent._rows=rows;let position=0;"
         ),
     ),
     (
@@ -565,11 +566,6 @@ const ORDERED_HOOKS: &[(&str, &str)] = &[
             "if(row.group){if(ordered){viewportGroup(old.get(row.key),row);continue;}"
         ),
     ),
-    (
-        "if(node)next.set(row.key,node);const fresh=!node;old.delete(row.key);",
-        "const fresh=!node;if(!ordered&&node){old.delete(row.key);next.set(row.key,node);}",
-    ),
-    ("}next.set(row.key,node);", "next.set(row.key,node);}"),
 ];
 fn ordered(mut source: String) -> Checked<String> {
     source.patch_all(ORDERED_HOOKS)?;
@@ -882,7 +878,7 @@ function viewportUnkeyedRow(node){return node.dataset.routeSplitRail===undefined
 function viewportOld(parent){if(parent._slots)return parent._slots;const old=new Map();for(const node of parent.children){/*viewport.scan*/const key=node.dataset.k;if(key||viewportUnkeyedRow(node))old.set(key&&!old.has(key)?key:Symbol(),node);}return old;}
 function viewportMove(parent,unit,cursor){viewportNodes(unit,node=>parent.insertBefore(node,cursor));}
 function viewportNodes(unit,visit){let node=unit.start;while(node){const next=node===unit.end?null:node.nextSibling;/*viewport.range*/visit(node);node=next;}}
-function viewportRange(parent,row,old,cursor){const start=document.createComment(''),end=document.createComment(''),physical=parent.physical||parent;start._viewportEdge=end._viewportEdge=true;const slots=new Map();if(old.size)for(const child of viewportFlatten(row.children)){/*viewport.transfer*/const node=old.get(child.key);if(node){slots.set(child.key,node);old.delete(child.key);}}const first=slots.values().next().value,last=Array.from(slots.values()).at(-1);parent.insertBefore(start,first||cursor);parent.insertBefore(end,last?last.nextSibling:cursor);return {start,end,physical,_slots:slots,get firstChild(){const node=start.nextSibling;return node===end?null:node;},insertBefore(node,before){physical.insertBefore(node,before||end);},remove(){viewportNodes(this,/*viewport.remove*/);}};}
+function viewportRange(parent,row,old,cursor){const start=document.createComment(''),end=document.createComment(''),physical=parent.physical||parent;start._viewportEdge=end._viewportEdge=true;const slots=new Map();if(old)for(const child of viewportFlatten(row.children)){/*viewport.transfer*/const node=old.get(child.key);if(node){slots.set(child.key,node);old.delete(child.key);}}const first=slots.values().next().value,last=Array.from(slots.values()).at(-1);parent.insertBefore(start,first||cursor);parent.insertBefore(end,last?last.nextSibling:cursor);return {start,end,physical,_slots:slots,get firstChild(){const node=start.nextSibling;return node===end?null:node;},insertBefore(node,before){physical.insertBefore(node,before||end);},remove(){viewportNodes(this,/*viewport.remove*/);}};}
 "#;
 const STYLE_RUNTIME: &str = r#"
 const viewportStyles=new WeakMap();
