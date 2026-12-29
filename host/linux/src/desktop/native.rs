@@ -237,7 +237,7 @@ pub(super) struct Native {
     handle: Option<Box<height::Mount>>,
     dataset: Option<String>,
     pub kind: Kind,
-    role: Role,
+    pub role: Role,
     mouse_press: bool,
     asks_context: bool,
     pressed_state: bool,

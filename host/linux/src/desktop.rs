@@ -50,6 +50,7 @@ mod close_tests;
 mod gesture;
 mod ground;
 mod heif;
+mod recovery;
 #[cfg(feature = "reads")]
 pub(crate) use heif::decoded_size as heif_size;
 mod height;
@@ -410,6 +411,9 @@ impl WindowState {
         } else {
             controls
         };
+        let replacements = focused
+            .filter(|_| !modal_changed)
+            .and_then(|t| recovery::replacements(&old, t, &controls));
         let aim = native::aim::bind(frame.aim, &controls, frame.dialog.is_some(), &self.input);
         let mut pending: Option<scroll::NewRow> = None;
         let mut controls = controls.into_iter();
@@ -737,11 +741,19 @@ impl WindowState {
             {
                 layers::refocus(&widget);
             }
-        } else if frame.dialog.is_none()
-            && focused.is_some_and(|old| !self.widgets.contains_key(&old))
-        {
-            if let Some(back) = self.back.as_ref().filter(|b| b.is_visible()) {
-                back.grab_focus();
+        } else {
+            let recovered = replacements.into_iter().flatten().any(|target| {
+                self.widgets
+                    .get(&target)
+                    .is_some_and(|n| !n.unseen && n.widget.is_sensitive() && n.widget.grab_focus())
+            });
+            if !recovered
+                && frame.dialog.is_none()
+                && focused.is_some_and(|old| !self.widgets.contains_key(&old))
+            {
+                if let Some(back) = self.back.as_ref().filter(|b| b.is_visible()) {
+                    back.grab_focus();
+                }
             }
         }
         #[cfg(feature = "reader")]

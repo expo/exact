@@ -884,3 +884,24 @@ fn scroll_by_ends_only_the_fling_of_its_own_scroller() {
         assert_eq!(window.host.fling.is_some(), coasts);
     }
 }
+
+#[test]
+fn group_recovery_on_wayland() {
+    let mut window = Window::open(recovery::EXAMPLE, 1);
+    let button = |host: &Model, title: &str| {
+        let c = host
+            .frame
+            .controls
+            .iter()
+            .find(|c| c.meta.test_id.as_deref() == Some(title))
+            .unwrap();
+        Hit::Control(c.target)
+    };
+    for (from, to) in recovery::MOVES {
+        let hit = button(&window.host, from);
+        window.host.focus(Some(hit));
+        window.host.activate(hit);
+        window.next();
+        assert_eq!(window.host.focused, Some(button(&window.host, to)));
+    }
+}

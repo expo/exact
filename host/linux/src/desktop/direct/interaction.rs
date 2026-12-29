@@ -281,7 +281,8 @@ impl Model {
                         .iter()
                         .find(|c| c.target.node == *opener && c.enabled)
                 })
-                .map(|c| Hit::Control(c.target)),
+                .map(|c| Hit::Control(c.target))
+                .or_else(|| recovery::direct(&old.controls, t, controls).map(Hit::Control)),
             hit => Some(hit).filter(retained),
         });
         for c in controls {

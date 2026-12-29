@@ -1241,6 +1241,22 @@ pub unsafe extern "C" fn exact_mac_mouse_gesture(bytes: *const u8, len: usize) -
 }
 
 /// # Safety
+/// The caller supplies one record per cell and space for one index per control.
+#[cfg(exact_host_appkit)]
+#[no_mangle]
+pub unsafe extern "C" fn exact_mac_recovery_order(
+    cells: *const exact_core_engine::recovery::FocusCell,
+    count: usize,
+    focused: usize,
+    out: *mut usize,
+) -> usize {
+    let cells = core::slice::from_raw_parts(cells, count);
+    let order = exact_core_engine::recovery::recovery_order(cells, focused);
+    core::ptr::copy_nonoverlapping(order.as_ptr(), out, order.len());
+    order.len()
+}
+
+/// # Safety
 /// The caller owns the live AppKit session exclusively for this turn.
 #[cfg(exact_host_appkit)]
 #[no_mangle]
