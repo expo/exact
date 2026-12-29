@@ -1,12 +1,13 @@
 //! What a hidden region keeps, and when a retained visit is on screen.
 use super::*;
+use crate::routes::split;
 
 pub(super) fn visit_visibility(plan: &Plan, site: NodesId, scope: &Scope) -> Option<String> {
     let router = plan.router?;
     if !scope.flat
         || !scope.instances
-        || !crate::routes::split::pane(plan, site.0 as usize)
-        || crate::routes::split::selected(plan)
+        || !split::pane(plan, site.0 as usize)
+        || split::selected(plan)
         || (!plan.routes.iter().any(|route| route.parent.is_some())
             && !crate::active::writable(plan).contains(&router.0))
     {
@@ -67,13 +68,21 @@ pub(crate) fn hidden(
         ..Default::default()
     };
     // A detail can be on top while its primary pane still reads live bindings.
-    if let Some((_, depth)) = membership.visit.filter(|_| {
-        !split && !plan.route_splits.is_empty() && crate::routes::split::active(plan, census)
-    }) {
-        let item = scope
-            .item(plan, depth)
-            .ok_or("Split visit is outside its stack")?;
-        shown.push_str(&format!("||routeSplitVisible({item})"));
+    if !split && !plan.route_splits.is_empty() && split::active(plan, census) {
+        if let Some((_, depth)) = membership.visit {
+            let item = scope
+                .item(plan, depth)
+                .ok_or("Split visit is outside its stack")?;
+            shown.push_str(&format!("||routeSplitVisible({item})"));
+        } else if split::pane(plan, id) {
+            // A sliced stack can supply a visible pane without a direct visit row.
+            let key =
+                crate::plan::first_prop(plan, &node, exact_kernel_style::PropId::NavigationKey)
+                    .ok_or("Split pane needs its navigation key")?;
+            let key = crate::expr::lower(plan, key.expr, scope)?;
+            let entry = split::visit_by_key(plan, &key, false);
+            shown.push_str(&format!("||(v=>v&&routeSplitVisible(v))({entry})"));
+        }
     }
     let collect = |membership: &mut members::Membership| {
         members::tree(plan, Some(NodesId(id as u32)), node.arm, scope, membership)

@@ -9,6 +9,8 @@ use std::path::Path;
 pub(crate) mod esm;
 #[path = "app_data_rust.rs"]
 mod rust;
+#[path = "app_data_rust_module.rs"]
+pub(crate) mod rust_module;
 #[path = "app_data_rust_plan.rs"]
 pub(crate) mod rust_plan;
 #[path = "app_data_snapshot.rs"]
@@ -100,7 +102,12 @@ pub(crate) fn specialize(
     let Some(name) = names.first().map(String::as_str) else {
         return Ok(None);
     };
-    if let Some(package) = manifest["rust"]["module"]["package"].as_str() {
+    // Trusted sources run the crate in the page, beside app.ts. Without app.ts it runs once, here.
+    let in_page = crate::modules::app_sources(manifest) && app.join(MODULE).is_file();
+    if let Some(package) = manifest["rust"]["module"]["package"]
+        .as_str()
+        .filter(|_| !in_page)
+    {
         let (plan, digest) = rust::specialize(compiled, map, app, name, package)?;
         *compiled = plan;
         return Ok(Some(Input::Wasm(digest)));
