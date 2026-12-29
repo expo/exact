@@ -520,8 +520,8 @@ void exact_identifier_cursor_free(struct ExactIdentifierCursor *cursor) {
         ),
         (
             "take_empty_cmd_guard",
-            "      if sequence == publication.sequence { completeModuleCommands(self, error.isEmpty) }\n      guard hatchSessionAlive(self, session) else { return }\n",
-            "      if sequence == publication.sequence { completeModuleCommands(self, error.isEmpty) }\n",
+            "      guard hatchSessionAlive(self, session) else { return }\n",
+            "",
             "empty take disposal in completeModuleCommands must skip syncTestIdentifiers",
         ),
         (
@@ -545,6 +545,7 @@ void exact_identifier_cursor_free(struct ExactIdentifierCursor *cursor) {
     ] {
         // The check that ends an accepted revision comes after a list of calls that grows.
         let from = match tag {
+            "take_empty_cmd_guard" => "      if sequence == publication.sequence { completeModuleCommands(self, error.isEmpty) }\n",
             "take_rev_id_guard" => "    observeLaunchCommit(self, revision.header.revision)\n",
             _ => "",
         };
