@@ -56,7 +56,16 @@ private let probe = TaskLocal<Monitor?>(wrappedValue: nil)
         let first = module.presses(context: .init(requestId: 3))
         withExtendedLifetime(first) { precondition(monitor.handler != nil) }
       }
-      let stream = module.presses(context: call)
+      let sole = module.presses(context: call)
+      precondition(monitor.handler == nil)
+      try await start()
+      let clicks = Clicks(origin: CGPoint(x: -20, y: 37))
+      withExtendedLifetime(sole) {
+        for i in 0..<65 { monitor.handler!(NSEvent(cgEvent: clicks.event(i))!) }
+        // The last reader has failed, even if nobody drains its queue.
+        guard monitor.handler == nil else { exit(43) }
+      }
+      let stream = module.presses(context: .init(requestId: 4))
       precondition(monitor.handler == nil)
       try await start()
       try await start()
@@ -66,7 +75,6 @@ private let probe = TaskLocal<Monitor?>(wrappedValue: nil)
       try await start()
       let epoch = Date().timeIntervalSince1970 - ProcessInfo.processInfo.systemUptime
       let base = ProcessInfo.processInfo.systemUptime - 2
-      let clicks = Clicks(origin: CGPoint(x: -20, y: 37))
       let slow = module.presses(context: .init(requestId: 2))
       for i in 0..<65 {
         let event = clicks.event(i)

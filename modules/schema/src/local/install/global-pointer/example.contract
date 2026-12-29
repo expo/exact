@@ -10,7 +10,7 @@ component App:
     send started = startListening()
   action listen:
     recording = started ?? false
-  task step when current(edge) && edge.kind == "down" key=edge.time:
+  task step when current(edge) && edge.kind == "down" key=`${edge.time}-${edge.button}`:
     change(count)
   action count:
     steps = steps + 1

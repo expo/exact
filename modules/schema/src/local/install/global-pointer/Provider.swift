@@ -82,12 +82,14 @@ final class GlobalPointerModule: ExactModule {
       shiftKey: flags.contains(.shift), ctrlKey: flags.contains(.control),
       altKey: flags.contains(.option), metaKey: flags.contains(.command),
       time: (Date().timeIntervalSince1970 - age) * 1000)
-    for reader in readers.values {
+    for (id, reader) in readers {
       if case .dropped = reader.output.yield(value) {
+        readers[id] = nil
         reader.output.finish(
           throwing: ModuleCallError.custom(code: "OverflowError", message: "Pointer stream full."))
       }
     }
+    if readers.isEmpty { disconnect() }
   }
 
   private func disconnect() {

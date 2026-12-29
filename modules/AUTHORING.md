@@ -346,7 +346,7 @@ component App:
     send started = startListening()
   action listen:
     recording = started ?? false
-  task step when current(edge) && edge.kind == "down" key=edge.time:
+  task step when current(edge) && edge.kind == "down" key=`${edge.time}-${edge.button}`:
     change(count)
   action count:
     steps = steps + 1
@@ -362,6 +362,9 @@ component App:
         text "Recording interrupted. Stop and try again."
 ```
 
+The task key includes the button because two buttons can go down at
+the same time.
+
 Call `startListening()` from a button, menu item or shortcut. A timer
 cannot start recording. The monitor runs only while the session has a
 reader. Closing the last read ends the recording. Reopening it takes a
@@ -376,8 +379,9 @@ same clock as `exactTime()`'s `epochAtZero` plus `performanceNow()`.
 
 The monitor cannot change or consume a click. It receives no movement,
 scrolls or keystrokes. Each reader can queue 64 events. If another
-arrives while the queue is full, the reader gets the queued events in
-order and then fails. Check `failed(edge)` before saving a recording.
+arrives while the queue is full, the monitor stops serving that reader
+immediately. The reader gets its queued events in order and then fails.
+Check `failed(edge)` before saving a recording.
 
 ### Schedule short sounds
 

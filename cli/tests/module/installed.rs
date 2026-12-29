@@ -1246,12 +1246,24 @@ fn seeded_focused_text_needs_both_grants_and_a_mac() {
 
 #[test]
 fn seeded_global_pointer_needs_a_mac_and_its_own_grant() {
-    check_mac_module(
+    let dir = check_mac_module(
         "global-pointer",
         "presses",
         include_str!("../../../modules/schema/src/local/install/global-pointer/example.contract"),
         &["device.global-pointer"],
     );
+    let app = dir.path();
+    fs::write(app.join("app.test.contract"), r#"test "Two buttons can go down at the same time":
+  answer call "startListening" with true
+  answer events "edge" with [at 1 {"kind":"down","screenX":2,"screenY":4,"button":0,"shiftKey":false,"ctrlKey":false,"altKey":false,"metaKey":false,"time":1800000000000}, at 1 {"kind":"down","screenX":2,"screenY":4,"button":2,"shiftKey":false,"ctrlKey":false,"altKey":false,"metaKey":false,"time":1800000000000}]
+  tap "record"
+  clock +1
+  clock +0
+  expect state steps == 2
+  expect no failures
+"#).unwrap();
+    let out = exact_cli::run(&["test".into(), "--target".into(), "macos".into()], app);
+    assert_eq!(out.verdict, Verdict::Pass, "{:?}", out.findings);
 }
 
 #[test]
@@ -1264,7 +1276,7 @@ fn seeded_shortcut_holds_need_a_mac_and_a_grant() {
     );
 }
 
-fn check_mac_module(name: &str, operation: &str, page: &str, grants: &[&str]) {
+fn check_mac_module(name: &str, operation: &str, page: &str, grants: &[&str]) -> tempfile::TempDir {
     let dir = tempfile::tempdir().unwrap();
     let app = dir.path();
     let manifest = app.join("app.json");
@@ -1310,6 +1322,7 @@ fn check_mac_module(name: &str, operation: &str, page: &str, grants: &[&str]) {
             "{host}: {why}"
         );
     }
+    dir
 }
 
 #[test]
