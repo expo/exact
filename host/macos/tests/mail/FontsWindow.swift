@@ -57,6 +57,13 @@ extension ExactMacAppDelegate {
       return axes?[0x7767_6874]?.intValue ?? 400
     }
     precondition(axes == weights, "Inter drew \(axes)")
+    let headline = find("headline")!
+    let view = host.views[headline] as! SceneTextView
+    let line = CTLineCreateWithAttributedString(view.readerText(view.label!))
+    let scale = window.backingScaleFactor
+    let width = ceil(CTLineGetTypographicBounds(line, nil, nil, nil) * scale) / scale
+    let measured = host.snapshot!.node(headline)!.width
+    precondition(Float(width) == measured, "h4 measured \(measured), drew \(width)")
     let list = find("rows")!
     let scroll = host.views[list] as! SceneScrollView
     checkWrapping(in: scroll.flippedDoc)

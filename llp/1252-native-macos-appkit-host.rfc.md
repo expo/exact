@@ -3022,6 +3022,9 @@ and set the Core Text `wght` axis on a fresh descriptor. The PostScript
 name alone can select the lightest instance. The list font checks read
 weights 100, 400, 700 and 900 from the displayed Inter labels.
 
+A heading draws with the size and weight that layout published in
+`Heading`. A zero in `TextStyle.weight` leaves the heading weight intact.
+
 Tier-2 text under `line-height: normal` rounds the ascent, descent and
 line gap of its face to whole pixels, as browsers do (LLP 1186). AppKit
 text does the same in an app with fonts of its own, for each line and in

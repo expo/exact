@@ -54,6 +54,8 @@ component App
       row
         for w in [100, 400, 700, 900] key=w
           text "Weight" font-family="Inter" font-weight=w testId=`weight-${w}`
+      row
+        h4 "Conversations" testId="headline"
       list virtualized=true width="100%" height=200 testId="rows"
         for i in rows key=`r${i}`
           row width="100%" height=40 gap=8
