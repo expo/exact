@@ -61,22 +61,23 @@ focusObserver.observe(r,{childList:true,subtree:true,attributes:true,attributeFi
 refreshFocusTree(r);
 
 function focusRowTargets(rows,key,nodes){
-  if(!key)return;
+  if(!key||!nodes&&!rows.size)return;
   const row=rows.get(key);
   if(key[0]!=='[')return row;
   /*keyed{*/if(nodes){
     const blocked=node=>ROW_BLOCKED;
     if(row?.size===1&&!blocked(row.values().next().value))return row;
-    const path=JSON.parse(key).map(part=>JSON.stringify(part));
-    let best=-1,match;
+    const path=JSON.parse(key);
+    // Each step is a complete JSON pair. Require one more step than the best match to keep the first tie.
+    let depth=0,prefix='',match;
     for(const node of nodes){
-      if(blocked(node))continue;
-      const other=focusRows.get(node)?.[1];
-      const parts=other?.[0]==='['?JSON.parse(other):[];
-      let depth=0;
-      while(depth<path.length&&path[depth]===JSON.stringify(parts[depth]))depth++;
-      if(depth>best){match=node;best=depth;}
-      if(best===path.length)break;
+      const other=focusRows.get(node)?.[1]??'';
+      if(!other.startsWith(prefix)||blocked(node))continue;
+      match=node;
+      do{
+        if(depth===path.length)return new Set([node]);
+        prefix+=(depth?',':'[')+JSON.stringify(path[depth++]);
+      }while(other.startsWith(prefix));
     }
     if(match)return new Set([match]);
   }
