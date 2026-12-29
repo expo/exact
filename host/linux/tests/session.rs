@@ -449,6 +449,50 @@ fn seeded_plain_box_gains_and_loses_opacity_without_a_geometry_change() {
     }
 }
 
+/// The border follows the choice, also where one side of it draws none.
+#[test]
+fn a_chosen_border_draws_in_each_state() {
+    let source = r##"style Thin:
+  border="2px solid #112233"
+style Thick:
+  border="6px solid #445566"
+component App:
+  state on = false
+  action flip:
+    on = !on
+  view:
+    column width="100%" height="100%" background-color="#ffffff":
+      BOX
+      button "Flip" press=flip testId="flip"
+"##;
+    let (white, thin, thick) = (0xffffffff, 0xff112233, 0xff445566);
+    for (border, off, on) in [
+        (
+            r##"border=(on ? "6px solid #445566" : "2px solid #112233")"##,
+            [thin, white],
+            [thick, thick],
+        ),
+        (
+            r##"border=(on ? "6px solid #445566" : "none")"##,
+            [white, white],
+            [thick, thick],
+        ),
+        ("class=(on ? Thick : Thin)", [thin, white], [thick, thick]),
+        ("class=(on ? none : Thin)", [thin, white], [white, white]),
+    ] {
+        let source = source.replace("BOX", &format!("view width=40 height=40 {border}"));
+        let plan = contract::compile(&source).unwrap();
+        exact_linux_api::describe(tempfile::tempdir().unwrap().path(), &plan, false).unwrap();
+        let mut host = boot(&source);
+        for expected in [off, on, off] {
+            let frame = host.frame().unwrap();
+            let drawn = [1, 4].map(|x| frame.pixel(x, 20).unwrap());
+            assert_eq!(drawn, expected, "{border}");
+            host.press(host.find("flip").unwrap()).unwrap();
+        }
+    }
+}
+
 #[test]
 fn seeded_windowed_rows_fill_the_first_and_resized_viewport() {
     let source = r##"component App

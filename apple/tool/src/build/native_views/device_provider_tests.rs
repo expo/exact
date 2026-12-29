@@ -611,7 +611,15 @@ fn speech_reader_retires_voice_lookups_and_rejects_stale_ranges() {
 #[cfg(target_os = "macos")]
 #[test]
 fn audio_mixes_before_replacement_and_retires_pending_starts() {
-    run_installed("audio", include_str!("../../../tests/AudioTest.swift"));
+    let fixture = include_str!("../../../tests/AudioTest.swift");
+    let provider = provider_source("audio") + "\n" + &provider_source("microphone");
+    run_provider(fixture, &provider);
+    run_provider(
+        &fixture.replace("#if os(iOS)", "#if true"),
+        &provider
+            .replace("#if os(iOS)", "#if true")
+            .replace("import UIKit", ""),
+    );
 }
 
 #[cfg(target_os = "macos")]
