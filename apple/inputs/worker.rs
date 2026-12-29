@@ -1478,9 +1478,9 @@ pub use native::exact_worker_native;
 mod carrier_ffi;
 pub use carrier_ffi::*;
 
-#[cfg(all(test, not(feature = "shown-archive"), not(exact_core_product)))]
-#[path = "worker_tests.rs"]
-mod worker_tests;
 #[cfg(all(test, exact_mac_calls, exact_live_queries))]
 #[path = "worker_queries_tests.rs"]
 mod queries_tests;
+#[cfg(all(test, not(feature = "shown-archive"), not(exact_core_product)))]
+#[path = "worker_tests.rs"]
+mod worker_tests;
