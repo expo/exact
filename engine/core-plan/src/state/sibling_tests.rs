@@ -104,6 +104,7 @@ fn a_toggle_skips_the_nested_list_but_its_own_reads_still_wake_it() {
         r#"component App:
   state open = false
   state selected = some("A")
+  state note = ""
   state values = [1, 2, 3]
   state muted = false
   state name = "start"
@@ -120,12 +121,15 @@ fn a_toggle_skips_the_nested_list_but_its_own_reads_still_wake_it() {
     name = "next"
   action clear:
     selected = none
+  action edit:
+    note = "changed"
   view:
     view:
       if open:
         text shared testId="drawer"
       match selected:
         some(label):
+          text note
           column inert=muted:
             for value, index in values key=value:
               if value > 0:
@@ -146,7 +150,9 @@ fn a_toggle_skips_the_nested_list_but_its_own_reads_still_wake_it() {
     let [fast, full] =
         core::array::from_fn(|i| sessions[i].state.as_ref().unwrap().evaluations - before[i]);
     assert_eq!(fast, 1);
-    assert_eq!(full, 8, "the control must visit the entire nested list");
+    assert_eq!(full, 9, "the control must visit the entire nested list");
+    // Editing the note leaves the match binding, column and all three buttons intact.
+    assert_eq!(action(&mut sessions, 6), 8);
     for id in [1, 2, 3, 4, 0, 3, 5, 0, 1, 0].into_iter().chain([0; 24]) {
         action(&mut sessions, id);
     }

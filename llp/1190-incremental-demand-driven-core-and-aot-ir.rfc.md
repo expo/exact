@@ -1519,10 +1519,13 @@ An edit inside a conditional can skip the list beside the edited label.
 Each child of the selected arm keeps its own reads and row count. The arm
 adds its rows at the depth of its neighbors, and a mounted node places its
 children one level deeper. When the arm changes, retire its handlers and
-reads together. Render a match again in full when its reads change, even if
-it selects the same arm, since its bound value may differ. An edit skips at
-least 20 nodes in either arm and after a remount
-(`editing_inside_an_arm_skips_its_unchanged_rows`).
+reads together. An edit skips at least 20 nodes in either arm and after
+a remount (`editing_inside_an_arm_skips_its_unchanged_rows`).
+
+A match also keeps the value its arm binds. A different value invalidates
+all children, including buttons that read it only on a press. With the
+same value, editing a note skips the adjacent column and its three rows
+(`a_toggle_skips_the_nested_list_but_its_own_reads_still_wake_it`).
 
 During a whole render, a keyed item keeps its children independently in the
 same way. The exception is an item made only of plain leaves, or of

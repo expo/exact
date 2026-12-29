@@ -389,6 +389,21 @@ impl<V: Clone + Default> Siblings<V> {
         }
     }
 
+    /// A match can take the same arm with a different value. Even a handler
+    /// whose label is constant captures the value of its enclosing match.
+    pub fn bind_match(&mut self, index: usize, item: Option<&V>, same: fn(&V, &V) -> bool) {
+        let Some(frame) = self.stack.last_mut() else {
+            return;
+        };
+        let binding = &mut frame.parents[index].item;
+        if binding.is_some() != item.is_some()
+            || binding.as_ref().zip(item).is_some_and(|(a, b)| !same(a, b))
+        {
+            self.parts.clear();
+            *binding = item.cloned();
+        }
+    }
+
     /// A handler can capture an arm's locals without reading them for display.
     /// A write in a deeper frame invalidates only the child that owns it.
     pub fn enter_arm(&mut self, prefix: &str) {
