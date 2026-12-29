@@ -107,11 +107,9 @@ pub(crate) fn conditional(condition: &str, yes: &str, no: &str) -> String {
     if yes == "true" && condition == no || yes == "false" && negated == Some(no) {
         return no.into();
     }
-    // A short-circuit branch keeps its left operand on the stack. Printing
-    // that operand twice doubles the script at each link in a chain.
-    // Keep the established spelling for a single test. Fold a conjunction
-    // when its operand already contains a branch.
-    if condition == no && (no.contains('?') || no.contains("||") || no.contains("&&")) {
+    // A short-circuit branch keeps its left operand on the stack.
+    // Read it once even when the first test decides the result.
+    if condition == no {
         return format!("({no}&&{yes})");
     }
     if negated == Some(no) {
@@ -272,45 +270,53 @@ pub(crate) fn event_arguments(
     } else {
         (handler.args, body)
     };
-    let authored = args.len as usize;
-    if authored == 0 {
+    if args.len == 0 {
         return body;
     }
     let mut scope = scope.clone();
     scope.ordered = true;
-    let mut parameters = Vec::with_capacity(authored);
-    let mut values = Vec::with_capacity(authored);
+    let (bindings, checks, end) = action_arguments(plan, handler.action, args, |_, code| {
+        census.expression(plan, code, &scope, site)
+    });
+    bindings + &checks + &body + &end
+}
+
+// Return the bindings, checks and closing code separately. A callback can
+// stop propagation between evaluating all its arguments and checking them.
+pub(crate) fn action_arguments(
+    plan: &Plan,
+    action: exact_plan::ActionsId,
+    args: exact_plan::ArgsRange,
+    mut expression: impl FnMut(usize, Code) -> String,
+) -> (String, String, String) {
+    use std::fmt::Write;
+    let params = plan.action(action).params;
+    let mut bindings = String::new();
     let mut checks = String::new();
-    for (index, (arg, param)) in args.iter().zip(action.params.iter()).enumerate() {
+    for (index, (arg, param)) in args.iter().zip(params.iter()).enumerate() {
         let code = plan.arg(arg).expr;
-        let mut value = census.expression(plan, code, &scope, site);
-        let local = format!("p{index}");
+        let mut value = expression(index, code);
         let place = finite_writes::Site::Argument(code);
-        if let Some(check) = finite_writes::argument_check(plan, handler.action, param, place) {
+        if let Some(check) = finite_writes::argument_check(plan, action, param, place) {
             let name = quote(plan.str(plan.param(param).name));
-            if authored == 1 {
+            if args.len == 1 {
                 value = format!("{check}({value},{name})");
             } else {
-                checks.push_str(&format!("{check}({local},{name});"));
+                checks.push_str(&format!("{check}(p{index},{name});"));
             }
         }
-        parameters.push(local);
-        values.push(value);
+        // Keep the compact single call. The extra declaration costs more
+        // after compression on pages with a pair of navigation buttons.
+        if args.len == 1 {
+            return ("((p0)=>{".into(), checks, format!("}})({value});"));
+        }
+        bindings.push_str(if index == 0 { "const " } else { "," });
+        write!(bindings, "p{index}={value}").unwrap();
     }
-    if checks.is_empty() {
-        return parameters
-            .into_iter()
-            .zip(values)
-            .rev()
-            .fold(body, |body, (local, value)| {
-                format!("(({local})=>{{{body}}})({value});")
-            });
+    if !bindings.is_empty() {
+        bindings.push(';');
     }
-    format!(
-        "(({})=>{{{checks}{body}}})({});",
-        parameters.join(","),
-        values.join(",")
-    )
+    (bindings, checks, String::new())
 }
 
 pub(super) fn load_slot(
@@ -352,6 +358,23 @@ pub(super) fn load_slot(
         slot: (option || scope.swatch.is_some() || scope.validate_only).then_some(id),
         ..entry(value, false)
     })
+}
+
+// Only skip later rows for comparisons that cannot refuse or run another callback.
+pub(super) fn find_first(plan: &Plan, ops: &[Instruction], end: usize) -> bool {
+    use Opcode::*;
+    for op in ops {
+        if op.pc >= end {
+            return op.pc == end && op.op == Call && op.args[0] == Stdlib::First as u64;
+        }
+        match op.op {
+            LoadLocal | LoadParam | LoadSlot | LoadItem | LoadIndex | LoadBound | Field
+            | Number | Bool | Str | Eq | Ne | Lt | Le | Gt | Ge | Not => (),
+            LoadDerive if !crate::derive::read_may_refuse(plan, op.args[0] as u32) => (),
+            _ => return false,
+        }
+    }
+    false
 }
 
 pub(super) fn selection_slot(

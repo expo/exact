@@ -156,6 +156,48 @@ fn a_cached_derive_reads_a_visit_draft_once() {
 }
 
 #[test]
+fn only_arguments_independent_of_the_row_share_a_cache_entry() {
+    let compiled = contract::compile(
+        r#"component App:
+  state prefix = "new"
+  action change:
+    prefix = "used"
+  view:
+    column:
+      button("Change", press=change)
+      for item in ["a", "b"] key=item:
+        Entry(title=(prefix=="new" ? "n" : "u"), code=(item=="a" ? "1" : "2"))
+component Entry(title: string, code: string):
+  view:
+    Label(title=title, code=code)
+component Label(title: string, code: string):
+  view:
+    text `${title} ${code}`
+"#,
+    )
+    .unwrap();
+    let plan = Plan::new(&compiled);
+    plan.facts.derive_cache.set(true);
+    plan.facts.joined.set(true).unwrap();
+    let scope = Scope::at_arm(&plan, plan.derives[2].owner.unwrap());
+    let title = call(&plan, 1, &scope).unwrap();
+    let code = call(&plan, 3, &scope).unwrap();
+    let script = format!(
+        r#"{}{}
+let s0="new";
+function read(k){{const items=[k];return {title}+{code};}}
+if(read('a')!=='n1'||read('b')!=='n2')throw Error('initial');
+s0='used';
+if(read('b')!=='u2'||read('a')!=='u1')throw Error('changed');
+if(deriveCache.size!==6)throw Error('expected two codes and one title per component');
+"#,
+        runtime(false, false, false),
+        prelude(&plan),
+    );
+    crate::tests::run_js(&script);
+}
+
+#[test]
 fn moving_a_row_preserves_its_field_and_forwarded_argument() {
     let plain = runtime(false, false, false);
     let source = "type Row = {\n  id: number,\n  label: string,\n}\ncomponent App:\n  state rows = [Row(id=1, label=\"one\"), Row(id=2, label=\"two\")]\n  view:\n    column:\n      for row in rows key=row.id:\n        Label(value=row.label)\ncomponent Label(value: string):\n  view:\n    Caption(label=value)\ncomponent Caption(label: string):\n  view:\n    text label\n";
@@ -226,6 +268,26 @@ fn field_paths_and_conservative_reads_keep_their_outcomes() {
             assert!(!execute(&seed));
         }
     }
+}
+
+#[test]
+fn literal_membership_only_depends_on_the_selection() {
+    let compiled = contract::compile(
+        r#"component App:
+  state choice = 1
+  derive sizes = [1, 2, 4, 8]
+  derive offered = sizes.includes(choice)
+  action choose:
+    choice = 3
+  view:
+    button press=choose:
+      text (offered ? "Yes" : "No")
+"#,
+    )
+    .unwrap();
+    let plan = Plan::new(&compiled);
+    let inputs = inputs(&plan, plan.derives[1].body, &Scope::default()).unwrap();
+    assert_eq!(inputs, ["s0"]);
 }
 
 #[test]
@@ -309,6 +371,49 @@ verify([0,1,2,3],1,'1',0);
         assert_eq!(output.status.success(), fault.is_empty(), "{body}\n{error}");
         assert!(error.contains(fault), "{fault}: {error}");
     }
+}
+
+#[test]
+fn a_filter_reads_its_rows_threshold_once_when_needed() {
+    let compiled = contract::compile(
+        r#"component App:
+  state readings = [0, 1, 2, 3]
+  state offset = 0
+  view:
+    column:
+      for bin in [1, 2] key=bin:
+        let threshold = bin + offset
+        let found = readings.filter(x => x > 0 && x >= threshold)
+        text found.length.toString()
+"#,
+    )
+    .unwrap();
+    let plan = Plan::new(&compiled);
+    plan.facts.derive_cache.set(true);
+    plan.facts.joined.set(true).unwrap();
+    let scope = Scope::at_arm(&plan, plan.derives[1].owner);
+    let read = call(&plan, 1, &scope).unwrap();
+    crate::tests::run_js(&format!(
+        r#"{}{}
+let s0 = [0, 0], s1 = 0, calls = 0;
+const threshold = d0;
+d0 = (...args) => {{ calls++; return threshold(...args) }};
+function check(k, bin, expected, count) {{
+    const items = [bin], indices = [0];
+    calls = 0;
+    if ({read}.join() !== expected || calls !== count) throw Error('reads ' + calls);
+}}
+check('a', 1, '', 0);
+s0 = [0, 1, 2, 3];
+check('a', 1, '1,2,3', 1);
+check('a', 1, '1,2,3', 0);
+check('b', 2, '2,3', 1);
+s1 = 2;
+check('a', 1, '3', 1);
+"#,
+        prelude(&plan),
+        runtime(false, false, false)
+    ));
 }
 
 #[test]

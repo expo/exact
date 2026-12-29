@@ -736,6 +736,9 @@ fn imported(
                 refusal = passkey_names(program, host);
             }
         });
+        if let Some(grants) = grants.as_mut().filter(|_| file == module) {
+            grants.exports.clone_from(&own.names);
+        }
         if let Some((message, at)) = refusal {
             let mut error = super::name_error(
                 "contract-module-target-unsupported",
