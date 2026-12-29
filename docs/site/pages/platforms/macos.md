@@ -673,6 +673,8 @@ Wait for the successful reply before replacing the session. Keep the existing `s
     restartSession(path("login"))
 ```
 
+If you already call an action, action prop or injected action named `restartSession`, rename it and its bindings first. As with `close()`, the compiler refuses a call that could also name a host command. A direct binding such as `press=restartSession` still refers to your action.
+
 `restartSession` ends the action. The initiating window drops its route history, undo actions, providers, pending calls and resource values. A late reply for row 7 from the first account cannot update row 7 in the second. The app still owns any data it saved outside the session.
 
 ### Open a persistent store while windows load

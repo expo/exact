@@ -46,11 +46,14 @@ extension ExactMacAppDelegate {
     precondition(windows.findWindow(sessionId: old.sessionId, targetId: nil) == nil)
     precondition(windows.findWindow(sessionId: next.sessionId, targetId: nil) === other)
     precondition(next.startURL == "/login" && windows.liveCount == 2)
+    press("ask", primary)
+    until("confirmation sheet") { window.attachedSheet != nil }
     press("logout", primary)
     until("primary restart") {
       window.sessionView !== primary && window.sessionView?.snapshot != nil
     }
     precondition(window.sessionView?.startURL == "/login" && windows.liveCount == 2)
+    until("old account sheet remained open") { window.attachedSheet == nil }
     print("Checked worker restart in two windows")
   }
 }

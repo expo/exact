@@ -1361,7 +1361,9 @@ component App:
   view:
     column:
       button "Another" press=another testId="another"
-      button "Sign out" press=signOut testId="logout"
+      button "Sign out" commandfor="confirm" command="show-modal" testId="ask"
+      dialog id="confirm" role="dialog" aria-label="Sign out?":
+        button "Confirm" press=signOut testId="logout"
       list virtualized=true height=120 estimated-item-height=40:
         for n in range(20) key=n:
           text n.toString()

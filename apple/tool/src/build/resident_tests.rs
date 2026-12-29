@@ -512,6 +512,9 @@ component App:
         let worker = hooks.worker_engine_enabled(app.path(), true, false, false)
             && !commands.requires_direct_session();
         assert_eq!(worker, !restart, "{source}");
+        let mut links = String::new();
+        sharing::emit(None, commands, &mut vec![], &mut String::new(), &mut links);
+        assert_eq!(links.contains("sessions[index] = session"), restart);
     }
 }
 

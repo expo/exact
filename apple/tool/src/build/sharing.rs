@@ -345,6 +345,14 @@ pub(super) fn emit(
         sources.swift(commands.share_preview, "share-preview/Preview");
         sources.swift(!commands.share_preview, "share-preview/None");
     }
+    if commands.restart {
+        swift.push_str(
+            r#"func recordSession(_ sessions: inout [SessionView], _ index: Int, _ session: SessionView) {
+  if index == sessions.count { sessions.append(session) } else { sessions[index] = session }
+}
+"#,
+        );
+    }
     sources.swift(commands.restart, "restart/Route");
     sources.swift(commands.restart, "restart/UIKitRestart");
     sources.swift(commands.motion_results, "motion/MotionResults");
