@@ -20,7 +20,7 @@ fn engine_checkpoint(local: &Option<Live>) -> String {
 }
 
 fn work_checkpoint(local: &Option<Live>, hosts: &hosts::Running, host: &str) -> String {
-    if is_web(host) || is_ios(host) {
+    if startup::own_engine(Some(host)).is_some() {
         hosts.checkpoint(host)
     } else {
         engine_checkpoint(local)
@@ -69,6 +69,14 @@ pub(super) fn serve(mut begun: Begun, mut local: Option<Live>, demand: Option<&D
                 let _ = tell.send(reply(engine_checkpoint(&local), *seq, answer));
                 continue;
             }
+            if hosts.needs_host(op) {
+                let error = Refused::new(
+                    Code::Busy,
+                    "Two apps are shared. Give a host, ios or macos.",
+                );
+                let _ = tell.send(reply(engine_checkpoint(&local), *seq, Err(error)));
+                continue;
+            }
             let platform = match op {
                 Op::RunAs(name) => {
                     let known = crate::platform(name);
@@ -108,6 +116,7 @@ pub(super) fn serve(mut begun: Begun, mut local: Option<Live>, demand: Option<&D
                 .and_then(|s| s.fixed())
                 .map(|why| Refused::new(Code::EditRefused, why))
         };
+        let withheld = |op: &Op| handles.blocked(op).or_else(|| hosts.withheld(op));
         match msg {
             Ok(Msg::Opened(handle, task, verdict, finished)) => {
                 hosts.adopt(*task);
@@ -128,9 +137,9 @@ pub(super) fn serve(mut begun: Begun, mut local: Option<Live>, demand: Option<&D
                     .map(api::Answer::Handle);
                 let _ = tell.send(reply(engine_checkpoint(&local), seq, result));
             }
-            Ok(Msg::Call(seq, Ok(op), tell)) if handles.blocked(&op).is_some() => {
-                let err = Err(handles.blocked(&op).expect("blocked"));
-                let host = handles::Handles::target(&op).expect("blocked host");
+            Ok(Msg::Call(seq, Ok(op), tell)) if withheld(&op).is_some() => {
+                let err = Err(withheld(&op).expect("withheld"));
+                let host = handles::Handles::target(&op).expect("a withheld host");
                 let _ = tell.send(reply(checkpoint(host), seq, err));
             }
             Ok(Msg::Call(
@@ -169,7 +178,17 @@ pub(super) fn serve(mut begun: Begun, mut local: Option<Live>, demand: Option<&D
                 let _ = tell.send(hosts.check_host_journal(&name, index, &sample));
             }
             #[cfg(unix)]
-            Ok(Msg::Detach(id)) => drop(streams.remove(&id)),
+            Ok(Msg::Detach(id, owner)) => {
+                streams.remove(&id);
+                if let Some(owner) = owner {
+                    hosts.release(owner);
+                    // Nothing asked this session for more than to hold that app.
+                    let idle = local.is_none() && hosts.is_empty() && handles.is_empty();
+                    if idle && streams.is_empty() {
+                        break;
+                    }
+                }
+            }
             Ok(Msg::Close(close)) => {
                 closing = Some(close);
                 break;
@@ -292,6 +311,20 @@ pub(super) fn serve(mut begun: Begun, mut local: Option<Live>, demand: Option<&D
                         (hosts.undo(&host, expect.as_deref()), Some(host))
                     }
                     Ok(Op::Host { host, record }) => (hosts.record(&host, record), Some(host)),
+                    Ok(Op::RequestsBefore { host, .. }) => {
+                        let requests = exact_session_host::Record::Requests;
+                        (
+                            hosts.drive(&host, requests).and_then(hosts::host_said),
+                            Some(host),
+                        )
+                    }
+                    Ok(Op::Attach(app)) => {
+                        let host = app.host.clone();
+                        (
+                            hosts.attach(app).map(|()| api::Answer::Attached),
+                            Some(host),
+                        )
+                    }
                     Ok(Op::ReopenHost { host, checkpoint }) => {
                         (hosts.reopen(&host, &checkpoint), Some(host))
                     }

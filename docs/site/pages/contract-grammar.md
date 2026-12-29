@@ -1729,7 +1729,7 @@ Linux refuses the `::slider-track` in this example. Android draws the track 6 px
 | --- | --- | --- | --- |
 | `::placeholder` | `input`, `textarea` | `color` | All five |
 | `::selection` | A field, `text`, or a container | `color`, `background-color` | Web, iOS, macOS, Android (Android draws the selection of a `text` in the platform's color) |
-| `::backdrop` | `dialog` | `background-color`, `backdrop-filter` | Web, iOS painted panels, macOS panel previews, Android, Linux and Windows (colour only) |
+| `::backdrop` | `dialog` | `background-color`, `backdrop-filter` | Web, iOS painted panels, macOS panel previews, Android, Windows and Linux (colour only on Linux) |
 | `::slider-track` | A range `input` | `height`, `background-color` | Web, iOS, macOS, Android |
 | `::slider-fill` | A range `input` | `background-color` | Web, iOS, macOS, Android |
 | `::slider-thumb` | A range `input` | `width`, `background-color`, `box-shadow`, `transition` | Web, iOS, macOS, Android |
@@ -1957,7 +1957,7 @@ Android sends them only from a focused text field, `canvas` or `view` with `tabi
 | `pan` | Any element | `dx: number`, `dy: number` | | Web, iOS, macOS, Android. Android refuses it beside `gesture`, `reorderFor`, `heightDragFor` or `transformDragFor`. Web, iOS and macOS also take [`(off ? none : action)`](interactions.md#turn-a-pan-off). |
 | `pancancel` | An element with `pan` | | | Web, iOS, macOS, Android |
 | `panrelease` | Any element | `vx: number`, `vy: number` | [`PanEvent`](motion.md#tell-one-pan-from-another) | All five. iOS and macOS need `pan` or a matching `gesture`. Linux needs `gesture="long-press(…); pan; sequence(0, 1)"`, or `pan(x)` with `pan(y)`. The record needs a matching `gesture`. |
-| `pinch`, `pinchrelease` | Any element | `scale: number`, `x: number`, `y: number` | | Web, Android, with a [`pinch(...)`](motion.md#pinch-a-grid-or-a-map) in the `gesture` |
+| `pinch`, `pinchrelease` | Any element | `scale: number`, `x: number`, `y: number` | | Web, Android, iOS, macOS, with a [`pinch(...)`](motion.md#pinch-a-grid-or-a-map) in the `gesture` |
 
 On the web, iOS and macOS, `characterRange` says which character of a `text` the pointer is on:
 
@@ -2027,7 +2027,7 @@ These events end a drag that resizes or moves an element:
 
 On iOS and macOS, a button’s `press` or a row’s `delete` in a list keyed by strings can call `action archive(e: ListActionEvent)`. Pass no arguments at the call site. The action receives the row key in `e.keys`.
 
-On macOS the button can also stand in the menu of a list. Give the list `bind=selected contextPopover="actions"`, and write the button in a `column id="actions" role="menu" popover="auto"` outside the list. A context click on a selected row gives the action all the selected keys, and a click on another row gives it that key. With `-exact-menu="edit"` or `aria-keyshortcuts` on the button, the command acts on the selection of the focused list.
+On iOS and macOS the button can also stand in the [menu of a list](interactions.md#long-and-grouped-lists). Give the list `bind=selected contextPopover="actions"`, and write the button in a `column id="actions" role="menu" popover="auto"` outside the list. On iOS give the button `popovertarget="actions" popovertargetaction="hide"`. A long press on iOS or a context click on macOS captures all selected keys on a selected row and one key on any other row. On macOS, with `-exact-menu="edit"` or `aria-keyshortcuts` on the button, the command acts on the selection of the focused list.
 
 On macOS and standalone iOS without Canvas, put `dropAccept="files"` and a `drop` action on a view to receive regular files from Finder or Files. Use [a list of extensions and MIME types](interactions.md#drag-and-drop) to restrict the selection. An app with an `origin` collection cannot receive them. During a drag, `event.types` contains `"Files"`. On drop, `event.files` has a [`Picked`](#records-and-lists) record for each file, in order. Its `path` names a temporary copy, such as `app:/tmp/picked/…/0`. A local module needs `fs.read app:/tmp` to read them, and the session removes the copies when it closes.
 
@@ -2174,9 +2174,27 @@ component App
 | `currententrychange` | When the page shows another document, or its title or history changes. After a redirect, `e.url` is the final address. |
 | `navigatesuccess` | When the document has loaded. |
 | `navigateerror` | When a page fails to load. `e.error` is `NetworkError` for a failed request or an HTTP error status, `AbortError` after `stopLoading`, and on Linux also when a link of the page that is still there takes the place of the new one, `InvalidStateError` when `traverseHistory` finds no entry, `NotSupportedError` for an address that has no host or is not HTTP, HTTPS or `about:blank`, and `crashed` when the page’s process ends. `e.message` gives the reason. |
-| `navigate` | When someone presses a link that opens in the page. `e.destination` is the link and `e.url` the page that holds it. The page goes there without waiting for the action, and `exact check` refuses `preventDefault()` in the action. |
+| `navigate` | When someone presses a link that opens in the page. `e.destination` is the link and `e.url` the page that holds it. The page follows the link without waiting for the action unless the Android reader below stops it. |
 
 Each event has the page’s `url`, `title`, `canGoBack` and `canGoForward`. `loading` is true from when a document is shown until it has loaded. It stays false while the page waits for a server to answer. The `url` of a `data:text/html` page is `about:blank`. On Windows and Linux, `exact check` refuses these events on a document of the app. All three platforms leave the other fields empty.
+
+To keep a message visible on Android, use a `data:text/html` source with `sandbox=""` and call `preventDefault()` before any branch in the `navigate=` action. Android reads that decision before showing the message. The action can then choose which links to open in the browser.
+
+```contract
+component App
+  action follow(e: FrameNavigation)
+    preventDefault()
+    if e.destination == "https://example.com/"
+      openURL(e.destination)
+  view
+    iframe src="data:text/html,<a href='https://example.com/'>Read more</a>" sandbox="" height=200 navigate=follow
+```
+
+The reader reports a pressed HTTP or HTTPS link once in `e.destination`, including a link with `target="_blank"`. A link to `#note` stays in the document. An empty link or a path relative to the reader’s private address has no public destination. The reader blocks those links, automatic refreshes, forms and embedded frames without a report.
+
+No external page loads in the frame, so there is no server redirect to report. A `navigate(id, url)` command fails with `NotSupportedError`. Use `openURL` to leave the app or change `src` to show another message.
+
+Android refuses a conditional veto or a veto on a web page or scripted frame. Windows and Linux refuse a veto. On the web, the parent cannot observe a cross-origin frame’s redirects. `exact check web` refuses `navigate=` on an iframe.
 
 #### Give a tab its own storage
 

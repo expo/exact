@@ -422,6 +422,7 @@ pub(super) struct SwiftHooks {
     pub popover_anchor: bool,
     pub popover_rect: bool,
     pub popover_range: bool,
+    pub box_transforms: bool,
     pub background_layers: bool,
     pub pane_choice: bool,
     pub menu_commands: bool,
@@ -565,6 +566,7 @@ pub(super) struct SwiftHooks {
     pub inset_clip: bool,
     /// A subtree stops the reader's text size from growing.
     pub text_size_limit: bool,
+    pub text_line_ink: bool,
     pub symbol_variants: bool,
     pub app_fonts: Vec<String>,
     pub app_accent: Option<[u32; 2]>,
@@ -621,6 +623,7 @@ pub(super) struct SwiftHooks {
     pub world_selector: String,
     pub contact_surfaces: Vec<(String, u8)>,
     pub surfaces: bool,
+    pub surface_colours: bool,
     pub shaders: bool,
     pub canvas_capture: bool,
     pub surface_events: bool,
@@ -651,6 +654,8 @@ pub(super) struct SwiftHooks {
     pub nav_pop_acceptance: bool,
     pub native_callback_acceptance: bool,
     pub ibex_carrier: bool,
+    pub app_code: bool,
+    pub app_code_loaded: bool,
     pub secret_unlocks: bool,
     pub rust_queries: bool,
     pub app_http: bool,
@@ -773,6 +778,24 @@ pub(super) fn launch_hooks(
 }
 
 impl SwiftHooks {
+    /// The hooks of a host that has no plan of its own. A resident host opens every app, so it
+    /// keeps each feature that an app can turn on.
+    pub(super) fn without_a_plan(typography: bool, native_hints: bool, resident: bool) -> Self {
+        Self {
+            typography,
+            native_hints,
+            document_head: resident,
+            colour_scopes: resident,
+            alerts: resident,
+            visual_effects: resident,
+            snap: resident,
+            scrolls_left: resident,
+            hrefs: resident,
+            viewport: resident,
+            ..Self::default()
+        }
+    }
+
     fn acceptance_suites(&self) -> impl Iterator<Item = &'static str> {
         macro_rules! suites {
             ($($flag:ident, $name:literal, $class:literal;)+) => {

@@ -374,6 +374,8 @@ component App:
 
 For text that has line breaks of its own, use a `textarea`.
 
+With `field-sizing="content"`, an emoji can make a line taller if the font that draws it needs more room. On iOS and macOS, a plain text area in a custom font with a line gap keeps the font’s line height throughout a paragraph that wraps. A paragraph that fits on one line can grow. Set `line-height` to reserve the same height for every line.
+
 On iOS and macOS, `textarea markup="markdown" bind=body` keeps the Markdown source in `body`. The editor shows syntax in a secondary color in the caret’s paragraph. For a selection, it shows syntax from the first selected paragraph through the last. With separate selection ranges, iOS also reveals the paragraphs between them, while macOS reveals only the first range. When the editor loses focus, it hides the marks throughout the draft. Some stay visible, such as the numbers of a numbered list and the `|` of a table.
 
 The editor draws these in place of the marks on iOS and macOS:

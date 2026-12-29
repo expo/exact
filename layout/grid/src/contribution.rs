@@ -540,8 +540,11 @@ impl GridFrame {
         };
         let replaced = style.leaf_sizing.is_replaced();
         let reads_row = replaced && block_reads_row(ctx.tree.style(ctx.node), style, calc);
+        let limited = self.geometry.as_ref().unwrap().has_maximum_height();
         if reviews {
-            let input = self.inline_contributions[self.index].1.input;
+            let InlineContribution {
+                input, uses_row, ..
+            } = self.inline_contributions[self.index].1;
             if let (ColumnInput::Orthogonal(initial, prior), Some(inline)) =
                 (input, orthogonal_inline)
             {
@@ -552,9 +555,12 @@ impl GridFrame {
             let asks = !orthogonal
                 && !replaced
                 && (preferred.is_none() || style.has_intrinsic_bounds(0))
-                && ctx.tree.hints(item.node).intrinsic_depends_on_block != 0
                 && block_reads_row(ctx.tree.style(ctx.node), style, calc);
-            let stretches = orthogonal || replaced || asks && always_uses_row(ctx.tree, item.node);
+            let uses_row =
+                asks && uses_row.unwrap_or_else(|| always_uses_row(ctx.tree, item.node, limited));
+            let asks =
+                uses_row || asks && ctx.tree.hints(item.node).intrinsic_depends_on_block != 0;
+            let stretches = orthogonal || replaced || uses_row;
             let reads = orthogonal || !replaced || reads_row;
             self.revise_column(item, contribution, reads, stretches);
             if asks && self.column_uses_content(item) && self.may_shrink_rows_of(item) {
@@ -570,6 +576,11 @@ impl GridFrame {
                 self.inline_contributions =
                     Vec::with_capacity(self.placement.as_ref().unwrap().items.len());
             }
+            let mut uses_row = None;
+            let mut holds_user = || {
+                let uses = always_uses_row(ctx.tree, item.node, true);
+                *uses_row.insert(uses)
+            };
             let input = if orthogonal {
                 self.column_review = Some(ColumnReview::RowArea);
                 orthogonal_inline
@@ -584,7 +595,8 @@ impl GridFrame {
                 self.column_review.get_or_insert(ColumnReview::ReplacedOnly);
                 ColumnInput::Remeasure
             } else if !self.stacks_items()
-                && holds_row_dependent(ctx, item, || self.can_be_low(ctx, item))
+                && (holds_row_dependent(ctx, item, || self.can_be_low(ctx, item))
+                    || limited && !replaced && holds_user())
             {
                 self.column_review = Some(ColumnReview::RowArea);
                 ColumnInput::Remeasure
@@ -600,6 +612,7 @@ impl GridFrame {
                     input,
                     initial: contribution,
                     revised: None,
+                    uses_row,
                 },
             ));
         }

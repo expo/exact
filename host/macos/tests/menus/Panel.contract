@@ -32,7 +32,7 @@ component App:
           button "Change" press=change testId="change"
           button "Notice" press=announce testId="notice"
           if held:
-            route-panel panelName="meter" route=path("hud", phase) chrome="clear" level="statusBar"
+            route-panel panelName="meter" route=path("hud", phase) chrome="clear" level="statusBar" anchor="right" anchorInset=12 panelWidth=(phase == "two" ? 300 : 200) panelHeight=48
           if notice:
             route-panel panelName="meter" route=path("hud", phase)
           Accessory()

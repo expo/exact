@@ -877,13 +877,12 @@ pub(crate) fn pump(
     }
 
     if queries {
-        // Admission refuses module calls here, so no query waits for a module.
-        let first = if modules {
-            "view.pumpAppModules(); "
+        out.push_str(if modules {
+            // An answer can lead to a call, which the second pass sends.
+            "@MainActor func pumpIbexCarrier(_ view: SessionView) -> Bool {\n  for _ in 0..<2 {\n    view.pumpAppModules()\n    _ = pumpQueries(view)\n  }\n  return false\n}\n"
         } else {
-            ""
-        };
-        out.push_str(&format!("@MainActor func pumpIbexCarrier(_ view: SessionView) -> Bool {{ {first}return pumpQueries(view) }}\n"));
+            "@MainActor func pumpIbexCarrier(_ view: SessionView) -> Bool { pumpQueries(view) }\n"
+        });
         return;
     }
     match (modules,js) {

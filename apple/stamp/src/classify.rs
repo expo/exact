@@ -5,8 +5,8 @@ use crate::fs_confined::sorted_entries;
 use crate::host_manifest::{sha256_hex, HostPackManifest, HostPartPin, HostTemplate};
 use crate::manifest_impact::{self, ManifestImpact};
 use crate::plist::{
-    derive_plan_grants, options_from_manifest, render_privacy_manifest, strings, BundleOverrides,
-    Entitlements, PlistOptions, APPLE_SIGN_IN,
+    derive_plan_grants, options_from_manifest, render_host_privacy_manifest, strings,
+    BundleOverrides, Entitlements, PlistOptions, APPLE_SIGN_IN,
 };
 use crate::{Flavor, SdkTarget, StampError};
 use contract::PortCompiled;
@@ -378,11 +378,6 @@ fn classify_compiled(
     };
 
     let grants: Vec<String> = derive_plan_grants(&plan).into_iter().collect();
-    let grant_refs: Vec<&str> = grants.iter().map(String::as_str).collect();
-    let privacy_manifest = render_privacy_manifest(
-        &grant_refs,
-        template.map_or(&[], |t| t.required_privacy_apis.as_slice()),
-    );
     let development = flavor == Flavor::Development;
     let mut plist = options_from_manifest(
         &manifest,
@@ -435,7 +430,10 @@ fn classify_compiled(
     if remote_notification {
         plist.add_background_modes([local::REMOTE_NOTIFICATION.into()]);
     }
+    let local_push = local_push_registration(req.app_dir, &manifest, &plan)
+        .map_err(|e| StampError::new("stamp.compile-failed", e))?;
     if remote_notification
+        || local_push
         || packages
             .values()
             .any(|id| local::provider_interface(id) == local::calls::PACKAGE_ID)
@@ -479,6 +477,7 @@ fn classify_compiled(
             && reasons
                 .iter()
                 .any(|r| matches!(r.kind.as_str(), "ibex_runtime_unlinked" | "app_data_source"));
+    let mut image_reader = false;
     if let Some(host) = template {
         let full = map.unpruned().map_or(&plan, |(full, _)| full);
         let part = if needs_link { "module SDK" } else { "template" };
@@ -500,6 +499,12 @@ fn classify_compiled(
         }
         if manifest.maps_spotlight() {
             standalone("spotlight_unsupported", "app.spotlight support");
+        }
+        if local_push {
+            standalone(
+                "push_unsupported",
+                "support for `requires notifications.push`",
+            );
         }
         if local::push_messages(&plan) {
             standalone("push_unsupported", "support for `pushmessage`");
@@ -585,7 +590,8 @@ fn classify_compiled(
         if lacks(host.has_materials()) && exact_core_link::plan_uses_material(full) {
             unsupported("material_unsupported", "UIKit glass and blur");
         }
-        if lacks(host.has_image_reader()) && exact_core_link::plan_uses_images(full) {
+        image_reader = !lacks(host.has_image_reader());
+        if !image_reader && exact_core_link::plan_uses_images(full) {
             unsupported("images_unsupported", "image");
         }
         if lacks(host.has_font_reader())
@@ -595,6 +601,12 @@ fn classify_compiled(
             unsupported("custom_fonts_unsupported", "custom font");
         }
     }
+    let grant_refs: Vec<&str> = grants.iter().map(String::as_str).collect();
+    let privacy_manifest = render_host_privacy_manifest(
+        &grant_refs,
+        template.map_or(&[], |t| t.required_privacy_apis.as_slice()),
+        image_reader,
+    );
     let stampable = development && reasons.is_empty();
     let build_mode =
         plan_ios_build_mode(req.host_target, !development, stampable, req.host_env).ok();
@@ -628,6 +640,29 @@ fn classify_compiled(
         plan_bytes,
         map,
     })
+}
+
+/// An app grant alone selects neither the registration delegate nor its entitlement.
+pub fn local_push_registration(
+    app: &Path,
+    manifest: &contract::Manifest,
+    plan: &Plan,
+) -> Result<bool, String> {
+    if local::approves(&manifest.json, local::PUSH_REGISTRATION) {
+        let grant = GrantSpec::Capability {
+            name: local::PUSH_REGISTRATION.into(),
+        };
+        for id in local::provider_ids(plan).filter(|id| local::app_owned(id)) {
+            if local::interface(app, id)?
+                .slices
+                .iter()
+                .any(|s| s.grants.contains(&grant))
+            {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
 }
 
 /// Return whether any navigation schemes need registration after reserving authentication callbacks.
@@ -898,6 +933,12 @@ fn scan_dir(
                 refuse("native_module_dir", format!("native directory `{rel}/`"));
             }
         } else if meta.is_file() {
+            if s == "app.rs" {
+                refuse(
+                    "rust_app_code_unsupported",
+                    "An app with app.rs needs a standalone iOS build with the direct profile. Run `exact build ios --sdk simulator` or `exact build ios --sdk device --unsigned` from source without a host pack, and add `--release` for a release.".into(),
+                );
+            }
             if s == "app.ts" && !template.has_ibex_runtime() {
                 refuse(
                     "ibex_runtime_unlinked",
@@ -1116,6 +1157,8 @@ fn classify_plan(
         ("atom_faces_unlinked", unlinked_atom_faces(plan)),
         ("orientationlock_unlinked", unlinked_orientationlock(plan)),
         ("wakelock_unlinked", unlinked_wakelock(plan)),
+        ("brightness_unlinked", unlinked_brightness(plan)),
+        ("scene_capture_unlinked", unlinked_scene_capture(plan)),
         ("sounds_unlinked", unlinked_sounds(plan)),
         ("reader_unlinked", unlinked_reader(plan)),
     ] {

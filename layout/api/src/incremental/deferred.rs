@@ -300,10 +300,10 @@ impl JobState {
     }
 
     /// Whether the pass that settled `root` laid out each declined box in it, but those that the
-    /// turn hid after its first layout.
+    /// turn hid after its first layout. A box's own text has no record; the box itself has one.
     fn settled_all(&self, tree: &dyn LayoutTree, root: NodeKey) -> bool {
         self.deferred.framed.iter().all(|(&node, &declined)| {
-            let mut at = Some(node).filter(|_| node == declined);
+            let mut at = Some(node).filter(|_| node == declined && !node.is_anonymous_text());
             while let Some(shown) = at.filter(|&at| at != root) {
                 at = tree.parent(shown);
                 if tree.style(shown).display == Display::None {

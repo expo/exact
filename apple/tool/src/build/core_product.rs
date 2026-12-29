@@ -290,10 +290,7 @@ impl Selected {
         self.config.playback =
             crate::admit::playback(plan, manifest, per_app).map_err(|(_, message)| message)?;
         self.config.clipboard_writer = super::clipboard::select(plan, manifest, standalone)?;
-        use exact_module_schema::local::{clipboard, sanitizes_clipboard};
-        self.config.clipboard_html = [clipboard::WRITE_HTML, clipboard::WRITE_PNG]
-            .into_iter()
-            .any(|call| sanitizes_clipboard(plan, call));
+        self.config.clipboard_html = native_views::local::needs_clipboard_sanitizer(plan);
         let tasks = manifest["background_tasks"].as_array();
         self.background_tasks =
             self.activity_presses || tasks.is_some_and(|entries| !entries.is_empty());
@@ -304,6 +301,14 @@ impl Selected {
         if let Some((_, message)) = exact_apple_stamp::classify::unlinked_wakelock(plan) {
             reject_if!(!standalone => message.into());
             self.config.wakelock = true;
+        }
+        if let Some((_, message)) = exact_apple_stamp::classify::unlinked_scene_capture(plan) {
+            reject_if!(!per_app => message.into());
+            self.config.uikit.scene_capture = true;
+        }
+        if let Some((_, message)) = exact_apple_stamp::classify::unlinked_brightness(plan) {
+            reject_if!(!per_app => message.into());
+            self.config.uikit.brightness = true;
         }
         if let Some((_, message)) = exact_apple_stamp::classify::unlinked_sounds(plan) {
             reject_if!(!per_app => message.into());
@@ -338,7 +343,7 @@ impl Selected {
         self.config.uikit.hatches = hatches;
         reject_if!(hatches && !per_app =>
             "UIKit element hatches require a per-app standalone UIKit archive".into());
-        let screen = self.config.wakelock || self.config.uikit.orientationlock;
+        let screen = self.config.screen_requests();
         if (!standalone || self.config.queries.is_none())
             && !self.config.uikit.remote_tab_icons
             && !self.config.playback.needs_own_app()
@@ -356,6 +361,7 @@ impl Selected {
                     || self.config.list_pins
                     || self.config.uikit.list_strip))
             && !screen
+            && !self.config.uikit.scene_capture
             && !self.background_tasks
             && !self.config.sounds
             && !self.config.reader
@@ -365,6 +371,7 @@ impl Selected {
             && !(per_app && exact_core_plan::text_language(plan))
             && !(per_app && exact_core_plan::inset::inset_clip(plan))
             && !(per_app && exact_core_plan::text_size_limit(plan))
+            && !(per_app && exact_core_plan::decoration_ink(plan))
         {
             return Ok(());
         }
@@ -416,6 +423,8 @@ impl Selected {
         self.config.load_sizes =
             self.links_every_reader(resident) || exact_core_plan::load_sizes(plan);
         self.config.box_edges = resident || self.is_dynamic_core() || selection::box_edges(plan);
+        self.config.box_transforms = !has_canvas
+            && (resident || self.is_dynamic_core() || exact_core_link::plan_uses_box_lists(plan));
         self.config.image_fade =
             resident || self.is_dynamic_core() || exact_core_plan::image_fade(plan);
         self.config.background_layers =
@@ -491,9 +500,14 @@ impl Selected {
         development_app: Option<&Path>,
     ) -> (bool, Option<SessionArchive>) {
         let dedicated = self.is_some() || dedicated_base;
-        let archive = plan
-            .filter(|_| !dedicated)
-            .and_then(|plan| SessionArchive::for_plan(plan, ibex_carrier, development_app));
+        let archive = plan.filter(|_| !dedicated).and_then(|plan| {
+            SessionArchive::for_plan_with_code(
+                plan,
+                ibex_carrier,
+                self.config.app_code,
+                development_app,
+            )
+        });
         (dedicated, archive)
     }
 

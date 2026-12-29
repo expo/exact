@@ -211,6 +211,7 @@ fn rustflags(plan: &CoreArchivePlan, linked: bool) -> Vec<&'static str> {
         (plan.screen_turn, "exact_screen_turn"),
         (plan.wall_clock, "exact_wall_clock"),
         (plan.uikit.page, "exact_page"),
+        (plan.uikit.scene_capture, "exact_scene_capture"),
         (plan.uikit.activities, "exact_activities"),
     ]));
     if product {
@@ -300,6 +301,7 @@ fn rustflags(plan: &CoreArchivePlan, linked: bool) -> Vec<&'static str> {
             ),
             (plan.playback.now_playing(), "exact_now_playing"),
             (plan.wakelock, "exact_wakelock"),
+            (plan.uikit.brightness, "exact_window_requests"),
             (plan.sounds, "exact_sounds"),
             (plan.uses_no_std(), NO_STD),
         ]));
@@ -326,6 +328,7 @@ pub(super) fn ios_dynamic_recipe(
         (true, SELECTS),
         (true, DYNAMIC),
         (true, "exact_layout_pan"),
+        (true, "exact_pinch"),
         (true, "exact_selection_events"),
         (true, "exact_scroll_drags"),
         (true, "exact_snap_changes"),
@@ -365,6 +368,7 @@ pub(super) fn ios_dynamic_recipe(
         (true, "exact_popovers"),
         (true, "exact_popover_anchor"),
         (true, "exact_popover_rect"),
+        (true, "exact_box_transforms"),
         (true, "exact_background_layers"),
         (true, "exact_shared_labels"),
         (true, "exact_box_edges"),
@@ -405,6 +409,7 @@ pub(super) fn ios_dynamic_recipe(
         (true, "exact_text_language"),
         (true, "exact_inset_clip"),
         (true, "exact_text_size_limit"),
+        (true, "exact_text_line_ink"),
         (true, "exact_key_routes"),
         (true, "exact_pointer_events"),
         (true, "exact_pointer_samples"),
@@ -523,6 +528,8 @@ pub struct UIKitFeatures {
     pub(super) keyboard_accessory: bool,
     pub(super) number_field: bool,
     pub(super) orientationlock: bool,
+    pub(super) brightness: bool,
+    pub(super) scene_capture: bool,
     pub(super) bar_menus: bool,
     pub(super) title_editor: bool,
     pub(super) title_group: bool,
@@ -644,6 +651,7 @@ pub struct CoreArchivePlan {
     pub modal_panels: bool,
     pub popover_anchor: bool,
     pub popover_rect: bool,
+    pub box_transforms: bool,
     pub background_layers: bool,
     pub shared_labels: bool,
     pub box_edges: bool,
@@ -716,6 +724,7 @@ pub struct CoreArchivePlan {
     pub title_segments: bool,
     pub invokers: bool,
     pub layout_pan: bool,
+    pub pinch: bool,
     pub interest: bool,
     pub file_picker: bool,
     pub file_folders: bool,
@@ -765,6 +774,7 @@ pub struct CoreArchivePlan {
     pub swipe_toggles: bool,
     pub text_language: bool,
     pub text_size_limit: bool,
+    pub text_line_ink: bool,
     pub forget: bool,
     pub root_settings: bool,
     pub restoration_state: bool,
@@ -809,6 +819,10 @@ pub(super) fn keyed_translation(plan: &exact_plan::Plan) -> bool {
 }
 
 impl CoreArchivePlan {
+    pub(super) fn screen_requests(&self) -> bool {
+        self.wakelock || self.uikit.orientationlock || self.uikit.brightness
+    }
+
     /// The literal session can decode only the tables of a single fixed label.
     pub fn fixed_text_root(plan: &exact_plan::Plan) -> bool {
         exact_core_plan::plain_text_root(plan)
@@ -847,6 +861,7 @@ impl CoreArchivePlan {
         self.suggestions = hooks.suggestions;
         self.uikit.inset_clip = hooks.inset_clip;
         self.text_size_limit = hooks.text_size_limit;
+        self.text_line_ink = hooks.text_line_ink;
         self.date_picker = hooks.date_picker.any();
         self.uikit.multiple_dates = hooks.date_picker.multiple;
         self.color_well = hooks.color_well;
@@ -882,6 +897,7 @@ impl CoreArchivePlan {
             gaps,
         )?;
         self.restoration_state = plan.has_restoration_state();
+        self.pinch = exact_core_plan::pinches(plan);
         self.layout_pan = exact_core_plan::presentation::conditional_pan(plan);
         self.invokers = exact_core_plan::native_tables::uses_invokers(plan);
         self.paint_order = mask & exact_core_plan::PAINT_ORDER != 0;
@@ -936,9 +952,9 @@ pub fn core_archive_recipe(
     links_path: Option<&str>,
 ) -> Result<Vec<String>> {
     admit(plan.development, &plan.catalogue, &plan.piece)?;
-    let screen = plan.wakelock || plan.uikit.orientationlock;
+    let screen = plan.screen_requests() || plan.uikit.scene_capture;
     reject_if!(links_path.is_none() && !plan.mac_dynamic(links_path.is_some()) && (plan.playback.needs_own_app() || plan.uikit.hatches || screen || plan.sounds || plan.reader || plan.uikit.shortcut_rows || plan.field_decorations || plan.inline_atoms) =>
-        "Generate per-app links for media playback, hatches, shortcuts, field decorations, atom faces, an iframe, sounds, wakelock or orientationlock.".into());
+        "Generate per-app links for media playback, hatches, shortcuts, field decorations, atom faces, an iframe, sounds, wakelock, orientationlock, screenbrightness or exactPage().screenCaptured.".into());
     let mut args = recipe_for_plan(directory, plan, links_path);
     if plan.debug_info {
         args.extend(strings(&[
@@ -992,6 +1008,7 @@ pub(super) fn plan_cfgs(plan: &CoreArchivePlan) -> impl Iterator<Item = &'static
         (plan.modal_panels, "exact_popovers"),
         (plan.popover_anchor, "exact_popover_anchor"),
         (plan.popover_rect, "exact_popover_rect"),
+        (plan.box_transforms, "exact_box_transforms"),
         (plan.background_layers, "exact_background_layers"),
         (plan.shared_labels, "exact_shared_labels"),
         (plan.box_edges, "exact_box_edges"),
@@ -1018,11 +1035,13 @@ pub(super) fn plan_cfgs(plan: &CoreArchivePlan) -> impl Iterator<Item = &'static
         (plan.range_frames, "exact_range_frames"),
         (plan.scroll_metrics, "exact_scroll_metrics"),
         (plan.page_scroll, "exact_page_scroll"),
+        (plan.pinch || plan.development, "exact_pinch"),
         (plan.layout_pan || plan.development, "exact_layout_pan"),
         (plan.swipe_toggles, "exact_swipe_toggles"),
         (plan.text_language, "exact_text_language"),
         (plan.uikit.inset_clip, "exact_inset_clip"),
         (plan.text_size_limit, "exact_text_size_limit"),
+        (plan.text_line_ink, "exact_text_line_ink"),
         (plan.slider_limits, "exact_slider_limits"),
         (plan.uikit.keyboard_context, "exact_keyboard_context"),
         (plan.suggestions, "exact_suggestions"),

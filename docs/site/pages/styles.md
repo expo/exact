@@ -709,7 +709,9 @@ On native hosts, open the dialog with `showModal()` or `command="show-modal"`.
 - macOS sheets keep the system’s dimming. The panel preview draws the backdrop over the document.
 - On both Apple hosts, any positive blur uses the system’s thinnest material under the colour. Reduce Transparency leaves the colour alone.
 - Android 12 and later blur the page by the radius. An older version, or a device that has window blurs turned off, shows the colour alone. A `backdrop-filter` without a colour goes over Android's own dimming.
-- Linux and Windows draw the colour without a blur. `exact check` accepts the `backdrop-filter` row and points out the missing blur. In high contrast, both hosts keep their own dimming.
+- Windows blurs the page under the colour when desktop composition and Transparency effects are on. With battery saver on, either effect off or the uniform renderer selected, Windows draws the colour alone.
+- Linux draws the colour without a blur. `exact check` accepts the `backdrop-filter` row and points out the missing blur.
+- In high contrast, Windows and Linux keep their own dimming.
 - Alerts, action sheets, page sheets and popovers keep their system appearance. `exact check` explains this at the block.
 - For a native backdrop, use a named colour such as `red`, a hex, `rgb()`, `hsl()` or `hwb()` colour, a `light-dark()` pair of them, or a token with such a value. `exact check` accepts a theme token that holds an `oklch()` colour but refuses `oklch()` written directly in the block.
 
@@ -770,7 +772,7 @@ component Price:
 
 An inner `text` stands on the line of the `text` around it, in that line's colour. A link in it keeps its own underline.
 
-The web, Android and Linux draw the colour. On Linux, the line is as opaque as the letters above it, and high contrast draws it in their colour. `exact check` refuses the colour on iOS, macOS and Windows. Omit it there, and `text-decoration="underline"` draws the line in the colour of the text.
+The web, iOS, macOS, Android and Linux draw the colour. On Linux, the line is as opaque as the letters above it, and high contrast draws it in their colour. `exact check` refuses the colour on Windows. Omit it there, and `text-decoration="underline"` draws the line in the colour of the text.
 
 `text-underline-offset` moves an underline away from the letters. It takes a length, a percentage of the font size, or a calculation of both, such as `max(2px, 10%)`. A negative one moves the line up:
 

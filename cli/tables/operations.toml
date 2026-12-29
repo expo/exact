@@ -123,7 +123,8 @@ verbs = 57 # Serve editor sessions over LSP (LLP 1209.009 D3).
 # +135 names the platforms that `test --target` takes (LLP 1172.025 A4).
 # +250 covers `--target` on `open` and `verify` (LLP 1172.025 A4).
 # +236 covers the action that `press` runs by its spoken name (LLP 1114.008).
-help_bytes = 51886
+# +186 covers the commands that read and act in the app `dev ios` opened (LLP 1172.025 A2a).
+help_bytes = 52072
 
 [[flag]]
 name = "json"
@@ -662,9 +663,9 @@ output = '''
 [[operation]]
 verb = "press"
 summary = "Press by test id."
-description = "Reports released and cancelled work. An action keeps focus."
+description = "Actions keep focus. macOS refuses --action."
 handler = "crate::ops::press"
-hosts = ["web", "ios", "android"]
+hosts = ["web", "ios", "android", "macos"]
 engine = true
 target = { name = "test-id", required = true, help = "The first match." }
 args = [{ name = "action", type = "string", required = false, help = "The name a screen reader speaks." }]
@@ -711,10 +712,10 @@ summary = "Set a field's text, as one turn."
 description = """
 Gives the field with the test id its whole new text, as typing it would."""
 handler = "exact_session::cli::type_text"
-hosts = ["web", "ios"]
+hosts = ["web", "ios", "macos"]
 engine = true
 target = { name = "test-id", required = true, help = "The field's test id." }
-args = [{ name = "text", type = "string", required = true, help = "The field's new text." }]
+args = [{ name = "text", type = "string", required = true, positional = true, help = "The field's new text." }]
 side_effects = []
 progress = "none"
 cancellation = "instant"
@@ -798,9 +799,9 @@ output = '''
 [[operation]]
 verb = "show"
 summary = "Read screen or node text."
-description = """Without a test id, read the screen. With one, read its subtree's texts and field values in tree order. Also print the selection when one has been made."""
+description = """Read text and field values in tree order across the screen or under a test id. Include any selection."""
 handler = "exact_session::cli::show"
-hosts = ["web", "ios"]
+hosts = ["web", "ios", "macos"]
 engine = true
 target = { name = "test-id", required = false, help = "The node's test id." }
 side_effects = []
@@ -879,7 +880,7 @@ description = """
 Each request the session holds, by ticket; one from app.ts has its call's. None
 is sent: `exact answer` replies to each. Then each app call, settled or not."""
 handler = "exact_session::cli::requests"
-hosts = ["web", "ios"]
+hosts = ["web", "ios", "macos"]
 engine = true
 side_effects = []
 progress = "none"
@@ -1178,9 +1179,9 @@ summary = "Inspect a node's source, styles and layout."
 description = """
 Show the declaring component, inlined calls (inner first), shared use site,
 style tokens, and the value and origin of text_color and row_gap.
-Without an id, use the held selection; iOS needs an id."""
+Use the held selection or give an id (required on iOS and macOS)."""
 handler = "exact_session::cli::inspect"
-hosts = ["web", "ios"]
+hosts = ["web", "ios", "macos"]
 engine = true
 target = { name = "test-id", required = false, help = "The node's test id." }
 flags = [{ name = "text-lines", help = "Add subtree boxes and line advances in CSS px (web)." }]
@@ -1659,12 +1660,13 @@ output = '''
 verb = "close"
 summary = "End the session, or close one of its hosts."
 description = """
-A named host restarts on next use. Omit it to close all hosts and remove the
+Shared apps stay open (i or m to reconnect). Other hosts restart on use.
+Omit the host to close all and remove the
 session socket and directory. Origin collections wait up to 10 s for writes.
 Each refused, unconfirmed or unanswered edit yields a finding. An unanswered
 edit may still have been saved."""
 handler = "exact_session::cli::close"
-hosts = ["web", "ios"]
+hosts = ["web", "ios", "macos"]
 engine = true
 target = { name = "device", required = false, help = "One device, such as ios#2." }
 side_effects = ["writes-files", "device"]
@@ -2327,17 +2329,20 @@ output = '''
 verb = "dev"
 summary = "Preview the app with live reload and platform shortcuts."
 description = """
-Reload on save. Keys open web (w), iOS (i), the Simulator picker (Shift+I)
-or macOS (m). Press r to rebuild, l for logs or q to quit. Web uses loopback.
-On Mac, w starts the server. Linux and Windows restart on valid edits with
-separate development data."""
+Save to reload. Keys: w web (loopback), i iOS, I pick Simulator, m Mac,
+r rebuild, l logs, q quit. Linux and Windows restart on valid edits with
+separate development data.
+For show, inspect, requests, press and type, name ios or macos (required
+when both are shared). Press a to toggle input for the last Apple app
+opened. iOS also supports scroll, back, style, lookup and wait."""
 handler = "crate::ops::dev::run"
 hosts = ["web", "ios", "macos", "linux", "windows"]
 without_host = "serves the app interactively"
 flags = [
-  { name = "pick", help = "Choose an iOS Simulator before launch." },
-  { name = "no-interactive", help = "Disable TTY single-key controls and interactive pickers." },
-  { name = "once", help = "Build for the selected host (default web) and exit without launching." },
+  { name = "pick", help = "Pick an iOS Simulator." },
+  { name = "no-interactive", help = "Disable keys and pickers." },
+  { name = "once", help = "Build without launching (default web)." },
+  { name = "agent-input", help = "Allow input on ios or macos." },
   { name = "lan", help = "Share the web preview on a trusted private IPv4 network." },
 ]
 args = [

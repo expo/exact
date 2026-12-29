@@ -48,7 +48,8 @@ fn own_with(body: &[u8], allow_index: bool) -> bool {
     true
 }
 
-pub(super) fn pure(op: Opcode, arg: u32) -> bool {
+/// Whether an instruction's answer is its operands' and constants' alone.
+pub fn pure(op: Opcode, arg: u32) -> bool {
     matches!(op, Opcode::Unit | Opcode::Return)
         || local_expression(op)
         || op == Opcode::Call && Stdlib::from_wire(arg as u8).is_some_and(calls::pure)

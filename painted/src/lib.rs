@@ -132,7 +132,7 @@ pub struct Drawing {
     pub decor: Option<Box<Decor>>,
     pub text: Option<String>,
     /// The lines of a text that the engine laid out itself, from the box's top left corner.
-    pub glyphs: Option<Box<ExglDocument>>,
+    pub glyphs: Option<Arc<ExglDocument>>,
     /// None leaves the font metric or colour to the platform, as the scene specifies.
     pub font: Option<Font>,
     /// Resolved heading style and semantic level; authored text style has already won.
@@ -193,7 +193,12 @@ pub struct Part<'a> {
     pub apart: &'a [u32],
     /// Nodes in order, each with its opacity. Only the scene of a native host says this itself.
     pub faded: &'a [(u32, f32)],
+    /// Decodes the lines of a node's text in place of the scene's own decoder. A caller that reads scene
+    /// after scene can keep them.
+    pub lines: Option<&'a Lines<'a>>,
 }
+
+pub type Lines<'a> = dyn Fn(u32, &str) -> Result<Arc<ExglDocument>, &'static str> + 'a;
 
 impl Part<'_> {
     /// The nodes around one, the nearest first, as far as the part goes.
@@ -259,16 +264,19 @@ struct Accum<'a> {
 
 impl Accum<'_> {
     #[cfg(exact_tier2_text)]
-    fn glyphs(&mut self, s: &Snapshot, node: u32) -> Option<Box<ExglDocument>> {
+    fn glyphs(&mut self, s: &Snapshot, node: u32) -> Option<Arc<ExglDocument>> {
         let (_, wire) = s.row::<exact_scene::GlyphLines>(node)?;
-        exact_scene::exgl::decode_base64(wire)
-            .map(Box::new)
+        let lines = match self.part.lines {
+            Some(lines) => lines(node, wire),
+            None => exact_scene::exgl::decode_base64(wire).map(Arc::new),
+        };
+        lines
             .map_err(|why| self.bad_glyphs.get_or_insert((node, why)))
             .ok()
     }
 
     #[cfg(not(exact_tier2_text))]
-    fn glyphs(&mut self, _: &Snapshot, _: u32) -> Option<Box<ExglDocument>> {
+    fn glyphs(&mut self, _: &Snapshot, _: u32) -> Option<Arc<ExglDocument>> {
         None
     }
 

@@ -330,6 +330,7 @@ pub fn plan_uses_drag_timelines(p: &Plan) -> bool {
 
 // A subject need not animate itself. Keep its source if any animation
 // can read the name, including from a sibling through timeline-scope.
+#[cfg(exact_view_timelines)]
 fn reads_view_timeline(plan: &Plan, name: &str) -> bool {
     use exact_core_plan::{binding_closed_values, node_bindings};
     plan.nodes.iter().any(|node| {
@@ -401,15 +402,18 @@ pub(super) fn timeline(
                 None => 0,
             })
         }
+        #[cfg(exact_view_timelines)]
         StyleId::ViewTimelineName => {
             Timeline::ViewName(match patch.rare.view_timeline_name.0.as_deref() {
                 Some(n) if reads_view_timeline(p, n) => key(n)?,
                 _ => 0,
             })
         }
+        #[cfg(exact_view_timelines)]
         StyleId::ViewTimelineAxis => {
             Timeline::ViewHorizontal(timeline::reads_x(patch.rare.view_timeline_axis))
         }
+        #[cfg(exact_view_timelines)]
         StyleId::ViewTimelineInset => {
             let (values, mask) = offsets(
                 patch
@@ -477,7 +481,7 @@ pub(super) fn parse_keyframe_anim(
     exact_core_plan::parse_keyframe_animation(plan, id == StyleId::ExitAnimation, value)
 }
 
-pub(crate) fn render_anim_list(list: &super::super::paint::AnimList) -> String {
+pub(crate) fn render_anim_list(list: &super::super::paint::AnimList, lists: bool) -> String {
     use super::super::paint::AnimEasing;
     use std::fmt::Write as _;
     let fmt_easing = |e: &AnimEasing| match e {
@@ -490,7 +494,7 @@ pub(crate) fn render_anim_list(list: &super::super::paint::AnimList) -> String {
     for e in list.entries() {
         let _ = write!(
             out,
-            "exact_core_plan::paint::AnimEntry {{ name: alloc::borrow::Cow::Borrowed({:?}), duration_ms: {}, delay_ms: {}, iterations: {}, infinite: {}, paused: {}, direction: {}, fill_mode: {}, easing: {}, stops: Box::new([",
+            "exact_core_plan::paint::AnimEntry {{ name: alloc::borrow::Cow::Borrowed({:?}), duration_ms: {}, delay_ms: {}, iterations: {}, infinite: {}, paused: {}, direction: {}, fill_mode: {}, easing: {}, ",
             &*e.name,
             e.duration_ms,
             e.delay_ms,
@@ -501,6 +505,22 @@ pub(crate) fn render_anim_list(list: &super::super::paint::AnimList) -> String {
             e.fill_mode,
             fmt_easing(&e.easing),
         );
+        #[cfg(any(not(exact_core_product), exact_box_transforms))]
+        if lists {
+            let _ = write!(
+                out,
+                "transform_stops: {}, transforms: Box::new([",
+                e.transform_stops
+            );
+            for (rest, samples) in &e.transforms {
+                let _ = write!(
+                    out,
+                    "(alloc::borrow::Cow::Borrowed({rest:?}), Box::new({samples:?})),"
+                );
+            }
+            out.push_str("]),");
+        }
+        out.push_str("stops: Box::new([");
         for s in e.stops.iter() {
             let stop_easing = match &s.easing {
                 None => "None".to_owned(),

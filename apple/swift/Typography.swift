@@ -16,7 +16,7 @@ func typographyBaseline(_ font: UIFont, _ height: CGFloat?) -> CGFloat {
   _: some NSAttributedString, _: @autoclosure () -> UIFont
 ) -> CGFloat? { nil }
 @inline(__always) func strutted<T: NSAttributedString>(
-  _ text: T, _: @autoclosure () -> UIFont
+  _ text: T, _: @autoclosure () -> UIFont, _: UInt32, editorWidth: Float? = nil
 ) -> T { text }
 @inline(__always) func normalLines(
   _: some UILabel, _: UILabel, _: CGFloat
@@ -24,6 +24,8 @@ func typographyBaseline(_ font: UIFont, _ height: CGFloat?) -> CGFloat {
 @inline(__always) func placesNormalLines(
   _: some UITextView, _: UIFont, _: [NSAttributedString.Key: Any]
 ) -> Bool { false }
+
+@inline(__always) func editorFallback<T>(_: T, _: @autoclosure () -> Bool) {}
 
 // An app that puts room between its lines links the concrete overloads.
 @inline(__always) func lineRoom<T>(_: T) -> CGFloat { 0 }
@@ -404,7 +406,7 @@ extension SessionView {
     if var paragraph = styled(height) {
       if height == nil {
         let line = normalLineHeight(paragraph, platformFont(id))
-        paragraph = line.flatMap { styled($0) } ?? strutted(paragraph, platformFont(id))
+        paragraph = line.flatMap { styled($0) } ?? strutted(paragraph, platformFont(id), white)
       }
       paragraph = spaceLines(paragraph, gap)
       typo?.wrapHints = prewrap && needsPrewrapHints(paragraph.string)
@@ -424,7 +426,7 @@ extension SessionView {
       spacing: Double(spacing).bitPattern, packed: packed)
     let next = (ObjectIdentifier(cache), key, white)
     if let (key, old) = cached?.applied, key == next, old.utf8.elementsEqual(text.utf8),
-      keepsLanguage(self, id, label)
+      keepsLineInk(self, id, label), keepsLanguage(self, id, label)
     {
       return
     }
@@ -455,9 +457,10 @@ extension SessionView {
       if cache.attrs.count == 128 { cache.attrs.removeAll(keepingCapacity: true) }
       cache.attrs[key] = attributes
     }
+    markLineInk(&attributes, self, id)
     markLanguage(&attributes, self, id)
     var content = NSAttributedString(string: text, attributes: attributes)
-    if line == nil { content = strutted(content, label.font) }
+    if line == nil { content = strutted(content, label.font, white) }
     label.attributedText = spaceLines(paragraphText(content, white), gap)
   }
   func resetRecycledTypography(_ view: UIView) {
@@ -550,3 +553,6 @@ func typographyFont(_ base: UIFont, _ slant: UInt32, _ numeric: UInt32) -> UIFon
 }
 
 private func presentNumber(_: some UIView, _: UInt32) {}
+
+@inline(__always) private func markLineInk<T, U>(_: inout T, _: U, _: UInt32) {}
+@inline(__always) private func keepsLineInk<T>(_: T, _: UInt32, _: UILabel) -> Bool { true }

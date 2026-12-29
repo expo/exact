@@ -5,6 +5,10 @@ simulator, or `exact dev ios --sim <udid|name>`). Single-key controls in the ter
 launch or relaunch iOS (`i`), pick a simulator (`Shift+I`), toggle iOS logs (`l`), and
 trigger rebuilds (`r`). For a non-interactive check, pass `--once`.
 
+While it runs, `exact show ios`, `inspect`, `style`, `requests`, `lookup` and `wait` read
+the app the person has open. `press`, `type`, `scroll` and `back` are refused until the
+person presses `a` in that terminal or starts it with `--agent-input`.
+
 **Deterministic iOS sessions:** `exact` drives an app session directly on `ios` (as well
 as hostlessly or on `web`) through the resident session verbs (`exact help`):
 
