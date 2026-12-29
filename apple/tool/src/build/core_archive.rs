@@ -282,6 +282,7 @@ fn rustflags(plan: &CoreArchivePlan, linked: bool) -> Vec<&'static str> {
                 "exact_audio_reports",
             ),
             (plan.playback.video_policy, "exact_video_policy"),
+            (plan.playback.poster, "exact_video_poster"),
             (plan.playback.picture, "exact_video_picture"),
             (
                 plan.playback.part || plan.playback.audio_part,

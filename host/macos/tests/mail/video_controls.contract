@@ -65,7 +65,7 @@ component App:
         width=160, height=90, testId="plain"
       )
       video(
-        src="assets/clip.mp4", paused=(!playing), muted=quiet, loop=looping, controls=shown,
+        src="assets/clip.mp4", poster="assets/cover.png", paused=(!playing), muted=quiet, loop=looping, controls=shown,
         volume=loud, playbackRate=speed, currentTime=at,
         object-fit="cover",
         width=160, height=90, testId="bound"

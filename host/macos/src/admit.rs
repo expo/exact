@@ -561,6 +561,12 @@ pub(super) fn plan_refusals(
         ));
     }
     if is_origin {
+        if exact_core_plan::native_tables::video_poster(plan) {
+            out.push(keyed(
+                "video.poster",
+                "Remove `poster` from the video or build a standalone Mac app.",
+            ));
+        }
         for (_, key) in exact_core_plan::native_tables::video_parts(plan) {
             out.push(keyed(
                 key,

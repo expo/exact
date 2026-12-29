@@ -817,7 +817,10 @@ struct MacVideoSeek {{
 "#, ready, report, r#"  vid.configure(
     source: src, flags: row?.flags ?? 1, fit: row?.fit ?? 0, label: snapshot.name(id), paint: paint,
     volume: row?.volume ?? 1, rate: row?.rate ?? 1, position: row?.position ?? -1)
-  if enabledChanged || previous !== vid.controls {
+"#, optional(selected.video_poster, r#"  let poster: ExactSceneImageSource? = snapshot.row(id, .imagesource)
+  vid.showPoster(poster == nil ? "" : snapshot.sideText(id, .imagesource), kind: poster?.kind ?? 0,
+    fit: row?.fit ?? 0, loader: macWindowImages(host).loader)
+"#), r#"  if enabledChanged || previous !== vid.controls {
     host.keyViewLoopDirty = true
     if focused { host.restoreRootResponder() }
   }

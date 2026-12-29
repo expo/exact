@@ -164,9 +164,27 @@ extension ExactMacAppDelegate {
     guard let player = bound.player, transport(bound) == nil, hit(bound) == nil,
       still(bound) != nil
     else { fatalError("a bound video starts with a transport or draws no still") }
+    let heldItem = player.currentItem!
+    player.removeAllItems()
+    func cover() -> SceneImageView? {
+      bound.subviews.compactMap { $0 as? SceneImageView }.first
+    }
+    until("paused poster covers the first frame") {
+      guard let image = cover(), image.currentImage != nil else { return false }
+      return image.photoSize.width > bound.bounds.width
+        && image.photoSize.height == bound.bounds.height
+        && bound.playerLayer.isHidden
+    }
+    player.insert(heldItem, after: nil)
+    until("the paused film stays behind its poster") {
+      bound.playerLayer.isReadyForDisplay && cover()?.currentImage != nil
+    }
     // Play far enough that a playhead reset to zero cannot pass for the held one.
     press("play")
     until("playing") { player.rate > 0 && player.currentTime().seconds > 0.2 }
+    until("film replaces the poster") {
+      bound.playerLayer.isReadyForDisplay && !bound.playerLayer.isHidden && cover() == nil
+    }
     press("play")
     until("paused") { player.rate == 0 }
     let held = player.currentTime().seconds
