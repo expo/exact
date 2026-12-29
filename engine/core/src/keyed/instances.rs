@@ -598,23 +598,42 @@ fn drop_under<T: Clone>(
     let mut inline: [Option<Rc<str>>; 4] = [None, None, None, None];
     let mut inline_len = 0usize;
     let mut overflow = Vec::new();
-    map.for_each_from(prefix, |k, _| {
-        if !k.starts_with(prefix) {
-            return core::ops::ControlFlow::Break(());
-        }
-        let sep = k.len() == prefix.len()
-            || k.as_bytes()[prefix.len()] == b'/'
-            || (root && k.as_bytes()[prefix.len()] == b':');
-        if sep && !stays.contains_key(&**k) {
-            if inline_len < inline.len() {
-                inline[inline_len] = Some(k.clone());
-                inline_len += 1;
-            } else {
-                overflow.push(k.clone());
+    let mut collect = |from: &str| {
+        use core::ops::ControlFlow::{Break, Continue};
+        let mut seek = false;
+        map.for_each_from(from, |k, _| {
+            let Some(tail) = k.strip_prefix(prefix) else {
+                return Break(());
+            };
+            match tail.as_bytes().first() {
+                None | Some(b'/') => {}
+                Some(b':') if root => {}
+                Some(&c) if c > b'/' => {
+                    seek = root && c < b':';
+                    return Break(());
+                }
+                _ => return Continue(()),
             }
-        }
-        core::ops::ControlFlow::Continue(())
-    });
+            if !stays.contains_key(&**k) {
+                if inline_len < inline.len() {
+                    inline[inline_len] = Some(k.clone());
+                    inline_len += 1;
+                } else {
+                    overflow.push(k.clone());
+                }
+            }
+            Continue(())
+        });
+        seek
+    };
+    // /1 and /1/... sort before /10. A static site also owns the keyed
+    // arms at /1:, which sort after every longer decimal position.
+    if collect(prefix) {
+        let mut arm = String::with_capacity(prefix.len() + 1);
+        arm.push_str(prefix);
+        arm.push(':');
+        collect(&arm);
+    }
     for k in inline.into_iter().flatten().chain(overflow) {
         map.remove(&*k);
     }
