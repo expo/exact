@@ -47,12 +47,9 @@ extern "C" {
     pub fn kotlin_best_in_jvm(table: *const abi::View, calls: i32) -> f64;
 
     pub fn kotlin_shim_open_global_refs() -> i64;
-    pub fn kotlin_shim_release_direct_cache();
     pub fn kotlin_careless_take_read_at_close() -> i32;
     pub fn kotlin_careless_reset_bg_status();
     pub fn kotlin_careless_load_bg_status() -> i32;
-    pub fn kotlin_waiting_reset_resumes();
-    pub fn kotlin_waiting_load_resumes() -> u32;
     pub fn kotlin_value_roundtrip(
         input: *const u8,
         input_length: usize,
@@ -61,4 +58,8 @@ extern "C" {
     ) -> isize;
     pub fn kotlin_value_encode_sample(out: *mut u8, out_capacity: usize) -> isize;
     pub fn kotlin_recover_faults(warmup_iterations: i32) -> i32;
+    pub fn kotlin_test_check_jni_bridge_private() -> i32;
+    pub fn kotlin_test_get_java_vm() -> *mut std::ffi::c_void;
+    pub fn kotlin_test_make_counting_loader() -> *mut std::ffi::c_void;
+    pub fn kotlin_test_counting_loader_hits() -> i32;
 }

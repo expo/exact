@@ -7,6 +7,7 @@
 #include "exact_library.h"
 
 #include <dlfcn.h>
+#include <errno.h>
 #include <jni.h>
 #include <math.h>
 #include <pthread.h>
@@ -377,8 +378,14 @@ static bool mini_run_calls(
     c->answered = 0;
     c->pending = true;
     pthread_cond_signal(&c->cv_worker);
+    struct timespec deadline;
+    clock_gettime(CLOCK_REALTIME, &deadline);
+    deadline.tv_sec += 60;
     while (!c->failed && c->answered < n) {
-        pthread_cond_wait(&c->cv_caller, &c->mu);
+        if (pthread_cond_timedwait(&c->cv_caller, &c->mu, &deadline) == ETIMEDOUT) {
+            c->failed = true;
+            break;
+        }
     }
     c->pending = false;
     bool ok = !c->failed;

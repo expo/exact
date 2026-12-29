@@ -198,6 +198,7 @@ internal final class Runtime: @unchecked Sendable {
   let executor: LibraryExecutor
 
   var turn: UInt64 = 0
+  var lastTurnJobCount = 0
   var reopenRequested = false
   var turnFailed = false
 
@@ -471,7 +472,8 @@ internal final class OpenSession {
       }
     }
 
-    runtime.executor.drain(maxWaves: maxWavesPerTurn, shouldStop: { runtime.turnFailed })
+    let ran = runtime.executor.drain(maxWaves: maxWavesPerTurn, shouldStop: { runtime.turnFailed })
+    runtime.lastTurnJobCount = ran
     runtime.reapFinishedThreads()
 
     if runtime.turnFailed {

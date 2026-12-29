@@ -72,6 +72,12 @@ public func waker() throws -> Waker {
   return Waker(host: runtime.shared.host)
 }
 
+/// Number of executor jobs run during the previous turn of this opening (tests only).
+@_spi(ExactTesting)
+public func lastTurnJobCount() -> Int {
+  currentRuntimeOnTurnThread()?.lastTurnJobCount ?? -1
+}
+
 /// One entry in a library's `exports` list.
 public struct Export: Sendable {
   public let isFunction: Bool

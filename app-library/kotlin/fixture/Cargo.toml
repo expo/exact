@@ -27,6 +27,10 @@ path = "tests/jvm_then_ibex.rs"
 name = "android_bundle"
 path = "tests/android_bundle.rs"
 
+[[test]]
+name = "jni_shim"
+path = "tests/jni_shim.rs"
+
 [dependencies]
 exact-library-abi = { path = "../../abi" }
 

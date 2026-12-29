@@ -40,9 +40,21 @@ static void JNICALL jni_native_wake(
 }
 
 static void take_platform(const exact_platform *platform) {
-    if (platform == NULL || platform->java_vm == NULL) return;
-    atomic_store_explicit(&g_class_loader, (jobject)platform->class_loader, memory_order_release);
-    atomic_store_explicit(&g_loaded_vm, (JavaVM *)platform->java_vm, memory_order_release);
+    if (platform == NULL) return;
+    if (platform->class_loader != NULL) {
+        jobject expected = NULL;
+        atomic_compare_exchange_strong_explicit(
+            &g_class_loader, &expected, (jobject)platform->class_loader,
+            memory_order_release, memory_order_relaxed
+        );
+    }
+    if (platform->java_vm != NULL) {
+        JavaVM *expected = NULL;
+        atomic_compare_exchange_strong_explicit(
+            &g_loaded_vm, &expected, (JavaVM *)platform->java_vm,
+            memory_order_release, memory_order_relaxed
+        );
+    }
 }
 
 static JavaVM *get_java_vm(void) {
@@ -95,20 +107,33 @@ static bool clear_if_exception(JNIEnv *env) {
     return false;
 }
 
+static jmethodID get_method_id(JNIEnv *env, jclass cls, const char *name, const char *sig) {
+    if (cls == NULL) return NULL;
+    jmethodID mid = (*env)->GetMethodID(env, cls, name, sig);
+    return clear_if_exception(env) ? NULL : mid;
+}
+
+static jmethodID get_static_method_id(JNIEnv *env, jclass cls, const char *name, const char *sig) {
+    if (cls == NULL) return NULL;
+    jmethodID mid = (*env)->GetStaticMethodID(env, cls, name, sig);
+    return clear_if_exception(env) ? NULL : mid;
+}
+
 /* On a thread without a Java frame, Android's `FindClass` sees only the system's classes, so the
  * app's own loader finds the app's. */
 static jclass find_app_class(JNIEnv *env, const char *slash_name, const char *dot_name) {
     jobject loader = atomic_load_explicit(&g_class_loader, memory_order_acquire);
     if (loader == NULL) {
         jclass cls = (*env)->FindClass(env, slash_name);
-        clear_if_exception(env);
+        if (clear_if_exception(env)) return NULL;
         return cls;
     }
     jclass loader_cls = (*env)->GetObjectClass(env, loader);
-    jmethodID load = (*env)->GetMethodID(
+    if (clear_if_exception(env) || loader_cls == NULL) return NULL;
+    jmethodID load = get_method_id(
         env, loader_cls, "loadClass", "(Ljava/lang/String;)Ljava/lang/Class;"
     );
-    if (clear_if_exception(env) || load == NULL) return NULL;
+    if (load == NULL) return NULL;
     jstring name = (*env)->NewStringUTF(env, dot_name);
     if (clear_if_exception(env) || name == NULL) return NULL;
     jobject loaded = (*env)->CallObjectMethod(env, loader, load, name);
@@ -166,10 +191,10 @@ static void *kotlin_open_class(const exact_host *host, const char *app_class_dot
     jclass bridge_cls = find_app_class(env, "exact/app/JniBridge", "exact.app.JniBridge");
     if (bridge_cls == NULL || !ensure_bridge_natives(env, bridge_cls)) goto done;
 
-    jmethodID open_mid = (*env)->GetStaticMethodID(
+    jmethodID open_mid = get_static_method_id(
         env, bridge_cls, "open", "(Ljava/lang/String;JJJ)Lexact/app/JniSession;"
     );
-    if (clear_if_exception(env) || open_mid == NULL) goto done;
+    if (open_mid == NULL) goto done;
 
     jstring cls_name = (*env)->NewStringUTF(env, app_class_dot_name);
     if (clear_if_exception(env) || cls_name == NULL) goto done;
@@ -188,15 +213,17 @@ static void *kotlin_open_class(const exact_host *host, const char *app_class_dot
     jclass session_cls = (*env)->GetObjectClass(env, session);
     if (clear_if_exception(env) || session_cls == NULL) goto done;
 
-    jmethodID turn_mid = (*env)->GetMethodID(
+    jmethodID turn_mid = get_method_id(
         env,
         session_cls,
         "turn",
         "(Ljava/nio/ByteBuffer;[J[Ljava/nio/ByteBuffer;)Ljava/nio/ByteBuffer;"
     );
-    jmethodID release_mid = (*env)->GetMethodID(env, session_cls, "release", "()V");
-    jmethodID close_mid = (*env)->GetMethodID(env, session_cls, "close", "()V");
-    if (clear_if_exception(env) || !turn_mid || !release_mid || !close_mid) goto done;
+    if (turn_mid == NULL) goto done;
+    jmethodID release_mid = get_method_id(env, session_cls, "release", "()V");
+    if (release_mid == NULL) goto done;
+    jmethodID close_mid = get_method_id(env, session_cls, "close", "()V");
+    if (close_mid == NULL) goto done;
 
     jobject session_ref = (*env)->NewGlobalRef(env, session);
     if (clear_if_exception(env) || session_ref == NULL) goto done;
@@ -365,20 +392,17 @@ static void kotlin_close(void *open) {
     kotlin_app_t *app = (kotlin_app_t *)open;
     if (app == NULL) return;
 
-    void *raw = NULL;
-    if ((*app->vm)->GetEnv(app->vm, &raw, JNI_VERSION_1_6) == JNI_OK) {
-        JNIEnv *env = (JNIEnv *)raw;
-        if ((*env)->PushLocalFrame(env, 16) == 0) {
-            (*env)->CallVoidMethod(env, app->session_ref, app->close_mid);
-            clear_if_exception(env);
-            (*env)->PopLocalFrame(env, NULL);
-        } else {
-            clear_if_exception(env);
-        }
+    JNIEnv *env = NULL;
+    bool temp_attached = false;
+    if (get_or_attach_env(app->vm, &env, false, &temp_attached)) {
+        /* Invoke close() directly without gating on PushLocalFrame: close() takes no arguments
+         * and returns void, and must always run so kept tables are never freed prematurely. */
+        (*env)->CallVoidMethod(env, app->session_ref, app->close_mid);
+        clear_if_exception(env);
         (*env)->DeleteGlobalRef(env, app->session_ref);
         atomic_fetch_sub_explicit(&g_open_global_refs, 1, memory_order_relaxed);
     }
-    if (app->attached) {
+    if (app->attached || temp_attached) {
         (*app->vm)->DetachCurrentThread(app->vm);
     }
     free(app->out_views);
@@ -402,26 +426,34 @@ typedef struct {
 } direct_tls_t;
 
 static pthread_mutex_t g_direct_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_once_t g_direct_key_once = PTHREAD_ONCE_INIT;
 static pthread_key_t g_direct_key;
 static bool g_direct_key_ready = false;
-static jclass g_notes_best_cls = NULL;
+static _Atomic(jclass) g_notes_best_cls = NULL;
 static jmethodID g_mid_best_direct = NULL;
 static jmethodID g_mid_best_reused = NULL;
 static jmethodID g_mid_best_noop = NULL;
 static jmethodID g_mid_best_in_jvm = NULL;
-static jclass g_notes_unsafe_cls = NULL;
+static _Atomic(jclass) g_notes_unsafe_cls = NULL;
 static jmethodID g_mid_best_primitive = NULL;
 
 static void destroy_direct_tls(void *raw) {
     direct_tls_t *tls = (direct_tls_t *)raw;
     if (tls == NULL) return;
-    void *env_raw = NULL;
-    if ((*tls->vm)->GetEnv(tls->vm, &env_raw, JNI_VERSION_1_6) == JNI_OK) {
-        JNIEnv *env = (JNIEnv *)env_raw;
-        if (tls->out_bb != NULL) (*env)->DeleteGlobalRef(env, tls->out_bb);
-        if (tls->in_bb != NULL) (*env)->DeleteGlobalRef(env, tls->in_bb);
+    JNIEnv *env = NULL;
+    bool temp_attached = false;
+    if ((tls->out_bb != NULL || tls->in_bb != NULL) &&
+        get_or_attach_env(tls->vm, &env, true, &temp_attached)) {
+        if (tls->out_bb != NULL) {
+            (*env)->DeleteGlobalRef(env, tls->out_bb);
+            atomic_fetch_sub_explicit(&g_open_global_refs, 1, memory_order_relaxed);
+        }
+        if (tls->in_bb != NULL) {
+            (*env)->DeleteGlobalRef(env, tls->in_bb);
+            atomic_fetch_sub_explicit(&g_open_global_refs, 1, memory_order_relaxed);
+        }
     }
-    if (tls->attached) {
+    if (tls->attached || temp_attached) {
         (*tls->vm)->DetachCurrentThread(tls->vm);
     }
     free(tls->in_ptr);
@@ -429,19 +461,16 @@ static void destroy_direct_tls(void *raw) {
     free(tls);
 }
 
-static bool ensure_direct_ready(JNIEnv **env_out, direct_tls_t **tls_out) {
+static void init_direct_key(void) {
+    g_direct_key_ready = (pthread_key_create(&g_direct_key, destroy_direct_tls) == 0);
+}
+
+static bool ensure_direct_ready(JNIEnv **env_out, direct_tls_t **tls_out, jclass *cls_out) {
     JavaVM *vm = get_java_vm();
     if (vm == NULL) return false;
 
-    pthread_mutex_lock(&g_direct_lock);
-    if (!g_direct_key_ready) {
-        if (pthread_key_create(&g_direct_key, destroy_direct_tls) != 0) {
-            pthread_mutex_unlock(&g_direct_lock);
-            return false;
-        }
-        g_direct_key_ready = true;
-    }
-    pthread_mutex_unlock(&g_direct_lock);
+    pthread_once(&g_direct_key_once, init_direct_key);
+    if (!g_direct_key_ready) return false;
 
     direct_tls_t *tls = (direct_tls_t *)pthread_getspecific(g_direct_key);
     JNIEnv *env = NULL;
@@ -472,40 +501,46 @@ static bool ensure_direct_ready(JNIEnv **env_out, direct_tls_t **tls_out) {
             destroy_direct_tls(tls);
             return false;
         }
+        atomic_fetch_add_explicit(&g_open_global_refs, 1, memory_order_relaxed);
         pthread_setspecific(g_direct_key, tls);
     } else {
-        void *env_raw = NULL;
-        if ((*vm)->GetEnv(vm, &env_raw, JNI_VERSION_1_6) != JNI_OK) return false;
-        env = (JNIEnv *)env_raw;
+        bool attached = false;
+        if (!get_or_attach_env(vm, &env, true, &attached)) return false;
+        if (attached) tls->attached = true;
     }
 
-    if (g_notes_best_cls == NULL) {
+    jclass best_cls = atomic_load_explicit(&g_notes_best_cls, memory_order_acquire);
+    if (best_cls == NULL) {
         pthread_mutex_lock(&g_direct_lock);
-        if (g_notes_best_cls == NULL) {
+        best_cls = atomic_load_explicit(&g_notes_best_cls, memory_order_relaxed);
+        if (best_cls == NULL) {
             if ((*env)->PushLocalFrame(env, 16) == 0) {
                 jclass cls = find_app_class(
                     env, "exact/notes/NotesBest", "exact.notes.NotesBest"
                 );
-                if (cls != NULL) {
-                    jmethodID m_direct = (*env)->GetStaticMethodID(
-                        env, cls, "bestDirect", "(Ljava/nio/ByteBuffer;Ljava/nio/ByteBuffer;)I"
-                    );
-                    jmethodID m_reused = (*env)->GetStaticMethodID(
-                        env, cls, "bestReused", "(Ljava/nio/ByteBuffer;ILjava/nio/ByteBuffer;)I"
-                    );
-                    jmethodID m_noop = (*env)->GetStaticMethodID(env, cls, "bestNoop", "(JI)D");
-                    jmethodID m_in_jvm = (*env)->GetStaticMethodID(
-                        env, cls, "bestInJvm", "(Ljava/nio/ByteBuffer;I)D"
-                    );
-                    if (!clear_if_exception(env) && m_direct && m_reused && m_noop && m_in_jvm) {
-                        jclass global_cls = (jclass)(*env)->NewGlobalRef(env, cls);
-                        if (!clear_if_exception(env) && global_cls != NULL) {
-                            g_mid_best_direct = m_direct;
-                            g_mid_best_reused = m_reused;
-                            g_mid_best_noop = m_noop;
-                            g_mid_best_in_jvm = m_in_jvm;
-                            g_notes_best_cls = global_cls;
-                        }
+                jmethodID m_direct = get_static_method_id(
+                    env, cls, "bestDirect", "(Ljava/nio/ByteBuffer;Ljava/nio/ByteBuffer;)I"
+                );
+                jmethodID m_reused = m_direct
+                    ? get_static_method_id(
+                          env, cls, "bestReused", "(Ljava/nio/ByteBuffer;ILjava/nio/ByteBuffer;)I"
+                      )
+                    : NULL;
+                jmethodID m_noop = m_reused
+                    ? get_static_method_id(env, cls, "bestNoop", "(JI)D")
+                    : NULL;
+                jmethodID m_in_jvm = m_noop
+                    ? get_static_method_id(env, cls, "bestInJvm", "(Ljava/nio/ByteBuffer;I)D")
+                    : NULL;
+                if (m_in_jvm != NULL) {
+                    jclass global_cls = (jclass)(*env)->NewGlobalRef(env, cls);
+                    if (!clear_if_exception(env) && global_cls != NULL) {
+                        g_mid_best_direct = m_direct;
+                        g_mid_best_reused = m_reused;
+                        g_mid_best_noop = m_noop;
+                        g_mid_best_in_jvm = m_in_jvm;
+                        atomic_store_explicit(&g_notes_best_cls, global_cls, memory_order_release);
+                        best_cls = global_cls;
                     }
                 }
                 (*env)->PopLocalFrame(env, NULL);
@@ -516,9 +551,10 @@ static bool ensure_direct_ready(JNIEnv **env_out, direct_tls_t **tls_out) {
         pthread_mutex_unlock(&g_direct_lock);
     }
 
-    if (g_notes_best_cls == NULL) return false;
+    if (best_cls == NULL) return false;
     *env_out = env;
     *tls_out = tls;
+    *cls_out = best_cls;
     return true;
 }
 
@@ -526,7 +562,8 @@ int32_t kotlin_best_direct(const exact_view *table, exact_kotlin_best *out) {
     if (table == NULL || out == NULL) return 1;
     JNIEnv *env = NULL;
     direct_tls_t *tls = NULL;
-    if (!ensure_direct_ready(&env, &tls)) return 1;
+    jclass best_cls = NULL;
+    if (!ensure_direct_ready(&env, &tls, &best_cls)) return 1;
 
     jobject in_bb = NULL;
     if (table->bytes.length > 0 && table->bytes.data != NULL) {
@@ -536,7 +573,7 @@ int32_t kotlin_best_direct(const exact_view *table, exact_kotlin_best *out) {
         if (clear_if_exception(env) || in_bb == NULL) return 1;
     }
     jint rc = (*env)->CallStaticIntMethod(
-        env, g_notes_best_cls, g_mid_best_direct, in_bb, tls->out_bb
+        env, best_cls, g_mid_best_direct, in_bb, tls->out_bb
     );
     if (in_bb != NULL) (*env)->DeleteLocalRef(env, in_bb);
     if (clear_if_exception(env) || rc != 0) return 1;
@@ -549,7 +586,8 @@ int32_t kotlin_best_reused(const exact_view *table, exact_kotlin_best *out) {
     if (table == NULL || out == NULL) return 1;
     JNIEnv *env = NULL;
     direct_tls_t *tls = NULL;
-    if (!ensure_direct_ready(&env, &tls)) return 1;
+    jclass best_cls = NULL;
+    if (!ensure_direct_ready(&env, &tls, &best_cls)) return 1;
 
     size_t len = table->bytes.length;
     if (len > tls->in_cap) {
@@ -567,7 +605,11 @@ int32_t kotlin_best_reused(const exact_view *table, exact_kotlin_best *out) {
             free(new_ptr);
             return 1;
         }
-        if (tls->in_bb != NULL) (*env)->DeleteGlobalRef(env, tls->in_bb);
+        atomic_fetch_add_explicit(&g_open_global_refs, 1, memory_order_relaxed);
+        if (tls->in_bb != NULL) {
+            (*env)->DeleteGlobalRef(env, tls->in_bb);
+            atomic_fetch_sub_explicit(&g_open_global_refs, 1, memory_order_relaxed);
+        }
         free(tls->in_ptr);
         tls->in_bb = global_in;
         tls->in_ptr = new_ptr;
@@ -578,7 +620,7 @@ int32_t kotlin_best_reused(const exact_view *table, exact_kotlin_best *out) {
     }
 
     jint rc = (*env)->CallStaticIntMethod(
-        env, g_notes_best_cls, g_mid_best_reused, tls->in_bb, (jint)len, tls->out_bb
+        env, best_cls, g_mid_best_reused, tls->in_bb, (jint)len, tls->out_bb
     );
     if (clear_if_exception(env) || rc != 0) return 1;
 
@@ -590,33 +632,41 @@ int32_t kotlin_best_primitive(const exact_view *table, exact_kotlin_best *out) {
     if (table == NULL || out == NULL) return 1;
     JNIEnv *env = NULL;
     direct_tls_t *tls = NULL;
-    if (!ensure_direct_ready(&env, &tls)) return 1;
+    jclass best_cls = NULL;
+    if (!ensure_direct_ready(&env, &tls, &best_cls)) return 1;
 
-    if (g_notes_unsafe_cls == NULL) {
+    jclass unsafe_cls = atomic_load_explicit(&g_notes_unsafe_cls, memory_order_acquire);
+    if (unsafe_cls == NULL) {
         pthread_mutex_lock(&g_direct_lock);
-        if (g_notes_unsafe_cls == NULL && (*env)->PushLocalFrame(env, 8) == 0) {
-            jclass cls = find_app_class(
-                env, "exact/notes/NotesUnsafeBest", "exact.notes.NotesUnsafeBest"
-            );
-            if (cls != NULL) {
-                jmethodID mid = (*env)->GetStaticMethodID(env, cls, "bestPrimitive", "(JIJ)I");
-                if (!clear_if_exception(env) && mid != NULL) {
+        unsafe_cls = atomic_load_explicit(&g_notes_unsafe_cls, memory_order_relaxed);
+        if (unsafe_cls == NULL) {
+            if ((*env)->PushLocalFrame(env, 8) == 0) {
+                jclass cls = find_app_class(
+                    env, "exact/notes/NotesUnsafeBest", "exact.notes.NotesUnsafeBest"
+                );
+                jmethodID mid = get_static_method_id(env, cls, "bestPrimitive", "(JIJ)I");
+                if (mid != NULL) {
                     jclass global_cls = (jclass)(*env)->NewGlobalRef(env, cls);
                     if (!clear_if_exception(env) && global_cls != NULL) {
                         g_mid_best_primitive = mid;
-                        g_notes_unsafe_cls = global_cls;
+                        atomic_store_explicit(
+                            &g_notes_unsafe_cls, global_cls, memory_order_release
+                        );
+                        unsafe_cls = global_cls;
                     }
                 }
+                (*env)->PopLocalFrame(env, NULL);
+            } else {
+                clear_if_exception(env);
             }
-            (*env)->PopLocalFrame(env, NULL);
         }
         pthread_mutex_unlock(&g_direct_lock);
     }
-    if (g_notes_unsafe_cls == NULL) return 1;
+    if (unsafe_cls == NULL) return 1;
 
     jint rc = (*env)->CallStaticIntMethod(
         env,
-        g_notes_unsafe_cls,
+        unsafe_cls,
         g_mid_best_primitive,
         (jlong)(uintptr_t)table->bytes.data,
         (jint)table->bytes.length,
@@ -629,9 +679,10 @@ int32_t kotlin_best_primitive(const exact_view *table, exact_kotlin_best *out) {
 double kotlin_best_noop(uint64_t a, int32_t b) {
     JNIEnv *env = NULL;
     direct_tls_t *tls = NULL;
-    if (!ensure_direct_ready(&env, &tls)) return -1.0;
+    jclass best_cls = NULL;
+    if (!ensure_direct_ready(&env, &tls, &best_cls)) return -1.0;
     jdouble v = (*env)->CallStaticDoubleMethod(
-        env, g_notes_best_cls, g_mid_best_noop, (jlong)a, (jint)b
+        env, best_cls, g_mid_best_noop, (jlong)a, (jint)b
     );
     if (clear_if_exception(env)) return -1.0;
     return (double)v;
@@ -641,41 +692,18 @@ double kotlin_best_in_jvm(const exact_view *table, int32_t calls) {
     if (table == NULL) return -1.0;
     JNIEnv *env = NULL;
     direct_tls_t *tls = NULL;
-    if (!ensure_direct_ready(&env, &tls)) return -1.0;
+    jclass best_cls = NULL;
+    if (!ensure_direct_ready(&env, &tls, &best_cls)) return -1.0;
     jobject in_bb = (*env)->NewDirectByteBuffer(
         env, (void *)table->bytes.data, (jlong)table->bytes.length
     );
     if (clear_if_exception(env) || in_bb == NULL) return -1.0;
     jdouble v = (*env)->CallStaticDoubleMethod(
-        env, g_notes_best_cls, g_mid_best_in_jvm, in_bb, (jint)calls
+        env, best_cls, g_mid_best_in_jvm, in_bb, (jint)calls
     );
     (*env)->DeleteLocalRef(env, in_bb);
     if (clear_if_exception(env)) return -1.0;
     return (double)v;
-}
-
-void kotlin_shim_release_direct_cache(void) {
-    JavaVM *vm = get_java_vm();
-    if (vm == NULL) return;
-    void *raw = NULL;
-    if ((*vm)->GetEnv(vm, &raw, JNI_VERSION_1_6) != JNI_OK) return;
-    JNIEnv *env = (JNIEnv *)raw;
-    pthread_mutex_lock(&g_direct_lock);
-    if (g_notes_best_cls != NULL) {
-        (*env)->DeleteGlobalRef(env, g_notes_best_cls);
-        g_notes_best_cls = NULL;
-        g_mid_best_direct = NULL;
-        g_mid_best_reused = NULL;
-        g_mid_best_primitive = NULL;
-        g_mid_best_noop = NULL;
-        g_mid_best_in_jvm = NULL;
-    }
-    if (g_notes_unsafe_cls != NULL) {
-        (*env)->DeleteGlobalRef(env, g_notes_unsafe_cls);
-        g_notes_unsafe_cls = NULL;
-        g_mid_best_primitive = NULL;
-    }
-    pthread_mutex_unlock(&g_direct_lock);
 }
 
 /* ---------------- Library tables ---------------- */
@@ -866,48 +894,6 @@ int32_t kotlin_careless_load_bg_status(void) {
     return res;
 }
 
-void kotlin_waiting_reset_resumes(void) {
-    JNIEnv *env = NULL;
-    bool attached = false;
-    if (!call_probe_env(&env, &attached)) return;
-    if ((*env)->PushLocalFrame(env, 16) == 0) {
-        jclass cls = find_app_class(env, "exact/notes/TestProbes", "exact.notes.TestProbes");
-        if (cls != NULL) {
-            jmethodID mid = (*env)->GetStaticMethodID(env, cls, "resetResumes", "()V");
-            if (!clear_if_exception(env) && mid != NULL) {
-                (*env)->CallStaticVoidMethod(env, cls, mid);
-                clear_if_exception(env);
-            }
-        }
-        (*env)->PopLocalFrame(env, NULL);
-    } else {
-        clear_if_exception(env);
-    }
-    end_probe_env(attached);
-}
-
-uint32_t kotlin_waiting_load_resumes(void) {
-    JNIEnv *env = NULL;
-    bool attached = false;
-    if (!call_probe_env(&env, &attached)) return 0;
-    uint32_t res = 0;
-    if ((*env)->PushLocalFrame(env, 16) == 0) {
-        jclass cls = find_app_class(env, "exact/notes/TestProbes", "exact.notes.TestProbes");
-        if (cls != NULL) {
-            jmethodID mid = (*env)->GetStaticMethodID(env, cls, "loadResumes", "()I");
-            if (!clear_if_exception(env) && mid != NULL) {
-                jint v = (*env)->CallStaticIntMethod(env, cls, mid);
-                if (!clear_if_exception(env)) res = (uint32_t)v;
-            }
-        }
-        (*env)->PopLocalFrame(env, NULL);
-    } else {
-        clear_if_exception(env);
-    }
-    end_probe_env(attached);
-    return res;
-}
-
 ptrdiff_t kotlin_value_roundtrip(
     const uint8_t *input, size_t input_len, uint8_t *out, size_t out_cap
 ) {
@@ -917,14 +903,18 @@ ptrdiff_t kotlin_value_roundtrip(
     ptrdiff_t written = -1;
     if ((*env)->PushLocalFrame(env, 16) == 0) {
         jclass cls = find_app_class(env, "exact/notes/TestProbes", "exact.notes.TestProbes");
-        if (cls != NULL) {
-            jmethodID mid = (*env)->GetStaticMethodID(env, cls, "valueRoundtrip", "([B)[B");
-            if (!clear_if_exception(env) && mid != NULL) {
-                jbyteArray in_arr = (*env)->NewByteArray(env, (jsize)input_len);
-                if (!clear_if_exception(env) && in_arr != NULL) {
-                    if (input_len > 0 && input != NULL) {
-                        (*env)->SetByteArrayRegion(env, in_arr, 0, (jsize)input_len, (const jbyte *)input);
-                    }
+        jmethodID mid = get_static_method_id(env, cls, "valueRoundtrip", "([B)[B");
+        if (mid != NULL) {
+            jbyteArray in_arr = (*env)->NewByteArray(env, (jsize)input_len);
+            if (!clear_if_exception(env) && in_arr != NULL) {
+                bool copied = true;
+                if (input_len > 0 && input != NULL) {
+                    (*env)->SetByteArrayRegion(
+                        env, in_arr, 0, (jsize)input_len, (const jbyte *)input
+                    );
+                    copied = !clear_if_exception(env);
+                }
+                if (copied) {
                     jbyteArray res = (jbyteArray)(*env)->CallStaticObjectMethod(env, cls, mid, in_arr);
                     if (!clear_if_exception(env) && res != NULL) {
                         jsize len = (*env)->GetArrayLength(env, res);
@@ -987,6 +977,81 @@ int32_t kotlin_recover_faults(int32_t warmup_iterations) {
             jmethodID mid = (*env)->GetStaticMethodID(env, cls, "recoverFaults", "(I)I");
             if (!clear_if_exception(env) && mid != NULL) {
                 jint v = (*env)->CallStaticIntMethod(env, cls, mid, (jint)warmup_iterations);
+                if (!clear_if_exception(env)) rc = (int32_t)v;
+            }
+        }
+        (*env)->PopLocalFrame(env, NULL);
+    } else {
+        clear_if_exception(env);
+    }
+    end_probe_env(attached);
+    return rc;
+}
+
+int32_t kotlin_test_check_jni_bridge_private(void) {
+    JNIEnv *env = NULL;
+    bool attached = false;
+    if (!call_probe_env(&env, &attached)) return -1;
+    int32_t rc = -1;
+    if ((*env)->PushLocalFrame(env, 16) == 0) {
+        jclass cls = find_app_class(env, "exact/notes/TestProbes", "exact.notes.TestProbes");
+        if (cls != NULL) {
+            jmethodID mid = (*env)->GetStaticMethodID(env, cls, "checkJniBridgePrivate", "()I");
+            if (!clear_if_exception(env) && mid != NULL) {
+                jint v = (*env)->CallStaticIntMethod(env, cls, mid);
+                if (!clear_if_exception(env)) rc = (int32_t)v;
+            }
+        }
+        (*env)->PopLocalFrame(env, NULL);
+    } else {
+        clear_if_exception(env);
+    }
+    end_probe_env(attached);
+    return rc;
+}
+
+void *kotlin_test_get_java_vm(void) {
+    return (void *)get_java_vm();
+}
+
+void *kotlin_test_make_counting_loader(void) {
+    JNIEnv *env = NULL;
+    bool attached = false;
+    if (!call_probe_env(&env, &attached)) return NULL;
+    jobject global_loader = NULL;
+    if ((*env)->PushLocalFrame(env, 16) == 0) {
+        jclass cls = find_app_class(env, "exact/notes/TestProbes", "exact.notes.TestProbes");
+        if (cls != NULL) {
+            jmethodID mid = (*env)->GetStaticMethodID(
+                env, cls, "makeCountingClassLoader", "()Ljava/lang/ClassLoader;"
+            );
+            if (!clear_if_exception(env) && mid != NULL) {
+                jobject local_loader = (*env)->CallStaticObjectMethod(env, cls, mid);
+                if (!clear_if_exception(env) && local_loader != NULL) {
+                    global_loader = (*env)->NewGlobalRef(env, local_loader);
+                    if (clear_if_exception(env)) global_loader = NULL;
+                }
+            }
+        }
+        (*env)->PopLocalFrame(env, NULL);
+    } else {
+        clear_if_exception(env);
+    }
+    end_probe_env(attached);
+    return (void *)global_loader;
+}
+
+int32_t kotlin_test_counting_loader_hits(void) {
+    JNIEnv *env = NULL;
+    bool attached = false;
+    if (!call_probe_env(&env, &attached)) return -1;
+    int32_t rc = -1;
+    if ((*env)->PushLocalFrame(env, 16) == 0) {
+        jclass cls = find_app_class(env, "exact/notes/TestProbes", "exact.notes.TestProbes");
+        if (cls != NULL) {
+            jmethodID mid = (*env)->GetStaticMethodID(env, cls, "countingClassLoaderHits", "()I");
+            if (!clear_if_exception(env) && mid != NULL) {
+                jint v = (*env)->CallStaticIntMethod(env, cls, mid);
                 if (!clear_if_exception(env)) rc = (int32_t)v;
             }
         }

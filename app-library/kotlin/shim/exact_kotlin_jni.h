@@ -24,19 +24,20 @@ int32_t kotlin_best_primitive(const exact_view *table, exact_kotlin_best *out);
 double kotlin_best_noop(uint64_t a, int32_t b);
 double kotlin_best_in_jvm(const exact_view *table, int32_t calls);
 
-/* Test probes: global-ref balance, codec parity, Careless/Waiting probes, fault recovery. */
+/* Test probes: global-ref balance, codec parity, Careless probes, fault recovery. */
 int64_t kotlin_shim_open_global_refs(void);
-void kotlin_shim_release_direct_cache(void);
 int32_t kotlin_careless_take_read_at_close(void);
 void kotlin_careless_reset_bg_status(void);
 int32_t kotlin_careless_load_bg_status(void);
-void kotlin_waiting_reset_resumes(void);
-uint32_t kotlin_waiting_load_resumes(void);
 ptrdiff_t kotlin_value_roundtrip(
     const uint8_t *input, size_t input_len, uint8_t *out, size_t out_cap
 );
 ptrdiff_t kotlin_value_encode_sample(uint8_t *out, size_t out_cap);
 int32_t kotlin_recover_faults(int32_t warmup_iterations);
+int32_t kotlin_test_check_jni_bridge_private(void);
+void *kotlin_test_get_java_vm(void);
+void *kotlin_test_make_counting_loader(void);
+int32_t kotlin_test_counting_loader_hits(void);
 #ifndef __ANDROID__
 int32_t kotlin_create_jvm(const char *classpath, int32_t check_jni);
 #endif

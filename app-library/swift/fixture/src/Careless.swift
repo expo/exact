@@ -2,7 +2,7 @@
 
 import CExactLibrary
 import Darwin
-import ExactApp
+@_spi(ExactTesting) import ExactApp
 
 private func currentTid() -> UInt64 {
   var tid: UInt64 = 0
@@ -13,7 +13,6 @@ private func currentTid() -> UInt64 {
 private final class TestProbe: @unchecked Sendable {
   private var mutex = pthread_mutex_t()
   var readAtClose: Int32 = -1
-  var resumeCount: UInt32 = 0
   var deinitCount: UInt32 = 0
   var bgFinished: Bool = false
   var bgBytesOk: Bool = false
@@ -36,25 +35,6 @@ private final class TestProbe: @unchecked Sendable {
     pthread_mutex_lock(&mutex)
     let value = readAtClose
     readAtClose = -1
-    pthread_mutex_unlock(&mutex)
-    return value
-  }
-
-  func resetResumes() {
-    pthread_mutex_lock(&mutex)
-    resumeCount = 0
-    pthread_mutex_unlock(&mutex)
-  }
-
-  func recordResume() {
-    pthread_mutex_lock(&mutex)
-    resumeCount += 1
-    pthread_mutex_unlock(&mutex)
-  }
-
-  func loadResumes() -> UInt32 {
-    pthread_mutex_lock(&mutex)
-    let value = resumeCount
     pthread_mutex_unlock(&mutex)
     return value
   }
@@ -129,6 +109,7 @@ private struct CarelessCrash: Error {}
 
 private final class Careless: App {
   private var heldTable: Table?
+  private var closeCheckTable: Table?
   private var lentOutcome: Result<Value, any Error>?
   private var borrower: CheckedContinuation<Value, any Error>?
   private var trackDeinit = false
@@ -143,8 +124,8 @@ private final class Careless: App {
       self.borrower = nil
       borrower.resume(throwing: CancellationError())
     }
-    if let table = heldTable {
-      heldTable = nil
+    if let table = closeCheckTable {
+      closeCheckTable = nil
       let ok = (try? table.read { $0.count }) != nil
       probe.setReadAtClose(ok)
     }
@@ -373,6 +354,11 @@ private final class Careless: App {
       let length = try tables[0].read { $0.count }
       return .number(Double(length))
 
+    case "hold for close":
+      closeCheckTable = tables[0]
+      let length = try tables[0].read { $0.count }
+      return .number(Double(length))
+
     case "read stale":
       guard let table = heldTable else {
         throw ExactError.code("E_MISSING", "no table held")
@@ -509,8 +495,10 @@ private final class Waiting: App {
   init(afterFailure: Bool) {}
 
   func call(source: String, args: [Value], tables: [Table]) async throws -> Value {
+    if source == "jobs" {
+      return .number(Double(ExactApp.lastTurnJobCount()))
+    }
     _ = try await HTTP.get("https://notes.test/").send()
-    probe.recordResume()
     return .unit
   }
 }
@@ -548,16 +536,6 @@ public func exactLibraryWaitingSwift(_: UnsafePointer<exact_platform>?) -> Unsaf
 @_cdecl("swift_careless_take_read_at_close")
 public func swiftCarelessTakeReadAtClose() -> Int32 {
   probe.takeReadAtClose()
-}
-
-@_cdecl("swift_waiting_reset_resumes")
-public func swiftWaitingResetResumes() {
-  probe.resetResumes()
-}
-
-@_cdecl("swift_waiting_load_resumes")
-public func swiftWaitingLoadResumes() -> UInt32 {
-  probe.loadResumes()
 }
 
 @_cdecl("swift_careless_reset_close_probes")

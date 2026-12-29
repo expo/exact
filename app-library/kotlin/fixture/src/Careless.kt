@@ -5,12 +5,14 @@ package exact.notes
 import exact.app.App
 import exact.app.Deferred
 import exact.app.ExactError
+import exact.app.ExactTestingApi
 import exact.app.Http
 import exact.app.Table
 import exact.app.Value
 import exact.app.async
 import exact.app.byteLength
 import exact.app.getByte
+import exact.app.lastTurnJobCount
 import exact.app.reopen
 import exact.app.yield
 import kotlin.coroutines.Continuation
@@ -21,6 +23,7 @@ private const val MAX_WORK_BYTES = 16 shl 20
 
 internal class Careless(afterFailure: Boolean) : App {
     private var heldTable: Table? = null
+    private var closeCheckTable: Table? = null
     private var lentOutcome: Result<Value>? = null
     private var borrower: Continuation<Value>? = null
     private var sharedToken: Deferred<String>? = null
@@ -33,8 +36,9 @@ internal class Careless(afterFailure: Boolean) : App {
             borrower = null
             waiting.resumeWithException(ExactError("E_CLOSED", "closed"))
         }
-        val t = heldTable
+        val t = closeCheckTable
         if (t != null) {
+            closeCheckTable = null
             val ok = try {
                 t.read { it.byteLength }
                 true
@@ -263,6 +267,12 @@ internal class Careless(afterFailure: Boolean) : App {
                 Value.Number(len.toDouble())
             }
 
+            "hold for close" -> {
+                closeCheckTable = tables[0]
+                val len = tables[0].read { it.byteLength }
+                Value.Number(len.toDouble())
+            }
+
             "read stale" -> {
                 val t = heldTable ?: throw ExactError.code("E_MISSING", "no table held")
                 Value.Number(t.read { it.byteLength }.toDouble())
@@ -312,9 +322,12 @@ internal class Careless(afterFailure: Boolean) : App {
 }
 
 internal class Waiting(afterFailure: Boolean) : App {
+    @OptIn(ExactTestingApi::class)
     override suspend fun call(source: String, args: List<Value>, tables: List<Table>): Value {
+        if (source == "jobs") {
+            return Value.Number(lastTurnJobCount().toDouble())
+        }
         Http.get("https://notes.test/").send()
-        waitingRecordResume()
         return Value.Unit
     }
 }

@@ -11,7 +11,9 @@ use exact_library_kotlin_fixture::{
 use exact_plan::Value;
 use ibex_compile::{compile_source, CompileOptions};
 use ibex_vm::Vm;
-use std::sync::mpsc::channel;
+use std::{sync::mpsc::channel, time::Duration};
+
+const LONG: Duration = Duration::from_secs(10);
 
 const DEEP_RECURSION_TS: &str = "
 globalThis.boom = (): string => {
@@ -107,9 +109,19 @@ fn ibex_first_then_jvm_both_recover_from_faults() {
         carrier.ask(source, Value::list(vec![]).to_bytes(), vec![], move |ans| {
             tx.send(ans).unwrap();
         });
-        assert!(matches!(rx.recv().unwrap(), Err(Failure::Unavailable(_))));
+        assert!(matches!(
+            rx.recv_timeout(LONG).expect("kotlin turn answered"),
+            Err(Failure::Unavailable(_))
+        ));
     }
-    carrier.close();
+    let (closed_tx, closed_rx) = channel();
+    std::thread::spawn(move || {
+        carrier.close();
+        let _ = closed_tx.send(());
+    });
+    closed_rx
+        .recv_timeout(LONG)
+        .expect("carrier closed within limit");
 
     // 6. Ibex still recovers after Kotlin triggered real hardware-fault NPE and SOE.
     assert_ibex_recovers(&mut vm, "after Kotlin faults");

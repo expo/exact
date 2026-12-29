@@ -42,19 +42,22 @@ internal class LibraryDispatcher(private val shared: SharedState) :
         shared.enqueue(task)
     }
 
-    internal fun drain(maxWaves: Int, shouldStop: () -> Boolean) {
+    internal fun drain(maxWaves: Int, shouldStop: () -> Boolean): Int {
+        var ran = 0
         for (wave in 0 until maxWaves) {
-            if (shouldStop()) return
+            if (shouldStop()) return ran
             val batch = shared.takeQueued()
-            if (batch.isEmpty()) return
+            if (batch.isEmpty()) return ran
             for (i in batch.indices) {
                 if (shouldStop()) {
                     shared.prependQueued(batch.subList(i, batch.size))
-                    return
+                    return ran
                 }
+                ran++
                 batch[i]()
             }
         }
+        return ran
     }
 }
 
@@ -160,6 +163,7 @@ internal class Runtime(val shared: SharedState) {
     val dispatcher = LibraryDispatcher(shared)
 
     var currentTurn: Long = 0L
+    var lastTurnJobCount: Int = 0
     var reopenRequested: Boolean = false
     var turnFailed: Boolean = false
 
@@ -602,7 +606,7 @@ internal class OpenSession(
                 }
             }
 
-            runtime.dispatcher.drain(MAX_WAVES_PER_TURN) { runtime.turnFailed }
+            runtime.lastTurnJobCount = runtime.dispatcher.drain(MAX_WAVES_PER_TURN) { runtime.turnFailed }
             runtime.shared.reapFinishedThreads()
 
             if (runtime.turnFailed) {

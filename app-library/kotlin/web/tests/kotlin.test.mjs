@@ -79,6 +79,30 @@ describe.if(HAS_KOTLIN)('Kotlin/Wasm Careless SDK limits', () => {
     expect(largeErr.kind).toBe('app');
     expect(largeErr.code).toBe('E_TOO_LARGE');
     expect(decodeValue(await post)).toEqual(num(1));
+
+    const boundary = session.ask('large boundary');
+    const boundaryPost = session.ask('large post boundary');
+    const boundaryErr = await boundary.catch((e) => e);
+    expect(boundaryErr.kind).toBe('app');
+    expect(boundaryErr.code).toBe('E_TOO_LARGE');
+    expect(decodeValue(await boundaryPost)).toEqual(num(1));
+
+    const deepErr = await session.ask('deep', [num(100)]).catch((e) => e);
+    expect(deepErr.kind).toBe('app');
+    expect(deepErr.code).toBe('E_TOO_DEEP');
+    session.close();
+  });
+
+  test('shared deferred wakes all awaiters and parent exit cancels async children', async () => {
+    const session = openSession(careless.library);
+    const both = session.ask('shared deferred');
+    const [tok] = await session.sent();
+    session.replies.give(tok, okReply(200, 'tok'));
+    expect(decodeValue(await both)).toEqual(text('tok:tok'));
+
+    expect(await session.get('orphan spin')).toEqual(num(1));
+    expect(await session.get('orphan grandchild spin')).toEqual(num(2));
+    expect(await session.get('noop')).toEqual(unit());
     session.close();
   });
 
@@ -112,10 +136,10 @@ describe.if(HAS_KOTLIN)('Kotlin/Wasm Careless SDK limits', () => {
       const calls = Array.from({ length: waiting }, () => session.ask('wait'));
       const tokens = [];
       for (let i = 0; i < waiting; i++) tokens.push((await session.sent())[0]);
-      await session.get('polls');
       const mid = Math.floor(waiting / 2);
       session.replies.give(tokens[mid], okReply(200, ''));
       expect(decodeValue(await calls[mid])).toEqual(unit());
+      // Reads the exact dispatcher job count of the reply turn (O(1), independent of `waiting`).
       expect(await session.get('polls')).toEqual(num(1));
       for (const c of calls) c.catch(() => {});
       session.close();
@@ -206,7 +230,7 @@ describe.if(HAS_KOTLIN)('Kotlin/Wasm Careless SDK limits', () => {
       },
     };
     const sClose = openSession(spyRead);
-    expect(await sClose.get('hold', [], [new Uint8Array(64).fill(1)])).toEqual(num(64));
+    expect(await sClose.get('hold for close', [], [new Uint8Array(64).fill(1)])).toEqual(num(64));
     closeReads = 0;
     sClose.close();
     expect(closeReads).toBe(0);

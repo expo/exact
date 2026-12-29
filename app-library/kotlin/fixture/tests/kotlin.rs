@@ -12,8 +12,7 @@ use exact_library_kotlin_fixture::{
     ensure_jvm, exact_library_careless_kotlin, exact_library_notes_kotlin,
     exact_library_waiting_kotlin, kotlin_best_direct, kotlin_best_primitive, kotlin_best_reused,
     kotlin_careless_load_bg_status, kotlin_careless_reset_bg_status,
-    kotlin_careless_take_read_at_close, kotlin_shim_open_global_refs, kotlin_value_encode_sample,
-    kotlin_value_roundtrip, kotlin_waiting_load_resumes, kotlin_waiting_reset_resumes,
+    kotlin_careless_take_read_at_close, kotlin_value_encode_sample, kotlin_value_roundtrip,
     Best as KotlinBest,
 };
 use exact_plan::Value;
@@ -352,14 +351,14 @@ fn a_call_that_always_yields_holds_no_other_and_close_is_bounded() {
     let (_, held) = session.ask_with("hold", vec![], vec![Table::new(&[1])]);
     assert_eq!(value(&held), Ok(Value::Number(1.0)));
     session.carrier.drop_call(spin);
-    session.carrier.close();
+    close_bounded(session.carrier);
 
     // Even a coroutine that catches cancellation must not prevent `close` from ending.
     let session = careless();
     let stuck = session.ask("spin uncooperative", vec![]);
     let (_, held) = session.ask_with("hold", vec![], vec![Table::new(&[1, 2])]);
     assert_eq!(value(&held), Ok(Value::Number(2.0)));
-    session.carrier.close();
+    close_bounded(session.carrier);
     assert!(matches!(value(&stuck), Err(Failure::Unavailable(_))));
 }
 
@@ -774,15 +773,15 @@ fn a_reply_runs_one_of_the_calls_that_wait() {
         let session = Session::new(library.clone());
         let calls: Vec<_> = (0..waiting).map(|_| session.ask("any", vec![])).collect();
         let requests: Vec<_> = calls.iter().map(|_| session.sent().0).collect();
-        unsafe { kotlin_waiting_reset_resumes() };
         session.replies.give(requests[waiting / 2], ok(200, ""));
         assert_eq!(value(&calls[waiting / 2]), Ok(Value::Unit));
+        // Read the exact dispatcher task count of the reply turn (O(1), independent of `waiting`).
         assert_eq!(
-            unsafe { kotlin_waiting_load_resumes() },
-            1,
+            session.get("jobs", vec![]),
+            Ok(Value::Number(1.0)),
             "with {waiting} calls"
         );
-        session.carrier.close();
+        close_bounded(session.carrier);
     }
 }
 
@@ -817,6 +816,17 @@ fn a_reply_takes_one_turn() {
         4,
         "one for the call and one for each reply"
     );
+}
+
+#[test]
+fn thread_resolution_racing_drop_stays_safe() {
+    let session = careless();
+    for _ in 0..200 {
+        let (id, _) = session.ask_with("quick thread", vec![], vec![]);
+        session.carrier.drop_call(id);
+    }
+    assert_eq!(session.get("noop", vec![]), Ok(Value::Unit));
+    close_bounded(session.carrier);
 }
 
 #[test]
@@ -873,7 +883,8 @@ fn a_table_cannot_be_read_after_its_turn_off_thread_or_while_closing() {
         "expected E_PANIC for off-thread Table read, got {off_res:?}"
     );
 
-    let (_, held3) = session.ask_with("hold", vec![], vec![Table::new(&[1; 64])]);
+    let _ = unsafe { kotlin_careless_take_read_at_close() };
+    let (_, held3) = session.ask_with("hold for close", vec![], vec![Table::new(&[1; 64])]);
     assert_eq!(value(&held3), Ok(Value::Number(64.0)));
     close_bounded(session.carrier);
     assert_eq!(unsafe { kotlin_careless_take_read_at_close() }, 0);
@@ -890,45 +901,6 @@ fn many_calls_at_once_can_each_send_several_requests() {
         assert_eq!(value(call), Ok(Value::Number(5.0)));
     }
     session.carrier.close();
-}
-
-#[test]
-fn jni_local_refs_do_not_pile_up_and_closed_library_leaves_no_global_ref() {
-    ensure_jvm();
-    let library = unsafe {
-        Library::new(exact_library_notes_kotlin(
-            &exact_library_abi::Platform::NONE,
-        ))
-    }
-    .unwrap();
-
-    // 10,000 turns on one opening (including view-carrying turns) must not pile up local refs.
-    let session = Session::new(library.clone());
-    let (table, expected) = orders(16);
-    for round in 1..=5_000u32 {
-        assert_eq!(session.get("count", vec![]), Ok(count(round, false)));
-    }
-    let (_, sum) = session.ask_with("sum", vec![Value::Number(1.0)], vec![table]);
-    assert_eq!(value(&sum), Ok(Value::Number(expected.total)));
-    for round in 5_001..=10_000u32 {
-        assert_eq!(session.get("count", vec![]), Ok(count(round, false)));
-    }
-    session.carrier.close();
-
-    // Repeatedly opening, crashing, and closing leaves zero global refs.
-    let before = unsafe { kotlin_shim_open_global_refs() };
-    for _ in 0..20 {
-        let s = Session::new(library.clone());
-        assert_eq!(s.get("count", vec![]), Ok(count(1, false)));
-        assert!(matches!(
-            s.get("crash", vec![]),
-            Err(Failure::Unavailable(_))
-        ));
-        assert_eq!(s.get("count", vec![]), Ok(count(1, true)));
-        s.carrier.close();
-    }
-    let after = unsafe { kotlin_shim_open_global_refs() };
-    assert_eq!(after, before, "closed libraries must leak no global refs");
 }
 
 #[test]

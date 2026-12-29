@@ -57,7 +57,7 @@ class Waker internal constructor(
     private val opening: Long,
 ) {
     fun wake() {
-        JniBridge.nativeWake(wakeFnPtr, hostContextPtr, opening)
+        JniBridge.wake(wakeFnPtr, hostContextPtr, opening)
     }
 }
 
@@ -127,7 +127,7 @@ internal class SharedState(
     }
 
     fun wakeHost() {
-        JniBridge.nativeWake(wakeFnPtr, hostContextPtr, opening)
+        JniBridge.wake(wakeFnPtr, hostContextPtr, opening)
     }
 
     fun enqueue(task: () -> Unit) {
@@ -339,7 +339,7 @@ private class DirectBufferReader(private val buf: ByteBuffer) : ByteReader() {
  * Packs work records and view bodies into a single reusable direct [ByteBuffer] so `turn` crosses
  * JNI once per turn with no extra callbacks.
  */
-class JniSession internal constructor(private val session: OpenSession) {
+internal class JniSession internal constructor(private val session: OpenSession) {
     private var outBuf: ByteBuffer = ByteBuffer.allocateDirect(INITIAL_OUT_CAP)
         .order(ByteOrder.LITTLE_ENDIAN)
 
@@ -347,7 +347,7 @@ class JniSession internal constructor(private val session: OpenSession) {
      * Runs one turn. Returns a direct [ByteBuffer] formatted as:
      * `[status: i32][recordsLen: i32][viewCount: i32][viewLen0: i32 ...][records bytes][view0 bytes ...]`
      */
-    fun turn(
+    private fun turn(
         recordsBuf: ByteBuffer?,
         viewHandles: LongArray?,
         viewBuffers: Array<ByteBuffer?>?,
@@ -409,13 +409,13 @@ class JniSession internal constructor(private val session: OpenSession) {
     }
 
     /** Shrinks an oversized output buffer after Exact has copied the work batch. */
-    fun release() {
+    private fun release() {
         if (outBuf.capacity() > SHRINK_THRESHOLD) {
             outBuf = ByteBuffer.allocateDirect(INITIAL_OUT_CAP).order(ByteOrder.LITTLE_ENDIAN)
         }
     }
 
-    fun close() {
+    private fun close() {
         session.close()
     }
 
@@ -427,9 +427,13 @@ class JniSession internal constructor(private val session: OpenSession) {
 }
 
 /** Static JNI entry points called by `exact_kotlin_jni.c`. Holds no mutable state (P12). */
-object JniBridge {
+internal object JniBridge {
     @JvmStatic
-    external fun nativeWake(wakeFnPtr: Long, hostContextPtr: Long, opening: Long)
+    private external fun nativeWake(wakeFnPtr: Long, hostContextPtr: Long, opening: Long)
+
+    internal fun wake(wakeFnPtr: Long, hostContextPtr: Long, opening: Long) {
+        nativeWake(wakeFnPtr, hostContextPtr, opening)
+    }
 
     /**
      * Instantiates an [App] class whose constructor takes `(Boolean)` and wraps it in a
@@ -437,7 +441,7 @@ object JniBridge {
      * when called from an attached native thread.
      */
     @JvmStatic
-    fun open(
+    private fun open(
         appClassName: String,
         opening: Long,
         hostContextPtr: Long,

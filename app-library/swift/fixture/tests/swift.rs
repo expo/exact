@@ -11,7 +11,6 @@ use exact_library_swift_fixture::{
     exact_library_careless_swift, exact_library_notes_swift, exact_library_waiting_swift,
     swift_careless_bg_status, swift_careless_deinit_count, swift_careless_reset_close_probes,
     swift_careless_take_read_at_close, swift_value_encode_sample, swift_value_roundtrip,
-    swift_waiting_load_resumes, swift_waiting_reset_resumes,
 };
 use exact_plan::Value;
 use std::{
@@ -245,14 +244,14 @@ fn a_call_that_always_yields_holds_no_other_and_close_is_bounded() {
     let (_, held) = session.ask_with("hold", vec![], vec![Table::new(&[1])]);
     assert_eq!(value(&held), Ok(Value::Number(1.0)));
     session.carrier.drop_call(spin);
-    session.carrier.close();
+    close_bounded(session.carrier);
 
     // Even a task that ignores cancellation must not prevent `close` from ending.
     let session = careless();
     let stuck = session.ask("spin uncooperative", vec![]);
     let (_, held) = session.ask_with("hold", vec![], vec![Table::new(&[1, 2])]);
     assert_eq!(value(&held), Ok(Value::Number(2.0)));
-    session.carrier.close();
+    close_bounded(session.carrier);
     assert!(matches!(value(&stuck), Err(Failure::Unavailable(_))));
 }
 
@@ -628,15 +627,15 @@ fn a_reply_runs_one_of_the_calls_that_wait() {
         let session = Session::new(library.clone());
         let calls: Vec<_> = (0..waiting).map(|_| session.ask("any", vec![])).collect();
         let requests: Vec<_> = calls.iter().map(|_| session.sent().0).collect();
-        unsafe { swift_waiting_reset_resumes() };
         session.replies.give(requests[waiting / 2], ok(200, ""));
         assert_eq!(value(&calls[waiting / 2]), Ok(Value::Unit));
+        // Read the exact executor job count of the reply turn (O(1), independent of `waiting`).
         assert_eq!(
-            unsafe { swift_waiting_load_resumes() },
-            1,
+            session.get("jobs", vec![]),
+            Ok(Value::Number(1.0)),
             "with {waiting} calls"
         );
-        session.carrier.close();
+        close_bounded(session.carrier);
     }
 }
 
@@ -766,7 +765,8 @@ fn a_table_cannot_be_read_after_its_turn_off_thread_or_while_closing() {
         "expected E_PANIC for off-thread Table read, got {off_res:?}"
     );
 
-    let (_, held3) = session.ask_with("hold", vec![], vec![Table::new(&[1; 64])]);
+    let _ = unsafe { swift_careless_take_read_at_close() };
+    let (_, held3) = session.ask_with("hold for close", vec![], vec![Table::new(&[1; 64])]);
     assert_eq!(value(&held3), Ok(Value::Number(64.0)));
     close_bounded(session.carrier);
     assert_eq!(unsafe { swift_careless_take_read_at_close() }, 0);

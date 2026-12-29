@@ -11,8 +11,6 @@ extern "C" {
     /// Test-only Swift app verifying a reply resumes only its waiting call.
     pub fn exact_library_waiting_swift(platform: *const abi::Platform) -> *const abi::Library;
     pub fn swift_careless_take_read_at_close() -> i32;
-    pub fn swift_waiting_reset_resumes();
-    pub fn swift_waiting_load_resumes() -> u32;
     pub fn swift_careless_reset_close_probes();
     pub fn swift_careless_deinit_count() -> u32;
     pub fn swift_careless_bg_status() -> i32;

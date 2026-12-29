@@ -222,20 +222,25 @@ internal final class LibraryExecutor: TaskExecutor, @unchecked Sendable {
 
   /// Drains ready jobs for up to `maxWaves` waves, preserving any unexecuted suffix if
   /// `shouldStop()` becomes true so `close()` can still run and release those tasks.
-  func drain(maxWaves: Int, shouldStop: () -> Bool) {
+  /// Returns the number of jobs executed.
+  @discardableResult
+  func drain(maxWaves: Int, shouldStop: () -> Bool) -> Int {
     let unowned = asUnownedTaskExecutor()
+    var ran = 0
     for _ in 0..<maxWaves {
-      if shouldStop() { return }
+      if shouldStop() { return ran }
       let batch = shared.takeQueuedJobs()
-      if batch.isEmpty { return }
+      if batch.isEmpty { return ran }
       for index in batch.indices {
         if shouldStop() {
           shared.prependJobs(batch[index...])
-          return
+          return ran
         }
+        ran += 1
         batch[index].runSynchronously(on: unowned)
       }
     }
+    return ran
   }
 }
 

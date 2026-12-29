@@ -3,26 +3,20 @@
 package exact.notes
 
 import exact.app.ExactError
+import exact.app.ExactTestingApi
 import exact.app.Table
 import exact.app.Value
 import exact.app.WasmLibrary
+import exact.app.lastTurnJobCount
 import kotlin.wasm.WasmExport
 
-private var wasmReadAtClose: Int = -1
-private var wasmResumes: Int = 0
-
-internal fun carelessRecordReadAtClose(ok: Boolean) {
-    wasmReadAtClose = if (ok) 1 else 0
-}
-
-internal fun waitingRecordResume() {
-    wasmResumes++
-}
+internal fun carelessRecordReadAtClose(ok: Boolean) {}
 
 internal class CarelessPlatformState {
     fun markClosing() {}
 }
 
+@OptIn(ExactTestingApi::class)
 internal suspend fun carelessPlatformCall(
     state: CarelessPlatformState,
     source: String,
@@ -32,20 +26,14 @@ internal suspend fun carelessPlatformCall(
     return when (source) {
         "wait" -> {
             exact.app.Http.get("https://notes.test/").send()
-            waitingRecordResume()
             Value.Unit
         }
-        "polls" -> {
-            val v = wasmResumes
-            wasmResumes = 0
-            Value.Number(v.toDouble())
-        }
+        "polls" -> Value.Number(lastTurnJobCount().toDouble())
         "read late" -> {
             val t = tables[0]
             exact.app.Http.get("https://notes.test/").send()
             Value.Number(t.read { it.size }.toDouble())
         }
-        "read at close" -> Value.Number(wasmReadAtClose.toDouble())
         else -> throw ExactError.code("E_ARGUMENTS", source)
     }
 }

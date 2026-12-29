@@ -29,10 +29,6 @@ internal fun carelessRecordReadAtClose(ok: Boolean) {
     TestProbes.setReadAtClose(ok)
 }
 
-internal fun waitingRecordResume() {
-    TestProbes.recordResume()
-}
-
 private fun verifyKeptBytes(kept: Kept, expected: Byte): Boolean = kept.read { buf ->
     val len = buf.byteLength
     if (len == 0) return@read false
@@ -111,6 +107,11 @@ internal suspend fun carelessPlatformCall(
             Value.Number(len.toDouble())
         }
 
+        "quick thread" -> {
+            val v = thread { 42 }
+            Value.Number(v.toDouble())
+        }
+
         "thread panic" -> {
             thread<Int> { throw RuntimeException("boom") }
             Value.Unit
@@ -181,7 +182,6 @@ private fun recurseForever(n: Int): Int {
 /** Static probes called from `exact_kotlin_jni.c` in tests only. Not part of `exact.app`. */
 object TestProbes {
     private val readAtClose = AtomicInteger(-1)
-    private val resumes = AtomicInteger(0)
     private val bgStatus = AtomicInteger(0)
 
     internal fun setReadAtClose(ok: Boolean) {
@@ -202,18 +202,6 @@ object TestProbes {
 
     @JvmStatic
     fun loadBgStatus(): Int = bgStatus.get()
-
-    @JvmStatic
-    fun resetResumes() {
-        resumes.set(0)
-    }
-
-    internal fun recordResume() {
-        resumes.incrementAndGet()
-    }
-
-    @JvmStatic
-    fun loadResumes(): Int = resumes.get()
 
     @JvmStatic
     fun valueRoundtrip(input: ByteArray): ByteArray? {
@@ -241,6 +229,55 @@ object TestProbes {
      * on HotSpot) and `StackOverflowError` (stack guard-page SIGSEGV on HotSpot), returning 0 if
      * all four recover cleanly.
      */
+    @JvmStatic
+    fun checkJniBridgePrivate(): Int {
+        val bridge = Class.forName("exact.app.JniBridge")
+        val wake = bridge.getDeclaredMethod(
+            "nativeWake",
+            Long::class.javaPrimitiveType,
+            Long::class.javaPrimitiveType,
+            Long::class.javaPrimitiveType,
+        )
+        if (!java.lang.reflect.Modifier.isPrivate(wake.modifiers)) return 1
+        val open = bridge.getDeclaredMethod(
+            "open",
+            String::class.java,
+            Long::class.javaPrimitiveType,
+            Long::class.javaPrimitiveType,
+            Long::class.javaPrimitiveType,
+        )
+        if (!java.lang.reflect.Modifier.isPrivate(open.modifiers)) return 2
+        val session = Class.forName("exact.app.JniSession")
+        val turn = session.getDeclaredMethod(
+            "turn",
+            java.nio.ByteBuffer::class.java,
+            LongArray::class.java,
+            Array<java.nio.ByteBuffer>::class.java,
+        )
+        if (!java.lang.reflect.Modifier.isPrivate(turn.modifiers)) return 3
+        val release = session.getDeclaredMethod("release")
+        if (!java.lang.reflect.Modifier.isPrivate(release.modifiers)) return 4
+        val close = session.getDeclaredMethod("close")
+        if (!java.lang.reflect.Modifier.isPrivate(close.modifiers)) return 5
+        return 0
+    }
+
+    private val loaderHits = AtomicInteger(0)
+
+    @JvmStatic
+    fun makeCountingClassLoader(): ClassLoader {
+        val parent = TestProbes::class.java.classLoader
+        return object : ClassLoader(parent) {
+            override fun loadClass(name: String, resolve: Boolean): Class<*> {
+                loaderHits.incrementAndGet()
+                return super.loadClass(name, resolve)
+            }
+        }
+    }
+
+    @JvmStatic
+    fun countingClassLoaderHits(): Int = loaderHits.get()
+
     @JvmStatic
     fun recoverFaults(warmupIterations: Int): Int {
         // 1. Cold NullPointerException.

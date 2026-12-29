@@ -376,7 +376,6 @@ export async function buildKotlinWasm(fixtureSources, outName) {
   const wasmPath = join(outDir, `${outName}.wasm`);
   const importObjectPath = join(outDir, `${outName}.import-object.mjs`);
   const jsBuiltinsPath = join(outDir, `${outName}.js-builtins.mjs`);
-  const loaderPath = join(outDir, `${outName}.mjs`);
 
   const wasmBytes = new Uint8Array(await Bun.file(wasmPath).arrayBuffer());
   const wasmModule = new WebAssembly.Module(wasmBytes, KOTLIN_WASM_OPTIONS);
@@ -390,7 +389,6 @@ export async function buildKotlinWasm(fixtureSources, outName) {
     wasmModule,
     importObjectPath,
     jsBuiltinsPath,
-    loaderPath,
     hostStubPath,
     library,
   };

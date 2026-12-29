@@ -136,6 +136,15 @@ suspend fun <T> async(block: suspend () -> T): Deferred<T> {
     return ctx.runtime.startChild(ctx.callId, block)
 }
 
+/** Opt-in marker for read-only test hooks in `exact.app`. */
+@RequiresOptIn(level = RequiresOptIn.Level.ERROR)
+@Retention(AnnotationRetention.BINARY)
+annotation class ExactTestingApi
+
+/** Number of dispatcher tasks run during the previous turn of this opening (tests only). */
+@ExactTestingApi
+suspend fun lastTurnJobCount(): Int = currentCallContext().runtime.lastTurnJobCount
+
 /** One entry in a library's `exports` list. */
 data class Export(val isFunction: Boolean, val name: String, val digest: String) {
     companion object {
