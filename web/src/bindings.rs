@@ -460,14 +460,19 @@ impl ValueBinding {
             return self.js;
         };
         let id = format!("\"binding:{}\"", runtime_id(plan, id));
-        // A derive has already read the frame to supply its input. If the
-        // expression makes no other row read, only a miss needs the frame.
-        if inputs.forwarded {
+        // The inputs already include any forwarded values. Only a miss can
+        // need the enclosing rows, and only if the callback refers to them.
+        if inputs.separate_frame {
             let deps = inputs.values.join(",");
+            let (params, frame) = if self.js.contains("items") {
+                ("items,k", ",items")
+            } else {
+                ("_,k", "")
+            };
             let compute = census
                 .view_functions
-                .declare("items,k", &format!("return {}", self.js));
-            return format!("kept({id},k,[{deps}],{compute},items)");
+                .declare(params, &format!("return {}", self.js));
+            return format!("kept({id},k,[{deps}],{compute}{frame})");
         }
         keep(plan, scope, &id, inputs.values, &self.js, census)
     }
@@ -712,18 +717,23 @@ fn version_inputs(
                         counts.insert(format!("s{index}"));
                         continue;
                     } else {
-                        // Keep one input per slot. A whole read or two different fields
-                        // require the record. Repeated reads of one field depend only on it.
+                        // Avoid watching unrelated fields. For wide or complete
+                        // projections a single record keeps the key compact.
+                        let slot = &plan.slots[id as usize];
                         let field = ops
                             .peek()
-                            .filter(|i| {
-                                i.op == Opcode::Field && plan.slots[id as usize].owner.is_none()
-                            })
-                            .map(|i| i.args[0]);
-                        let first = slots.entry(index).or_insert(field);
-                        if *first != field {
-                            *first = None;
+                            .filter(|i| i.op == Opcode::Field && slot.owner.is_none());
+                        let entry = slots.entry(index).or_insert_with(|| Some(BTreeSet::new()));
+                        if let (Some(fields), Some(read)) = (&mut *entry, field) {
+                            fields.insert(read.args[0]);
+                            if fields.len() == 1
+                                || fields.len() <= 3
+                                    && fields.len() < plan.type_(slot.ty).fields.len as usize
+                            {
+                                continue;
+                            }
                         }
+                        *entry = None;
                         continue;
                     }
                 }
@@ -735,28 +745,27 @@ fn version_inputs(
             values.insert(value);
         }
     }
-    values.extend(slots.into_iter().map(|(index, field)| {
+    for (index, fields) in slots {
         let slot = format!("s{index}");
-        let Some(key) = field else { return slot };
-        let narrow = format!("{slot}?.[{key}]");
-        let record = match kind {
-            // The covered comparison uses the tail of the visible inputs.
-            // Reuse the record if the visible view already compares it.
-            Version::Membership(view) => view.contains(&slot),
-            // Text normally compares the record. Match an enclosing field
-            // check so identical input lists can share one cache entry.
-            Version::Text => !scope
-                .enclosing_kept
-                .as_deref()
-                .is_some_and(|parent| parent.contains(&narrow)),
-            Version::Full | Version::Resource => false,
-        };
-        if record {
-            slot
-        } else {
-            narrow
+        if let Some(fields) = fields {
+            let narrow = fields.iter().map(|key| format!("{slot}?.[{key}]"));
+            // Keep the covered inputs a suffix of the visible ones. A text
+            // leaf can share its parent's cache if the projections match.
+            let project = match kind {
+                Version::Membership(view) => !view.contains(&slot),
+                Version::Text => scope
+                    .enclosing_kept
+                    .as_deref()
+                    .is_some_and(|parent| narrow.clone().all(|field| parent.contains(&field))),
+                Version::Full | Version::Resource => true,
+            };
+            if project {
+                values.extend(narrow);
+                continue;
+            }
         }
-    }));
+        values.insert(slot);
+    }
     // A whole-list read covers the count. Membership also reuses a whole
     // list from the visible view so its inputs stay a suffix of that view.
     for value in counts {

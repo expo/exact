@@ -1194,15 +1194,17 @@ pub(super) fn lower_ops(
                                 && joins.is_empty(),
                         );
                     }
-                    if defer_writes {
-                        let store = format!("nav={};", value.js);
-                        if straight_stores {
-                            deferred_stores.push(store);
-                        } else {
-                            statements.push_str(&format!("$stores.push(()=>nav={});", value.js));
-                        }
+                    let store = if crate::routes::declared(plan).capture_on_write {
+                        format!("nav=routeStore({})", value.js)
                     } else {
-                        statements.push_str(&format!("nav={};", value.js));
+                        format!("nav={}", value.js)
+                    };
+                    if straight_stores {
+                        deferred_stores.push(format!("{store};"));
+                    } else if defer_writes {
+                        statements.push_str(&format!("$stores.push(()=>{store});"));
+                    } else {
+                        statements.push_str(&format!("{store};"));
                     }
                     None
                 }

@@ -131,6 +131,7 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
             Some((asked, source)) if asked != epoch => crate::carried::retired(&source),
             _ => reply,
         };
+        self.name_window_account(ticket, &reply);
         let mut saved = None;
         let landed = self
             .engine
