@@ -413,6 +413,17 @@ impl Tiles {
         self.renderer.give(key, pixels);
     }
 
+    /// Takes a picture in memory of the host's, as [`Renderer::lend`] does.
+    pub fn lend(&mut self, key: RasterKey, opaque: bool) -> Option<u32> {
+        self.rests = false;
+        self.renderer.lend(key, opaque)
+    }
+
+    /// The textures in the host's memory that ended, as [`Renderer::returned`] gives them.
+    pub fn returned(&mut self) -> Vec<u32> {
+        self.renderer.returned()
+    }
+
     /// Writes a part of the pictures that were given, as [`Renderer::feed`] does.
     pub fn feed(&mut self) -> Option<Frame> {
         self.renderer.feed()
@@ -470,13 +481,13 @@ impl Tiles {
     }
 
     /// Lets go of the pictures that are in every tile that shows them, by a frame that the host submits
-    /// if it has commands. Only a scroll back would draw them again.
+    /// if it has commands. Only a scroll back would draw them again. After [`Self::clear`] that is all.
     pub fn forget(&mut self) -> Frame {
         let mut frame = Frame {
             commands: vec![],
             bytes: vec![],
         };
-        if self.rests {
+        if self.rests || self.kept.is_empty() {
             self.renderer.forget(&mut frame, &QuickSet::default(), 0);
         }
         frame

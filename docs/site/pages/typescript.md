@@ -230,7 +230,7 @@ With `exact:http`, use `await fetch(url, {})` for a GET. The options also accept
 
 The client can answer other calls while it waits. Resetting navigation, closing the session or replacing the code cancels its requests. Losing one caller leaves a shared refresh running. A cancelled write may already have reached the server.
 
-The actor returns one answer per call. Save anything you need after a restart separately.
+On iOS and macOS and in `exact test`, the actor returns one answer per call. Save anything you need after a restart separately.
 
 A source that `dataActor` names can call `setTimeout`, `setInterval`, `clearTimeout` and `clearInterval`. Use them to try a request again after a pause or to refresh a token before it expires, here with a `refresh` function of your own:
 
@@ -267,7 +267,7 @@ export function latest(): string {
 Name `latest` in `dataActor.sources`. The socket is the one of the web, with its events, `readyState`, `bufferedAmount`, `send` and `close`:
 
 - A message is text or an `ArrayBuffer`, never a `Blob`, and takes at most 1 MiB. A longer one from the server ends the connection.
-- Each event is one turn, in the order it arrived. A new message changes the screen when a source next returns it, so ask again, for example with a [task](contract-grammar.md#tasks).
+- Each event is one turn, in the order it arrived. For a source like `latest`, ask again to show a new message, for example with a [task](contract-grammar.md#tasks).
 - An actor can have eight sockets open. The next `new WebSocket` throws a `RangeError`.
 - Without a grant for the origin, the socket fires `error` and `close`, and nothing leaves the device. The `message` of the `error` event names the grant to add.
 - Everything that discards the client closes its sockets with code 1000, and no handler runs for what arrives later. The system can close a socket while the app is suspended. Its `close` event then runs when the app returns.
@@ -297,15 +297,22 @@ In the browser, `app.ts` cannot import npm packages or send HTTP requests unless
 
 Those instances also run the top level of `app.ts`, but they have no timers and no `WebSocket`: `new WebSocket` or `setTimeout` at the top level makes their functions fail with a `ReferenceError`. If `app.ts` has such functions, open the connection in the first call of a source that `dataActor` names.
 
-The same client from `convex/browser` runs on the web and in standalone iOS and macOS development apps. Install `convex` in the app and use your deployment and generated API. Only the web needs `"modules": ["app-sources"]`.
+On the web, a resource can keep receiving answers from a source in `dataActor.sources`. Return an async iterator directly. Each value must match the resource shape. Exact waits for one value at a time and keeps the last one when the iterator finishes. An empty iterator or a rejected read sets `failure`. A mutation or a page of results still takes one answer.
+
+When the resource leaves the page, its arguments change or navigation resets, Exact calls `return()` even if `next()` is waiting. If the resource stays on screen after a reset, Exact subscribes again on the new client even when the arguments are unchanged. Unsubscribe before the first `await` in `return()`. An async generator waiting for a message can delay its `finally` block until that message arrives.
+
+For example, install `convex` in the app. Set `CONVEX_URL` to your deployment URL before building and grant the matching WebSocket origin in `app.ts`. This setting is public. Keep credentials out of it.
 
 ```json
 {
   "app": { "id": "com.example.messages", "name": "Messages" },
   "modules": ["app-sources"],
-  "dataActor": { "scope": "session-reset", "sources": ["messages"] }
+  "env": ["CONVEX_URL"],
+  "dataActor": { "scope": "session-reset", "sources": ["messages", "send"] }
 }
 ```
+
+Here `messages.list` returns an array of strings. Both the query and the mutation take a channel. Use your generated API in `app.ts`.
 
 ```ts
 import { ConvexClient } from "convex/browser"
@@ -315,21 +322,74 @@ export const grants = `net.websocket wss://happy-animal-123.convex.cloud
 clock
 crypto.random`
 
-let client: ConvexClient | undefined
-let latest: string[] = []
+const url = import.meta.env.CONVEX_URL
+if (!url) throw Error("Set CONVEX_URL before building")
+const client = new ConvexClient(url, { unsavedChangesWarning: false })
 
-export function messages(): string[] {
-  if (!client) {
-    client = new ConvexClient("https://happy-animal-123.convex.cloud", { unsavedChangesWarning: false })
-    client.onUpdate(api.messages.list, {}, (rows) => { latest = rows.map((row) => row.body) })
+export function messages(channel: string): AsyncIterator<string[]> {
+  let stop: () => void
+  const reader = new ReadableStream<string[]>({
+    start(stream) {
+      stop = client.onUpdate(api.messages.list, { channel },
+        (rows: string[]) => stream.enqueue(rows),
+        error => stream.error(error))
+    }
+  }).getReader()
+  return {
+    async next(): Promise<IteratorResult<string[]>> {
+      const { done, value } = await reader.read()
+      return done ? { done, value: undefined } : { done, value }
+    },
+    async return() {
+      stop()
+      await reader.cancel()
+      return { done: true, value: undefined }
+    }
+  }
+}
+
+export async function send(channel: string) {
+  await client.mutation(api.messages.send, { channel })
+  return "ok"
+}
+```
+
+In `app.contract`, a change from another window updates `list` without a `refresh`.
+
+```contract
+component App:
+  state channel = "general"
+  resource list = messages(channel) as shape string[] else empty()
+  mutation sent as shape string
+  action post:
+    send sent = send(channel)
+  view:
+    column:
+      text `rows=${list.length}` testId="rows"
+      button("Send", press=post, testId="post")
+```
+
+With `unsavedChangesWarning: false`, the client skips a page listener that a reset cannot remove. The client connects again after a drop.
+
+In standalone iOS and macOS development apps, omit `app-sources`. The same client uses the clock for timeouts and randomness for its session ID and retry delays. Leave `reportDebugInfoToConvex` off. Its HTTP fallback would call global `fetch`, which the native actor cannot use.
+
+On those hosts and in `exact test`, replace the iterator above with a function that returns the latest result and use `refresh list` to read it again.
+
+```ts
+let current: string | undefined
+let latest: string[] = []
+let stop: (() => void) | undefined
+
+export function messages(channel: string): string[] {
+  if (channel !== current) {
+    stop?.()
+    latest = []
+    stop = client.onUpdate(api.messages.list, { channel }, rows => { latest = rows })
+    current = channel
   }
   return latest
 }
 ```
-
-The native client uses the clock for timeouts and randomness for its session ID and retry delays. Leave `reportDebugInfoToConvex` off. Its HTTP fallback would call global `fetch`, which the native actor cannot use.
-
-Without `unsavedChangesWarning: false`, the package adds a listener to the page that a reset cannot remove. The client connects again after a drop. To show a new message, ask `messages` again, for example with a [task](contract-grammar.md#tasks).
 
 ### Read a reply as it arrives
 
@@ -540,7 +600,7 @@ The web and ibex give `app.ts` different sets of globals. This table lists what 
 | `fetch`, `setTimeout` and `WebSocket` | No. A [session actor](#keep-a-client-on-the-web) has `setTimeout` and `WebSocket` | No. A [session actor](#share-typescript-state-across-calls) has `setTimeout` and `WebSocket` |
 | `window`, `document`, `navigator`, `self` | No | No |
 
-Without [`app-sources`](#keep-a-client-on-the-web), the web refuses each "No" when it builds the app, with `web.static-required`. The native build refuses `Math.random()`, `setTimeout`, and `Date` and `crypto` without their grants, with `contract-ts-admission`, and `window`, `document`, `navigator` and `self` as forbidden globals. ibex has no global `fetch` or `Intl`. In an ordinary app a call that uses either fails. If the app declares `dataActor`, the build rejects global `fetch` in app code and at package load. A package function that reads it later throws when it does. Use the [granted import](#share-typescript-state-across-calls) inside the actor.
+Without [`app-sources`](#keep-a-client-on-the-web), the web refuses each "No" when it builds the app, with `web.static-required`. The native build refuses `Math.random()`, `setTimeout`, and `Date` and `crypto` without their grants, with `contract-ts-admission`, and `window`, `document`, `navigator` and `self` as forbidden globals. ibex has no global `fetch` or `Intl`. In an ordinary app a call that uses either fails. If the app declares `dataActor`, both app code and packages can test for global `fetch` with `typeof fetch` or `typeof (fetch)`. Both return `"undefined"`. The build rejects reads of global `fetch` in app code and at package load. A package function that reads it later throws when it does. Use the [granted import](#share-typescript-state-across-calls) inside the actor.
 
 For HTTP reads, use a Contract source with a `url`. In `exact dev ios`, a standalone iOS or macOS app without a collection, or an Android, Linux or Windows app, you can use `import { fetch } from "exact:http"` for a mutation. In an app with `dataActor`, the [session actor](#share-typescript-state-across-calls) can also use it to answer a resource. In `exact test`, [the test answers the request](testing.md#answer-a-request-from-typescript).
 
@@ -698,7 +758,7 @@ The native build admits one use of a forbidden global: a single property read di
 
 A package from `node_modules` gets one more allowance. Inside its functions the native build replaces each read it would refuse with a throw, so the package builds. It does the same for `typeof navigator.userAgent` anywhere in a package, including outside a function, where a package may keep it behind a test the build does not recognize, such as an `if` block. Code that reaches such a throw fails with a `ReferenceError` whose message names the global. If a line in `grants` would admit the call, as `clock` does for `Date.now()`, the message names that grant too. The build still refuses a read that is certain to run while the package loads, such as `(() => window.name)()` outside other functions, and gives its place in the package.
 
-Builds for iOS, macOS and Android, `exact open`, `exact test` and `exact verify` let a package call `Math.random()` when `app.ts` declares the `crypto.random` grant. Some packages, such as `bignumber.js`, make this call while they load, so they need the grant even if your code uses no random numbers. Linux and Windows builds do not allow the call, and they refuse `bignumber.js`. With [`app-sources`](#keep-a-client-on-the-web), the web build lets a package make the call with or without the grant.
+A package can call `Math.random()` directly when `app.ts` declares `crypto.random`. With `dataActor`, this works in standalone iOS and macOS development apps and in `exact test`. Without `dataActor`, it works in iOS, macOS and Android builds and in `exact open`, `exact test` and `exact verify`. Some packages, such as `bignumber.js`, make this call while they load, so they need the grant even if your code uses no random numbers. Linux and Windows builds do not allow the call, and they refuse `bignumber.js`. With [`app-sources`](#keep-a-client-on-the-web), the web build lets a package make the call with or without the grant.
 
 `app.ts` declares grants in one export, one grant on each line:
 

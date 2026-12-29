@@ -15,7 +15,10 @@ final class SceneVideoView: UIView {
   private(set) var player: AVQueuePlayer?
   private(set) var controls: UIViewController?
   private var wantsControls = false
-  private var looper: AVPlayerLooper?
+  private(set) var resolution = VideoResolution()
+  private var looper: AVPlayerLooper? {
+    didSet { if looper == nil { resolution.template = nil } }
+  }
   private var foregroundObserver: NSObjectProtocol?
   private var currentItemObserver: NSKeyValueObservation?
   private var presentationSizeObserver: NSKeyValueObservation?
@@ -95,6 +98,11 @@ final class SceneVideoView: UIView {
     if window != nil { updateVideoLayout() }
   }
 
+  override func traitCollectionDidChange(_ previous: UITraitCollection?) {
+    super.traitCollectionDidChange(previous)
+    if previous?.displayScale != traitCollection.displayScale { updateResolution() }
+  }
+
   override func layoutSubviews() {
     super.layoutSubviews()
     updateVideoLayout()
@@ -123,8 +131,10 @@ final class SceneVideoView: UIView {
   /// A new `position` seeks to that second. -1 leaves the playhead alone.
   func configure(
     source: String, flags: UInt32, fit: UInt32, label: String, volume: Float = 1, rate: Float = 1,
-    position: Float = -1
+    position: Float = -1, viewport: (CGSize, CGFloat)? = nil
   ) {
+    resolution.snapshot = viewport
+    defer { resolution.snapshot = nil }
     let source = story.source(takePart(self, source, flags), flags)
     let paused = (flags & (1 << 0)) != 0
     let loop = (flags & (1 << 1)) != 0 && !playsPart(self)
@@ -309,6 +319,7 @@ final class SceneVideoView: UIView {
   func resetRecycledVideo() {
     frame = .zero
     stop()
+    resolution = VideoResolution()
     forgetPart(self)
     source = ""
     isBundled = false
@@ -436,7 +447,9 @@ final class SceneVideoView: UIView {
   func updateVideoLayout() {
     // A window can stay open while its view has no place.
     if videoFloats(self) && superview == nil { return }
-    let intrinsic = player?.currentItem?.presentationSize ?? .zero
+    let item = player?.currentItem
+    let intrinsic = item?.presentationSize ?? .zero
+    if let item { setResolution(item, picture: intrinsic) }
     let layout = Self.videoLayerLayout(fit: fit, bounds: bounds, presentationSize: intrinsic)
     CATransaction.begin()
     CATransaction.setDisableActions(true)
@@ -539,11 +552,27 @@ final class SceneVideoView: UIView {
     }
   }
 
+  var fullScreen = false { didSet { updateResolution() } }
+  var floating = false { didSet { updateResolution() } }
+
+  func updateResolution() {
+    guard let item = player?.currentItem else { return }
+    setResolution(item, picture: item.presentationSize)
+  }
+
+  private func setResolution(_ item: AVPlayerItem, picture: CGSize) {
+    resolution.update(
+      item, box: bounds.size, scale: traitCollection.displayScale,
+      fit: fit, picture: picture, inline: !fullScreen && !floating, looper: looper)
+  }
+
   private func fillQueue(_ queuePlayer: AVQueuePlayer, _ url: URL) {
     let item = AVPlayerItem(url: url)
+    setResolution(item, picture: .zero)
     // Keep a finished item available for replay and let the system transport show Play.
     queuePlayer.actionAtItemEnd = isLooping ? .advance : .pause
     if isLooping {
+      resolution.template = item
       looper = AVPlayerLooper(player: queuePlayer, templateItem: item)
     } else {
       queuePlayer.insert(item, after: nil)
@@ -670,7 +699,8 @@ extension SessionView {
       label: snapshot.name(id),
       volume: row?.volume ?? 1,
       rate: row?.rate ?? 1,
-      position: row?.position ?? -1)
+      position: row?.position ?? -1,
+      viewport: (snapshot.node(id)?.frame.size ?? .zero, traitCollection.displayScale))
     syncPoster(view, id, row?.fit ?? 0)
     view.ensurePlaybackAudioSessionIfAudible()
   }

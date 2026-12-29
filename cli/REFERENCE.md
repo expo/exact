@@ -1191,12 +1191,14 @@ Its result, when it passes:
 ```text
 exact dev: Preview the app with live reload and platform shortcuts.
 
-Usage: exact dev [host] [--port <integer>] [--preview <string>] [--sim <string>] [--pick] [--no-interactive] [--once] [--lan]
+Usage: exact dev [host] [--port <integer>] [--preview <string>] [--sim <string>] [--pick] [--no-interactive] [--once] [--agent-input] [--lan]
 
 Reload on save. Keys open web (w), iOS (i), the Simulator picker (Shift+I)
 or macOS (m). Press r to rebuild, l for logs or q to quit. Web uses loopback.
-On Mac, w starts the server. Linux and Windows restart on valid edits with
-separate development data.
+While ios runs, show, inspect, style, requests, lookup and wait read that app.
+Press a to let press, type, scroll and back act.
+On Mac, w starts the server. Linux and Windows restart on valid edits,
+with their own data.
 
 Hosts: web, ios, macos, linux, windows; optional (with none, serves the app interactively).
 Target: none.
@@ -1205,9 +1207,10 @@ Arguments:
   --preview <string>  optional. Open a named Contract preview using the Mac window’s settings.
   --sim <string>  optional. iOS Simulator UDID, exact name, or unambiguous iOS substring.
 Flags:
-  --pick            Choose an iOS Simulator before launch.
+  --pick            Choose a Simulator before launch.
   --no-interactive  Disable TTY single-key controls and interactive pickers.
   --once            Build for the selected host (default web) and exit without launching.
+  --agent-input     Start ios with agent input on (key a).
   --lan             Share the web preview on a trusted private IPv4 network.
 Global flags: --json, --strict, --help.
 Side effects: writes-files, network, spawns, device.
@@ -1303,14 +1306,14 @@ exact module: Manage modules.
 Usage: exact module <action> <name> [--receipt <string>] [--app <string>]
 
 `new NAME` adds modules/NAME and updates app.json.
-`install NAME` providers
+`install NAME`
 Apple camera, contacts, live-text, reminders, scanner, speech, window-resize
 iOS reading-editor, scenes
 Android documents
 Web camera, maps
 Windows global-shortcuts, screen-capture
 Mac/Linux process
-Mac desktop-accessibility, login-item, shortcut-holds, system-audio
+Mac desktop-accessibility, global-pointer, login-item, shortcut-holds, system-audio
 Mac/Windows desktop-window, window-capture
 Apple/Android storage
 Apple/Android/web audio, microphone, speech-synthesis
@@ -1323,7 +1326,7 @@ Target: <action>, required. Use new, install or inspect.
 Arguments:
   <name>  required. Name or host (ios, android, macos, web).
   --receipt <string>  optional. New file for inspect's push candidate.
-  --app <string>  optional. The app directory.
+  --app <string>  optional. App directory.
 Global flags: --json, --strict, --help.
 Side effects: writes-files.
 Progress: none. Cancellation: instant.

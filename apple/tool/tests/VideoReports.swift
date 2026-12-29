@@ -12,6 +12,8 @@ enum SceneTable: UInt32 { case videomedia }
 
 /// A scene with one video.
 struct Snapshot {
+  var frame: CGRect { .zero }
+  func node(_ id: UInt32) -> Snapshot? { nil }
   let raw: UnsafeRawPointer? = nil
   let media: ExactSceneVideoMedia
   func row(_ id: UInt32, _ table: SceneTable) -> ExactSceneVideoMedia? { media }

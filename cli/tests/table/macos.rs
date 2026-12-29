@@ -441,7 +441,7 @@ fn check_says_what_each_host_leaves_out_of_a_backdrop() {
     ];
     for (host, line) in [
         ("linux", Some(6)),
-        ("windows", Some(6)),
+        ("windows", None),
         ("ios", Some(5)),
         ("macos", Some(5)),
         ("android", None),

@@ -103,7 +103,12 @@ fn images_video_and_file_drags_select_the_app_file_reader() {
         );
         for pictures in [false, true] {
             selected.source_pictures = pictures;
-            let readers = super::host_sources(&selected, dir, false)
+            let sources = super::host_sources(&selected, dir, false);
+            assert_eq!(
+                sources.iter().any(|p| p.ends_with("VideoResolution.swift")),
+                element.starts_with("video")
+            );
+            let readers = sources
                 .iter()
                 .filter(|p| p.ends_with("ExactAppFiles.swift"))
                 .count();
@@ -114,6 +119,11 @@ fn images_video_and_file_drags_select_the_app_file_reader() {
 
 #[test]
 fn video_controls_require_a_dedicated_development_host() {
+    let cache = include_str!("build.rs")
+        .split_once("pub fn dev_host_cache_key(")
+        .unwrap()
+        .1;
+    assert!(cache.contains("video/VideoResolution.swift"));
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();
     let config = super::MacosAppConfig::defaults_for("Clips");
@@ -367,7 +377,12 @@ fn image_events_release(sizes: bool) -> (super::MacosAppConfig, super::SelectedP
       image "assets/sample.png" alt="" load=loaded error=failed
       text status
 "#;
-    let typed = source.replace("loaded:", "loaded(e: ImageLoadEvent):");
+    let typed = source
+        .replace("loaded:", "loaded(e: ImageLoadEvent):")
+        .replace(
+            "alt=",
+            "placeholder=\"assets/small.png\" fadeDuration=250 alt=",
+        );
     let plan = contract::compile(if sizes { &typed } else { source }).unwrap();
     let selected = super::select_for_plan(&plan, &config, true);
     (config, selected)

@@ -312,7 +312,19 @@ component App:
 
 ## Preview a document
 
-Quick Look shows a PDF, a picture, a text or an Office document over the page. Take `app.json`, `module.contract`, `app.contract` and `Documents.swift` from [Preview a document on macOS](macos.md#preview-a-document) and add this provider. Tap a row to select it, then press **Preview**. The reply `true` comes when the person closes the preview, and an ID without a file sets `failed(opened)`.
+Quick Look shows a PDF, a picture, a text or an Office document over the page. For a file under `app:/data/`, `app:/cache/` or `app:/tmp/`, call [`showFile`](../../../@main/modules/BUILTINS.md#show-a-file). Add a read grant for its folder, such as `"fs.read app:/data"`, to the `grants` of `app.json`. The file can be up to 16 MiB:
+
+```contract
+component App:
+  action open:
+    showFile("app:/data/plan.pdf", title="Plan.pdf")
+  view:
+    button "Open the plan" press=open
+```
+
+`exact check ios` refuses `showFile` in an app with a collection, a Canvas drawer, `surfaces` or `worlds`. Offer a web link there.
+
+If Swift keeps the files, or the app has to know when the preview closes, use a module of your app. Take `app.json`, `module.contract`, `app.contract` and `Documents.swift` from [Preview a document on macOS](macos.md#preview-a-document) and add this provider. Tap a row to select it, then press **Preview**. The reply `true` comes when the person closes the preview, and an ID without a file sets `failed(opened)`.
 
 ```swift modules/preview/ios/Preview.swift
 import ExactAppModules

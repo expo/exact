@@ -11,7 +11,9 @@ pub use macos_release::compile_macos_release;
 use macos_release::*;
 mod product;
 use product::*;
-pub(super) use product::{entitle_simulator, link_extension, SimulatorEntitlements};
+pub(super) use product::{
+    app_code_build, entitle_simulator, link_extension, SimulatorEntitlements,
+};
 
 impl core_product::Selected {
     fn has_intent_parameters(&self) -> bool {
@@ -450,6 +452,7 @@ pub(super) fn select_opt_in_hosts(
     sources.swift(own.config.playback.audio, "video/AudioPlayer");
     sources.swift(own.config.playback.audio_reports, "video/AudioReports");
     sources.swift(own.config.playback.audio_level, "video/AudioLevel");
+    sources.swift(video, "video/VideoResolution");
     sources.swift(video, "video/VideoView");
     sources.swift(own.config.playback.video_seek, "video/VideoSeek");
     sources.swift(own.config.playback.video_reports, "video/VideoReports");
@@ -479,6 +482,7 @@ pub(super) fn select_opt_in_hosts(
         popover_anchor: own.config.popover_anchor,
         popover_rect: own.config.popover_rect,
         popover_range: reloadable || exact_core_plan::native_tables::popover_range(plan),
+        box_transforms: own.config.box_transforms,
         background_layers: own.config.background_layers,
         pane_choice: own.config.pane_choice,
         button,
@@ -629,6 +633,7 @@ pub(super) fn select_opt_in_hosts(
     hooks.face_options = reloadable || selection::face_options(plan);
     hooks.inset_clip = reloadable || exact_core_plan::inset::inset_clip(plan);
     hooks.text_size_limit = reloadable || exact_core_plan::text_size_limit(plan);
+    hooks.text_line_ink = reloadable || exact_core_plan::decoration_ink(plan);
     hooks.symbol_variants = reloadable || selection::symbol_variants(plan);
     hooks.middle_ellipsis = reloadable || selection::middle_ellipsis(plan);
     hooks.line_room = reloadable || selection::line_room(plan);
@@ -640,6 +645,7 @@ pub(super) fn select_opt_in_hosts(
         "text-size/TextSizeCategory",
     );
     sources.swift(hooks.text_size_limit, "text-size/TextSizeLimit");
+    sources.swift(hooks.text_line_ink, "fonts/TextLineInk");
     sources.swift(hooks.native_tab_bar, "tabs/TabBarHost");
     sources.swift(hooks.native_tab_bar, "tabs/TabBarLayout");
     sources.swift(hooks.native_tab_bar, "tabs/TabAccessory");
@@ -958,6 +964,11 @@ pub(super) fn compile_and_link(
     let mut bridge = String::new();
     ctx.own.select_scene_fields(&mut bridge);
     hooks.link_dialog_fields(&mut bridge, &mut sources);
+    if hooks.box_transforms {
+        bridge += "#define EXACT_BOX_TRANSFORMS 1\n";
+        sources.swift(true, "transform/BoxList");
+        sources.swift(true, "transform/ListHit");
+    }
     hooks.link_background_layers(&mut bridge, &mut sources);
     if !reference {
         bridge += "#include \"Session.h\"\n#include \"Links.h\"\n";

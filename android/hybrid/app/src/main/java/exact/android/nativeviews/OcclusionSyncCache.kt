@@ -139,7 +139,7 @@ internal class OcclusionSyncCache {
             if (cy1 < nextClipB) nextClipB = cy1
         }
         if (nextClipR < nextClipL || nextClipB < nextClipT) return true
-        val childBaseX = if (n.isScrollable) x0 - wholePixels(n.scrollX, density) else x0
+        val childBaseX = if (n.isScrollable) x0 - wholePixels(scene.shownScrollX(n), density) else x0
         val childBaseY = if (n.isScrollable) y0 - wholePixels(scene.shownScrollY(n), density) else y0
         val nextNonInertDepth = if (skipInert) nonInertDepth else nonInertDepth + 1
         for (c in n.children) {
@@ -400,7 +400,7 @@ internal class OcclusionSyncCache {
             if (cy1 < nextClipB) nextClipB = cy1
         }
         if (nextClipR <= nextClipL || nextClipB <= nextClipT) return true
-        val childBaseX = if (n.isScrollable) x0 - wholePixels(n.scrollX, density) else x0
+        val childBaseX = if (n.isScrollable) x0 - wholePixels(scene.shownScrollX(n), density) else x0
         val childBaseY = if (n.isScrollable) y0 - wholePixels(scene.shownScrollY(n), density) else y0
         val nextOpaque = parentOpaque && effAlpha >= 0.999f
         for (c in n.children) {

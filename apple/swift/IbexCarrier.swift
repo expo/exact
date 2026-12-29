@@ -42,10 +42,12 @@ public final class IbexCarrierHost: AppWorkerOwner, @unchecked Sendable {
   }
 
   public static func loadBundled(plan: Data) -> IbexCarrierHost? {
-    guard let url = Bundle.main.url(forResource: "app", withExtension: "ibc"),
+    if let url = Bundle.main.url(forResource: "app", withExtension: "ibc"),
       let ibc = try? Data(contentsOf: url)
-    else { return nil }
-    return IbexCarrierHost(plan: plan, ibc: ibc)
+    {
+      return IbexCarrierHost(plan: plan, ibc: ibc)
+    }
+    return hasAppCode ? IbexCarrierHost(plan: plan, ibc: Data()) : nil
   }
 
   @MainActor func pump(_ session: UnsafeMutableRawPointer) -> Bool {

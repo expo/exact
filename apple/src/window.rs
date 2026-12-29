@@ -910,8 +910,7 @@ macro_rules! window_entries {
         }
 
         /// The arguments that a shown canvas passes its surface, readable until the next call.
-        /// `pans` gets the scrolls that stay with the page: 1 for left and right, plus 2 for up
-        /// and down.
+        /// `pans` gives the page one bit each for left, right, up and down.
         ///
         /// # Safety
         /// The session is exclusive. Non-null output pointers are writable.
@@ -923,14 +922,16 @@ macro_rules! window_entries {
             generation: u32,
             len: *mut usize,
             pans: *mut u32,
+            view: *mut c_void,
+            colour: extern "C" fn(*mut c_void, u32) -> u64,
         ) -> *const u8 {
             let s = &mut *raw.cast::<$session>();
             #[cfg(exact_core_product)]
             let shown = s.engine().ok().map_or((None, None), |loaded| {
                 let engine = &loaded.engine;
                 (
-                    engine.surface_args(node, generation),
-                    engine.surface_pans(node, generation),
+                    engine.apple_surface_args(node, generation, |role| colour(view, role)),
+                    engine.surface_pan_directions(node, generation),
                 )
             });
             #[cfg(not(exact_core_product))]

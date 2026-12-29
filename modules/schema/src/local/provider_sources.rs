@@ -236,6 +236,10 @@ pub(super) fn add_sources(
     consulted: &mut BTreeSet<PathBuf>,
 ) -> Result<(), String> {
     let runs = runs_programs(schema);
+    let push = schema.slices[0]
+        .grants
+        .iter()
+        .any(|g| matches!(g, GrantSpec::Capability { name } if name == PUSH_REGISTRATION));
     let mac_error = runs
         .then(|| check_program_arguments(schema).err())
         .flatten();
@@ -295,6 +299,12 @@ pub(super) fn add_sources(
                     ));
                     vec![]
                 }
+                Ok(files) if push && target == Target::Ios && files == [rust::ENTRY] => {
+                    refusal = Some(format!(
+                        "{PUSH_REQUIREMENT} needs a Swift provider. Implement pushRegistration(_:) in ios/ or remove the requirement."
+                    ));
+                    vec![]
+                }
                 Ok(files) if runs && target == Target::Macos && files != [rust::ENTRY] => {
                     refusal = Some(format!(
                         "On macOS, {PROCESS_RUN} requires a Rust provider. Put it in {}.",
@@ -326,6 +336,14 @@ pub(super) fn add_sources(
             refusal_reason: refusal.or_else(|| {
                 (!supported).then(|| {
                     let slug = &schema.package_id[6..];
+                    if slug == "global-pointer" && schema.streams.iter().any(|s| s.name == "presses") {
+                        let why = match target {
+                            Target::Linux => "Wayland does not let an app observe clicks outside its windows.",
+                            Target::Windows => "The installed module has no Windows provider.",
+                            _ => "This host cannot report clicks outside the app.",
+                        };
+                        return format!("{why} Use pointerdown and pointerup inside your own window.");
+                    }
                     let places = schema.operations.iter().any(|op| op.name == "setBounds");
                     if slug == "desktop-window" && places && target == Target::Linux {
                         return "Wayland does not let an app place its window.".into();

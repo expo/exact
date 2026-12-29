@@ -1,15 +1,15 @@
 //! One view: the scene it is given, and the parts of the page that are drawn of it.
 use crate::{
-    encoded::Encoded,
+    encoded::{Encoded, Raster},
     fonts::{Drawn, Fonts, drawn},
-    layers::Host,
+    layers::{Gpu, Layers},
 };
-use exact_gpu_device::{Capabilities, Format, ShaderKey, Size};
+use exact_gpu_device::{Capabilities, Size};
 use exact_gpu_metal::MetalDevice;
 use exact_painted::{Part, Read};
 use exact_scene::{KeyframeAnim, Revision, Snapshot, Transform, exgl};
 use exact_uniform::{
-    Face, Letter, LetterKey, Page, Pictures, RasterKey, Renderer, Scheme, Tiles, Vectors, Workers,
+    Face, Letter, LetterKey, Page, Pictures, RasterKey, Scheme, Texts, Tiles, Vectors, Workers,
     lower_rest,
 };
 use exact_vector::shapes;
@@ -31,24 +31,19 @@ fn wanted_soon() {
     let _ = pthread_set_qos_class_self_np(USER_INITIATED, 0);
 }
 
-/// After how many bytes of pictures a refresh leaves the others for the next. Each is copied to the
+/// After how many bytes of copied pictures a refresh leaves the others for the next. They are in the
 /// GPU's memory before the refresh ends, a megabyte in about a millisecond, and a frame of a scroll
 /// can have two refreshes.
 const GIVEN: usize = 1 << 20;
 
-/// The first handle of the renderer's own textures and buffers.
-const FIRST: u32 = 16;
-
 /// The number of the part that is the whole page, but for the parts beside it.
 pub const PAGE: u32 = 0;
 
-/// A part of the scene in a layer of its own. The parts share the scene and the pictures.
+/// A part of the scene in a layer of its own. The parts share the scene, the GPU and the pictures.
 struct Surface {
-    /// The shader for the colours of a display.
-    display: ShaderKey,
     read: Option<Read>,
     tiles: Tiles,
-    host: Host,
+    layers: Layers,
     /// Where the corner of the part's top is in its layer, in points. None is where the scene has it.
     corner: Option<[f32; 2]>,
     /// Whether the scene changed since `read`, and how the page of it was lowered. None when that
@@ -91,45 +86,36 @@ pub enum Again {
 }
 
 pub struct View {
+    gpu: Gpu,
     scene: Snapshot,
     vectors: Vectors,
     pictures: Pictures,
+    texts: Texts,
     fonts: Option<Fonts>,
-    workers: Workers<Encoded>,
+    workers: Workers<Encoded, Raster>,
     surfaces: HashMap<u32, Surface>,
+    /// What parts that ended drew with, for the next parts.
+    spare: Vec<Tiles>,
+    /// The same, while the GPU still draws their last frames.
+    closing: Vec<(Layers, Tiles)>,
     scrollers: HashMap<u32, Scroller>,
     /// What the view has said that it does not draw.
     said: HashSet<String>,
 }
 
 impl Surface {
-    fn open(root: Retained<CALayer>) -> Result<Self, String> {
-        let shader = include_bytes!(concat!(env!("OUT_DIR"), "/page.shader"));
-        let shaders =
-            exact_gpu_manifest::decode_metal_manifest(shader).map_err(|why| format!("{why:?}"))?;
-        let has = |entry: &str| {
-            let mut shaders = shaders.iter().map(|shader| &shader.reflection);
-            let found = shaders.find(|it| it.entries.iter().any(|held| held.name == entry));
-            found.map(|it| it.key).ok_or("the build has no shader")
-        };
-        let (page, display) = (has("fs_main")?, has("fs_display")?);
-        let has = MetalDevice::supported_capabilities()?;
-        // Some simulators do not have it.
-        let asked = Capabilities(has.0 & Capabilities::BASE_INSTANCE.0);
-        let mut device = MetalDevice::new(asked)?;
-        device.register_shaders(shaders)?;
-        Ok(Self {
+    fn open(tiles: Tiles, root: Retained<CALayer>) -> Self {
+        Self {
             read: None,
-            tiles: Tiles::new(Renderer::new(page, Format::Bgra8Unorm, FIRST).on(asked)),
-            host: Host::new(device, root),
-            display,
+            tiles,
+            layers: Layers::new(root),
             corner: None,
             changed: true,
             lowered: None,
             apart: vec![],
             asked: HashSet::new(),
             placed: false,
-        })
+        }
     }
 
     /// How far, in points, the part is from where the scene has it.
@@ -144,13 +130,33 @@ impl Surface {
 
 impl View {
     pub fn open(root: Retained<CALayer>) -> Result<Self, String> {
+        let shader = include_bytes!(concat!(env!("OUT_DIR"), "/page.shader"));
+        let shaders =
+            exact_gpu_manifest::decode_metal_manifest(shader).map_err(|why| format!("{why:?}"))?;
+        let has = |entry: &str| {
+            let mut shaders = shaders.iter().map(|shader| &shader.reflection);
+            let found = shaders.find(|it| it.entries.iter().any(|held| held.name == entry));
+            found.map(|it| it.key).ok_or("the build has no shader")
+        };
+        let used = [has("fs_main")?, has("fs_display")?];
+        let has = MetalDevice::supported_capabilities()?;
+        // Some simulators do not have it.
+        let asked = Capabilities(has.0 & Capabilities::BASE_INSTANCE.0);
+        let mut device = MetalDevice::new(asked)?;
+        device.register_shaders(shaders)?;
+        let mut gpu = Gpu::open(device, used, asked);
+        let tiles = gpu.tiles();
         Ok(Self {
+            gpu,
             scene: Snapshot::default(),
             vectors: Vectors::default(),
             pictures: Pictures::default(),
+            texts: Texts::default(),
             fonts: None,
             workers: Workers::start(wanted_soon),
-            surfaces: HashMap::from([(PAGE, Surface::open(root)?)]),
+            surfaces: HashMap::from([(PAGE, Surface::open(tiles, root))]),
+            spare: vec![],
+            closing: vec![],
             scrollers: HashMap::new(),
             said: HashSet::new(),
         })
@@ -158,17 +164,21 @@ impl View {
 
     /// Shows the node `top` and what is in it in a layer of its own from now on, and leaves it out
     /// of the part around it. Without a layer, ends that.
-    pub fn part(&mut self, top: u32, root: Option<Retained<CALayer>>) -> Result<(), String> {
-        self.surfaces.remove(&top);
+    pub fn part(&mut self, top: u32, root: Option<Retained<CALayer>>) {
+        if let Some(mut closed) = self.surfaces.remove(&top) {
+            closed.layers.clear();
+            self.closing.push((closed.layers, closed.tiles));
+            self.end_closed();
+        }
         if let Some(root) = root {
-            let mut surface = Surface::open(root)?;
-            surface.host.moves = self.moving().contains(&top);
+            let tiles = self.spare.pop().unwrap_or_else(|| self.gpu.tiles());
+            let mut surface = Surface::open(tiles, root);
+            surface.layers.moves = self.moving().contains(&top);
             self.surfaces.insert(top, surface);
         }
         for surface in self.surfaces.values_mut() {
             (surface.changed, surface.placed) = (true, true);
         }
-        Ok(())
     }
 
     /// The nodes that the platform moves or animates.
@@ -317,20 +327,52 @@ impl View {
         }
     }
 
+    /// Ends the parts that closed, each once the GPU has drawn its last frame.
+    fn end_closed(&mut self) {
+        if self.closing.is_empty() {
+            return;
+        }
+        let done = self.gpu.poll();
+        for (mut layers, mut tiles) in std::mem::take(&mut self.closing) {
+            layers.hear(&mut tiles, done);
+            if layers.is_drawing() {
+                self.closing.push((layers, tiles));
+                continue;
+            }
+            self.gpu.end(&tiles.clear());
+            self.gpu.submit(tiles.forget().commands);
+            self.gpu.take_back(tiles.returned());
+            tiles.trim();
+            self.spare.push(tiles);
+        }
+    }
+
     /// Lets the system have the memory that nothing on the screen needs. Whether to call it again.
     pub fn tidy(&mut self) -> bool {
-        let surfaces = self.surfaces.values_mut();
-        surfaces.fold(false, |waits, surface| {
-            surface.host.tidy(&mut surface.tiles) || waits
-        })
+        self.end_closed();
+        let done = self.gpu.poll();
+        let mut is_drawing = !self.closing.is_empty();
+        for surface in self.surfaces.values_mut() {
+            surface.layers.hear(&mut surface.tiles, done);
+            is_drawing |= surface.layers.is_drawing();
+        }
+        let waits = self.gpu.tidy(is_drawing) || !self.closing.is_empty();
+        if !waits {
+            for surface in self.surfaces.values_mut() {
+                surface.tiles.trim();
+            }
+            self.gpu.device.trim();
+        }
+        waits
     }
 
     /// Lets the system have the memory of what the parts show, while none is on a screen. The next
     /// refresh of each draws again what the system took.
     pub fn hide(&mut self) {
         for surface in self.surfaces.values_mut() {
-            surface.host.hide(&mut surface.tiles);
+            surface.layers.hide(&mut self.gpu, &mut surface.tiles);
         }
+        self.gpu.hide();
         exact_uniform::forget_letters();
     }
 
@@ -349,17 +391,23 @@ impl View {
         if self.scene.header.revision == 0 {
             return Again::No;
         }
+        self.end_closed();
+        if self.gpu.show_on(display) {
+            for surface in self.surfaces.values() {
+                surface.layers.relabel(&self.gpu);
+            }
+        }
         let Some(mut surface) = self.surfaces.remove(&top) else {
             return Again::No;
         };
-        surface.host.show_on(display, surface.display);
         if surface.changed {
             let apart: Vec<u32> = self.surfaces.keys().copied().collect();
             let part = Part {
                 top: (top != PAGE).then_some(top),
                 apart: &apart,
+                ..Part::default()
             };
-            match exact_painted::read_part(&self.scene, part) {
+            match self.texts.read(&self.scene, part) {
                 Ok(read) => surface.read = Some(read),
                 Err(why) => self.say(why),
             }
@@ -385,49 +433,59 @@ impl View {
             surface.lowered = Some((scheme, scale));
         }
         self.surfaces.insert(top, surface);
-        let surfaces = &mut self.surfaces;
+        let (surfaces, gpu) = (&mut self.surfaces, &mut self.gpu);
         self.workers.give(GIVEN, |key, pixels| {
             let asked = surfaces.values_mut();
-            let mut asked = asked.filter_map(|it| it.asked.remove(&key).then_some(&mut it.tiles));
-            let Some(first) = asked.next() else { return };
-            asked.for_each(|tiles| tiles.give(key, pixels.clone()));
-            first.give(key, pixels);
+            let mut asked = asked.filter_map(|it| it.asked.remove(&key).then_some(it));
+            match pixels {
+                Raster::Copied(pixels) => {
+                    let Some(first) = asked.next() else { return };
+                    asked.for_each(|it| it.tiles.give(key, pixels.clone()));
+                    first.tiles.give(key, pixels);
+                }
+                Raster::Lent(lease) => asked.for_each(|it| {
+                    if let Some(texture) = it.tiles.lend(key, lease.is_opaque()) {
+                        gpu.lend(texture, lease.clone());
+                    }
+                }),
+            }
         });
         let (scrollers, scene) = (&self.scrollers, &self.scene);
         let scrolled = |node: u32| match scrollers.get(&node) {
             Some(scroller) => scroller.offset(scale),
             None => [0, 0],
         };
-        let later = |surface: &Surface| match surface.host.waits() {
+        let later = |gpu: &Gpu| match gpu.waits() {
             true => Again::Later,
             false => Again::No,
         };
         let surface = &surfaces[&top];
-        let rests = !surface.placed && !surface.host.is_drawing();
+        let rests = !surface.placed && !surface.layers.is_drawing();
         if rests && surface.tiles.rests(size, ground, scrolled) {
-            return later(surface);
+            return later(&self.gpu);
         }
         let carrier = |node: u32| {
             let layer = scrollers.get(&node)?.layer.clone()?;
             let (x, y, ..) = scene.window_frame(node)?;
             Some((layer, [x + shift[0], y + shift[1]].map(f64::from)))
         };
-        let root = |node| surfaces.get(node).map(|part| part.host.root());
+        let root = |node| surfaces.get(node).map(|part| part.layers.root());
         let parts: Vec<_> = surfaces[&top].apart.iter().map(root).collect();
         let surface = surfaces.get_mut(&top).expect("a part that is shown");
         surface.placed = false;
-        surface.host.fit(size, scale.into());
+        surface.layers.fit(size, scale.into());
         let tiles = &mut surface.tiles;
         let plan = surface
-            .host
-            .refresh(tiles, ground, scrolled, carrier, &parts);
+            .layers
+            .refresh(&mut self.gpu, tiles, ground, scrolled, carrier, &parts);
         surface.asked.extend(&plan.wanted);
         let waits = !surface.asked.is_empty();
-        let busy = plan.busy || plan.late || waits || surface.host.is_drawing();
+        let busy = plan.busy || plan.late || waits || surface.layers.is_drawing();
         self.workers.ask(plan.wanted);
         match busy {
             true => Again::Next,
-            false => later(surface),
+            false if !self.closing.is_empty() => Again::Later,
+            false => later(&self.gpu),
         }
     }
 
@@ -446,12 +504,15 @@ impl View {
                 height + top + bottom,
             );
         }
-        let mut drawn = read.display.clone();
-        for drawing in &mut drawn {
-            drawing.rectangle.0 += by[0];
-            drawing.rectangle.1 += by[1];
-        }
-        lower_rest(drawn, &clippers, pictures, vectors, scheme, scale)
+        lower_rest(
+            &read.display,
+            &clippers,
+            pictures,
+            vectors,
+            scheme,
+            scale,
+            by,
+        )
     }
 
     fn say(&mut self, why: String) {

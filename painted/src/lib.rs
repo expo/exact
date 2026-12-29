@@ -132,7 +132,7 @@ pub struct Drawing {
     pub decor: Option<Box<Decor>>,
     pub text: Option<String>,
     /// The lines of a text that the engine laid out itself, from the box's top left corner.
-    pub glyphs: Option<Box<ExglDocument>>,
+    pub glyphs: Option<Arc<ExglDocument>>,
     /// None leaves the font metric or colour to the platform, as the scene specifies.
     pub font: Option<Font>,
     /// Resolved heading style and semantic level; authored text style has already won.
@@ -191,7 +191,14 @@ pub struct Part<'a> {
     /// The tops of other parts, which this one leaves out with what is in them. The list has
     /// [`APART`] in the place of each.
     pub apart: &'a [u32],
+    /// Nodes in order, each with its opacity. Only the scene of a native host says this itself.
+    pub faded: &'a [(u32, f32)],
+    /// Decodes the lines of a node's text in place of the scene's own decoder. A caller that reads scene
+    /// after scene can keep them.
+    pub lines: Option<&'a Lines<'a>>,
 }
+
+pub type Lines<'a> = dyn Fn(u32, &str) -> Result<Arc<ExglDocument>, &'static str> + 'a;
 
 impl Part<'_> {
     /// The nodes around one, the nearest first, as far as the part goes.
@@ -257,16 +264,19 @@ struct Accum<'a> {
 
 impl Accum<'_> {
     #[cfg(exact_tier2_text)]
-    fn glyphs(&mut self, s: &Snapshot, node: u32) -> Option<Box<ExglDocument>> {
+    fn glyphs(&mut self, s: &Snapshot, node: u32) -> Option<Arc<ExglDocument>> {
         let (_, wire) = s.row::<exact_scene::GlyphLines>(node)?;
-        exact_scene::exgl::decode_base64(wire)
-            .map(Box::new)
+        let lines = match self.part.lines {
+            Some(lines) => lines(node, wire),
+            None => exact_scene::exgl::decode_base64(wire).map(Arc::new),
+        };
+        lines
             .map_err(|why| self.bad_glyphs.get_or_insert((node, why)))
             .ok()
     }
 
     #[cfg(not(exact_tier2_text))]
-    fn glyphs(&mut self, _: &Snapshot, _: u32) -> Option<Box<ExglDocument>> {
+    fn glyphs(&mut self, _: &Snapshot, _: u32) -> Option<Arc<ExglDocument>> {
         None
     }
 
@@ -541,10 +551,8 @@ fn layered(_: &Snapshot, _: u32) -> bool {
 }
 
 /// The nearest node whose opacity is less than 1, this one or around it, and that opacity.
-#[cfg(exact_native)]
 fn translucent(s: &Snapshot, part: Part, node: u32) -> Option<(u32, f32)> {
-    use exact_scene::Effect;
-    if s.rows::<Effect>().is_empty() {
+    if part.faded.is_empty() && !fades(s) {
         return None;
     }
     let mut around = std::iter::once(node).chain(part.around(s, node));
@@ -553,13 +561,30 @@ fn translucent(s: &Snapshot, part: Part, node: u32) -> Option<(u32, f32)> {
         if part.top == Some(node) {
             return None;
         }
-        let (row, _) = s.row::<Effect>(node)?;
-        (row.opacity < 1.).then_some((node, row.opacity))
+        let known = part.faded.binary_search_by_key(&node, |(node, _)| *node);
+        let known = known.map_or_else(|_| opacity(s, node), |at| Some(part.faded[at].1));
+        known.filter(|by| *by < 1.).map(|by| (node, by))
     })
 }
 
+#[cfg(exact_native)]
+fn fades(s: &Snapshot) -> bool {
+    !s.rows::<exact_scene::Effect>().is_empty()
+}
+
+#[cfg(exact_native)]
+fn opacity(s: &Snapshot, node: u32) -> Option<f32> {
+    let row = s.row::<exact_scene::Effect>(node);
+    row.map(|(row, _)| row.opacity)
+}
+
 #[cfg(not(exact_native))]
-fn translucent(_: &Snapshot, _: Part, _: u32) -> Option<(u32, f32)> {
+fn fades(_: &Snapshot) -> bool {
+    false
+}
+
+#[cfg(not(exact_native))]
+fn opacity(_: &Snapshot, _: u32) -> Option<f32> {
     None
 }
 

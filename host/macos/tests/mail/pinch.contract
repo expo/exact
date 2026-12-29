@@ -1,0 +1,26 @@
+component App:
+  state changes = 0
+  state releases = 0
+  state percent = 100
+  state focus = ""
+  state previous = 0
+  action swiped:
+    percent = 0
+  action zoom(scale: number, x: number, y: number):
+    changes = changes + 1
+    focus = `${round(x)} ${round(y)}`
+    percent = round(scale * 100)
+  action endZoom(scale: number, x: number, y: number):
+    previous = percent
+    releases = releases + 1
+    focus = `${round(x)} ${round(y)}`
+    percent = round(scale * 100)
+  view:
+    column:
+      column width=300 height=200 testId="grid" gesture="pinch(min-delta=0.1)" pinch=zoom pinchrelease=endZoom:
+        text `${changes} ${releases} ${percent}` testId="count"
+        text focus testId="focus"
+        text previous.toString() testId="previous"
+      box width=300 height=50 testId="row" gesture="swipe(both, commit=110)" swiperight=swiped
+      column width=300 height=100 testId="skip" pointer-events="none" gesture="pinch" pinch=zoom pinchrelease=endZoom:
+        box width=200 height=80 pointer-events="auto" gesture="swipe(both, commit=110)"

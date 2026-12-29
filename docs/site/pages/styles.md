@@ -388,7 +388,7 @@ component App:
 
 ### Show something while a picture loads
 
-Give an `image` a `placeholder`, and it shows that picture until its own has loaded. With `fadeDuration`, its own picture then fades in over this many milliseconds:
+Give an `image` a `placeholder` to show while its picture loads. Set `fadeDuration` in milliseconds to fade the picture in over the stand-in.
 
 ```contract
 component App:
@@ -397,25 +397,16 @@ component App:
       image "https://example.com/cover.jpg" placeholder="https://example.com/cover-small.jpg" fadeDuration=250 alt="A lake at dawn" width=320 height=180 object-fit="cover"
 ```
 
-- `placeholder` takes what the image takes: a file of the app, an `https:` address or, on the web and Android, a `data:` address. A tiny blurred copy of the picture as a `data:` address needs no second request. A `symbol:` icon is ready at once, so it takes neither attribute.
+- Use a file of the app or an `https:` address for `placeholder`. The web, iOS, macOS and Android also accept a `data:` address. A tiny blurred copy of the picture as a `data:` address needs no second request. A `symbol:` icon is ready at once, so it takes neither attribute.
 - Both pictures have the same box and `object-fit`. Give a small copy the proportions of the picture. On the web, a stand-in with `none` or `scale-down` fits inside the box until the size of the picture is known.
-- A picture that is still in memory shows at once, without the stand-in and without a fade. So does the picture for a person who prefers reduced motion, once it has loaded.
+- A picture in memory shows at once. On iOS and macOS it skips the stand-in request. A picture that arrives within 50 ms skips the fade. So does any picture when the viewer prefers reduced motion.
 - `load` runs for the picture, not for the stand-in. If the picture fails, the stand-in stays and `error` runs.
 - An `image` with either attribute takes no `background-image`. Put it on a box around the image.
 - Firefox replaces the stand-in without a fade, and fades in a picture that has none.
 
-The web and Android do all of this. Linux shows the stand-in and then the picture, without a fade. `exact check` refuses both attributes for iOS, macOS and Windows. There, put a smaller `image` under the picture. On iOS and macOS, the upper one can fade in from its `load`:
+Use both attributes on the web and in the default renderer on iOS, macOS and Android. Linux shows the stand-in and then the picture, without a fade. Windows refuses both attributes. There, put a smaller `image` under the picture.
 
-```contract
-component App:
-  state ready = false
-  action shown:
-    ready = true
-  view:
-    view width=320 height=180:
-      image "https://example.com/cover-small.jpg" alt="" width=320 height=180 object-fit="cover"
-      image "https://example.com/cover.jpg" alt="A lake at dawn" position="absolute" top=0 left=0 width=320 height=180 object-fit="cover" opacity=(ready ? 1 : 0) transition="opacity 250ms" load=shown
-```
+If you set `"renderer": "uniform"` in `app.json`, run `exact check ios` or `exact check macos`. A check without a target can miss this conflict. Remove `renderer` to use the platform’s image view.
 
 ### Layer gradients behind a container
 
@@ -718,7 +709,9 @@ On native hosts, open the dialog with `showModal()` or `command="show-modal"`.
 - macOS sheets keep the system’s dimming. The panel preview draws the backdrop over the document.
 - On both Apple hosts, any positive blur uses the system’s thinnest material under the colour. Reduce Transparency leaves the colour alone.
 - Android 12 and later blur the page by the radius. An older version, or a device that has window blurs turned off, shows the colour alone. A `backdrop-filter` without a colour goes over Android's own dimming.
-- Linux and Windows draw the colour without a blur. `exact check` accepts the `backdrop-filter` row and points out the missing blur. In high contrast, both hosts keep their own dimming.
+- Windows blurs the page under the colour when desktop composition and Transparency effects are on. With battery saver on, either effect off or the uniform renderer selected, Windows draws the colour alone.
+- Linux draws the colour without a blur. `exact check` accepts the `backdrop-filter` row and points out the missing blur.
+- In high contrast, Windows and Linux keep their own dimming.
 - Alerts, action sheets, page sheets and popovers keep their system appearance. `exact check` explains this at the block.
 - For a native backdrop, use a named colour such as `red`, a hex, `rgb()`, `hsl()` or `hwb()` colour, a `light-dark()` pair of them, or a token with such a value. `exact check` accepts a theme token that holds an `oklch()` colour but refuses `oklch()` written directly in the block.
 
@@ -779,7 +772,7 @@ component Price:
 
 An inner `text` stands on the line of the `text` around it, in that line's colour. A link in it keeps its own underline.
 
-The web, Android and Linux draw the colour. On Linux, the line is as opaque as the letters above it, and high contrast draws it in their colour. `exact check` refuses the colour on iOS, macOS and Windows. Omit it there, and `text-decoration="underline"` draws the line in the colour of the text.
+The web, iOS, macOS, Android and Linux draw the colour. On Linux, the line is as opaque as the letters above it, and high contrast draws it in their colour. `exact check` refuses the colour on Windows. Omit it there, and `text-decoration="underline"` draws the line in the colour of the text.
 
 `text-underline-offset` moves an underline away from the letters. It takes a length, a percentage of the font size, or a calculation of both, such as `max(2px, 10%)`. A negative one moves the line up:
 

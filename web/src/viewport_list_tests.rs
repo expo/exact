@@ -383,3 +383,46 @@ if(removed.length!==2||removed[0]!==stale||removed[1]!==other)throw Error('wrong
 "#;
     check_script(&format!("{RUNTIME}{check}"), "");
 }
+
+#[test]
+fn navigation_lists_compare_a_shared_version_only_at_the_outer_list() {
+    for (key, extra) in [
+        ("t.name", false),
+        (r#"(shown ? t.name : "alternate")"#, true),
+    ] {
+        let source = r#"type Screen = { width: number }
+routes nav:
+  tab home "/" render=client:
+    next "/next" render=client
+  notfound render=client
+component App:
+  resource screen = exactViewport() as shape Screen
+  state shown = true
+  action toggle:
+    shown = !shown
+  action open:
+    nav = push(nav, "/next")
+  view:
+    main navigationKey=top(nav).url:
+      button "Open" press=open
+      button "Toggle" press=toggle
+      for t in nav.tabs key=KEY:
+        for visit in t.stack key=visit.id:
+          column navigationKey=visit.url:
+            text `${visit.id} ${screen.width}`
+"#
+        .replace("KEY", key);
+        let (_dir, mut request) = crate::regressions_tests::fixture(&source);
+        request.development = false;
+        let site = crate::prepare(&request).unwrap();
+        let scripts = site
+            .files
+            .values()
+            .filter_map(|b| std::str::from_utf8(b).ok())
+            .find(|s| s.contains("function viewportList("))
+            .unwrap();
+        assert!(scripts.contains("viewport-list:1"));
+        assert!(scripts.contains("viewportList(0,"));
+        assert_eq!(scripts.contains("viewportList(1,"), extra);
+    }
+}
