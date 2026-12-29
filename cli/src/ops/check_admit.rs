@@ -745,7 +745,10 @@ pub(super) fn push_admission_missing(
                 (audio.or_else(|| guidance_for(key, count, sites)))
                     .or_else(|| binding_repair(key).map(String::from))
             };
-            let elsewhere = !matches!(key.as_str(), "command.requestMIDIAccess" | "command.sendMIDI");
+            let elsewhere = !matches!(
+                key.as_str(),
+                "command.requestMIDIAccess" | "command.sendMIDI" | "command.restartSession"
+            );
             let hint = match key.starts_with("command.") && host != "preview" && elsewhere {
                 true => Some(match hint {
                     Some(hint) => format!("{}. {}", hint.trim_end_matches('.'), omit_call(host)),
