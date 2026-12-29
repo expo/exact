@@ -35,6 +35,11 @@
     return names
   }
 
+  // A converted edge can miss a flush clip by a rounding error at fractional scales.
+  private static func clips(_ box: CGRect, to clip: CGRect) -> Bool {
+    !clip.insetBy(dx: -0.001, dy: -0.001).contains(box)
+  }
+
   static func holders(_ host: SessionView, _ scene: Snapshot, presented: Bool)
     -> [String: SharedPlace]
   {
@@ -48,7 +53,7 @@
       #if os(macOS)
         guard !view.isHiddenOrHasHiddenAncestor else { continue }
         let visible = view.visibleRect
-        let cut = !visible.contains(view.bounds)
+        let cut = clips(view.bounds, to: visible)
       #else
         var box = view
         var visible = view.bounds
@@ -57,7 +62,7 @@
           visible = box.convert(visible, to: outer)
           if outer.isHidden || outer.alpha == 0 { continue holder }
           if outer.clipsToBounds || outer === host {
-            if !outer.bounds.contains(visible) { cut = true }
+            if clips(visible, to: outer.bounds) { cut = true }
             visible = visible.intersection(outer.bounds)
           }
           box = outer

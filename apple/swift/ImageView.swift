@@ -2,6 +2,8 @@ import UIKit
 
 private func variableSymbol<T>(_: String, _: T, _: UIImage.SymbolConfiguration?) -> UIImage? { nil }
 
+@inline(__always) private func updateBorrowedPicture<T>(_: T) {}
+
 final class SceneImageView: UIImageView {
   #if IMAGE_CONTROL_HIT
     override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
@@ -97,11 +99,13 @@ final class SceneImageView: UIImageView {
   var hasDeferredLazyLoad: Bool { deferredLazySize != nil }
   private var deferredLazySize: CGSize? { didSet { noteWait() } }
   private var waits = false
+  var waitsForPicture: Bool { interest != nil || assetInterest != nil }
   /// Keeps this view in the loader's list while it waits, so that a scroll need not look for it.
   private func noteWait() {
     let now = interest != nil || assetInterest != nil || deferredLazySize != nil
     guard now != waits else { return }
     waits = now
+    if !now { updateBorrowedPicture(self) }
     if now { loader?.waiting.add(self) } else { loader?.waiting.remove(self) }
   }
   private var lazyLoading = false
@@ -341,6 +345,7 @@ final class SceneImageView: UIImageView {
     #endif
     if kind != 2 { requestIfSized(false, in: bounds.size) }
     updateMode()
+    updateBorrowedPicture(self)
   }
   private func updateMode() {
     let mode: UIView.ContentMode

@@ -13,8 +13,7 @@ extension SceneImageView: SharedPictureView {
   fileprivate var raster: PhotoPixels? {
     #if os(macOS)
       guard let image = currentImage else { return nil }
-      let size = natural == .zero ? CGSize(width: image.width, height: image.height) : natural
-      return PhotoPixels(image: image, size: size)
+      return PhotoPixels(image: image, size: natural)
     #else
       guard let shown = displayedImage, let image = shown.cgImage else { return nil }
       return PhotoPixels(image: image, size: shown.size)
@@ -100,16 +99,17 @@ private struct PicturePose {
 {
   guard let image = place.view as? SceneImageView else { return nil }
   let moving = PictureFlight.on(place.layer)
-  let start = moving?.shown ?? PicturePose(host, scene, place)
+  let start = moving?.movingPose ?? PicturePose(host, scene, place)
   let pixels = moving?.pixels ?? image.raster
   return { next, timing in
     guard let target = next.view as? SceneImageView, let root = host.layer as CALayer? else {
       return
     }
     let end = PicturePose(host, scene, next)
-    let smaller = start.box.width * start.box.height <= end.box.width * end.box.height
+    let oldArea = start.box.width * start.box.height
+    let newArea = end.box.width * end.box.height
     let now = root.convertTime(CACurrentMediaTime(), from: nil)
-    if smaller ? place.cut : next.cut {
+    if (oldArea <= newArea && place.cut) || (newArea <= oldArea && next.cut) {
       let fade = timing.animation("opacity", from: 0, to: next.layer.opacity, now: now)
       next.layer.add(fade, forKey: "exact.picture.fade")
     } else if let pixels {
@@ -122,6 +122,11 @@ private struct PicturePose {
 @MainActor func stopPicture(_ layer: CALayer) {
   layer.removeAnimation(forKey: "exact.picture.fade")
   PictureFlight.on(layer)?.stop()
+}
+
+@MainActor func updateBorrowedPicture(_ view: SceneImageView) {
+  guard let layer = view.layer as CALayer? else { return }
+  PictureFlight.on(layer)?.updateBorrowedPixels()
 }
 
 /// Only the layer travels. The mounted image keeps its final hit region,
@@ -141,7 +146,8 @@ private struct PicturePose {
   }
   deinit { link?.invalidate() }
 
-  fileprivate var shown: PicturePose
+  private var shown: PicturePose
+  fileprivate var movingPose: PicturePose? { link == nil ? nil : shown }
   fileprivate var pixels: PhotoPixels
 
   static func on(_ layer: CALayer) -> PictureFlight? {
@@ -168,7 +174,8 @@ private struct PicturePose {
     slot.add(hide, forKey: "exact.picture")
     box.contentsScale = root.contentsScale
     box.masksToBounds = true
-    box.zPosition = 1
+    // Page ranks use UInt32. Pinned headers sit one rank above them.
+    box.zPosition = CGFloat(1 << 33)
     box.addSublayer(picture)
     root.addSublayer(box)
     let frames = Frames()
@@ -191,20 +198,36 @@ private struct PicturePose {
     objc_setAssociatedObject(slot, Self.key, nil, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
   }
 
+  // Keep the thumbnail inside the arriving view until its own request finishes.
+  // The decoder alone owns the view's image, intrinsic size and load events.
+  func updateBorrowedPixels() {
+    guard link == nil else { return }
+    guard let slot, let target, target.waitsForPicture else { return stop() }
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    if box.superlayer !== slot {
+      slot.removeAnimation(forKey: "exact.picture")
+      box.opacity = 1
+      box.zPosition = 0
+      box.mask = nil
+      box.cornerRadius = 0
+      slot.addSublayer(box)
+    }
+    var landed = to
+    landed.box = slot.bounds
+    box.frame = slot.bounds
+    picture.frame = landed.fitted(pixels.size)
+    CATransaction.commit()
+  }
+
   func step() {
     guard let root = box.superlayer, let target, target.window != nil else { return stop() }
     let now = root.convertTime(CACurrentMediaTime(), from: nil)
     if now >= clock.beginTime + clock.duration {
-      if target.raster == nil {
-        #if os(macOS)
-          target.borrowPicture(pixels.image)
-        #else
-          target.displayedImage = UIImage(
-            cgImage: pixels.image, scale: CGFloat(pixels.image.width) / pixels.size.width,
-            orientation: .up)
-        #endif
-      }
-      return stop()
+      guard target.raster == nil else { return stop() }
+      link?.invalidate()
+      link = nil
+      return updateBorrowedPixels()
     }
     let progress = clock.toValue as? Int == 0 ? 0 : clock.motionProgress(at: now)
     shown = from.toward(to, progress)

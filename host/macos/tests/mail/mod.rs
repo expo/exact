@@ -1454,12 +1454,15 @@ component App:
     open = !open
   view:
     column:
+      view position="absolute" left=125 top=45 z-index=5 width=20 height=20 background-color="white" testId="shade"
       if open:
         button press=flip aria-label="Close" testId="toggle" padding=0 width=240 height=120 margin-left=120:
           image "assets/sender.png" aria-label="Photo" width=240 height=120 object-fit="contain" sharedElement="photo" class=Move testId="large"
       else:
-        button press=flip aria-label="Open" testId="toggle" padding=0 width=80 height=80 opacity=0.5:
-          image "assets/sender.png" aria-label="Photo" width=80 height=80 object-fit="cover" border-radius=16 sharedElement="photo" class=Move testId="thumb"
+        scroll width=80 height=80:
+          button press=flip aria-label="Open" testId="toggle" padding=0 width=80 height=80 opacity=0.5:
+            image "assets/sender.png" aria-label="Photo" width=80 height=80 object-fit="cover" border-radius=16 sharedElement="photo" class=Move testId="thumb"
+      image "" aria-label="Loading" width=20 height=20 object-fit="scale-down" sharedElement="pending" class=Move testId="pending"
 "#,
         include_str!("SharedPhotoWindow.swift"),
     );

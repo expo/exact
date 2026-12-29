@@ -71,6 +71,9 @@ extension ExactMacAppDelegate {
     if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion { return }
     advance("large", 0.5)
     check(160, 180, 60, 0.75, 8)
+    let shade = host.views[find("shade")!]!.layer!
+    let moving = pictures(page.presentation()!).first!.superlayer!
+    precondition(shade.zPosition > 1 && moving.zPosition > shade.zPosition)
     precondition(host.views[find("toggle")!]!.isAccessibilityElement())
     press("thumb")
     check(160, 180, 60, 0.75, 8)
@@ -94,5 +97,66 @@ extension ExactMacAppDelegate {
       press("thumb")
       advance("thumb", 1)
     }
+
+    let scene = host.snapshot!
+    func place(_ name: String = "photo") -> SharedPlace {
+      SharedPlace.holders(host, scene, presented: false)[name]!
+    }
+    let thumb = image("thumb")!
+    let layer = thumb.layer!
+    var timing = ExactSceneTransitionTiming()
+    timing.duration = 1
+    // Converting a flush edge between two views can lose a fraction of a pixel.
+    thumb.setFrameOrigin(CGPoint(x: -0.00001, y: 0))
+    precondition(!place().cut)
+    thumb.setFrameOrigin(.zero)
+    let move = capturePicture(host, scene, place())!
+    thumb.setFrameOrigin(CGPoint(x: -10, y: 0))
+    thumb.alphaValue = 0.6
+    move(place(), timing)
+    CATransaction.flush()
+    advance("thumb", 0.5)
+    precondition(abs(layer.presentation()!.opacity - 0.3) < 0.01)
+    MacTransitions.reset(thumb)
+    CATransaction.flush()
+    precondition(abs(layer.presentation()!.opacity - 0.6) < 0.01)
+    thumb.alphaValue = 1
+    thumb.setFrameOrigin(.zero)
+
+    // A fresh loader posts its result on the main queue. Land before yielding to it.
+    let pending = image("pending")!
+    let loader = MacImageLoader()
+    for file in ["assets/sender.png", "assets/missing.png"] {
+      let start = capturePicture(host, scene, place())!
+      var sizes = [CGSize?]()
+      pending.configure(
+        source: file, kind: 1, fit: 5, tint: nil, label: "", scale: 1, loader: loader
+      ) {
+        sizes.append($0)
+      }
+      thumb.isHidden = true
+      start(place("pending"), timing)
+      advance("pending", 0.5)
+      precondition(pictures(page.presentation()!).count == 1)
+      advance("pending", 0.51)
+      let borrowed = pictures(pending.layer!.presentation()!)
+      precondition(sizes.isEmpty && borrowed.count == 1)
+      precondition(borrowed[0].bounds.size == CGSize(width: 20, height: 10))
+      wait("image completion") { !loader.hasPendingLoads }
+      let success = file == "assets/sender.png"
+      precondition(sizes == [success ? CGSize(width: 40, height: 20) : nil])
+      precondition(pictures(pending.layer!).count == (success ? 1 : 0))
+      thumb.isHidden = false
+    }
+
+    move(place(), timing)
+    CATransaction.flush()
+    advance("thumb", 0.5)
+    precondition(layer.presentation()!.opacity == 0)
+    let id = find("thumb")!
+    let row = host.detachMacRecycledViews([(id, find("pending")!)])
+    CATransaction.flush()
+    precondition(row.first?.view === thumb && layer.presentation()!.opacity == 1)
+    precondition(pictures(page.presentation()!).isEmpty)
   }
 }

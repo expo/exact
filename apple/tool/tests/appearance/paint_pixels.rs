@@ -1146,9 +1146,13 @@ component Search:
 #[test]
 #[ignore = "samples a cropped picture in a simulator window"]
 fn shared_picture_grows_from_its_thumbnail() -> Result<()> {
+    use std::io::{BufRead, Write};
+
     let _lease = super::super::appearance_lease()?;
+    let server = std::net::TcpListener::bind("127.0.0.1:0")?;
+    server.set_nonblocking(true)?;
     let source = super::paint_source(
-        r##"style Move:
+        &r##"style Move:
   -exact-layout-transition="2000s linear -1000s"
 component Photos:
   state open = false
@@ -1161,9 +1165,11 @@ component Photos:
       if open:
         column margin-left=120:
           image "assets/large.png" alt="Large" width=240 height=120 object-fit="contain" sharedElement="photo" class=Move
+        image "http://HELD/full" alt="Pending" position="absolute" left=20 top=470 width=20 height=20 object-fit="scale-down" sharedElement="pending" -exact-layout-transition="100ms linear"
       else:
         image "assets/thumb.png" alt="Small" width=80 height=80 object-fit="cover" border-radius=20 sharedElement="photo" class=Move
-"##,
+        image "assets/thumb.png" alt="Pending" position="absolute" left=120 top=470 width=40 height=20 object-fit="contain" sharedElement="pending" -exact-layout-transition="100ms linear"
+"##.replace("HELD", &server.local_addr()?.to_string()),
     )?;
     let assets = source.with_file_name("assets");
     fs::create_dir_all(&assets)?;
@@ -1228,11 +1234,24 @@ component Photos:
                 .all(|(a, b)| a.abs_diff(b) <= 2)
         };
         let mut measured = [0; 4];
+        let mut pending = 0;
+        let mut failed = false;
+        let mut landed = false;
         for _ in 0..SCREENSHOT_ATTEMPTS {
             simctl(&["io", &device.id, "screenshot", &path.to_string_lossy()])?;
             let image = Pixels::read(&path)?;
             let mut rows = Vec::new();
-            for y in 0..image.height {
+            // Below the long flight a second photo lands while its response is
+            // held. Its 40 by 20 thumbnail scales down to a 10 pt green stripe.
+            pending = (400 * 3..image.height)
+                .map(|y| {
+                    (0..50 * 3)
+                        .filter(|&x| matches!(image.rgb(x, y), [0..=50, 200..=255, 0..=50]))
+                        .count()
+                })
+                .max()
+                .unwrap();
+            for y in 0..400 * 3 {
                 let mut left = image.width;
                 let mut right = 0;
                 let mut red = 0;
@@ -1254,13 +1273,35 @@ component Photos:
             }
             let (x, w, stripe) = rows[rows.len() / 2];
             measured = [x, w, stripe, rows.len()].map(|v| (v + 1) / 3);
-            if matches(measured) {
+            if !matches(measured) {
+                continue;
+            }
+            if reduced == "YES" || (failed && pending == 0) {
                 break;
+            }
+            if !failed && pending.abs_diff(30) <= 3 {
+                if !landed {
+                    landed = true;
+                    continue;
+                }
+                let (mut socket, _) = server.accept()?;
+                socket.set_nonblocking(false)?;
+                socket.set_read_timeout(Some(Duration::from_secs(5)))?;
+                let mut request = String::new();
+                BufReader::new(&socket).read_line(&mut request)?;
+                assert!(request.starts_with("GET /full "));
+                eprintln!("borrowed stripe width {pending}px");
+                socket.write_all(
+                    b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                )?;
+                failed = true;
             }
         }
         device.stop(pid)?;
         eprintln!("Reduce Motion {reduced} [x, width, red stripe, height] {measured:?}");
         assert!(matches(measured), "expected {expected:?}, saw {measured:?}");
+        assert_eq!(failed, reduced == "NO", "borrowed stripe {pending}px");
+        assert_eq!(pending, 0, "thumbnail survived the failed request");
     }
     device.delete()
 }
