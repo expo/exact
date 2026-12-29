@@ -8,7 +8,7 @@ use crate::control_emission::{pick, RowHooks};
 use crate::events::Template;
 use crate::plan::Plan;
 use exact_kernel_style::{NodeType, PropId};
-use exact_plan::RegionsId;
+use exact_plan::{RegionKind, RegionsId};
 
 /// Only inspect a region when a control can leave with it. Sibling controls share the answer.
 pub(crate) fn changing<'a>(plan: &'a Plan) -> impl FnMut(RegionsId) -> bool + 'a {
@@ -27,6 +27,8 @@ pub(crate) fn changing<'a>(plan: &'a Plan) -> impl FnMut(RegionsId) -> bool + 'a
 #[derive(Clone, Copy, Default)]
 pub(crate) struct Held {
     pub any: bool,
+    /// A keyed row can move with state the browser owns.
+    moving: bool,
     /// One is in a row of a windowed list, which patches its slots on its own.
     pub rows: bool,
     /// A step after the walk reads the elements of the page.
@@ -56,6 +58,11 @@ pub(crate) fn held(plan: &Plan, media: bool) -> Held {
                 || crate::route_scroll::is_scroller(plan, site, &node))
             && plan.arm_path(node.arm).any(|(_, region)| changes(region));
         held.any |= holds;
+        if holds && !held.moving {
+            held.moving = plan
+                .arm_path(node.arm)
+                .any(|(_, id)| plan.region(id).kind == RegionKind::Each && changes(id));
+        }
         held.rows |= holds && crate::list_window::contains_node(plan, &node);
     }
     held
@@ -134,6 +141,20 @@ pub(crate) fn wire(
     }
     let retire = hooks.remove_now();
     let mut hold = HOLD.replace("function patch(", &format!("function {entry}"));
+    if held.moving {
+        // A range forwards insertion to the physical parent. Reinserting
+        // there would close a popover and reload any frames in the row.
+        *dom = dom
+            .replace(
+                "parent.insertBefore(node,cursor)",
+                "placeRow(parent,node,cursor)",
+            )
+            .replace(
+                "physical.insertBefore(node,before||end)",
+                "placeRow(physical,node,before||end)",
+            );
+        hold.insert_str(0, "function placeRow(parent,node,before){if(node.parentNode===parent&&typeof parent.moveBefore==='function')parent.moveBefore(node,before);else parent.insertBefore(node,before);}");
+    }
     if lists {
         *dom = dom
             .replace("patch(unit,row.children", "patchHeld(unit,row.children")

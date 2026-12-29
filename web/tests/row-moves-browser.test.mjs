@@ -207,7 +207,19 @@ beforeAll(async () => {
     return path === '/' ? html(pages[search.slice(1)]) : new Response(null, {status:404});
   }});
   const origin = server.url.origin;
-  const sources = {states:states(origin), plain, address, roles, ...Object.fromEntries(Object.entries(forms).map(([name, form]) => [name, form.source]))};
+  const row = `column testId=\`box-\${name}\`:
+            iframe src="${origin}/frame.html" sandbox="" title=name
+            column popover="manual":
+              text name
+            scroll height=30:
+              text name height=90
+            input aria-label=name`;
+  const frames = list(row);
+  const ranges = 'type Facts = { width: number }\n' + list(row, {
+    actions:'  resource window = exactViewport() as shape Facts\n',
+    more:'      text `${window.width}`\n',
+  });
+  const sources = {frames, ranges, states:states(origin), plain, address, roles, ...Object.fromEntries(Object.entries(forms).map(([name, form]) => [name, form.source]))};
   for (const [name, source] of Object.entries(sources)) {
     const app = join(work, name);
     mkdirSync(app);
@@ -293,6 +305,40 @@ for (const engine of engines) test(`${engine} keeps the state of the elements af
     expect([lost.moved > 0, lost.frame, lost.popover, lost.scroll]).toEqual([true, false, false, 0]);
   });
 }, 90000);
+
+for (const engine of engines) test(`${engine} keeps a frame and open popover where rows can move in place`, async () => {
+  for (const name of ['frames', 'ranges']) {
+    await open(engine, name, async page => {
+      const result = await page.evaluate(() => {
+        const box = at('box-a');
+        const frame = box.querySelector('iframe').contentWindow;
+        const tip = box.querySelector('[popover]');
+        const draft = at('box-c').querySelector('input');
+        const scroll = tip.nextElementSibling;
+        scroll.scrollTop = 20;
+        draft.value = 'words';
+        draft.focus();
+        draft.setSelectionRange(1, 3, 'backward');
+        tip.showPopover();
+        const steps = ['last', 'first'].map(id => {
+          at(id).click();
+          const order = [...at('order').children].map(el => el.dataset.testid.at(-1)).join('');
+          return {
+            order,
+            draft:[draft === document.activeElement, draft.value, draft.selectionStart, draft.selectionEnd, draft.selectionDirection],
+            moved:[at('box-a').querySelector('iframe').contentWindow === frame, tip.matches(':popover-open'), scroll.scrollTop],
+          };
+        });
+        return {steps, supportsMove:typeof Element.prototype.moveBefore === 'function'};
+      });
+      expect(result.steps.map(step => step.order), name).toEqual(['bcda', 'abcd']);
+      for (const step of result.steps) {
+        expect(step.draft, name).toEqual([true, 'words', 1, 3, 'backward']);
+        if (result.supportsMove) expect(step.moved, name).toEqual([true, true, 20]);
+      }
+    });
+  }
+}, 60000);
 
 test('one row that changes place is the only one that moves', async () => {
   const order = async page => {
