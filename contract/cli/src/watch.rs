@@ -148,7 +148,7 @@ fn attrs<'a>(tag: &str, attrs: impl IntoIterator<Item = &'a Attr>, errors: &mut 
                 }
                 // The driver paints with the snapshot driver's leaves, so their
                 // value limits are its own (one border for four sides, sRGB…).
-                crate::snapshot::values::attribute(a, errors, true);
+                crate::snapshot::values::attribute(a, errors, None);
             }
             _ => {}
         }

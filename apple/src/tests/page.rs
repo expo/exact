@@ -64,6 +64,36 @@ fn a_scene_launched_in_the_background_opens_hidden() {
     assert!(text(&mut session).starts_with("hidden false"));
 }
 
+#[cfg(target_vendor = "apple")]
+#[test]
+fn a_frame_reader_samples_visibility_changes_but_not_focus_changes() {
+    let source = r#"type Frames = { updates: number, late: number }
+component App:
+  resource frames = exactFrames() as shape Frames
+  view:
+    text `${frames.late} of ${frames.updates}`
+"#;
+    let plan = contract::compile(source).unwrap().encode();
+    let mut session =
+        Session::boot::<false>(&plan, 1, 390., 700., 17., Box::new(Measured)).unwrap();
+    let loaded = session.engine().unwrap();
+    let counter = loaded.engine.frame_counts().unwrap();
+    loaded.open("/").unwrap();
+    assert_eq!(text(&mut session), "0 of 0");
+    counter.add(4, 1);
+    assert_eq!(send(&mut session, false, false), 0);
+    assert!(session.take().is_none());
+    assert_eq!(send(&mut session, false, true), 1);
+    assert_eq!(text(&mut session), "1 of 4");
+    counter.add(2, 0);
+    assert_eq!(send(&mut session, false, false), 1);
+    assert_eq!(text(&mut session), "1 of 6");
+    assert_eq!(send(&mut session, false, true), 0);
+    counter.add(1, 1);
+    assert_eq!(send(&mut session, true, false), 1);
+    assert_eq!(text(&mut session), "2 of 7");
+}
+
 #[test]
 fn capture_before_open_and_changes_reach_the_page_of_one_scene() {
     let plan = contract::compile(

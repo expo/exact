@@ -811,6 +811,15 @@ fn with(source: &str, extra: &str) -> String {
             "link href=\"/\" draggable=true dataTransfer=DataTransfer(text=\"Tea\"):\n@  text \"Tea\"\n",
         ),
         "translation" => ("", "text t(\"probe\")\n"),
+        "frame counts" => {
+            let shape = "type Frames = { late: number }\ncomponent ";
+            let source = source.replacen("component ", shape, 1);
+            return shown_with(
+                &source,
+                "  resource frames = exactFrames() as shape Frames\n",
+                "text `Late ${frames.late}`\n",
+            );
+        }
         "fade" => (
             count,
             "box opacity=(probes > 0 ? 1 : 0.5) transition=\"opacity 1s\":\n@  text \"Fade\"\n",
@@ -825,6 +834,11 @@ fn with(source: &str, extra: &str) -> String {
         ),
         _ => return source.to_owned(),
     };
+    shown_with(source, declared, shown)
+}
+
+/// `source` with `declared` before its view and `shown` first inside the root container.
+fn shown_with(source: &str, declared: &str, shown: &str) -> String {
     let (before, view) = source.split_once("  view:\n").unwrap();
     // The opening tag of the root container ends with the first colon at the end of a line.
     let (root, rest) = view.split_once(":\n").unwrap();
@@ -1062,6 +1076,7 @@ fn seeded_every_presenter_opens_what_the_packager_accepts() {
             "swipe and a text command",
             "translation",
             "fade",
+            "frame counts",
         ] {
             let dir = tempfile::tempdir().unwrap();
             let root = dir.path();
@@ -1133,6 +1148,14 @@ fn seeded_every_presenter_opens_what_the_packager_accepts() {
                 Ok(made) => made,
                 Err(reason) => {
                     assert_ne!(extra, "nothing", "{runner}: {reason}");
+                    if extra == "frame counts" {
+                        // The policy of a linked region admits one pinned document.
+                        let named = reason.contains("A Linux game cannot read `exactFrames()`");
+                        assert!(
+                            named || runner == "exact-linux-regions",
+                            "{runner}: {reason}"
+                        );
+                    }
                     if extra == "fade" {
                         assert!(
                             reason.contains("The Linux window of an app with"),

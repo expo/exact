@@ -703,6 +703,7 @@ impl Selected {
         self.config.system_spacing = exact_core_plan::needs_system_spacing(plan);
         self.config.lossless_changes = exact_core_plan::lossless_changes(plan);
         self.config.shared_streams = exact_core_plan::shares_streams(plan);
+        self.config.frame_counts = exact_core_plan::host_facts::reads_frames(plan);
         self.config.uikit.scroll_drag_end = crate::selection::scroll_drag_end(plan);
         self.config.snap_changes = exact_core_plan::snap_changes(plan);
         self.config.swipe_toggles = exact_core_plan::presentation::has_swipe_toggles(plan);

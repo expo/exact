@@ -285,6 +285,11 @@ entry!(exact_account_view_wake(v, now: f64) -> bool {
     ran
 });
 
+#[cfg(exact_frame_counts)]
+entry!(exact_account_view_frame_counts(v, counts: *const exact_apple_session::FrameCounts) -> bool {
+    v.call(|engine| engine.attach_frame_counts((*counts).clone())).is_some()
+});
+
 #[cfg(exact_page)]
 entry!(exact_account_view_window_visibility(v, focused: bool, hidden: bool) -> i32 {
     match v.call(|engine| engine.set_window_visibility(focused, hidden)) {
