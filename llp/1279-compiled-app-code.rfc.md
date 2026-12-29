@@ -124,7 +124,9 @@ the page, so it calls a source instead. LLP 1172.026 §3.2 refuses direct calls 
 **Swift, Kotlin and a browser,** on the same Mac with the same example. A source answered in 7.8 µs in Swift, and in 17 to 24 µs in Kotlin through JNI. A direct function in Kotlin cost 0.14 to 0.44 µs more than the function alone.
 In Chrome, a source in Rust or C answered in 3.2 to 3.6 µs and a direct function returned in 0.3 µs.
 
-*Settled by:* step 1, which repeats this on an iPhone and on the web. It then sets the limit for a turn.
+**Kotlin on the Pixel 10 Pro XL,** run by Android's own runtime, three runs. A direct function cost 0.3 to 0.6 µs more than the function alone. A source answered in 48 to 55 µs, or 170 to 410 µs at the 95th percentile.
+
+*Settled by:* step 1, which repeats this on an iPhone. It then sets the limit for a turn.
 
 ### D2. Native, and a restart for an edit
 
@@ -146,6 +148,7 @@ In Chrome, a source in Rust or C answered in 3.2 to 3.6 µs and a direct functio
 - **On the iOS Simulator an edit takes 1.0 s,** by the same measure and in the same way: the installed app gets a new `AppCode.dylib` and starts again at its page (20 edits on iOS 26.5: 0.99 s at the median, 1.13 s at the 95th percentile).
   The Simulator of iOS 27.0 needed 1.9 s before the app ran its first line, so an edit took 2.7 and 3.0 s there. The first edit of `app.rs` after an edit of a screen installs the whole app and takes about 4 s.
 - **On Android** `exact dev` writes the new file into the app's private storage with `run-as`, which only a debuggable app allows, so no other app can put code there. The app starts again and opens the page that it kept.
+  An edit took 1.5 s at the median of 20 and 2.0 s at the 95th percentile, on an emulator of Android 16 and a busy computer.
   The new file is marked read-only before it is loaded, which
   [Android 17 requires](https://developer.android.com/about/versions/17/behavior-changes-17). Kotlin and Java are loaded as DEX files, which have had the same rule
   [since Android 14](https://developer.android.com/about/versions/14/behavior-changes-14).
