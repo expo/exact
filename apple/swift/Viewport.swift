@@ -1068,10 +1068,15 @@ import UIKit
       return previous
     }
     func restoreBarReader(_ scroll: UIScrollView, _ prior: ViewportScrollInsets.Position) {
-      guard prior.size.height == scroll.contentSize.height else { return }
+      guard prior.size.height == scroll.contentSize.height,
+        scroll.refreshControl?.isRefreshing != true, !scroll.isZooming
+      else { return }
       let live = ViewportScrollInsets.Position(scroll)
       let lost = prior.offset.y + prior.leading.y - live.offset.y - live.leading.y
-      if prior.bottom ? !live.bottom : lost > scroll.halfPixel {
+      // A resting row follows the new top edge. A reader farther down
+      // needs correction only when UIKit clamped away part of the page.
+      let displaced = prior.bottom ? !live.bottom : lost > scroll.halfPixel
+      if prior.top ? !live.top : displaced {
         restoreScrollOrigin(scroll, prior, rebase: true, keepingX: live.offset.x)
       }
     }
