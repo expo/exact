@@ -19,6 +19,7 @@ class WindowHost {
   private var committedScene: ObjectIdentifier?
   private weak var publisher: UIResponder?
   private var published: NSUserActivity?
+  private var allowsHandoff = false
   private var originSynced = false
 
   private func decodeUTF8(_ ptr: UnsafePointer<UInt8>?, _ len: Int) -> String? {
@@ -45,7 +46,8 @@ class WindowHost {
     let targetId = stringBytes { exact_session_target_id(session, $0) }
     publish(
       canonical, target: targetId.isEmpty ? nil : targetId,
-      on: view.hostViewController() ?? view, scene: view.window?.windowScene)
+      eligible: exact_session_allows_handoff(session), on: view.hostViewController() ?? view,
+      scene: view.window?.windowScene)
   }
 
   func withdraw() {
@@ -57,13 +59,16 @@ class WindowHost {
   }
 
   func publish(
-    _ canonical: String, target: String?, on responder: UIResponder, scene: UIWindowScene?
+    _ canonical: String, target: String?, eligible: Bool = true, on responder: UIResponder,
+    scene: UIWindowScene?
   ) {
     let sceneId = scene.map(ObjectIdentifier.init)
     guard
       canonical != committedWebpageURL || target != committedTargetId || sceneId != committedScene
+        || eligible != allowsHandoff
     else { return }
     withdraw()
+    allowsHandoff = eligible
     committedWebpageURL = canonical
     committedTargetId = target
     committedScene = sceneId
@@ -77,8 +82,9 @@ class WindowHost {
       }
       scene.activationConditions = conditions
     }
-    guard !canonical.isEmpty, let url = httpURL(for: canonical) else { return }
+    guard eligible, !canonical.isEmpty, let url = httpURL(for: canonical) else { return }
     let activity = NSUserActivity(activityType: NSUserActivityTypeBrowsingWeb)
+    activity.isEligibleForHandoff = true
     activity.webpageURL = url
     if let target { activity.targetContentIdentifier = target }
     publisher = responder

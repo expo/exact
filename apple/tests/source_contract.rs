@@ -974,6 +974,7 @@ struct WindowHost {
         defer { screen.sessions = [] }
         return delegate.stateRestorationActivity(for: scene)!
       }
+      precondition(!saved.isEligibleForHandoff)
       precondition(saved.requiredUserInfoKeys == ["nav", "rooted"])
       connect(saved: saved) {
         precondition($0.rootedLaunch == rooted)

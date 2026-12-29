@@ -18,7 +18,11 @@ final class WindowSplitChecks {
     let other = UIViewController()
     a.webpageOrigin = URL(string: "https://example.org")
     b.webpageOrigin = a.webpageOrigin
+    let savedFirst = first?.activationConditions
+    let savedSecond = second?.activationConditions
     defer {
+      if let savedFirst { first?.activationConditions = savedFirst }
+      if let savedSecond { second?.activationConditions = savedSecond }
       a.withdraw()
       b.withdraw()
     }
@@ -27,6 +31,14 @@ final class WindowSplitChecks {
     guard let original = reader.userActivity, let independent = other.userActivity,
       original.webpageURL?.path == "/articles/1", independent.webpageURL?.path == "/articles/2"
     else { return false }
+    a.publish("/draft/1", target: "draft", eligible: false, on: reader, scene: first)
+    guard reader.userActivity == nil, a.committedTargetId == "draft",
+      first?.activationConditions.prefersToActivateForTargetContentIdentifierPredicate.evaluate(
+        with: "draft") != false,
+      other.userActivity === independent
+    else { return false }
+    a.publish("/articles/1", target: "one", on: reader, scene: first)
+    guard reader.userActivity?.isEligibleForHandoff == true else { return false }
     a.publish("exact:///private", target: "private", on: reader, scene: first)
     guard reader.userActivity == nil, a.committedTargetId == "private" else { return false }
     a.publish("/articles/1", target: "one", on: reader, scene: first)
@@ -48,12 +60,16 @@ final class WindowSplitChecks {
     let col0Width = view.navigation[outlet]?.view.frame.width ?? 0
     let secondaryWidths = view.splitColumnNavs().map { $0.view.frame.width }
     let poppable = view.entriesForPop(outlet).allSatisfy { $0.visit < (1 << 63) }
+    let first = view.window?.windowScene
+    let second = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+      .first { $0 !== first }
     let restoration = view.exportWindowRestorationActivity()
     let scenePredicate =
       view.window?.windowScene?.activationConditions.canActivateForTargetContentIdentifierPredicate
       .predicateFormat ?? ""
     return [
-      "ok": Self.checkActivities(nil, nil) && restoration?.isEligibleForHandoff != true && poppable
+      "ok": Self.checkActivities(first, second) && restoration?.isEligibleForHandoff != true
+        && poppable
         && (colCount <= 1 || col0Width < view.bounds.width),
       "columns": colCount,
       "col0Width": col0Width,
