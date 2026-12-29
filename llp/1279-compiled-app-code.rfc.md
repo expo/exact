@@ -148,7 +148,7 @@ In Chrome, a source in Rust or C answered in 3.2 to 3.6 µs and a direct functio
 - **On the iOS Simulator an edit takes 1.0 s,** by the same measure and in the same way: the installed app gets a new `AppCode.dylib` and starts again at its page (20 edits on iOS 26.5: 0.99 s at the median, 1.13 s at the 95th percentile).
   The Simulator of iOS 27.0 needed 1.9 s before the app ran its first line, so an edit took 2.7 and 3.0 s there. The first edit of `app.rs` after an edit of a screen installs the whole app and takes about 4 s.
 - **On Android** `exact dev` writes the new file into the app's private storage with `run-as`, which only a debuggable app allows, so no other app can put code there. The app starts again and opens the page that it kept.
-  An edit took 1.5 s at the median of 20 and 2.0 s at the 95th percentile, on an emulator of Android 16 and a busy computer.
+  On an emulator of Android 16 an edit took 1.1 s at the median of 20 and 1.3 s at the 95th percentile. With several builds running beside it, it took 1.8 and 2.8 s.
   The new file is marked read-only before it is loaded, which
   [Android 17 requires](https://developer.android.com/about/versions/17/behavior-changes-17). Kotlin and Java are loaded as DEX files, which have had the same rule
   [since Android 14](https://developer.android.com/about/versions/14/behavior-changes-14).
