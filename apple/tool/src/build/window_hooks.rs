@@ -1279,9 +1279,11 @@ pub(crate) fn attach_effect_hosts(
     sources.swift(hooks.box_shadow, "shadow/BoxShadowHost");
     sources.swift(hooks.alpha_shadow, "shadow/AlphaShadows");
     sources.swift(hooks.transform, "transform/TransformHost");
+    let shared = hooks.transform && enabled(selection::shared_labels);
+    sources.swift(shared, "transform/SharedLabels");
     sources.swift(
-        hooks.transform && enabled(selection::shared_labels),
-        "transform/SharedLabels",
+        shared && enabled(|p| selection::native(p, "Image")),
+        "transform/SharedPictures",
     );
     let timing = hooks.transform || hooks.vector_motion;
     sources.swift(timing, "transform/TransitionTiming");

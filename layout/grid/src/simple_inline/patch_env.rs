@@ -78,6 +78,18 @@ pub(super) fn recover_extent(
     Some(fixed + before + after)
 }
 
+/// Where an item of this size stands in its area.
+pub(super) fn expected_offset(
+    parent: (&BoxGeometry, &BoxStyle),
+    (style, is_leaf): (&BoxStyle, bool),
+    area: [(i64, LayoutUnit); 2],
+    size: LayoutSize,
+    calc: &CalcTable,
+) -> Option<LayoutPoint> {
+    let geometry = ItemGeometry::new(parent, (style, is_leaf), area, false, calc).ok()?;
+    Some(positioned_item_offset(&geometry, style, size, calc)?.0)
+}
+
 /// Whether an item aligns to a baseline that others in its row can share. Its place in the row
 /// then depends on theirs.
 pub(super) fn aligns_to_baseline(grid: &BoxStyle, item: &BoxStyle) -> bool {
@@ -139,18 +151,6 @@ impl<'a, 'b> PatchEnv<'a, 'b> {
                 .eligible((tree, self.ctx.arena), s, self.calc, ch, cinfo)?
                 .0,
         )
-    }
-
-    pub(super) fn expected_offset(
-        &self,
-        cs: &BoxStyle,
-        is_leaf: bool,
-        area: [(i64, LayoutUnit); 2],
-        sz: LayoutSize,
-    ) -> Option<LayoutPoint> {
-        let fgeo =
-            ItemGeometry::new((self.geom, self.s), (cs, is_leaf), area, false, self.calc).ok()?;
-        Some(positioned_item_offset(&fgeo, cs, sz, self.calc)?.0)
     }
 
     pub(super) fn recover_row_h(
@@ -305,8 +305,9 @@ impl<'a, 'b> PatchEnv<'a, 'b> {
         let rh = self.recover_row_h(ch, &sp, cw)?;
         let info = self.ctx.tree.node_info(ch);
         let is_leaf = info.children.is_empty() && info.has_leaf;
-        let ry = self
-            .expected_offset(info.style, is_leaf, [(0, cw), (0, rh)], sz)
+        let parent = (self.geom, self.s);
+        let area = [(0, cw), (0, rh)];
+        let ry = expected_offset(parent, (info.style, is_leaf), area, sz, self.calc)
             .filter(|_| !aligns_to_baseline(self.s, info.style))
             .map(|zero_off| i64::from(jp.offset.y.raw()) - i64::from(zero_off.y.raw()));
         Some((rh, ry))
