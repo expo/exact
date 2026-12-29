@@ -627,10 +627,6 @@ fn check_report(
         Some((host, plan, map, is_origin, account))
     });
     session.add_target_warnings(&path, report);
-    // An app can choose that a live read is slower than two others.
-    if request.flag("strict") {
-        (report.diagnostics).retain(|d| d.error.id != "lower-live-held");
-    }
     let mut holes = Vec::new();
     let mut unmapped = Vec::new();
     let mut activities = None;
@@ -830,7 +826,8 @@ fn check_report(
         }
         // The other views of the app that the iPhone build carries.
         let ios = map.admitted_manifest().filter(|_| host == "ios");
-        let widgets = ios.map(|(manifest, _)| widgets(app_dir, manifest, &plan, is_origin));
+        let widgets =
+            ios.map(|(manifest, _)| widgets(app_dir, manifest, &plan, is_origin, account));
         let android = map.admitted_manifest().filter(|_| host == "android");
         let unshown = android.map(|(manifest, _)| android_activities(app_dir, manifest));
         let android = android.map(|(manifest, _)| android_widgets(app_dir, manifest, &plan));

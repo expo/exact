@@ -165,7 +165,7 @@ impl GridFrame {
     }
 
     /// When the height that a question for an item's width takes from its rows became known.
-    pub(super) fn height_known(&self, ctx: &StepContext<'_>, item: Item) -> HeightKnown {
+    pub(super) fn height_known(&self, item: Item) -> HeightKnown {
         if matches!(&self.kind, QuestionKind::Intrinsic(i) if i.height_known == HeightKnown::Probed)
         {
             HeightKnown::Probed
@@ -246,7 +246,7 @@ impl GridFrame {
         // The other row only tells whether the item reads its row at all.
         let height_known = match other {
             Some(_) => HeightKnown::Probed,
-            None => self.height_known(ctx, item),
+            None => self.height_known(item),
         };
         let kind = QuestionKind::Intrinsic(IntrinsicInput {
             writing: child.writing,
