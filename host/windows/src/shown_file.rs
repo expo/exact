@@ -83,25 +83,35 @@ fn name(path: &str, title: &str) -> Result<String, String> {
     ) {
         return Err("choose a PDF, plain text, raster picture, audio or video file".into());
     }
-    let mut name = if title.is_empty() {
+    let mut candidate = if title.is_empty() {
         leaf.to_owned()
     } else {
         title.to_owned()
     };
-    if !name
+    if !candidate
         .to_ascii_lowercase()
         .ends_with(&format!(".{}", ext.to_ascii_lowercase()))
     {
-        name.push('.');
-        name.push_str(ext);
+        candidate.push('.');
+        candidate.push_str(ext);
     }
+    if !invalid_name(&candidate) {
+        Ok(candidate)
+    } else if !invalid_name(leaf) {
+        Ok(leaf.to_owned())
+    } else {
+        Err("choose a valid Windows file name".into())
+    }
+}
+
+fn invalid_name(name: &str) -> bool {
     let stem = name
         .split('.')
         .next()
         .unwrap_or_default()
         .trim_end()
         .to_ascii_uppercase();
-    if stem.is_empty()
+    stem.is_empty()
         || name.encode_utf16().count() > 255
         || name
             .chars()
@@ -114,10 +124,6 @@ fn name(path: &str, title: &str) -> Result<String, String> {
             stem.strip_prefix(p)
                 .is_some_and(|s| s.chars().count() == 1 && "0123456789¹²³".contains(s))
         })
-    {
-        return Err("choose a valid Windows file name".into());
-    }
-    Ok(name)
 }
 
 pub(crate) fn copy(
@@ -160,9 +166,18 @@ fn the_viewer_gets_only_a_granted_passive_copy() {
     let show = |grant, title| copy(root, grant, "app:/data/sent.pdf", title, root);
     let grant = "fs.read app:/data";
     assert!(show("fs.read app:/data/other", "Plan").is_err());
-    for bad in ["../plan", "C:plan", "NUL", "COM1", "plan/other"] {
-        assert!(show(grant, bad).is_err());
+    for bad in [
+        "../plan",
+        "C:plan",
+        "NUL",
+        "COM1",
+        "plan/other",
+        " .pdf",
+        &"x".repeat(256),
+    ] {
+        assert_eq!(name("sent.pdf", bad).unwrap(), "sent.pdf");
     }
+    assert!(name("NUL.pdf", "COM1").is_err());
     let shown = show(grant, "Plan.exe").unwrap();
     assert_eq!(shown.file_name().unwrap(), "Plan.exe.pdf");
     std::fs::write(&saved, b"new").unwrap();

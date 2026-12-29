@@ -829,6 +829,13 @@ fn a_late_preview_expires_and_only_a_live_press_wakes_the_window() {
     let current = queue.lock().unwrap().interval();
     assert!(copies::preview(&queue, current, never, || false).is_err());
     assert!(queue.lock().unwrap().take().is_none());
+    copies::preview(&queue, current, never, || true).unwrap();
+    let ready = queue.lock().unwrap().take().unwrap();
+    assert!(ready.for_window(false).is_none());
+    copies::preview(&queue, current, never, || true).unwrap();
+    queue.lock().unwrap().cancel();
+    assert!(queue.lock().unwrap().take().is_none());
+    let current = queue.lock().unwrap().interval();
     let (send, receive) = std::sync::mpsc::channel();
     copies::preview(
         &queue,

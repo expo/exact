@@ -9,6 +9,16 @@ pub(crate) enum Output {
     Preview(Box<dyn FnOnce() + Send>),
 }
 
+impl Output {
+    pub(crate) fn for_window(self, active: bool) -> Option<Self> {
+        #[cfg(feature = "outside")]
+        if !active && matches!(self, Self::Preview(_)) {
+            eprintln!("showFile: the press expired before the window could open the file");
+        }
+        active.then_some(self)
+    }
+}
+
 #[cfg(feature = "outside")]
 pub(crate) fn preview(
     pending: &std::sync::Mutex<Pending>,
@@ -71,7 +81,9 @@ impl Pending {
 
     pub(crate) fn cancel(&mut self) {
         self.interval += 1;
-        self.writes.clear();
+        for write in self.writes.drain(..) {
+            drop(write.for_window(false));
+        }
         #[cfg(feature = "text-export")]
         self.save.take();
     }

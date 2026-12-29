@@ -1200,6 +1200,13 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
                 None,
             );
         }
+        #[cfg(not(feature = "preview"))]
+        if name == "showFile" {
+            report.refuse(
+                "Use the standard Windows runner for `showFile`.".into(),
+                None,
+            );
+        }
         #[cfg(feature = "preview")]
         if name == "showFile" && app.preview_reads().next().is_none() {
             report.refuse(
