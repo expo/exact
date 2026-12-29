@@ -157,9 +157,10 @@ fn virtualized_list_distinguishes_a_sibling_of_the_loop_from_a_second_row_root()
       for i in range(3) key=i:
         view height=24:
           view height=12
+          view height=12
 "#,
     );
-    // Move the inner view in the wire plan. The compiler rejects both source forms.
+    // Move children in the wire plan. The compiler rejects both source forms.
     let port = window.regions.iter().next().unwrap().parent;
     window.nodes.to_mut().last_mut().unwrap().parent = None;
     assert!(admit(&window)
@@ -173,6 +174,13 @@ fn virtualized_list_distinguishes_a_sibling_of_the_loop_from_a_second_row_root()
         .unwrap()
         .missing
         .contains_key("list.window-content"));
+    // The sibling still decides the error if two roots precede it.
+    let nodes = window.nodes.to_mut();
+    let second = nodes.len() - 2;
+    nodes[second].parent = None;
+    let missing = admit(&window).unwrap().missing;
+    assert!(missing.contains_key("list.window-content"));
+    assert!(!missing.contains_key("list.row-root"));
 }
 
 #[test]
