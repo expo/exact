@@ -739,31 +739,24 @@ impl Snapshot {
     /// The nodes a change removes, each held at the generation it names.
     fn removed_nodes(&self, removals: &[Removal]) -> Refused<GoneSet> {
         let mut nodes = Vec::with_capacity(removals.len());
-        let mut seen: Option<IdMap<u32, ()>> = None;
-        for r in removals.iter().filter(|r| r.table == Table::Node as u32) {
-            let (node, generation) = (r.key as u32, (r.key >> 32) as u32);
-            // Preserve wire order for the first refusal. Only an out-of-order
-            // removal needs an index to detect nonadjacent duplicates.
-            if seen.is_none() && nodes.last().is_some_and(|&last| node < last) {
-                seen = Some(nodes.iter().map(|&id| (id, ())).collect());
-            }
-            let duplicate = match &mut seen {
-                Some(set) => set.insert(node, ()).is_some(),
-                None => nodes.last() == Some(&node),
-            };
-            let held = self.items.get(&node).is_some_and(|i| i.node.generation == generation);
-            if !held || duplicate {
-                return Err(format!("removes node {node} generation {generation}, which is not held; republish whole"));
-            }
+        let mut ordered = true;
+        let held = removals.iter().filter(|r| r.table == Table::Node as u32).all(|r| {
+            let node = r.key as u32;
+            ordered &= nodes.last().is_none_or(|&last| last < node);
             nodes.push(node);
+            self.items.get(&node).is_some_and(|i| i.node.key() == r.key)
+        });
+        if held && !ordered {
+            nodes.sort_unstable();
         }
-        if seen.is_some() {
-            nodes.small_sort();
+        if held && (ordered || nodes.windows(2).all(|w| w[0] != w[1])) {
+            return Ok(GoneSet::from_sorted(nodes));
         }
-        Ok(GoneSet::from_sorted(nodes))
+        // A duplicate can precede a stale generation. Report the first refusal in wire order.
+        self.removed(removals).map(|ids| GoneSet::from_sorted(ids.into_iter().collect()))
     }
 
-    #[cfg(test)]
+    #[cold]
     fn removed(&self, removals: &[Removal]) -> Refused<Ids> {
         let mut gone = Ids::new();
         for r in removals.iter().filter(|r| r.table == Table::Node as u32) {
