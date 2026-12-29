@@ -219,6 +219,10 @@ fn observe(name: &str, contract: &str, test: &str, swift: &str) -> Result<()> {
         reference: false,
     };
     let app = build::build_app_from(options, name, &fixture(name, contract))?;
+    run_ui(name, app, test, swift)
+}
+
+fn run_ui(name: &str, app: build::Product, test: &str, swift: &str) -> Result<()> {
     let swift = swift.replace("PRODUCT_IDENTIFIER", &app.identifier);
     let mut device = Simulator::named_for_automation(&format!("{name}-{}", std::process::id()))?;
     let outcome = device
@@ -353,4 +357,26 @@ fn rename_inline_title_keeps_the_deck_across_a_push() -> Result<()> {
     let deleted = device.delete();
     outcome?;
     deleted
+}
+
+#[test]
+#[ignore = "chooses a header option and presses a route toolbar under three tabs"]
+fn header_select_and_bottom_toolbar_follow_the_pushed_route() -> Result<()> {
+    let name = "header-select";
+    let source = fixture(name, include_str!("header_select.contract"));
+    let app = build::build_app_core_from(
+        Options {
+            simulator: true,
+            development: false,
+            reference: false,
+        },
+        name,
+        &source,
+    )?;
+    run_ui(
+        name,
+        app,
+        "testHeaderSelect",
+        include_str!("HeaderSelect.swift"),
+    )
 }

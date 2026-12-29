@@ -61,7 +61,9 @@ pub(super) fn compile_scene_with_defines(
     let target = target(catalyst);
     let header = out.with_extension("h");
     let scene = out.with_extension("swift");
-    let (c, swift) = if defines.contains(&"COLOUR_SCOPES") {
+    let (c, swift) = if defines.contains(&"IMAGES") {
+        exact_scene_images::scene_headers(false, false, native, true, false)
+    } else if defines.contains(&"COLOUR_SCOPES") {
         exact_scene::scene_headers(true, false, true, false, false)
     } else if defines.contains(&"TIER2") {
         exact_scene::scene_headers(false, false, true, false, true)
@@ -123,6 +125,7 @@ func hasGestureBridge(_ view: UIView) -> Bool { false }
   }
 #endif
 final class Snapshot {
+  var extra: [UInt32: [SceneTable: Any]] = [:]
   var nodes: [UInt32: ExactSceneNode] = [:]
   var clips: [UInt32: ExactSceneClipRect] = [:]
   var paints: [UInt32: ExactScenePaint] = [:]
@@ -140,6 +143,7 @@ final class Snapshot {
   var pattern: ExactSceneBorderPattern?
   func node(_ id: UInt32) -> ExactSceneNode? { nodes[id] }
   func row<T>(_ id: UInt32, _ table: SceneTable) -> T? {
+    if let value = extra[id]?[table] { return value as? T }
     switch table {
     #if APPEARANCE
       case .textcolour: return inks[id] as? T

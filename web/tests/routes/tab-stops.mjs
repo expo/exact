@@ -57,8 +57,7 @@ async function stop(p, role, expected) {
 
 const recovery = {
   async 'toolbar loses its last button'(p) {
-    await focus(p,'before');
-    await key(p,'Tab','Bold');
+    await keyFrom(p,'before','Tab','Bold');
     await key(p,'End','Code');
     await key(p,'Enter','Underline');
     await stop(p,'toolbar','Underline');
@@ -66,15 +65,13 @@ const recovery = {
     await key(p,'Tab','Underline',8);
   },
   async 'toolbar loses its middle button'(p) {
-    await focus(p,'Bold');
-    await key(p,'ArrowRight','Italic');
+    await keyFrom(p,'Bold','ArrowRight','Italic');
     await key(p,'Enter','Underline');
     await stop(p,'toolbar','Underline');
   },
   async 'tab removed then neighbour disabled'(p) {
     await p.evaluate(`document.querySelectorAll('[role=tab]').forEach(n=>n.setAttribute('aria-controls','shared'))`);
-    await focus(p,'one');
-    await key(p,'ArrowRight','two');
+    await keyFrom(p,'one','ArrowRight','two');
     await key(p,'Enter','three');
     assert.equal(await p.evaluate(node('two')),null);
     await stop(p,'tablist','three');
@@ -161,8 +158,7 @@ const recovery = {
     await p.evaluate(`${node('before')}.popoverTargetElement=${menu}`);
     for(const [modifiers,destination] of [[0,'Bold'],[8,'before']]) {
       await click(p,'before');
-      await focus(p,'open');
-      await key(p,'ArrowDown','save');
+      await keyFrom(p,'open','ArrowDown','save');
       await p.evaluate("window.addEventListener('keydown',e=>e.preventDefault(),{once:true})");
       await key(p,'Tab','save',modifiers);
       await settle(p);
@@ -177,8 +173,7 @@ const recovery = {
     const menu="document.querySelector('[role=menu]')";
     await p.evaluate(`${node('before')}.popoverTargetElement=${menu}`);
     for(const [name,item] of [['Enter','open'],['ArrowDown','open'],['ArrowUp','save'],['Enter','open']]) {
-      await focus(p,'before');
-      await key(p,name);
+      await keyFrom(p,'before',name);
       await settle(p);
       assert.equal(await active(p),item,name);
       await stop(p,'menu',item);
@@ -194,22 +189,19 @@ const recovery = {
     await stop(p,'menu','open');
     await p.evaluate(`${menu}.hidePopover();${node('one')}.popoverTargetElement=${menu}`);
     for(const [item,why] of [['open','a tab list leaves Down to its button'],['one','a list with its own keys keeps Down']]) {
-      await focus(p,'one');
-      await key(p,'ArrowDown');
+      await keyFrom(p,'one','ArrowDown');
       await settle(p);
       assert.equal(await active(p),item,why);
       await p.evaluate(`${menu}.hidePopover();${node('one')}.closest('[role=tablist]').dataset.exactKey=''`);
     }
     await p.evaluate(`${node('save')}.autofocus=true;${node('save')}.popoverTargetElement=${menu}`);
-    await focus(p,'before');
-    await key(p,'ArrowDown');
+    await keyFrom(p,'before','ArrowDown');
     await settle(p);
     assert.equal(await active(p),'save','autofocus keeps its item');
     await p.evaluate(`${node('save')}.autofocus=false;${node('before')}.popoverTargetElement=null;${node('before')}.commandForElement=${menu}`);
     for(const command of ['toggle-popover','show-popover']) {
       await p.evaluate(`${menu}.hidePopover();${node('before')}.command='${command}'`);
-      await focus(p,'before');
-      await key(p,'ArrowUp');
+      await keyFrom(p,'before','ArrowUp');
       await settle(p);
       assert.equal(await active(p),'save',command);
     }
@@ -227,8 +219,7 @@ const recovery = {
       button.popoverTargetElement=document.querySelector('[role=menu]');
       button.addEventListener('click',()=>{button.popoverTargetElement=other},{once:true});
     })()`);
-    await focus(p,'before');
-    await key(p,'ArrowUp');
+    await keyFrom(p,'before','ArrowUp');
     await settle(p);
     assert.equal(await active(p),'last');
   },
@@ -254,8 +245,7 @@ const recovery = {
       menu.appendChild(document.createElement('button')).disabled=true;
       ${node('before')}.popoverTargetElement=menu;
     })()`);
-    await focus(p,'before');
-    await key(p,'ArrowUp');
+    await keyFrom(p,'before','ArrowUp');
     await settle(p);
     assert.equal(await active(p),'save');
   },
@@ -287,8 +277,7 @@ const recovery = {
       await p.evaluate(`${menu}.hidePopover()`);
       await settle(p);
       await p.evaluate(first);
-      await focus(p,'before');
-      await key(p,name);
+      await keyFrom(p,'before',name);
       await settle(p);
     };
     for(const [name,item] of [['ArrowDown','open'],['ArrowUp','save']]) {
@@ -301,8 +290,7 @@ const recovery = {
       await key(p,'KeyA','before');
       await p.evaluate(items(false));
       assert.equal(await active(p),item,`${name}, items that come later`);
-      await focus(p,'before');
-      await key(p,name,item);
+      await keyFrom(p,'before',name,item);
     }
     await opens('ArrowDown',items(true));
     await p.evaluate(`${node('after')}.focus();${items(false)}`);
@@ -319,13 +307,18 @@ const recovery = {
     }
   },
   async 'a group is entered at its checked or selected member'(p) {
-    await focus(p,'blue');
-    await key(p,'Tab','after');
+    await keyFrom(p,'blue','Tab','after');
     await stop(p,'radiogroup','red');
     await key(p,'Tab','red',8);
     await focus(p,'after');
-    await p.evaluate(`${node('red')}.ariaChecked='false';${node('blue')}.ariaChecked='true';
+    await p.evaluate(`self.measured=new Set();
+      for(const n of document.querySelectorAll('[role=radio],[role=tab]')){
+        const rects=n.getClientRects.bind(n);
+        n.getClientRects=()=>{measured.add(n.dataset.testid);return rects()};
+      }
+      ${node('red')}.ariaChecked='false';${node('blue')}.ariaChecked='true';
       ${node('one')}.ariaSelected='false';${node('two')}.ariaSelected='true'`);
+    assert.deepEqual(await p.evaluate('[...measured].sort()'),['blue','two']);
     await stop(p,'radiogroup','blue');
     await stop(p,'tablist','two');
     await walk(p,'Bold','two','blue','after');
@@ -432,8 +425,7 @@ const first = {
     await p.navigate(origin+'/');
     await p.call('Emulation.setScriptExecutionDisabled', {value:false});
     await walk(p, 'before','one','two','after');
-    await focus(p, 'two');
-    await key(p,'Enter');
+    await keyFrom(p, 'two', 'Enter');
     await p.evaluate(`new Promise((done,fail)=>{
       const deadline=performance.now()+2000;
       function check(){if(location.pathname==='/two')done(true);
@@ -447,8 +439,7 @@ const first = {
     await p.evaluate(`${node('tabs')}.addEventListener('keydown',e=>{
       if(e.key==='ArrowRight'){self.authoredKey=e.key;e.stopPropagation()}
     },true)`);
-    await focus(p, 'one');
-    await key(p, 'ArrowRight', 'one');
+    await keyFrom(p, 'one', 'ArrowRight', 'one');
     assert.equal(await p.evaluate('authoredKey'), 'ArrowRight');
     await walk(p, 'before','one','two','inner-0');
   },
@@ -499,8 +490,7 @@ const first = {
         e.preventDefault();
       }
     },{once:true})`);
-    await focus(p,'two');
-    await key(p,'Tab','two');
+    await keyFrom(p,'two','Tab','two');
     assert.deepEqual(await p.evaluate('entryIndices'),[null,null]);
     await walk(p, 'before','one','two','inner-0');
   },
@@ -563,8 +553,7 @@ const second = {
     for (const handler of ["addEventListener('keydown',e=>e.stopImmediatePropagation(),{capture:true,once:true})",
       `${node('one')}.addEventListener('keydown',e=>e.preventDefault(),{once:true})`]) {
       await p.evaluate(handler);
-      await focus(p,'one');
-      await key(p,'ArrowRight','one');
+      await keyFrom(p,'one','ArrowRight','one');
       await walk(p, 'before','one','two','inner-0');
     }
   },
@@ -575,8 +564,7 @@ const second = {
     await focus(p,'one');
     assert.equal(await canceled(p,'ArrowRight','one'),false);
     await p.evaluate(`${node('two')}.addEventListener('click',e=>{self.linkReached=true;e.preventDefault()})`);
-    await focus(p,'two');
-    await key(p,'Enter','two');
+    await keyFrom(p,'two','Enter','two');
     assert.equal(await p.evaluate('linkReached'),true);
   },
 

@@ -283,6 +283,29 @@ published('a page that an overlay covers reports what an action can read', 'page
   await page.waitForFunction(() => scrollY === 200);
 });
 
+published('native drag callbacks leave document and element scroll handlers intact', 'page-drag', `component App:
+  state log = ""
+  action grab:
+    log = "drag"
+  action release(e: ScrollDragEvent):
+    log = e.settling ? "glide" : "rest"
+  action hear(id: string, x: number, y: number):
+    log = \`\${log} \${id}=\${y}\`
+  view:
+    column height="100%":
+      scroll document flex=1 min-height=0 scrolldragstart=grab scroll=hear("page") scrolldragend=release:
+        text log testId="said" position="fixed" top=0
+        scroll height=100 min-height=100 scroll=hear("box") testId="box":
+          text "Inside" min-height=500
+        text "Below" min-height=3000
+`, '/', async page => {
+  await settle(page, 100);
+  expect(await said(page)).toBe(' page=100');
+  await page.getByTestId('box').evaluate(box => { box.scrollTop = 60; });
+  await frames(page);
+  expect(await said(page)).toBe(' page=100 box=60');
+});
+
 published('a move that a scroll handler makes ends too', 'page-moves', `component App:
   state log = ""
   action hear(x: number, y: number):

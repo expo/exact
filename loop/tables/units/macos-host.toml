@@ -164,6 +164,7 @@ paths = [
     "apple/include",
     "apple/selection/BlockMove.swift",
     "apple/selection/MarkdownEdit.swift",
+    "apple/selection/MarkdownStyle.swift",
     "apple/image-pipeline/ExactAppFiles.swift",
     "apple/share-files",
     "apple/image-pipeline/ImageData.swift",
