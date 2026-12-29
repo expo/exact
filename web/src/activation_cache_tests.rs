@@ -354,6 +354,52 @@ fn a_failed_script_wakes_the_waiting_workers() {
     }
 }
 
+/// The script reads neither the launch HTML, which names the route, nor what the script before it
+/// left in `mode_children`.
+#[test]
+fn a_key_holds_only_what_the_script_reads_of_the_launch() {
+    let compiled = contract::compile(&guide(2)).unwrap();
+    let plan = Plan::new(&compiled);
+    let key = |html: &str, sources: &[usize], eager, mode_children| {
+        let mut page = Page::default();
+        page.request_head.html = html.into();
+        page.request_head.sources.extend(sources);
+        page.request_head.eager = eager;
+        let mut census = Census::default();
+        census.mode_children = mode_children;
+        ActivationCache::key(&plan, &mut page, &mut census)
+    };
+    let home = key("home", &[0], true, false);
+    assert_eq!(home, key("other", &[0], true, true));
+    assert_ne!(home, key("home", &[0, 1], true, false));
+    assert_ne!(home, key("home", &[0], false, false));
+}
+
+#[test]
+fn pages_with_a_pinned_child_share_a_script() {
+    // Only a pin on a direct child of a pinned box needs the child runtime.
+    let source = guide(16).replace(
+        "              head title=d.title description=d.body\n",
+        r#"              head title=d.title description=d.body
+              column -exact-mode=(tab == "a" ? "density=compact" : "density=roomy")
+                column -exact-mode="density=roomy"
+                  text "Pinned" color="ink"
+"#,
+    );
+    for (development, threads) in [(false, 1), (false, 2), (true, 1)] {
+        let (uncached, _) = publish(&source, development, threads, false);
+        let (prepared, census) = publish(&source, development, threads, true);
+        let named = format!("development {development}, {threads} threads");
+        let mut files = uncached.files.values();
+        let pins = |file: &Vec<u8>| String::from_utf8_lossy(file).contains("pinChildren(");
+        assert!(files.any(pins), "{named}");
+        assert!(prepared.files == uncached.files, "{named}");
+        let cache = census.activation_cache.as_ref().unwrap().lock();
+        let counts = (cache.hits, cache.misses);
+        assert_eq!(counts, (15, 3), "{named}");
+    }
+}
+
 #[test]
 fn cache_hits_share_the_original_script_until_a_route_edits_it() {
     let compiled = contract::compile(

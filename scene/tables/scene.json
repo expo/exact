@@ -5725,6 +5725,17 @@
         ["node", "u32"],
         ["name", "str", "The rotor this row belongs to, empty if it is outside the subset."]
       ]
+    },
+    {
+      "name": "RouteMotion",
+      "rows": "route_motions",
+      "feature": "route_motion",
+      "sparse_extension": true,
+      "key": ["node"],
+      "fields": [
+        ["node", "u32"],
+        ["animations", "str", "Entrance and exit EXKA strings separated by a newline. An empty string cuts (LLP 1013)."]
+      ]
     }
   ],
   "uikit_styles": {
