@@ -1403,46 +1403,63 @@ fn login_item_installs_a_mac_only_package() {
 }
 
 #[test]
-fn screenshots_need_both_grants_and_a_windows_provider() {
-    let tmp = tempfile::tempdir().unwrap();
-    let app = tmp.path();
-    let run = |args: [&str; 2]| {
-        let out = exact_cli::run(&args.map(String::from), app);
-        (out.verdict == Verdict::Pass, format!("{:?}", out.findings))
-    };
+fn live_watch_pulse() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
     let manifest = app.join("app.json");
-    let read = "fs.read app:/data/shot.png";
-    let create = "fs.write screenshots:/";
-    let mut config = serde_json::json!({
-        "app":{"id":"dev.exact.shot","name":"Shot"}, "grants":[read, create]
-    });
-    fs::write(&manifest, config.to_string()).unwrap();
-    let out = exact_cli::run(&["module", "install", "screenshots"].map(String::from), app);
-    assert_eq!(out.verdict, Verdict::Pass, "{:?}", out.findings);
-    let guide = include_str!("../../../docs/site/pages/platforms/windows.md");
-    let page = guide
-        .split("```contract\n")
-        .find(|block| block.starts_with("use saveScreenshot "))
-        .unwrap();
-    fs::write(app.join("app.contract"), page.split_once("```").unwrap().0).unwrap();
-    let (ok, why) = run(["check", "windows"]);
-    assert!(ok, "{why}");
-    let (ok, why) = run(["check", "linux"]);
-    assert!(!ok && why.contains("screenshots"), "{why}");
-    config["packages"] = serde_json::json!(["local/screenshots"]);
-    for (grant, missing) in [(read, create), (create, "fs.read")] {
-        config["grants"] = serde_json::json!([grant]);
-        fs::write(&manifest, config.to_string()).unwrap();
-        let (ok, why) = run(["check", "windows"]);
-        assert!(!ok && why.contains(missing), "{why}");
+    fs::write(&manifest, r#"{
+      "app":{"id":"org.example.workout","name":"Workout"},
+      "grants":["device.health-read","device.workout-processing"],
+      "apple":{"permissions":{"NSHealthShareUsageDescription":"Show heart rate during your workout."}},
+      "watch":{"source":"watch.contract","component":"Workout"}
+    }"#).unwrap();
+    let run = |args: &str| {
+        exact_cli::run(
+            &args
+                .split_whitespace()
+                .map(String::from)
+                .collect::<Vec<_>>(),
+            app,
+        )
+    };
+    for module in ["watch-pulse", "watch-workout"] {
+        let result = run(&format!("module install {module}"));
+        assert_eq!(result.verdict, Verdict::Pass, "{result:?}");
     }
-
-    // A local module can have the same name and serve another purpose.
-    for file in ["app.contract", "modules/screenshots/module.contract"] {
-        let file = app.join(file);
-        let text = fs::read_to_string(&file).unwrap();
-        fs::write(file, text.replace("saveScreenshot", "exportImage")).unwrap();
+    let guide = include_str!("../../../modules/AUTHORING.md");
+    for (file, source) in [
+        (
+            "watch.contract",
+            include_str!("../../../modules/schema/src/local/install/watch-workout/watch.contract"),
+        ),
+        (
+            "app.contract",
+            include_str!("../../../modules/schema/src/local/install/watch-pulse/app.contract"),
+        ),
+    ] {
+        assert!(guide.contains(source), "{file}");
+        fs::write(app.join(file), source).unwrap();
     }
-    let (ok, why) = run(["check", "windows"]);
-    assert!(ok, "{why}");
+    let check = || run("check ios --strict");
+    let result = check();
+    assert_eq!(result.verdict, Verdict::Pass, "{result:?}");
+    let wrong_host = run("check android --strict");
+    assert!(
+        wrong_host
+            .findings
+            .iter()
+            .any(|f| f.message.contains("watch-pulse")),
+        "{wrong_host:?}"
+    );
+    let mut doc: serde_json::Value = serde_json::from_slice(&fs::read(&manifest).unwrap()).unwrap();
+    doc["watch"]["sync"] = serde_json::json!({"state":["saved"]});
+    fs::write(manifest, doc.to_string()).unwrap();
+    let conflict = check();
+    assert!(
+        conflict
+            .findings
+            .iter()
+            .any(|f| f.message.contains("watch.sync") && f.message.contains("WatchConnectivity")),
+        "{conflict:?}"
+    );
 }

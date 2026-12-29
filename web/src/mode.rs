@@ -221,6 +221,7 @@ fn compose_at(
     let invalid = || "mode pin needs a declared axis and value in every arm".to_owned();
     let mut choices = scope.owner(plan, owner)?;
     choices.string_choices = true;
+    choices.finite_items = true;
     let (js, traps) = finite(plan, code, &choices, &mut |value| {
         let next = bridge::pinned(plan, value.as_str().ok_or_else(invalid)?, base);
         let next = next.ok_or_else(invalid)?;
