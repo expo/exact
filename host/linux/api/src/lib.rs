@@ -279,7 +279,7 @@ fn interactions(plan: &Plan, drawing: bool) -> Interactions {
 pub use presenter::{
     clock, context_menus, context_part, field_groups, menus, module_commands, reads_formats,
     unsupported, DataWindow, MotionWindow, CLOCK, CLOCK_REPAIR, CONTEXT, CONTEXT_REPAIR,
-    DROP_REPAIR, HIDE_REPAIR, READER, READER_REPAIR, TRAY, TRAY_REPAIR, VIDEO_REFUSAL,
+    DROP_REPAIR, HIDE_REPAIR, OPEN_REPAIR, READER, READER_REPAIR, TRAY, TRAY_REPAIR, VIDEO_REFUSAL,
 };
 use presenter::{package_protocol, viewport_only, COLLECTION_MENUS};
 mod presenter;
@@ -416,6 +416,7 @@ pub fn desktop_links() -> exact_core_plan::Links {
     exact_core_plan::Links {
         native: Some(&WINDOW),
         styles: Some(&motion::STYLES),
+        columns: Some(exact_core_link::VISIBILITY_COLUMNS),
         ..exact_core_link::dynamic_window(exact_core_plan::StyleColumn::Neutral, true)
     }
 }
@@ -426,13 +427,27 @@ pub fn status_item(plan: &Plan) -> bool {
 }
 
 /// A status item takes no room in the window, and can bring back a window that the app hides.
+/// The presenter of an `iframe` runs `openURL`.
 pub fn window_links(plan: &Plan) -> exact_core_plan::Links {
     let links = desktop_links();
+    #[cfg(feature = "reader")]
+    let links = match iframe(plan) {
+        true => exact_core_plan::Links {
+            native: Some(const { &WINDOW.with_web_links() }),
+            ..links
+        },
+        false => links,
+    };
     #[cfg(feature = "tray")]
     if status_item(plan) {
         const KEPT: &NativeTables = &WINDOW.with_kept_window();
+        #[cfg(feature = "reader")]
+        const OPENS: &NativeTables = &KEPT.with_web_links();
         return exact_core_plan::Links {
-            columns: Some(exact_core_link::STATUS_COLUMNS),
+            columns: Some(const { &exact_core_link::VISIBILITY_COLUMNS.with_status_items() }),
+            #[cfg(feature = "reader")]
+            native: Some(if iframe(plan) { OPENS } else { KEPT }),
+            #[cfg(not(feature = "reader"))]
             native: Some(KEPT),
             ..links
         };
@@ -593,6 +608,12 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
     if let Some(world) = app.world {
         if keydown(p) {
             return Err(presenter::KEYDOWN_REFUSAL.into());
+        }
+        if exact_core_plan::host_facts::reads_frames(p) {
+            return Err(
+                "A Linux game cannot read `exactFrames()`. Remove it from the game's Linux entry."
+                    .into(),
+            );
         }
         let images = &app.images.files;
         if app.payload.is_some()

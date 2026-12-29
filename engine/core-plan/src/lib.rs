@@ -176,6 +176,8 @@ pub const PASTES: bool = cfg!(any(
     exact_core_dynamic,
     exact_paste
 ));
+/// Whether a fixed product can validate sheets and publish dialog rows.
+pub const DIALOG_ROWS: bool = cfg!(exact_dialog_rows);
 /// Whether the host tells the hours that a person chose.
 pub const FORMAT_HOURS: bool = cfg!(exact_format_hours);
 /// Whether the host tells the first day of the week that a person chose.
@@ -205,7 +207,9 @@ mod regions;
 mod runs;
 mod sites;
 mod state;
-pub use exact_core::layout_seam::{measured_button_size, read_border};
+pub use exact_core::layout_seam::{
+    measured_button_size, read_border, CHECKBOX_FACE, SELECT_FACE, SELECT_RTL_FACE,
+};
 pub use exact_core::style_ir::named::NAMED_STYLES;
 pub use exact_core_regions::mounted::EventError;
 pub use kinds::{kinds, native_controls, plan_uses_inline_controls, plan_uses_text_control};
@@ -216,13 +220,13 @@ pub use sites::{
     clock_minutes, cuts_middle, disclosures, display_corner_test, enclosing_row, file_drop_filter,
     file_input, file_inputs, follows_box_test, gaps_lines, handles, hosts_spinbutton,
     is_own_spinbutton, key_surfaces, keyboard_dismissal, load_sizes, markdown_field, mount_parents,
-    names_shortcut, needs_clips, needs_date_picker, needs_slider_text, needs_switch,
-    needs_time_picker, needs_toggle, node_bindings, own_spinbutton, permanent_title, pinches,
-    plain_line, pointer_events, pressed_look, pressed_row, pressed_rows, range_input, range_inputs,
-    reads_orientation, reads_pointers, relative_paths, scroll_drags, selection_events,
-    shrinking_titles, shrinks_one_line, sizing_titles, snap_changes, takes_load_size, text_fields,
-    unkept_date_step, uses_display_corner, vertical_input, BindingKey, Site, DATE_STEP_REASON,
-    DATE_STEP_REPAIR,
+    names_shortcut, needs_checkbox, needs_clips, needs_date_picker, needs_popup, needs_slider_text,
+    needs_switch, needs_time_picker, needs_toggle, node_bindings, own_spinbutton, permanent_title,
+    pinches, plain_line, pointer_events, popup_button, pressed_look, pressed_row, pressed_rows,
+    range_input, range_inputs, reads_orientation, reads_pointers, relative_paths, scroll_drags,
+    selection_events, shrinking_titles, shrinks_one_line, sizing_titles, snap_changes,
+    takes_load_size, text_fields, unkept_date_step, uses_display_corner, vertical_input,
+    BindingKey, Site, DATE_STEP_REASON, DATE_STEP_REPAIR,
 };
 pub use sites::{
     button, button_metrics_eligible_nodes, button_size, button_size_binding, button_sizes,
@@ -354,8 +358,8 @@ pub use links::{
 };
 pub(crate) use links::{forest, held};
 pub use regions::{
-    option_groups, option_lines, paragraph_regions, select_mounts, DescriptionMargins, RegionLinks,
-    RegionTree,
+    option_groups, option_lines, paragraph_regions, refreshes_leaves, select_mounts,
+    DescriptionMargins, RegionLinks, RegionTree,
 };
 pub use theme::{
     colour_with as theme_colour_with, css_colours as theme_css_colours,
@@ -787,7 +791,7 @@ pub fn atom_faces(plan: &Plan) -> bool {
 
 /// Whether a text can have room between lines that keep their height.
 pub fn line_room(plan: &Plan) -> bool {
-    plan.bindings.iter().any(|b| gaps_lines(plan, &b))
+    plan.bindings.iter().any(gaps_lines(plan))
 }
 
 /// Whether a text can show Markdown.
@@ -1078,6 +1082,15 @@ impl Links {
                 && self
                     .native
                     .is_some_and(|tables| tables.windows_display == Some(true));
+            if host == AdmissionHost::Portable
+                && self.windows_display()
+                && matches!(
+                    key,
+                    "command.scrollBy" | "command.scrollBy.page" | "stdlib.scrollMetrics"
+                )
+            {
+                return Some(Lower::Metadata);
+            }
             #[cfg(feature = "web-links")]
             if windows_fields
                 && key == "command.showFile"
@@ -1391,7 +1404,8 @@ use rows::Sources;
 pub use tags::{fixed_boundary, fixed_transition};
 pub use tags::{needs_conditional_descriptions, FIXED_EFFECTS};
 pub use translate::{
-    fixed_position, href, mount_order, uses_fixed, uses_safe_alignment, valid_href_scheme,
+    fixed_position, href, mount_order, out_of_flow_binding, uses_fixed, uses_safe_alignment,
+    valid_href_scheme,
 };
 
 use exact_plan::{BindingKind, Opcode, Plan, SlotsId, Stdlib, Value};

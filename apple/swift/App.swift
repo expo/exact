@@ -125,7 +125,8 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
   func stateRestorationActivity(for scene: UIScene) -> NSUserActivity? {
     guard let controller = window?.rootViewController as? ScreenController else { return nil }
     guard supportsWindowRestoration(controller) else { return nil }
-    guard let session = controller.sessions.first else { return controller.restorationActivity }
+    if let pending = controller.restorationActivity { return pending }
+    guard let session = controller.sessions.first else { return nil }
     return session.exportWindowRestorationActivity()
   }
   func scene(_ scene: UIScene, continue userActivity: NSUserActivity) {
@@ -250,6 +251,11 @@ private func returningSheetTop(_: some UIView, _: UIView, _: CGRect) -> CGFloat?
 {
   false
 }
+@MainActor @inline(__always) private func launchWhenMounted<V: UIView>(
+  _ screen: ScreenController, _ view: V, _ launch: (ScreenController, V) -> Void
+) {
+  launch(screen, view)
+}
 @MainActor private func readyForClicks(_: some UIView) {}
 @MainActor private func reminderLocation<T>(_: some UIScene, _: T) -> String? { nil }
 @MainActor private func quickActionLocation(
@@ -338,12 +344,13 @@ class ScreenController: WindowScreen {
       followWatchState(session)
       adoptLaunchedModules(self, session)
       #if !RESIDENT
-        session.open(location, launching: true)
-        if i == 0, let activity = restorationActivity {
-          restorationActivity = nil
-          _ = session.restoreWindowActivity(activity)
+        launchWhenMounted(self, session) { screen, session in
+          let activity = i == 0 ? screen.restorationActivity : nil
+          if activity != nil { screen.restorationActivity = nil }
+          session.open(location, launching: true)
+          if let activity { _ = session.restoreWindowActivity(activity) }
+          readyForClicks(session)
         }
-        readyForClicks(session)
       #endif
     }
   }

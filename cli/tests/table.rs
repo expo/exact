@@ -757,7 +757,7 @@ fn fix_states_its_model_in_the_same_words_in_its_schema_and_its_rule() {
 
 #[test]
 fn dev_refuses_unsupported_registered_host_without_session_engine_wording() {
-    let (envelope, _) = run("exact dev android", &[]);
+    let (envelope, _) = run("exact dev tvos", &[]);
     assert_eq!(envelope.verdict, Verdict::Usage);
     assert_eq!(envelope.findings[0].id, "cli.host-unsupported");
     let rendered = exact_cli::render::envelope(&envelope);

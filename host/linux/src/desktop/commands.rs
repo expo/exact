@@ -207,9 +207,10 @@ impl Bindings {
         if !surface.view.companion.open_modals.is_empty() {
             return Self::default();
         }
+        let (scene, companion) = (surface.view.snapshot, surface.view.companion);
         let mut items = surface.engine.desktop_commands(
-            surface.view.snapshot,
-            |node| !surface.inert(node),
+            scene,
+            |node| !surface.inert(node) && !companion.unseen(scene, node),
             Chord::authored,
         );
         for item in &mut items {

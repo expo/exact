@@ -33,6 +33,9 @@ pub(super) fn android_queries(
     pack: bool,
     origin: bool,
 ) -> Result<bool, String> {
+    if exact_android_tool::app_code::present(ctx.map.compiled_app_root()) {
+        return Ok(false);
+    }
     if let Some((manifest, _)) = ctx.map.admitted_manifest() {
         let standalone = !pack
             && request.flags.get("export-host-pack") != Some(&true)
@@ -79,6 +82,9 @@ pub(super) fn release_inputs(
             message
         }
         "android" if !android_queries => {
+            if exact_android_tool::app_code::present(root) {
+                return None;
+            }
             // The APK stage gets app.ibc only from compiling app.ts.
             let sources = exact_core_plan::app_sources(ctx.plan).join(", ");
             format!("Android app sources require nonempty assets/app.ibc. Export {sources} from app.ts beside app.contract.")
@@ -148,6 +154,10 @@ pub(super) fn app_module(
         return Some(Diagnostic::new(ids::CHECK_WARNING, message).actual(e.code()));
     }
     let release = request.flags.get("release") == Some(&true);
+    if ctx.host == "android" && exact_android_tool::app_code::sources(root).is_err() {
+        // `app_code::check_android` already reports the malformed export line.
+        return None;
+    }
     let message = exact_apple_tool::build::actor::check_module(ctx.plan, ctx.map, release).err()?;
     Some(Diagnostic::new(ids::CHECK_FINDING, message))
 }
@@ -266,6 +276,9 @@ pub(super) fn linux_findings(
                 }
                 if key == "command.hideWindow" {
                     return Some(format!("{} {}", remove(), linux::HIDE_REPAIR));
+                }
+                if key == "command.openURL" {
+                    return Some(format!("{} {}", remove(), linux::OPEN_REPAIR));
                 }
                 if key == DROP_ACCEPT {
                     return Some(linux::DROP_REPAIR.into());
@@ -420,6 +433,8 @@ fn binding_repair(key: &str) -> Option<&'static str> {
         "style.content_transition" => "Omit `-exact-content-transition` here. Use `font-variant-numeric=\"tabular-nums\"` for a readout that updates in place.",
         "style.fit" => "Omit `text-fit`. `white-space=\"nowrap\" overflow=\"hidden\" text-overflow=\"ellipsis\"` cuts off a long line at its font size.",
         "value.style.fit" => TEXT_FIT_REPAIR,
+        "style.symbol_scale" => "Omit `-exact-symbol-scale` here. Only iOS and macOS draw a symbol at another scale of its font.",
+        "value.style.symbol_scale" => "Set `-exact-symbol-scale` on each image, not on a box around it.",
         "style.symbol_value" => "Omit `-exact-symbol-value` here. Only iOS and macOS draw variable system symbols.",
         "value.style.symbol_value" => "Set `-exact-symbol-value` on an image to a number from 0 to 1 or `none`.",
         "style.max_text_size" => "Omit `-exact-max-text-size` in this entry. Only iOS stops text from growing in part of a page. Here all text follows the reader's setting, so let the row wrap.",

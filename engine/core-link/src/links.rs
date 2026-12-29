@@ -105,6 +105,11 @@ pub const DYNAMIC: Links = Links {
     native: Some(&NativeTables::DYNAMIC),
 };
 
+/// The columns of [`DYNAMIC`] for a host that hides any element by its `visibility`.
+#[cfg(not(exact_core_product))]
+pub const VISIBILITY_COLUMNS: &exact_core_plan::ColumnLink =
+    &DYNAMIC.columns.unwrap().with_visibility();
+
 /// The columns of [`DYNAMIC`] for a host that shows status items outside its windows.
 pub const STATUS_COLUMNS: &exact_core_plan::ColumnLink =
     &DYNAMIC.columns.unwrap().with_status_items();
@@ -114,6 +119,7 @@ const fn test_columns(authored: bool) -> exact_core_plan::ColumnLink {
     let mut columns = *DYNAMIC.columns.unwrap();
     columns.lenient = true;
     columns.authored = authored;
+    columns.visibility = authored;
     columns
 }
 

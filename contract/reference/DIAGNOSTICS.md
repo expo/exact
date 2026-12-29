@@ -5924,6 +5924,9 @@ component D:
 ### `route-split-empty`
 
 ```text
+`default=` component `…` on split route `…` must be a pure view with no required props, resources, or mutations
+`default=` on split route `…` must name a component
+`default=` on split route `…` names unknown component `…`
 `empty=` component `…` on split route `…` must be a pure view with no required props, resources, or mutations
 `empty=` on split route `…` must name a component
 `empty=` on split route `…` names unknown component `…`
@@ -6988,7 +6991,7 @@ component Card:
 ```
 
 ```text
-11:18 [lower-component-style] `color` reads `tone`, which stays in the component that writes it. A call with `key=` keeps a component frame, so this `with style` cannot reach the `text` on its other side. Write `color` in the component that draws the `text`, from its own state or a prop.
+11:18 [lower-component-style] `color` reads `tone`, which stays in the component that writes it. A call with `key=` keeps a component frame, so this inherited style cannot reach the `text` on its other side. Write `color` in the component that draws the `text`, from its own state or a prop.
 ```
 
 ### `lower-confirm-leave`
@@ -7926,7 +7929,7 @@ component A:
 ```
 
 ```text
-2:8 [lower-keyframe-property] `width` cannot animate: keyframes take opacity, translate, scale, rotate, transform, stroke-dashoffset, r, cx, cy, x, y, rx, ry, color, background-color, border-color and its sides, -exact-tint-color, box-shadow, fill, stroke, font-weight, font-stretch, font-variation-settings and animation-timing-function
+2:8 [lower-keyframe-property] `width` cannot animate: keyframes take opacity, visibility, translate, scale, rotate, transform, stroke-dashoffset, r, cx, cy, x, y, rx, ry, color, background-color, border-color and its sides, -exact-tint-color, box-shadow, fill, stroke, font-weight, font-stretch, font-variation-settings and animation-timing-function
 ```
 
 ### `lower-keyframes`
@@ -9548,6 +9551,21 @@ Drawer …: place the call on a canvas with a checked argument signature
 `surface` belongs to `canvas`, not `…`
 ```
 
+### `lower-surface-unknown`
+
+```contract
+type Hud = { score: number }
+component App:
+  resource hud = exactSurface("wrold") as shape Hud
+  view:
+    canvas surface=world() width="100%" height="100%":
+      text `${hud.score}`
+```
+
+```text
+3:31 warning [lower-surface-unknown] surface `wrold` is not used by a canvas, so this record keeps its default values. The app's canvases are `world`
+```
+
 ### `lower-svg-attr`
 
 ```contract
@@ -10134,6 +10152,10 @@ component A:
 ```text
 `…` beside a computed value is the animation's name or a keyword depending on the value when it runs, and `…` here is keyframes another file's `…` renamed; quote the name (`'…'`) or name the keyframes otherwise
 ```
+
+### `contract-app-code`
+
+Read the full message for this ID in the compiler output for your program.
 
 ### `contract-build-entry`
 

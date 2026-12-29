@@ -102,5 +102,9 @@ fn the_command_line_takes_one_known_request() {
     assert_eq!(ask(&["--verify", "x"]), Ok((Request::Verify, named("x"))));
     assert!(ask(&["--protocol", "x"]).is_err());
     assert!(ask(&["--verify", "x", "y"]).is_err());
-    assert!(ask(&["app.plan"]).unwrap_err().contains("--verify"));
+    for argument in ["app.plan", "example://open/notes/42"] {
+        let error = ask(&[argument]).unwrap_err();
+        assert!(error.contains("--verify"));
+        assert!(!error.contains(argument), "{error}");
+    }
 }

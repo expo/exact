@@ -73,11 +73,17 @@ impl LayoutJob {
 
     /// Whether `node`, or a box around it, no longer stands at its content height, where the parent
     /// kept that layout at the same height, once definite, and now asks again; or no longer keeps
-    /// its content width at the height that the parent gave it.
+    /// its content width at the height that the parent gave it. A column stands there with an item
+    /// that fills it, but not once another box is in it.
     fn was_kept_at_its_height(&self, mut node: NodeKey) -> bool {
-        // A turn of new texts alone leaves what stands. Without the hint nothing in a box follows
-        // its height.
-        while self.state.txn.other_dirty && self.tree.hints(node).intrinsic_depends_on_block != 0 {
+        // A turn of new texts alone leaves what stands.
+        while self.state.txn.other_dirty {
+            // Without either nothing in a box follows its height.
+            let info = self.tree.node_info(node);
+            let depends = info.hints.intrinsic_depends_on_block != 0;
+            if !depends && !info_may_read_basis(&info, 1) {
+                return false;
+            }
             let Some(parent) = self.tree.parent(node) else {
                 return false;
             };
@@ -105,7 +111,8 @@ impl LayoutJob {
             let obs = self.state.caches.observation(&node);
             if gives
                 && obs.is_some_and(|obs| !asked(obs))
-                && !stands_at_content_height(&self.tree, &self.state.arena, node, false)
+                && (!stands_at_content_height(&self.tree, &self.state.arena, node, false)
+                    || reads_percent_inside(&self.tree, &info, 1, style.max_size[1].is_auto()))
             {
                 return true;
             }

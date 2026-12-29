@@ -783,7 +783,8 @@ component Card:
         "component App:\n  view:\n    main ",
         "component App:\n  action start:\n    camera-view.focus(target=\"camera\", scale=1)\n  view:\n    main click=start ",
     );
-    for source in [&one_route, &routed, &rows, &shared] {
+    let split = one_route.replace("\" Home:", "\" split Home default=global:");
+    for source in [&one_route, &routed, &rows, &shared, &split] {
         app.write("app.contract", source);
         app.run(BUILD, 0);
     }
@@ -1176,4 +1177,37 @@ fn only_the_view_that_declares_a_slot_can_place_children() {
         ),
     );
     assert_eq!(compile().unwrap_err().id, "lower-leaf-children");
+}
+
+#[test]
+fn split_default_does_not_import_data_of_the_same_name() {
+    let app = App::new();
+    app.write(
+        "decks.contract",
+        r#"data all: string = "All decks"
+component Decks:
+  view:
+    text all
+"#,
+    );
+    app.write(
+        "app.contract",
+        r#"use Decks from "./decks.contract"
+routes nav:
+  library "/" split Library default=all:
+    all "/all" Decks
+  notfound Missing
+component App:
+  view:
+    main position="relative":
+      outlet
+component Library:
+  view:
+    link "All" href="/all"
+component Missing:
+  view:
+    text "Missing"
+"#,
+    );
+    contract::compile_path(&app.0.join("app.contract")).unwrap();
 }

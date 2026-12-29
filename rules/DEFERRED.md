@@ -162,7 +162,7 @@ than the beta still needs that reason answered.
 - **`@exact/login-item`** (LLP 1172.008.000, owner waiver of 2026-12-23 for requested improvements). On macOS 13 and later, an app can offer Open at login, open Login Items in System Settings and tell whether it launched at login.
 - **`@exact/barcode-scanner`** (LLP 1172.008.000 §3.5, owner waiver of 2026-12-23 for requested improvements). An app can show the back or the front camera in its page, receive the codes in the picture and list the formats that the device reads on iOS, macOS, Android and the web. The owner released still barcode and text recognition in `@exact/vision` on iOS and macOS under the same waiver. Face detection stays separate.
 
-- **`@exact/shader`** (LLP 1181, owner waiver of 2026-12-23 for requested improvements). An app can draw one WGSL fragment shader in a canvas on the web and Android. The same waiver releases still shaders on iOS and macOS. Textures as inputs, several passes and compute stay out.
+- **`@exact/shader`** (LLP 1181, owner waiver of 2026-12-23 for requested improvements). An app can draw one WGSL fragment shader in a canvas on the web and Android. The same waiver releases still and moving shaders on iOS and macOS. Textures as inputs, several passes and compute stay out.
 
 - **`@exact/language-model`** (LLP 1133.016). The owner waiver of 2026-12-23 releases on-device availability and one cancellable foreground prompt on iOS, macOS and Android. It also releases explicit model downloads on Android.
 
@@ -408,7 +408,7 @@ than the beta still needs that reason answered.
   `object-fit` and `zoom` on the web. The owner also released recording from
   the live preview on both phones and the web. Muting on Android remains outside it.
 
-- **Mouse buttons in other apps on macOS** (LLP 1172.008.003 D1).
+- **Mouse buttons in other apps on macOS and Windows** (LLP 1172.008.003 D1).
   The owner waiver of 2026-12-23 for requested improvements releases the
   installable `global-pointer` provider for a guide recorder. It can listen
   for presses and releases only after the person starts recording.
@@ -428,12 +428,16 @@ than the beta still needs that reason answered.
 
 - **App-owned native modules** (owner waiver 2026-12-14, LLP 1172.008.003).
   Shop item lookup may use app-local packages on web, iOS and Android.
+  Under the waiver of 2026-12-23 the owner released Swift provider tests
+  and an optional development data directory for Mac providers.
   The owner waiver of 2026-12-23 covers simulator development with
   local Swift providers and executable reuse across compatible Contract
   edits, including providers that import one Swift library, alone or
   with pinned dependencies (LLP 1199 D3). The owner also released shared
   Swift packages under `apple/SDK/` and their macros in Swift providers
   for iOS and macOS under that waiver.
+  The owner waiver of 2026-12-23 also releases Swift libraries linked from
+  the app’s workspace and per-artifact grants and bundle declarations.
   Under the same waiver the owner released checked conversion from
   package rows to Contract records in Swift providers on iOS and macOS.
   The owner released the app-owned circular goal gauge for iOS and macOS
@@ -453,6 +457,8 @@ than the beta still needs that reason answered.
   children in app-owned views on iOS, macOS and Android (LLP 1172.008.003 D5).
   Under the same waiver the owner released child view controllers in
   app-owned iOS views, including dictionary lookups inside a Contract sheet.
+  The owner released Back through a pushed iOS widget’s history under
+  the same waiver (LLP 1172.008.003 D5).
   Qualify macOS independently. Keep the standard package roster locked
   and require separate service and view evidence on each app host.
 
@@ -532,7 +538,7 @@ than the beta still needs that reason answered.
   to sixteen contacts, each in its own slot. The default stays one pointer. Other
   hosts refuse the opt-in.
 
-- **A shake of the phone as a game's control on Android and the web** (owner waiver of
+- **A shake of the phone as a game's control on iOS, Android and the web** (owner waiver of
   2026-12-23 for requested improvements, LLP 1183.000 F5). A binding names `Shake`, and
   the host sends one action for each shake. Other hosts refuse the name. Tilt, rotation
   and samples in the world stay out.

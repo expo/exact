@@ -565,7 +565,13 @@ impl<
                 Aimed::ScrollBy(delta) => {
                     let [_x, y] = delta.map(f32::from_bits);
                     #[cfg(feature = "pointing")]
-                    self.pan_to(node, self.offset_across(node) + _x);
+                    for (axis, by) in [
+                        (crate::bars::Axis::Across, _x),
+                        (crate::bars::Axis::Down, y),
+                    ] {
+                        self.move_by(node, axis, by);
+                    }
+                    #[cfg(not(feature = "pointing"))]
                     self.scroll_node(node, y);
                 }
                 #[cfg(feature = "commands")]
@@ -775,6 +781,18 @@ impl<
     pub(super) fn browse(&self, address: &str) {
         if let Some(browse) = self.browse.as_ref().filter(|_| crate::web_address(address)) {
             browse(Launch::Web(address));
+        }
+    }
+
+    #[cfg(feature = "web-links")]
+    pub(super) fn open_url(&mut self, commands: &[(String, Vec<Value>)]) {
+        let asked = commands.iter().find(|(name, _)| name == "openURL");
+        if let Some(address) = asked.and_then(|(_, args)| args.first()?.as_str()) {
+            #[cfg(feature = "reader")]
+            if crate::web_address(address) {
+                self.links.push(address.into());
+            }
+            self.browse(address);
         }
     }
 

@@ -9,6 +9,14 @@ use exact_apple_tool::swift_sources;
 use exact_scene::state::{DISPLAYNONE, VALUED};
 use std::fmt::Write;
 
+pub(crate) const CONTROL_METRICS: &str = r#"
+@_cdecl("exact_mac_control_metrics")
+func macControlMetrics(
+  _ kind: UInt32, _ size: UInt32, _ inset: UnsafeMutablePointer<Float>,
+  _ height: UnsafeMutablePointer<Float>, _ font: UnsafeMutablePointer<Float>
+) {
+"#;
+
 // The implementation and its inline fallback share one Swift signature.
 // Give a single statement or a complete Swift block in brackets.
 // Omit the fallback for a no-op.
@@ -137,15 +145,7 @@ class MacMenuView: SceneSelectView {
 "#] else "typealias MacMenuView = SceneSelectView\n");
     }
     if selected.styled_measure && selected.account.is_none() {
-        swift.push_str(
-            r#"
-@_cdecl("exact_mac_control_metrics")
-func macControlMetrics(
-  _ kind: UInt32, _ size: UInt32, _ inset: UnsafeMutablePointer<Float>,
-  _ height: UnsafeMutablePointer<Float>, _ font: UnsafeMutablePointer<Float>
-) {
-"#,
-        );
+        swift.push_str(CONTROL_METRICS);
         use exact_schema::text::ControlSample;
         for (enabled, kind, samples) in [
             (
@@ -245,10 +245,19 @@ func deliverySessionRefusal(_ plan: Data) -> String? {
     swift_sources!(header; selected.uniform => ["#include \"Uniform.h\"\n"]);
 
     crate::calls::emit(selected, &mut header, &mut swift);
+    if selected.archive_plan.list_rotors {
+        exact_apple_tool::build::CoreArchivePlan::emit_list_rotor(false, &mut header, &mut swift);
+        swift.push_str(include_str!("../swift/ListRotors.swift"));
+    }
     emit_session_and_input_links(selected, &mut header, &mut swift);
     emit_transport_and_clock_links(selected, &mut header, &mut swift);
     emit_feature_flags_and_rows(selected, &mut swift);
     emit_dialog_and_origin_links(selected, &mut swift);
+    swift_sources!(swift; selected.archive_plan.editor_find && selected.field => [
+        include_str!("../swift/TextAreaFind.swift")
+    ] else r#"@inline(__always) func macEditorFind(_ host: SessionView, _ event: NSEvent) -> Bool { false }
+@inline(__always) func macReleaseFindBar(_ scroll: NSScrollView) {}
+"#);
     if selected.markdown_editor || selected.field_atoms {
         header.push_str(include_str!("../../../apple/include/Markdown.h"));
     }
@@ -502,6 +511,14 @@ extension SessionView {
     crate::links_optional::emit_wheel_links(selected, &mut swift);
     crate::links_desktop::emit_desktop_links(selected, &mut header, &mut swift);
     swift_sources!(&mut swift; !selected.archive_plan.mac_table => ["@inline(__always) func macTableHeaderAction(_ host: SessionView, _ id: UInt32) -> Bool { false }\n"]);
+    if !selected.archive_plan.uikit.widget_values {
+        swift.push_str(
+            "@inline(__always) func saveWidgetValues(_ session: UnsafeMutableRawPointer) {}\n",
+        );
+    } else if selected.origin {
+        header.push_str("int32_t exact_origin_view_widget_values(void *, const uint8_t *, size_t, const uint8_t **, size_t *);\n");
+        swift.push_str("let exact_session_widget_values = exact_origin_view_widget_values\n");
+    }
     (header, swift)
 }
 
@@ -1066,6 +1083,11 @@ fn emit_field_cells(selected: &SelectedPlan, swift: &mut String) {
   if !NSEdgeInsetsEqual(clip.contentInsets, NSEdgeInsets()) { clip.contentInsets = NSEdgeInsets() }
 }"#];
         }
+        if selected.search_tokens() {
+            swift_sources!(swift; selected.spaced_field => [
+                "private class MacTokenCellBase: MacHeaderSearchCell, MacSpacedCell {\n", SPACING, "}\n"
+            ] else "private typealias MacTokenCellBase = MacHeaderSearchCell\n");
+        }
         swift_sources!(swift; selected.spaced_field => [include_str!("../swift/FieldSpacing.swift")]
             else "@MainActor @inline(__always) func spaceMacEditor(_ view: NSView) {}\n");
         // A secure cell wraps even in single line mode, which hides the caret below a short field.
@@ -1161,7 +1183,7 @@ fn emit_field_and_tier2_links(selected: &SelectedPlan, swift: &mut String) {
   return (editor as? MacDraftEditor)?.nodeId
 }"#], "nil";
         "deliverAppFieldSubmit(_ host: SessionView, _ id: UInt32) -> Bool" => "host.deliverFieldSubmit(nodeId: id)", "false";
-        @MainActor "saveMacFieldEdit(_ view: NSView)" => "(view as? SceneTextField)?.saveInterruptedEdit()";
+        @MainActor "saveMacFieldEdit(_ view: NSView)" => "(view as? any MacSingleLine)?.saveInterruptedEdit()";
     }
     let vertical = optional(
         selected.archive_plan.vertical_input,
@@ -1178,14 +1200,20 @@ fn emit_field_and_tier2_links(selected: &SelectedPlan, swift: &mut String) {
   }
 "#,
         recipient("  if hints?.multiple == 1 { return SceneRecipientField.mount(id, in: host) }\n"),
+        optional(selected.search_tokens(), r#"  if let scene = host.snapshot, let node = scene.node(id), scene.tokenOwner(id) != nil {
+    return (MacTokenSearch(host, node), false)
+  }
+"#),
         r#"  let field = SceneTextField(nodeId: id, frame: .zero)
   field.host = host
   return (field, false)
 }
-func matchesMacFieldView(_ view: NSView, multiline: Bool, hints: MacFieldHints?) -> Bool {
+func matchesMacFieldView(_ view: NSView, _ node: ExactSceneNode, _ scene: Snapshot, multiline: Bool, hints: MacFieldHints?) -> Bool {
   if multiline"#, vertical, r#" { return view is SceneTextAreaScroll }
 "#,
         recipient("  if hints?.multiple == 1 { return view is SceneRecipientField }\n"),
+        optional(selected.search_tokens(), r#"  if scene.tokenOwner(node.node) != nil { return (view as? MacTokenSearch)?.generation == node.generation }
+"#),
         r#"  return hints?.secure == 1 ? (view is SceneSecureTextField) : (view is SceneTextField)
 }
 @MainActor func configureMacFieldView(
@@ -1225,16 +1253,22 @@ func matchesMacFieldView(_ view: NSView, multiline: Bool, hints: MacFieldHints?)
     field.applyPlaceholder(hints?.placeholder ?? "", colour: phColor, dark: dark)
     (field as? SceneTextField)?.fieldHints = hints
 "#,
+        optional(selected.search_tokens(), r#"    if let search = field as? MacTokenSearch {
+      search.fieldHints = hints
+      search.applyTokens(snapshot)
+    }
+"#),
         optional(selected.archive_plan.font_smoothing, "    smoothMacEditor(field, field.currentEditor())\n"),
         recipient("    (field as? SceneRecipientField)?.configure(snapshot, hints: hints)\n"),
         "    if hasValue, macFieldSettled(host, node) { draft.applyControlledValue(snapshot.text(id)) }\n",
         optional(selected.spaced_field, "    field.applyMacSpacing(CGFloat(ts?.spacing ?? 0))\n"),
-        optional(selected.archive_plan.field_decorations, "    if let line = field as? SceneTextField { paintMacLine(line) }\n"),
+        optional(selected.archive_plan.field_decorations, "    if let line = field as? any MacSingleLine { paintMacLine(line) }\n"),
         r#"  } else if let areaScroll = scroll {
     let area = areaScroll.textArea
     area.isEditable = editable
     area.isSelectable = enabled
 "#,
+        optional(selected.archive_plan.editor_find, "    area.configureFind(snapshot, enabled: enabled)\n"),
         if selected.markdown_editor {
             r#"    let row: ExactSceneFieldHints? = snapshot.row(id, .fieldhints)
     let markdown = row?.markdown ?? 0
@@ -1267,7 +1301,7 @@ func matchesMacFieldView(_ view: NSView, multiline: Bool, hints: MacFieldHints?)
 }
 "#
     ] else r#"@inline(__always) func makeMacFieldView(_ id: UInt32, multiline: Bool, hints: MacFieldHints?, host: SessionView) -> (NSView, Bool) { (SceneBoxView(nodeId: id, frame: .zero), false) }
-@inline(__always) func matchesMacFieldView(_ view: NSView, multiline: Bool, hints: MacFieldHints?) -> Bool { false }
+@inline(__always) func matchesMacFieldView(_ view: NSView, _ node: ExactSceneNode, _ scene: Snapshot, multiline: Bool, hints: MacFieldHints?) -> Bool { false }
 @inline(__always) func configureMacFieldView(
   _ view: NSView, _ id: UInt32, _ node: ExactSceneNode, _ snapshot: Snapshot, _ host: SessionView,
   _ disabled: Bool, _ inert: Bool, _ testId: String?, _ fonts: inout MacUpdateFonts
@@ -1319,6 +1353,10 @@ fn emit_uniform_links(selected: &SelectedPlan, swift: &mut String) {
         @MainActor "showMacUniform(_ host: SessionView)" => "UniformPages.of(host)?.show()";
         @MainActor "scrollMacUniform(_ host: SessionView, _ node: UInt32, _ view: NSView)" =>
             "UniformPages.of(host)?.scrolled(node, view: view)";
+        @MainActor "turnMacUniform(_ host: SessionView, over node: UInt32, _ on: Bool, _ scales: Bool)" =>
+            "UniformPages.of(host)?.state(.over, node, on, scales: scales)";
+        @MainActor "turnMacUniform(_ host: SessionView, held node: UInt32, _ on: Bool, _ scales: Bool)" =>
+            "UniformPages.of(host)?.state(.held, node, on, scales: scales)";
         @MainActor "closeMacUniform(_ host: SessionView)" => "UniformPages.close(host)";
         @MainActor "stillMacUniform(_ host: SessionView, _ view: NSView) -> [(CALayer, Any?)]" =>
             ["{ uniformStill(host, view) }"], "[]";

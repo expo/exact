@@ -76,10 +76,7 @@ fn same(a: &Attr, b: &Attr) -> bool {
 /// The strings that `value` can be, as far as the source gives them.
 fn strings(value: &Expr, out: &mut Vec<Expr>) {
     for result in crate::components_frames::style_results(value) {
-        match result {
-            Expr::Typed(inner, ..) => strings(inner, out),
-            _ => out.extend(constant_string(result)),
-        }
+        out.extend(constant_string(result));
     }
 }
 
@@ -111,9 +108,9 @@ impl<'a> Lowerer<'a> {
         components: &BTreeMap<&'a str, (usize, &'a Component)>,
         defs: &BTreeMap<(String, ContextKey), ()>,
         owners: &[Owner],
-    ) -> Option<BTreeMap<(String, ContextKey), ()>> {
+    ) -> Result<Option<BTreeMap<(String, ContextKey), ()>>, LowerError> {
         if !self.file.vnext().is_some_and(|v| v.keep_keyed_calls) {
-            return None;
+            return Ok(None);
         }
         let states = self.root.states.iter().zip(owners).zip(0..);
         self.components.styled = Styled {
@@ -132,7 +129,7 @@ impl<'a> Lowerer<'a> {
         while let Some((writer, rows)) = pending.pop() {
             let view = writer.map_or(&self.root.view, |c| &c.view);
             let mut calls = Vec::new();
-            self.styled_calls(view, writer, false, &mut vec![rows], &mut calls);
+            self.styled_calls(view, writer, false, &mut vec![rows], &mut calls)?;
             for (name, context) in calls {
                 let plain = ContextKey {
                     style: 0,
@@ -147,7 +144,7 @@ impl<'a> Lowerer<'a> {
                 }
             }
         }
-        Some(found)
+        Ok(Some(found))
     }
 
     /// Each call in `nodes` with its context, in the order written.
@@ -158,12 +155,15 @@ impl<'a> Lowerer<'a> {
         popover: bool,
         frames: &mut Vec<Rows>,
         calls: &mut Vec<(&'a str, ContextKey)>,
-    ) {
+    ) -> Result<(), LowerError> {
         for node in nodes {
             let depth = frames.len();
             let mut inner = popover;
             match node {
-                Node::Element { attrs, .. } => inner = is_popover(attrs),
+                Node::Element { tag, attrs, .. } => {
+                    inner = is_popover(attrs);
+                    self.size_context(writer.unwrap_or(self.root), tag, attrs, frames)?;
+                }
                 Node::WithStyle { attrs, .. } => frames.push(attrs.clone()),
                 Node::Use {
                     name, args, span, ..
@@ -173,15 +173,16 @@ impl<'a> Lowerer<'a> {
                         let style = self.style_around(writer, frames);
                         calls.push((name, ContextKey { style, ..context }));
                     }
-                    frames.push(self.rows_of_children(name, args));
+                    frames.push(self.rows_of_children(name, args)?);
                 }
                 _ => {}
             }
             for list in node.child_lists() {
-                self.styled_calls(list, writer, inner, frames, calls);
+                self.styled_calls(list, writer, inner, frames, calls)?;
             }
             frames.truncate(depth);
         }
+        Ok(())
     }
 
     /// The rows that the declaration for `context` starts under.
@@ -239,14 +240,18 @@ impl<'a> Lowerer<'a> {
 
     /// The rows that the component `name` writes around its `children`, as a call with `args`
     /// reads them.
-    pub(crate) fn rows_of_children(&mut self, name: &str, args: &[Attr]) -> Rows {
+    pub(crate) fn rows_of_children(
+        &mut self,
+        name: &str,
+        args: &[Attr],
+    ) -> Result<Rows, LowerError> {
         let Some((&name, &c)) = self.components.styled.called.get_key_value(name) else {
-            return Rows::new();
+            return Ok(Rows::new());
         };
         let mut rows = match self.components.styled.drawn.get(name) {
             Some(rows) => rows.clone(),
             None => {
-                let rows = self.drawn_rows(c);
+                let rows = self.drawn_rows(c)?;
                 self.components.styled.drawn.insert(name, rows.clone());
                 rows
             }
@@ -258,12 +263,12 @@ impl<'a> Lowerer<'a> {
                 row.value = carried(&row.value, &known);
             }
         }
-        rows
+        Ok(rows)
     }
 
-    fn drawn_rows(&mut self, c: &'a Component) -> Rows {
+    fn drawn_rows(&mut self, c: &'a Component) -> Result<Rows, LowerError> {
         let mut places = Vec::new();
-        self.around_children(&c.view, &mut Vec::new(), &mut places);
+        self.around_children(c, &c.view, &mut Vec::new(), &mut places)?;
         // Two places can write one value in two ways.
         let derives = derives(c);
         for row in places.iter_mut().flatten() {
@@ -271,7 +276,7 @@ impl<'a> Lowerer<'a> {
             row.value = subst_values(&value, &derives);
         }
         let Some(mut rows) = places.pop() else {
-            return Rows::new();
+            return Ok(Rows::new());
         };
         for other in places {
             // `children` lower once, so a value has to be the same at each place.
@@ -284,34 +289,39 @@ impl<'a> Lowerer<'a> {
             }
             rows = merged;
         }
-        rows
+        Ok(rows)
     }
 
     /// Add what `nodes` write around each `children`, with the rows of the calls that draw it.
     fn around_children(
         &mut self,
+        writer: &Component,
         nodes: &'a [Node],
         frames: &mut Vec<Rows>,
         places: &mut Vec<Rows>,
-    ) {
+    ) -> Result<(), LowerError> {
         for node in nodes {
             let depth = frames.len();
             match node {
                 Node::Children { .. } => places.push(flatten(frames)),
+                Node::Element { tag, attrs, .. } => {
+                    self.size_context(writer, tag, attrs, frames)?
+                }
                 Node::WithStyle { attrs, .. } => frames.push(attrs.clone()),
                 Node::Use {
                     name,
                     args,
                     children,
                     ..
-                } if !children.is_empty() => frames.push(self.rows_of_children(name, args)),
+                } if !children.is_empty() => frames.push(self.rows_of_children(name, args)?),
                 _ => {}
             }
             for list in node.child_lists() {
-                self.around_children(list, frames, places);
+                self.around_children(writer, list, frames, places)?;
             }
             frames.truncate(depth);
         }
+        Ok(())
     }
 
     /// Let the body that starts under `rows` read the states of the page that they name.
@@ -354,7 +364,7 @@ impl<'a> Lowerer<'a> {
             };
             return err(
                 "lower-component-style",
-                format!("{why}. A call with `key=` keeps a component frame, so this `with style` cannot reach the `{tag}` on its other side. Write `{attr}` in the component that draws the `{tag}`, from its own state or a prop."),
+                format!("{why}. A call with `key=` keeps a component frame, so this inherited style cannot reach the `{tag}` on its other side. Write `{attr}` in the component that draws the `{tag}`, from its own state or a prop."),
                 row.span,
             );
         }

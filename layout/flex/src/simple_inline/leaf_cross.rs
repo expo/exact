@@ -144,6 +144,32 @@ pub(super) fn measure_leaf_cross(
     Some(())
 }
 
+/// Reads the baseline of a leaf again that its column's line stretches. Its height was measured at
+/// a width at which it wraps. In a wider line other glyphs can be on its first line, and the height
+/// stays (CSS Flexbox 1 §9.4).
+#[cold]
+#[inline(never)]
+pub(super) fn unwrap_leaf(
+    it: &mut SimpleItem,
+    line_cross: U,
+    tree: &dyn LayoutTree,
+    env: EnvRevision,
+    leaf_memos: &mut Pages<LeafMemo>,
+) -> Option<()> {
+    let wraps = it.nat_w + it.edges[0] > it.cross_used;
+    let is_unread = it.baselines.first.is_none_or(Baselines::is_unread);
+    if !it.is_leaf() || !it.stretch() || !wraps || is_unread {
+        return Some(());
+    }
+    let cross = it.clamp(0, unit(i64::from(line_cross.raw()) - it.margin_sum(0)));
+    if cross == it.cross_used {
+        return Some(());
+    }
+    it.cross_known = OptU::some(cross);
+    it.set_measured_constrained(false);
+    measure_leaf_cross(1, false, it, tree, env, leaf_memos)
+}
+
 /// The baseline of a leaf whose border height `height` is too short for its content. `None`
 /// where its lines show below the box, which only the general solver reports.
 #[cold]

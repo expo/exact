@@ -8,8 +8,11 @@ import {publishedPage} from './support/browser.mjs';
 setDefaultTimeout(60_000);
 const app = `component App:
   state said = ""
+  state mode = 0
   state tall = 60
   state shade = 1
+  action choose(n: number):
+    mode = n
   action note(word: string):
     said = said + word
   action grow:
@@ -34,6 +37,13 @@ const app = `component App:
       box testId="offset" width=180 height=60 translate="40px 0px" gesture="swipe(both, commit=110)"
       box testId="sheet" width=300 height=tall opacity=shade gesture="detents(height, 60, 80, 200)" heightrelease=settle
       box testId="eased" width=300 height=tall gesture="detents(height, 60, 80, 200)" heightrelease=settle transition="height 200ms linear"
+      box testId="retune" width=200 height=60 swiperight=note("R") swipeleft=note("L"):
+        gesture=(mode == 0 ? "swipe(both, knee=64, cancel-press=knee)" : mode == 1 ? "swipe(both, knee=40, cancel-press=knee)" : mode == 2 ? "swipe(left, knee=40)" : "swipe(both, knee=20%)")
+        button "Inside" width=200 height=60 press=note("p")
+      button "Shorter" testId="short" press=choose(1)
+      button "Percentage" testId="percent" press=choose(3)
+      button "Left only" testId="left" press=choose(2)
+      button "Reset" testId="reset" press=choose(0)
       box testId="photo" width=200 height=120 opacity=shade scale=1 translate="0px 0px" transition="scale 2s linear, translate 2s linear, opacity 2s linear" gesture="photo-transform(cx=100, cy=60)" transformrelease=drop
 `;
 
@@ -198,4 +208,40 @@ test('a new swipe on the same card keeps its authored place', () => withPage(asy
   expect(await offset()).toBe(40);
   await drag(100);
   expect(await offset()).toBe(160);
+}));
+
+test('a held swipe takes a new knee and returns when it loses its direction', () => withPage(async page => {
+  const card = page.getByTestId('retune');
+  const box = await card.boundingBox(), x = box.x + 100, y = box.y + 30;
+  const distance = async () => (await card.boundingBox()).x - box.x;
+  const change = async (name, clause) => {
+    await page.getByTestId(name).evaluate(button => button.click());
+    await page.waitForFunction(text => document.querySelector('[data-testid=retune]').$gestureDsl?.includes(text), clause);
+  };
+  const hold = async () => {
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    for (const dx of [6, 54]) await page.mouse.move(x + dx, y);
+    expect(await distance()).toBe(48);
+  };
+  const rest = () => page.waitForFunction(home => document.querySelector('[data-testid=retune]').getBoundingClientRect().x === home, box.x);
+  await hold();
+  await change('short', 'knee=40');
+  expect(await distance()).toBe(48);
+  await page.mouse.up();
+  await rest();
+  expect(await said(page)).toBe('R');
+  await change('reset', 'knee=64');
+  await hold();
+  await change('percent', 'knee=20%');
+  expect(await distance()).toBe(48);
+  await page.mouse.move(x + 64, y);
+  expect(await distance()).toBeCloseTo(50);
+  await change('left', 'swipe(left');
+  expect(await card.evaluate(el => el.getAnimations().length)).toBe(1);
+  await rest();
+  await page.mouse.move(x - 90, y);
+  await page.mouse.up();
+  expect(await distance()).toBe(0);
+  expect(await said(page)).toBe('R');
 }));

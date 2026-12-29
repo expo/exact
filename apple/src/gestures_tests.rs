@@ -856,9 +856,14 @@ fn retuning_a_held_swipe_keeps_its_pose_crossings_and_release() {
     assert!(step(&mut s, Move, 95.).is_empty());
     assert_eq!(step(&mut s, Move, 35.), [HapticKind::ImpactLight]);
     assert_eq!(step(&mut s, Move, 95.), [HapticKind::ImpactLight]);
-    assert!(!retune(&mut s, both, "swipe(both, knee=100)"));
-    assert!(retune(&mut s, both, none));
-    assert!(step(&mut s, Up, 95.).is_empty());
+    let far = "swipe(both, knee=100)";
+    assert!(retune(&mut s, both, far));
+    assert_eq!(s.sample_transform(7, 0.7).0[0], held);
+    assert!(step(&mut s, Move, 100.).is_empty());
+    assert_eq!(s.sample_transform(7, 0.8).0[0], held + 5.);
+    assert!(!retune(&mut s, far, "swipe(left)"));
+    assert!(retune(&mut s, far, none));
+    assert!(step(&mut s, Up, 100.).is_empty());
     let commits = s.take_commits();
     assert_eq!(commits.len(), 1);
     assert!(matches!(commits[0].kind, GestureCommitKind::SwipeRight));

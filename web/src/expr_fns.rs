@@ -2,12 +2,14 @@
 //!
 //! The plan holds every call expanded in place. The lowerer's note beside it says where each body
 //! begins and ends, so equal bodies are found again here, printed once and called.
+//!
+//! A long constant list that several `map`s or `filter`s read is printed once too, and named.
 use super::printer::{list_work, ListWork};
 use super::{entry, lower_ops, Checked, Entry, Helpers, Scope};
 use crate::plan::Plan;
 use exact_plan::asm::Expansion;
 use exact_plan::bytecode::Instruction;
-use exact_plan::{Code, Opcode, Stdlib, TypeKind};
+use exact_plan::{Code, Opcode, Stdlib, TypeKind, TypesId};
 use std::collections::{BTreeMap, HashMap};
 
 /// A body in the place where a call left it.
@@ -39,7 +41,7 @@ pub(crate) struct Bodies {
     calls: HashMap<Box<[u8]>, Vec<Call>>,
 }
 
-/// What a page has printed: each function by its name.
+/// What a page has printed: each function and shared list by its name.
 pub(crate) type Printed = BTreeMap<String, Function>;
 
 #[derive(Clone)]
@@ -288,6 +290,7 @@ fn selected<'a>(plan: &'a Plan) -> &'a [Option<usize>] {
             .facts
             .shared_fns
             .set((0..prints.len()).map(Some).collect());
+        let _ = probe.facts.shared_lists.set(Vec::new());
         let ordered = crate::resource::transactional(plan);
         let _ = probe.facts.transactional.set(ordered);
         probe.facts.derive_cache.set(plan.facts.derive_cache.get());
@@ -303,7 +306,8 @@ fn selected<'a>(plan: &'a Plan) -> &'a [Option<usize>] {
         let mut count = 0;
         for (id, body) in bodies.all.iter().enumerate().rev() {
             let uses = prints[id];
-            if uses > 1 {
+            // A call without arguments is always printed in place.
+            if uses > 1 && !body.params.is_empty() {
                 let length = function(&probe, bodies, id, ordered, ListWork::None)
                     .map_or(0, |(name, _)| {
                         probe.facts.printed_fns.borrow()[&name].definition.len()
@@ -426,8 +430,8 @@ fn typed(js: String, kind: TypeKind) -> Entry {
     }
 }
 
-/// The calls that `code` holds, where `scope` prints them as calls.
-pub(super) fn calls<'a>(plan: &'a Plan, code: Code, scope: &Scope) -> &'a [Call] {
+/// Whether `scope` prints script that can read the page's shared functions and lists.
+fn shares(scope: &Scope) -> bool {
     let analysis = scope.page
         || scope.alternatives
         || scope.string_choices
@@ -441,7 +445,12 @@ pub(super) fn calls<'a>(plan: &'a Plan, code: Code, scope: &Scope) -> &'a [Call]
         || scope.credential_alternatives.is_some()
         || scope.budget.is_some()
         || scope.authored_data.enabled();
-    if !scope.shares_fns || analysis {
+    scope.shares_fns && !analysis
+}
+
+/// The calls that `code` holds, where `scope` prints them as calls.
+pub(super) fn calls<'a>(plan: &'a Plan, code: Code, scope: &Scope) -> &'a [Call] {
+    if !shares(scope) {
         return &[];
     }
     let calls = bodies(plan).and_then(|bodies| bodies.calls.get(plan.code(code)));
@@ -522,6 +531,121 @@ impl Call {
     }
 }
 
+/// The operations of a constant list, without their places in the code.
+pub(crate) type ConstantList = Vec<(Opcode, [u64; 3], u64)>;
+
+/// A shorter list stays where it is read, because naming it saves too little.
+const SHARED_LIST_BYTES: usize = 128;
+
+/// The list that the operation at `at` completes, if a `map` or `filter` reads it next and
+/// nothing in it depends on the page.
+fn constant_list(plan: &Plan, ops: &[Instruction], at: usize) -> Option<ConstantList> {
+    use Opcode::{Bool, Filter, List, Map, Number, Record, Some as Present, Str};
+    if ops[at].op != List || !matches!(ops.get(at + 1)?.op, Map | Filter) {
+        return None;
+    }
+    let mut start = at + 1;
+    let mut missing = 1;
+    while missing > 0 {
+        start = start.checked_sub(1)?;
+        let i = &ops[start];
+        missing += match i.op {
+            Number | Bool | Str | Opcode::None => 0,
+            Present => 1,
+            Record => plan.type_(TypesId(i.args[0] as u32)).fields.len as usize,
+            List => i.args[0] as usize,
+            _ => return None,
+        };
+        missing -= 1;
+    }
+    // A branch or a callback that ends inside supplies one of the items.
+    let inside = ops[start].pc + 1..=ops[at].pc;
+    let joins = |i: &Instruction| target(i.op) && inside.contains(&(i.args[0] as usize));
+    if ops[..start].iter().any(joins) {
+        return None;
+    }
+    let list = ops[start..=at].iter();
+    Some(list.map(|i| (i.op, i.args, i.number.to_bits())).collect())
+}
+
+/// The lists that the page's script reads in more than one place. It is settled before any of
+/// them is printed, because a page records places in its script while it prints it.
+fn shared_lists<'a>(plan: &'a Plan) -> &'a [ConstantList] {
+    plan.facts.shared_lists.get_or_init(|| {
+        let mut found: Vec<(ConstantList, usize)> = Vec::new();
+        let mut count = |ops: &[Instruction], mut calls: &[Call]| {
+            let mut called = 0;
+            for (at, i) in ops.iter().enumerate() {
+                if i.pc < called {
+                    continue;
+                }
+                if let Some(call) = Call::at(plan, &mut calls, i.pc) {
+                    called = call.end;
+                } else if let Some(list) = constant_list(plan, ops, at) {
+                    match found.iter_mut().find(|(known, _)| *known == list) {
+                        Some((_, uses)) => *uses += 1,
+                        None => found.push((list, 1)),
+                    }
+                }
+            }
+        };
+        let bodies = bodies(plan);
+        for &code in &crate::active::reached(plan).codes {
+            if live(plan, code) {
+                let ops = exact_plan::bytecode::instructions(plan.code(code));
+                let ops: Vec<_> = ops.map(Result::unwrap).collect();
+                let calls = bodies.and_then(|bodies| bodies.calls.get(plan.code(code)));
+                count(&ops, calls.map_or(&[], Vec::as_slice));
+            }
+        }
+        let selected = selected(plan).iter().enumerate();
+        for (id, _) in selected.filter(|(_, place)| place.is_some()) {
+            let body = &bodies.expect("a shared body").all[id];
+            count(&body.ops, &body.calls);
+        }
+        let shared = found.into_iter().filter(|(_, uses)| *uses > 1);
+        shared.map(|(list, _)| list).collect()
+    })
+}
+
+/// `js`, the list or record that the operation at `at` builds, or the name of the shared list
+/// that it is.
+pub(super) fn shared_list(
+    plan: &Plan,
+    scope: &Scope,
+    ops: &[Instruction],
+    at: usize,
+    js: String,
+) -> String {
+    if js.len() < SHARED_LIST_BYTES || !shares(scope) {
+        return js;
+    }
+    let place = constant_list(plan, ops, at)
+        .and_then(|list| shared_lists(plan).iter().position(|known| *known == list));
+    let Some(place) = place else {
+        return js;
+    };
+    let name = format!("$list{place}");
+    let mut printed = plan.facts.printed_fns.borrow_mut();
+    printed.entry(name.clone()).or_insert_with(|| Function {
+        definition: format!("const {name}={js};"),
+        helpers: Helpers::default(),
+        traps: false,
+        refuses: false,
+    });
+    name
+}
+
+/// Each `$listN` in `script`.
+fn list_names(script: &str) -> impl Iterator<Item = &str> {
+    script.match_indices("$list").filter_map(|(at, prefix)| {
+        let name = &script[at..];
+        let digits = name[prefix.len()..].bytes().take_while(u8::is_ascii_digit);
+        let digits = digits.count();
+        (digits > 0).then(|| &name[..prefix.len() + digits])
+    })
+}
+
 /// A shared call is `fN(` or `gN(` with a decimal index. Skip property names
 /// and suffixes of longer identifiers.
 fn shared_calls(script: &str) -> impl Iterator<Item = &str> {
@@ -535,7 +659,7 @@ fn shared_calls(script: &str) -> impl Iterator<Item = &str> {
     })
 }
 
-/// The functions that `scripts` call, and those that they call in turn.
+/// The functions that `scripts` call, those that they call in turn, and the lists that these read.
 pub(crate) fn definitions(plan: &Plan, scripts: &[&str]) -> String {
     let printed = plan.facts.printed_fns.borrow();
     let mut definitions = BTreeMap::new();
@@ -544,7 +668,7 @@ pub(crate) fn definitions(plan: &Plan, scripts: &[&str]) -> String {
         if definitions.len() == printed.len() {
             break;
         }
-        for name in shared_calls(script) {
+        for name in shared_calls(script).chain(list_names(script)) {
             let Some(function) = printed.get(name) else {
                 continue;
             };

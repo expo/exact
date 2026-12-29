@@ -98,18 +98,25 @@ Set `"renderer": "uniform"` to let Exact draw the app's boxes, text, pictures an
 
 `exact check` refuses `"uniform"` for the web in every app. An app with a canvas, a game or a collection is refused on iOS, Android and Linux (`exact check ios` and `exact check android` do not report those build refusals), and on Linux an app with live activities, a query in Rust, signed updates or motion is refused too. `exact check windows` refuses a canvas and a box with `scale` in an app with this setting, besides [what the Windows host refuses in every app](../../docs/site/pages/platforms/windows.md#check-an-app-for-windows).
 
-Leave the key out, or write `"platform"`, for such an app. Do the same for an app that needs something that the renderer leaves out:
+In an app with this setting, `exact check ios`, `exact check macos` and the Android build refuse an `image` that has a [`placeholder` or `fadeDuration`](../../docs/site/pages/styles.md#show-something-while-a-picture-loads) (`exact check android` does not report that build refusal). Both attributes work on iOS, macOS and Android with the default renderer.
 
-- **On iOS, macOS and Android:** a box with a `backgroundMaterial`, a radial gradient, more than one gradient, a dashed or dotted border, or a border whose sides differ in color. Markdown text with links that `data-markdown-links="true"` turns on and an `image` with `-exact-safe-area-extend` are left out too. So is an `svg` that repeats shapes with `for`, or that sets an `opacity` on a group of several shapes or on a shape with both a fill and a stroke.
+Leave the key out, or write `"platform"`, for an app that is refused because of this setting. Do the same for an app that needs something that the renderer leaves out:
+
+- **On iOS, macOS and Android:** a box with a `backgroundMaterial`, a radial gradient, more than one gradient, a dashed or dotted border, or a border whose sides differ in color (and on iOS and macOS, a conic or repeating linear gradient). Markdown text with links that `data-markdown-links="true"` turns on and an `image` with `-exact-safe-area-extend` are left out too. So is an `svg` that repeats shapes with `for`, or that sets an `opacity` on a group of several shapes or on a shape with both a fill and a stroke.
 - **On iOS and Android:** anything with a `filter` blur. Android accepts one only on an `image`, and macOS refuses `filter`.
 - **On macOS and Android:** a symbol, and an `image` with `-exact-tint-color`.
-- **On Android:** text in a font that the app brings.
+- **On Android 10 and 11:** text in a font that the app brings.
+- **On Linux and Windows:** a box with a border whose sides differ in color, and an `image` with `-exact-tint-color`, unless it shows a symbol. An `svg` is left out too if it repeats shapes with `for`, or sets an `opacity` on a group of several shapes or on a shape with both a fill and a stroke. On Linux, so are a box with a `backgroundMaterial` and Markdown text with links that `data-markdown-links="true"` turns on.
 
 The app's log names each of these after `The uniform renderer leaves this out:`. The log does not name these, which are missing too:
 
-- **On every platform:** a color that `:hover` or `:active` sets.
+- **On Android:** what `:hover` sets.
+- **On Linux:** a `scale` that `:hover`, `:focus-visible` or `:active` sets.
+- **On iOS, macOS and Linux:** the course of a `transition` of a colour or an opacity that they set. These change at once.
 - **On iOS and Android:** the shadow of a `text-shadow`, and on iOS that of a `drop-shadow()`. The text or the box itself is drawn.
 - **On Android:** a checkbox, a switch, a slider, a progress bar or spinner, a `select`, and `date`, `time` and `datetime-local` inputs.
+- **On Linux:** an `image`'s `placeholder` stand-in.
+- **On Windows:** text in a font that the app brings, which is drawn in Segoe UI instead.
 
 ## System integration
 
@@ -129,7 +136,7 @@ How the app appears outside its own window: the system's menus, share sheets, li
 | `quiet_push_when_shown` | boolean, default `false` | In a standalone iOS or Android app with routes and `subscribePush()`, keep a [push](../../modules/PACKAGES.md#register-for-push) quiet when its path and query match the active window. |
 | `notification_actions` | object of `{ url, headers, buttons, unconfirmed }` by category | [Buttons on a push](../../modules/PACKAGES.md#answer-a-push-from-its-buttons) in a standalone iOS or Android app with routes and `subscribePush()`. A press sends one POST to `url` with the app closed. |
 | `live_activities` | list of Live Activity entries | [Live Activities](../../modules/BUILTINS.md#show-a-live-activity) each have a `kind`, the `component` that draws it, its `state` and `preview`, with `push` for updates by push, `press` for [its buttons on iOS](../../modules/BUILTINS.md#put-a-button-in-an-activity-on-ios), `android` for [the parts of its Android notification](../../modules/BUILTINS.md#show-a-live-activity-on-android), and [starts by push on iOS](../../modules/BUILTINS.md#start-an-activity-by-push-on-ios). |
-| `watch` | `{ source, component, independent?, sync? }` | The [Apple Watch app](#an-apple-watch-app) that `exact build ios` puts in the iPhone app. |
+| `watch` | `{ source, component, independent?, bundleIdSuffix?, sync? }` | The [Apple Watch app](#an-apple-watch-app) that `exact build ios` puts in the iPhone app. |
 | `purchases` | `{ catalog }` | In-app purchases: `catalog` is a JSON file of products, relative to `app.json`, whose ids are the products set up in App Store Connect and Play Console. |
 | `audio_session` | `ambient`, `playback` or `playback-mix` | In a standalone iOS app, an `audio` element applies the setting on audible Play unless a recording is under way. Without the key it leaves the session alone. Omit the key when a `device.calls` provider owns the session. `ambient` (the default for short sounds) mixes with other apps and obeys the silent switch, `playback` ignores the switch, interrupts other audio and routes long-form audio through AirPlay on iOS, and `playback-mix` ignores the switch and mixes with other audio. On Android and in a standalone iOS app, `playback` also lets an `audio` element, or a `video` whose policy asks for it, [keep playing in the background](../../modules/BUILTINS.md#keep-listening-in-the-background). iOS also needs `"audio"` in `host.ios.backgroundModes`, and accepts `playback-mix` for this too. On the web, both values let an audible `audio` play on while its page is hidden, where it otherwise pauses. |
 | `background_tasks` | list of `{ id, kind, handler, constraints }` | Background tasks. `kind` is `refresh` or `processing` for a task that the system schedules, and `module` for one that [the app's own iOS module](../../modules/AUTHORING.md#read-new-health-samples-while-the-app-is-closed) runs, which takes no `constraints`. `handler` names an app source that takes no arguments. `constraints` sets network requirements (`any`, `connected`, `unmetered`) and power flags (`ios.requiresExternalPower`, `android.charging`). iOS derives `UIBackgroundModes` and `BGTaskSchedulerPermittedIdentifiers` from this list and registers the tasks before the first scene connects. See [`@exact/background`](../../modules/PACKAGES.md#exactbackground). |
@@ -248,6 +255,31 @@ The app saves the value when it leaves the front, and after each change in the b
 A [signed update](../../toolchain/guides/app.md) can change the values of a widget, and not the widget itself, because iOS keeps the widgets of the installed binary. The installed app and `exact push --check` refuse an update in which a widget differs, and name its `kind`. A widget differs when its entry in `app.json`, what its component draws, or a resource that the `refresh` value reads is another one, or when it is new or gone. Ship a new binary for it. A picture that an update replaces under the same name stays the old one in the widget.
 
 Build from source with `exact build ios --sdk simulator` or `exact build ios --sdk device --unsigned`. For a device, provision the app and its `<bundle-id>.widgets` extension separately. Both profiles need the App Group `group.<bundle-id>.widgets`, which holds the values. Sign `PlugIns/ExactWidgets.appex` first with `widgets-entitlements.plist`, then sign the app with `entitlements.plist`. `exact check` names the hosts that show no widgets.
+
+#### Mac widgets
+
+Use the [Next train declaration and component](#iphone-widgets) unchanged for the desktop and Notification Center. Run `exact check macos` and build from source with `exact build macos`. Exact generates the WidgetKit extension from Contract. The Mac offers `systemSmall`, `systemMedium`, `systemLarge` and `systemExtraLarge`. It skips a kind that has only accessory families. A `link` opens the app through the reserved `exact3` scheme.
+
+When `refresh` names a root value, the app saves changes while it runs, including changes to the rows of a choice. The default ad hoc build refuses widgets with saved values or rows because it cannot authorize their App Group. WidgetKit can keep showing the dated entries after the app quits. To share them, include a team-prefixed group such as `ABCDE12345.com.example.trains.widgets` in `host.macos.appGroups` and build with `--release --sign-identity <identity>` for that team. The extension gets only `<team>.<bundle-id>.widgets`. Without a team prefix, use `--release --unsigned` and profiles authorizing `group.<bundle-id>.widgets` for both bundles. Sign `Contents/Frameworks/ExactWidgetReload.dylib`, then the [extension and app](#your-own-widgetkit-extension).
+
+For a Mac widget that computes a new timeline while the app is closed, omit the root value and export the function named by `refresh` from `app.ts`. Both `now` and `date` are Unix milliseconds. For example, a train every ten minutes can use the same `NextTrain` component.
+
+```ts
+export function nextTrains(now: number) {
+  const interval = 600000
+  const first = (Math.floor(now / interval) + 1) * interval
+  return Array.from({ length: 12 }, (_, i) => ({
+    date: first + (i - 1) * interval,
+    props: { station: "Palo Alto", leaves: first + i * interval }
+  }))
+}
+```
+
+The build checks a grant-free function at time zero. A standalone timeline with no entity choices needs no App Group. Omit `host.macos.widgetBundle`, host packs, account collections and `delivery.json` when using Contract widgets on the Mac.
+
+For a signed-in refresh while the app is closed, set `"requiresSecrets": true` on each widget that calls `app.ts`. They share the same module. Declare only `secret.keep` names without a presence policy and `net.fetch` grants for explicit public HTTPS origins. Read the token with `exact:secrets` and send the request with `exact:http`. The extension cannot write secrets. The build checks the exports without running the request.
+
+Build with `exact build macos --release --unsigned`. Both provisioning profiles must allow the app's Keychain group. In both entitlement files, replace `$(AppIdentifierPrefix)` with the common App ID prefix including its final dot. Embed the matching profile in each bundle as `Contents/embedded.provisionprofile`. Sign any reload library first, then the extension and app. The extension's network server entitlement lets the HTTP sender listen on loopback for one connection per request.
 
 #### Android widgets
 
@@ -708,8 +740,13 @@ rustup target add aarch64-apple-watchos-sim
 exact build ios --sdk simulator
 ```
 
-`Watch/<Name>.app` in the iPhone app then has the bundle id `<id>.watchkitapp`, the iPhone app's
+`Watch/<Name>.app` in the iPhone app defaults to the bundle id `<id>.watchkitapp`, the iPhone app's
 name and versions, and `<id>` as its companion. It runs on watchOS 26 or later on an arm64 watch.
+To keep an existing companion ID such as `org.example.gym.watch`, set `"bundleIdSuffix": "watch"`
+inside `watch`. Exact adds the dot and uses the iPhone target's actual bundle ID as the prefix,
+including any `host.ios.bundleId` override. Use ASCII letters, digits and hyphens. The names
+`share` and `widgets` belong to other extensions.
+
 For a watch icon, include a 1024 by 1024 PNG in `icons` with `"sizes": "1024x1024"`.
 The embedded watch app gets its own catalog compiled from the primary artwork.
 
@@ -723,7 +760,7 @@ builds and starts it again. With `watch.sync`, the checkout builds the phone app
 own bundle ID so the two apps can exchange saved state. This takes longer on the first build.
 
 For a watch, run `rustup target add aarch64-apple-watchos` and
-`exact build ios --sdk device --unsigned`. `<id>.watchkitapp` needs a provisioning profile of its
+`exact build ios --sdk device --unsigned`. The watch app's bundle ID needs a provisioning profile of its
 own. Sign `Watch/<Name>.app` with that profile and `watch-entitlements.plist`, then sign the iPhone
 app with `entitlements.plist`. Both files are beside the iPhone app. For the App Store, build with
 `mobile_worker.py ios-payload` or your own archive, sign it, and import it with
@@ -813,20 +850,23 @@ Contract accepts these standard package views.
 - [`Viewfinder`](../../modules/PACKAGES.md#take-a-photo-on-ios-android-and-the-web) from `@exact/media` on iOS, Android and the web. On iOS, omit Canvas drawers in `data/`.
 - [`barcode-scanner`](../../modules/PACKAGES.md#exactbarcode-scanner) from `@exact/barcode-scanner` on iOS, macOS, Android and the web. On iOS, omit Canvas drawers in `data/`.
 - [`pencil-interaction`](../../modules/PACKAGES.md#exactpencil) from `@exact/pencil` in standalone iOS apps without collections or Canvas drawers in `data/`.
-- [`shader`](../../modules/PACKAGES.md#exactshader) from `@exact/shader` on the web and Android, and for still pictures in standalone iOS and macOS apps. The [shader recipe](docs/recipes/gpu-shader.md) lists the limits on each host.
+- [`shader`](../../modules/PACKAGES.md#exactshader) from `@exact/shader` on the web and Android, and in standalone iOS and macOS apps. The [shader recipe](docs/recipes/gpu-shader.md) lists the limits on each host.
 - [`Browser`](../../modules/PACKAGES.md#exactwebview) from `@exact/webview` in standalone macOS apps without collections.
 
 Contract accepts these standard package streams.
 
 - [`audioLevel`](../../modules/PACKAGES.md#show-a-live-recording-level) and [`playbackLevel`](../../modules/PACKAGES.md#show-the-level-of-a-playing-sound) from `@exact/media`. Use `audioLevel` on the web or in standalone iOS, macOS and Android apps without collections (and on iOS without Canvas drawers in `data/`). Use `playbackLevel` on the web or in standalone iOS, macOS and Android apps without collections, and on iOS without Canvas drawers, `surfaces` or `worlds`.
 - [`networkChanges`](../../modules/PACKAGES.md#send-again-after-a-reconnect) from `@exact/device` on the web and in standalone iOS, macOS and Android apps without collections. On iOS, also omit Canvas drawers in `data/`.
+- [`exitReasons`](../../modules/PACKAGES.md#read-how-the-app-ended-before) from `@exact/device` in standalone iOS, macOS and Android apps without collections. On iOS, also omit Canvas drawers in `data/`.
 - [`clipboardKinds`](../../modules/PACKAGES.md#show-paste-only-when-it-can-paste) from `@exact/clipboard` on iOS, macOS and Linux. On iOS and macOS the app must omit collections, and on iOS also Canvas drawers in `data/`.
+- [`loginItem`](../../modules/PACKAGES.md#exactlogin-item) from `@exact/login-item` in standalone macOS apps without collections.
 - [`nearbyServices`](../../modules/PACKAGES.md#exactlocal-network) from `@exact/local-network` in standalone iOS, macOS, Android and Linux apps without collections. On iOS, also omit Canvas drawers in `data/`.
 - [`promptStreaming`](../../modules/PACKAGES.md#exactlanguage-model) from `@exact/language-model` in standalone iOS, macOS and Android apps without collections. On iOS, also omit Canvas drawers in `data/`.
 - [`hingeChanges`](../../modules/PACKAGES.md#exactsensors) from `@exact/sensors` in standalone iOS and Android apps without collections. On iOS, also omit Canvas drawers in `data/`.
 - [`state`, `scan` and `notifications`](../../modules/PACKAGES.md#exactbluetooth) from `@exact/bluetooth` in standalone iOS and Android apps without collections. On iOS, also omit Canvas drawers in `data/`.
 - [`callEvents`](../../modules/PACKAGES.md#exactcalls) from `@exact/calls` in standalone iOS apps without collections or Canvas drawers in `data/`.
 - [`pushEvents`](../../modules/PACKAGES.md#push-on-android) from `@exact/notifications` in standalone Android apps without collections and on the [web](../../modules/PACKAGES.md#web-push).
+- [`notificationshow`](../../modules/PACKAGES.md#hear-that-a-reminder-appeared) from `@exact/notifications` on the web and in standalone iOS and macOS apps without collections. Write it as an attribute of the root component's outermost node. On iOS and macOS, the app must also call `scheduleLocal`. On iOS, also omit Canvas drawers in `data/`.
 
 Contract refuses imports of other standard package streams (`contract-module-stream-unsupported`), other views (`contract-module-view-unsupported`) and operations that require bytes, such as `writePng` (`contract-module-bytes`).
 
@@ -849,7 +889,7 @@ The table lists declared capabilities, including ones a host refuses.
 | `media.microphone` | `@exact/media` | `startAudioRecording`, `stopAudioRecording`, the latest-value stream `audioLevel` and all three video recording operations. For live samples on standalone iOS, macOS, Android and the web, see [`local/microphone`](../../modules/AUTHORING.md#hear-the-microphone). |
 | `net.dns-sd` | `@exact/local-network` | The `nearbyServices` stream. Write a grant for each service type, such as `net.dns-sd _example._tcp` |
 | `net.listen.loopback` | `@exact/local-server` | `bindLoopback`, `closeListener` and the `requests` stream |
-| `notifications.deliver` | `@exact/notifications` | `scheduleLocal`, `cancelLocal` (iOS, macOS, Android and Linux), `notificationSettings` (iOS, macOS and Android), `setAppBadge` and `clearAppBadge` (iOS, macOS, Linux and the web) and the `actions` stream (unavailable in Contract) |
+| `notifications.deliver` | `@exact/notifications` | `scheduleLocal`, `cancelLocal` (iOS, macOS, Android and Linux), `notificationSettings` (iOS, macOS and Android), `setAppBadge` and `clearAppBadge` (iOS, macOS, Linux and the web), `notificationshow` (iOS, macOS and the web), `notificationclick` (iOS and macOS) and the `actions` stream (unavailable in Contract) |
 | `notifications.push` | `@exact/notifications` | `subscribePush`, `unsubscribePush`, the `pushEvents` stream (Android and the web) and the `silentPush` stream. Android requires `google-services.json` for both calls and for `pushEvents`. The web requires `config["@exact/notifications"]["web.vapidPublicKey"]` for both calls. |
 | `passkeys` | `@exact/passkeys` | `create`, `get`, `isSupported` and `getClientCapabilities` (iOS and macOS also need `config["@exact/passkeys"]["passkeys.rpId"]`) |
 | `photos.library` | `@exact/photos` | `queryLibrary` and `openPhoto`; picking photos (`pickMedia`) needs no grant |
@@ -1123,7 +1163,9 @@ To share files from Contract or TypeScript, add `"grants": ["group:group.org.exa
 
 On macOS, set `host.macos.appGroups`. The app requests `com.apple.security.application-groups` for the listed identifiers. Choose the [Mac identifier](https://developer.apple.com/documentation/xcode/accessing-app-group-containers) before installing the module.
 
-- To use the same identifier as on iOS, keep `group.org.example.shared`. Each Mac app needs its own profile authorizing that group, even outside the Mac App Store. Run `exact build macos --release --unsigned`. Embed the profile in `Contents/embedded.provisionprofile` and sign the app with the emitted entitlement plist. For direct distribution use a Developer ID provisioning profile and a Developer ID Application identity.
+- To use the same identifier as on iOS, keep `group.org.example.shared`. Each Mac app needs its own profile authorizing that group, even outside the Mac App Store. Run `exact build macos --release --profile direct --sign-identity "$IDENTITY" --provisioning-profile <path>`. Exact checks that the profile allows the group and includes the signing certificate, embeds the profile and signs the app. For direct distribution use a Developer ID provisioning profile and a Developer ID Application identity.
+  - To sign an app that uses a `group.` identifier externally, run `exact build macos --release --unsigned`. Embed the profile in `Contents/embedded.provisionprofile` and sign the app with the emitted entitlement plist.
+  - An app that uses a `group.` identifier and sets `host.macos.widgetBundle` needs external signing, because the widget needs its own profile. See [Your own WidgetKit extension](#your-own-widgetkit-extension) for the signing order.
 - For Mac apps on one team without a profile, replace `ABC1234567` below with your Team ID. Outside the store, run `exact build macos --release --sign-identity "$IDENTITY"` with that team's Developer ID Application identity. The Mac verifies the prefix against the signature. An ad hoc signature has no team.
 
 ```json

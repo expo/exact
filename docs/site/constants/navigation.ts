@@ -121,6 +121,7 @@ export const sections: NavSection[] = [
           'pin-swift-dependencies': 'Resolve the remote Swift packages of every module together, and commit the one Package.resolved file that iOS and macOS builds read.',
           'give-a-module-a-server-address': 'Set the address in .env, read it in app.ts and hand it to the module, on the web, iOS, Android and macOS.',
           'reuse-a-swift-package-result': "Convert a Swift package's own type to the type Exact generates, and keep SQLiteData inside a static framework.",
+          'test-a-swift-provider': 'Run Swift Testing against a local module on macOS and check the JSON that its generated adapter sends to the app.',
           'build-for-a-phone': 'Build an unsigned IPA or a test-signed APK for a preview, and sign a development build for your own iPhone.',
           'build-a-widget': 'Build a native view, put an AirPlay button beside a player on iPhone, open SwiftUI Settings on Mac, show a camera prompt on iPhone Duo and fit an HTML note.',
           'ask-for-access': 'Declare a capability, approve its grant, request permission from a foreground action and record a route on iOS.',

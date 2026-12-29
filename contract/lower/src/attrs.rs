@@ -77,6 +77,8 @@ fn lift_geometry(a: &Attr) -> Option<(Expr, Expr)> {
     Some((inset, radius))
 }
 
+pub(crate) mod sizing;
+
 /// `-exact-control-size` with `regular` written as `medium`, which it means.
 pub(crate) fn control_size(a: &Attr) -> Result<Attr, LowerError> {
     let mut attr = a.clone();
@@ -92,7 +94,7 @@ pub(crate) fn control_size(a: &Attr) -> Result<Attr, LowerError> {
 }
 
 // A condition or match subject can use the same string for a different purpose.
-fn result_arms(
+pub(crate) fn result_arms(
     value: &mut Expr,
     strip_types: bool,
     rewrite: &mut impl FnMut(&mut Expr) -> Result<(), LowerError>,
@@ -445,7 +447,7 @@ impl Lowerer<'_> {
             }
             "toolbarPlacement"
                 if (tag == "column"
-                    && self.cx.shortcut_platform == Some("ios")
+                    && matches!(self.cx.shortcut_platform, Some("ios" | "macos"))
                     && matches!(&a.value, Expr::Str(s, _) if s == "sidebar")
                     || tag == "row" && matches!(&a.value, Expr::Str(s, _) if s == "window"))
                     && !siblings.iter().any(|attr| attr.name == "position") =>
@@ -1110,6 +1112,7 @@ impl Lowerer<'_> {
                         match action {
                             AccessibilityAction::MagicTap => &mut sites.magic_tap,
                             AccessibilityAction::Escape => &mut sites.escape_action,
+                            AccessibilityAction::PageNext => &mut sites.page_next,
                         }
                         .get_or_insert(a.span);
                     }

@@ -133,7 +133,8 @@ pub(super) fn boot_admitted<const DATA: bool, const SELECT: u32, const CARRY: bo
     let stateful_flag = needs_session(p, used, links.opcodes);
     // The column that carries `visibility` is a session's.
     #[cfg(not(exact_core_product))]
-    let stateful_flag = stateful_flag || links.authored() && crate::visibility::selected(used);
+    let stateful_flag =
+        stateful_flag || links.carries_visibility() && crate::visibility::selected(used);
     if SELECT & crate::MOUNTED_STYLE != 0 && links.mounts_scene() {
         session.styles = crate::baked::mount_operands(&session.plan, links, stateful_flag);
         #[cfg(exact_dials)]
@@ -287,7 +288,15 @@ fn stateful<const DATA: bool, const SELECT: u32, const CARRY: bool>(
         #[cfg(not(exact_core_no_std))]
         settings: admitted.settings.clone(),
         #[cfg(not(exact_core_no_std))]
-        layout_reads: LayoutReads::of(used),
+        layout_reads: {
+            let reads = LayoutReads::of(used);
+            if reads.any && !LayoutReads::LINKED {
+                return Err(
+                    "Actions read layout. Regenerate the product links for this plan".into(),
+                );
+            }
+            reads
+        },
         #[cfg(not(exact_core_product))]
         sent: admitted
             .development

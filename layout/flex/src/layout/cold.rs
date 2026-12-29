@@ -513,6 +513,11 @@ impl Layout {
                         self.phase = Phase::Place;
                     }
                 }
+                Phase::Positioned | Phase::ResolvePositioned | Phase::PositionedDescendants
+                    if !OUT_OF_FLOW =>
+                {
+                    return Some(FrameStep::Refuse(LayoutRefusal::UnlinkedSolver("position")));
+                }
                 Phase::Positioned => {
                     let node = self
                         .extras

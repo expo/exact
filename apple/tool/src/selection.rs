@@ -452,6 +452,10 @@ pub(crate) fn undo_button(plan: &Plan) -> bool {
     })
 }
 
+pub(crate) fn pointer_titles(plan: &Plan) -> bool {
+    native_property(plan, &[PropId::Title])
+}
+
 /// Whether an app reads the texts beside an element's name. Its other spoken names travel
 /// with the description.
 pub(crate) fn control_hints(plan: &Plan) -> bool {
@@ -481,6 +485,7 @@ fn shared_hints(plan: &Plan, list_placement: bool) -> bool {
     let mut tabs = plan.routes.iter().filter(|route| route.tab);
     tabs.nth(1).is_some()
         || exact_core_plan::share_results_required(plan)
+        || exact_core_plan::native_tables::editor_find(plan)
         || field_insets(plan)
         || markdown_labels(plan)
         || field_selection(plan)
@@ -953,6 +958,7 @@ pub(crate) fn style_refusals_for_product(
     let leaf = exact_core_plan::leaf_test(plan);
     let hidden = mounts.hidden_content(&leaf);
     let anchored = exact_apple_stamp::popovers::anchored(mounts, crate::admit::inactive_site);
+    let gaps_lines = &exact_core_plan::gaps_lines(plan);
     classify::uikit_style_nodes(plan, vectors)
         .flat_map(|(i, n, styles)| {
             let gesture = exact_apple_stamp::gesture::has_gesture(plan, &n);
@@ -978,7 +984,7 @@ pub(crate) fn style_refusals_for_product(
                     let conflicts = (id == StyleId::Hyphens as u32
                         || id == StyleId::ContentTransition as u32
                         || id == StyleId::TextBoxTrim as u32
-                        || exact_core_plan::gaps_lines(plan, &b))
+                        || gaps_lines(b))
                         && !promoted.is_empty()
                         && *promoted_here;
                     let (name, carried) = style(&b, conflicts);
@@ -1134,6 +1140,7 @@ pub(crate) fn image_control_hit(plan: &Plan) -> bool {
 }
 
 pub mod headers;
+pub use headers::grouped_labels;
 pub(crate) mod symbols;
 pub use symbols::SymbolIndex;
 
@@ -1188,6 +1195,7 @@ pub fn typography(plan: &Plan) -> bool {
     // `-exact-system` counts on the line height that a text style gives a label.
     // Each paragraph passes its language with the attributes of its text.
     if markdown_labels(plan)
+        || grouped_labels(plan)
         || exact_core_plan::needs_system_spacing(plan)
         || exact_core_plan::text_language(plan)
     {
@@ -1216,6 +1224,10 @@ pub fn symbol_value(plan: &Plan) -> bool {
         .any(|b| b.is_style(StyleId::SymbolValue))
 }
 
+pub fn symbol_scale(plan: &Plan) -> bool {
+    selects_style(plan, |style| style == StyleId::SymbolScale)
+}
+
 pub fn symbol_replace(plan: &Plan) -> bool {
     plan.bindings
         .iter()
@@ -1231,9 +1243,7 @@ pub fn symbol_variants(plan: &Plan) -> bool {
 
 /// Whether a text can keep both ends of a line that is too long for its box.
 pub fn middle_ellipsis(plan: &Plan) -> bool {
-    plan.bindings
-        .iter()
-        .any(|b| exact_core_plan::cuts_middle(plan, &b))
+    plan.bindings.iter().any(exact_core_plan::cuts_middle(plan))
 }
 
 pub use exact_core_plan::line_room;
@@ -1394,54 +1404,12 @@ pub(crate) fn canvas_traits(plan: &Plan) -> impl Iterator<Item = (&'static str, 
     .flatten()
 }
 
-pub(crate) fn unlinked_file_drops(plan: &Plan) -> Option<(&'static str, &'static str)> {
-    file_drops(plan).then_some((
-        "dropAccept",
-        "Use dropAccept=\"x-exact/file\" in a standalone UIKit app without Canvas or an origin collection, or remove the file target.",
-    ))
-}
+mod drops;
+pub(crate) use drops::unlinked_file_drops;
+pub use drops::{
+    drag_assets, drag_files, drag_links, drag_results, file_drops, link_moves, local_drops,
+};
 
-pub fn file_drops(plan: &Plan) -> bool {
-    plan.bindings.iter().any(|binding| {
-        binding.is_prop(PropId::DropAccept)
-            && binding
-                .direct_text(plan)
-                .is_some_and(exact_core_plan::file_drop_filter)
-    })
-}
-
-pub fn local_drops(plan: &Plan) -> bool {
-    use EventKind::{Dragenter, Dragleave, Dragover, Drop};
-    native_property(plan, &[PropId::TransferType])
-        && (native_property(plan, &[PropId::DropAccept])
-            || plan
-                .handlers
-                .iter()
-                .any(|h| matches!(h.event, Drop | Dragenter | Dragover | Dragleave)))
-}
-
-pub fn link_moves(plan: &Plan) -> bool {
-    native_property(plan, &[PropId::TransferEffect])
-}
-
-pub fn drag_results(plan: &Plan) -> bool {
-    plan.takes_event_record(EventKind::Dragend, 0)
-}
-
-pub fn drag_links(plan: &Plan) -> bool {
-    native_property(
-        plan,
-        &[
-            PropId::TransferText,
-            PropId::TransferType,
-            PropId::TransferFiles,
-        ],
-    )
-}
-pub use exact_apple_stamp::drag_files::drag_files;
-pub fn drag_assets(plan: &Plan) -> bool {
-    native_property(plan, &[PropId::TransferPictures, PropId::TransferFiles])
-}
 pub fn spring_links(plan: &Plan) -> bool {
     native_property(plan, &[PropId::Springload])
 }

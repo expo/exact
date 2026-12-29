@@ -207,6 +207,7 @@ component App:
     let base = "app:/tmp/picked/E014B666-0855-4023-9630-B8FA385F08D2";
     let paths = format!("{base}/0\0a\nb.csv\0text/csv\x001\0{base}/1\0b.csv\0text/csv\x002");
     for (kind, data, expected) in [
+        (FileError, "too-many-files", "unset"),
         (FileError, "", "copy-failed"),
         (LocalOver, "", "A/Files/0/"),
         (LocalDrop, "/outside\0file\0text/plain\x001", "A/Files/0/"),
@@ -236,7 +237,7 @@ component App:
                 kind,
                 request: 0,
                 value: if kind == FileError {
-                    String::new()
+                    data.into()
                 } else {
                     format!("Files\n20\n40\n1\n2\n{data}")
                 },
@@ -244,7 +245,10 @@ component App:
         };
         let event = h.engine.admit_shown_input(event, true).unwrap();
         assert_eq!(h.engine.post(event), Verdict::Queued);
-        h.engine.run();
+        let verdict = h.engine.run();
+        if kind == FileError && !data.is_empty() {
+            assert_eq!(verdict, Verdict::AppRefused);
+        }
         h.apply(&Op::Present);
         let result = h.node("result");
         assert_eq!(

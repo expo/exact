@@ -223,6 +223,8 @@ internal data class MotionBinding(
 ) {
     // A new touch supersedes an outstanding release without changing the registration.
     var contactSequence = 0L
+    // A swipe can take a percentage knee after a resize during this contact.
+    var contactWidth = 0f
 
     /** The timings that the engine has. */
     var clocks: DoubleArray? = null

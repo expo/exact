@@ -194,10 +194,13 @@ extension MacImageLoader {
     parent.addSubview(view)
     var reports: [CGSize] = []
     var generation: UInt32 = 0
-    func configure(_ scale: CGFloat, _ tint: NSColor = .red, label: String = "Star") {
+    func configure(
+      _ scale: CGFloat, _ tint: NSColor = .red, label: String = "Star", symbolScale: UInt32 = 0
+    ) {
       view.configure(
         source: "sf/star.fill", kind: 2, fit: 2, tint: tint, generation: generation, label: label,
-        scale: scale, loader: loader, onNatural: { if let size = $0 { reports.append(size) } })
+        symbolScale: symbolScale, scale: scale, loader: loader,
+        onNatural: { if let size = $0 { reports.append(size) } })
       view.layout()
     }
     for scale: CGFloat in [2, 1, 2] {
@@ -237,6 +240,21 @@ extension MacImageLoader {
     view.symbolPaintConfiguration = nil
     configure(2)
     precondition(pixels() == red, "symbol kept the old paint mode")
+    let plain = reports.last!
+    func scaled(_ scale: UInt32) -> CGSize {
+      configure(2, symbolScale: scale)
+      return reports.last!
+    }
+    let config = NSImage.SymbolConfiguration(pointSize: NSFont.systemFontSize, weight: .regular)
+    for (raw, scale) in [(3, NSImage.SymbolScale.large), (1, .small), (2, .medium)] {
+      let native = NSImage(systemSymbolName: "star.fill", accessibilityDescription: nil)!
+        .withSymbolConfiguration(config.applying(.init(scale: scale)))!
+      let size = scaled(UInt32(raw))
+      precondition(size.width == native.size.width, "scale \(raw) reported \(size)")
+    }
+    precondition(scaled(3).width > scaled(2).width && scaled(2).width > scaled(1).width)
+    precondition(scaled(0) == plain && pixels() == red, "symbol kept the old scale")
+    reports = [plain]
     let retained = view.currentImage
     generation += 1
     configure(2)

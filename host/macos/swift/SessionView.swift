@@ -279,6 +279,7 @@ final class SessionView: SessionViewBase {
       return event
     }
     // The menu bar would hear a chord before the window of a sheet does.
+    if event.type == .keyDown && macEditorFind(self, event) { return nil }
     if dispatchAppChord(self, event) { return nil }
     // Only AppKit-supplied windows lack our sendEvent override.
     if owner !== routeSheets.front, owner === macInputWindow(self),
@@ -315,7 +316,7 @@ final class SessionView: SessionViewBase {
   override func performKeyEquivalent(with event: NSEvent) -> Bool {
     editorIdle.activity()
     flushPendingFocusOut()
-    if dispatchAppMenuKeyEquivalent(self, event) { return true }
+    if macEditorFind(self, event) || dispatchAppMenuKeyEquivalent(self, event) { return true }
     // Standard macOS Back shortcut `⌘[` when router is active.
     if macosHasRouter,
       event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command,
@@ -512,6 +513,8 @@ final class SessionView: SessionViewBase {
     drainMacWorldCommands(self)
     drainAppWindowIntents(self)
     guard !retired else { return }
+    // A turn can change a desktop widget without changing the window.
+    saveWidgetValues(session)
     guard let raw = protocolOpens.take(session) else {
       drainAppHostCommands(self, session)
       drainClipboardWrites(self)

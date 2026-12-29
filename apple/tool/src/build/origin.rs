@@ -13,6 +13,7 @@ use std::path::Path;
 pub(super) enum Target<'a> {
     Standalone(&'a Path, bool),
     Resident,
+    Preview(&'a str),
     Core,
 }
 
@@ -85,10 +86,13 @@ pub(super) fn compile_for_build(
     compiler_error: impl Fn(Vec<CompileError>) -> Failure,
 ) -> Result<((Plan, SourceMap), Option<Origin>)> {
     // A one-shot build needs the same call and handler locations as the editor.
-    let compiled = session
-        .unwrap_or(&mut contract::CompileSession::new())
-        .compile_path_ported_for_target(source, "ios")
-        .map_err(&compiler_error)?;
+    let mut fresh = contract::CompileSession::new();
+    let compiler = session.unwrap_or(&mut fresh);
+    let compiled = match target {
+        Target::Preview(name) => compiler.compile_dev_preview(source, "ios", name),
+        _ => compiler.compile_path_ported_for_target(source, "ios"),
+    }
+    .map_err(&compiler_error)?;
     admit_compiled(compiled, source, target, qualify, compiler_error)
 }
 
@@ -104,7 +108,7 @@ pub(super) fn admit_compiled(
         PortCompiled::Collection(app) => (app.plan.plan(), &app.map),
     };
     if let Some((manifest, _)) = map.admitted_manifest() {
-        let standalone = !matches!(target, Target::Resident);
+        let standalone = !matches!(target, Target::Resident | Target::Preview(_));
         manifest
             .admit_data_actor(standalone, true)
             .and_then(|_| manifest.admit_frame_health_host(standalone))
@@ -261,6 +265,9 @@ fn unsupported_local(plan: &Plan, archive: &OriginArchive) -> Option<&'static st
     if plan.router.is_some() {
         return Some("`routes`");
     }
+    if archive.frame_counts {
+        return Some("`exactFrames()`");
+    }
     if archive.page {
         return Some("`exactPage()`");
     }
@@ -317,7 +324,7 @@ impl Origin {
             (SERVED, _) => {
                 format!("Apple builds do not yet carry the served collection `{name}`.")
             }
-            (ORIGIN, Target::Resident) => {
+            (ORIGIN, Target::Resident | Target::Preview(_)) => {
                 let build = " Run `exact build ios --sdk simulator` and install its bundle with `xcrun simctl install booted <bundle>`.";
                 format!("Apple's resident host does not yet carry the collection `{name}`.{build}")
             }

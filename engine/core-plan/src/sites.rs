@@ -667,9 +667,9 @@ fn plain_text<const SELECT: u32>(
 }
 
 /// Whether this binding can put the ellipsis in the middle of a line.
-pub fn cuts_middle(p: &Plan, b: &BindingsRow) -> bool {
-    let middle = |word: &str| word.trim().eq_ignore_ascii_case("-exact-middle");
-    b.is_style(StyleId::TextOverflow) && can_say(p, b, middle)
+pub fn cuts_middle(p: &Plan) -> impl Fn(BindingsRow) -> bool + '_ {
+    let middle = word_test(p, |word| word.trim().eq_ignore_ascii_case("-exact-middle"));
+    move |b| b.is_style(StyleId::TextOverflow) && middle(&b)
 }
 
 /// Whether a corner can follow the box around it. Share the string search across all corners.
@@ -725,20 +725,15 @@ fn reads_viewport(p: &Plan, r: &exact_plan::ResourcesRow, fields: &[&str]) -> bo
 }
 
 /// Whether this binding can put room between lines that keep their height.
-pub fn gaps_lines(p: &Plan, b: &BindingsRow) -> bool {
-    let gap = |word: &str| {
+pub fn gaps_lines(p: &Plan) -> impl Fn(BindingsRow) -> bool + '_ {
+    let gap = word_test(p, |word| {
         let name = word.trim_start().get(..11);
         name.is_some_and(|name| name.eq_ignore_ascii_case("-exact-gap("))
-    };
-    b.is_style(StyleId::LineHeight) && can_say(p, b, gap)
+    });
+    move |b| b.is_style(StyleId::LineHeight) && gap(&b)
 }
 
-/// Whether the binding can have such a word. An open value counts when the plan holds one.
-fn can_say(p: &Plan, b: &BindingsRow, such: impl Fn(&str) -> bool) -> bool {
-    word_test(p, such)(b)
-}
-
-/// `can_say` for many bindings, with one search of the plan's strings for all of them.
+/// Closed bindings use their own values. Open bindings share one search of the plan's strings.
 fn word_test<'a>(
     p: &'a Plan,
     such: impl Fn(&str) -> bool + 'a,
@@ -913,12 +908,16 @@ pub(super) fn form_control(p: &Plan, n: &NodesRow) -> Option<LayoutKind> {
     })
 }
 
-/// The box of a control. Only a date input for one day shows the button that the host measures.
+/// Keep calendars and selects with other presentations out of button measurement.
 pub(super) fn control_box(p: &Plan, n: &NodesRow) -> Option<LayoutKind> {
     let kind = form_control(p, n)?;
     let days = cfg!(exact_date_metrics)
         && kind == LayoutKind::Date
         && node_bindings(p, n).any(|b| b.is_prop(PropId::Multiple));
+    #[cfg(exact_button_metrics)]
+    if kind == LayoutKind::Select && !popup_button(p, n) {
+        return Some(LayoutKind::SelectList);
+    }
     Some(if days { LayoutKind::Dates } else { kind })
 }
 
@@ -931,6 +930,26 @@ fn controls_of_kind(p: &Plan, kind: LayoutKind) -> impl Iterator<Item = NodesId>
         .iter()
         .enumerate()
         .filter_map(move |(i, n)| (form_control(p, &n) == Some(kind)).then_some(NodesId(i as u32)))
+}
+
+pub fn popup_button(p: &Plan, n: &NodesRow) -> bool {
+    form_control(p, n) == Some(LayoutKind::Select)
+        && literal_text(p, n, PropId::ToolbarPlacement) != Some("search")
+        && !node_bindings(p, n)
+            .any(|b| b.is_prop(PropId::SelectWheel) || b.is_prop(PropId::NavigationPresentation))
+}
+
+pub fn needs_popup(p: &Plan) -> bool {
+    p.nodes.iter().any(|n| popup_button(p, &n))
+}
+
+pub(super) fn checkbox_button(p: &Plan, n: &NodesRow) -> bool {
+    form_control(p, n) == Some(LayoutKind::Checkbox)
+        && literal_text(p, n, PropId::Type) == Some("checkbox")
+}
+
+pub fn needs_checkbox(p: &Plan) -> bool {
+    p.nodes.iter().any(|n| checkbox_button(p, &n))
 }
 
 pub fn needs_switch(p: &Plan) -> bool {

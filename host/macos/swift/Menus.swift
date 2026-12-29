@@ -3,6 +3,8 @@ import Foundation
 
 /// Menu key equivalents and event dispatch use the same logical key and modifiers (LLP 1253.001).
 struct MacKeyChord: Hashable {
+  static let copy = MacKeyChord(key: "c", modifiers: .command)
+  static let cut = MacKeyChord(key: "x", modifiers: .command)
   static let escape = MacKeyChord(key: "\u{1B}", modifiers: [])
   static let settings = MacKeyChord(key: ",", modifiers: .command)
   static let sidebar = MacKeyChord(key: "s", modifiers: [.command, .control])
@@ -697,6 +699,18 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
     afterEditor: Bool = false,
     handle: (ExactSceneNode) -> Bool = { _ in false }
   ) -> Bool {
+    withShortcutOwner(chord, in: window, afterEditor: afterEditor) { host, _, node in
+      handle(node) || pressMacAlertButton(host, node.node)
+        || host.performAccessiblePress(
+          node.node, shortcut: host.isWindowKey || macInputWindow(host) !== host.window)
+    }
+  }
+
+  func withShortcutOwner(
+    _ chord: MacKeyChord, in window: NSWindow? = nil,
+    afterEditor: Bool = false,
+    _ handle: (SessionView, Snapshot, ExactSceneNode) -> Bool
+  ) -> Bool {
     guard let nodes = shortcutIndex[chord], let host, let snapshot = host.snapshot
     else { return false }
     let responder = (window ?? macInputWindow(host))?.firstResponder
@@ -709,7 +723,8 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
     if typing && pageHasFocus(responder) { return false }
     return macKeyOwners(host, nodes, snapshot).contains { id in
       guard let node = snapshot.node(id), !snapshot.inert(id) || macBarShortcut(snapshot, node),
-        (node.flags & SceneFlag.disabled) == 0
+        (node.flags & SceneFlag.disabled) == 0, host.hasCommandLayout(node, in: snapshot),
+        snapshotEffectRow(snapshot, id)?.interactive != 0
       else { return false }
       var inSubmenu = false
       if macMenuSubmenus, host.isWindowKey, let items = keyItems[chord] {
@@ -727,9 +742,7 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
           at = snapshot.parent(UInt32(at))
         }
       }
-      return handle(node) || pressMacAlertButton(host, id)
-        || host.performAccessiblePress(
-          id, shortcut: host.isWindowKey || macInputWindow(host) !== host.window)
+      return handle(host, snapshot, node)
     }
   }
 

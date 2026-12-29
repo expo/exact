@@ -4,6 +4,7 @@ fn tree_inputs(
     dir: &Path,
     name: &str,
     consulted: &mut BTreeSet<PathBuf>,
+    bound: Option<&Path>,
     depth: u8,
     target: Target,
 ) -> Result<(), String> {
@@ -47,7 +48,13 @@ fn tree_inputs(
             return Ok(());
         }
     }
-    let path = child(dir, name)?;
+    let path = if target.is_apple() && depth == 1 && dir.ends_with("SDK") && candidate.is_symlink()
+    {
+        linked::swift_package(&candidate, bound)?;
+        candidate
+    } else {
+        child(dir, name)?
+    };
     if path.is_file() {
         consulted.insert(path);
         return Ok(());
@@ -58,7 +65,7 @@ fn tree_inputs(
             .file_name()
             .into_string()
             .map_err(|_| "non-UTF-8 provider file")?;
-        tree_inputs(&path, &name, consulted, depth + 1, target)?;
+        tree_inputs(&path, &name, consulted, bound, depth + 1, target)?;
     }
     Ok(())
 }
@@ -67,10 +74,11 @@ fn source_files(
     root: &Path,
     target: Target,
     consulted: &mut BTreeSet<PathBuf>,
+    bound: Option<&Path>,
 ) -> Result<Vec<String>, String> {
-    let mut paths = provider_files(root, target, target.as_str(), consulted)?;
+    let mut paths = provider_files(root, target, target.as_str(), consulted, bound)?;
     if matches!(target, Target::Ios | Target::Macos) {
-        paths.extend(provider_files(root, target, "apple", consulted)?);
+        paths.extend(provider_files(root, target, "apple", consulted, bound)?);
         let mut names = BTreeSet::new();
         for source in &paths {
             if !names.insert(Path::new(source).file_name()) {
@@ -105,6 +113,7 @@ fn provider_files(
     target: Target,
     folder: &str,
     consulted: &mut BTreeSet<PathBuf>,
+    bound: Option<&Path>,
 ) -> Result<Vec<String>, String> {
     if !root.join(folder).try_exists().map_err(|e| e.to_string())? {
         return Ok(vec![]);
@@ -142,7 +151,7 @@ fn provider_files(
             || target == Target::Web
             || (target == Target::Android && name == "SDK")
         {
-            tree_inputs(&dir, &name, consulted, 0, target)?;
+            tree_inputs(&dir, &name, consulted, bound, 0, target)?;
         }
         if target.is_apple() && (name.ends_with(".metal") || name.ends_with(".h")) {
             let path = child(&dir, &name)?;
@@ -234,6 +243,7 @@ pub(super) fn add_sources(
     targets: &[Target],
     schema: &mut ModuleSchema,
     consulted: &mut BTreeSet<PathBuf>,
+    bound: Option<&Path>,
 ) -> Result<(), String> {
     let runs = runs_programs(schema);
     let push = schema.slices[0]
@@ -285,7 +295,7 @@ pub(super) fn add_sources(
             vec![]
         } else if targets.contains(&target) {
             match apple::check_provider_requirements(&schema.slices[0].grants, target)
-                .and_then(|_| source_files(root, target, consulted))
+                .and_then(|_| source_files(root, target, consulted, bound))
             {
                 Ok(files)
                     if target != Target::Windows

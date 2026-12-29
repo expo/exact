@@ -692,6 +692,9 @@ fn build_admitted(request: &Request) -> Outcome {
     if let Some(dir) = out.strip_suffix(".apk").or(out.strip_suffix(".ipa")) {
         return usage(format!("--out names a folder. Write `--out {dir}`."));
     }
+    if request.string("installer-identity").is_some() && host_str != "macos" {
+        return usage("--installer-identity requires a macOS app-store release.");
+    }
     if host_str != "android" && request.string("abis").is_some() {
         return usage("--abis requires a direct Android APK build from source.");
     }
@@ -1030,6 +1033,12 @@ fn build_mobile(
     let app_drop = app_drop(request, ios, profile);
     let pack = request.string("host-pack").filter(|_| !ios);
     if pack.is_some() {
+        if exact_android_tool::app_code::present(&request.cwd) {
+            return Outcome::refused(vec![Diagnostic::new(
+                ids::CHECK_FINDING,
+                "Android cannot use app.rs with a prebuilt host pack yet; build from an Exact checkout on macOS or Linux without --host-pack.",
+            )]);
+        }
         if let Some(refusal) = super::check::browser_refusal(request, manifest) {
             return refusal;
         }

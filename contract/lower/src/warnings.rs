@@ -55,6 +55,7 @@ mod signed_out_answer;
 mod sounds;
 mod stale_answer;
 mod states;
+mod surfaces;
 mod svg;
 mod tabs;
 mod text_styles;
@@ -280,6 +281,8 @@ pub(crate) fn with_text_styles(
     stale_answer::check(checked, &mut out);
     if cx.named_host != Some("web") {
         live_page::check(checked, &mut out);
+        // The web publisher refuses such a record.
+        surfaces::unknown(checked, &mut out);
     }
     signed_out_answer::check(checked, &mut out);
     first_page::check(checked, &mut out);
@@ -295,7 +298,9 @@ pub(crate) fn with_text_styles(
     let styles = width::StyleIndex::new(&checked.file.styles);
     width::width_padding(&root.view, &styles, &calls, &mut out);
     scroll_bound::scroll_grows(&root.view, &checked.file.styles, &mut out);
-    container::flex_on_block(&root.view, &checked.file.styles, &mut out);
+    let hosts = crate::icons::shipped(cx);
+    let ios = !hosts.is_empty() && hosts.iter().all(|t| t.name == "ios");
+    container::flex_on_block(&root.view, &checked.file.styles, ios, &mut out);
     width::text_px_width(&root.view, &styles, &calls, lowered, &mut out);
     svg::use_foreign_object(&root.view, &mut out);
     borders::check(&root.view, &checked.file.styles, &mut out);

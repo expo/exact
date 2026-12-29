@@ -56,14 +56,7 @@ extension SessionView {
     guard let snapshot, let toggle = views[id] as? SceneSwitch else { return }
     // A recycled switch can gain or lose the press that follows valueChanged.
     let control: ExactSceneFormControl? = snapshot.row(id, .formcontrol)
-    let listensForPress = (control?.flags ?? 0) & (1 << 7) != 0
-    if listensForPress != toggle.allControlEvents.contains(.touchUpInside) {
-      if listensForPress {
-        toggle.addTarget(self, action: #selector(press), for: .touchUpInside)
-      } else {
-        toggle.removeTarget(self, action: #selector(press), for: .touchUpInside)
-      }
-    }
+    bindTogglePress(toggle, control?.flags ?? 0)
     let authored: ExactSceneAuthored? = snapshot.row(id, .authored)
     let on = (authored?.state ?? 0) & SceneState.checked != 0
     if toggle.isOn != on { toggle.setOn(on, animated: toggle.node == id && toggle.window != nil) }
@@ -76,23 +69,7 @@ extension SessionView {
     toggle.onTintColor = switchAccent(snapshot, id)
   }
 
-  /// A toggle is the control's `input` and then its `change`, as a checkbox's click is
-  /// (https://html.spec.whatwg.org/multipage/input.html#checkbox-state-(type=checkbox)).
-  /// The face then follows the scene, so a handler that keeps the state turns it back.
   func deliverSwitch(_ id: UInt32, _ on: Bool) {
-    guard let snapshot, let n = snapshot.node(id), !snapshot.inert(n.node),
-      n.flags & SceneFlag.disabled == 0, let target = snapshot.nativeTarget(id)
-    else { return syncSwitchFace(id) }
-    let value = on ? "true" : "false"
-    let runs = [SceneNativeEvent.controlinput, .controlchange].filter {
-      postNativeInput(target, $0, value: value)
-    }.count
-    guard runs > 0 else { return syncSwitchFace(id) }
-    // Each run dispatches one posted event; the face follows the last.
-    for run in 1...runs {
-      runPosted(shown: true, activation: true) { [weak self] _ in
-        if run == runs { self?.syncSwitchFace(id) }
-      }
-    }
+    deliverToggle(id, on) { [weak self] in self?.syncSwitchFace(id) }
   }
 }

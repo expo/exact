@@ -458,6 +458,9 @@ pub struct Host<
     /// What actions asked of an `iframe`, with its `id`.
     #[cfg(any(feature = "pages", feature = "reader"))]
     asks: Vec<(String, asks::Ask)>,
+    /// The web addresses that presses asked the GTK window to open.
+    #[cfg(feature = "reader")]
+    pub(crate) links: Vec<String>,
     #[cfg(feature = "pages")]
     entry: pages::Entry,
     editor: Option<Box<Editing>>,
@@ -749,7 +752,7 @@ impl<
         }
     }
 
-    fn settle_from(&mut self, press: bool) -> Result<(), String> {
+    pub(crate) fn settle_from(&mut self, press: bool) -> Result<(), String> {
         self.settle_with(press, true)
     }
 
@@ -893,10 +896,7 @@ impl<
             #[cfg(feature = "web-links")]
             if press && turn == 0 {
                 self.preview_file(&commands);
-                let asked = commands.iter().find(|(name, _)| name == "openURL");
-                if let Some(address) = asked.and_then(|(_, args)| args.first()?.as_str()) {
-                    self.browse(address);
-                }
+                self.open_url(&commands);
             }
             for (name, arguments) in commands {
                 self.command(&name, &arguments);
@@ -1217,7 +1217,11 @@ impl<
         if self.enabled(node) && !self.inert(node) {
             self.engine.terminal_submit(node)?;
             // Enter sends a form as a press on its button does.
-            let press = cfg!(any(feature = "native-fields", feature = "loopback"));
+            let press = cfg!(any(
+                feature = "native-fields",
+                feature = "loopback",
+                feature = "web-links"
+            ));
             self.settle_from(press)?;
         }
         Ok(())
@@ -1227,8 +1231,11 @@ impl<
         &self,
         normalize: impl Fn(&str) -> Option<K>,
     ) -> Vec<exact_core_engine::DesktopCommand<K>> {
-        self.engine
-            .desktop_commands(&self.snapshot, |node| !self.inert(node), normalize)
+        self.engine.desktop_commands(
+            &self.snapshot,
+            |node| !self.inert(node) && !self.companion.unseen(&self.snapshot, node),
+            normalize,
+        )
     }
 
     pub fn region(

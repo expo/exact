@@ -114,6 +114,8 @@ open class ExactActivity : SourcePictureActivity() {
     private val liveUpdates: LiveUpdateSlot? =
         if (LIVE_UPDATES) liveUpdateHost(this, owner, { sessionHandle }, { nowMs() }) { drainOwner() } else null
 
+    private val keptPage: PageSlot? = if (APP_CODE_DEV) keptPage(this) else null
+
     private var streams: StreamSlot? = null
 
     internal val themeState = ExactThemeState()
@@ -202,6 +204,7 @@ open class ExactActivity : SourcePictureActivity() {
         isRootedWindow = launchSpec.isRooted
         val initialUrl = launchSpec.initialUrl
         val savedNav = savedInstanceState?.getByteArray("exact_nav")
+            ?: if (APP_CODE_DEV && intent.hasExtra(EXTRA_KEEP_PAGE)) keptPage?.read() else null
         if (appHost != null) {
             windowSessionId = appHost.nextSessionId()
             appHost.registerActivity(windowSessionId, this)
@@ -289,6 +292,7 @@ open class ExactActivity : SourcePictureActivity() {
                 foldBridge?.latestGeometry?.takeIf { it.dualScreen }?.send(h)
                 sessionHandle = h
                 if (APP_HTTP) installAppHttp(h, applicationContext, waker)
+                if (APP_CODE && !owner.isClosed()) installAppCode(h, this@ExactActivity, waker, nowMs())
                 if (LIVE_UPDATES) liveUpdates?.open(h)
                 run { reserved.join() }
                 drainOwner()
@@ -1058,6 +1062,7 @@ open class ExactActivity : SourcePictureActivity() {
             }
         }
         if (delta != null && syncViewportFit(h)) owner.scheduleDrain { drainOwner() }
+        if (APP_CODE_DEV && delta != null && isPrimaryWindow) keptPage?.write(h)
         deadlineWake.syncOnOwner(h)
         if (WIDGET_VALUES && !activityResumed) saveWidgetValues(this, h)
         val settled = httpCoordinator.tracker.isSettled(hasNewRequests = reqs != null)
@@ -1397,6 +1402,8 @@ open class ExactActivity : SourcePictureActivity() {
         /** An activity whose application is no [ExactAppHost] makes an app of its own for these features. */
         private const val OWNS_APP = EXACT_OPEN_URL || EVENT_STREAMS || COLLECTION
         const val EXTRA_EXACT_URL = "exact_url"
+        /** `exact dev` starts the app again at the page that it showed. */
+        const val EXTRA_KEEP_PAGE = "exact_keep_page"
         const val EXTRA_EXACT_ROOTED = "exact_rooted"
         const val EXTRA_INTERNAL_TOKEN = "exact_launch_token"
         const val NATIVE_EVENT_FOCUS = 4

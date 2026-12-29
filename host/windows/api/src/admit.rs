@@ -418,6 +418,8 @@ const COMMANDS: &[(&str, u64)] = &[
     ("preventDefault", 0),
     ("stopPropagation", 0),
     ("scrollIntoView", 4),
+    ("scrollBy", 2),
+    ("scrollBy", 3),
     ("showModal", 1),
     ("close", 0),
     ("close", 1),
@@ -476,6 +478,7 @@ const STANDARD: &[&str] = &[
     "pictures that a source answers",
     "what a scaled box holds",
     "inputmode on a surface",
+    "scrollMetrics",
 ];
 
 /// The engine compares the plan's own schema digest when it admits the plan.
@@ -925,6 +928,12 @@ impl Report<'_> {
             // Each button of a uniform app has one (LLP 1172.023.007 D7). It is not drawn yet.
             None if self.uniform && style == StyleId::PressBackgroundColor => (),
             None if !ANY.contains(&style) => {
+                if style == StyleId::SymbolScale {
+                    return self.refuse(
+                        "Remove `-exact-symbol-scale` from the Windows entry. Only iOS and macOS draw a symbol at another scale of its font.".into(),
+                        Some(site),
+                    );
+                }
                 if style == StyleId::MaxTextSize {
                     return self.refuse(
                         "Omit `-exact-max-text-size` from the Windows entry. Let the row wrap with `flex-wrap=\"wrap\"`.".into(),
@@ -1298,7 +1307,13 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
             && !(plan.type_(resource.ty).fields.len == 1
                 && exact_core_plan::visible_rows(plan, &resource).is_some())
             && !(cfg!(feature = "surfaces") && name == "exactSurface" && !plan.surfaces.is_empty())
-            && !["exactTime", "exactPage", "exactViewport"].contains(&name)
+            && ![
+                "exactTime",
+                "exactPage",
+                "exactViewport",
+                exact_plan::FRAMES,
+            ]
+            .contains(&name)
         {
             let mut message = format!("Windows does not supply `{name}()` yet.");
             if exact_core_plan::geometry_tab_presentation(plan, &resource) {
@@ -1421,11 +1436,12 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
     }
     // The engine's own checks cover expressions, sources and layout. Only the
     // standard program links data sources and the host's facts.
-    let links = exact_core_link::dynamic(StyleColumn::Neutral);
+    const PLAIN: exact_core_plan::Links = exact_core_link::dynamic(StyleColumn::Neutral);
     let bare = exact_core_plan::Links {
+        native: Some(&const { PLAIN.native.unwrap().with_windows_display(false) }),
         data: None,
         fetches: None,
-        ..links.with_windows_events()
+        ..PLAIN.with_windows_events()
     };
     let supported = |admission: Result<_, String>| {
         admission.and_then(|a| exact_core_plan::require_supported::<{ u32::MAX }>(&a))

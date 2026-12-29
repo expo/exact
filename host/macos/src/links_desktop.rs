@@ -58,7 +58,7 @@ pub(crate) fn emit_live_regions(selected: &SelectedPlan, swift: &mut String) {
         writeln!(swift, "let macLiveAssertiveMask: UInt32 = {LIVEASSERTIVE}").unwrap();
         writeln!(swift, "let macLiveOffMask: UInt32 = {LIVEOFF}").unwrap();
     }
-    swift_sources!(swift; selected.live_regions || selected.access_actions || selected.archive_plan.accessibility_actions => [include_str!("../swift/ShownNodes.swift")]);
+    swift_sources!(swift; selected.live_regions || selected.access_actions || selected.archive_plan.accessibility_actions || selected.archive_plan.list_rotors => [include_str!("../swift/ShownNodes.swift")]);
     swift_sources!(swift; selected.live_regions => [include_str!("../swift/LiveRegions.swift")]
         else "struct MacLiveRegions { @inline(__always) func applied(_: SessionView, _: Revision? = nil) {} }\n");
 }
@@ -129,7 +129,8 @@ fn emit_cancel_responders(selected: &SelectedPlan, swift: &mut String) {
     writeln!(swift, "let macEscapeAction: UInt32 = {mask}").unwrap();
     swift.push_str(include_str!("../swift/SystemActions.swift"));
     let forms = selected.form_controls && selected.native_hints;
-    let search = selected.header_search && selected.nav_chrome && selected.native_hints;
+    let search = selected.search_tokens()
+        || (selected.header_search && selected.nav_chrome && selected.native_hints);
     let dates = forms && selected.archive_plan.date_picker;
     let files = forms && selected.archive_plan.file_picker;
     for (enabled, class) in [
@@ -1018,7 +1019,10 @@ extension SessionView {
     for id in selectPicks {
       if !refused, let node = snapshot.node(id), !macFieldSettled(self, node) { continue }
       selectPicks.remove(id)
-      (views[id] as? SceneSelectView)?.updateChoices(snapshot)
+"#, optional(selected.search_tokens(), r#"      if let field = snapshot.tokenField(id) {
+        ((views[field] ?? appSearchField(self, field)) as? MacTokenSearch)?.settleTokens(snapshot, refused)
+      }
+"#), r#"      (views[id] as? SceneSelectView)?.updateChoices(snapshot)
     }
   }
 }
@@ -1050,6 +1054,12 @@ extension SessionView { @inline(__always) func finishSelectPicks(refused: Bool =
             ];
             selected.archive_plan.file_picker => [
                 include_str!("../swift/FilePicker.swift"),
+                if selected.archive_plan.file_folders {
+                    include_str!("../../../apple/scene/FileFolders.swift")
+                } else {
+                    include_str!("../../../apple/scene/FileFoldersStub.swift")
+                },
+                if selected.archive_plan.file_photos { include_str!("../../../apple/scene/FilePhotos.swift") } else { "" },
                 "extension MacFilePicker: MacFormControl {}\n"
             ];
             selected.date_time_picker => [include_str!("../swift/MacDateTimePicker.swift")];

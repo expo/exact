@@ -344,7 +344,7 @@ pub unsafe extern "C" fn exact_gesture_register_dsl(
     }
 }
 
-/// Keep the current contact if only the swipe cues changed.
+/// Keep the current contact if the swipe still accepts its direction.
 ///
 /// # Safety
 /// `raw` must be a live handle. Both texts must be readable for their respective lengths.

@@ -42,9 +42,7 @@ impl CoreLayoutDriver {
             StyleValue::Auto => LengthValue::Auto,
             StyleValue::Length(n) => LengthValue::Px(n as f32 / 64.),
             StyleValue::Points(bits) => LengthValue::Px(f32::from_bits(bits)),
-            StyleValue::Percent(bp) => {
-                LengthValue::AuthoredPercent(AuthoredPercentage::from_basis_points(bp))
-            }
+            StyleValue::Percent(bp) => LengthValue::from_basis_points(bp),
             StyleValue::Calc(c) => LengthValue::Calc(self.job.intern_calc(CalcExpression {
                 px: f64::from(c.length) / 64.,
                 fraction: 0.,
@@ -66,7 +64,8 @@ impl CoreLayoutDriver {
         id: exact_core::SlotId,
         style: &ComputedStyle,
     ) -> Result<Option<(Rc<ComputedStyle>, Rc<BoxStyle>)>, CoreFault> {
-        if self.tables.as_deref().is_some_and(|t| t.affects(id))
+        if !OUT_OF_FLOW
+            || cfg!(exact_grid_solver) && self.tables.as_deref().is_some_and(|t| t.affects(id))
             || self.observations.as_deref().is_some_and(|o| o.affects(id))
         {
             return Ok(None);
@@ -125,6 +124,9 @@ impl CoreLayoutDriver {
         from: &ComputedStyle,
         to: &ComputedStyle,
     ) -> Option<(NodeKey, BoxStyle)> {
+        if !OUT_OF_FLOW {
+            return None;
+        }
         let meta = self.nodes.find(&super::slot_key(id))?;
         let key = meta.key?;
         let pixels = |(a, b): (StyleValue, StyleValue)| a == b || a.is_pixels() && b.is_pixels();
@@ -133,7 +135,7 @@ impl CoreLayoutDriver {
             || !core::ptr::eq(&*meta.style, from)
             || to.position != 2
             || !from.insets.into_iter().zip(to.insets).all(pixels)
-            || self.tables.as_deref().is_some_and(|t| t.affects(id))
+            || cfg!(exact_grid_solver) && self.tables.as_deref().is_some_and(|t| t.affects(id))
             || self.observations.as_deref().is_some_and(|o| o.affects(id))
         {
             return None;
@@ -496,7 +498,7 @@ impl CoreLayoutDriver {
         }
         if kind.is_form_control() {
             let native = style.appearance != 1;
-            match kind {
+            match kind.control_kind() {
                 LayoutKind::Checkbox | LayoutKind::Switch => {
                     out.box_sizing = BoxSizing::BorderBox;
                     if native {

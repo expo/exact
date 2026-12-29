@@ -12,6 +12,28 @@ mod allocations;
 use allocations::measure;
 
 #[test]
+fn adjacent_text_runs_cost_what_one_run_costs() {
+    let styles = [TextStyle::default()];
+    let cost = |items: &Items| {
+        let (flow, allocations, bytes, _) =
+            measure(|| exact_text::whitespace::phase_one(items, &styles));
+        (flow, allocations, bytes)
+    };
+    // The second text repeats a space where the runs meet, at byte 256.
+    for (first, cells) in [("é🚲".repeat(128), 261), ("a".repeat(255) + " ", 260)] {
+        let mut runs = Items::plain(&first);
+        runs.push_text(" stop", first.len(), 0);
+        assert_eq!(runs.items().len(), 2);
+        let split = cost(&runs);
+        assert_eq!(split.0.cells.len(), cells);
+        assert_eq!(split, cost(&Items::plain(runs.text())));
+    }
+    let mut moved = Items::plain("a");
+    moved.push_text("b", 5, 0);
+    assert_eq!(cost(&moved).0.source(1), 5..6);
+}
+
+#[test]
 fn multiline_ltr_resolves_without_extra_bidi_buffers() {
     let cost = |text: &str| {
         let (p, allocations, bytes, _) = measure(|| exact_text::bidi::resolve(text, None));

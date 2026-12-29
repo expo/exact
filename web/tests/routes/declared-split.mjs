@@ -171,6 +171,43 @@ export function declaredSplitTests({ test, afterAll }) {
     }
   }, engines);
 
+  regressionTest('split-default', 800, 'shows the default child without a visit', async (page, url) => {
+    const row = page.getByRole('link', { name: 'All Decks' });
+    const title = page.getByRole('heading', { name: 'All Decks' });
+    const deck = page.getByText('One deck');
+    await page.goto(url.href);
+    await frames(page);
+    assert.equal(await row.getAttribute('aria-current'), 'page');
+    assert.ok(await title.isVisible());
+    assert.equal(await page.locator('[data-exact-visit]').count(), 1);
+    await page.getByRole('link', { name: 'Open deck' }).click();
+    await deck.waitFor();
+    assert.equal(new URL(page.url()).pathname, '/deck');
+    assert.equal(await title.count(), 0);
+    await resizeAndPaint(page, 500);
+    assert.ok(await deck.isVisible());
+    await resizeAndPaint(page, 800);
+    assert.ok(await deck.isVisible());
+    assert.equal(await row.getAttribute('aria-current'), 'false');
+    await resizeAndPaint(page, 500);
+    await backAndPaint(page);
+    assert.equal(new URL(page.url()).pathname, '/');
+    assert.ok(await row.isVisible());
+    assert.equal(await title.count(), 0);
+    await row.click();
+    await title.waitFor();
+    assert.equal(new URL(page.url()).pathname, '/all');
+    await backAndPaint(page);
+    assert.equal(await title.count(), 0);
+    await resizeAndPaint(page, 800);
+    assert.ok(await title.isVisible());
+    await page.goto(new URL('/deck', url).href);
+    await frames(page);
+    assert.ok(await deck.isVisible());
+    assert.equal(await row.getAttribute('aria-current'), 'false');
+    assert.equal(await title.count(), 0);
+  }, engines);
+
   regressionTest('split-reader', 699, 'reads splitCollapsed from the outlet', async (page, url) => {
     const list = page.getByRole('button', { name: 'Book list' });
     const check = async wide => {
@@ -565,6 +602,18 @@ export function declaredSplitTests({ test, afterAll }) {
     }
   });
 
+  for (const role of ['link', 'button']) regressionTest('split-' + role, 800,
+    `refreshes a revealed list after opening a detail with a ${role}`, async (page, url) => {
+      await page.goto(url.href);
+      await page.getByRole(role).click();
+      await page.getByTestId('detail').waitFor();
+      await resizeAndPaint(page, 599);
+      assert.deepEqual(await columns(page), [[0, 599]]);
+      await resizeAndPaint(page, 600);
+      assert.deepEqual(await columns(page), [[0, 320], [320, 280]]);
+      assert.equal(await page.getByTestId('list').textContent(), 'Open 600');
+    }, engines);
+
   regressionTest('split-widths', 900, 'reads splitCollapsed for independent split routes', async (page, url, engine) => {
     const layout = page.getByTestId('layout');
     await page.goto(new URL('/book?cold', url).href);
@@ -630,34 +679,11 @@ export function declaredSplitTests({ test, afterAll }) {
     assert.equal(await list.evaluate(node => node.scrollTop), 127, 'the root keeps its position');
   }, engines);
 
-  async function compose(page, url, input) {
-    await page.goto(url.href);
-    const field = page.getByRole('textbox', { name: 'Filter' });
-    await field.focus();
-    await input.send('Input.imeSetComposition', { text: 'に', selectionStart: 1, selectionEnd: 1 });
-    assert.equal(await field.inputValue(), 'に');
-    return field;
-  }
-
-  regressionTest('split-composition', 900, 'keeps marked text across the first and next detail', async (page, url) => {
-    const input = await page.context().newCDPSession(page);
-    const field = await compose(page, url, input);
-    const saved = page.getByTestId('saves');
-    // Open each detail without a pointer press moving focus first.
-    for (const [link, pane] of [['first-link', 'pane-first'], ['more', 'pane-second']]) {
-      await page.getByTestId(link).evaluate(button => button.click());
-      await page.getByTestId(pane).waitFor();
-      await frames(page);
-    }
-    await input.send('Input.insertText', { text: '二' });
-    assert.equal(await field.inputValue(), '二');
-    assert.equal(await saved.textContent(), '0');
-    await page.keyboard.press('Tab');
-    assert.equal(await saved.textContent(), '1');
-  });
-
-  for (const [reason, variant, start, button, destination, width = 900, folded = false] of [
+  for (const [reason, variant, start = '/', button, destination, width = 900, folded = false] of [
+    ['across the first and next detail', 'split-composition'],
+    ['in a list with viewport groups', 'split-composition-range'],
     ['a sheet', 'split-composition', '/', 'sheet-link', 'sheet'],
+    ['a sheet over viewport groups', 'split-composition-range', '/', 'sheet-link', 'sheet'],
     ['a conditional modal', 'split-departure', '/', 'sheet-link', 'sheet'],
     ['a removed filter', 'filter-removed', '/', 'first-link', 'pane-first'],
     ['a filter losing autofocus', 'filter-unfocused', '/', 'first-link', 'pane-first'],
@@ -671,26 +697,73 @@ export function declaredSplitTests({ test, afterAll }) {
     ['a tab change', 'split-departure', '/first', 'back', 'other'],
     ['a fragment', 'split-fragment', '/', 'first-link', 'pane-first'],
   ]) {
-    regressionTest(variant, width, `ends marked text before mounting the destination for ${reason}`, async (page, url) => {
+    const title = button ? `ends marked text before mounting the destination for ${reason}` : `keeps marked text ${reason}`;
+    regressionTest(variant, width, title, async (page, url) => {
       const input = await page.context().newCDPSession(page);
       if (folded) await input.send('Emulation.setDeviceMetricsOverride', {
         width, height: 760, deviceScaleFactor: 1, mobile: true,
         displayFeature: { orientation: 'vertical', offset: 450, maskLength: 1 },
       });
-      const field = await compose(page, new URL(start, url), input);
+      await page.goto(new URL(start, url).href);
+      const field = page.getByRole('textbox', { name: 'Filter' });
+      await field.focus();
+      await input.send('Input.imeSetComposition', { text: 'に', selectionStart: 1, selectionEnd: 1 });
+      assert.equal(await field.inputValue(), 'に');
+      const saved = page.getByTestId('saves');
+      if (!button) {
+        // Open each detail without a pointer press moving focus first.
+        for (const [link, pane] of [['first-link', 'pane-first'], ['more', 'pane-second']]) {
+          await page.getByTestId(link).evaluate(button => button.click());
+          await page.getByTestId(pane).waitFor();
+          await frames(page);
+        }
+        await input.send('Input.insertText', { text: '二' });
+        assert.equal(await field.inputValue(), '二');
+        assert.equal(await saved.textContent(), '0');
+        await page.keyboard.press('Tab');
+        assert.equal(await saved.textContent(), '1');
+        return;
+      }
       await field.evaluate((node, destination) => {
         window.mountedAtBlur = [];
-        node.addEventListener('blur', () => {
-          window.mountedAtBlur.push(!!document.querySelector(`[data-testid="${destination}"]`));
-        });
+        node.addEventListener('blur', () =>
+          window.mountedAtBlur.push(!!document.querySelector(`[data-testid="${destination}"]`)));
       }, destination);
       await page.getByTestId(button).evaluate(node => node.click());
       await frames(page);
       assert.ok(await page.getByTestId(destination).isVisible(), 'the push committed');
       assert.deepEqual(await page.evaluate(() => window.mountedAtBlur), [false], 'blur once before mount');
-      if (variant.startsWith('filter-')) assert.equal(await page.getByTestId('saves').textContent(), '1');
+      if (variant.startsWith('filter-')) assert.equal(await saved.textContent(), '1');
     });
   }
+
+  regressionTest('split-fragment-scroll', 900, 'places the scrolling list of a fragment', async (page, url) => {
+    await page.goto(url.href);
+    const list = page.getByTestId('list-scroll'), detail = page.getByTestId('detail-scroll');
+    const top = box => box.evaluate(node => node.scrollTop);
+    const scroll = (box, y) => box.evaluate((node, y) => (node.scrollTop = y, node.scrollTop), y);
+    const size = () => page.getByTestId('list').evaluate(node => [node.offsetWidth, node.offsetHeight]);
+    const shown = await size();
+    assert.equal(await scroll(list, 127), 127);
+    await page.getByTestId('first-link').evaluate(node => node.click());
+    await frames(page);
+    assert.equal(new URL(page.url()).pathname, '/first');
+    assert.ok(await page.getByTestId('pane-first').isVisible());
+    assert.equal(await list.isVisible(), false, 'a fragment shows one page');
+    assert.deepEqual(await size(), shown, 'the covered list keeps its size');
+    assert.equal(await scroll(detail, 40), 40);
+    await page.getByTestId('more').click();
+    await frames(page);
+    assert.equal(new URL(page.url()).pathname, '/second');
+    assert.equal(await top(page.getByTestId('pane-second').getByTestId('detail-scroll')), 0, 'a new page starts at its top');
+    await backAndPaint(page);
+    assert.equal(new URL(page.url()).pathname, '/first');
+    assert.equal(await top(page.getByTestId('pane-first').getByTestId('detail-scroll')), 40);
+    await backAndPaint(page);
+    assert.equal(new URL(page.url()).pathname, '/');
+    assert.ok(await list.isVisible());
+    assert.equal(await top(list), 127, 'Back returns to the place in the list');
+  }, engines);
 
   regressionTest('modal-tabs', 900, `ignores modals in another stack`, async (page, url) => {
     const listInteractive = () => page.getByTestId('other-list').evaluate(node => !node.closest('[inert]'));

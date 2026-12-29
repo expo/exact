@@ -824,6 +824,7 @@ component App:
             "style.font_variant_caps",
             "style.symbol_variant",
             "style.symbol_effect",
+            "style.symbol_scale",
             "style.symbol_value",
             "style.allows_tightening",
         ] {

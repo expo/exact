@@ -431,6 +431,7 @@ fn page(items: Vec<Item>) -> Page {
         fades,
         apart: vec![],
         lacks: vec![],
+        changes: vec![],
     }
 }
 
@@ -856,6 +857,23 @@ fn a_full_atlas_grows_and_keeps_the_frame() {
     assert_eq!((sides[0], sides[11]), (1024, 4096));
 }
 
+#[test]
+fn a_page_with_few_letters_takes_a_small_atlas() {
+    let side = |words: &[&str]| {
+        let mut host = Host::new();
+        for words in words {
+            let items = text(words, &FontStyle::default());
+            host.show(&page(items), 0);
+        }
+        host.renderer.atlas.side
+    };
+    let sentence = "The quick brown fox jumps over the lazy dog, and the dog sleeps on in the sun.";
+    assert_eq!(side(&["Add to bag"]), 256);
+    assert_eq!(side(&[sentence]), 1024);
+    // It has room for what the page says next.
+    assert_eq!(side(&["Add to bag", sentence]), 256);
+}
+
 /// Chrome's line under the same letters, with nothing but the line drawn, in device pixels. At
 /// this scale it does not fit letters to the pixels.
 #[test]
@@ -935,7 +953,7 @@ fn a_line_under_text_leaves_a_gap_around_each_letter_that_crosses_it() {
 }
 
 /// A translucent node in the page's own group.
-fn faded(node: u32, opacity: f32, around: Option<Arc<Faded>>) -> Option<Arc<Faded>> {
+pub(crate) fn faded(node: u32, opacity: f32, around: Option<Arc<Faded>>) -> Option<Arc<Faded>> {
     Some(Arc::new(Faded {
         node,
         opacity,
@@ -992,9 +1010,12 @@ fn what_is_refused_leaves_nothing_of_it_in_the_page() {
         &[],
         &Pictures::default(),
         &Vectors::default(),
-        Scheme::Light,
-        1.,
-        [0.; 2],
+        Manner {
+            scheme: Scheme::Light,
+            scale: 1.,
+            by: [0.; 2],
+            looks: &[],
+        },
     );
     assert_eq!((page.items.len(), page.fades.len()), (2, 0));
     assert!(matches!(&refused[..], [why] if why.starts_with("node 10:")));

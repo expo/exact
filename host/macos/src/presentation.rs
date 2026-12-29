@@ -110,6 +110,9 @@ impl PresentedApp {
             } else {
                 select::Session::App
             },
+            self.packages
+                .declared_widgets()
+                .is_some_and(|w| w.saves_values()),
         );
         selected.rust_streams = self.packages.rust_streams();
         selected.module_launch = self.packages.launches();

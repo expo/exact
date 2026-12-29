@@ -8,17 +8,25 @@ use std::collections::BTreeSet;
 /// style operands private to presentation may change. A query or action can
 /// share either a string or a bytecode range with a label.
 pub fn interface(plan: &Plan) -> Result<Plan, String> {
-    literal_interface(plan, true)
+    literal_interface(plan, true, &BTreeSet::new())
 }
 
 /// A staged Android host can specialize layout and text support on any style value.
 pub fn text_interface(plan: &Plan) -> Result<Plan, String> {
-    literal_interface(plan, false)
+    literal_interface(plan, false, &BTreeSet::new())
 }
 
-fn literal_interface(plan: &Plan, allow_styles: bool) -> Result<Plan, String> {
+fn literal_interface(
+    plan: &Plan,
+    allow_styles: bool,
+    labels: &BTreeSet<u32>,
+) -> Result<Plan, String> {
     let mut fixed = plan.clone();
-    for b in fixed.bindings.to_mut().iter_mut() {
+    for (index, b) in fixed.bindings.to_mut().iter_mut().enumerate() {
+        if labels.contains(&(index as u32)) {
+            b.expr = Default::default();
+            continue;
+        }
         if !(allow_styles && b.kind == BindingKind::Style
             || b.kind == BindingKind::Prop && b.id == PropId::Text as u16)
         {
@@ -119,7 +127,70 @@ fn supported<const SELECT: u32>(
     )
 }
 
+/// Remove a computed label from the comparison only after checking its entire
+/// program. Other references to the same code or string still pin its value.
+fn changed_label(
+    before: &Plan,
+    after: &Plan,
+    a: &exact_plan::BindingsRow,
+    b: &exact_plan::BindingsRow,
+) -> bool {
+    use exact_plan::bytecode::{direct, returns_value};
+    if a.kind != BindingKind::Prop || a.id != PropId::Text as u16 || a.expr != b.expr {
+        return false;
+    }
+    let body = before.code_at(a.expr);
+    if direct(&body, Opcode::Str).is_some() || body != after.code_at(b.expr) {
+        return false;
+    }
+    let mut changed = false;
+    let mut ops = crate::code::Scan::instructions(&body).peekable();
+    while let Some(op) = ops.next() {
+        for (kind, arg) in op.op.operands().iter().zip(op.args) {
+            if !matches!(kind, Operand::Str)
+                || before.strings.get(arg as usize) == after.strings.get(arg as usize)
+            {
+                continue;
+            }
+            // A guard, lookup key or function argument must retain its value.
+            // A suffix may be joined to the preceding text before it returns.
+            if op.op != Opcode::Str {
+                return false;
+            }
+            ops.next_if(|next| next.op == Opcode::Concat);
+            if !ops
+                .peek()
+                .is_some_and(|next| returns_value(&body, next.pc) == Some(true))
+            {
+                return false;
+            }
+            changed = true;
+        }
+    }
+    changed
+}
+
 impl Edit {
+    /// Development saves can also repaint the results of unchanged text expressions.
+    pub fn prepare_save<const SELECT: u32>(
+        before: PlanRef,
+        after: PlanRef,
+        links: Links,
+    ) -> Result<Self, String> {
+        let mut labels = BTreeSet::new();
+        for (index, (a, b)) in before
+            .bindings
+            .iter()
+            .zip(after.bindings.iter())
+            .enumerate()
+        {
+            if changed_label(&before, &after, &a, &b) {
+                labels.insert(index as u32);
+            }
+        }
+        Self::checked::<SELECT>(before, after, links, labels)
+    }
+
     /// The release digest permits relocating code. Retained callbacks still
     /// address the old byte ranges, so a live edit must also keep those ranges.
     pub fn prepare<const SELECT: u32>(
@@ -127,14 +198,22 @@ impl Edit {
         after: PlanRef,
         links: Links,
     ) -> Result<Self, String> {
-        if interface(&before)?.encode() != interface(&after)?.encode()
-            || addresses(&before) != addresses(&after)
+        Self::checked::<SELECT>(before, after, links, BTreeSet::new())
+            .map_err(|why| format!("Open this release on the next launch. {why}"))
+    }
+
+    fn checked<const SELECT: u32>(
+        before: PlanRef,
+        after: PlanRef,
+        links: Links,
+        mut sites: BTreeSet<u32>,
+    ) -> Result<Self, String> {
+        if addresses(&before) != addresses(&after)
+            || literal_interface(&before, true, &sites)?.encode()
+                != literal_interface(&after, true, &sites)?.encode()
         {
-            return Err(
-                "Open this release on the next launch. Its program or addresses changed.".into(),
-            );
+            return Err("The app structure, logic or code addresses changed.".into());
         }
-        let mut sites = BTreeSet::new();
         for (i, (a, b)) in before
             .bindings
             .iter()
@@ -145,9 +224,7 @@ impl Edit {
                 continue;
             }
             if !supported::<SELECT>(&before, &a, links) || !supported::<SELECT>(&after, &b, links) {
-                return Err(format!(
-                    "Open this release on the next launch. Binding {i} requires a new mount."
-                ));
+                return Err(format!("Binding {i} requires a new mount."));
             }
             sites.insert(i as u32);
         }

@@ -422,7 +422,7 @@ pub fn uikit_admits_popover_close(
     !has_commandfor && action_is_hide && target_is_alertdialog_popover
 }
 
-#[cfg(exact_native)]
+#[cfg(any(exact_native, not(exact_core_no_std)))]
 const FIELD: u8 = 1;
 #[cfg(exact_native)]
 const VIEWPORT: u8 = 2;
@@ -461,15 +461,28 @@ pub(crate) fn uikit_scene(host: crate::AdmissionHost, column: Option<crate::Styl
             && column == Some(crate::StyleColumn::Ios))
 }
 
+/// A reserved dataset key selects the field reader even on a plain textarea.
+#[cfg(not(exact_core_no_std))]
+pub fn editor_find(plan: &Plan) -> bool {
+    plan.strings.iter().any(|s| s == "exact-find")
+        && plan.nodes.iter().any(|node| {
+            node.node_type == NodeType::TextInput as u8
+                && crate::presentation::may_have_dataset_key(plan, &node, "exact-find")
+        })
+}
+
 pub(crate) fn handlers(plan: &Plan, selection: bool) -> u8 {
     #[cfg(not(exact_core_no_std))]
-    if crate::presentation::hears_pan(plan)
-        || (selection && crate::uses_selection_group(plan, false))
     {
-        return PRESENTATION;
+        let presentation = crate::presentation::hears_pan(plan)
+            || (selection && crate::uses_selection_group(plan, false));
+        (u8::from(presentation) * PRESENTATION) | (u8::from(editor_find(plan)) * FIELD)
     }
-    let _ = (plan, selection);
-    0
+    #[cfg(exact_core_no_std)]
+    {
+        let _ = (plan, selection);
+        0
+    }
 }
 
 /// A page's stops belong to the declaration that requested a sheet. Two
@@ -992,6 +1005,10 @@ pub(crate) fn check_dialog_bindings(
     if admission.used.contains_key("prop.navigationDetent")
         || admission.used.contains_key("prop.navigationGrabber")
     {
+        if !crate::DIALOG_ROWS {
+            admission.count_str("dialog.sheet-unlinked", 1, false);
+            return;
+        }
         for node in plan.nodes.iter() {
             for binding in node_bindings(plan, &node).filter(|b| b.kind == BindingKind::Prop) {
                 check_sheet(plan, &node, &binding, sheet_host, admission);

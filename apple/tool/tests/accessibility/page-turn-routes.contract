@@ -1,0 +1,46 @@
+routes nav:
+  home "/" Home:
+    reader "/reader" Reader:
+      sheet "/reader/sheet" modal detents="300 large" undimmed="300" Sheet
+
+component App:
+  view:
+    main navigationKey=`${top(nav).id}` width="100%" height="100%":
+      outlet
+      if top(nav).name == "sheet":
+        text "Behind" user-select="text" position="absolute" top=230 left=40
+
+component Home(visitId: string):
+  action open:
+    nav = push(nav, "/reader")
+  view:
+    button "Read" press=open testId="open"
+
+component Reader(visitId: string):
+  state page = 1
+  action nextPage:
+    page = page + 1
+  action show:
+    nav = push(nav, "/reader/sheet")
+  view:
+    article user-select="text" padding=24:
+      text `Reader ${page}`
+      if page == 1:
+        text testId="linked":
+          text "See the "
+          text "map" href="https://example.com/map"
+        button "Next" press=nextPage -exact-accessibility-action="page-next" testId="next"
+      button "Show" press=show testId="show"
+
+component Sheet(visitId: string):
+  state page = 1
+  action nextPage:
+    page = page + 1
+  view:
+    article padding=24:
+      text `Sheet ${page}` user-select="text"
+      text user-select="text" testId="last":
+        text "A "
+        image "symbol:star" width=12 height=10 aria-label="star"
+        text " at the end"
+      button "Next" press=nextPage -exact-accessibility-action="page-next" testId="turn"

@@ -1,4 +1,4 @@
-mod support;
+use crate::support;
 use support::{exact, Scratch};
 #[test]
 fn state_and_presented_cli() {

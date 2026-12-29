@@ -41,6 +41,13 @@ pub(super) fn recover_extent(
     if space.orthogonal_flow {
         return None;
     }
+    // The space of a box at its greatest width does not tell how much wider the area is.
+    let held = tree.hints(node).held_width().filter(|_| axis == 0);
+    if held.is_some_and(|held| {
+        space.percent_basis[0] == Some(held) || space.available[0] == Available::Definite(held)
+    }) {
+        return None;
+    }
     if let Some(size) = space.percent_basis[axis] {
         return Some(size);
     }

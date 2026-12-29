@@ -223,6 +223,11 @@ const SLICES: &[(&str, &str, Android)] = &[
         "image",
         Called("WriteImage.kt", &[], &[]),
     ),
+    (
+        "@exact/clipboard",
+        "paste",
+        Refused("Use `readImage` on iOS and macOS"),
+    ),
     ("@exact/keyboard", "core", Served("ExactKeyboard.kt", &[])),
     (
         "@exact/device",

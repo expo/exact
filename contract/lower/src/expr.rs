@@ -115,13 +115,19 @@ pub fn command_args<'e>(name: &str, args: &'e [Expr]) -> Vec<Option<&'e Expr>> {
     }
     // @ref LLP 1096 D2, LLP 1125 D10 — the sound first, then `at`, `gain`,
     // `group`, `playbackRate` and `pan`, `none` where the author left the
-    // default (now, 1, no group, 1, centred), and `loop` where it is written.
+    // default (now, 1, no group, 1, centred), then optional `loop` and `session`.
     if name == "playSound" {
         let src = args.iter().find(|a| !matches!(a, Expr::NamedArg(..)));
-        return std::iter::once(src)
+        let mut values: Vec<_> = std::iter::once(src)
             .chain(["at", "gain", "group", "playbackRate", "pan"].map(named))
-            .chain(named("loop").map(Some))
             .collect();
+        let session = named("session");
+        let repeat = named("loop");
+        if repeat.is_some() || session.is_some() {
+            values.push(repeat);
+        }
+        values.extend(session.map(Some));
+        return values;
     }
     // @ref LLP 1125 D7 — the output and the data, then `at` (`none` for now).
     if name == "sendMIDI" {

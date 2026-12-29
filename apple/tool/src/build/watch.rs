@@ -38,9 +38,14 @@ fn platform(simulator: bool) -> Platform {
     }
 }
 
-fn info(phone: &PlistOptions, platform: &Platform, independent: bool) -> Value {
+fn info(
+    phone: &PlistOptions,
+    platform: &Platform,
+    independent: bool,
+    manifest: &contract::Manifest,
+) -> Value {
     let mut info = json!({
-        "CFBundleIdentifier": format!("{}.watchkitapp", phone.bundle_id),
+        "CFBundleIdentifier": manifest.watch_bundle_id(&phone.bundle_id),
         "CFBundleName": phone.bundle_name,
         "CFBundleDisplayName": phone.display_name.as_ref().unwrap_or(&phone.bundle_name),
         "CFBundleExecutable": phone.executable_name,
@@ -164,7 +169,8 @@ pub(super) fn package(ctx: &swift_link::SwiftLinkInputs<'_>, phone: &PlistOption
         product: &plan(ctx.app_dir, entry)?,
         phone,
         simulator: ctx.options.simulator,
-        artwork: Some((ctx.app_dir, ctx.manifest)),
+        manifest: ctx.manifest,
+        artwork: Some(ctx.app_dir),
     };
     let bundle = ctx.bundle.join(path(ctx.bundle));
     let work = ctx.out.join("watch");
@@ -203,12 +209,21 @@ impl Product {
         self.modules.inputs()
     }
 
-    pub(crate) fn simulator_info(&self, phone: &PlistOptions) -> Value {
-        self.properties(phone, &platform(true))
+    pub(crate) fn simulator_info(
+        &self,
+        phone: &PlistOptions,
+        manifest: &contract::Manifest,
+    ) -> Value {
+        self.properties(phone, &platform(true), manifest)
     }
 
-    fn properties(&self, phone: &PlistOptions, platform: &Platform) -> Value {
-        let mut properties = info(phone, platform, self.independent);
+    fn properties(
+        &self,
+        phone: &PlistOptions,
+        platform: &Platform,
+        manifest: &contract::Manifest,
+    ) -> Value {
+        let mut properties = info(phone, platform, self.independent, manifest);
         self.modules.properties(&mut properties);
         properties
     }
@@ -262,6 +277,7 @@ pub(crate) fn plan(app: &Path, entry: &contract::WatchEntry) -> Result<Product> 
 
 /// Build the watch app of an iPhone app on a simulator that does not carry it.
 pub(crate) fn for_host(
+    manifest: &contract::Manifest,
     entry: &contract::WatchEntry,
     product: &Product,
     phone: &PlistOptions,
@@ -277,6 +293,7 @@ pub(crate) fn for_host(
         product,
         phone,
         simulator: true,
+        manifest,
         artwork: None,
     };
     let bundle = out.join("Watch.app");
@@ -292,7 +309,8 @@ struct Watch<'a> {
     product: &'a Product,
     phone: &'a PlistOptions,
     simulator: bool,
-    artwork: Option<(&'a Path, &'a contract::Manifest)>,
+    manifest: &'a contract::Manifest,
+    artwork: Option<&'a Path>,
 }
 
 fn compile_icon(
@@ -340,14 +358,14 @@ impl Watch<'_> {
             Some(path) => path,
             None => session(&platform, product)?,
         };
-        let mut properties = product.properties(phone, &platform);
+        let mut properties = product.properties(phone, &platform, self.manifest);
         if entry.syncs() {
             properties["ExactSend"] = json!(entry.watch_state);
             properties["ExactReceive"] = json!(entry.sync);
             properties["ExactApp"] = json!(plan.app_id);
         }
-        if let Some((app, manifest)) = self.artwork {
-            compile_icon(app, manifest, &platform, bundle, &mut properties)?;
+        if let Some(app) = self.artwork {
+            compile_icon(app, self.manifest, &platform, bundle, &mut properties)?;
         }
         publication::prepare_extension(bundle, &properties)?;
         fs::write(bundle.join("watch.plan"), plan.encode())?;
@@ -415,7 +433,7 @@ impl Watch<'_> {
                 false,
                 false,
             )
-            .watch_app(&manifest);
+            .watch_app(self.manifest);
             sign_health(bundle, &mut watch)?;
             // Keep the linker's input files outside the signed phone bundle.
             Some(swift_link::entitle_simulator(

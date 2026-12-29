@@ -12,7 +12,13 @@ impl Session {
         }
         #[cfg(exact_local_calls)]
         self.pump_with_local_calls(now_ms);
-        #[cfg(all(feature = "ibex-carrier", not(exact_local_calls)))]
+        #[cfg(all(exact_app_library, not(exact_local_calls)))]
+        self.pump_with_app_libraries(now_ms);
+        #[cfg(all(
+            feature = "ibex-carrier",
+            not(exact_local_calls),
+            not(exact_app_library)
+        ))]
         core_engine::pump_loader_with_ibex(
             &mut self.engine,
             &mut self.loader,
@@ -20,7 +26,7 @@ impl Session {
             &mut self.ibex,
             now_ms,
         );
-        #[cfg(not(any(feature = "ibex-carrier", exact_local_calls)))]
+        #[cfg(not(any(feature = "ibex-carrier", exact_local_calls, exact_app_library)))]
         let _ = self
             .loader
             .pump(core(&mut self.engine), &mut self.transport, now_ms);

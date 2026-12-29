@@ -35,6 +35,7 @@ routes nav:
   docsModulesImplementTheSameMemberOnEachHost "/docs/modules/implement-the-same-member-on-each-host" render=build
   docsModulesPinSwiftDependencies "/docs/modules/pin-swift-dependencies" render=build
   docsModulesReuseASwiftPackageResult "/docs/modules/reuse-a-swift-package-result" render=build
+  docsModulesTestASwiftProvider "/docs/modules/test-a-swift-provider" render=build
   docsModulesBuildForAPhone "/docs/modules/build-for-a-phone" render=build
   docsModulesBuildAWidget "/docs/modules/build-a-widget" render=build
   docsModulesAskForAccess "/docs/modules/ask-for-access" render=build

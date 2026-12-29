@@ -14,7 +14,7 @@ collections = []
 tray = ["exact-core-plan/kept-window"]
 # Admit context menus in a window with Rust queries.
 context-menus = []
-reader = ["exact-core-plan/frame-moves"]
+reader = ["exact-core-plan/frame-moves", "exact-core-plan/web-links"]
 event-streams = []
 socket-streams = ["event-streams"]
 surfaces = []

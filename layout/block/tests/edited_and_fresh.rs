@@ -26,6 +26,8 @@ mod declined;
 mod edges;
 #[path = "edited_and_fresh/empty_containers.rs"]
 mod empty_containers;
+#[path = "edited_and_fresh/filled_columns.rs"]
+mod filled_columns;
 #[path = "edited_and_fresh/fitted_boxes.rs"]
 mod fitted_boxes;
 #[path = "edited_and_fresh/fitted_positioned.rs"]
@@ -42,6 +44,8 @@ mod heights_in_grids;
 mod heights_in_rows;
 #[path = "edited_and_fresh/held_items.rs"]
 mod held_items;
+#[path = "edited_and_fresh/held_widths.rs"]
+mod held_widths;
 #[path = "edited_and_fresh/images.rs"]
 mod images;
 #[path = "edited_and_fresh/least_sizes.rs"]
