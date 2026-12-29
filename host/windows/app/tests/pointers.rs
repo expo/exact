@@ -715,11 +715,15 @@ fn adjacent_display_pixels_press_the_same_cell_at_distinct_offsets() {
     let mut display = support::painted(
         r#"component App:
   state x = -1
+  state cell = -1
+  action down(e: PointerEvent):
+    cell = e.offsetX
   action sample(e: MouseEvent):
     x = e.offsetX
   view:
     column:
-      button "Pick" press=sample width=1 height=30 padding=0
+      button "Pick" pointerdown=down press=sample width=1 height=30 padding=0
+      text `${cell}` testId="cell"
       text `${x}` testId="log"
 "#,
         144,
@@ -729,7 +733,64 @@ fn adjacent_display_pixels_press_the_same_cell_at_distinct_offsets() {
             &mut display,
             [MouseDown(pixel, 5, NONE), MouseUp(pixel, 5, NONE)],
         );
+        assert_eq!(display.host.text("cell").unwrap(), "0");
         let offset = display.host.text("log").unwrap().parse::<f32>().unwrap();
         assert_eq!((offset * 1.5).round() as i32, pixel);
     }
+}
+
+#[test]
+fn parent_reads_press_in_its_own_padding_box() {
+    let mut display = open(
+        r#"component App:
+  state log = ""
+  action child:
+    preventDefault()
+  action parent(e: MouseEvent):
+    log = `${e.offsetX},${e.offsetY},${e.target},${e.defaultPrevented}`
+  view:
+    column:
+      button press=parent padding=12 aria-label="Parent":
+        button "Child" id="inner" press=child testId="child"
+      text log testId="log"
+"#,
+    );
+    let (x, y) = support::middle(&display, "child");
+    support::click(&mut display, "child");
+    assert_eq!(
+        display.host.text("log").unwrap(),
+        format!("{x},{y},inner,true")
+    );
+}
+
+#[test]
+fn buttons_without_handlers_and_dialog_commands_bubble() {
+    let mut logs = Vec::new();
+    for action in ["", "press=child", "press=stop"] {
+        let mut display = open(&format!(
+            r#"component App:
+  state log = ""
+  action parent:
+    log = `${{log}}P`
+  action child:
+    log = `${{log}}C`
+  action stop:
+    log = `${{log}}S`
+    stopPropagation()
+  view:
+    column:
+      button press=parent aria-label="Parent":
+        button "Plain" testId="plain"
+        button "Open" {action} commandfor="ask" command="show-modal" testId="open"
+      dialog id="ask" aria-label="Ask":
+        button "Done" commandfor="ask" command="close" testId="done"
+      text log testId="log"
+"#
+        ));
+        support::click(&mut display, "plain");
+        support::click(&mut display, "open");
+        support::click(&mut display, "done");
+        logs.push(display.host.text("log").unwrap_or_default().to_owned());
+    }
+    assert_eq!(logs, ["PP", "PCP", "PS"]);
 }

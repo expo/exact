@@ -1050,7 +1050,8 @@ impl Links {
                 return Some(Lower::Metadata);
             }
             let selected = SELECT & self.property_mask;
-            let windows_fields = host == AdmissionHost::Portable && self.windows_events();
+            let windows_fields = host == AdmissionHost::Portable
+                && self.native.is_some_and(|tables| tables.windows_fields);
             if windows_fields
                 && matches!(
                     key,

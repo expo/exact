@@ -282,7 +282,10 @@ pub(super) fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sourc
         }
         #[cfg(feature = "fields")]
         input @ (Input::FieldFocus(_) | Input::FieldTab(_)) => {
-            if let Some(field) = view.as_ref().and_then(|v| v.entries[0].as_ref()) {
+            if let Some(field) = view
+                .as_ref()
+                .and_then(|v| v.entries.iter().flatten().next())
+            {
                 field.route(host, input)?;
             }
         }

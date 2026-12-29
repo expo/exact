@@ -20,6 +20,10 @@ pub use facts::*;
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
 {
+    pub fn bubbles_presses(&self) -> bool {
+        self.admitted.links().windows_events()
+    }
+
     /// Construct a `CoreEngine` configured for a terminal plan using
     /// `exact_core_link::terminal()` (`StyleColumn::Terminal` + cell-quantized layout).
     pub fn open_terminal(

@@ -1418,10 +1418,14 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
     if plain && supported(bare.admit_selected::<false>(plan)).is_ok() {
         return Ok(Runner::Plain);
     }
-    let links = exact_core_link::dynamic_desktop(StyleColumn::Neutral)
-        .with_windows_events()
-        .with_clipboard_writer(true)
-        .with_surface_errors(cfg!(feature = "surfaces") && !plan.surfaces.is_empty());
+    const DESKTOP: exact_core_plan::Links = exact_core_link::dynamic_desktop(StyleColumn::Neutral);
+    let links = exact_core_plan::Links {
+        native: Some(&const { DESKTOP.native.unwrap().with_windows_fields(true) }),
+        ..DESKTOP
+    }
+    .with_windows_events()
+    .with_clipboard_writer(true)
+    .with_surface_errors(cfg!(feature = "surfaces") && !plan.surfaces.is_empty());
     match supported(links.admit_selected::<true>(plan)) {
         Ok(()) if exact_linux_api::sockets(&app.streams) => Ok(Runner::Sockets),
         Ok(()) if !app.streams.is_empty() => Ok(Runner::Streams),

@@ -515,7 +515,7 @@ impl<C: Sources> Display<C> {
     #[cfg(feature = "range-text")]
     pub fn take_replacement(&mut self) -> Option<(u64, Box<display::TextReplacement>)> {
         let (field, revision, edit) = self.take_field_replacement()?;
-        (self.view.entries[0].as_ref()?.face.field == field).then_some((revision, edit))
+        (self.view.entries.iter().flatten().next()?.face.field == field).then_some((revision, edit))
     }
 
     /// Pair the request with its target and that editor's accepted revision.
@@ -534,7 +534,7 @@ impl<C: Sources> Display<C> {
     }
 
     pub fn input_face(&self) -> Option<(Face, u64)> {
-        self.input_face_at(0)
+        self.input_face_at(self.view.entries.iter().position(Option::is_some)?)
     }
 
     /// Read the initial text and current bounds of the editor in this slot.

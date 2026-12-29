@@ -200,7 +200,7 @@ impl<
         }
         let command = meta.and_then(|m| m.dialog_command.clone());
         self.prevented = false;
-        if command.is_none() || meta.is_some_and(|m| m.has_press) {
+        if command.is_none() || meta.is_some_and(|m| m.has_press) || self.engine.bubbles_presses() {
             self.post_press(event)?;
         }
         if let Some((action, id)) = command.filter(|_| !self.prevented && self.enabled(node)) {
@@ -543,7 +543,9 @@ impl<
             if matches!(self.keys, Keys::Keypad(_)) {
                 self.ask_keyboard(node);
             }
-        } else if self.enabled(node) && self.pressable(node) {
+        } else if self.enabled(node)
+            && (self.pressable(node) || (self.engine.bubbles_presses() && self.button(node)))
+        {
             let Some(clicks) = &self.clicks else {
                 return self.press(node);
             };

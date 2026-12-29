@@ -694,7 +694,11 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                         not(any(exact_core_no_std, target_os = "android", target_os = "ios"))
                     ))]
                     if self.admitted.links().windows_events()
-                        && session.handler(id, EventKind::Press).is_some()
+                        && (session.handler(id, EventKind::Press).is_some()
+                            || matches!(
+                                self.view.sites.site(session.core(), id),
+                                Some((Kind::Button | Kind::Pressable, _))
+                            ))
                     {
                         return self.display_press(id, event, writes);
                     }

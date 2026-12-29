@@ -229,3 +229,65 @@ fn paired_field_follows_a_dialog_over_inert_content() {
     assert!(editor(&app).is_none());
     assert_eq!(app.input_face().unwrap().0.label, "Draft");
 }
+
+#[test]
+fn only_form_displays_admit_editor_events_and_selection() {
+    let plan = contract::compile(
+        r#"component App:
+  state text = ""
+  action begin(value: string, e: CompositionEvent):
+    text = e.data
+  action select:
+    setSelectionRange("draft", 0, 1)
+  view:
+    column:
+      input id="draft" bind=text compositionstart=begin writingsuggestions=false aria-label="Draft"
+      button "Select" press=select
+"#,
+    )
+    .unwrap();
+    let links = exact_core_link::dynamic(exact_core_plan::StyleColumn::Neutral);
+    let missing = links.with_windows_events().admit(&plan).unwrap().missing;
+    assert_eq!(
+        missing.keys().map(String::as_str).collect::<Vec<_>>(),
+        [
+            "command.setSelectionRange",
+            "handlers.event.compositionstart",
+            "prop.writingSuggestions"
+        ]
+    );
+}
+
+#[test]
+fn focus_follows_the_remaining_editor() {
+    let source = TWO
+        .replace(
+            "textarea id",
+            "column display=(found == \"\" ? \"flex\" : \"none\"):\n        textarea id",
+        )
+        .replace("setRangeText(\"draft\", \"Tea\")", "found = \"hide\"");
+    let mut app = open(&source).unwrap();
+    let show = |frame, _| Ok(frame);
+    app.dispatch(Expose, show).unwrap();
+    let field = app.input_face_at(1).unwrap().0.field;
+    let id = app.host.find("fill").unwrap();
+    let r = app
+        .host
+        .presented()
+        .unwrap()
+        .controls
+        .iter()
+        .find(|c| c.node == id)
+        .unwrap()
+        .rect;
+    for input in [
+        Down(r.x + 4, r.y + 4),
+        Up(r.x + 4, r.y + 4),
+        FieldFocus(true),
+    ] {
+        app.dispatch(input, show).unwrap();
+    }
+    assert!(app.input_face_at(0).is_none());
+    assert_eq!(app.host.focus(), Some(field.node));
+    assert_eq!(app.input_face().unwrap().0.field, field);
+}

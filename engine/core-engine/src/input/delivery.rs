@@ -86,6 +86,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let modal = modals
             .as_ref()
             .and_then(|ids| self.named_dialog(ids.last()?));
+        let first = session.handler(id, EventKind::Press).map(|_| id);
         let mut parents = Vec::new();
         reader.ancestor(id, |slot| {
             if slot != id
@@ -96,7 +97,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             }
             Some(slot) == modal
         });
-        for slot in core::iter::once(id).chain(parents) {
+        for slot in first.into_iter().chain(parents) {
             if slot != id && !self.event_goes_on(Some(id), slot, modals.as_deref()) {
                 break;
             }
@@ -123,7 +124,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let session = self.session.as_mut().expect("mounted target");
         let result = session.dispatch_press_at(id, clock, &|session| {
             let node = self.view.numbers.held(target).expect("shown control");
-            Self::mouse_record(&self.view, session, node, release)
+            let current = self.view.numbers.held(id).expect("shown handler");
+            Self::mouse_record(&self.view, session, node, current, release)
         });
         self.finish_input(id, EventKind::Press, None, result, writes)
     }

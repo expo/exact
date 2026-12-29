@@ -581,6 +581,7 @@ macro_rules! native_readers {
             mask: u8,
             pub(crate) sheet_headers: Option<crate::tags::PrepareHeaders>,
             pub(crate) style_snapshot: bool,
+            pub(crate) windows_fields: bool,
             pub(crate) preview: bool,
             record_commands: bool,
             pub(crate) unpainted: bool,
@@ -610,6 +611,7 @@ macro_rules! native_readers {
                     mask: MASK,
                     sheet_headers: None,
                     style_snapshot: false,
+                    windows_fields: false,
                     preview: false,
                     record_commands: false,
                     unpainted: false,
@@ -679,6 +681,11 @@ native_readers! {
 }
 
 impl NativeTables {
+    pub const fn with_windows_fields(mut self, forms: bool) -> Self {
+        self.windows_fields = forms;
+        self
+    }
+
     pub const DYNAMIC: Self = Self::select::<{ u8::MAX }>()
         .with_selection(true, true)
         .with_sheet_headers();
