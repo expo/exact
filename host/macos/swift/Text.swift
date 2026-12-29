@@ -691,6 +691,17 @@ struct MacLabel: Hashable {
 // Drawing uses the retained label so scrolling never needs a snapshot read.
 final class SceneTextView: MacTextBox, MacTextRaster, MacBorderSurface, MacAccessibilityLeaf {
   var edgeLayers: MacBorderLayers?
+
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    edgeLayers?.layout(self)
+  }
+
+  override func viewDidChangeBackingProperties() {
+    super.viewDidChangeBackingProperties()
+    edgeLayers?.layout(self)
+  }
+
   var backgroundTransition = MacBackground()
   private(set) var label: MacLabel?
   var inlineHits = MacInlineHits()
@@ -821,8 +832,8 @@ final class SceneTextView: MacTextBox, MacTextRaster, MacBorderSurface, MacAcces
       let rect = label.contentRect(bounds)
       if reader.frame != rect { reader.frame = rect }
       orientReader(reader, label, rect)
-      edgeLayers?.layout(self)
     }
+    edgeLayers?.layout(self)
     inlineToolTips.sync(self)
     layAtoms(self)
     laySymbols(self)

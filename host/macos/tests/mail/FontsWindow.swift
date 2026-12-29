@@ -74,6 +74,7 @@ extension ExactMacAppDelegate {
       let node = host.snapshot!.node(find("line-\(size)")!)!
       precondition(node.height == Float(height), "Inter at \(size) measured \(node.height)")
     }
+    checkHairlines()
     let list = find("rows")!
     let scroll = host.views[list] as! SceneScrollView
     checkWrapping(in: scroll.flippedDoc)
@@ -278,4 +279,60 @@ extension ExactMacAppDelegate {
       precondition(images[0] === images[2], "identical strings lost their bitmap")
     }
   }
+}
+
+private final class BorderWindow: NSWindow {
+  var scale: CGFloat = 1
+  override var backingScaleFactor: CGFloat { scale }
+}
+
+@MainActor private func checkHairlines() {
+  let rect = NSRect(x: 0, y: 0, width: 24, height: 20)
+  let window = BorderWindow(
+    contentRect: rect, styleMask: .borderless, backing: .buffered, defer: false)
+  let label = SceneTextView(frame: rect)
+  let field = SceneTextField(nodeId: 1, frame: rect)
+  let image = SceneImageView(nodeId: 2, frame: rect)
+  var paint = ExactScenePaint()
+  paint.top = 0.5
+  paint.top_light = 0xff00_00ff
+  let side = paint
+  (paint.right, paint.bottom, paint.left) = (0.5, 0.5, 0.5)
+  (paint.right_light, paint.bottom_light, paint.left_light) = (
+    paint.top_light, paint.top_light, paint.top_light
+  )
+  for surface: MacBorderSurface in [label, field, image] {
+    surface.wantsLayer = true
+    let layer = surface.layer!
+    layer.contentsScale = 2
+    surface.applySurfacePaint(paint, dark: false)
+    precondition(layer.borderWidth == 0.5)
+    window.contentView!.addSubview(surface)
+    func checkPixel() {
+      let ctx = CGContext(
+        data: nil, width: 24, height: 20, bitsPerComponent: 8, bytesPerRow: 96,
+        space: CGColorSpaceCreateDeviceRGB(),
+        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+      layer.render(in: ctx)
+      let bytes = ctx.data!.assumingMemoryBound(to: UInt8.self)
+      precondition(
+        [0, 19].contains { y in
+          let i = 96 * y + 4 * 12
+          return bytes[i] == 255 && bytes[i + 1] == 0 && bytes[i + 3] == 255
+        }, "missing hairline on \(type(of: surface))")
+    }
+    precondition(layer.borderWidth == 1, "wrong scale on \(type(of: surface))")
+    checkPixel()
+    surface.applySurfacePaint(side, dark: false)
+    checkPixel()
+    window.scale = 2
+    surface.viewDidChangeBackingProperties()
+    precondition(layer.sublayers?.last?.bounds.height == 0.5)
+    surface.removeFromSuperview()
+    window.scale = 1
+  }
+  image.frame.size = NSSize(width: 0.5, height: 0.5)
+  image.layer!.contentsScale = 0.25
+  image.applySurfacePaint(paint, dark: false)
+  precondition(image.layer!.borderWidth == 0.25)
 }

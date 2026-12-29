@@ -39,7 +39,8 @@ func macPaintMatches(_ row: ExactScenePaint?, _ p: ExactScenePaint?) -> Bool {
 }
 
 @MainActor struct MacBoxBorder: Equatable {
-  let widths, x, y: SIMD4<Float>
+  private(set) var widths: SIMD4<Float>
+  let x, y: SIMD4<Float>
   let colors: SIMD4<UInt32>
   init(x: SIMD4<Float>, y: SIMD4<Float>) {
     (self.x, self.y, widths, colors) = (x, y, .zero, .zero)
@@ -140,8 +141,27 @@ func macPaintMatches(_ row: ExactScenePaint?, _ p: ExactScenePaint?) -> Bool {
     layers.removeAll()
   }
 
+  static func rasterWidth(_ width: CGFloat, _ color: UInt32, _ scale: CGFloat, _ extent: CGFloat)
+    -> CGFloat
+  {
+    guard width > 0, color & 255 != 0, scale > 0 else { return width }
+    return min(max(width, 1 / scale), extent / 2)
+  }
+
   func draw(on layer: CALayer, bounds: CGRect, scale: CGFloat, layers borderLayers: inout [CALayer])
   {
+    var edges = self
+    for side in 0..<4 where widths[side] > 0 {
+      let extent = side.isMultiple(of: 2) ? bounds.height : bounds.width
+      edges.widths[side] = Float(
+        Self.rasterWidth(CGFloat(widths[side]), colors[side], scale, extent))
+    }
+    edges.drawEdges(on: layer, bounds: bounds, scale: scale, layers: &borderLayers)
+  }
+
+  private func drawEdges(
+    on layer: CALayer, bounds: CGRect, scale: CGFloat, layers borderLayers: inout [CALayer]
+  ) {
     let (w, h, t, rt, b, l) = (bounds.width, bounds.height, top, right, bottom, left)
     guard w > 0, h > 0, let first = (0..<4).first(where: { widths[$0] > 0 }) else {
       return Self.clear(&borderLayers)
@@ -299,7 +319,15 @@ func macPaintMatches(_ row: ExactScenePaint?, _ p: ExactScenePaint?) -> Bool {
       if layer.mask === mask { layer.mask = nil }
       self.mask = nil
     }
-    if !maskOnly { border.draw(on: layer, bounds: bounds, scale: scale, layers: &layers) }
+    guard !maskOnly else { return }
+    if border.uniform {
+      MacBoxBorder.clear(&layers)
+      let width = MacBoxBorder.rasterWidth(
+        border.top, border.colors[0], scale, min(bounds.width, bounds.height))
+      if layer.borderWidth != width { layer.borderWidth = width }
+    } else {
+      border.draw(on: layer, bounds: bounds, scale: scale, layers: &layers)
+    }
   }
 }
 
@@ -318,20 +346,21 @@ extension MacBorderSurface {
     if clampRadius { radius = min(radius, min(bounds.width, bounds.height) * 0.5) }
     let width = uniform ? (border?.top ?? 0) : 0
     let edge = width > 0 ? (border?.colors[0] ?? 0) : 0
-    MacBoxBorder.paintUniform(
-      layer,
-      bg: paint.flatMap { macBackground(self, $0, dark: dark, existing: layer.backgroundColor) },
-      radius: radius, width: width,
-      border: macCGColorMatchesRGBA(layer.borderColor, edge)
-        ? layer.borderColor : (edge & 255 != 0 ? packedCGColor(edge) : nil),
-      curve: curve)
-    if let border, !uniform {
+    let tracksWidth = edge & 255 != 0
+    if let border, !uniform || tracksWidth {
       if edgeLayers == nil { edgeLayers = MacBorderLayers(border) }
       edgeLayers?.layout(self, applying: border)
     } else if let old = edgeLayers {
       old.clear()
       edgeLayers = nil
     }
+    MacBoxBorder.paintUniform(
+      layer,
+      bg: paint.flatMap { macBackground(self, $0, dark: dark, existing: layer.backgroundColor) },
+      radius: radius, width: tracksWidth ? layer.borderWidth : width,
+      border: macCGColorMatchesRGBA(layer.borderColor, edge)
+        ? layer.borderColor : (edge & 255 != 0 ? packedCGColor(edge) : nil),
+      curve: curve)
   }
 }
 

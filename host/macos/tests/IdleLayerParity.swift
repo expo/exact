@@ -1009,6 +1009,14 @@ private func checkIdleLayerParity() {
   box.viewDidChangeBackingProperties()
   box.displayBorder()
   precondition(pixels(box, scale: 1, space: srgb)[3] > 0, "lost one-pixel box")
+  box.setFrameSize(NSSize(width: 0.5, height: 0.5))
+  window.scale = 0.25
+  box.viewDidChangeBackingProperties()
+  box.layoutSubtreeIfNeeded()
+  box.displayBorder()
+  precondition(box.fillLayer?.borderWidth == 0.25, "border exceeds half the zoomed box")
+  window.scale = 1
+  box.viewDidChangeBackingProperties()
   box.setFrameSize(size)
   box.layoutSubtreeIfNeeded()
   box.displayBorder()
