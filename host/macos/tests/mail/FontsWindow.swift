@@ -344,4 +344,42 @@ private final class BorderWindow: NSWindow {
   image.layer!.contentsScale = 0.25
   image.applySurfacePaint(paint, dark: false)
   precondition(image.layer!.borderWidth == 0.25)
+
+  let editor = SceneTextAreaScroll(frame: rect)
+  editor.documentView = MacAreaView(nodeId: 3, frame: rect)
+  (editor.borderType, editor.drawsBackground) = (.noBorder, false)
+  editor.box = (paint, false)
+  window.contentView!.addSubview(editor)
+  editor.applySurfacePaint(paint, dark: false)
+  precondition(editor.layer!.borderWidth == 1)
+  editor.updateLayer()
+  precondition(editor.layer!.borderWidth == 1, "AppKit cleared the border of a text area")
+
+  window.orderBack(nil)
+  for (width, repaints) in [(Float(1), 0), (0.5, 1)] {
+    window.scale = 1
+    let box = CountedBox(nodeId: 4, frame: rect)
+    window.contentView!.addSubview(box)
+    box.paint = side
+    (box.paint!.top, box.paint!.top_dark) = (width, side.top_light)
+    box.needsDisplay = true
+    window.displayIfNeeded()
+    CATransaction.flush()
+    let painted = box.updates
+    window.scale = 2
+    box.viewDidChangeBackingProperties()
+    window.displayIfNeeded()
+    CATransaction.flush()
+    precondition(painted == 1 && box.layer!.sublayers!.last!.bounds.height == CGFloat(width))
+    precondition(box.updates == painted + repaints, "wrong repaints for a \(width) pt side")
+  }
+  window.orderOut(nil)
+}
+
+private final class CountedBox: SceneBoxView {
+  var updates = 0
+  override func updateLayer() {
+    updates += 1
+    super.updateLayer()
+  }
 }

@@ -207,7 +207,13 @@ class SceneBoxView: SceneLayerNode {
   }
 
   private func widthChanges(_ prev: BoxPaint, at scale: CGFloat, in rect: CGRect) -> Bool {
-    guard let p = prev.paint, p.top > 0 else { return false }
+    guard let p = prev.paint else { return false }
+    if prev.radius < 0 {
+      let border = MacBoxBorder(p: p, dark: prev.dark)
+      return border.rasterWidths(in: rect, scale: scale)
+        != border.rasterWidths(in: paintedBounds, scale: prev.scale)
+    }
+    guard p.top > 0 else { return false }
     return uniformWidth(p, prev.dark, scale, in: rect)
       != uniformWidth(p, prev.dark, prev.scale, in: paintedBounds)
   }
@@ -326,9 +332,9 @@ class SceneBoxView: SceneLayerNode {
     if let window {
       let scale = macRasterScale(self, window.backingScaleFactor)
       if let prev = painted, prev.scale != scale {
-        if prev.radius < 0 || widthChanges(prev, at: scale, in: paintedBounds) {
+        if widthChanges(prev, at: scale, in: paintedBounds) {
           needsDisplay = true
-        } else {
+        } else if prev.radius >= 0 {
           painted?.scale = scale
         }
       }

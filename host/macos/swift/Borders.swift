@@ -148,14 +148,20 @@ func macPaintMatches(_ row: ExactScenePaint?, _ p: ExactScenePaint?) -> Bool {
     return min(1 / scale, extent / 2)
   }
 
+  func rasterWidths(in bounds: CGRect, scale: CGFloat) -> SIMD4<Float> {
+    var result = widths
+    for side in 0..<4 where widths[side] > 0 {
+      let extent = side.isMultiple(of: 2) ? bounds.height : bounds.width
+      result[side] = Float(
+        Self.rasterWidth(CGFloat(widths[side]), colors[side], scale, extent))
+    }
+    return result
+  }
+
   func draw(on layer: CALayer, bounds: CGRect, scale: CGFloat, layers borderLayers: inout [CALayer])
   {
     var edges = self
-    for side in 0..<4 where widths[side] > 0 {
-      let extent = side.isMultiple(of: 2) ? bounds.height : bounds.width
-      edges.widths[side] = Float(
-        Self.rasterWidth(CGFloat(widths[side]), colors[side], scale, extent))
-    }
+    edges.widths = rasterWidths(in: bounds, scale: scale)
     edges.drawEdges(on: layer, bounds: bounds, scale: scale, layers: &borderLayers)
   }
 
@@ -287,6 +293,7 @@ func macPaintMatches(_ row: ExactScenePaint?, _ p: ExactScenePaint?) -> Bool {
   private weak var owner: CALayer?
   private var bounds = CGRect.null
   private var scale: CGFloat = 0
+  private(set) var uniformWidth: CGFloat = 0
   private var layers: [CALayer] = []
   private var mask: CAShapeLayer?
 
@@ -324,9 +331,9 @@ func macPaintMatches(_ row: ExactScenePaint?, _ p: ExactScenePaint?) -> Bool {
     guard !maskOnly else { return }
     if border.uniform {
       MacBoxBorder.clear(&layers)
-      let width = MacBoxBorder.rasterWidth(
+      uniformWidth = MacBoxBorder.rasterWidth(
         border.top, border.colors[0], scale, min(bounds.width, bounds.height))
-      if layer.borderWidth != width { layer.borderWidth = width }
+      if layer.borderWidth != uniformWidth { layer.borderWidth = uniformWidth }
       if next == nil {
         if clampRadius {
           let radius = min(border.maxRadius, min(bounds.width, bounds.height) * 0.5)
@@ -365,10 +372,12 @@ extension MacBorderSurface {
       old.clear()
       edgeLayers = nil
     }
+    // AppKit can reset the layer's own width between two calls with the same paint.
+    let drawn = tracksWidth && !bounds.isEmpty ? edgeLayers?.uniformWidth : nil
     MacBoxBorder.paintUniform(
       layer,
       bg: paint.flatMap { macBackground(self, $0, dark: dark, existing: layer.backgroundColor) },
-      radius: radius, width: tracksWidth && !bounds.isEmpty ? layer.borderWidth : width,
+      radius: radius, width: drawn ?? width,
       border: macCGColorMatchesRGBA(layer.borderColor, edge)
         ? layer.borderColor : (edge & 255 != 0 ? packedCGColor(edge) : nil),
       curve: curve)
