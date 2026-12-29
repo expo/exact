@@ -511,6 +511,100 @@ impl Value {
         Self::decode_one(bytes, Self::unbounded)
     }
 
+    /// Decode exactly one reply. Reuse equal parts of the held answer by position.
+    pub fn from_bytes_reusing(bytes: &[u8], held: &Value) -> Result<Value, PlanError> {
+        let mut r = Reader::new(bytes);
+        let change = held.change(&mut r, 0, &mut Pool::default())?;
+        if !r.is_empty() {
+            return Err(PlanError::TrailingBytes(r.remaining()));
+        }
+        Ok(change.unwrap_or_else(|| held.clone()))
+    }
+
+    // Return a replacement only if the input differs, including the sign of zero.
+    #[inline(always)]
+    fn change(
+        &self,
+        r: &mut Reader<'_>,
+        depth: u32,
+        pool: &mut Pool,
+    ) -> Result<Option<Self>, PlanError> {
+        let mut peek = r.clone();
+        let same = match (peek.u8()?, self) {
+            (0, Value::Number(n)) => n.is_finite() && peek.f64()?.to_bits() == n.to_bits(),
+            (1, Value::Bool(b)) => (peek.u8()? != 0) == *b,
+            // The held string already proves the UTF-8 of an exact byte match.
+            (2, v) if v.is_str() => {
+                let n = peek.count()?;
+                Some(peek.bytes(n)?) == v.str_bytes()
+            }
+            (3, Value::Unit) | (4, Value::Option(None)) => true,
+            (5..=7, _) if depth < crate::bytecode::MAX_VALUE_DEPTH => {
+                return self.change_container(r, depth, pool)
+            }
+            _ => false,
+        };
+        if same {
+            *r = peek;
+            return Ok(None);
+        }
+        Self::decode_depth(r, depth, pool, &mut Self::unbounded).map(Some)
+    }
+
+    fn change_container(
+        &self,
+        r: &mut Reader<'_>,
+        depth: u32,
+        pool: &mut Pool,
+    ) -> Result<Option<Self>, PlanError> {
+        match (r.peek(), self) {
+            (Some(6), Value::List(old)) | (Some(7), Value::Record(old)) => {
+                let tag = r.u8()?;
+                let n = r.count()?;
+                let start = pool.stack.len();
+                let prefix = &old[..old.len().min(n)];
+                let mut misses = 0;
+                for (i, v) in prefix.iter().enumerate() {
+                    let next = v.change(r, depth + 1, pool)?;
+                    // Leave the prefix borrowed until an item changes.
+                    if pool.stack.len() == start {
+                        if next.is_none() {
+                            continue;
+                        }
+                        pool.stack.extend_from_slice(&prefix[..i]);
+                    }
+                    misses = if next.is_some() { misses + 1 } else { 0 };
+                    pool.stack.push(next.unwrap_or_else(|| v.clone()));
+                    // Stop comparing list positions after two consecutive misses.
+                    if tag == 6 && misses == 2 {
+                        break;
+                    }
+                }
+                if pool.stack.len() == start {
+                    if n == old.len() {
+                        return Ok(None);
+                    }
+                    pool.stack.extend_from_slice(prefix);
+                }
+                for _ in (pool.stack.len() - start)..n {
+                    let v = Self::decode_depth(r, depth + 1, pool, &mut Self::unbounded)?;
+                    pool.stack.push(v);
+                }
+                let items = Items::from(pool.stack.drain(start..));
+                Ok(Some(if tag == 6 {
+                    Value::List(items)
+                } else {
+                    Value::Record(items)
+                }))
+            }
+            (Some(5), Value::Option(Some(old))) => {
+                r.u8()?;
+                Ok(old.change(r, depth + 1, pool)?.map(Value::some))
+            }
+            _ => Self::decode_depth(r, depth, pool, &mut Self::unbounded).map(Some),
+        }
+    }
+
     /// Decode within the remaining node and UTF-8 byte budgets. Exhaustion
     /// returns `Ok(None)` so a caller can distinguish it from malformed input.
     pub fn from_bytes_bounded(
@@ -555,7 +649,7 @@ impl Value {
         pool: &mut Pool,
         charge: &mut impl FnMut(u64, usize) -> Result<(), E>,
     ) -> Result<Value, E> {
-        if depth > 64 {
+        if depth > crate::bytecode::MAX_VALUE_DEPTH {
             return Err(PlanError::ValueTooDeep.into());
         }
         let value = match r.u8()? {
