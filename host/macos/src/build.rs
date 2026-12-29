@@ -1030,7 +1030,7 @@ fn build_compiled(
     swift_args.extend(path_args([clock_o, archive]));
     let code = code_of(app_dir, &config, &manifest.json, &local_work)?;
     if let Some(code) = code.as_ref().filter(|_| options.release) {
-        swift_args.extend(path_args(code.objects()?));
+        swift_args.extend(path_args(code.objects(true)?));
     }
     let archives = update_archive.into_iter().chain(world_archive);
     swift_args.extend(path_args(archives.chain(uniform_archive)));

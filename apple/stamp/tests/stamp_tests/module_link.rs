@@ -514,6 +514,20 @@ fn push_registration_needs_a_standalone_build() {
 }
 
 #[test]
+fn local_push_registration_needs_a_standalone_build() {
+    let app =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../tool/tests/fixtures/push-registration");
+    for sdk in [SdkTarget::Device, SdkTarget::Simulator] {
+        let plan = classify_template(&app, sdk, &HostPackManifest::default_for(sdk));
+        assert!(!plan.stampable && !plan.module_link, "{sdk:?}");
+        assert!(plan
+            .native_reasons
+            .iter()
+            .any(|r| r.kind == "push_unsupported" && r.detail.contains("notifications.push")));
+    }
+}
+
+#[test]
 fn spotlight_requires_a_standalone_host() {
     let app = Path::new(env!("CARGO_MANIFEST_DIR")).join("../tool/tests/fixtures/spotlight");
     for sdk in [SdkTarget::Device, SdkTarget::Simulator] {

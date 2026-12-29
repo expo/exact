@@ -2,6 +2,8 @@ import UIKit
 
 private func variableSymbol<T>(_: String, _: T, _: UIImage.SymbolConfiguration?) -> UIImage? { nil }
 
+@inline(__always) private func updateBorrowedPicture<T>(_: T) {}
+
 final class SceneImageView: UIImageView {
   #if IMAGE_CONTROL_HIT
     override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
@@ -97,9 +99,11 @@ final class SceneImageView: UIImageView {
   var hasDeferredLazyLoad: Bool { deferredLazySize != nil }
   private var deferredLazySize: CGSize? { didSet { noteWait() } }
   private var waits = false
+  var waitsForPicture: Bool { interest != nil || assetInterest != nil }
   /// Keeps this view in the loader's list while it waits, so that a scroll need not look for it.
   private func noteWait() {
-    let now = interest != nil || assetInterest != nil || deferredLazySize != nil
+    if waits && !waitsForPicture { updateBorrowedPicture(self) }
+    let now = waitsForPicture || deferredLazySize != nil
     guard now != waits else { return }
     waits = now
     if now { loader?.waiting.add(self) } else { loader?.waiting.remove(self) }
@@ -111,7 +115,8 @@ final class SceneImageView: UIImageView {
   var symbolSource: String { source }
   var symbolFace: UIImageView { backdrop?.1 ?? self }
   private var symbolFont: UIFont?
-  private var pixels = CGSize.zero, natural = CGSize.zero
+  private var pixels = CGSize.zero
+  private(set) var natural = CGSize.zero
   var nearbySpec: (url: URL, pixels: CGSize, fit: UInt32, scale: CGFloat)? {
     guard kind == 0, !lazyLoading, pixels != .zero, let url = URL(string: source),
       url.scheme == "https" || url.scheme == "http", url.host != nil
@@ -346,6 +351,7 @@ final class SceneImageView: UIImageView {
     #endif
     if kind != 2 { requestIfSized(false, in: bounds.size) }
     updateMode()
+    updateBorrowedPicture(self)
   }
   func refreshStandIn() {
     updateMode()
