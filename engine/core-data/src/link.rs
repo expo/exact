@@ -57,25 +57,29 @@ pub const fn selected_link<const P: bool, const F: usize, const OWNERS: usize>(
     }
 }
 
+struct Resources {
+    rows: Vec<Resource>,
+    viewport: Option<Box<Samples<viewport::Sample, viewport::Project>>>,
+    terminal_surface: Option<Box<Samples<terminal_surface::Sample, terminal_surface::Project>>>,
+    host_facts: Option<Box<Samples<host_facts::HostFacts, host_facts::Project>>>,
+    polls: Option<Box<polls::Samples>>,
+    #[cfg(exact_live_reads)]
+    feeds: feeds::Feeds,
+    fetch_by_source: FastMap<u32, usize>,
+}
+
+// Only these three choices affect reads. Share their constructor across
+// the book variants that differ in writes, failure handlers or ownership.
 #[inline(never)]
-fn lower<
-    const SENDS: bool,
-    const CALLS: bool,
-    const MEMBERS: bool,
-    const PAGINATED: bool,
-    const F: usize,
-    const W: usize,
-    const OWNERS: usize,
->(
+fn resources<const CALLS: bool, const MEMBERS: bool, const PAGINATED: bool>(
     plan: &Plan,
     lower: Lower,
     fetch: Option<FetchLink>,
-    failure_readers: Vec<usize>,
     dependent_joins: &[usize],
     viewport: Option<(viewport::Project, viewport::Sample)>,
     terminal_surface: Option<terminal_surface::Project>,
     host_facts: Option<host_facts::Project>,
-) -> Result<Box<dyn Book>, String> {
+) -> Result<Resources, String> {
     if !PAGINATED && !plan.resource_pages.is_empty() {
         return Err("link paginated resources".into());
     }
@@ -288,7 +292,6 @@ fn lower<
                 .transpose()?,
         });
     }
-    let sends = if SENDS { &plan.mutations[..] } else { &[] };
     #[cfg(exact_live_reads)]
     let mut feeds = feeds::Feeds::default();
     #[cfg(exact_live_reads)]
@@ -298,6 +301,47 @@ fn lower<
             feeds.register(index);
         }
     }
+    Ok(Resources {
+        rows: resources,
+        viewport: samples,
+        terminal_surface: term_samples,
+        host_facts: host_samples,
+        polls: poll_samples,
+        #[cfg(exact_live_reads)]
+        feeds,
+        fetch_by_source,
+    })
+}
+
+#[inline(never)]
+fn lower<
+    const SENDS: bool,
+    const CALLS: bool,
+    const MEMBERS: bool,
+    const PAGINATED: bool,
+    const F: usize,
+    const W: usize,
+    const OWNERS: usize,
+>(
+    plan: &Plan,
+    lower: Lower,
+    fetch: Option<FetchLink>,
+    failure_readers: Vec<usize>,
+    dependent_joins: &[usize],
+    viewport: Option<(viewport::Project, viewport::Sample)>,
+    terminal_surface: Option<terminal_surface::Project>,
+    host_facts: Option<host_facts::Project>,
+) -> Result<Box<dyn Book>, String> {
+    let reads = resources::<CALLS, MEMBERS, PAGINATED>(
+        plan,
+        lower,
+        fetch,
+        dependent_joins,
+        viewport,
+        terminal_surface,
+        host_facts,
+    )?;
+    let sends = if SENDS { &plan.mutations[..] } else { &[] };
     Ok(Box::new(Data::<
         SENDS,
         CALLS,
@@ -308,15 +352,15 @@ fn lower<
         OWNERS,
     > {
         observers: book::Observers::new(sends.iter().filter(|m| plan.slot(m.slot).owner.is_some())),
-        viewport: samples,
-        terminal_surface: term_samples,
-        host_facts: host_samples,
-        polls: poll_samples,
+        viewport: reads.viewport,
+        terminal_surface: reads.terminal_surface,
+        host_facts: reads.host_facts,
+        polls: reads.polls,
         #[cfg(exact_live_reads)]
-        feeds,
+        feeds: reads.feeds,
         #[cfg(exact_timeouts)]
         limits: Default::default(),
-        resources,
+        resources: reads.rows,
         local_slots: plan.slots.len(),
         failure_readers,
         mutation_by_slot: sends.iter().enumerate().map(|(i, m)| (m.slot, i)).collect(),
@@ -333,7 +377,7 @@ fn lower<
             Default::default()
         },
         refresh_writers: vec![0; plan.resources.len()],
-        fetch_by_source,
+        fetch_by_source: reads.fetch_by_source,
         fetch_link: fetch,
         ..Data::default()
     }))
