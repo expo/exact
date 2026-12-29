@@ -473,7 +473,7 @@ row flex-direction=direction gap=space:
 
 Set `direction` to `"row"` or `"column"` and `space` to a gap in points, such as `8` or `12`. The two plain buttons keep separate actions. Disabling Previous leaves the background in place. Giving each button `buttonStyle="glass"` would draw another surface under each label.
 
-Use `glassGroup=12` on the outer row only if you want nearby surfaces to blend as they approach each other. The number sets the system’s merge spacing in points. It does not select a pair by name. Other hosts and earlier system versions do not provide this native glass effect.
+On a container, `glassGroup=12` asks the system to blend nearby glass surfaces with a spacing of 12 points. It cannot select a pair by name. A native glass button can stay separate even within that spacing. On iOS 26.5, More stayed separate at both gaps when we added `glassGroup=12` to the outer row. Other hosts and earlier system versions do not provide this native glass effect.
 
 ## Publish a value to a web stylesheet
 
