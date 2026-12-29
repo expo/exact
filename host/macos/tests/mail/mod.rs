@@ -142,23 +142,23 @@ fn list_navigation_on_main() {
 #[test]
 #[ignore = "exercises AppKit list windows and sibling wakeups on the worker"]
 fn list_windows_on_appkit() {
-    exercise_list_fixture(
-        true,
+    exercise_windows(true);
+}
+
+fn exercise_windows(worker: bool) {
+    let home = exercise_list_fixture(
+        worker,
         "Windows",
         include_str!("windows.contract"),
         include_str!("WindowsWindow.swift"),
     );
+    run_window(&home, "ListWindows", ["--exact-background", "--restored"]);
 }
 
 #[test]
 #[ignore = "checks list windows with the worker disabled"]
 fn list_windows_on_main() {
-    exercise_list_fixture(
-        false,
-        "Windows",
-        include_str!("windows.contract"),
-        include_str!("WindowsWindow.swift"),
-    );
+    exercise_windows(false);
 }
 
 #[test]
@@ -1341,5 +1341,33 @@ fn motion_results() {
         "MotionResults",
         include_str!("motion-results.contract"),
         include_str!("MotionResultsWindow.swift"),
+    );
+}
+
+#[test]
+#[ignore = "holds a retired AppKit worker through a second window's restart"]
+fn restart_worker_window() {
+    exercise_list_fixture(
+        true,
+        "WorkerRestart",
+        r#"routes nav:
+  home "/"
+  login "/login"
+component App:
+  action another:
+    openWindow(path("home"), reuse=false)
+  action signOut:
+    restartSession(path("login"))
+  view:
+    column:
+      button "Another" press=another testId="another"
+      button "Sign out" commandfor="confirm" command="show-modal" testId="ask"
+      dialog id="confirm" role="dialog" aria-label="Sign out?":
+        button "Confirm" press=signOut testId="logout"
+      list virtualized=true height=120 estimated-item-height=40:
+        for n in range(20) key=n:
+          text n.toString()
+"#,
+        include_str!("RestartWindow.swift"),
     );
 }

@@ -8,8 +8,11 @@ function checkOrigin(url) {
     throw new TypeError('Grant net.fetch for ' + url.origin);
   }
 }
-
-export async function fetch(url, {method = 'GET', headers, exactBodyFrom, body, exactBodyTo} = {}) {
+/*rust*/
+// Only a page with Rust sources gets the text between these marks. `web-rust.mjs` gives its own `send`.
+export { checkOrigin };
+/*rust*/
+export async function fetch(url, {method = 'GET', headers, exactBodyFrom, body, exactBodyTo} = {}/*rust*/, send/*rust*/) {
   const target = new URL(url, location.href);
   checkOrigin(target);
   method = method.toUpperCase();
@@ -38,7 +41,7 @@ export async function fetch(url, {method = 'GET', headers, exactBodyFrom, body, 
   if (stop < start || stop > blob.size) {
     throw new RangeError(`exactBodyFrom: ${path} has ${blob.size} bytes, not the bytes from ${start} to ${stop}`);
   }
-  const response = await globalThis.fetch(target, {
+  const response = await /*rust*/(send ?? /*rust*/globalThis.fetch/*rust*/)/*rust*/(target, {
     method, headers: fields, body: blob.slice(start, stop), credentials: 'omit',
     /*login*/signal: __exactLogin.signal,/*login*/
   });

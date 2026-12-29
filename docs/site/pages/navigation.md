@@ -444,11 +444,30 @@ So the example has a native tab bar on iOS and a drawn row on the Mac. Without t
 - `toolbarPlacement="sidebar-adaptable"` on the `tablist` asks for a sidebar. On iOS 18 and later a person can turn the tab bar of a wide iPad window into one and back. iPadOS picks the one that shows first. The selected tab and the screens in it stay, also if other tabs come, go or change their names. A narrow window and an iPhone keep the ordinary bar.
 - On iPadOS 18 and later, use `row role="tablist" id="workspace" toolbarPlacement="sidebar-adaptable customizable"` for the first native tab bar outside the keyed screens. Each visible tab needs an icon and a name, either visible text or an `aria-label`. Keep the row’s literal `id` and each tab’s distinct literal `id` stable across updates. For example, give Library `id="library" toolbarPlacement="fixed"` to keep it in place and Stats `id="stats" toolbarPlacement="optional"` to start it in the sidebar. UIKit remembers where people put Stats even if you translate its label. Reset restores the current defaults. One `rel="search"` tab can omit its ID and uses the system placement.
 - A long press or a secondary click on a tab opens the menu that its [`contextPopover`](interactions.md#open-a-menu-from-a-tab) names, and a tab with `dropAccept` [takes what is dragged](interactions.md#drop-on-a-tab), in the bar and in the sidebar.
+- On iOS 18 and later, a tab of the native bar can leave the bar while the window has a compact width. For example, give Library `id="library"` and History `id="history" toolbarPlacement="compact-in(library)"`. At a compact width, the bar leaves History out and highlights Library while History is selected. Put a link to History on a Library page, so people can still reach it. While Library itself is hidden, History shows in the bar.
+- For `compact-in`, both tabs need unique literal `id`s in the same horizontal `tablist`, and the named tab takes no `toolbarPlacement` of its own. The web, Android, macOS, Linux and Windows refuse it, and every host refuses a value chosen by a condition. In a shared app, write the History button twice: with the placement under `if page.platform == "ios":`, and without the placement and the `id` under `else:`, with `page` from [`exactPage()`](../../@main/modules/BUILTINS.md).
 - To hide a tab, set `display="none"` on it. An `if` around it changes which tabs exist.
 
-On macOS the same word moves a tab bar whose tabs each have a symbol or bundled PNG out of the page and into the sidebar of the window, with their images, badges and order. The page gets the rest of the width. The arrow keys choose a tab. The button in the toolbar, **View > Show Sidebar** and Control-Command-S hide the sidebar and show it again. The main window and each [named window](windows.md#three-ways-to-open-one) remember the width of their sidebar and whether it was hidden. A page that hides the `tablist` hides the sidebar with it, and the button too.
+On macOS, `toolbarPlacement="sidebar-adaptable"` moves a tab bar whose tabs each have a symbol or bundled PNG out of the page and into the sidebar of the window, with their images, badges and order. The page gets the rest of the width. The arrow keys choose a tab. The button in the toolbar, **View > Show Sidebar** and Control-Command-S hide the sidebar and show it again. The main window and each [named window](windows.md#three-ways-to-open-one) remember the width of their sidebar and whether it was hidden. A page that hides the `tablist` hides the sidebar with it, and the button too.
 
 On a Mac, if any tab has an `https://` photo, the whole bar stays in the page.
+
+On iOS 18 and later, the sidebar of a wide iPad window can also list links below the tabs, such as favorites. After the `tablist` with `toolbarPlacement="sidebar-adaptable"`, add one `column toolbarPlacement="sidebar"` in the same parent. Name each section with `aria-label`:
+
+```text
+column toolbarPlacement="sidebar":
+  section id="favorites" aria-label="Favorites" toolbarPlacement="sidebar-collapsed":
+    for d in decks key=d.id:
+      link d.name href=path("deck", d.id)
+    button "New Deck" press=newDeck
+```
+
+- Put each `link` and `button` directly in the section. A `link` becomes a row, and a `button` becomes an action of the section.
+- `sidebar-collapsed` starts the section closed on iOS 26.1 and later.
+- These rows appear only in the sidebar. Repeat important links in a page for an iPhone and for windows that show the tab bar.
+- The web, Android, macOS, Linux and Windows refuse `sidebar` and `sidebar-collapsed`. In a shared app, write the column under `if page.platform == "ios":`, with `page` from [`exactPage()`](../../@main/modules/BUILTINS.md), and show ordinary links in the page on the other hosts.
+
+The `tablist` itself can keep `sidebar-adaptable` on both iOS and macOS.
 
 The web, Android, Linux and Windows refuse the word, so an app for them too writes `toolbarPlacement=(page.platform == "ios" || page.platform == "macos" ? "sidebar-adaptable" : "")`, with `page` from `exactPage()`. For a Mac that keeps the row in the page, leave `"macos"` out.
 
@@ -532,6 +551,8 @@ component Article:
 - The component in `empty` can ask `paneHidden(nav, "library")` and call `showPane`. It reads `nav` but cannot assign it.
 - On iOS, run `exact dev ios` with a CLI built from an Exact checkout, which [links the whole app](platforms/ios.md#link-the-whole-app-from-a-checkout), or build [a standalone `core` app](platforms/ios.md#build-the-app). The `exact dev ios` of an installed toolchain and stamped `exact build ios` builds refuse the three calls. Every iOS build refuses them in an app that draws a canvas or declares `surfaces` or `worlds`.
 - Android, Linux, Windows and the web refuse the three calls (`route-split-target`).
+
+A covered or hidden page keeps its timers and requests running. To pause one of them, use [`visitVisible()`](contract.md#pause-while-a-page-is-covered).
 
 ## Sheets
 
@@ -765,7 +786,7 @@ test "a wide window shows the list, then the message beside it":
 | `lower-header-no-bar` | The `header` has two headings, or content and no heading, so there is no bar. |
 | `lower-route-bar` | The compiler cannot confirm that a `header` with `requires="navigation-bar"`, or with a button that has a role, becomes the bar, or `navigationBar` is on an element that is not a route, such as the navigation root. |
 | `lower-back-twice` | A pushed screen draws its own Back button and gets the bar's too. |
-| `lower-screen-by-state` | Screens are switched with `if`. Use routes, so Back and links work. |
+| `lower-screen-by-state` | Screens are switched with `if`. Use routes, so Back and links work. A panel with `flex-shrink=0` beside the page can switch its content. |
 | `lower-route-place` | A pane is not directly inside the navigation root, or a tab has no matching `aria-controls`. |
 | `lower-route-scroll` | `navigationScroll` names no scroller in the route. |
 | `route-split-leaf` | A `split` route has no screen under it to show. |

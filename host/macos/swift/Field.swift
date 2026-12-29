@@ -309,6 +309,16 @@ extension MacInsetCell {
 final class SceneTextField: NSTextField, NSTextFieldDelegate, MacBorderSurface, MacSingleLine {
   var edgeLayers: MacBorderLayers?
 
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    edgeLayers?.layout(self)
+  }
+
+  override func viewDidChangeBackingProperties() {
+    super.viewDidChangeBackingProperties()
+    edgeLayers?.layout(self)
+  }
+
   // AppKit can resize the clip and reset its scroll origin before layout.
   override func setFrameSize(_ size: NSSize) {
     let narrowed = !isBezeled && !isBordered && size.width < frame.width
@@ -488,7 +498,7 @@ extension MacSingleLine {
     selectionWatch.reset()
     writingValue = true
     if let editor = activeEditor {
-      let (selection, old) = (editor.selectedRange(), editor.string)
+      let (selection, old) = (editor.selectedRange(), NSString(string: editor.string))
       editor.string = value
       editor.restoreSelection(selection, in: old)
     } else {
@@ -789,7 +799,7 @@ class SceneTextAreaView: NSTextView {
   func applyControlledValue(_ value: String) {
     guard acceptValue(value, isComposing: hasMarkedText()) else { return }
     if macSameUTF8(editSource, value) { return syncPlaceholderVisibility() }
-    let (prev, old) = (selectedRange(), string)
+    let (prev, old) = (selectedRange(), NSString(string: string))
     // A reused editor can now represent a different note. A normal edit echo returned above.
     breakUndoCoalescing()
     editorUndo.removeAllActions()
@@ -855,10 +865,11 @@ extension NSTextView {
     setSelectedRange(range)
   }
 
+  /// Snapshot the old value before editing. AppKit can return a string backed by live storage.
   /// An edge keeps its distance from the end if the text after it stayed, and otherwise from the
   /// start. A caret at the end thus follows the text the app added.
-  func restoreSelection(_ range: NSRange, in old: String) {
-    let (old, new) = (old as NSString, string as NSString)
+  func restoreSelection(_ range: NSRange, in old: NSString) {
+    let new = string as NSString
     func place(_ offset: Int) -> Int {
       let end = new.length - (old.length - offset)
       let stayed = end >= 0 && old.substring(from: offset) == new.substring(from: end)
@@ -884,6 +895,16 @@ private func creditEditorPadding(_: some NSTextView, _: NSEdgeInsets, _: inout N
 
 final class SceneTextAreaScroll: NSScrollView, MacBorderSurface {
   var edgeLayers: MacBorderLayers?
+
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    edgeLayers?.layout(self)
+  }
+
+  override func viewDidChangeBackingProperties() {
+    super.viewDidChangeBackingProperties()
+    edgeLayers?.layout(self)
+  }
   // Mounted scroll views always have a document. AppKit can still ask
   // about layout and accessibility while the empty shell is parked.
   var textArea: MacAreaView { documentView as! MacAreaView }
@@ -1021,6 +1042,16 @@ final class SceneSecureTextField: NSSecureTextField, NSTextFieldDelegate, MacBor
   MacSingleLine
 {
   var edgeLayers: MacBorderLayers?
+
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    edgeLayers?.layout(self)
+  }
+
+  override func viewDidChangeBackingProperties() {
+    super.viewDidChangeBackingProperties()
+    edgeLayers?.layout(self)
+  }
 
   override func layout() {
     super.layout()

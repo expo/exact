@@ -701,7 +701,7 @@ pub(super) fn emit_owner_hooks(out: &mut String, hooks: &super::SwiftHooks) {
         ] else "@inline(__always) func bindLinkDestination(_ host: SessionView, _ view: UIView) {}\n";
         hooks.hrefs && hooks.spring_links => [include_str!("../../../swift/SpringLinks.swift")]
             else "@inline(__always) func bindSpringLink(_ host: SessionView, _ view: UIView, _ node: ExactSceneNode?) {}\n";
-        arranged || detail => [include_str!("../../../panes/ContentPane.swift")];
+        arranged || detail || hooks.sidebar_content => [include_str!("../../../panes/ContentPane.swift")];
         arranged || route_bar => [include_str!("../../../panes/ArrangementBar.swift")];
         actions && !hooks.test_identifiers => ["typealias IdentifiedNavigationBar = UINavigationBar\n"];
         actions => [include_str!("../../../accessibility/NavigationActions.swift")];
@@ -1009,6 +1009,7 @@ impl super::SwiftHooks {
     ) {
         self.select_chrome_badges(chrome, sources);
         self.header_default = chrome && (reloadable || selection::header_default(plan));
+        self.bar_groups = chrome && (reloadable || exact_core_plan::bar_groups(plan, false));
         self.bar_placement = chrome && (reloadable || exact_core_plan::bar_placement(plan));
         self.bar_axis = chrome && (reloadable || exact_core_plan::bar_axis(plan));
         self.bar_priority = chrome && (reloadable || exact_core_plan::visibility_priority(plan));

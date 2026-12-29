@@ -8,8 +8,10 @@ test('signing out fences pending file reads and upload responses', async () => {
     const source = name => readFileSync('js/ts-build/src/web-' + name + '.mjs', 'utf8');
     const modules = {
       '/__exact_storage.mjs': source('storage').replace('__EXACT_DATABASE_NAME__', '"test"'),
-      '/http.mjs': source('http').replace('__EXACT_UPLOAD_GRANTS__',
+      '/__exact_http.mjs': source('http').replace('__EXACT_UPLOAD_GRANTS__',
         JSON.stringify({origins: ['self'], prefixes: ['app:/data']})),
+      '/rust.mjs': source('rust').replace('__EXACT_RUST_SOURCES__', '{"read": [[], 0]}')
+        .replace('__EXACT_RUST_INTEGRITY__', '""').replace('__EXACT_RUST_WORKER__', '""'),
     };
     await page.route('https://app.test/**', route => {
       const body = modules[new URL(route.request().url()).pathname];
@@ -18,7 +20,7 @@ test('signing out fences pending file reads and upload responses', async () => {
     await page.goto('https://app.test/');
     const results = await page.evaluate(async () => {
       const {fs} = (await import('/__exact_storage.mjs'))['import.meta.storage'];
-      const {fetch: upload} = await import('/http.mjs');
+      const {fetch: upload} = await import('/__exact_http.mjs');
       const path = 'app:/data/clip';
       const options = {method: 'PUT', exactBodyFrom: path};
       const outcome = promise => promise.then(() => 'resolved', error => String(error));
@@ -63,5 +65,19 @@ test('signing out fences pending file reads and upload responses', async () => {
       first: 'TypeError: Grant net.fetch for https://other.test',
       redirected: 'TypeError: Grant net.fetch for https://other.test', sends: 1,
     });
+
+    const rust = await page.evaluate(async () => {
+      const login = new AbortController();
+      globalThis.__exactLogin = {signal: login.signal};
+      let loads = 0;
+      globalThis.fetch = async () => {
+        loads++;
+        return {ok: true, async arrayBuffer() { login.abort('signed out'); }};
+      };
+      const {run} = await import('/rust.mjs');
+      const read = () => run('read', []).catch(String);
+      return [...await Promise.all([read(), read()]), await read(), loads];
+    });
+    expect(rust).toEqual(['signed out', 'signed out', 'signed out', 1]);
   });
 });

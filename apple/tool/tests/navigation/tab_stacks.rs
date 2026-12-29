@@ -589,19 +589,31 @@ fn a_docked_keyboard_covers_the_tab_bar_and_shortens_its_pages() {
         ),
         (
             "forgets-hidden-tabs",
-            "for slot in slotControllers where slot !== container && slot !== split {",
-            "for slot in slotControllers where slot === container {",
+            "for slot in slotControllers where slot !== adoptedNav?.parent {",
+            "for slot in slotControllers where slot === adoptedNav?.parent {",
             "beside a page a hidden tab gives up",
         ),
         (
             "forgets-tabs-beside-columns",
-            "for slot in slotControllers where slot !== container && slot !== split {",
-            "for slot in slotControllers\n        where slot !== container && session.splitColumnCount(outletNode) < 2 {",
+            "for slot in slotControllers where slot !== adoptedNav?.parent {",
+            "for slot in slotControllers\n        where slot !== adoptedNav?.parent && session.splitColumnCount(outletNode) < 2 {",
             "beside columns a hidden tab gives up",
         ),
         (
+            "uses-launch-size",
+            "for slot in slotControllers where slot !== adoptedNav?.parent {",
+            "for slot in slotControllers {",
+            "the incoming stack measures",
+        ),
+        (
+            "skips-outgoing-page",
+            "for slot in slotControllers where slot !== adoptedNav?.parent {",
+            "for slot in slotControllers where slot !== container && slot !== adoptedNav?.parent {",
+            "before selection the old page ends at",
+        ),
+        (
             "widens-column",
-            "for slot in slotControllers where slot !== container && slot !== split {",
+            "for slot in slotControllers where slot !== adoptedNav?.parent {",
             "for slot in slotControllers where slot !== container {",
             "before its tab is selected a column is as wide as",
         ),
@@ -697,6 +709,9 @@ const SIDEBAR_PROBE_SWIFT: &str = concat!(
     include_str!("../../../tabs/InertTabs.swift"),
     include_str!("../../../tabs/TabPages.swift"),
     include_str!("../../../tabs/SidebarSections.swift"),
+    include_str!("../../../tabs/SidebarDelegate.swift"),
+    include_str!("../../../tabs/SidebarVisibility.swift"),
+    include_str!("../../../tabs/SidebarContent.swift"),
     include_str!("SidebarProbe.swift"),
 );
 
@@ -768,6 +783,24 @@ fn check_seeded(probe: &str, word: &str, seeds: &[(&str, &str, &str, &str)]) {
 #[test]
 fn sidebar_tabs_keep_their_stacks_when_other_tabs_change() {
     let seeds = [
+        (
+            "painted-box",
+            "node = UInt32(exactly: scene.parent(current))",
+            "node = UInt32(exactly: scene.parent(current))\n    if let node, host.views[node] != nil { break }",
+            "mounted through painted box",
+        ),
+        (
+            "hidden-controller",
+            "view.window != nil, !view.isHidden",
+            "view.window != nil",
+            "hidden controller accepts sidebar input",
+        ),
+        (
+            "sidebar-visibility",
+            "func tabBarController(\n    _ tabs: UITabBarController, sidebarVisibilityWillChange",
+            "func ignored(\n    _ tabs: UITabBarController, sidebarVisibilityWillChange",
+            "closed sidebar kept the toolbar",
+        ),
         (
             "wrapper",
             "return child\n}",
