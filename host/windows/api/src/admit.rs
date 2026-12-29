@@ -748,7 +748,9 @@ impl Report<'_> {
                 continue;
             }
             if binding.kind == BindingKind::Style && binding.id == StyleId::Fit as u16 {
-                if !exact_core_plan::shrinks_one_line(self.plan, id, &binding, leaf) {
+                let mut cache = Default::default();
+                let mounts: Mounts = Mounts::new(self.plan, &mut cache);
+                if !exact_core_plan::shrinks_one_line(&mounts, id, &binding, leaf) {
                     self.refuse(FIT.into(), Some(site));
                 }
                 continue;
