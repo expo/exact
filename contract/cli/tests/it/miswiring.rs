@@ -291,6 +291,72 @@ fn navigation_keys_that_meet_or_that_the_compiler_cannot_read_are_not_named() {
     }
 }
 
+/// An `outlet` keys its screens by their visits, so its root is keyed by the visit on top whatever
+/// key the author gives it. That key is checked all the same.
+#[test]
+fn an_outlets_root_is_keyed_by_the_visit_on_top() {
+    let app = |key: &str| {
+        format!("routes nav\n  rooms \"/\" Rooms\n    far \"/far\" Far\ncomponent App\n  view\n    main navigationKey={key}\n      outlet\ncomponent Rooms\n  view\n    text \"Rooms\"\ncomponent Far\n  view\n    text \"Far\"\n")
+    };
+    // The plans differ only in whether the author wrote the key.
+    let plan = |key: &str| {
+        format!("{:?}", contract::compile(&app(key)).unwrap())
+            .replace("written: true", "written: false")
+    };
+    let by_visit = plan("`${top(nav).id}`");
+    for key in [
+        "top(nav).url",
+        "`${top(nav).url}-${top(nav).name}`",
+        "\"rooms\"",
+    ] {
+        assert_eq!(warned(&app(key)), [], "{key}");
+        assert_eq!(plan(key), by_visit, "{key}");
+    }
+    for (key, message) in [
+        ("nope(3)", "`nope`"),
+        ("true", "takes a string; this expression is `bool`"),
+        ("[\"a\"]", "takes a string; this expression is `string[]`"),
+    ] {
+        let refused = contract::compile(&app(key))
+            .map(|_| ())
+            .expect_err(key)
+            .to_string();
+        assert!(refused.contains(message), "{key}: {refused}");
+    }
+}
+
+/// A screen's own key matches no root that names a visit, so an `outlet` keys that screen by its
+/// visit too, unless every screen has a key and the root names them.
+#[test]
+fn an_outlet_keys_a_page_by_its_visit_unless_every_page_has_a_key() {
+    let app = |root: &str, home: &str, far: &str| {
+        format!("routes nav\n  home \"/\" Home\n    far \"/far\" Far\ncomponent App\n  view\n    main{root}\n      outlet\ncomponent Home\n  view\n    column{home}\n      text \"Home\"\ncomponent Far\n  view\n    column{far}\n      text \"Far\"\n")
+    };
+    let plan = |root: &str, home: &str, far: &str| {
+        format!("{:?}", contract::compile(&app(root, home, far)).unwrap())
+            .replace("written: true", "written: false")
+    };
+    let (id, url) = (
+        " navigationKey=`${top(nav).id}`",
+        " navigationKey=top(nav).url",
+    );
+    let (home, far) = (" navigationKey=\"/\"", " navigationKey=\"/far\"");
+    let by_visit = plan(id, "", "");
+    for (root, home, far) in [
+        (url, home, ""),
+        (url, "", far),
+        (id, home, far),
+        (home, home, ""),
+    ] {
+        assert_eq!(warned(&app(root, home, far)), [], "{root}{home}{far}");
+        assert_eq!(plan(root, home, far), by_visit, "{root}{home}{far}");
+    }
+    assert_ne!(plan(url, home, far), by_visit);
+    let refused = contract::compile(&app(url, " navigationKey=true", ""));
+    let refused = refused.map(|_| ()).unwrap_err().to_string();
+    assert!(refused.contains("this expression is `bool`"), "{refused}");
+}
+
 const SPLIT: &str = "lower-navigation-split";
 
 #[test]
