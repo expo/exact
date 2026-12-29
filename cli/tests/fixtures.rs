@@ -283,13 +283,13 @@ fn check_entry(entry: &Entry, emitted: &mut BTreeSet<(String, String)>) -> Vec<S
     // from the attribute edit in the check.finding fixture.
     let extra = (name == "check.finding").then(|| [
         run("exact migrate --write", &[]),
-        run("exact swift macos --out host", &[("app.contract", b"component App:\n  view:\n    text \"Hi\"\n")]),
         run("exact module inspect ios", &[
             ("app.json", br#"{"app":{"id":"com.example.probe","name":"Probe"},"packages":["local/probe"],"grants":["notifications.push"]}"#),
             ("app.contract", b"use probe-view from \"local/probe\"\ncomponent App:\n  view:\n    probe-view(width=350, height=140)\n"),
             ("modules/probe/module.contract", b"module:\n  requires notifications.push\n  view probe-view:\n    prop title: string = \"APNs\"\n"),
             ("modules/probe/ios/Probe.swift", b""),
         ]),
+        run("exact swift macos --out host", &[("app.contract", b"component App:\n  view:\n    text \"Hi\"\n")]),
     ]);
     // These verbs start a session, which is a process of the built binary.
     if name == "check.finding" {

@@ -161,18 +161,14 @@ pub(super) fn admit(
                 .map_err(|why| Failure::finding(why, &fix))?;
         }
         if own.config.queries.is_none() && origin.as_ref().is_none_or(|o| o.account_sources) {
-            let admit = if own.embedded && origin.is_none() {
-                // The host session answers the calls if the app supplies no code.
-                app_bytecode::supplied
-            } else {
-                app_bytecode::resolve
-            };
-            app_bytecode = admit(
+            let host_answers = own.embedded && origin.is_none();
+            app_bytecode = app_bytecode::resolve_for_host(
                 app_dir,
                 &compiled.0,
                 &compiled.1,
                 development,
                 resident.is_some(),
+                host_answers,
             )
             .map_err(|why| Failure::finding(why, &fix))?;
         }
