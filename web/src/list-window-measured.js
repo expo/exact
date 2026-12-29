@@ -191,7 +191,7 @@ function measuredWindowExtent(state,observer,/*direct-width{*//*}else{*/widthTar
     return i;
   };
   state.revise=(next,key,d,actual)=>{
-    /*shares{*/if(state.share)state.nextPitch=windowWidth(node)||state.nextPitch;/*}else{*//*}shares*//*resize-pitch{*/if(state.nextPitch&&pitch!==state.nextPitch){pitch=state.pitch=state.nextPitch;invalid=true;}/*}else{*//*}resize-pitch*//*row-content{*/
+    /*resize-pitch{*/if(state.nextPitch&&pitch!==state.nextPitch){pitch=state.pitch=state.nextPitch;invalid=true;}/*}else{*//*}resize-pitch*//*row-content{*/
     const rendered=rows!==next;/*}else{*//*}row-content*//*window-kept{*/
     let reuse;
     if(rows!==next&&visit!==routeTop()[0]){
@@ -218,7 +218,7 @@ function measuredWindowExtent(state,observer,/*direct-width{*//*}else{*/widthTar
     if(anchor&&(anchor.k!==key||anchor.y!==y||!state.keys.has(key)))anchor=undefined;
     let changed=invalid;
     if(invalid){
-      if(actual>=0&&y>0&&state.keys.has(key))anchor??={k:key,d,y};
+      if(/*exact{*/!state.exact&&/*}else{*//*}exact*/actual>=0&&y>0&&state.keys.has(key))anchor??={k:key,d,y};
       invalid=false;
       tree.clear();/*fresh{*/fresh.clear();/*}else{*//*}fresh*//*across{*/
       heights.gap=state.gap;/*}else{*//*}across*//*window-kept{*/
@@ -309,7 +309,7 @@ function measuredWindowExtent(state,observer,/*direct-width{*//*}else{*/widthTar
     const extent=size(state.keys.get(anchor.k),h);/*}else{*//*}sized*/
     // Delivery can place slots before the rail can accommodate the restored offset.
     const depth=placing?Math.min(anchor.d,d):anchor.d;
-    if(/*exact{*/state.exact&&!placing||/*}else{*//*}exact*/h!==undefined&&!placing)anchor=undefined;
+    if(h!==undefined&&!placing)anchor=undefined;
     return offset+Math.min(depth,Math.max(0,/*sized{*/extent/*}else{*/(h??pitch)/*}sized*/-1))-d;
   };
   state.move=offset=>{

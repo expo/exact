@@ -30,7 +30,7 @@ function windowRows(node,row){
       }
       queue();
     };
-    state={rail,node,port,pitch,/*widgets{*/widget:row.windowWidget,/*}else{*//*}widgets*//*sections{*/sectionInset:row.sectionInset||0,/*section-gaps{*/sectionGap:row.sectionGap,sectionBare:row.sectionBare,/*section-headers{*/sectionHeader:row.sectionHeader,/*}else{*//*}section-headers*//*}else{*//*}section-gaps*//*}else{*//*}sections*/slots:/*staged{*/node._bakedSlots||/*}else{*//*}staged*/new Map(),keys:new Map(),first:0,end:0,offset:0,lead:1,queue,/*either-items{*/patchItems:row.windowPatch,/*}else{*//*}either-items*//*either-images{*/fetches:row.windowImages,/*}else{*//*}either-images*//*either-rows{*/imageRows:row.windowImageRows,/*}else{*//*}either-rows*//*exact{*/exact:row.windowShare||row.windowSnap!==undefined,share:row.windowShare,/*}else{*//*}exact*//*snaps{*/snap:row.windowSnap,marks:row.windowSnap!==undefined&&document.createElement('div'),/*}else{*//*}snaps*//*recycle{*//*either-recycle{*/recycle:row.windowRecycle,/*}else{*//*}either-recycle*/pool:[],/*}else{*//*}recycle*//*padded{*/padded:row.windowPadded,/*}else{*//*}padded*/
+    state={rail,node,port,pitch,/*widgets{*/widget:row.windowWidget,/*}else{*//*}widgets*//*sections{*/sectionInset:row.sectionInset||0,/*section-gaps{*/sectionGap:row.sectionGap,sectionBare:row.sectionBare,/*section-headers{*/sectionHeader:row.sectionHeader,/*}else{*//*}section-headers*//*}else{*//*}section-gaps*//*}else{*//*}sections*/slots:/*staged{*/node._bakedSlots||/*}else{*//*}staged*/new Map(),keys:new Map(),first:0,end:0,offset:0,lead:1,queue,/*either-items{*/patchItems:row.windowPatch,/*}else{*//*}either-items*//*either-images{*/fetches:row.windowImages,/*}else{*//*}either-images*//*either-rows{*/imageRows:row.windowImageRows,/*}else{*//*}either-rows*//*exact{*/exact:row.windowShare||row.windowSnap!==undefined,share:row.windowShare,leant:0,lean:/snap-align:(?:\w+ )?center;/.test(row.windowSnap)?.5:/snap-align:(?:\w+ )?end;/.test(row.windowSnap)?1:0,/*}else{*//*}exact*//*snaps{*/snap:row.windowSnap,marks:row.windowSnap!==undefined&&document.createElement('div'),/*}else{*//*}snaps*//*recycle{*//*either-recycle{*/recycle:row.windowRecycle,/*}else{*//*}either-recycle*/pool:[],/*}else{*//*}recycle*//*padded{*/padded:row.windowPadded,/*}else{*//*}padded*/
       /*proven{*/offsetAt:i=>i*pitch,rowAt:y=>Math.max(0,Math.floor(y/pitch)),/*}else{*//*}proven*//*scroll{*/scrollRecord:row.windowScroll,/*}else{*//*}scroll*//*holds-end{*/hold:row.windowHold,stays:row.windowHold&1,seenAt:0,/*}else{*//*}holds-end*//*either-margin{*/edgeMargin:row.windowMargin,/*}else{*//*}either-margin*/
       close(){/*window-kept{*//*either-extent{*/if(state.heights)/*}else{*//*}either-extent*/for(const key of state.heights.keys())if(!state.keys.has(key))state.heights.delete(key)/*section-gaps{*/,state.heights.lacks?.delete(key)/*}else{*//*}section-gaps*/;/*row-content{*/
         // A row can lose its height before its key leaves the list.
@@ -148,25 +148,29 @@ function windowBand(node,state/*fragments{*/,landing/*}else{*//*}fragments*//*me
   if(!node.isConnected/*keep{*/&&!state.requestPins/*}else{*//*}keep*/)return;
   /*covered{*/if(state.covered=node.closest('[data-route-pane=""][inert]'))return;/*}else{*//*}covered*/
   const height=/*saves-height{*/state.height=/*}else{*//*}saves-height*/port.clientHeight;/*either-port{*/const rect=port===node?null:rail.getBoundingClientRect();/*}else{*//*document-port{*/const rect=rail.getBoundingClientRect();/*}else{*//*}document-port*//*}either-port*//*padded{*/state.inset=state.padded?parseFloat(getComputedStyle(node).paddingTop)||0:0;/*}else{*//*}padded*/
-  /*holds-end{*/if(state.hold)windowMoved(state);/*}else{*//*}holds-end*/let actual=/*padded{*/(/*}else{*//*}padded*//*either-port{*/rect?-rect.top:port.scrollTop/*}else{*//*document-port{*/-rect.top/*}else{*/port.scrollTop/*}document-port*//*}either-port*//*padded{*/)-(state.inset??0)/*}else{*//*}padded*/;/*snaps{*/if(state.was!==undefined){actual=state.was-(state.inset??0);state.was=undefined;}/*}else{*//*}snaps*/
+  /*holds-end{*/if(state.hold)windowMoved(state);/*}else{*//*}holds-end*/let actual=/*padded{*/(/*}else{*//*}padded*//*either-port{*/rect?-rect.top:port.scrollTop/*}else{*//*document-port{*/-rect.top/*}else{*/port.scrollTop/*}document-port*//*}either-port*//*padded{*/)-(state.inset??0)/*}else{*//*}padded*/;/*snaps{*/if(state.was!==undefined){actual=state.was-(state.inset??0);state.was=undefined;}/*}else{*//*}snaps*//*exact{*/
+  // The browser has already moved the offset to a place in the old layout. The item at rest keeps its place.
+  const resized=state.exact&&windowResized(node,state)&&state.rows;if(resized)actual=state.offset;/*}else{*//*}exact*/
   /*work{*/const windowWork=node.windowRowWork;windowWork.frames++;windowWork.reads+=2;/*}else{*//*}work*/
   if(!height/*keep{*/&&!state.requestPins/*}else{*//*}keep*//*either-port{*/||rect&&!rect.width&&!rect.height/*}else{*//*document-port{*/||!rect.width&&!rect.height/*}else{*//*}document-port*//*}either-port*/)return;
   /*measured-end{*/state.scrolling??(state.y=port.scrollTop);if(!placing/*fragments{*/&&landing===undefined/*}else{*//*}fragments*/&&state.a){/*work{*/windowWork.endObservations=(windowWork.endObservations??0)+1;/*}else{*//*}work*/if(state.a.h!==height)state.a=null;}/*}else{*//*}measured-end*/const previous=state.rows;
   let offset=actual,changed=previous!==rows/*held-rows{*/||state.kept===true/*}else{*//*}held-rows*/;
   /*window-kept{*/if(state.savedPixel!==undefined&&(changed||state.savedPixel!==port.scrollTop))state.savedPixel=undefined;/*}else{*//*}window-kept*/
-  /*start{*/let at=rowAt(actual),paged;
+  /*start{*/let at=rowAt(actual/*exact{*/+(resized?state.leant+state.pitch/2:0)/*}else{*//*}exact*/),paged;
   // `reachstart` brings rows in front of the reader's, or behind one that leads the list. They
   // move the next row too, unlike a row that changes its place. In a page whose list begins further
   // down, the reader is at the content above it.
   if(previous&&changed&&node._startQueue&&actual<=0&&-2*actual<height&&offsetAt(previous.length)>height)
     for(const i of [at+1,at]){const now=state.keys.get(previous[i]?.key);if(now>i&&(state.keys.get(previous[i+1]?.key)??now+1)===now+1){at=i;paged=true;}}
-  /*}else{*/const at=rowAt(actual);/*}start*/const key=previous?.[at]?.key;
+  /*}else{*/const at=rowAt(actual/*exact{*/+(resized?state.leant+state.pitch/2:0)/*}else{*//*}exact*/);/*}start*/const key=previous?.[at]?.key;
   const top=offsetAt(at);
   /*measured{*/changed=state.revise/*either-extent{*/?./*}else{*//*}either-extent*/(rows,key,actual-top,actual)||changed;/*}else{*//*}measured*/
   if(changed&&key!==undefined&&/*start{*/(paged||/*}else{*//*}start*//*either-port{*/(port===node?actual>0:actual>=0&&port.scrollTop>0)/*}else{*//*document-port{*/actual>=0&&port.scrollTop>0/*}else{*/actual>0/*}document-port*//*}either-port*//*start{*/)/*}else{*//*}start*/){
-    /*window-kept{*/if(state.savedPixel===undefined){offset=windowOffset(state,key,offset-top)??offset;}/*}else{*//*recorded{*/offset=windowOffset(state,key,offset-top,rows)??offset;/*}else{*/const i=state.keys.get(key)??-1;
-if(i>=0)offset+=offsetAt(i)-top;/*}recorded*//*}window-kept*/
-  }
+    /*window-kept{*/if(state.savedPixel===undefined/*exact{*/||resized/*}else{*//*}exact*/){offset=windowOffset(state,key,offset-top)??offset;}/*}else{*//*recorded{*/offset=windowOffset(state,key,offset-top,rows)??offset;/*}else{*/const i=state.keys.get(key)??-1;
+if(i>=0)offset+=offsetAt(i)-top;/*}recorded*//*}window-kept*//*exact{*/
+    if(resized)offset+=state.leant-windowLead(state);/*}else{*//*}exact*/
+  }/*exact{*/
+  if(state.exact)state.leant=windowLead(state);/*}else{*//*}exact*/
   /*measured{*/offset=state.restore/*either-extent{*/?./*}else{*//*}either-extent*/(offset,actual-top,placing)/*either-extent{*/??offset/*}else{*//*}either-extent*/;/*glides{*/if(state.glide)offset=actual;/*}else{*//*}glides*//*}else{*//*}measured*/
   /*document-kept-port{*/
   // Of lists side by side, the first to correct the window in a frame keeps its row. Corrections of
@@ -176,7 +180,7 @@ if(i>=0)offset+=offsetAt(i)-top;/*}recorded*//*}window-kept*/
     if(time===now&&(other.right<=rect.left||rect.right<=other.left))offset=actual;
     else port._windowShift=[now,rect];
   }
-  /*}else{*//*}document-kept-port*//*holds-end{*/if(state.hold){/*fragments{*/if(landing!==undefined){state.stays=0;state.opened=true;}/*}else{*//*}fragments*/const at=windowStay(state,rows);if(at!==undefined)offset=actual=at;}/*}else{*//*}holds-end*//*measured{*/if(placing){/*snaps{*/if(state.marks)windowMarks(state,offset);/*}else{*//*}snaps*/if(changed)for(const [i,slot]of slots){/*work{*/windowWork.positions++;/*}else{*//*}work*/windowSlotStyle(offsetAt(i),slot);}if(offset!==actual)/*either-extent{*/{if(state.move)/*}else{*//*}either-extent*/state.move(offset);/*either-extent{*/else /*list.scroll-to*/}/*}else{*//*}either-extent*//*holds-end{*/if(state.hold)state.seenAt=port.scrollTop;/*}else{*//*}holds-end*/return;}/*}else{*//*}measured*/
+  /*}else{*//*}document-kept-port*//*holds-end{*/if(state.hold){/*fragments{*/if(landing!==undefined){state.stays=0;state.opened=true;}/*}else{*//*}fragments*/const at=windowStay(state,rows);if(at!==undefined)offset=actual=at;}/*}else{*//*}holds-end*//*measured{*/if(placing){/*exact{*/state.offset=offset;/*}else{*//*}exact*//*snaps{*/if(state.marks)windowMarks(state,offset);/*}else{*//*}snaps*/if(changed)for(const [i,slot]of slots){/*work{*/windowWork.positions++;/*}else{*//*}work*/windowSlotStyle(offsetAt(i),slot);}if(offset!==actual)/*either-extent{*/{if(state.move)/*}else{*//*}either-extent*/state.move(offset);/*either-extent{*/else /*list.scroll-to*/}/*}else{*//*}either-extent*//*holds-end{*/if(state.hold)state.seenAt=port.scrollTop;/*}else{*//*}holds-end*/return;}/*}else{*//*}measured*/
   if(state.shorter){
     state.shorter=false;
     /*either-extent{*/if(state.publish)/*}else{*//*}either-extent*//*measured{*/state.publish(offsetAt(rows.length),true);/*}else{*//*}measured*//*either-extent{*/else /*}else{*//*}either-extent*//*proven{*/rail.style.height=offsetAt(rows.length)+'px';/*}else{*//*}proven*/

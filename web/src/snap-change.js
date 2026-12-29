@@ -50,12 +50,12 @@ function snapTargets(n){
 function attachSnap(n,run){
   // A frame later, as `scroll` and `scrollend` are, so that the three keep their order.
   /*marks{*/
-  // The item is built by then. It and its mark are one target.
+  // The item is built by then. It and its mark are one target, with the key of its slot.
   let last;
-  const item=nodes=>JSON.stringify(nodes.map(node=>{const target=snapTarget(node);return target&&(target[1]??target[0]);}));
+  const item=nodes=>nodes.map(node=>node?._card?node._k:node?.parentElement?.dataset.k?.match(/^w:(.*)/s)?.[1]??node);
   const send=nodes=>requestAnimationFrame(()=>{
     const now=item(nodes);
-    if(now===last)return;
+    if(now.every((target,i)=>target===last?.[i]))return;
     last=now;
     run({target:n,snapped:nodes.map(snapTarget),stopPropagation(){}});
   });

@@ -82,8 +82,10 @@ impl Window {
 
     pub fn row_fields(self, plan: &Plan, scope: &crate::expr::Scope) -> Result<String, String> {
         let mut fields = if let Some(code) = self.estimate {
+            // The computed width of a snapping strip is no estimate.
+            let unknown = if self.snap.is_some() { 0 } else { 32 };
             format!(
-                ",windowPitch:Math.max(1,{}||32)",
+                ",windowPitch:Math.max(1,{}||{unknown})",
                 crate::expr::lower(plan, code, scope)?
             )
         } else {
@@ -591,6 +593,10 @@ fn exact_across(plan: &Plan, list: &NodesRow, item: &NodesRow, share: bool) -> b
         PaddingInlineEnd,
         BorderWidthLeft,
         BorderWidthRight,
+        // A style without a width draws a border of medium width.
+        BorderStyleLeft,
+        BorderStyleRight,
+        SafeArea,
     ];
     let without = |ids: &[StyleId]| ids.iter().all(|&id| first_style(plan, item, id).is_none());
     // Padding and borders are part of the width only in a border box.
@@ -619,7 +625,8 @@ fn snap_styles(plan: &Plan, item: NodesId) -> Option<String> {
         return None;
     }
     let mut css = String::new();
-    if first_style(plan, &node, ScrollSnapAlign).is_none() {
+    let align = first_style(plan, &node, ScrollSnapAlign);
+    if align.is_none_or(|b| literal_string(plan, b.expr) == Some("none")) {
         return Some(css);
     }
     for (id, name) in [
@@ -1352,6 +1359,9 @@ pub(crate) fn runtime(
     let source = select(
         &source,
         &[
+            ("shares", selection.shares),
+            ("snaps", selection.snaps),
+            ("exact", exact),
             ("lazy-items", selection.lazy),
             ("widgets", selection.widgets),
             ("section-headers", selection.section_headers),
@@ -1448,9 +1458,6 @@ pub(crate) fn runtime(
             ("end", selection.end),
             ("after-scroll", after_scroll && selection.scroll),
             ("scroll", selection.scroll),
-            ("shares", selection.shares),
-            ("snaps", selection.snaps),
-            ("exact", exact),
             ("holds-end", selection.holds_end),
             ("measured", selection.estimated),
             // Until the reader moves or edits the list, measurements respect a pixel-only restore.

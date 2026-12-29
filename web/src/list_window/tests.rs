@@ -207,6 +207,12 @@ fn a_strip_is_windowed_where_a_slot_draws_an_item_as_the_row_would() {
             format!(r#"width="100%" border-left-width=1 {start}"#),
             None,
         ),
+        // A border without a width is of medium width.
+        (
+            "",
+            format!(r#"width=96 border-style="solid" {start}"#),
+            None,
+        ),
         (
             "",
             format!(r#"width=96 padding=8 box-sizing="border-box" {start}"#),
@@ -228,10 +234,10 @@ fn a_strip_is_windowed_where_a_slot_draws_an_item_as_the_row_would() {
         assert_eq!(window(&list, &item), pitch, "{list} {item}");
     }
     // Without a snap position it is a plain strip, whose items can differ in width.
-    assert_eq!(
-        window(r#"height=96 scroll-snap-type="x mandatory""#, ""),
-        Some(32.)
-    );
+    for item in ["", r#"scroll-snap-align="none""#] {
+        let list = r#"height=96 scroll-snap-type="x mandatory""#;
+        assert_eq!(window(list, item), Some(32.), "{item}");
+    }
     let none = window(
         r#"height=96 scroll-snap-type="none""#,
         r#"scroll-snap-align="start""#,

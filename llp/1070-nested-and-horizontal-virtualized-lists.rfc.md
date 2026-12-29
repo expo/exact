@@ -106,6 +106,11 @@ A mark belongs to the key of its item. The browser stays on the mark when the it
 is built or removed, and follows it when a resize or an insertion moves it.
 `scrollsnapchange` names the item, not the mark.
 
+When a resize gives the items another width, the item at rest keeps its place at
+the start, center or end of the strip. The browser has moved the offset by the time
+the page learns the new width, so the window uses the offset of its last band. A
+script that scrolls the strip first lets the window take in new items and widths.
+
 The place of an item has to be known before it is built. The window takes a
 snapping strip only if every item has the same width:
 
@@ -114,8 +119,8 @@ snapping strip only if every item has the same width:
 - `100%`, which the page reads from the list, also without `scroll-snap-type`
 
 The item has no horizontal margin, minimum or maximum width. With horizontal
-padding or a border it has `box-sizing="border-box"`, because a content box is
-wider than its `width`. Its snap styles do not depend on state, its scroll margins
-are in pixels, and no element inside it has a `scroll-snap-align`. A strip whose
-items have no `scroll-snap-align`, or whose `scroll-snap-type` is `none`, is a
-plain strip without marks.
+padding, a border or a `border-style` it has `box-sizing="border-box"`, because a
+content box is wider than its `width`. Its snap styles do not depend on state, its
+scroll margins are in pixels, and no element inside it has a `scroll-snap-align`.
+A strip whose items have no `scroll-snap-align` or the value `none`, or whose
+`scroll-snap-type` is `none`, is a plain strip without marks.
