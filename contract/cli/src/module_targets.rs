@@ -128,7 +128,12 @@ pub(crate) fn import(sources: &Sources, name: &str) -> Option<Span> {
 }
 
 fn module_use(sources: &Sources, name: &str) -> Option<Location> {
-    let at = import(sources, name)?;
+    let resolved = sources
+        .event_names
+        .iter()
+        .find(|(declared, _)| declared == name)
+        .map_or(name, |(_, resolved)| resolved.as_str());
+    let at = import(sources, resolved)?;
     Some((sources.path(at).into(), [at.line, at.col, at.end_col]))
 }
 
@@ -446,11 +451,11 @@ fn check_target_with(
             local::NOTIFICATIONS,
             local::SHOW_REFUSAL
         );
-        return Err(vec![at_use(
+        errors.push(at_use(
             local::NOTIFICATION_SHOW,
             "contract-module-target-unsupported",
             message,
-        )]);
+        ));
     }
     let preview = plan
         .views

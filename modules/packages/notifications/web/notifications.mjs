@@ -209,19 +209,19 @@ export function createNotificationsSession({
       active.set(reminder.id, { reminder, handle: null, via: "service-worker", op });
     } else if (notificationCtor) {
       const handle = new notificationCtor(reminder.title, options);
-      handle.onclick = () => {
-        dispatchTap(reminder.id, "default");
-      };
       /*show{*/// Only page notifications fire show. A service worker posts persistent notifications.
       handle.onshow = () => {
         if (isCurrentOp(reminder.id, op) && globalThis.document?.visibilityState === "visible") {
           onShow?.({
             id: reminder.id, title: reminder.title, body: reminder.body ?? "",
-            action: "", reply: "", data: "{}",
+            action: "", reply: "", data: JSON.stringify(reminder.data ?? {}),
           });
         }
       };
       /*}else{*//*}show*/
+      handle.onclick = () => {
+        dispatchTap(reminder.id, "default");
+      };
       active.set(reminder.id, { reminder, handle, via: "notification", op });
     }
   };

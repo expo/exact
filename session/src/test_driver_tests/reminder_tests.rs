@@ -157,3 +157,47 @@ fn a_replayed_session_hears_the_reminder_again() {
     })
     .unwrap();
 }
+
+#[test]
+fn reopening_before_a_reminder_restores_its_deadline() {
+    let (dir, script) = written(
+        r#"test "waiting":
+  epoch 1000
+  tap "remind"
+"#,
+    );
+    let mode = CompileMode::Authored;
+    let mut tests = parse(&dir.0, &script, mode).unwrap();
+    let post = tests[0].steps.pop().unwrap();
+    crate::test_driver::run(
+        &dir.0,
+        crate::built_carrier(),
+        &tests[0],
+        mode,
+        |client, result| {
+            assert!(result.failures.is_empty(), "{result:?}");
+            let shows = || -> Result<usize, String> {
+                advance(client, TestClock::Advance(5000.))?;
+                settle(client)?;
+                let Answer::Record(entries) = call(client, Op::Record(Range::Since(None)))? else {
+                    panic!("no journal");
+                };
+                Ok(entries
+                    .iter()
+                    .filter(|entry| entry.input.to_string().contains("notificationshow"))
+                    .count())
+            };
+            let empty = client.checkpoint();
+            run_step(client, &post)?;
+            let waiting = client.checkpoint();
+            assert_eq!(shows()?, 1);
+            call(client, Op::Reopen(waiting.clone()))?;
+            assert_eq!(shows()?, 1);
+            call(client, Op::Reopen(waiting))?;
+            call(client, Op::Reopen(empty))?;
+            assert_eq!(shows()?, 0);
+            Ok(())
+        },
+    )
+    .unwrap();
+}

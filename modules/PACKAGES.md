@@ -2847,7 +2847,9 @@ component App:
 ```
 
 `e.id`, `e.title` and `e.body` are what the app gave to `scheduleLocal`. The
-body is empty if the app gave none. The action runs when the browser
+body is empty if the app gave none. The other three strings are `e.action`
+and `e.reply`, both empty on show, and `e.data`, the reminder’s data as JSON
+or `"{}"` if it has none. The action runs when the browser
 [shows the notification](https://developer.mozilla.org/en-US/docs/Web/API/Notification/show_event)
 and the page is visible. It does not run for a reminder that appears while the
 page is hidden, for one that another page or an earlier load of this page

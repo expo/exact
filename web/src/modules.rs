@@ -1000,6 +1000,8 @@ pub(crate) fn events(plan: &Plan) -> Result<String, String> {
         let params = params.collect::<Vec<_>>().join(",");
         let mut scope = crate::expr::Scope::default();
         scope.action = Some(event.action);
+        scope.turns = plan.facts.development || crate::resource::transactional(plan);
+        scope.ordered = true;
         scope.shares_fns = true;
         let body = crate::expr::lower(plan, action.body, &scope)?;
         rows.push_str(&format!(

@@ -657,8 +657,9 @@ component App:
     contract::check_plan_target(&plan, "web", Some(&map), &path).unwrap();
     for target in ["windows", "tvos"] {
         let errors = contract::check_plan_target(&plan, target, Some(&map), &path).unwrap_err();
-        assert_eq!(errors.len(), 1, "{target}: {errors:?}");
+        assert_eq!(errors.len(), 2, "{target}: {errors:?}");
         assert!(errors[0].message.contains("notificationshow"));
+        assert!(errors[1].message.contains("scheduleLocal"), "{errors:?}");
     }
     let does = "Only the web reports that a reminder appeared.";
     for host in ["ios", "macos", "android", "linux"] {
@@ -681,12 +682,13 @@ component App:
 fn a_saved_web_plan_can_hear_that_a_reminder_appeared() {
     let app = App::new();
     let source = r#"use scheduleLocal, notificationshow as shown, NotificationEvent from "@exact/notifications"
+fn notificationshow(s: string) -> string = s
 component App:
   state heard = ""
   action remind:
     scheduleLocal(id="r", title="Read")
   action arrived(e: NotificationEvent):
-    heard = e.id
+    heard = notificationshow(e.id)
   view:
     column shown=arrived:
       text heard

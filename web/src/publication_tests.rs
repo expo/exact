@@ -1434,3 +1434,56 @@ component App:
         assert!(!adapter.contains("/*show{*/"), "{adapter}");
     }
 }
+
+#[test]
+fn a_reminder_can_start_the_only_turn_on_the_page() {
+    let source = r#"use notificationshow from "{scope}/notifications"
+component App:
+  state heard = "waiting"
+  action arrived:
+    heard = "shown"
+  view:
+    column notificationshow=arrived:
+      text heard
+"#;
+    let resource = source
+        .replace(
+            "component App:",
+            r#"source read(kind: string) -> number[]:
+  url "https://rows.example/{kind}"
+component App:
+  resource feed = read("a") as shape number[] else empty()"#,
+        )
+        .replace("text heard", "text heard\n      text `${feed.length}`");
+    let clock = source.replace(r#""shown""#, r#"`${performanceNow()}`"#);
+    for (app, development) in [
+        (source, false),
+        (source, true),
+        (&resource, false),
+        (&clock, false),
+        (&clock, true),
+    ] {
+        let scoped = |text: &str| text.replace("{scope}", "@exact");
+        let (_dir, mut request) = crate::regressions_tests::fixture(&scoped(app));
+        request.development = development;
+        let manifest = r#"{"app":{"id":"dev.exact.test","name":"Test"},
+            "packages":["{scope}/notifications"],"grants":["notifications.deliver"]}"#;
+        std::fs::write(request.app.join("app.json"), scoped(manifest)).unwrap();
+        let site = crate::prepare(&request).unwrap();
+        let page = std::str::from_utf8(&site.files["index.html"]).unwrap();
+        assert_eq!(page.matches("notifications.mjs").count(), 1);
+        let (_, event) = page
+            .split_once("notifications.notificationshow")
+            .expect("the package event");
+        let (handler, _) = event.split_once("};").expect("the handler body");
+        assert!(
+            handler.contains("turn(") && handler.contains("write("),
+            "{handler}"
+        );
+        assert_eq!(
+            handler.contains("actionElapsed()"),
+            app == clock,
+            "{handler}"
+        );
+    }
+}

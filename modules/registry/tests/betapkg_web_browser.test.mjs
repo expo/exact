@@ -340,8 +340,14 @@ test("a visible page hears that its reminder appeared, and a hidden one does not
     writeFileSync(join(app, "app.contract"), `use scheduleLocal, notificationshow, NotificationEvent from "@exact/notifications"
 component App:
   state heard = "none"
+  state pending = ""
+  task later when pending != "":
+    after(10, post)
   action remind(id: string):
-    scheduleLocal(id=id, title="Read", body="Chapter 3")
+    pending = id
+  action post:
+    scheduleLocal(id=pending, title="Read", body="Chapter 3")
+    pending = ""
   action arrived(e: NotificationEvent):
     heard = e.id + ", " + e.title + ", " + e.body + e.action + e.reply + e.data
   view:
