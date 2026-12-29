@@ -1,10 +1,34 @@
 import ExactAppModules
 import Foundation
+import SQLite3
 
 import struct ExactModules.CallContext
 
+private final class WordStore {
+  private var db: OpaquePointer?
+
+  init(_ account: String) {
+    precondition(sqlite3_open(":memory:", &db) == SQLITE_OK)
+    let seed =
+      account == "A" ? "INSERT INTO words VALUES(7,'A')" : "INSERT INTO words VALUES(7,'B')"
+    let sql = "CREATE TABLE words(id INTEGER PRIMARY KEY, word TEXT); " + seed
+    precondition(sqlite3_exec(db, sql, nil, nil, nil) == SQLITE_OK)
+  }
+
+  deinit { sqlite3_close(db) }
+
+  func read() -> String {
+    var query: OpaquePointer?
+    let sql = "SELECT word FROM words WHERE id=7"
+    precondition(sqlite3_prepare_v2(db, sql, -1, &query, nil) == SQLITE_OK)
+    defer { sqlite3_finalize(query) }
+    precondition(sqlite3_step(query) == SQLITE_ROW)
+    return String(cString: sqlite3_column_text(query, 0))
+  }
+}
+
 final class WordsModule: ExactModule {
-  private var rows: [Int: String] = [:]
+  private var store: WordStore!
   private var output: AsyncStream<String>.Continuation?
   private var pending: [CheckedContinuation<Void, Never>] = []
   private var listener: NSObjectProtocol?
@@ -15,10 +39,10 @@ final class WordsModule: ExactModule {
 
   func words(context: CallContext, args: LocalWords_WordsStreamInput) -> AsyncStream<String> {
     precondition(output == nil)
-    rows[7] = args.account
+    store = WordStore(args.account)
     return AsyncStream { continuation in
       output = continuation
-      continuation.yield("Row 7: " + rows[7]!)
+      continuation.yield("Row 7: " + store.read())
     }
   }
 
@@ -51,7 +75,7 @@ final class WordsModule: ExactModule {
   func readWord(context: CallContext, args: LocalWords_ReadWordArgs) async throws -> String {
     await hold()
     defer { finishedCall() }
-    return rows[7]!
+    return store.read()
   }
 
   func editWord(context: CallContext, args: LocalWords_EditWordArgs) async throws {
@@ -67,7 +91,7 @@ final class WordsModule: ExactModule {
       NotificationCenter.default.post(name: Notification.Name("ReleaseWords"), object: self)
     }
     waiting = nil
-    output?.yield("Released: " + rows[7]!)
+    output?.yield("Released: " + store.read())
   }
 
   override func destroy() {
