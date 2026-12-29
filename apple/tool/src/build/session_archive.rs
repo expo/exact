@@ -142,7 +142,8 @@ impl SessionArchive {
             text_size_limit: exact_core_plan::text_size_limit(plan),
             button_subtitles: exact_core_plan::button_subtitles(plan),
             switch_control: crate::selection::switch_control(plan, false, false),
-            grouped_rows: exact_core_plan::presentation::has_grouped_rows(plan),
+            grouped_rows: exact_core_plan::presentation::has_grouped_rows(plan)
+                || crate::selection::grouped_labels(plan),
             key_routes: crate::selection::window_keys(plan),
             pointer_events: exact_core_plan::pointer_events(plan),
             pointer_samples: plan.names_samples(),

@@ -1130,6 +1130,7 @@ pub(crate) fn image_control_hit(plan: &Plan) -> bool {
 }
 
 pub mod headers;
+pub use headers::grouped_labels;
 pub(crate) mod symbols;
 pub use symbols::SymbolIndex;
 
@@ -1185,6 +1186,7 @@ pub fn typography(plan: &Plan) -> bool {
     // `-exact-system` counts on the line height that a text style gives a label.
     // Each paragraph passes its language with the attributes of its text.
     if markdown_labels(plan)
+        || grouped_labels(plan)
         || exact_core_plan::needs_system_spacing(plan)
         || exact_core_plan::text_language(plan)
     {

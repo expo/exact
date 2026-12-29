@@ -10,6 +10,7 @@ func typographyBaseline(_ font: UIFont, _ height: CGFloat?) -> CGFloat {
 }
 
 // The system fonts have no line gap. Apps with other fonts link the concrete overloads.
+@inline(__always) private func isSectionLabel<T>(_: T) -> Bool { false }
 @inline(__always) func normalLineHeight(_: @autoclosure () -> some UIFont) -> CGFloat? { nil }
 @inline(__always) func normalLineHeight(_: some UIFont, _: String?) -> CGFloat? { nil }
 @inline(__always) func normalLineHeight(
@@ -434,8 +435,9 @@ extension SessionView {
     if spacing != 0 { typo?.hadTracking = true }
     typo?.skipKernScan = true
     defer { typo?.skipKernScan = false }
-    let line = height ?? normalLineHeight(label.font, text)
-    let platform = line == nil && normalLineHeight(label.font) == nil
+    let section = isSectionLabel(row)
+    let line = height ?? (section ? nil : normalLineHeight(label.font, text))
+    let platform = line == nil && (section || normalLineHeight(label.font) == nil)
     if !hyphenate && platform && gap == 0 && spacing == 0 && dec == 0 && dir == .natural
       && typo?.projectsText != true && !hasLanguage(self, id) && !text.contains("\t")
       && isCleanParagraph(text, SceneKernelWhiteSpace(rawValue: white)!)

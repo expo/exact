@@ -2631,8 +2631,8 @@
         "tabular-figures-dropped"
       ],
       "infrastructure": false,
-      "find": "    let row = textStyle(id)\n    let weight = row?.weight ?? 0\n    #if TYPOGRAPHY\n      return cachedTypographyFont(font, weight, row?.slant ?? 0, row?.numeric ?? 0)\n    #else\n",
-      "replace": "    let row = textStyle(id)\n    let weight: UInt32 =\n      row.map {\n        $0.weight != 0 && !seeded(\"dropped-weight\")\n          && !(seeded(\"inherited-weight-lost\") && $0.own_weight == 0) ? $0.weight : 0\n      } ?? 0\n    #if TYPOGRAPHY\n      return cachedTypographyFont(\n        font, weight, seeded(\"italic-dropped\") ? 0 : row?.slant ?? 0,\n        seeded(\"tabular-figures-dropped\") ? 0 : row?.numeric ?? 0)\n    #else\n"
+      "find": "    let row = textStyle(id)\n    let weight = row?.weight ?? 0\n    #if TYPOGRAPHY\n      if let face = sectionFont(row, font.pointSize) { return face }\n      return cachedTypographyFont(font, weight, row?.slant ?? 0, row?.numeric ?? 0)\n    #else\n",
+      "replace": "    let row = textStyle(id)\n    let weight: UInt32 =\n      row.map {\n        $0.weight != 0 && !seeded(\"dropped-weight\")\n          && !(seeded(\"inherited-weight-lost\") && $0.own_weight == 0) ? $0.weight : 0\n      } ?? 0\n    #if TYPOGRAPHY\n      if let face = sectionFont(row, font.pointSize) { return face }\n      return cachedTypographyFont(\n        font, weight, seeded(\"italic-dropped\") ? 0 : row?.slant ?? 0,\n        seeded(\"tabular-figures-dropped\") ? 0 : row?.numeric ?? 0)\n    #else\n"
     },
     {
       "file": "TextStyle.swift",

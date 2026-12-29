@@ -64,6 +64,8 @@ fn compile_swift_with(flags: &[&str], files: &[&Path], out_bin: &Path) {
 
 #[path = "face_options.rs"]
 mod face_options;
+#[path = "grouped_labels.rs"]
+mod grouped_labels;
 #[path = "line_gap.rs"]
 mod line_gap;
 #[path = "middle_ellipsis.rs"]
@@ -162,6 +164,7 @@ struct SceneRevision {
 enum SceneKind: UInt32 { case box = 0, text = 1, button = 2, field = 3, select = 4 }
 struct ExactSceneNode { var kind: UInt32 = 0 }
 final class Snapshot {
+  var words = ""
   var style = ExactSceneTextStyle()
   var insets: ExactSceneFieldInsets?
   var clip: ExactSceneClipRect?
@@ -172,7 +175,7 @@ final class Snapshot {
     default: return style as? T
     }
   }
-  func text(_ id: UInt32) -> String { "" }
+  func text(_ id: UInt32) -> String { words }
   func parent(_ id: UInt32) -> Int32 { -1 }
   func parent(_ id: Int32) -> Int32 { -1 }
   func node(_ id: Int32) -> ExactSceneNode? { nil }
@@ -186,6 +189,7 @@ final class SessionView: UIView {
 }
 struct ExactSceneTextStyle {
   var node: UInt32 = 1
+  var family: UInt32 = 0
   var trim: UInt32 = 0
   var edge: UInt32 = 0
   var hyphens: UInt32 = 1

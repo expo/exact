@@ -77,6 +77,9 @@ final class TextMeasurementResources {
       Int(run.text_offset) + Int(run.text_count) <= bytes.count
     {
       let font = resolveFont(run.style)
+      if let metrics = sectionMetrics(run.style, measurementText(run, bytes), font, width, p) {
+        return metrics
+      }
       var size: CGSize?
       if run.style.numeric == SceneKernelFontVariantNumeric.tabularnums.rawValue,
         MeasurementFont(run.style, bytes).usesPlainSystemFont
@@ -207,3 +210,6 @@ final class TextMeasurementResources {
 @inline(__always) private func holdsRoom<T>(_: T, _: UnsafeBufferPointer<UInt8>) -> Bool { false }
 @inline(__always) private func roomRun<T>(_ run: T, _: Int) -> T { run }
 @inline(__always) private func placeRooms<T>(_ paragraph: T) -> T { paragraph }
+@inline(__always) private func sectionMetrics<T>(
+  _: T, _: @autoclosure () -> String, _: CTFont, _: Float, _: ExactSceneMeasureParagraph
+) -> ExactSceneMetrics? { nil }

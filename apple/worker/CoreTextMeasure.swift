@@ -126,7 +126,9 @@ final class WorkerCoreTextMeasurer {
     if let hit = fonts[key] { return hit }
     let points = CGFloat(style.size)
     var resolved: CTFont
-    if let custom = resolveWorkerCustomFontHook(
+    if let face = sectionWorkerFont(style.family, points) {
+      resolved = face
+    } else if let custom = resolveWorkerCustomFontHook(
       self, style.family, points, style.weight, style.slant)
     {
       resolved =
@@ -291,6 +293,9 @@ final class WorkerCoreTextMeasurer {
           return metrics
         }
 
+        if let metrics = sectionMetrics(run.style, text, ctFont, labelWidth, paragraph) {
+          return store(metrics)
+        }
         if let measured = workerSingleLabel(
           self, text, label, ctFont, run.style.spacing, CGFloat(labelWidth), clamp,
           authored, alphabetic)
@@ -534,13 +539,17 @@ func measureWorkerCoreText(
 @inline(__always) private func workerFieldBorder<T: AnyObject>(
   _: T, _ metrics: ExactSceneMetrics, _: ExactSceneMeasureParagraph
 ) -> ExactSceneMetrics { metrics }
+@inline(__always) private func workerLabelText<T: AnyObject>(_: T, _: String, _: UInt32) -> String?
+{ nil }
 @inline(__always) private func workerVertical<T>(
   _: T, _: UnsafeBufferPointer<ExactSceneMeasureRun>, _: ExactSceneMeasureParagraph,
   _: UnsafeBufferPointer<UInt8>, _: Float
 ) -> ExactSceneMetrics? { nil }
 
-@inline(__always) private func workerLabelText<T: AnyObject>(_: T, _: String, _: UInt32) -> String?
-{ nil }
+@inline(__always) private func sectionMetrics<T>(
+  _: T, _: @autoclosure () -> String, _: CTFont, _: Float, _: ExactSceneMeasureParagraph
+) -> ExactSceneMetrics? { nil }
+@inline(__always) private func sectionWorkerFont<T>(_: T, _: CGFloat) -> CTFont? { nil }
 @inline(__always) private func trimWorkerMetrics<P>(
   _: P, _ metrics: ExactSceneMetrics, _: @autoclosure () -> CTFont
 ) -> ExactSceneMetrics { metrics }

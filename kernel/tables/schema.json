@@ -7396,7 +7396,7 @@
     ["grouped-header-padding-bottom", "style length", 10, 10, 10, 10],
     ["grouped-footer-padding-top", "style length", 8, 10, 8, 8],
     ["grouped-footer-padding-bottom", "style length", 6, 1, 6, 6],
-    ["grouped-header-font", "style", "1rem", "-exact-body", "-exact-body", "-exact-body"],
+    ["grouped-header-font", "style", "-exact-headline", "-exact-body", "-exact-body", "-exact-body"],
     ["grouped-footer-font", "style", "-exact-list-footer", "-exact-subheadline", "-exact-list-footer", "-exact-list-footer"],
     ["grouped-header-weight", "style", 600, 700, 600, 600],
     ["grouped-heading-weight", "style", 600, 700, 700, 700],
