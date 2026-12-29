@@ -226,10 +226,7 @@ fn seeded_member_readers_on_the_wrong_page_are_refused() {
             .map(|seed| format!("{}{head}),{seed},items){tail}", &html[..pane]))
             .to_vec();
             // The version of the page on top still names the resource and the component's state.
-            for (input, lost) in [
-                ("?m?[resources[0].value,", "?m?["),
-                ("?m?[$bv[9],", "?m?["),
-            ] {
+            for (input, lost) in [("?m?[resources[0].value,", "?m?["), ("?m?[$bv[9],", "?m?[")] {
                 if own == "member-shared-release" {
                     assert_eq!(html.matches(input).count(), 1, "{input}");
                     seeds.push(html.replace(input, lost));
