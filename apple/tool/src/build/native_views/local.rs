@@ -1351,6 +1351,17 @@ impl Packages {
             ];
             // The published SDK must support later grants, independent of the
             // example app. Each service checks the current call and manifest.
+            if self.has_module("ExactVision") {
+                runtime.push(sdk.join("ExactImageFiles.swift"));
+                if self
+                    .operations
+                    .iter()
+                    .any(|op| op.module == "ExactMedia" && op.name == local::media::PHOTO)
+                {
+                    runtime.push(sdk.join("ExactCameraShots.swift"));
+                    flags.extend(strings(&["-D", "EXACT_CAMERA_SHOTS"]));
+                }
+            }
             if self.slots {
                 runtime.push(sdk.join("ExactSlotted.swift"));
             }

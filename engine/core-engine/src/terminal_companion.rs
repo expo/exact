@@ -442,9 +442,19 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     CloseWindow => ("close", Vec::new()),
                     Fullscreen(true) => ("requestFullscreen", Vec::new()),
                     Fullscreen(false) => ("exitFullscreen", Vec::new()),
-                    SetWindowOpacity(bits) => {
+                    SetWindowAlwaysOnTop(on) => {
+                        ("setWindowAlwaysOnTop", alloc::vec![Value::Bool(on)])
+                    }
+                    SetWindowIgnoreMouseEvents(on) => {
+                        ("setWindowIgnoreMouseEvents", alloc::vec![Value::Bool(on)])
+                    }
+                    SetWindowOpacity(bits, ms) => {
                         let value = Value::Number(f32::from_bits(bits).into());
-                        ("setWindowOpacity", alloc::vec![value])
+                        let mut args = alloc::vec![value];
+                        if ms != 0 {
+                            args.push(Value::Number(f32::from_bits(ms).into()));
+                        }
+                        ("setWindowOpacity", args)
                     }
                     Focus(field) => ("focus", text(&field.id)),
                     ReplaceText(..) | Format(..) => {

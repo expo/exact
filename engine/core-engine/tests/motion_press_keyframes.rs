@@ -669,13 +669,13 @@ component App
             };
             let engine = CoreEngine::new(plan, 1, host);
             if cfg!(exact_host_appkit) {
-                let error = engine.err().expect("AppKit refuses timelines");
-                for name in [
-                    "style.drag_timeline",
-                    "style.scroll_timeline_name",
-                    "style.scroll_timeline_axis",
+                let error = engine.err().expect("AppKit refuses scroll timelines");
+                for (name, refused) in [
+                    ("style.drag_timeline", false),
+                    ("style.scroll_timeline_name", true),
+                    ("style.scroll_timeline_axis", true),
                 ] {
-                    assert!(error.contains(name), "{styles}: {error}");
+                    assert_eq!(error.contains(name), refused, "{styles}: {error}");
                 }
                 continue;
             }

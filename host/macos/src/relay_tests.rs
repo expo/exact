@@ -1,4 +1,6 @@
-use std::{fs, os::unix::fs::symlink};
+use std::fs;
+#[cfg(target_os = "macos")]
+use std::os::unix::fs::symlink;
 
 #[test]
 fn seeded_mac_mcp_relay_requires_a_store_and_an_explicit_boolean() {

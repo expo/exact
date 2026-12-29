@@ -2,9 +2,9 @@
 pub use exact_apple_inputs::captured;
 pub use exact_apple_inputs::{entries as inputs, transport};
 use exact_apple_session::captured_session::{read, Session};
-use exact_apple_session::{
-    let_or_return, return_if, CoreEngine, Measure, ParkedInput, StyledMeasure,
-};
+#[cfg(exact_native)]
+use exact_apple_session::let_or_return;
+use exact_apple_session::{return_if, CoreEngine, Measure, ParkedInput, StyledMeasure};
 #[cfg(exact_native)]
 use exact_apple_session::{ExactReorderRow, ExactReorderRowEmit, SECTION_REORDER};
 pub use exact_core_scene::Target;
@@ -92,6 +92,7 @@ enum Pending {
 }
 
 impl Pending {
+    #[cfg(any(exact_native, all(test, not(feature = "shown-archive"))))]
     fn input(&mut self) -> &mut ParkedInput {
         let (Self::Engine(input) | Self::Shown(_, _, input)) = self;
         input

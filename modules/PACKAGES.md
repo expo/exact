@@ -54,6 +54,8 @@ a host that cannot link these providers.
 - Standalone iOS, macOS and Android apps without collections, and web apps, can scan
   codes with the camera through
   [`@exact/barcode-scanner`](#exactbarcode-scanner).
+- Standalone iOS and macOS apps without collections can read labels in still
+  pictures with [`@exact/vision`](#exactvision).
 - Standalone iOS and Android apps without collections, and web apps, can read
   the [level of a playing sound](#show-the-level-of-a-playing-sound).
   On iOS, the player requires an app without Canvas drawers, `surfaces`
@@ -104,6 +106,7 @@ Check each package's entry for browser requirements.
 | [`@exact/app-icon`](#exactapp-icon) | Let a person choose the app's icon on standalone iOS or Android | Refused |
 | [`@exact/auth-session`](#exactauth-session) | Sign in through the system browser | `openAuthSession` |
 | [`@exact/background`](#exactbackground) | Recurring and one-shot background sync on iOS | Refused |
+| [`@exact/vision`](#exactvision) | Read barcodes and text in a picture | Refused |
 | [`@exact/barcode-scanner`](#exactbarcode-scanner) | Show the camera and report barcodes and QR codes | `barcode-scanner`, `getSupportedFormats` |
 | [`@exact/bluetooth`](#exactbluetooth) | Find nearby Bluetooth LE devices and exchange packets | Refused |
 | [`@exact/calls`](#exactcalls) | Ring a stopped iPhone app for an incoming call | Refused |
@@ -475,6 +478,47 @@ Android and the web exclude `enqueueTransfer` with
 the check reports `manifest-grant-scope-owed` because the manifest cannot
 scope a standard package grant to an origin.
 
+### `@exact/vision`
+
+On iOS and macOS, add `"packages": ["@exact/vision"]` to `app.json`.
+For a file, grant read access to its folder, for example
+`"grants": ["fs.read app:/data"]`. You can also pass a photo ID from
+`pickMedia` or, on iOS, the string from `takePhoto` while the viewfinder
+still shows the shot. Each viewfinder keeps its own shot. These session
+pictures need no file grant. Changing the folders that Vision may read
+requires a new binary.
+
+```contract
+use detectBarcodes, DetectedBarcodes, detectText, DetectedText from "@exact/vision"
+
+component App:
+  state photo = "app:/data/label.png"
+  mutation codes as shape DetectedBarcodes
+  mutation words as shape DetectedText
+
+  action scan:
+    send codes = detectBarcodes(image=photo, formats=["qr_code", "ean_13"])
+    send words = detectText(image=photo)
+
+  view:
+    button "Scan" press=scan()
+```
+
+Each call returns `width` and `height` after turning the picture upright and
+reducing its longer side to at most 4096 pixels. Each item in `barcodes` or
+`lines` has `rawValue` and a `boundingBox` with `x`, `y`, `width` and `height`
+in those pixels, measured from the top left. No matches means an empty list.
+Check recognized text before saving it.
+
+A barcode also has a `format`. Omit `formats` or pass an empty list to read all
+formats. To narrow the search, choose from `aztec`, `codabar`, `code_39`,
+`code_93`, `code_128`, `data_matrix`, `ean_8`, `ean_13`, `itf`, `pdf417`, `qr_code` and `upc_e`.
+Vision reads UPC-A as EAN-13 with a leading zero. An unknown format gives `NotSupportedError`.
+
+A missing or expired picture gives `NotFoundError`. A file over 50 MiB or
+one that cannot be decoded gives `InvalidStateError`. A path outside the
+granted folders gives `NotAllowedError`.
+
 ### `@exact/barcode-scanner`
 
 On iOS, macOS, Android and the web, `barcode-scanner` shows the picture of a camera
@@ -822,7 +866,8 @@ on white. The other hosts supply a PNG. Each host applies the orientation
 and leaves out the place, dates and other data of the file. Android
 turns a PNG only if `image` shows it turned there. The colors of a file with a
 color profile, such as Display P3, can change a little on Linux, and in a PNG
-on every host.
+on every host. A PNG turns only if its EXIF data comes before its pixels, as in
+a browser.
 
 The web publishes only the pictures that Contract names in full or that
 [`assets`](../contract/reference/APP-JSON.md) in `app.json` lists. If `app.ts`
@@ -831,7 +876,7 @@ names the picture, or your app computes the name, list the picture there.
 A picture can have at most 64 MiB and 64 million pixels. In the app
 package, a Linux app can hold 32 MiB per picture and 64 MiB in total.
 The Linux build leaves out a picture that is larger, damaged or a symbolic
-link, and stops if Contract names it. A Windows package can hold 64 MiB
+link and names it in a warning. It stops if Contract names the picture. A Windows package can hold 64 MiB
 of pictures used only for copying. A picture shown on the page must also
 meet the display limits. On Windows, leaving the window or copying something
 else while a picture loads cancels the copy.

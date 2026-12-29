@@ -29,10 +29,12 @@ struct AppWindowUpdates {
     var field = MacFieldCommand()
     var replacement = MacTextReplacement(host, updates.compactMap { $0.kind == 61 ? $0.arg : nil })
     var picker = MacPickerCommand()
+    var fade = MacWindowFade()
     var ranges = MacRangeCommits()
     let finish = holdWorkerEdits(session, replacement)
     defer { finish?() }
     for update in updates {
+      if fade.consume(host, update.kind, update.arg) { continue }
       let saving = export.consume(host, update.kind, update.arg)
       let selection = field.consume(host, update.kind, update.arg, replacement)
       if !replacement.consume(host, update.kind, update.arg) && !selection

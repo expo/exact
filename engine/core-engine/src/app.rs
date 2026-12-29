@@ -992,15 +992,21 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         }
         store.window_account = (!account.is_empty()).then(|| account.to_owned());
         let mut writes = store.window_defaults.clone();
+        let mut choices = Vec::new();
         if !account.is_empty() {
             let waiting = store.waiting_window.take();
             let scope = self.window_scope().ok().flatten();
             let restored = waiting
                 .zip(scope)
                 .and_then(|(record, scope)| self.read_window_values(record.strip_prefix(&scope)?));
-            writes = restored.unwrap_or(writes);
+            // A state that the record leaves out must not keep the value from before the sign-in.
+            for (id, value) in restored.into_iter().flatten() {
+                writes.retain(|(slot, _)| *slot != id);
+                writes.push((id, value));
+                choices.push(id);
+            }
         }
-        if let Err(_refused) = self.apply_window_values(writes) {
+        if let Err(_refused) = self.settle_window_values(writes, &choices) {
             // The values before are still in place, so this account must not save them.
             self.kept.as_mut().expect("window defaults").window_account = None;
         }
@@ -1012,6 +1018,12 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let mut text = String::new();
         for row in &self.plan.restoration_state {
             let slot = self.plan.slot(row.slot);
+            // An empty line leaves this slot at the next launch's default.
+            #[cfg(any(not(exact_core_product), exact_forget))]
+            if !session.window_choice(row.slot) {
+                text.push('\n');
+                continue;
+            }
             text.push_str(self.plan.str(slot.name));
             text.push('=');
             exact_plan_observe::encode(session.slot(row.slot)?, &mut text);
@@ -1029,8 +1041,11 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let mut writes = Vec::new();
         for row in &self.plan.restoration_state {
             let slot = self.plan.slot(row.slot);
-            let value = lines
-                .next()?
+            let line = lines.next()?;
+            if line.is_empty() {
+                continue;
+            }
+            let value = line
                 .strip_prefix(self.plan.str(slot.name))?
                 .strip_prefix('=')?;
             writes.push((
@@ -1069,7 +1084,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 self.window.seen_auth_epoch += 1;
             }
             let defaults = store.window_defaults.clone();
-            self.settle_root_state(defaults);
+            // A refused turn leaves the values and their choices.
+            let _ = self.settle_window_values(defaults, &[]);
         }
     }
 
@@ -1128,8 +1144,26 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         &mut self,
         writes: Vec<(exact_plan::SlotsId, exact_plan::Value)>,
     ) -> Result<(), String> {
+        let choices: Vec<_> = writes.iter().map(|(id, _)| *id).collect();
+        self.settle_window_values(writes, &choices)
+    }
+
+    /// Settle `writes`, and let the window's next record name the values in `_choices` only.
+    #[cfg(exact_restoration_state)]
+    fn settle_window_values(
+        &mut self,
+        writes: Vec<(exact_plan::SlotsId, exact_plan::Value)>,
+        _choices: &[exact_plan::SlotsId],
+    ) -> Result<(), String> {
         match self.settle_root_state(writes) {
-            exact_engine_api::Verdict::Accepted | exact_engine_api::Verdict::Idle => Ok(()),
+            exact_engine_api::Verdict::Accepted | exact_engine_api::Verdict::Idle => {
+                #[cfg(any(not(exact_core_product), exact_forget))]
+                self.session
+                    .as_mut()
+                    .unwrap()
+                    .replace_window_choices(_choices);
+                Ok(())
+            }
             verdict => Err(format!("window restore refused: {verdict:?}")),
         }
     }
@@ -1155,6 +1189,9 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             let mut parts = bytes.splitn(2, |b| *b == 0);
             let text = std::str::from_utf8(parts.next().unwrap()).map_err(|e| e.to_string())?;
             let nav = parts.next().ok_or("missing window record boundary")?;
+            if self.plan.router.is_some() == nav.is_empty() {
+                return Err("missing or unexpected navigation".into());
+            }
             if text.len() > exact_plan::WINDOW_STATE_LIMIT {
                 return Err("window state exceeds 16 KiB".into());
             }
@@ -1168,9 +1205,6 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             }
             let writes = self.read_window_record(record)?;
             if self.plan.router.is_none() {
-                if !nav.is_empty() {
-                    return Err("unexpected navigation".into());
-                }
                 return self.apply_window_values(writes);
             }
             (nav, writes)
@@ -1216,6 +1250,15 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let verdict = self.apply_restored_router(snap.router, hold);
         if verdict != exact_engine_api::Verdict::Accepted {
             return Err(format!("failed to apply restored router: {verdict:?}"));
+        }
+        #[cfg(all(exact_restoration_state, any(not(exact_core_product), exact_forget)))]
+        if self.plan.has_restoration_state() {
+            // The restored values already match, but a chosen default must survive export.
+            let choices: Vec<_> = writes.iter().map(|(id, _)| *id).collect();
+            self.session
+                .as_mut()
+                .unwrap()
+                .replace_window_choices(&choices);
         }
         Ok(())
     }
