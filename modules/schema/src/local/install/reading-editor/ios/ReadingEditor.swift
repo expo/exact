@@ -35,7 +35,8 @@ private final class Editor: LocalReadingEditor_ReadingEditor {
 private final class ReadingView: UITextView, UITextViewDelegate, NSTextStorageDelegate {
   var changed: ((ReadingDocument) -> Void)?
   private var document: ReadingDocument?
-  private var original: NSRange?
+  private var untouched: (prefix: Int, suffix: Int)?
+  private var base: [NSAttributedString.Key: Any] = [:]
   private var deferred: ReadingDocument?
   private let history = UndoManager()
   override var undoManager: UndoManager? { history }
@@ -70,7 +71,7 @@ private final class ReadingView: UITextView, UITextViewDelegate, NSTextStorageDe
 
   private func reset(_ next: ReadingDocument) {
     history.removeAllActions()
-    history.disableUndoRegistration()
+    if history.isUndoRegistrationEnabled { history.disableUndoRegistration() }
     display(next, selection: selectedRange)
   }
 
@@ -89,7 +90,7 @@ private final class ReadingView: UITextView, UITextViewDelegate, NSTextStorageDe
     let style = NSMutableParagraphStyle()
     style.lineSpacing = ceil(font.pointSize / 2)
     textContainerInset.top = 8 + style.lineSpacing
-    let base: [NSAttributedString.Key: Any] = [
+    base = [
       .font: font, .paragraphStyle: style, .foregroundColor: UIColor.label,
     ]
     if let text {
@@ -101,7 +102,7 @@ private final class ReadingView: UITextView, UITextViewDelegate, NSTextStorageDe
   }
 
   private func display(_ next: ReadingDocument, selection: NSRange) {
-    original = nil
+    untouched = nil
     deferred = nil
     textStorage.delegate = nil
     if markedTextRange != nil { super.unmarkText() }
@@ -115,17 +116,19 @@ private final class ReadingView: UITextView, UITextViewDelegate, NSTextStorageDe
     textStorage.delegate = self
   }
 
-  // insertText and marked text can bypass shouldChangeTextIn. Text storage
-  // reports the inserted range, including when both strings are identical.
+  // insertText and marked text can bypass shouldChangeTextIn. Distances from
+  // the two ends survive length changes as a conversion expands in either direction.
   nonisolated func textStorage(
     _ textStorage: NSTextStorage, willProcessEditing mask: NSTextStorage.EditActions,
     range: NSRange, changeInLength delta: Int
   ) {
     guard mask.contains(.editedCharacters) else { return }
+    let prefix = range.location
+    let suffix = textStorage.length - NSMaxRange(range)
     MainActor.assumeIsolated {
-      if original == nil {
-        original = NSRange(location: range.location, length: range.length - delta)
-      }
+      untouched = (
+        min(untouched?.prefix ?? prefix, prefix), min(untouched?.suffix ?? suffix, suffix)
+      )
     }
   }
 
@@ -144,12 +147,14 @@ private final class ReadingView: UITextView, UITextViewDelegate, NSTextStorageDe
       reset(incoming)
       return
     }
-    guard let range = original else { return }
-    original = nil
+    guard let (prefix, suffix) = untouched else { return }
+    untouched = nil
+    let range = NSRange(prefix..<(before.text.utf16.count - suffix))
     if range.length == 0 && textStorage.string.utf16.elementsEqual(before.text.utf16) { return }
     let next = before.applying(range, text: textStorage.string)
     remember(before, selection: range)
     document = next
+    textStorage.setAttributes(base, range: NSRange(prefix..<(textStorage.length - suffix)))
     next.annotate(textStorage)
     changed?(next)
   }

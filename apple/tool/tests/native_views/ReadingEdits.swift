@@ -91,9 +91,10 @@ import UIKit
     precondition(field.text == inserted.text && !annotated(3) && annotated(7))
     precondition(field.textStorage.attribute(.font, at: 3, effectiveRange: nil) != nil)
 
-    // Undo during conversion abandons its range and any queued app update.
+    // Replacing the document twice must leave the next edit reversible.
+    try widget.setProps(props(ReadingDocument(text: "別", readings: [], revision: 13)))
     try widget.setProps(
-      props(ReadingDocument(text: initial.text, readings: initial.readings, revision: 13)))
+      props(ReadingDocument(text: initial.text, readings: initial.readings, revision: 14)))
     let pending = ReadingDocument(text: "別", readings: [], revision: 20)
     func insertNow() {
       field.selectedRange = NSRange(2..<2)
@@ -102,6 +103,15 @@ import UIKit
       precondition(annotated(3) && annotated(7))
     }
     insertNow()
+    let history = field.undoManager!
+    history.undo()
+    precondition(!history.canUndo && field.text == initial.text && annotated(2) && annotated(6))
+    history.redo()
+    precondition(!history.canRedo && field.text == inserted.text && annotated(3) && annotated(7))
+    precondition(
+      edits.suffix(3).map(\.readings) == [inserted.readings, initial.readings, inserted.readings])
+
+    // Undo during conversion abandons its range and any queued app update.
     for update in [nil, pending] {
       field.selectedRange = NSRange(7..<8)
       field.setMarkedText("い", selectedRange: NSRange(1..<1))
@@ -148,6 +158,35 @@ import UIKit
     precondition(field.textContainerInset.top == 8 + style.lineSpacing)
     precondition(annotated(2) && annotated(6) && field.selectedRange == NSRange(6..<7))
     precondition(edits.count == count + 1)
+
+    // Supply the attributed replacement a rich paste can deliver to text storage.
+    let paste = NSAttributedString(
+      string: "活",
+      attributes: [.font: UIFont.systemFont(ofSize: 84), .foregroundColor: UIColor.red])
+    field.textStorage.replaceCharacters(in: field.selectedRange, with: paste)
+    field.delegate?.textViewDidChange?(field)
+    let attributes = field.textStorage.attributes(at: 6, effectiveRange: nil)
+    precondition(edits.last!.text == "🌱生の声を活かす" && edits.last!.readings == [initial.readings[0]])
+    precondition(
+      attributes[.font] as? UIFont == font && attributes[.foregroundColor] as? UIColor == .label)
+    precondition(
+      (attributes[.paragraphStyle] as? NSParagraphStyle)?.lineSpacing == style.lineSpacing)
+    history.undo()
+
+    // Simulate a conversion that expands in either direction after the mark grows by one.
+    insertNow()
+    for start in [3, 7] {
+      let prior = edits.count
+      field.selectedRange = NSRange(location: start, length: 1)
+      field.setMarkedText("せい", selectedRange: NSRange(2..<2))
+      precondition(field.markedTextRange != nil && edits.count == prior)
+      field.textStorage.replaceCharacters(in: NSRange(3..<9), with: "生の声を活")
+      field.unmarkText()
+      precondition(edits.count == prior + 1 && edits.last!.text == "🌱今生の声を活かす")
+      precondition(edits.last!.readings.isEmpty && !annotated(3) && !annotated(7))
+      history.undo()
+      precondition(field.text == inserted.text && annotated(3) && annotated(7))
+    }
     print("passed")
   }
 }
