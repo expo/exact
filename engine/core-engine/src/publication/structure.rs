@@ -354,6 +354,10 @@ impl Built {
     #[cfg(exact_native)]
     pub(crate) fn stage_menus(&mut self, last: &Projection, scene: &exact_scene::Snapshot) -> bool {
         let dialogs = &last.dialogs;
+        #[cfg(exact_invokers)]
+        if !self.held.is_empty() && dialogs.repeated_ids() {
+            return false;
+        }
         if self
             .removed
             .iter()

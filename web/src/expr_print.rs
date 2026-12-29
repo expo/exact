@@ -107,11 +107,9 @@ pub(crate) fn conditional(condition: &str, yes: &str, no: &str) -> String {
     if yes == "true" && condition == no || yes == "false" && negated == Some(no) {
         return no.into();
     }
-    // A short-circuit branch keeps its left operand on the stack. Printing
-    // that operand twice doubles the script at each link in a chain.
-    // Keep the established spelling for a single test. Fold a conjunction
-    // when its operand already contains a branch.
-    if condition == no && (no.contains('?') || no.contains("||") || no.contains("&&")) {
+    // A short-circuit branch keeps its left operand on the stack.
+    // Read it once even when the first test decides the result.
+    if condition == no {
         return format!("({no}&&{yes})");
     }
     if negated == Some(no) {
@@ -148,23 +146,24 @@ pub(crate) fn primitive(op: Opcode, args: &[impl AsRef<str>], scalar: bool) -> S
 pub(super) fn merge_entries(
     no: &mut [Entry],
     yes: Vec<Entry>,
+    start: usize,
     test: &Condition,
     mut arms: Option<(&mut String, &mut String, String)>,
     scope: &super::Scope,
 ) -> Checked<()> {
-    if no.len() != yes.len() {
+    if no.len() != start + yes.len() {
         return Err("resource conditional arms need equal stack and local shapes".into());
     }
     fn source(value: &Entry) -> &str {
         value.binding.as_ref().map_or(&value.js, |(js, _)| js)
     }
-    for (index, (no, yes)) in no.iter_mut().zip(yes).enumerate() {
+    for (index, (no, yes)) in no[start..].iter_mut().zip(yes).enumerate() {
         no.needs_resource_projection |= yes.needs_resource_projection;
         let (yes_js, no_js) = (source(&yes), source(no));
         if yes_js != no_js {
             scope.spend(test.printed_len() + yes_js.len() + no_js.len())?;
             let js = if let Some((yes, no, prefix)) = arms.as_mut() {
-                let name = format!("{prefix}{index}");
+                let name = format!("{prefix}{}", index + start);
                 yes.push_str(&format!("var {name}={yes_js};"));
                 no.push_str(&format!("var {name}={no_js};"));
                 name
@@ -295,15 +294,6 @@ pub(crate) fn event_arguments(
         }
         parameters.push(local);
         values.push(value);
-    }
-    if checks.is_empty() {
-        return parameters
-            .into_iter()
-            .zip(values)
-            .rev()
-            .fold(body, |body, (local, value)| {
-                format!("(({local})=>{{{body}}})({value});")
-            });
     }
     format!(
         "(({})=>{{{checks}{body}}})({});",
@@ -500,24 +490,39 @@ pub(super) fn joins_lists(i: &Instruction) -> bool {
     i.op == Opcode::Call && i.args[0] == Stdlib::Concat as u64
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum ListWork {
+    None,
+    Steps,
+    Callbacks,
+}
+
+pub(super) fn list_work(ops: &[Instruction]) -> ListWork {
+    let mut work = ListWork::None;
+    for i in ops {
+        if matches!(i.op, Opcode::Map | Opcode::Filter) {
+            return ListWork::Callbacks;
+        }
+        if i.op == Opcode::Call
+            && Stdlib::from_wire(i.args[0] as u8).is_some_and(stdlib_list_stepped)
+        {
+            work = ListWork::Steps;
+        }
+    }
+    work
+}
+
 // Each evaluation gets one counter, shared by calls and their nested callbacks. Only a page of
 // a resource has a limit on the size of a value.
 pub(super) fn list_budget(ops: &[Instruction], page: bool, each: bool) -> String {
     let mut out = String::new();
-    let callbacks = ops
-        .iter()
-        .any(|i| matches!(i.op, Opcode::Map | Opcode::Filter));
-    if callbacks
-        || ops.iter().any(|i| {
-            i.op == Opcode::Call
-                && Stdlib::from_wire(i.args[0] as u8).is_some_and(stdlib_list_stepped)
-        })
-    {
+    let work = list_work(ops);
+    if work != ListWork::None {
         out.push_str(
             "let $left=pageSteps;const $step=n=>{if(($left-=n)<0)throw Error('IterationLimit');};",
         );
     }
-    if callbacks && each {
+    if work == ListWork::Callbacks && each {
         out.push_str(concat!(
             "const $each=(items,filter,fn)=>{let size;const kept=[];",
             "for(let i=0;i<items.length;i++){$step(1);const v=fn(items[i],i);",
@@ -535,6 +540,7 @@ pub(super) fn list_budget(ops: &[Instruction], page: bool, each: bool) -> String
 
 fn counted_list_call(plan: &Plan, f: Stdlib, args: &[Entry], page: bool) -> Checked<Entry> {
     use Stdlib::*;
+    let split;
     let body = match f {
         Range => {
             Helper::Range.require(plan);
@@ -550,7 +556,15 @@ fn counted_list_call(plan: &Plan, f: Stdlib, args: &[Entry], page: bool) -> Chec
         Sum => "$step(a.length);return a.reduce((s,x)=>s+x,0)",
         Concat => "$step(a.length+b.length);return a.concat(b)",
         Flat => "$step(a.length);for(const list of a)$step(list.length);return a.flat()",
-        Split => "const parts=a.split(b,$left+1);$step(parts.length);return parts.map(p=>p.toWellFormed())",
+        Split => {
+            // One part over the whole limit is refused, whatever the turn has left. A shared
+            // function receives `$step` and cannot read what is left.
+            split = format!(
+                "const parts=a.split(b,{});$step(parts.length);return parts.map(p=>p.toWellFormed())",
+                MAX_LIST_STEPS + 1
+            );
+            &split
+        }
         Graphemes => {
             Helper::Graphemes.require(plan);
             "const parts=$segments(a);$step(parts.length);return parts"
@@ -586,13 +600,12 @@ fn counted_list_call(plan: &Plan, f: Stdlib, args: &[Entry], page: bool) -> Chec
 pub(super) fn call(
     plan: &Plan,
     stack: &mut Vec<Entry>,
-    id: u32,
+    f: Stdlib,
     traps: &mut bool,
     ordered: bool,
     budget: Option<bool>,
     analysed: Option<&Entry>,
 ) -> Checked<Entry> {
-    let f = Stdlib::from_wire(id as u8).ok_or("resource standard function")?;
     let args = stack.split_off(stack.len().checked_sub(f.arity()).ok_or("call arguments")?);
     if let Some(page) = budget.filter(|_| stdlib_list_stepped(f)) {
         *traps = true;

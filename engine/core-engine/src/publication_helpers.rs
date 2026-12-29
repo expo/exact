@@ -166,9 +166,7 @@ impl<const SELECT: u32> Sites<SELECT> {
             self.dialogs,
             self.native.copied(),
         )?;
-        if let Some(nav) = crate::native::with_bar::<SELECT, _>(projection.nav.as_ref()) {
-            self.publish_tab_bars(&core.reader(), numbers, &mut projection.tables, nav.tabbed);
-        }
+        self.publish_tab_bars(core, numbers, projection);
         Ok(())
     }
 
@@ -479,6 +477,8 @@ impl<const SELECT: u32> Sites<SELECT> {
 /// they make is published.
 #[derive(Default)]
 pub(crate) struct Staged {
+    #[cfg(exact_native)]
+    pub(crate) nav_updates: Vec<(u32, crate::native::NavUpdate)>,
     #[cfg(exact_native)]
     pub(super) dialog_updates: Vec<(u32, crate::native::DialogEntry)>,
     pub(crate) stacking_updates: Vec<(SlotId, crate::stacking::Inputs)>,

@@ -192,6 +192,7 @@ fn readers(plan: &str) -> Selection {
             accent_roles: true,
             theme_modes: true,
             confirm_leave: general,
+            visit_visible: general,
             dials: general,
         };
         return Selection {
