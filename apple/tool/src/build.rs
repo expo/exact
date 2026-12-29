@@ -1320,6 +1320,7 @@ fn build_at(
         if let Some(target) = app_target {
             share_target::link(&target.json, &identifier, &mut registry, &mut sources);
         }
+        registry += world::motion_stub(&app_worlds);
         motion::link(
             &hooks,
             &own.config,

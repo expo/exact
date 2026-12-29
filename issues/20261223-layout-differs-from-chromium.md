@@ -204,6 +204,11 @@ does not align blocks with `justify-self`, and where it differs from both the li
   percentage; its code was not read. In Firefox the box takes no size from the minimum height in any of the
   four. In a grid with `align-items: start; justify-items: start` it is the other way round: such a grid is
   25px wide here and in Firefox, and 37.5px in Chromium.
+- `1fr` written several times in a row sizes as `repeat()` of it does, in a grid as wide as its content. An item of
+  180px across seven such columns makes the grid 180px wide, here, in Firefox and in Chromium with `repeat(7, 1fr)`.
+  With `1fr 1fr 1fr 1fr 1fr 1fr 1fr` it is 179.98px wide in Chromium, and a text of 180px breaks there.
+- Many rows under several items of different heights add up their roundings, up to 1/64 px for each row. With
+  `repeat(200, auto)` rows under items of 20px and 21px a grid is 21.38px high here, and 21px in both browsers.
 - `align-content` in a flex container can differ by up to 0.25px, from another order of rounding.
 - Open, not intended: a grid of `min-height: 100%` in a row that grows in a column and is not stretched
   across it takes its width from the ratio of a box in it.
