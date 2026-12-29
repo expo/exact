@@ -96,9 +96,6 @@ impl Sources {
             Ok(String::new())
         })
         .is_err();
-        if let Some(&guarded) = probe.facts.guarded.get() {
-            let _ = plan.facts.artwork_guarded.set(guarded);
-        }
         self.open |= open;
     }
 

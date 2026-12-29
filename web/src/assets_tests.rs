@@ -766,12 +766,16 @@ fn image_sources_share_one_arithmetic_scan() {
         );
         let compiled = contract::compile(&source).unwrap();
         let plan = Plan::new(&compiled);
-        for (site, node) in plan.view_nodes() {
-            if node.node_type == exact_kernel_style::NodeType::Image as u8 {
-                let code = crate::plan::first_prop(&plan, &node, PropId::ImageSource).unwrap();
-                assert!(crate::projection::props::artwork::address(
-                    &plan, site, code.expr
-                ));
+        let mut route = Plan::for_projection(&plan, &compiled);
+        (route.facts.publication_work).clone_from(&plan.facts.publication_work);
+        for plan in [&plan, &route] {
+            for (site, node) in plan.view_nodes() {
+                if node.node_type == exact_kernel_style::NodeType::Image as u8 {
+                    let code = crate::plan::first_prop(plan, &node, PropId::ImageSource).unwrap();
+                    assert!(crate::projection::props::artwork::address(
+                        plan, site, code.expr
+                    ));
+                }
             }
         }
         assert_eq!(plan.facts.publication_work.arithmetic_scans.get(), 1);
