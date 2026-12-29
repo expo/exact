@@ -115,6 +115,8 @@ pub struct Expanded {
     pub root: Component,
     /// Keyed tasks with names substituted for analysis. Only their definitions emit timers.
     pub framed_tasks: Vec<crate::ast::Task>,
+    /// Each route call's arm, instance and range in `framed_tasks`.
+    pub visit_tasks: Vec<(Owner, u32, std::ops::Range<usize>)>,
     /// Inlined calls whose tasks must be retained on a definition before lowering.
     pub task_frames: BTreeMap<String, crate::Span>,
     /// The first call of `visitVisible()`.
@@ -667,6 +669,7 @@ fn expand_once<'a>(
         extra_mutations: Vec::new(),
         extra_tasks: Vec::new(),
         framed_tasks: Vec::new(),
+        visit_tasks: Vec::new(),
         task_frames: BTreeMap::new(),
         owned: Vec::new(),
         instance_mutations: BTreeSet::new(),
@@ -748,6 +751,7 @@ fn expand_once<'a>(
     let expanded = Expanded {
         root,
         framed_tasks: ctx.framed_tasks,
+        visit_tasks: ctx.visit_tasks,
         task_frames: ctx.task_frames,
         visit_visible: ctx.visit_visible,
         page_task: ctx.page_task,
@@ -851,6 +855,7 @@ struct Ctx<'a> {
     /// Component-owned `task`s lifted into the root (`owned::lift_tasks`).
     extra_tasks: Vec<crate::ast::Task>,
     framed_tasks: Vec<crate::ast::Task>,
+    visit_tasks: Vec<(Owner, u32, std::ops::Range<usize>)>,
     task_frames: BTreeMap<String, crate::Span>,
     /// The component-owned resources among `extra_resources`.
     owned: Vec<OwnedRow>,

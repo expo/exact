@@ -413,6 +413,8 @@ pub(super) struct SwiftHooks {
     pub list_rotors: bool,
     pub accessibility_actions: bool,
     pub access_focus: bool,
+    /// The plan reads the other element of a focus move.
+    pub focus_pairs: bool,
     pub access_disabled: bool,
     pub textarea: bool,
     pub field_selection: bool,

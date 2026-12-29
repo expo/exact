@@ -201,3 +201,50 @@ fn patch_handles_partially_empty_target_tables() {
     assert!(next2.made("/0/fresh"));
     assert_eq!(next2.sites.len(), 1);
 }
+
+#[test]
+fn only_a_timer_reading_the_visit_walks_the_outer_frames() {
+    let mut live = Instances::<u32>::default();
+    let outer = live.push_frame(Frame {
+        address: Some("visit".into()),
+        locals: Some(Rc::from([(0, Local::new(1))])),
+        ..Frame::default()
+    });
+    for id in 0..64 {
+        live.push_frame(Frame {
+            address: Some(format!("visit:row{id}").into()),
+            locals: Some(Rc::from([(1, Local::new(0))])),
+            outer: outer.clone(),
+            component_use: Some((id, 0, Rc::from([]))),
+            ..Frame::default()
+        });
+    }
+    let writes = LocalWrites::from([("visit".into(), BTreeMap::from([(0, 42)]))]);
+
+    let timers = |id| (id < 2).then_some((id, id == 0));
+    let values: Vec<_> = live
+        .component_uses(&writes, timers)
+        .map(|(_, _, context)| *context.owner_slot(0).unwrap().1)
+        .collect();
+    assert_eq!(values, [42, 1]);
+    let visits = &outer.0.as_ref().unwrap().pending_visits;
+    assert_eq!(visits.replace(0), 1);
+
+    // Even if every row has a gated timer, one row write concerns only that row.
+    let row = LocalWrites::from([("visit:row1".into(), BTreeMap::from([(1, 9)]))]);
+    let sum: u32 = live
+        .component_uses(&row, |_| Some(((), true)))
+        .map(|(_, _, context)| *context.owner_slot(1).unwrap().1)
+        .sum();
+    assert_eq!(sum, 9);
+    assert_eq!(visits.get(), 0);
+
+    let both = writes.into_iter().chain(row).collect();
+    let (_, _, first) = live
+        .component_uses(&both, |id| (id == 1).then_some(((), true)))
+        .next()
+        .unwrap();
+    assert_eq!(*first.owner_slot(0).unwrap().1, 42);
+    assert_eq!(*first.owner_slot(1).unwrap().1, 9);
+    assert_eq!(visits.get(), 1);
+}
