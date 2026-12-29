@@ -244,6 +244,9 @@ mod account_tests;
 #[path = "dev_host_tests.rs"]
 mod dev_host_tests;
 #[cfg(all(test, unix))]
+#[path = "build_store_tests.rs"]
+mod store_tests;
+#[cfg(all(test, unix))]
 #[path = "build_tests.rs"]
 mod tests;
 
