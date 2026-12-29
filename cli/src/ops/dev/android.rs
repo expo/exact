@@ -122,7 +122,7 @@ impl AndroidRunner {
                         .map(|prev| format!("rm -f '{remote_dir}/{prev}' && "))
                         .unwrap_or_default();
                     let script = format!(
-                        "printf '%s\\n' '{name}' > '{remote_dir}/current' && {cleanup}am start -S -n '{}/exact.android.ExactActivity'",
+                        "mkdir -p '{remote_dir}' && chmod 0755 '{remote_dir}' && printf '%s\\n' '{name}' > '{remote_dir}/current' && chmod 0644 '{remote_dir}/current' '{remote_so}' && {cleanup}am start -S -n '{}/exact.android.ExactActivity'",
                         running.pkg
                     );
                     run_adb(&device, &["shell", &script], "restart Android app")
@@ -176,7 +176,7 @@ impl AndroidRunner {
 
         let remote_dir = format!("/sdcard/Android/data/{pkg}/files/exact-app-code");
         let launch_cmd = format!(
-            "rm -rf '{remote_dir}' && mkdir -p '{remote_dir}' && am start -S -n '{pkg}/exact.android.ExactActivity'"
+            "rm -rf '{remote_dir}' && mkdir -p '{remote_dir}' && chmod 0755 '{remote_dir}' && am start -S -n '{pkg}/exact.android.ExactActivity'"
         );
         run_adb(&device, &["shell", &launch_cmd], "launch Android app")
             .map_err(|e| vec![super::refused(e, None)])?;
