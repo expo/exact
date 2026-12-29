@@ -245,6 +245,24 @@ static bool is(exact_bytes text, const char *name) {
     return text.length == strlen(name) && memcmp(text.data, name, text.length) == 0;
 }
 
+static bool eq_ascii_ci(exact_bytes text, const char *name) {
+    size_t len = strlen(name);
+    if (text.length != len) return false;
+    for (size_t i = 0; i < len; i++) {
+        uint8_t a = text.data[i], b = (uint8_t)name[i];
+        if (a >= 'A' && a <= 'Z') a = (uint8_t)(a + 32);
+        if (b >= 'A' && b <= 'Z') b = (uint8_t)(b + 32);
+        if (a != b) return false;
+    }
+    return true;
+}
+
+static exact_bytes str_bytes(const char *s) { return (exact_bytes){(const uint8_t *)s, strlen(s)}; }
+
+typedef struct {
+    exact_bytes name, value;
+} header_t;
+
 /* The app. */
 
 typedef struct {
@@ -263,7 +281,7 @@ typedef struct waiting {
     uint64_t handle;
     exact_bytes table;
     uint32_t rounds;
-    bool crash, started, dropped;
+    bool crash, started, dropped, with_headers;
 #ifndef __wasm__
     pthread_t thread;
     atomic_bool done;
@@ -362,14 +380,21 @@ static void forget(app_t *app, waiting_t *waiting) {
 }
 
 /* The body is copied after the turn, so one turn sends at most one. */
-static waiting_t *request(app_t *app, double call, const char *method, const exact_bytes *body) {
+static waiting_t *request(app_t *app, double call, const char *method, const header_t *headers,
+                          size_t header_count, const exact_bytes *body) {
     waiting_t *waiting = wait_for(app, call);
     waiting->request = ++app->requests;
-    out_t *out = work(app, EXACT_SEND, 5);
+    out_t *out = work(app, EXACT_SEND, 6);
     put_number(out, call);
     put_number(out, waiting->request);
     put_string(out, method);
     put_string(out, NOTES);
+    put_count(out, EXACT_LIST, (uint32_t)header_count);
+    for (size_t i = 0; i < header_count; i++) {
+        put_count(out, EXACT_LIST, 2);
+        put_text(out, headers[i].name.data, headers[i].name.length);
+        put_text(out, headers[i].value.data, headers[i].value.length);
+    }
     if (body) {
         app->body.length = 0;
         put(&app->body, body->data, body->length);
@@ -410,9 +435,9 @@ static void misbehave(app_t *app, double call, uint32_t how) {
         break;
     case 2: /* a request with a number that was used */
         app->requests = 0;
-        request(app, call, "GET", NULL);
+        request(app, call, "GET", NULL, 0, NULL);
         app->requests = 0;
-        request(app, call, "GET", NULL);
+        request(app, call, "GET", NULL, 0, NULL);
         break;
     case 3: /* a handle that it was not given */
         put_number(work(app, EXACT_KEEP, 1), 999999);
@@ -427,9 +452,91 @@ static void misbehave(app_t *app, double call, uint32_t how) {
         put_count(answer(app, call), EXACT_TEXT, 1000);
         break;
     case 7: /* a write beside a record that is wrong: neither happens */
-        request(app, call, "POST", NULL);
+        request(app, call, "POST", NULL, 0, NULL);
         work(app, 99, 0);
         break;
+    case 8: { /* headers is not a list */
+        out_t *out = work(app, EXACT_SEND, 6);
+        put_number(out, call);
+        put_number(out, ++app->requests);
+        put_string(out, "GET");
+        put_string(out, NOTES);
+        put_tag(out, EXACT_NONE);
+        put_tag(out, EXACT_NONE);
+        break;
+    }
+    case 9: { /* a header entry is not a list */
+        out_t *out = work(app, EXACT_SEND, 6);
+        put_number(out, call);
+        put_number(out, ++app->requests);
+        put_string(out, "GET");
+        put_string(out, NOTES);
+        put_count(out, EXACT_LIST, 1);
+        put_string(out, "Authorization");
+        put_tag(out, EXACT_NONE);
+        break;
+    }
+    case 10: { /* a header entry has one field instead of two */
+        out_t *out = work(app, EXACT_SEND, 6);
+        put_number(out, call);
+        put_number(out, ++app->requests);
+        put_string(out, "GET");
+        put_string(out, NOTES);
+        put_count(out, EXACT_LIST, 1);
+        put_count(out, EXACT_LIST, 1);
+        put_string(out, "Authorization");
+        put_tag(out, EXACT_NONE);
+        break;
+    }
+    case 11: { /* a header value is not text */
+        out_t *out = work(app, EXACT_SEND, 6);
+        put_number(out, call);
+        put_number(out, ++app->requests);
+        put_string(out, "GET");
+        put_string(out, NOTES);
+        put_count(out, EXACT_LIST, 1);
+        put_count(out, EXACT_LIST, 2);
+        put_string(out, "X-Count");
+        put_number(out, 1);
+        put_tag(out, EXACT_NONE);
+        break;
+    }
+    case 12: { /* send without the headers field */
+        out_t *out = work(app, EXACT_SEND, 5);
+        put_number(out, call);
+        put_number(out, ++app->requests);
+        put_string(out, "GET");
+        put_string(out, NOTES);
+        put_tag(out, EXACT_NONE);
+        break;
+    }
+    case 13: { /* a header entry has three fields instead of two */
+        out_t *out = work(app, EXACT_SEND, 6);
+        put_number(out, call);
+        put_number(out, ++app->requests);
+        put_string(out, "GET");
+        put_string(out, NOTES);
+        put_count(out, EXACT_LIST, 1);
+        put_count(out, EXACT_LIST, 3);
+        put_string(out, "X-A");
+        put_string(out, "1");
+        put_string(out, "2");
+        put_tag(out, EXACT_NONE);
+        break;
+    }
+    case 14: { /* a header name is not text */
+        out_t *out = work(app, EXACT_SEND, 6);
+        put_number(out, call);
+        put_number(out, ++app->requests);
+        put_string(out, "GET");
+        put_string(out, NOTES);
+        put_count(out, EXACT_LIST, 1);
+        put_count(out, EXACT_LIST, 2);
+        put_number(out, 1);
+        put_string(out, "v");
+        put_tag(out, EXACT_NONE);
+        break;
+    }
     }
 }
 
@@ -437,11 +544,14 @@ static bool called(app_t *app, in_t *in, const exact_view *views, size_t view_co
     double call = take_number(in);
     exact_bytes source = take_text(in);
     uint32_t count = take_count(in, EXACT_LIST);
-    exact_bytes text = {NULL, 0};
+    exact_bytes text = {NULL, 0}, second = {NULL, 0};
     double number = 0;
     if (count == 1 && !in->wrong && in->at < in->end) {
         if (*in->at == EXACT_TEXT) text = take_text(in);
         else number = take_number(in);
+    } else if (count == 2) {
+        text = take_text(in);
+        second = take_text(in);
     }
     exact_view table = {0, {NULL, 0}};
     if (take_count(in, EXACT_LIST) == 1) {
@@ -453,9 +563,19 @@ static bool called(app_t *app, in_t *in, const exact_view *views, size_t view_co
 
     if (is(source, "addNote") || is(source, "addThenCrash")) {
         if (text.length == 0) fail(app, call, "E_EMPTY", "A title is required");
-        else request(app, call, "POST", &text)->crash = is(source, "addThenCrash");
+        else {
+            header_t ct = {str_bytes("Content-Type"), str_bytes("text/plain")};
+            request(app, call, "POST", &ct, 1, &text)->crash = is(source, "addThenCrash");
+        }
+    } else if (is(source, "putNote") && count == 2) {
+        header_t headers[3] = {
+            {str_bytes("Authorization"), second},
+            {str_bytes("X-Tag"), str_bytes("a")},
+            {str_bytes("X-Tag"), str_bytes("b")},
+        };
+        request(app, call, "PUT", headers, 3, &text)->with_headers = true;
     } else if (is(source, "readNotes")) {
-        request(app, call, "GET", NULL);
+        request(app, call, "GET", NULL, 0, NULL);
     } else if (is(source, "count")) {
         out_t *out = answer(app, call);
         put_count(out, EXACT_RECORD, 2);
@@ -489,6 +609,26 @@ static bool called(app_t *app, in_t *in, const exact_view *views, size_t view_co
 static bool replied(app_t *app, in_t *in, const exact_view *views, size_t view_count, bool ok) {
     double number = take_number(in);
     double status = ok ? take_number(in) : 0;
+    const uint8_t *headers_start = in->at;
+    size_t headers_length = 0;
+    exact_bytes etag = {NULL, 0};
+    bool has_etag = false;
+    if (ok) {
+        uint32_t header_count = take_count(in, EXACT_LIST);
+        for (uint32_t i = 0; i < header_count && !in->wrong; i++) {
+            if (take_count(in, EXACT_LIST) != 2) {
+                in->wrong = true;
+                break;
+            }
+            exact_bytes name = take_text(in);
+            exact_bytes value = take_text(in);
+            if (!in->wrong && !has_etag && eq_ascii_ci(name, "etag")) {
+                etag = value;
+                has_etag = true;
+            }
+        }
+        headers_length = (size_t)(in->at - headers_start);
+    }
     size_t place = ok ? (size_t)take_number(in) : 0;
     exact_bytes reason = {NULL, 0};
     if (!ok) reason = take_text(in);
@@ -499,7 +639,7 @@ static bool replied(app_t *app, in_t *in, const exact_view *views, size_t view_c
     if (ok && waiting->crash) return false;
     if (ok) {
         out_t *out = answer(app, waiting->call);
-        put_count(out, EXACT_RECORD, 2);
+        put_count(out, EXACT_RECORD, waiting->with_headers ? 4 : 2);
         put_number(out, status);
 #ifdef __wasm__
         size_t len = views[place].bytes.length;
@@ -515,6 +655,10 @@ static bool replied(app_t *app, in_t *in, const exact_view *views, size_t view_c
 #else
         put_text(out, views[place].bytes.data, views[place].bytes.length);
 #endif
+        if (waiting->with_headers) {
+            put_text(out, etag.data ? etag.data : (const uint8_t *)"", etag.length);
+            put(out, headers_start, headers_length);
+        }
     } else {
         out_t *out = work(app, EXACT_FAIL, 3);
         put_number(out, waiting->call);
@@ -650,7 +794,7 @@ static const void *const functions[] = {(const void *)best};
 
 /* The build writes the exports as constant bytes. This fixture writes them at the first use. */
 static void write_exports(void) {
-    static const char *const names[] = {"addNote", "readNotes",    "count",   "sum",
+    static const char *const names[] = {"addNote", "putNote", "readNotes",    "count",   "sum",
                                         "crash",   "addThenCrash", "signOut", "reading", "misbehave", "best"};
     uint32_t count = sizeof names / sizeof *names;
     out_t out = {NULL, 0, 0};

@@ -958,7 +958,7 @@ window.
 |---|---|---|---|---|
 | `expiresIn: number?` | The system removes the copy after this many milliseconds | Refused | Refused | Refused |
 | `localOnly: boolean?` | The copy stays off the person's other devices | The same | No effect | No effect |
-| `sensitive: boolean?` | Refused | Refused | The system hides the content in its preview | No effect |
+| `sensitive: boolean?` | The copy stays on this device | Marks the copy as concealed for clipboard managers | The system hides the content in its preview | No effect |
 
 `exact check` refuses an option where the table says so. Use
 [a platform condition](#call-a-package-on-some-platforms-only) in an app for
@@ -972,11 +972,9 @@ component App:
   resource page = exactPage() as shape Page
   action copy:
     if page.platform == "ios":
-      writeText(text="314159", expiresIn=60000, localOnly=true)
-    elif page.platform == "android":
-      writeText(text="314159", sensitive=true)
+      writeText(text="314159", expiresIn=60000, sensitive=true)
     else:
-      writeText(text="314159", localOnly=true)
+      writeText(text="314159", sensitive=true, localOnly=true)
   view:
     button "Copy the code" press=copy
 ```
@@ -991,11 +989,14 @@ remove what the person copied since.
 Linux and the web have no such setting, and a keyboard or clipboard manager
 there may still copy the text elsewhere.
 
-Pass `sensitive=true` when a person copies a password or code in a
-standalone Android app without collections. Android 13 and later
+Pass `sensitive=true` when a person copies a password or code.
+On iOS this turns on `localOnly` even if the call sets it to false.
+On macOS it adds `org.nspasteboard.ConcealedType` to the item. Clipboard
+managers can ignore this hint. Also set `localOnly=true` to keep the
+copy on this Mac. Android 13 and later
 [hide the content in the copy preview](https://developer.android.com/develop/ui/views/touch-and-input/copy-paste#SensitiveContent).
-Other apps can still read it and a keyboard may keep it. Earlier versions
-have no system preview.
+Earlier versions have no system preview. Other apps can still paste
+a sensitive copy and a keyboard may keep it.
 
 Android limits the text and HTML together to 1,000,000 bytes per copy. On
 Android 10 each UTF-16 unit costs two bytes. Later versions can fit more
