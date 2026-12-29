@@ -41,18 +41,6 @@ pub(crate) mod paint_values;
 #[path = "theme_batch.rs"]
 pub(crate) mod theme_batch;
 
-pub(crate) fn line_height_reader(p: &Plan) -> &'static str {
-    if exact_core_plan::LineHeights::needs_theme(p) {
-        "Some(exact_core_plan::LineHeights::THEMED)"
-    } else if p.bindings.iter().any(|b| {
-        b.is_style(StyleId::LineHeight) && exact_core_plan::LineHeights::needs_writers(p, &b)
-    }) {
-        "Some(exact_core_plan::LineHeights::PLAIN)"
-    } else {
-        "Some(exact_core_plan::LineHeights::PLAIN_NO_WRITERS)"
-    }
-}
-
 /// Parse represented fields with the same row setter as the current engine.
 /// A valid row with additional context or precision stays outside the admission domain,
 /// and so does a value a metric column decides: no column is given here.
@@ -164,16 +152,8 @@ pub(super) fn ios_literal(plan: &Plan, b: &BindingsRow, value: &Value) -> Option
         .or_else(|| grouped_ink(b).then(ink).flatten())
 }
 
-// The Mac host opens a session in the web column.
-pub(super) fn appkit_literal(plan: &Plan, b: &BindingsRow, value: &Value) -> Option<Declaration> {
-    let ink = || appkit_metric(plan, b, value, Column::Web);
-    product_literal(plan, b, value, Column::Mac, true)
-        .or_else(|| grouped_ink(b).then(ink).flatten())
-        .filter(|d| !follows_view(d))
-}
-
 // A bound disabled state can select a grouped colour metric as well as a role.
-fn grouped_ink(b: &BindingsRow) -> bool {
+pub(super) fn grouped_ink(b: &BindingsRow) -> bool {
     !b.written && (b.is_style(StyleId::TextColor) || b.is_style(StyleId::TintColor))
 }
 
@@ -1316,36 +1296,11 @@ pub(super) fn guards(
     Some(std::iter::once((false, guard)).chain(alias))
 }
 
-#[path = "lengths.rs"]
-mod lengths;
-pub use lengths::{loaded_input, record_texts};
-#[path = "open_lengths.rs"]
-mod open_lengths;
-#[cfg(exact_route_results)]
-#[path = "returned_lengths.rs"]
-mod returned_lengths;
-pub(super) use open_lengths::{lowers, moves_by_percent, open_lengths, Missing, Term};
-
-#[path = "open_colours.rs"]
-mod open_colours;
-pub use open_colours::follows_view;
-pub(super) use open_colours::{android, caret_follows_host, invalid_initial_colour, open_roles};
-
 pub(super) fn is_length(id: StyleId) -> bool {
     super::style_operand(id).is_some_and(|p| {
         exact_core_plan::open_style_supported(p)
             && (matches!(id, StyleId::FontSize | StyleId::LineHeight) || p.font_relative_length())
     })
-}
-
-/// Whether the product's reader for live values cannot take this value of a length.
-fn needs_link(plan: &Plan, binding: &BindingsRow, value: &Value) -> bool {
-    let live = match StyleId::from_bit(binding.id.into()) {
-        Some(StyleId::LineHeight) => exact_core_plan::themed_line_height,
-        Some(id) if is_length(id) => exact_core_plan::parse_scalar_open,
-        _ => return false,
-    };
-    live(plan, binding, value).is_none()
 }
 
 #[cfg(test)]

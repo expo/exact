@@ -355,6 +355,7 @@ pub fn preview_types(checked: Checked<'_>) -> contract_types::Types {
     let signatures = crate::components_frames::bare_signatures(
         file,
         &types,
+        &checked.expanded,
         &Around::new(&file.components).tied,
     );
     let known = signatures
@@ -747,7 +748,7 @@ pub(crate) fn prepare_with_expanded_tier(
     let mut images = BTreeMap::new();
     let around = std::cell::LazyCell::new(|| Around::new(&file.components));
     let signatures = std::cell::LazyCell::new(|| {
-        crate::components_frames::bare_signatures(file, types, &around.tied)
+        crate::components_frames::bare_signatures(file, types, expanded, &around.tied)
     });
     let mut untyped_actions = BTreeMap::new();
     let mut svg_tint_props: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();

@@ -726,7 +726,7 @@ impl Session {
         #[cfg(all(exact_native, exact_android_toggles))]
         let changed = crate::fields::checked(&self.snapshot, node).is_some()
             && self.toggle_control(Target::new(revision, node, generation), now_ms);
-        #[cfg(not(all(exact_native, exact_android_toggles)))]
+        #[cfg(all(exact_native, not(exact_android_toggles)))]
         let changed = false;
         let event = Event::Press { node };
         #[cfg(exact_native)]

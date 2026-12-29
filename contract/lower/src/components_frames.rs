@@ -360,9 +360,158 @@ pub(crate) fn with_signatures(
 /// one known signature for each prop. Only the handlers of a component in `tied` tell it.
 pub(crate) type AllSignatures<'a> = BTreeMap<&'a str, Option<Signatures<'a>>>;
 
+/// Leave a prop open for expansion when a slot exposes the name passed to it.
+fn slot_arguments(file: &contract_syntax::File) -> BTreeSet<(&str, &str)> {
+    let exposes: BTreeMap<_, _> = file
+        .components
+        .iter()
+        .filter(|c| !c.exposes.is_empty())
+        .map(|c| (c.name.as_str(), &c.exposes))
+        .collect();
+    let mut open = BTreeSet::new();
+    if exposes.is_empty() {
+        return open;
+    }
+    for node in file.components.iter().flat_map(|c| Node::walk(&c.view)) {
+        let Node::Use { name, children, .. } = node else {
+            continue;
+        };
+        let Some(names) = exposes.get(name.as_str()) else {
+            continue;
+        };
+        let default = children
+            .iter()
+            .filter(|n| !matches!(n, Node::Section { .. }));
+        for child in default.flat_map(|n| Node::walk(std::slice::from_ref(n))) {
+            let Node::Use { name, args, .. } = child else {
+                continue;
+            };
+            for arg in args {
+                if let Expr::Ident(id, _) = &arg.value {
+                    if names.iter().any(|b| b.name == *id) {
+                        open.insert((name.as_str(), arg.name.as_str()));
+                    }
+                }
+            }
+        }
+    }
+    open
+}
+
+/// A handler can supply an optional event record. Only its callers can tell
+/// whether a bare action takes that record. Keep conflicting or incomplete
+/// bindings bare so lowering can decide which uses to share (LLP 1243.002).
+fn infer_untyped_action_props<'a>(
+    file: &'a contract_syntax::File,
+    types: &Types,
+    expanded: &Expanded,
+    tied: &BTreeSet<&str>,
+    all: &mut AllSignatures<'a>,
+) {
+    let open = slot_arguments(file);
+    let mut targets = BTreeMap::new();
+    for (ci, c) in file.components.iter().enumerate() {
+        if tied.contains(c.name.as_str()) || !matches!(all.get(c.name.as_str()), Some(Some(_))) {
+            continue;
+        }
+        for (pi, prop) in c.props.iter().enumerate() {
+            if matches!(types.components[ci].props[pi], Ty::Action(None))
+                && !open.contains(&(c.name.as_str(), prop.name.as_str()))
+            {
+                targets
+                    .entry(c.name.as_str())
+                    .or_insert_with(Vec::new)
+                    .push((ci, pi, prop.name.as_str()));
+            }
+        }
+    }
+    if targets.is_empty() {
+        return;
+    }
+
+    // Resolve names once, while the caller's lexical bindings are in scope.
+    let mut bindings = BTreeMap::new();
+    let mut forwarded = BTreeSet::new();
+    for (ci, c) in file.components.iter().enumerate() {
+        let caller = if ci == 0 { &expanded.root } else { c };
+        let scope = types.component_scope(caller, &types.components[ci]);
+        contract_types::visit_scoped(&c.view, &scope, &types.shapes, &mut |node, scope| {
+            let Node::Use { name, args, .. } = node else {
+                return;
+            };
+            let Some(props) = targets.get(name.as_str()) else {
+                return;
+            };
+            for &(target, pi, prop) in props {
+                let arg = args.iter().find(|a| a.name == prop);
+                let binding = arg.and_then(|a| {
+                    let Expr::Ident(id, _) = &a.value else {
+                        return None;
+                    };
+                    let (reference, ty) = scope.lookup(id)?;
+                    if let (Ref::Prop(i), Ty::Action(None)) = (reference, ty) {
+                        forwarded.insert((ci, i as usize));
+                        forwarded.insert((target, pi));
+                    }
+                    Some((ci, reference))
+                });
+                bindings
+                    .entry((target, pi))
+                    .or_insert_with(Vec::new)
+                    .push(binding);
+            }
+        });
+    }
+
+    // Standalone handlers keep the callee-side checks in bare_signature.
+    bindings.retain(|key, _| forwarded.contains(key));
+
+    // Each successful round resolves at least one prop. Cycles without a
+    // complete signature stop when no remaining binding can be resolved.
+    let mut resolved = BTreeMap::new();
+    loop {
+        let before = bindings.len();
+        bindings.retain(|&(target, pi), sources| {
+            let params = |source: &Option<(usize, Ref)>| {
+                let (ci, reference) = (*source)?;
+                let caller = &types.components[ci];
+                match reference {
+                    Ref::Action(i) => Some(&caller.actions[i as usize]),
+                    Ref::Prop(i) => match &caller.props[i as usize] {
+                        Ty::Action(Some(params)) => Some(params),
+                        Ty::Action(None) => resolved.get(&(ci, i as usize)),
+                        _ => None,
+                    },
+                    _ => None,
+                }
+            };
+            let Some(first) = params(&sources[0]) else {
+                return true;
+            };
+            if !first.iter().all(Ty::is_complete)
+                || sources.iter().skip(1).any(|s| params(s) != Some(first))
+            {
+                return true;
+            }
+            resolved.insert((target, pi), first.clone());
+            false
+        });
+        if bindings.len() == before {
+            break;
+        }
+    }
+    for ((ci, pi), params) in resolved {
+        let c = &file.components[ci];
+        if let Some(Some(props)) = all.get_mut(c.name.as_str()) {
+            props.insert(&c.props[pi].name, params);
+        }
+    }
+}
+
 pub(crate) fn bare_signatures<'a>(
     file: &'a contract_syntax::File,
     types: &Types,
+    expanded: &Expanded,
     tied: &BTreeSet<&str>,
 ) -> AllSignatures<'a> {
     let mut all = AllSignatures::new();
@@ -374,6 +523,7 @@ pub(crate) fn bare_signatures<'a>(
         for c in &file.components {
             bare_signature(&c.name, &by_name, types, tied, &mut all);
         }
+        infer_untyped_action_props(file, types, expanded, tied, &mut all);
     }
     all
 }

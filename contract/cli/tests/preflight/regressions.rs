@@ -1038,7 +1038,7 @@ component App:
 }
 
 #[test]
-fn interestfor_requires_host_tooltip_presentation() {
+fn interestfor_admission_by_host() {
     let app = App::new();
     app.manifest(&json!({"app": {"id": "example.hint", "name": "Hint"}}));
     app.write(
@@ -1053,10 +1053,10 @@ fn interestfor_requires_host_tooltip_presentation() {
 "#,
     );
     let path = app.0.join("app.contract");
-    for target in ["web", "macos", "linux", "windows", "android"] {
+    for target in ["web", "ios", "macos", "linux", "windows", "android"] {
         contract::compile_path_ported_for_target(&path, target).unwrap();
     }
-    let target = "ios";
+    let target = "tvos";
     let errors = contract::compile_path_ported_for_target(&path, target)
         .err()
         .unwrap();

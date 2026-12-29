@@ -178,7 +178,7 @@ const fn android_unit<const ROWS: u32, const PREVIEW: bool>(
     base: super::StyleUnit,
 ) -> super::StyleUnit {
     super::StyleUnit {
-        parse: super::style::android,
+        parse: super::open_colours::android,
         paint: Some(&const { super::links::loader_paint::<ROWS, PREVIEW>().picture_filters() }),
         ..base
     }
@@ -940,7 +940,8 @@ const LENGTH_REPAIR: &str = "Use a pixel length such as `24px`, or choose betwee
 /// Check the same whole values and live templates that the product emits.
 /// A reader serves every node with the same property and written bit.
 pub fn length_refusals(p: &Plan, links: super::Links) -> impl Iterator<Item = PresenterRefusal> {
-    use super::style::{is_length, lowers, open_lengths, Missing};
+    use super::open_lengths::{lowers, open_lengths, Missing};
+    use super::style::is_length;
     use exact_kernel_style::style::calc::math_function;
     let _batch = super::style::theme_batch::enter(p);
     let by_platform = p.resources.iter().any(|row| {

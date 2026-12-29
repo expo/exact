@@ -822,7 +822,8 @@ on white. The other hosts supply a PNG. Each host applies the orientation
 and leaves out the place, dates and other data of the file. Android
 turns a PNG only if `image` shows it turned there. The colors of a file with a
 color profile, such as Display P3, can change a little on Linux, and in a PNG
-on every host.
+on every host. A PNG turns only if its EXIF data comes before its pixels, as in
+a browser.
 
 The web publishes only the pictures that Contract names in full or that
 [`assets`](../contract/reference/APP-JSON.md) in `app.json` lists. If `app.ts`
@@ -831,7 +832,7 @@ names the picture, or your app computes the name, list the picture there.
 A picture can have at most 64 MiB and 64 million pixels. In the app
 package, a Linux app can hold 32 MiB per picture and 64 MiB in total.
 The Linux build leaves out a picture that is larger, damaged or a symbolic
-link, and stops if Contract names it. A Windows package can hold 64 MiB
+link and names it in a warning. It stops if Contract names the picture. A Windows package can hold 64 MiB
 of pictures used only for copying. A picture shown on the page must also
 meet the display limits. On Windows, leaving the window or copying something
 else while a picture loads cancels the copy.

@@ -832,8 +832,12 @@ fn app_armor(root: &Path, id: &str) -> std::io::Result<()> {
 }
 
 pub(super) fn build(request: &Request) -> Outcome {
-    match build_inner(request) {
-        Ok(out) => out,
+    let mut findings = Vec::new();
+    match build_inner(request, &mut findings) {
+        Ok(mut out) => {
+            out.findings.extend(findings);
+            out
+        }
         Err(error) => Outcome::refused(vec![crate::module_error(
             &request.cwd,
             &error,
@@ -965,7 +969,7 @@ pub(super) fn release_manifest(root: &Path) -> Option<Diagnostic> {
         .then(|| build_refusal("set a unique app id in app.json before making a Debian package"))
 }
 
-fn build_inner(r: &Request) -> Result<Outcome, String> {
+fn build_inner(r: &Request, findings: &mut Vec<Diagnostic>) -> Result<Outcome, String> {
     let release = r.flag("release");
     let version = version(r);
     let build_number = r.string("build-number");
@@ -978,6 +982,8 @@ fn build_inner(r: &Request) -> Result<Outcome, String> {
             build_number,
         }),
     )?;
+    let left = app.images.photos.left_out().iter();
+    findings.extend(left.map(|why| Diagnostic::new(ids::CHECK_WARNING, why)));
     let updates = &extras.updates;
     let installed = api::delivery::installed(&app);
     if build_number.is_some() && installed.and_then(|id| id.build_number()).is_none() {
@@ -1140,6 +1146,9 @@ fn develop(r: &Request) -> Result<(u64, Option<PathBuf>), String> {
     let root = &r.cwd;
     let build = || {
         let (app, plan, mut extras) = compile(root, true, None)?;
+        for why in app.images.photos.left_out() {
+            eprintln!("exact dev (linux): {why}");
+        }
         stamp(
             root,
             &root.join("target/exact-linux/dev"),

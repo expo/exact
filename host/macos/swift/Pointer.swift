@@ -101,7 +101,7 @@ func macHasPointerTarget(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
       if !dragged {
         let dx = abs(p.x - delivered.x)
         let dy = abs(p.y - delivered.y)
-        guard dx * dx + dy * dy > 16 else { return }
+        guard p.startsDrag(from: delivered) else { return }
         dragged = true
         guard event.type == .leftMouseDragged, touch & 4 != 0 else { return }
         let axis = touch & 3
@@ -183,9 +183,7 @@ func macHasPointerTarget(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
           let t = $0.pointerTarget
           return t.down || t.motion || t.up
         }
-      guard let box,
-        macMovesWindow(hit, unless: box) != true, let node = snapshot.node(box.nodeId)
-      else { return nil }
+      guard let box, let node = snapshot.node(box.nodeId) else { return nil }
       let c = Contact(box, node, event)
       c.canDrag = drag != nil
       if !startsPan(box, event) { c.touch &= ~4 }
