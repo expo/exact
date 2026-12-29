@@ -7,9 +7,11 @@
 //! - [`ExactEnvCarrier`]: Gate-3 live `env.get(name)` admission against `app ∧ package ∧ session`.
 //! - [`ExactNativeModuleCarrier`]: Gate-3 `native.module` op admission + revocation check.
 
+#[cfg(feature = "vm")]
+use crate::capsec::cap_denied_js;
 use crate::capsec::{
-    cap_denied_js, sanitize_summary, BudgetDebit, BudgetLease, CapSecSession, DenialReason,
-    DenialRecord, LOCAL_NETWORK_GRANT,
+    sanitize_summary, BudgetDebit, BudgetLease, CapSecSession, DenialReason, DenialRecord,
+    LOCAL_NETWORK_GRANT,
 };
 use crate::download::{self, Download, StagedFile, Written};
 use crate::upload::{self, FilePart, RequestBody, Upload};
@@ -17,7 +19,9 @@ use exact_grants::policy::APP_PRINCIPAL;
 use exact_grants::{
     is_cloud_metadata, is_local_network, origin_of, Grant, HttpMethod, Operation, Origin,
 };
+#[cfg(feature = "vm")]
 use ibex_value::Value as JsValue;
+#[cfg(feature = "vm")]
 use ibex_vm::Vm;
 use std::collections::BTreeMap;
 use std::io::Read;
@@ -81,6 +85,7 @@ pub enum CarrierError {
 impl CarrierError {
     /// Convert into a frozen guest JS exception (`CAP_DENIED` on capability denial, never
     /// leaking denied filesystem existence).
+    #[cfg(feature = "vm")]
     pub fn into_js_error(self, vm: &mut Vm) -> JsValue {
         match self {
             Self::Denied(denial) => cap_denied_js(vm, &denial),
@@ -122,6 +127,7 @@ pub trait HttpTransport: Send + Sync {
     fn resolve_ips(&self, host: &str) -> Result<Vec<IpAddr>, String>;
 
     /// [`upload::read`] if this transport can send app files, or else what the app can do instead.
+    #[cfg(feature = "vm")]
     fn file_bodies(&self) -> Result<upload::Read, &'static str> {
         Err(NO_APP_FILES)
     }
@@ -134,6 +140,7 @@ pub trait HttpTransport: Send + Sync {
 
     /// [`download::read`] if this transport can write a reply to an app file, or else what the
     /// app can do instead.
+    #[cfg(feature = "vm")]
     fn file_replies(&self) -> Result<download::Read, &'static str> {
         Err(download::NO_REPLY_FILES)
     }
@@ -573,6 +580,7 @@ impl ExactHttpCarrier {
             }
             let save = save.take_if(|_| (200..300).contains(&resp.status));
             return Ok(AdmittedResponse {
+                #[cfg(feature = "vm")]
                 session: &self.session,
                 reply: resp,
                 lease,
@@ -906,10 +914,12 @@ pub(crate) type Save<'a> =
 
 pub(crate) enum Destination {
     Collect(Option<Download>),
+    #[cfg(feature = "vm")]
     Reader,
 }
 
 pub(crate) struct AdmittedResponse<'a> {
+    #[cfg(feature = "vm")]
     session: &'a CapSecSession,
     reply: HttpResponse<Box<dyn Read>>,
     lease: BudgetLease,
@@ -926,6 +936,7 @@ impl AdmittedResponse<'_> {
         }
     }
 
+    #[cfg(feature = "vm")]
     pub(crate) fn read(&mut self, bytes: &mut [u8]) -> Result<usize, CarrierError> {
         read_admitted(self.session, &self.lease, &mut *self.reply.body, bytes)
     }

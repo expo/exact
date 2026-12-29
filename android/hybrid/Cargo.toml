@@ -58,7 +58,7 @@ exact-library-session = { path = "../../app-library/session" }
 exact-library-session = { path = "../../app-library/session", features = ["http"] }
 
 [target.'cfg(exact_app_http)'.dependencies]
-exact-js-ibex = { path = "../../js/ibex" }
+exact-js-ibex = { path = "../../js/ibex", default-features = false }
 
 [target.'cfg(not(exact_core_product))'.dependencies]
 exact-core-link = { path = "../../engine/core-link" }
@@ -100,8 +100,6 @@ serde_json = "1"
 
 [target.'cfg(exact_app_secrets)'.dependencies]
 exact-grants = { path = "../../grants" }
-exact-app = { path = "../../app-library/sdk" }
-exact-library-abi = { path = "../../app-library/abi" }
 
 [target.'cfg(any(exact_root_settings, exact_widget_values))'.dependencies]
 exact-plan-observe = { path = "../../plan/observe" }

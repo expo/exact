@@ -15,7 +15,9 @@ use exact_engine_api::{Call, CallFailure, CallFailureKind, Engine, Reply};
 use exact_js_ibex::capsec_carriers::{
     CarrierError, HttpCalls, HttpRequest, HttpResponse, HttpTransport, PendingHop,
 };
+#[cfg(feature = "ibex-carrier")]
 use exact_js_ibex::download::Read as ReadDownload;
+#[cfg(feature = "ibex-carrier")]
 use exact_js_ibex::upload::Read as ReadUpload;
 #[cfg(all(feature = "ibex-carrier", exact_local_calls))]
 use std::collections::BTreeMap;
@@ -63,15 +65,15 @@ pub type OwnerWake = Arc<dyn Fn() + Send + Sync>;
 #[cfg(all(feature = "ibex-carrier", exact_local_calls))]
 type Calls = HttpCalls<Capability>;
 
-#[cfg(exact_app_upload)]
+#[cfg(all(feature = "ibex-carrier", exact_app_upload))]
 const FILE_BODIES: Result<ReadUpload, &str> = Ok(upload::READ);
-#[cfg(not(exact_app_upload))]
+#[cfg(all(feature = "ibex-carrier", not(exact_app_upload)))]
 const FILE_BODIES: Result<ReadUpload, &str> =
     Err("exactBodyFrom needs an `fs.read` line for its path in `grants`");
 
-#[cfg(exact_app_download)]
+#[cfg(all(feature = "ibex-carrier", exact_app_download))]
 const FILE_REPLIES: Result<ReadDownload, &str> = Ok(exact_js_ibex::download::read);
-#[cfg(not(exact_app_download))]
+#[cfg(all(feature = "ibex-carrier", not(exact_app_download)))]
 const FILE_REPLIES: Result<ReadDownload, &str> =
     Err("exactBodyTo needs an `fs.write` line for its path in `grants`");
 
@@ -158,6 +160,7 @@ impl<T: Send + Sync + 'static> HttpTransport for Sender<T> {
         Ok(found.map(|address| address.ip()).collect())
     }
 
+    #[cfg(feature = "ibex-carrier")]
     fn file_bodies(&self) -> Result<ReadUpload, &'static str> {
         FILE_BODIES
     }
@@ -167,6 +170,7 @@ impl<T: Send + Sync + 'static> HttpTransport for Sender<T> {
         upload::open(&self.client, path)
     }
 
+    #[cfg(feature = "ibex-carrier")]
     fn file_replies(&self) -> Result<ReadDownload, &'static str> {
         FILE_REPLIES
     }

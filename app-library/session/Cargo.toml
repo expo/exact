@@ -17,4 +17,4 @@ http = ["dep:exact-grants", "dep:exact-js-ibex"]
 exact-engine-api = { path = "../../engine/api" }
 exact-library-carrier = { path = "../carrier" }
 exact-grants = { path = "../../grants", optional = true }
-exact-js-ibex = { path = "../../js/ibex", optional = true }
+exact-js-ibex = { path = "../../js/ibex", default-features = false, optional = true }
