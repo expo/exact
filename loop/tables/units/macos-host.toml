@@ -26,7 +26,6 @@ readings_ms = [2345, 2375, 2596, 2665, 2692]
 gate = true
 package = "exact-macos"
 paths = [
-    "contract/corpus/show-file.contract",
     "host/macos",
     "docs/site/pages/platforms/macos.md",
     "web/tests/fixtures/video-part/assets/numbers.mp4",
@@ -165,6 +164,7 @@ paths = [
     "apple/include",
     "apple/selection/BlockMove.swift",
     "apple/selection/MarkdownEdit.swift",
+    "apple/selection/MarkdownStyle.swift",
     "apple/image-pipeline/ExactAppFiles.swift",
     "apple/share-files",
     "apple/image-pipeline/ImageData.swift",

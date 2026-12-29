@@ -542,12 +542,6 @@ pub(super) fn plan_refusals(
             "setSelectionRange with then= needs an `input` or a `textarea` in the app",
         ));
     }
-    if is_origin && exact_core_plan::show_file_required(plan) {
-        out.push(keyed(
-            "command.showFile",
-            "Use a standalone Mac app for `showFile`, or offer a web link.",
-        ));
-    }
     if is_origin && exact_core_link::plan_restarts_session(plan) {
         out.push(keyed(
             "command.restartSession",
@@ -604,6 +598,18 @@ pub(super) fn plan_refusals(
         "Build a standalone Mac app to float a video above other apps.",
     )));
     out.extend(picture.map(|(key, message)| keyed(key, message)));
+    if exact_core_plan::show_file_required(plan) {
+        let grants = contract::Manifest::read(app_dir).and_then(|m| {
+            if is_origin || m.draws_in_rust() {
+                Err("Use a standalone Mac app for `showFile`, or offer a web link.".into())
+            } else {
+                contract::file_commands::show_file(plan, &m.json)
+            }
+        });
+        if let Err(message) = grants {
+            out.push(keyed("command.showFile", message));
+        }
+    }
     if exact_core_plan::text_export_required(plan)
         && (!granted(app_dir, "fs.write doc:/").unwrap_or(false) || is_origin)
     {

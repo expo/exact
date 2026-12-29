@@ -112,6 +112,9 @@ pub fn check_ios_product(
             refusals.push(app_error(Some(key.into()), message.into(), None));
         }
     };
+    if has_world && exact_core_plan::show_file_required(plan) {
+        check(Some(build::sharing::SHOW_FILE));
+    }
     check(build::sharing::command_refusal(plan, canvas, is_origin));
     if selection::tab_targets(plan).any(|id| {
         last_prop(plan, &plan.node(id), PropId::DropAccept)
@@ -147,6 +150,7 @@ pub fn check_ios_product(
         check(classify::unlinked_atom_faces(plan));
         check(classify::unlinked_orientationlock(plan));
         check(classify::unlinked_pane_choice(plan));
+        check(classify::unlinked_sidebar(plan));
         check(classify::unlinked_reader(plan));
     }
     if is_origin {

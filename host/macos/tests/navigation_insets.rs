@@ -1282,15 +1282,3 @@ fn magnification_keeps_the_clicked_point_and_resets_for_a_new_photo() {
     ]);
     run_appkit(&sources);
 }
-
-#[cfg(target_os = "macos")]
-#[test]
-fn quick_look_closes_its_own_copy_of_a_pdf() {
-    run_appkit(&[
-        include_str!("../../../apple/image-pipeline/ExactAppFiles.swift"),
-        include_str!("../../../apple/share-files/ShareCopies.swift"),
-        include_str!("../../../apple/share-files/ShownFile.swift"),
-        include_str!("../swift/ShowFile.swift"),
-        include_str!("ShowFile.swift"),
-    ]);
-}

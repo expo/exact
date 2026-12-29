@@ -20,6 +20,7 @@ pub(crate) fn emit_selection(selected: &SelectedPlan, swift: &mut String) {
     ]);
     swift_sources!(swift; selected.popover_range => [include_str!("../swift/PopoverRange.swift")]);
     swift.push_str("@MainActor struct MacEditorData {\n  let textExport = MacTextExport()\n");
+    swift_sources!(swift; selected.archive_plan.mac_show_file => ["  let filePreview = MacFilePreview()\n"]);
     swift_sources!(swift; selected.tier2 => ["  weak var glyphAnchor: MacGlyphTextView?\n"]);
     swift_sources!(swift; selected.held_keys => ["  weak var delivered: NSEvent?\n"]
         else "  var delivered: NSEvent? { get { nil } set {} }\n");
@@ -429,6 +430,13 @@ pub(crate) fn emit_desktop_links(selected: &SelectedPlan, header: &mut String, s
         swift.push_str("@inline(__always) func afterClipboardWrites(_: SessionView, _ close: () -> Void) { close() }\n");
         swift.push_str("@inline(__always) func drainClipboardWrites(_: SessionView) {}\n@inline(__always) func closeClipboardWriter(_: SessionView) {}\n");
     }
+    let show = selected.archive_plan.mac_show_file;
+    swift_sources!(swift; show => [include_str!("../swift/ShowFile.swift")]);
+    hooks! { swift, show;
+        @MainActor "closeFilePreview(_ host: SessionView)" => "host.editorData.filePreview.close()";
+        @MainActor "applyFilePreview(_ host: SessionView, _ kind: UInt32, _ arg: UInt32) -> Bool" =>
+            "host.editorData.filePreview.apply(host, kind, arg)", "false";
+    }
     let export = selected.archive_plan.mac_text_export;
     swift_sources!(swift; export => [include_str!("../swift/TextExport.swift")] else r#"
 struct MacTextExport {
@@ -577,18 +585,6 @@ struct NativeGradient {
   @inline(__always) static func clear(_ view: AnyObject) {}
   @inline(__always) static func configure(_ view: AnyObject, _ snapshot: Snapshot, _ id: UInt32) {}
   @inline(__always) func paint(_ owner: CALayer, dark: Bool) {}
-}
-"#);
-    swift_sources!(swift; selected.archive_plan.show_file => [
-        include_str!("../../../apple/share-files/ShareCopies.swift"),
-        include_str!("../../../apple/share-files/ShownFile.swift"),
-        include_str!("../swift/ShowFile.swift")
-    ] else r#"
-struct FilePreviewCommand {
-  @inline(__always) func consume(_: SessionView, _: UInt32, _: UInt32) -> Bool { false }
-}
-extension SessionView {
-  @inline(__always) func closeFilePreviews() {}
 }
 "#);
     swift_sources!(swift; selected.share || selected.archive_plan.copy_image => [

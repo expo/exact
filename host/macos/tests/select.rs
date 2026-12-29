@@ -1038,6 +1038,26 @@ fn only_a_window_region_links_the_drag_of_its_window() {
 }
 
 #[test]
+fn macos_only_show_file_links_quick_look() {
+    let config = MacosAppConfig::defaults_for("Plans");
+    for (command, shows) in [
+        ("openURL(\"https://example.org/\")", false),
+        (r#"showFile("app:/data/plan.pdf", title="Plan")"#, true),
+    ] {
+        let plan = contract::compile(&format!(
+            "component App:\n  action open:\n    {command}\n  view:\n    button \"Open\" press=open\n"
+        )).unwrap();
+        for release in [true, false] {
+            let (links, args) =
+                exact_macos::build::preview_recipe_args(&plan, &config, release).unwrap();
+            assert_eq!(args.iter().any(|a| a.contains("exact_show_file")), shows);
+            assert_eq!(emit_links(&links).1.contains("import QuickLookUI"), shows);
+            assert!(links.host_commands);
+        }
+    }
+}
+
+#[test]
 fn only_a_callable_text_export_links_the_panel_and_the_native_press() {
     let config = MacosAppConfig::defaults_for("Exporter");
     let action = r#"  action save:
@@ -1381,24 +1401,5 @@ fn article_readers_skip_unsupported_paragraphs() {
         });
         assert!(report.missing.is_empty(), "{body} {:?}", report.missing);
         assert_eq!(selected, expected, "{body}");
-    }
-}
-
-#[test]
-fn quick_look_links_only_for_a_preview() {
-    let config = MacosAppConfig::defaults_for("Plan");
-    for (source, shown) in [
-        (
-            include_str!("../../../contract/corpus/show-file.contract"),
-            true,
-        ),
-        ("component App:\n  view:\n    text \"Plan\"\n", false),
-    ] {
-        let plan = contract::compile(source).unwrap();
-        let selected = select_for_plan(&plan, &config, true);
-        let (_, swift) = emit_links(&selected);
-        assert_eq!(swift.contains("QLPreviewView"), shown);
-        assert_eq!(selected.archive_plan.show_file, shown);
-        assert!(!swift.contains("NSSharingServicePicker"));
     }
 }

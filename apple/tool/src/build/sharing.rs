@@ -24,6 +24,11 @@ pub(super) const SCROLL_DRAG_END_REFUSAL: &str =
 pub(super) const SNAP_CHANGE_REFUSAL: &str =
     "scrollsnapchange requires a standalone UIKit app. Use scroll and scrollend to track the final offset.";
 
+pub(crate) const SHOW_FILE: Refusal = (
+    "command.showFile",
+    "Use a standalone UIKit app for `showFile`, or offer a web link.",
+);
+
 type Refusal = (&'static str, &'static str);
 
 /// The build, iOS check and resident preflight share the limits of each session.
@@ -66,7 +71,7 @@ pub(super) fn select(
         "UIKit cannot set the selection direction. Call setSelectionRange(id, start, end).",
     ));
     let show_file = captured || exact_core_plan::show_file_required(plan);
-    reject_if!(limited && show_file => ("command.showFile", "Use a standalone UIKit app for `showFile`, or offer a web link."));
+    reject_if!(limited && show_file => SHOW_FILE);
     let restart = exact_core_link::plan_restarts_session(plan);
     reject_if!(limited && restart => (
         "command.restartSession",

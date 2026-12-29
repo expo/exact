@@ -225,6 +225,7 @@ impl Recipe {
             (shared || app.text_language, "exact_text_language"),
             (shared || app.box_edges, "exact_box_edges"),
             (shared || app.scroll_clip, "exact_scroll_clip"),
+            (shared || app.hover_look, "exact_hover_look"),
             (shared || app.scroll_zoom, "exact_scroll_zoom"),
             (shared || app.inset_clip, "exact_inset_clip"),
             (shared, "exact_motion_transaction"),
@@ -792,7 +793,8 @@ pub(super) fn stamp_with<'a>(
     let plist = exact_apple_stamp::plist::render_info_plist(&opts);
     fs::write(bundle.join("Info.plist"), &plist)?;
     fs::write(bundle.join("hello.plan"), &bytes)?;
-    super::stage_file_reads(&bundle, &plan, &map, None).map_err(Failure::check)?;
+    exact_apple_stamp::drag_files::stage_ios_file_reads(&bundle, &plan, &map)
+        .map_err(Failure::check)?;
     publication::stage_font_stacks(&bundle, &plan)?;
     if kind.draws() {
         fs::write(

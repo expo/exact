@@ -91,7 +91,7 @@ enum SceneState {
 }
 
 enum SceneRole { case none, group }
-enum SceneKind: UInt32 { case button, field, box, image, text }
+enum SceneKind: UInt32 { case button, field, box, image, text, select }
 
 enum SceneFlag {
   static let authoredInert: UInt32 = 1 << 9
@@ -149,6 +149,8 @@ typealias NativeTarget = UInt32
 enum SceneNativeEvent { case controlchange }
 
 final class Snapshot {
+  struct Header { var revision: UInt64 = 0 }
+  var header = Header()
   func name(_ id: UInt32) -> String {
     id == 40 ? "Text size" : id == 23 ? "Restore" : id == 22 ? "Edit" : id == 60 ? "Views" : ""
   }
@@ -285,6 +287,7 @@ final class SessionView: UIView {
   var menuWindow: MenuWindow?
   var dialogues: MenuDialogs?
   var snapshot: Snapshot?
+  var publishedMenu: UIMenu?
   var mountedRoots: [UInt32] = []
   func mount(
     _ id: UInt32, ordering: Bool, tail: Bool, framing: Bool,
@@ -636,6 +639,7 @@ struct ChromeBarItemsMain {
       check(session.pressed.map { $0.0 } == [23], "Reset must run once")
       session.pressed.removeAll()
     }
+    checkHeaderSelect(session, snap, navigation)
     window.isHidden = true
     window.rootViewController = nil
     let extra = UIBarButtonItem(title: "Module")

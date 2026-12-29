@@ -70,6 +70,8 @@ pub(crate) fn presented(plan: &Plan) -> bool {
 pub struct Controls {
     /// A button or a link.
     pub action: bool,
+    /// A pop-up menu of choices.
+    pub select: bool,
     /// A search field.
     pub search: bool,
     /// A tab list.
@@ -137,11 +139,16 @@ pub fn controls(plan: &Plan) -> Controls {
         .collect();
     let mut groups = BTreeSet::new();
     let mut pairs = BTreeSet::new();
+    let mut grouped_selects = BTreeSet::new();
     mounts.visit_child_sites(|id, parent, _| {
         if bars.contains(&parent) {
             groups.insert(id);
         }
         let node = plan.node(id);
+        // A group behind a condition can disappear, leaving a plain pop-up.
+        if is(&node, SemanticTag, "optgroup") && node.arm == plan.node(parent).arm {
+            grouped_selects.insert(parent);
+        }
         if node.node_type == NodeType::Text as u8
             && is(&node, PropId::AccessibilityRole, "heading")
             && !last_prop(plan, &node, PropId::AccessibilityHeadingLevel)
@@ -180,6 +187,16 @@ pub fn controls(plan: &Plan) -> Controls {
                 return !held.is_empty() && !own || held.into_iter().any(|bar| !tapped.insert(bar));
             }
             !held.is_empty() && bar_action(plan, &node, titles.contains(&id))
+        }),
+        select: (0..).map(NodesId).zip(plan.nodes.iter()).any(|(id, node)| {
+            node.node_type == NodeType::Control as u8
+                && is(&node, PropId::Type, "select")
+                && !is(&node, PropId::ToolbarPlacement, "search")
+                && !last_prop(plan, &node, PropId::Multiple)
+                    .is_some_and(|b| literal_value(plan, &b) == Some(Value::Bool(true)))
+                && !grouped_selects.contains(&id)
+                && !never(&node)
+                && !held(&node).is_empty()
         }),
         search: search_fields(plan).any(|node| !never(&node) && !held(&node).is_empty()),
         segments: plan.nodes.iter().any(|node| {

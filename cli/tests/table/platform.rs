@@ -1019,7 +1019,7 @@ fn an_ios_menu_reads_the_image_alternative() {
 }
 
 #[test]
-fn supported_hosts_show_a_file_and_the_other_hosts_name_the_command() {
+fn show_file_checks_hosts_and_read_grants() {
     let source = r#"component App:
   action show:
     showFile(PATH)
@@ -1045,19 +1045,27 @@ fn supported_hosts_show_a_file_and_the_other_hosts_name_the_command() {
         let out = check(host, plan, granted);
         assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
     }
-    for host in ["android", "ios", "macos", "windows"] {
-        let out = check(host, r#""app:/cache/plan.pdf""#, granted);
-        let key = if host == "android" {
-            "command.showFile"
-        } else {
-            "[command.showFile]"
-        };
-        assert_eq!(
-            finding_sites(&out, key),
-            [("app.contract", 3)],
-            "{host}: {:?}",
-            out.findings
-        );
+    for host in ["android", "macos", "ios", "windows"] {
+        for (path, grants) in [
+            (r#""app:/cache/plan.pdf""#, granted),
+            (r#""app:/data/../plan.pdf""#, granted),
+            (plan, ""),
+        ] {
+            let out = check(host, path, grants);
+            assert_eq!(
+                finding_sites(
+                    &out,
+                    if matches!(host, "ios" | "windows") {
+                        "[command.showFile]"
+                    } else {
+                        "command.showFile"
+                    }
+                ),
+                [("app.contract", 3)],
+                "{host}: {:?}",
+                out.findings
+            );
+        }
     }
     let collection = r#"type Note = { id: string, title: string }
 collection notes: Note key id origin:
@@ -1092,6 +1100,23 @@ component App:
             .findings
             .iter()
             .any(|f| f.message.contains("standalone") && f.message.contains("web link")));
+    }
+    let world = source.replace("PATH", plan).replace(
+        "    button",
+        "    column:\n      canvas surface=world() width=40 height=20\n      button",
+    );
+    let files: Files = &[
+        ("app.contract", world.as_bytes()),
+        ("app.json", br#"{"app":{"id":"org.example.plan","name":"Plan"},"worlds":{"world":"chronobounce"},"grants":["fs.read app:/data"]}"#),
+    ];
+    for host in ["ios", "macos"] {
+        let out = run(&format!("exact check {host}"), files).0;
+        assert_eq!(
+            finding_sites(&out, "command.showFile"),
+            [("app.contract", 3)],
+            "{host}: {:?}",
+            out.findings
+        );
     }
     let out = check("linux", plan, granted);
     let said = format!("{:?}", out.findings);

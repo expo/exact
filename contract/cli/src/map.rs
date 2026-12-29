@@ -427,15 +427,6 @@ impl SourceMap {
         }
     }
 
-    /// Read grants for previews in hosts that do not yet share files.
-    pub fn preview_reads(&self) -> exact_grants::GrantSet {
-        self.sources
-            .manifest
-            .as_ref()
-            .filter(|_| !self.sites.shown_files.is_empty())
-            .map_or_else(Default::default, crate::grants::share)
-    }
-
     /// The app files that `plan` can share on `host`, once that host delivers files.
     /// Drag and upload grants are separate.
     pub fn share_reads(&self, plan: &exact_plan::Plan, host: &str) -> exact_grants::GrantSet {
@@ -443,7 +434,7 @@ impl SourceMap {
         let manifest = self.sources.manifest.as_ref();
         manifest
             .filter(|_| {
-                !self.sites.shown_files.is_empty()
+                matches!(host, "ios" | "windows") && !self.sites.shown_files.is_empty()
                     || calls.any(|&call| !skips_share(plan, call, host, true))
             })
             .map_or_else(Default::default, |m| crate::grants::share(m))

@@ -2096,14 +2096,20 @@ component App
     button "Open the plan" press=open
 ```
 
-On native hosts, add `"fs.read app:/data"` to `grants` in `app.json`. The limit is 16 MiB.
-Quick Look opens over the page on iOS and in a separate window on macOS. Android
-and Windows open the copy in another app. Windows accepts PDF, plain text, raster
-pictures, audio and video under `app:/data/` from a press.
+On Android, add `"fs.read app:/data"` to `grants` in `app.json`. The file can have up to 16 MiB
+and opens in the app that the person has for its type.
 
 On the web, enable `app-sources` and export `shareFiles(paths)` from `app.ts`, which returns a
 `File` for each path. A PDF, plain text, a picture, audio or video opens in a new tab. HTML, SVG,
 XML and other types are saved as a download.
+
+On macOS, add the same grant. Quick Look passes arrows to the focused control. Call `showFile`
+again with the new selection to update the same window. Space and Escape close it.
+
+On iOS, the same grant lets Quick Look show a private copy over the page or sheet.
+Use a standalone Apple app without a Rust world or surface. Windows needs a press
+and a granted file under `app:/data/`. It can open PDF, plain text, raster pictures,
+audio and video. The limit on iOS and Windows is 16 MiB.
 
 ## share: share text, a link or a picture of an element
 names: share-sheet, sharesheet, UIActivityViewController, NSSharingServicePicker, navigator.share, Share.share, Sharing.shareAsync, shareAsync, share-card, share-image, share-png
