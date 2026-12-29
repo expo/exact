@@ -1217,7 +1217,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 if !file && !value.is_empty() {
                     return Verdict::AppRefused;
                 }
-                self.deliver_action(id, event_kind, Some(Value::str(reason)), writes)
+                self.deliver_action_args(id, event_kind, &[Value::str(reason)], writes)
             }
             #[cfg(any(not(exact_core_product), exact_file_cancel))]
             NativeEvent::FileCancel => {
