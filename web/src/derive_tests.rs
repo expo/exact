@@ -440,3 +440,38 @@ for(const [n,name] of [[0,"ratio"],[2,"inverse"]]){{
     plan.facts.derive_cache.set(true);
     assert_eq!(call(&plan, 1, &Scope::default()).unwrap(), "d1('')");
 }
+
+#[test]
+fn a_row_predicate_reads_current_fields_without_comparing_the_list() {
+    let compiled = contract::compile(
+        r#"type Product = { id: number, count: number, hidden: bool }
+component App:
+  state products = [Product(id=1, count=2, hidden=false)]
+  view:
+    column:
+      for p in products key=p.id:
+        let available = !p.hidden && p.count > 0
+        text (available ? "Available" : "Sold out")
+"#,
+    )
+    .unwrap();
+    for development in [false, true] {
+        let mut plan = Plan::new(&compiled);
+        plan.facts.development = development;
+        plan.facts.joined.set(true).unwrap();
+        plan.facts.derive_cache.set(true);
+        define(&plan, 0).unwrap();
+        let script = format!(
+            r#"{}{}
+const $work={{derives:{{}}}};
+const read=(count,hidden)=>d0('p',[[1,count,hidden]]);
+if(!read(1,false)||read(0,false)||read(1,true)) process.exit(1);
+if(deriveCache.size!=={}) process.exit(2);
+"#,
+            prelude(&plan),
+            runtime(false, false, false),
+            usize::from(development)
+        );
+        assert!(execute(&script), "{script}");
+    }
+}
