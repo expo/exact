@@ -12,22 +12,6 @@
   "name": "@exact/device",
   "operations": [
     {
-      "answers": "ExitReason[]",
-      "grants": [],
-      "name": "exitReasons",
-      "options": {},
-      "readOnly": true,
-      "result": {
-        "item": {
-          "kind": "named",
-          "name": "ExitReason"
-        },
-        "kind": "list",
-        "max_len": 16
-      },
-      "slice": "exits"
-    },
-    {
       "answers": "DeviceInfo",
       "grants": [],
       "name": "getInfo",
@@ -241,14 +225,20 @@
       "adapterSources": {
         "android": [
           "android/ExitReasons.kt"
+        ],
+        "ios": [
+          "swift/DeviceModule.swift",
+          "swift/ExitReasons.swift"
+        ],
+        "macos": [
+          "swift/DeviceModule.swift",
+          "swift/ExitReasons.swift"
         ]
       },
       "grants": [],
       "linkUnit": "exact_device_exits",
       "targetRefusals": {
-        "ios": "exitReasons works on Android. On iOS and macOS, read MetricKit in an app-owned Swift module.",
-        "macos": "exitReasons works on Android. On iOS and macOS, read MetricKit in an app-owned Swift module.",
-        "web": "exitReasons works on Android. A browser keeps no such record for an app."
+        "web": "exitReasons works on Android, iOS and macOS. A browser keeps no such record for an app."
       }
     },
     "pin": {
@@ -267,6 +257,24 @@
     }
   },
   "streams": {
+    "exitReasons": {
+      "contract": {
+        "kind": "latest-value",
+        "window_ms": 16
+      },
+      "doc": "System diagnostics, newest first.",
+      "grants": [],
+      "item": {
+        "item": {
+          "kind": "named",
+          "name": "ExitReason"
+        },
+        "kind": "list",
+        "max_len": 16
+      },
+      "name": "exitReasons",
+      "slice": "exits"
+    },
     "networkChanges": {
       "contract": {
         "kind": "latest-value",

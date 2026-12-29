@@ -858,6 +858,7 @@ struct MacVideoSeek {{
     swift_sources!(swift; selected.worlds => [&selected.world_selector]);
     let surfaces = exact_apple_tool::build::surface_swift_hooks(
         "MacWorldView",
+        selected.shaders,
         selected.surface_events,
         "!retired && snapshot != nil",
         r#"

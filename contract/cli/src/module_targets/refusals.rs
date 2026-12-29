@@ -730,7 +730,7 @@ pub(crate) fn refusal_for_calls<'a>(
 ) -> String {
     use local::device::{pin_refusal, EXIT_REASONS, PACKAGE_ID, REQUEST_PIN_WIDGET};
     let names: BTreeSet<_> = names.collect();
-    let exits = "exitReasons works on Android; this platform keeps no such record for an app.";
+    let exits = "exitReasons works on Android, iOS and macOS. This platform keeps no such record for an app.";
     let own = [
         (EXIT_REASONS, exits.to_owned()),
         (REQUEST_PIN_WIDGET, pin_refusal(target)),

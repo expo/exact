@@ -207,7 +207,7 @@ component App:
             button "Use system setting" press=pick("system")
 ```
 
-Choosing Dark sends `"dark"` to `pick`. The bar shows **Dark** and reads it as the value of **Appearance**. Pressing Use system setting changes the same control back to **System**. Bar options use text alone. An image on a UIKit menu action would hide the selected title, so the bar leaves out option symbols. To group the pop-up with nearby buttons on iOS, put them together in a `row role="group"`. Keep a select with `optgroup` in the page.
+Choosing Dark sends `"dark"` to `pick`. The bar shows **Dark** and reads it as the value of **Appearance**. Pressing Use system setting changes the same control back to **System**. Bar options use text alone. An image on a UIKit menu action would hide the selected title, so the bar leaves out option symbols. To group the pop-up with nearby buttons on iOS, put them together in a `row role="group"`. A select with `optgroup` in the header keeps the whole header in the page on iOS and macOS, and `exact check ios` warns (`lower-header-no-bar`). Move that select below the `header` to get a native bar.
 
 The last row belongs to this screen. On iOS and iPadOS it becomes the [bottom toolbar](#put-actions-and-search-at-the-bottom). When the tabs are at the bottom, the toolbar sits above them. Omit `toolbarPlacement` on Linux and Windows.
 
@@ -353,7 +353,9 @@ component App:
             button "Done" press=done
 ```
 
-These choices are for the search of a route's `header` on iOS. `exact check` refuses them on the other hosts.
+To keep the title, Back and bar buttons visible while searching on iOS, write `hidesNavigationBar=false` on an `input type="search"` directly inside the `header`. This leaves the field where iOS puts it. A change during a search applies to the next search. Other hosts already keep the bar visible.
+
+`exact check` accepts the options in the following table only for a route’s header search on iOS.
 
 | Write | Result |
 | --- | --- |
@@ -925,7 +927,7 @@ test "a wide window shows the list, then the message beside it":
 | ID | Cause |
 | --- | --- |
 | `lower-header-unplaced` | The bar has no place for something in the `header`. |
-| `lower-header-no-bar` | The `header` has two headings, or content and no heading, so there is no bar. |
+| `lower-header-no-bar` | The `header` has two headings, content and no heading, or a `select` with `optgroup`, so there is no bar. |
 | `lower-route-bar` | The compiler cannot confirm that a `header` with `requires="navigation-bar"`, or with a button that has a role, becomes the bar, or `navigationBar` is on an element that is not a route, such as the navigation root. |
 | `lower-back-twice` | A pushed screen draws its own Back button and gets the bar's too. |
 | `lower-screen-by-state` | Screens are switched with `if`. Use routes, so Back and links work. A panel with `flex-shrink=0` beside the page can switch its content. |

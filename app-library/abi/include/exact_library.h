@@ -49,6 +49,15 @@ typedef struct {
     void (*close)(void *app);
 } exact_library;
 
+/* What a language needs from the system. Null except on Android. Valid until the process ends. */
+typedef struct {
+    void *java_vm;      /* JavaVM * */
+    void *class_loader; /* a global reference to the app's own */
+} exact_platform;
+
+/* The one function that a library exports, as exact_library_<name>. */
+typedef const exact_library *exact_library_entry(const exact_platform *platform);
+
 enum { EXACT_EXPORT_SOURCE = 1, EXACT_EXPORT_FUNCTION = 2 };
 
 enum {

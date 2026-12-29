@@ -135,6 +135,9 @@ On a button directly in a route's `header`, "close", "cancel" or "confirm" on iO
         "app-region" => Some(
             r#""drag" on a box lets a person move the macOS window by the empty space in it, as by the title bar. Controls, selectable text, scroll bars and boxes with a pointer handler inside it keep their own drag. "no-drag" on a box inside takes that box out. In a browser the CSS property works in an installed app that covers its title bar, and has no effect in a tab. iOS and Android ignore it. Linux and Windows refuse it."#,
         ),
+        "hidesNavigationBar" => Some(
+            r#"Set this to false on an `input type="search"` directly inside a `header` to keep the title, Back and bar buttons visible during search on iOS. A change during a search applies to the next search. Other hosts already keep the bar visible."#,
+        ),
         "searchBarPlacement" => Some(
             r#""stacked" on the `input type="search"` of a route's `header`, on iOS. The field gets a row of its own below the title on every width. "automatic" (the default) lets UIKit choose, which puts it beside the title on iPad and in the bottom toolbar on iPhone."#,
         ),

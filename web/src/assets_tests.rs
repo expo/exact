@@ -745,6 +745,7 @@ fn images_keep_their_own_choices() {
         assert!(dynamic(&plan, &images[1]));
     }
     assert_eq!(plan.facts.publication_work.live_image_proofs.get(), 1);
+    assert_eq!(plan.facts.publication_work.argument_plans.get(), 1);
 }
 
 #[test]

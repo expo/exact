@@ -307,6 +307,7 @@ const FIELD: &[PropId] = {
         Placeholder,
         InputMode,
         EnterKeyHint,
+        HidesNavigationBar,
         Autocapitalize,
         Autocomplete,
         Autocorrect,
@@ -748,7 +749,9 @@ impl Report<'_> {
                 continue;
             }
             if binding.kind == BindingKind::Style && binding.id == StyleId::Fit as u16 {
-                if !exact_core_plan::shrinks_one_line(self.plan, id, &binding, leaf) {
+                let mut cache = Default::default();
+                let mounts: Mounts = Mounts::new(self.plan, &mut cache);
+                if !exact_core_plan::shrinks_one_line(&mounts, id, &binding, leaf) {
                     self.refuse(FIT.into(), Some(site));
                 }
                 continue;
@@ -930,6 +933,8 @@ impl Report<'_> {
                     message.push_str(" Remove `rotate` from the Windows entry.");
                 } else if style == StyleId::TextDecorationColor {
                     message.push_str(" Remove it from the Windows entry. `text-decoration` draws the line in the text's own colour.");
+                } else if style == StyleId::TextUnderlineOffset {
+                    message.push_str(" Remove it from the Windows entry. The underline is where the font puts it.");
                 } else if style == StyleId::SymbolEffect {
                     message.push_str(" Remove `-exact-symbol-effect` from the Windows entry.");
                 }

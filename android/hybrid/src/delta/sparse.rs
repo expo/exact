@@ -61,7 +61,9 @@ pub(super) fn max_zoom(_: &Snapshot, _: u32) -> Option<f32> {
 }
 
 /// The ARGB of the underline and of the line through a text, or zero for one in the colour of the
-/// letters. A transparent line has another value. The lines with a colour leave `flags`, whose bits 2 and 3 are the lines that the letters' paint draws.
+/// letters. A transparent line has another value. Then the distance of the underline from the
+/// baseline, or a value that is no number. The lines with a colour or a distance leave `flags`,
+/// whose bits 2 and 3 are the lines that the letters' paint draws.
 #[cfg(any(
     exact_text_line_ink,
     not(any(target_os = "android", exact_no_scene_colours))
@@ -71,7 +73,7 @@ pub(super) fn line_inks(
     id: u32,
     dark: bool,
     flags: &mut u8,
-) -> Option<[u32; 2]> {
+) -> Option<([u32; 2], f32)> {
     let (row, _) = snapshot.row::<exact_scene::TextLineInk>(id)?;
     let pairs = [
         (row.underline_light, row.underline_dark),
@@ -85,14 +87,20 @@ pub(super) fn line_inks(
             inks[line] = ink.max(1);
         }
     }
-    Some(inks)
+    let offset = if row.lines & 4 != 0 {
+        *flags &= !4;
+        row.underline_offset
+    } else {
+        f32::NAN
+    };
+    Some((inks, offset))
 }
 
 #[cfg(not(any(
     exact_text_line_ink,
     not(any(target_os = "android", exact_no_scene_colours))
 )))]
-pub(super) fn line_inks(_: &Snapshot, _: u32, _: bool, _: &mut u8) -> Option<[u32; 2]> {
+pub(super) fn line_inks(_: &Snapshot, _: u32, _: bool, _: &mut u8) -> Option<([u32; 2], f32)> {
     None
 }
 
