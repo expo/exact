@@ -251,6 +251,19 @@ pub(super) fn editor(plan: &Plan) -> bool {
         && crate::plan::has_prop(plan.view_bindings(), PropId::Autofocus)
 }
 
+pub(super) fn composition(plan: &Plan) -> bool {
+    use exact_plan::EventKind::{Blur, Change};
+
+    editor(plan)
+        && plan.view_nodes().any(|(site, node)| {
+            props::has_prop(plan, site, PropId::Autofocus)
+                && crate::control::tracks_composition(plan, site, &node)
+                && plan
+                    .events(&node)
+                    .any(|event| matches!(event, Blur | Change))
+        })
+}
+
 /// True when any declarative split pane opts into user resizing (`minPane`/`maxPane`).
 pub(crate) fn has_resizable(plan: &Plan) -> bool {
     plan.route_splits.iter().any(|s| s.max_pane > s.min_pane)
@@ -1278,7 +1291,11 @@ pub(crate) fn runtime_for(
     // Each stays with its visit, so it keeps focus and a drag when the other closes. A visit that
     // replaces its owner takes it over.
     let asks = any_asks(plan);
-    let field = editor(plan);
+    let field = composition(plan);
+    if field {
+        let excluded = crate::grouped::live_exclusion(plan);
+        js.push_str(&format!("const routeSplitExcluded={excluded};"));
+    }
     let mut source = include_str!("route-split.js").to_owned();
     // A marker MUST expand before one that encloses it: `split-resize`, then `split-fit`, then `split-decl`.
     for (choice, selected) in [

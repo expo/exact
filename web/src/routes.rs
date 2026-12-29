@@ -1093,6 +1093,7 @@ pub(crate) fn session(plan: &Plan, options: Session) -> Result<String, String> {
     let shell = plan.facts.route_options.client_shell;
     let autofocus = editor || shell && has_prop(plan.view_bindings(), PropId::Autofocus);
     let source = select_template(&source, "split-editor", editor);
+    let source = select_template(&source, "split-ime", split::composition(plan));
     let source = select_template(&source, "editor-only", !shell);
     let source = select_template(&source, "arrival-autofocus", autofocus);
     let source = select_template(&source, "field-blur", !blur.is_empty());

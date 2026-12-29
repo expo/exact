@@ -191,6 +191,12 @@ fn declared_split_regression_publication() {
             .replace("empty=Books", "empty=Nothing")
             .replace("component Books:", "component Nothing:\n  view:\n    text `Nothing ${splitCollapsed(nav, \"home\")}` testId=\"nothing\"\ncomponent Books:"),
         "split-composition" => composition(),
+        "filter-removed" => composition().replace("input autofocus", "if top(nav).name == \"home\":\n              input autofocus"),
+        "filter-unfocused" => composition().replace("autofocus=true", "autofocus=(top(nav).name == \"home\")"),
+        "filter-disabled" => composition().replace("input autofocus", "input disabled=(top(nav).name != \"home\") autofocus"),
+        "filter-readonly" => composition().replace("input autofocus", "input readonly=(top(nav).name != \"home\") autofocus"),
+        "filter-hidden" => composition().replace("input autofocus", "column display=(top(nav).name == \"home\" ? \"flex\" : \"none\"):\n              input autofocus"),
+        "filter-inert" => composition().replace("input autofocus", "column inert=(top(nav).name != \"home\"):\n              input autofocus"),
         "split-departure" => composition()
             .replace("first \"/first\" render=build\n    second", "first \"/first\" split width=250 minWidth=600 render=build:\n      second")
             .replace("navigationPresentation=\"modal\"", "navigationPresentation=(label == \"initial\" ? \"modal\" : \"none\")")
@@ -348,9 +354,11 @@ fn declared_split_regression_publication() {
     };
     let root = Path::new(&directory);
     fixture(root, &name, &source);
-    if name == "split-composition" {
+    if matches!(name.as_str(), "split-composition" | "split-editor") {
+        let tracked = name == "split-composition";
         let html = fs::read_to_string(root.join(name).join("release/index.html")).unwrap();
         assert!(!html.contains("routeBlur.retry"), "no deferred module");
+        assert_eq!(html.contains("routeSplitKeepsField"), tracked);
     }
 }
 

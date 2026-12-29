@@ -289,6 +289,13 @@ function routeSplitColumns(stack,w,fold/*field-panes{*/,panes/*}else{*//*}field-
   /*split-columns{*/return {cols,modal};
 }
 /*split-field{*/function routeSplitKeepsField(field){
+  if(nav.stack.length<=published.stack.length||!published.stack.every((v,i)=>v===nav.stack[i]))return false;
+  let row={children:prepared};
+  for(const key of routePath(field)){
+    row=row.children?.find(child=>child.key===key);
+    if(!row||row.attrs&&(row.attrs.disabled!=null||routeSplitExcluded(row.attrs)))return false;
+  }
+  if(row.attrs?.autofocus==null||row.attrs.readonly!=null)return false;
   /*field-panes{*/const panes=new Map();
   function collect(rows){
     for(const row of rows){

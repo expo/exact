@@ -659,6 +659,12 @@ export function declaredSplitTests({ test, afterAll }) {
   for (const [reason, variant, start, button, destination, width = 900, folded = false] of [
     ['a sheet', 'split-composition', '/', 'sheet-link', 'sheet'],
     ['a conditional modal', 'split-departure', '/', 'sheet-link', 'sheet'],
+    ['a removed filter', 'filter-removed', '/', 'first-link', 'pane-first'],
+    ['a filter losing autofocus', 'filter-unfocused', '/', 'first-link', 'pane-first'],
+    ['a disabled filter', 'filter-disabled', '/', 'first-link', 'pane-first'],
+    ['a read-only filter', 'filter-readonly', '/', 'first-link', 'pane-first'],
+    ['a hidden filter', 'filter-hidden', '/', 'first-link', 'pane-first'],
+    ['an inert ancestor', 'filter-inert', '/', 'first-link', 'pane-first'],
     ['a narrow screen', 'split-composition', '/', 'first-link', 'pane-first', 599],
     ['a collapsed list', 'split-departure', '/first', 'rename', 'pane-second'],
     ['a folded list', 'split-departure', '/first', 'more', 'pane-second', 900, true],
@@ -682,6 +688,7 @@ export function declaredSplitTests({ test, afterAll }) {
       await frames(page);
       assert.ok(await page.getByTestId(destination).isVisible(), 'the push committed');
       assert.deepEqual(await page.evaluate(() => window.mountedAtBlur), [false], 'blur once before mount');
+      if (variant.startsWith('filter-')) assert.equal(await page.getByTestId('saves').textContent(), '1');
     });
   }
 
