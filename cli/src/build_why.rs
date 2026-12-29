@@ -1,6 +1,7 @@
 use exact_op::{Outcome, Request};
 use exact_static_web::build_record;
 use serde_json::json;
+use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 
 /// A packaged toolchain uses its archive pin. A source build uses its revision.
@@ -16,8 +17,10 @@ pub fn revision() -> Result<String, String> {
     }
     let error = |e| format!("Cannot identify the toolchain revision: {e}");
     let path = std::env::current_exe().map_err(error)?;
-    let bytes = std::fs::read(path).map_err(error)?;
-    Ok(exact_toolchain::digest(&bytes))
+    let mut file = std::fs::File::open(path).map_err(error)?;
+    let mut hash = Sha256::new();
+    std::io::copy(&mut file, &mut hash).map_err(error)?;
+    Ok(format!("{:x}", hash.finalize()))
 }
 
 pub fn why(request: &Request) -> Outcome {
