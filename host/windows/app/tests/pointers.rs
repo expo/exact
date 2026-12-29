@@ -708,3 +708,28 @@ fn nested_press_can_stop_at_the_child() {
         assert_eq!(display.host.text("log").unwrap(), expected);
     }
 }
+
+#[cfg(windows)]
+#[test]
+fn adjacent_display_pixels_press_the_same_cell_at_distinct_offsets() {
+    let mut display = support::painted(
+        r#"component App:
+  state x = -1
+  action sample(e: MouseEvent):
+    x = e.offsetX
+  view:
+    column:
+      button "Pick" press=sample width=1 height=30 padding=0
+      text `${x}` testId="log"
+"#,
+        144,
+    );
+    for pixel in [0, 1] {
+        send(
+            &mut display,
+            [MouseDown(pixel, 5, NONE), MouseUp(pixel, 5, NONE)],
+        );
+        let offset = display.host.text("log").unwrap().parse::<f32>().unwrap();
+        assert_eq!((offset * 1.5).round() as i32, pixel);
+    }
+}

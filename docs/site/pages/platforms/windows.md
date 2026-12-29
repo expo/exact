@@ -311,7 +311,7 @@ component App:
     picked = "Press a pixel"
     focus()
   action pick(left: number, top: number, size: number, e: MouseEvent):
-    picked = `Pixel ${left + floor(e.offsetX * size)}, ${top + floor(e.offsetY * size)}`
+    picked = `Pixel ${left + floor(e.offsetX * size + 0.5)}, ${top + floor(e.offsetY * size + 0.5)}`
   action leave:
     hideWindow()
   view:
@@ -335,7 +335,7 @@ component App:
 
 `captureScreens()` answers after it has saved a PNG for each display, and the overlay opens then. `left`, `top`, `width` and `height` are pixels of the display, also in the snapshot around all of them. A display to the left of or above the primary one has negative values. `scale` is the display's scale in Windows, such as 1.5, and the primary display comes first.
 
-The overlay has one scale for all displays, so the page divides by the snapshot's width over its own to go from pixels to its own units, and `pick` multiplies by it to go back. If the overlay's display has a scale of 100% in Windows, the named pixel is exact. A press reaches the page in whole units, so with a scale up to 250% the pixel can be up to two off. `pointerX` and `pointerY` are exact at any scale.
+The overlay uses one scale for all displays. Divide the snapshot width in pixels by the window width in layout units to get that scale. A `press` reports fractional offsets. Multiply each offset by the scale and round to the nearest pixel before adding the display origin. At 150% scale, offsets of 0 and ⅔ in the same layout cell identify pixels 0 and 1.
 
 ### Mark a region
 

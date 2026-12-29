@@ -268,6 +268,17 @@ impl<
 
     /// Use the modifiers sampled with the release, before returning to the display loop.
     pub fn pointer_up_with(&mut self, x: f32, y: f32, held: Held) -> Result<(), String> {
+        self.pointer_release((x, y), (x, y), Some(held))
+    }
+
+    /// A scaled display can hit a rounded layout cell while reporting a finer press position.
+    pub fn pointer_release(
+        &mut self,
+        (x, y): (f32, f32),
+        at: (f32, f32),
+        held: Option<Held>,
+    ) -> Result<(), String> {
+        let held = held.unwrap_or_else(|| Held::of(self.modifiers));
         #[cfg(feature = "pointing")]
         if self.release_bar() {
             self.settle()?;
@@ -284,7 +295,7 @@ impl<
         self.release_hold(x, y, held)?;
         match self.pressed.take() {
             Some(node) if !self.click_canceled && self.hit(x, y) == Some(node) => {
-                self.activate(node, x, y, held)
+                self.activate(node, (x, y), at, held)
             }
             Some(_) => {
                 if let Some(clicks) = &mut self.clicks {
@@ -413,7 +424,7 @@ impl<
         match contact.target {
             Some(node) => {
                 let (x, y) = contact.last;
-                self.activate(node, x, y, Held::of(self.modifiers))
+                self.activate(node, (x, y), (x, y), Held::of(self.modifiers))
             }
             None => self.settle(),
         }
@@ -521,7 +532,13 @@ impl<
 
     /// Press `node` as a click or a tap does. A field is not pressed: with no keyboard to
     /// type on, the system's keyboard is put up for it.
-    fn activate(&mut self, node: u32, x: f32, y: f32, held: Held) -> Result<(), String> {
+    fn activate(
+        &mut self,
+        node: u32,
+        (x, y): (f32, f32),
+        at: (f32, f32),
+        held: Held,
+    ) -> Result<(), String> {
         if self.enabled(node) && self.editable(node) {
             if matches!(self.keys, Keys::Keypad(_)) {
                 self.ask_keyboard(node);
@@ -545,8 +562,8 @@ impl<
                     }
                     Some(frame.corner(Target::Control(shown.0), shown.1.rect))
                 })
-                .map(|corner| corner.offset(x, y));
-            let mut release = held.release([x, y], border, clicks.count.max(1));
+                .map(|corner| corner.offset(at.0, at.1));
+            let mut release = held.release([at.0, at.1], border, clicks.count.max(1));
             release.modifiers |= clicks.pointer();
             return self.press_with(node, release.press(node));
         }
