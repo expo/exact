@@ -585,6 +585,7 @@ pub(crate) struct Prepared {
     pub(crate) defs: BTreeMap<(String, ContextKey), ()>,
     pub(crate) site_contexts: SiteContexts,
     pub(crate) a11y_templates: BTreeMap<String, Option<Expr>>,
+    pub(crate) fully_framed: BTreeSet<String>,
 }
 
 /// Select pure display components with two or more uses reachable from the entry,
@@ -977,9 +978,14 @@ pub(crate) fn prepare_with_expanded_tier(
         .filter_map(|c| Some((c.name.as_str(), crate::components_drawings::drawings(c)?)))
         .collect();
     let boxed = |name: &str| options.in_box.contains(name);
+    let admit_prof = std::env::var_os("EXACT_DEV_PROFILE").is_some();
+    let mut admit_iters = 0usize;
+    let mut partially_inlined: BTreeSet<String> = BTreeSet::new();
     let mut allowed_sites: Option<SiteContexts> = None;
     let mut unfiltered = None;
     loop {
+        admit_iters += 1;
+        let t_iter = admit_prof.then(std::time::Instant::now);
         if keep.is_empty() {
             return None;
         }
@@ -1015,6 +1021,9 @@ pub(crate) fn prepare_with_expanded_tier(
                 )
             }
         };
+        if let Some(t) = t_iter {
+            eprintln!("[exact-profile]     admit.iter#{admit_iters} (keep={}): {:.1}ms", keep.len(), t.elapsed().as_secs_f64() * 1000.0);
+        }
         // Collect use contexts from the expanded root AND from kept component bodies (for nested DAG uses).
         let mut contexts = use_contexts(
             (&ex.root, &types.components[0]),
@@ -1165,6 +1174,7 @@ pub(crate) fn prepare_with_expanded_tier(
                     "nested-dag-pruned",
                 );
             }
+
         }
         if next_keep != keep {
             unfiltered = None;
@@ -1180,6 +1190,16 @@ pub(crate) fn prepare_with_expanded_tier(
         ) {
             SiteStep::Ready => {}
             SiteStep::Filter => {
+                for (&name, list) in &contexts {
+                    let covered = |span, ctx: Option<ContextKey>| {
+                        ctx.is_some_and(|c| {
+                            site_contexts.get(&(name.to_owned(), span, c.popover_child)) == Some(&c)
+                        })
+                    };
+                    if list.iter().any(|&(span, ctx, _)| !covered(span, ctx)) {
+                        partially_inlined.insert(name.to_owned());
+                    }
+                }
                 if expanded.decided_arms && allowed_sites.is_none() && errors.is_empty() {
                     unfiltered = Some(Box::new((ex, called)));
                 }
@@ -1244,6 +1264,11 @@ pub(crate) fn prepare_with_expanded_tier(
             apart.extend(repeats.into_iter().map(str::to_owned));
             return None;
         };
+        let fully_framed: BTreeSet<String> = keep
+            .iter()
+            .filter(|name| !partially_inlined.contains(*name))
+            .cloned()
+            .collect();
         return Some(Prepared {
             keep,
             unfiltered,
@@ -1259,6 +1284,7 @@ pub(crate) fn prepare_with_expanded_tier(
             defs,
             site_contexts,
             a11y_templates,
+            fully_framed,
         });
     }
 }

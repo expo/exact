@@ -628,6 +628,9 @@ fn lower_expanded<'a>(
     cx.unnamed_calls = calls;
     if let Some(cap) = capture_out {
         *cap = cx.take_capture();
+        if let Some(prep) = &selective {
+            cap.fully_framed = prep.fully_framed.clone();
+        }
     }
     let mut extra_warnings = asset_warnings;
     if warnings::described::refuses(cx.shortcut_platform) {

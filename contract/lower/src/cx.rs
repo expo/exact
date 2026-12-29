@@ -93,6 +93,8 @@ pub struct LowerCapture {
     pub delays: Vec<contract_syntax::Task>,
     /// The calls that include each image and dialog that has no name, by its span and message.
     pub unnamed_calls: BTreeMap<(Span, String), Vec<Span>>,
+    /// Framed components whose every use site was retained (safe as unexpanded hint in dev).
+    pub fully_framed: std::collections::BTreeSet<String>,
 }
 
 /// Inputs read during lowering, after source and manifest loading.
@@ -285,6 +287,7 @@ impl LowerCx {
         LowerCapture {
             icon_paths: self.icon_paths.take().unwrap_or_default(),
             reads: self.reads.take(),
+            fully_framed: std::collections::BTreeSet::new(),
             retention: self.retention.take(),
             synthetic_candidates: std::mem::take(&mut self.candidates),
             rows: std::mem::take(&mut self.rows),

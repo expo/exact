@@ -973,7 +973,7 @@ pub fn check_declarations(
 /// Check a file: shared declarations, then every component. The first
 /// refusal, as [`check_all`] orders them.
 pub fn check(file: &File, style_attr: fn(&str) -> bool) -> Result<Checked<'_>, TypeError> {
-    check_with_sites(file, (false, true, true), style_attr, None)
+    check_with_sites(file, (false, true, true), None, style_attr, None)
         .0
         .map_err(|mut all| all.swap_remove(0))
 }
@@ -987,7 +987,19 @@ pub fn check_all(
     style_attr: fn(&str) -> bool,
     strings: Option<Arc<strings::Strings>>,
 ) -> Result<Checked<'_>, Vec<TypeError>> {
-    check_with_sites(file, (mapped, true, true), style_attr, strings).0
+    check_with_sites(file, (mapped, true, true), None, style_attr, strings).0
+}
+
+/// Like [`check_all`], keeping components in `unexpanded_hint` (when present and non-route)
+/// unexpanded during frontend checking so warm dev rebuilds avoid redundant full AST expansion.
+pub fn check_all_with_unexpanded_hint<'a>(
+    file: &'a File,
+    mapped: bool,
+    unexpanded_hint: Option<&std::collections::BTreeSet<String>>,
+    style_attr: fn(&str) -> bool,
+    strings: Option<Arc<strings::Strings>>,
+) -> Result<Checked<'a>, Vec<TypeError>> {
+    check_with_sites(file, (mapped, true, true), unexpanded_hint, style_attr, strings).0
 }
 
 /// Like [`check_all`], forcing full syntactic expansion of all components (used by explicit
@@ -998,7 +1010,7 @@ pub fn check_all_expanded(
     style_attr: fn(&str) -> bool,
     strings: Option<Arc<strings::Strings>>,
 ) -> Result<Checked<'_>, Vec<TypeError>> {
-    check_with_sites(file, (mapped, true, false), style_attr, strings).0
+    check_with_sites(file, (mapped, true, false), None, style_attr, strings).0
 }
 
 /// Like [`check_all`], also returning the typed [`HoleInfo`] map collected directly by the
@@ -1012,7 +1024,7 @@ pub fn check_all_with_holes(
     Result<Checked<'_>, Vec<TypeError>>,
     BTreeMap<Span, HoleInfo>,
 ) {
-    check_with_sites(file, (mapped, true, true), style_attr, strings)
+    check_with_sites(file, (mapped, true, true), None, style_attr, strings)
 }
 
 /// Check with declaration provenance and ownership identities, omitting caller spans.
@@ -1021,16 +1033,17 @@ pub fn check_all_for_verification(
     style_attr: fn(&str) -> bool,
     strings: Option<Arc<strings::Strings>>,
 ) -> Result<Checked<'_>, Vec<TypeError>> {
-    check_with_sites(file, (true, false, false), style_attr, strings).0
+    check_with_sites(file, (true, false, false), None, style_attr, strings).0
 }
 
-fn check_with_sites(
-    file: &File,
+fn check_with_sites<'a>(
+    file: &'a File,
     (capture_sites, capture_callers, allow_unexpanded): (bool, bool, bool),
+    unexpanded_hint: Option<&std::collections::BTreeSet<String>>,
     style_attr: fn(&str) -> bool,
     strings: Option<Arc<strings::Strings>>,
 ) -> (
-    Result<Checked<'_>, Vec<TypeError>>,
+    Result<Checked<'a>, Vec<TypeError>>,
     BTreeMap<Span, HoleInfo>,
 ) {
     if file.components.is_empty() {
@@ -1109,7 +1122,26 @@ fn check_with_sites(
     // checking (`LLP 1243.002` D4 / Wave 4), preventing O(2^D) slot blowup and O(U * |C|)
     // expansion cost before lowering.
     let unexpanded = if allow_unexpanded && sink.errors.is_empty() {
-        closed::select_unexpanded(&called, &types)
+        let mut set = closed::select_unexpanded(&called, &types);
+        if let Some(hint) = unexpanded_hint {
+            for (ci, c) in called.components.iter().enumerate().skip(1) {
+                if !hint.contains(&c.name) || types.shapes.route_components.contains(&c.name) {
+                    continue;
+                }
+                let Some(ct) = types.components.get(ci) else {
+                    continue;
+                };
+                let props_complete = ct.props.iter().all(|t| match t {
+                    Ty::Action(Some(params)) => params.iter().all(Ty::is_complete),
+                    Ty::Action(None) => false,
+                    other => other.is_complete(),
+                });
+                if props_complete && c.provides.is_empty() && c.injects.is_empty() {
+                    set.insert(c.name.clone());
+                }
+            }
+        }
+        set
     } else {
         std::collections::BTreeSet::new()
     };

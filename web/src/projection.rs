@@ -309,14 +309,23 @@ pub(crate) fn project_plan<'p>(
     }
     plan.facts.split_navigation = crate::routes::split::active(&plan, census);
     let plan = &plan;
-    if census.development && census.selections.is_none() {
+    let proj_prof = std::env::var_os("EXACT_DEV_PROFILE").is_some();
+    let want_provenance = census.paint.is_some()
+        || census.edit_only
+        || plan.nodes.len() <= 2048
+        || std::env::var("EXACT_DESIGN_PROVENANCE").as_deref() == Ok("1");
+    if census.development && census.selections.is_none() && want_provenance {
         let (map, app) = sources.ok_or_else(|| unsupported("Development needs source ranges"))?;
+        let t_prov = proj_prof.then(std::time::Instant::now);
         let (sites, selections) =
             provenance::sites(plan, map, app, census.session_selection).map_err(unsupported)?;
         census.sites = sites;
         census.selections = Some(selections);
         if census.fragment.is_none() && census.embed.is_none() {
             census.inspector_documents = routes.len();
+        }
+        if let Some(t) = t_prov {
+            eprintln!("[exact-profile]     proj.provenance_sites: {:.1}ms", t.elapsed().as_secs_f64() * 1000.0);
         }
     }
     let mut page = Page {
@@ -452,8 +461,12 @@ pub(crate) fn project_plan<'p>(
         if !context.census.emitted_live || context.census.refusals.is_empty() {
             context.census.emitted_live = true;
             if auth.is_none() {
+                let t_act = proj_prof.then(std::time::Instant::now);
                 let result =
                     crate::activation_cache::ActivationCache::run(plan, &mut page, context.census);
+                if let Some(t) = t_act {
+                    eprintln!("[exact-profile]     proj.activation_run (js={}KB): {:.1}ms", page.activation.len() / 1024, t.elapsed().as_secs_f64() * 1000.0);
+                }
                 let undeclared =
                     matches!(&result, Err(why) if why == crate::resource::sources::UNDECLARED);
                 let mut sites = context.census.refusals.keys().map(|(site, ..)| site);
