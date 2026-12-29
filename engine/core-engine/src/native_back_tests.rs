@@ -912,14 +912,23 @@ component App:
         column navigationKey=`${e.id}`:
           header:
             row role="group" align-items="center":
-              text day role="heading" aria-level=2
+              text day role="heading" aria-level=2 testId="heading"
               button press=next testId="next" aria-label="Next":
                 image "symbol:sf/chevron.right"
 "#,
     );
     let arrow = host.node("next");
     let item = host.scene.row::<ChromeItem>(arrow).unwrap().0;
-    assert_ne!(item.flags & (1 << 26), 0);
+    if cfg!(any(exact_host_appkit, exact_android_canvas)) {
+        assert_eq!(item.flags & ((1 << 26) | 1), 1);
+    } else {
+        assert_ne!(item.flags & (1 << 26), 0);
+        let group = host.scene.parent(arrow).unwrap();
+        assert_eq!(host.scene.role(group), Some(exact_scene::Role::Group));
+        let title = host.node("heading");
+        assert_eq!(host.scene.parent(title), Some(group));
+        assert!(host.scene.row::<exact_scene::Heading>(title).is_some());
+    }
     assert_eq!(host.apply(&Op::Press("next")), "(Queued, Accepted)");
     host.apply(&Op::Present);
     assert_eq!(
