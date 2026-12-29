@@ -186,11 +186,12 @@ component Lengths
   state flag = false
   derive part0 = flag ? \" + 1px\" : \" + 0px\"
   derive part1 = flag ? \" + 2px\" : \" + 0px\"
+  derive part2 = !flag ? \" + 0px\" : \" + 3px\"
   action toggle
     flag = !flag
   view
     column
-      box width=`calc(10px${part0}${part1})`
+      box width=`calc(10px${part0}${part1}${part2})`
       button press=toggle
         text \"Toggle\"
 ";
@@ -217,8 +218,8 @@ component Lengths
         2,
         "expected 2 reachable width alternatives, got {values:?}"
     );
-    assert!(js.contains("calc(10px + 1px + 2px)"), "{js}");
-    assert!(js.contains("calc(10px + 0px + 0px)"), "{js}");
+    assert!(js.contains("calc(10px + 1px + 2px + 3px)"), "{js}");
+    assert!(js.contains("calc(10px + 0px + 0px + 0px)"), "{js}");
 }
 
 #[test]
