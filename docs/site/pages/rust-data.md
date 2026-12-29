@@ -403,9 +403,9 @@ impl DataSource for Reader {
 
 `set` keeps a value and `forget` removes it. The host keeps the changes when `answer` returns a value. If it returns an error, or the app no longer waits for this query because an argument changed or the window closed, nothing changes.
 
-- **Write the grants as one string,** because the build reads them without running your code. A name outside them fails the query with `secret reader.token is not granted`.
+- **Write the grants as one string,** quoted or raw, because the build reads them without running your code. A name outside them fails the query with `secret reader.token is not granted`.
 - **iOS and macOS** use the Keychain, under the `app.id` in `app.json`. For a Mac app, [sign it as for `exact:secrets`](platforms/macos.md#keep-a-secret-on-the-mac).
-- **Linux** uses the desktop keyring. Install the presenter with the `query-secrets` feature, which needs `libsecret`: add it after `query-clock` in the command under [Live queries](#live-queries). A query fails while the keyring is locked or does not run. An app with live activities or signed updates cannot keep a secret in Rust.
+- **Linux** uses the desktop keyring. Install the presenter with the `query-secrets` feature, which needs `libsecret`: add it after `query-clock` in the command under [Live queries](#live-queries). A query fails while the keyring is locked or does not run. An app with live activities, a [canvas drawn in Rust](#draw-a-canvas-with-the-same-crate) or signed updates cannot keep a secret in Rust.
 - **`exact test`** starts each test with an empty store. Set a value with [`stored secret`](testing.md#steps), or make the next read fail with `fail secret`.
 - **`exact open`, Android and Apple Watch** refuse the grant or the query by name. On Android, keep the secret from [`app.ts`](typescript.md#keep-a-secret).
 
@@ -458,7 +458,7 @@ impl DataSource for Notes {
 - **A path starts with `app:/data/`, `app:/cache/` or `app:/tmp/`.** Make a folder with `fs.mkdir` before you write in it. On iOS and macOS an `image` can show a picture that you save under `app:/data/`.
 - **A query that the app no longer waits for stops at its next operation,** and `parse` does not run. An operation that has started finishes, so replace an important file with `fs.atomicWriteFile`.
 - **A path outside the grants** reaches `parse` as an error, such as `fs.read app:/data/note.txt is not granted`. Write the grants as one string, as for a secret.
-- **iOS and macOS** serve these requests in a standalone build. **Linux** needs a presenter with the `query-files` feature: add it after `query-clock` in the command under [Live queries](#live-queries). An app with live activities or signed updates cannot use them there.
+- **iOS and macOS** serve these requests in a standalone build. **Linux** needs a presenter with the `query-files` feature: add it after `query-clock` in the command under [Live queries](#live-queries). An app with live activities, a [canvas drawn in Rust](#draw-a-canvas-with-the-same-crate) or signed updates cannot use them there.
 - **`exact test`** gives each test empty folders.
 - **`exact open`, Android and Apple Watch** refuse the grant or the request by name.
 

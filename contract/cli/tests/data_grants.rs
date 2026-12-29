@@ -26,6 +26,19 @@ fn a_data_crate_names_its_grants_in_one_literal_of_any_file() {
     let served = "secret.keep token\nfs.write app:/data/notes\nfs.read app:/cache";
     assert_eq!(grants(&[("lib.rs", &files)]).0, Ok(served.into()));
     assert_eq!(grants(&[("lib.rs", "")]), (Ok(String::new()), vec![]));
+    // A raw string is as good, and one elsewhere hides nothing.
+    let raw = source("r#\"secret.keep token\nfs.read app:/data\"#");
+    let raw = format!("const QUOTE: &str = r#\"say \"hi\" /* \"#;\n{raw}");
+    let read = Ok("secret.keep token\nfs.read app:/data".into());
+    assert_eq!(grants(&[("lib.rs", &raw)]), (read, vec!["token".into()]));
+    // The source of a test module is not the app's.
+    let tests = format!("#[cfg(test)]\nmod tests {{\n{}}}\n", source("GRANTS"));
+    assert_eq!(grants(&[("lib.rs", &tests)]).0, Ok(String::new()));
+    let both = format!("{tests}{written}");
+    assert_eq!(
+        grants(&[("lib.rs", &both)]).0,
+        Ok("secret.keep token".into())
+    );
     for refused in [
         vec![("lib.rs", source("GRANTS"))],
         vec![("lib.rs", source("concat!(\"secret.keep \", NAME)"))],

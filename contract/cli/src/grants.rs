@@ -172,7 +172,7 @@ fn rust_grants(root: &Path) -> Result<String, String> {
         return Ok(text);
     }
     let declares = |file: &std::path::PathBuf| {
-        std::fs::read_to_string(file).is_ok_and(|text| text.contains("fn grants("))
+        std::fs::read_to_string(file).is_ok_and(|text| literals::declares_grants(&text))
     };
     match files.iter().any(declares) {
         true => Err("data: write the grants as one string, such as fn grants(&self) -> &str { \"secret.keep token\" }".into()),
