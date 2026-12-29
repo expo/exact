@@ -199,16 +199,15 @@ fn symbol_tint(source: &Expr, attrs: &[Attr], styles: &[StyleDecl]) -> Option<Lo
 }
 
 /// Whether a source is a symbol: a literal `symbol:…`, a template that starts
-/// so, or a choice between two such.
+/// so, or a choice between such.
 pub(crate) fn symbol(e: &Expr) -> bool {
-    match e {
+    crate::roles::results(e).all(|arm| match arm {
         Expr::Str(s, _) => s.starts_with("symbol:"),
         Expr::Template(parts, _) => {
             matches!(parts.first(), Some(TemplatePart::Text(t)) if t.starts_with("symbol:"))
         }
-        Expr::Ternary(_, a, b, _) => symbol(a) && symbol(b),
         _ => false,
-    }
+    })
 }
 
 /// The tint's value as the repair writes it: a literal quoted, anything else

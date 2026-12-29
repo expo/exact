@@ -91,7 +91,7 @@ fn changing_slots<'a>(plan: &'a Plan<'_>) -> &'a BTreeSet<u32> {
     plan.facts.changing_slots.get_or_init(|| {
         // Resource values have their own table. Mutation replies also write a slot.
         let delivered = plan.mutations.iter().map(|mutation| mutation.slot);
-        let host = [plan.router, plan.locale, plan.format];
+        let host = [plan.router, plan.locale, plan.format, plan.covered_slot()];
         let others = delivered.chain(host.into_iter().flatten());
         crate::active::writable(plan)
             .iter()
@@ -886,6 +886,16 @@ pub(crate) fn codes(
     Reads::View(&|_| true).collect(plan, parent, arm)
 }
 
+/// Whether a component beneath `site` runs tasks of its own.
+fn runs_tasks(plan: &Plan, site: NodesId) -> bool {
+    let timed = &plan.component_def_timers;
+    let mut inputs = Subtree::default();
+    if !timed.is_empty() {
+        Reads::View(&|_| true).visit(plan, Some(site), plan.node(site).arm, &mut inputs);
+    }
+    timed.iter().any(|row| inputs.entered.contains(&row.def.0))
+}
+
 enum Reads<'a> {
     View(&'a dyn Fn(ArmsId) -> bool),
     Arguments,
@@ -999,10 +1009,9 @@ pub(crate) fn keep_with_inputs(
 /// The input that changes when a column opens. The route stays the same then, and the column can
 /// have kept stale bindings while it was hidden.
 pub(crate) fn split_revision(plan: &Plan) -> Option<String> {
-    (plan.facts.split_navigation
-        && !plan.route_splits.is_empty()
-        && (!plan.reads_split() || crate::routes::split::any_asks(plan)))
-    .then(|| "routeSplitRevision".into())
+    use crate::routes::split;
+    (split::watched(plan) && (!plan.reads_split() || split::any_asks(plan)))
+        .then(|| "routeSplitRevision".into())
 }
 
 /// A leaf updates without its row, so the row leaves its slot out. Put back the slots that

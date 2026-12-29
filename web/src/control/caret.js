@@ -15,10 +15,12 @@ function watchCaret(n){
 function caretView(n){
   const mirror=document.createElement('div'),style=getComputedStyle(n),{clientWidth:width,clientHeight:height}=n;
   for(const name of ['fontFamily','fontSize','fontStyle','fontWeight','lineHeight','letterSpacing','wordSpacing','tabSize','direction','textAlign','textIndent','textTransform','whiteSpace','wordBreak','overflowWrap','padding'])mirror.style[name]=style[name];
-  // Keep the fractional width unless a border or scrollbar takes some of it. Rounding can hide a thin border.
-  const sameBox=width===n.offsetWidth&&style.borderInlineWidth==='0px';
+  // Only fall back to the rounded client width for a scrollbar. A fraction can wrap every row.
+  const border=parseFloat(style.borderLeftWidth)+parseFloat(style.borderRightWidth);
+  const sameBox=Math.abs(n.offsetWidth-width-border)<1;
   Object.assign(mirror.style,{position:'fixed',visibility:'hidden',display:'block',border:0,margin:0,left:0,top:0,
     boxSizing:sameBox?style.boxSizing:'border-box',width:sameBox?style.width:width+'px'});
+  if(sameBox&&border)Object.assign(mirror.style,{borderInlineStyle:'solid',borderInlineWidth:style.borderInlineWidth});
   return {mirror,width,height,top:n.scrollTop,extent:n.scrollHeight,value:n.value};
 }
 function caretLine(n,{mirror,height,extent,value}){

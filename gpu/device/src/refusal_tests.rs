@@ -6,18 +6,23 @@ use crate::*;
 mod refusals;
 
 /// The corpus as the ring reads it: a line a frame, its refusal's name (or
-/// `accepted`), its name and its encoded bytes in hex, tab-separated.
+/// `accepted`), the index of the refused command, its name and its encoded
+/// bytes in hex, tab-separated.
 fn corpus() -> String {
     use std::fmt::Write;
+    let table = ResourceTable::new(1, Capabilities::default());
     let mut out = String::new();
     for c in refusals::cases() {
         let hex: String = encode(&c.frame)
             .iter()
             .map(|b| format!("{b:02x}"))
             .collect();
+        let index = validate(&c.frame, &table)
+            .err()
+            .map_or(String::new(), |e| e.command_index.to_string());
         writeln!(
             out,
-            "{}\t{}\t{hex}",
+            "{}\t{index}\t{}\t{hex}",
             c.refusal.unwrap_or("accepted"),
             c.name
         )

@@ -1,5 +1,6 @@
 //! What a view shows as tiles: the page, a dialog or a box that moves. One GPU queue draws them all.
 use crate::{
+    pace::Due,
     screen::{Screen, Shown},
     view::log,
 };
@@ -112,12 +113,12 @@ impl Cache {
     }
 }
 
-/// The buffer of the window that a frame draws, the frame that it had before, and from when the window
-/// shows it.
+/// The buffer of the window that a frame draws, the frame that it had before, and when the window shows
+/// it.
 struct Showing {
     texture: u32,
     after: Option<u64>,
-    due: i64,
+    due: Due,
 }
 
 /// The window's buffers: their size, and the texture of each with the last frame that it showed, the
@@ -378,9 +379,9 @@ impl Gpu {
         }
     }
 
-    /// Draws a frame in the window's next buffer and shows it from `due` on, as [`Screen::show`] does. The
-    /// window system has a frame that is due at once, for 0, when this returns.
-    pub fn show(&mut self, whole: Whole, size: Size, due: i64) {
+    /// Draws a frame in the window's next buffer and shows it as [`Screen::show`] does. The window system
+    /// has a frame that is due at once when this returns.
+    pub fn show(&mut self, whole: Whole, size: Size, due: Due) {
         let sides = [size.width, size.height];
         if self.ring.as_ref().is_none_or(|ring| ring.sides != sides) {
             self.end_ring();
@@ -421,7 +422,7 @@ impl Gpu {
                 due,
             }),
         );
-        if due == 0 {
+        if due.from == 0 {
             self.finish();
         }
     }

@@ -66,6 +66,8 @@ pub use picture::{Codec, Decode};
 mod playlist;
 #[cfg(feature = "player")]
 pub use playlist::PlaylistNames;
+#[cfg(feature = "dialog-blur")]
+mod backdrop;
 #[cfg(feature = "modules")]
 pub mod shape;
 #[cfg(feature = "surfaces")]
@@ -633,7 +635,8 @@ impl Program {
         exact_core_plan::any_command(&plan, |name, arity| match (name, arity) {
             ("focus" | "setLocale", 1)
             | ("preventDefault" | "stopPropagation", 0)
-            | ("scrollIntoView", 4) => false,
+            | ("scrollIntoView", 4)
+            | ("scrollBy", 2 | 3) => false,
             #[cfg(feature = "before-unload")]
             ("close", 0) => false,
             #[cfg(feature = "resident")]
@@ -713,6 +716,8 @@ impl Program {
 /// Client coordinates are physical pixels. Wheel travel is in layout pixels.
 #[derive(Clone, Copy)]
 pub enum Input {
+    #[cfg(feature = "dialog-blur")]
+    EffectsChanged,
     Size(u32, u32),
     /// A physical extent and DPI for a window with a persistent viewport.
     Resize((u32, u32), u32),
@@ -971,6 +976,11 @@ impl<C: Sources> Display<C> {
             .map_err(|e| e.to_string())?;
         #[cfg(all(windows, feature = "forms"))]
         let labels = labels.map(|labels| labels.with_fonts(calls.fonts().cloned()));
+        // A standalone display has no window thread to watch the settings.
+        #[cfg(all(windows, feature = "dialog-blur", not(feature = "uniform")))]
+        if !targets.look.blur.active() && exact_core_plan::backdrops::has_blur(program.app.plan()) {
+            targets.look.blur.update(win32::appearance::read_effects());
+        }
         #[cfg(feature = "artwork")]
         let detail = detail::Detail::default();
         #[cfg(all(windows, feature = "uniform"))]

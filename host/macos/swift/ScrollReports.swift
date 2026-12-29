@@ -84,6 +84,9 @@ final class MacScrollReports {
 
   var pending: [UInt32: MacScrollReport] = [:]
   var answers: [MacPlacementAnswer] = []
+  /// Whether the next turn of the main loop flushes the reports.
+  var armed = false
+  /// It stays from the first frame of a scroll until the app is idle: one for each frame costs more.
   var observer: CFRunLoopObserver?
   var needsFlushAfterDrain = false, flushingAfterDrain = false
   var quiet: [UInt32: (revision: UInt64, bounds: CGSize, lo: Double, hi: Double)] = [:]
@@ -100,16 +103,21 @@ final class MacScrollReports {
     deferredDocuments.removeAll(keepingCapacity: true)
   }
 
+  deinit { observer.map(CFRunLoopObserverInvalidate) }
+
   func cancel() {
     textImages = nil
-    if let obs = observer { CFRunLoopObserverInvalidate(obs) }
-    observer = nil
+    armed = false
     needsFlushAfterDrain = false
     pending.removeAll()
   }
 
   @MainActor func trimForIdle() {
     textImages = nil
+    if !armed {
+      observer.map(CFRunLoopObserverInvalidate)
+      observer = nil
+    }
     compactMacDict(&deferredDocuments, floor: 16)
     compactMacDict(&pending, floor: 16)
     compactMacDict(&quiet, floor: 16)
@@ -159,15 +167,19 @@ extension SessionView {
   }
 
   func armMacScrollFlush() {
-    guard scrollReports.observer == nil else { return }
+    let reports = scrollReports
+    reports.armed = true
+    guard reports.observer == nil else { return }
     // A busy loop may skip sleep. Give the worker the latest clip before the next input.
     let activities: CFRunLoopActivity =
       macCoreOffMain ? [.beforeSources, .beforeWaiting] : .beforeWaiting
-    let obs = CFRunLoopObserverCreateWithHandler(nil, activities.rawValue, false, 1_000_000) {
-      [weak self] _, _ in
+    let obs = CFRunLoopObserverCreateWithHandler(nil, activities.rawValue, true, 1_000_000) {
+      [weak self, weak reports] _, _ in
+      guard let reports, reports.armed else { return }
+      reports.armed = false
       self?.flushMacScrollReports()
     }
-    scrollReports.observer = obs
+    reports.observer = obs
     CFRunLoopAddObserver(CFRunLoopGetMain(), obs, .commonModes)
   }
 

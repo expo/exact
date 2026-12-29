@@ -115,11 +115,13 @@ impl Display {
         Handle::new(self.first, 1)
     }
 
-    /// Makes the passes of a frame that draw a tile draw it converted. `size` gives the size of a
-    /// tile's texture by its number, and `next` gives a number that no texture has had.
+    /// Makes the passes of a frame that draw a tile draw it converted, those after its first `before`
+    /// commands. `size` gives the size of a tile's texture by its number, and `next` gives a number
+    /// that no texture has had.
     pub fn convert(
         &mut self,
         frame: &mut Frame,
+        before: usize,
         size: impl Fn(u32) -> Option<[u32; 2]>,
         mut next: impl FnMut() -> u32,
     ) {
@@ -127,7 +129,7 @@ impl Display {
             return;
         };
         let mut to = None;
-        for mut command in std::mem::take(&mut frame.commands) {
+        for mut command in frame.commands.split_off(before) {
             if let Command::BeginRenderPass(pass) = &mut command
                 && let [target] = &mut pass.colors[..]
                 && let Some(size) = size(target.view.index)
