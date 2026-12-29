@@ -52,6 +52,7 @@ fn root_initializers_read_ready_inputs_once_in_declaration_order() {
     let literal = b.constant(&Value::Number(7.0));
     let forward = b.slot("forward", number, literal);
     let later = b.slot("later", number, literal);
+    b.set_slot_persist(later, true);
     let mut read = Asm::new();
     read.load_slot(later);
     let read = b.code(read);
@@ -68,6 +69,10 @@ fn root_initializers_read_ready_inputs_once_in_declaration_order() {
     // Test hooks make all root slots visible on the same page.
     let mut plan = crate::plan::Plan::new(&compiled);
     plan.facts.test_hooks = true;
+    // Adoption restores the published default of `later`. The view computes `forward`.
+    let adoption = crate::viewport_list::select(&plan, true, false);
+    assert!(adoption.initialize);
+    assert_eq!(adoption.defaults, [later.0].into());
     let mut census = crate::census::Census::default();
     let reached = crate::resource::slots(&plan);
     let mut js = String::new();
@@ -95,6 +100,7 @@ fn root_initializers_read_ready_inputs_once_in_declaration_order() {
     let refusal = super::state(&saved, snapshot.0).unwrap_err();
     assert!(refusal.contains("`snapshot` persists"), "{refusal}");
 
+    compiled.slots[later.0 as usize].persist = false;
     compiled.slots[later.0 as usize].init = answer;
     let invalid = crate::plan::Plan::new(&compiled);
     let refusal = super::state(&invalid, forward.0).unwrap_err();
