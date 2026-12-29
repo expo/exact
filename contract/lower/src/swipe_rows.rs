@@ -72,7 +72,7 @@ pub(super) fn actions(
     tag: &str,
     attrs: &mut Cow<'_, [Attr]>,
     children: &[Node],
-    cell: Option<&mut usize>,
+    cell: Option<(&crate::Lowerer<'_>, &mut usize)>,
     menu: &[SwipeButton],
 ) -> Result<Option<Vec<Node>>, LowerError> {
     let Some(at) = attrs
@@ -135,11 +135,11 @@ pub(super) fn actions(
             return Err(invalid());
         }
     }
-    if let Some(class_len) = cell {
+    if let Some((lower, class_len)) = cell {
         let Some(Node::Element { attrs: inner, .. }) = by_id.get_mut(&content) else {
             return Err(invalid());
         };
-        cell_padding(attrs.to_mut(), class_len, inner);
+        cell_padding(lower, attrs.to_mut(), class_len, inner)?;
     }
     if !menu.is_empty() {
         for id in &order {
@@ -160,9 +160,17 @@ pub(super) fn actions(
 
 // Keep vertical padding on the scroll. Move both physical and logical insets
 // inside the content width, below the content's own declarations.
-fn cell_padding(outer: &mut Vec<Attr>, class_len: &mut usize, inner: &mut Vec<Attr>) {
+fn cell_padding(
+    lower: &crate::Lowerer<'_>,
+    outer: &mut Vec<Attr>,
+    class_len: &mut usize,
+    inner: &mut Vec<Attr>,
+) -> Result<(), LowerError> {
     if !outer.iter().any(|a| a.name.starts_with("padding")) {
-        return;
+        return Ok(());
+    }
+    if let Some(error) = crate::lint::inset_conflict(outer) {
+        return Err(error);
     }
     let mut moved = Vec::new();
     let class = *class_len;
@@ -175,7 +183,7 @@ fn cell_padding(outer: &mut Vec<Attr>, class_len: &mut usize, inner: &mut Vec<At
         _ => outer.push(a),
     };
     for (i, a) in std::mem::take(outer).into_iter().enumerate() {
-        if let Some(sides) = (a.name == "padding")
+        if let Some(sides) = matches!(a.name.as_str(), "padding" | "padding-inline")
             .then(|| crate::class::longhands(&a, true))
             .flatten()
         {
@@ -189,7 +197,45 @@ fn cell_padding(outer: &mut Vec<Attr>, class_len: &mut usize, inner: &mut Vec<At
             *class_len = outer.len();
         }
     }
+    if moved.is_empty() {
+        return Ok(());
+    }
+    let class = lower
+        .class_rows(inner)?
+        .map(|(_, rows)| rows)
+        .unwrap_or_default();
+    let physical = ["padding-left", "padding-right"];
+    let logical = ["padding-inline-start", "padding-inline-end"];
+    let owns = |side: &str| {
+        class
+            .iter()
+            .chain(inner.iter())
+            .any(|a| match a.name.as_str() {
+                "padding" => physical.contains(&side),
+                "padding-inline" => logical.contains(&side),
+                name => name == side,
+            })
+    };
+    for (from, to) in [(physical, logical), (logical, physical)] {
+        if !to.iter().any(|side| owns(side)) {
+            continue;
+        }
+        // Either edge can overlap when the direction changes. A symmetric
+        // inset still supplies the unused edge in either direction.
+        let sides = from.map(|name| last(&moved, name));
+        moved.retain(|a| !from.contains(&a.name.as_str()));
+        if let [Some(a), Some(b)] = sides {
+            if contract_syntax::same::same(&a.value, &b.value) {
+                moved.extend(to.map(|name| Attr {
+                    name: name.into(),
+                    ..a.clone()
+                }));
+            }
+        }
+    }
+    moved.retain(|a| !owns(&a.name));
     inner.splice(0..0, moved);
+    Ok(())
 }
 
 fn menu_action(menu: &[SwipeButton], id: &str, at: Span) -> Result<Node, LowerError> {
@@ -230,10 +276,11 @@ fn menu_action(menu: &[SwipeButton], id: &str, at: Span) -> Result<Node, LowerEr
         s("display", "flex", at),
         s("min-width", "5rem", at),
     ];
-    let destructive = last(attrs, "destructive");
+    let destructive =
+        last(attrs, "destructive").filter(|a| !matches!(a.value, Expr::Bool(false, _)));
     let colour =
         |name: &str, danger: &str, normal: &str| match destructive.as_ref().map(|a| &a.value) {
-            None | Some(Expr::Bool(false, _)) => s(name, normal, at),
+            None => s(name, normal, at),
             Some(Expr::Bool(true, _)) => s(name, danger, at),
             Some(condition) => {
                 let role = |value: &str| Box::new(Expr::Str(value.into(), at));

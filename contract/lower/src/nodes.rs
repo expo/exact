@@ -364,7 +364,7 @@ impl Lowerer<'_> {
             tag,
             &mut expanded,
             children,
-            (self.row_depth == 1 && parent_tag == Some("list")).then_some(&mut class_len),
+            (self.row_depth == 1 && parent_tag == Some("list")).then_some((&*self, &mut class_len)),
             self.swipe_items(*span, *instance),
         )?;
         let control_size =

@@ -1281,6 +1281,12 @@ fn both_swipe_edges_keep_their_handlers_and_destructive_colours() {
                     continue;
                 }
                 actions.push((node.order, name));
+                if condition == "false" {
+                    assert!(
+                        !node_bindings(&plan, &node).any(|b| b.is_style(StyleId::TextColor)),
+                        "{name}"
+                    );
+                }
                 let red = name == "archive" && condition != "false";
                 for (style, role) in [
                     (StyleId::BackgroundColor, "-exact-system-red"),
@@ -1305,4 +1311,68 @@ fn both_swipe_edges_keep_their_handlers_and_destructive_colours() {
     let error =
         contract::compile(&source.replace("ids=[\"pin\"]", "ids=[\"archive\"]")).unwrap_err();
     assert!(error.message.contains("SwipeActions"));
+}
+
+#[test]
+fn a_let_or_style_block_keeps_a_direct_menu_button_available() {
+    for prefix in [
+        "let label = \"More\"\n        button label press=archive\n        ",
+        "with style(color=\"red\"):\n          ",
+    ] {
+        let app =
+            shared_swipe().replace("button \"Archive\"", &format!("{prefix}button \"Archive\""));
+        let plan = contract::compile(&app).unwrap();
+        assert!(plan
+            .bindings
+            .iter()
+            .any(|b| exact_core_plan::swipes::swipe_group(&plan, &b).is_some()));
+    }
+}
+
+fn check_swipe_padding(outer: &str, content: &str, edges: &[(exact_kernel_style::StyleId, f64)]) {
+    use exact_core_plan::BindingKey;
+    let source = shared_swipe()
+        .replace("scroll height", &format!("scroll {outer} height"))
+        .replace("row id=", &format!("row {content} id="));
+    let app = format!("style RowStyle:\n  padding-left=13\n{source}");
+    let plan = contract::compile(&app).unwrap();
+    for &(side, value) in edges {
+        let values: Vec<_> = plan
+            .bindings
+            .iter()
+            .filter(|b| b.written && b.is_style(side))
+            .map(|b| {
+                exact_core_plan::literal_value(&plan, &b)
+                    .unwrap()
+                    .as_number()
+                    .unwrap()
+            })
+            .collect();
+        assert_eq!(values, [value], "{outer}, {content}, {side:?}");
+    }
+}
+
+#[test]
+fn swipe_content_class_precedes_scroll_padding() {
+    use exact_kernel_style::StyleId::*;
+    check_swipe_padding(
+        "padding=0",
+        "class=RowStyle",
+        &[(PaddingLeft, 13.), (PaddingRight, 0.)],
+    );
+}
+
+#[test]
+fn swipe_content_can_use_the_other_kind_of_padding() {
+    use exact_kernel_style::StyleId::*;
+    check_swipe_padding(
+        "padding=0",
+        "padding-inline-start=13",
+        &[(PaddingInlineStart, 13.), (PaddingInlineEnd, 0.)],
+    );
+    check_swipe_padding(
+        "padding-inline=7",
+        "padding-left=13",
+        &[(PaddingLeft, 13.), (PaddingRight, 7.)],
+    );
 }

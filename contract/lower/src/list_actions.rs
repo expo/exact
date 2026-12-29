@@ -342,7 +342,9 @@ impl<'a> MenuScope<'a> {
         for (children, binds) in node.scoped_child_lists() {
             for (child, gated) in crate::fieldset::grouped(children, fieldset) {
                 let mut inner = self.clone();
-                inner.depth += 1;
+                if !matches!(node, Node::Let { .. } | Node::WithStyle { .. }) {
+                    inner.depth += 1;
+                }
                 inner.gated |= gated;
                 inner.locals.extend(binds.iter());
                 stack.push((child, inner));

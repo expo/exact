@@ -1127,7 +1127,7 @@ final class Observe: XCTestCase {
     XCTAssertEqual(editor.value as? String, value)
   }
 
-  func testListMenu() {
+  func testListMenu() throws {
     let app = XCUIApplication(bundleIdentifier: "PRODUCT_IDENTIFIER")
     app.launch()
     defer { app.terminate() }
@@ -1147,6 +1147,14 @@ final class Observe: XCTestCase {
     let tap = swipe(b)
     XCTAssertTrue(app.staticTexts["Archived [-]"].exists)
     XCTAssertLessThan(b.frame.minX, closed - 60)
+    // Only the symbol has the button tint on the trailing half of the row.
+    let shot = XCUIScreen.main.screenshot()
+    let y = b.frame.midY
+    let symbol = try stride(from: app.frame.midX, to: app.frame.maxX, by: 1).contains { x in
+      let rgb = try pixel(CGPoint(x: x, y: y), of: shot)
+      return Int(rgb[2]) - Int(rgb[0]) > 80
+    }
+    XCTAssertTrue(symbol, "The revealed Archive button lost its symbol")
     tap.tap()
     XCTAssertTrue(
       app.staticTexts["Archived [B]"].waitForExistence(timeout: 4), app.debugDescription)
