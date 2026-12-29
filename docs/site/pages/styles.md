@@ -896,7 +896,7 @@ row align-items="baseline" gap=6:
     text "km" font="-exact-body"
 ```
 
-On the web, iOS, Android and macOS, each sample keeps its width and baseline while staying out of the accessibility tree. The [numeric readout](../../@main/contract/reference/docs/recipes/numeric-readout.md#show-a-loading-placeholder) replaces both samples with readable text. On Linux and Windows, use `progress aria-label="Loading distance"` in the loading branch.
+On every host except Windows, each sample keeps its width and baseline while staying out of the accessibility tree. The [numeric readout](../../@main/contract/reference/docs/recipes/numeric-readout.md#show-a-loading-placeholder) replaces both samples with readable text. On Windows, use `progress aria-label="Loading distance"` in the loading branch.
 
 ### Keep a button as wide as its longest title
 

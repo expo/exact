@@ -1053,6 +1053,9 @@ fn build_compiled(
     };
 
     compiled.stage(app_dir, &contents_dir, &config)?;
+    if matches!(product, Product::Development(_)) && !selected.origin && !selected.worker_engine {
+        compiled.stage_sites(&contents_dir)?;
+    }
     given.omit_shader_sources(&contents_dir.join("Resources"))?;
     let vectors = match exact_apple_stamp::vectors::needed(plan) {
         true => fs::read(resources_dir.join("vectors.bin")).map_err(|e| e.to_string())?,
@@ -1320,6 +1323,7 @@ pub fn build_dev_selection(
         fs::copy(&template_exec, binaries.join("ExactDevHost")).map_err(|e| e.to_string())?;
         fs::create_dir_all(contents.join("Resources")).map_err(|e| e.to_string())?;
         compiled.stage(&app_dir, &contents, &config)?;
+        compiled.stage_sites(&contents)?;
         let resources = contents.join("Resources");
         if let Some(bytes) = &ibc {
             fs::write(resources.join("app.ibc"), bytes).map_err(|e| e.to_string())?;

@@ -629,7 +629,13 @@ The source mutations for order refusal and copying, projection lifetime, child p
 
 ### C4. Direct scene deltas and layout
 
-Table parts select the grid solver even without styles. Products that accept replacement plans keep the solver for tables introduced by an update. A product without that solver omits table grid construction.
+Table parts select the grid solver even without styles. Products that accept replacement plans keep the solver for tables introduced by an update. A product without that solver refuses a table part at mount or on a change of kind, before it needs a grid or a record of the table's children.
+
+Dialog and popover bindings select dialog rows. Accessibility actions and details need the same lookup of named targets. Sheet detents and grabbers select sheet validation even on a page with no dialog. A fixed product without these readers refuses a plan that needs them. Products that accept replacement plans keep the readers.
+
+The build and the session use the same admission counts to decide whether actions can read frames, languages, scrolling or points. Collections and products that admit new expressions keep the reader because hooks or new actions can ask for that geometry.
+
+Keyframes and named timelines share the EXKA codec. A fixed product that selects neither refuses an animation row without decoding its payload.
 
 A fixed product selects live time for a datetime or interval start, and the transition parser for a CSS or layout transition. Selection and admission both count only the bindings the host applies. Admission refuses bindings that need an absent reader. Products that take replacement plans keep both readers.
 
@@ -1688,6 +1694,11 @@ the same key updates the item used on the next shared edit
 Nested regions can switch readers even at the same charge, so a render
 that replaces one rebuilds the occurrence record
 (`stationary_row_switches_its_nested_readers_at_equal_charge`).
+
+A fixed plan needs the shortcut for a stationary leaf only if a keyed
+row can update text or styles alone. A computed property such as an image
+source takes the ordinary row renderer. The registry keeps the shortcut
+for component instances and replacement plans.
 
 Stationary leaves with matching fields may keep their field storage.
 Compare field order, presence and value bits. Stop checking after the

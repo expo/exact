@@ -864,8 +864,7 @@ impl<'a> Placed<'a> {
             }
             return Self::Dense(slots);
         }
-        let mut placed: alloc::collections::BTreeMap<_, _> =
-            t.items.iter().map(|i| (i.node.node, (i, None))).collect();
+        let mut placed = exact_sort::small_map(t.items.iter().map(|i| (i.node.node, (i, None))));
         for item in &t.items {
             for child in &item.children {
                 if let Some((_, parent)) = placed.get_mut(child) {

@@ -552,6 +552,24 @@ fn an_easing_that_android_lacks_is_named_for_scale() {
 }
 
 #[test]
+fn a_visibility_in_a_transition_is_named() {
+    let source = r#"component App:
+  state on = false
+  view:
+    column:
+      view transition="visibility 0s 600ms"
+      view translate=(on ? "9px" : "0px") transition=(on ? "translate 1s" : "translate 1s, visibility 0s 1s")
+"#;
+    let (out, _) = run(
+        "exact check android",
+        &[("app.contract", source.as_bytes())],
+    );
+    assert_eq!(out.exit_code, 1);
+    let sites = finding_sites(&out, "host.android.transition.visibility");
+    assert_eq!(sites.iter().map(|s| s.1).collect::<Vec<_>>(), [5, 6]);
+}
+
+#[test]
 fn immediate_changes_and_played_timings_pass() {
     let source = br##"component App:
   state on = false

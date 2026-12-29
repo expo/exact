@@ -341,7 +341,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                                             .id(n)
                                             .is_some_and(|id| !core.pending_property_change(id))
                                     }))
-                                && (!sites.dialogs || built.stage_menus(last, scene))
+                                && (!sites.has_dialogs() || built.stage_menus(last, scene))
                         }) {
                             #[cfg(not(target_os = "android"))]
                             let pairs = if const { SELECT & exact_core_plan::WINDOWS != 0 } {

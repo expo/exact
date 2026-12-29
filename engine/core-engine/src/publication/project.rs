@@ -88,7 +88,7 @@ impl<const SELECT: u32> Sites<SELECT> {
                 tree.node(&host, site_pair, &self.plan)?;
             }
             #[cfg(exact_native)]
-            if SELECT & exact_core_plan::PROPERTY_WORDS != 0 && self.dialogs {
+            if self.has_dialogs() {
                 dialogs.apply(host.node, self.dialog_entry(core, &host, site_pair.1)?);
             }
             if SELECT & exact_core_plan::PAINT_ORDER != 0 {
