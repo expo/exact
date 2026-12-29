@@ -3261,6 +3261,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "exact-library-swift-fixture"
+version = "0.1.0"
+dependencies = [
+ "exact-app",
+ "exact-js-value",
+ "exact-library-abi",
+ "exact-library-carrier",
+ "exact-library-fixtures",
+ "exact-plan",
+ "ibex-compile",
+ "ibex-seam",
+ "ibex-value",
+ "ibex-vm",
+]
+
+[[package]]
 name = "exact-linux"
 version = "0.1.0"
 dependencies = [
