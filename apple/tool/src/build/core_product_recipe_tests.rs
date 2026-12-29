@@ -329,18 +329,14 @@ fn described_controls_select_the_hint_publisher() {
         let mut own = Selected::of(&BuildAction::LinkOwn(Own::Core));
         own.select_app_providers(&plan, &serde_json::json!({}), true)
             .unwrap();
+        let titled = element.contains("title=");
         for catalogue in ["rust", "rust-native", "rust-admission"] {
             let archive = own.ios_plan(false, (catalogue, "aarch64-apple-ios", "inputs"), true);
             let args = core_archive_recipe("out", &archive, Some("links.rs")).unwrap();
-            assert_eq!(
-                args.iter().any(|arg| arg.contains("exact_pointer_titles")),
-                element.contains("title=")
-            );
-            assert_eq!(
-                args.iter().any(|arg| arg.contains("exact_advisory")),
-                enabled,
-                "{element} in {catalogue}"
-            );
+            let has = |flag: &str| args.iter().any(|arg| arg.contains(flag));
+            let case = format!("{element} in {catalogue}");
+            assert_eq!(has("exact_pointer_titles"), titled, "{case}");
+            assert_eq!(has("exact_advisory"), enabled, "{case}");
         }
     }
 }
