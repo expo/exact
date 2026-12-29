@@ -113,13 +113,10 @@ fn framed_element(
     {
         return Err("disallowed-body-tag");
     }
-    if attrs.iter().any(|a| {
-        framed_placed(a)
-            || (classes.is_none() && a.name == "class")
-            || a.value.walk().any(
-                |e| matches!(e, Expr::Ident(id, _) if id == contract_syntax::EXACT_RM_RESOURCE),
-            )
-    }) {
+    if attrs
+        .iter()
+        .any(|a| framed_placed(a) || (classes.is_none() && a.name == "class"))
+    {
         return Err("placed-or-ambient-attr");
     }
     Ok(())
@@ -823,7 +820,7 @@ pub(crate) fn grouped_calls<'a>(
 /// Filter `keep` to a valid acyclic DAG of depth <= 16.
 ///
 /// A kept component may reference either:
-/// - another component in `keep` with no injects to resolve at the caller, or
+/// - another component in `keep` whose inputs the body can supply, or
 /// - a stateless, pure-display, slot-free component NOT in `keep` (e.g., a conditional `<svg>`
 ///   icon like `Icon`), which `expand_selective_sites` selectively inlines into the kept
 ///   component's body before lowering.
@@ -873,11 +870,8 @@ pub(crate) fn prune_nested_dag(
                 Node::Use {
                     name: target, args, ..
                 } => {
-                    // Only expansion at the caller can bind the child's nearest provider.
                     if keep.contains(target) {
-                        return by_name
-                            .get(target.as_str())
-                            .is_some_and(|child| !child.injects.is_empty());
+                        return false;
                     }
                     has_children_slot(c)
                         || !inlineable_pure_child(target)

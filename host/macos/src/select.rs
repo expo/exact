@@ -368,6 +368,7 @@ selection_flags! {
         switch_control: true from exact_core_plan::needs_switch(plan),
         system_spacing: true from exact_core_plan::needs_system_spacing(plan),
         localized: false from selection::reads_region(plan),
+        screen_turn: true from plan.resources.iter().any(|row| exact_core_plan::reads_orientation(plan, &row)),
         wall_clock: true from plan.locale.is_some() || selection::reads_wall_clock(plan),
         bundle_version: true from exact_core_plan::host_facts::reads_bundle_version(plan),
         restart_session: true [input, standard_library] from exact_core_link::plan_restarts_session(plan),
@@ -378,6 +379,7 @@ selection_flags! {
         share_results: true [input] from exact_core_plan::share_results_required(plan),
         share_html: true from selection::share_html_required(plan),
         share_preview: true from exact_core_plan::share_preview_required(plan),
+        forget: true from exact_core_plan::calls_command(plan, exact_plan::FORGET),
         root_settings: true from plan.root_settings_required(),
         restoration_state: true from plan.has_restoration_state(),
         // The scene's entry is for iOS; this host publishes its window itself.
@@ -439,7 +441,7 @@ selection_flags! {
         contrast: true from selection::reads_resource(plan, "exactViewport", &["prefersContrast"]),
         color_differentiation: true from selection::reads_resource(plan, "exactViewport", &["differentiateWithoutColor"]),
         show_borders: true from selection::reads_resource(plan, "exactViewport", &["showBorders"]),
-        system_scheme: true derived(base.screen_reader || base.fullscreen || base.color_scheme
+        system_scheme: true derived(base.archive_plan.screen_turn || base.screen_reader || base.fullscreen || base.color_scheme
             || base.reduced_motion || base.reduced_transparency || base.contrast
             || base.color_differentiation || base.show_borders || !config.window.traffic_lights),
         default_focus: true from exact_core_plan::default_focus(plan),

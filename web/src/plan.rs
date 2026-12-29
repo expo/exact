@@ -422,6 +422,7 @@ pub(crate) struct Facts {
     /// Slots a handler's action writes (`active::writable`).
     pub(crate) writable: OnceCell<BTreeSet<u32>>,
     pub(crate) changing_slots: OnceCell<BTreeSet<u32>>,
+    pub(crate) delayed_slots: OnceCell<Vec<bool>>,
     pub(crate) length_stops: OnceCell<crate::bindings::stops::Stops>,
     pub(crate) color_literals: RefCell<BTreeMap<u32, crate::option_color::Literals>>,
     pub(crate) fixed_values: RefCell<BTreeMap<(u32, u32), Option<exact_plan::Value>>>,
@@ -1168,6 +1169,39 @@ impl<'p> Plan<'p> {
         self.conditional_mutations()
             .values()
             .any(|&i| self.mutation_status(i).is_some())
+    }
+
+    /// Earlier slots have known timing. A forward read waits for the declarations
+    /// to finish, except for the router, whose value comes from the opening URL.
+    pub(crate) fn delayed_slot(&self, id: usize) -> bool {
+        self.facts.delayed_slots.get_or_init(|| {
+            let mut delayed = Vec::with_capacity(self.slots.len());
+            for slot in &self.slots {
+                if slot.owner.is_some() || slot.late {
+                    delayed.push(!crate::resource::sources::constant(self, slot));
+                    continue;
+                }
+                let mut waits = false;
+                // The walk enters derives. One that reads only static data is ready at once.
+                crate::active::visit(self, vec![slot.init], |ops, _| {
+                    waits |= ops.iter().any(|op| match op.op {
+                        Opcode::LoadSlot => {
+                            let input = op.args[0] as usize;
+                            self.router.is_none_or(|r| r.0 as usize != input)
+                                && (input >= delayed.len() || delayed[input])
+                        }
+                        // The keyboard has an inline startup value.
+                        Opcode::LoadResource => {
+                            self.str(self.resources[op.args[0] as usize].name)
+                                != exact_plan::page::KEYBOARD
+                        }
+                        op => crate::active::reads_resource(op),
+                    });
+                });
+                delayed.push(waits);
+            }
+            delayed
+        })[id]
     }
 
     /// Reached slots in declaration order, with their runtime index and plan id.

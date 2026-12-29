@@ -74,7 +74,7 @@ final class WindowSource: NSObject {
       center.addObserver(self, selector: act, name: name, object: object)
     }
     if readsNativeChain { listen(NSWindow.didMoveNotification, on: window) }
-    if readsScreen {
+    if readsScreen || readsOrientation {
       listen(NSWindow.didChangeScreenNotification, on: window)
       listen(NSApplication.didChangeScreenParametersNotification, on: nil)
     }
@@ -103,6 +103,7 @@ final class WindowSource: NSObject {
     var result = WindowSample(scheme: scheme.reading)
     guard let window else { return result }
     result.scheme.read(fullscreen: fullscreen)
+    sampleOrientation(window, &result.scheme)
     reportWindowButtons(window, &result.scheme)
     // A hierarchy report carries raw edges and the scale for layout together.
     let zoom = readsNativeChain ? MacPageZoom() : pageZoom
@@ -152,3 +153,5 @@ final class WindowSource: NSObject {
 
 // An app whose tabs can be a sidebar links the concrete overload.
 @inline(__always) private func macPageBeside<T>(_: T) -> NSView? { nil }
+
+@inline(__always) private func sampleOrientation<T>(_: NSWindow, _: inout T) {}

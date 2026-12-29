@@ -1385,7 +1385,9 @@ pub(super) fn publish_overflow<const SELECT: u32>(
     };
     // A native offset is scalar. Send the same axis that will interpret it,
     // even when all travel comes from insets and the layout has no overflow.
-    let report_axis = if SELECT & exact_core_plan::SCROLL_ACTIONS == 0
+    let report_axis = if SELECT & exact_core_plan::WINDOWS != 0 && core.list_across(row.id) {
+        1
+    } else if SELECT & exact_core_plan::SCROLL_ACTIONS == 0
         || item.flags & (flag::SCROLLCHANGES | flag::SCROLLCOMPLETION) == 0
     {
         0
