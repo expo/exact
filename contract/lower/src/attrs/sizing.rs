@@ -70,7 +70,21 @@ fn default_size(attrs: &[Attr], frames: &[Vec<Attr>]) -> Result<Option<Attr>, Lo
     };
     Ok(Some(match range(size)? {
         Some(bounds) => clamp(size, inherited(frames), bounds)?,
-        None => size.clone(),
+        None => {
+            // A container may have no controls, or every control may override it.
+            for value in crate::components_frames::style_results(&size.value) {
+                if matches!(value, Expr::Str(name, _) if word(name).is_none())
+                    || matches!(value, Expr::Bool(..) | Expr::Number(..))
+                {
+                    return err(
+                        "lower-attr-value",
+                        "Use mini, small, regular, large or extra-large for `-exact-control-size`, or a pair such as \"small regular\".",
+                        value.span(),
+                    );
+                }
+            }
+            size.clone()
+        }
     }))
 }
 
@@ -108,7 +122,7 @@ pub(crate) fn apply(
         let Some(size) = default_size(attrs, frames)? else {
             return Ok(None);
         };
-        *class_len -= attrs[..*class_len].iter().filter(|a| sized(a)).count();
+        *class_len -= attrs.iter().take(*class_len).filter(|a| sized(a)).count();
         attrs.to_mut().retain(|a| !sized(a));
         return Ok(Some(Box::new(size)));
     }

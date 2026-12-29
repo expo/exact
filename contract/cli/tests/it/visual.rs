@@ -397,7 +397,8 @@ component Actions:
     assert_eq!(size("clamp"), size("regular"));
     assert_eq!(size("field"), exact_kernel_style::ControlSize::Mini);
     assert_eq!(size("done"), exact_kernel_style::ControlSize::Large);
-    let invalid = source.replace("small regular", "regular small");
-    let error = contract::compile(&invalid).unwrap_err();
-    assert!(error.to_string().contains("-exact-control-size"), "{error}");
+    for bad in ["regular small", "bogus"] {
+        let error = refused(&format!(r#"-exact-control-size="{bad}""#));
+        assert!(error.to_string().contains("-exact-control-size"), "{error}");
+    }
 }
