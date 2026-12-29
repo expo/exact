@@ -312,8 +312,10 @@ final class MacWindowRegistry: NSObject, NSWindowDelegate {
   func findWindow(sessionId: UInt64, targetId: String?) -> ExactWindow? {
     if let window = windows[sessionId] { return window }
     guard let targetId else { return nil }
-    if targetId == "exact:window:main" {
-      return windows.values.first { $0.sessionView?.isPrimaryWindow == true }
+    if targetId == "exact:window:main",
+      let primary = windows.values.first(where: { $0.sessionView?.isPrimaryWindow == true })
+    {
+      return primary
     }
     for (id, request) in requests where request.target == targetId {
       guard let win = windows[id], let host = win.sessionView else { continue }
@@ -329,6 +331,13 @@ final class MacWindowRegistry: NSObject, NSWindowDelegate {
 
   /// The windows went back to `/`, so none shows what it was opened for.
   func forgetRequests() { requests = [:] }
+
+  // The retiring worker can still unregister its id after the new session opens.
+  fileprivate func replaceSession(_ window: ExactWindow, _ id: UInt64) -> UInt64 {
+    requests[id] = nil
+    windows[id] = nil
+    return register(window)
+  }
 
   @MainActor func protocolCandidates(epoch: UInt64) -> [SessionView] {
     // AppKit leaves hidden windows out of its ordering. Keep those sessions
@@ -518,4 +527,8 @@ final class MacWindowRegistry: NSObject, NSWindowDelegate {
   }
 
   var liveCount: Int { windows.count }
+}
+
+@MainActor func replacementSessionId(_ window: ExactWindow, _ id: UInt64) -> UInt64 {
+  (window.delegate as? MacWindowRegistry)?.replaceSession(window, id) ?? (id + 1)
 }

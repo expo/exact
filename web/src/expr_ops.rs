@@ -136,10 +136,9 @@ pub(super) fn lower_ops(
             && !scope.alternatives
             && (scope.ordered || action)
             && ops.iter().any(|i| printer::ordered_instruction(plan, i));
-    let join_lists = ordered && ops.iter().any(printer::joins_strings);
     let counted =
         scope.inherits_steps || scope.page || action && ops.iter().any(printer::joins_lists);
-    let calls = if counted && !ordered { &[] } else { calls };
+    let mut calls = if counted && !ordered { &[] } else { calls };
     let budget = counted.then_some(scope.page);
     let mut each = scope.page;
     let defer_writes = action && analysis::defer_writes(plan, code, ops, ordered, transactional);
@@ -172,6 +171,16 @@ pub(super) fn lower_ops(
                     let staged = ordered && !pure;
                     let (local_start, prior_locals) = locals.join()?;
                     let (stack_start, prior_stack) = stack.join()?;
+                    // A branch with no result and no changed outer slots owns all its
+                    // temporaries. A function lets the browser compile it on first use.
+                    let isolated = join.value.is_none() && base == 0 && prior_locals.is_empty();
+                    if action && staged && isolated {
+                        for arm in [&mut yes_statements, &mut no_statements] {
+                            if arm.len() >= 16 * 1024 && !arm.contains("const $arm=") {
+                                *arm = format!("const $arm=function(){{{arm}}};$arm();");
+                            }
+                        }
+                    }
                     for (prefix, values, saved, start) in [
                         ("l", &mut locals.values[..], prior_locals, local_start),
                         ("b", &mut stack.values[..base], prior_stack, stack_start),
@@ -275,7 +284,7 @@ pub(super) fn lower_ops(
             }
         };
         close_branches()?;
-        if let Some(shared) = fns::Call::at(plan, calls, i.pc) {
+        if let Some(shared) = fns::Call::at(plan, &mut calls, i.pc) {
             if let Some((mut value, refuses)) =
                 shared.print(plan, &locals, ordered, counted, &mut each, traps)?
             {
@@ -611,7 +620,7 @@ pub(super) fn lower_ops(
                     } else if ordered
                         && i.op == Opcode::List
                         && values.len() > 1
-                        && (join_lists || values.iter().any(|item| item.value.is_none()))
+                        && !printer::bounded_list(&values)
                     {
                         printer::check_list(plan, &mut list);
                         materialize(format!("$v{}", i.pc), &mut list, &mut statements);
