@@ -136,7 +136,7 @@ class MacMenuView: SceneSelectView {
 }
 "#] else "typealias MacMenuView = SceneSelectView\n");
     }
-    if selected.styled_measure && !selected.origin {
+    if selected.styled_measure && selected.account.is_none() {
         swift.push_str(
             r#"
 @_cdecl("exact_mac_control_metrics")
@@ -576,6 +576,8 @@ fn emit_session_and_input_links(selected: &SelectedPlan, header: &mut String, sw
             header,
             swift,
             LinkSelection {
+                // UIKit's tap feedback reads the queued inputs.
+                motion: false,
                 native: selected.native_hints,
                 reports: selected.scroll,
                 development: selected.archive_plan.development,
@@ -700,7 +702,7 @@ func refreshShownAuthority(_ session: UnsafeMutableRawPointer, _ snapshot: Snaps
     if worker_fonts {
         swift.push_str(include_str!("../swift/WorkerFonts.swift"));
         let custom = if selected.custom_fonts {
-            "MacCustomFontRegistry().resolve"
+            "MacCustomFontRegistry.sharedReadOnly.resolve"
         } else {
             "nil"
         };
@@ -920,7 +922,10 @@ struct StubSnapPort { let axes: UInt32 = 0; let mandatory: UInt32 = 0 }
 }
 
 fn emit_dialog_and_origin_links(selected: &SelectedPlan, swift: &mut String) {
-    swift_sources!(swift; selected.dialogs || selected.origin => ["struct MacDialogCommand { let target, action, generation, source, sourceGeneration: UInt32 }\n"]);
+    swift_sources!(swift; selected.dialogs && selected.native_hints && selected.archive_plan.popover_rect => [
+        include_str!("../swift/PopoverRect.swift")
+    ] else "typealias MacSourceRect = Never\n@inline(__always) func macSourceRect(_: UnsafePointer<Double>?) -> Never? { nil }\n");
+    swift_sources!(swift; selected.dialogs || selected.origin => ["struct MacDialogCommand { let target, action, generation, source, sourceGeneration: UInt32\n var sourceRect: MacSourceRect? = nil }\n"]);
     if selected.account.is_some() {
         return;
     }
@@ -1316,6 +1321,10 @@ fn emit_uniform_links(selected: &SelectedPlan, swift: &mut String) {
     }
     hooks! { swift, selected.uniform && selected.archive_plan.images;
         @MainActor "offerMacPicture(_ view: NSView)" => "(view as? SceneImageView)?.givePicture()";
+    }
+    hooks! { swift, selected.uniform && selected.scroll;
+        @MainActor "uniformScroller(_ view: NSView) -> (NSView, NSView)?" =>
+            ["{ (view as? SceneScrollView).map { ($0.contentView, $0.flippedDoc) } }"], "nil";
     }
     hooks! { swift, selected.uniform && selected.dialogs;
         @MainActor "macUniformDialogs(_ host: SessionView) -> Set<UInt32>" =>

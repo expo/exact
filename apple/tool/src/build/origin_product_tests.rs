@@ -2,6 +2,25 @@ use super::*;
 use crate::selection::OriginCollection;
 
 #[test]
+fn only_a_translated_account_uses_the_session_clock_for_collection_languages() {
+    for piece in ["origin", "account-origin"] {
+        for localized in [false, true] {
+            let flags = origin_product::target_flags(&CoreArchivePlan {
+                appkit_host: true,
+                localized,
+                piece: piece.into(),
+                catalogue: "rust-native".into(),
+                ..Default::default()
+            });
+            assert_eq!(
+                flags.contains(&"exact_wall_clock"),
+                localized && piece == "account-origin"
+            );
+        }
+    }
+}
+
+#[test]
 fn only_a_persisted_state_selects_the_preference_store() {
     for (root_settings, piece, kept) in [
         (true, "origin", true),
@@ -197,6 +216,7 @@ fn origin_archive_matches_the_swift_readers() {
             apple_backdrop,
             popover_side: popover,
             popover_anchor: popover,
+            popover_rect: popover,
             ..Default::default()
         };
         let mut swift = String::new();
@@ -294,6 +314,7 @@ fn origin_archive_matches_the_swift_readers() {
             ("exact_popover_side", popover),
             ("-popover-side", popover),
             ("exact_popover_anchor", popover),
+            ("exact_popover_rect", popover),
             ("-popover-anchor", popover),
             ("exact_native", native),
             ("exact_typography", native),

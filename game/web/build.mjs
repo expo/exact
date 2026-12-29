@@ -623,7 +623,8 @@ async function buildPage(argv, game, place) {
   if (toolchain.nightly) for (const [path, component] of [['lib/rustlib/src/rust/library/Cargo.lock', 'rust-src'], ...(process.platform === 'darwin' ? [[`lib/rustlib/${process.arch === 'arm64' ? 'aarch64' : 'x86_64'}-apple-darwin/lib/libLLVM.dylib`, 'llvm-tools']] : [])]) {
     assert(await Bun.file(`${sysroot}/${path}`).exists(), `${toolchain.name} lacks ${component}; fix: rustup component add ${component} --toolchain ${toolchain.name}`);
   }
-  const flags = [...sourcePathFlags(sysroot), ...place.remap, ...(game.resume ? ['--cfg=exact_game_resume'] : []), ...(toolchain.nightly ? NIGHTLY_RUSTC : []), ...cfgs];
+  const releaseFlags = toolchain.nightly ? NIGHTLY_RUSTC : ['-Zlocation-detail=none'];
+  const flags = [...sourcePathFlags(sysroot), ...place.remap, ...(game.resume ? ['--cfg=exact_game_resume'] : []), ...(development ? [] : releaseFlags), ...cfgs];
   const env = { ...base, CARGO_ENCODED_RUSTFLAGS: flags.join('\x1f'), CARGO_TARGET_DIR: target, CARGO_PROFILE_RELEASE_STRIP: 'debuginfo', CARGO_PROFILE_RELEASE_OPT_LEVEL: 'z' };
   const speed = (process.env.EXACT_GAME_WEB_SPEED ?? '').split(',').filter(Boolean).map(p => p.split(':'));
   assert(speed.every(([p, level = '3']) => ['render-core', 'store', 'core'].includes(p) && ['1', '2', '3', 's', 'z'].includes(level)), 'unknown speed package or level');
@@ -640,7 +641,7 @@ async function buildPage(argv, game, place) {
     }
   }
   const examples = await stablePage(schemaEnv, run, place.manifest);
-  const pageExample = name => run(['cargo', 'run', ...examples.flags, '--config', 'profile.page.inherits="dev"', '--profile', 'page', '--locked', '--manifest-path', place.manifest, '-p', game.package, '--example', name, '--quiet'], examples.env);
+  const pageExample = (name, ...args) => run(['cargo', 'run', ...examples.flags, '--config', 'profile.page.inherits="dev"', '--profile', 'page', '--locked', '--manifest-path', place.manifest, '-p', game.package, '--example', name, '--quiet', ...(args.length ? ['--', ...args] : [])], examples.env);
   const schema = seedHeld(await pageExample('schema'), game);
   const commandLine = schema.match(/^export const developmentCommands = (.+);$/m);
   assert(commandLine, 'the schema must print `export const developmentCommands = [...];` (use exact_game_web::schema::print)');
@@ -669,7 +670,7 @@ async function buildPage(argv, game, place) {
     assertOneCallDriver(wasmNames, game.check?.singleView);
     if (!heard && !exports.includes('messages_attach')) assertNoDeliveryQueue(game.name, wasmNames);
   }
-  const named = await optimizeWasm(sourcePath, development, { check: bytes => assertCompilerLinks(bytes, { game, kind: toolchain.kind, sidecar, heard }) });
+  const named = await optimizeWasm(sourcePath, development, { group: true, check: bytes => assertCompilerLinks(bytes, { game, kind: toolchain.kind, sidecar, heard }) });
   if (development) await rm(`${target}/${game.name}-${toolchain.name}-release.named.wasm`, { force: true }); else await writeFile(`${target}/${game.name}-${toolchain.name}-release.named.wasm`, named);
   const stripped = stripNames(named), module = await WebAssembly.compile(stripped);
   const seedName = argv.includes('--seed-name') ? argv[argv.indexOf('--seed-name') + 1] : '';
@@ -731,9 +732,10 @@ async function buildPage(argv, game, place) {
   for (const id of ['./host.mjs', './worker.mjs', './wire.mjs']) baseSources[id] = baseSources[id].replace('function encode(value, shape, bytes)', bridge ? 'function encode(value, shape, bytes)' : 'function encode(value, shape)');
   baseSources['./wire.mjs'] = `const BRIDGE = ${bridge};\n${baseSources['./wire.mjs']}`;
   if (seed) { const { ringSeed } = await import('./tests/inject.mjs'); baseSources['./ring/ring.mjs'] = ringSeed(baseSources['./ring/ring.mjs'], seed); }
-  const ring = baseSources['./ring/ring.mjs'];
+  const ring = Buffer.from(wasm).includes('early_depth_test') ? baseSources['./ring/ring.mjs'] : withoutFlag(baseSources['./ring/ring.mjs'], null, 'EARLY');
   baseSources['./ring/ring.mjs'] = (development ? ring : stripRingFixture(ring)).replaceAll('EXACT_GPU_TIMESTAMPS', String(timestamps));
-  const bare = gateSeams(baseSources, { ...game, frameRate, looks: development && game.looks }, gated, !!game.assets, bridge, exports.includes('pipeline_hints'), Buffer.from(wasm).includes('alias shading = f32;'));
+  const half = Buffer.from(wasm).includes('alias shading = f32;') && (!!game.assets || !!game.presentation || (await pageExample('schema', '--shading')).trim() !== 'false'); // The alias can stand in a comment. A producer that waits for content cannot answer.
+  const bare = gateSeams(baseSources, { ...game, frameRate, looks: development && game.looks }, gated, !!game.assets, bridge, exports.includes('pipeline_hints'), half);
   const files = ['fixture.wasm', 'index.html', ...(development && game.looks ? ['looks'] : [])];
   for (const name of (game.files ?? []).map(assetName)) {
     const file = declaredAsset(dist, name);
@@ -782,7 +784,7 @@ async function buildPage(argv, game, place) {
   if (heard) {
     const plain = argv.includes('--seed-plain-mixer') || !functionsOf(inspectWasm(compiler)).names.some(name => HEARD_SET.test(name));
     const mixerPath = await wasmBuild(plain ? 'mixer_plain' : 'mixer', place.mixer);
-    const mixerNamed = await optimizeWasm(mixerPath, development, { check: bytes => assertCompilerLinks(bytes, { game, kind: toolchain.kind, mixer: true }) }), mixerWasm = stripNames(mixerNamed);
+    const mixerNamed = await optimizeWasm(mixerPath, development, { group: true, check: bytes => assertCompilerLinks(bytes, { game, kind: toolchain.kind, mixer: true }) }), mixerWasm = stripNames(mixerNamed);
     assert(!plain || !functionsOf(inspectWasm(mixerNamed)).names.some(name => HEARD_SET.test(name) || /^(<exact_game_audio::(voice::Poles|sound::Distance)>::|exact_game_audio::(sound::(falloff|read_heard)|voice::render)\b)/.test(name)), 'mixer_plain.wasm links a filter or a distance model; fix: reach them only from Mixer::new and Audio::decode');
     assert.deepEqual(WebAssembly.Module.imports(await WebAssembly.compile(mixerWasm)), [], 'mixer.wasm has no imports');
     if (!development) assertNoRefusalSentences(mixerWasm);
@@ -819,8 +821,8 @@ async function buildPage(argv, game, place) {
   await rename(claim + '.next', claim);
   const limit = tierLimit(game.ceiling, { tierAllowance });
   if (recording && !records[recordKind] && total.brotli > limit)
-    throw Error(`the first ${recordKind} record is ${total.brotli} Brotli bytes, above the limit of ${limit} (ceiling ${game.ceiling}, allowance ${tierAllowance?.bytes ?? 0}, path slack ${SLACK}). See ${claim} for files and ${dist}/ledger.json for raw Wasm sizes. fix: remove ${total.brotli - limit} Brotli bytes${game.own ? '' : `, or pass --record-allowance ${Math.ceil((total.brotli - game.ceiling - SLACK) / 1024) * 1024} "what exceeds the tier"`}`);
-  if (argv.includes('--check') && game.check?.example) {
+    throw Error(`the first ${recordKind} record is ${total.brotli} Brotli bytes, above the limit of ${limit} (ceiling ${game.ceiling}, allowance ${tierAllowance?.bytes ?? 0}, path slack ${SLACK}). See ${claim} for files and ${dist}/ledger.json for raw Wasm sizes. fix: remove ${total.brotli - limit} Brotli bytes${game.own ? '' : `, or pass --record-allowance ${Math.ceil((total.brotli - game.ceiling) / 1024) * 1024} "what exceeds the tier"`}`);
+  if ((argv.includes('--check') || argv.includes('--probes')) && game.check?.example) {
     const { example, wasm: probe, instrument: instrumented } = game.check, { instrument, probing, pictureCheck, soundCheck } = await import('./tests/inject.mjs');
     await mkdir(`${dist}/check`, { recursive: true });
     const probePath = await wasmBuild(example);
@@ -850,7 +852,7 @@ async function buildPage(argv, game, place) {
 }
 
 if (import.meta.main) {
-  if (process.argv.some(arg => arg === '--help' || arg === '-h')) console.log(`usage: bun game/web/build.mjs --game <${Object.keys(games).join(' | ')} | the directory of a page.mjs> [--development] [--toolchain stable|nightly-YYYY-MM-DD|nightly] [--check [--store]] [--webgpu hardware|software] [--bytes] [--record [--record-allowance bytes "reason"]] [--serve]\nRelease builds default to --toolchain ${NIGHTLY} unless EXACT_GAME_WEB_TOOLCHAIN is set.\n--toolchain nightly selects Rust's rolling nightly.`);
+  if (process.argv.some(arg => arg === '--help' || arg === '-h')) console.log(`usage: bun game/web/build.mjs --game <${Object.keys(games).join(' | ')} | the directory of a page.mjs> [--development] [--toolchain stable|nightly-YYYY-MM-DD|nightly] [--check | --probes] [--store] [--webgpu hardware|software] [--bytes] [--record [--record-allowance bytes "reason"]] [--serve]\nRelease builds default to --toolchain ${NIGHTLY} unless EXACT_GAME_WEB_TOOLCHAIN is set.\n--toolchain nightly selects Rust's rolling nightly.`);
   else {
     const { game, dist } = await build();
     if (process.argv.includes('--serve')) console.log(`${game.title}: http://127.0.0.1:${serve(8000, dist).port}`);

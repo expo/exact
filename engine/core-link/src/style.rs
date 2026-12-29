@@ -121,6 +121,8 @@ pub(super) fn product_literal(
             | "-exact-grouped-stack-padding-block"
             | "-exact-grouped-row-padding-block",
         ) => Some(column),
+        // The computed role must use the same weight as a literal heading.
+        Some("-exact-heading-title-weight" | "-exact-heading-small-title-weight") => Some(session),
         // A list writes these spaces as literals too, which the session's column decides.
         Some(
             "-exact-grouped-compact-list-top"
@@ -757,6 +759,10 @@ fn set(
         K::TextColor => match patch.text_color {
             ColorValue::Role(id)
                 if allow_roles.keeps(plan, id)
+                    || (allow_roles == (Roles::Accent { macos: true })
+                        && roles::role_of(id).is_some_and(|r| {
+                            r.window_selection() && fixed_role_pair(plan, r.name).is_none()
+                        }))
                     || (allow_roles == (Roles::Accent { macos: true })
                         && binding.direct_text(plan).is_none()
                         && roles::role_of(id)

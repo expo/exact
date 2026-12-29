@@ -83,6 +83,7 @@ pub(crate) fn numeric(b: &BindingsRow) -> Option<StyleId> {
             | Order
             | Rotate
             | LineHeight
+            | LineClamp
             | FontSize
             | ColumnGap
             | RowGap
@@ -143,7 +144,7 @@ pub(crate) fn static_route_lengths(plan: &Plan, node: &exact_plan::NodesRow, cen
 #[derive(Default)]
 pub(crate) struct Parts {
     pub static_css: Vec<String>,
-    pub live_css: Vec<(u16, String)>,
+    pub live_css: Vec<(u16, super::ValueBinding)>,
     pub declared: StyleMask,
     pub tokens: BTreeMap<&'static str, String>,
     pub link_ink: Option<String>,
@@ -165,6 +166,33 @@ pub(crate) struct Site<'a> {
 }
 
 impl Site<'_> {
+    pub(crate) fn live(
+        &self,
+        plan: &Plan,
+        mut styles: Vec<(u16, super::ValueBinding)>,
+        census: &mut Census,
+    ) -> Vec<String> {
+        styles.sort_by_key(|(id, _)| *id);
+        // Adjacent declarations with the same inputs always change together.
+        // Keep their order and the first cache key. Development counts each read.
+        if !census.development {
+            styles.dedup_by(|(_, later), (_, prev)| {
+                let (Some((_, a)), Some((_, b))) = (&later.cache, &prev.cache) else {
+                    return false;
+                };
+                if a != b {
+                    return false;
+                }
+                prev.js = format!("({})+({})", prev.js, later.js);
+                true
+            });
+        }
+        styles
+            .into_iter()
+            .map(|(_, v)| v.emit(plan, self.scope, census))
+            .collect()
+    }
+
     pub(crate) fn binding(
         &self,
         plan: &Plan,
@@ -222,7 +250,7 @@ impl Site<'_> {
             } else {
                 crate::bindings::value(plan, b.expr, scope, id, css, census)?
             };
-            live_styles.push((b.id, css));
+            live_styles.push((b.id, super::ValueBinding::plain(css)));
             return Ok(());
         }
         if let Some((selector, property)) = crate::projection::styles::part(style) {
@@ -307,7 +335,7 @@ impl Site<'_> {
                 if let Some(css_expr) =
                     crate::motion::dynamic_style(plan, id, b, scope, shaped, census, &site)?
                 {
-                    live_styles.push((b.id, css_expr));
+                    live_styles.push((b.id, super::ValueBinding::plain(css_expr)));
                     return Ok(());
                 }
             }
@@ -391,7 +419,7 @@ impl Site<'_> {
             if let Some(css_expr) =
                 crate::motion::dynamic_style(plan, id, b, scope, shaped, census, &site)?
             {
-                live_styles.push((b.id, css_expr));
+                live_styles.push((b.id, super::ValueBinding::plain(css_expr)));
                 return Ok(());
             }
         }
@@ -484,7 +512,7 @@ impl Site<'_> {
         } else {
             live_styles.push((
                 b.id,
-                crate::bindings::value(plan, b.expr, scope, id, css, census)?,
+                super::prepare_value(plan, b.expr, scope, id, css, census)?,
             ));
         }
         Ok(())

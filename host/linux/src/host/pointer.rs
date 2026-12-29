@@ -533,17 +533,19 @@ impl<
             let border = self
                 .presented()
                 .and_then(|frame| {
-                    let mut parts = frame.controls.iter().filter(|c| c.node == node);
+                    let parts = frame.controls.iter().enumerate();
+                    let mut parts = parts.filter(|(_, c)| c.node == node);
                     let first = parts.next()?;
                     let covers =
                         |c: &crate::paint::Control| c.covers(x.floor() as i32, y.floor() as i32);
-                    if cfg!(feature = "text-links") && !covers(first) {
+                    let mut shown = first;
+                    if cfg!(feature = "text-links") && !covers(first.1) {
                         // A tap can drift just outside the link without becoming a pan.
-                        return parts.find(|c| covers(c)).or(Some(first));
+                        shown = parts.find(|(_, c)| covers(c)).unwrap_or(first);
                     }
-                    Some(first)
+                    Some(frame.corner(Target::Control(shown.0), shown.1.rect))
                 })
-                .map(|c| [x - c.rect.x as f32, y - c.rect.y as f32]);
+                .map(|corner| corner.offset(x, y));
             let mut release = held.release([x, y], border, clicks.count.max(1));
             release.modifiers |= clicks.pointer();
             return self.press_with(node, release.press(node));

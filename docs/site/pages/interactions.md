@@ -936,9 +936,29 @@ The rows share one panel, which sits outside the loop. The button's `press` acti
 | `auto` | Closes it | Details, pickers and menus |
 | `manual` | Leaves it open | A message that stays until you close it |
 
-An action opens and closes one too. `showPopover("details", source="details-button")` opens it beside the element with that `id`, and `hidePopover("details")` closes it. They work on the web, iOS and macOS. On iOS, the `source` also needs a constant `id` outside any `for` or `if`. `togglePopover` works only on the web.
+An action opens and closes one too. `showPopover("details", source="details-button")` opens it beside the element with that `id`, and `hidePopover("details")` closes it. On the web, iOS and macOS, `togglePopover` opens a closed popover and closes an open one. On iOS, the `source` also needs a constant `id` outside any `for` or `if`.
 
-**Appearance.** Without a `background`, `border` or `box-shadow` of its own, the panel gets the platform's look: the browser's default, a bubble with an arrow on iOS, an `NSPopover` on macOS, and a rounded panel on Android. Set your own to replace it. On iOS, a `manual` popover with a background stays where the layout puts it, which suits a banner.
+**Point at a word in an image or a native view.** On iOS, iPadOS and macOS, pass `sourceRect` to `showPopover` or `togglePopover` with the ID of the view in `source`. Measure the rectangle in points from the view's top left, with y increasing downwards. A web page in an `iframe` works too.
+
+```contract
+component App:
+  state entry = ""
+  action define(word: string, x: number, y: number):
+    entry = word
+    showPopover("definition", source="page", sourceRect=DOMRect(x=x, y=y, width=48, height=20))
+  view:
+    column:
+      box id="page" height=300:
+        button "Define" press=define("tide", 40, 120)
+      column id="definition" popover="auto":
+        text entry
+```
+
+The arrow follows the visible part of the rectangle when a sidebar or the window changes size. If the view scrolls its own content, call `showPopover` again with the new rectangle. The panel moves without closing. A compact iOS window shows a sheet.
+
+A rectangle must be finite, have positive width and height and be visible at least in part. Otherwise the panel stays closed. If a resize hides the rectangle while the panel is open, it keeps its last position until the rectangle reappears. Removing the source or making it inert closes the panel.
+
+**Appearance.** Without a `background`, `border` or `box-shadow` of its own, the panel gets the platform's look: the browser's default, a bubble with an arrow on iOS, an `NSPopover` on macOS, and a rounded panel on Android. Set your own to replace it. On iOS and iPadOS, a `manual` popover with a background stays where the layout puts it, which suits a banner. A banner cannot take `sourceRect`. Remove the background from the popover itself to give it an arrow.
 
 **Anchor a calendar to the whole field.** Give the field an `anchor-name` and use the same `position-anchor` on the popover. The button still opens and closes it. This works on the web, iOS, macOS and Android, and for menus on Linux. Windows refuses both names.
 
@@ -956,9 +976,9 @@ component App:
 
 Use one literal name starting with `--` on each side. The compiler checks that the name exists. Inside a `for`, wrap each field and its popover in one row or column. The popover looks there first, then outside that iteration. If the named box is off screen when the calendar opens, the button takes its place. On iOS, macOS, Linux and Android, an open popover also moves to the button when the box leaves the page. If the button does not show either, an Apple or Android panel moves to the middle of the window. An iOS menu always opens from its button, because UIKit chooses its place. Development builds for the web log a missing anchor.
 
-On iOS, add `navigationDetent="auto"` to a named popover to let it open as a standard sheet in a compact window. For example, write `column id="word" popover="auto" position-area="inline-end" navigationDetent="auto":` for a definition. When the window widens, the same definition returns to its anchor. To choose the sheet heights, use `navigationDetent="medium large"`. Omit `navigationDetent` on a palette that should stay a popover at every width.
+On iOS, add `navigationDetent="auto"` to a named popover to let it open as a standard sheet in a compact window. For example, write `column id="word" popover="auto" position-area="inline-end" navigationDetent="auto":` for a definition. When the window widens, the same definition returns to its anchor. To choose the sheet heights, use `navigationDetent="medium large"`. For a palette that should stay a popover at every width, omit `navigationDetent` and anchor it to the whole element.
 
-**Position.** Use `position-area="inline-end"` to open a definition beside a word on the web, iPad and Mac. It prefers the right in a left-to-right layout and the left in a right-to-left layout. Use `position-area="right"` to keep the same preference in both. An Apple popover reads the [preferred side](contract-grammar.md#popover-position-area) each time it opens, so you can switch sides with `position-area=(right ? "right" : "left")`. If the panel won’t fit there, it tries the opposite side, then lets the system choose. On Mac the panel can extend beyond the window to the edge of the screen. A panel that adapts to a sheet in a compact window keeps its sheet placement. Android centers a panel on the screen unless it has a `position-anchor`. It then reads both words of `position-area`, which must be a literal, and opens below the box if you omit it. A `role="alertdialog"` popover is a system alert there and takes no `position-anchor`.
+**Position.** Use `position-area="inline-end"` to open a definition beside a word on the web, iPad and Mac. It prefers the right in a left-to-right layout and the left in a right-to-left layout. Use `position-area="right"` to keep the same preference in both. An Apple popover reads the [preferred side](contract-grammar.md#popover-position-area) each time it opens, so you can switch sides with `position-area=(right ? "right" : "left")`. If the panel won’t fit there, it tries the opposite side, then lets the system choose. On Mac the panel can extend beyond the window to the edge of the screen. A panel that adapts to a sheet in a compact window keeps its sheet placement. Android reads both words of `position-area`, which must be a literal. A panel with only a `position-anchor` opens below the box, and one with neither attribute in the middle of the screen. A `role="alertdialog"` popover is always there, as a system alert, and takes no `position-anchor`.
 
 On the web, use `position-try-fallbacks="flip-block, flip-inline"` to allow both flips. Native hosts refuse `position-try-fallbacks`. Apple popovers already try the opposite side automatically.
 
@@ -1601,6 +1621,57 @@ component Words:
 - `exact test` has no layout. `scroll` is `none` there.
 - Linux and Windows support `exactGeometry` for this reading alone. Declare only `scroll` in the shape and only `visibleKeys` in its port.
 
+### Restore a virtualized list after opening a row
+
+A list under a [pushed screen](navigation.md) stays mounted and keeps its position. A list that an `if` removes starts again at the top. To bring it back to the same row, save the key of the first visible row and the offset within it. The key still names that row when others arrive above it.
+
+```contract
+component Entries:
+  state keys: string[100] = range(24).map(i => `entry-${i + 1}`)
+  state inserted = 0
+  state detail = ""
+  state anchor = ""
+  state within = 0
+  state restoring = false
+
+  action remember(x: number, y: number, e: ScrollEvent):
+    if !restoring:
+      anchor = e.firstVisibleKey ?? ""
+      within = e.firstVisibleOffset
+
+  action openEntry(key: string):
+    detail = key
+
+  action back:
+    let next = inserted + 1
+    inserted = next
+    keys = [`new-${next}`].concat(keys).slice(0, 100)
+    restoring = true
+    detail = ""
+
+  action restore(width: number, height: number):
+    if restoring && height > 0:
+      if keys.includes(anchor):
+        scrollIntoView("entries", anchor, block="start", offset=within, behavior="instant")
+      restoring = false
+
+  view:
+    column:
+      if detail == "":
+        list id="entries" virtualized=true listStyle="none" height=240 estimated-item-height=40 scroll=remember resize=restore:
+          for key in keys key=key:
+            button key height=40 press=openEntry(key)
+      else:
+        text detail
+        button "Back and add a row" press=back
+```
+
+- The new list has a height when `resize` runs, so `restore` can place the row there.
+- While `restoring` is true, a scroll event of the new list does not replace the saved row. The event of `scrollIntoView` itself comes later and saves the same row again.
+- If the saved row is gone, or nobody has scrolled, the list opens at its start.
+- `exact check linux` accepts this example, but on Linux the list opens at its start.
+- `exact check windows` refuses it. On iOS, `resize` has [limits](contract-grammar.md#scrolling-and-layout).
+
 ### Let people swipe a card to delete it
 
 `delete` also works on a card in a page of your own layout. The card keeps its place, its spacing and its corners:
@@ -1842,39 +1913,12 @@ component App:
             Count(value=open)
 ```
 
-- `Count` works on the web, Android, iOS and macOS. `exact check` refuses it on Linux and Windows. There, write the number as a `text` and add the chevron, as in the example below.
+- `Count` works on all six hosts. The web, Android, iOS and macOS show plain digits in the secondary colour. Linux and Windows show the badge of their own sidebars: a grey one as in libadwaita, and an accent one as WinUI's info badge. A Windows contrast theme shows the digits without the fill.
 - `Count` can stand in an `if` or a `match` whose other arm is empty or has a `Count` too.
 - Zero takes no space and is not spoken.
 - In a narrow list the title is cut with an ellipsis and the number keeps every digit.
 - The accessible name of the link is the title and the number. An `aria-label` on the link replaces both.
 - To show a zero, or a label in a colour of your own, use [`Badge`](controls.md#content-helpers).
-
-An app for every platform chooses by `page.platform`:
-
-```contract
-use Count from "exact:content"
-
-type Page = { platform: string }
-
-routes nav:
-  home "/" render=build
-  notes "/notes" render=build
-
-component App:
-  resource page = exactPage() as shape Page
-  state unread = 128
-  view:
-    list listStyle="inset-grouped":
-      section:
-        link href="/notes":
-          text "Notes"
-          if page.platform != "linux" && page.platform != "windows":
-            Count(value=unread)
-          else:
-            if unread > 0:
-              text `${unread}`
-            image "symbol:forward-chevron" alt=""
-```
 
 ### Confirm before removing a row
 
@@ -2208,7 +2252,7 @@ On the web, focus a handle and press Space to lift, use the arrows to move, then
 
 | Event | Calls its action | Web | iOS | macOS | Android | Linux |
 | --- | --- | --- | --- | --- | --- | --- |
-| `longpress` | After a long press | Yes | Yes | Not yet | Yes | Yes |
+| `longpress` | After a long press | Yes | Yes | Yes | Yes | Yes |
 | `dblclick` | After a double click or tap | Yes | Yes | Yes | Yes | Yes |
 | `swipeleft`, `swiperight` | On release after a sideways drag of at least 64 points by default | Yes | Yes | Yes | Yes | Yes |
 | `hover` | With `true` and `false` as the pointer enters and leaves | Yes | Yes | Yes | Not yet | Yes |
@@ -2223,6 +2267,8 @@ On the web, focus a handle and press Space to lift, use the arrows to move, then
 Windows sends `hover`, `pointerdown`, `pointermove`, `pointerup` and `pointercancel`, and refuses the other events in this table.
 
 Declare the gesture on the element that handles it. For a left swipe, use `gesture="swipe(left)" swipeleft=remove`. Linux refuses `touch-action="pan-y"` but accepts this gesture. On Linux, `longpress` works as the first step of a hold and drag (`gesture="long-press(duration=0.35); pan; sequence(0, 1)"`), and `dblclick` works on a photo with `gesture="photo-transform(min-scale=0.6, max-scale=3.0); tap(taps=2); simultaneous(0, 1)"`.
+
+On macOS, `gesture="long-press" longpress=open` uses the system hold duration. To choose the delay in seconds, use `gesture="long-press(duration=0.6)"`. The action runs while the mouse button is down. Releasing it after the action runs skips `press`.
 
 On macOS, `dblclick` needs no `gesture`. If the element has a `gesture` for another event, add `tap(taps=2)` to it. Each click runs `press` at once, so one click can select a card and a double-click can edit it:
 

@@ -158,124 +158,6 @@ const RESERVED_BUNDLE_ENTRIES: &[&str] = &[
     "SC_Info",
 ];
 
-const RESERVED_SWIFT_MODULES: &[&str] = &[
-    // Swift keywords rejected by `swiftc -module-name` or ambiguous in module qualification.
-    "Any",
-    "Self",
-    "as",
-    "associatedtype",
-    "break",
-    "case",
-    "catch",
-    "class",
-    "continue",
-    "default",
-    "defer",
-    "deinit",
-    "do",
-    "else",
-    "enum",
-    "extension",
-    "fallthrough",
-    "false",
-    "fileprivate",
-    "for",
-    "func",
-    "guard",
-    "if",
-    "import",
-    "in",
-    "init",
-    "inout",
-    "internal",
-    "is",
-    "let",
-    "nil",
-    "open",
-    "operator",
-    "precedencegroup",
-    "private",
-    "protocol",
-    "public",
-    "repeat",
-    "rethrows",
-    "return",
-    "self",
-    "static",
-    "struct",
-    "subscript",
-    "super",
-    "switch",
-    "throw",
-    "throws",
-    "true",
-    "try",
-    "typealias",
-    "var",
-    "where",
-    "while",
-    // Apple, Swift, and Exact modules imported by the Apple host sources.
-    "AVFAudio",
-    "AVFoundation",
-    "AVKit",
-    "Accelerate",
-    "Accessibility",
-    "ActivityKit",
-    "AppIntents",
-    "AppKit",
-    "AudioToolbox",
-    "AuthenticationServices",
-    "BackgroundTasks",
-    "Builtin",
-    "CoreFoundation",
-    "CoreGraphics",
-    "CoreHaptics",
-    "CoreImage",
-    "CoreMedia",
-    "CoreSpotlight",
-    "CoreText",
-    "CryptoKit",
-    "Darwin",
-    "Dispatch",
-    "ExactAppModules",
-    "ExactBackgroundAdapter",
-    "ExactClipboardAdapter",
-    "ExactClipboardFFI",
-    "ExactMedia",
-    "ExactModules",
-    "ExactRegistration",
-    "ExactTransport",
-    "ExactVectors",
-    "Foundation",
-    "GameController",
-    "ImageIO",
-    "LinkPresentation",
-    "LocalAuthentication",
-    "MapKit",
-    "MediaPlayer",
-    "MediaToolbox",
-    "Metal",
-    "MetalKit",
-    "ObjectiveC",
-    "QuartzCore",
-    "SQLite3",
-    "SafariServices",
-    "Security",
-    "Swift",
-    "SwiftUI",
-    "UIKit",
-    "UniformTypeIdentifiers",
-    "WatchConnectivity",
-    "WatchKit",
-    "WebKit",
-    "WidgetKit",
-    "XCTest",
-    "_Concurrency",
-    "_StringProcessing",
-    "_SwiftConcurrencyShims",
-    "os",
-];
-
 fn apfs_fold(s: &str) -> String {
     if s.is_ascii() {
         return s.to_ascii_lowercase();
@@ -341,29 +223,9 @@ pub fn product_name(name: &str) -> String {
     cleaned.to_owned()
 }
 
-/// Derive an NFC-normalized Unicode XID Swift module identifier from `PRODUCT_NAME` for
-/// `swiftc -module-name` and `UISceneDelegateClassName`, replacing other scalars and invalid
-/// leading characters in place with `_`, and disambiguating all-underscore names, Swift
-/// keywords, and host-imported Swift modules.
-pub fn product_module_name(product_name: &str) -> String {
-    let normalized = icu_normalizer::ComposingNormalizer::new_nfc().normalize(product_name);
-    let mut out = String::with_capacity(normalized.len());
-    for (idx, c) in normalized.chars().enumerate() {
-        let ok = if idx == 0 {
-            c == '_' || unicode_ident::is_xid_start(c)
-        } else {
-            c == '_' || unicode_ident::is_xid_continue(c)
-        };
-        out.push(if ok { c } else { '_' });
-    }
-    if out.is_empty() || out.bytes().all(|b| b == b'_') {
-        return "ExactApp".into();
-    }
-    if RESERVED_SWIFT_MODULES.contains(&out.as_str()) {
-        out.push_str("App");
-    }
-    out
-}
+/// The executable and display names can match modules that the SDK imports indirectly.
+/// Use the same private module for Swift compilation and the scene delegate in the plist.
+pub const APP_MODULE: &str = "ExactHost";
 
 /// Return the manifest field path (`app.name` or top-level `name`) that supplied `manifest.name`.
 pub fn manifest_name_key(manifest: &contract::Manifest) -> &'static str {
@@ -686,6 +548,18 @@ pub fn write_transport_security(xml: &mut String, local: bool, arbitrary: bool) 
         xml,
         "<key>NSAppTransportSecurity</key><dict><key>{key}</key><true/></dict>"
     );
+}
+
+/// Whether a UIKit host can open a second scene of `plan`: a route declares a `window=`
+/// policy, an action calls `openWindow`, or a link asks for a new window. Gates
+/// `UIApplicationSupportsMultipleScenes` (`LLP 1212.003` D2, `P9`).
+pub fn supports_multiple_scenes(plan: &Plan) -> bool {
+    // Without a router there is no other URL to root a second scene at. A product links no
+    // window host then; a development host does, so the plist holds it to the same answer.
+    plan.router.is_some()
+        && (!plan.route_windows.is_empty()
+            || exact_core_link::plan_uses_open_window(plan)
+            || exact_core_plan::native_tables::plan_uses_scene_links(plan))
 }
 
 pub fn render_info_plist(opts: &PlistOptions) -> String {

@@ -601,21 +601,6 @@ fn check_report(
                 None
             }
         }?;
-        let untold = match host {
-            "ios" if is_origin => Some("An iPhone app with a collection"),
-            "macos" if account => Some("A Mac app with an account collection"),
-            _ => None,
-        };
-        if let Some(app) = untold {
-            let ctx = admit::AdmissionContext {
-                plan: &plan,
-                map: &map,
-                // The loop below reads the files of these findings from the app's folder.
-                cwd: map.compiled_app_root(),
-                host,
-            };
-            target_findings.extend(admit::untold_languages(&ctx, app));
-        }
         if host == "macos"
             && (!direct_profile(request) || request.flags.get("unsigned") == Some(&true))
         {
@@ -777,6 +762,12 @@ fn check_report(
             Err(why) => findings.push(Diagnostic::new(ids::CHECK_FINDING, why)),
         }
         let settings = map.admitted_manifest().map(|(manifest, _)| &manifest.json);
+        if host == "macos" && profile(request).is_some_and(|p| p.eq_ignore_ascii_case("app-store"))
+        {
+            if let Some(reason) = settings.and_then(exact_macos::build::store_grant_refusal) {
+                findings.push(Diagnostic::new(ids::CHECK_FINDING, reason).actual("grants"));
+            }
+        }
         for key in ["shortcuts", "file_handlers"] {
             if host == "web"
                 || (host == "macos" && key == "file_handlers")

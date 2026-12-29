@@ -215,6 +215,7 @@ fn selected_archive_keeps_other_session_features_and_isolates_the_cache() {
             link_moves: false,
             drag_results: false,
             gestures: mask & 1 != 0,
+            restart_session: mask & 24 == 24,
             motion_results: mask & 2 != 0,
             motion_transaction: mask & 4 != 0,
             ibex_carrier: mask & 2 != 0,
@@ -246,6 +247,7 @@ fn selected_archive_keeps_other_session_features_and_isolates_the_cache() {
             modal_panels: false,
             popover_side: false,
             popover_anchor: false,
+            popover_rect: false,
             background_layers: false,
             box_edges: false,
             scroll_clip: false,
@@ -279,6 +281,10 @@ fn selected_archive_keeps_other_session_features_and_isolates_the_cache() {
             .iter()
             .find(|arg| arg.starts_with("build.rustflags="))
             .unwrap();
+        assert_eq!(
+            flags.contains("exact_restart_session"),
+            selected.restart_session
+        );
         assert_eq!(
             flags.contains("exact_motion_results"),
             selected.motion_results

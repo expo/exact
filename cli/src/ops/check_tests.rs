@@ -346,7 +346,7 @@ fn a_watch_app_needs_a_source_build_and_a_profile_of_its_own() {
                 .is_some_and(|r| r.file == "watch.contract" && r.line == 3)),
         "{findings:?}"
     );
-    entry("progress value=1 max=2");
+    entry("slider value=1 max=2");
     assert!(run("check web").findings.is_empty());
     let findings = run("check ios").findings;
     let range = findings[0].range.as_ref().unwrap();
@@ -686,70 +686,35 @@ fn region_repairs_distinguish_leaf_parents_from_paragraph_runs() {
     assert_eq!(repairs, [(8, false), (8, false), (8, false), (9, true)]);
 }
 
-/// A collection's session hears the person's languages on Linux, and on a Mac unless it signs in.
 #[test]
-fn a_translated_collection_is_warned_where_it_cannot_follow_the_person() {
+fn translated_collections_need_no_language_picker() {
     let samples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../apps/notes");
-    let app = tempfile::tempdir().unwrap();
-    let write = |name: &str, text: &str| std::fs::write(app.path().join(name), text).unwrap();
-    std::fs::create_dir(app.path().join("strings")).unwrap();
-    let said = |host: &str| {
-        let args = ["check".to_string(), host.to_string()];
-        let out = crate::run(&args, app.path());
-        assert_eq!(out.result["ok"], true, "{host}: {:?}", out.findings);
-        let findings = out.findings.into_iter().map(|f| {
-            let file = f.range.map(|range| range.file).unwrap_or_default();
-            format!("{file}: {}", f.message)
-        });
-        findings.collect::<Vec<_>>().join("\n")
-    };
-    // Each sample with the hosts that open it, and whether they warn about the second table.
-    for (sample, hosts) in [
-        ("fixtures/local", &[("macos", false), ("linux", false)][..]),
-        (
-            "release",
-            &[("ios", true), ("macos", true), ("linux", false)],
-        ),
-    ] {
+    for sample in ["fixtures/local", "release"] {
+        let app = tempfile::tempdir().unwrap();
+        let write = |name: &str, text: &str| std::fs::write(app.path().join(name), text).unwrap();
         let read = |name: &str| std::fs::read_to_string(samples.join(sample).join(name)).unwrap();
-        let source = read("app.contract");
-        let title = |text: &str| {
-            let (before, view) = source.split_once("  view:\n    column gap=8:\n").unwrap();
-            format!("{before}{text}  view:\n    column gap=8:\n      text t(\"title\")\n{view}")
-        };
+        let source = read("app.contract")
+            .replace(
+                "input value=draft",
+                "input placeholder=\"New note\" value=draft",
+            )
+            .replacen(
+                "    column gap=8:",
+                "    column gap=8:\n      text t(\"title\")",
+                1,
+            );
         write("app.json", &read("app.json"));
-        write("app.contract", &title(""));
+        write("app.contract", &source);
+        std::fs::create_dir(app.path().join("strings")).unwrap();
         write("strings/en.json", r#"{"title":"Notes"}"#);
         write("strings/de.json", r#"{"title":"Notizen"}"#);
-        for (host, warned) in hosts {
-            let findings = said(host);
-            if *warned {
-                assert!(findings.starts_with("strings/"), "{sample}: {findings}");
-                assert!(findings.contains("`setLocale` works there"), "{findings}");
-                // The warning names a file that exists wherever the check runs.
-                let parent = app.path().parent().unwrap();
-                let path = app.path().join("app.contract").display().to_string();
-                let out = crate::run(&["check".into(), host.to_string(), path], parent);
-                let file = &out.findings[0].range.as_ref().unwrap().file;
-                assert!(parent.join(file).is_file(), "{file}");
-            } else {
-                assert_eq!(findings, "", "{sample} on {host}");
-            }
-        }
-        let picker = title("  action german:\n    setLocale(\"de\")\n");
-        let button = "      button \"Deutsch\" press=german\n";
-        let heading = "      text t(\"title\")\n";
-        write(
-            "app.contract",
-            &picker.replacen(heading, &format!("{heading}{button}"), 1),
-        );
-        for (host, _) in hosts {
-            assert_eq!(said(host), "", "{sample} with a picker on {host}");
-        }
-        write("app.contract", &title(""));
-        std::fs::remove_file(app.path().join("strings/de.json")).unwrap();
-        for (host, _) in hosts {
-            assert_eq!(said(host), "", "{sample} with one table on {host}");
+        for host in ["ios", "macos", "linux"] {
+            let out = crate::run(&["check".into(), host.into()], app.path());
+            assert!(
+                out.result["ok"] == true && out.findings.is_empty(),
+                "{sample} on {host}: {:?}",
+                out.findings
+            );
         }
     }
 }
@@ -1160,4 +1125,65 @@ type NextProps = { set: string }
         "{:?}",
         result.findings
     );
+}
+
+#[test]
+fn native_hosts_accept_fixed_and_computed_touch_callout() {
+    let app = tempfile::tempdir().unwrap();
+    std::fs::write(
+        app.path().join("app.contract"),
+        r#"component App:
+  state on = false
+  view:
+    column -webkit-touch-callout="none":
+      text "Hold" -webkit-touch-callout=(on ? "none" : "default")
+"#,
+    )
+    .unwrap();
+    for host in ["ios", "macos", "android", "linux", "windows"] {
+        let out = crate::run(&["check".into(), host.into()], app.path());
+        assert!(out.findings.is_empty(), "{host} {:?}", out.findings);
+    }
+}
+
+#[test]
+fn restart_session_needs_a_presenter_that_can_replace_the_session() {
+    let app = tempfile::tempdir().unwrap();
+    std::fs::write(
+        app.path().join("app.json"),
+        r#"{"app":{"id":"org.example.restart","name":"Restart"},"host":{"web":{}}}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        app.path().join("app.contract"),
+        r#"routes nav:
+  home "/" render=build
+  login "/login" render=build
+component App:
+  action leave:
+    restartSession(path("login"))
+  view:
+    button "Leave" press=leave
+"#,
+    )
+    .unwrap();
+    for host in crate::operation("check").unwrap().hosts {
+        let out = crate::run(&["check".into(), host.to_string()], app.path());
+        if matches!(*host, "ios" | "macos") {
+            assert!(out.findings.is_empty(), "{host}: {:?}", out.findings);
+            continue;
+        }
+        let [issue] = out.findings.as_slice() else {
+            panic!("{host}: {:?}", out.findings)
+        };
+        assert!(
+            issue.message.contains("restartSession"),
+            "{host}: {issue:?}"
+        );
+        assert!(
+            issue.message.contains("close and reopen"),
+            "{host}: {issue:?}"
+        );
+        assert!(!issue.message.contains("other hosts"), "{host}: {issue:?}");
+    }
 }

@@ -149,16 +149,9 @@ pub(super) fn record_flex_child_obs(
             && empty
             && !it.size[0].is_some()
             && (gives_cross || empty_grid && !(it.stretch() && single_line));
-    let mut intrinsic_sizes = (intrinsic_main || fitted_cross).then(|| {
-        // Asked again, a box of `max-content` gives that width for its minimum too. A row that
-        // shrinks it reads the minimum of its content, which that answer does not show.
-        let widest = a == 1
-            && ctx.tree.style(it.node).size[0] == LengthValue::Keyword(SizeKeyword::MaxContent);
-        let min = if widest { it.nat_w } else { it.nat_min_w };
-        MinMaxSizes {
-            min_content: it.clamp(0, min + it.edges[0]),
-            max_content: it.clamp(0, it.nat_w + it.edges[0]),
-        }
+    let mut intrinsic_sizes = (intrinsic_main || fitted_cross).then(|| MinMaxSizes {
+        min_content: it.clamp(0, it.nat_min_w + it.edges[0]),
+        max_content: it.clamp(0, it.nat_w + it.edges[0]),
     });
     main_ok |= intrinsic_main;
     // A record can ask a container for its max-content width again, but not for its minimum.
@@ -264,7 +257,9 @@ pub(super) fn record_flex_child_obs(
     if asked && it.is_container() {
         // Only one item of a settled line grows.
         let settled = line.settled && ctx.tree.style(it.node).flex_grow > 0.;
-        if settled && records_heights_inside(ctx.tree, ctx.arena, child_id, cold) {
+        let recorded = || records_heights_inside(ctx.tree, ctx.arena, child_id, cold);
+        debug_assert!(!settled || line.reads_inside || recorded());
+        if settled && (!line.reads_inside || recorded()) {
             obs.content_height = ContentHeight::Shown;
         }
         cold.note_content_height();

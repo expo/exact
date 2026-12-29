@@ -1217,11 +1217,18 @@ const TAB_SWITCH_SEEDS: &[(&str, &str, &str, &str)] = &[
     ),
 ];
 
+fn tab_switch_source() -> String {
+    tab_bar_source()
+        + include_str!("../../tabs/SidebarDelegate.swift")
+        + include_str!("../../tabs/SidebarVisibility.swift")
+        + include_str!("../../tabs/TabPresentation.swift")
+        + include_str!("../../swift/AccessoryEnvironment.swift")
+        + include_str!("../../swift/ViewGeometry.swift")
+}
+
 #[test]
 fn a_tab_switch_shows_its_stack_and_a_hidden_bar_stays_hidden() {
-    let tab_src = tab_bar_source()
-        + include_str!("../../swift/AccessoryEnvironment.swift")
-        + include_str!("../../swift/ViewGeometry.swift");
+    let tab_src = tab_switch_source();
     let tmp = tempfile::tempdir().unwrap();
     let compile = |src: &str, name: &str| {
         compile_tab_bar_host(

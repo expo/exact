@@ -935,8 +935,7 @@ fn patch_in_place_multi<F: Fn(usize) -> Option<Track>>(
         let cinfo = tree.node_info(ch);
         let (_, cw) = env.col_area_x(cell);
         let old_p = *list.get(di)?;
-        let (old_key, old_sz, old_bl_c) =
-            arena.with(old_p.fragment, |f| (f.key, f.size, f.baselines));
+        let old_key = arena.with(old_p.fragment, |f| f.key);
         let old_sp = arena.space(old_key.0);
         // The old space gives the row's height less the margins, which an edit may have changed.
         let same_style = cinfo.style_epoch <= old_key.1;
@@ -1021,12 +1020,7 @@ fn patch_in_place_multi<F: Fn(usize) -> Option<Track>>(
             budget,
         )?;
         let child = &item.child;
-        if !rect_fits_in_box(child.overflow, item.offset, env.old_size)
-            || ((r0 == 0 || r1 > env.max_row)
-                && (child.size.height != old_sz.height
-                    || child.baselines != old_bl_c
-                    || item.offset.y != old_p.offset.y))
-        {
+        if !rect_fits_in_box(child.overflow, item.offset, env.old_size) {
             arena.release(item.id);
             return None;
         }

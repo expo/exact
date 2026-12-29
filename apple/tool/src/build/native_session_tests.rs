@@ -70,6 +70,21 @@ fn refusals(host: Host, plan: &exact_plan::Plan) -> Vec<(String, String)> {
 }
 
 #[test]
+fn embedded_number_fields_select_the_sign_key_and_its_archive_hint_together() {
+    for (kind, number) in [("text", false), ("number", true)] {
+        let view = format!(r#"input type="{kind}" submit=go aria-label="Amount""#);
+        let bindings = host_without("").emit(&plan(&view)).unwrap();
+        let links = |file: &str| bindings.required_sources.iter().any(|p| p.ends_with(file));
+        assert!(links("FieldAccessory.swift"));
+        assert_eq!(links("NumberSign.swift"), number);
+        assert_eq!(
+            bindings.required_cfgs.contains(&"exact_number_field"),
+            number
+        );
+    }
+}
+
+#[test]
 fn only_wrapping_inputs_request_the_axis_from_the_embedded_archive() {
     for (field, vertical) in [
         (
@@ -146,6 +161,37 @@ fn only_a_plan_that_cuts_a_line_in_its_middle_links_the_cut() {
         );
         let swift = host_without("").emit(&plan(&view)).unwrap().swift;
         assert_eq!(swift.contains("func cutsMiddle("), linked, "{cut}");
+    }
+}
+
+#[test]
+fn only_a_style_that_reads_the_display_corner_links_the_probe() {
+    for (style, linked) in [
+        (r#"border-radius=9"#, false),
+        (
+            r#"border-radius="env(-exact-display-corner-radius, 0px)""#,
+            true,
+        ),
+        (r#"width="env(-exact-display-corner-radius, 9px)""#, true),
+    ] {
+        let plan = plan(&format!("column {style}"));
+        assert!(!crate::selection::fold_env(&plan), "{style}");
+        let bindings = host_without("fold_env").emit(&plan).unwrap();
+        assert_eq!(
+            bindings.swift.contains("disposeDisplayCorner(host)"),
+            linked
+        );
+        let files = bindings.required_sources;
+        assert_eq!(
+            files.iter().any(|p| p.ends_with("DisplayCorner.swift")),
+            linked,
+            "{style}"
+        );
+        if linked {
+            assert!(refusals(host_without("viewport"), &plan)
+                .iter()
+                .any(|(method, _)| method == "viewport"));
+        }
     }
 }
 
@@ -758,6 +804,42 @@ fn seeded_an_alert_host_links_the_updates_of_an_open_alert() {
     );
     let linked = host_without("").emit(&panel).unwrap();
     assert!(linked.required_sources.contains(&panels));
+}
+
+#[test]
+fn embedded_popovers_link_the_rectangle_reader_only_for_a_source_rect() {
+    for rect in ["", ", sourceRect=DOMRect(x=20, y=32, width=64, height=18)"] {
+        let plan = contract::compile(&format!(
+            r#"component App:
+  action open:
+    showPopover("panel", source="page"{rect})
+  view:
+    column:
+      button "Define" id="page" press=open
+      column popover="manual" id="panel":
+        text "Word"
+"#
+        ))
+        .unwrap();
+        let bindings = host_without("").emit(&plan).unwrap();
+        let needed = !rect.is_empty();
+        for cfg in ["exact_popover_side", "exact_popover_rect"] {
+            assert_eq!(bindings.required_cfgs.contains(&cfg), needed, "{cfg}");
+        }
+        assert_eq!(
+            bindings
+                .required_flags
+                .contains(&"-DEXACT_POPOVER_SIDE".to_owned()),
+            needed
+        );
+        for file in ["PopoverSide.swift", "PopoverRect.swift"] {
+            assert_eq!(
+                bindings.required_sources.iter().any(|p| p.ends_with(file)),
+                needed,
+                "{file}"
+            );
+        }
+    }
 }
 
 #[test]

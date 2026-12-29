@@ -23,6 +23,7 @@ pub(super) struct SessionArchive {
     pub link_moves: bool,
     pub drag_results: bool,
     pub gestures: bool,
+    pub restart_session: bool,
     pub motion_results: bool,
     pub motion_transaction: bool,
     pub layout_pan: bool,
@@ -59,6 +60,7 @@ pub(super) struct SessionArchive {
     pub modal_panels: bool,
     pub popover_side: bool,
     pub popover_anchor: bool,
+    pub popover_rect: bool,
     pub background_layers: bool,
     pub box_edges: bool,
     pub scroll_clip: bool,
@@ -117,6 +119,7 @@ impl SessionArchive {
             link_moves: crate::selection::link_moves(plan),
             drag_results: crate::selection::drag_results(plan),
             gestures: swift_hooks::needs_gesture_bridge(plan),
+            restart_session: exact_core_link::plan_restarts_session(plan),
             motion_results: exact_core_plan::uses_motion_results(plan),
             motion_transaction: exact_core_plan::uses_motion_transaction(plan),
             ibex_carrier,
@@ -152,6 +155,7 @@ impl SessionArchive {
             modal_panels: crate::selection::modal_panels(plan),
             popover_side: crate::selection::popover_side(plan),
             popover_anchor: crate::selection::popover_anchor(plan),
+            popover_rect: crate::selection::popover_rect(plan),
             background_layers: crate::selection::background_layers(plan),
             box_edges: crate::selection::box_edges(plan),
             scroll_clip: exact_core_plan::scroll_clip_margin(plan),
@@ -245,6 +249,7 @@ impl SessionArchive {
         catalogue_flags(&mut flags, catalogue, false);
         let shortcuts = self.shortcuts && !flags.contains(&"exact_native");
         for (needed, suffix, flag) in [
+            (self.restart_session, "-restart", "exact_restart_session"),
             (
                 self.motion_results,
                 "-motion-results",
@@ -292,6 +297,7 @@ impl SessionArchive {
                 "-popover-anchor",
                 "exact_popover_anchor",
             ),
+            (self.popover_rect, "-popover-rect", "exact_popover_rect"),
             (
                 self.background_layers,
                 "-background-layers",

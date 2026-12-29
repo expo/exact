@@ -150,7 +150,12 @@ impl<const SELECT: u32> Sites<SELECT> {
         let accented = self.accent(core, row, paint.as_mut());
         #[cfg(exact_accent_roles)]
         let row = accented.as_ref().map_or(row, accents::Accented::row);
-        // Style expressions can be shared by a drawing and a label. Only drawings carry role ink.
+        // Drawings keep their roles. A label keeps window selection ink until paint.
+        #[cfg(exact_host_appkit)]
+        let selection_ink = row
+            .layout
+            .filter(|l| l.text.role_ink())
+            .map_or(0, |l| crate::border::selection_role(l.color as u8));
         #[cfg(exact_host_appkit)]
         let paired_text = row
             .layout
@@ -165,13 +170,15 @@ impl<const SELECT: u32> Sites<SELECT> {
         #[cfg(exact_host_appkit)]
         let row = paired_text.as_ref().unwrap_or(row);
         #[cfg(exact_host_appkit)]
+        let run = kind == Kind::Text
+            && (selection_ink != 0 || paint.as_ref().is_some_and(|p| p.roles[0] != 0))
+            && row
+                .layout
+                .and_then(|l| l.parent)
+                .and_then(|id| self.site(core, id))
+                .is_some_and(|(parent, _)| parent == Kind::Text);
+        #[cfg(exact_host_appkit)]
         if let Some(paint) = paint.as_mut().filter(|p| p.roles[0] != 0) {
-            let run = kind == Kind::Text
-                && row
-                    .layout
-                    .and_then(|l| l.parent)
-                    .and_then(|id| self.site(core, id))
-                    .is_some_and(|(parent, _)| parent == Kind::Text);
             if cfg!(feature = "uniform")
                 || kind == Kind::Scroll
                 || run
@@ -484,7 +491,12 @@ impl<const SELECT: u32> Sites<SELECT> {
             && (crate::native::UIKIT_BAR_MENUS || cfg!(exact_host_appkit))
             && matches!(kind, Kind::Button | Kind::Pressable)
             && computed_style.as_deref().is_some_and(helpers::written_row)
-            && helpers::in_popover(core, row.id)
+            && core.any_parent(row, |parent| {
+                parent
+                    .properties
+                    .carried()
+                    .is_some_and(|c| c.get(PropId::Popover as u16).is_some())
+            })
         {
             let (face, _) = sides.button_faces.entry(u64::from(node)).or_default();
             face.node = node;
@@ -698,7 +710,7 @@ impl<const SELECT: u32> Sites<SELECT> {
             || cfg!(any(exact_mac_focus, exact_key_routes))
                 && flags & exact_scene::flag::FOCUSABLE != 0
         {
-            crate::submit::focus_flags(self, core, row.id, flags)
+            crate::submit::focus_flags(self, core, row, site, flags)
         } else {
             flags
         };
@@ -921,7 +933,11 @@ impl<const SELECT: u32> Sites<SELECT> {
             if let Some(src) = carried_ref.and_then(|c| crate::carried::column_text(c, PropId::Src))
             {
                 #[cfg_attr(not(exact_android_frames), expect(unused_mut))]
+                #[cfg(not(exact_reader_fetch))]
                 let mut text = src.try_string().map_err(fault)?;
+                #[cfg(exact_reader_fetch)]
+                let text =
+                    crate::carried::reader_source(carried_ref.unwrap(), src).map_err(fault)?;
                 // The name of a partition can change at run time. It follows the address, which
                 // is one line beside a partition.
                 #[cfg(exact_android_frames)]
@@ -1058,7 +1074,7 @@ impl<const SELECT: u32> Sites<SELECT> {
         let placed = false;
         if authored.is_some() || state.0 != 0 || placed {
             #[cfg(exact_native)]
-            if (cfg!(exact_host_appkit) || crate::native::UIKIT_BAR_MENUS)
+            if (cfg!(any(exact_host_appkit, exact_bar_groups)) || crate::native::UIKIT_BAR_MENUS)
                 && role == exact_scene::Role::Group as u32
             {
                 use exact_core::style_ir::{Display, FlexDirection};
@@ -1066,6 +1082,12 @@ impl<const SELECT: u32> Sites<SELECT> {
                     style.display == Display::Flex && style.flex_direction == FlexDirection::Row
                 }) {
                     state.0 |= exact_scene::state::HORIZONTALGROUP;
+                    if carried_ref
+                        .and_then(|s| carried::column_text(s, PropId::ToolbarPlacement))
+                        .is_some_and(|s| s.with_str(|word| word == "menu"))
+                    {
+                        state.0 |= exact_scene::state::COMPACTGROUP;
+                    }
                 }
             }
             if helpers::custom_segments::<SELECT>(role, row) {
@@ -1308,6 +1330,12 @@ impl<const SELECT: u32> Sites<SELECT> {
                 side(sides, Font::new(node, font));
             }
             if let Some([l, d]) = text.color {
+                #[cfg(exact_host_appkit)]
+                let [l, d] = if kind == Kind::Text && !run && !cfg!(feature = "uniform") {
+                    crate::border::appkit_colour(selection_ink, [l, d])
+                } else {
+                    [l, d]
+                };
                 side(sides, TextColour::new(node, l, d));
             }
             #[cfg(any(

@@ -242,6 +242,11 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
         let key =
             rule_key(b.kind, b.id) | (u128::from(switch_size) << 24) | (u128::from(look) << 25);
         let (rule_idx, _) = rules.get_or_insert_with(key, || {
+            // WebKit reads this declaration directly. The binding still needs a slot
+            // for node checks, but contributes no native admission key.
+            if support::browser_only(&b) {
+                return (String::new(), None, 0, [0; 4]);
+            }
             let key = if look {
                 "table.looks".into()
             } else if switch_size {
@@ -473,6 +478,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                     } else if !c.computed
                         && !dynamic_field_type
                         && !b.is_prop(PropId::KeepMounted)
+                        && !b.is_prop(PropId::FontShorthand)
                         && !matches!(rule, Lower::Property(_) | Lower::Column(..))
                         && !(matches!(rule, Lower::Metadata)
                             && b.kind == BindingKind::Style
@@ -542,7 +548,9 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
     };
     a.count_str("style-binding.implied", implied_count, true);
     for (key, _, n, _) in rules.values() {
-        a.count_str(key, *n, true);
+        if !key.is_empty() {
+            a.count_str(key, *n, true);
+        }
     }
     a.count_str(
         "layout.typography-unlinked",
@@ -820,6 +828,19 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
         }
         for id in n.handlers.iter() {
             if let Some(key) = match p.handler(id).event {
+                #[cfg(not(exact_core_product))]
+                event @ (E::Dblclick | E::Longpress | E::Swipeleft | E::Swiperight)
+                    if matches!(host, AppKit | AndroidCanvas | AdmissionHost::Gtk)
+                        && !(host == AppKit && event == E::Dblclick)
+                        && !presentation::has_gesture(p, &n) =>
+                {
+                    Some(match event {
+                        E::Dblclick => "handlers.gesture.dblclick",
+                        E::Longpress => "handlers.gesture.longpress",
+                        E::Swipeleft => "handlers.gesture.swipeleft",
+                        _ => "handlers.gesture.swiperight",
+                    })
+                }
                 E::Contextmenu
                     if PARAGRAPH_MENUS
                         && host == AppKit

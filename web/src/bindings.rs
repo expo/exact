@@ -424,6 +424,7 @@ fn skipped_runtime_binding(plan: &Plan, binding: &exact_plan::BindingsRow) -> bo
                 Some(
                     exact_kernel_style::StyleId::ContentVisibility
                         | exact_kernel_style::StyleId::ContainIntrinsicHeight
+                        | exact_kernel_style::StyleId::TouchCallout
                 )
             )
             && !is_dynamic(plan, binding.expr))
@@ -449,8 +450,45 @@ pub(crate) fn value(
     value: String,
     census: &mut crate::census::Census,
 ) -> Result<String, String> {
+    let value = prepare_value(plan, code, scope, id, value, census)?;
+    Ok(value.emit(plan, scope, census))
+}
+
+pub(crate) struct ValueBinding {
+    js: String,
+    cache: Option<(BindingsId, Vec<String>)>,
+}
+
+impl ValueBinding {
+    fn plain(js: String) -> Self {
+        Self { js, cache: None }
+    }
+
+    fn emit(self, plan: &Plan, scope: &Scope, census: &mut crate::census::Census) -> String {
+        let Some((id, inputs)) = self.cache else {
+            return self.js;
+        };
+        keep(
+            plan,
+            scope,
+            &format!("\"binding:{}\"", runtime_id(plan, id)),
+            inputs,
+            &self.js,
+            census,
+        )
+    }
+}
+
+fn prepare_value(
+    plan: &Plan,
+    code: Code,
+    scope: &Scope,
+    id: BindingsId,
+    value: String,
+    census: &mut crate::census::Census,
+) -> Result<ValueBinding, String> {
     if scope.direct_rows || !is_dynamic(plan, code) || scope.component_def.is_some() {
-        return Ok(value);
+        return Ok(ValueBinding::plain(value));
     }
     let value = if census.development {
         format!("($work.bindings++,{value})")
@@ -458,20 +496,16 @@ pub(crate) fn value(
         value
     };
     if !plan.facts.binding_graph.get() {
-        return Ok(value);
+        return Ok(ValueBinding::plain(value));
     }
     if crate::binding_elide::elide_value_binding(plan, code, scope, census.development)? {
-        return Ok(value);
+        return Ok(ValueBinding::plain(value));
     }
     let inputs = crate::derive::inputs(plan, code, scope)?;
-    Ok(keep(
-        plan,
-        scope,
-        &format!("\"binding:{}\"", runtime_id(plan, id)),
-        inputs,
-        &value,
-        census,
-    ))
+    Ok(ValueBinding {
+        js: value,
+        cache: Some((id, inputs)),
+    })
 }
 
 pub(crate) fn inputs(plan: &Plan, codes: Vec<Code>, scope: &Scope) -> Result<Vec<String>, String> {
@@ -499,6 +533,71 @@ struct VersionInputs {
     router: Option<usize>,
 }
 
+// Only the leading equality can stand in for a selection read. The rest of
+// the expression can depend on other inputs, including the selection itself.
+fn row_choice(
+    plan: &Plan,
+    scope: &Scope,
+    derive: &exact_plan::DerivesRow,
+    kind: Version,
+) -> Option<(String, String, Code)> {
+    use exact_plan::Opcode::{Eq, Field, LoadDerive, LoadItem, LoadSlot};
+    if kind != Version::Full
+        || plan.facts.development
+        || !scope.flat
+        || scope.root_text
+        || scope.component_def.is_some()
+    {
+        return None;
+    }
+    let arm = derive.owner?;
+    let mut ops = exact_plan::bytecode::instructions(plan.code(derive.body)).map(Result::unwrap);
+    let item = ops.next()?;
+    if item.op != LoadItem {
+        return None;
+    }
+    let field = ops.next()?;
+    let read = ops.next()?;
+    if field.op != Field || ops.next()?.op != Eq {
+        return None;
+    }
+    let owner = scope.owner(plan, Some(arm)).ok()?;
+    if plan.region(owner.frame_region(item.args[0])?).kind != exact_plan::RegionKind::Each {
+        return None;
+    }
+    let id = read.args[0] as u32;
+    let (ty, value) = match read.op {
+        LoadSlot
+            if plan.slots[id as usize].owner.is_none()
+                && !crate::leaf_updates::left_to_leaves(plan, id) =>
+        {
+            let index = crate::resource::slots(plan).binary_search(&id).ok()?;
+            (plan.slots[id as usize].ty, format!("s{index}"))
+        }
+        LoadDerive if crate::derive::validates(plan, id) => (
+            plan.derives[id as usize].ty,
+            crate::derive::call(plan, id, scope).ok()?,
+        ),
+        _ => return None,
+    };
+    if !matches!(
+        plan.type_(ty).kind,
+        exact_plan::TypeKind::String | exact_plan::TypeKind::Number
+    ) {
+        return None;
+    }
+    let row = owner.row_item(plan, item.args[0])?;
+    let consumed = ops.next()?.pc as u32;
+    Some((
+        format!("{row}[{}]", field.args[0]),
+        value,
+        Code {
+            offset: derive.body.offset + consumed,
+            len: derive.body.len - consumed,
+        },
+    ))
+}
+
 fn version_inputs(
     plan: &Plan,
     codes: Vec<Code>,
@@ -511,6 +610,7 @@ fn version_inputs(
         values.insert("!!liveReader".to_owned());
     }
     let mut router = navigation && plan.router.is_some();
+    let mut choices = Vec::new();
     let mut pending = codes;
     let mut derives = BTreeSet::new();
     let mut seen = BTreeSet::new();
@@ -527,7 +627,12 @@ fn version_inputs(
                 let body = plan.derives[id as usize].body;
                 let effects = crate::derive::effects(plan, body);
                 if !crate::derive::validates(plan, id) {
-                    if effects.nonliteral {
+                    if let Some((field, selection, rest)) =
+                        row_choice(plan, scope, &plan.derives[id as usize], kind)
+                    {
+                        choices.push((field, selection));
+                        pending.push(rest);
+                    } else if effects.nonliteral {
                         pending.push(body);
                     }
                 } else if kind != Version::Resource || effects.resource {
@@ -571,6 +676,12 @@ fn version_inputs(
                 },
             };
             values.insert(value);
+        }
+    }
+    // A direct read anywhere in the subtree already invalidates the row on every move.
+    for (field, selection) in choices {
+        if !values.contains(&selection) {
+            values.insert(format!("{field}==={selection}"));
         }
     }
     if !scope.flat && kind != Version::Resource {
@@ -763,6 +874,17 @@ pub(crate) fn keep(
     census: &mut crate::census::Census,
 ) -> String {
     let deps = crate::shapes::inputs(plan, scope, deps);
+    keep_with_inputs(plan, scope, id, &deps, body, census)
+}
+
+pub(crate) fn keep_with_inputs(
+    plan: &Plan,
+    scope: &Scope,
+    id: &str,
+    deps: &str,
+    body: &str,
+    census: &mut crate::census::Census,
+) -> String {
     if scope.flat {
         let compute = census
             .view_functions
@@ -798,12 +920,12 @@ fn argument_inputs(plan: &Plan, id: usize, deps: &mut Vec<String>) {
     }
 }
 
-pub(crate) fn row_plan(
-    plan: &Plan,
-    id: usize,
-    scope: &Scope,
-    development: bool,
-) -> Result<crate::binding_elide::RowPlan, String> {
+pub(crate) struct RowInputs {
+    pub(crate) deps: Vec<String>,
+    pub(crate) fast: Vec<usize>,
+}
+
+pub(crate) fn row_plan(plan: &Plan, id: usize, scope: &Scope) -> Result<RowInputs, String> {
     let node = plan.node(NodesId(id as u32));
     let (mut all, navigation) = codes(plan, Some(NodesId(id as u32)), node.arm);
     all.extend(node_inputs(plan, NodesId(id as u32)));
@@ -838,13 +960,7 @@ pub(crate) fn row_plan(
         deps.push(visibility);
         deps.extend(split_revision(plan));
     }
-    Ok(crate::binding_elide::RowPlan::new(
-        plan,
-        scope,
-        deps,
-        fast,
-        development,
-    ))
+    Ok(RowInputs { deps, fast })
 }
 
 pub(crate) fn options(

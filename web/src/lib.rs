@@ -633,7 +633,7 @@ fn prepare_inner(
     }
     census.worlds = plan.facts.worlds.clone();
     // The pages' policy then lets the canvases' worker start.
-    plan.facts.modules.local_workers |= plan.facts.worlds.has_workers();
+    plan.facts.modules.workers.own |= plan.facts.worlds.has_workers();
     app_module.attach(&mut plan, &mut assets);
     let motion_warning = motion::check(&plan, map, app, census);
     motion::Motion::init(app, &mut plan, census, &mut assets, &mut external_inputs)
@@ -1163,7 +1163,7 @@ fn prepare_inner(
             &document_files,
             &mut files,
             expr::dataset::has_custom_properties(&plan),
-            plan.facts.modules.local_workers,
+            plan.facts.modules.workers,
         )
         .map_err(|why| refusal(diagnostic::STATIC, why, "Restore SDUI publication"))?;
     }
@@ -1302,7 +1302,7 @@ fn prepare_inner(
                 &import_map,
                 false,
                 false,
-                plan.facts.modules.local_workers,
+                plan.facts.modules.workers,
                 &collected.head_sources,
             )
             .map_err(input_error("Check host.web.head in app.json"))?,
@@ -1326,7 +1326,7 @@ fn prepare_inner(
     Ok(Prepared {
         server,
         head_policies,
-        local_workers: plan.facts.modules.local_workers,
+        local_workers: plan.facts.modules.workers.own,
         regions: census.regions.clone(),
         reader_policies,
         statuses: document_statuses,

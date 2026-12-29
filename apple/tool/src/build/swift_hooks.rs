@@ -399,6 +399,7 @@ pub(super) struct SwiftHooks {
     pub apple_backdrop: bool,
     pub popover_side: bool,
     pub popover_anchor: bool,
+    pub popover_rect: bool,
     pub background_layers: bool,
     pub pane_choice: bool,
     pub menu_commands: bool,
@@ -477,6 +478,7 @@ pub(super) struct SwiftHooks {
     pub video: bool,
     pub playback: crate::admit::Playback,
     pub native_views: bool,
+    pub native_controllers: bool,
     pub hatches: bool,
     pub app_modules: bool,
     pub background_calls: bool,
@@ -525,6 +527,7 @@ pub(super) struct SwiftHooks {
     pub native_tab_bar: bool,
     pub tab_placement: bool,
     pub tab_customization: bool,
+    pub sidebar_content: bool,
     pub compact_tabs: bool,
     pub remote_tab_icons: bool,
     pub custom_fonts: bool,
@@ -570,6 +573,7 @@ pub(super) struct SwiftHooks {
     pub chrome_readouts: bool,
     pub chrome_prominence: bool,
     pub header_default: bool,
+    pub bar_groups: bool,
     pub bar_placement: bool,
     pub bar_priority: bool,
     pub bar_axis: bool,
@@ -622,6 +626,7 @@ pub(super) struct SwiftHooks {
     pub app_http: bool,
     pub app_upload: bool,
     pub app_download: bool,
+    pub app_socket: bool,
     pub delivery: DeliveryHooks,
     /// The sign-in hooks of an app whose manifest signs in, for its callback (`auth.rs`).
     pub auth: Option<String>,
@@ -723,7 +728,7 @@ pub(super) fn launch_hooks(
         out += "@inline(__always) func readLaunchAudit(_ view: SessionView) {}\n";
     }
     if !transport {
-        out += r#"@inline(__always) func prepareAppTransport(_ screen: ScreenController) {}
+        out += r#"@inline(__always) func prepareAppTransport(_ screen: ScreenController, restartingAt: String? = nil) {}
 @inline(__always) func installAppTransport(_ screen: ScreenController, _ view: SessionView) {}
 @inline(__always) func pumpAppTransport(_ view: SessionView) {}
 "#;

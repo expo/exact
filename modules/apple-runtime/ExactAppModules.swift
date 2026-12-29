@@ -382,9 +382,18 @@ open class ExactNativeInstance {
     self.events = events
   }
 
-  open var view: ExactNativeView {
-    fatalError("ExactNativeInstance subclasses must override var view")
-  }
+  #if os(iOS)
+    open var view: ExactNativeView! { viewController?.view }
+
+    /// Supply one child controller per instance instead of overriding `view`.
+    /// Return a non-nil controller by the end of the first update and keep it
+    /// until the host removes the child before calling `destroy()`.
+    open var viewController: UIViewController? { nil }
+  #else
+    open var view: ExactNativeView {
+      fatalError("ExactNativeInstance subclasses must supply a view")
+    }
+  #endif
 
   #if os(macOS)
     /// The mounted view or its descendant to visit on Tab. Return nil to skip this instance.

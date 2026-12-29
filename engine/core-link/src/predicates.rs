@@ -47,6 +47,26 @@ pub fn plan_uses_sidebar_sections(p: &Plan) -> bool {
     uses_placement(p, "sidebar")
 }
 
+pub fn plan_uses_sidebar_content(p: &Plan) -> bool {
+    p.nodes.iter().any(|n| {
+        node_bindings(p, &n).any(|b| {
+            b.is_prop(PropId::SemanticTag) && matches!(b.direct_text(p), Some("header" | "footer"))
+                || b.is_prop(PropId::ToolbarPlacement)
+                    && any_word(p, &b, |w| w == "bottom")
+                    && node_bindings(p, &n).any(|role| {
+                        role.is_prop(PropId::AccessibilityRole)
+                            && any_word(p, &role, |s| {
+                                s.split_ascii_whitespace()
+                                    .any(|w| w.eq_ignore_ascii_case("toolbar"))
+                            })
+                    })
+        }) && enclosing_row(p, &n).is_some_and(|id| {
+            node_bindings(p, &p.node(id))
+                .any(|b| b.is_prop(PropId::ToolbarPlacement) && any_word(p, &b, |w| w == "sidebar"))
+        })
+    })
+}
+
 fn uses_placement(p: &Plan, placement: &str) -> bool {
     p.nodes.iter().any(|n| {
         node_bindings(p, &n)
@@ -351,7 +371,11 @@ pub fn plan_uses_host_commands(p: &Plan) -> bool {
     let drained = exact_core_plan::any_command(p, |name, argc| {
         matches!(
             name,
-            "setScheme" | "setSelectionRange" | "removeAllRanges" | "flashScrollIndicators"
+            "restartSession"
+                | "setScheme"
+                | "setSelectionRange"
+                | "removeAllRanges"
+                | "flashScrollIndicators"
         ) || name.starts_with(exact_plan::MOTION_THEN)
             || field_command(name, argc)
             || window_command(name, argc)
@@ -359,14 +383,18 @@ pub fn plan_uses_host_commands(p: &Plan) -> bool {
     drained || p.uses_text_ranges()
 }
 
+pub fn plan_restarts_session(plan: &Plan) -> bool {
+    exact_core_plan::any_command(plan, |name, _| name == "restartSession")
+}
+
 /// Whether `p` invokes `setScheme(...)`.
 pub fn plan_uses_set_scheme(p: &Plan) -> bool {
-    exact_core_plan::any_command(p, |name, _| name == "setScheme")
+    exact_core_plan::calls_command(p, "setScheme")
 }
 
 /// Whether `p` invokes `openWindow(...)`.
 pub fn plan_uses_open_window(p: &Plan) -> bool {
-    exact_core_plan::any_command(p, |name, _| name == "openWindow")
+    exact_core_plan::calls_command(p, "openWindow")
 }
 
 /// Whether `p` can start a second Android activity: a route declares `window=`, an action
@@ -487,6 +515,17 @@ pub fn system_vector_paints(p: &Plan) -> std::collections::BTreeSet<u8> {
         matches!(b.style_id(), Some(StyleId::Fill | StyleId::Stroke)) && b.direct_text(p).is_none()
     });
     system_colours(p, bindings, false)
+}
+
+/// Only a window that can draw a selected item needs to refresh on key changes.
+pub fn appkit_selection_colours(p: &Plan) -> bool {
+    let bindings = p
+        .bindings
+        .iter()
+        .filter(|b| b.is_style(StyleId::TextColor) || b.is_style(StyleId::BackgroundColor));
+    system_colours(p, bindings, true).into_iter().any(|role| {
+        exact_kernel_style::style::roles::role_of(role - 1).is_some_and(|r| r.window_selection())
+    })
 }
 
 /// Roles that AppKit resolves on the surface itself or as the current colour of a drawing.
@@ -969,17 +1008,12 @@ pub fn plan_uses_paragraphs(p: &Plan) -> bool {
         .any(|id| p.node(id).node_type == NodeType::Text as u8)
 }
 
-/// A press handler or href on a run needs the geometry of its enclosing paragraph.
-pub fn plan_uses_inline_controls(plan: &Plan) -> bool {
-    exact_core_plan::any_run(plan, |n| exact_core_plan::has_press_action(plan, n))
-}
-
 /// Whether `p` declares any inline `<svg>` vector node (`vectors.bin`).
 pub fn plan_uses_vectors(p: &Plan) -> bool {
     p.nodes.iter().any(|n| n.node_type == NodeType::Svg as u8)
 }
 
-pub use exact_core_plan::{plan_uses_hrefs, plan_uses_link_role};
+pub use exact_core_plan::{plan_uses_hrefs, plan_uses_inline_controls, plan_uses_link_role};
 
 /// The only member of a constant gesture dataset. Conditional values and
 /// additional properties require a host that can rebind the whole program.

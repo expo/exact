@@ -126,13 +126,10 @@ fn middle_ellipsis_refusals(
 
 /// The values that a target has no way to draw. The engine gives a corner that follows the box
 /// around its radius, but a browser has no such value, and a terminal draws no arc. The room between
-/// the lines of a font is the paragraph's own setting on Apple's platforms and Android. A host that
-/// has not learned to report the display's corners is refused instead of showing a fallback for a
-/// value that its platform has.
+/// the lines of a font is the paragraph's own setting on Apple's platforms and Android.
 fn value_refusals(plan: &Plan, target: &str, map: Option<&SourceMap>) -> Vec<CompileError> {
-    use exact_core_plan::BindingKey;
-    use exact_core_plan::{follows_box_around, gaps_lines, node_bindings};
-    let reads_display_corner = exact_core_plan::display_corner_test(plan);
+    use exact_core_plan::{gaps_lines, node_bindings, BindingKey};
+    let follows_box = exact_core_plan::follows_box_test(plan);
     let intervals = matches!(target, "ios" | "macos" | "android");
     let corners = matches!(target, "web" | "terminal");
     let lines = !matches!(target, "ios" | "macos" | "android" | "windows" | "terminal");
@@ -141,11 +138,8 @@ fn value_refusals(plan: &Plan, target: &str, map: Option<&SourceMap>) -> Vec<Com
             if !intervals && b.is_prop(PropId::Start) {
                 return Some((b, crate::terminal::no_interval_progress(target)));
             }
-            if corners && follows_box_around(plan, &b) {
+            if corners && follows_box(&b) {
                 return Some((b, crate::terminal::no_concentric_corner(target)));
-            }
-            if target == "ios" && reads_display_corner(&b) {
-                return Some((b, crate::terminal::no_display_corner(target)));
             }
             (lines && gaps_lines(plan, &b)).then(|| (b, crate::terminal::no_line_gap(target)))
         })?;
@@ -831,6 +825,14 @@ impl SourceMap {
                 "route-split-target",
                 span,
                 Plan::SPLIT_REMEDY.into(),
+            ));
+        }
+        let visit = sites.visit_visible.filter(|_| plan.visits_follow_split());
+        if let Some(span) = visit.filter(|_| !crate::module_targets::can_read_split(target)) {
+            errors.push(refusal(
+                "route-split-target",
+                span,
+                Plan::VISIT_SPLIT_REMEDY.into(),
             ));
         }
         if let Some((name, span)) = &sites.pane_choice {

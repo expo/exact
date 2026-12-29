@@ -336,6 +336,7 @@ pub(crate) fn admits_source(package: &str, group: &str, name: &str) -> bool {
                     | (local::device::PACKAGE_ID, local::device::CHANGES)
                     | (local::bluetooth::PACKAGE_ID, _)
                     | (local::sensors::PACKAGE_ID, local::sensors::HINGE)
+                    | (local::login_item::PACKAGE_ID, "loginItem")
                     | (
                         local::language_model::PACKAGE_ID,
                         local::language_model::STREAM

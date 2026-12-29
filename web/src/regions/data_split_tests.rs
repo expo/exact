@@ -1164,7 +1164,8 @@ component App
     };
     let panel = gates(source);
     assert_eq!(panel.len(), 1);
-    assert!(panel[0].contains("nav[0]===items[2][0]||items[2][1].some("));
+    // The panel binds an item between the visit and its tab. The condition binds none.
+    assert!(panel[0].contains("nav[0]===items[1][0]||items[1][1].some("));
     let visible = source.replace(" role=\"tabpanel\"", "");
     assert!(
         gates(&visible).is_empty(),

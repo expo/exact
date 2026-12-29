@@ -9,6 +9,7 @@ pub struct CapturedInputs {
 
 #[derive(Default)]
 pub struct LinkSelection {
+    pub motion: bool,
     pub native: bool,
     pub reports: bool,
     pub development: bool,
@@ -193,6 +194,7 @@ impl CapturedInputs {
             (self.clock, session, "deadline", "bool", "void *, double, double *, double *, ExactArmedDeadline **"),
             (self.clock, publisher, "wake", "bool", "void *, const ExactArmedDeadline *, double, bool *"),
             (direct && self.shown, session, "alert_target", "bool", "void *, const ExactSceneTarget *"),
+            (self.shown && links.motion && !links.worker, publisher, "pending_inputs", "size_t", "void *"),
             (counted && !links.worker, publisher, "has_posted_run", "bool", "void *, size_t"),
             (self.shown && !receipts, publisher, "run_shown", "bool", "void *, bool *"),
             (self.shown && receipts, publisher, "run_shown_with_delivery", "bool", "void *, bool *, bool *"),
@@ -211,6 +213,9 @@ impl CapturedInputs {
             let symbol = format!("{prefix}{name}{access}{pair}");
             *header += &format!("{result} {symbol}({args});\n");
             *swift += &format!("let exact_{namespace}_{name} = {symbol}\n");
+        }
+        if self.shown && links.motion && !links.worker {
+            *swift += "@MainActor func pendingTapInputs(_ host: SessionView, _ raw: UnsafeMutableRawPointer) -> Int? { exact_session_pending_inputs(raw) }\n";
         }
         super::measured::bind(header, swift, |kind, _| {
             use super::measured::Measured::*;
@@ -235,7 +240,7 @@ pub(super) struct DialogEntries {
 
 pub(super) fn dialog_header(header: &mut String, prefix: &str) {
     header.push_str(&format!(
-        "bool {prefix}acknowledge_dialogs(void *, const ExactSceneAcknowledgement *, void *, void (*)(void *, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t));\n\
+        "bool {prefix}acknowledge_dialogs(void *, const ExactSceneAcknowledgement *, void *, void (*)(void *, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, const double *));\n\
          void {prefix}set_presented_dialogs(void *, const uint32_t *, size_t, const void *);\n"
     ));
 }
@@ -295,6 +300,7 @@ pub(super) struct FieldEntries {
     pub submit: bool,
     /// A number pad has no Next key, so its toolbar carries one.
     pub next: bool,
+    pub number: bool,
     pub prompt_return: bool,
     pub completion: bool,
     pub commands: bool,
@@ -428,6 +434,8 @@ pub(super) fn emit_field_entries(
     sources.push(root.join("apple/swift/Field.swift"));
     sources.swift(true, "keyboard/LeavingField");
     sources.swift(fields.submit, "swift/FieldSubmit");
+    sources.swift(fields.submit || fields.number, "keyboard/FieldAccessory");
+    sources.swift(fields.number, "keyboard/NumberSign");
     if fields.canvas && fields.commands {
         sources.swift(true, "swift/FieldFocus");
         sources.focus(true);
@@ -474,6 +482,9 @@ pub(super) fn emit_field_entries(
     }
     *swift += "extension SessionView { @inline(__always) func discardFieldDraft<T>(_ id: T, retainingCapture: Bool) {} }\n";
     if !fields.submit {
+        if fields.number {
+            *swift += "let nextFieldTitle: String? = nil\n";
+        }
         *swift += "extension SessionView { func returnField(_ field: TextInputView) -> Bool { fieldCompletion(field, .returnKey) } }\n";
         *swift += "extension SessionView { func rememberFieldDelivery(_ id: UInt32, _ value: String) {}; func settleFieldDelivery(_ id: UInt32, _ field: TextInputView) {}; func clearRecycledFieldSubmit(_ field: UITextField) {} }\n";
         return;

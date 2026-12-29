@@ -190,6 +190,12 @@ pub trait Http {
         false
     }
 
+    /// The pictures that this carrier fetched for resources, which `image` shows.
+    #[cfg(any(feature = "web-reads", all(target_os = "linux", feature = "reads")))]
+    fn pictures(&self) -> Option<&Arc<crate::reads::SourcePictures>> {
+        None
+    }
+
     /// A queued provider can check the live owner at dispatch without retaining the engine.
     fn dispatch<'a>(
         &mut self,
@@ -834,6 +840,10 @@ impl<
                     #[cfg(all(test, not(feature = "services")))]
                     Mail::Sent(call, line) => drop((call, line)),
                     Mail::Fetched(capability, reply) => self.deliver_fetch(capability, reply),
+                    #[cfg(feature = "queries")]
+                    Mail::Reread => {
+                        self.engine.refresh_app_sources();
+                    }
                     Mail::Typed(text) => {
                         self.typing = self.typing.take().zip(text).map(|(mut asked, text)| {
                             asked.reply = Some(text);
@@ -1062,6 +1072,12 @@ impl<
             return;
         }
         self.calls.call(&call.source, args, answer);
+    }
+
+    /// How many pictures of declared sources the resources hold.
+    #[cfg(any(feature = "web-reads", all(target_os = "linux", feature = "reads")))]
+    pub fn pictures_held(&self) -> usize {
+        self.http.pictures().map_or(0, |pictures| pictures.count())
     }
 
     /// Call `wake` whenever something arrives for the session from another thread: the

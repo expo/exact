@@ -83,6 +83,12 @@ pub(super) fn target_flags(plan: &CoreArchivePlan) -> Vec<&'static str> {
             !(plan.system_spacing || plan.development),
             super::NO_SYSTEM_SPACING,
         ),
+        // A local collection samples its own clock. The account door opens
+        // each engine with the session clock, which also reads the languages.
+        (
+            plan.piece == "account-origin" && plan.localized,
+            "exact_wall_clock",
+        ),
         (plan.root_settings, "exact_root_settings"),
         (markdown, "exact_apple_markdown"),
         (plan.interest, "exact_invokers"),
@@ -239,6 +245,7 @@ pub(super) fn account_archive<'a>(
         apple_backdrop: hooks.apple_backdrop,
         popover_side: hooks.popover_side,
         popover_anchor: hooks.popover_anchor,
+        popover_rect: hooks.popover_rect,
         background_layers: hooks.background_layers,
         live_options: hooks.live_options,
         search_tokens: hooks.owner.search_tokens,
@@ -322,6 +329,7 @@ pub(super) fn command(
             "-popover-anchor",
             "exact_popover_anchor",
         ),
+        (hooks.popover_rect, "-popover-rect", "exact_popover_rect"),
         (
             hooks.background_layers,
             "-background-layers",
