@@ -160,7 +160,7 @@ pub(crate) fn disposition(id: PropId) -> Disposition {
         P::Screencapture =>
             NotYet("only Android keeps a window out of screenshots with `screencapture`; put the element under `if page.platform == \"android\":`, and here show the private value only after a press"),
         P::Screenbrightness =>
-            NotYet("only Android sets the brightness of its window with `screenbrightness`; put the element under `if page.platform == \"android\":`, and here show the code large, dark on white"),
+            NotYet("only Android and standalone iOS apps set the brightness with `screenbrightness`; put the element under `if page.platform == \"android\":` or `if page.platform == \"ios\":`, and here show the code large, dark on white"),
         P::SmartQuotes | P::SmartDashes | P::SmartInsertDelete | P::TextReplacement =>
             Inert("the browser controls text substitutions in its editor"),
         P::Webkitdirectory => Attribute("webkitdirectory", Printer::Presence, Target::Input),

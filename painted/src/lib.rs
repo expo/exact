@@ -193,6 +193,9 @@ pub struct Part<'a> {
     pub apart: &'a [u32],
     /// Nodes in order, each with its opacity. Only the scene of a native host says this itself.
     pub faded: &'a [(u32, f32)],
+    /// Nodes in order whose opacity can change while the page is shown. They count as translucent where
+    /// they are opaque now.
+    pub varied: &'a [u32],
     /// Decodes the lines of a node's text in place of the scene's own decoder. A caller that reads scene
     /// after scene can keep them.
     pub lines: Option<&'a Lines<'a>>,
@@ -552,7 +555,7 @@ fn layered(_: &Snapshot, _: u32) -> bool {
 
 /// The nearest node whose opacity is less than 1, this one or around it, and that opacity.
 fn translucent(s: &Snapshot, part: Part, node: u32) -> Option<(u32, f32)> {
-    if part.faded.is_empty() && !fades(s) {
+    if part.faded.is_empty() && part.varied.is_empty() && !fades(s) {
         return None;
     }
     let mut around = std::iter::once(node).chain(part.around(s, node));
@@ -563,7 +566,11 @@ fn translucent(s: &Snapshot, part: Part, node: u32) -> Option<(u32, f32)> {
         }
         let known = part.faded.binary_search_by_key(&node, |(node, _)| *node);
         let known = known.map_or_else(|_| opacity(s, node), |at| Some(part.faded[at].1));
-        known.filter(|by| *by < 1.).map(|by| (node, by))
+        let known = match part.varied.binary_search(&node) {
+            Ok(_) => Some(known.unwrap_or(1.)),
+            Err(_) => known.filter(|by| *by < 1.),
+        };
+        known.map(|by| (node, by))
     })
 }
 

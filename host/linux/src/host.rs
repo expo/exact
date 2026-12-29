@@ -1227,8 +1227,11 @@ impl<
         &self,
         normalize: impl Fn(&str) -> Option<K>,
     ) -> Vec<exact_core_engine::DesktopCommand<K>> {
-        self.engine
-            .desktop_commands(&self.snapshot, |node| !self.inert(node), normalize)
+        self.engine.desktop_commands(
+            &self.snapshot,
+            |node| !self.inert(node) && !self.companion.unseen(&self.snapshot, node),
+            normalize,
+        )
     }
 
     pub fn region(

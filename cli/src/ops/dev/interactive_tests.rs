@@ -814,11 +814,11 @@ fn ios_names_the_other_booted_simulators() {
     };
     let all = [sim("A", "Booted"), sim("B", "Booted"), sim("C", "Shutdown")];
     assert_eq!(
-        also_booted(&all[0], &all).unwrap(),
+        simulators::also_booted(&all[0], &all).unwrap(),
         "exact dev (iOS): chose A (iOS 18.0, A-id). To use another booted Simulator, pass `--sim <udid|name>`.\n  - B (iOS 18.0, B-id)"
     );
     assert_eq!(
-        also_booted(&all[0], &[sim("A", "Booted"), sim("C", "Shutdown")]),
+        simulators::also_booted(&all[0], &[sim("A", "Booted"), sim("C", "Shutdown")]),
         None
     );
 }
