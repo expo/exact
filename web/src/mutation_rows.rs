@@ -141,6 +141,14 @@ pub(super) fn hooks(
         }
     }
     if split {
+        // Measured widths change the inline style. A repeated write has to
+        // agree with both the authored value and the measured result.
+        // The development and SDUI writers manage their own styles.
+        if !development && !census.sdui_document && crate::routes::split::has_resizable(plan) {
+            row_hooks
+                .attrs
+                .push_str("if(name==='style'&&value&&routeSplitSame(node,value))continue;");
+        }
         row_hooks.record.push_str("routeSplitRemember(node,row);");
         let runtime = crate::routes::split::runtime_for(
             plan,
