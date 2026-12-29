@@ -339,7 +339,7 @@ selection_flags! {
         header_default: true [hint] from selection::header_default(plan),
         bar_priority: true [hint] from exact_core_plan::visibility_priority(plan),
         bar_axis: false,
-        bar_groups: false,
+        bar_groups: true [hint] from exact_core_plan::bar_groups(plan, false),
         bar_placement: true [hint] from plan.bindings.iter().any(|b|
             b.is_prop(PropId::ToolbarPlacement) && b.direct_text(plan) == Some("window")),
         back_display: false,
@@ -940,7 +940,9 @@ fn can_have_role(plan: &Plan, node: &exact_plan::NodesRow, role: &str) -> bool {
 }
 
 fn menu_groups(plan: &Plan) -> bool {
-    (selection::menu_commands(plan) || selection::native_property(plan, &[PropId::ContextPopover]))
+    (selection::menu_commands(plan)
+        || plan_uses_menu_placement(plan, "status")
+        || selection::native_property(plan, &[PropId::ContextPopover]))
         && role_inside(plan, "group", "menu")
 }
 

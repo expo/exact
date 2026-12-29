@@ -181,6 +181,14 @@ An empty select is disabled. The label names both the pop-up and its submenu.
 `mail::header_select_in_the_window_toolbar` checks both controls, a refused
 pick and an external write with each session owner.
 
+A named row of action buttons in a route header occupies one
+[`NSToolbarItemGroup`](https://developer.apple.com/documentation/appkit/nstoolbaritemgroup).
+AppKit switches between momentary segments and a menu as space changes.
+With `toolbarPlacement="menu"` it always shows the menu. The overflow
+submenu uses the same button targets and enabled states. Disable the group
+when every button is disabled. `mail::bar::named_header_actions` presses
+Reset in all three forms and checks that an old menu cannot press it.
+
 A window can declare one `row role="toolbar" toolbarPlacement="window" id="mail"`
 directly under its root. Give each button a distinct literal `id` and a `press`
 handler. In a shared view use

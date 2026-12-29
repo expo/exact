@@ -1294,19 +1294,48 @@ fn emit_shortcut_and_context_menu_links(selected: &SelectedPlan, swift: &mut Str
 }
 "#;
     }
-    if selected.collects_menu_rows() && selected.archive_plan.images && selected.menu_palettes {
+    let palettes = rows && images && selected.menu_palettes;
+    let menu_groups = rows && selected.menu_groups;
+    let toolbar_groups = selected.archive_plan.bar_groups && selected.nav_chrome;
+    if toolbar_groups || menu_groups || palettes {
         writeln!(
             swift,
             "let macHorizontalGroup: UInt32 = {}",
             exact_scene::state::HORIZONTALGROUP
         )
         .unwrap();
+    }
+    swift_sources!(swift; toolbar_groups || menu_groups => [include_str!("../swift/ButtonGroups.swift")]);
+    if toolbar_groups {
+        writeln!(
+            swift,
+            "let macCompactGroup: UInt32 = {}",
+            exact_scene::state::COMPACTGROUP
+        )
+        .unwrap();
+        swift.push_str(include_str!("../swift/ToolbarGroups.swift"));
+    } else if selected.has_window_registry() {
+        swift.push_str("struct MacToolbarGroup: Equatable {\n  @inline(__always) func item(_: MacToolbarHost, _: MacToolbarHost.ItemSpec) -> NSToolbarItem? { nil }\n}\n");
+    }
+    if palettes {
         swift.push_str(include_str!("../swift/MenuPalettes.swift"));
     } else if selected.has_menu_host() {
         swift.push_str("@inline(__always) func macMenuPalettes(_ scene: Snapshot, _ owner: UInt32, _ menu: NSMenu) {}\n");
     }
-    hooks! { swift, selected.collects_menu_rows();
+    hooks! { swift, menu_groups;
+        "macGroupRow(_ scene: Snapshot, _ id: UInt32) -> MacMenuRow?" => [r#"{
+  guard scene.role(id) == .group, let group = macButtonGroup(scene, id) else { return nil }
+  let enabled = scene.children(id).contains {
+    !scene.displayNone($0) && (scene.node($0)?.flags ?? 0) & SceneFlag.disabled == 0 && !scene.inert($0)
+  }
+  return MacMenuRow(title: group.title, nodeId: id, enabled: enabled, destructive: false, checked: false)
+}"#], "nil";
+    }
+    hooks! { swift, rows;
         "macSubmenu(_ snapshot: Snapshot, _ id: UInt32) -> UInt32?" => [r#"{
+  macInvokedMenu(snapshot, id) ?? macGroupRow(snapshot, id)?.nodeId
+}"#], "nil";
+        "macInvokedMenu(_ snapshot: Snapshot, _ id: UInt32) -> UInt32?" => [r#"{
   guard let inv: ExactSceneInvocation = snapshot.row(id, .invocation),
     inv.command == 4 || inv.command == 6, snapshot.role(inv.target) == .menu
   else { return nil }
@@ -1318,7 +1347,7 @@ fn emit_shortcut_and_context_menu_links(selected: &SelectedPlan, swift: &mut Str
   var items: [MacMenuRow] = []
   let nodes = nodes ?? snapshot.subtree([menuId])
   // A submenu can be authored inside the menu that opens it.
-  var nested = submenus ? Set(nodes.compactMap { macSubmenu(snapshot, $0) }) : []
+  var nested = submenus ? Set(nodes.compactMap { macInvokedMenu(snapshot, $0) }) : []
   for sub in nodes where sub != menuId {
     let parent = UInt32(exactly: snapshot.parent(sub))
     if snapshot.displayNone(sub) || nested.contains(sub) || parent.map({ $0 != menuId && nested.contains($0) }) == true {
@@ -1330,6 +1359,11 @@ fn emit_shortcut_and_context_menu_links(selected: &SelectedPlan, swift: &mut Str
     let part: ExactSceneDialogPart? = snapshot.row(sub, .dialogpart)
     if role == .separator {
       items.append(MacMenuRow(title: "-", nodeId: 0, enabled: false, destructive: false, checked: false))
+      continue
+    }
+    if role == .group, let group = macGroupRow(snapshot, sub) {
+      items.append(group)
+      nested.insert(sub)
       continue
     }
     guard part?.part == 4 || role == .menuitem || role == .menuitemcheckbox || role == .menuitemradio else { continue }

@@ -98,7 +98,7 @@ component App:
     );
     std::fs::write(&path, &group).unwrap();
     for &host in contract::MODULE_TARGETS {
-        if host == "ios" {
+        if matches!(host, "ios" | "macos") {
             check(host).unwrap();
         } else {
             let errors = check(host).err().expect("unsupported compact group");
@@ -118,7 +118,9 @@ component App:
         group.replace(r#"aria-label="Text size""#, ""),
     ] {
         std::fs::write(&path, invalid).unwrap();
-        assert!(check("ios").is_err());
+        for host in ["ios", "macos"] {
+            assert!(check(host).is_err(), "{host}");
+        }
     }
     for placement in ["pinned-trailing", "overflow"] {
         let source = view.replace(

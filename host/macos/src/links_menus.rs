@@ -131,7 +131,7 @@ private func decodeLenPrefixed3(_ raw: String) -> (String, String, String) {
     at = UInt32(exactly: snapshot.parent(node))
   }
   defer { previous = group }
-  guard at != nil, let group, previous != group else { return nil }
+  guard at != nil, let group, previous != group, macSubmenu(snapshot, group) != group else { return nil }
   let title = snapshot.name(group)
   let item = existing ?? NSMenuItem.sectionHeader(title: title)
   if item.title != title { item.title = title }

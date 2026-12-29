@@ -1,4 +1,4 @@
-//! Pages that hide the navigation bar in the window toolbar (LLP 1252 D3).
+//! Navigation bar visibility and grouped actions in AppKit (LLP 1252 D3).
 use super::exercise_list_fixture;
 
 #[test]
@@ -101,5 +101,73 @@ component App:
         assert!(selected.nav_chrome, "{bar}");
         let (_, swift) = exact_macos::build::emit_links(&selected);
         assert_eq!(swift.contains("let modes = pages"), linked, "{bar}");
+    }
+}
+
+#[test]
+#[ignore = "resizes a reading toolbar in an AppKit window"]
+fn named_header_actions() {
+    exercise_list_fixture(
+        false,
+        "HeaderActions",
+        include_str!("header-actions.contract"),
+        include_str!("HeaderActionsWindow.swift"),
+    );
+}
+
+const READING_MENUS: &str = r#"component App:
+  state resets = 0
+  action resetSize:
+    resets = resets + 1
+  action other:
+    resets = -1
+  view:
+    column:
+      button "Format" -exact-menu="menu(Reading)" popovertarget="format"
+      button "Tools" -exact-menu="status" popovertarget="format"
+      button "Article" contextPopover="format" testId="article" press=other
+      column id="format" popover="auto" role="menu":
+        row role="group" aria-label="Text size":
+          button "Smaller" disabled=true press=other
+          button "Reset" disabled=(resets >= 3) press=resetSize
+          button "Larger" disabled=(resets >= 3) press=other
+        button "Done" press=other
+      text resets testId="resets"
+"#;
+
+#[test]
+#[ignore = "presses named groups in native AppKit menus"]
+fn named_menu_actions() {
+    exercise_list_fixture(
+        false,
+        "ReadingMenus",
+        READING_MENUS,
+        include_str!("ReadingMenusWindow.swift"),
+    );
+}
+
+#[test]
+fn group_presenters_link_independently() {
+    let config = exact_macos::MacosAppConfig::defaults_for("HeaderActions");
+    let named = include_str!("header-actions.contract").replace(" toolbarPlacement=\"menu\"", "");
+    let status = READING_MENUS
+        .replace(r#" -exact-menu="menu(Reading)""#, "")
+        .replace(r#" contextPopover="format""#, "");
+    for (source, header, menu) in [
+        (named.clone(), true, false),
+        (named.replace("aria-label", "title"), false, false),
+        (named.replace("row role", "column role"), false, false),
+        (status, false, true),
+    ] {
+        let plan = contract::compile(&source).unwrap();
+        let selected = exact_macos::select::select_for_plan(&plan, &config, true);
+        let (_, swift) = exact_macos::build::emit_links(&selected);
+        assert_eq!(swift.contains("NSToolbarItemGroup("), header, "{source}");
+        assert_eq!(
+            swift.contains("func macButtonGroup("),
+            header || menu,
+            "{source}"
+        );
+        assert!(!swift.contains("MacSavedToolbar"));
     }
 }
