@@ -12,6 +12,29 @@ const APP: &str = r#"
 let log = "", ticks;
 const note = (text) => { log += text; };
 export function read() { return log; }
+export function watch() {
+  return {
+    next() {
+      note("pull");
+      return new Promise(resolve => setTimeout(() => resolve({value: "one"}), 10));
+    },
+    return() { note("stop"); return {done: true}; }
+  };
+}
+export function empty() {
+  return {
+    next() {
+      return { get done() { Promise.resolve().then(() => note("done")); return true; } };
+    },
+    return() { note("unexpected"); }
+  };
+}
+export function stalled() {
+  return {
+    next() { return new Promise(() => {}); },
+    return() { throw Error("retired pending read"); }
+  };
+}
 export function order() {
   setTimeout(note, 20, "c");
   setTimeout(note, 10, "a");
@@ -51,7 +74,8 @@ fn app() -> Carrier {
     let mut plan = PlanBuilder::new(0, 0);
     let text = plan.primitive(TypeKind::String);
     for name in [
-        "read", "order", "every", "again", "later", "broken", "spin", "many", "text",
+        "watch", "empty", "stalled", "read", "order", "every", "again", "later", "broken", "spin",
+        "many", "text",
     ] {
         plan.source(name, &[], text);
     }
@@ -199,4 +223,57 @@ fn a_function_outside_the_actor_has_no_timers() {
     start(&mut a, &app, "text");
     let why = answer(&mut a).unwrap_err();
     assert!(why.contains("setTimeout requires a function"), "{why}");
+}
+
+#[test]
+fn an_actor_pulls_once_and_can_close_while_the_read_waits() {
+    use exact_js_ibex::actor::ActorRead;
+    let (mut a, app) = (actor(), app());
+    start(&mut a, &app, "watch");
+    let (ticket, ActorRead::Open) = a.take_reads().pop().unwrap() else {
+        panic!()
+    };
+    assert_eq!(call(&mut a, &app, "read"), "");
+    a.resume_read(&ticket, false);
+    a.resume_read(&ticket, false);
+    assert_eq!(call(&mut a, &app, "read"), "pull");
+    start(&mut a, &app, "stalled");
+    let (stalled, ActorRead::Open) = a.take_reads().pop().unwrap() else {
+        panic!()
+    };
+    a.resume_read(&stalled, false);
+    assert_eq!(run(&mut a, 10.), 1);
+    let (_, ActorRead::Value(bytes)) = a.take_reads().pop().unwrap() else {
+        panic!()
+    };
+    assert_eq!(Value::from_bytes(&bytes).unwrap().as_str(), Some("one"));
+    assert_eq!(call(&mut a, &app, "read"), "pull");
+    a.resume_read(&ticket, false);
+    a.resume_read(&ticket, true);
+    assert_eq!(call(&mut a, &app, "read"), "pullpullstop");
+    assert_eq!(run(&mut a, 20.), 1);
+    assert!(a.take_reads().is_empty());
+    assert!(a.take_replies().is_empty());
+
+    // Retiring the realm must close the other iterator even though next never settles.
+    a.retire();
+    let [(_, fault)] = a.take_diagnostics().try_into().unwrap();
+    assert!(
+        fault.to_string().contains("retired pending read"),
+        "{fault}"
+    );
+    let [(retired, _)] = a.take_replies().try_into().unwrap();
+    assert_eq!(retired, stalled);
+}
+
+#[test]
+fn an_empty_iterator_drains_its_last_getter_without_closing_twice() {
+    let (mut a, app) = (actor(), app());
+    start(&mut a, &app, "empty");
+    let (ticket, _) = a.take_reads().pop().unwrap();
+    a.resume_read(&ticket, false);
+    assert!(answer(&mut a)
+        .unwrap_err()
+        .contains("Stream ended without a reply"));
+    assert_eq!(call(&mut a, &app, "read"), "done");
 }
