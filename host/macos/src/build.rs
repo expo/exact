@@ -28,7 +28,7 @@ use exact_apple_tool::{
         app_code, build_target_core_archive,
         build_target_origin_archive_with_options as build_origin,
         build_target_world_archive_with_options as build_world, clipboard, compile_macos_release,
-        core_archive_recipe, delivery, link_swift_product,
+        core_archive_recipe, delivery, draws_with_gpu, link_swift_product,
         native_views::{local, reuse},
         prebuilt::compile_clock_object,
         scene_headers, uniform_archive,
@@ -729,13 +729,15 @@ fn build_compiled(
         packages,
         selected.origin,
         use_pack,
+        draws_with_gpu(&manifest, plan),
     )
     .map_err(BuildError::Admission)?;
     let pack_dir = stage_root.join(prebuilt::DIRECTORY);
+    let mut given = exact_apple_tool::build::given_to_surfaces(plan, &compiled.map);
     let world_archive = if selected.origin {
         None
     } else {
-        let given = exact_apple_tool::build::given_to_surfaces(plan, &compiled.map);
+        given.read_shaders(plan, app_dir, standalone)?;
         let world = apple_tool!("build macOS Metal world archive" =>
             build_world(app_dir, &given, macos_target_triple(), &work_dir, options.release, !options.release));
         if let Some((archive, rows)) = world {
@@ -1010,6 +1012,7 @@ fn build_compiled(
     };
 
     compiled.stage(app_dir, &contents_dir, &config)?;
+    given.omit_shader_sources(&contents_dir.join("Resources"))?;
     let vectors = match exact_apple_stamp::vectors::needed(plan) {
         true => fs::read(resources_dir.join("vectors.bin")).map_err(|e| e.to_string())?,
         false => delivery::NO_VECTORS.to_vec(),
@@ -1108,14 +1111,6 @@ fn build_compiled(
         package.dsym_archive.clone_from(&product.dsym_archive);
     }
     Ok((product, image))
-}
-
-/// Check whether `app_dir/app.json` declares any Metal `worlds` or `surfaces`.
-pub fn app_has_worlds(app_dir: &Path) -> Result<bool, String> {
-    if !app_dir.join("app.json").is_file() {
-        return Ok(false);
-    }
-    contract::Manifest::read(app_dir).map(|manifest| manifest.draws_in_rust())
 }
 
 /// Compute the cache invalidation key for `ExactDevHost.app` (`LLP 1258.002` D2).
@@ -1235,8 +1230,12 @@ pub fn build_dev_selection(
         false,
     )?;
     crate::admit::warn_unsaved(&compiled.plan, generation);
-    let (compatible, mut report) =
-        compatibility::requirements(&compiled, &config, &app_dir, app_has_worlds(&app_dir)?);
+    let (compatible, mut report) = compatibility::requirements(
+        &compiled,
+        &config,
+        &app_dir,
+        draws_with_gpu(&manifest, &compiled.plan),
+    );
     if !compatible {
         config.validate()?;
         let options = MacosBuildOptions {

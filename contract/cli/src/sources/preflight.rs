@@ -200,7 +200,7 @@ impl Loader<'_, '_> {
                 format!("Remove controls for {host}. Recording controls require a standalone iOS development build."),
             );
         }
-        if let Some(host) = target.filter(|host| !matches!(*host, "ios" | "android")) {
+        if let Some(host) = target.filter(|host| *host == "tvos") {
             if manifest.json["alternate_icons"]
                 .as_array()
                 .is_some_and(|sets| !sets.is_empty())
@@ -681,7 +681,10 @@ impl Loader<'_, '_> {
             } else {
                 self.reached(imports.as_ref(), false, &names).1
             };
-            self.selected_components(target, &whole, &manifest.started_actions())
+            let scopes = imports
+                .as_ref()
+                .map_or(&[][..], |(_, scopes)| scopes.as_slice());
+            self.selected_components(target, &whole, &manifest.started_actions(), scopes)
         });
         // The whole program needs the declarations of every arm.
         let judged = target.filter(|_| selected.is_none());

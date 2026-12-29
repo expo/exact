@@ -961,6 +961,44 @@ fn passes(drawings: &[Drawing]) -> (Page, usize) {
     (page, passes)
 }
 
+/// A page keeps all but what a node of its own that is refused would draw, and says why once.
+#[test]
+fn what_is_refused_leaves_nothing_of_it_in_the_page() {
+    let control = Drawing {
+        node: 8,
+        drawn_by_role: Some(exact_painted::RoleDrawing {
+            role: Role::Checkbox,
+            flags: 0,
+        }),
+        ..boxed(filled())
+    };
+    let shadow = Drawing {
+        node: 9,
+        unread: Some(exact_painted::SHADOW),
+        ..boxed(filled())
+    };
+    // Its background is drawn before the border is refused.
+    let dashed = Drawing {
+        node: 10,
+        patterns: 1,
+        faded: faded(10, 0.5, None),
+        ..boxed(Paint {
+            background_light: 0x1122_33ff,
+            ..bordered(2.)
+        })
+    };
+    let (page, refused) = lower_rest(
+        vec![boxed(filled()), control, shadow, dashed],
+        &[],
+        &Pictures::default(),
+        &Vectors::default(),
+        Scheme::Light,
+        1.,
+    );
+    assert_eq!((page.items.len(), page.fades.len()), (2, 0));
+    assert!(matches!(&refused[..], [why] if why.starts_with("node 10:")));
+}
+
 #[test]
 fn translucent_boxes_share_a_sheet_where_none_covers_another() {
     let at = |y: f32, faded| Drawing {

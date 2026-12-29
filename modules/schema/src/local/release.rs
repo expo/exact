@@ -632,13 +632,17 @@ pub fn linux_providers(
 ) -> Result<(Release, Vec<ModuleSchema>), String> {
     let mut standard = vec![];
     for id in provider_ids(plan) {
-        let Some(schema) = declared(provider_interface(id)) else {
-            continue;
-        };
-        let mut schema = match provider_interface(id) {
-            clipboard::PACKAGE_ID => clipboard_provider(plan, id, schema, Target::Linux)?,
-            local_network::PACKAGE_ID => local_network_provider(plan, id, schema)?,
-            _ => reminder_provider(plan, id, schema)?,
+        let mut schema = if provider_interface(id) == app_icon::PACKAGE_ID {
+            app_icon::desktop_provider(plan, id)?
+        } else {
+            let Some(schema) = declared(provider_interface(id)) else {
+                continue;
+            };
+            match provider_interface(id) {
+                clipboard::PACKAGE_ID => clipboard_provider(plan, id, schema, Target::Linux)?,
+                local_network::PACKAGE_ID => local_network_provider(plan, id, schema)?,
+                _ => reminder_provider(plan, id, schema)?,
+            }
         };
         // Another target's rule can name a slice that this executable leaves out.
         let slices: BTreeSet<_> = schema.slices.iter().map(|s| &s.name).collect();
@@ -660,7 +664,12 @@ pub fn linux_providers(
     let providers = standard
         .iter()
         .map(|schema| {
-            let implementation = (schema.package_id.clone(), digest.clone());
+            let implementation = if schema.package_id == app_icon::PACKAGE_ID {
+                crate::digest::sha256_hex(app_icon::DESKTOP.as_bytes())
+            } else {
+                digest.clone()
+            };
+            let implementation = (schema.package_id.clone(), implementation);
             (schema.clone(), BTreeMap::from([implementation]))
         })
         .collect();

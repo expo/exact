@@ -763,6 +763,30 @@ fn native_archive_args(app: &exact_plan::Plan, hints: bool) -> Vec<String> {
 }
 
 #[test]
+fn only_a_foreground_event_links_the_emission_entry() {
+    let fixtures = root().join("modules/packages/notifications/tests");
+    for (fixture, hears) in [("shows", true), ("clicks", false)] {
+        let dir = fixtures.join(fixture);
+        let contract::PortCompiled::Ordinary(plan, _) =
+            contract::compile_path_ported_for_target(&dir.join("app.contract"), "ios").unwrap()
+        else {
+            panic!("expected an ordinary app")
+        };
+        let mut own = Selected::of(&BuildAction::LinkOwn(Own::Core));
+        own.select_plan_providers(&plan, &serde_json::Value::Null, &dir, (false, false, false))
+            .unwrap();
+        let archive = own.ios_plan(false, ("rust-native", "aarch64-apple-ios", "session"), true);
+        assert!(archive.app_modules);
+        assert_eq!(
+            archive
+                .product_rustflags()
+                .contains(&"exact_module_emissions"),
+            hears
+        );
+    }
+}
+
+#[test]
 fn a_window_listener_selects_a_shown_key_session_without_fields() {
     for (event, expect) in [
         ("", false),
@@ -820,6 +844,7 @@ fn bar_menu_reader_only_enters_selected_products() {
         own.config.uikit.leading_titles = !enabled;
         own.config.uikit.title_editor = enabled;
         own.config.title_segments = enabled;
+        own.config.uikit.title_group = enabled;
         own.config.uikit.sheet_stops = enabled;
         own.config.uikit.shared_elements = enabled;
         let plan = own.ios_plan(false, ("rust-native", "aarch64-apple-ios", "session"), true);
@@ -835,6 +860,7 @@ fn bar_menu_reader_only_enters_selected_products() {
         assert_eq!(selected("exact_leading_titles"), !enabled);
         assert_eq!(selected("exact_title_editor"), enabled);
         assert_eq!(selected("exact_title_segments"), enabled);
+        assert_eq!(selected("exact_title_group"), enabled);
         assert_eq!(selected("exact_sheet_stops"), enabled);
         assert_eq!(selected("exact_shared_elements"), enabled);
     }
