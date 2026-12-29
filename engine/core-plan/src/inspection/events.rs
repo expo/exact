@@ -87,14 +87,18 @@ pub(super) fn inspect<const SELECT: u32>(
     }
 }
 
-/// The haptics that swipe rows ask for.
+/// The haptics that swipe rows ask for on Linux.
 #[cfg(not(any(exact_core_product, exact_core_no_std)))]
 pub(super) fn swipe_haptics(
     p: &Plan,
+    host: AdmissionHost,
     a: &mut Admission,
     site: &mut impl FnMut(AdmissionSite, &str),
 ) {
     use presentation::{swipe_cue, SWIPE_HAPTIC};
+    if host != AdmissionHost::Gtk {
+        return;
+    }
     presentation::gesture_option_sites(p, swipe_cue, |at| {
         if let Some(at) = at {
             site(at, SWIPE_HAPTIC);

@@ -92,6 +92,46 @@ fn a_root_settles_without_a_box_that_its_first_layout_declined() {
     }
 }
 
+/// The fast path declines a flex or grid container for its own text, and then the text. No box
+/// records what it asks its text, and settling expects no such record. Once settled, a turn that
+/// changes nothing makes no layout.
+#[test]
+fn a_root_settles_with_a_container_that_has_text_of_its_own() {
+    for display in [Display::Block, Display::Flex, Display::Grid] {
+        for inside in [false, true] {
+            let style = BoxStyle { display, ..block() };
+            let mut tree = SimpleTree::default();
+            let outer = inside.then(|| tree.insert(None, block()));
+            let text = tree.insert(outer, style);
+            tree.set_text(text, "one two three".into());
+            let (root, solver) = match outer {
+                Some(outer) => (outer, Solver::Block),
+                None => (text, display.child_solver()),
+            };
+            let mut job = LayoutReleases::default().into_job(1, 1, tree, registry());
+            job.set_shaper(Some(Box::new(DeterministicShaper::default())));
+            let turn = |job: &mut LayoutJob, width| {
+                job.begin_txn();
+                let slices = LayoutCheckpoints::default();
+                let roots = [(root, space(width), solver)];
+                let mut fut = job.txn_revalidate_roots(&roots, &slices);
+                let mut budget = Budget::new(u32::MAX);
+                let result = slices.run_to_completion(fut.as_mut(), &mut budget);
+                drop(fut);
+                while !job.commit_txn(&mut Budget::new(u32::MAX)) {}
+                result.unwrap();
+            };
+            for width in [200, 50] {
+                turn(&mut job, width);
+                job.settle();
+                let settled = made(&job);
+                turn(&mut job, width);
+                assert_eq!(made(&job), settled, "{display:?} {inside} {width}");
+            }
+        }
+    }
+}
+
 /// A layout outside a turn leaves nothing to settle, so it notes no box. Settling asserts that.
 #[test]
 fn a_layout_outside_a_turn_notes_no_declined_box() {

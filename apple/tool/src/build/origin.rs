@@ -13,6 +13,7 @@ use std::path::Path;
 pub(super) enum Target<'a> {
     Standalone(&'a Path, bool),
     Resident,
+    Preview(&'a str),
     Core,
 }
 
@@ -85,16 +86,19 @@ pub(super) fn compile_for_build(
     compiler_error: impl Fn(Vec<CompileError>) -> Failure,
 ) -> Result<((Plan, SourceMap), Option<Origin>)> {
     // A one-shot build needs the same call and handler locations as the editor.
-    let compiled = session
-        .unwrap_or(&mut contract::CompileSession::new())
-        .compile_path_ported_for_target(source, "ios")
-        .map_err(&compiler_error)?;
+    let mut fresh = contract::CompileSession::new();
+    let compiler = session.unwrap_or(&mut fresh);
+    let compiled = match target {
+        Target::Preview(name) => compiler.compile_dev_preview(source, "ios", name),
+        _ => compiler.compile_path_ported_for_target(source, "ios"),
+    }
+    .map_err(&compiler_error)?;
     let (plan, map) = match &compiled {
         PortCompiled::Ordinary(plan, map) => (plan, map),
         PortCompiled::Collection(app) => (app.plan.plan(), &app.map),
     };
     if let Some((manifest, _)) = map.admitted_manifest() {
-        let standalone = !matches!(target, Target::Resident);
+        let standalone = !matches!(target, Target::Resident | Target::Preview(_));
         manifest
             .admit_data_actor(standalone, true)
             .and_then(|_| manifest.admit_frame_health_host(standalone))
@@ -177,6 +181,8 @@ pub(super) fn select_collection(
     reject_if!(compiled.map.admitted_manifest().is_some_and(|(m, _)| m.frame_health_core()) =>
         at_collection("The iOS collection host cannot collect frame_health. \
             Set frame_health.mode to \"off\" in app.json.".into()));
+    reject_if!(super::app_code::file(&compiled.directory).is_some() =>
+        at_collection(super::app_code::NO_COLLECTIONS.into()));
     let account = super::account_origin::select_for(&compiled.directory, &compiled.plan, true)
         .map_err(at_collection)?;
     let (plan, mut origin) =
@@ -249,6 +255,9 @@ fn unsupported_local(plan: &Plan, archive: &OriginArchive) -> Option<&'static st
     if plan.router.is_some() {
         return Some("`routes`");
     }
+    if archive.frame_counts {
+        return Some("`exactFrames()`");
+    }
     if archive.page {
         return Some("`exactPage()`");
     }
@@ -305,7 +314,7 @@ impl Origin {
             (SERVED, _) => {
                 format!("Apple builds do not yet carry the served collection `{name}`.")
             }
-            (ORIGIN, Target::Resident) => {
+            (ORIGIN, Target::Resident | Target::Preview(_)) => {
                 let build = " Run `exact build ios --sdk simulator` and install its bundle with `xcrun simctl install booted <bundle>`.";
                 format!("Apple's resident host does not yet carry the collection `{name}`.{build}")
             }

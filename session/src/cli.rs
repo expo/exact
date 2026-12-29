@@ -261,7 +261,10 @@ fn unexpected(answer: Answer) -> Diagnostic {
 
 /// One record to the host the session holds by `host`; a refusal is the host's.
 fn on(client: &Client, host: &str, record: Record) -> Result<Hosted, Diagnostic> {
-    let op = host_op(host, record)?;
+    on_host(client, host, host_op(host, record)?)
+}
+
+fn on_host(client: &Client, host: &str, op: Op) -> Result<Hosted, Diagnostic> {
     let value = asked(client, Some(host), op, |answer| match answer {
         Answer::Host(value) | Answer::Edited { host: value, .. } => Ok(value),
         other => Err(other),
@@ -288,21 +291,27 @@ fn other(answered: Hosted) -> Diagnostic {
 
 /// The requests outstanding on the request's host, or the engine.
 fn listed(r: &Request, client: &Client) -> Result<Vec<Work<CapabilityInfo>>, Diagnostic> {
-    r.host
-        .map_or_else(|| outstanding(client), |h| host_requests(client, h, false))
+    match r.host {
+        Some(host) => host_requests(client, host, false, (r.verb == "answer").then_some(r.verb)),
+        None => outstanding(client),
+    }
 }
 
 fn host_requests(
     client: &Client,
     host: &str,
     live: bool,
+    before: Option<&str>,
 ) -> Result<Vec<Work<CapabilityInfo>>, Diagnostic> {
-    let read = if live {
-        Record::LiveRequests
-    } else {
-        Record::Requests
+    let op = match before {
+        _ if live => host_op(host, Record::LiveRequests)?,
+        Some(verb) if crate::is_ios(host) || host == "macos" => Op::RequestsBefore {
+            host: host.into(),
+            verb: verb.into(),
+        },
+        _ => host_op(host, Record::Requests)?,
     };
-    match on(client, host, read)? {
+    match on_host(client, host, op)? {
         Hosted::Requests(work) => Ok(work),
         answered => Err(other(answered)),
     }
@@ -312,7 +321,7 @@ fn host_requests(
 fn step(client: &Client, host: &str, record: Record) -> Done {
     // An ordinary requests read can launch a replayable host before a drag is refused.
     let live = record.needs_live_host();
-    let before = match host_requests(client, host, live) {
+    let before = match host_requests(client, host, live, record.verb()) {
         // Back can return from a page without the app. That page lists no requests.
         Err(refusal) if record == Record::Back && refusal.id == ids::SESSION_REFUSED.name => vec![],
         requests => requests?,
@@ -333,7 +342,7 @@ fn step(client: &Client, host: &str, record: Record) -> Done {
         Hosted::Replied(v) if !v.delivered() => return Err(engine_refused("the answer", v)),
         _ => {}
     }
-    let after = host_requests(client, host, live)?;
+    let after = host_requests(client, host, live, None)?;
     let released = released_since(&before, &after);
     let (Hosted::Cancelled(cancelled), Hosted::Url(url)) = (
         on(client, host, Record::Cancelled)?,
@@ -622,6 +631,11 @@ fn start(app: &Path, how: &[&str]) -> Result<Client, Diagnostic> {
     Client::connect(&dir).map_err(|_| not_running())
 }
 
+/// The app's session, started if none runs. It opens no host.
+pub fn resident(app: &Path) -> Result<Client, String> {
+    start(app, &["dev"]).map_err(|refused| refused.message)
+}
+
 /// What a session prints once it answers, or why it does not start.
 #[cfg(unix)]
 pub(crate) fn started(out: impl std::io::Read) -> Result<(), String> {
@@ -638,6 +652,12 @@ pub(crate) fn started(out: impl std::io::Read) -> Result<(), String> {
 
 pub fn press(request: &Request) -> Outcome {
     run(request, |r, client| match (r.host, r.string("action")) {
+        (Some("macos"), Some(name)) => Err(explained(
+            ids::SESSION_REFUSED,
+            format!(
+                "macOS cannot press the named action `{name}`. Omit --action for a default press."
+            ),
+        )),
         (Some(host), None) => step(client, host, Record::Press(target(r).into())),
         (Some(host), Some(name)) => {
             let (test_id, name) = (target(r).into(), name.into());
@@ -766,7 +786,7 @@ pub fn show(request: &Request) -> Outcome {
             if texts.is_empty() && r.target.is_some() {
                 return Err(missing());
             }
-            let selected = (host != "ios")
+            let selected = (!matches!(host, "ios" | "macos"))
                 .then(|| selection::ask_selection(r, client, Query::Current))
                 .transpose()?;
             (texts, selected)

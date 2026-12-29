@@ -50,7 +50,7 @@ mod components_frames;
 mod components_inputs;
 mod components_styles;
 mod components_svg_tint;
-pub use collection::check_collection_port;
+pub use collection::{check_collection_port, strip_reorder_refusal};
 mod color_profile;
 mod contain;
 mod containment;
@@ -154,7 +154,7 @@ pub mod termination;
 mod text_children;
 mod theme;
 mod timers;
-pub use timers::{timer_interval, VISIT_TIMER_SLOT};
+pub use timers::timer_interval;
 mod tips;
 mod tools;
 pub use tools::SKIPPED as TOOL_SKIPS;
@@ -1320,6 +1320,10 @@ impl<'a> Lowerer<'a> {
         };
         self.swap_inside(&mut inside);
         let mut next = 0;
+        let depth = self.inherited_styles.len();
+        if let Some(size) = step.control_size {
+            self.inherited_styles.push(vec![*size]);
+        }
         for (nodes, scope) in fieldset::parts(&step.children, scope, step.group.as_deref()) {
             self.nodes_ordered(
                 nodes,
@@ -1331,6 +1335,7 @@ impl<'a> Lowerer<'a> {
                 Some(step.tag),
             );
         }
+        self.inherited_styles.truncate(depth);
         self.swap_inside(&mut inside);
         self.leave_children(step.id);
         Ok(())

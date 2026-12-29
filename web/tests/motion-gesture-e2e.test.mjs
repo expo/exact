@@ -5,7 +5,7 @@ import { publishGestures } from './support/browser.mjs';
 
 let wasmBytes;
 beforeAll(() => {
-  ({wasmBytes} = publishGestures());
+  ({wasmBytes} = publishGestures('apps/apple-gestures/review'));
 }, 60_000);
 
 test('gestures with no position handler omit lift projection', () => {
@@ -458,7 +458,8 @@ test('a page plays the cues of a swipe as the motion crate does', async () => {
       expect(shown.join(' '), `${knee} from ${origin}`).toBe(line);
       const cues = line.match(/[!*]/g) ?? [];
       expect(pulses.splice(0)).toEqual(cues.map(cue => cue === '!' ? 12 : [12, 60, 12]));
-      for (const other of [`swipe(${side}, knee=65)`, `swipe(${side}, haptic=loud, knee=${knee})`, null]) {
+      expect(mo.retune(el, `swipe(${side}, knee=65)`)).toBe(true);
+      for (const other of [`swipe(${side}, haptic=loud, knee=${knee})`, null]) {
         expect(mo.retune(el, other)).toBe(false);
       }
       expect(mo.gesture(el, `swipe(${side}, haptic=loud, knee=${knee})`)).toBeNull();

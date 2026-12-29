@@ -15,6 +15,7 @@ name = "exact_web_motion"
 crate-type = ["rlib"]
 
 [features]
+retune = []
 tap-position = []
 # The apps with a `pinch` action have a module that reports it, and tap positions too.
 pinch = ["tap-position", "exact-motion/pinch"]

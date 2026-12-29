@@ -258,7 +258,8 @@ internal fun SceneState.coveredByLaterSiblingWithScanner(
         }
         if (cur.isScrollable) {
             val scrollY = shownScrollY(cur)
-            if (cur.scrollX != 0f || scrollY != 0f) parentMatrix.preTranslate(-wholePixels(cur.scrollX, density), -wholePixels(scrollY, density))
+            val scrollX = shownScrollX(cur)
+            if (scrollX != 0f || scrollY != 0f) parentMatrix.preTranslate(-wholePixels(scrollX, density), -wholePixels(scrollY, density))
         }
     }
     return false
@@ -414,7 +415,8 @@ private fun SceneState.subtreeCovers(
     }
     if (n.isScrollable) {
         val scrollY = shownScrollY(n)
-        if (n.scrollX != 0f || scrollY != 0f) nodeMatrix.preTranslate(-wholePixels(n.scrollX, density), -wholePixels(scrollY, density))
+        val scrollX = shownScrollX(n)
+        if (scrollX != 0f || scrollY != 0f) nodeMatrix.preTranslate(-wholePixels(scrollX, density), -wholePixels(scrollY, density))
     }
     val nextNonInertDepth = if (skipInert) nonInertDepth else nonInertDepth + 1
     for (c in n.children) {

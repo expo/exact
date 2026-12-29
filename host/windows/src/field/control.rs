@@ -608,7 +608,10 @@ impl Control {
         let mut retried = None;
         while !Self::try_move(&store, motion, extend, &mut count)? {
             if retried == Some(count) {
-                return Err(TS_E_NOLAYOUT.into());
+                return match self.has_room()? {
+                    true => Err(TS_E_NOLAYOUT.into()),
+                    false => Ok(()),
+                };
             }
             retried = Some(count);
             self.draw(Draw::Navigate(motion))?;
@@ -627,14 +630,8 @@ impl Control {
         self.draw(Draw::Text)
     }
 
-    unsafe fn draw(&self, request: Draw<'_>) -> Result<()> {
-        #[cfg(feature = "field-drop")]
-        self.marker.set(None);
-        let mut rect = RECT::default();
-        GetClientRect(self.hwnd, &mut rect)?;
-        if rect.right <= 0 || rect.bottom <= 0 {
-            return self.store().clear_caret();
-        }
+    /// The edges of the text in the client area `rect`, with the window's dots an inch.
+    unsafe fn content(&self, rect: RECT) -> (RECT, u32) {
         let dpi = GetDpiForWindow(self.hwnd);
         let unit = |n: i32| (n * dpi as i32 + 48) / 96;
         let mut content = rect;
@@ -653,6 +650,27 @@ impl Control {
             // The page draws the border and padding around this window.
             content = rect;
         }
+        (content, dpi)
+    }
+
+    /// Whether any text can show. Without that nothing is laid out, and no point has a place in the text.
+    unsafe fn has_room(&self) -> Result<bool> {
+        let mut rect = RECT::default();
+        GetClientRect(self.hwnd, &mut rect)?;
+        let (content, _) = self.content(rect);
+        Ok(content.right > content.left && content.bottom > content.top)
+    }
+
+    unsafe fn draw(&self, request: Draw<'_>) -> Result<()> {
+        #[cfg(feature = "field-drop")]
+        self.marker.set(None);
+        let mut rect = RECT::default();
+        GetClientRect(self.hwnd, &mut rect)?;
+        if rect.right <= 0 || rect.bottom <= 0 {
+            return self.store().clear_caret();
+        }
+        let (content, dpi) = self.content(rect);
+        let store = self.store();
         let visible = content.right > content.left && content.bottom > content.top;
         if matches!(request, Draw::Full) {
             let dc = GetDC(Some(self.hwnd));
@@ -722,6 +740,9 @@ impl Control {
     }
 
     unsafe fn point(&self, at: LPARAM, msg: u32, extend: bool) -> Result<()> {
+        if !self.has_room()? {
+            return Ok(());
+        }
         let store = self.store();
         let mut word = match self.gesture.take() {
             Some(d) if store.edit_target().as_ref() != Some(&d.target) => return ReleaseCapture(),

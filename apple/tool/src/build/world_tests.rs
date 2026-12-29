@@ -943,6 +943,8 @@ fn only_declared_contact_worlds_select_the_view_and_bridge() {
             attach(&root(), &worlds, false, selected, &mut bridge, &mut sources);
             assert!(sources.contains(&root().join("apple/world/swift/WorldGamepads.swift")));
             assert!(bridge.contains("exact_world_gamepad_left"));
+            assert!(sources.contains(&root().join("apple/world/swift/WorldShake.swift")));
+            assert!(bridge.contains("exact_world_status"));
             assert_eq!(bridge.contains("exact_world_contact("), selected);
             assert_eq!(
                 sources
@@ -1276,4 +1278,36 @@ fn desktop_world_rows_ignore_ios_contact_lists() {
     let manifest = serde_json::json!({"worlds":{"arena":"game"},"apple":{"twoFingerWorlds":["arena"]},"multiTouchWorlds":["arena"]});
     assert_eq!(worlds(&manifest).unwrap()["arena"], "game");
     assert!(check_worlds(Path::new("."), &manifest).is_err());
+}
+
+#[test]
+fn only_games_link_core_motion() {
+    let mut worlds = BTreeMap::new();
+    assert!(motion_stub(&worlds).is_empty());
+    worlds.insert("meter".into(), "meter_view::Meter".into());
+    for game in [false, true] {
+        if game {
+            worlds.insert("dice".into(), "dice".into());
+        }
+        let mut sources = Vec::new();
+        attach(
+            &root(),
+            &worlds,
+            false,
+            false,
+            &mut String::new(),
+            &mut sources,
+        );
+        assert_eq!(
+            sources.iter().any(|p| p.ends_with("WorldShake.swift")),
+            game
+        );
+        assert_eq!(motion_stub(&worlds).is_empty(), game);
+        let mut args = Vec::new();
+        link(Path::new("world.a"), &worlds, &mut args);
+        assert_eq!(
+            args.windows(2).any(|a| a == ["-framework", "CoreMotion"]),
+            game
+        );
+    }
 }

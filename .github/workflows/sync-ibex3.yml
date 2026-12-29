@@ -126,12 +126,14 @@ jobs:
           IBEX_GC_STRESS: "1"
         run: |
           cargo test --locked --release -p exact-js-ibex \
-            --test capsec_phase_b \
-            --test pair_c_and_containment \
-            --test carrier_direct_bytes \
-            --test fault_locations \
-            --test ibc_fuzz \
-            --no-fail-fast
+            --test all \
+            --no-fail-fast \
+            -- \
+            capsec_phase_b:: \
+            pair_c_and_containment:: \
+            carrier_direct_bytes:: \
+            fault_locations:: \
+            ibc_fuzz::
 
       - name: Verify js/test262
         if: steps.ibex.outputs.changed == 'true'

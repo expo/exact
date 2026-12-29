@@ -1,9 +1,8 @@
 import AppKit
 import Foundation
 
-/// Interactive CLI session socket server for `exact open macos /` -> `show` -> `press` -> `type`
-/// -> `close` (`LLP 1252` Slice 2). Speaks newline-delimited JSON commands over an `AF_UNIX`
-/// domain socket supplied via `--exact-control-socket <path>` without touching any global state (`P12`).
+/// A development listener accepts either session records or window exercises. An attached
+/// session cannot run exercise commands such as opening a URL or closing the app.
 final class MacControlServer {
   private weak var host: SessionView?
   private let socketPath: String
@@ -11,7 +10,11 @@ final class MacControlServer {
   private var acceptSource: DispatchSourceRead?
   private(set) var trace: MacControlTrace?
 
-  init(socketPath: String, host: SessionView) {
+  private let attached: Bool
+  private weak var inspected: SessionView?
+
+  init(socketPath: String, host: SessionView, attached: Bool = false) {
+    self.attached = attached
     self.socketPath = socketPath
     self.host = host
   }
@@ -111,7 +114,9 @@ final class MacControlServer {
       }
       // Frame NDJSON at the first newline so pipelined clients parse cleanly.
       let end = requestBytes.firstIndex(of: 0x0A) ?? requestBytes.endIndex
-      let parsed = try? JSONSerialization.jsonObject(with: requestBytes[..<end]) as? Message
+      let raw = try? JSONSerialization.jsonObject(
+        with: requestBytes[..<end], options: .fragmentsAllowed)
+      let parsed = raw as? Message ?? (raw as? String).map { [$0: true] }
       DispatchQueue.main.async { [weak self] in
         let reply = self?.handleRequest(parsed) ?? Self.failure("host closed")
         DispatchQueue.global(qos: .userInitiated).async {
@@ -215,6 +220,7 @@ final class MacControlServer {
   @MainActor
   private func handleRequest(_ request: Message?) -> Message {
     guard let cmd = request else { return Self.failure("invalid request") }
+    if attached { return sessionRecord(cmd) }
     guard let host else { return Self.failure("host closed") }
     func currentURL() -> String { host.session.map { queryAppSessionURL($0) } ?? "/" }
     func show(_ ok: Bool) -> Message {
@@ -368,5 +374,119 @@ final class MacControlServer {
     default:
       return Self.failure("unknown op \(op)")
     }
+  }
+}
+
+extension MacControlServer {
+  @MainActor private func sessionRecord(_ record: Message) -> Message {
+    guard let window = host?.commandWindow,
+      let view = window.sessionView, let scene = view.snapshot, let session = view.session
+    else { return Self.failure("No app window is ready. Open a window and try again.") }
+    func answer(_ result: Any) -> Message {
+      let revision = view.snapshot?.header.revision ?? scene.header.revision
+      return [
+        "active": NSApp.isActive, "at": ["applied": revision, "presented": revision],
+        "result": ["Ok": result],
+      ]
+    }
+    func read(_ query: Message) -> Message? {
+      guard let data = try? JSONSerialization.data(withJSONObject: query) else { return nil }
+      let result = readMacSession(session, Array(data))
+      return try? JSONSerialization.jsonObject(with: Data(result.utf8)) as? Message
+    }
+    if let name = record["texts"] as? String {
+      let target = name.isEmpty ? nil : view.stepTarget(name).id
+      var texts = [String]()
+      if name.isEmpty { texts.append("Window \(window.windowNumber) · \(window.title)") }
+      if name.isEmpty || target != nil {
+        for id in target.map({ scene.subtree([$0]) }) ?? scene.all {
+          guard view.reach(id) < 2, view.views[id]?.isHiddenOrHasHiddenAncestor != true
+          else { continue }
+          let control = view.views[id]
+          let text: String
+          if control is NSSecureTextField {
+            text = "•••"
+          } else if let field = control as? NSTextField {
+            text = field.currentEditor()?.string ?? field.stringValue
+          } else if let area = (control as? NSScrollView)?.documentView as? NSTextView {
+            text = area.string
+          } else {
+            text = scene.text(id)
+          }
+          if !text.isEmpty || id == target { texts.append(text) }
+        }
+      }
+      var reply = answer(["texts": texts])
+      reply["platformTexts"] = texts
+      return reply
+    }
+    if let name = record["inspect"] as? String {
+      guard let id = view.stepTarget(name).id else {
+        return Self.failure("No mounted node named \(name)")
+      }
+      if inspected !== view {
+        guard let url = Bundle.main.url(forResource: "app", withExtension: "sites"),
+          let data = try? Data(contentsOf: url), installMacSites(session, data)
+        else { return Self.failure("This build has no development source table.") }
+        inspected = view
+      }
+      guard let site = read(["site": id, "full": true]), site["site"] != nil
+      else { return Self.failure("No source for \(name) in this build.") }
+      return answer(["inspected": site])
+    }
+    if let style = record["style"] as? Message, let name = style["test_id"] as? String,
+      let id = view.stepTarget(name).id
+    {
+      var value: Any = NSNull()
+      if style["property"] as? String == "text_color", let (light, dark) = scene.textInk(id) {
+        let appearance = view.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua])
+        value = String(format: "#%08x", appearance == .darkAqua ? dark : light)
+      }
+      var reply = answer(["style": value])
+      reply["platformStyle"] = value
+      return reply
+    }
+    if record["requests"] != nil {
+      guard let work = read(["outstanding": true])?["requests"] else {
+        return Self.failure("This build cannot read pending requests.")
+      }
+      return answer(["requests": work])
+    }
+    if record["cancelled"] != nil { return answer(["cancelled": []]) }
+    if record["url"] != nil { return answer(["url": queryAppSessionURL(session)]) }
+    if record["revisions"] != nil { return answer("revisions") }
+    let typing = record["type"] as? Message
+    guard let name = record["press"] as? String ?? typing?["test_id"] as? String,
+      let id = view.stepTarget(name).id, view.reach(id) == 0,
+      let control = view.views[id], !control.isHiddenOrHasHiddenAncestor,
+      window.attachedSheet == nil
+    else { return Self.failure("Give the test id of an available control in this window.") }
+    if let text = typing?["text"] as? String {
+      guard let node = scene.node(id), view.acceptsMacEditor(node, scene),
+        macFieldAllowsEditing(node.flags), macFieldHasReader(node.flags)
+      else { return Self.failure("Give the id of an editable field that handles text.") }
+      let editor: NSTextView?
+      if let field = control as? NSTextField, field.isEnabled && field.isEditable {
+        if field.currentEditor() == nil { _ = window.makeFirstResponder(field) }
+        editor = field.currentEditor() as? NSTextView
+      } else {
+        editor = (control as? NSScrollView)?.documentView as? NSTextView
+      }
+      guard let editor, editor.isEditable, !editor.hasMarkedText() else {
+        return Self.failure(
+          "AppKit needs the key window and an editable field with no marked text.")
+      }
+      editor.insertText(
+        text, replacementRange: NSRange(location: 0, length: editor.string.utf16.count))
+      let field = control as? NSTextField
+      let retained = field?.currentEditor()?.string ?? field?.stringValue ?? editor.string
+      guard retained == text else {
+        let count = retained.count
+        return Self.failure("The field holds \(count) character\(count == 1 ? "" : "s").")
+      }
+    } else if !view.performAccessiblePress(id) {
+      return Self.failure("AppKit could not press \(name).")
+    }
+    return answer(["input": ["verdict": "Accepted", "through": "platform"]])
   }
 }

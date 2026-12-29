@@ -562,6 +562,7 @@ fn unsigned_product_separates_app_and_extension_grants() {
     let id = "org.example.receiver";
     let mut manifest = contract::Manifest::default();
     manifest.json = json!({"share_target":{"action":"/","params":{"text":"body"}},
+        "watch":{"source":"watch.contract","component":"Workout","bundleIdSuffix":"watch"},
         "host":{"ios":{"keychainGroups":["org.example.signin"],"appGroups":["group.org.example.shared"]}}});
     let mut app = Entitlements::new(&manifest, id, SdkTarget::Device, true, true, true);
     app.enable_push(true);
@@ -684,7 +685,7 @@ fn unsigned_product_separates_app_and_extension_grants() {
     let watch = app.watch_app(&manifest);
     assert_eq!(
         watch.application_identifier,
-        format!("$(AppIdentifierPrefix){id}.watchkitapp")
+        format!("$(AppIdentifierPrefix){id}.watch")
     );
     assert!(watch.keychain_access_groups.is_empty() && watch.application_groups.is_empty());
     assert_eq!(

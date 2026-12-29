@@ -357,7 +357,7 @@ small events such as a new title or an ended session.
 
 ### Pass a colour of the design
 
-On the web and Android a canvas can pass a colour with `color("…")`, which takes a token of
+On the web, Android, iOS and macOS a canvas can pass a colour with `color("…")`, which takes a token of
 `app.forma`, a colour role such as `-exact-label`, or a CSS colour:
 
 ```text
@@ -373,16 +373,18 @@ self.background = args.color("background")?.map(|channel| f32::from(channel) / 2
 gpu.pass(self.background, |pass| { /* … */ })?;
 ```
 
-The colour is the one that a box in the canvas's place shows. `light-dark()`, the nearest
-`color-scheme` and `setScheme` all count. When one of them changes the colour, `args` runs once
+The app resolves the token at the canvas. `light-dark()`, the nearest `color-scheme` and
+`setScheme` all count. When one of them changes the colour, `args` runs once
 with the new values and the surface draws once. A colour outside sRGB is clipped to it. `AccentColor`
-is the nearest `accent-color`, else the design's colour for it, else the system's.
+is the nearest `accent-color`, else the design's colour for it, else the system's. On macOS a
+surface reads the system accent from `NSColor.controlAccentColor`. A box can show the fallback
+blue instead. Give both an explicit token to match them.
 
 `color(…)` takes one literal, and belongs only in the arguments of a surface. To choose while the app
 runs, pass each colour and a boolean that says which one to draw. An app's own `fn color` keeps its
 meaning. A token that follows a mode or a run-time dial is refused.
 
-`exact check` refuses `color(…)` for iOS, macOS, Linux and Windows. Keep the colours in the crate
+`exact check` refuses `color(…)` for Linux and Windows. Keep the colours in the crate
 there, and pass a boolean that picks one.
 
 ## Hear fingers, the mouse and keys

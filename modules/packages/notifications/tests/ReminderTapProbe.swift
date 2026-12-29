@@ -28,6 +28,9 @@ final class AppDelegate: UIResponder {}
   var fences = 0
   func syncWindowAuthFence() { fences += 1 }
 }
+@MainActor func pushModalGroup(_ view: SessionView, _ controller: UIViewController) -> UInt32? {
+  view.modals.group(of: controller)
+}
 @MainActor final class UIViewController {
   var presentedViewController: UIViewController?
   var isBeingDismissed = false

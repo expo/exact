@@ -26,6 +26,7 @@ extension SessionView {
     let row = textStyle(id)
     let weight = row?.weight ?? 0
     #if TYPOGRAPHY
+      if let face = sectionFont(row, font.pointSize) { return face }
       return cachedTypographyFont(font, weight, row?.slant ?? 0, row?.numeric ?? 0)
     #else
       return weight == 0 ? font : .systemFont(ofSize: font.pointSize, weight: textWeight(weight))
@@ -42,7 +43,7 @@ extension SessionView {
   func applyLabel(_ label: UILabel, _ id: UInt32) {
     let font = platformFont(id)
     if label.font != font { label.font = font }
-    if label.lineBreakStrategy != [] { label.lineBreakStrategy = [] }
+    applySectionBreaks(self, label, id)
     styleText(label, id, text: snapshot?.text(id) ?? "")
   }
 
@@ -58,3 +59,7 @@ extension SessionView {
   }
 }
 private func clearAttributedForTypography(_: some UIView, _: UILabel) {}
+@inline(__always) private func sectionFont<T>(_: T, _: CGFloat) -> UIFont? { nil }
+@inline(__always) private func applySectionBreaks<T>(_: T, _ label: UILabel, _: UInt32) {
+  if label.lineBreakStrategy != [] { label.lineBreakStrategy = [] }
+}

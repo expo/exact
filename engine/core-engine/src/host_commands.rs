@@ -74,22 +74,22 @@ pub(super) struct PickerActivation {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum HostCommand<Id = u32, Target = u32, Field = Id> {
+pub enum HostCommand<Id = u32, Target = u32, Element = Id> {
     SetScheme(u8),
-    Focus(Field),
+    Focus(Element),
     #[cfg(all(exact_native, any(exact_android_frames, exact_document_commands)))]
-    Frame(Id, FrameCommand),
-    SelectText(Id),
+    Frame(Element, FrameCommand),
+    SelectText(Element),
     #[cfg(any(exact_show_picker, not(exact_core_product)))]
     ShowPicker {
-        id: Id,
+        id: Element,
         opener: [u32; 2],
         file_only: bool,
     },
-    ReplaceText(Id, Box<TextReplacement>),
+    ReplaceText(Element, Box<TextReplacement>),
     /// A Markdown command and its argument, for the selection of the named editor.
-    Format(Id, Box<[String; 2]>),
-    TextRange(Id, Box<TextRange>),
+    Format(Element, Box<[String; 2]>),
+    TextRange(Element, Box<TextRange>),
     #[cfg(any(not(exact_core_product), exact_text_ranges))]
     CommitRange(Box<crate::RangeCommit>),
     RemoveAllRanges,
@@ -98,7 +98,7 @@ pub enum HostCommand<Id = u32, Target = u32, Field = Id> {
     #[cfg(any(exact_modal_blur, not(exact_core_product)))]
     BlurBeforeModal(Id),
     #[cfg(exact_field_commands)]
-    BlurField(Id),
+    BlurField(Element),
     FocusWindow,
     HideWindow,
     CloseWindow,
@@ -120,14 +120,14 @@ pub enum HostCommand<Id = u32, Target = u32, Field = Id> {
     Share(Option<Box<ShareRequest<Id>>>),
     /// Named scroll view and signed x/y distances as finite float bits. An empty name is the
     /// document scroller of the page in front.
-    ScrollBy(Id, [u32; 2]),
-    FlashScrollIndicators(Id),
+    ScrollBy(Element, [u32; 2]),
+    FlashScrollIndicators(Element),
     /// The `id` of an audio or a video and the bits of a finite second.
     #[cfg(any(not(exact_core_product), exact_audio_reports, exact_media_seek))]
-    SeekMedia(Id, u64),
+    SeekMedia(Element, u64),
     /// The `id` of a canvas whose pixels become a file.
     #[cfg(exact_canvas_capture)]
-    CaptureCanvas(Id, Box<crate::CanvasCapture>),
+    CaptureCanvas(Element, Box<crate::CanvasCapture>),
     /// The `id` of a video to float above other apps, or none to close the floating window.
     #[cfg(any(not(exact_core_product), exact_video_picture))]
     FloatVideo(Option<Id>),
@@ -160,7 +160,7 @@ pub enum HostCommand<Id = u32, Target = u32, Field = Id> {
 }
 
 #[cfg(exact_motion_results)]
-impl<Target, Field> HostCommand<String, Target, Field> {
+impl<Target, Element> HostCommand<String, Target, Element> {
     /// The ticket and the `id` that `motion("id", then=action)` carries.
     pub(super) fn await_motion(args: &[Value]) -> Option<Self> {
         let [ticket, id] = args else { return None };
@@ -219,15 +219,27 @@ pub enum RevealPosition {
 }
 
 pub(super) enum RevealTarget {
-    Element(String),
+    Element(ElementName),
     Row(SlotId),
 }
 
-pub(super) type PendingHostCommand = HostCommand<String, RevealTarget, FocusName>;
+pub(super) type PendingHostCommand = HostCommand<String, RevealTarget, ElementName>;
 
-pub(super) struct FocusName {
+/// The `id` that an action names, and the keyed rows around the element whose action ran. When
+/// several elements have the `id`, the one that shares the most of these rows is meant.
+#[derive(Default)]
+pub(super) struct ElementName {
     pub(super) id: String,
     scope: Vec<String>,
+}
+
+impl ElementName {
+    pub(super) fn new(id: &str, scope: &[String]) -> Self {
+        Self {
+            id: id.to_owned(),
+            scope: scope.to_vec(),
+        }
+    }
 }
 
 pub(super) fn row_scope(core: &exact_core::CoreSession, slot: SlotId) -> Vec<String> {
@@ -302,13 +314,14 @@ pub fn scroll_delta(args: &[Value]) -> Option<[u32; 2]> {
     finite.then(|| delta.map(f32::to_bits))
 }
 
-fn element_command(name: &str, args: &[Value]) -> Option<PendingHostCommand> {
+fn element_command(name: &str, args: &[Value], scope: &[String]) -> Option<PendingHostCommand> {
     #[cfg(any(exact_page_scroll, not(exact_core_product)))]
     if name == "scrollBy" && args.len() == 2 {
-        return Some(ScrollBy(String::new(), scroll_delta(args)?));
+        return Some(ScrollBy(ElementName::default(), scroll_delta(args)?));
     }
     let (id, args) = args.split_first()?;
-    let id = id.as_str().filter(|s| !s.is_empty())?.to_owned();
+    let id = id.as_str().filter(|s| !s.is_empty())?;
+    let id = ElementName::new(id, scope);
     match (name, args) {
         // The app holds its documents, so there is no cache to ignore.
         #[cfg(all(exact_native, exact_document_commands))]
@@ -331,14 +344,11 @@ fn element_command(name: &str, args: &[Value]) -> Option<PendingHostCommand> {
         #[cfg(all(exact_native, exact_android_frames))]
         ("replyMessage", [text]) => {
             // The page host makes the id of a message from its `iframe` and a number.
-            let (node, message) = id.split_once('.')?;
+            let (node, message) = id.id.split_once('.')?;
             let reply = FrameCommand::Reply(message.parse().ok()?, text.as_str()?.into());
-            Some(Frame(node.to_owned(), reply))
+            Some(Frame(ElementName::new(node, &[]), reply))
         }
-        ("focus", _) => Some(Focus(FocusName {
-            id,
-            scope: Vec::new(),
-        })),
+        ("focus", _) => Some(Focus(id)),
         #[cfg(exact_field_commands)]
         ("blur", []) => Some(BlurField(id)),
         ("selectText", []) => Some(SelectText(id)),
@@ -365,7 +375,7 @@ fn element_command(name: &str, args: &[Value]) -> Option<PendingHostCommand> {
             Box::new(crate::CanvasCapture::new(args)?),
         )),
         #[cfg(any(not(exact_core_product), exact_video_picture))]
-        ("requestPictureInPicture", []) => Some(FloatVideo(Some(id))),
+        ("requestPictureInPicture", []) => Some(FloatVideo(Some(id.id))),
         ("flashScrollIndicators", []) => Some(FlashScrollIndicators(id)),
         ("scrollBy", delta) => Some(ScrollBy(id, scroll_delta(delta)?)),
         _ => None,
@@ -383,9 +393,10 @@ pub(super) fn alignment(block: &Value, inline: &Value) -> [u8; 2] {
     [align(block, 0), align(inline, 3)]
 }
 
-fn reveal<const DATA: bool, const SELECT: u32>(
+pub(crate) fn reveal<const DATA: bool, const SELECT: u32>(
     session: &mut exact_core_plan::Session<DATA, SELECT>,
     args: &[Value],
+    scope: &[String],
 ) -> Option<PendingHostCommand> {
     let options = |block: &Value, inline: &Value, behavior: &Value| {
         let [block, inline] = alignment(block, inline);
@@ -397,7 +408,7 @@ fn reveal<const DATA: bool, const SELECT: u32>(
     };
     let (target, position) = match args {
         [name, block, inline, behavior] => (
-            RevealTarget::Element(name.as_str()?.to_owned()),
+            RevealTarget::Element(ElementName::new(name.as_str()?, scope)),
             options(block, inline, behavior),
         ),
         [name, key, block, inline, behavior, outer, offset] => {
@@ -614,6 +625,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             _ => appkit && exact_core_plan::appkit_command(name),
         });
         let session_id = self.view.scene.session();
+        let scope = match origin {
+            Some(slot) if !drained.is_empty() => row_scope(session.core(), slot),
+            _ => Vec::new(),
+        };
         // Whether the command before this one is a reveal that the host will carry out.
         #[cfg(any(not(exact_core_product), exact_reveal_results))]
         let mut reveals = false;
@@ -645,7 +660,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     // The arguments named no range. The host answers for a field that is not there.
                     if !selected {
                         let none = crate::TextRange::new([0; 2], RangeMode::None);
-                        pending.push(TextRange(String::new(), Box::new(none)));
+                        pending.push(TextRange(ElementName::default(), Box::new(none)));
                     }
                     if let Some(TextRange(_, range)) = pending.last_mut() {
                         range.ticket = ticket;
@@ -670,7 +685,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                         continue;
                     };
                     ShowPicker {
-                        id: id.to_owned(),
+                        id: ElementName::new(id, &scope),
                         opener: activation.opener,
                         file_only: !matches!(input, Some((_, exact_plan::EventKind::Press))),
                     }
@@ -734,7 +749,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     let (Some(text), Some(id)) = (text.as_str(), id.as_str()) else {
                         continue;
                     };
-                    Frame(id.to_owned(), FrameCommand::Post(text.into()))
+                    let id = ElementName::new(id, &scope);
+                    Frame(id, FrameCommand::Post(text.into()))
                 }
                 ("setScheme", [arg, ..]) => {
                     let Some(raw) = arg.as_str() else { continue };
@@ -785,14 +801,11 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     let command = if Self::HOST_REVEALS && name == "scrollIntoView" {
                         // Revealing a row can move its window without a scene edit.
                         self.view.forget_frames();
-                        reveal(session, args)
+                        reveal(session, args, &scope)
                     } else {
-                        element_command(name, args)
+                        element_command(name, args, &scope)
                     };
-                    let Some(mut command) = command else { continue };
-                    if let (Focus(field), Some(slot)) = (&mut command, origin) {
-                        field.scope = row_scope(session.core(), slot);
-                    }
+                    let Some(command) = command else { continue };
                     command
                 }
             };
@@ -942,7 +955,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             }) {
                 continue;
             }
-            let Some(CommandTarget { slot, .. }) = self.command_target(id, &[]) else {
+            let Some(CommandTarget { slot, .. }) = self.named(id) else {
                 continue;
             };
             #[cfg(all(exact_native, target_os = "ios"))]
@@ -1040,6 +1053,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
 
     // Keep the first mounted match that nothing covers: a screen or tab under the open one
     // stays mounted. A match is unique if no other one is as much in the open.
+    #[cfg_attr(not(exact_native), allow(dead_code))]
     pub(super) fn command_targets(&self) -> BTreeMap<String, CommandTarget> {
         self.targets_in_scope(&[])
     }
@@ -1050,6 +1064,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
 
     fn command_target(&self, id: &str, scope: &[String]) -> Option<CommandTarget> {
         self.targets(Some(id), scope).remove(id)
+    }
+
+    fn named(&self, name: &ElementName) -> Option<CommandTarget> {
+        self.command_target(&name.id, &name.scope)
     }
 
     fn targets(&self, only: Option<&str>, scope: &[String]) -> BTreeMap<String, CommandTarget> {
@@ -1210,15 +1228,13 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 continue;
             }
             let target = |id: &str| self.command_target(id, &[]);
-            let node = |id: &str| target(id).map(|t| t.node);
+            let node = |name: &ElementName| self.named(name).map(|t| t.node);
             let command = match cmd {
-                Focus(field) => self
-                    .command_target(&field.id, &field.scope)
-                    .map(|t| Focus(t.node)),
+                Focus(id) => node(&id).map(Focus),
                 #[cfg(all(exact_native, any(exact_android_frames, exact_document_commands)))]
                 Frame(id, command) => match &command {
                     #[cfg(exact_android_frames)]
-                    FrameCommand::Reply(..) => id.parse().ok().filter(|&n| {
+                    FrameCommand::Reply(..) => id.id.parse().ok().filter(|&n| {
                         let scene = self.view.scene.snapshot();
                         scene.row::<exact_scene::WebViewSource>(n).is_some()
                     }),
@@ -1266,7 +1282,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                         all(target_vendor = "apple", exact_core_dynamic)
                     ))]
                     if found.is_none() {
-                        eprintln!("showPicker({id:?}) found no eligible picker with that id.");
+                        eprintln!(
+                            "showPicker({:?}) found no eligible picker with that id.",
+                            id.id
+                        );
                     }
                     // A computed id can miss. Spend the activation only after projection.
                     let Some(id) = found else { continue };
@@ -1299,7 +1318,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 ReplaceText(id, edit) => node(&id).map(|n| ReplaceText(n, edit)),
                 Format(id, words) => node(&id).map(|n| Format(n, words)),
                 #[cfg(any(exact_page_scroll, not(exact_core_product)))]
-                ScrollBy(id, delta) if id.is_empty() => {
+                ScrollBy(id, delta) if id.id.is_empty() => {
                     let scene = self.view.scene.snapshot();
                     let mut pages = self.document_scrollers().into_iter();
                     let page = pages.rfind(|&n| !scene.inert(n));
@@ -1314,7 +1333,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 #[cfg(any(not(exact_core_product), exact_audio_reports, exact_media_seek))]
                 SeekMedia(id, second) => node(&id).map(|n| SeekMedia(n, second)),
                 #[cfg(exact_canvas_capture)]
-                CaptureCanvas(id, mut capture) => target(&id).and_then(|t| {
+                CaptureCanvas(id, mut capture) => self.named(&id).and_then(|t| {
                     capture.surface = self.canvas_surface(t.slot)?;
                     Some(CaptureCanvas(t.node, capture))
                 }),
@@ -1339,10 +1358,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 Reveal(destination, position) => {
                     let node = match destination {
                         RevealTarget::Element(id) => {
-                            let found = target(&id).map(|t| (t.node, t.slot));
+                            let found = self.named(&id).map(|t| (t.node, t.slot));
                             #[cfg(any(test, all(target_vendor = "apple", exact_core_dynamic)))]
                             if found.is_none_or(|t| self.view.scene.snapshot().inert(t.0)) {
-                                self.window.missed_reveal = Some(id);
+                                self.window.missed_reveal = Some(id.id);
                             }
                             found
                         }
@@ -1415,7 +1434,9 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 SetScheme(s) => Some(SetScheme(s)),
                 Blur => Some(Blur),
                 #[cfg(any(exact_modal_blur, not(exact_core_product)))]
-                BlurBeforeModal(id) => Some(node(&id).map_or(Blur, BlurBeforeModal)),
+                BlurBeforeModal(id) => {
+                    Some(target(&id).map(|t| t.node).map_or(Blur, BlurBeforeModal))
+                }
                 FocusWindow => Some(FocusWindow),
                 HideWindow => Some(HideWindow),
                 CloseWindow => Some(CloseWindow),

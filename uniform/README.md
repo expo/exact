@@ -40,12 +40,17 @@ app's program links it, by the feature `uniform` of `host/linux`. The host's sid
 `host/linux/src/desktop/uniform.rs`, which shows the tiles behind GTK's widgets, with the widget of a
 text and the desktop's fonts in files beside it.
 
+`windows/` is that part of a Windows app (D19). It draws tiles with `gpu/d3d11` and shows them through
+DirectComposition. The app's program links it, by the feature `uniform` of `host/windows`. The host's side
+is `host/windows/src/uniform.rs`, which paints the controls on a clear sheet over the tiles.
+
 `text/` holds the shaper that layout measures with, the rasterizer, and Inter 4.1 (SIL Open Font
 License), which stands behind Explain Sans and Extra. Those two and Exchequer Mono are in the
 repository's `fonts/`. The engine publishes glyph lines only when it is built with `--cfg
 exact_tier2_text`, and pictures with `--cfg exact_typography --cfg exact_canvas_images`, vectors with
-`--cfg exact_vectors`, and opacities and gradients with `--cfg exact_native`, so every build that uses
-this renderer sets all five.
+`--cfg exact_vectors`, so every build that uses this renderer sets those four. Opacities and gradients come
+with `--cfg exact_native`, which a host with controls of the platform's sets. The Windows host paints its
+own, and gives the opacities to the reader.
 
 ## Checks
 
@@ -68,7 +73,10 @@ export EXACT_VULKAN_MANIFEST_SHA256=$(cat uniform/checks/tests/vulkan.sha256)
 cargo test --manifest-path uniform/checks/Cargo.toml --test pixels -- --ignored
 ```
 
-To use a machine's own GPU, set `VK_DRIVER_FILES` to its driver's file after the first line.
+On Windows, with the C++ tools that `docs/site/pages/platforms/windows.md` names, it needs neither line and
+runs the same `cargo test`, on Direct3D 11.
+
+To use a Linux machine's own GPU, set `VK_DRIVER_FILES` to its driver's file after the first line.
 
 On an Android phone the tests run from its shell. With the two lines above, build them for it:
 

@@ -5,10 +5,11 @@
 use exact_core::{
     layout_seam::{Constraints, LayoutKind, Rect},
     style_ir::*,
-    CoreFault, CoreSession, CoreVerdict, RefusalCause, SlotId,
+    CoreFault, CoreSession, CoreVerdict, RefusalCause, SlotId, Turn,
 };
 use exact_core_layout::{
-    driver_block_without_inline, driver_flex_buttons_without_inline, driver_flex_without_inline,
+    driver_all_without_inline, driver_block_without_inline, driver_flex_buttons_without_inline,
+    driver_flex_without_inline,
 };
 
 fn rule(property: StylePropId, value: StyleValue) -> StyleRule {
@@ -416,6 +417,159 @@ fn the_own_display_of_a_text_does_not_change_its_size_in_a_flex_container() {
                     "{direction:?} {width:?} {shrink}"
                 );
             }
+        }
+    }
+}
+
+/// The boxes under a root 400 and then 300 wide, and the solver's steps for each width.
+#[cfg(debug_assertions)]
+fn at_two_widths(
+    mount: impl FnOnce(&mut Turn<'_>, SlotId) -> Result<Vec<SlotId>, CoreFault>,
+) -> [(Vec<Rect>, u64); 2] {
+    use exact_core_layout::templates::{install, Breadth, Track};
+    let columns = [(1, vec![Track::Size(Breadth::Fr(1.)); 4])];
+    let mut s = CoreSession::new(1);
+    s.set_layout_driver(Some(
+        install(driver_all_without_inline(), columns.into()).unwrap(),
+    ));
+    let space = |width| Constraints::new(width * 64, 640 * 64);
+    let (root, ids) = s
+        .turn(|t| {
+            let kind = LayoutKind::Container;
+            let root = t.layout_node("", None, kind, space(400), StyleSite::default())?;
+            Ok((root, mount(t, root)?))
+        })
+        .unwrap();
+    [400, 300].map(|width| {
+        if width != 400 {
+            s.resize_roots(&[root], space(width)).unwrap();
+        }
+        let work = s.layout_counters().solver_work;
+        let revision = s.take_revision().unwrap();
+        s.acknowledge(revision.epoch).unwrap();
+        let rect = |&id| s.layout_output(id).unwrap().rect;
+        (ids.iter().map(rect).collect(), work)
+    })
+}
+
+#[cfg(debug_assertions)]
+const WHOLE: StyleValue = StyleValue::Percent(10_000);
+/// As long as `100%`, but no solver compares it with that.
+#[cfg(debug_assertions)]
+const SUM: StyleValue = StyleValue::Calc(CalcExpr {
+    length: 0,
+    basis_points: 10_000,
+});
+
+/// Empty squares in equal columns give the rows their height without being laid out.
+#[cfg(debug_assertions)]
+#[test]
+fn square_tiles_of_a_session_take_the_grids_short_way() {
+    let board = |width| {
+        at_two_widths(|t, root| {
+            let grid = site(&[
+                rule(StylePropId::DISPLAY, StyleValue::Display(Display::Grid)),
+                rule(StylePropId::GRID_COLUMNS, StyleValue::GridTracks(1)),
+            ]);
+            let square = [
+                rule(StylePropId::WIDTH, width),
+                rule(
+                    StylePropId::ASPECT_RATIO,
+                    StyleValue::Ratio([1f32.to_bits(); 2]),
+                ),
+            ];
+            let mut mount = |parent, style| {
+                let space = Constraints::default();
+                t.layout_node("", Some(parent), LayoutKind::Container, space, style)
+            };
+            let grid = mount(root, grid)?;
+            (0..12).map(|_| mount(grid, site(&square))).collect()
+        })
+    };
+    for ((tiles, work), (boxes, long)) in board(WHOLE).into_iter().zip(board(SUM)) {
+        assert_eq!(tiles, boxes);
+        assert!(work * 4 < long, "{work} {long}");
+    }
+}
+
+/// The only item of a column, at `height: 100%`, is as tall as the content that gives the column
+/// its height. So the column is laid out once.
+#[cfg(debug_assertions)]
+#[test]
+fn a_full_height_item_of_a_session_leaves_its_column_as_it_is() {
+    let cards = |height| {
+        at_two_widths(|t, root| {
+            let flex = |direction, rest: &[StyleRule]| {
+                let own = [
+                    rule(StylePropId::DISPLAY, StyleValue::Display(Display::Flex)),
+                    rule(
+                        StylePropId::FLEX_DIRECTION,
+                        StyleValue::FlexDirection(direction),
+                    ),
+                ];
+                site(&[&own, rest].concat())
+            };
+            let mut mount = |text, parent, style| {
+                let kind = match text {
+                    "" => LayoutKind::Container,
+                    _ => LayoutKind::Text,
+                };
+                t.layout_node(text, Some(parent), kind, Constraints::default(), style)
+            };
+            let row = mount("", root, flex(FlexDirection::Row, &[]))?;
+            let mut ids = vec![];
+            for _ in 0..4 {
+                let width = rule(StylePropId::WIDTH, StyleValue::Length(70 * 64));
+                let column = mount("", row, flex(FlexDirection::Column, &[width]))?;
+                let full = rule(StylePropId::HEIGHT, height);
+                let card = mount("", column, flex(FlexDirection::Column, &[full]))?;
+                ids.extend([column, card, mount("Words in a card", card, site(&[]))?]);
+            }
+            Ok(ids)
+        })
+    };
+    let [whole, sum] = [WHOLE, SUM].map(|height| cards(height).into_iter().next().unwrap());
+    assert_eq!(whole.0, sum.0);
+    assert!(whole.1 * 4 < sum.1 * 3, "{} {}", whole.1, sum.1);
+}
+
+/// A percentage that becomes or leaves `0%` or `100%` is a change, in either axis.
+#[test]
+fn a_change_from_or_to_a_whole_percentage_moves_the_box() {
+    let mut s = CoreSession::new(1);
+    s.set_layout_factory(Some(driver_flex_without_inline));
+    let style = |percent: i32| {
+        let share = StyleValue::Percent(percent * 100);
+        site(&[
+            rule(StylePropId::WIDTH, share),
+            rule(StylePropId::HEIGHT, share),
+        ])
+    };
+    let boxes = s
+        .turn(|t| {
+            let kind = LayoutKind::Container;
+            let root = t.layout_node(
+                "",
+                None,
+                kind,
+                Constraints::new(300 * 64, 640 * 64),
+                site(&[rule(StylePropId::HEIGHT, StyleValue::Length(200 * 64))]),
+            )?;
+            let none = Constraints::default();
+            let outer = t.layout_node("", Some(root), kind, none, style(99))?;
+            Ok([
+                outer,
+                t.layout_node("", Some(outer), kind, none, style(100))?,
+            ])
+        })
+        .unwrap();
+    for percent in [100, 99, 100, 1, 0, 1, 0, 100, 0] {
+        s.turn(|t| t.set_layout_style(boxes[0], style(percent)))
+            .unwrap();
+        for id in boxes {
+            let rect = s.reader().get(id).unwrap().layout.unwrap().rect;
+            let of = |size: i32| size * 64 * percent / 100;
+            assert_eq!([rect.width, rect.height], [of(300), of(200)], "{percent}%");
         }
     }
 }

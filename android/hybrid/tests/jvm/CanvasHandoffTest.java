@@ -821,7 +821,7 @@ final class CanvasHandoffTest extends CanvasDragTest {
             if (!lifted) owner(ACTION_UP, 260);
             scrollFrame(false);
         }
-        expect(list.getScrollY() == -shift && scene.getPlacements$main().shownScrollY(scene, list) == 0,
+        expect(list.getScrollY() == -shift && scene.getPlacements$main().shown(scene, list, list.getScrollY()) == 0,
                 "wrong start after " + shift);
     }
 

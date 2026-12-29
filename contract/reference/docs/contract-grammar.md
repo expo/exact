@@ -164,8 +164,8 @@ three.
 In the `when` of a `task` or a `resource`, `visitVisible()` returns whether the
 page of its component is on screen. It is false while another page covers it, its
 split pane is hidden or another tab is selected. A sheet does not cover the page.
-The component must be one that an `outlet` shows, or one used on such a page. The
-web and tvOS refuse it, and Android refuses it in an app with a `split` route.
+The component must be one that an `outlet` shows, or one used on such a page.
+tvOS refuses it, and Android refuses it in an app with a `split` route.
 
 For a 500-scalar limit, write `Array.from(text).length <= 500`. It counts
 Unicode scalars without normalizing the string or building a list. `𠮷` counts
@@ -516,8 +516,8 @@ Exact 3 runtimes do not yet execute all of them:
 
 - **Native core evaluator (`engine/core-eval/` and `engine/core-plan/`):**
   `querySelectorAll` and `sharedFiles` are not yet wired into the core evaluator.
-  `elementFromPoint` and `elementsFromPoint` answer on Android and Linux. `rangeFrame` answers on iOS, macOS and Linux, and `scrollMetrics` on iOS, macOS, Android and Linux.
-  `frame`, `measure` and `langOf` answer on the web, iOS, macOS, Android, Linux and
+  `elementFromPoint` and `elementsFromPoint` answer on Android and Linux. `rangeFrame` answers on iOS, macOS and Linux.
+  `frame`, `measure`, `scrollMetrics` and `langOf` answer on the web, iOS, macOS, Android, Linux and
   Windows. There, `langOf` reads the nearest
   [`lang`](../../../docs/site/pages/contract-grammar.md#the-language-of-a-text).
   `contract build --target tvos` refuses `lang`. Omit it in a
@@ -729,7 +729,7 @@ list. If the list still lacks focus when `j` arrives, the key step fails.
 | Form | Rule | Example |
 | --- | --- | --- |
 | `tap "<id>" [contextmenu] [expect refusal]` | Presses the control, or opens its context menu. In a hostless test, a press on a control without a `press` handler toggles a checkbox or switch that has `bind`, `input` or `change`, or selects a radio that has `input` or `change`. With no such `testId`, a press takes the one control with that accessible name. A disabled control, one with `aria-disabled` on it or around it, or a refused action fails the step, or passes it with `expect refusal`. | `tap "save" expect refusal` |
-| `tap "<id>" drag DX DY [from X Y] [press MS] [over MS] [hold MS]` | One finger's drag, from the node's middle or a point from its top left, for a node with its own `pointerdown`, `pointermove` or `pointerup` action. The elements around the node hear the touch too, until a handler calls `stopPropagation()`. Without such an action, a `scroll`, a `list` or a box that scrolls by its `overflow` scrolls by a drag that names no point and no time, if a finger in its middle would scroll it and do nothing else. Each axis moves by its part of the drag and stops at its end, and an axis that does not scroll stays in place. The box would not scroll if its overflow on the axis of the drag is `hidden`, `clip` or `visible`, if another element covers the box or takes the drag inside it, or if the box or an element under the finger has a drag, pan or pointer action, `refresh`, `scrollsnapchange`, `scroll-snap-type`, `touch-action` or `keyboardDismissMode`. The clock moves by `press` and `over` before the move and by `hold` before the release. Any other drag makes the test `unknown`. | `tap "talk" drag 0 -80 press 1500 hold 100` |
+| `tap "<id>" drag DX DY [from X Y] [press MS] [over MS] [hold MS] [release X Y]` | One finger's drag, from the node's middle or a point from its top left, for a node with its own `pointerdown`, `pointermove` or `pointerup` action. The elements around the node hear the touch too, until a handler calls `stopPropagation()`. Without such an action, a `scroll`, a `list` or a box that scrolls by its `overflow` scrolls by a drag that names no point and no time, if a finger in its middle would scroll it and do nothing else. Each axis moves by its part of the drag and stops at its end, and an axis that does not scroll stays in place. The box would not scroll if its overflow on the axis of the drag is `hidden`, `clip` or `visible`, if another element covers the box or takes the drag inside it, or if the box or an element under the finger has a drag, pan or pointer action, `refresh`, `scrollsnapchange`, `scroll-snap-type`, `touch-action` or `keyboardDismissMode`. With `release X Y`, the finger lifts at that offset from the node’s top left without another move. Otherwise it lifts where the move ended. The clock moves by `press` and `over` before the move and by `hold` before the release. Any other drag makes the test `unknown`. | `tap "talk" drag 0 -80 press 1500 hold 100` |
 | `tap "<id>" action "<name>" [expect refusal]` | Runs an action that the element offers to a screen reader, by the name that it speaks. These are the buttons of `aria-actions` and, in a hostless test, the buttons of the swipe row around the element. The focus stays where it was, and nothing has to be in view. A name that the element does not offer fails the step, also with `expect refusal`, and the message lists the names that it does. The action of a disabled button or one that the app refuses fails the step, or passes it with `expect refusal`. | `tap "qty" action "Reset quantity"` |
 | `tap "@browser" dismissed` | Answers the one `openBrowser` call that is waiting with the action `"dismissed"`. In a test with this step, such a call waits if the source takes one string and returns `type BrowserResult = { action: string }`. | `tap "@browser" dismissed` |
 | `scroll "<id>"` | Scrolls the views around the node until it shows, without pressing it. A missing or hidden node fails the step. | `scroll "older"` |

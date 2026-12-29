@@ -321,6 +321,39 @@ fn source_apps_share_the_dynamic_template_only_when_writable() {
 }
 
 #[test]
+fn a_local_collection_skips_the_file_share_reader() {
+    use crate::build::{compile_presented_app, MacosAppConfig};
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(
+        dir.path().join("app.contract"),
+        r#"type Page = { canShareFiles: bool }
+type Word = { id: string }
+collection words: Word key id origin:
+  order (id)
+component App:
+  resource page = exactPage() as shape Page
+  action export:
+    if page.canShareFiles:
+      share(files=["app:/data/words.csv"])
+    else:
+      share(text="Words")
+  view:
+    column:
+      button "Share" press=export
+      list virtualized=true height=384 estimated-item-height=48:
+        for word in words:
+          row height=48:
+            text word.id
+"#,
+    )
+    .unwrap();
+    let app = compile_presented_app(dir.path(), None, true).unwrap();
+    let selected = app.select(&mut MacosAppConfig::defaults_for("Words"), true);
+    assert!(selected.origin && selected.account.is_none() && selected.share);
+    assert!(!selected.archive_plan.share_files);
+}
+
+#[test]
 fn compiled_plan_and_app_bindings_decide_reuse() {
     use crate::build::{compatibility::requirements, compile_presented_app, MacosAppConfig};
     let temp = tempfile::tempdir().unwrap();
@@ -575,37 +608,55 @@ fn mac_widgets_require_a_dedicated_development_app() {
 
 #[test]
 fn widget_plan_requires_a_separate_profile_for_a_provisioned_group() {
+    use exact_toolchain_api::DistributionProfile::{AppStore, Direct};
     let tmp = widget_app();
     let file = tmp.path().join("app.json");
     let mut manifest: serde_json::Value =
         serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
-    let options = crate::MacosBuildOptions {
+    manifest["categories"] = serde_json::json!(["productivity"]);
+    let mut options = crate::MacosBuildOptions {
         release: true,
         signing_identity: Some("A".repeat(64)),
         provisioning_profile: Some("Mac.provisionprofile".into()),
         ..Default::default()
     };
-    for group in ["ABC1234567.notes", "group.org.example.notes"] {
-        manifest["host"]["macos"]["appGroups"] = serde_json::json!([group]);
+    for group in [
+        None,
+        Some("ABC1234567.notes"),
+        Some("group.org.example.notes"),
+    ] {
+        if let Some(id) = group {
+            manifest["host"]["macos"]["appGroups"] = serde_json::json!([id]);
+        }
         fs::write(&file, manifest.to_string()).unwrap();
-        let mut blockers = Vec::new();
-        crate::build::record_signing_plan(
-            &mut serde_json::json!({}),
-            tmp.path(),
-            &options,
-            false,
-            &mut blockers,
-        )
-        .unwrap();
-        if group.starts_with("group.") {
+        let mut plan = |profile| {
+            options.profile = Some(profile);
+            let mut blockers = Vec::new();
+            crate::build::record_signing_plan(
+                &mut serde_json::json!({}),
+                tmp.path(),
+                &options,
+                false,
+                &mut blockers,
+            )
+            .unwrap();
+            blockers.join(" ")
+        };
+        let store = plan(AppStore);
+        assert!(
+            store.contains("host.macos.widgetBundle")
+                && store.contains("profile")
+                && !store.contains("--unsigned"),
+            "{store}"
+        );
+        let direct = plan(Direct);
+        if let Some(id) = group.filter(|id| id.starts_with("group.")) {
             assert!(
-                blockers
-                    .iter()
-                    .any(|b| b.contains("host.macos.widgetBundle") && b.contains(group)),
-                "{blockers:?}"
+                direct.contains("host.macos.widgetBundle") && direct.contains(id),
+                "{direct}"
             );
         } else {
-            assert!(blockers.is_empty(), "{blockers:?}");
+            assert!(direct.is_empty(), "{direct}");
         }
     }
 }
@@ -648,6 +699,16 @@ fn release_widget_bundle() {
     let path = "Contents/PlugIns/ExactWidgets.appex";
     let widget = app.bundle.join(path);
     assert!(widget.join("Contents/Resources/Assets.car").is_file());
+    let listing = Command::new("unzip")
+        .arg("-Z1")
+        .arg(app.dsym_archive.as_ref().unwrap())
+        .output()
+        .unwrap();
+    assert!(listing.status.success());
+    assert!(String::from_utf8(listing.stdout)
+        .unwrap()
+        .lines()
+        .any(|path| path == "ExactWidgets.dSYM/Contents/Resources/DWARF/ExactWidgets"));
     let image = crate::package::package_dmg(&app, &out, Some("-")).unwrap();
     let mount = tmp.path().join("mounted");
     assert!(Command::new("hdiutil")
@@ -819,4 +880,290 @@ fn mac_profile_pins_the_widget_helper_and_app_to_one_certificate() {
             app
         ]
     );
+}
+
+#[test]
+fn contract_widget_selects_a_dedicated_mac_session_and_shared_group() {
+    use crate::build::{compatibility::requirements, compile_presented_app, record_signing_plan};
+    use crate::{MacosAppConfig, MacosBuildOptions};
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    let file = dir.join("app.json");
+    let mut manifest = serde_json::json!({
+        "app":{"name":"Shelf","id":"org.example.shelf"},
+        "widgets":[{"kind":"reading","families":["systemSmall","accessoryRectangular"],
+          "component":"Reading", "props":"Props", "refresh":"values","preview":{"title":"empty"}}]
+    });
+    fs::write(&file, manifest.to_string()).unwrap();
+    fs::write(
+        dir.join("app.contract"),
+        r#"type Props = { title: string }
+type Entry = { date: number, props: Props }
+component App:
+  state label = "First"
+  derive values = [Entry(date=1, props=Props(title=label))]
+  view:
+    text label
+component Reading:
+  props:
+    title: string
+  view:
+    text title
+"#,
+    )
+    .unwrap();
+    let app = compile_presented_app(dir, None, false).unwrap();
+    let mut config = MacosAppConfig::load(dir).unwrap();
+    let (shared, report) = requirements(&app, &config, dir, false);
+    assert!(
+        !shared
+            && report["missing"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|v| v == "widgets"),
+        "{report}"
+    );
+    let selection = app.select(&mut config, true);
+    assert!(config.url_schemes.iter().any(|s| s == "exact3"));
+    assert!(selection.archive_plan.uikit.widget_values);
+    assert!(!selection.worker_engine && !selection.no_std);
+    let options = MacosBuildOptions {
+        unsigned: true,
+        release: true,
+        ..Default::default()
+    };
+    let mut plan = serde_json::json!({});
+    let mut blockers = Vec::new();
+    record_signing_plan(&mut plan, dir, &options, false, &mut blockers).unwrap();
+    assert!(blockers.is_empty(), "{blockers:?}");
+    assert!(plan["entitlements"]
+        .as_str()
+        .unwrap()
+        .contains("group.org.example.shelf.widgets"));
+    let error = record_signing_plan(&mut plan, dir, &options, true, &mut blockers).unwrap_err();
+    assert!(error.to_string().contains("dedicated build"), "{error}");
+
+    #[cfg(target_os = "macos")]
+    {
+        let dev = crate::build::build_dev_selection(dir, &dir.join("dev"), None, None, None)
+            .err()
+            .unwrap();
+        let release = MacosBuildOptions {
+            release: true,
+            ..Default::default()
+        };
+        record_signing_plan(&mut plan, dir, &release, false, &mut blockers).unwrap();
+        assert_eq!(blockers, [dev.to_string()]);
+        assert!(dev.to_string().contains("shared App Group"));
+        blockers.clear();
+    }
+    manifest["host"] = serde_json::json!({"macos":{"appGroups":["ABC1234567.shared"]}});
+    fs::write(&file, manifest.to_string()).unwrap();
+    let signed = MacosBuildOptions {
+        unsigned: false,
+        signing_identity: Some("identity".into()),
+        ..options
+    };
+    record_signing_plan(&mut plan, dir, &signed, false, &mut blockers).unwrap();
+    assert!(blockers.is_empty(), "{blockers:?}");
+    let xml = plan["entitlements"].as_str().unwrap();
+    assert!(
+        xml.contains("ABC1234567.org.example.shelf.widgets") && xml.contains("ABC1234567.shared")
+    );
+    let profile = MacosBuildOptions {
+        signing_identity: Some("A".repeat(64)),
+        provisioning_profile: Some("Mac.provisionprofile".into()),
+        ..signed.clone()
+    };
+    record_signing_plan(&mut plan, dir, &profile, false, &mut blockers).unwrap();
+    assert!(blockers.is_empty(), "{blockers:?}");
+    manifest["host"]["macos"]["appGroups"] =
+        serde_json::json!(["ABC1234567.shared", "group.org.example.shared"]);
+    fs::write(&file, manifest.to_string()).unwrap();
+    record_signing_plan(&mut plan, dir, &profile, false, &mut blockers).unwrap();
+    assert!(
+        blockers.iter().any(|b| b.contains("two profiles")),
+        "{blockers:?}"
+    );
+    manifest["host"]["macos"]["widgetBundle"] = "Widgets".into();
+    fs::write(&file, manifest.to_string()).unwrap();
+    let error = record_signing_plan(&mut plan, dir, &signed, false, &mut blockers).unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("Choose widgets or host.macos.widgetBundle"),
+        "{error}"
+    );
+}
+
+#[test]
+fn a_standalone_widget_only_needs_a_second_profile_for_its_own_grants() {
+    use crate::{build::record_signing_plan, MacosBuildOptions};
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    let mut app = serde_json::json!({
+        "app":{"name":"Shelf", "id":"org.example.shelf"},
+        "host":{"macos":{"appGroups":["group.org.example.unrelated"]}},
+        "widgets":[{"kind":"reading","families":["systemSmall"],"component":"Book",
+          "props":"Props","refresh":"reading","preview":{"title":"Book"}}]
+    });
+    fs::write(
+        dir.join("app.contract"),
+        r#"type Props = { title: string }
+component App
+  view
+    text "Shelf"
+component Book
+  props
+    title: string
+  view
+    text title
+"#,
+    )
+    .unwrap();
+    let plan = |app: &serde_json::Value, options: &MacosBuildOptions| {
+        fs::write(dir.join("app.json"), app.to_string()).unwrap();
+        let mut plan = serde_json::json!({});
+        let mut blockers = Vec::new();
+        record_signing_plan(&mut plan, dir, options, false, &mut blockers).unwrap();
+        (plan["entitlements"].as_str().unwrap().to_owned(), blockers)
+    };
+    let profile = MacosBuildOptions {
+        release: true,
+        signing_identity: Some("A".repeat(64)),
+        provisioning_profile: Some("Mac.provisionprofile".into()),
+        ..Default::default()
+    };
+    fs::write(
+        dir.join("app.ts"),
+        "export function reading(now: number) { return [{date: now, props: {title:'Book'}}] }",
+    )
+    .unwrap();
+    let (xml, blockers) = plan(&app, &profile);
+    assert!(blockers.is_empty(), "{blockers:?}");
+    assert!(xml.contains("group.org.example.unrelated"));
+    assert!(!xml.contains("keychain-access-groups") && !xml.contains("org.example.shelf.widgets"));
+
+    app.as_object_mut().unwrap().remove("host");
+    app["widgets"][0]["requiresSecrets"] = true.into();
+    fs::write(dir.join("app.ts"), r#"import { read } from "exact:secrets"
+import { fetch } from "exact:http"
+export const grants = `secret.keep token
+net.fetch https://api.example.test`
+export async function reading(now: number) {
+  const token = await read("token")
+  if (!token) return []
+  const reply = fetch("https://api.example.test/book", {headers: {Authorization: "Bearer " + token}})
+  return [{date: now, props: {title: String(reply.status)}}]
+}"#).unwrap();
+    #[cfg(target_os = "macos")]
+    {
+        let (_, release) = plan(
+            &app,
+            &MacosBuildOptions {
+                release: true,
+                ..Default::default()
+            },
+        );
+        let dev = crate::build::build_dev_selection(dir, &dir.join("dev"), None, None, None)
+            .err()
+            .unwrap();
+        assert_eq!(release, [dev.to_string()]);
+    }
+    let (_, blockers) = plan(&app, &profile);
+    assert!(
+        blockers.iter().any(|b| b.contains("two profiles")),
+        "{blockers:?}"
+    );
+    let (xml, blockers) = plan(
+        &app,
+        &MacosBuildOptions {
+            release: true,
+            unsigned: true,
+            ..Default::default()
+        },
+    );
+    assert!(blockers.is_empty(), "{blockers:?}");
+    assert!(
+        xml.contains("keychain-access-groups")
+            && xml.contains("$(AppIdentifierPrefix)org.example.shelf")
+    );
+    assert!(!xml.contains("application-groups") && !xml.contains("network.client"));
+}
+
+#[test]
+fn standalone_widget_shares_native_sources_and_public_settings() {
+    let mut failures = Vec::new();
+    for provider in ["store.rs", "app.rs", "api"] {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        let mut manifest = serde_json::json!({
+            "app":{"name":"Shelf","id":"org.example.shelf"},
+            "widgets":[{"kind":"reading","families":["systemSmall"],"component":"Book",
+                "props":"Props","refresh":"reading","preview":{"title":"Book"}}]
+        });
+        let mut source = String::new();
+        let mut call = "currentBook() as shape Props else empty()";
+        let mut title = "'Book'";
+        match provider {
+            "store.rs" => {
+                manifest["host"] =
+                    serde_json::json!({"macos":{"store":true,"storeSources":["currentBook"]}});
+                fs::write(dir.join(provider), "").unwrap();
+            }
+            "app.rs" => fs::write(
+                dir.join(provider),
+                "exact_app::export!(Shelf: currentBook);",
+            )
+            .unwrap(),
+            _ => {
+                manifest["env"] = serde_json::json!(["SHELF_API_BASE", "SHELF_TITLE"]);
+                fs::write(
+                    dir.join(".env"),
+                    "SHELF_API_BASE=https://books.example\nSHELF_TITLE=Books",
+                )
+                .unwrap();
+                source.push_str(
+                    r#"app App uses [http("https://books.example")]
+api shelf:
+  url "{env:SHELF_API_BASE}"
+  source title() -> string:
+    get "/title"
+"#,
+                );
+                call = "shelf.title()";
+                title =
+                    "(import.meta.env.SHELF_TITLE ?? '') + (import.meta.env.SHELF_API_BASE ?? '')";
+            }
+        }
+        source.push_str(&format!(
+            r#"type Props = {{ title: string }}
+component App:
+  resource book = {call}
+  view:
+    text "Shelf"
+component Book:
+  props:
+    title: string
+  view:
+    text title
+"#
+        ));
+        fs::write(dir.join("app.contract"), source).unwrap();
+        fs::write(dir.join("app.json"), manifest.to_string()).unwrap();
+        fs::write(dir.join("app.ts"), format!("export function reading(now: number) {{ return [{{date: now, props: {{title: {title}}}}}] }}")).unwrap();
+        let (plan, map, _, _) = crate::build::compile_mapped_app(None, dir, None).unwrap();
+        if let Err(errors) = crate::admit::check_macos_plan(&plan, dir, Some(&map), false, true) {
+            failures.push(format!("{provider}: {}", errors[0].message));
+        }
+        if provider == "store.rs" {
+            let config = crate::MacosAppConfig::load(dir).unwrap();
+            let selected = crate::select::select_for_plan(&plan, &config, true);
+            if selected.archive_plan.ibex_carrier {
+                failures.push("Only the widget should load bytecode".into());
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{failures:#?}");
 }

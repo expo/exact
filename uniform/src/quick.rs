@@ -40,14 +40,32 @@ impl Hasher for Quick {
         }
     }
 
+    #[inline]
+    fn write_isize(&mut self, part: isize) {
+        self.add(part as u64);
+    }
+
+    #[inline]
+    fn write_u8(&mut self, part: u8) {
+        self.add(u64::from(part));
+    }
+
+    #[inline]
+    fn write_u16(&mut self, part: u16) {
+        self.add(u64::from(part));
+    }
+
+    #[inline]
     fn write_u32(&mut self, part: u32) {
         self.add(u64::from(part));
     }
 
+    #[inline]
     fn write_u64(&mut self, part: u64) {
         self.add(part);
     }
 
+    #[inline]
     fn write_usize(&mut self, part: usize) {
         self.add(part as u64);
     }

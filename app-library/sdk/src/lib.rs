@@ -8,10 +8,57 @@ mod table;
 mod value;
 
 pub use exact_library_abi as abi;
-pub use runtime::{library, thread, Function};
+#[cfg(not(target_arch = "wasm32"))]
+pub use runtime::thread;
+#[cfg(target_arch = "wasm32")]
+pub use runtime::wasm;
+pub use runtime::{library, Function};
 use std::{future::Future, pin::Pin, rc::Rc};
 pub use table::{Kept, Table};
 pub use value::Value;
+
+/// Exports the WebAssembly entry points for `$app`, with `$library` returning its table.
+#[doc(hidden)]
+#[macro_export]
+macro_rules! export_wasm {
+    ($app:ty, $library:expr) => {
+        #[no_mangle]
+        pub extern "C" fn exact_library() -> *const $crate::abi::Library {
+            $library()
+        }
+
+        #[no_mangle]
+        pub extern "C" fn exact_reserve(length: usize) -> *mut u8 {
+            $crate::wasm::reserve(length)
+        }
+
+        #[no_mangle]
+        pub unsafe extern "C" fn exact_open(
+            host: *const $crate::abi::Host,
+        ) -> *mut ::core::ffi::c_void {
+            unsafe { $crate::wasm::open::<$app>(host) }
+        }
+
+        #[no_mangle]
+        pub unsafe extern "C" fn exact_turn(
+            app: *mut ::core::ffi::c_void,
+            events: *const $crate::abi::Batch,
+            work: *mut $crate::abi::Batch,
+        ) -> i32 {
+            unsafe { $crate::wasm::turn::<$app>(app, events, work) }
+        }
+
+        #[no_mangle]
+        pub unsafe extern "C" fn exact_release(app: *mut ::core::ffi::c_void) {
+            unsafe { $crate::wasm::release::<$app>(app) }
+        }
+
+        #[no_mangle]
+        pub unsafe extern "C" fn exact_close(app: *mut ::core::ffi::c_void) {
+            unsafe { $crate::wasm::close::<$app>(app) }
+        }
+    };
+}
 
 pub type Answering = Pin<Box<dyn Future<Output = Result<Value, Error>>>>;
 
@@ -48,13 +95,21 @@ pub fn reopen() {
 #[macro_export]
 macro_rules! export {
     ($app:ty: $($source:ident),+ $(,)?) => {
+        fn exact_app_library() -> *const $crate::abi::Library {
+            static LIBRARY: std::sync::OnceLock<$crate::abi::Library> = std::sync::OnceLock::new();
+            LIBRARY.get_or_init(|| $crate::library::<$app>($crate::exports(&[$(stringify!($source)),+]), &[]))
+        }
+
+        #[cfg(not(target_arch = "wasm32"))]
         #[no_mangle]
         pub extern "C" fn exact_library_app(
             _: *const $crate::abi::Platform,
         ) -> *const $crate::abi::Library {
-            static LIBRARY: std::sync::OnceLock<$crate::abi::Library> = std::sync::OnceLock::new();
-            LIBRARY.get_or_init(|| $crate::library::<$app>($crate::exports(&[$(stringify!($source)),+]), &[]))
+            exact_app_library()
         }
+
+        #[cfg(target_arch = "wasm32")]
+        $crate::export_wasm!($app, exact_app_library);
     };
 }
 

@@ -199,7 +199,7 @@ fn seeded_library_resources_link_as_in_a_gradle_build() {
     fs::rename(libraries.join("widgets.aar"), libraries.join("form.aar")).unwrap();
     let library = |owner, namespace, attributes: &str| {
         let values = format!(
-            r#"<resources><declare-styleable name="Search">{attributes}</declare-styleable></resources>"#
+            r#"<resources><string name="search">Search</string><declare-styleable name="Search">{attributes}</declare-styleable></resources>"#
         );
         aar(
             &root,

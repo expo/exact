@@ -5,7 +5,7 @@ use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::Cursor;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 #[derive(Default)]
@@ -67,6 +67,12 @@ impl Resources {
             }
         }
         join_styleables(&resources.join("values"))?;
+        for kind in fs::read_dir(&resources).into_iter().flatten() {
+            let kind = kind.map_err(io)?;
+            if kind.file_name().to_string_lossy().starts_with("values") {
+                drop_repeats(&kind.path())?;
+            }
+        }
         let archive = dir.join("resources.zip");
         fs::create_dir_all(&tmp).map_err(io)?;
         let xml = tmp.join("AndroidManifest.xml");
@@ -148,20 +154,74 @@ impl Resources {
     }
 }
 
-/// aapt2 accepts one declaration of each styleable, and libraries can share a name, such as
-/// `SearchView` in AppCompat and Material Components. As in a Gradle build, the app gets one
-/// styleable with the attributes of all. An attribute's format stays in its library's file, where
-/// aapt2 compares it with the others.
-fn join_styleables(values: &Path) -> Result<()> {
+/// aapt2 refuses a second declaration of a value, even an equal one, such as `autofill` in two
+/// libraries of Compose. As in a Gradle build, the app gets one. A `msgid` numbers a text for its
+/// translators and is no part of the value. aapt2 still refuses a library that repeats its own.
+fn drop_repeats(values: &Path) -> Result<()> {
+    let (mut earlier, mut own) = (BTreeSet::new(), BTreeSet::new());
+    let mut library = String::new();
+    for (file, text) in xml_files(values)? {
+        // The files of a library have one prefix, such as `aar_3_`, and follow each other.
+        let name = file.file_name().unwrap_or_default().to_string_lossy();
+        let prefix: String = name.split_inclusive('_').take(2).collect();
+        if prefix != library {
+            earlier.append(&mut own);
+            library = prefix;
+        }
+        let Ok(document) = roxmltree::Document::parse(&text) else {
+            continue;
+        };
+        let mut repeats = Vec::new();
+        for item in document
+            .root_element()
+            .children()
+            .filter(|i| i.is_element())
+        {
+            let mut attributes = (item.attributes())
+                .filter(|a| a.name() != "msgid")
+                .map(|a| (a.name().to_string(), a.value().to_string()))
+                .collect::<Vec<_>>();
+            attributes.sort();
+            let content = (item.first_child().zip(item.last_child()))
+                .map(|(first, last)| text[first.range().start..last.range().end].to_string());
+            let value = (item.tag_name().name().to_string(), attributes, content);
+            let repeated = earlier.contains(&value);
+            if own.insert(value) && repeated {
+                repeats.push(item.range());
+            }
+        }
+        if repeats.is_empty() {
+            continue;
+        }
+        let mut kept = text.clone();
+        for range in repeats.into_iter().rev() {
+            kept.replace_range(range, "");
+        }
+        fs::write(file, kept).map_err(io)?;
+    }
+    Ok(())
+}
+
+/// The files of a folder in the order of their names, without those that are not text. aapt2 names
+/// what is wrong with a file that this cannot read.
+fn xml_files(folder: &Path) -> Result<Vec<(PathBuf, String)>> {
     let mut files = Vec::new();
-    for file in fs::read_dir(values).into_iter().flatten() {
+    for file in fs::read_dir(folder).into_iter().flatten() {
         let file = file.map_err(io)?.path();
-        // aapt2 names what is wrong with a file that this cannot read.
         if let Ok(text) = fs::read_to_string(&file) {
             files.push((file, text));
         }
     }
     files.sort();
+    Ok(files)
+}
+
+/// aapt2 accepts one declaration of each styleable, and libraries can share a name, such as
+/// `SearchView` in AppCompat and Material Components. As in a Gradle build, the app gets one
+/// styleable with the attributes of all. An attribute's format stays in its library's file, where
+/// aapt2 compares it with the others.
+fn join_styleables(values: &Path) -> Result<()> {
+    let files = xml_files(values)?;
     let documents = files
         .iter()
         .map(|(_, text)| roxmltree::Document::parse(text));

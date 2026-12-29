@@ -578,9 +578,9 @@ impl CoreSession {
         let row = self.layout.row(id).ok()?;
         Some((row.rect, row.parent.filter(|_| !row.kind.is_top_layer())))
     }
-    /// Whether a host scrolls this node. A clipped box has scroll bounds too, but nothing moves it.
+    /// Whether a host scrolls this node.
     pub fn is_scroller(&self, id: SlotId) -> bool {
-        matches!(self.layout.row(id), Ok(row) if row.kind == LayoutKind::Scroll)
+        matches!(self.layout.row(id), Ok(row) if row.kind.is_scroll())
     }
     /// The border paint and scroll bounds settled beside a node's layout record, where it
     /// has either.
@@ -625,7 +625,8 @@ impl CoreSession {
     /// layout so subsequent scene publication sees the updated glyph lines even at
     /// an unchanged viewport (`LLP 1236.000` D4).
     pub fn set_layout_env_revision(&mut self, rev: u64) {
-        if self.layout_links.driver.is_some() {
+        if let Some(driver) = self.layout_links.driver.as_deref_mut() {
+            driver.expect_env_revision(rev);
             let _ = self.turn(|turn| {
                 let session = &mut *turn.session;
                 if let Some(driver) = session.layout_links.driver.as_deref_mut() {
@@ -754,7 +755,7 @@ impl CoreSession {
         };
         // An option stands in the select or in one of its groups.
         let holder = |row: &LayoutRow| row.parent.and_then(|p| self.layout.rows.get(p));
-        let select = |row: &LayoutRow| row.kind == LayoutKind::Select;
+        let select = |row: &LayoutRow| row.kind.is_select();
         if !holder(row).is_some_and(|p| select(p) || holder(p).is_some_and(select)) {
             return Ok(());
         }

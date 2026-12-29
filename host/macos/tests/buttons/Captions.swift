@@ -11,6 +11,13 @@ extension ExactMacAppDelegate {
           let button = host.views[id(name)]!
           let face = button.subviews.compactMap { $0 as? MacButtonFace }.first!
           let cell = face.cell
+          if name == "ltr-start" {
+            let medium = host.views[id("ltr-center")]!.subviews.compactMap { $0 as? MacButtonFace }
+              .first!.cell.image!.size.width
+            let width = cell.image!.size.width
+            precondition(
+              stacked ? width > medium : width < medium, "symbol width \(width) vs \(medium)")
+          }
           let image = cell.imageRect(forBounds: face.bounds)
           let title = cell.titleRect(forBounds: face.bounds)
           let caption = title.union(image)

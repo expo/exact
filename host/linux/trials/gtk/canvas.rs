@@ -844,6 +844,9 @@ impl<P: Into<Motion> + 'static> Session<P> {
             return Ok(());
         };
         self.scene.apply(&frame.scene)?;
+        let nodes = &self.display.nodes;
+        self.typed
+            .retain(|node, _| nodes.get(node).is_some_and(|m| m.value.is_none()));
         if let Some(media) = self.media.as_deref_mut() {
             media.read(&self.engine)?;
         }
@@ -1109,12 +1112,21 @@ impl<P: Into<Motion> + 'static> Backend for Session<P> {
                 });
             }
             Action::Edit(t, _, text) => {
+                self.fields.edited(t, &text);
+                self.typed.insert(t.node, text.clone());
                 self.post(t, Event::Text { node: t.node, text });
             }
             Action::Back(_) => {
                 self.engine.post(Event::Back);
             }
-            other => self.fields.apply(&mut self.engine, &self.display, other)?,
+            other => {
+                let (scene, typed) = (&self.scene, &self.typed);
+                let said = |display: &_, node| {
+                    crate::paint::field_value(scene, display, typed, node).to_owned()
+                };
+                self.fields
+                    .apply(&mut self.engine, &self.display, said, other)?;
+            }
         }
         self.settle()?;
         // The next element hears its size when the frame with this change is on screen.
@@ -1157,37 +1169,62 @@ use projection::Buttons;
 pub(super) use projection::{Display, Layer};
 pub use projection::{Motion, Placement, Projector};
 
+struct Editing {
+    field: Target,
+    serial: u64,
+    /// What the field said before the edits, if its `change` waits for the focus to leave.
+    initial: Option<String>,
+    text: Option<String>,
+}
+
 #[derive(Default)]
 struct FieldEvents {
-    active: Option<(Target, u64)>,
+    active: Option<Editing>,
 }
 
 impl FieldEvents {
+    fn edited(&mut self, field: Target, text: &str) {
+        let edit = self.active.as_mut().filter(|e| e.field == field);
+        if let Some(edit) = edit.filter(|e| e.initial.is_some()) {
+            edit.text = Some(text.to_owned());
+        }
+    }
+
     fn apply(
         &mut self,
         engine: &mut CoreEngine,
         display: &TerminalCompanion,
+        said: impl FnOnce(&TerminalCompanion, u32) -> String,
         action: Action,
     ) -> Result<(), String> {
         let current = |t: Target| engine.node_generation(t.node) == Some(t.generation);
         match action {
             Action::Editor(t, serial, entered, other) if current(t) => {
                 if entered {
-                    if self.active.is_some_and(|(_, n)| n >= serial) {
+                    if self.active.as_ref().is_some_and(|e| e.serial >= serial) {
                         return Ok(());
                     }
-                    self.active = Some((t, serial));
+                    let commits = engine.terminal_needs_commit(t.node);
+                    self.active = Some(Editing {
+                        field: t,
+                        serial,
+                        initial: commits.then(|| said(display, t.node)),
+                        text: None,
+                    });
                 } else {
-                    if self.active != Some((t, serial)) {
+                    let ends = |e: &mut Editing| (e.field, e.serial) == (t, serial);
+                    let Some(edit) = self.active.take_if(ends) else {
                         return Ok(());
+                    };
+                    if let Some(text) = edit.text.filter(|v| Some(v) != edit.initial.as_ref()) {
+                        engine.terminal_change(t.node, &text)?;
                     }
-                    self.active = None;
                 }
                 engine.terminal_focus(t.node, entered, other)?;
             }
             Action::FieldKey(t, key, locks)
                 if current(t)
-                    && self.active.is_some_and(|(active, _)| active == t)
+                    && self.active.as_ref().is_some_and(|e| e.field == t)
                     && display
                         .nodes
                         .get(&t.node)
@@ -1203,6 +1240,9 @@ impl FieldEvents {
                         .is_some_and(|m| m.has_hover && !m.pointer_ignored) =>
             {
                 engine.terminal_hover(t.node, over)?;
+            }
+            Action::Intersect(t, seen) if current(t) => {
+                engine.terminal_intersect(t.node, seen.inside, seen.ratio)?;
             }
             Action::Submit(t, _) if current(t) => engine.terminal_submit(t.node)?,
             Action::Resize(t) if current(t) => engine.terminal_resize(t.node)?,

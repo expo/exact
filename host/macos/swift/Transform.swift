@@ -37,7 +37,9 @@ func macScaleCollapsed(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
   let layout = runFrame(view, layout)
   var frame = layout
   var angle: CGFloat = 0
-  if let row: ExactSceneTransform = snapshot.row(id, .transform) {
+  let transform: ExactSceneTransform? = snapshot.row(id, .transform)
+  let listed = placeList(view, transform, layout.size)
+  if let row = transform, !listed {
     let scale = row.factors
     // Core folds the authored pivot into the centre-relative translation.
     // Visibility is settled before placement. A singular transform leaves stale input coordinates.
@@ -71,3 +73,5 @@ func macScaleCollapsed(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
 
 // A paragraph with a symbol inside it links the concrete overload.
 @inline(__always) private func runFrame<T: NSView>(_: T, _ box: CGRect) -> CGRect { box }
+
+private func placeList<T>(_: NSView, _: T, _: CGSize) -> Bool { false }

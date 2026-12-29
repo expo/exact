@@ -3,6 +3,7 @@ mod device;
 
 use device::{adb, pick_available_device, repo_root, InstalledApk, TempStage};
 use std::fs;
+use std::path::Path;
 use std::process::Command;
 use std::time::{Duration, Instant};
 
@@ -16,8 +17,58 @@ const GOLD: [u8; 3] = [255, 204, 0];
 const FIELD: &str = "        row height=40 flex-shrink=0 background-color=\"#ffcc00\":
           input value=\"Ada\" readonly=true width=120 aria-label=\"Name\" color=\"#000000\" \
     background-color=\"#ffcc00\"\n";
-const WEB: &str = "      iframe src=\"data:text/html,<body bgcolor=orange><span>Orange</span>\" \
-    title=\"Web\" sandbox=\"\" width=\"100%\" height=100\n";
+/// What the host shows with views beneath the canvas.
+const BENEATH: &str =
+    "      iframe src=\"data:text/html,<body bgcolor=orange><span>Orange</span>\" \
+    title=\"Web\" sandbox=\"\" width=\"100%\" height=100
+      tone-box words=\"Teal\" width=\"100%\" height=60\n";
+const TAN: [u8; 3] = [180, 140, 100];
+/// A page that the renderer draws all of. Its picture goes and comes back.
+const PLAIN: &str = "component App:
+  state away = false
+  action swap():
+    away = !away
+  view:
+    column width=\"100%\" height=\"100%\" align-items=\"flex-start\" padding-top=200 background-color=\"#800080\":
+      text \"Purple\"
+      button press=swap appearance=\"none\" testId=\"swap\":
+        text \"Swap\"
+      if away:
+        text \"Away\"
+      else:
+        row:
+          text \"Tan\"
+          image \"assets/tan.png\" height=40 alt=\"\"\n";
+/// A view of Android's in the app.
+const TONE: [&str; 2] = [
+    "module:\n  view tone-box:\n    prop words: string\n",
+    r#"package exact.local.tone
+
+import android.widget.LinearLayout
+import android.widget.TextView
+import exact.android.*
+
+fun exactModule(context: ExactModuleContext): ExactModule = object : ExactModule(context) {
+    override val views = mapOf("tone-box" to ExactNativeFactory { module, props, events -> Tone(module, props, events) })
+}
+
+private class Tone(module: ExactModule, props: Map<String, String>, events: ExactNativeEvents) : ExactNativeInstance(events) {
+    private val words = TextView(module.androidContext)
+    override val view = LinearLayout(module.androidContext).apply {
+        setBackgroundColor(0xFF008080.toInt())
+        addView(words)
+    }
+
+    init {
+        setProps(props)
+    }
+
+    override fun setProps(props: Map<String, String>) {
+        words.text = props["words"]
+    }
+}
+"#,
+];
 
 /// The left, top, right and bottom of the first element with each of these attributes, once Android's
 /// accessibility describes one for all of them.
@@ -101,6 +152,80 @@ fn check<const N: usize>(serial: &str, texts: [(&str, [u8; 3]); N]) {
     }
 }
 
+/// The layer of the window system that shows the page as whole frames, once it is another one than `before`.
+fn layer(serial: &str, before: &str) -> String {
+    let end = Instant::now() + Duration::from_secs(10);
+    loop {
+        let (_, layers, _) = adb(serial, &["shell", "dumpsys", "SurfaceFlinger", "--list"]);
+        let mut layers = layers.lines().map(str::trim);
+        if let Some(now) = layers.find(|it| it.contains("uniform page") && *it != before) {
+            return now.to_string();
+        }
+        assert!(Instant::now() < end, "no whole frames after {before:?}");
+    }
+}
+
+/// Holds the device at an angle, and in the end has it turn by itself again, if it did.
+struct Turned<'a> {
+    serial: &'a str,
+    before: [String; 2],
+}
+
+const ROTATION: [&str; 2] = ["accelerometer_rotation", "user_rotation"];
+
+impl<'a> Turned<'a> {
+    fn new(serial: &'a str) -> Self {
+        let read = |name| adb(serial, &["shell", "settings", "get", "system", name]).1;
+        let before = ROTATION.map(|name| read(name).trim().to_string());
+        let turned = Self { serial, before };
+        turned.to("0");
+        turned
+    }
+
+    /// To its upright position, `"0"`, or to a side, `"1"`.
+    fn to(&self, angle: &str) {
+        self.set(["0", angle]);
+    }
+
+    fn set(&self, to: [&str; 2]) {
+        for (name, to) in ROTATION.into_iter().zip(to) {
+            adb(
+                self.serial,
+                &["shell", "settings", "put", "system", name, to],
+            );
+        }
+    }
+}
+
+impl Drop for Turned<'_> {
+    fn drop(&mut self) {
+        self.set(self.before.each_ref().map(String::as_str));
+    }
+}
+
+/// Builds the app, has the device show it, and removes it at the end.
+fn open<'a>(serial: &'a str, app: &Path) -> InstalledApk<'a> {
+    let (root, apk) = (repo_root(), app.with_extension("apk"));
+    let build = Command::new(root.join("android/hybrid/build.sh"))
+        .arg(app)
+        .arg("--out")
+        .arg(&apk)
+        .args(["--pkg", PKG, "--name", "Uniform", "--profile", "release"])
+        .current_dir(&root)
+        .status();
+    assert!(build.unwrap().success());
+    let installed = InstalledApk {
+        serial,
+        pkg: PKG,
+        dump: Some(DUMP),
+    };
+    let (done, out, why) = adb(serial, &["install", "-r", apk.to_str().unwrap()]);
+    assert!(done, "{out}{why}");
+    let activity = format!("{PKG}/exact.android.ExactActivity");
+    assert!(adb(serial, &["shell", "am", "start", "-W", "-n", &activity]).0);
+    installed
+}
+
 #[test]
 #[ignore = "builds an APK and drives it on an Android emulator"]
 fn the_drawing_is_where_the_host_says() {
@@ -108,10 +233,14 @@ fn the_drawing_is_where_the_host_says() {
     let serial = serial.as_str();
     let stage = TempStage::new("exact-uniform");
     let app = stage.path().join("app");
+    let tone = app.join("modules/tone");
     fs::create_dir_all(app.join("assets/fonts")).unwrap();
+    fs::create_dir_all(tone.join("android")).unwrap();
+    fs::write(tone.join("module.contract"), TONE[0]).unwrap();
+    fs::write(tone.join("android/Tone.kt"), TONE[1]).unwrap();
     let shared = root.join("apple/tool/tests/uniform/app.contract");
-    // The page that opens is the last of the file. It has a web page too, beneath the canvas.
-    let page = fs::read_to_string(shared).unwrap() + WEB;
+    // The page that opens is the last of the file. It has a web page and a native view too, beneath the canvas.
+    let page = fs::read_to_string(shared).unwrap() + BENEATH;
     let blue = "          text \"Blue\"\n";
     assert_eq!(page.matches(blue).count(), 1);
     let page = page.replace(blue, &format!("{blue}{FIELD}"));
@@ -123,30 +252,15 @@ fn the_drawing_is_where_the_host_says() {
         "text \"Purple\" font-family=\"Own, serif\"",
     );
     assert_ne!(own, page);
-    let page = format!("font \"Own\" = \"assets/fonts/Own.ttf\"\n\n{own}");
+    let page = format!(
+        "use tone-box from \"local/tone\"\nfont \"Own\" = \"assets/fonts/Own.ttf\"\n\n{own}"
+    );
     fs::write(app.join("app.contract"), page).unwrap();
     let manifest = format!(
-        r#"{{"name":"Uniform","app":{{"name":"Uniform","id":"{PKG}"}},"renderer":"uniform"}}"#
+        r#"{{"name":"Uniform","app":{{"name":"Uniform","id":"{PKG}"}},"renderer":"uniform","packages":["local/tone"]}}"#
     );
     fs::write(app.join("app.json"), manifest).unwrap();
-    let apk = stage.path().join("app.apk");
-    let build = Command::new(root.join("android/hybrid/build.sh"))
-        .arg(&app)
-        .arg("--out")
-        .arg(&apk)
-        .args(["--pkg", PKG, "--name", "Uniform", "--profile", "release"])
-        .current_dir(&root)
-        .status();
-    assert!(build.unwrap().success());
-    let _installed = InstalledApk {
-        serial,
-        pkg: PKG,
-        dump: Some(DUMP),
-    };
-    let (done, out, why) = adb(serial, &["install", "-r", apk.to_str().unwrap()]);
-    assert!(done, "{out}{why}");
-    let activity = format!("{PKG}/exact.android.ExactActivity");
-    assert!(adb(serial, &["shell", "am", "start", "-W", "-n", &activity]).0);
+    let opened = open(serial, &app);
 
     let yellow = ("Yellow", [255, 255, 0]);
     let first = [
@@ -204,8 +318,38 @@ fn the_drawing_is_where_the_host_says() {
         // The grey box has a transform.
         let grey = ("Grey", [128, 128, 128]);
         let web = ("Orange", [255, 165, 0]);
-        check(serial, [grey, ("Back", FACE), web, ("Purple", PURPLE)]);
+        let native = ("Teal", [0, 128, 128]);
+        check(
+            serial,
+            [grey, ("Back", FACE), web, native, ("Purple", PURPLE)],
+        );
         tap(serial, "back");
         check(serial, [yellow, ("Purple", PURPLE)]);
     }
+    drop(opened);
+
+    // A page that the renderer draws all of is in whole frames, also when the device is turned and turned back.
+    fs::write(app.join("app.contract"), PLAIN).unwrap();
+    let tan = root.join("web/tests/pictures/assets/thumb.png");
+    fs::copy(tan, app.join("assets/tan.png")).unwrap();
+    let turned = Turned::new(serial);
+    let _opened = open(serial, &app);
+    let shows = || check(serial, [("Purple", PURPLE)]);
+    // Until the page shows, the layer can be another app's.
+    shows();
+    let upright = layer(serial, "");
+    turned.to("1");
+    let across = layer(serial, &upright);
+    shows();
+    turned.to("0");
+    layer(serial, &across);
+    shows();
+
+    // At rest only the renderer has the pixels of a picture, until the picture leaves the page.
+    check(serial, [("Tan", TAN)]);
+    std::thread::sleep(Duration::from_secs(3));
+    tap(serial, "swap");
+    check(serial, [("Away", PURPLE)]);
+    tap(serial, "swap");
+    check(serial, [("Tan", TAN)]);
 }

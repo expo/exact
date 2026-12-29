@@ -698,3 +698,69 @@ component App:
         assert_eq!(count(&display, "token", GREEN), ink, "{list}");
     }
 }
+
+#[cfg(feature = "picture-cache")]
+#[test]
+fn a_cached_picture_reopens_for_its_account_only() {
+    let root = tempfile::tempdir().unwrap();
+    let json = r#"{"app":{"id":"org.example.photos","name":"Photos"},"host":{"windows":{"pictureCache":{"account":"userId","sources":["thumb"]}}}}"#;
+    std::fs::write(root.path().join("app.json"), json).unwrap();
+    let app = describe(root.path(), false).unwrap();
+    let folder = root.path().join("data");
+    let (seen, requests) = std::sync::mpsc::channel();
+    let url = serve_each(move |i| {
+        seen.send(i).unwrap();
+        png(40, 20, (i + 1) as u8)
+    });
+    let source = r#"source thumb(id: string, token: string) -> Image:
+  url "ORIGIN/{id}"
+  header "Authorization" "Bearer {token}"
+
+component App:
+  state userId = "USER"
+  state token = "TOKEN"
+  resource cover = thumb("a1", token) when userId != ""
+  state loaded = false
+  action ready:
+    loaded = true
+  action leave:
+    userId = ""
+    token = ""
+  view:
+    column align-items="start":
+      image cover.src alt="Cover" width=40 height=20 load=ready testId="photo"
+      text (loaded ? "Ready" : "Waiting")
+      button "Sign out" press=leave testId="leave"
+"#;
+    let open = |user: &str, token: &str, corners, gets| {
+        let source = source
+            .replace("ORIGIN", &url)
+            .replace("USER", user)
+            .replace("TOKEN", token);
+        let plan = contract::compile(&source).unwrap();
+        assert_eq!(
+            exact_windows_api::admit(&plan, &app).unwrap(),
+            Runner::PictureCache
+        );
+        let mut page = Page::open(|wake| {
+            launch(
+                root.path(),
+                app.clone(),
+                plan,
+                Some((&folder, |e| panic!("{e}"))),
+                wake,
+            )
+        });
+        page.says("Ready");
+        corners_are(&page.display, corners, user);
+        assert_eq!(requests.try_iter().count(), gets);
+        page
+    };
+    drop(open("one", "first", TURNED[0], 1));
+    drop(open("one", "next", TURNED[0], 0));
+    drop(open("two", "next", TURNED[1], 1));
+    let mut page = open("one", "next", TURNED[0], 0);
+    click(&mut page.display, "leave");
+    drop(page);
+    drop(open("one", "first", TURNED[2], 1));
+}

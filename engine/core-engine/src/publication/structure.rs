@@ -310,19 +310,6 @@ impl Built {
         items
     }
 
-    /// The revision's change: the records in the new preorder, the side rows, and the
-    /// removals, nodes in held preorder first, then by table and key, as the comparison of
-    /// whole projections orders them.
-    #[cfg(not(exact_native))]
-    pub(crate) fn change(&mut self) -> publisher::Change<'_> {
-        let (items, rows, removals) = self.build_delta_parts();
-        publisher::Change {
-            items,
-            rows,
-            removals,
-        }
-    }
-
     #[cfg(exact_native)]
     pub(crate) fn stage_nav(
         &mut self,
@@ -388,40 +375,23 @@ impl Built {
         true
     }
 
-    /// Direct delta parts for `walk_native` when no native chrome/composition overlays apply
-    /// (`LLP 1250.003` D1: eliminates double `Tables::clone` and `placed()` full-scene maps).
-    #[cfg(exact_native)]
-    #[allow(clippy::type_complexity)]
-    pub(crate) fn native_change(&mut self) -> (Vec<&Item>, Sides, Vec<Removal>) {
-        self.build_delta_parts()
-    }
-
     /// Add the rows of nodes that this change leaves in place.
     #[cfg(exact_native)]
     pub(crate) fn add_rows(&mut self, rows: Sides) {
         self.rows.merge(rows);
     }
 
-    /// The native producer returns the upserts after validation. They contain
-    /// every created row and rebuilt side upsert.
-    #[cfg(exact_native)]
-    pub(crate) fn retain_native_rows(&mut self, rows: Sides) {
-        self.fresh_rows = None;
+    /// Install the same side rows that the publisher encoded.
+    pub(crate) fn retain_rows(&mut self, rows: Sides) {
         self.rows = rows;
     }
 
+    /// Nodes in preorder, side upserts and removals in wire order.
     #[allow(clippy::type_complexity)]
-    fn build_delta_parts(&mut self) -> (Vec<&Item>, Sides, Vec<Removal>) {
-        #[cfg(exact_native)]
+    pub(crate) fn build_delta_parts(&mut self) -> (Vec<&Item>, Sides, Vec<Removal>) {
         let mut rows = core::mem::take(&mut self.rows);
-        #[cfg(not(exact_native))]
-        let mut rows = self.rows.clone();
-        if let Some(fresh) = self.fresh_rows.as_deref_mut() {
-            #[cfg(exact_native)]
-            let created = core::mem::take(fresh);
-            #[cfg(not(exact_native))]
-            let created = fresh.clone();
-            rows.merge(created);
+        if let Some(fresh) = self.fresh_rows.take() {
+            rows.merge(*fresh);
         }
         let mut sides = core::mem::take(&mut self.removals);
         sides.extend(self.rebuilt_removals.iter().copied());
@@ -527,8 +497,9 @@ impl Built {
                     nav.apply(node, update);
                 }
             }
-            let rebuild_dialogs = self.has_dialogs && self.staged_menus.is_none();
-            if self.has_dialogs {
+            let dialogs = exact_core_plan::DIALOG_ROWS && self.has_dialogs;
+            let rebuild_dialogs = dialogs && self.staged_menus.is_none();
+            if dialogs {
                 for &(_, node, _) in &self.removed {
                     last.dialogs.remove(node);
                 }
@@ -707,7 +678,7 @@ impl<const SELECT: u32> Sites<SELECT> {
             removed: Vec::with_capacity(removed.len()),
             entries: entries.clone(),
             #[cfg(exact_native)]
-            has_dialogs: SELECT & exact_core_plan::PROPERTY_WORDS != 0 && self.dialogs,
+            has_dialogs: self.has_dialogs(),
             #[cfg(exact_native)]
             links: self.native.copied(),
             #[cfg(test)]
@@ -808,8 +779,7 @@ impl<const SELECT: u32> Sites<SELECT> {
                     }
                     (Vec::new(), alloc::vec![(came.len(), gone.len())])
                 } else {
-                    let was: BTreeMap<u32, usize> =
-                        gone.iter().enumerate().map(|(i, &g)| (g, i)).collect();
+                    let was = exact_core::small_map(gone.iter().enumerate().map(|(i, &g)| (g, i)));
                     let places: Vec<Option<usize>> =
                         came_numbers.iter().map(|n| was.get(n).copied()).collect();
                     let weight = |i: usize| {
@@ -1089,7 +1059,7 @@ impl<const SELECT: u32> Sites<SELECT> {
             )?;
             built.nav_updates.push((node, update));
         }
-        if SELECT & exact_core_plan::PROPERTY_WORDS != 0 && self.dialogs {
+        if self.has_dialogs() {
             let entry = self.dialog_entry(core, host, site)?;
             built.dialog_updates.push((node, entry));
         }

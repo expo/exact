@@ -1200,20 +1200,29 @@ fn an_instant_element_reveal_links_resize_with_or_without_viewport_features() {
 fn shared_labels_need_both_a_name_and_a_layout_transition() {
     for name in ["", r#"sharedElement="label""#] {
         for timing in ["", r#"-exact-layout-transition="300ms ease""#] {
-            let plan = contract::compile(&format!(
-                "component Search:\n  view:\n    text \"Find\" {name} {timing}\n"
-            ))
-            .unwrap();
-            let mut hooks = super::super::SwiftHooks {
-                uses_transform: crate::selection::uses_box_transforms(&plan),
-                ..Default::default()
-            };
-            let mut sources = Vec::new();
-            attach_effect_hosts(&mut hooks, &plan, false, false, &mut sources);
-            assert_eq!(
-                sources.iter().any(|p| p.ends_with("SharedLabels.swift")),
-                !name.is_empty() && !timing.is_empty()
-            );
+            for (element, images) in [
+                (r#"text "Find""#, false),
+                (r#"image "assets/photo.png" alt="Photo""#, true),
+            ] {
+                let plan = contract::compile(&format!(
+                    "component Search:\n  view:\n    {element} {name} {timing}\n"
+                ))
+                .unwrap();
+                let mut hooks = super::super::SwiftHooks {
+                    uses_transform: crate::selection::uses_box_transforms(&plan),
+                    ..Default::default()
+                };
+                let mut sources = Vec::new();
+                attach_effect_hosts(&mut hooks, &plan, false, false, &mut sources);
+                assert_eq!(
+                    sources.iter().any(|p| p.ends_with("SharedLabels.swift")),
+                    !name.is_empty() && !timing.is_empty()
+                );
+                assert_eq!(
+                    sources.iter().any(|p| p.ends_with("SharedPictures.swift")),
+                    images && !name.is_empty() && !timing.is_empty()
+                );
+            }
         }
     }
 }
@@ -1402,5 +1411,53 @@ fn embedded_route_motion_names_both_blocks_and_the_standalone_host() {
         "standalone",
     ] {
         assert!(error.contains(part), "{error}");
+    }
+}
+
+#[test]
+fn scene_state_without_routes_links_only_the_record() {
+    for (marker, account_view, selected) in [
+        (" restore", false, true),
+        ("", false, false),
+        (" restore", true, false),
+    ] {
+        let plan = contract::compile(&format!(
+            "component App:\n  state selection = \"\"{marker}\n  view:\n    text selection\n"
+        ))
+        .unwrap();
+        let mut hooks = super::super::SwiftHooks {
+            account_view,
+            ..Default::default()
+        };
+        hooks.configure_window_hosts(&plan, false, false, false, false, false);
+        let mut sources = Vec::new();
+        hooks.attach_window_sources(&mut sources);
+        let mut code = String::new();
+        emit_session_hooks(&mut code, &hooks);
+        assert_eq!(
+            sources
+                .iter()
+                .any(|path| path.ends_with("SceneRecord.swift")),
+            selected
+        );
+        assert_eq!(code.contains("SceneRecord.export"), selected);
+        assert_eq!(code.contains("SceneRecord.restore"), selected);
+        let mut header = String::new();
+        let mut aliases = String::new();
+        crate::build::CapturedInputs::CLOCK_SHOWN.emit_for_host(
+            &mut header,
+            &mut aliases,
+            Default::default(),
+            false,
+            hooks.state_only_scene,
+        );
+        for name in ["export_nav", "restore_nav"] {
+            assert_eq!(header.contains(name), selected);
+            assert_eq!(aliases.contains(name), selected);
+        }
+        assert!(!aliases.contains("take_window_intent"));
+        assert!(!sources
+            .iter()
+            .any(|path| path.ends_with("Navigation.swift")));
     }
 }
