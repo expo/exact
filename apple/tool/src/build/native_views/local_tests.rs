@@ -1271,3 +1271,58 @@ fn seeded_ios_location_follows_the_selected_recorder() {
         .delivery_capabilities()
         .is_subset(&full.delivery_capabilities()));
 }
+
+#[test]
+fn only_exit_readers_link_metric_kit() {
+    let examples = root().join("modules/packages/device/tests");
+    let both = tempfile::tempdir().unwrap();
+    fs::copy(
+        examples.join("exits/app.json"),
+        both.path().join("app.json"),
+    )
+    .unwrap();
+    fs::write(
+        both.path().join("app.contract"),
+        format!(
+            r#"use exitReasons, ExitReason, networkChanges, NetworkState from "{}"
+component App:
+  resource exits = exitReasons() as shape ExitReason[] else empty()
+  resource link = networkChanges() as shape NetworkState
+  view:
+    text `${{exits.length}} ${{link.connection}}`
+"#,
+            local::device::PACKAGE_ID,
+        ),
+    )
+    .unwrap();
+    for host in ["ios", "macos"] {
+        for (app, exits, core) in [
+            (examples.join("exits"), true, false),
+            (examples.join("reconnect"), false, true),
+            (both.path().to_owned(), true, true),
+        ] {
+            let contract::PortCompiled::Ordinary(plan, _) =
+                contract::compile_path_ported_for_target(&app.join("app.contract"), host).unwrap()
+            else {
+                panic!()
+            };
+            let packages = if host == "ios" {
+                ios(&plan, &app)
+            } else {
+                macos(&plan, &app)
+            }
+            .unwrap();
+            let files = &packages.providers[0].sources;
+            let links = |file| files.iter().any(|path| path.ends_with(file));
+            assert_eq!(links("ExitReasons.swift"), exits);
+            assert_eq!(links("DeviceModule.swift"), !core);
+            assert_eq!(links("ExactDevice.swift"), core);
+            assert_eq!(
+                packages.providers[0]
+                    .bindings
+                    .contains("provider.exitReasons("),
+                exits
+            );
+        }
+    }
+}
