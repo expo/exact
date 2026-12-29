@@ -85,6 +85,10 @@ private func refuseMacFlags() {
   }
 }
 
+private enum HiddenTitleFrame {
+  static let key = unsafeBitCast(HiddenTitleFrame.self, to: UnsafeRawPointer.self)
+}
+
 extension ExactWindow {
   static let headless = ProcessInfo.processInfo.arguments.contains("--exact-background")
   static let options =
@@ -111,6 +115,7 @@ extension ExactWindow {
     self.title = title
     backgroundColor = macosHasWindowBackground ? Self.openingBackground : .windowBackgroundColor
     if macosHasHiddenTitle, named, Self.options["hiddenTitle"] as? Bool == true {
+      objc_setAssociatedObject(self, HiddenTitleFrame.key, true, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
       titleVisibility = .hidden
       titlebarAppearsTransparent = true
       titlebarSeparatorStyle = .none
@@ -139,7 +144,7 @@ extension NSSize {
 
 extension NSWindow {
   var reservesWindowButtons: Bool {
-    macosHasHiddenTitle && self is ExactWindow && titleVisibility == .hidden
+    macosHasHiddenTitle && objc_getAssociatedObject(self, HiddenTitleFrame.key) != nil
   }
 
   /// Keeps the height of an open or restored window after its title bar changed. An opening window

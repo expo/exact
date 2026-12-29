@@ -7,6 +7,7 @@ autotests = false
 description = "Static Contract routes as documents and scoped fragments"
 
 [features]
+worker-counts = []
 packed-toolchain = ["dep:exact-toolchain"]
 
 [dependencies]

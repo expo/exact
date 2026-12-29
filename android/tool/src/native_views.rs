@@ -766,12 +766,7 @@ pub(crate) fn stage_or_check(
             };
             let mut channels = channels::stage(&root, dir, settings)?;
             if pushes {
-                push::sources(
-                    dir,
-                    &channels,
-                    !schema.streams.is_empty(),
-                    config["quiet_push_when_shown"] == true,
-                )?;
+                push::sources(dir, &channels, !schema.streams.is_empty(), &config)?;
                 channels = format!("{}.pushChannels", notifications::KOTLIN_PACKAGE);
             }
             if push::waits(plan) {
@@ -1072,7 +1067,12 @@ pub(crate) fn stage_or_check(
         }
     }
     if push::waits(plan) {
-        push::link_alarms(&mut libraries, dir, min_sdk)?;
+        let manifest = notifications::ANDROID_ALARMS_MANIFEST;
+        push::link_receiver(&mut libraries, manifest, dir, min_sdk)?;
+    }
+    if pushes && config.get("notification_actions").is_some() {
+        let manifest = notifications::ANDROID_ANSWERS_MANIFEST;
+        push::link_receiver(&mut libraries, manifest, dir, min_sdk)?;
     }
     if sharing::used(plan) {
         libraries.declare(sharing::provider());

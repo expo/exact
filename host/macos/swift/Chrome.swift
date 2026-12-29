@@ -20,7 +20,7 @@ private func macCommandDefaults<T>(_: T, _: NSToolbar) -> [NSToolbarItem.Identif
 
 /// Native macOS toolbar delegate minting fresh `NSToolbarItem` instances per toolbar so multi-window
 /// apps never collide on shared toolbar items (`Exact2 Trap 29`).
-final class MacToolbarHost: NSObject, NSToolbarDelegate, NSToolbarItemValidation {
+final class MacToolbarHost: MacToolbarState, NSToolbarDelegate, NSToolbarItemValidation {
   struct ItemSpec: Equatable {
     let identifier: String
     let title: String

@@ -236,13 +236,22 @@ pub(super) fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sourc
             let (x, y) = position(host, view.as_deref(), px, py);
             host.wheel_turn(x, y, display::bars::Axis::Across, dx)?;
         }
-        Input::Up(px, py) => {
-            let (x, y) = position(host, view.as_deref(), px, py);
-            host.pointer_up(x, y)?;
-        }
-        Input::MouseUp(px, py, held) => {
-            let (x, y) = position(host, view.as_deref(), px, py);
-            host.pointer_up_with(x, y, held)?;
+        Input::Up(px, py) | Input::MouseUp(px, py, _) => {
+            let hit = position(host, view.as_deref(), px, py);
+            let at = hit;
+            #[cfg(all(windows, feature = "directwrite"))]
+            let at = view
+                .as_ref()
+                .and_then(|v| v.labels.as_ref())
+                .map_or(at, |labels| {
+                    let (sx, sy) = labels.shown.scale();
+                    (px as f32 / sx, py as f32 / sy)
+                });
+            let held = match input {
+                Input::MouseUp(_, _, keys) => Some(keys),
+                _ => None,
+            };
+            host.pointer_release(hit, at, held)?;
         }
         Input::Context(at) => {
             let at = at.map(|(x, y)| position(host, view.as_deref(), x, y));
@@ -273,7 +282,10 @@ pub(super) fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sourc
         }
         #[cfg(feature = "fields")]
         input @ (Input::FieldFocus(_) | Input::FieldTab(_)) => {
-            if let Some(field) = view.as_ref().and_then(|v| v.entries[0].as_ref()) {
+            if let Some(field) = view
+                .as_ref()
+                .and_then(|v| v.entries.iter().flatten().next())
+            {
                 field.route(host, input)?;
             }
         }

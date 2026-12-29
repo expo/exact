@@ -1190,7 +1190,7 @@ pub(crate) fn runtime(
     adoption: Adoption,
     retained: bool,
     (intersection, held): (bool, bool),
-    (scoped, qualified_keys, scoped_ids): (bool, bool, bool),
+    (scoped, qualified_keys, scoped_ids, suffix): (bool, bool, bool, bool),
 ) -> Result<String, String> {
     let kept = keep_heights && selection.estimated;
     let publication = adoption.publication;
@@ -1262,6 +1262,7 @@ pub(crate) fn runtime(
             ("intersection", intersection),
             ("route-links", route_links),
             ("scoped", scoped),
+            ("suffix", suffix),
             ("scoped-ids", scoped_ids),
             ("qualified", qualified_keys),
             ("indexed", selection.page_items_indexed == Some(true)),
