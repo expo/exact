@@ -211,7 +211,8 @@ typedef struct {
     bool present;
     float edges[5][4];
 } ExactLayoutRegions;
-// Request bit 8 selects local size classes and bit 9 the tab accessory environment.
+// Request bits 8, 9 and 10 select size classes, accessory environment and tab presentation.
+// Placement bits 4–6 give absent, top, bottom, leading, trailing or sidebar. Bit 7 marks sections.
 uint16_t exact_session_next_view_geometry(void *, size_t *cursor, ExactContentOwnerId *);
 // The guides are the readable content's and a bar's. The arrangement is 0 outside of one. Else bit 0
 // is set, bit 1 if the pane lies in front, and bits 2 and 3 are 1 for a horizontal split, 2 for a vertical.

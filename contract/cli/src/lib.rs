@@ -454,6 +454,9 @@ fn prepared(
     params(&mut file)?;
     warned.extend(vars(&mut file)?);
     sources::check_text_inputs(&file)?;
+    for component in &mut file.components {
+        lowered::host_checks::reader_actions(&mut component.view, None)?;
+    }
     Ok(file)
 }
 /// Compile one source text to a validated plan. A text has no path, so a

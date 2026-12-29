@@ -557,7 +557,12 @@ impl Slide {
 
     fn tell(&self, contact: Option<Contact>, edge: ContactEdge) {
         if let Some(contact) = contact {
-            let contact = Contact { edge, ..contact };
+            // As in a browser, the slider holds the pointer.
+            let contact = Contact {
+                edge,
+                aim: None,
+                ..contact
+            };
             (self.trail).tell(self.hears, self.target, &self.tx, contact);
         }
     }
@@ -620,6 +625,7 @@ pub(super) fn contact(widget: &Widget, event: &gdk::Event) -> Option<Contact> {
         pointer,
         pressure: pressure.map_or(0.5, |p| p.clamp(0., 1.) as f32),
         moved: [0.; 2],
+        aim: at.border,
     })
 }
 

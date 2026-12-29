@@ -926,9 +926,11 @@ breaking can still depend on earlier text.
 
 Split the flow at hard breaks before resolving paragraph direction.
 In a uniformly left-to-right paragraph, a separator or nonspacing mark
-can keep level zero. Replacing spaces with line feeds in 64 copies of
-`Total ($12)` leaves the allocation count at three in
-`multiline_ltr_resolves_without_extra_bidi_buffers`.
+can keep level zero. Boundary neutrals retain their source positions
+but have no level under X9. The other characters still form one run.
+In `multiline_ltr_resolves_without_extra_bidi_buffers`, replacing spaces
+with line feeds in 64 copies of `Total ($12)` keeps the allocation count
+at three. Resolving 64 copies of a joined emoji takes at most four.
 
 Without explicit formatting, isolates or boundary neutrals, the
 paragraph is one level run. Resolve it in place using

@@ -1103,6 +1103,37 @@ component App:
         assert_eq!(errors.len(), 1, "{host}: {errors:?}");
         assert!(!errors[0].message.contains("macOS"), "{host}: {errors:?}");
     }
+    let group = view.replace(
+        r#"button "Undo" -exact-visibility-priority="high" press=undo"#,
+        r#"row role="group" aria-label="Text size" toolbarPlacement="menu":
+              button "Smaller" disabled=true press=undo
+              button "Reset" press=undo
+              button "Larger" press=undo"#,
+    );
+    std::fs::write(&path, &group).unwrap();
+    for &host in contract::MODULE_TARGETS {
+        if host == "ios" {
+            check(host).unwrap();
+        } else {
+            let errors = check(host).err().expect("unsupported compact group");
+            assert!(errors
+                .iter()
+                .any(|e| e.message.contains("toolbarPlacement")));
+        }
+    }
+    for invalid in [
+        group.replace("header:", "column:"),
+        group.replace("row role", r#"row flex-direction="column" role"#),
+        format!(
+            "style Vertical:\n  flex-direction=\"column\"\n{}",
+            group.replace("row role", "row class=Vertical role")
+        ),
+        group.replace("row role", "column role"),
+        group.replace(r#"aria-label="Text size""#, ""),
+    ] {
+        std::fs::write(&path, invalid).unwrap();
+        assert!(check("ios").is_err());
+    }
     for placement in ["pinned-trailing", "overflow"] {
         let source = view.replace(
             r#"-exact-visibility-priority="high""#,

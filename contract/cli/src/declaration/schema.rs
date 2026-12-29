@@ -94,10 +94,18 @@ pub(super) fn read(json: &Value, digest: &str, span: Span, file: &mut File) -> R
         } else {
             "send"
         };
-        let entry = json!({
+        let mut entry = json!({
             (kind): name, "options": options, "answers": op["answers"],
             "substitute": { "schemaWire": options, "schemaShapes": json["shapes"] },
         });
+        if local
+            && op["readerArguments"].is_array()
+            && !super::object(options)
+                .values()
+                .any(|v| super::carries_bytes(v, json, &mut Vec::new()))
+        {
+            entry["substitute"]["readerArguments"] = op["readerArguments"].clone();
+        }
         add(&entry, slice)?;
     }
     if package == shader::PACKAGE_ID {

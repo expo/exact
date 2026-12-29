@@ -494,6 +494,8 @@ pub(crate) struct Facts {
     /// Build-time content-hashed URLs for collected local `assets/*` files (`LLP 1240.006` D1).
     pub(crate) asset_urls: Arc<BTreeMap<String, String>>,
     pub(crate) templates: Arc<BTreeMap<String, crate::projection::props::artwork::Symbol>>,
+    pub(crate) image_sources:
+        RefCell<HashMap<(Option<ArmsId>, Code), crate::projection::props::artwork::Sources>>,
     /// Whether the app's data names a symbol.
     pub(crate) data_symbols: bool,
 }
