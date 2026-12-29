@@ -44,7 +44,7 @@ fn ios_once_reports_the_stamped_target_and_discards_the_bundle() {
 }
 
 #[test]
-fn ios_preflight_warns_when_the_resident_omits_a_split() {
+fn ios_preflight_accepts_the_resident_split_presenter() {
     let temp = tempfile::Builder::new()
         .prefix("Split Preview ")
         .tempdir()
@@ -79,33 +79,27 @@ component Detail:
     };
     let plain = split.replace(" split List width=290 minWidth=700 empty=Detail", " List");
     assert!(preview(&plain).unwrap().is_empty());
-    let message = preview(split).unwrap();
-    assert!(
-        message.contains("split presenter") && message.contains("one column"),
-        "{message}"
-    );
-    let path = exact_diag::render_argv(&[entry.display().to_string()]);
-    let command =
-        format!("cargo run --locked -p exact-apple-tool -- build simulator --app {path} core");
-    assert!(message.lines().any(|line| line == command), "{message}");
     assert!(preview(split).unwrap().is_empty());
-    assert!(preview(&plain).unwrap().is_empty());
-    assert_eq!(preview(split).unwrap(), message);
-
     let reader = split.replace(
         r#"text "Detail""#,
         r#"text `${splitCollapsed(nav, "home")}`"#,
     );
-    if cfg!(target_os = "macos") {
-        let reason = preview(&reader).unwrap();
-        assert!(reason.contains("splitCollapsed"), "{reason}");
-        assert!(preview(&reader).unwrap().is_empty());
-        let host = Resident::preflight_interactive(DEV_SESSION, dir).unwrap();
-        assert!(matches!(host.host, InteractiveHost::Standalone(_)));
-    } else {
-        let err = preview(&reader).unwrap_err();
-        assert!(err.to_string().contains("splitCollapsed"), "{err}");
+    assert!(preview(&reader).unwrap().is_empty());
+    let preview = Resident::preflight_interactive(DEV_SESSION, dir).unwrap();
+    assert!(preview.uses_split);
+    let mut warnings = Vec::new();
+    for omitted in [true, true, false, true] {
+        ios.warn_split(omitted, &mut warnings).unwrap();
     }
+    let message = String::from_utf8(warnings).unwrap();
+    assert_eq!(message.matches("split presenter").count(), 2);
+    assert_eq!(
+        message
+            .matches("pack-dev-sim ../ios-host-simulator")
+            .count(),
+        2
+    );
+    assert!(matches!(preview.host, InteractiveHost::Resident));
 }
 
 #[test]

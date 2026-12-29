@@ -81,6 +81,14 @@ fn host_pin(core: &exact_toolchain::Manifest, part: &str) -> Option<HostPartPin>
     })
 }
 
+pub(super) fn split_warning(sdk: SdkTarget) -> String {
+    let (command, dir) = match sdk {
+        SdkTarget::Simulator => ("pack-dev-sim", "ios-host-simulator"),
+        SdkTarget::Device => ("pack-dev-device", "ios-host-device"),
+    };
+    format!("The prebuilt host lacks the split presenter. Even a wide iPad will show one column.\nBuild a current pack from the root of an Exact checkout.\ncargo run --locked --release -p exact-apple-tool -- {command} ../{dir}")
+}
+
 fn load_host_metadata_for_plan(
     request: &Request,
     sdk: SdkTarget,
@@ -299,6 +307,13 @@ fn build_ios(
         return Outcome::refused(vec![finding]);
     }
 
+    if classification
+        .host
+        .as_ref()
+        .is_some_and(|host| host.omits_split)
+    {
+        eprintln!("exact build (iOS) warning: {}", split_warning(sdk));
+    }
     let module_link = classification.module_link
         && matches!(
             profile,

@@ -23,7 +23,7 @@ fn links_whole_apps() -> bool {
 #[derive(Debug)]
 pub struct InteractivePreview {
     pub host: InteractiveHost,
-    pub omits_split: bool,
+    pub uses_split: bool,
 }
 
 pub struct Resident;
@@ -86,10 +86,9 @@ impl Resident {
             }
             host => host?,
         };
-        // Both templates fix the window hooks before stamping (LLP 1212.000 D2).
-        let omits_split =
+        let uses_split =
             !plan.route_splits.is_empty() && !matches!(host, InteractiveHost::Standalone(_));
-        Ok(InteractivePreview { host, omits_split })
+        Ok(InteractivePreview { host, uses_split })
     }
     fn prebuilt_host(
         app: &Path,
@@ -584,7 +583,7 @@ fn inspect(
         classify::unlinked_video_picture(plan),
         classify::unlinked_orientationlock(plan),
         classify::unlinked_delivery(plan),
-        classify::unlinked_split_reader(plan),
+        classify::unlinked_split_reader(plan).filter(|_| !canvas.drawers.is_empty()),
         classify::unlinked_pane_choice(plan),
         classify::unlinked_reader(plan),
     ];

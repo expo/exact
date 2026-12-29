@@ -950,11 +950,7 @@ component App:
     };
     let nonreader = source.replace(query, "true");
     preflight(&nonreader).unwrap();
-    let err = preflight(source).unwrap_err().to_string();
-    assert!(
-        err.contains("splitCollapsed") && err.contains("standalone"),
-        "{err}"
-    );
+    preflight(source).unwrap();
     let plain = contract::compile(&nonreader).unwrap();
     let reader = contract::compile(source).unwrap();
     let plan = Plan::decode(&reader.encode()).unwrap();
