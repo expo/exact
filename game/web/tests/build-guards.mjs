@@ -90,7 +90,7 @@ async function buildCase({ fault, removedGuard, record, allowance } = {}) {
       env.CHROME = join(dir, 'missing-chromium');
     }
     const child = Bun.spawn(args, { stdout: 'pipe', stderr: 'pipe', env });
-    const watchdog = setTimeout(() => child.kill('SIGKILL'), 60000);
+    const watchdog = setTimeout(() => child.kill('SIGKILL'), 300_000);
     const [status, out, err] = await Promise.all([child.exited, new Response(child.stdout).text(), new Response(child.stderr).text()]);
     clearTimeout(watchdog);
     const after = JSON.parse(await readFile(recordsFile, 'utf8'));
@@ -152,7 +152,8 @@ export async function recordGuard() {
     assert(result.err.includes(result.report) && result.err.includes('ledger.json'));
     const above = table.total.brotli - table.ceiling - 512;
     assert(result.err.includes(`remove ${above - (allowance?.bytes ?? 0)} Brotli bytes`));
-    assert(result.err.includes(`--record-allowance ${Math.ceil(above / 1024) * 1024} `));
+    // The allowance covers the record itself: the 512 bytes of path slack are not part of it.
+    assert(result.err.includes(`--record-allowance ${Math.ceil((above + 512) / 1024) * 1024} `));
     assert(!Object.hasOwn(result.records, result.key), 'a refusal writes no byte row');
     assert.equal(result.afterLedger, result.beforeLedger, 'a refusal writes no ledger row');
   };

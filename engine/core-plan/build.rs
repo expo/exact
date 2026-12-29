@@ -323,8 +323,7 @@ fn binding_index(out: &mut String, keys: &[String], kind: &str, rows: &[(u16, &s
     writeln!(out, "const {table}_RULES: &[u16] = &{index:?};").unwrap();
 }
 
-/// Only a release that takes any expression compares an update's kinds with its own. The
-/// build of its core or of a tool reads the list, and every other product stays as it is.
+/// Only a product with a generated list of kinds needs the admission check.
 fn update_kinds() {
     println!("cargo:rustc-check-cfg=cfg(exact_update_kinds)");
     println!("cargo:rerun-if-env-changed=EXACT_CORE_LINKS");
@@ -435,6 +434,7 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_reader_lost)");
     println!("cargo:rustc-check-cfg=cfg(exact_mac_export_check)");
     println!("cargo:rustc-check-cfg=cfg(exact_button_metrics)");
+    println!("cargo:rustc-check-cfg=cfg(exact_date_metrics)");
     println!("cargo:rustc-check-cfg=cfg(exact_copy_image)");
     println!("cargo:rustc-check-cfg=cfg(exact_activities)");
     println!("cargo:rustc-check-cfg=cfg(exact_core_product)");

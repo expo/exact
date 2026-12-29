@@ -414,6 +414,15 @@ fn seeded_live_queries_require_every_drawer_and_refuse_other_services() {
         .unwrap_err()
         .contains("drawing surfaces"));
     live::drawing_services(&plan, &drawer).unwrap();
+    let listener = source.replace("  view:", "  action hear(key: string):\n    n = 0\n  view:");
+    let view = compile(&listener.replace("column:", "column keydown=hear:"));
+    let why = live::drawing_services(&view, &drawer).unwrap_err();
+    assert!(why.contains("`keydown`"), "{why}");
+    let field = compile(&listener.replace(
+        "button \"Add\" press=increment",
+        "input aria-label=\"Search\" keydown=hear",
+    ));
+    live::drawing_services(&field, &drawer).unwrap();
     for duplicate in [1, 2] {
         let roster = [drawer[0].clone(), ("plot".to_owned(), duplicate)];
         assert!(live::drawing_services(&plan, &roster).is_err());

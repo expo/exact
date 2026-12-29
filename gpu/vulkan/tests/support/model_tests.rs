@@ -182,6 +182,7 @@ fn run(
         for message in d.take_validation_messages() {
             // Vulkan discards an output with no attachment; the layer warns of it.
             if !(g.name == "fragment output at location 5"
+                && message.starts_with("WARNING: ")
                 && message.contains("ShaderOutputNotConsumed"))
             {
                 out.failures

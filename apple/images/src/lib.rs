@@ -243,26 +243,31 @@ impl ImageSession {
         engine.present_dialogs(open, self.pending.iter_mut().map(Pending::input));
     }
 
-    fn run_next(&mut self) -> Result<(Verdict, bool), String> {
-        let Some(pending) = self.pending.pop_front() else {
-            return run_captured(&mut self.base, Engine::run);
-        };
-        let edited = pending.edited();
+    fn run_next(&mut self, delivered: &mut bool) -> Result<(Verdict, bool), String> {
+        let pending = self.pending.pop_front();
+        let edited = pending.as_ref().and_then(Pending::edited);
         let images = &self.images;
-        let result = run_captured(&mut self.base, |loaded| match pending {
-            Pending::Engine(input) => loaded.engine.run_parked(input),
-            Pending::Shown(shown, target, input) => {
-                images.run_shown(&mut loaded.engine, shown, target, input)
-            }
+        *delivered = false;
+        let result = run_captured(&mut self.base, |loaded| {
+            let (result, input) =
+                captured::run_posted(&mut loaded.engine, |engine| match pending {
+                    None => engine.run(),
+                    Some(Pending::Engine(input)) => engine.run_parked(input),
+                    Some(Pending::Shown(shown, target, input)) => {
+                        images.run_shown(engine, shown, target, input)
+                    }
+                });
+            *delivered = input == Verdict::Accepted;
+            result
         });
-        if matches!(result, Ok((Verdict::Accepted, _))) {
+        if *delivered {
             self.unpublished_edits.extend(edited);
         }
         result
     }
 
-    fn run(&mut self, ran: &mut bool) -> Result<Verdict, String> {
-        let (verdict, recorded) = self.run_next()?;
+    fn run(&mut self, ran: &mut bool, delivered: &mut bool) -> Result<Verdict, String> {
+        let (verdict, recorded) = self.run_next(delivered)?;
         *ran |= recorded;
         match verdict {
             Verdict::Accepted
@@ -277,7 +282,7 @@ impl ImageSession {
 
     fn drain(&mut self, ran: &mut bool) -> Result<(), String> {
         while !self.pending.is_empty() || self.base.engine()?.engine.posted_len() != 0 {
-            self.run(ran)?;
+            self.run(ran, &mut false)?;
         }
         Ok(())
     }
@@ -301,8 +306,8 @@ impl ImageSession {
         }
     }
 
-    fn run_shown(&mut self, ran: &mut bool) -> bool {
-        match self.run(ran) {
+    fn run_shown(&mut self, ran: &mut bool, delivered: &mut bool) -> bool {
+        match self.run(ran, delivered) {
             Ok(Verdict::WrongSession | Verdict::StaleGeneration | Verdict::Dropped) => true,
             result => self.base.record(result.map(|_| ())),
         }

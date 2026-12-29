@@ -166,7 +166,7 @@ impl<M: Manifest> System for Here<M> {
         };
         let adapter =
             crate::display::optional_timestamps(self.timed, Capabilities::BASE_INSTANCE, |caps| {
-                VulkanAdapter::select(caps, platform)
+                VulkanAdapter::select(caps, platform).map(VulkanAdapter::with_half_precision)
             })?;
         let name = adapter.name();
         Ok((adapter, name))

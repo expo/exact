@@ -264,6 +264,7 @@ impl Recipe {
             (shared || app.markdown, "exact_apple_markdown"),
             (development && canvas, "exact_canvas_measure"),
             (development, IOS_DEVELOPMENT),
+            (app.delivery_check, "exact_delivery_check"),
             (app.update_script, "exact_update_script"),
             (app.app_http || self.live, "exact_app_http"),
             (app.app_upload || self.live, "exact_app_upload"),
@@ -316,6 +317,7 @@ impl Recipe {
             (true, "COLOUR_SCOPES"),
             (ordinary, "IMAGES"),
             (ordinary, "REMOTE_TAB_ICONS"),
+            (ordinary, "CUSTOMIZABLE_TABS"),
             (ordinary, "IMAGE_CONTROL_HIT"),
             (ordinary, "VECTORS"),
             (ordinary, "VECTOR_MOTION"),
@@ -776,6 +778,8 @@ pub(super) fn stamp_with<'a>(
         app_fonts,
         &manifest,
     )?
+    .with_handoff(&manifest, plan.publishes_handoff())
+    .map_err(|error| Failure::check(error.message))?
     .with_languages(app, &manifest)
     .map_err(|error| Failure::check(error.message))?
     .with_protocol_routes(exact_module_schema::local::protocol_routes(app)?);
