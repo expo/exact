@@ -20,12 +20,11 @@ class ReadingText {
     this.document = element.ownerDocument;
     this.events = events;
     this.root = this.document.createElement('p');
-    this.root.style.cssText = 'margin:0;-webkit-user-select:text;user-select:text';
     this.setProps(props);
     element.append(this.root);
   }
 
-  setProps({ runs, revealed, highlighted, highlightColor, scale = 0.5 }) {
+  setProps({ runs, revealed, highlighted, highlightColor, scale = 0.5, singleLine = false }) {
     if (!(scale > 0 && scale <= 1)) throw Error('Give scale a number above 0 and up to 1');
     const color = highlightColor ?? 'color-mix(in srgb, var(--exact-accent, AccentColor) 25%, transparent)';
     const fill = `linear-gradient(${color} 0 0)`;
@@ -33,7 +32,12 @@ class ReadingText {
     if (!CSS.supports('color', color) || !CSS.supports('background', fill)) throw Error('Give highlightColor a CSS color');
     // Replacing the text would drop the selection, so a reveal or a highlight only changes how it looks.
     const text = JSON.stringify(runs);
-    if (this.text !== text) {
+    if (this.text !== text || this.singleLine !== singleLine) {
+      this.singleLine = singleLine;
+      this.root.style.cssText = singleLine
+        ? 'margin:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;pointer-events:none;-webkit-user-select:none;user-select:none'
+        : 'margin:0;-webkit-user-select:text;user-select:text';
+      this.root.toggleAttribute('inert', singleLine);
       const readings = [], bases = [];
       this.root.replaceChildren(...runs.map(run => this.run(run, readings, bases)));
       this.readings = readings;
@@ -71,13 +75,19 @@ class ReadingText {
     rt.style.cssText = '-webkit-user-select:none;user-select:none';
     node.append(text, rt);
     readings.push([id, rt]);
-    return node;
+    if (!this.singleLine) return node;
+    // An atomic inline box lets ellipsis discard a base and its reading together.
+    const unit = this.document.createElement('span');
+    unit.style.display = 'inline-block';
+    unit.append(node);
+    return unit;
   }
 
   /** A `button` element would cut the selection, so this is text with the role of one. */
   part(id, text) {
     const part = this.document.createElement('span');
     part.textContent = text;
+    if (this.singleLine) return part;
     part.setAttribute('role', 'button');
     part.tabIndex = 0;
     part.style.cursor = 'pointer';

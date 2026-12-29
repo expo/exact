@@ -21,7 +21,7 @@ import ExactAppModules
     ]
     var props = [
       "runs": String(decoding: try JSONEncoder().encode(runs), as: UTF8.self),
-      "revealed": "[]", "scale": "0.45",
+      "revealed": "[]", "scale": "0.45", "singleLine": "false",
     ]
     let instance = try ReadingTextModule.views["reading-text"]!.create(
       module: module, props: props, events: events)
@@ -160,6 +160,26 @@ import ExactAppModules
       }
     }
     precondition(text.string == sentence)
+    let paragraph = props
+    let route = [
+      ("東京", "とうきょう"), ("駅から", nil), ("新宿", "しんじゅく"), ("駅まで", nil),
+    ].map { ReadingRun(id: $0.0, base: $0.0, reading: $0.1, spans: []) }
+    props["runs"] = String(decoding: try JSONEncoder().encode(route), as: UTF8.self)
+    props["revealed"] = #"["東京","新宿"]"#
+    props["singleLine"] = "true"
+    try instance.setProps(props)
+    fit(320)
+    let height = page.bounds.height
+    fit(90)
+    precondition(page.bounds.height == height && Set(lines().map { $0.midY }).count == 1)
+    precondition(text.string.hasPrefix("東京") && text.string.hasSuffix("…"))
+    precondition(!text.string.contains("新") && !text.isSelectable && instance.keyView == nil)
+    precondition(page.hitTest(CGPoint(x: 10, y: 10)) == nil)
+    fit(320)
+    precondition(text.string == "東京駅から新宿駅まで")
+    props = paragraph
+    try instance.setProps(props)
+    precondition(text.isSelectable && instance.keyView === text)
     let adjacent = [
       ("今日", "きょう"), ("食", "た"), ("べる", nil), ("志", "こころざし"), ("承", "うけたまわ"),
     ].map { ReadingRun(id: $0.0, base: $0.0, reading: $0.1, spans: []) }

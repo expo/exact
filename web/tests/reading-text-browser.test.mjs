@@ -12,6 +12,9 @@ component App:
   state shown: string[] = []
   state picked: string[4] = []
   state width = 340
+  state labelShown = false
+  action showLabel:
+    labelShown = true
   state marked: string[] = []
   state color: option<string> = none
   state refused = ""
@@ -68,6 +71,10 @@ component App:
       for what in ["cut", "overlap", "inverted", "scale", "color loud", "color inherit", "color "] key=what:
         button ("Refuse " + what) press=refuse(what)
       text picked.join(" ") testId="picked"
+      button "Show label" press=showLabel
+      if labelShown:
+        button press=open("row") aria-label="明日は東京に行きます。" appearance="none" width="100%":
+          reading-text runs=sentence revealed=["tomorrow", "tokyo"] singleLine=true width="100%" min-height=1
 `;
 
 let root;
@@ -161,6 +168,24 @@ describe(engine, () => {
     await page.mouse.move(...to, {steps: 8});
     await page.mouse.up();
   };
+
+  test('a one-line label leaves activation and the full name to its button', async () => {
+    await press('Show label');
+    const row = part('明日は東京に行きます。');
+    const label = row.locator('p');
+    await label.waitFor();
+    const height = (await label.boundingBox()).height;
+    await narrow();
+    await page.waitForFunction(() => {
+      const label = document.querySelector('p[inert]');
+      return label && label.scrollWidth > label.clientWidth;
+    });
+    expect((await label.boundingBox()).height).toBe(height);
+    expect(await label.locator('[tabindex], [role=button]').count()).toBe(0);
+    expect(await label.evaluate(node => getComputedStyle(node).textOverflow)).toBe('ellipsis');
+    await row.click();
+    await picked('row');
+  });
 
   test('a reveal keeps the lines, the selection and the scroll position', async () => {
     await narrow();
