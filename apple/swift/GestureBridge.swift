@@ -43,6 +43,7 @@ private final class GestureDisplayLinkProxy: NSObject {
 final class GestureSessionHost {
   private(set) var raw: UnsafeMutableRawPointer?
   private var bridges: [UInt64: ExactGestureBridge] = [:]
+  private var photoHandles: [ExactGestureBridge] = []
   fileprivate struct Contact {
     let id: UInt32
     let owner: ObjectIdentifier
@@ -97,7 +98,10 @@ final class GestureSessionHost {
     objc_setAssociatedObject(host, gestureSessionAssocKey, nil, .OBJC_ASSOCIATION_ASSIGN)
   }
 
-  func register(_ bridge: ExactGestureBridge) { bridges[bridge.nodeId] = bridge }
+  func register(_ bridge: ExactGestureBridge) {
+    bridges[bridge.nodeId] = bridge
+    if bridge.targetDepth != 0 { photoHandles.append(bridge) }
+  }
 
   static func sample(in view: SessionView, for id: UInt32) -> ExactGestureBridge.Sample? {
     guard let bridge = installed(view)?.bridges[UInt64(id)], bridge.targetDepth == 0
@@ -106,7 +110,7 @@ final class GestureSessionHost {
   }
 
   private func handle(for target: UIView) -> ExactGestureBridge? {
-    bridges.values.first { $0.photo === target }
+    photoHandles.first { $0.photo === target }
   }
 
   static func photo(in host: SessionView, for id: UInt32) -> UIView? {
@@ -129,6 +133,7 @@ final class GestureSessionHost {
 
   func unregister(_ bridge: ExactGestureBridge, replacing: Bool) {
     if bridges[bridge.nodeId] === bridge { bridges.removeValue(forKey: bridge.nodeId) }
+    if bridge.targetDepth != 0 { photoHandles.removeAll { $0 === bridge } }
     gestureEnded(self, bridge.nodeId)
     if let raw {
       if replacing {
@@ -377,7 +382,7 @@ final class GestureSessionHost {
   }
 
   func syncReorder(in sv: SessionView) {
-    for bridge in bridges.values where bridge.targetDepth != 0 { bridge.syncPhoto(in: sv) }
+    for bridge in photoHandles { bridge.syncPhoto(in: sv) }
     syncGrips(in: sv)
   }
 
@@ -388,6 +393,7 @@ final class GestureSessionHost {
     setDisplayLink(false)
     closeReorder()
     bridges.removeAll()
+    photoHandles.removeAll()
     touches.removeAll()
     outer.removeAll()
     guard let ptr = raw else { return }
@@ -420,6 +426,7 @@ final class ExactGestureBridge: UIGestureRecognizer, UIGestureRecognizerDelegate
   private var handoffLockedOffset: CGFloat = 0
   private var handoffSheetOwns: Bool = false
   fileprivate var targetDepth: UInt32 = 0
+  private var authoredMask: UInt32 = 0
   fileprivate weak var photo: UIView?
   private var geometry: [Double]?
   private var visual: UIView? { targetDepth == 0 ? view : photo }
@@ -476,7 +483,6 @@ final class ExactGestureBridge: UIGestureRecognizer, UIGestureRecognizerDelegate
         exact_gesture_register_dsl(raw, nodeId, $0.baseAddress, $0.count)
       }
     }
-    hostSession.register(self)
     delegate = self
     cancelsTouchesInView = false
   }
@@ -498,16 +504,20 @@ final class ExactGestureBridge: UIGestureRecognizer, UIGestureRecognizerDelegate
       detach(view)
       return view.addGestureRecognizer(ExactHeightDrag(session, id, depth))
     }
+    let current = (only as? ExactGestureBridge).flatMap {
+      $0.hostSession === session && $0.nodeId == id && $0.targetDepth == depth ? $0 : nil
+    }
+    // Restore a removed property once. Always sending identity would undo a
+    // photo's unbound twist. Height has no initial value in the gesture engine.
+    let authoredMask = row.style_mask & 15
+    let mask = row.style_mask | (current?.authoredMask ?? 0)
     let values: [(Float, Float)] =
-      row.style_mask == 0
+      mask == 0
       ? []
       : [
         (row.tx, row.ty), (row.scale, .zero), (row.rotate, .zero), (row.opacity, .zero),
         (row.height, .zero),
       ]
-    let current = (only as? ExactGestureBridge).flatMap {
-      $0.hostSession === session && $0.nodeId == id && $0.targetDepth == depth ? $0 : nil
-    }
     let bridge: ExactGestureBridge
     if let current, session.retune(id, from: current.dsl, to: dsl) {
       current.dsl = dsl
@@ -522,7 +532,7 @@ final class ExactGestureBridge: UIGestureRecognizer, UIGestureRecognizerDelegate
       view.isMultipleTouchEnabled = true
       // Seed the pose before registration installs the spring for later edits.
       if depth == 0 {
-        session.observe(id, mask: row.style_mask & 15, values: values, at: nil)
+        session.observe(id, mask: authoredMask, values: values, at: nil)
       } else if let target = dragTarget(host, id, depth),
         let transform: ExactSceneTransform = host.snapshot?.row(target, .transform)
       {
@@ -531,14 +541,16 @@ final class ExactGestureBridge: UIGestureRecognizer, UIGestureRecognizerDelegate
       }
       bridge = ExactGestureBridge(nodeId: id, dsl: dsl, session: session)
       bridge.targetDepth = depth
+      session.register(bridge)
       view.addGestureRecognizer(bridge)
     }
     guard depth == 0 else { return }
+    bridge.authoredMask = authoredMask
     bridge.paintLayer = host.reorderPaintLayer(row.node)
     bridge.applyTiming(host.snapshot?.row(row.node, .transform))
-    guard row.style_mask != 0 || current != nil && current !== bridge else { return }
+    guard mask != 0 || current != nil && current !== bridge else { return }
     let now = max(bridge.lastTime, CACurrentMediaTime())
-    session.observe(id, mask: row.style_mask, values: values, at: now)
+    session.observe(id, mask: mask, values: values, at: now)
     if bridge.sampleAndApply(now: now) { session.setDisplayLink(true) }
   }
 
