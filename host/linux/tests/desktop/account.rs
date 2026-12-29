@@ -630,7 +630,12 @@ fn seeded_account_script_binds_its_worker_without_changing_the_login_namespace()
         .unwrap()
         .bytes
     };
-    let prepare = |bytes, module| package::prepare(dir, bytes, login(dir), false, module, "");
+    let prepare = |bytes, module| {
+        #[cfg(feature = "providers")]
+        return package::prepare(dir, bytes, login(dir), false, module, None, "");
+        #[cfg(not(feature = "providers"))]
+        package::prepare(dir, bytes, login(dir), false, module, "")
+    };
     assert!(prepare(bytes.clone(), None).is_err());
     assert!(prepare(plain.clone(), Some(code("heading"))).is_err());
     assert!(prepare(bytes.clone(), Some(code("whoAmI"))).is_err());
