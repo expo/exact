@@ -1107,6 +1107,21 @@ final class FieldChecks {
     select(note, kept)
     await ask("Word", gone, "a note under the open dialog")
     check(note.selectedRange == kept, "moved \(note.selectedRange) under a dialog")
+    press("Done")
+
+    // The selection of an edit is an input of its own. The app must keep up with both.
+    let letters = "the green by the old mill road"
+    let line = host.views.values.compactMap { $0 as? UITextField }.first
+    for field in [line, note] as [TextInputView?] {
+      guard let field, field.becomeFirstResponder() else { return failures.append("missing field") }
+      select(field, NSRange(location: 0, length: field.textInputText.utf16.count))
+      for letter in letters {
+        field.insertText(String(letter))
+        try? await Task.sleep(nanoseconds: 5_000_000)
+      }
+    }
+    press("Save")
+    await expect("every letter") { shows("\(letters)/\(letters)") }
   }
 
   @MainActor private func checkStarts(_ host: SessionView) async {
