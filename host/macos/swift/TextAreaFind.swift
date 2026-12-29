@@ -3,30 +3,49 @@ extension SceneTextAreaView {
     let hints: ExactSceneFieldHints? = snapshot.row(nodeId, .fieldhints)
     let find = enabled && (hints?.editor_events ?? 0) & 128 != 0
     guard usesFindBar != find else { return }
-    if !find { enclosingScrollView?.isFindBarVisible = false }
+    if !find, let scroll = enclosingScrollView { macReleaseFindBar(scroll) }
     usesFindBar = find
     isIncrementalSearchingEnabled = find
   }
 }
 
-@MainActor func macEditorFind(_ host: SessionView, _ event: NSEvent) -> Bool {
+@MainActor func macReleaseFindBar(_ scroll: NSScrollView) {
+  guard scroll.findBarView != nil else { return }
+  scroll.isFindBarVisible = false
+  scroll.findBarView = nil
+}
+
+@MainActor func macFindAction(_ event: NSEvent, in window: NSWindow?)
+  -> (NSTextFinder.Action, SceneTextAreaView, NSView)?
+{
   let modifiers = event.modifierFlags.intersection([.command, .shift, .control, .option])
   let action: NSTextFinder.Action
-  switch (event.charactersIgnoringModifiers, modifiers) {
+  switch (event.charactersIgnoringModifiers?.lowercased(), modifiers) {
   case ("f", .command): action = .showFindInterface
   case ("g", .command): action = .nextMatch
-  case ("G", [.command, .shift]), ("g", [.command, .shift]): action = .previousMatch
+  case ("g", [.command, .shift]): action = .previousMatch
   case ("\u{1B}", []): action = .hideFindInterface
-  default: return false
+  default: return nil
   }
-  guard let window = event.window ?? host.window,
-    let focus = window.firstResponder as? NSView,
+  guard let focus = window?.firstResponder as? NSView,
     let scroll = focus.ancestorArea, let area = scroll.documentView as? SceneTextAreaView,
-    area.host === host, area.usesFindBar,
+    area.usesFindBar, action != .hideFindInterface || scroll.isFindBarVisible,
     focus === area || scroll.findBarView.map({ focus.isDescendant(of: $0) }) == true
+  else { return nil }
+  return (action, area, focus)
+}
+
+@MainActor func macEditorFind(_ host: SessionView, _ event: NSEvent) -> Bool {
+  guard let window = event.window ?? host.window,
+    let (action, area, focus) = macFindAction(event, in: window), area.host === host
   else { return false }
-  if action == .hideFindInterface && !scroll.isFindBarVisible { return false }
-  if (focus as? NSTextView)?.hasMarkedText() == true { return action != .hideFindInterface }
+  if let editor = focus as? NSTextView, editor.hasMarkedText() {
+    if action == .hideFindInterface && editor !== area {
+      editor.inputContext?.discardMarkedText()
+      if editor.hasMarkedText() { editor.insertText("", replacementRange: editor.markedRange()) }
+    }
+    return true
+  }
   let item = NSMenuItem()
   item.tag = action.rawValue
   area.performTextFinderAction(item)

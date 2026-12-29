@@ -251,7 +251,9 @@ func deliverySessionRefusal(_ plan: Data) -> String? {
     emit_dialog_and_origin_links(selected, &mut swift);
     swift_sources!(swift; selected.archive_plan.editor_find && selected.field => [
         include_str!("../swift/TextAreaFind.swift")
-    ] else "@inline(__always) func macEditorFind(_ host: SessionView, _ event: NSEvent) -> Bool { false }\n");
+    ] else r#"@inline(__always) func macEditorFind(_ host: SessionView, _ event: NSEvent) -> Bool { false }
+@inline(__always) func macReleaseFindBar(_ scroll: NSScrollView) {}
+"#);
     if selected.markdown_editor || selected.field_atoms {
         header.push_str(include_str!("../../../apple/include/Markdown.h"));
     }

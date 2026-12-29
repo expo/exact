@@ -465,10 +465,10 @@ pub(crate) fn uikit_scene(host: crate::AdmissionHost, column: Option<crate::Styl
 #[cfg(not(exact_core_no_std))]
 pub fn editor_find(plan: &Plan) -> bool {
     plan.strings.iter().any(|s| s == "exact-find")
-        && plan
-            .nodes
-            .iter()
-            .any(|node| crate::presentation::may_have_dataset_key(plan, &node, "exact-find"))
+        && plan.nodes.iter().any(|node| {
+            node.node_type == NodeType::TextInput as u8
+                && crate::presentation::may_have_dataset_key(plan, &node, "exact-find")
+        })
 }
 
 pub(crate) fn handlers(plan: &Plan, selection: bool) -> u8 {
