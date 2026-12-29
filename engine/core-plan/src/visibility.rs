@@ -45,19 +45,22 @@ pub fn at(p: &Plan, id: NodesId) -> bool {
 /// and a host that hides a whole subtree cannot.
 #[cfg(not(any(exact_core_product, exact_core_no_std)))]
 pub fn shows_inside_hidden(p: &Plan) -> bool {
-    let steps = |v: exact_plan::Value| {
+    let steps = |v: exact_plan::Value, visible: bool| {
         let list = crate::named_animations(p, v.as_str()?)?;
-        let mut rules = list.0.iter().map(|a| a.keyframes.properties());
-        Some(rules.any(|named| named.contains(&exact_motion::Property::Visibility)))
+        let mut values = (list.0.iter()).flat_map(|a| a.keyframes.0.iter().flat_map(|f| &f.values));
+        let named = exact_motion::Property::Visibility;
+        Some(values.any(|(property, value)| *property == named && (value.x > 0.) == visible))
     };
-    let keyframes = |b: &BindingsRow| {
-        let other = |v| (steps(v) != Some(true)).then_some(());
-        b.is_style(StyleId::Animation) && crate::binding_closed_values(p, b, other).is_none()
+    let keyframes = |b: &BindingsRow, visible: bool| {
+        let other = |v| (steps(v, visible) != Some(true)).then_some(());
+        (b.is_style(StyleId::Animation) || b.is_style(StyleId::ExitAnimation))
+            && crate::binding_closed_values(p, b, other).is_none()
     };
     let can = |n: &NodesRow, visible: bool| {
         node_bindings(p, n).any(|b| {
             let other = |v: exact_plan::Value| (word(v.as_str()?) != Some(visible)).then_some(());
-            declaration(&b) && crate::binding_closed_values(p, &b, other).is_none() || keyframes(&b)
+            declaration(&b) && crate::binding_closed_values(p, &b, other).is_none()
+                || keyframes(&b, visible)
         })
     };
     let mut index = Default::default();

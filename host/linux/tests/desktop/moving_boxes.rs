@@ -498,6 +498,13 @@ component Part:
     }
     let beside = outer("visibility=\"visible\"").replace("INNER", "visible");
     admit(&beside).unwrap();
+    let leaves = outer("-exact-exit-animation=\"blink 1s\"").replace("INNER", "visible");
+    assert!(admit(&leaves).unwrap_err().contains(hides));
+    // These keyframes only hide, so nothing in the hidden box is `visible`.
+    let blinks = bound
+        .replace("spin 1s", "blink 1s")
+        .replace("INNER", "unset");
+    admit(&blinks).unwrap();
 }
 
 #[test]

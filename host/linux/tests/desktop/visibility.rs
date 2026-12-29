@@ -176,3 +176,89 @@ fn a_closing_panel_takes_presses_and_gives_up_its_shortcut() {
     assert_eq!(keys(&host), 0);
     assert!(!host.inert(save));
 }
+
+/// A frame gives each widget its state again, also one that a transition has hidden.
+#[gtk4::test]
+#[ignore = "requires a GTK display"]
+fn seeded_later_frame_keeps_the_panel_from_a_screen_reader() {
+    let source = PANEL
+        .replace(
+            "      column(testId=\"panel\"",
+            "      button (saved > 0 ? \"More\" : \"Add\") testId=\"more\" press=save height=20\n      column(testId=\"panel\"",
+        )
+        .replace("width=\"50%\"", "width=\"50%\", aria-hidden=(saved > 1)");
+    let host = boot(&source);
+    let [go, more, panel] = ["go", "more", "panel"].map(|id| target(&host, id));
+    let presses = [go, more, more, go];
+    let turns = (1..)
+        .zip(presses)
+        .flat_map(|(n, press)| [Action::Presented(n), Action::Press(press)]);
+    let actions: Vec<_> = turns.chain([Action::End]).collect();
+    let frames = replies_with::<true>(host, actions, Options::default());
+    assert_eq!(frames.len(), presses.len() + 1);
+    let mut stage = Stage::show(frames, panel, true);
+    let read = |stage: &Stage| !hidden_from_assistive_technology(&stage.widget());
+    stage.next();
+    stage.at(10.);
+    assert!(read(&stage));
+    stage.at(10.6);
+    assert!(!read(&stage));
+    stage.next();
+    assert!(!read(&stage) && !stage.save().grab_focus());
+    // The panel opens again, and its own `aria-hidden` still hides it.
+    stage.next();
+    stage.next();
+    stage.at(20.);
+    assert!(stage.widget().is_mapped() && stage.save().grab_focus());
+    assert!(!read(&stage));
+}
+
+/// A screen reader reads the label in a paragraph, and not the paragraph.
+#[gtk4::test]
+#[ignore = "requires a GTK display"]
+fn seeded_hidden_paragraph_is_hidden_with_its_label() {
+    let source = PANEL.replace(
+        "      column(testId",
+        "      text testId=\"note\" visibility=(open ? \"visible\" : \"hidden\"):\n        text \"Read \"\n        text \"this\" background-color=\"#ff0000\" padding-left=4\n      button (saved > 0 ? \"More\" : \"Add\") testId=\"more\" press=save height=20\n      column(testId",
+    );
+    let host = boot(&source);
+    let [go, more, note] = ["go", "more", "note"].map(|id| target(&host, id));
+    let actions = [
+        Action::Presented(1),
+        Action::Press(go),
+        Action::Presented(2),
+        Action::Press(more),
+        Action::End,
+    ];
+    let frames = replies_with::<true>(host, actions, Options::default());
+    assert_eq!(frames.len(), 3);
+    let mut stage = Stage::show(frames, note, true);
+    let label = inline::label(&stage.widget()).unwrap().clone().upcast();
+    assert_ne!(stage.widget(), label);
+    assert!(!hidden_from_assistive_technology(&label));
+    for _ in 0..2 {
+        stage.next();
+        assert!(hidden_from_assistive_technology(&label));
+    }
+}
+
+/// `"unset"` leaves the button without a value of its own, and here without any motion.
+#[gtk4::test]
+#[ignore = "requires a GTK display"]
+fn seeded_button_that_unsets_its_visibility_comes_back() {
+    let source = r##"component App:
+  state open = true
+  action toggle:
+    open = !open
+  view:
+    column width=400 height=300:
+      button "Toggle" testId="go" press=toggle height=40
+      button "Save" testId="panel" press=toggle width=200 height=60 visibility=(open ? "unset" : "hidden")
+"##;
+    let mut stage = Stage::open(source, "panel", 2, true);
+    for shown in [false, true] {
+        stage.next();
+        stage.wait();
+        stage.panel(shown, [5., 45.]);
+    }
+}

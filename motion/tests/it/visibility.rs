@@ -65,6 +65,49 @@ fn a_duration_shows_the_box_from_its_start_and_to_its_end() {
     shows(&mut e, &[(2.49, true), (2.5, false)]);
 }
 
+/// A host sleeps until `next_change`, so the value must not change before it.
+#[test]
+fn a_held_value_needs_no_frames() {
+    let mut e = engine("visibility 1s", false);
+    set(&mut e, true);
+    e.advance(0.1).unwrap();
+    assert_eq!(e.next_change(), Some(1.));
+
+    for timing in [
+        "linear",
+        "ease-in-out 0.3s reverse",
+        "linear alternate",
+        "steps(3)",
+        "cubic-bezier(0.5, -1, 0.5, 2)",
+    ] {
+        let list = keyframed(&format!(
+            "blink 1s {timing} infinite @keyframes blink{{0%{{visibility:visible}}40%{{visibility:hidden}}60%{{visibility:hidden}}}}"
+        ));
+        let mut e = engine("none", true);
+        e.set_animations(NODE, &list.unwrap()).unwrap();
+        e.advance(0.).unwrap();
+        let seen = |e: &Engine| e.sampled_value(NODE, Property::Visibility).unwrap();
+        let (mut shown, mut next, mut sleeps) = (seen(&e), e.next_change().unwrap(), 0);
+        for ms in 1..4000 {
+            let now = f64::from(ms) / 1000.;
+            e.advance(now).unwrap();
+            // A reversed step comes one instant after its boundary.
+            if now + 1e-9 < next {
+                assert_eq!(seen(&e), shown, "{timing} at {now}, asleep until {next}");
+                sleeps += 1;
+            } else {
+                (shown, next) = (seen(&e), e.next_change().unwrap());
+            }
+        }
+        let least = if timing.starts_with("cubic") {
+            700
+        } else {
+            3900
+        };
+        assert!(sleeps > least, "{timing} sleeps through {sleeps} of 4000");
+    }
+}
+
 #[test]
 fn keyframes_step_between_the_two_values() {
     let list = keyframed(

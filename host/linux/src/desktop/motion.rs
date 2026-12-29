@@ -182,6 +182,8 @@ impl Motion {
 pub(super) trait Play {
     /// Take the box's new values, and draw it where it is on the way there.
     fn place(&self, c: &Control, widget: &Widget);
+    /// Whether the widget shows this box and its `visibility` hides it now.
+    fn hides(&self, target: Target, widget: &Widget) -> bool;
     /// Take the dialog's new opacity, and draw its card on the way there.
     fn fade(&self, dialog: &worker::Modal, card: &Widget);
     /// These elements are gone, and every exit inside them with them.
@@ -222,6 +224,8 @@ pub(super) struct Moved {
     cover: native::Background,
     /// Its `visibility` hides it now.
     hidden: bool,
+    /// The app keeps it from a screen reader, also while it is visible.
+    unread: bool,
     /// GTK last placed the widget away from its layout.
     posed: Cell<bool>,
     kept: bool,
@@ -247,6 +251,7 @@ struct Look {
     ink: Option<Value>,
     styled: [Option<Value>; 2],
     dark: bool,
+    unread: bool,
 }
 
 impl Look {
@@ -328,12 +333,16 @@ impl Moved {
         }
         self.reveal();
         if self.leaving.is_none() {
-            // A label sets its own `can-focus`, and Tab passes over one that is not drawn.
-            if !self.widget.is::<gtk4::Label>() {
-                self.widget.set_can_focus(!hidden);
-            }
-            let state = gtk4::accessible::State::Hidden(hidden);
-            self.widget.update_state(&[state]);
+            self.take_focus(!hidden);
+            let state = gtk4::accessible::State::Hidden(hidden || self.unread);
+            native::read(&self.widget).update_state(&[state]);
+        }
+    }
+
+    /// A label sets its own `can-focus`, and Tab passes over one that is not drawn.
+    fn take_focus(&self, can: bool) {
+        if !self.widget.is::<gtk4::Label>() {
+            self.widget.set_can_focus(can);
         }
     }
 
@@ -826,6 +835,7 @@ impl Player {
             ink,
             styled,
             dark,
+            unread,
         } = look;
         let key = key(target);
         let mut state = self.state.borrow_mut();
@@ -851,6 +861,7 @@ impl Player {
                 styled,
                 ink,
                 hidden: before.as_ref().is_some_and(|m| m.hidden),
+                unread,
                 posed: Cell::new(before.as_ref().is_some_and(|m| m.posed.get())),
                 list: track,
                 matrix: IDENTITY,
@@ -935,8 +946,15 @@ impl Play for Rc<Player> {
                 ]
             }),
             dark: c.palette.dark,
+            unread: c.hidden,
         };
         self.take(c.target, motion, widget, look);
+    }
+
+    fn hides(&self, target: Target, widget: &Widget) -> bool {
+        let state = self.state.borrow();
+        let moved = state.boxes.get(&key(target));
+        moved.is_some_and(|m| m.hidden && m.widget == *widget)
     }
 
     fn fade(&self, dialog: &worker::Modal, card: &Widget) {
@@ -948,6 +966,7 @@ impl Play for Rc<Player> {
             ink: None,
             styled: [None; 2],
             dark: dialog.dark,
+            unread: false,
         };
         self.take(dialog.target, motion, card, look);
     }
@@ -1025,7 +1044,10 @@ impl Play for Rc<Player> {
                     ends.cut(*key);
                 }
                 moved.cover.cover(&moved.widget, String::new());
-                moved.hide(false);
+                // The frame has set what a screen reader reads.
+                if moved.hidden {
+                    moved.take_focus(true);
+                }
                 moved.widget.set_child_visible(true);
                 if let Some(parent) = moved.widget.parent().filter(|_| moved.posed.get()) {
                     parent.queue_allocate();

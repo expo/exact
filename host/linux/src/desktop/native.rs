@@ -244,10 +244,17 @@ pub(super) struct Native {
     /// None until the control first says whether it is expanded.
     expanded_state: Option<bool>,
     described: bool,
+    /// What the player shows of its `visibility` hides it.
+    pub unseen: bool,
     widget_facts: Option<Box<exact_core_engine::WidgetFacts>>,
     applying: LazyCell<Rc<Cell<bool>>>,
     edit: Option<Rc<FieldEdit>>,
     tint: Option<gtk4::CssProvider>,
+}
+
+/// The widget that a screen reader reads: the label of a paragraph, whose own text has its spacers.
+pub(super) fn read(widget: &Widget) -> &Widget {
+    inline::label(widget).map_or(widget, |text| text.upcast_ref())
 }
 
 fn label(halign: gtk4::Align) -> Label {
@@ -888,6 +895,7 @@ impl Native {
             pressed_state: false,
             expanded_state: None,
             described: false,
+            unseen: false,
             widget_facts: None,
             applying,
             edit,
@@ -1074,10 +1082,10 @@ impl Native {
         });
         let use_title = c.name.is_empty() && c.kind != Kind::Field;
         let name = if use_title { &c.title } else { &c.name };
-        // A screen reader reads the label of a paragraph, whose own text has its spacers.
         let text = inline::label(w).map(|text| text.upcast_ref::<Widget>());
-        let accessible = text.unwrap_or(w).upcast_ref::<gtk4::Accessible>();
-        content::set_flags(accessible, c.hidden, c.state & state::BUSY != 0);
+        let hidden = c.hidden || self.unseen;
+        let accessible = read(w).upcast_ref::<gtk4::Accessible>();
+        content::set_flags(accessible, hidden, c.state & state::BUSY != 0);
         let described = c.meta.described_by.is_some();
         // A text area is an editor in a scroller. A screen reader reads the editor.
         let area = editor(w);

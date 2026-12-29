@@ -1,6 +1,6 @@
 //! The sampled executor's next wake, in the engine's seconds.
 use super::{base, Engine};
-use crate::animation::properties_in_mask;
+use crate::{animation::properties_in_mask, Property};
 
 impl Engine {
     /// Next time a sampled value can change. The current sample time means
@@ -20,7 +20,10 @@ impl Engine {
             let Some(run) = self.slots.get(key).and_then(super::Slot::running) else {
                 continue;
             };
-            let next = run.next_change(now);
+            let next = match key.1 {
+                Property::Visibility => run.next_step(now),
+                _ => run.next_change(now),
+            };
             if next <= now {
                 return Some(now);
             }
