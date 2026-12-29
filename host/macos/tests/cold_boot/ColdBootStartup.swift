@@ -6,6 +6,7 @@ func macSystemTextWeight(_ font: CTFont, _ weight: UInt32) -> CTFont {
   return font
 }
 
+let macScrollerFlags: [String] = []
 let macAccessory = false
 let macAutomatic = false
 extension ExactMacAppDelegate {

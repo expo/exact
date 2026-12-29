@@ -219,7 +219,6 @@ impl Selected {
         if self.watch_state.is_some() {
             manifest.admit_watch_sync(true)?;
         }
-        self.config.uikit.widget_values = false;
         self.own = None;
         Ok(())
     }

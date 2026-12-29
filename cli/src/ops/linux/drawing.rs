@@ -81,7 +81,7 @@ impl Setting {
         plan: &exact_plan::Plan,
         name: &str,
         release: Option<api::delivery::Release<'_>>,
-    ) -> Result<api::App, String> {
+    ) -> Result<api::App, api::Refusals> {
         let selected = live::selection(root, name)?;
         if !selected.drawing {
             return Err(

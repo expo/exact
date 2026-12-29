@@ -31,7 +31,7 @@ pub fn files(name: &str) -> Result<Vec<(String, String)>, String> {
     Ok(match name {
         "audio" => vec![
             ("module.contract".into(), include_str!("install/audio/module.contract").into()),
-            ("ios/Provider.swift".into(), include_str!("install/audio/Provider.swift").into()),
+            ("apple/Provider.swift".into(), include_str!("install/audio/Provider.swift").into()),
             ("android/Audio.kt".into(), include_str!("install/audio/Audio.kt").into()),
             ("web/index.mjs".into(), include_str!("install/audio/index.mjs").into()),
         ],
@@ -75,6 +75,7 @@ pub fn files(name: &str) -> Result<Vec<(String, String)>, String> {
                 "android/AndroidManifest.xml".into(),
                 include_str!("install/microphone/AndroidManifest.xml").into(),
             ),
+            ("apple/Provider.swift".into(), include_str!("install/microphone/Provider.swift").into()),
             ("android/Microphone.kt".into(), include_str!("install/microphone/Microphone.kt").into()),
             ("web/index.mjs".into(), include_str!("install/microphone/index.mjs").into()),
         ],

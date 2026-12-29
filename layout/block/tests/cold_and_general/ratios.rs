@@ -1292,3 +1292,40 @@ fn the_padding_of_text_and_of_a_grid_item_gives_a_width_through_the_ratio() {
         }
     }
 }
+
+/// The height that an item with a ratio gets from its row is one for the percentages in it, also
+/// while the columns are sized: the image is not 100px wide then. The boxes are Chromium's.
+#[test]
+fn a_stretched_ratio_gives_its_content_a_height_for_the_columns() {
+    let mut picture = style(Display::Block);
+    picture.size[1] = px(50.);
+    picture.max_size[1] = LengthValue::Percent(0.5);
+    let columns = vec![GridTrackSize::MinContent, GridTrackSize::Auto];
+    let item = |limit, display| {
+        let mut item = style(display);
+        item.aspect_ratio = Some(AspectRatio::new(2., 1.));
+        item.max_size[1] = limit;
+        node(item, vec![image(picture.clone())])
+    };
+    let mut grid = style(Display::Grid);
+    grid.grid.columns = columns;
+    let mut fixed = grid.clone();
+    fixed.grid.rows = vec![GridTrackSize::Length(px(40.))];
+    for display in [Display::Block, Display::Flex] {
+        for (grid, limit, [width, height]) in [
+            (&grid, px(30.), [60., 30.]),
+            (&fixed, LengthValue::Auto, [80., 40.]),
+        ] {
+            let rest = node(style(Display::Block), vec![]);
+            assert_boxes(
+                node(grid.clone(), vec![item(limit, display), rest]),
+                &[
+                    [0., 0., 320., height],
+                    [0., 0., width, height],
+                    [0., 0., width / 2., height / 2.],
+                    [width, 0., 320. - width, height],
+                ],
+            );
+        }
+    }
+}

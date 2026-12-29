@@ -31,7 +31,6 @@ mod header_bar;
 mod idle_button;
 mod launch;
 pub(crate) mod line_height;
-mod live_held;
 mod live_page;
 mod lowest_param;
 mod miswiring;
@@ -273,9 +272,6 @@ pub(crate) fn with_text_styles(
     stale_answer::check(checked, &mut out);
     if cx.named_host != Some("web") {
         live_page::check(checked, &mut out);
-    }
-    if matches!(cx.named_host, Some("ios" | "macos" | "android")) {
-        live_held::check(checked, &mut out);
     }
     signed_out_answer::check(checked, &mut out);
     first_page::check(checked, &mut out);

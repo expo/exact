@@ -4,6 +4,8 @@
 mod compatibility;
 #[path = "prebuilt.rs"]
 mod prebuilt;
+#[path = "widgets.rs"]
+mod widgets;
 pub const HOST_PACK_ERROR: &str = "macOS host pack: ";
 #[path = "build_plan.rs"]
 mod plan;
@@ -751,6 +753,17 @@ fn build_compiled(
     swift_sources.extend(launch_sources);
     swift_sources.extend(delivery_sources);
     let driver = swift_driver(&swift_triple, &sdk);
+    if let Some(files) = &packages.mac_widgets {
+        widgets::embed(
+            files,
+            &contents_dir,
+            &config,
+            &groups,
+            &driver,
+            (work_dir, stage_root),
+            options,
+        )?;
+    }
     let helper = stage_mcp_relay(&config, &driver, &contents_dir, work_dir, options.release)?;
     let binary =
         compiled
@@ -1006,6 +1019,8 @@ pub fn dev_host_cache_key(minimum_os: &str, swift_dir: &Path) -> Result<String, 
         "include/Session.h",
         "transport/Carrier.h",
         "transport/Carrier.swift",
+        "transport/CarrierProtocol.swift",
+        "transport/ReplyProtocol.swift",
         "vectors/swift/VectorRecord.swift",
         "vectors/swift/VectorDashes.swift",
         "vectors/swift/VectorLoops.swift",

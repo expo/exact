@@ -159,6 +159,29 @@ fn key(source: &Path) -> Result<[u8; 32], String> {
     sdk_identity(source).map_err(|e| format!("{}: {e}", source.display()))
 }
 
+/// Cargo can add 160 characters below the module directory for an MSVC import
+/// library or an rlib. The linker still refuses a path of 260 UTF-16 units.
+fn module_builds(
+    root: &Path,
+    local: Option<&Path>,
+) -> std::io::Result<(PathBuf, Option<std::fs::File>)> {
+    let modules = root.join("target/exact-windows/modules");
+    let units = |path: &Path| path.to_string_lossy().encode_utf16().count();
+    let length = units(&modules);
+    if length + 160 >= 260 {
+        if let Some(local) = local.filter(|path| path.is_absolute()) {
+            let cache = local.join("exact/windows");
+            // A leased workspace adds a separator and 16 digits of the app's key.
+            if units(&cache) + 17 < length {
+                let key = Sha256::digest(root.as_os_str().as_encoded_bytes());
+                let (path, lease) = exact_native_cache::workspace(&cache, key.into(), 4)?;
+                return Ok((path, Some(lease)));
+            }
+        }
+    }
+    Ok((modules, None))
+}
+
 /// Compile the staged providers into `output`, with their libraries beside it.
 pub(super) fn link(
     root: &Path,
@@ -169,8 +192,11 @@ pub(super) fn link(
     output: &Path,
 ) -> Result<super::SurfaceBuild, String> {
     let folder = output.parent().ok_or("the program needs a folder")?;
+    let local = std::env::var_os("LOCALAPPDATA").map(PathBuf::from);
+    let (builds, _lease) = module_builds(root, local.as_deref())
+        .map_err(|e| format!("Windows module build directory: {e}"))?;
     for library in &stage.libraries {
-        let cache = root.join("target/exact-windows/modules/rust");
+        let cache = builds.join("rust");
         library.build(root, &cache, exact_toolchain_api::TARGET, folder)?;
     }
     if !stage.libraries.is_empty() {
@@ -236,7 +262,7 @@ fn main() {{
         root: &source,
         lock: &lock,
         manifest: &manifest,
-        builds: &root.join("target/exact-windows/modules/v1"),
+        builds: &builds.join("v1"),
         key: key(&source)?,
     };
     sdk.build(&stage, cargo, release, (PROGRAM, output), |cargo| {

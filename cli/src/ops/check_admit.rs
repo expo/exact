@@ -187,13 +187,14 @@ const FORMAT_REPAIR: &str = "Remove `format` here and edit the Markdown source d
 
 const DROP_ACCEPT: &str = "value.prop.dropAccept";
 
-/// Only expand the link refusal the presenter actually returned. An earlier
-/// packaging error (for example an invalid app id) keeps its own diagnostic.
+/// Report the refusals that name their places, or expand the link refusal the presenter actually
+/// returned. An earlier packaging error (for example an invalid app id) keeps its own diagnostic.
 pub(super) fn linux_findings(
     ctx: &AdmissionContext<'_>,
-    message: &str,
+    refusals: &exact_linux_api::Refusals,
     findings: &mut Vec<Diagnostic>,
 ) -> bool {
+    let message: &str = refusals;
     use exact_linux_api as linux;
     let plan = ctx.plan;
     let has_video = exact_core_link::plan_uses_video(plan);
@@ -216,7 +217,18 @@ pub(super) fn linux_findings(
             (!missing.is_empty() && linux::unsupported(plan, &missing) == message)
                 .then_some((missing, sites))
         }) else {
-            return false;
+            let placed = refusals.list().iter().filter(|r| !r.sites.is_empty());
+            let before = findings.len();
+            findings.extend(placed.map(|refusal| {
+                let ranges = mapped_ranges(ctx, &refusal.sites);
+                host_finding(
+                    refusal.message.clone(),
+                    shared_key(ctx.plan, &refusal.sites),
+                    None,
+                    ranges,
+                )
+            }));
+            return findings.len() > before;
         };
         if let Some(drops) = sites.get_mut(DROP_ACCEPT) {
             // Admission names the `drop` handler, and the repair is for the attribute beside it.
@@ -274,6 +286,23 @@ pub(super) fn linux_findings(
         refusal_ranges(ctx, Some(key), &BTreeSet::new()),
     ));
     true
+}
+
+/// The property or style that all the sites bind. The sides of a shorthand have no common key.
+fn shared_key(plan: &Plan, sites: &BTreeSet<AdmissionSite>) -> Option<String> {
+    let key = |site: &AdmissionSite| {
+        let binding = site.binding(plan)?;
+        match binding.style_id() {
+            Some(style) => Some(format!("style.{}", style.name())),
+            None => {
+                exact_schema::PropId::from_wire(binding.id).map(|p| format!("prop.{}", p.name()))
+            }
+        }
+    };
+    let mut keys = sites.iter().map(key);
+    let first = keys.next()??;
+    keys.all(|other| other.as_ref() == Some(&first))
+        .then_some(first)
 }
 
 fn picture_in_picture(key: &str) -> bool {

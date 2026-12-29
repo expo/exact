@@ -111,9 +111,12 @@ fn a_button_without_room_keeps_its_box() {
     }
     let alone = "component App:\n  view:\n    button \"Alone\" width=300\n";
     assert!(publish(alone, true).contains("width:300px;display:block;"));
+    assert_eq!(
+        boxed("Folds"),
+        "justify-content:end;align-items:center;display:flex"
+    );
     for (label, css) in [
         ("Symbol", "justify-content:center;align-items:center"),
-        ("Folds", "justify-content:center;align-items:center"),
         ("Symbol end", "align-items:center;justify-content:end"),
         ("Above end", "justify-content:center;align-items:end"),
     ] {
