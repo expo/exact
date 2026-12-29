@@ -18,18 +18,23 @@ pub fn instruction(r: &mut Reader<'_>) -> Result<(Opcode, [u64; 3]), Trap> {
     Ok((op, args))
 }
 
-// Select one shared handler for item.field and longer field paths.
-fn projection(op: Opcode, bytes: &[u8], range: core::ops::Range<usize>) -> Option<Stdlib> {
-    let kind = match op {
-        Opcode::Map => Stdlib::Map,
-        Opcode::Filter => Stdlib::Filter,
-        _ => return None,
-    };
-    let mut body = exact_plan::bytecode::instructions(bytes.get(range)?);
+// A product can link one loop for every callback that reads a field path.
+fn list_link(op: Opcode, counts: bool, bytes: &[u8], r: &Reader<'_>, end: usize) -> Option<Stdlib> {
+    if counts
+        && op == Opcode::Filter
+        && exact_plan::bytecode::membership_count(r.clone(), end).is_some()
+    {
+        return Some(Stdlib::Includes);
+    }
+    let mut body = exact_plan::bytecode::instructions(bytes.get(r.position()..end)?);
     (body.next()?.ok()?.op == Opcode::LoadLocal
         && body.next()?.ok()?.op == Opcode::Field
         && body.all(|step| step.is_ok_and(|s| s.op == Opcode::Field)))
-    .then_some(kind)
+    .then_some(if op == Opcode::Map {
+        Stdlib::Map
+    } else {
+        Stdlib::Filter
+    })
 }
 
 fn resolve(
@@ -50,16 +55,12 @@ fn resolve(
         };
         // The pair is a distinct link key in products that share a handler
         // table. Leave the callback and length steps available to other paths.
-        let run = if counts
-            && op == Opcode::Filter
-            && exact_plan::bytecode::membership_count(r.clone(), args[0] as usize).is_some()
-        {
-            handler(op, Some(Stdlib::Includes))?
-        } else if let Some(kind) = projection(op, bytes, r.position()..args[0] as usize) {
-            handler(op, Some(kind))?
+        let link = if matches!(op, Opcode::Map | Opcode::Filter) {
+            list_link(op, counts, bytes, &r, args[0] as usize)
         } else {
-            handler(op, call)?
+            call
         };
+        let run = handler(op, link)?;
         if matches!(
             op,
             Opcode::Jump | Opcode::JumpIfFalse | Opcode::JumpIfNone | Opcode::Map | Opcode::Filter
