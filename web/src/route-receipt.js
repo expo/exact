@@ -2,7 +2,7 @@ if(published&&moved&&/*tabs{*//*tab-focus{*/!tabChanged&&traversing!==true&&/*}e
 /*stack-hash{*/routeJump(changed,(moved||prev[5]!==top[5])&&(!published||traversing!==true&&now.length>=old.length)&&top[5]);/*}else{*//*}stack-hash*/
 /*shell-travel{*/routeKeepControl(moved||prev[5]!==top[5]);/*}else{*//*}shell-travel*/
 /*focus-claim{*/if(changed||traversing)r._claim=false;/*}else{*//*}focus-claim*/
-/*focus-held{*/const stays=(/*page-dialog{*/routeDialog(held)/*split-return{*/||/*}else{*//*}split-return*//*}else{*//*}page-dialog*//*split-return{*/!traversing&&now.length<old.length&&held?.closest('[data-route-top]')/*}else{*//*}split-return*/)&&routeVisible(held);if(stays){held.focus({preventScroll:true});/*focus-claim{*/r._claim=true;/*}else{*//*}focus-claim*/}/*}else{*//*}focus-held*/
+/*split-return{*/const stays=!traversing&&now.length<old.length&&held?.closest('[data-route-top]')&&routeVisible(held);if(stays)held.focus({preventScroll:true});/*}else{*//*}split-return*/
 /*timed-commit{*/if(published&&(changed||traversing))routeRevision++;
 /*}else{*//*}timed-commit*//*split-blur{*/if(prev?.[0]!==top[0])turn.waits=null;
 /*}else{*//*}split-blur*//*commit-blur{*/if(routeBlur.arrival){routeBlur.arrival=null;traversing=false;}

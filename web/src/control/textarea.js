@@ -14,11 +14,11 @@ function writeTextarea(n,value){
   }
   // A new character can span an end of the selection. Put the caret after it.
   if(Intl.Segmenter)for(const p of [a,b]){
-    const chars=new Intl.Segmenter().segment(value);
-    let c=chars.containing(p);
+    const segments=new Intl.Segmenter().segment(value);
+    let c=segments.containing(p);
     if(c?.index<p){
       // The new text can extend the character before the caret and go on after it.
-      if(to>p&&c.index+c.segment.length>i)c=chars.containing(to-1);
+      if(to>p&&c.index+c.segment.length>i)c=segments.containing(to-1);
       a=b=c.index+c.segment.length
     }
   }
