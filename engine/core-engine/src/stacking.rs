@@ -15,47 +15,6 @@ pub(super) use exact_scene::stacking::{Fixed, Inputs, Stacking, Written};
 pub(super) const FIXED: bool = cfg!(exact_fixed_boxes);
 pub(super) type Retained = exact_scene::stacking::Retained<exact_core::SlotId>;
 
-/// A value-only edit preserves stacking if its declaration cannot change a paint fact
-/// or the display that makes its children flex or grid items.
-pub(super) fn can_change(plan: &exact_plan::Plan, site: Site) -> bool {
-    use exact_plan::{BindingKind, NodesId};
-    use exact_schema::{PropId as P, StyleId as S};
-    const STYLES: [u16; 9] = [
-        S::PositionType as u16,
-        S::Display as u16,
-        S::ZIndex as u16,
-        S::Order as u16,
-        S::Opacity as u16,
-        S::TintColor as u16,
-        S::Translate as u16,
-        S::Scale as u16,
-        S::Rotate as u16,
-    ];
-    const PROPS: [u16; 7] = [
-        P::SemanticTag as u16,
-        P::ImageSource as u16,
-        P::Type as u16,
-        P::ButtonStyle as u16,
-        P::BackgroundMaterial as u16,
-        P::Disabled as u16,
-        P::Popover as u16,
-    ];
-    if site.declaration == exact_core_plan::lists::VIEW {
-        return false;
-    }
-    plan.node(NodesId(site.declaration))
-        .bindings
-        .iter()
-        .any(|id| {
-            let b = plan.binding(id);
-            let list = match b.kind {
-                BindingKind::Style => STYLES.as_slice(),
-                BindingKind::Prop => PROPS.as_slice(),
-            };
-            list.contains(&b.id) && exact_core_plan::literal_value(plan, &b).is_none()
-        })
-}
-
 /// True if a direct child's stacking depends on whether its parent is a flex/grid container.
 pub(super) fn child_reads_item(core: &Reader<'_>, row: &TextNode, site: Site) -> bool {
     order(row) != 0

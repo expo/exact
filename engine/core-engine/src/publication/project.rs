@@ -95,7 +95,7 @@ impl<const SELECT: u32> Sites<SELECT> {
                 if let Some(stacking) = &mut stacking {
                     let (kind, site) = site_pair;
                     let inputs = self.stacking_inputs(core, &host.row, kind, site);
-                    if crate::stacking::can_change(&self.plan, site) {
+                    if site.dynamic_stacking {
                         stacking_inputs.insert(host.row.id, inputs);
                     }
                     stacking.visit(inputs);
