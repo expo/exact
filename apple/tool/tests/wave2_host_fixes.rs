@@ -1378,3 +1378,22 @@ fn pad_accessory_follows_return_hint_and_one_time_code_on_reused_fields() {
         check("(fr)", "Suivant", "Moins", failure);
     }
 }
+
+#[test]
+#[ignore = "runs a host-owned navigation controller on an iOS simulator"]
+fn host_visits_commit_back_once() {
+    let root = repo_root();
+    let dir = tempfile::tempdir().unwrap();
+    let bin = dir.path().join("HostVisits");
+    compile_swift(
+        &[
+            &root.join("apple/embedding/HostVisits.swift"),
+            &root.join("apple/tool/tests/navigation/HostVisitsProbe.swift"),
+        ],
+        &[],
+        &bin,
+    );
+    let sim = exact_apple_tool::simulator::Simulator::fresh_named("w2-embedding-ios").unwrap();
+    let out = sim.run_probe(&bin).unwrap();
+    assert!(out.status.success(), "{out:?}");
+}
