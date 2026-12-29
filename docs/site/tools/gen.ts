@@ -46,6 +46,8 @@ const OUT = join(SITE, 'content');
 const APP = join(SITE, 'app.contract');
 const SHA = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: REPO, encoding: 'utf8' }).trim();
 const lastCommits = new Map<string, string>();
+// A link names the last commit that changed its target, not the build's: a page whose sources did not change
+// then keeps its HTML, and its cached copy, across deploys.
 const lastCommit = (path: string): string => {
   const normalized = path.replace(/\/+$/, '');
   if (!normalized || normalized === '.') return SHA;
