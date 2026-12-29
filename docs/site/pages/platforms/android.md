@@ -50,16 +50,31 @@ An `app.ts` that imports [`exact:secrets`](../typescript.md#keep-a-secret) build
 
 ## Test the app on a device
 
-Test what the app does with [`exact test --target android`](../testing.md#run-the-tests-as-another-platform), which needs no device. The commands that drive a running app, such as `exact press`, work on the web and iOS only. On Android, use `adb`:
+Test what the app does with [`exact test --target android`](../testing.md#run-the-tests-as-another-platform), which needs no device. The commands that drive a running app, such as `exact press`, work on the web and iOS only. On Android, use `adb` with a development build, which is what `exact build android` makes:
 
 ```sh
-adb shell uiautomator dump /sdcard/page.xml
-adb shell cat /sdcard/page.xml
-adb exec-out screencap -p > page.png
+adb shell dumpsys activity com.example.app | grep '^ *element '
 adb shell input tap 540 1200
 ```
 
-The dump lists the texts and controls with their bounds in pixels. A `testId` is the end of the `resource-id`. `uiautomator` waits for a second without a change on the page. While something keeps changing, such as a clock or a marked word, it gives up after ten seconds with `could not get idle state`. Dump the page before you start the motion or after you pause it, and in between take a screenshot and tap at the bounds that you know.
+The first command prints a line for each element that the page and its open sheets, dialogs and popovers show, also while something keeps changing:
+
+```
+  element [63,373][1017,499] testId="save" text="Save"
+```
+
+The numbers are the left, top, right and bottom edges in pixels of the screen. The text is the element's text or its `aria-label`, and it is empty for a password field. The page behind an open modal dialog is left out, as are the contents of a web view. This script presses the middle of the element with a `testId`:
+
+```sh
+press() {
+  set -- $(adb shell dumpsys activity com.example.app |
+    sed -nE "s/^ *element \[(.*),(.*)\]\[(.*),(.*)\] testId=\"$1\" .*/\1 \2 \3 \4/p" | head -1)
+  [ $# = 4 ] && adb shell input tap $((($1 + $3) / 2)) $((($2 + $4) / 2))
+}
+press save
+```
+
+`adb exec-out screencap -p > page.png` takes a screenshot. An APK from `--profile app-drop` or a release prints no elements. There, `adb shell uiautomator dump` lists them once the page has been still for a second.
 
 ## Diagnose a style refusal
 
