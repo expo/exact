@@ -584,7 +584,7 @@ final class ReuseScene: UIResponder, UIWindowSceneDelegate {
     let jpeg = renderer.jpegData(withCompressionQuality: 0.9, actions: draw)
     try jpeg.write(to: tmp.appendingPathComponent("preview.jpg"))
     loader.setDecodedLimit(1024 * 1024)
-    // The name without an extension takes the UIKit path for cover@3x.png.
+    // Omitting the extension lets UIKit choose the resource for this display scale.
     try await checkCover(
       "cover",
       sizes: [(CGSize(width: 120, height: 96), 192, 96), (CGSize(width: 120, height: 60), 120, 60)])
