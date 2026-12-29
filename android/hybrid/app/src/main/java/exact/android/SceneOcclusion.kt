@@ -84,7 +84,10 @@ internal fun SceneState.coveredByLaterSibling(
 )
 
 /** Within one accessibility pass, skip sibling trees that cannot hide any control. */
-internal class AccessibilityOcclusion {
+internal class AccessibilityOcclusion(
+    private val height: Float,
+    private val transformFor: (Int) -> GestureController.TransformState?,
+) {
     val chain = IntArray(MAX_SCENE_DEPTH)
     val matrices = arrayOfNulls<Matrix>(5)
     val parent = Matrix()
@@ -92,20 +95,32 @@ internal class AccessibilityOcclusion {
     val points = FloatArray(8)
     private val bySiblings = HashMap<IntArray, IntArray>()
 
-    // At the depth limit, leave any unexplored children to the full check.
-    private fun SceneState.mightCover(id: Int, depth: Int): Boolean {
+    // Only a translation puts the sibling in viewport coordinates by addition.
+    // A child can still paint outside that box. Check it without the offset.
+    // At the depth limit, leave unexplored children to the full check.
+    private fun SceneState.mightCover(id: Int, depth: Int, top: Float = Float.NaN): Boolean {
         val node = nodeById(id) ?: return false
-        return hasOpaqueBackground(node, OPAQUE_ALPHA_THRESHOLD) ||
-            (node.children.isNotEmpty() && (depth == 0 || node.children.any { mightCover(it, depth - 1) }))
+        if (hasOpaqueBackground(node, OPAQUE_ALPHA_THRESHOLD)) {
+            if (!top.isFinite() || transformFor(id) != null) return true
+            val y = top + (node.shownY + transforms.dy(node))
+            // Keep the same tolerance as the local-box check below.
+            if (!(height - y < -1f || -y > node.shownHeight + 1f)) return true
+        }
+        return node.children.isNotEmpty() && (depth == 0 || node.children.any { mightCover(it, depth - 1) })
     }
 
     // next[i] is the first possible cover after sibling i, or the end of the list.
     fun later(scene: SceneState, siblings: IntArray): IntArray = bySiblings.getOrPut(siblings) {
+        val m = FloatArray(9)
+        parent.getValues(m)
+        val upright = m[0] == 1f && m[1] == 0f && m[3] == 0f && m[4] == 1f &&
+            m[6] == 0f && m[7] == 0f && m[8] == 1f
+        val top = if (upright) m[Matrix.MTRANS_Y] else Float.NaN
         val next = IntArray(siblings.size)
         var candidate = siblings.size
         for (i in siblings.indices.reversed()) {
             next[i] = candidate
-            if (scene.mightCover(siblings[i], matrices.lastIndex)) candidate = i
+            if (scene.mightCover(siblings[i], matrices.lastIndex, top)) candidate = i
         }
         next
     }

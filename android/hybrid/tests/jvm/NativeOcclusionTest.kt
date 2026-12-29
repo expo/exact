@@ -54,6 +54,11 @@ internal object NativeOcclusionTest {
         s1.revision++
         requireTrue(2 in ax1.exposedVirtualIds()) { "a transparent cover releases the button" }
 
+        s1.nodes.getValue(5).apply { y = 400f; bgColor = 0xFF000000.toInt() }
+        g1.testTransforms = mapOf(5 to GestureController.TransformState().apply { ty = -400f })
+        s1.revision++
+        requireTrue(2 !in ax1.exposedVirtualIds()) { "a gesture can move another cover into view" }
+
         // 2. A zero factor rejected consistently across hitTest, collectAx, hitVirtualAt,
         // NativeViewGeometry, and resolveNativeBackdropPlan.
         for (badScale in listOf(0f to 1f, 1f to 0f)) {

@@ -413,7 +413,7 @@ internal class CanvasAccessibility(
         if (NODE_VIEWS) nodeViews.clear()
         view.getLocationOnScreen(screenLoc)
         val hasActiveModal = scene.hasActiveModalEntry()
-        val covers = AccessibilityOcclusion()
+        val covers = AccessibilityOcclusion(view.height / density, lookupTransform)
         val onlyRoot = view.renderRootOverride
         if (onlyRoot != 0) {
             val root = scene.nodes[onlyRoot]
