@@ -519,6 +519,9 @@ pub(super) fn open(
                         .flatten();
                     let pane = *split && (implied.is_some() || split::pane(plan, site.0 as usize));
                     let attrs = form_attrs.as_mut().unwrap_or(&mut attrs);
+                    let modal = pane
+                        .then(|| split::cold_modal(plan, &node, runner))
+                        .flatten();
                     let shown = pane
                         && split::append_cold_split_attrs(
                             plan,
@@ -529,13 +532,14 @@ pub(super) fn open(
                             list,
                             &split::cold_collapsed(runner, &node),
                             split::cold_empty(runner, &node),
+                            modal,
                             attrs,
                         );
                     split::append_cold_modal_attrs(plan, runner, site.0 as usize, &node, id, attrs);
                     if covered {
                         page.covered = true;
                         collect_links = false;
-                        if !shown || split::cold_modal(plan, &node, runner) {
+                        if !shown || modal.is_some() {
                             attrs.push_if(!*split, " data-route-pane");
                             if node.props.bool(PropId::Inert) != Some(true) {
                                 interactive = false;
@@ -562,6 +566,12 @@ pub(super) fn open(
                     if *split && split::is_placeholder(plan, site.0 as usize) =>
                 {
                     attrs.push_str(" data-route-split-empty=\"\"");
+                    if node.props.bool(PropId::Inert) != Some(true)
+                        && split::cold_modal(plan, &node, runner).is_some()
+                    {
+                        interactive = false;
+                        attrs.push_str(" inert");
+                    }
                 }
                 id if *split && split::owns_property(plan, site.0 as usize, id) => {}
                 id if split::browser_default(id, || value.as_str()) => {}

@@ -144,6 +144,43 @@ pub(crate) fn style_syntax(target: &tags::AttrTarget) -> StyleSyntax {
     }
 }
 
+/// Whether the words of these rows can come from a value at run time in place of a literal. For
+/// other rows of keywords lowering or a native host reads the literal.
+pub(crate) fn run_time_words(rows: &[StyleId]) -> bool {
+    use StyleId::*;
+    let plain = |row: &StyleId| {
+        matches!(
+            row,
+            AlignContent
+                | AlignItems
+                | AlignSelf
+                | BackgroundClip
+                | BoxSizing
+                | Cursor
+                | FlexDirection
+                | FlexWrap
+                | Hyphens
+                | JustifyContent
+                | JustifyItems
+                | ObjectFit
+                | OverflowWrap
+                | PointerEvents
+                | TextAlign
+                | TextTransform
+                | TextWrapStyle
+                | WhiteSpace
+        )
+    };
+    rows.iter().all(plain)
+}
+
+/// Whether a native host reads the words of these rows as it admits the plan. The web takes any.
+pub(crate) fn box_words(rows: &[StyleId]) -> bool {
+    use StyleId::{Display, OverflowX, OverflowY, PositionType};
+    let of_box = |row: &StyleId| matches!(row, Display | OverflowX | OverflowY | PositionType);
+    rows.iter().any(of_box)
+}
+
 pub(super) fn row_syntax(rows: &[StyleId]) -> StyleSyntax {
     use StyleSyntax::*;
     if let &[row] = rows {

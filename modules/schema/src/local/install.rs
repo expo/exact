@@ -31,6 +31,7 @@ pub fn files(name: &str) -> Result<Vec<(String, String)>, String> {
             ]
         };
     }
+    let pulse = include_str!("install/watch-pulse/Pulse.swift");
     Ok(match name {
         "audio" => vec![
             ("module.contract".into(), include_str!("install/audio/module.contract").into()),
@@ -92,6 +93,19 @@ pub fn files(name: &str) -> Result<Vec<(String, String)>, String> {
                 "android/Storage.kt".into(),
                 include_str!("install/storage/Storage.kt").into(),
             ));
+            files
+        }
+        "watch-pulse" => {
+            let mut files = apple!("watch-pulse", "ios");
+            files.push(("ios/Pulse.swift".into(), pulse.into()));
+            files.push(("ios/Subscription.swift".into(), include_str!("install/watch-pulse/Subscription.swift").into()));
+            files
+        }
+        "watch-workout" => {
+            let mut files = apple!("watch-workout", "watchos");
+            files.push(("watchos/Pulse.swift".into(), pulse.into()));
+            files.push(("watchos/Feed.swift".into(), include_str!("install/watch-workout/Feed.swift").into()));
+            files.push(("watchos/Workout.swift".into(), include_str!("install/watch-workout/Workout.swift").into()));
             files
         }
         "window-resize" => apple!("window-resize"),
@@ -250,7 +264,7 @@ pub fn files(name: &str) -> Result<Vec<(String, String)>, String> {
         ],
         _ => {
             return Err(
-                "Choose audio, camera, contacts, desktop-accessibility, desktop-window, documents, gallery, gamepad, global-pointer, global-shortcuts, group-storage, live-text, login-item, maps, microphone, midi, process, reading-editor, reading-text, reminders, scanner, scenes, screen-capture, shortcut-holds, speech, speech-synthesis, storage, system-audio, window-capture or window-resize."
+                "Choose audio, camera, contacts, desktop-accessibility, desktop-window, documents, gallery, gamepad, global-pointer, global-shortcuts, group-storage, live-text, login-item, maps, microphone, midi, process, reading-editor, reading-text, reminders, scanner, scenes, screen-capture, shortcut-holds, speech, speech-synthesis, storage, system-audio, watch-pulse, watch-workout, window-capture or window-resize."
                     .into(),
             )
         }

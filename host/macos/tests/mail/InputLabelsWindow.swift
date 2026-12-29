@@ -1,3 +1,10 @@
+// A first read can fall through to AppKit's legacy lookup during an AXPress.
+private final class LabelProbe: SceneControlView {
+  override func accessibilityUserInputLabels() -> [String]? {
+    fatalError("read Voice Control labels before the first assignment")
+  }
+}
+
 extension ExactMacAppDelegate {
   @MainActor func exerciseWindow() {
     applicationDidFinishLaunching(Notification(name: NSApplication.didFinishLaunchingNotification))
@@ -38,6 +45,10 @@ extension ExactMacAppDelegate {
     precondition(names("clear") == ["Plain names"])
     precondition(!names("next").contains("Plain names"))
     let plain = names("next")
+    for name in ["next", "play"] {
+      let id = host.testIds.first { $0.value == name }!.key
+      applyMacAccessOptions(LabelProbe(nodeId: id), host.snapshot!, id)
+    }
     precondition(element("play").accessibilityLabel() == "Play pronunciation")
     precondition(element("play").accessibilityHelp() == "Word audio")
     precondition(element("clear").accessibilityHelp() == nil)

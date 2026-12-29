@@ -66,23 +66,99 @@ import AVKit
   stream.updateVideoLayout()
   precondition(item.preferredMaximumResolution == CGSize(width: 1920, height: 1080))
   precondition(player.currentItem === item)
-  func play(_ name: String) {
-    stream.configure(source: "PLAYLIST_BASE/\(name)/master.m3u8", flags: 4, fit: 2, label: "")
+  let request = videoStartRequest(URL(string: "PLAYLIST_BASE")!)
+  precondition(!request.allowsConstrainedNetworkAccess && !request.allowsExpensiveNetworkAccess)
+  func play(_ name: String, best: Bool = false) {
+    let viewport = stream.frame.size
+    if name == "tiny" { stream.frame.size = .zero }
+    stream.configure(
+      source: "PLAYLIST_BASE/\(name)/master.m3u8", flags: best ? 4 | (1 << 11) : 4, fit: 2,
+      label: "", viewport: (viewport, scale))
     let next = stream.player!
+    let until = Date().addingTimeInterval(15)
+    while next.currentItem == nil {
+      precondition(Date() < until, "waiting for the master playlist")
+      RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+    }
     let current = next.currentItem!
-    let until = Date().addingTimeInterval(10)
     while !(next.currentTime().seconds > 0 && current.presentationSize.width > 0) {
       precondition(
         Date() < until && current.error == nil,
         "waiting for \(name), \(String(describing: current.error))")
       RunLoop.main.run(until: Date().addingTimeInterval(0.01))
     }
+    if best && name != "encrypted" {
+      precondition(current.startsOnFirstEligibleVariant)
+      if name == "best" {
+        stream.resumeOrdinaryVideo()
+        precondition(next.currentItem !== current)
+        precondition((next.currentItem!.asset as? AVURLAsset)?.url.scheme == "http")
+      }
+      return
+    }
     precondition(!current.startsOnFirstEligibleVariant)
     precondition((current.asset as? AVURLAsset)?.url.scheme == "http")
   }
+  func waitFor(_ description: String, _ ready: () -> Bool) {
+    let deadline = Date().addingTimeInterval(10)
+    while !ready() {
+      precondition(Date() < deadline, "waiting for \(description)")
+      RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+    }
+  }
+  let best: UInt32 = 1 << 11
+  stream.configure(source: "PLAYLIST_BASE/retire/master.m3u8", flags: best | 4, fit: 2, label: "")
+  let retired = stream.player!
+  precondition(preparingVideo(stream.player))
+  #if os(iOS)
+    stream.stop(keepingDisplay: true)
+  #else
+    stream.stopPlayback()
+  #endif
+  precondition(!preparingVideo(Optional(retired)))
+  var checked = false
+  Task { @MainActor in
+    func master(_ name: String) async throws -> Data? {
+      try await videoMaster(URL(string: "PLAYLIST_BASE/\(name)/master.m3u8")!)
+    }
+    let body = try! await master("ranges")!
+    precondition(videoMasterRange(body, offset: 1, length: 3, toEnd: false) == Data("EXT".utf8))
+    precondition(videoMasterRange(body, offset: 5, length: 1, toEnd: true) == body.dropFirst(5))
+    precondition(videoMasterRange(body, offset: .max, length: .max, toEnd: false) == nil)
+    for name in ["live", "many"] {
+      let result = try! await master(name)
+      precondition(result == nil)
+    }
+    for name in ["redirect", "oversize"] {
+      let result = try? await master(name)
+      precondition(result == nil)
+    }
+    checked = true
+  }
+  waitFor("playlist checks") { checked }
+  precondition(retired.currentItem == nil)
+  let pending = "PLAYLIST_BASE/pending/master.m3u8"
+  stream.configure(source: pending, flags: best | 5, fit: 2, label: "")
+  let preparing = stream.player!
+  precondition(preparing.currentItem == nil)
+  stream.configure(source: pending, flags: best | 7, fit: 2, label: "", position: 0.75)
+  func atTarget() -> Bool {
+    preparing.currentItem?.status == .readyToPlay && stream.resumeAt == nil
+      && abs(preparing.currentTime().seconds - 0.75) < 0.05
+  }
+  waitFor("a seek into the first loop") { preparing.items().count > 1 && atTarget() }
+  precondition((preparing.currentItem?.asset as? AVURLAsset)?.url.scheme == "exact-http")
+  stream.resumeOrdinaryVideo()
+  waitFor("the ordinary loop at the same position") { preparing.items().count > 1 && atTarget() }
+  precondition((preparing.currentItem?.asset as? AVURLAsset)?.url.scheme == "http")
+
   play("large")
+  play("best", best: true)
+  play("slow", best: true)
   stream.frame.size = CGSize(width: 200 / scale, height: 300 / scale)
-  play("encrypted")
+  play("tiny", best: true)
+  stream.frame.size = CGSize(width: 200 / scale, height: 300 / scale)
+  play("encrypted", best: true)
   let screen = CGSize(width: 1920 / scale, height: 1080 / scale)
   #if os(macOS)
     let replacementQueue = stream.player!
@@ -172,6 +248,21 @@ import AVKit
   for copy in queue.items() {
     precondition(copy.preferredMaximumResolution == CGSize(width: 1920, height: 1080))
   }
+  let bounds = [0.5, 1.5].map { String($0.bitPattern, radix: 16) }
+  let clip = (["PLAYLIST_BASE/clip/master.m3u8"] + bounds).joined(separator: "\0")
+  stream.configure(source: clip, flags: best | 1029, fit: 2, label: "")
+  let part = stream.player!
+  waitFor("the start of the clip") {
+    part.currentItem?.status == .readyToPlay && stream.resumeAt == nil
+      && abs(part.currentTime().seconds - 0.5) < 0.05
+  }
+  precondition(abs(part.currentItem!.forwardPlaybackEndTime.seconds - 1.5) < 0.01)
+  #if os(iOS)
+    try! AVAudioSession.sharedInstance().setCategory(.ambient)
+    stream.configure(source: "PLAYLIST_BASE/audio/master.m3u8", flags: best, fit: 2, label: "")
+    waitFor("audible playback") { stream.player!.currentTime().seconds > 0 }
+    precondition(AVAudioSession.sharedInstance().category == .playback)
+  #endif
   stream.removeFromSuperview()
 }
 

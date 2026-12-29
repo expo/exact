@@ -98,6 +98,139 @@ pub unsafe extern "C" fn exact_widget_choose(
     })
 }
 
+#[cfg(any(feature = "ibex-carrier", test))]
+fn refresh_plan(plan: &[u8]) -> Option<exact_plan::Plan> {
+    use exact_plan::{Plan, TypeKind};
+
+    let mut parts = plan.splitn(2, |byte| *byte == 0);
+    let kind = std::str::from_utf8(parts.next()?).ok()?;
+    let plan = Plan::decode_snapshot(parts.next()?, kind).ok()?;
+    let source = plan.source(plan.snapshot_refresh?);
+    let param = plan.source_param(source.params.iter().next()?);
+    if source.params.len != 1 || plan.type_(param.ty).kind != TypeKind::Number {
+        return None;
+    }
+
+    let slot = plan
+        .slots
+        .iter()
+        .find(|slot| plan.str(slot.name) == "snapshot_props")?;
+    let result = plan.type_(source.ty);
+    let entry = plan.type_(result.elem?);
+    let mut fields = entry.fields.iter().map(|id| plan.field(id));
+    let date = fields.next()?;
+    let props = fields.next()?;
+    if result.kind != TypeKind::List
+        || entry.kind != TypeKind::Record
+        || entry.fields.len != 2
+        || plan.str(date.name) != "date"
+        || plan.type_(date.ty).kind != TypeKind::Number
+        || plan.str(props.name) != "props"
+        || props.ty != slot.ty
+        || plan.type_(props.ty).kind != TypeKind::Record
+    {
+        return None;
+    }
+    Some(plan)
+}
+
+#[cfg(any(feature = "ibex-carrier", test))]
+fn refresh_config() -> exact_js_api::EngineConfig {
+    exact_js_api::EngineConfig {
+        memory_limit_bytes: 8 << 20,
+        runaway_timeout_ms: 500,
+        grant_limit: Some(Default::default()),
+        ..Default::default()
+    }
+}
+
+#[cfg(any(feature = "ibex-carrier", test))]
+fn timeline(plan: &exact_plan::Plan, value: exact_plan::Value) -> Option<String> {
+    let ty = plan.source(plan.snapshot_refresh?).ty;
+    if !value.conforms(plan, ty) {
+        return None;
+    }
+    exact_plan_observe::save_widget_value(plan, ty, &value)
+}
+
+#[cfg(any(feature = "ibex-carrier", test))]
+fn refresh(plan: &[u8], ibc: &[u8], now_ms: f64) -> Option<String> {
+    use exact_js_ibex::{signatures_from_plan, IbexRuntime};
+    let plan = refresh_plan(plan)?;
+    let name = plan.str(plan.source(plan.snapshot_refresh?).name);
+    let signatures = signatures_from_plan(&plan).ok()?;
+    let mut runtime =
+        IbexRuntime::from_bytecode("widget.ibc", ibc.to_vec(), signatures, refresh_config())
+            .ok()?;
+    let value = runtime
+        .call(name, &[exact_plan::Value::Number(now_ms)])
+        .ok()?;
+    timeline(&plan, value)
+}
+
+/// Run the snapshot's refresh without an app session. The plan follows the NUL-terminated
+/// widget kind. Return the timeline length, including zero for an empty list, or -1 on failure.
+///
+/// # Safety
+/// The inputs are readable for their lengths. The output is writable for `capacity` bytes
+/// and disjoint from the inputs.
+#[cfg(any(feature = "ibex-carrier", test))]
+#[cfg_attr(not(feature = "captured-archive"), no_mangle)]
+pub unsafe extern "C" fn exact_widget_refresh(
+    plan: *const u8,
+    plan_len: usize,
+    ibc: *const u8,
+    ibc_len: usize,
+    now_ms: f64,
+    out: *mut u8,
+    capacity: usize,
+) -> isize {
+    run_refresh(
+        (plan, plan_len),
+        (ibc, ibc_len),
+        now_ms,
+        out,
+        capacity,
+        refresh,
+    )
+}
+
+#[cfg(any(feature = "ibex-carrier", test))]
+unsafe fn run_refresh(
+    (plan, plan_len): (*const u8, usize),
+    (ibc, ibc_len): (*const u8, usize),
+    now_ms: f64,
+    out: *mut u8,
+    capacity: usize,
+    run: impl FnOnce(&[u8], &[u8], f64) -> Option<String>,
+) -> isize {
+    if plan.is_null() || ibc.is_null() || out.is_null() || !now_ms.is_finite() {
+        return -1;
+    }
+    let plan = std::slice::from_raw_parts(plan, plan_len);
+    let ibc = std::slice::from_raw_parts(ibc, ibc_len);
+    let Some(text) = run(plan, ibc, now_ms) else {
+        return -1;
+    };
+    if text.len() > capacity {
+        return -1;
+    }
+    out.copy_from_nonoverlapping(text.as_ptr(), text.len());
+    text.len() as isize
+}
+
+#[cfg(any(
+    test,
+    all(
+        feature = "ibex-carrier",
+        exact_app_http,
+        exact_app_secrets,
+        target_os = "macos"
+    )
+))]
+#[path = "widget_auth.rs"]
+mod auth;
+
 #[cfg(test)]
 #[path = "widget_tests.rs"]
 mod tests;

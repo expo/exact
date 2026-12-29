@@ -150,7 +150,10 @@ pub fn nested_code(bundle: &Path) -> Result<Vec<PathBuf>, StampError> {
                 .file_name()
                 .to_str()
                 .is_some_and(|name| name.starts_with("libswift") && name.ends_with(".dylib"));
-        if path.is_symlink() || !(framework || runtime) {
+        let widget_reload = bundle.ends_with("Contents")
+            && entry.file_name() == "ExactWidgetReload.dylib"
+            && path.is_file();
+        if path.is_symlink() || !(framework || runtime || widget_reload) {
             return Err(StampError::new(
                 "stamp.unexpected-code",
                 "expected only frameworks and Swift runtime libraries in Frameworks",

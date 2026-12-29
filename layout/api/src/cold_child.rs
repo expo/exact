@@ -339,13 +339,13 @@ impl ColdContext<'_> {
         &mut self,
         ctx: &StepContext<'_>,
         (node, info): (NodeKey, &NodeInfo<'_>),
-        space: ConstraintSpace,
+        space: &ConstraintSpace,
         prev: Option<FragmentId>,
         used: u8,
         budget: &mut Budget,
     ) -> Option<(FragmentId, u64)> {
         let solver = info.style.display.child_solver();
-        let question = QuestionKind::Layout(space);
+        let question = QuestionKind::Layout(*space);
         match self.try_answer(solver, &question, &ctx.cold_child(node), prev, used, budget)? {
             Ok(FrameAnswer::Layout(id)) => Some((id, self.last_serial())),
             _ => None,
@@ -360,12 +360,12 @@ impl ColdContext<'_> {
         &mut self,
         ctx: &StepContext<'_>,
         child: (NodeKey, &NodeInfo<'_>),
-        space: ConstraintSpace,
+        space: &ConstraintSpace,
         slot: Option<(FragmentId, usize)>,
         prev: Option<FragmentId>,
         budget: &mut Budget,
     ) -> Option<(FragmentId, u64, bool)> {
-        let earlier = match self.reuse_child(ctx, slot, child, &space) {
+        let earlier = match self.reuse_child(ctx, slot, child, space) {
             Ok((id, in_slot)) => {
                 self.answers_taken += u32::from(!in_slot || self.prev_holds_taken);
                 return Some((id, 0, in_slot));
@@ -373,7 +373,7 @@ impl ColdContext<'_> {
             Err(earlier) => earlier,
         };
         let solved = self.ask_child(ctx, child, space, prev.or(earlier), 0, budget);
-        let (id, run) = self.or_general(child, &space, solved, 0, budget)?;
+        let (id, run) = self.or_general(child, space, solved, 0, budget)?;
         Some((id, run, false))
     }
 
@@ -386,7 +386,7 @@ impl ColdContext<'_> {
         &mut self,
         ctx: &StepContext<'_>,
         child: (NodeKey, &NodeInfo<'_>),
-        space: ConstraintSpace,
+        space: &ConstraintSpace,
         slot: Option<(FragmentId, usize)>,
         (first, taken): (FragmentId, bool),
         budget: &mut Budget,
@@ -395,7 +395,7 @@ impl ColdContext<'_> {
             self.keep_layout(child.0, child.1.style.display.child_solver(), first);
         }
         // The layout in `slot` can be an earlier turn's.
-        if let Ok((id, in_slot)) = self.reuse_child(ctx, slot, child, &space) {
+        if let Ok((id, in_slot)) = self.reuse_child(ctx, slot, child, space) {
             self.answers_taken += u32::from(!in_slot || self.prev_holds_taken);
             return Some((id, 0, in_slot));
         }
@@ -403,7 +403,7 @@ impl ColdContext<'_> {
         self.prev_holds_taken = taken;
         self.prev_of_this_run = true;
         let solved = self.ask_child(ctx, child, space, Some(first), 0, budget);
-        let answer = self.or_general(child, &space, solved, 0, budget);
+        let answer = self.or_general(child, space, solved, 0, budget);
         (self.prev_holds_taken, self.prev_of_this_run) = outer;
         answer.map(|(id, run)| (id, run, false))
     }

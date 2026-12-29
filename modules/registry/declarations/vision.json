@@ -1,5 +1,11 @@
 {
-  "enums": {},
+  "enums": {
+    "FaceLandmarkType": [
+      "eye",
+      "mouth",
+      "nose"
+    ]
+  },
   "kind": "module-schema",
   "name": "@exact/vision",
   "operations": [
@@ -37,6 +43,38 @@
         "name": "DetectedBarcodes"
       },
       "slice": "barcodes"
+    },
+    {
+      "answers": "DetectedFaces",
+      "grants": [],
+      "name": "detectFaces",
+      "options": {
+        "image": {
+          "optional": false,
+          "type": "string",
+          "wire": {
+            "kind": "string",
+            "max_bytes": null
+          }
+        },
+        "maxDetectedFaces": {
+          "optional": false,
+          "type": "option<number>",
+          "wire": {
+            "inner": {
+              "kind": "int",
+              "max": null,
+              "min": null
+            },
+            "kind": "option"
+          }
+        }
+      },
+      "result": {
+        "kind": "named",
+        "name": "DetectedFaces"
+      },
+      "slice": "faces"
     },
     {
       "answers": "DetectedText",
@@ -120,6 +158,80 @@
         }
       }
     },
+    "DetectedFace": {
+      "boundingBox": {
+        "optional": false,
+        "type": "VisionBox",
+        "wire": {
+          "kind": "named",
+          "name": "VisionBox"
+        }
+      },
+      "faceCaptureQuality": {
+        "optional": false,
+        "type": "option<number>",
+        "wire": {
+          "inner": {
+            "kind": "float",
+            "max": null,
+            "min": null
+          },
+          "kind": "option"
+        }
+      },
+      "landmarks": {
+        "optional": false,
+        "type": "FaceLandmark[]",
+        "wire": {
+          "item": {
+            "kind": "named",
+            "name": "FaceLandmark"
+          },
+          "kind": "list",
+          "max_len": null
+        }
+      },
+      "pose": {
+        "optional": false,
+        "type": "FacePose",
+        "wire": {
+          "kind": "named",
+          "name": "FacePose"
+        }
+      }
+    },
+    "DetectedFaces": {
+      "faces": {
+        "optional": false,
+        "type": "DetectedFace[]",
+        "wire": {
+          "item": {
+            "kind": "named",
+            "name": "DetectedFace"
+          },
+          "kind": "list",
+          "max_len": null
+        }
+      },
+      "height": {
+        "optional": false,
+        "type": "number",
+        "wire": {
+          "kind": "float",
+          "max": null,
+          "min": null
+        }
+      },
+      "width": {
+        "optional": false,
+        "type": "number",
+        "wire": {
+          "kind": "float",
+          "max": null,
+          "min": null
+        }
+      }
+    },
     "DetectedText": {
       "height": {
         "optional": false,
@@ -143,6 +255,57 @@
         }
       },
       "width": {
+        "optional": false,
+        "type": "number",
+        "wire": {
+          "kind": "float",
+          "max": null,
+          "min": null
+        }
+      }
+    },
+    "FaceLandmark": {
+      "locations": {
+        "optional": false,
+        "type": "VisionPoint[]",
+        "wire": {
+          "item": {
+            "kind": "named",
+            "name": "VisionPoint"
+          },
+          "kind": "list",
+          "max_len": null
+        }
+      },
+      "type": {
+        "optional": false,
+        "type": "enum<eye|mouth|nose>",
+        "wire": {
+          "kind": "named",
+          "name": "FaceLandmarkType"
+        }
+      }
+    },
+    "FacePose": {
+      "pitch": {
+        "optional": false,
+        "type": "number",
+        "wire": {
+          "kind": "float",
+          "max": null,
+          "min": null
+        }
+      },
+      "roll": {
+        "optional": false,
+        "type": "number",
+        "wire": {
+          "kind": "float",
+          "max": null,
+          "min": null
+        }
+      },
+      "yaw": {
         "optional": false,
         "type": "number",
         "wire": {
@@ -207,6 +370,26 @@
           "min": null
         }
       }
+    },
+    "VisionPoint": {
+      "x": {
+        "optional": false,
+        "type": "number",
+        "wire": {
+          "kind": "float",
+          "max": null,
+          "min": null
+        }
+      },
+      "y": {
+        "optional": false,
+        "type": "number",
+        "wire": {
+          "kind": "float",
+          "max": null,
+          "min": null
+        }
+      }
     }
   },
   "slices": {
@@ -223,6 +406,20 @@
       },
       "grants": [],
       "linkUnit": "exact_pkg_vision_barcodes"
+    },
+    "faces": {
+      "adapterSources": {
+        "ios": [
+          "swift/Picture.swift",
+          "swift/Faces.swift"
+        ],
+        "macos": [
+          "swift/Picture.swift",
+          "swift/Faces.swift"
+        ]
+      },
+      "grants": [],
+      "linkUnit": "exact_pkg_vision_faces"
     },
     "text": {
       "adapterSources": {
@@ -241,11 +438,11 @@
   },
   "streams": {},
   "targetRefusals": {
-    "android": "Use @exact/vision on iOS or macOS. On other hosts, offer manual entry.",
-    "linux": "Use @exact/vision on iOS or macOS. On other hosts, offer manual entry.",
-    "tvos": "Use @exact/vision on iOS or macOS. On other hosts, offer manual entry.",
-    "web": "Use @exact/vision on iOS or macOS. On other hosts, offer manual entry.",
-    "windows": "Use @exact/vision on iOS or macOS. On other hosts, offer manual entry."
+    "android": "Use @exact/vision on iOS or macOS. On other hosts, let a person enter the value or check the picture.",
+    "linux": "Use @exact/vision on iOS or macOS. On other hosts, let a person enter the value or check the picture.",
+    "tvos": "Use @exact/vision on iOS or macOS. On other hosts, let a person enter the value or check the picture.",
+    "web": "Use @exact/vision on iOS or macOS. On other hosts, let a person enter the value or check the picture.",
+    "windows": "Use @exact/vision on iOS or macOS. On other hosts, let a person enter the value or check the picture."
   },
   "version": "0.1.0",
   "views": {}

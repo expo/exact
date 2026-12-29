@@ -419,6 +419,7 @@ pub enum AudioEvent {
 pub struct MarkdownText {
     source: String,
     transform: u8,
+    hyphens: exact_schema::Hyphens,
 }
 
 #[cfg(feature = "markdown-pieces")]
@@ -427,12 +428,18 @@ impl MarkdownText {
         Self {
             source: row.text.with_str(|text| text.into()),
             transform: style.text_transform(),
+            hyphens: viewport::paragraph_hyphens(style.typography().hyphens),
         }
     }
 
     /// The styled runs that the text shows.
     pub fn pieces(&self) -> Vec<exact_markdown::Piece> {
-        carried::markdown_pieces(&self.source, self.transform)
+        let mut pieces = carried::markdown_pieces(&self.source, self.transform);
+        for piece in &mut pieces {
+            let text = std::mem::take(&mut piece.text);
+            piece.text = self.hyphens.shown(text.into()).into_owned();
+        }
+        pieces
     }
 
     /// The runs in a text of this face, as [`measure_points`](crate::viewport) measures them.
