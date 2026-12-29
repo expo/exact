@@ -946,7 +946,7 @@ pub fn core_archive_recipe(
     admit(plan.development, &plan.catalogue, &plan.piece)?;
     let screen = plan.screen_requests() || plan.uikit.scene_capture;
     reject_if!(links_path.is_none() && !plan.mac_dynamic(links_path.is_some()) && (plan.playback.needs_own_app() || plan.uikit.hatches || screen || plan.sounds || plan.reader || plan.uikit.shortcut_rows || plan.field_decorations || plan.inline_atoms) =>
-        "Generate per-app links for media playback, hatches, shortcuts, field decorations, atom faces, an iframe, sounds or screen requests.".into());
+        "Generate per-app links for media playback, hatches, shortcuts, field decorations, atom faces, an iframe, sounds, wakelock, orientationlock, screenbrightness or exactPage().screenCaptured.".into());
     let mut args = recipe_for_plan(directory, plan, links_path);
     if plan.debug_info {
         args.extend(strings(&[
