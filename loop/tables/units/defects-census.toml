@@ -63,6 +63,8 @@ paths = [
     "apple/tool/src/build.rs",
     "apple/tool/src/build/modules.rs",
     "apple/tool/src/build/prebuilt_reader_tests.rs",
+    "apple/tool/src/build/release_flags_tests.rs",
+    "apple/tool/src/build/swift_link.rs",
     "apple/tool/src/lib.rs",
     "apple/tool/tests",
     "apple/transport/tests",

@@ -489,6 +489,22 @@ component App:
 }
 
 #[test]
+fn only_an_editable_title_links_rename() {
+    for (app, editor) in [
+        ("apple-navigation", false),
+        ("apple-navigation/title-editor", true),
+    ] {
+        let source = root().join("apps").join(app).join("app.contract");
+        let build = BuildAction::LinkOwn(Own::Core);
+        let linked = Linked::of(build, Options::release(false), &source, &Included::new()).unwrap();
+        assert_eq!(
+            linked.names.contains("apple/title/TitleEditor.swift"),
+            editor
+        );
+    }
+}
+
+#[test]
 fn only_segmented_controls_link_repeat_taps() {
     let tests = root().join("apple/tool/tests");
     for (source, radio, title) in [

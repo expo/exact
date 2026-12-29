@@ -55,7 +55,7 @@ Keep the parameter’s `prompt` for Siri’s missing-value question. Keep `apple
 
 Remove `apple.tool`. Use `"doors": ["apple"]` in the [tool descriptor](../../@main/contract/reference/APP-JSON.md#system-integration). Give the entry a `title` and use the same tool name in Contract and `intents.tools`.
 
-For a local action with one string argument and a numeric result, [build a standalone iOS app](agents.md#declare-tools-in-your-app) to offer the action in Shortcuts. The prebuilt iOS host cannot run these tools through Siri or Shortcuts. Run `exact build ios --plan --json` in the app directory. Even with a valid descriptor, the plan reports `stampable: false` with `/intents` and `table.tools` in `native_reasons`. Removing `intents` alone leaves `table.tools`.
+For a local action with one or more string, number or widget entity arguments and an optional numeric result, [build a standalone iOS app](agents.md#declare-tools-in-your-app) to offer the action in Shortcuts. The prebuilt iOS host cannot run these tools through Siri or Shortcuts. Run `exact build ios --plan --json` in the app directory. Even with a valid descriptor, the plan reports `stampable: false` with `/intents` and `table.tools` in `native_reasons`. Removing `intents` alone leaves `table.tools`.
 
 To use that host, remove both `intents` and the Contract `tool` declarations. Keep the actions and call them from the app's controls. Ask for missing values and let the user correct an error and retry in the app.
 

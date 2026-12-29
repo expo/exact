@@ -185,7 +185,9 @@ clear-ground = []
 # A frame records where it was drawn on, for a painter that uses its memory again.
 drawn-tiles = []
 # Frames that another Rust program draws into its own picture (LLP 1231 D2).
-frames = ["clear-ground", "dialogs", "smooth-pictures", "web-links", "dep:pango", "dep:pangocairo", "exact-core-engine/painted-motion"]
+frames = ["clear-ground", "dialogs", "poses", "smooth-pictures", "web-links", "dep:pango", "dep:pangocairo"]
+# Boxes drawn away from their layout, such as those with a `scale`.
+poses = ["exact-core-engine/painted-motion"]
 reorder-steps = []
 signed-updates = ["desktop", "exact-linux-api/signed-updates", "facts", "dep:exact-delivery", "exact-delivery/refusals", "dep:serde_json", "rustix/process", "dep:sha2"]
 signed-network = ["signed-updates", "http-tls"]

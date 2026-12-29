@@ -255,8 +255,9 @@ impl ColdContext<'_> {
                     let sizes = measure_leaf_cached(tree, node, source, space.env, known, memos)?;
                     (sizes.0, sizes.1)
                 } else {
-                    // A minimum within the room does not show (CSS 2 §10.3.7).
-                    let room = child.room[0] - edges[0];
+                    // A minimum within the room does not show (CSS 2 §10.3.7), nor does one within
+                    // the box's own least width.
+                    let room = child.room[0].max(used(0, U::ZERO)?.0) - edges[0];
                     measure_leaf_over(tree, node, source, space.env, room, memos)?
                 };
                 let sizes = MinMaxSizes {

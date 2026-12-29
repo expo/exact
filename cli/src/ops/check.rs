@@ -777,6 +777,12 @@ fn check_report(
             Err(why) => findings.push(Diagnostic::new(ids::CHECK_FINDING, why)),
         }
         let settings = map.admitted_manifest().map(|(manifest, _)| &manifest.json);
+        if host == "macos" && profile(request).is_some_and(|p| p.eq_ignore_ascii_case("app-store"))
+        {
+            if let Some(reason) = settings.and_then(exact_macos::build::store_grant_refusal) {
+                findings.push(Diagnostic::new(ids::CHECK_FINDING, reason).actual("grants"));
+            }
+        }
         for key in ["shortcuts", "file_handlers"] {
             if host == "web"
                 || (host == "macos" && key == "file_handlers")
