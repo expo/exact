@@ -21,7 +21,9 @@ pub(crate) fn reserved_alert_id(plan: &Plan, site: usize, code: Code) -> bool {
         Some(IdText::Edges { prefix, .. }) if prefix.starts_with(ALERT_PREFIX) => return true,
         // A substitution can finish a partial prefix, but it cannot change a mismatched byte.
         Some(IdText::Edges { prefix, .. }) if !ALERT_PREFIX.starts_with(&prefix) => return false,
-        _ => {}
+        // Join each possible substitution to the literal part before testing the name.
+        Some(IdText::Edges { .. }) => scope.string_choices = true,
+        None => {}
     }
     let mut reserved = false;
     scope.validate_only = true;
