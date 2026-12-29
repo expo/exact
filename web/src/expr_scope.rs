@@ -40,14 +40,28 @@ impl Scope {
         self
     }
     pub(crate) fn owner(&self, plan: &Plan, owner: Option<exact_plan::ArmsId>) -> Checked<Self> {
-        let frames = plan
-            .owner_frames(self.visible_frames(), owner, |f| f.3)
-            .ok_or("derive owner is outside its lexical scope")?;
         Ok(Self {
-            shift: (self.frames.len() - frames.len()) as u32,
+            shift: self.shift + self.owner_offset(plan, owner)?,
             timer_clock: false,
             ..self.clone()
         })
+    }
+    pub(crate) fn owner_offset(
+        &self,
+        plan: &Plan,
+        owner: Option<exact_plan::ArmsId>,
+    ) -> Checked<u32> {
+        let frames = plan
+            .owner_frames(self.visible_frames(), owner, |f| f.3)
+            .ok_or("derive owner is outside its lexical scope")?;
+        Ok((self.visible_frames().len() - frames.len()) as u32)
+    }
+    pub(crate) fn index(&self, plan: &Plan, depth: u64) -> Option<String> {
+        if self.uses_route_frames(plan) {
+            Some(format!("items[{}]", self.frame_offset(plan, depth) + 1))
+        } else {
+            self.frame(depth)?.1.clone()
+        }
     }
     pub(crate) fn slot(&self, plan: &Plan, id: u32, index: usize) -> String {
         if let Some(visit) = self

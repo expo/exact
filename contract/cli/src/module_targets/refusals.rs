@@ -378,7 +378,17 @@ pub(crate) fn saved_suggestions_refusal(plan: &Plan, target: &str) -> Option<Com
 }
 
 pub(crate) fn reminder_refusal(plan: &Plan, target: &str) -> Option<CompileError> {
-    let message = if !matches!(target, "ios" | "macos" | "android" | "linux")
+    let clicks = local::notification_clicks(plan);
+    let message = if clicks && !matches!(target, "ios" | "macos") {
+        format!("Remove notificationclick on {target}. Only iOS and macOS deliver reminder clicks.")
+    } else if clicks
+        && !plan.modules.iter().any(|m| {
+            local::provider_interface(plan.str(m.package)) == local::NOTIFICATIONS
+                && plan.str(m.declared) == local::SCHEDULE
+        })
+    {
+        "Use notificationclick with scheduleLocal in the same app.".into()
+    } else if !matches!(target, "ios" | "macos" | "android" | "linux")
         && local::routed_reminders(plan)
     {
         format!("Remove tapUrl from scheduleLocal on {target}. Only iOS, macOS, Android and Linux open reminder paths.")

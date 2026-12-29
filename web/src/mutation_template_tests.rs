@@ -304,8 +304,16 @@ fn the_transaction_selects_owners_failure_handlers_and_newest_sends() {
         assert_eq!(found, expected, "{text}");
     }
     // Every choice of the template is resolved.
-    for runtime in [newest, queued, handled, prepared, owned] {
+    for runtime in [&newest, &queued, &handled, &prepared, &owned] {
         assert!(!runtime.contains("{*/"), "{runtime}");
+    }
+    let continuation = emit(&["scheduled"]);
+    assert!(continuation.contains("turn(m.then)"));
+    assert!(!continuation.contains("m.waiting"));
+    for runtime in [&continuation, &queued, &handled, &prepared, &owned] {
+        let (_, land) = runtime.split_once("function land(){").unwrap();
+        let (body, _) = land.split_once("return verdict=result;").unwrap();
+        assert!(!body.contains('\n'), "uncompacted scheduler: {body}");
     }
 }
 

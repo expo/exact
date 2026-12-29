@@ -971,6 +971,23 @@ fn main() {
         let _ = writeln!(w, "        &[{layout}],");
     }
     let _ = writeln!(w, "    ]; LAYOUTS[self as usize] }}");
+    w.push_str(
+        "    /// Read the opcode and its raw operands. Numbers retain their IEEE 754 bits.
+    pub fn read_raw(r: &mut crate::bytes::Reader<'_>) -> Option<(Self, [u64; 3])> {
+        let op = Self::from_wire(r.u8().ok()?)?;
+        let args = match op {
+",
+    );
+    for op in &schema.opcodes {
+        let mut args = vec!["0".to_owned(); 3];
+        for (i, operand) in op.operands.iter().enumerate() {
+            let bits = codec_width(&parse_codec(operand)) * 8;
+            assert!(bits != 64 || (op.name == "Number" && i == 0));
+            args[i] = format!("r.u{bits}().ok()? as u64");
+        }
+        let _ = writeln!(w, "            Self::{} => [{}],", op.name, args.join(", "));
+    }
+    w.push_str("        };\n        Some((op, args))\n    }\n");
     let _ = writeln!(w, "}}");
     let _ = writeln!(w);
 
@@ -993,7 +1010,7 @@ fn main() {
         let _ = writeln!(w, "pub struct {p}Range {{ pub start: u32, pub len: u32 }}");
         let _ = writeln!(w, "impl {p}Range {{");
         let _ = writeln!(w, "    /// The row ids in the run.");
-        let _ = writeln!(w, "    pub fn iter(self) -> impl Iterator<Item = {p}Id> {{ (self.start..self.start + self.len).map({p}Id) }}");
+        let _ = writeln!(w, "    pub fn iter(self) -> impl DoubleEndedIterator<Item = {p}Id> {{ (self.start..self.start + self.len).map({p}Id) }}");
         let _ = writeln!(w, "    /// Whether the run is empty.");
         let _ = writeln!(w, "    pub fn is_empty(self) -> bool {{ self.len == 0 }}");
         let _ = writeln!(w, "}}");
