@@ -11,18 +11,52 @@ pub(in crate::desktop) const TABLES: &[(&str, &str)] = &[
 /// Run `check` for a person who prefers Japanese and then German. A process has one environment,
 /// so the test at `path` runs again in a process of its own.
 pub(in crate::desktop) fn abroad(path: &str, check: impl FnOnce()) {
+    let languages = [("LANG", "ja_JP.UTF-8"), ("LANGUAGE", "ja_JP:de_AT")];
+    let person = |test: &mut std::process::Command| {
+        test.envs(languages);
+    };
+    alone(path, person, check);
+}
+
+/// Run `check` for a person in the United States, on a desktop of its own that has a clock format.
+#[cfg(any(feature = "canvas-trial", feature = "wayland-desktop"))]
+pub(in crate::desktop) fn at_a_desk(path: &str, check: impl FnOnce()) {
+    let schemas = tempfile::tempdir().unwrap();
+    let interface = r#"<schemalist>
+  <enum id="Clock"><value nick="24h" value="0"/><value nick="12h" value="1"/></enum>
+  <schema id="org.gnome.desktop.interface" path="/org/gnome/desktop/interface/">
+    <key name="color-scheme" type="s"><default>'default'</default></key>
+    <key name="font-name" type="s"><default>'Sans 10'</default></key>
+    <key name="clock-format" enum="Clock"><default>'24h'</default></key>
+  </schema>
+</schemalist>"#;
+    std::fs::write(schemas.path().join("desk.gschema.xml"), interface).unwrap();
+    let compiled = std::process::Command::new("glib-compile-schemas")
+        .arg(schemas.path())
+        .status();
+    assert!(compiled.unwrap().success());
+    let desk = |test: &mut std::process::Command| {
+        test.env("GSETTINGS_SCHEMA_DIR", schemas.path())
+            .env("GSETTINGS_BACKEND", "memory")
+            .env("LANG", "en_US.UTF-8")
+            .env_remove("LANGUAGE");
+    };
+    alone(path, desk, check);
+}
+
+fn alone(path: &str, person: impl FnOnce(&mut std::process::Command), check: impl FnOnce()) {
     if std::env::var_os("EXACT_TEST_ABROAD").is_some() {
         return check();
     }
-    let output = std::process::Command::new(std::env::current_exe().unwrap())
-        .args([&format!("desktop::{path}"), "--exact", "--nocapture"])
+    let mut test = std::process::Command::new(std::env::current_exe().unwrap());
+    test.args([&format!("desktop::{path}"), "--exact", "--nocapture"])
+        .arg("--include-ignored")
         .env("EXACT_TEST_ABROAD", "")
         .env_remove("LC_ALL")
         .env_remove("LC_MESSAGES")
-        .env("LANG", "ja_JP.UTF-8")
-        .env("LANGUAGE", "ja_JP:de_AT")
-        .output()
-        .unwrap();
+        .env_remove("LC_TIME");
+    person(&mut test);
+    let output = test.output().unwrap();
     let said = String::from_utf8_lossy(&output.stdout);
     let failure = String::from_utf8_lossy(&output.stderr);
     assert!(output.status.success(), "{said}{failure}");
@@ -30,7 +64,6 @@ pub(in crate::desktop) fn abroad(path: &str, check: impl FnOnce()) {
 }
 
 /// Write an app and its tables, and compile it.
-#[cfg(feature = "script")]
 fn translated(root: &std::path::Path, files: &[(&str, &str)]) -> exact_plan::Plan {
     for (name, text) in files.iter().chain(TABLES) {
         let path = root.join(name);
@@ -174,4 +207,131 @@ component App:
         let calls = calls.unwrap();
         greets(plan, Default::default(), |_| Ok(calls));
     });
+}
+
+#[test]
+fn a_locale_names_the_hours_that_are_not_its_own() {
+    use language::Hours::{Twelve, TwentyFour};
+    for (tag, twelve, day) in [
+        ("en-US", "en-US", "en-US-u-hc-h23"),
+        ("de-DE", "de-DE-u-hc-h12", "de-DE"),
+        ("en-CA", "en-CA", "en-CA-u-hc-h23"),
+        ("fr-CA", "fr-CA-u-hc-h12", "fr-CA"),
+        ("sr-Latn-RS", "sr-Latn-RS-u-hc-h12", "sr-Latn-RS"),
+        ("eo", "eo-u-hc-h12", "eo-u-hc-h23"),
+        ("en-US-u-hc-h23", "en-US-u-hc-h23", "en-US-u-hc-h23"),
+    ] {
+        assert_eq!(Twelve.name(tag), twelve);
+        assert_eq!(TwentyFour.name(tag), day);
+    }
+}
+
+/// Open a window on the desktop that `system` reads, and run `check` on it.
+pub(in crate::desktop) fn clock_window(
+    system: impl FnOnce(Sender<Action>) -> appearance::System,
+    check: impl FnOnce(&Sender<Action>, &mut origin::tests::Pages),
+) {
+    let root = tempfile::tempdir().unwrap();
+    let page = r#"component App:
+  resource clock = exactTime()
+  state opened = formatTime(54000000, 0, "short")
+  view:
+    column:
+      button formatTime(54000000, 0, "short")
+      button clock.formatLocale
+      button `Opened at ${opened}`
+"#;
+    std::fs::write(root.path().join("app.contract"), page).unwrap();
+    let plan = translated(root.path(), &[]);
+    let work =
+        worker::work::<false, (), ()>(plan, false, Default::default(), |_| Ok(Default::default()));
+    let (mut channels, mut pages) = channels(
+        LaunchUrl::default(),
+        #[cfg(feature = "commands")]
+        false,
+    );
+    let input = channels.input.clone();
+    channels.seen.system = system(input.clone());
+    let font = text::Font {
+        row: 20.,
+        edges: 0.,
+        slider: 0.,
+        round: true,
+        theme: None,
+    };
+    let window = std::thread::spawn(move || work(font, channels));
+    input.send(Action::Size(540, 480)).unwrap();
+    check(&input, &mut pages);
+    input.send(Action::End).unwrap();
+    window.join().unwrap().unwrap();
+}
+
+#[test]
+fn a_window_and_a_collection_follow_the_chosen_clock() {
+    use language::Hours::{Twelve, TwentyFour};
+    let name = "language::tests::a_window_and_a_collection_follow_the_chosen_clock";
+    let person = |test: &mut std::process::Command| {
+        test.env("LANG", "en_US.UTF-8").env_remove("LANGUAGE");
+    };
+    let desk = |hours| appearance::System {
+        hours,
+        ..Default::default()
+    };
+    let choose = |input: &Sender<Action>, hours| {
+        input.send(Action::Appearance(desk(hours))).unwrap();
+    };
+    alone(name, person, || {
+        clock_window(
+            |_| desk(Some(TwentyFour)),
+            |input, pages| {
+                let first = shows(input, pages, ("15:00", "en-US-u-hc-h23"));
+                assert!(target(&first, "Opened at 15:00").is_some());
+                choose(input, Some(Twelve));
+                shows(input, pages, ("3:00 PM", "en-US"));
+            },
+        );
+        let root = tempfile::tempdir().unwrap();
+        for (name, text) in TABLES {
+            let path = root.path().join(name);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        }
+        let notes = include_str!("../../../../apps/notes/fixtures/local/app.contract");
+        let column = "    column gap=8:\n";
+        let clock =
+            "      button formatTime(54000000, 0, \"short\")\n      button wall.formatLocale\n";
+        let source = notes
+            .replacen(column, &format!("{column}{clock}"), 1)
+            .replacen(
+                "  epochAtZero: number,\n",
+                "  epochAtZero: number,\n  formatLocale: string,\n",
+                1,
+            );
+        origin::tests::device(
+            root.path(),
+            &source,
+            LaunchUrl::default(),
+            |input, pages| {
+                shows(input, pages, ("3:00 PM", "en-US"));
+                choose(input, Some(TwentyFour));
+                shows(input, pages, ("15:00", "en-US-u-hc-h23"));
+                choose(input, None);
+                shows(input, pages, ("3:00 PM", "en-US"));
+            },
+        );
+    });
+}
+
+/// Wait until the page shows `time` and `tag`.
+#[track_caller]
+pub(in crate::desktop) fn shows(
+    input: &Sender<Action>,
+    pages: &mut origin::tests::Pages,
+    (time, tag): (&str, &str),
+) -> Frame {
+    let shown = wait_for(input, pages, |f| {
+        target(f, time).is_some() && target(f, tag).is_some()
+    });
+    input.send(Action::Presented(shown.receipt.id)).unwrap();
+    shown
 }

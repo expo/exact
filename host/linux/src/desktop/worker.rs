@@ -374,6 +374,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
         let mut hold = None;
         let mut edit = 0;
         let mut previous = None;
+        let mut hours = None;
         let mut activated = false;
         let mut changed = false;
         #[cfg(feature = "commands")]
@@ -454,6 +455,10 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                 }
             }
             host.follow_window(seen.facts())?;
+            if hours != seen.system.hours {
+                hours = seen.system.hours;
+                host.follow_hours(hours)?;
+            }
             if let fill @ Some(_) = host.take_screen() {
                 let _ = frames.unbounded_send(Ok(Frame {
                     fill,

@@ -405,15 +405,18 @@ collection notes"#,
     leaving().unwrap();
 }
 
-/// Notes with a greeting in the languages of `TABLES`.
+/// Notes with a greeting and a time in the languages of `TABLES`.
 fn translated() -> fixture::Notebook {
-    let greeting = "    column gap=8:\n      button t(\"greeting\", name=\"Exact\")\n";
+    let greeting = r#"    column gap=8:
+      button t("greeting", name="Exact")
+      button formatTime(54000000, 0, "short")
+"#;
     let source = fixture::NOTES.replacen("    column gap=8:\n", greeting, 1);
     let manifest = include_str!("../../../../apps/notes/release/app.json");
     fixture::notebook_with(&source, manifest, crate::desktop::language::tests::TABLES).unwrap()
 }
 
-/// Signing in opens a second engine, which takes the same languages as the page outside.
+/// Signing in opens a second engine, which takes the same languages and clock as the page outside.
 #[test]
 fn an_account_opens_in_the_second_language() {
     crate::desktop::language::tests::abroad(
@@ -421,11 +424,12 @@ fn an_account_opens_in_the_second_language() {
         || {
             let fixture = translated();
             let config = fixture.config;
-            let (channels, mut pages) = origin::tests::channels(
+            let (mut channels, mut pages) = origin::tests::channels(
                 Default::default(),
                 #[cfg(feature = "commands")]
                 true,
             );
+            channels.seen.system.hours = Some(language::Hours::Twelve);
             let input = channels.input.clone();
             let worker = std::thread::spawn(move || {
                 let font = text::Font {
@@ -448,11 +452,17 @@ fn an_account_opens_in_the_second_language() {
             });
             let outside = page(&mut pages);
             assert!(target(&outside, "Hallo, Exact").is_some());
+            assert!(target(&outside, "03:00 PM").is_some());
             input.send(Action::Presented(outside.receipt.id)).unwrap();
             let sign_in = Action::Press(target(&outside, "Sign in").unwrap());
             input.send(sign_in).unwrap();
             let inside = wait_for(&input, &mut pages, |f| target(f, "New note").is_some());
             assert!(target(&inside, "Hallo, Exact").is_some());
+            assert!(target(&inside, "03:00 PM").is_some());
+            input.send(Action::Presented(inside.receipt.id)).unwrap();
+            let unset = appearance::System::default();
+            input.send(Action::Appearance(unset)).unwrap();
+            wait_for(&input, &mut pages, |f| target(f, "15:00").is_some());
             input.send(Action::End).unwrap();
             worker.join().unwrap().unwrap();
         },
@@ -1240,6 +1250,7 @@ fn the_script_before_sign_in_knows_the_window_on_its_first_call() {
             pointers: 0,
             page: [0.; 2],
         },
+        hours: None,
     };
     let open = opener(
         font,

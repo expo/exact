@@ -88,7 +88,7 @@ fn seeded_activity_uses_sent_state_and_only_the_named_placement() {
         Value::Number(300_000.),
         Value::str("Boarding"),
     ]);
-    let render = Render::new(&entry, &state, None).unwrap();
+    let render = Render::new(&entry, &state, None, None).unwrap();
     let labels = render
         .rows()
         .unwrap()
@@ -99,7 +99,7 @@ fn seeded_activity_uses_sent_state_and_only_the_named_placement() {
         labels,
         ["Palo Alto to San Jose", "Train 55 · Boarding", "05:00"]
     );
-    assert!(Render::new(&entry, &Value::Unit, None).is_err());
+    assert!(Render::new(&entry, &Value::Unit, None, None).is_err());
 }
 
 const TONES: &str = "forma modes

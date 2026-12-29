@@ -89,18 +89,22 @@ pub(in crate::desktop) fn work_session<const MOTION: bool, H: Http>(
     });
     #[cfg(feature = "wall-clock")]
     let wall = wall::Clock::new(&plan)?;
-    #[cfg(feature = "facts")]
     let start = (
         start.0,
         start.1,
         |engine: &mut exact_core_engine::CoreEngine| {
             (start.2)(engine);
+            #[cfg(feature = "facts")]
             if let Some(facts) = installed {
                 engine.set_delivery(facts);
             }
             #[cfg(feature = "wall-clock")]
             if let Some(clock) = &wall {
                 clock.boot(engine);
+            }
+            let hours = channels.seen.system.hours;
+            if hours.is_some() {
+                language::follow(engine, hours);
             }
             #[cfg(feature = "activities")]
             if activities.is_some() {
