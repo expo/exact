@@ -323,6 +323,7 @@ fn authored_nodes(
     use crate::plan::{first_prop, scalar_literal};
     use crate::projection::props;
     use exact_kernel_style::{NodeType, PropId};
+    let ids = crate::expr::Scope::proof_scan();
     for (site, node) in plan.view_nodes() {
         if exact_core_plan::native_tables::is_audio(plan, &node) {
             for (id, name) in [
@@ -397,7 +398,7 @@ fn authored_nodes(
         for index in node.bindings.iter() {
             let binding = plan.binding(index);
             if crate::grouped::is_prop(&binding, PropId::Id)
-                && props::idref::reserved_alert_id(plan, site, binding.expr)
+                && props::idref::reserved_alert_id(plan, &ids, node.arm, binding.expr)
             {
                 census.record_refusal(
                     format!("binding:{}", index.0),

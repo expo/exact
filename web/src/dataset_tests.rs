@@ -26,6 +26,10 @@ impl Helper {
             Helper::Styled => ("$styled", r#"formatNumber(count, "percent")"#),
             // A development page alone reaches it.
             Helper::ListSteps => return None,
+            // Only an action that counts its list steps calls it.
+            Helper::ActionEach => return None,
+            // A component call in a page with qualified keys reaches it.
+            Helper::UseKey => return None,
             // `$graphemes` and `$segments` call its method.
             Helper::Clusters => return None,
             Helper::Range => ("$range", "range(count).length"),

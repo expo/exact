@@ -52,6 +52,7 @@ pub(super) struct SessionArchive {
     pub button_hints: bool,
     pub access_options: bool,
     pub list_rotors: bool,
+    pub route_motion: bool,
     pub accessibility_actions: bool,
     pub access_focus: bool,
     pub focus_pairs: bool,
@@ -151,6 +152,7 @@ impl SessionArchive {
             button_hints: crate::selection::control_hints(plan),
             access_options: exact_core_plan::access_options(plan),
             list_rotors: exact_core_plan::list_rotors(plan),
+            route_motion: exact_core_plan::page_motion::has_page_motion(plan),
             accessibility_actions: exact_core_plan::accessibility_actions(plan),
             access_focus: crate::selection::accessibility_focus(plan),
             focus_pairs: plan.reads_focus_pairs(),
@@ -281,6 +283,7 @@ impl SessionArchive {
             (self.button_hints, "-advisory", "exact_advisory"),
             (self.access_options, "-access", "exact_access_options"),
             (self.list_rotors, "-list-rotors", "exact_list_rotors"),
+            (self.route_motion, "-route-motion", "exact_route_motion"),
             (
                 self.accessibility_actions,
                 "-access-actions",

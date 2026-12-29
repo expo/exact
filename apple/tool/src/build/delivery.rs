@@ -785,6 +785,7 @@ pub(super) struct AccountArchive<'a> {
     pub button_hints: bool,
     pub access_options: bool,
     pub list_rotors: bool,
+    pub route_motion: bool,
     pub accessibility_actions: bool,
     pub access_focus: bool,
     pub focus_pairs: bool,
@@ -853,6 +854,7 @@ fn archive_variant(
         (account.is_some_and(|a| a.access_focus), "-access-focus"),
         (account.is_some_and(|a| a.focus_pairs), "-focus-pairs"),
         (account.is_some_and(|a| a.list_rotors), "-list-rotors"),
+        (account.is_some_and(|a| a.route_motion), "-route-motion"),
         (
             account.is_some_and(|a| a.access_disabled),
             "-access-disabled",
@@ -981,6 +983,7 @@ fn archive_variant(
             (account.button_hints, "exact_advisory"),
             (account.access_options, "exact_access_options"),
             (account.list_rotors, "exact_list_rotors"),
+            (account.route_motion, "exact_route_motion"),
             (account.accessibility_actions, "exact_accessibility_actions"),
             (account.access_focus, "exact_access_focus"),
             (account.focus_pairs, "exact_focus_pairs"),

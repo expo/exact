@@ -239,6 +239,7 @@ fn selected_archive_keeps_other_session_features_and_isolates_the_cache() {
             button_hints: false,
             access_options: false,
             list_rotors: false,
+            route_motion: false,
             accessibility_actions: false,
             access_focus: false,
             focus_pairs: false,

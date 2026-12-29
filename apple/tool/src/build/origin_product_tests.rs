@@ -1066,10 +1066,7 @@ fn origin_product_links_once_and_ordinary_products_keep_their_bytes() -> Result<
     let control = build_seed("notes", false, &seed.0, &|_| Ok(()))?;
     let revision = artifact(&control.executable)?.revision;
     check_map("notes", &ledger::product_link_map(&control)?, None)?;
-    let plain = catalogue::read(RELEASE.simulator)?
-        .join("rust")
-        .join(catalogue::target(RELEASE.simulator))
-        .join("release/libexact_apple_shown.a");
+    let plain = catalogue_archive(RELEASE.simulator, "rust", "shown")?;
     // The origin and ordinary request selectors can share one address.
     // Force the origin symbol for the map check. The plain archive omits
     // Notes' field defaults and leaves the map clean, so only its bytes differ.

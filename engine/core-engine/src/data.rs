@@ -485,7 +485,12 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             .facts
             .as_deref()
             .is_some_and(HostFacts::samples_frames_on_visibility);
-        if changed || woke || previous.is_some() || counting {
+        if changed
+            || woke
+            || previous.is_some()
+            || exact_core_plan::host_facts::foreground_events(&self.plan)
+            || counting
+        {
             self.host
                 .facts
                 .get_or_insert_with(Default::default)

@@ -566,7 +566,7 @@ impl Session {
             deadline,
             #[cfg(any(exact_wall_clock, not(exact_core_product)))]
             wall_clock,
-            #[cfg(exact_android_diagnostics)]
+            #[cfg(any(test, exact_android_diagnostics))]
             next_report: 0,
             error: errors.join("; "),
             #[cfg(all(feature = "tier2-text", exact_tier2_text))]
@@ -1285,6 +1285,19 @@ fn log_warning(warning: Option<String>) {
 }
 
 #[cfg(any(test, exact_android_diagnostics))]
+fn last_layout_error(engine: &ActiveEngine, index: u64) -> Option<String> {
+    let last = index + 1 == engine.next_turn_index();
+    last.then(|| engine.layout_error()).flatten()
+}
+
+/// Why the engine refused the action of a turn. One that it runs again later is not refused.
+#[cfg(any(test, exact_android_diagnostics))]
+fn turn_refusal(engine: &ActiveEngine, index: u64) -> Option<String> {
+    let refused = engine.action_refusal(index).filter(|r| !r.retry)?;
+    last_layout_error(engine, index).or_else(|| Some(refused.message(engine.plan())))
+}
+
+#[cfg(any(test, exact_android_diagnostics))]
 fn turn_warning(engine: &ActiveEngine, index: u64) -> Option<String> {
     let key = engine.refusal(index)?;
     let plan = engine.plan();
@@ -1292,7 +1305,7 @@ fn turn_warning(engine: &ActiveEngine, index: u64) -> Option<String> {
     let action = reason
         .and_then(|r| r.action)
         .map_or("action", |id| plan.str(plan.action(id).name));
-    if let (true, Some(error)) = (index + 1 == engine.next_turn_index(), engine.layout_error()) {
+    if let Some(error) = last_layout_error(engine, index) {
         return Some(error);
     }
     style_warning(action, key).or_else(|| style_warning(action, &reason?.message(plan)))
