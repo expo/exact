@@ -132,8 +132,12 @@ const FLAGS: &[(&str, Predicate)] = &[
         resources.any(|row| features::reads_pointers(plan, &row))
     }),
     ("--has-popover-anchor", |plan| {
-        // A context menu opens at a point, as another menu opens at its anchor.
+        // A context menu opens at a point, as another menu opens at its anchor or its button.
         native_tables::popover_anchor(plan)
+            || plan
+                .bindings
+                .iter()
+                .any(|b| b.is_style(StyleId::PositionArea))
             || plan
                 .bindings
                 .iter()
