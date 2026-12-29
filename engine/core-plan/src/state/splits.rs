@@ -966,7 +966,7 @@ pub(super) fn route_columns(
     }) else {
         return Ok(());
     };
-    let Some(router) = routes.router(router_value) else {
+    let Some(router) = routes.router_rc(router_value) else {
         return Ok(());
     };
     let depth = router.tabs.iter().map(|tab| tab.stack.len()).sum::<usize>();

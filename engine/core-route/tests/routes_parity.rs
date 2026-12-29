@@ -153,6 +153,8 @@ fn routes_spelled_and_router_cache_match_fresh_reads_and_reject_malformed_values
     let val = routes.value(&r);
     assert_eq!(routes.router(&val), Some(r.clone()));
     assert_eq!(routes.router(&val), fresh.router(&val));
+    let (held, count, _, _) = allocations::measure(|| routes.router_rc(&val));
+    assert_eq!(count, 0);
 
     // Verify `spelled` hits cache without re-invoking closure after first call.
     let mut calls = 0usize;
@@ -197,6 +199,7 @@ fn routes_spelled_and_router_cache_match_fresh_reads_and_reject_malformed_values
         None
     );
     assert_eq!(bogus_calls, 0);
+    assert_eq!(held.as_deref(), Some(&r));
     let reads = std::cell::Cell::new(0);
     assert!(routes
         .selected(&bogus, || reads.set(reads.get() + 1))
