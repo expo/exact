@@ -133,7 +133,7 @@ fn a_replayed_session_hears_the_reminder_again() {
   expect text "heard" == "r, Read, Chapter 3"
 "#,
     );
-    let mode = CompileMode::Development;
+    let mode = CompileMode::Authored;
     let tests = parse(&dir.0, &script, mode).unwrap();
     let carrier = crate::built_carrier();
     crate::test_driver::run(&dir.0, carrier, &tests[0], mode, |client, result| {
