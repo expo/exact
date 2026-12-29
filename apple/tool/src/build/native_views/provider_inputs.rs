@@ -37,6 +37,8 @@ impl Packages {
         if let Some(dir) = self.editor.as_deref() {
             editor::export(dir, ctx, mode, self, search)?;
         }
+        #[cfg(not(target_os = "macos"))]
+        let _ = (mode, search);
         Ok(inputs)
     }
 }

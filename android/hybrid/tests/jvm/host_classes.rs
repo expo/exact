@@ -105,6 +105,7 @@ pub(super) fn check(jdk: &tools::Jdk, full_classes: &Path, stub_classes: &Path) 
             "PictureActivity.class",
             "LaunchQueueActivity.class",
             "SharePicturesKt.class",
+            "PressOwner.class",
             "CaptureActivity.class",
             "CanvasCaptures.class",
             "PictureInsets.class",

@@ -267,6 +267,13 @@ pub enum Event {
     /// An event that an authored test sends as a native view.
     #[cfg(not(any(exact_core_no_std, exact_core_product)))]
     View(ViewEvent),
+    /// An event of a package that the root component hears, as an authored test sends it.
+    #[cfg(not(any(exact_core_no_std, exact_core_product)))]
+    Module {
+        event: String,
+        /// The event's argument as JSON text, a record as its fields in order.
+        payload: String,
+    },
     /// A platform Back selection on the stack shown at this revision.
     #[cfg(all(not(exact_core_no_std), any(exact_native, target_os = "ios")))]
     Traverse {
@@ -1386,8 +1393,8 @@ pub struct WindowInsets {
 
 impl WindowInsets {
     /// Reduce Motion, Reduce Transparency, Increase Contrast, Differentiate
-    /// Without Color and Show Borders.
-    pub const DISPLAY: u32 = 0b111 | (0b11 << 19);
+    /// Without Color, Show Borders and the screen orientation.
+    pub const DISPLAY: u32 = 0b111 | (0b11 << 19) | (0b1111 << 21);
 }
 
 /// A native host reports all four insets with the viewport before opening the

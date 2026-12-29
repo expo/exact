@@ -141,7 +141,7 @@ impl Lowerer<'_> {
                 sites.confirm_leave.get_or_insert(a.span);
             }
         }
-        search::check_results(tag, parent_tag, expanded)?;
+        search::check_header(tag, parent_tag, expanded)?;
         search::check_placement(tag, self.in_header, expanded)?;
         if let Some(attr) = expanded.iter().find(|a| a.name == "toolbarPlacement") {
             let mut words = Vec::new();

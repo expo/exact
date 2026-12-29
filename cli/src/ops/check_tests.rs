@@ -752,7 +752,7 @@ fn a_saved_state_without_an_app_id_is_named_on_macos() {
 }
 
 #[test]
-fn a_host_that_cannot_forget_a_kept_value_says_what_works_there() {
+fn every_host_can_forget_a_kept_value() {
     let app = tempfile::tempdir().unwrap();
     std::fs::write(
         app.path().join("app.contract"),
@@ -761,21 +761,12 @@ fn a_host_that_cannot_forget_a_kept_value_says_what_works_there() {
     .unwrap();
     let app_json = json!({"app": {"id": "org.example.units", "name": "Units"}});
     std::fs::write(app.path().join("app.json"), app_json.to_string()).unwrap();
-    let refused = |host: &str| {
+    for host in ["android", "ios", "linux", "macos", "web", "windows"] {
         let argv = ["check", host].map(String::from);
         let (op, request) = crate::parse::parse(&crate::grammar(), &argv, app.path()).unwrap();
-        let findings = (op.handler)(&request).findings;
-        let said = findings
-            .iter()
-            .find(|d| format!("{d:?}").contains("can remove a kept value."));
-        said.map(|d| d.range.as_ref().map(|at| at.line))
-    };
-    for host in ["ios", "macos", "android"] {
-        assert_eq!(refused(host), Some(Some(4)), "{host}");
-    }
-    assert!(refused("windows").is_some());
-    for host in ["web", "linux"] {
-        assert_eq!(refused(host), None, "{host}");
+        let mut findings = (op.handler)(&request).findings;
+        findings.retain(|d| d.severity == exact_diag::Severity::Error);
+        assert!(findings.is_empty(), "{host}: {findings:?}");
     }
 }
 
@@ -1251,4 +1242,95 @@ component Notice(shown: bool):
         text "Shown"
 "#;
     check(&source, &[encode; 4]);
+}
+
+#[test]
+fn apple_bakes_only_still_shader_canvases_in_standalone_apps() {
+    let app = tempfile::tempdir().unwrap();
+    let write = |name: &str, text: &str| std::fs::write(app.path().join(name), text).unwrap();
+    std::fs::create_dir(app.path().join("assets")).unwrap();
+    write(
+        "app.json",
+        r#"{"app":{"id":"org.example.fog","name":"Fog"},"packages":["@exact/shader"]}"#,
+    );
+    write(
+        "app.contract",
+        r#"use shader from "@exact/shader"
+component Fog:
+  view:
+    canvas surface=shader(src="assets/fog.wgsl",renderScale=0.5) width=200 height=100 aria-hidden=true
+"#,
+    );
+    let fixture = "struct U { resolution: vec2f }\n@group(0) @binding(0) var<uniform> u: U;\n@fragment fn fog(@builtin(position) p: vec4f) -> @location(0) vec4f { return vec4f(p.xy/u.resolution,0,1); }";
+    let run = |args: &str| {
+        crate::run(
+            &args
+                .split_whitespace()
+                .map(str::to_string)
+                .collect::<Vec<_>>(),
+            app.path(),
+        )
+    };
+    write("assets/fog.wgsl", fixture);
+    let plan = run("build ios --plan --sdk simulator");
+    assert_eq!(
+        plan.result["build_mode"], "local-xcode",
+        "{:?}",
+        plan.findings
+    );
+    let refuses = |cmd: &str, reason: &str| {
+        let out = run(cmd);
+        assert_eq!(out.exit_code, 1, "{cmd}: {:?}", out.findings);
+        assert!(
+            out.findings.iter().any(|f| f.message.contains(reason)),
+            "{cmd}: {:?}",
+            out.findings
+        );
+    };
+    let pack = "host packs need a single Core archive";
+    refuses("build macos --plan --host-pack pack", pack);
+    if cfg!(target_os = "macos") {
+        refuses("build macos --host-pack pack", pack);
+    }
+    for host in ["ios", "macos"] {
+        let check = |file: &str| {
+            write("assets/fog.wgsl", file);
+            run(&format!("check {host}")).findings
+        };
+        let good = check(fixture);
+        assert!(good.is_empty(), "{host}: {good:?}");
+        for (name, why) in [("time", "still"), ("level", "level")] {
+            let file = fixture.replace("resolution: ", &format!("{name}: f32, resolution: "));
+            let findings = check(&file);
+            assert!(
+                findings.iter().any(|f| f.message.contains(why)),
+                "{host}: {findings:?}"
+            );
+        }
+    }
+    write("assets/fog.wgsl", fixture);
+    write(
+        "app.json",
+        r#"{"app":{"id":"org.example.fog","name":"Fog"},"packages":["@exact/shader"],"grants":["fs.read app:/data"]}"#,
+    );
+    write(
+        "app.contract",
+        r#"use shader from "@exact/shader"
+component App:
+  action show:
+    showFile("app:/data/plan.pdf")
+  view:
+    column:
+      canvas surface=shader(src="assets/fog.wgsl") width=80 height=40 aria-hidden=true
+      button "Show" press=show
+"#,
+    );
+    for host in ["macos", "ios"] {
+        refuses(&format!("check {host}"), "`showFile`");
+        refuses(&format!("build {host} --plan"), "`showFile`");
+    }
+    if cfg!(target_os = "macos") {
+        refuses("build macos", "`showFile`");
+        refuses("build ios --sdk simulator", "`showFile`");
+    }
 }

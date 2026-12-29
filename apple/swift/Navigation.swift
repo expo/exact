@@ -276,6 +276,7 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
   func modalEntryController(_ entry: ExactSceneEntry) -> UIViewController {
     if let existing = controllers[entry.visit] {
       existing.view.tag = Int(entry.node)
+      setRouteMotion(self, entry, existing)
       routeTransition(self, entry, existing)
       return existing
     }
@@ -291,6 +292,7 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
       ? .clear
       : routeGround(self, entry.node) ?? (sheet ? groupedSheetGround(self, entry.node) : nil)
         ?? .systemBackground
+    setRouteMotion(self, entry, modalController)
     routeTransition(self, entry, modalController)
     return modalController
   }
@@ -448,6 +450,7 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
           // UIKit removes the presenting view for fullScreen. The route paints
           // its own scrim, so the controller behind that paint must stay clear.
           let overlay = item.entries.first.map { needsFullscreenBackdrop(self, $0.node) } ?? false
+          configureFullscreenMotion(self, nav)
           nav.modalPresentationStyle = overlay ? .overFullScreen : .fullScreen
           if overlay, let content = stack.first?.view {
             content.backgroundColor = .clear
@@ -1187,6 +1190,7 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
     guard navigationController.topViewController === viewController else { return }
     VoiceOverPlace.restore(viewController)
     let id = ObjectIdentifier(navigationController)
+    installRouteSwipe(self, navigationController)
     let posted = postedPops.removeValue(forKey: id) != nil
     let history = historyPops.removeValue(forKey: id)
     #if BACK_GUARDS
@@ -1389,3 +1393,7 @@ func searchDetailStack(_: some UINavigationController, _: [UIViewController]) ->
 @MainActor private func interruptPointer(_: some AnyObject) {}
 
 private func sheetMaterial(_: some UIView, _: UInt32) -> Bool { false }
+
+private func setRouteMotion(_: some UIView, _: ExactSceneEntry, _: UIViewController) {}
+private func configureFullscreenMotion(_: some UIView, _: UINavigationController) {}
+private func installRouteSwipe(_: some UIView, _: UINavigationController) {}

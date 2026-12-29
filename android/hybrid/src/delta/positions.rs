@@ -11,7 +11,7 @@ use crate::{
     Session, FLAG_AX_CHECKED, FLAG_AX_COLLAPSED, FLAG_AX_EXPANDED, FLAG_AX_HIDDEN, FLAG_AX_INVALID,
     FLAG_AX_LIVE_ASSERTIVE, FLAG_AX_LIVE_OFF, FLAG_AX_LIVE_POLITE, FLAG_AX_PRESSED,
     FLAG_AX_SELECTED, FLAG_AX_VALUED, FLAG_COVERED, FLAG_DIALOG_ROOT, FLAG_FIELD_BARE,
-    FLAG_TOGGLE_LABEL, NODE_WIRE_FLAGS_MASK,
+    NODE_WIRE_FLAGS_MASK,
 };
 use exact_scene::{flag, state, Authored, Kind, Revision, Role};
 
@@ -103,7 +103,7 @@ impl Session {
         #[cfg(all(exact_native, exact_android_toggles))]
         if n.kind == Kind::Box as u32 && self.snapshot.row::<exact_scene::FormControl>(id).is_some()
         {
-            wire_flags |= FLAG_TOGGLE_LABEL;
+            wire_flags |= crate::FLAG_TOGGLE_LABEL;
         }
         #[cfg(any(exact_keyboard_dismissal, not(target_os = "android")))]
         if n.kind == Kind::Scroll as u32 {
@@ -332,6 +332,10 @@ impl Session {
         }
         #[cfg(exact_motion_transaction)]
         if self.still {
+            return false;
+        }
+        #[cfg(exact_motion_results)]
+        if !self.awaited.is_empty() {
             return false;
         }
         #[cfg(all(exact_native, exact_android_placement))]

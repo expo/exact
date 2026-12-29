@@ -23,6 +23,22 @@ impl Path {
     }
 }
 
+/// What a device needs to draw into memory that the window system shows. Software drivers for other
+/// systems have Android's too.
+const LAYERS: &[&CStr] = if cfg!(target_os = "android") {
+    &[
+        ext::queue_family_foreign::NAME,
+        android::external_memory_android_hardware_buffer::NAME,
+    ]
+} else {
+    &[
+        ext::queue_family_foreign::NAME,
+        khr::external_memory_fd::NAME,
+        ext::external_memory_dma_buf::NAME,
+        ext::image_drm_format_modifier::NAME,
+    ]
+};
+
 /// The API and optional operations selected for one device.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Profile {
@@ -59,7 +75,7 @@ pub struct Profile {
     pub timestamp_queries: bool,
     pub timestamp_valid_bits: u32,
     pub transient_attachments: bool,
-    /// Whether it draws into memory that Android's window system shows.
+    /// Whether it draws into memory that the window system shows.
     pub layer_memory: bool,
 }
 
@@ -148,10 +164,10 @@ impl Profile {
                 && limits.timestamp_period > 0.0,
             timestamp_valid_bits: features.timestamp_valid_bits,
             transient_attachments: features.has_lazily_allocated_heap,
-            // Software drivers for other systems have these too.
-            layer_memory: cfg!(target_os = "android")
-                && has(android::external_memory_android_hardware_buffer::NAME)
-                && has(ext::queue_family_foreign::NAME),
+            layer_memory: cfg!(any(target_os = "android", target_os = "linux"))
+                // The formats of a picture's views are the core's from here on.
+                && (cfg!(target_os = "android") || core12)
+                && LAYERS.iter().all(|name| has(name)),
         })
     }
 
@@ -195,15 +211,13 @@ impl Profile {
             ),
             (self.maintenance5, khr::maintenance5::NAME),
             (self.robustness2, ext::robustness2::NAME),
-            (self.layer_memory, ext::queue_family_foreign::NAME),
-            (
-                self.layer_memory,
-                android::external_memory_android_hardware_buffer::NAME,
-            ),
         ] {
             if enabled {
                 names.push(name);
             }
+        }
+        if self.layer_memory {
+            names.extend(LAYERS);
         }
         if M::PACED && self.display_timing {
             names.push(google::display_timing::NAME);
@@ -400,6 +414,27 @@ mod anisotropy_tests {
         assert!(with.astc_ldr);
         with.grant(Capabilities::BASE_INSTANCE | Capabilities::TEXTURE_COMPRESSION_ASTC)
             .expect("supported ASTC LDR must grant TEXTURE_COMPRESSION_ASTC");
+    }
+
+    #[test]
+    fn maintenance5_does_without_dynamic_rendering_only_where_vulkan_1_3_is_core() {
+        let mut features = Features::default();
+        features.core.robust_buffer_access = vk::TRUE;
+        features.maintenance.maintenance5 = vk::TRUE;
+        for (api, kept) in [(vk::API_VERSION_1_2, false), (vk::API_VERSION_1_3, true)] {
+            let profile = Profile::select::<crate::presentation_mode::Plain>(
+                api,
+                &features,
+                |_| true,
+                &vk::PhysicalDeviceLimits::default(),
+                None,
+            )
+            .unwrap();
+            assert_eq!(profile.rendering, Path::Legacy);
+            assert_eq!(profile.maintenance5, kept);
+            let names = profile.extension_names::<crate::presentation_mode::Plain>();
+            assert!(!names.contains(&khr::dynamic_rendering::NAME));
+        }
     }
 
     #[test]

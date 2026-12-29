@@ -771,7 +771,7 @@ Make these edits in the same file.
 - In `WindowSession`, add this property.
 
 ```swift
-private lazy var audio = WindowAudio(active: { [frames] in !frames.ended }, receive: receiveAudio)
+private(set) lazy var audio = WindowAudio(active: { [frames] in !frames.ended }, receive: receiveAudio)
 ```
 
 - Before `try await stream.startCapture()`, attach the audio output.
@@ -785,6 +785,15 @@ guard audio.attach(to: stream, filter: filter) else { return stop("audio-unavail
 ```swift
 if code == .failedToStartAudioCapture { return "audio-unavailable" }
 ```
+
+If you write HEVC and audio to the same file, add
+`audio = capture.audio.delivery` to the capture list of
+`reader.onTermination`. Replace `finish(nil)` with
+`audio.async { finish(nil) }` and `finish(error)` with
+`audio.async { finish(error) }`. The encoder waits for `receive` to return.
+Queuing `finish` behind `receiveAudio` lets the last audio callback return
+before you close the file, even if the encoder fails. Return from both
+callbacks before waiting for `finish`.
 
 Watch the existing `windowCapture` stream for both outputs. They start
 and stop together. If the selected window has no app or the stream cannot
@@ -1679,7 +1688,9 @@ and grant its root in `app.json`. For iOS, include the `group.` prefix.
 
 On macOS use `host.macos.appGroups`. A `group.` identifier needs a profile
 authorizing the group for each App ID, including for Developer ID distribution.
-For Mac apps without a profile, use your Team ID in place of `group` in
+If `host.macos.widgetBundle` shares a `group.` identifier, build with
+`--unsigned` and sign the widget and app externally with separate profiles.
+To share a group without a profile grant, use your Team ID in place of `group` in
 both strings, such as `ABC1234567.org.example.shared` and
 `group:ABC1234567.org.example.shared/`. Sign both apps with the same team.
 See the [Mac signing steps](https://exact.expo.dev/docs/reference/app-json/hosts-and-release#share-files-between-ios-apps).
@@ -1982,7 +1993,9 @@ must be listed. An import used only for its type brings in no provider.
   it as a prop to a component inside a `for`.
   On every host but tvOS a stream can take arguments, as in
   `stream observeDeck(deck: string, search: string): DeckPage latest-value`.
-- A view has typed props, events with zero or one payload, and commands.
+- A view has typed props, events with zero or one payload, and commands. It can
+  also declare one unnamed `slot`, which lets an app
+  [place Contract children](#build-a-widget) in the view on iOS and macOS.
   Give each command target a literal `id`. Call
   `meter-view.focus(target="first")` from an action after mounting
   `meter-view id="first" label="Meter" height=60`. The view owns cleanup.
@@ -2901,6 +2914,32 @@ the same platform. Keep nested executable code out of the bundle.
 The simulator and macOS builders sign the embedded code before the app.
 A device build needs a provisioning profile and a signature before installation.
 
+A Swift package in `ios/SDK/<Product>/` or `macos/SDK/<Product>/` can supply
+the framework as a binary target instead. Put the XCFramework inside the
+package and name it in `Package.swift`:
+
+```swift
+// swift-tools-version: 6.0
+import PackageDescription
+
+let package = Package(
+  name: "Maps",
+  products: [.library(name: "Maps", targets: ["Maps"])],
+  targets: [
+    .binaryTarget(name: "Tiles", path: "Tiles.xcframework"),
+    .target(name: "Maps", dependencies: ["Tiles"]),
+  ])
+```
+
+Select an Xcode whose `xcrun swift build --help` lists `swiftbuild` under
+`--build-system`. Exact links the slice for the device, Simulator or Mac that
+you build for, and embeds it if the framework is dynamic. That slice must hold
+a `.framework`. A dynamic one must also meet the requirements above.
+
+The product that [`host.ios.widgetBundle`](../contract/reference/APP-JSON.md#your-own-widgetkit-extension)
+names cannot use a binary target, even through a dependency. Give the widget
+a product without one.
+
 An Android AAR can supply compiled classes, resources and native libraries.
 Approve the permissions it requests in `app.json` under `android.permissions`
 and [its native code](#approve-native-code-in-an-android-library) under
@@ -3297,9 +3336,14 @@ with the version, and an AAR in the module by its path there.
 If an approval is missing, `exact check android` or the build prints the name
 and the entry to add. Native code runs with every permission of the app.
 
-Android apps from Exact run on 64-bit Arm. The builder skips the files for
-other processors, and `prefab/`, which only C++ builds use. Each approved file
-must support [16 KB pages](https://developer.android.com/guide/practices/page-sizes).
+An app with native code from a library or a
+[Rust provider](#write-a-provider-in-rust) runs on 64-bit Arm only. The build
+refuses that code when it builds for `armeabi-v7a`. Leave out
+[`host.android.abis`](../contract/reference/APP-JSON.md#identity-and-install),
+or set it to the default, `["arm64-v8a"]`.
+
+The builder skips a library's files for other processors, and `prefab/`,
+which only C++ builds use. Each approved file must support [16 KB pages](https://developer.android.com/guide/practices/page-sizes).
 It can load the [NDK libraries](https://developer.android.com/ndk/guides/stable_apis)
 of Android 10 and other approved files. Two libraries can include the same
 file, such as `libc++_shared.so`, only if the bytes match.
@@ -4334,6 +4378,47 @@ and exported view `item-entry`.
   `pub struct ItemEntry`. Build the GTK control in `new(events: Events)`,
   return it from `widget`, update it in `update(&mut self, props: Props)` and
   call `events.emit_entered(value)` from its signal handler.
+
+On iOS and macOS, a view can place Contract children. Declare one unnamed
+`slot` in `modules/card/module.contract` and add `"local/card"` to `packages`
+in `app.json`.
+
+```contract
+module:
+  view glass-card:
+    prop title: string
+    slot
+```
+
+Import `glass-card` with `use glass-card from "local/card"`. Put the children
+under the tag in the app’s `view` and keep their actions in Contract.
+
+```contract
+glass-card title="Total" width="100%" height=220:
+  button "Add one" press=add width="100%" height=44
+```
+
+In the [card provider](https://github.com/expo/exact/blob/main/apple/tool/tests/native_views/slots/modules/card/apple/Card.swift),
+override `slotChange(_ assigned: [ExactSlotted])`. Exact calls it after the
+first props and when children enter, move or leave. Each keyed row keeps
+its `id` and its `view` across moves. Place each view once in the order
+received. Exact detaches a departing view even if the provider retains it.
+
+In [SwiftUI](https://github.com/expo/exact/blob/main/apple/tool/tests/native_views/slots/modules/card/ios/Face.swift),
+use `ForEach(assigned) { child in ExactSlottedView(child) }`. In UIKit
+or [AppKit](https://github.com/expo/exact/blob/main/apple/tool/tests/native_views/slots/modules/card/macos/Face.swift),
+add `child.view` as a subview. During layout, call
+`child.view.sizeThatFits(CGSize(width: available, height: 0))` and place
+the view at the returned size. The first fit uses the last known height.
+Exact lays out the child at the offered width and requests layout again
+if its size changes. Until the card places them, children stack at the
+card’s width, even while the provider is loading.
+
+The web, Android and Linux can use the same declaration with their own
+provider if the card has no children there. If it has children,
+`exact check` refuses it for those hosts. There, put the view and its
+children in a `column` instead. Windows refuses app-owned views with or
+without children.
 
 For a folder hierarchy on iOS or macOS, copy [the outline module](https://github.com/expo/exact/tree/main/apps/apple-list/outline/modules/outline)
 into your app’s `modules/` directory. Add `"local/outline"` to `packages` in
@@ -6057,9 +6142,19 @@ in `app.json`. When the app links that provider, Exact requests the
 with the value `["Default"]`. Enable the capability for the app ID. When
 signing for an iOS device, use a provisioning profile that includes it.
 
-On macOS, Exact cannot embed the provisioning profile this provider
-needs. It refuses ad hoc signing, any `--sign-identity` and `exact dev macos`.
-Run `exact build macos --unsigned`, adding `--release` for a release.
+For a Mac release, use a Mac development profile and its signing identity.
+
+```sh
+exact build macos --release --profile direct --sign-identity "$IDENTITY" \
+  --provisioning-profile Probe.provisionprofile
+```
+
+Exact checks the profile against the app ID, team, certificate and restricted
+entitlements, then embeds it in `Contents/embedded.provisionprofile`.
+The profile must authorize `com.apple.developer.applesignin = ["Default"]`.
+The provider cannot run with ad hoc signing or `exact dev macos`.
+
+To sign externally, run `exact build macos --unsigned`, adding `--release` for a release.
 For example, the builder writes `Probe.entitlements.plist` beside
 `Probe.app`. It prints the plist path (`result.entitlements_path` with
 `--json`).
@@ -6133,10 +6228,10 @@ An app has one CloudKit container. The
 is `Production` in a distribution signature and `Development` in any other.
 Deploy the schema to production in the CloudKit Console before you ship.
 Turn on iCloud for the App ID, assign it the container and
-regenerate the provisioning profile. On iOS, signing refuses a profile that
-does not allow the service, the container and the environment. On macOS, run
-`exact build macos --unsigned` and sign externally with a matching embedded
-profile. Add `--release` for `Production`. The grant adds no push
+regenerate the provisioning profile. On iOS and macOS, signing checks that
+the profile allows the service, container and environment. For a direct Mac
+release, run `exact build macos --release --profile direct --sign-identity "$IDENTITY" --provisioning-profile Notes.provisionprofile`.
+For external signing, use `--unsigned`. The grant adds no push
 notifications. On other hosts, select
 a module without the grant, which can reach the container through
 [CloudKit Web Services](https://developer.apple.com/library/archive/documentation/DataManagement/Conceptual/CloudKitWebServicesReference/).
@@ -6185,7 +6280,8 @@ on iCloud for the App ID, assign it the container and regenerate the
 provisioning profile. Signing refuses a profile that lacks a value, and names
 the container.
 
-On the Mac, inspect `entitlements` in `exact build macos --unsigned --plan --json`.
+For a direct Mac release, use the same signing options as for CloudKit.
+For external signing, inspect `entitlements` in `exact build macos --unsigned --plan --json`.
 Run the same command without `--plan` to write the app and the plist at
 `entitlements_path`. The plist requests `Development` by default and
 `Production` with `--release`. Have your signer verify that the profile allows

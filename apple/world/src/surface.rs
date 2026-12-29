@@ -38,10 +38,7 @@ impl HostEvent for AppleDeviceEvent {
     fn input(&self) -> Option<Input<'_>> {
         match self {
             Self::Surface(pointer) => Some(Input::Pointer(*pointer)),
-            Self::Action { name, down } => Some(Input::Key(Key {
-                code: name,
-                down: *down,
-            })),
+            Self::Action { name, down } => Some(Input::Key(Key::new(name, *down))),
             _ => None,
         }
     }

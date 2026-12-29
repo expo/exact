@@ -376,6 +376,40 @@ fn legacy_sdk_can_supply_a_controller_without_naming_the_hook_in_app_source() {
 }
 
 #[test]
+fn only_a_slot_links_child_placement() {
+    let root = root().join("apple/tool/tests/native_views");
+    for (name, slotted) in [("slots", true), ("gauge", false)] {
+        let dir = root.join(name);
+        let plan = contract::compile_path(&dir.join("app.contract")).unwrap();
+        assert_eq!(exact_core_link::plan_uses_native_slots(&plan), slotted);
+        let packages = resolve(&plan, &dir, Target::Ios).unwrap();
+        let mut files = Vec::new();
+        packages.add_host_sources("iphonesimulator", &mut files);
+        assert!(files.iter().any(|path| path.ends_with("NativeMount.swift")));
+        assert_eq!(
+            files.iter().any(|path| path.ends_with("NativeSlots.swift")),
+            slotted
+        );
+    }
+}
+
+#[test]
+fn an_empty_card_needs_no_placement_host() {
+    let dir = root().join("apple/tool/tests/native_views/slots");
+    let plan = contract::compile_path_source(
+        &dir.join("app.contract"),
+        "use glass-card from \"local/card\"\ncomponent App:\n  view:\n    glass-card title=\"Empty\"\n",
+    )
+    .unwrap();
+    assert!(!exact_core_link::plan_uses_native_slots(&plan));
+    for target in [Target::Ios, Target::Macos] {
+        let packages = resolve(&plan, &dir, target).unwrap();
+        assert!(!packages.slots);
+        assert!(packages.can_reuse_host());
+    }
+}
+
+#[test]
 fn only_reachable_providers_supply_views_on_the_selected_host() {
     let app = tempfile::tempdir().unwrap();
     let root = app.path();
@@ -393,13 +427,14 @@ fn only_reachable_providers_supply_views_on_the_selected_host() {
         fs::create_dir_all(dir.join("ios")).unwrap();
         fs::write(
             dir.join("module.contract"),
-            "module:\n  view map-view:\n    prop city: string\n",
+            "module:\n  view map-view:\n    prop city: string\n  view sibling-view:\n    slot\n",
         )
         .unwrap();
         fs::write(dir.join("ios/Provider.swift"), "").unwrap();
     }
     let providers = resolve(&plan, root, Target::Ios).unwrap();
     assert_eq!(providers.providers.len(), 2);
+    assert!(!providers.slots);
     assert!(providers.independent_providers());
     let mut installed = Packages::default();
     installed.enable_installed_abi();
@@ -1118,4 +1153,59 @@ fn seeded_ios_location_follows_the_selected_recorder() {
     assert!(subset
         .delivery_capabilities()
         .is_subset(&full.delivery_capabilities()));
+}
+
+#[test]
+fn only_exit_readers_link_metric_kit() {
+    let examples = root().join("modules/packages/device/tests");
+    let both = tempfile::tempdir().unwrap();
+    fs::copy(
+        examples.join("exits/app.json"),
+        both.path().join("app.json"),
+    )
+    .unwrap();
+    fs::write(
+        both.path().join("app.contract"),
+        format!(
+            r#"use exitReasons, ExitReason, networkChanges, NetworkState from "{}"
+component App:
+  resource exits = exitReasons() as shape ExitReason[] else empty()
+  resource link = networkChanges() as shape NetworkState
+  view:
+    text `${{exits.length}} ${{link.connection}}`
+"#,
+            local::device::PACKAGE_ID,
+        ),
+    )
+    .unwrap();
+    for host in ["ios", "macos"] {
+        for (app, exits, core) in [
+            (examples.join("exits"), true, false),
+            (examples.join("reconnect"), false, true),
+            (both.path().to_owned(), true, true),
+        ] {
+            let contract::PortCompiled::Ordinary(plan, _) =
+                contract::compile_path_ported_for_target(&app.join("app.contract"), host).unwrap()
+            else {
+                panic!()
+            };
+            let packages = if host == "ios" {
+                ios(&plan, &app)
+            } else {
+                macos(&plan, &app)
+            }
+            .unwrap();
+            let files = &packages.providers[0].sources;
+            let links = |file| files.iter().any(|path| path.ends_with(file));
+            assert_eq!(links("ExitReasons.swift"), exits);
+            assert_eq!(links("DeviceModule.swift"), !core);
+            assert_eq!(links("ExactDevice.swift"), core);
+            assert_eq!(
+                packages.providers[0]
+                    .bindings
+                    .contains("provider.exitReasons("),
+                exits
+            );
+        }
+    }
 }

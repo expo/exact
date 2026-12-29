@@ -533,11 +533,28 @@ impl Lowerer<'_> {
         let expanded = numeric.as_deref().unwrap_or(expanded);
         // @ref LLP 1084 D1, D3 — a grouped list's sheet, before its
         // author's rows, and its sections' shape.
-        let grouped = grouped::sheet(tag, expanded)?;
+        let grouped = grouped::sheet(
+            tag,
+            expanded,
+            self.cx.shortcut_platform.is_none_or(|p| p == "ios"),
+        )?;
         let listed;
         let mut sections = None;
         let (expanded, children) = match grouped {
             Some(list) => {
+                if list.look.sidebar {
+                    let split = self
+                        .route_arm_name
+                        .as_ref()
+                        .is_some_and(|route| self.types.shapes.route_splits.contains_key(route));
+                    if !split {
+                        return err(
+                            "lower-grouped-list",
+                            r#"Use `listStyle="sidebar"` on the list named by an iOS split primary's `navigationScroll`. Elsewhere use `listStyle="inset-grouped"`."#,
+                            *span,
+                        );
+                    }
+                }
                 let reorder = self.reorder_sections(expanded, children, scope)?;
                 let given = reorder.as_deref().unwrap_or(children);
                 listed = grouped::list_rows(list, *span, cover, expanded, given);
@@ -1220,6 +1237,7 @@ impl Lowerer<'_> {
         }
         crate::attrs::check_owner_clearance(expanded)?;
         crate::attrs::check_layout_pan(expanded)?;
+        crate::attrs::check_gesture_offset(expanded)?;
         self.check_gesture_handlers(expanded, span, &handlers);
         // @ref LLP 1069.001 D8 — rows a control derives.
         if control.is_some() && controls::derived_rows(&mut bindings) {
@@ -1263,6 +1281,16 @@ impl Lowerer<'_> {
             .map(|(e, a, c)| (*e, *a, c.as_slice()))
             .collect();
         let listed = t.node_type == NodeType::Video && children.iter().all(media::is_source);
+        if !children.is_empty()
+            && t.node_type == NodeType::NativeView
+            && !self.cx.declared_views.get(tag).is_some_and(|v| v.slot)
+        {
+            return err(
+                "lower-leaf-children",
+                format!("`{tag}` cannot hold children. Add a bare `slot` line under its `view` in module.contract or put the children in a column beside it"),
+                children[0].span(),
+            );
+        }
         if !children.is_empty() && !t.node_type.can_hold_children() && !listed {
             return err(
                 "lower-leaf-children",

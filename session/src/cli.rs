@@ -118,8 +118,8 @@ pub struct ReservedSecrets {
 pub struct AppBuilder {
     pub typescript: fn(TypeScriptInput<'_>) -> Result<Vec<u8>, String>,
     pub rust: fn(&Path, &exact_plan::Plan) -> Result<Option<RustAnswers>, String>,
-    /// Whether the web build of the app has no errors.
-    pub web: fn(&Path) -> bool,
+    /// Whether the browser can build the app sources for `exact test web`.
+    pub web: fn(&Path, &exact_plan::Plan, &contract::SourceMap) -> bool,
 }
 
 pub fn test_with_builder(request: &Request, build: AppBuilder) -> Outcome {

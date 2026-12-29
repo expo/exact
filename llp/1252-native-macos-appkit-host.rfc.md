@@ -2180,9 +2180,9 @@ A burst of scripted reveals inside the quiet range reports the final offset once
 
 ### D4. Staged Vertical Slices (`W4`, Hardware-Measured Between Every Slice)
 
-When a selected local provider has the app’s `signin.apple` grant, or the app calls `@exact/passkeys` (LLP 1133.011 D4), refuse ad hoc and Developer ID signing before staging. Use `--unsigned` and sign externally with a matching Mac development or Mac App Store profile because the builder cannot embed profiles and [Developer ID cannot authorize Sign in with Apple](https://developer.apple.com/help/account/reference/supported-capabilities-macos/).
+When a selected local provider has the app’s `signin.apple` grant, or the app calls `@exact/passkeys` (LLP 1133.011 D4), require a profile for signing. A signed release takes `--provisioning-profile` (LLP 1258.002 D3). For external signing use `--unsigned`. [Developer ID cannot authorize Sign in with Apple](https://developer.apple.com/help/account/reference/supported-capabilities-macos/).
 
-A selected provider with `device.cloudkit` or `device.icloud-documents` also requires `--unsigned` and an external signer. Write the selected entitlements of LLP 1172.008.003 using the named container or `iCloud.` followed by the Mac bundle ID. The build uses `app.id` unless `--bundle-id` overrides it. Request `Production` for a release and `Development` otherwise. The signer verifies and embeds the matching profile.
+A selected provider with `device.cloudkit` or `device.icloud-documents` uses the same profile options. Write the selected entitlements of LLP 1172.008.003 using the named container or `iCloud.` followed by the Mac bundle ID. The build uses `app.id` unless `--bundle-id` overrides it. Request `Production` for a release and `Development` otherwise. The signer verifies and embeds the matching profile.
 
 Replace or retire the generated entitlements plist only when its contents match the recorded digest. Never follow a symlink at either path. The build must generate the entitlements required by the selected providers.
 
@@ -2235,7 +2235,7 @@ When a build must publish a plist, check both paths even if the plist is absent.
 
 A local collection uses the styled text measurer and links the AppKit control measurements it calls. The account host measures plain text. For a translated account app, the session clock reads the preferred languages and regional settings at each mount (LLP 1060 §2). The local collection alone uses the collection clock observer.
 
-The checker refuses document windows and unsupported inputs at the collection declaration. The host checks the running signature against `anchor apple generic` and requires the app’s own identifier as its only Keychain group. The builder cannot embed a provisioning profile, so an account build with `--sign-identity` stops before staging and explains how to sign the `--unsigned` bundle. An ad hoc build displays the signing remedy before opening the door. A missing item cannot establish access. A data protection Keychain read on the test Mac returned `-25300` and an add returned `-34018`.
+The checker refuses document windows and unsupported inputs at the collection declaration. The host checks the running signature against `anchor apple generic` and requires the app’s own identifier as its only Keychain group. An account build with `--sign-identity` requires a matching provisioning profile. An ad hoc build displays the signing remedy before opening the door. A missing item cannot establish access. A data protection Keychain read on the test Mac returned `-25300` and an add returned `-34018`.
 
 A second process (`open -n`) can start. Both processes share the Keychain items and the app’s Application Support directory. AppKit supplies that directory for both the credential lease and the rows, even when `HOME` differs. The door checks the login revision under the lease at dispatch and reply. The native store holds an exclusive lock on the partition directory for the writer’s lifetime. A competing open returns `Busy`, preserving a single writer. An idle process can keep its current view until it pumps or becomes active.
 
@@ -2875,21 +2875,30 @@ leave the empty toolbar in place.
 reopenings with and without cover, then removes the last toolbar item and
 checks all three window buttons in both toolbar styles.
 
+`host.macos.window.trafficLights` defaults to true. When false, a named
+window uses full-size content and hides the title, separator and three
+buttons before opening. Keep the titled, resizable, closable and
+miniaturizable style masks and the app menu. Require a literal
+`app-region="drag"` on a box in every window view so a person can move the window.
+The AppKit display word carries the hidden buttons in bit 31, outside
+the display preferences. Report the title bar at (0, 0) with the page
+width and zero height. Test the frame and buttons with the player strip.
+
 CSS's `app-region` on a box says whether its empty space moves the window.
 `drag` and `no-drag` are states of the box's `Authored` row, and either gives
-the box a view that takes hits. AppKit offers a press to each view from the
-one under the pointer to the window, so a control, selectable text and a
-scroll bar take theirs first. `ExactWindow` starts
-`NSWindow.performDrag(with:)` for a press that reaches it if the nearest
-region says `drag`. A focusable box or one with a pointer, swipe or
-double-click handler between the press and the region keeps the press. The
-handlers of the region itself and of the boxes around it do not, as in a
-browser. A press in the region starts the drag also when it activates the
-window, and in the title bar the same rule answers `mouseDownCanMoveWindow`.
+the box a view that takes hits. In the content area, the nearest region decides. A control,
+selectable text, a scroll bar or a box with its own pointer, swipe or
+focus handling inside the region keeps its press. On a draggable strip
+the window uses the same four-point threshold as pointer drags before calling
+`NSWindow.performDrag(with:)` with the original press. A window drag sends
+no pointer events to ancestors. Below the threshold, deliver the usual
+pointer events to ancestors and keep `press` and `dblclick` on the page.
+Leave Control-clicks, covered windows and another window's events to AppKit.
+AppKit keeps its double-click action in the title bar.
 `isMovableByWindowBackground` would open the whole window to a drag.
 `mail::empty_space_in_a_region_moves_the_window` presses each kind of
 element on both engine paths. The web prints the CSS property and keeps
-controls out of the region. iOS has no use for it and accepts it.
+controls out of the region. iOS and Android accept and ignore it.
 
 Set `host.macos.window.background` to a pair of `light` and `dark` colors in
 `#rrggbb` form to match the page before the first scene. The default is the

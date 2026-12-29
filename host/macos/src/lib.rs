@@ -13,6 +13,7 @@ mod document;
 mod launch;
 pub mod links;
 mod links_desktop;
+mod links_materials;
 mod links_menus;
 mod links_optional;
 mod links_router;
@@ -51,6 +52,7 @@ pub const DEFAULT_WINDOW: WindowConfig = WindowConfig {
     keep_running: false,
     compact_toolbar: false,
     hidden_title: false,
+    traffic_lights: true,
     background: None,
 };
 
@@ -68,6 +70,8 @@ pub struct WindowConfig {
     pub compact_toolbar: bool,
     #[serde(default)]
     pub hidden_title: bool,
+    #[serde(default = "enabled")]
+    pub traffic_lights: bool,
     /// Opaque sRGB colors for light and dark appearances, in that order.
     #[serde(default)]
     pub background: Option<[u32; 2]>,
@@ -153,8 +157,11 @@ pub struct MacosAppConfig {
     pub mcp_relay: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rust_package: Option<String>,
+    /// `app.rs` lies beside `app.contract`.
+    #[serde(default)]
+    pub app_code: bool,
     /// Allow the engine worker when the release plan supports it.
-    #[serde(default = "default_worker_engine")]
+    #[serde(default = "enabled")]
     pub worker_engine: bool,
     /// Include buttons and form controls in the Tab order and let Tab leave text areas.
     #[serde(default)]
@@ -207,7 +214,7 @@ fn launches_documents(manifest: &serde_json::Value) -> bool {
     false
 }
 
-fn default_worker_engine() -> bool {
+fn enabled() -> bool {
     true
 }
 
@@ -230,6 +237,15 @@ impl MacosAppConfig {
     }
 
     fn load_mapped(
+        app_dir: &Path,
+        map: Option<&contract::SourceMap>,
+    ) -> Result<Self, MacosAdmissionRefusal> {
+        let mut config = Self::load_manifest(app_dir, map)?;
+        config.app_code = exact_apple_tool::build::app_code::file(app_dir).is_some();
+        Ok(config)
+    }
+
+    fn load_manifest(
         app_dir: &Path,
         map: Option<&contract::SourceMap>,
     ) -> Result<Self, MacosAdmissionRefusal> {
@@ -341,6 +357,7 @@ impl MacosAppConfig {
             ("/workerEngine", &mut config.worker_engine),
             ("/store", &mut config.store),
             ("/mcpRelay", &mut config.mcp_relay),
+            ("/window/trafficLights", &mut config.window.traffic_lights),
             ("/window/hiddenTitle", &mut config.window.hidden_title),
             ("/window/keepRunning", &mut config.window.keep_running),
             ("/window/compactToolbar", &mut config.window.compact_toolbar),
@@ -443,6 +460,7 @@ impl MacosAppConfig {
             store: false,
             mcp_relay: false,
             rust_package: None,
+            app_code: false,
             store_sources: Vec::new(),
             any_expression: false,
             transport_security: TransportSecurity::default(),
@@ -452,7 +470,7 @@ impl MacosAppConfig {
             workspace: None,
             documents: Vec::new(),
             viewers: BTreeMap::new(),
-            worker_engine: default_worker_engine(),
+            worker_engine: enabled(),
             uniform: false,
             keyboard_navigation: false,
             prewarm_reader: false,
@@ -539,6 +557,7 @@ pub struct MacosBuildOptions {
     pub build_number_override: Option<String>,
     /// Optional code-signing identity for hardened-runtime `--release` signing (`LLP 1258.002` D3).
     pub signing_identity: Option<String>,
+    pub provisioning_profile: Option<PathBuf>,
 }
 
 /// Output record of a completed macOS `.app` build.

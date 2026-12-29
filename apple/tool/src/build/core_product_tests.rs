@@ -130,6 +130,7 @@ fn dynamic_recipe_is_isolated_from_per_app_core_products() {
         IOS_DEVELOPMENT,
         "exact_typography",
         "exact_pointer_samples",
+        "exact_update_refusals",
         "exact_layout_pan",
     ] {
         assert!(dev.iter().any(|a| a.contains(cfg)), "{cfg} in {dev:?}");
@@ -762,6 +763,30 @@ fn native_archive_args(app: &exact_plan::Plan, hints: bool) -> Vec<String> {
 }
 
 #[test]
+fn only_a_foreground_event_links_the_emission_entry() {
+    let fixtures = root().join("modules/packages/notifications/tests");
+    for (fixture, hears) in [("shows", true), ("clicks", false)] {
+        let dir = fixtures.join(fixture);
+        let contract::PortCompiled::Ordinary(plan, _) =
+            contract::compile_path_ported_for_target(&dir.join("app.contract"), "ios").unwrap()
+        else {
+            panic!("expected an ordinary app")
+        };
+        let mut own = Selected::of(&BuildAction::LinkOwn(Own::Core));
+        own.select_plan_providers(&plan, &serde_json::Value::Null, &dir, (false, false, false))
+            .unwrap();
+        let archive = own.ios_plan(false, ("rust-native", "aarch64-apple-ios", "session"), true);
+        assert!(archive.app_modules);
+        assert_eq!(
+            archive
+                .product_rustflags()
+                .contains(&"exact_module_emissions"),
+            hears
+        );
+    }
+}
+
+#[test]
 fn a_window_listener_selects_a_shown_key_session_without_fields() {
     for (event, expect) in [
         ("", false),
@@ -819,6 +844,7 @@ fn bar_menu_reader_only_enters_selected_products() {
         own.config.uikit.leading_titles = !enabled;
         own.config.uikit.title_editor = enabled;
         own.config.title_segments = enabled;
+        own.config.uikit.title_group = enabled;
         own.config.uikit.sheet_stops = enabled;
         own.config.uikit.shared_elements = enabled;
         let plan = own.ios_plan(false, ("rust-native", "aarch64-apple-ios", "session"), true);
@@ -834,6 +860,7 @@ fn bar_menu_reader_only_enters_selected_products() {
         assert_eq!(selected("exact_leading_titles"), !enabled);
         assert_eq!(selected("exact_title_editor"), enabled);
         assert_eq!(selected("exact_title_segments"), enabled);
+        assert_eq!(selected("exact_title_group"), enabled);
         assert_eq!(selected("exact_sheet_stops"), enabled);
         assert_eq!(selected("exact_shared_elements"), enabled);
     }
@@ -1202,6 +1229,16 @@ component App:
 }
 
 #[test]
+fn an_app_with_a_library_needs_the_standard_library() {
+    let plan = contract::compile("component App:\n  view:\n    text \"Hi\"\n").unwrap();
+    let own = registered_product(&plan, Own::Core, false, false);
+    let mut archive = own.ios_plan(false, ("rust", "aarch64-apple-ios", "session"), false);
+    assert!(archive.uses_no_std());
+    archive.app_code = true;
+    assert!(!archive.uses_no_std());
+}
+
+#[test]
 fn standalone_uikit_links_root_settings_only_for_kept_values() {
     let tables = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../semantics/corpus/localized/texts.contract");
@@ -1213,6 +1250,10 @@ fn standalone_uikit_links_root_settings_only_for_kept_values() {
     };
     for (source, expected) in [
         (size(" persist"), true),
+        (
+            size(" persist").replace("  view", "  action clear\n    forget size\n  view"),
+            true,
+        ),
         (size(" restore"), false),
         (size(""), false),
         (language("setLocale(\"fr\")"), true),
@@ -1225,6 +1266,10 @@ fn standalone_uikit_links_root_settings_only_for_kept_values() {
         assert_eq!(
             args.iter().any(|a| a.contains("exact_root_settings")),
             expected
+        );
+        assert_eq!(
+            args.iter().any(|a| a.contains("exact_forget")),
+            source.contains("forget size")
         );
         let restore = plan.has_restoration_state();
         assert_eq!(
@@ -1350,4 +1395,15 @@ fn canvas_queries_use_the_drawers_archive() {
         .configure_plan_providers(&plan, &manifest.json, (true, false, false))
         .unwrap();
     assert_eq!(product.own, None);
+}
+
+#[test]
+fn quick_look_requires_a_preview() {
+    let mut product = Selected::of(&BuildAction::Link);
+    for show in [false, true] {
+        product.config.uikit.show_file = show;
+        let mut args = Vec::new();
+        product.link_frameworks(false, true, &mut args);
+        assert_eq!(args.iter().any(|arg| arg == "QuickLook"), show);
+    }
 }

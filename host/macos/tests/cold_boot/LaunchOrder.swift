@@ -27,6 +27,7 @@ extension ExactMacAppDelegate {
   func watchMacActivation() { fatalError() }
   func updateMacActivation() { fatalError() }
 }
+let macosCanHideButtons = true
 let macosHasHiddenTitle = false
 let macosHasWindowBackground = false
 let macosUsesOrigin = false
@@ -34,6 +35,7 @@ let macosHasMultiWindow = false
 let macOpensStore = false
 let readsWindowContent = false
 let readsScreen = false
+let readsOrientation = false
 let readsNativeChain = false
 let readsFullscreen = false
 let readsScreenReader = false

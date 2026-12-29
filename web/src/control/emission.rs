@@ -182,6 +182,7 @@ row_hooks! {
     paste_outside: bool = false,
     paste_html: bool = false,
     drag_record: bool = false,
+    cancel_drag_entry: bool = false,
     drop_tokens: crate::events::drops::DropTokens = Default::default(),
     hover_record: bool = false,
     /// Delivers the document's early media events, where no log of early presses does.
@@ -213,6 +214,7 @@ row_hooks! {
     window_items: bool = false,
     window_reach: bool = false,
     window_across: bool = false,
+    window_snaps: bool = false,
     window_measured_reach: (bool, bool) = (false, false),
     window_scroll: bool = false,
     /// Hears the document for what the window scrolls, and which elements that is.

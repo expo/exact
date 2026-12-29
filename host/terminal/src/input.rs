@@ -6,7 +6,6 @@ use crate::keys::{Key, MouseEvent, MouseKind};
 use crate::paint::FieldLayout;
 use crate::pointer::{hit_test, primary_scroller, scroller_at, Hit};
 use crate::ROW;
-use exact_core_engine::CoreEngine;
 use exact_engine_api::{Engine, Event, ScrollMotion, ScrollPosition};
 use exact_scene::Kind;
 use exact_stdlib::shortcut::same_chord;

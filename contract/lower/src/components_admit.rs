@@ -6,7 +6,7 @@ use crate::components::{
     SiteContexts,
 };
 use crate::components_frames::{action_prop_params, is_scroller, Signatures, SVG_INNER_TAGS};
-use crate::components_inputs::{expanded_style_refusals, shared_inputs, text_menu_needs_caller};
+use crate::components_inputs::{expanded_input_refusals, shared_inputs, text_menu_needs_caller};
 use contract_syntax::{is_scroll_document, Attr, Component, Expr, Node, Span};
 use contract_types::Checked;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
@@ -17,21 +17,22 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 /// pure-display bodies; `LLP 1243.002` D4). A `canvas` or a bare `button` changes only the
 /// look of a button ([`Lowerer::drawn_apart`](crate::Lowerer::drawn_apart)).
 const BAD_TAGS: &[&str] = &[
-    "dl", "g", "label", "ol", "option", "p", "select", "svg", "table", "text", "time", "tr", "ul",
+    "dl", "g", "label", "option", "p", "select", "svg", "text", "time",
 ];
 /// The element tags a compiled body may hold. Their lowering reads `parent_tag` only for
-/// a paragraph, `select`, table or SVG parent, which [`PLAIN`] and [`BAD_TAGS`] exclude.
+/// a paragraph, `select`, table, row or SVG parent, none of which is [`PLAIN`].
 /// Self-contained `<svg>` subtrees manage `svg_depth` internally and are admitted when
 /// rooted at `svg` (`LLP 1243.002` D4).
 const BODY_TAGS: &[&str] = &[
     "view", "column", "row", "text", "image", "hr", "progress", "svg", "g", "path", "circle",
     "rect", "line", "polyline", "polygon",
 ];
-/// A use can share a body under these parents. Section containers lower to
-/// a `view` whose semantic tag leaves child lowering unchanged.
+/// A use can share a body under these parents. Section containers, `ul`, `ol`, `li` and
+/// table cells lower to a `view` whose semantic tag leaves child lowering unchanged. A
+/// `list` that [`reads_rows`] is excepted.
 const PLAIN: &[&str] = &[
     "view", "column", "row", "button", "link", "main", "header", "section", "nav", "article",
-    "aside", "dialog", "footer", "fieldset", "legend",
+    "aside", "dialog", "footer", "fieldset", "legend", "list", "ul", "ol", "li", "td", "th",
 ];
 /// What a body's root may be: its own lowering then reads `parent_tag` only to ask
 /// whether it is a paragraph, which no use under a [`PLAIN`] container is in.
@@ -172,6 +173,17 @@ fn attr_is_literal(
         .is_some_and(|a| matches!(&a.value, Expr::Str(s, _) if s == expected))
 }
 
+/// Whether a `list` lowers by the element at the root of its rows, which a call hides: a
+/// virtualized list reads its size and margins, and `reorderdrop` the size of a tile.
+fn reads_rows(tag: &str, attrs: &[Attr]) -> bool {
+    tag == "list"
+        && attrs.iter().any(|a| match a.name.as_str() {
+            "virtualized" => !matches!(a.value, Expr::Bool(false, _)),
+            "reorderdrop" => true,
+            _ => false,
+        })
+}
+
 /// Whether a call's children hold the page's own scroll. The boxes around that scroller decide
 /// whether the window can scroll it, so the call stays inline and the plan has them all.
 fn holds_page(children: &[Node]) -> bool {
@@ -287,7 +299,7 @@ fn use_contexts<'a>(
                 let merges = attrs.iter().filter(|a| a.name == "a11y-merge");
                 let bad_a11y_merge = merges.clone().any(|a| !matches!(a.value, Expr::Bool(..)));
                 let dialog = tag == "dialog";
-                at.plain = PLAIN.contains(&tag.as_str()) && !bad_button;
+                at.plain = PLAIN.contains(&tag.as_str()) && !bad_button && !reads_rows(tag, attrs);
                 at.popover = contract_syntax::inline::is_popover(attrs);
                 at.merged |= merges
                     .clone()
@@ -355,6 +367,7 @@ pub fn preview_types(checked: Checked<'_>) -> contract_types::Types {
     let signatures = crate::components_frames::bare_signatures(
         file,
         &types,
+        &checked.expanded,
         &Around::new(&file.components).tied,
     );
     let known = signatures
@@ -744,9 +757,10 @@ pub(crate) fn prepare_with_expanded_tier(
     let mut keep = BTreeSet::new();
     let mut no_label_template = BTreeSet::new();
     let mut candidates = BTreeMap::new();
+    let mut images = BTreeMap::new();
     let around = std::cell::LazyCell::new(|| Around::new(&file.components));
     let signatures = std::cell::LazyCell::new(|| {
-        crate::components_frames::bare_signatures(file, types, &around.tied)
+        crate::components_frames::bare_signatures(file, types, expanded, &around.tied)
     });
     let mut untyped_actions = BTreeMap::new();
     let mut svg_tint_props: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
@@ -858,6 +872,7 @@ pub(crate) fn prepare_with_expanded_tier(
                     );
                 }
                 candidates.append(&mut inputs.styles);
+                images.append(&mut inputs.images);
             }
             Err(reason) => {
                 if let Some(cs) = census.as_deref_mut() {
@@ -897,15 +912,17 @@ pub(crate) fn prepare_with_expanded_tier(
                 if !inputs.hidden_prop {
                     copied.insert(c.name.as_str());
                     candidates.append(&mut inputs.styles);
+                    images.append(&mut inputs.images);
                 }
             }
         }
     }
-    for refused in expanded_style_refusals(
+    for refused in expanded_input_refusals(
         file,
         types,
         expanded,
         &candidates,
+        images,
         folding,
         #[cfg(test)]
         work,
@@ -913,7 +930,7 @@ pub(crate) fn prepare_with_expanded_tier(
         copied.remove(refused);
         if keep.remove(refused) {
             if let Some(cs) = census.as_deref_mut() {
-                cs.drop_candidate(refused, "expanded-style-refusal");
+                cs.drop_candidate(refused, "expanded-input-refusal");
             }
         }
     }
@@ -936,8 +953,11 @@ pub(crate) fn prepare_with_expanded_tier(
             copied.remove(c.name.as_str());
         }
     }
+    let mut nested_inputs = BTreeMap::new();
     if allow_frames {
         let before = census.is_some().then(|| keep.clone());
+        nested_inputs =
+            crate::components_inputs::nested_inputs(file, types, &expanded.root, &mut keep);
         crate::components_frames::prune_nested_dag(file, &mut keep, &copied);
         if let Some(before) = before {
             crate::components_census::record_pruned(
@@ -1006,13 +1026,15 @@ pub(crate) fn prepare_with_expanded_tier(
             None => {
                 #[cfg(test)]
                 EXPANSIONS.set(EXPANSIONS.get() + 1);
-                contract_syntax::inline::expand_selective_sites(
+                let (ex, mut called, errors) = contract_syntax::inline::expand_selective_sites(
                     file,
                     &keep,
                     Some(&retain),
                     capture_callers,
                     expanded,
-                )
+                );
+                crate::components_inputs::bind_nested_inputs(&mut called, &keep, &nested_inputs);
+                (ex, called, errors)
             }
         };
         // Collect use contexts from the expanded root AND from kept component bodies (for nested DAG uses).

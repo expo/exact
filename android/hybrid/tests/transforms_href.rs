@@ -122,6 +122,32 @@ component Login
         assert!(!exact_core_link::plan_uses_android_transforms(&still));
     }
 
+    #[test]
+    fn a_resize_moves_a_box_by_viewport_units_without_its_transition() {
+        let plan = contract::compile("component App:\n  view:\n    view width=100 height=40 translate=\"0 min(50vh, 320px)\" transition=\"translate 200ms\"\n").unwrap();
+        assert!(exact_core_link::plan_uses_android_transforms(&plan));
+        let insets = SafeAreaInsets::default();
+        let mut session =
+            Session::boot(&plan.encode(), 1, viewport(), insets, FixedMeasure).unwrap();
+        for (height, y, plays) in [(844., 320., true), (500., 250., false), (900., 320., false)] {
+            if height != viewport().height {
+                let resized = Viewport {
+                    height,
+                    ..viewport()
+                };
+                assert!(session.resize(resized, insets, 16));
+            }
+            let delta = session.take_and_acknowledge_delta().unwrap().to_vec();
+            let [(node, offset)] = extract_extf(&delta).unwrap().upserts[..] else {
+                panic!("one box moves")
+            };
+            assert_eq!(offset, [0., y, 0., 0., 0., 0.]);
+            let row = session.snapshot().row::<exact_scene::Transform>(node);
+            let timing = row.unwrap().0.translate_timing;
+            assert_eq!(timing.curve != u32::MAX, plays, "{height}");
+        }
+    }
+
     #[cfg(exact_android_canvas)]
     #[test]
     fn seeded_canvas_rotation_returns_the_same_leaf_to_zero() {
@@ -555,10 +581,6 @@ fn plain_plan_emits_zero_transform_or_href_bytes_and_kotlin_contracts_hold() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
     let tf_stub = std::fs::read_to_string(
         root.join("app/src/main/java/exact/android/ExactTransformsStub.kt"),
-    )
-    .unwrap();
-    let tf_real = std::fs::read_to_string(
-        root.join("app/src/main/java/exact/android/transforms/ExactTransforms.kt"),
     )
     .unwrap();
     let stub = std::fs::read_to_string(

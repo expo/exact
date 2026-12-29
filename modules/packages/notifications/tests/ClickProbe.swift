@@ -31,7 +31,12 @@ extension SessionView {
       let hidden = NSWindow()
       app.keptWindow.window = hidden
       await deliver("", action: UNNotificationDefaultActionIdentifier, to: center)
-      precondition(view.answers.count == 1 && view.answers[0]["id"] == "tea", "missing Mac click")
+      precondition(
+        view.answers.count == 1
+          && view.answers[0] == [
+            "id": "tea", "title": "Visitor", "body": "At the gate", "action": "", "reply": "",
+            "data": "{}",
+          ], "missing Mac click")
       precondition(hidden.title == "shown", "window stayed hidden")
       await deliver("/timers/1", action: UNNotificationDefaultActionIdentifier, to: center)
       precondition(app.opened == ["/timers/1"] && view.answers.count == 1, "lost Mac route")
@@ -67,7 +72,10 @@ extension SessionView {
       await deliver(response(5, id: id, action: UNNotificationDismissActionIdentifier))
       precondition(view.answers.count == 4)
       precondition(
-        view.answers[2] == ["action": "reply", "reply": "Gate", "id": "gate.1", "data": "{}"])
+        view.answers[2] == [
+          "title": "Visitor", "body": "At the gate", "action": "reply", "reply": "Gate",
+          "id": "gate.1", "data": "{}",
+        ])
       precondition(view.answers[3]["action"] == "")
       let scene = UIWindowScene()
       let screen = ScreenController()

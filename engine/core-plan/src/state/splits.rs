@@ -547,6 +547,17 @@ impl<const DATA: bool, const SELECT: u32> super::Session<DATA, SELECT> {
         Ok(changed)
     }
 
+    /// The provider supplies only a width. Inset readers still use the enclosing owner's edges.
+    pub fn offer_slot(
+        &mut self,
+        slot: SlotId,
+        width: Option<i32>,
+    ) -> Result<(), exact_core::CoreVerdict> {
+        self.core
+            .turn(|turn| turn.set_owner(slot, None, width.map(|w| (w, None))))?;
+        Ok(())
+    }
+
     /// Stage one mounted route's allocation in the same transaction as layout.
     pub fn update_owner(
         &mut self,

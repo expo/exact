@@ -163,6 +163,7 @@ pub(crate) struct LowerCx {
     pub reserved_routes: Option<exact_route::Table>,
     /// The alerts whose first text is their name on this target.
     pub titled_alerts: std::collections::BTreeSet<Span>,
+    pub ios_hints: crate::menu_rows::IosHints,
     pub unnamed_calls: BTreeMap<(Span, String), Vec<Span>>,
     pub style_cache: std::cell::RefCell<StyleValidationCache>,
     /// Resolved icons for this design, and the targets the app ships.
@@ -370,7 +371,10 @@ impl StyleValidationCache {
             StyleValue::Text(text) => {
                 let valid = self.strings.entry(row).or_default();
                 if !valid.contains(text.as_ref()) {
-                    probe.set_dynamic(row, value)?;
+                    match exact_kernel_style::style::offset::check(row, value) {
+                        Some(calculated) => calculated?,
+                        None => probe.set_dynamic(row, value)?,
+                    }
                     check_extent(row, text)?;
                     valid.insert(text.as_ref().into());
                 }

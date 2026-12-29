@@ -30,7 +30,8 @@ pub struct InteractivePreview {
 pub struct Resident;
 impl Resident {
     pub(crate) fn accepts_edits(plan: &exact_plan::Plan, bundle: &Path) -> bool {
-        !publication::supports_multiple_scenes(plan)
+        !super::has_shader(plan)
+            && !publication::supports_multiple_scenes(plan)
             && !bundle.join("canvas-drawers.json").exists()
             && !bundle.join("app.ibc").exists()
     }
@@ -168,6 +169,11 @@ impl Resident {
         map: &contract::SourceMap,
         live: bool,
     ) -> Result<(bool, Admission)> {
+        if let Some((name, _)) = exact_surface_build::shader::shader_canvases(plan).next() {
+            return Err(Failure::check(format!(
+                "The resident host cannot draw {name}. Build a standalone app with exact build ios --sdk simulator."
+            )));
+        }
         haptics::Patterns::for_plan(app, &manifest.json, plan)?;
         let mut admission = Admission::default();
         let canvas = crate::selection::resident_canvas(plan, app, None)?;
@@ -436,6 +442,8 @@ pub(super) fn check_swift(
             });
         }
     }
+    reject_if!(exact_module_schema::local::requests_remote_notification(&manifest.json) =>
+        Failure::check("The resident host cannot provide remote-notification in host.ios.backgroundModes. Build a standalone app with notifications.push or remove the mode."));
     let unused = classify::unused_local_packages(app, manifest, &packages, map.used_elsewhere());
     reject_loose_swift(app, app, unused)?;
     check_link_fields(app, manifest)
@@ -577,6 +585,7 @@ fn inspect(
     }
     let checks = [
         sharing::command_refusal(plan, !canvas.drawers.is_empty(), false),
+        classify::unlinked_list_strip(plan),
         classify::unlinked_list_placement(plan),
         classify::unlinked_list_pins(plan),
         classify::unlinked_list_selection(plan),
@@ -595,6 +604,7 @@ fn inspect(
         classify::unlinked_delivery(plan),
         classify::unlinked_split_reader(plan).filter(|_| !canvas.drawers.is_empty()),
         classify::unlinked_pane_choice(plan),
+        classify::unlinked_sidebar(plan),
         classify::unlinked_reader(plan),
     ];
     for (_, message) in checks.into_iter().flatten() {
