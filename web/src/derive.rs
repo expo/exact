@@ -130,6 +130,10 @@ pub(crate) fn inputs(plan: &Plan, code: Code, scope: &Scope) -> Result<Vec<Strin
         let ops = instructions(plan.code(code))
             .map(Result::unwrap)
             .collect::<Vec<_>>();
+        // A call following a callback consumes the map or filter result.
+        let direct = !ops
+            .iter()
+            .any(|i| matches!(i.op, Opcode::Map | Opcode::Filter));
         for (at, i) in ops.iter().enumerate() {
             let id = i.args[0] as u32;
             let value = match i.op {
@@ -173,7 +177,8 @@ pub(crate) fn inputs(plan: &Plan, code: Code, scope: &Scope) -> Result<Vec<Strin
                     None => continue,
                 },
             };
-            inputs.insert(projected(&ops[at + 1..], value));
+            let collection = direct && matches!(i.op, Opcode::LoadSlot | Opcode::LoadDerive);
+            inputs.insert(projected(&ops[at + 1..], value, collection));
         }
     }
     // A forwarded value is already an input. Only a body that reads a frame
@@ -257,7 +262,7 @@ fn check_read(plan: &Plan, id: u32) -> bool {
 
 // A direct projection carries exactly the value read. Aliases and dynamic
 // indexing retain their whole input; unioning both branches remains sound.
-fn projected(ops: &[exact_plan::bytecode::Instruction], mut value: String) -> String {
+fn projected(ops: &[Instruction], mut value: String, collection: bool) -> String {
     let mut rest = ops;
     if value == "nav"
         && rest.first().is_some_and(|i| {
@@ -268,8 +273,16 @@ fn projected(ops: &[exact_plan::bytecode::Instruction], mut value: String) -> St
         value = "routeTop()".into();
         rest = &rest[1..];
     }
-    for i in rest.iter().take_while(|i| i.op == Opcode::Field) {
+    let mut reads = rest.iter().peekable();
+    while let Some(i) = reads.next_if(|i| i.op == Opcode::Field) {
         value.push_str(&format!("?.[{}]", i.args[0]));
+    }
+    if let Some(i) = reads.next_if(|i| collection && i.op == Opcode::Call) {
+        match Stdlib::from_wire(i.args[0] as u8) {
+            Some(Stdlib::Length | Stdlib::IsEmpty) => value.push_str("?.length"),
+            Some(Stdlib::First) => value.push_str("?.[0]"),
+            _ => {}
+        }
     }
     value
 }
@@ -382,6 +395,24 @@ pub(crate) fn define_used(plan: &Plan, pending: Pending, js: &str) -> Result<(),
     Ok(())
 }
 
+// A short predicate can cost less than comparing its enclosing list.
+// An ordering can read two long strings unless one operand is numeric.
+fn row_predicate(body: &[u8]) -> bool {
+    use Opcode::*;
+    let mut numeric = false;
+    instructions(body).enumerate().all(|(at, op)| {
+        let op = op.unwrap().op;
+        let cheap = match op {
+            LoadItem | LoadIndex | Field | Bool | Number | Not | BindLocal | LoadLocal
+            | DropLocal | Jump | JumpIfFalse | Return => true,
+            Lt | Gt | Le | Ge => numeric,
+            _ => false,
+        };
+        numeric = matches!(op, Number | LoadIndex);
+        at < 64 && cheap
+    })
+}
+
 // A body needs only the names of its callees. Queue them in read order so
 // lowering a dependency never nests another cached derive on the Rust stack.
 fn define(plan: &Plan, root: u32) -> Result<(), String> {
@@ -424,7 +455,17 @@ fn define(plan: &Plan, root: u32) -> Result<(), String> {
         let comma = if params.is_empty() { "" } else { "," };
         let mut definition = format!("function d{id}(k{comma}{params}){{");
         definition.push_if(joined && local, "const v=items[0];");
-        if trivial_tx {
+        let predicate = joined
+            && local
+            && !trivial_tx
+            && !plan.facts.development
+            && !plan.facts.test_hooks
+            && plan.type_(d.ty).kind == exact_plan::TypeKind::Bool
+            && row_predicate(plan.code(d.body));
+        if trivial_tx || predicate {
+            if predicate {
+                finite_writes::finish_derive(plan, id, &mut body, true);
+            }
             definition.push_str(&format!("return {body};"));
         } else {
             // A plain row projection reads one value, even in a deeply nested scope.
