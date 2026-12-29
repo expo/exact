@@ -28,6 +28,39 @@ extension ScrollPressTracking {
 
 class SceneControlBase: LinkFeedbackControl, ScrollPressTracking {
   var pressOrigin: CGPoint?
+  private var pressedScaleActive = false
+
+  override var isHighlighted: Bool {
+    didSet {
+      guard isHighlighted != oldValue else { return }
+      updatePressScale()
+    }
+  }
+
+  override var isEnabled: Bool {
+    didSet {
+      guard isEnabled != oldValue else { return }
+      updatePressScale()
+    }
+  }
+
+  private func updatePressScale() {
+    let active = isHighlighted && isEnabled
+    // Controls backed by UIGlassEffect (Liquid Glass) animate their own press swell.
+    if active, #available(iOS 26.0, *), (subviews.first as? UIVisualEffectView)?.effect is UIGlassEffect { return }
+    guard active != pressedScaleActive else { return }
+    pressedScaleActive = active
+    let target = active ? CGAffineTransform(scaleX: 0.96, y: 0.96) : .identity
+    UIView.animate(
+      withDuration: active ? 0.12 : 0.22,
+      delay: 0,
+      usingSpringWithDamping: 0.82,
+      initialSpringVelocity: 0,
+      options: [.allowUserInteraction, .beginFromCurrentState]
+    ) {
+      self.transform = target
+    }
+  }
 
   override func beginTracking(_ touch: UITouch, with event: UIEvent?) -> Bool {
     beginPress(touch)
