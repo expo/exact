@@ -828,11 +828,13 @@ open values. A reversed row or column can sit inside the port.
 
 The driver publishes a leaf's first-line baseline even if its box baseline
 stays fixed. It reads the current source's measurement at flush and rolls
-back its published copy with the box (LLP 1186 §3.1). A text whose style
-gives its height in pixels is measured at its final size only where a box
-around it reads its baseline or how far its lines reach. Elsewhere the
-driver publishes that the baseline is not known, −1 point, for the text and
-for each box that would take its baseline from it.
+back its published copy with the box (LLP 1186 §3.1). A text of given height
+is measured at its final size only where a box around it reads its baseline
+or how far its lines reach. Its height is given by its style in pixels, or
+by the flex column it is in: the text then has a flex basis in pixels or
+percent, and a minimum height in pixels or that of a scroll container.
+Elsewhere the driver publishes that the baseline is not known, −1 point, for
+the text and for each box that would take its baseline from it.
 `LayoutDriver::text_baseline` asks the host for it. A plain platform
 label keeps its unwrapped measurement and, when requested, the minimum
 width. A partial answer rules out reuse as a single fixed-width offer.
