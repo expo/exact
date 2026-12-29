@@ -39,6 +39,11 @@ func sheetScroll(
 }
 
 @MainActor
+func hasInnerScroll(_ hit: UIView?, _ handle: UIView?, _ axis: UInt32) -> Bool {
+  sheetScroll(at: hit, within: handle, axis: axis) { $0 !== handle } != nil
+}
+
+@MainActor
 func layoutPanCanBegin(
   _ delta: CGPoint, at hit: UIView?, within handle: UIView?, includingHandle: Bool = true
 ) -> Bool {

@@ -138,6 +138,7 @@ pub(crate) fn control_args(
     all(exact_host_appkit, exact_mac_file_drops),
     all(feature = "form-controls", not(exact_core_no_std))
 ))]
+#[cfg_attr(not(feature = "form-controls"), allow(dead_code))]
 pub(crate) const COPY_FAILED: &str = "copy-failed";
 
 /// A folder holds too many matching files.

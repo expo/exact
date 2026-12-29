@@ -17,6 +17,7 @@ internal fun SceneState.cancelSnapSettle(node: SceneNode? = null, x: Boolean = t
 internal fun SceneState.beginSnap(node: SceneNode, across: Boolean, scroller: OverScroller, density: Float) {}
 internal fun SceneState.beginGlide(scroller: OverScroller, density: Float) {}
 internal fun SceneState.endGlide() {}
+internal fun SceneState.placedStart(node: SceneNode, start: Float) = 0f
 internal fun SceneState.glideShift(node: SceneNode, start: Float) = 0f
 internal val SceneState.unrested: Set<Int> get() = emptySet()
 internal typealias SnapSettles = Unit

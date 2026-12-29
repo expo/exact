@@ -374,7 +374,12 @@ component App:
 
 For text that has line breaks of its own, use a `textarea`.
 
-On iOS and macOS, `textarea markup="markdown" bind=body` keeps the Markdown source in `body`. The editor shows syntax in a secondary color in the caret’s paragraph. For a selection, it shows syntax from the first selected paragraph through the last, including any paragraphs between separate ranges. When the editor loses focus, it hides the marks throughout the draft.
+On iOS and macOS, `textarea markup="markdown" bind=body` keeps the Markdown source in `body`. The editor shows syntax in a secondary color in the caret’s paragraph. For a selection, it shows syntax from the first selected paragraph through the last. With separate selection ranges, iOS also reveals the paragraphs between them, while macOS reveals only the first range. When the editor loses focus, it hides the marks throughout the draft. Some stay visible, such as the numbers of a numbered list and the `|` of a table.
+
+The editor draws these in place of the marks on iOS and macOS:
+
+- **Bulleted lists** show a dot for each item, and **quotes** show a bar for each `>` before text. The caret or a selection in the paragraph brings back its `-`, `*`, `+` or `>`.
+- **Tasks** such as `- [ ] Milk` show a checkbox (a circle on iOS), also while the caret is in the paragraph. A press on it writes `[x]` or `[ ]` in `body`. A checked box takes `accent-color`. On iOS, `accent-color` (or an explicit `caret-color`, when set) tints the circle in both states. The box is disabled while the field is not editable.
 
 ### Format a Markdown draft with a toolbar
 

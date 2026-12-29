@@ -98,13 +98,13 @@ internal fun syncSceneImageDemands(
                         break
                     }
                     if (p.isScrollable) {
-                        absX -= p.scrollX
+                        absX -= scene.shownScrollX(p)
                         absY -= scene.shownScrollY(p)
                     }
                     openDialogId = pid
                     break
                 }
-                absX += p.x + (scene.columnOf(pid)?.colX ?: 0f) - if (p.isScrollable) p.scrollX else 0f
+                absX += p.x + (scene.columnOf(pid)?.colX ?: 0f) - if (p.isScrollable) scene.shownScrollX(p) else 0f
                 absY += p.y - if (p.isScrollable) scene.shownScrollY(p) else 0f
                 pid = p.parentId
                 depth++
