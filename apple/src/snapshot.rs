@@ -731,8 +731,6 @@ pub unsafe extern "C" fn exact_snapshot_side_text(
                 .map(|(_, s)| s.as_str()),
             Table::Href => read::<exact_scene::Href>(scene, node),
             Table::ParagraphLinks => read::<exact_scene::ParagraphLinks>(scene, node),
-            #[cfg(all(exact_host_appkit, exact_list_rotors))]
-            Table::ListRotor => read::<exact_scene::ListRotor>(scene, node),
             Table::AccessActions => read::<exact_scene::AccessActions>(scene, node),
             Table::AccessDetails => read::<exact_scene::AccessDetails>(scene, node),
             Table::Gesture => read::<exact_scene::Gesture>(scene, node),

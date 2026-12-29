@@ -23,7 +23,7 @@ extension SceneScrollView: NSAccessibilityCustomRotorItemSearchDelegate {
   override func accessibilityCustomRotors() -> [NSAccessibilityCustomRotor] {
     guard let scene = rotorScene, let generation = nodeGeneration else { return [] }
     for row in scene.children(nodeId) {
-      let name = scene.sideText(row, .listrotor)
+      let name = listRotorName(scene, row)
       if !name.isEmpty { return [ListRotor(self, generation, name)] }
     }
     return []
@@ -48,7 +48,7 @@ extension SceneScrollView: NSAccessibilityCustomRotorItemSearchDelegate {
     // Search back toward the current row so an outside start enters at the nearest end.
     for offset in rows.indices {
       let row = rows[query.searchDirection == .next ? rows.count - 1 - offset : offset]
-      let name = scene.sideText(row, .listrotor)
+      let name = listRotorName(scene, row)
       if start == nil && name != rotor.label { continue }
       let stops = elements(row)
       if stops.contains(where: { $0 as AnyObject === start }) { break }
