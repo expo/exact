@@ -876,3 +876,39 @@ s0.push(1);
 expect(double, 'IterationLimit', []);"#
     ));
 }
+
+#[test]
+fn checked_reads_follow_the_selected_action_arm() {
+    let compiled = contract::compile(
+        r#"component App:
+  state first = true
+  state code = "A"
+  state result = ""
+  derive label = code + "!"
+  action show:
+    if first
+      if label != ""
+        result = label
+    else
+      result = label
+    result = label
+  view:
+    button press=show:
+      text result
+"#,
+    )
+    .unwrap();
+    let plan = Plan::new(&compiled);
+    plan.facts.derive_cache.set(true);
+    let mut scope = Scope::default();
+    scope.turns = true;
+    let body = crate::expr::lower(&plan, plan.actions[0].body, &scope).unwrap();
+    crate::tests::run_js(&format!(
+        r#"for (const s0 of [false,true]) {{
+  let reads=0;
+  const results=[], d0=()=>++reads===1?"A!":"B!", write=(_,v)=>results.push(v);
+  {body}
+  if (reads!==2 || results.join()!=="A!,B!") throw Error([s0,reads,results]);
+}}"#
+    ));
+}

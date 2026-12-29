@@ -7,6 +7,15 @@ use std::{
     collections::{BTreeMap, BTreeSet},
 };
 
+pub(super) fn changes_inputs(op: Opcode, deferred: bool) -> bool {
+    use Opcode::*;
+    match op {
+        StoreSlot => !deferred,
+        Refresh | MoreResource | RetryResource | Send | SendKey | Command | CallActionProp => true,
+        _ => false,
+    }
+}
+
 // Root writes already go through the turn journal. Private rows and the router write directly,
 // so delay them when a later read (including an inlined let) can see the edit.
 pub(super) fn defer_writes(

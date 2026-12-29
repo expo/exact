@@ -136,7 +136,8 @@ pub(super) fn lower_ops(
     };
     let mut stack = Slots::default();
     let mut send_key = None;
-    let mut choices: Vec<(Entry, usize, usize, usize)> = vec![];
+    let mut choices = Vec::<(Entry, usize, usize, usize, usize)>::new();
+    let mut reads: std::collections::HashMap<u32, (usize, String)> = Default::default();
     let mut statements = String::new();
     let mut callback_reads = std::collections::BTreeSet::new();
     let mut projected_record = false;
@@ -409,6 +410,9 @@ pub(super) fn lower_ops(
                 continue;
             }
         }
+        if !reads.is_empty() && analysis::changes_inputs(i.op, defer_writes) {
+            reads.clear();
+        }
         let id = i.args[0] as u32;
         let state = || {
             slots(plan)
@@ -491,7 +495,7 @@ pub(super) fn lower_ops(
                     };
                     locals.branch();
                     stack.branch();
-                    choices.push((test, statements.len(), base, next.get()));
+                    choices.push((test, statements.len(), base, next.get(), id as usize));
                     None
                 }
                 Opcode::Unwrap => {
@@ -522,7 +526,7 @@ pub(super) fn lower_ops(
                 }
                 Opcode::Pop => pop(&mut stack).map(|_| None)?,
                 Opcode::Jump => {
-                    let (condition, prefix, base, start) =
+                    let (condition, prefix, base, start, _) =
                         choices.pop().ok_or("resource branch")?;
                     let yes = match stack.len().checked_sub(base) {
                         Some(0) => None,
@@ -1455,9 +1459,9 @@ pub(super) fn lower_ops(
                     }
                 },
             };
-            if let Some(mut next) = next {
+            if let Some(mut value) = next {
                 if scope.numeric_style.is_some() || scope.svg_length.is_some() {
-                    next.style_input(plan, scope, i);
+                    value.style_input(plan, scope, i);
                 }
                 // A direct return already evaluates the read once, in order.
                 if ordered
@@ -1465,9 +1469,23 @@ pub(super) fn lower_ops(
                     && !matches!(ops, [_, ret] if ret.op == Opcode::Return)
                     && crate::derive::read_may_refuse(plan, id)
                 {
-                    checked(&mut next, &mut statements);
+                    if action && callbacks.is_empty() && crate::derive::share_checked_read(plan, id)
+                    {
+                        if let Some((_, name)) = reads.get(&id).filter(|(end, _)| i.pc < *end) {
+                            value.js.clone_from(name);
+                        } else {
+                            checked(&mut value, &mut statements);
+                            // The innermost arm ends at its alternative or its join.
+                            // Its temporary is only initialized along that path.
+                            let yes = choices.last().map_or(usize::MAX, |c| c.4);
+                            let no = joins.last().map_or(usize::MAX, |j| j.end);
+                            reads.insert(id, (yes.min(no), value.js.clone()));
+                        }
+                    } else {
+                        checked(&mut value, &mut statements);
+                    }
                 }
-                stack.push(next);
+                stack.push(value);
             } else if matches!(i.op, Opcode::Str | Opcode::Number | Opcode::Bool) {
                 return Err(unlowered());
             }
