@@ -12,7 +12,7 @@ platform = "macos"
 
 package = "exact-apple-tool"
 
-paths = ["apple", "scene", "engine", "apps/apple-images", "apps/hello/app.json"]
+paths = ["apple", "scene", "engine", "apps/apple-images", "host/macos/tests/mail/clip.mp4"]
 
 requires = ["xcrun --find simctl"]
 
