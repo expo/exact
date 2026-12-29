@@ -127,10 +127,22 @@ pub struct PopoverTarget {
     pub generation: u32,
     /// Explicit source node and mount generation. An absent source uses the window.
     pub source: Option<(u32, u32)>,
+    /// Binary64 bits of x, y, width and height from the source's top left.
+    #[cfg(any(not(exact_core_product), exact_popover_rect))]
+    pub source_rect: Option<[u64; 4]>,
 }
 
 #[cfg(exact_native)]
 impl DialogCommand {
+    /// Borrow the four coordinates for the duration of the native callback.
+    pub fn source_rect(&self) -> *const f64 {
+        #[cfg(any(not(exact_core_product), exact_popover_rect))]
+        if let Some(rect) = self.popover.as_ref().and_then(|p| p.source_rect.as_ref()) {
+            return rect.as_ptr().cast();
+        }
+        core::ptr::null()
+    }
+
     /// Scene invocation code, target generation, source node and source generation.
     pub fn native_arguments(self) -> (u32, u32, u32, u32) {
         let (source, mount) = self.popover.and_then(|p| p.source).unwrap_or_default();

@@ -236,6 +236,14 @@ pub enum Event {
         node: Node,
         release: MouseRelease,
     },
+    /// The motion of `motion("id", then=action)` with this ticket ended while the host showed
+    /// `revision`. Another motion or a removal can stop it before it has finished.
+    #[cfg(feature = "motion-results")]
+    MotionEnd {
+        revision: u64,
+        ticket: u32,
+        finished: bool,
+    },
     /// A complete key press addressed to the focused control in an authored test.
     #[cfg(not(any(exact_core_no_std, exact_core_product)))]
     Key {
@@ -377,6 +385,8 @@ impl Contact {
         matches!(self.edge, ContactEdge::Move | ContactEdge::Over)
             && (self.edge, self.pointer, self.at.modifiers)
                 == (next.edge, next.pointer, next.at.modifiers)
+            // The move that starts a drag still names what it is over.
+            && self.aim.is_none() == next.aim.is_none()
     }
 }
 
@@ -415,6 +425,9 @@ pub struct Contact {
     pub pressure: f32,
     /// How far it is from its last event.
     pub moved: [f32; 2],
+    /// The point of the border box over the event's target. Without one, the target is the
+    /// element that holds the pointer.
+    pub aim: Option<[f32; 2]>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

@@ -517,3 +517,16 @@ component App:
         }
     }
 }
+
+#[test]
+fn the_inspector_only_lists_touch_callout_when_bound() {
+    for attr in ["", " -webkit-touch-callout=\"none\""] {
+        let compiled = contract::compile(&format!(
+            "component App:\n  view:\n    text \"Hold\"{attr}\n"
+        ))
+        .unwrap();
+        let mut schema = String::new();
+        push_host_style_schema(&Plan::new(&compiled), &mut schema);
+        assert_eq!(schema.contains("\"touch_callout\":"), !attr.is_empty());
+    }
+}

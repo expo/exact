@@ -227,30 +227,33 @@ pub(super) fn selects_runs<const SELECT: u32>(
 pub(super) fn focus_flags<const SELECT: u32>(
     sites: &publication::Sites<SELECT>,
     core: &exact_core::CoreSession,
-    id: exact_core::SlotId,
+    row: &exact_core::scene_delta::TextNode,
+    site: exact_core_plan::Site,
     mut flags: u32,
 ) -> u32 {
-    if sites.focus_bubbles {
-        core.reader().ancestor(id, |slot| {
-            if let Some((_, site)) = sites
-                .site(core, slot)
-                .filter(|(_, s)| s.declaration != exact_core_plan::lists::VIEW)
-            {
-                for handler in sites.plan.node(NodesId(site.declaration)).handlers.iter() {
+    let both = flag::FIELDFOCUS | flag::FIELDBLUR;
+    if sites.focus_bubbles && flags & both != both {
+        let mut visit = |declaration| {
+            if declaration != exact_core_plan::lists::VIEW {
+                for handler in sites.plan.node(NodesId(declaration)).handlers.iter() {
                     flags |= match sites.plan.handler(handler).event {
                         EventKind::Focusin => flag::FIELDFOCUS,
                         // A surviving listener needs the original route if the target retires.
-                        EventKind::Focusout if cfg!(exact_mac_focus) => {
-                            flag::FIELDFOCUS | flag::FIELDBLUR
-                        }
+                        EventKind::Focusout if cfg!(exact_mac_focus) => both,
                         EventKind::Focusout => flag::FIELDBLUR,
                         _ => 0,
                     };
                 }
             }
-            let both = flag::FIELDFOCUS | flag::FIELDBLUR;
             flags & both == both
-        });
+        };
+        if !visit(site.declaration) {
+            core.any_parent(row, |parent| {
+                sites
+                    .site(core, parent.id)
+                    .is_some_and(|(_, site)| visit(site.declaration))
+            });
+        }
     }
     flags
 }

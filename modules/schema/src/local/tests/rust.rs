@@ -485,7 +485,7 @@ fn a_rust_provider_answers_calls_and_streams() {
     let lists = "  async decode(texts: string[], at: number?) -> string\n";
     let error = generate(codes, Target::Web).unwrap_err();
     assert!(error.contains("web refuses `stream codes`"), "{error}");
-    for target in [Target::Linux, Target::Windows, Target::Web] {
+    for target in [Target::Linux, Target::Windows, Target::Macos, Target::Web] {
         let api = generate(lists, target).unwrap();
         assert!(api.contains("pub texts: Vec<String>,") && api.contains("pub at: Option<f64>,"));
     }

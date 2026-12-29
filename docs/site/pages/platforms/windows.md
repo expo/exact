@@ -410,7 +410,7 @@ $to.Dispose(); $copy.Dispose()
 | Pointer | `press`, `hover`, and [`pointerdown`, `pointermove`, `pointerup` and `pointercancel`](../interactions.md#track-one-hold) from the mouse | `wheel`, `pan`, `dblclick`, `longpress` and the swipes |
 | Pictures | Packaged PNG, JPEG and static WebP, pictures over HTTP, [JPEG photos up to 64 megapixels](#show-large-photos), [HEIC and AVIF photos](#show-heic-and-avif-photos), `symbol:` icons, and SVG whose [shapes follow data](../motion.md#animate-a-drawing) | Animated vectors |
 | Documents | [`iframe`](#show-an-html-document) with an HTML file of the app, a `data:text/html` source or a [web page](#show-a-web-page), `reload`, `navigate`, `traverseHistory`, `stopLoading`, the [events of a web page](../contract-grammar.md#frames-and-canvases), and [messages](#exchange-messages-with-a-document) between a document's scripts and the app | The events of a web page on a document of the app |
-| Motion | | Animations, transitions, `box-shadow`, `text-shadow` and `filter` |
+| Motion | `transition="none"`, and [`scale`](../motion.md#animate-a-change-with-transition) with one factor or one for each axis, which changes at once | Animations, other transitions, `translate`, `rotate`, `transform`, `box-shadow`, `text-shadow` and `filter` |
 | Dialogs | `dialog`, alerts, `showModal(id)`, `close(id)` and [hints](#show-a-hint) | Popovers, except a [hint](#show-a-hint) and the menu of an [icon](#put-an-icon-in-the-notification-area) |
 | Commands | `copyText`, `openURL`, `saveFile` with text, `setScheme`, [`setLocale`](../contract.md#translated-text), `focus`, `blur`, `scrollIntoView`, `close()`, `hideWindow()`, `exitFullscreen()` and [`requestFullscreen()`](../windows.md#show-the-window-full-screen) for the window | `scrollIntoView` with a row number, `openWindow` and other host commands |
 | Facts | `exactTime()`, `exactViewport()` and `exactPage()`, whose `platform` is `"windows"` | `exactDelivery()` |
@@ -421,7 +421,9 @@ A field's Enter key, input method and undo work as in other Windows programs. Li
 
 A `progress` bar reports its percentage to screen readers. Without a value, it shows a still ring and reports no percentage.
 
-If a picture needs a token, [save the reply to an app file](../typescript.md#save-a-reply-to-an-app-file) from a mutation in `app.ts`. Set a unique `app.id` in `app.json` so the files belong to this app. Give the function a grant for the server and one for the folder.
+If a picture needs a token, [declare a source that answers `Image`](../contract.md#show-a-picture-that-needs-a-header). The picture stays in memory while its resource holds it.
+
+To keep the picture on the disk instead, [save the reply to an app file](../typescript.md#save-a-reply-to-an-app-file) from a mutation in `app.ts`. Set a unique `app.id` in `app.json` so the files belong to this app. Give the function a grant for the server and one for the folder.
 
 ```ts
 import { fetch } from "exact:http";
@@ -444,6 +446,8 @@ Show the returned path in an `image`. Here `7` identifies the account. Give each
 ## Show large photos
 
 An `image` can show a JPEG straight from a phone or a camera. Nothing needs to be set. Windows reads it at 1/2, 1/4 or 1/8 of its size, the smallest that still covers the box on the display, and reads it again when the box grows. The layout keeps the size of the original, and the photo is turned as the camera recorded.
+
+For network photos, the window shares 32 MiB between downloaded files and decoded pictures. When a reduced picture and its file fit together, the window can show more detail as the box grows without downloading the file again. To make room, it drops older files first, then older pictures. If the pair alone exceeds the budget, the window keeps the picture and downloads the file again when it needs more detail.
 
 | Picture | Largest file | Most pixels |
 | --- | --- | --- |
@@ -715,6 +719,8 @@ The module numbers its files, because the page does not notice a change under th
 The [`heic-rs`](https://crates.io/crates/heic-rs) crate is written in Rust and has the MIT or the Apache-2.0 license. Exact does not include it. Read the license of every crate that you ship.
 
 `exact build windows` puts the provider in a DLL beside the app's program. Share the whole folder, or the zip file that `--release` writes.
+
+An installer can check a copy before it replaces an older version. Run the app's program with `--verify`. It opens no window and calls no provider. If a provider's DLL or `app.exact` is missing, or a DLL is not the one from the build, it prints the reason to standard error and ends with exit code 1. A complete copy gives 0. Signing a DLL after the build changes the file, so `--verify` then refuses it.
 
 ### Open a dialog over the app's window
 

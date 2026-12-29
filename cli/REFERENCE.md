@@ -1309,14 +1309,13 @@ iOS reading-editor, scenes
 Android documents
 Web camera, maps
 Windows global-shortcuts, screen-capture
-Linux process
-Mac desktop-accessibility, shortcut-holds, system-audio
+Mac/Linux process
+Mac desktop-accessibility, login-item, shortcut-holds, system-audio
 Mac/Windows desktop-window, window-capture
 Apple/Android storage
-Apple/Android/web audio, microphone
+Apple/Android/web audio, microphone, speech-synthesis
 iOS/Android/web midi
 Apple/web gamepad, reading-text
-Apple/Android/web speech-synthesis
 `inspect HOST` lists members and grants.
 
 Hosts: none; it takes no host.

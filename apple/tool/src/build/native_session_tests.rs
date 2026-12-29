@@ -797,6 +797,42 @@ fn seeded_an_alert_host_links_the_updates_of_an_open_alert() {
 }
 
 #[test]
+fn embedded_popovers_link_the_rectangle_reader_only_for_a_source_rect() {
+    for rect in ["", ", sourceRect=DOMRect(x=20, y=32, width=64, height=18)"] {
+        let plan = contract::compile(&format!(
+            r#"component App:
+  action open:
+    showPopover("panel", source="page"{rect})
+  view:
+    column:
+      button "Define" id="page" press=open
+      column popover="manual" id="panel":
+        text "Word"
+"#
+        ))
+        .unwrap();
+        let bindings = host_without("").emit(&plan).unwrap();
+        let needed = !rect.is_empty();
+        for cfg in ["exact_popover_side", "exact_popover_rect"] {
+            assert_eq!(bindings.required_cfgs.contains(&cfg), needed, "{cfg}");
+        }
+        assert_eq!(
+            bindings
+                .required_flags
+                .contains(&"-DEXACT_POPOVER_SIDE".to_owned()),
+            needed
+        );
+        for file in ["PopoverSide.swift", "PopoverRect.swift"] {
+            assert_eq!(
+                bindings.required_sources.iter().any(|p| p.ends_with(file)),
+                needed,
+                "{file}"
+            );
+        }
+    }
+}
+
+#[test]
 fn a_format_command_needs_the_markdown_editor_of_the_product_builder() {
     let plan = contract::compile(
         r#"component App:

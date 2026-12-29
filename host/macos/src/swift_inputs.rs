@@ -157,6 +157,7 @@ pub(super) fn host_sources(s: &SelectedPlan, work: &Path, calls: bool) -> Vec<Pa
             exact_apple_tool::build::streams::sockets(&s.archive_plan.event_streams),
             exact_apple_tool::build::streams::SOCKET_SOURCE,
         ),
+        (s.archive_plan.app_socket, "apple/streams/ActorSocket.swift"),
     ] {
         if enabled {
             sources.push(ws.join(path));

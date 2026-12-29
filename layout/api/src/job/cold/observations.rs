@@ -178,6 +178,11 @@ impl<T: LayoutTree> Asking<'_, T> {
                     },
                     orthogonal_flow: space.orthogonal_flow,
                     epoch: info.epoch,
+                    // A row shrinks a box to the least width of its content, which the answer for
+                    // a box of `max-content` does not show.
+                    ignore_preferred_inline_size: rec.parent_solver == Solver::Flex
+                        && !rec.max_content_only
+                        && info.style.size[0] == LengthValue::Keyword(SizeKeyword::MaxContent),
                     max_content_only: rec.max_content_only,
                     ..IntrinsicInput::new(HeightKnown::First)
                 }

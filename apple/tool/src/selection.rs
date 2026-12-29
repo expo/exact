@@ -535,6 +535,7 @@ pub fn appearance(plan: &Plan) -> bool {
                     StyleId::OutlineStyle
                         | StyleId::PositionArea
                         | StyleId::Resize
+                        | StyleId::TouchCallout
                         | StyleId::ScrollBehavior
                 ))
                 || field.starts_with("border_")
@@ -571,7 +572,7 @@ fn paint_style(style: StyleId) -> bool {
 }
 
 pub(crate) use exact_core_link::plan_uses_background_layers as background_layers;
-pub use exact_core_plan::native_tables::popover_anchor as mac_popover_anchor;
+pub use exact_core_plan::native_tables::{popover_anchor as mac_popover_anchor, popover_rect};
 pub(crate) fn popover_anchor(plan: &Plan) -> bool {
     exact_core_plan::native_tables::uikit_popover_anchor(plan)
         || exact_apple_stamp::popovers::page_menu_anchor(plan, crate::admit::inactive_site)
@@ -1350,6 +1351,12 @@ pub(crate) fn size_classes(plan: &Plan) -> bool {
         .any(|row| exact_core_plan::geometry_size_classes(plan, row))
 }
 
+pub(crate) fn tab_presentation(plan: &Plan) -> bool {
+    plan.resources
+        .iter()
+        .any(|r| exact_core_plan::geometry_tab_presentation(plan, r))
+}
+
 pub(crate) fn accessory_environment(plan: &Plan) -> bool {
     plan.resources
         .iter()
@@ -1358,6 +1365,10 @@ pub(crate) fn accessory_environment(plan: &Plan) -> bool {
 
 pub(crate) fn canvas_traits(plan: &Plan) -> impl Iterator<Item = (&'static str, &'static str)> {
     [
+        tab_presentation(plan).then_some((
+            "resource.exactGeometry.tabBarPlacement",
+            "The iOS Canvas host cannot read `tabBarPlacement` or `isTabBarShowingSections`. Omit these fields and always show the page shortcuts.",
+        )),
         accessory_environment(plan).then_some((
             "resource.exactGeometry.tabAccessoryEnvironment",
             "The iOS Canvas host cannot read `tabAccessoryEnvironment`. Omit this field and use an accessory layout that fits both placements.",

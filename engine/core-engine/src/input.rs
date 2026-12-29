@@ -331,7 +331,12 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                         | E::FileError
                 )
                 || kind == E::Navigate && scene.row::<exact_scene::Href>(t.node).is_some()
-                || field_event && node.kind == Kind::Field as u32;
+                || field_event && node.kind == Kind::Field as u32
+                || crate::native::TITLE_EDITOR
+                    && kind == E::ControlChange
+                    && node.kind == Kind::Field as u32
+                    && scene.row::<exact_scene::ChromeItem>(t.node)
+                        .is_some_and(|(row, _)| row.flags & crate::native::TITLE_FIELD_FLAG != 0);
             // A view reports on its own, so another page over it does not stop the report.
             // A search can also close after its field was disabled.
             (node.flags & exact_scene::flag::DISABLED == 0 || kind == E::Toggle)
@@ -437,7 +442,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 let base = s.core().scene_base();
                 if !self.view.status.routed()
                     && (base.head == base.frozen.unwrap_or(base.acknowledged)
-                        || self.pending_preserves_published_input(s, base.head))
+                        || self.pending_preserves_published_input(s, base.head, Some(target.node)))
                 {
                     return Some(id);
                 }
@@ -767,6 +772,16 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 result.map_or_else(|v| v, |_| Verdict::Accepted)
             }
             Event::Shown { .. } => Verdict::Dropped,
+            #[cfg(feature = "motion-results")]
+            Event::MotionEnd {
+                revision,
+                ticket,
+                finished,
+            } => {
+                let outcome = if *finished { "finished" } else { "cancelled" };
+                let ran = self.finish_motion(*revision, (*ticket).into(), outcome, writes);
+                ran.unwrap_or(Verdict::Dropped)
+            }
             Event::Observed { record, .. } if record.session != self.view.scene.session() => {
                 Verdict::WrongSession
             }

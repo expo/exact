@@ -158,6 +158,7 @@ pub fn archive_code(plan: &Plan) -> exact_plan::code_links::Archive {
             plan,
             exact_core_plan::vocab::PropId::ConfirmLeave as u16,
         ),
+        visit_visible: plan.covered_slot().is_some(),
         dials: plan.has_dials(),
     }
 }
@@ -316,6 +317,8 @@ fn link_product<const EMIT: bool>(
         base_links = split_readers(base_links, false);
     } else if p.reads_split() {
         return Err(Plan::SPLIT_REMEDY.into());
+    } else if p.visits_follow_split() {
+        return Err(Plan::VISIT_SPLIT_REMEDY.into());
     } else if public_account {
         base_links = android_accounts(base_links, p);
     }
@@ -339,7 +342,7 @@ fn link_product<const EMIT: bool>(
         );
     }
     native::require_presenters(p, native_target)?;
-    let any = reach != Reach::Plan;
+    let any = matches!(reach, Reach::Expressions | Reach::Development);
     let session =
         reach == Reach::Expressions || exact_core_plan::needs_session(p, used, base_links.opcodes);
     let mut out = native::body_links(p, session, any)?;
@@ -418,6 +421,9 @@ fn link_product<const EMIT: bool>(
     }
     if any || has("prop.confirmLeave") {
         out.push_str(exact_plan::code_links::CONFIRM_LEAVE);
+    }
+    if any || p.covered_slot().is_some() {
+        out.push_str(exact_plan::code_links::VISIT_VISIBLE);
     }
     if any || has("table.route_results") {
         out.push_str(exact_plan::code_links::ROUTE_RESULTS);
@@ -802,7 +808,7 @@ fn link_product<const EMIT: bool>(
     );
     select(plan::ROOT_FONT, plan::sets_root_font(used));
     let mut decoder = native::decoder_link(p, property_mask, reach);
-    if reach == Reach::Expressions {
+    if matches!(reach, Reach::Expressions | Reach::Updates) {
         let own = exact_core_plan::kinds(p, used).join(" ");
         write!(decoder, "{}{own:?})", exact_plan::code_links::KINDS).unwrap();
     }

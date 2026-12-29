@@ -844,8 +844,6 @@ impl crate::job::JobState {
         let arena = self.arena.clone();
         let cache = self.caches.cache_for(&arena, node);
         cache.evict_older_epochs(Epoch(u64::MAX));
-        let solver = tree.style(node).display.child_solver();
-        cache.store(solver, CacheKind::Layout, new);
         for i in 0..cache.observed.as_ref().unwrap().questions.len() {
             let cache = self.caches.cache_for(&arena, node);
             let obs = cache.observed.as_ref().unwrap();
@@ -879,11 +877,12 @@ impl crate::job::JobState {
                 continue;
             };
             let cache = self.caches.cache_for(&arena, node);
-            cache.store(
-                solver,
-                if measure { kind } else { CacheKind::Layout },
-                answer,
-            );
+            // The last layout is stored below.
+            if measure {
+                cache.store(solver, kind, answer);
+            } else if answer != new {
+                cache.store(solver, CacheKind::Layout, answer);
+            }
             let asked = Asked::new(&arena, space, answer);
             let entry = ObservedEntry::Box(kind, solver, asked, answer);
             arena.retain(answer);
@@ -891,7 +890,14 @@ impl crate::job::JobState {
             questions.replace_at(i, entry).release(&arena);
             arena.release(answer);
         }
-        let obs = self.caches.observation_mut(&node).unwrap();
+        // After the others, of which the cache keeps only the last few.
+        let cache = self.caches.cache_for(&arena, node);
+        let solver = tree.style(node).display.child_solver();
+        cache.store(solver, CacheKind::Layout, new);
+        debug_assert!(cache
+            .lookup(solver, CacheKind::Layout, arena.with(new, |f| f.key))
+            .is_some_and(|answer| answer.0 == new));
+        let obs = cache.observed.as_mut().unwrap();
         obs.set_accepted(&arena, new);
         obs.held = Held::Renewed;
         arena.release(new);
@@ -1344,6 +1350,9 @@ impl<T: LayoutTree> crate::job::Asking<'_, T> {
                         obs.questions.replace_at(idx, entry).release(arena);
                     } else {
                         obs.questions.push(entry);
+                        if earlier && !self.state.any_widths {
+                            self.state.any_widths = obs.asked_at_several_widths(arena);
+                        }
                     }
                 }
                 if stands && at >= usize::from(obs.standing) {

@@ -109,6 +109,21 @@ fn cache_leaves_distinguish_signed_zero_and_retain_nan() {
 }
 
 #[test]
+fn a_replacement_list_is_compared_by_content_only_once() {
+    let plain = runtime(false, false, false);
+    let equality = crate::bindings::EQUALITY;
+    assert!(execute(&format!(
+        r#"{equality}{plain}
+let reads=0, calls=0;
+const read=list=>derived(0,'',[list],()=>{{calls++;return list}});
+const first=read([1]), copy=[1];
+Object.defineProperty(copy,0,{{get(){{reads++;return 1;}}}});
+if(read(copy)!==first||read(copy)!==first||reads!==1||calls!==1)process.exit(1);
+if(read([2])[0]!==2||calls!==2)process.exit(2);"#
+    )));
+}
+
+#[test]
 fn a_refused_dependency_leaves_its_caller_uncached() {
     let compiled = contract::compile(
         r#"component App:
@@ -138,6 +153,48 @@ fn a_cached_derive_reads_a_visit_draft_once() {
     let plan = Plan::new(&compiled);
     define(&plan, 0).unwrap();
     assert_eq!(prelude(&plan).matches("routeLocal(").count(), 1);
+}
+
+#[test]
+fn only_arguments_independent_of_the_row_share_a_cache_entry() {
+    let compiled = contract::compile(
+        r#"component App:
+  state prefix = "new"
+  action change:
+    prefix = "used"
+  view:
+    column:
+      button("Change", press=change)
+      for item in ["a", "b"] key=item:
+        Entry(title=(prefix=="new" ? "n" : "u"), code=(item=="a" ? "1" : "2"))
+component Entry(title: string, code: string):
+  view:
+    Label(title=title, code=code)
+component Label(title: string, code: string):
+  view:
+    text `${title} ${code}`
+"#,
+    )
+    .unwrap();
+    let plan = Plan::new(&compiled);
+    plan.facts.derive_cache.set(true);
+    plan.facts.joined.set(true).unwrap();
+    let scope = Scope::at_arm(&plan, plan.derives[2].owner.unwrap());
+    let title = call(&plan, 1, &scope).unwrap();
+    let code = call(&plan, 3, &scope).unwrap();
+    let script = format!(
+        r#"{}{}
+let s0="new";
+function read(k){{const items=[k];return {title}+{code};}}
+if(read('a')!=='n1'||read('b')!=='n2')throw Error('initial');
+s0='used';
+if(read('b')!=='u2'||read('a')!=='u1')throw Error('changed');
+if(deriveCache.size!==6)throw Error('expected two codes and one title per component');
+"#,
+        runtime(false, false, false),
+        prelude(&plan),
+    );
+    crate::tests::run_js(&script);
 }
 
 #[test]
@@ -211,6 +268,26 @@ fn field_paths_and_conservative_reads_keep_their_outcomes() {
             assert!(!execute(&seed));
         }
     }
+}
+
+#[test]
+fn literal_membership_only_depends_on_the_selection() {
+    let compiled = contract::compile(
+        r#"component App:
+  state choice = 1
+  derive sizes = [1, 2, 4, 8]
+  derive offered = sizes.includes(choice)
+  action choose:
+    choice = 3
+  view:
+    button press=choose:
+      text (offered ? "Yes" : "No")
+"#,
+    )
+    .unwrap();
+    let plan = Plan::new(&compiled);
+    let inputs = inputs(&plan, plan.derives[1].body, &Scope::default()).unwrap();
+    assert_eq!(inputs, ["s0"]);
 }
 
 #[test]
@@ -294,6 +371,49 @@ verify([0,1,2,3],1,'1',0);
         assert_eq!(output.status.success(), fault.is_empty(), "{body}\n{error}");
         assert!(error.contains(fault), "{fault}: {error}");
     }
+}
+
+#[test]
+fn a_filter_reads_its_rows_threshold_once_when_needed() {
+    let compiled = contract::compile(
+        r#"component App:
+  state readings = [0, 1, 2, 3]
+  state offset = 0
+  view:
+    column:
+      for bin in [1, 2] key=bin:
+        let threshold = bin + offset
+        let found = readings.filter(x => x > 0 && x >= threshold)
+        text found.length.toString()
+"#,
+    )
+    .unwrap();
+    let plan = Plan::new(&compiled);
+    plan.facts.derive_cache.set(true);
+    plan.facts.joined.set(true).unwrap();
+    let scope = Scope::at_arm(&plan, plan.derives[1].owner);
+    let read = call(&plan, 1, &scope).unwrap();
+    crate::tests::run_js(&format!(
+        r#"{}{}
+let s0 = [0, 0], s1 = 0, calls = 0;
+const threshold = d0;
+d0 = (...args) => {{ calls++; return threshold(...args) }};
+function check(k, bin, expected, count) {{
+    const items = [bin], indices = [0];
+    calls = 0;
+    if ({read}.join() !== expected || calls !== count) throw Error('reads ' + calls);
+}}
+check('a', 1, '', 0);
+s0 = [0, 1, 2, 3];
+check('a', 1, '1,2,3', 1);
+check('a', 1, '1,2,3', 0);
+check('b', 2, '2,3', 1);
+s1 = 2;
+check('a', 1, '3', 1);
+"#,
+        prelude(&plan),
+        runtime(false, false, false)
+    ));
 }
 
 #[test]

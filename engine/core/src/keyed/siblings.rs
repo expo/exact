@@ -153,6 +153,8 @@ pub struct Siblings<V> {
     /// The lists whose rows this pass refreshed, by their part's path.
     refreshed: Vec<(Rc<str>, Refreshed<V>)>,
     stack: Vec<Frame<V>>,
+    // Empty child buffers live only for this pass, at most one per level.
+    spare: Vec<Vec<Part<V>>>,
     changed: BTreeSet<usize>,
     writes: Vec<String>,
     disabled: bool,
@@ -444,7 +446,8 @@ impl<V: Clone + Default> Siblings<V> {
             part.merge_reads(reads);
             return Some(part.bytes);
         }
-        let children = part.child_slice().to_vec();
+        let mut children = self.spare.pop().unwrap_or_default();
+        children.extend_from_slice(part.child_slice());
         self.stack.push(Frame {
             parents: core::mem::replace(&mut self.parts, children),
             earlier: core::mem::take(reads),
@@ -466,7 +469,7 @@ impl<V: Clone + Default> Siblings<V> {
         let Some(frame) = self.stack.pop() else {
             return;
         };
-        let children = core::mem::replace(&mut self.parts, frame.parents);
+        let mut children = core::mem::replace(&mut self.parts, frame.parents);
         let own_reads = core::mem::replace(reads, frame.earlier);
         let shared = (!own_reads.is_empty()).then(|| {
             let prior = self.parts[index].reads.as_ref();
@@ -483,7 +486,10 @@ impl<V: Clone + Default> Siblings<V> {
         let part = &mut self.parts[index];
         part.first_else = first_else;
         part.partial = self.reused > frame.prior_reuse;
-        part.children = (!children.is_empty()).then(|| children.into());
+        part.children = (!children.is_empty()).then(|| children.drain(..).collect());
+        if children.capacity() != 0 {
+            self.spare.push(children);
+        }
         part.leaves = None;
         part.reads = shared;
         part.merge_reads(reads);
@@ -620,35 +626,35 @@ impl Replaced {
         text: fn(&V) -> &str,
     ) -> Result<Vec<SlotId>, CoreFault> {
         let current = turn.collection(parent).ok_or(CoreFault::InvalidPlan)?;
-        let mut standing = (REFRESHES && !refreshed.is_empty()).then(|| (0, current.iter()));
+        let mut order = current.iter();
+        let total = order.len();
         let (mut before, mut after) = (0usize, 0usize);
         let mut dropped = Vec::new();
         let mut positions = Vec::with_capacity(nodes.len());
         let mut at = self.fields.len();
         for part in spans(parts) {
+            let consumed = total - order.len();
+            let skip = before - consumed;
             if !part.reuse {
                 let first = dropped.len();
-                for at in before..before + part.old_rows {
-                    dropped.push(current.order().select_logical(at as u32)?);
-                }
+                dropped.extend(order.by_ref().skip(skip).take(part.old_rows));
                 if part.below().is_empty() && previous.has_fields() {
                     self.fields.extend_from_slice(&dropped[first..]);
                 }
                 for at in after..after + part.rows {
                     positions.push(u32::try_from(at).map_err(|_| CoreFault::IntegerOverflow)?);
                 }
-            } else if let Some((at, rows)) = &mut standing {
+            } else if REFRESHES {
                 let list = refreshed.iter().find(|(p, _)| Rc::ptr_eq(p, &part.path));
                 if let Some((_, list)) = list {
-                    let passed = before - core::mem::replace(at, before + part.rows);
-                    let slots = rows.skip(passed).take(part.rows).collect();
+                    let slots = order.by_ref().skip(skip).take(part.rows).collect();
                     _ = list.slots.set(slots);
                 }
             }
             before += part.old_rows;
             after += part.rows;
         }
-        if before != current.order().len() as usize || positions.len() != nodes.len() {
+        if before != total || positions.len() != nodes.len() {
             return Err(CoreFault::InvalidPlan);
         }
         while at < self.fields.len() {
@@ -657,16 +663,17 @@ impl Replaced {
             }
             at += 1;
         }
-        let rows = nodes
-            .iter_mut()
-            .map(|node| take_fields(node, text))
-            .collect();
-        turn.replace_sites(parent, rows, Some((&dropped, &positions)))?;
+        // A matching prefix kept its slots. Look up only the new tail.
+        if replace_nodes(turn, parent, nodes, Some((&dropped, &positions)), text)? {
+            dropped.truncate(positions.len());
+        } else {
+            dropped.clear();
+        }
         let placed = turn.collection(parent).ok_or(CoreFault::InvalidPlan)?;
-        positions
-            .into_iter()
-            .map(|at| placed.order().select_logical(at))
-            .collect()
+        for &at in &positions[dropped.len()..] {
+            dropped.push(placed.order().select_logical(at)?);
+        }
+        Ok(dropped)
     }
 }
 

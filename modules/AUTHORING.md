@@ -164,7 +164,7 @@ key a sentence in `apple.permissions` explaining how the app uses the data.
 | [`maps`](#draw-routes-and-areas-on-the-web) | web | None | None |
 | [`microphone`](#hear-the-microphone) | Standalone iOS, macOS, Android, web | `media.microphone` | `NSMicrophoneUsageDescription` |
 | [`midi`](#read-notes-from-a-midi-keyboard) | Standalone iOS, Android, web | `device.midi` | None |
-| [`process`](#run-a-command-line-tool) | Linux | `process.run` and the programs, as in `process.run git node` | None |
+| [`process`](#run-a-command-line-tool) | macOS, Linux | `process.run` and the programs, as in `process.run git node` | None |
 | [`reading-editor`](#put-readings-above-a-sentence) | Standalone iOS | None | None |
 | [`reading-text`](#put-readings-above-a-sentence) | Standalone iOS and macOS, web | None | None |
 | `reminders` | iOS 17+, macOS 14+ | `reminders.write` | `NSRemindersFullAccessUsageDescription` |
@@ -985,7 +985,7 @@ that connection.
 
 ## Run a command-line tool
 
-Run `exact module install process` for a Linux app. In the `grants` of
+Run `exact module install process` for a Mac or Linux app. In the `grants` of
 `app.json`, name the programs that the app may start, as in
 `"process.run git node"`. A name there matches the same name in a call, and an
 absolute path matches that path. Spaces separate the names, so a path with a
@@ -1032,8 +1032,7 @@ component App:
 ```
 
 `run` answers once, when the program has ended. `start` streams the lines while
-the program goes on. Several calls of both can run together. They take these
-arguments:
+the program goes on. Both can run alongside other commands on macOS and Linux.
 
 | Argument | Value |
 | --- | --- |
@@ -1067,8 +1066,9 @@ closes, its call is cancelled or the app ends, even in a crash. After two
 seconds, those that still run get `SIGKILL`. A program that moved to a process
 group of its own goes on.
 
-`exact check linux` refuses a `command` in quotes that the grant does not name. A
-computed one fails when the call runs. Granting a program that runs others, such
+For `local/process`, `exact check macos` and `exact check linux` refuse a
+`command` in quotes that the grant does not name. A computed name outside
+the grant fails when the call runs. Granting a program that runs others, such
 as `sh`, `env` or `node`, grants those too.
 
 To write to a program that runs, give `start` an `input` and send texts to that
@@ -1104,7 +1104,8 @@ component App:
 program does not read. `closeInput` ends the input, as Ctrl+D does in a terminal.
 Both take the `command` of the `start` that they belong to, because the grant is
 compared with every call. They take effect in the order in which the page sends
-them.
+them. A full pipe delays writes and closes for that input alone. You can
+still start another command and write to it.
 
 `writeInput` fails if no `start` gave the program an input of that name, if the
 input has ended, or if the program has. When a write finds that the program
@@ -1115,8 +1116,10 @@ need two names. A mutation with `parallel`, as above, lets each write finish
 when the page sends the next one.
 
 The program has no terminal, and some programs then hold their output back until
-they end. Other hosts refuse the module by name. On macOS, start the program from Swift in a module of your own, with
-[`Process`](https://developer.apple.com/documentation/foundation/process).
+they end. On macOS, use direct distribution. With `--profile app-store`,
+both `exact check macos` and `exact build macos` refuse `process.run`
+because the sandbox restricts child programs. Other hosts refuse
+the module by name.
 
 ## Highlight the spoken text
 
@@ -2815,7 +2818,7 @@ The provider compiles only inside the app, where `super::api` exists. Put
 logic that you want to test with `cargo test` in a crate of its own.
 
 Each session has its own provider, which opens on the first call, runs on
-its own thread and answers one call at a time. On Linux and Windows,
+its own thread and takes one call at a time. On macOS, Linux and Windows,
 [`context.later`](#answer-while-other-calls-run) lets others run meanwhile.
 Stop long work when `context.cancelled()` answers `true`. An `Err` or a panic
 fails the call with the message `native provider declined the request` on iOS and macOS and
@@ -2834,8 +2837,8 @@ directory first. On Windows, `context.app_window()` is the app’s window, for
 
 Arguments and results are those of a Linux operation, as in
 `type Page = { rows: Row[], best: Row? }`. An enum is a Rust `enum`: the choice
-`"read-only"` of `Mode` is `Mode::ReadOnly`. Only Linux, Windows and the web take
-lists and optional values as arguments.
+`"read-only"` of `Mode` is `Mode::ReadOnly`. Only macOS, Linux, Windows and the
+web take lists and optional values as arguments.
 
 On iOS, macOS, Android and the web, `bytes` can also be an argument, a result, or part
 of a result, as in `type Thumbnail = { pixels: bytes, width: number }`. In Rust
@@ -2996,12 +2999,12 @@ fn import(&mut self, context: &Context, args: ImportArgs) -> Result<f64, String>
 }
 ```
 
-On Linux and Windows the work gets a thread of its own, and its result is the
-answer of the call. Share what it needs of the provider with an `Arc`, as `rows`
+On macOS, Linux and Windows the work gets a thread of its own. Its result
+answers the call. Share what it needs of the provider with an `Arc`, as `rows`
 here. When the call is cancelled or the session ends, `cancelled()` answers
 `true` and the page no longer gets the answer. A panic in the work fails that
-call alone. On iOS, macOS and Android the work runs before `later` returns, so
-the module's next call still waits for it. A function that opens a stream
+call alone. On iOS, Android and the web the work runs before `later` returns,
+so the module's next call still waits for it. A function that opens a stream
 cannot use `context.later`. Send values through its `Sender` instead.
 
 ### Send a stream from Rust
@@ -5496,6 +5499,59 @@ On iOS, `bind` on a list needs a standalone app. To try this in Simulator, run
 [links the whole app](https://exact.expo.dev/docs/platforms/ios#link-the-whole-app-from-a-checkout).
 Siri also needs your entity type in the app's App Intents metadata, which Exact
 does not extract from a module yet.
+
+### Embed a child controller on iOS
+
+To put the system dictionary inside a Contract sheet, create a local
+`lookup` module with this `module.contract`.
+
+```text
+module:
+  view word-lookup:
+    prop term: string
+```
+
+Add `"local/lookup"` to `packages` in `app.json`. Import
+`use word-lookup from "local/lookup"` and put
+`word-lookup term=word width="100%" flex=1` in the sheet's column.
+In `modules/lookup/ios/Lookup.swift`, return the controller that supplies
+the view.
+
+```swift
+import ExactAppModules
+import UIKit
+
+final class LookupModule: ExactModule {
+  override class var views: [String: ExactNativeFactory] {
+    [Lookup.tag: Lookup.factory { _, events in Lookup(events: events) }]
+  }
+}
+
+private final class Lookup: LocalLookup_WordLookup {
+  private var dictionary: UIReferenceLibraryViewController?
+  override var viewController: UIViewController? { dictionary }
+
+  override func update(_ props: Props) {
+    if dictionary == nil {
+      dictionary = UIReferenceLibraryViewController(term: props.term)
+    }
+  }
+}
+```
+
+Supply the controller by the end of the first `update(_:)` and keep it
+for the life of the mount. If you supply neither `viewController` nor
+`view`, Exact refuses the mount. If the first update throws, `destroy()`
+still runs, so allow for a controller that was never created.
+
+Exact waits until the widget has a size in the window and its owner is
+on screen or being presented. It then adds the child and sizes its view.
+UIKit forwards appearance callbacks. Closing the route removes the child
+before `destroy()`.
+
+This example looks up one word per sheet visit. If the word arrives
+later, put the widget inside an `if` that waits for a nonempty word.
+Reopening the sheet creates a fresh controller for the new word.
 
 ### Show a hosted page on iOS
 

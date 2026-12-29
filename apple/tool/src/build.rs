@@ -132,6 +132,7 @@ fn build_at(
     own.config.app_http = app_http;
     own.config.app_upload = app_upload;
     own.config.app_download = app_download;
+    own.config.app_socket = app_socket(app_bytecode.as_deref(), &own.config.data_actor);
     own.config.app_secrets = ibex_carrier && app_secrets(app_bytecode.as_deref());
     let (dedicated, mut session_archive) = own.select_session_archive(
         compiled.as_ref().map(|((plan, _), _, _)| plan),
@@ -332,6 +333,9 @@ fn build_at(
         own.config.uikit.arrangement = owner.arrangement || owner.route_bar;
         let header_controls = selection::headers::controls(&plan);
         let wordmark = images && (reloadable || header_controls.wordmark);
+        own.config.uikit.title_editor = enabled(exact_core_plan::title_editor);
+        flags.nav_chrome |= own.config.uikit.title_editor;
+        sources.swift(own.config.uikit.title_editor, "title/TitleEditor");
         flags.nav_chrome |= header_controls.wordmark
             || (own.config.uikit.bar_menus && plan.router.is_some())
             || owner.route_bar
@@ -483,6 +487,7 @@ fn build_at(
             hooks.field && origin.is_none(),
             reloadable || canvas_field_events,
             hooks.reads_input_rows()
+                || own.config.uikit.title_editor
                 || own.config.list_selection
                 || keys
                 || hooks.gesture_commits
@@ -577,8 +582,14 @@ fn build_at(
         let mut delivery_header = String::new();
         delivery_json =
             delivery::prepare(app_dir, &mut delivery_header, &mut sources, &own.packages)?;
-        delivery_json =
-            delivery::record_ios_needs(&bundle, delivery_json, &plan, app_dir, &manifest)?;
+        delivery_json = delivery::record_ios_needs(
+            &bundle,
+            delivery_json,
+            &plan,
+            app_dir,
+            &manifest,
+            own.config.app_secrets || origin.as_ref().is_some_and(|app| app.account_secrets),
+        )?;
         own.config.uikit.delivery_check = delivery_json.is_some();
         if let Some(archive) = &mut session_archive {
             archive.update_script = ibex_carrier && delivery_json.is_some();
@@ -734,6 +745,7 @@ fn build_at(
             app_http,
             app_upload,
             app_download,
+            app_socket: own.config.app_socket,
             account_view: account,
             account_windows: origin.as_ref().is_some_and(|o| o.account_windows),
             ..hooks
@@ -862,6 +874,7 @@ fn build_at(
                 &mut header,
                 &mut registry,
                 captured_inputs::LinkSelection {
+                    motion: hooks.motion,
                     native: own.native_inputs(native_hints, worker_engine),
                     reports,
                     development,
@@ -1196,6 +1209,15 @@ fn build_at(
         let haptic_commands = own.select_haptic_commands(&plan, &hooks);
         let prefix = haptics::action_prefix(origin.as_ref(), selected_inputs, worker_engine);
         if own.config.uikit.delivery_check {
+            if worker_engine || canvas {
+                header += "size_t exact_apple_check_update(const uint8_t *, size_t, const uint8_t *, size_t, uint8_t *, size_t);\n";
+                let kinds = if canvas {
+                    exact_core_link::kinds(&plan)?.join(" ")
+                } else {
+                    String::new()
+                };
+                registry += &format!("private let deliveryCanvasKinds = {kinds:?}\n");
+            }
             delivery::link_checks(prefix, &mut header, &mut registry);
         }
         hooks.select_foreground_blur(&plan, reloadable, &mut registry, &mut sources);

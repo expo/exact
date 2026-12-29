@@ -1,6 +1,8 @@
 import AppKit
 import Foundation
 
+@inline(__always) private func refreshSelectionColours<T>(_: T) {}
+
 @inline(__always) func refreshNavigationInsets<T: NSView>(_: T, route: UInt32? = nil) {}
 
 func macSchemeAppearance(_ scheme: UInt32) -> NSAppearance? {
@@ -114,7 +116,10 @@ final class SessionView: SessionViewBase {
         }
       }
       if isWindowKey && !oldValue { prepareMacShortcutEditor(self) }
-      if oldValue != isWindowKey { publishWindowPage(self) }
+      if oldValue != isWindowKey {
+        refreshSelectionColours(self)
+        publishWindowPage(self)
+      }
       defaultFocus.offer(self)
     }
   }
