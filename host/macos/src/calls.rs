@@ -284,6 +284,7 @@ void exact_mac_calls_close(void *);
         true => app_code::LINKED,
         false => app_code::NONE,
     });
+    swift.push_str("let macHasAppCode = hasAppCode\n");
     match archive.app_socket {
         true => header.push_str(exact_apple_tool::build::APP_SOCKET_HEADER),
         false => swift.push_str(exact_apple_tool::build::APP_SOCKET_STUB),

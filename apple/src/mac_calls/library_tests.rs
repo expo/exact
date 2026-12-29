@@ -5,7 +5,7 @@ use std::{
     cell::{Cell, RefCell},
     future::poll_fn,
     rc::Rc,
-    sync::{mpsc::channel, OnceLock},
+    sync::{mpsc::channel, Condvar, Mutex},
     task::{Poll, Waker},
     time::Duration,
 };
@@ -52,20 +52,45 @@ impl App for Probe {
                         other => Err(Error::code("E_STATUS", other.to_string())),
                     }
                 }
+                ("boom", []) => panic!("boom"),
+                ("spin", []) => {
+                    let _ = exact_app::thread(spin_wait).await;
+                    Ok(Value::Text("done".into()))
+                }
                 _ => Err(Error::code("E_ARGUMENTS", source)),
             }
         })
     }
 }
 
-unsafe extern "C" fn entry(_: *const abi::Platform) -> *const abi::Library {
-    static LIBRARY: OnceLock<abi::Library> = OnceLock::new();
-    LIBRARY.get_or_init(|| {
-        let source = |name: &str| Value::List(vec![Value::Number(1.), name.into(), "".into()]);
-        let mut exports = Vec::new();
-        Value::List(["count", "held", "release", "add"].map(source).into()).encode(&mut exports);
-        exact_app::library::<Probe>(exports.leak(), &[])
-    })
+exact_app::export!(Probe: count, held, release, add, boom, spin);
+
+static SPIN_GATE: (Mutex<[bool; 2]>, Condvar) = (Mutex::new([false; 2]), Condvar::new());
+
+fn spin_wait() {
+    {
+        let mut state = SPIN_GATE.0.lock().unwrap();
+        state[0] = true;
+        SPIN_GATE.1.notify_all();
+    }
+    let locked = SPIN_GATE.0.lock().unwrap();
+    let _ = SPIN_GATE
+        .1
+        .wait_timeout_while(locked, Duration::from_secs(10), |state| !state[1]);
+}
+
+fn spin_wait_started() {
+    let locked = SPIN_GATE.0.lock().unwrap();
+    let (state, _) = SPIN_GATE
+        .1
+        .wait_timeout_while(locked, Duration::from_secs(10), |state| !state[0])
+        .unwrap();
+    assert!(state[0], "library worker thread never started");
+}
+
+fn spin_release() {
+    SPIN_GATE.0.lock().unwrap()[1] = true;
+    SPIN_GATE.1.notify_all();
 }
 
 unsafe extern "C" fn notify(context: *mut c_void, _refused: bool) {
@@ -88,17 +113,26 @@ impl Window {
     }
 
     fn granted(source: &str, grants: &'static str) -> Self {
+        Self::start(source, grants, true)
+    }
+
+    fn start(source: &str, grants: &'static str, pass_plan: bool) -> Self {
         let plan = contract::compile(source).unwrap().encode();
         let measure = Box::new(crate::tests::Measured);
         let session = Session::boot::<true>(&plan, 1, 180., 200., 17., measure).unwrap();
         let (send, wakes) = channel::<()>();
         let context = Box::into_raw(Box::new(send)).cast();
         let none = std::ptr::null;
+        let (plan_ptr, plan_len) = if pass_plan {
+            (plan.as_ptr(), plan.len())
+        } else {
+            (none(), 0)
+        };
         // SAFETY: the callbacks and the libraries live as long as the test.
         let worker = unsafe {
             let worker = exact_mac_calls_start(
-                plan.as_ptr(),
-                plan.len(),
+                plan_ptr,
+                plan_len,
                 none(),
                 0,
                 std::ptr::null(),
@@ -106,7 +140,8 @@ impl Window {
                 notify,
                 release,
             );
-            let entries: &'static [_] = &[entry as abi::Entry];
+            assert!(!worker.is_null());
+            let entries: &'static [_] = &[exact_library_app as abi::Entry];
             let app = library::AppLibraries::linked(entries, grants);
             assert!(exact_app_libraries_install(worker, &app));
             worker
@@ -206,6 +241,27 @@ fn a_call_that_the_session_dropped_is_no_longer_waited_for() {
     window.until("held", &NUMBER(7.));
     // SAFETY: the test owns the worker.
     assert!(unsafe { exact_mac_calls_idle(window.worker) });
+}
+
+#[cfg(not(feature = "ibex-carrier"))]
+#[test]
+fn i_os_query_worker_starts_app_code_without_plan_or_javascript() {
+    let app =
+        "component App:\n  resource n = count(1) as shape number\n  view:\n    text n.toString()\n";
+    let mut window = Window::start(app, "", false);
+    window.until("n", &NUMBER(1.));
+}
+
+#[test]
+fn closing_a_session_while_a_library_works_neither_hangs_nor_crashes() {
+    let app = "component App:\n  resource work = spin() as shape string\n  view:\n    text work\n";
+    let mut window = Window::open(app);
+    window.pump();
+    spin_wait_started();
+    // SAFETY: the test owns the worker.
+    assert!(!unsafe { exact_mac_calls_idle(window.worker) });
+    drop(window);
+    spin_release();
 }
 
 #[cfg(exact_app_http)]
@@ -321,5 +377,76 @@ mod network {
         // SAFETY: the callbacks live as long as the process.
         assert!(unsafe { exact_http_sender_install(window.worker, answer, control) });
         window.until("code", &exact_plan::Value::str("E_NETWORK"));
+    }
+
+    /// Separate counters for the panic test so parallel tests do not contend on `SEEN`.
+    static PANIC_SEEN: (Mutex<[usize; 2]>, Condvar) = (Mutex::new([0; 2]), Condvar::new());
+
+    fn panic_see(event: usize) {
+        PANIC_SEEN.0.lock().unwrap()[event] += 1;
+        PANIC_SEEN.1.notify_all();
+    }
+
+    fn until_panic_seen(event: usize, count: usize) {
+        let seen = PANIC_SEEN.0.lock().unwrap();
+        let limit = Duration::from_secs(10);
+        let waited = PANIC_SEEN
+            .1
+            .wait_timeout_while(seen, limit, |seen| seen[event] < count);
+        assert_eq!(waited.unwrap().0[event], count);
+    }
+
+    unsafe extern "C" fn hold_for_panic(
+        _: *const u8,
+        _: usize,
+        _: *const u8,
+        _: usize,
+        out: *const c_void,
+        event: Event,
+    ) -> *mut c_void {
+        Box::into_raw(Box::new((out, event))).cast()
+    }
+
+    unsafe extern "C" fn control_for_panic(task: *mut c_void, resume: bool) {
+        if !resume {
+            let (out, event) = *Box::from_raw(task.cast::<(*const c_void, Event)>());
+            event(out, 3, 0, std::ptr::null(), 0);
+        }
+        panic_see(usize::from(!resume));
+    }
+
+    #[test]
+    fn a_panic_between_write_and_reply_gives_e_unknown_one_write_and_a_working_next_call() {
+        let app = r#"component App:
+  state crash = false
+  state after = false
+  resource added = add("http://127.0.0.1:9/notes") as shape string
+  resource crashed = boom() when crash as shape string
+  resource next = count(1) when after as shape number
+  derive code = match failure(added) { case some(f) => f.code, case none => "" }
+  action triggerCrash:
+    crash = true
+  action triggerNext:
+    after = true
+  view:
+    column:
+      button "Crash" press=triggerCrash testId="crash"
+      button "Next" press=triggerNext testId="next"
+      text `${code} ${next}`
+"#;
+        let mut window = Window::granted(app, "net.fetch http://127.0.0.1:9");
+        // SAFETY: the callbacks live as long as the process.
+        assert!(unsafe {
+            exact_http_sender_install(window.worker, hold_for_panic, control_for_panic)
+        });
+        window.pump();
+        until_panic_seen(0, 1);
+        crate::tests::pressed(&mut window.session, "crash");
+        window.until("code", &exact_plan::Value::str("E_UNKNOWN"));
+        until_panic_seen(1, 1);
+        assert_eq!(PANIC_SEEN.0.lock().unwrap()[0], 1);
+        crate::tests::pressed(&mut window.session, "next");
+        window.until("next", &NUMBER(1.));
+        assert_eq!(PANIC_SEEN.0.lock().unwrap()[0], 1);
     }
 }
