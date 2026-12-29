@@ -70,6 +70,45 @@ fn plain_subscription_storage() {
 }
 
 #[test]
+fn corresponding_descendants_share_only_equal_reads() {
+    let mut parts = Siblings::<usize>::default();
+    let mut reads = BTreeSet::new();
+    for (i, cell) in [7, 7, 8].into_iter().enumerate() {
+        let start = (i, 0, 0);
+        let end = (i + 1, 1, 0);
+        for (level, index) in [i, 0, 0].into_iter().enumerate() {
+            let path = format!("/{i}{}", "/0".repeat(level));
+            assert!(parts
+                .begin(index, &path, &mut reads, start, 100, false, |_| true)
+                .is_none());
+            // The first two rows use cache slot 5 at all three levels.
+            if level == 0 {
+                reads.insert(1);
+            } else if level == 1 {
+                reads.insert(6);
+            }
+        }
+        reads.extend([cell, 9]);
+        for index in [0, 0, i] {
+            parts.finish(index, &mut reads, end, false);
+        }
+    }
+    assert_eq!(reads, BTreeSet::from([1, 6, 7, 8, 9]));
+    assert!(Rc::ptr_eq(
+        parts.parts[0].reads.as_ref().unwrap(),
+        parts.parts[1].reads.as_ref().unwrap()
+    ));
+    let leaf = |i: usize| {
+        parts.parts[i].child_slice()[0].child_slice()[0]
+            .reads
+            .as_ref()
+            .unwrap()
+    };
+    assert!(Rc::ptr_eq(leaf(0), leaf(1)));
+    assert_eq!(**leaf(2), BTreeSet::from([8, 9]));
+}
+
+#[test]
 fn repeated_reads_share_across_siblings_but_not_after_a_cell_changes() {
     let mut parts = Siblings::<u32>::default();
     let mut reads = BTreeSet::new();

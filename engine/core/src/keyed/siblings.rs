@@ -166,6 +166,9 @@ pub struct Siblings<V> {
 }
 
 struct Frame<V> {
+    // The corresponding children in a nearby row suggest read sets to share.
+    // A match never supplies a value or decides whether a site renders.
+    peers: Option<Rc<[Part<V>]>>,
     parents: Vec<Part<V>>,
     earlier: BTreeSet<usize>,
     prior_reuse: usize,
@@ -497,7 +500,12 @@ impl<V: Clone + Default> Siblings<V> {
         }
         let mut children = self.spare.pop().unwrap_or_default();
         children.extend_from_slice(part.child_slice());
+        let peers = self
+            .peer(index)
+            .and_then(|p| p.children.clone())
+            .or_else(|| self.previous(index).and_then(|p| p.children.clone()));
         self.stack.push(Frame {
+            peers,
             parents: core::mem::replace(&mut self.parts, children),
             earlier: core::mem::take(reads),
             prior_reuse: self.reused,
@@ -506,6 +514,14 @@ impl<V: Clone + Default> Siblings<V> {
             volatile: false,
         });
         None
+    }
+
+    fn previous(&self, index: usize) -> Option<&Part<V>> {
+        index.checked_sub(1).map(|i| &self.parts[i])
+    }
+
+    fn peer(&self, index: usize) -> Option<&Part<V>> {
+        self.stack.last()?.peers.as_ref()?.get(index)
     }
 
     pub fn finish(
@@ -524,15 +540,20 @@ impl<V: Clone + Default> Siblings<V> {
                 self.recent.resize(64, None);
             }
             // The first cell and size select a slot. Only equality permits reuse.
-            let entry = &mut self.recent[(first ^ reads.len()) % 64];
-            if entry.as_deref() != Some(&*reads) {
-                let prior = self.parts[index].reads.as_ref();
-                *entry = Some(match prior {
-                    Some(prior) if prior.as_ref() == reads => prior.clone(),
-                    _ => Rc::new(core::mem::take(reads)),
-                });
+            let slot = (first ^ reads.len()) % 64;
+            if self.recent[slot].as_deref() != Some(&*reads) {
+                let shared = self.parts[index]
+                    .reads
+                    .as_ref()
+                    .into_iter()
+                    .chain(self.previous(index).and_then(|p| p.reads.as_ref()))
+                    .chain(self.peer(index).and_then(|p| p.reads.as_ref()))
+                    .find(|r| r.as_ref() == reads)
+                    .cloned()
+                    .unwrap_or_else(|| Rc::new(core::mem::take(reads)));
+                self.recent[slot] = Some(shared);
             }
-            entry.as_ref().unwrap().clone()
+            self.recent[slot].as_ref().unwrap().clone()
         });
         let part = &mut self.parts[index];
         part.first_else = first_else;
@@ -543,10 +564,12 @@ impl<V: Clone + Default> Siblings<V> {
         }
         part.leaves = None;
         part.reads = shared;
-        // On a hit, the collected reads already cover an empty caller.
-        if reads.is_empty() || !frame.earlier.is_empty() {
+        // On a match we still own both sets. Add the smaller one to the larger one.
+        if reads.len() <= frame.earlier.len() {
             *reads = frame.earlier;
             part.merge_reads(reads);
+        } else {
+            reads.extend(frame.earlier);
         }
         part.flat = frame.flat;
         part.rows = if part.flat {
