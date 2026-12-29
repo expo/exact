@@ -66,7 +66,7 @@ pub fn record_field(value: &Value, index: u16, pc: usize) -> Result<Value, Trap>
     fields
         .get(index as usize)
         .cloned()
-        .ok_or(Trap::BadField { pc, index })
+        .ok_or_else(|| Trap::BadField { pc, index })
 }
 pub fn concat(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
     let b = f.pop(s.pc)?;
