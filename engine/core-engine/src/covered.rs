@@ -522,14 +522,18 @@ impl<'a, const SELECT: u32> PendingInput<'a, SELECT> {
             PendingItem::Created(row) => self.row(row, true),
             PendingItem::Updated(row) => self.row(row, false),
             PendingItem::Parent(id) => {
-                self.independent(id)?;
+                self.independent(id, None)?;
+                #[cfg(all(exact_native, exact_invokers))]
+                if self.last.dialogs.repeated_ids() {
+                    return None;
+                }
                 let dup = self
                     .dup_keys
                     .get_or_init(|| self.last.keyed.by_key.values().any(|nodes| nodes.len() > 1));
                 (!*dup).then_some(())
             }
             PendingItem::Removed(id) => {
-                let node = self.independent(id)?;
+                let node = self.independent(id, None)?;
                 #[cfg(exact_native)]
                 if let Some(nav) = crate::native::with_bar::<SELECT, _>(self.last.nav.as_ref()) {
                     let name = nav.nodes.get(&node)?.props.name.as_deref();
@@ -548,7 +552,7 @@ impl<'a, const SELECT: u32> PendingInput<'a, SELECT> {
         }
     }
 
-    fn independent(&self, id: SlotId) -> Option<u32> {
+    fn independent(&self, id: SlotId, _update: Option<&TextNode>) -> Option<u32> {
         let node = self.view.numbers.held(id)?;
         if self.scene.item(node)?.node.kind == Kind::Head as u32 {
             return None;
@@ -561,7 +565,7 @@ impl<'a, const SELECT: u32> PendingInput<'a, SELECT> {
                 self.bars.get_or_init(reads).touch(node)
             })
             || (self.view.sites.dialogs
-                && (self.last.dialogs.has_dialog_binding(node)
+                && (self.last.dialogs.touches_dialog_binding(node, _update)
                     || self.last.dialogs.in_dialog(self.scene, node)))
         {
             return None;
@@ -577,7 +581,7 @@ impl<'a, const SELECT: u32> PendingInput<'a, SELECT> {
             return None;
         }
         #[cfg(exact_native)]
-        if sites.dialogs && row_touches_dialogs(p) {
+        if sites.dialogs && (row_touches_dialogs(p) || created && p.string(Sp::Id).is_some()) {
             return None;
         }
         let carried = SELECT & exact_core_plan::CARRIED != 0;
@@ -598,7 +602,7 @@ impl<'a, const SELECT: u32> PendingInput<'a, SELECT> {
             }
             return (!inert && parent.is_some()).then_some(());
         }
-        let node = self.independent(row.id)?;
+        let node = self.independent(row.id, Some(row))?;
         let published = &self.scene.item(node)?.node;
         let hidden = site.hidden;
         let disabled = carried
@@ -655,6 +659,5 @@ fn row_touches_dialogs(p: &exact_core::scene_delta::Properties) -> bool {
     p.string(Sp::SemanticTag).is_some_and(|s| s == "dialog")
         || p.string(Sp::RoleTokens)
             .is_some_and(|s| s.with_str(exact_core_plan::native_tables::is_alertdialog_role))
-        || p.string(Sp::Id).is_some()
         || crate::native::has_dialog_prop(p)
 }
