@@ -965,10 +965,15 @@ pub(super) fn lower_ops(
                         .is_some()
                         .then(|| alternatives::call(plan, id, &stack))
                         .flatten();
+                    let list = stack.iter().nth_back(1);
+                    let among = list
+                        .filter(|_| function == Stdlib::At)
+                        .and_then(|list| list.value.clone());
                     let short_encode = id == Stdlib::EncodeRouteSegment as u32
                         && stack.last().is_some_and(|a| a.number_text || a.bool_text);
                     let mut printed = Entry {
                         forwards,
+                        among,
                         ..call(
                             plan,
                             stack.arguments(function.arity()),
