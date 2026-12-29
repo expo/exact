@@ -126,6 +126,7 @@ impl PlanCheck for Build {
         }
         let plan = exact_plan::Plan::decode(bytes)
             .map_err(|e| format!("Cannot read hello.plan ({e:?}). Rebuild the candidate."))?;
+        let kinds = self.record.missing_kinds(&plan)?;
         let mut missing = 0;
         let mut offsets = Vec::new();
         self.record.each_missing(&plan, |offset| {
@@ -166,7 +167,6 @@ impl PlanCheck for Build {
                 "style.value-unlinked: {count} {noun} in hello.plan ({names})"
             ));
         }
-        let kinds = self.record.missing_kinds(&plan)?;
         if !kinds.is_empty() {
             self.missing_kinds.set(kinds.len());
             let names = kinds[..kinds.len().min(4)].join(", ");
@@ -188,6 +188,11 @@ impl PlanCheck for Build {
 }
 
 pub(super) fn unchecked(mut out: Outcome) -> Outcome {
-    out.result = json!({"ios_expressions":{"status":"not checked"},"ios_styles":{"status":"not checked"},"plan_decoding":"pending"});
+    out.result = json!({
+        "ios_expressions": {"status": "not checked"},
+        "ios_styles": {"status": "not checked"},
+        "ios_kinds": {"status": "not checked"},
+        "plan_decoding": "pending"
+    });
     out
 }
