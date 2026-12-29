@@ -2147,7 +2147,8 @@ component App:
 ```
 
 In a standalone iOS app, use a `template` to share a report without
-displaying it. Put it beside the button, outside any scroller.
+displaying it. Put the report component inside the template and style
+the component itself.
 
 ```contract
 component Results:
@@ -2168,11 +2169,19 @@ component Report(count: number):
 ```
 
 The report follows the current data and takes its height from its children.
-Its root stays out of the window and the accessibility tree. Give the template
-a literal ID and width in points (1 to 8192). Set `scale` to 1 (the default),
-2 or 3 pixels per point. Here the picture is 720 pixels wide. A share fails
-if the image exceeds 16,384 pixels on either side or 16,777,216 pixels in
-total. Other hosts refuse `template`. On macOS and Android, share a visible
+It stays out of the window and the accessibility tree and takes no space
+in a scroller. You can share it even when a parent is hidden.
+
+Give the template a literal ID and width in points (1 to 8192).
+Set `scale` to 1 (the default),
+2 or 3 pixels per point. Here the picture is 720 pixels wide. You can also
+use `preview="#report"` to show the report while sharing a text or link.
+The share fails if the report is empty, an image is still loading, or the
+picture exceeds 16,384 pixels on either side or 16,777,216 pixels in total.
+
+Build from source without a collection, Canvas or world. Installed host
+packs and other platforms refuse `template`. In a shared view, guard it
+with `if page.platform == "ios":`. On macOS and Android, share a visible
 element instead.
 
 With `mutation outcome as shape string`, use `send outcome = share(url=link)` to

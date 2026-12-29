@@ -18,3 +18,53 @@ func templateScale(_ snapshot: Snapshot, _ id: UInt32) -> CGFloat? {
   }
   return true
 }
+
+@MainActor func templateRenderer(
+  _ host: SessionView, _ id: UInt32, _ scale: CGFloat, ready: (UIView) -> Bool
+) -> (() -> UIImage)? {
+  func loaded(_ view: UIView) -> Bool {
+    ready(view) && view.subviews.allSatisfy(loaded)
+  }
+  guard let view = host.views[id], view.superview == nil, !view.bounds.isEmpty else { return nil }
+  let width = ceil(view.bounds.width * scale)
+  let height = ceil(view.bounds.height * scale)
+  guard width <= 16384, height <= 16384, width * height <= 16_777_216, loaded(view)
+  else { return nil }
+  return {
+    let traits = UITraitCollection(traitsFrom: [
+      host.traitCollection, UITraitCollection(displayScale: scale),
+    ])
+    if #available(iOS 17, *) {
+      view.traitOverrides.userInterfaceStyle = traits.userInterfaceStyle
+      view.traitOverrides.preferredContentSizeCategory = traits.preferredContentSizeCategory
+      view.traitOverrides.displayScale = scale
+      view.updateTraitsIfNeeded()
+    } else {
+      view.overrideUserInterfaceStyle = traits.userInterfaceStyle
+    }
+    let format = UIGraphicsImageRendererFormat.preferred()
+    format.scale = scale
+    return UIGraphicsImageRenderer(bounds: view.bounds, format: format).image { output in
+      traits.performAsCurrent {
+        view.layoutIfNeeded()
+        var order: [(CALayer, [CALayer])] = []
+        prepareLayers(view.layer, scale, &order)
+        view.layer.render(in: output.cgContext)
+        for (layer, children) in order { layer.sublayers = children }
+      }
+    }
+  }
+}
+
+/// CALayer.render draws in array order even when siblings have different z positions.
+@MainActor private func prepareLayers(
+  _ layer: CALayer, _ scale: CGFloat, _ order: inout [(CALayer, [CALayer])]
+) {
+  if let view = layer.delegate as? UIView { view.contentScaleFactor = scale }
+  guard let children = layer.sublayers else { return }
+  if children.contains(where: { $0.zPosition != 0 }) {
+    order.append((layer, children))
+    layer.sublayers = children.sorted { $0.zPosition < $1.zPosition }
+  }
+  for child in children { prepareLayers(child, scale, &order) }
+}

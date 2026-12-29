@@ -947,6 +947,33 @@ fn page_scroll_requires_a_session_that_delivers_reveals() {
 }
 
 #[test]
+fn share_templates_require_a_standalone_app() {
+    let app = tempfile::tempdir().unwrap();
+    let club = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/simulator/share/club");
+    let source = std::fs::read_to_string(club.join("app.contract")).unwrap()
+        .replace("  view:", "  action shareReport:\n    share(files=[\"#report\"])\n  view:")
+        .replace("    main:", "    main:\n      template id=\"report\" width=360:\n        text \"Today\"\n      button \"Share\" press=shareReport");
+    std::fs::copy(club.join("app.json"), app.path().join("app.json")).unwrap();
+    let file = app.path().join("app.contract");
+    std::fs::write(&file, source).unwrap();
+    let contract::PortCompiled::Collection(compiled) =
+        contract::compile_path_ported(&file).unwrap()
+    else {
+        panic!()
+    };
+    let plan = compiled.plan.plan();
+    let errors = crate::admit::check_ios_product(plan, &club, true, true, true, false)
+        .err()
+        .unwrap_or_default();
+    assert!(
+        errors
+            .iter()
+            .any(|e| e.message.contains("template") && e.message.contains("column")),
+        "{errors:?}"
+    );
+}
+
+#[test]
 fn only_a_share_template_links_detached_views() {
     use exact_core_plan::{native_tables, presentation};
     for (tag, scale) in [
@@ -981,6 +1008,16 @@ fn only_a_share_template_links_detached_views() {
             sources.iter().any(|p| p.ends_with("share/Template.swift")),
             scale != 0
         );
+        if scale != 0 {
+            for (canvas, origin) in [(true, false), (false, true)] {
+                let refusal = command_refusal(&plan, canvas, origin);
+                assert!(
+                    refusal
+                        .is_some_and(|(_, msg)| msg.contains("template") && msg.contains("column")),
+                    "{refusal:?}"
+                );
+            }
+        }
         assert_eq!(crate::selection::native_hints(&plan), scale != 0);
         let mask = native_tables::selection_for_native(&plan, true);
         assert_eq!(mask & native_tables::PRESENTATION != 0, scale != 0);

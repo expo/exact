@@ -562,7 +562,7 @@ fn check_window_placement(
     }
 }
 
-fn check_node_features(
+fn check_templates(
     plan: &Plan,
     target: &str,
     map: Option<&SourceMap>,
@@ -583,6 +583,14 @@ fn check_node_features(
             errors.push(error);
         }
     }
+}
+
+fn check_node_features(
+    plan: &Plan,
+    target: &str,
+    map: Option<&SourceMap>,
+    errors: &mut Vec<CompileError>,
+) {
     if !matches!(target, "ios" | "macos") && exact_core_plan::native_tables::popover_range(plan) {
         let site = map.and_then(|map| {
             let actions = (0..plan.actions.len() as u32).map(ActionsId);
@@ -654,6 +662,7 @@ pub(crate) fn check_saved_host_support(
     errors.extend(route_result_refusal(plan, target, None));
     check_window_placement(plan, target, None, &mut errors);
     check_sidebar(plan, target, None, &mut errors);
+    check_templates(plan, target, None, &mut errors);
     check_node_features(plan, target, None, &mut errors);
     if exact_core_plan::lists::uses_section_reorder(plan) {
         errors.extend(section_reorder_error(target, Span::default()));

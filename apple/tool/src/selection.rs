@@ -357,16 +357,10 @@ pub fn native_hints(plan: &Plan) -> bool {
     uikit_native_hints(plan, true)
 }
 
-pub(crate) fn share_templates(plan: &Plan) -> bool {
-    plan.nodes
-        .iter()
-        .any(|n| exact_core_plan::presentation::template_scale(plan, &n).is_some())
-}
-
 /// The local origin archive reports scroll offsets without the native list placement table.
 pub(crate) fn uikit_native_hints(plan: &Plan, list_placement: bool) -> bool {
     shared_hints(plan, list_placement)
-        || share_templates(plan)
+        || exact_apple_stamp::classify::unlinked_template(plan).is_some()
         || fields::number_field(plan)
         || exact_apple_stamp::classify::url_results(plan)
         || accessibility_focus(plan)

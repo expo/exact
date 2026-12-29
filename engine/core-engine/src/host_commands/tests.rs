@@ -824,3 +824,36 @@ component Report(count: number):
     assert_eq!(scene.item(last).unwrap().node.y, 1000.);
     assert!(scene.inert(last));
 }
+
+#[test]
+fn share_template_has_its_own_layout_inside_a_hidden_box_or_scroll() {
+    use crate::failure_tests::{Host, Op};
+    for parent in [
+        r#"column opacity=0"#,
+        r#"column display="none""#,
+        "scroll height=100",
+    ] {
+        let source = format!(
+            r#"component App:
+  view:
+    column width=240:
+      {parent} testId="parent":
+        template id="report" width=360:
+          view height=1030 testId="row"
+      button "Share"
+"#
+        );
+        let plan = contract::compile(&source).unwrap();
+        let mut host = Host::new(&plan);
+        host.apply(&Op::Open("/"));
+        host.apply(&Op::Present);
+        let row = host.node("row");
+        let outer = host.node("parent");
+        let report = host.scene.parent(row).unwrap();
+        let bounds = &host.scene.item(report).unwrap().node;
+        assert_eq!((bounds.width, bounds.height), (360., 1030.), "{parent}");
+        if let Some((extent, _)) = host.scene.row::<exact_scene::ScrollExtent>(outer) {
+            assert!(extent.height <= 100. && extent.width <= 240., "{extent:?}");
+        }
+    }
+}

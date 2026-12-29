@@ -320,3 +320,43 @@ fn share_template_is_a_sized_ios_picture() {
         assert_eq!(error.id, "lower-attr-value", "{error}");
     }
 }
+
+#[test]
+fn only_a_reachable_template_needs_ios() {
+    let path = Path::new("app.contract");
+    let source = r##"type Page = { platform: string }
+component App:
+  resource page = exactPage() as shape Page
+  action send:
+    if page.platform == "ios":
+      share(text="Today", preview="#report")
+  view:
+    column:
+      if page.platform == "ios":
+        template id="report" width=360:
+          text "Today"
+      button "Share" press=send
+"##;
+    let mut session = contract::CompileSession::new();
+    session.set_contract_overlay(path, source);
+    for host in ["macos", "web", "ios"] {
+        session
+            .check_target(path, Some(host), &mut Default::default())
+            .unwrap();
+    }
+
+    let unused = r#"component App:
+  view:
+    Report(on=false)
+component Report(on: bool):
+  view:
+    column:
+      if on:
+        template id="report" width=360:
+          text "Today"
+      text "Visible"
+"#;
+    let (plan, map) = contract::compile_path_source_mapped(path, unused).unwrap();
+    assert!(map.unpruned().is_some());
+    contract::check_plan_target(&plan, "macos", Some(&map), path).unwrap();
+}

@@ -37,6 +37,10 @@ pub(super) fn select(
 ) -> Result<Commands, Refusal> {
     let limited = canvas || origin;
     let captured = reloadable && !limited;
+    let template = exact_apple_stamp::classify::unlinked_template(plan);
+    if let Some(refusal) = template.filter(|_| limited) {
+        return Err(refusal);
+    }
     let [mut select_text, mut replace_text, mut format, mut range] = [captured; 4];
     let mut directed = false;
     let mut query = false;
@@ -173,7 +177,7 @@ pub(super) fn select(
         copy_image: captured || exact_core_plan::copy_image_required(plan),
         share_results: captured || exact_core_plan::share_results_required(plan),
         share_html: captured || share_html_required(plan),
-        templates: captured || crate::selection::share_templates(plan),
+        templates: captured || template.is_some(),
         share_preview: captured || exact_core_plan::share_preview_required(plan),
         reveal_results: captured || reveal_results,
         restart: captured || restart,

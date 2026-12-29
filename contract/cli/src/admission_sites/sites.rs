@@ -68,6 +68,7 @@ impl SourceMap {
         if selected {
             check_window_placement(plan, target, Some(self), &mut errors);
             check_sidebar(plan, target, Some(self), &mut errors);
+            check_templates(plan, target, Some(self), &mut errors);
         }
         check_node_features(full, target, Some(map), &mut errors);
         let refusal = |id, span, message| {

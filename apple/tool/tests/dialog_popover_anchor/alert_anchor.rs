@@ -36,7 +36,7 @@ fn dialog_alert_skips_popover_and_action_sheet_uses_safe_anchor_with_w1_seed() {
         "Dialogs.swift must never anchor popovers to full host.bounds"
     );
 
-    let seeds: [(&str, String, &str); 9] = [
+    let seeds = [
         (
             "sheet",
             dialogs_src.replacen(
@@ -103,7 +103,9 @@ fn dialog_alert_skips_popover_and_action_sheet_uses_safe_anchor_with_w1_seed() {
             "partially clipped invoker must anchor to its visible rect",
         ),
     ];
-    let mut seed_targets = Vec::with_capacity(seeds.len());
+    let mut seed_targets = Vec::new();
+    let share = repo_root().join("apple/swift/Share.swift");
+    let template = repo_root().join("apple/share/Template.swift");
     for (name, src, expected) in &seeds {
         assert_ne!(
             src, &dialogs_src,
@@ -112,15 +114,64 @@ fn dialog_alert_skips_popover_and_action_sheet_uses_safe_anchor_with_w1_seed() {
         let src_path = tmp.path().join(format!("Dialogs-{name}-seed.swift"));
         let bin_path = tmp.path().join(format!("dialog_anchor_{name}_seed"));
         fs::write(&src_path, src).unwrap();
-        seed_targets.push((*name, src_path, bin_path, *expected));
+        seed_targets.push((
+            *name,
+            [src_path, share.clone(), template.clone()],
+            bin_path,
+            *expected,
+        ));
+    }
+    for (name, from, to, expected) in [
+        ("empty", ", !view.bounds.isEmpty", "", "refuse empty width"),
+        (
+            "axis",
+            "width <= 16384, height <= 16384, ",
+            "",
+            "refuse pixel width",
+        ),
+        (
+            "area",
+            "width * height <= 16_777_216, ",
+            "",
+            "refuse pixel area",
+        ),
+        (
+            "preview",
+            "let picture = shown?.render()",
+            "let picture = shown?.anchor.view === host ? nil : shown?.render()",
+            "the report previews the text",
+        ),
+    ] {
+        let mut files = [dialogs_path.clone(), share.clone(), template.clone()];
+        let file = if name == "preview" {
+            &mut files[1]
+        } else {
+            &mut files[2]
+        };
+        let source = fs::read_to_string(&file).unwrap();
+        assert!(source.contains(from), "missed {name} guard");
+        *file = tmp.path().join(format!("Share-{name}.swift"));
+        fs::write(file, source.replacen(from, to, 1)).unwrap();
+        seed_targets.push((name, files, tmp.path().join(name), expected));
     }
 
     let update_path = repo_root().join("apple/swift/AlertUpdate.swift");
-    let compile = |dialogs: &Path, bin: &Path| {
-        compile_swift(&[&anim_path, dialogs, &update_path, &harness_path], bin)
+    let compile = |[dialogs, share, template]: &[PathBuf; 3], bin: &Path| {
+        compile_swift(
+            &[
+                &anim_path,
+                dialogs,
+                share,
+                template,
+                &update_path,
+                &harness_path,
+            ],
+            bin,
+        )
     };
+    let control = [dialogs_path, share, template];
     std::thread::scope(|scope| {
-        let ctrl = scope.spawn(|| compile(&dialogs_path, &bin));
+        let ctrl = scope.spawn(|| compile(&control, &bin));
         let built: Vec<_> = seed_targets
             .iter()
             .map(|(_, src_path, bin_path, _)| scope.spawn(|| compile(src_path, bin_path)))

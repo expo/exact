@@ -766,12 +766,7 @@ pub(crate) fn resolve_with(plan: &Plan, parse: Option<StyleLink>) -> Policies {
 
 /// The literal raster resolution of an offscreen report (LLP 1069.003).
 pub fn template_scale(plan: &Plan, node: &NodesRow) -> Option<u32> {
-    match crate::literal_text(plan, node, PropId::SemanticTag)? {
-        "template" => Some(1),
-        "template@2x" => Some(2),
-        "template@3x" => Some(3),
-        _ => None,
-    }
+    crate::sites::report_scale(crate::literal_text(plan, node, PropId::SemanticTag)?)
 }
 
 pub fn resolve_for(plan: &Plan, parse: Option<StyleLink>, host: AdmissionHost) -> Policies {

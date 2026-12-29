@@ -3,6 +3,16 @@ import UIKit
 extension SessionView {
   #if !APPEARANCE
     func paintChildren(_ id: UInt32, in snapshot: Snapshot) -> [UInt32] { snapshot.children(id) }
+    private func finishMount(_: UInt32, ordering: Bool, framing: Bool) {}
+  #else
+    private func finishMount(_ id: UInt32, ordering: Bool, framing: Bool) {
+      // Updates may precede their parent. At mount all view boundaries
+      // are known, including a wrapper that just changed tier or rank.
+      if ordering, let snapshot { applyPaintOrder(id, snapshot) }
+      mountBoxShadowHook(self, id)
+      if framing { mountLeafClip(self, id) }
+      if framing { syncTransformHook(self, id) }
+    }
   #endif
   func remove(_ id: UInt32) {
     retireAccess(id)
@@ -349,7 +359,10 @@ extension SessionView {
     _ id: UInt32, ordering: Bool, tail: Bool, framing: Bool,
     lastView: inout [ObjectIdentifier: UIView], lastLayer: inout [ObjectIdentifier: CALayer]
   ) -> UIView? {
-    if detachTemplate(self, id) { return nil }
+    if detachTemplate(self, id) {
+      finishMount(id, ordering: true, framing: framing)
+      return nil
+    }
     let wasJoining = joinsLayout
     defer { joinsLayout = wasJoining }
     guard !skipSidebarMount(self, id), var (target, frame) = placement(id) else { return nil }
@@ -473,13 +486,8 @@ extension SessionView {
           previous: &lastLayer[key], moved: &moved)
         frameLayer(layer, frame)
       }
-      // Updates may precede their parent. At mount all view boundaries
-      // are known, including a wrapper that just changed tier or rank.
-      if ordering || tail || moved, let snapshot { applyPaintOrder(id, snapshot) }
-      mountBoxShadowHook(self, id)
-      if framing { mountLeafClip(self, id) }
-      if framing { syncTransformHook(self, id) }
     #endif
+    finishMount(id, ordering: ordering || tail || moved, framing: framing)
     return target
   }
 
