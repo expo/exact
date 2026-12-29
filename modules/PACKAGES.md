@@ -55,8 +55,8 @@ a host that cannot link these providers.
 - Standalone iOS, macOS and Android apps without collections, and web apps, can scan
   codes with the camera through
   [`@exact/barcode-scanner`](#exactbarcode-scanner).
-- Standalone iOS and macOS apps without collections can read labels in still
-  pictures with [`@exact/vision`](#exactvision).
+- Standalone iOS and macOS apps without collections can read labels and find
+  faces in still pictures with [`@exact/vision`](#exactvision).
 - Standalone iOS and Android apps without collections, and web apps, can read
   the [level of a playing sound](#show-the-level-of-a-playing-sound).
   On iOS, the player requires an app without Canvas drawers, `surfaces`
@@ -110,7 +110,7 @@ Check each package's entry for browser requirements.
 | [`@exact/app-icon`](#exactapp-icon) | Let a person choose the app's icon on standalone iOS or Android | `appIcon()` reports `available = false`. `setAppIcon` fails. |
 | [`@exact/auth-session`](#exactauth-session) | Sign in through the system browser | `openAuthSession` |
 | [`@exact/background`](#exactbackground) | Recurring and one-shot background sync on iOS | Refused |
-| [`@exact/vision`](#exactvision) | Read barcodes and text in a picture | Refused |
+| [`@exact/vision`](#exactvision) | Read barcodes and text and find faces in a picture | Refused |
 | [`@exact/barcode-scanner`](#exactbarcode-scanner) | Show the camera and report barcodes and QR codes | `barcode-scanner`, `getSupportedFormats` |
 | [`@exact/bluetooth`](#exactbluetooth) | Find nearby Bluetooth LE devices and exchange packets | Refused |
 | [`@exact/calls`](#exactcalls) | Ring a stopped iPhone app for an incoming call | Refused |
@@ -180,7 +180,7 @@ export async function whereAmI(): Promise<{ text: string }> {
 | Web | Those in the table above, except the ones that need a press, plus `writePng` |
 | iOS | `canAuthenticate`, `getClientCapabilities`, `getInfo`, `getNetwork`, `getCurrentPosition`, `geolocationPermission`, `isSupported`, `stopAudioRecording`, `stopVideoRecording`, `setVideoRecordingMuted`, `scheduleLocal`, `cancelLocal`, `notificationSettings`, `setAppBadge`, `clearAppBadge`, `subscribePush`, `unsubscribePush`, `translate`, `translationStatus`, `hasProbableWebURL`, `writeHtml`, `writeImage`, `writePng` and `writeUrl` |
 | Android | `canAuthenticate`, `getClientCapabilities`, `getInfo`, `getNetwork`, `getCurrentPosition`, `geolocationPermission`, `isSupported`, `startAudioRecording`, `stopAudioRecording`, `stopVideoRecording`, `scheduleLocal`, `cancelLocal`, `notificationSettings`, `subscribePush`, `unsubscribePush`, `writeHtml`, `writeImage` and `writePng` |
-| macOS | `canAuthenticate`, `getClientCapabilities`, `getInfo`, `getNetwork`, `isSupported`, `stopAudioRecording`, `scheduleLocal`, `cancelLocal`, `notificationSettings`, `setAppBadge`, `clearAppBadge`, `translate`, `translationStatus`, `hasProbableWebURL`, `writeHtml`, `writeImage` and `writeUrl` |
+| macOS | `canAuthenticate`, `getClientCapabilities`, `getInfo`, `getNetwork`, `isSupported`, `stopAudioRecording`, `stopVideoRecording`, `setVideoRecordingMuted`, `scheduleLocal`, `cancelLocal`, `notificationSettings`, `setAppBadge`, `clearAppBadge`, `translate`, `translationStatus`, `hasProbableWebURL`, `writeHtml`, `writeImage` and `writeUrl` |
 
 An operation that needs a press runs only from a Contract action. Importing
 one, such as `authenticate`, `openBrowser`, `readText` or `pickMedia`, reports
@@ -509,6 +509,7 @@ requires a new binary.
 | Operation | Options | Result |
 |---|---|---|
 | `detectBarcodes` | `image: string`, optional `formats: string[]` | `DetectedBarcodes` |
+| `detectFaces` | `image: string`, optional `maxDetectedFaces: int` | `DetectedFaces` |
 | `detectText` | `image: string` | `DetectedText` |
 
 ```contract
@@ -528,10 +529,10 @@ component App:
 ```
 
 Each call returns `width` and `height` after turning the picture upright and
-reducing its longer side to at most 4096 pixels. Each item in `barcodes` or
-`lines` has `rawValue` and a `boundingBox` with `x`, `y`, `width` and `height`
-in those pixels, measured from the top left. No matches means an empty list.
-Check recognized text before saving it.
+reducing its longer side to at most 4096 pixels. Each item in `barcodes`,
+`faces` or `lines` has a `boundingBox` with `x`, `y`, `width` and `height`
+in those pixels, measured from the top left. Barcodes and lines also have
+`rawValue`. No matches means an empty list. Check recognized text before saving it.
 
 A barcode also has a `format`. Omit `formats` or pass an empty list to read all
 formats. To narrow the search, choose from `aztec`, `codabar`, `code_39`,
@@ -541,6 +542,89 @@ Vision reads UPC-A as EAN-13 with a leading zero. An unknown format gives `NotSu
 A missing or expired picture gives `NotFoundError`. A file over 50 MiB or
 one that cannot be decoded gives `InvalidStateError`. A path outside the
 granted folders gives `NotAllowedError`.
+
+#### Accept only a photo of a whole face
+
+`detectFaces` lists the largest face first. `maxDetectedFaces` limits the list
+and must be at least 1. Finding a face does not mean that the photo shows all
+of it, or that the person looks at the camera. Check these fields:
+
+| Field of a face | Meaning |
+|---|---|
+| `boundingBox` | The face, about from the forehead to the chin. If the edge of the photo cuts the face off, the box reaches past that edge: `x` or `y` is negative, or the far side lies beyond `width` or `height`. |
+| `pose` | Angles in degrees. `yaw` is positive when the person turns to their left, `pitch` when they look up, and `roll` when they lean their head to their left. |
+| `landmarks` | Outlines of the features found, each with a `type` (`eye`, `mouth` or `nose`) and its points in `locations`. Vision also guesses the features it cannot see, so two eyes and a mouth do not prove a whole face. |
+| `faceCaptureQuality` | From 0 to 1, or `none`. Use it to compare photos of the same person. |
+
+The names follow the
+[Shape Detection API](https://wicg.github.io/shape-detection-api/#face-detection-api).
+The iOS simulator gives boxes and angles, but no landmarks or quality. Check
+those on a device or a Mac.
+
+This app for iOS and macOS refuses a photo without a face, with half a face at
+the edge, or with the head turned, raised or leaning by more than 25 degrees.
+It shows an accepted photo cropped to the face. Add `@exact/photos` and
+`@exact/vision` to `packages`. It needs no grant.
+
+```contract
+use pickMedia, PhotoAsset from "@exact/photos"
+use detectFaces, DetectedFace, DetectedFaces, VisionBox from "@exact/vision"
+
+fn whole(box: VisionBox, width: number, height: number) -> bool = box.x >= 0 && box.y >= 0 && box.x + box.width <= width && box.y + box.height <= height
+fn level(angle: number) -> bool = angle >= -25 && angle <= 25
+fn frontal(face: DetectedFace) -> bool = level(face.pose.yaw) && level(face.pose.pitch) && level(face.pose.roll)
+
+component App:
+  state photo = ""
+  mutation picked as shape PhotoAsset[] then look
+  mutation found as shape DetectedFaces
+
+  action choose:
+    send picked = pickMedia()
+  action look:
+    match picked:
+      some(photos):
+        match photos.at(0):
+          some(first):
+            photo = first.id
+            send found = detectFaces(image=first.id, maxDetectedFaces=1)
+          none:
+            photo = ""
+      none:
+        photo = ""
+
+  view:
+    column gap=12 padding=20:
+      button "Choose a photo" press=choose
+      if pending(found):
+        text "Looking for a face…"
+      elif failed(found):
+        text "Could not read this photo."
+      else:
+        match found:
+          some(page):
+            match page.faces.at(0):
+              some(face):
+                if !whole(face.boundingBox, page.width, page.height):
+                  text "Show the whole face."
+                elif !frontal(face):
+                  text "Look straight at the camera."
+                else:
+                  Portrait(src=photo, box=face.boundingBox, width=page.width)
+              none:
+                text "No face found."
+          none:
+            text "The photo must show a whole face."
+
+component Portrait(src: string, box: VisionBox, width: number):
+  derive side = 1.5 * max(box.width, box.height)
+  derive scale = 240 / side
+  view:
+    box position="relative" width=240 height=240 overflow="hidden" border-radius=120:
+      image src alt="Visitor" position="absolute" width=(width * scale) left=((side / 2 - box.x - box.width / 2) * scale) top=((side / 2 - box.y - box.height / 2) * scale)
+```
+
+The crop changes only what the screen shows. The file keeps the whole photo.
 
 ### `@exact/barcode-scanner`
 
@@ -2249,9 +2333,9 @@ the same card.
 
 Records audio from the microphone, takes photos with the camera and
 records video with sound. The web records audio and takes photos.
-Standalone iOS, Android and macOS apps can use the two audio operations
-[where packages run](#where-packages-run). The same iOS and Android apps
-can record video and take photos. All four hosts support the
+Standalone iOS, Android and macOS apps can record audio or video
+[where packages run](#where-packages-run). iOS and Android apps can also
+take photos. All four hosts support the
 [`audioLevel` stream](#show-a-live-recording-level). On all four hosts,
 [`playbackLevel`](#show-the-level-of-a-playing-sound) follows a
 playing `audio`.
@@ -2260,19 +2344,26 @@ playing `audio`.
 |---|---|---|---|
 | `startAudioRecording` | none | none | `media.microphone` |
 | `stopAudioRecording` | none | `RecordingOutput` | `media.microphone` |
-| `startVideoRecording` | on Android and iOS: `facingMode`, `width`, `height`, `frameRate`, `maxDuration` | none | `media.camera`, `media.microphone` |
-| `setVideoRecordingMuted` | on iOS: `muted: bool` | none | `media.camera`, `media.microphone` |
+| `startVideoRecording` | on Android, iOS and macOS: `facingMode`, `width`, `height`, `frameRate`, `maxDuration` | none | `media.camera`, `media.microphone` |
+| `setVideoRecordingMuted` | on iOS and macOS: `muted: bool` | none | `media.camera`, `media.microphone` |
 | `stopVideoRecording` | none | `RecordingOutput` | `media.camera`, `media.microphone` |
 | `takePhoto` | none | `string` | `media.camera` |
 | `takeStillPhoto` | on Android: none | `string` | `media.camera` |
 
-On iOS, add both `NSCameraUsageDescription` and `NSMicrophoneUsageDescription`
+On iOS and macOS, add both `NSCameraUsageDescription` and `NSMicrophoneUsageDescription`
 under `apple.permissions` for video. Call `startVideoRecording()` from a button
 press to record the camera and microphone together.
+
+On a Mac, use the
+recording calls without a `Viewfinder`. If no camera faces the requested
+direction, the recorder uses the default camera. For example,
+`startVideoRecording(width=640, height=480, frameRate=30, maxDuration=30000)`
+records for up to 30 seconds.
+
 The recording clock starts when the first picture and sound are both
 available. On iOS 16, video follows the app window’s orientation at the
 start of the take and defaults to portrait when the orientation is unknown.
-Use `setVideoRecordingMuted(muted=true)` for silence and `muted=false` to
+On iOS and macOS, use `setVideoRecordingMuted(muted=true)` for silence and `muted=false` to
 restore sound. After capture ends, a mute request fails and the file
 remains available. Finish with `send stopped = stopVideoRecording()`, where
 `stopped` is a mutation of shape `RecordingOutput`. The result points to one
@@ -2280,20 +2371,21 @@ MP4 with H.264 video and AAC audio.
 
 To show why recording did not start, declare `mutation started as shape unit`.
 In the button's action, use `send started = startAudioRecording()` or
-`send started = startVideoRecording()`. On iOS, Android and the web, a refused
+`send started = startVideoRecording()`. On iOS, macOS, Android and the web, a refused
 request for the camera or microphone gives `PermissionDenied` in
 `failure(started)?.code`. After a successful start, `started` matches `Ok(_)`.
-Video asks for the camera first. If the iOS recorder fails to start after
+Video asks for the camera first. If the Apple recorder fails to start after
 access is granted, the code is `error`.
 
-On iOS and Android, [choose the camera, size and frame rate](#record-video-on-android).
-Keep the app in the foreground. An interruption stops capture. Call
-`stopVideoRecording()` to collect the part recorded so far. If the camera
-stops before the first picture, or the iOS capture clock fails, start again.
+On iOS, macOS and Android, [choose the camera, size and frame rate](#record-video-on-android).
+Keep the app in the foreground. If either input disconnects or capture is
+interrupted after both tracks start, call `stopVideoRecording()` to collect
+the part recorded so far. If either input stops before both tracks start,
+or the Apple capture clock fails, start again.
 
 `RecordingOutput` is `{ durationMs: number, fragmentedMp4: bool, path: string?,
-width: number?, height: number?, frameRate: number?, size: number? }`. Both
-phones report the last four fields for video. They are `none` for sound.
+width: number?, height: number?, frameRate: number?, size: number? }`. All
+three hosts report the last four fields for video. They are `none` for sound.
 Each finished video has its own `app:/tmp/` file. So does each voice note
 on iOS, macOS and the web. Match `result.path` and pass the string in
 `some(path)` to a `local/` provider. Cancelling before the microphone opens
@@ -2424,8 +2516,9 @@ A shutter press after a refusal retries the camera.
 
 #### Record video on Android
 
-The calls and the preview work on iOS too. Set the two iOS usage descriptions
-[above](#exactmedia) if the app also runs there.
+The calls and the preview work on iOS too. On macOS, omit the `Viewfinder`
+import and the preview box. Set the two Apple usage descriptions
+[above](#exactmedia) on both platforms.
 
 Explain both permissions in `app.json`. The app asks for the camera first
 and then for the microphone. Opening the preview needs only camera access.
@@ -2486,9 +2579,13 @@ with or without a preview.
 | `frameRate` | 30 | Pictures in a second. |
 | `maxDuration` | 600000 | Milliseconds until the recording ends by itself, at most ten minutes. |
 
-A device without the camera, the size or the rate uses the nearest that it
-has. Size and rate count together: a phone that cannot record 1920 × 1080 at 60
-can give that size at 30. The camera gets the steadiest range that ends at the rate, but it can
+A device without the requested camera, size or rate uses the nearest it
+has. On iOS and macOS, the recorder prefers sizes that support the requested
+rate. If the camera changes the selected format or shifts the rate by more
+than 1% during startup, the recording fails to start. On Android, size and
+rate count together. A phone that cannot record 1920 × 1080 at 60 can give
+that size at 30. The camera gets the steadiest range that ends at the rate,
+but it can
 still drop pictures. The result says what the file holds: `width` and
 `height` of the upright picture, the measured `frameRate`, and `size` in
 bytes. A clip that ends after its first picture has no `frameRate`. The file
@@ -2508,7 +2605,7 @@ Only one recording can run at a time, with or without pictures. A second start
 fails, and the first recording goes on.
 
 `exact check android` refuses `setVideoRecordingMuted`. That call is available
-on iOS only.
+on iOS and macOS.
 
 #### Offer a recording control on iOS
 
@@ -4154,10 +4251,14 @@ document opens, including when iOS reclaims its process and the reader opens
 it again. A tap on an HTTP or HTTPS link sends its destination to `navigate=`
 and leaves the chapter in place.
 
-In a standalone iOS app, put a button immediately after the passive reader
-to add an action to the text selection menu. Name the frame with
-`aria-controls`. The button appears only in the menu. Several buttons appear
-in declaration order and can use `disabled`.
+In a standalone macOS or iOS app, put a button immediately after the reader
+and name the frame with `aria-controls`. The button appears only in the text
+selection menu. On macOS, select text and Control-click it. The actions
+follow Look Up when WebKit offers it. They also appear on selected link text
+and in a reader inside a sheet. Several buttons appear in declaration
+order and can use `disabled`. On macOS, `aria-checked=true` adds a checkmark.
+This placement requires `sandbox=""`. Android, Linux, Windows and the web
+do not support it.
 
 ```contract
 component App:

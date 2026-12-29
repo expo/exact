@@ -215,27 +215,13 @@ impl Sites {
             }
         }
         let mut params = evaluate(handler.args)?;
-        // Only append optional host values when the action takes another argument.
+        // The compiler requires a parameter for each value that an action must take. An event also
+        // offers values that the action can leave out.
         let takes = p
             .actions
             .get(handler.action.0 as usize)
             .map_or(0, |a| a.params.len);
-        if !matches!(
-            kind,
-            EventKind::Navigate
-                | EventKind::Toggle
-                | EventKind::Keyboardgeometrychange
-                | EventKind::Dragenter
-                | EventKind::Dragover
-                | EventKind::Dragleave
-                | EventKind::Dragend
-                | EventKind::Drop
-                | EventKind::Paste
-                | EventKind::Playing
-                | EventKind::Ratechange
-                | EventKind::Load
-        ) || params.len() < takes as usize
-        {
+        if params.len() < takes as usize {
             params.extend(payload);
         }
         Ok((handler.action, params))
