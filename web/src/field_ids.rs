@@ -43,7 +43,6 @@ pub(super) fn find(plan: &Plan) -> Names {
     // The end of a range in a viewport list; the script looks for it on every parent.
     let range = crate::viewport_list::enabled(plan);
     let fields = (0..plan.nodes.len()).filter(|site| crate::control::submit::owns(plan, *site));
-    let fields = fields.filter(|site| visible(plan.node(NodesId(*site as u32)).arm));
     fields
         .filter_map(|site| {
             let id = binding(plan, site, PropId::Id)?;
@@ -53,7 +52,8 @@ pub(super) fn find(plan: &Plan) -> Names {
             collect(plan, &visible, arm, id.expr, &mut props, &mut texts);
             let names = USED.split_ascii_whitespace().chain(range.then_some("end"));
             let names = names.filter(|name| texts.iter().any(|text| text.could_be(name)));
-            Some((site, names.collect::<Vec<_>>())).filter(|(_, names)| !names.is_empty())
+            Some((site, names.collect::<Vec<_>>()))
+                .filter(|(_, names)| !names.is_empty() && visible(arm))
         })
         .collect()
 }

@@ -983,7 +983,7 @@ pub(super) fn holds_empty_tiles(
 }
 
 /// Whether an item laid out to measure its row, in the column it is placed in, already has
-/// its final size.
+/// its final size and layout.
 #[inline]
 pub(super) fn can_reuse_prebuilt(
     (tree, arena): (&dyn LayoutTree, &FragmentArena),
@@ -991,13 +991,21 @@ pub(super) fn can_reuse_prebuilt(
     info: &NodeInfo<'_>,
     probe_fixed_x: Option<(LayoutUnit, Definite)>,
     final_sp: &ConstraintSpace,
-    nat_h: LayoutUnit,
+    (nat_h, proof): (LayoutUnit, HeightProof),
 ) -> bool {
-    row_basis_independent(info.deps)
-        && probe_fixed_x == final_sp.fixed[0]
-        && (final_sp.fixed[1].is_none()
-            || (final_sp.fixed[1].is_some_and(|(th, d)| d.0 && th == nat_h)
-                && natural_grid_item(tree, arena, node, info.style)))
+    let independent = row_basis_independent(info.deps);
+    probe_fixed_x == final_sp.fixed[0]
+        && match final_sp.fixed[1] {
+            None => independent,
+            Some((height, definite)) => {
+                definite.0
+                    && height == nat_h
+                    && (info.hints.unproven_natural_height != 0
+                        && proof != HeightProof::Unproved
+                        && settled_in_row(tree, arena, node)
+                        || independent && natural_grid_item(tree, arena, node, info.style))
+            }
+        }
 }
 
 pub(crate) fn try_answer_empty_grid(

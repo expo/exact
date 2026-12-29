@@ -437,7 +437,7 @@ fn compile_loaded_once(
             return Err(vec![sources.resolve(error.into())]);
         }
     }
-    if let Some(target @ ("ios" | "macos" | "android" | "linux" | "web")) = host {
+    if let Some(target @ ("ios" | "macos" | "android" | "linux" | "web" | "windows")) = host {
         if matches!(target, "linux" | "web") || file.collections().is_empty() {
             exact_module_schema::local::bind_native_calls(&mut file, target);
         }
@@ -1158,7 +1158,7 @@ fn compile_file_lowered_with_holes<'a>(
             done => Ok(done),
         }
     };
-    or_keyed(file, compile)?
+    or_keyed(file, compile).map_err(|all| crate::design_faults::first(file, all))?
 }
 
 fn has_keyed_call(file: &File) -> bool {
