@@ -223,8 +223,8 @@ private final class Careless: App {
       }
 
     case "large post boundary":
-      // 75 bytes of SEND record overhead + 16_777_075 = 16_777_150.
-      let body = [UInt8](repeating: 0, count: Int(EXACT_BYTES) - 64 - 75 - 2)
+      // 80 bytes of SEND record overhead + 16_777_070 = 16_777_150.
+      let body = [UInt8](repeating: 0, count: Int(EXACT_BYTES) - 64 - 80 - 2)
       do {
         _ = try await HTTP.post("https://notes.test/", body: body).send()
         return .number(0)

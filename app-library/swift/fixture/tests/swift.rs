@@ -380,6 +380,17 @@ fn malformed_events_return_code_two_without_trapping() {
     .to_bytes();
     assert_eq!(run_turn(&bad_place, &one_view), 2);
 
+    // Malformed reply headers must return code 2 without trapping.
+    let bad_reply_headers = Value::list(vec![Value::list(vec![
+        Value::Number(f64::from(abi::event::REPLY)),
+        Value::Number(1.0),
+        Value::Number(200.0),
+        Value::list(vec![Value::list(vec![Value::str("only-name")])]),
+        Value::Number(0.0),
+    ])])
+    .to_bytes();
+    assert_eq!(run_turn(&bad_reply_headers, &one_view), 2);
+
     unsafe { (lib.close)(app) };
 }
 

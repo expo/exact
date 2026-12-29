@@ -252,7 +252,9 @@ internal final class Runtime: @unchecked Sendable {
     }
   }
 
-  func send(method: String, url: String, body: [UInt8]?) async throws -> HTTP.Reply {
+  func send(method: String, url: String, headers: [HTTP.Header], body: [UInt8]?) async throws
+    -> HTTP.Reply
+  {
     let call = CurrentContext.callID
     guard calls[call] != nil else {
       throw ExactError.code("E_NETWORK", "the call that sent it was dropped")
@@ -261,6 +263,7 @@ internal final class Runtime: @unchecked Sendable {
     let number = nextRequest
     let waiter = Waiter<HTTP.Reply>()
     replies[number] = ReplyEntry(call: call, waiter: waiter)
+    let encodedHeaders = Value.list(headers.map { .list([.text($0.name), .text($0.value)]) })
     work.pushBack(
       WorkItem(
         call: call,
@@ -271,6 +274,7 @@ internal final class Runtime: @unchecked Sendable {
           .number(Double(number)),
           .text(method),
           .text(url),
+          encodedHeaders,
         ],
         body: body
       )
@@ -599,13 +603,24 @@ internal final class OpenSession {
       return true
 
     case Int32(EXACT_REPLY):
-      guard fields.count == 4,
+      guard fields.count == 5,
         let request = fields[1].whole,
         let status = fields[2].whole,
         status <= UInt64(UInt16.max),
-        let place = fields[3].whole,
+        case .list(let rawHeaders) = fields[3],
+        let place = fields[4].whole,
         place < UInt64(views.count)
       else { return false }
+      var headers: [HTTP.Header] = []
+      headers.reserveCapacity(rawHeaders.count)
+      for pair in rawHeaders {
+        guard case .list(let items) = pair,
+          items.count == 2,
+          let name = items[0].text,
+          let value = items[1].text
+        else { return false }
+        headers.append(HTTP.Header(name: name, value: value))
+      }
       let viewBytes = views[Int(place)].bytes
       let body: [UInt8]
       if viewBytes.length == 0 {
@@ -616,7 +631,8 @@ internal final class OpenSession {
         return false
       }
       runtime.reply(
-        request: request, result: .success(HTTP.Reply(status: UInt16(status), body: body)))
+        request: request,
+        result: .success(HTTP.Reply(status: UInt16(status), headers: headers, body: body)))
       return true
 
     case Int32(EXACT_REPLY_FAILED):

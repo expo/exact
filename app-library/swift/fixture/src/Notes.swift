@@ -9,6 +9,7 @@ private let typesDigest = "notes-1"
 
 private let sourceNames = [
   "addNote",
+  "putNote",
   "readNotes",
   "count",
   "sum",
@@ -122,6 +123,12 @@ private final class Notes: App {
       }
       return try await add(title)
 
+    case ("putNote", 2, 0):
+      guard case .text(let title) = args[0], case .text(let token) = args[1] else {
+        throw ExactError.code("E_ARGUMENTS", source)
+      }
+      return try await put(title, token: token)
+
     case ("readNotes", 0, 0):
       return try answer(try await HTTP.get(notesURL).send())
 
@@ -163,7 +170,23 @@ private final class Notes: App {
     if title.isEmpty {
       throw ExactError.code("E_EMPTY", "A title is required")
     }
-    return try answer(try await HTTP.post(notesURL, body: title).send())
+    return try answer(
+      try await HTTP.post(notesURL, body: title).header("Content-Type", "text/plain").send())
+  }
+
+  private func put(_ title: String, token: String) async throws -> Value {
+    let reply = try await HTTP.request("PUT", notesURL)
+      .header("Authorization", token)
+      .header("X-Tag", "a")
+      .header("X-Tag", "b")
+      .body(title)
+      .send()
+    guard let body = String(validating: reply.body, as: UTF8.self) else {
+      throw ExactError.code("E_TEXT", "not text")
+    }
+    let etag = reply.header("etag") ?? ""
+    let headers = reply.headers.map { Value.list([.text($0.name), .text($0.value)]) }
+    return .record([.number(Double(reply.status)), .text(body), .text(etag), .list(headers)])
   }
 
   private func answer(_ reply: HTTP.Reply) throws -> Value {
