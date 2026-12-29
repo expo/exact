@@ -340,7 +340,7 @@ pub(super) fn layout_pan(plan: &exact_plan::Plan) -> Option<LayoutPan> {
     };
     hears_pan(plan).then(|| LayoutPan {
         // The pan handler (bit 2) and explicit axis (bit 1) must share a row.
-        axis: resolve(plan).iter().any(|(_, row)| row.touch & 6 == 6),
+        axis: resolve(plan).iter().any(|(_, row)| row.touch & 0x306 == 6),
         selection: exact_core_plan::uses_text_selection(plan) && candidates.any(under_pan),
     })
 }

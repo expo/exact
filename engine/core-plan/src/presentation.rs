@@ -33,7 +33,7 @@ pub struct Presentation {
     pub selection: Option<bool>,
     /// Low two bits select auto, none, pan-x or pan-y. Bits 2 and 3
     /// request incremental pan deltas and the matching release velocity.
-    /// On Android, bits 8 and 9 turn those four into any set of directions ([`pan_policy`]).
+    /// Bits 8 and 9 turn those four into any set of directions ([`pan_policy`]).
     pub touch: u32,
     /// Bits 0..3 select scale, opacity, translate and height respectively.
     /// Bit 5 binds translation to a scale pivot instead of a separate transition.
@@ -512,11 +512,9 @@ impl Presentation {
                 self.touch = match text {
                     "auto" => 0,
                     "none" => 1,
-                    "pan-x" => 2,
-                    "pan-y" => 3,
-                    // Pans take the bits in between.
                     "manipulation" => 32,
-                    _ => return None,
+                    _ if text.ends_with("pinch-zoom") => return None,
+                    _ => pan_policy(open_pans(text)?),
                 }
             }
             StyleId::CornerShape => {
@@ -956,8 +954,11 @@ pub fn resolve_for(plan: &Plan, parse: Option<StyleLink>, host: AdmissionHost) -
             } else if !resolves_policy(&b) {
                 continue;
             } else if b.kind == BindingKind::Style {
-                row.style(plan, &b, parse);
-                if ANDROID && canvas && b.is_style(StyleId::TouchAction) {
+                if row.style(plan, &b, parse).is_none()
+                    && ANDROID
+                    && canvas
+                    && b.is_style(StyleId::TouchAction)
+                {
                     if let Some(open) = b.direct_text(plan).and_then(open_pans) {
                         // Bit 5 tells `pinch-zoom` from `none` for a `scroll` that zooms.
                         row.touch = pan_policy(open) | u32::from(open == 0) << 5;

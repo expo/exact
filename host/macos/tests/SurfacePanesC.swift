@@ -16,6 +16,7 @@ func exact_session_surface_args(
 ) -> UnsafePointer<UInt8>? {
   given = Array("\(node)".utf8)
   length.pointee = given.count
+  pans.pointee = node == 1 ? 13 : 2
   return given.withUnsafeBufferPointer { $0.baseAddress }
 }
 func exact_world_set_args(_ handle: OpaquePointer, _ args: UnsafePointer<UInt8>, _ length: Int) {

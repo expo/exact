@@ -1314,19 +1314,22 @@ fn pan_reports_incremental_window_points_and_one_release() {
     // Let the probe supply location and velocity and observe failure before UIKit resets.
     let layout = include_str!("../../transform/LayoutPan.swift")
         .replace("final class LayoutPan:", "class LayoutPan:");
+    let directions = include_str!("../../transform/PanDirections.swift");
     let axis = include_str!("../../transform/AxisLayoutPan.swift");
     let selection = include_str!("../../transform/PanSelection.swift");
     let ink = include_str!("../../../apps/apple-gestures/ink/modules/ink/ios/InkSurface.swift");
     let modules = include_str!("../../../modules/apple-runtime/ExactAppModules.swift");
     let providers = include_str!("../../native-views/NativeProviders.swift");
     let mount = include_str!("../../native-views/NativeMount.swift");
-    let (container, _) = include_str!("../../native-views/NativeViewHost.swift")
-        .split_once("extension SessionView {")
-        .unwrap();
+    let native = include_str!("../../native-views/NativeViewHost.swift");
+    let (container, _) = native.split_once("extension SessionView {").unwrap();
+    let slots = &native[native
+        .find("@inline(__always) private func assignNativeSlots")
+        .unwrap()..];
     let owner = include_str!("../../transform/TouchOwner.swift");
     let scroll = include_str!("../../swift/GestureScroll.swift");
     let probe = include_str!("gestures/Pan.swift");
-    let source = format!("{scroll}\n{modules}\n{providers}\n{mount}\n{container}\n{ink}\n@MainActor {gate}\n{layout}\n{axis}\n{selection}\n{probe}");
+    let source = format!("{directions}\n{scroll}\n{modules}\n{providers}\n{mount}\n{container}\n{slots}\n{ink}\n@MainActor {gate}\n{layout}\n{axis}\n{selection}\n{probe}");
     let sim = acquire_simulator();
     run_simulator_sources(
         sim.as_ref(),

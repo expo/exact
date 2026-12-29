@@ -49,6 +49,12 @@ final class SessionView: NSView {
     return view
   }
   let (first, second, log) = (add(1), add(2), add(3, "log"))
+  let directions = [
+    CGPoint(x: -2, y: 1), CGPoint(x: 2, y: 1), CGPoint(x: 0, y: -2), CGPoint(x: 0, y: 2),
+  ]
+  guard directions.map(first.leaves) == [true, false, true, true],
+    directions.map(second.leaves) == [false, true, false, false]
+  else { return false }
   first.setAccessibilityLabel("Shell")
   for start in 0...1 {
     let lines = (start..<start + 60).map { "📁 \($0)" }

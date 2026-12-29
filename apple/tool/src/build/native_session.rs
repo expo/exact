@@ -551,8 +551,7 @@ impl Host {
         hooks.gesture_companions(plan, false, files);
         files.element_actions();
         files.swift(hooks.list_rotors, "accessibility/ListRotors");
-        let scroll_policy = hooks.gestures || hooks.layout_pan.is_some() || flags.back_guards;
-        files.swift(scroll_policy, "swift/GestureScroll");
+        hooks.scroll_policy(plan, flags.back_guards, files, swift);
         self.links.native = hooks.native_hints;
         carrier.emit(header, swift, self.links);
         if hooks.scroll_zoom {
