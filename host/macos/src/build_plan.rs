@@ -85,6 +85,7 @@ pub(super) fn sandbox(
         || online
         || !plan.fetches.is_empty()
         || contract::needs_network_source(plan)
+        || exact_module_schema::local::uses_sign_in(plan, "google")
         || exact_apple_tool::build::app_socket(ibc, &manifest.data_actor());
     for grant in grants {
         match grant.split_whitespace().next() {

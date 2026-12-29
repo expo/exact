@@ -1306,6 +1306,41 @@ export function fetchNote(): string { return fetch("https://example.org/note"); 
 }
 
 #[test]
+fn store_sandbox_allows_the_google_token_exchange_only_when_linked() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    let options = crate::MacosBuildOptions {
+        profile: Some(exact_toolchain_api::DistributionProfile::AppStore),
+        release: true,
+        ..Default::default()
+    };
+    let manifest = serde_json::json!({
+        "app":{"id":"dev.example.preview","name":"Preview"},
+        "categories":["productivity"], "packages":["@exact/sign-in"], "grants":["signin.google","signin.apple"],
+        "config":{"@exact/sign-in":{
+            "apple.clientId":"dev.example.preview",
+            "google.serverClientId":"123-web.apps.googleusercontent.com",
+            "google.iosClientId":"123-ios.apps.googleusercontent.com"
+        }}
+    });
+    fs::write(app.join("app.json"), manifest.to_string()).unwrap();
+    let apple = include_str!("../../../modules/packages/sign-in/tests/apple/app.contract");
+    let google = apple.replace("signInWithApple", "signInWithGoogle");
+    for (source, linked) in [(apple, false), (google.as_str(), true)] {
+        fs::write(app.join("app.contract"), source).unwrap();
+        let mut result = serde_json::json!({});
+        super::record_signing_plan(&mut result, app, &options, false, &mut vec![]).unwrap();
+        let plist = result["entitlements"].as_str().unwrap();
+        assert_eq!(
+            plist.contains("<key>com.apple.security.network.client</key><true/>"),
+            linked,
+            "{plist}"
+        );
+        assert!(!plist.contains("network.server"), "{plist}");
+    }
+}
+
+#[test]
 fn store_sandbox_excludes_the_relay_and_direct_updates() {
     let dir = tempfile::tempdir().unwrap();
     let app = dir.path();

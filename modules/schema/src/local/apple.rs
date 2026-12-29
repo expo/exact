@@ -1091,6 +1091,16 @@ pub fn apple_provider(
         }
         .map_err(|e| e.to_string())?;
         implementations.insert(package.clone(), crate::digest::sha256_hex(&fixed));
+        // A binary that links both providers can still take an Apple-only update.
+        if package == SIGN_IN && schema.slice("google").is_some() {
+            let manifest = release::read_manifest(app)?;
+            let clients =
+                serde_json::to_vec(&google_clients(&manifest)?).map_err(|e| e.to_string())?;
+            implementations.insert(
+                format!("{package}/google"),
+                crate::digest::sha256_hex(&clients),
+            );
+        }
         // Pin files separately so an update can drop a slice and its sources.
         for file in &sources {
             let name = file

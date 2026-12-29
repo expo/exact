@@ -877,16 +877,20 @@ pub fn google_clients(manifest: &serde_json::Value) -> Result<(&str, &str), Stri
     Ok((server, ios))
 }
 
+pub fn uses_sign_in(plan: &exact_plan::Plan, slice: &str) -> bool {
+    plan.modules.iter().any(|row| {
+        provider_interface(plan.str(row.package)) == SIGN_IN
+            && request_slice(plan.str(row.request)) == Some(slice)
+    })
+}
+
 /// Compare the token audience with the identifier selected for signing.
 pub fn check_apple_client(
     plan: &exact_plan::Plan,
     manifest: &serde_json::Value,
     bundle_id: &str,
 ) -> Result<bool, String> {
-    if !plan.modules.iter().any(|row| {
-        provider_interface(plan.str(row.package)) == SIGN_IN
-            && request_slice(plan.str(row.request)) == Some("apple")
-    }) {
+    if !uses_sign_in(plan, "apple") {
         return Ok(false);
     }
     let client = manifest["config"][SIGN_IN]["apple.clientId"]

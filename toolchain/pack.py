@@ -420,8 +420,7 @@ def stage_mac_sources(core):
         "modules/packages/media/swift/RecordingLevel.swift",
         "modules/packages/notifications/swift/*.swift",
         "modules/packages/passkeys/swift/*.swift",
-        "modules/packages/sign-in/swift/ExactSignIn.swift",
-        "modules/packages/sign-in/swift/AppleProvider.swift",
+        "modules/packages/sign-in/swift/*.swift",
         "modules/packages/photos/swift/*.swift",
         "modules/packages/translation/swift/*.swift",
     ):
