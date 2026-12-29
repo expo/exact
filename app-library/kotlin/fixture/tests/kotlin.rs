@@ -27,7 +27,11 @@ use std::{
 
 fn libraries() -> Vec<(&'static str, Library)> {
     ensure_jvm();
-    let kotlin = unsafe { Library::new(exact_library_notes_kotlin()) };
+    let kotlin = unsafe {
+        Library::new(exact_library_notes_kotlin(
+            &exact_library_abi::Platform::NONE,
+        ))
+    };
     vec![("Kotlin", kotlin.unwrap())]
 }
 
@@ -35,7 +39,12 @@ include!("../../../carrier/tests/shared/suite.rs");
 
 fn careless() -> Session {
     ensure_jvm();
-    let library = unsafe { Library::new(exact_library_careless_kotlin()) }.unwrap();
+    let library = unsafe {
+        Library::new(exact_library_careless_kotlin(
+            &exact_library_abi::Platform::NONE,
+        ))
+    }
+    .unwrap();
     Session::new(library)
 }
 
@@ -261,7 +270,7 @@ fn a_table_that_is_kept_twice_stays_until_both_are_released() {
         events: *const abi::Batch,
         work: *mut abi::Batch,
     ) -> i32 {
-        let base = unsafe { &*exact_library_careless_kotlin() };
+        let base = unsafe { &*exact_library_careless_kotlin(&exact_library_abi::Platform::NONE) };
         let rc = unsafe { (base.turn)(app, events, work) };
         if rc == 0 {
             let out = unsafe { &*work };
@@ -285,7 +294,7 @@ fn a_table_that_is_kept_twice_stays_until_both_are_released() {
         }
         rc
     }
-    let base = unsafe { &*exact_library_careless_kotlin() };
+    let base = unsafe { &*exact_library_careless_kotlin(&exact_library_abi::Platform::NONE) };
     let wrapped = Box::leak(Box::new(abi::Library {
         turn: spy_turn,
         ..*base
@@ -394,7 +403,12 @@ fn a_dropped_call_sends_no_more_of_its_requests() {
 #[test]
 fn a_reply_runs_one_of_the_calls_that_wait() {
     ensure_jvm();
-    let library = unsafe { Library::new(exact_library_waiting_kotlin()) }.unwrap();
+    let library = unsafe {
+        Library::new(exact_library_waiting_kotlin(
+            &exact_library_abi::Platform::NONE,
+        ))
+    }
+    .unwrap();
     for waiting in [10, 100, 1_000] {
         let session = Session::new(library.clone());
         let calls: Vec<_> = (0..waiting).map(|_| session.ask("any", vec![])).collect();
@@ -421,10 +435,10 @@ fn a_reply_takes_one_turn() {
         work: *mut abi::Batch,
     ) -> i32 {
         TURNS.fetch_add(1, Ordering::Relaxed);
-        let base = unsafe { &*exact_library_careless_kotlin() };
+        let base = unsafe { &*exact_library_careless_kotlin(&exact_library_abi::Platform::NONE) };
         unsafe { (base.turn)(app, events, work) }
     }
-    let base = unsafe { &*exact_library_careless_kotlin() };
+    let base = unsafe { &*exact_library_careless_kotlin(&exact_library_abi::Platform::NONE) };
     let wrapped = Box::leak(Box::new(abi::Library {
         turn: counting_turn,
         ..*base
@@ -479,7 +493,12 @@ fn many_calls_at_once_can_each_send_several_requests() {
 #[test]
 fn jni_local_refs_do_not_pile_up_and_closed_library_leaves_no_global_ref() {
     ensure_jvm();
-    let library = unsafe { Library::new(exact_library_notes_kotlin()) }.unwrap();
+    let library = unsafe {
+        Library::new(exact_library_notes_kotlin(
+            &exact_library_abi::Platform::NONE,
+        ))
+    }
+    .unwrap();
 
     // 10,000 turns on one opening (including view-carrying turns) must not pile up local refs.
     let session = Session::new(library.clone());

@@ -13,9 +13,9 @@ typedef struct {
 } exact_kotlin_best;
 
 /* Standard Exact library tables backed by Kotlin classes through JNI. */
-const exact_library *exact_library_notes_kotlin(void);
-const exact_library *exact_library_careless_kotlin(void);
-const exact_library *exact_library_waiting_kotlin(void);
+const exact_library *exact_library_notes_kotlin(const exact_platform *platform);
+const exact_library *exact_library_careless_kotlin(const exact_platform *platform);
+const exact_library *exact_library_waiting_kotlin(const exact_platform *platform);
 
 /* Direct-function timing variants for Requirement 4 & 11. */
 int32_t kotlin_best_direct(const exact_view *table, exact_kotlin_best *out);

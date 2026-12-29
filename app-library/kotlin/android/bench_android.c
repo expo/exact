@@ -17,7 +17,7 @@
 #include <string.h>
 #include <time.h>
 
-typedef const exact_library *(*library_fn_t)(void);
+typedef exact_library_entry *library_fn_t;
 typedef int32_t (*best_fn_t)(const exact_view *, exact_kotlin_best *);
 typedef double (*noop_fn_t)(uint64_t, int32_t);
 typedef double (*in_jvm_fn_t)(const exact_view *, int32_t);
@@ -472,7 +472,14 @@ static void *direct_thread_main(void *arg) {
 JNIEXPORT jint JNICALL Java_exact_notes_bench_BenchNative_runBench(
     JNIEnv *env, jclass cls, jstring jshim_path, jboolean smoke_flag
 ) {
-    (void)cls;
+    exact_platform platform = {NULL, NULL};
+    jmethodID get_loader = (*env)->GetMethodID(
+        env, (*env)->GetObjectClass(env, cls), "getClassLoader", "()Ljava/lang/ClassLoader;"
+    );
+    if (!get_loader || (*env)->GetJavaVM(env, (JavaVM **)&platform.java_vm) != JNI_OK) return 9;
+    platform.class_loader = (*env)->NewGlobalRef(env, (*env)->CallObjectMethod(env, cls, get_loader));
+    if (!platform.class_loader) return 9;
+
     const char *shim_path = (*env)->GetStringUTFChars(env, jshim_path, NULL);
     if (!shim_path) return 10;
     void *handle = dlopen(shim_path, RTLD_NOW | RTLD_GLOBAL);
@@ -500,7 +507,7 @@ JNIEXPORT jint JNICALL Java_exact_notes_bench_BenchNative_runBench(
     /* 1. Start worker thread and time the very first turn. */
     mini_carrier_t carrier;
     memset(&carrier, 0, sizeof(carrier));
-    carrier.lib = get_lib();
+    carrier.lib = get_lib(&platform);
     pthread_mutex_init(&carrier.mu, NULL);
     pthread_cond_init(&carrier.cv_worker, NULL);
     pthread_cond_init(&carrier.cv_caller, NULL);

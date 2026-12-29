@@ -17,9 +17,10 @@
 #define TYPES "notes-1"
 #define OUT_SHRINK_THRESHOLD 262144
 
-/* Write-once JavaVM* set by JNI_OnLoad on Android (or looked up via JNI_GetCreatedJavaVMs on
- * desktop JVM). The JVM itself allows at most one JavaVM per process. */
+/* What Exact passes on Android. A process has one Java machine at most, and one app. On a desktop
+ * both stay null, and JNI finds them. */
 static _Atomic(JavaVM *) g_loaded_vm = NULL;
+static _Atomic(jobject) g_class_loader = NULL;
 
 /* Tracks global refs created by open libraries (open increments, close decrements; must return to
  * 0 once all open libraries close). */
@@ -38,10 +39,10 @@ static void JNICALL jni_native_wake(
     }
 }
 
-JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *vm, void *reserved) {
-    (void)reserved;
-    atomic_store_explicit(&g_loaded_vm, vm, memory_order_release);
-    return JNI_VERSION_1_6;
+static void take_platform(const exact_platform *platform) {
+    if (platform == NULL || platform->java_vm == NULL) return;
+    atomic_store_explicit(&g_class_loader, (jobject)platform->class_loader, memory_order_release);
+    atomic_store_explicit(&g_loaded_vm, (JavaVM *)platform->java_vm, memory_order_release);
 }
 
 static JavaVM *get_java_vm(void) {
@@ -94,37 +95,24 @@ static bool clear_if_exception(JNIEnv *env) {
     return false;
 }
 
-/* Resolves an application class even from an attached native thread on Android `app_process`,
- * where `FindClass` sees only the boot class loader and must fall back to
- * `ClassLoader.getSystemClassLoader().loadClass(...)`. */
+/* On a thread without a Java frame, Android's `FindClass` sees only the system's classes, so the
+ * app's own loader finds the app's. */
 static jclass find_app_class(JNIEnv *env, const char *slash_name, const char *dot_name) {
-    jclass cls = (*env)->FindClass(env, slash_name);
-    if (cls != NULL) return cls;
-    clear_if_exception(env);
-
-    jclass cl_cls = (*env)->FindClass(env, "java/lang/ClassLoader");
-    if (cl_cls == NULL) {
+    jobject loader = atomic_load_explicit(&g_class_loader, memory_order_acquire);
+    if (loader == NULL) {
+        jclass cls = (*env)->FindClass(env, slash_name);
         clear_if_exception(env);
-        return NULL;
+        return cls;
     }
-    jmethodID get_sys = (*env)->GetStaticMethodID(
-        env, cl_cls, "getSystemClassLoader", "()Ljava/lang/ClassLoader;"
+    jclass loader_cls = (*env)->GetObjectClass(env, loader);
+    jmethodID load = (*env)->GetMethodID(
+        env, loader_cls, "loadClass", "(Ljava/lang/String;)Ljava/lang/Class;"
     );
-    jmethodID load_cls = (*env)->GetMethodID(
-        env, cl_cls, "loadClass", "(Ljava/lang/String;)Ljava/lang/Class;"
-    );
-    if (get_sys == NULL || load_cls == NULL) {
-        clear_if_exception(env);
-        return NULL;
-    }
-    jobject sys_loader = (*env)->CallStaticObjectMethod(env, cl_cls, get_sys);
-    if (clear_if_exception(env) || sys_loader == NULL) return NULL;
-
-    jstring jname = (*env)->NewStringUTF(env, dot_name);
-    if (clear_if_exception(env) || jname == NULL) return NULL;
-
-    jobject loaded = (*env)->CallObjectMethod(env, sys_loader, load_cls, jname);
-    if (clear_if_exception(env) || loaded == NULL) return NULL;
+    if (clear_if_exception(env) || load == NULL) return NULL;
+    jstring name = (*env)->NewStringUTF(env, dot_name);
+    if (clear_if_exception(env) || name == NULL) return NULL;
+    jobject loaded = (*env)->CallObjectMethod(env, loader, load, name);
+    if (clear_if_exception(env)) return NULL;
     return (jclass)loaded;
 }
 
@@ -751,7 +739,8 @@ static void init_notes_exports(void) {
     g_notes_library.exports.length = pos;
 }
 
-const exact_library *exact_library_notes_kotlin(void) {
+const exact_library *exact_library_notes_kotlin(const exact_platform *platform) {
+    take_platform(platform);
     static pthread_once_t once = PTHREAD_ONCE_INIT;
     pthread_once(&once, init_notes_exports);
     return &g_notes_library;
@@ -783,8 +772,14 @@ static const exact_library g_waiting_library = {
     kotlin_close,
 };
 
-const exact_library *exact_library_careless_kotlin(void) { return &g_careless_library; }
-const exact_library *exact_library_waiting_kotlin(void) { return &g_waiting_library; }
+const exact_library *exact_library_careless_kotlin(const exact_platform *platform) {
+    take_platform(platform);
+    return &g_careless_library;
+}
+const exact_library *exact_library_waiting_kotlin(const exact_platform *platform) {
+    take_platform(platform);
+    return &g_waiting_library;
+}
 
 /* ---------------- Test probes (Careless, Waiting, Value codec, faults) ---------------- */
 

@@ -192,7 +192,6 @@ fn builds_android_dex_aarch64_shim_pushable_bundle_and_smoke_tests_on_host() {
         "inspect shim exports",
     );
     for sym in [
-        "JNI_OnLoad",
         "exact_library_notes_kotlin",
         "kotlin_best_direct",
         "kotlin_best_reused",

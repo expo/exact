@@ -35,9 +35,9 @@ pub fn ensure_jvm() {
 }
 
 extern "C" {
-    pub fn exact_library_notes_kotlin() -> *const abi::Library;
-    pub fn exact_library_careless_kotlin() -> *const abi::Library;
-    pub fn exact_library_waiting_kotlin() -> *const abi::Library;
+    pub fn exact_library_notes_kotlin(platform: *const abi::Platform) -> *const abi::Library;
+    pub fn exact_library_careless_kotlin(platform: *const abi::Platform) -> *const abi::Library;
+    pub fn exact_library_waiting_kotlin(platform: *const abi::Platform) -> *const abi::Library;
 
     pub fn kotlin_create_jvm(classpath: *const std::ffi::c_char, check_jni: i32) -> i32;
     pub fn kotlin_best_direct(table: *const abi::View, out: *mut Best) -> i32;

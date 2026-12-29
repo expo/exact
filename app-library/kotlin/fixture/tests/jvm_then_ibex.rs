@@ -100,7 +100,12 @@ fn jvm_first_then_ibex_both_recover_from_faults() {
     );
 
     // 5. Kotlin carrier turns still survive uncaught NPE and SOE cleanly.
-    let library = unsafe { Library::new(exact_library_careless_kotlin()) }.unwrap();
+    let library = unsafe {
+        Library::new(exact_library_careless_kotlin(
+            &exact_library_abi::Platform::NONE,
+        ))
+    }
+    .unwrap();
     let carrier = Carrier::start(library, |_| Offline);
     for source in ["throw npe", "throw soe"] {
         let (tx, rx) = channel();

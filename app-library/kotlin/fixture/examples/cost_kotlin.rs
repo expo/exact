@@ -212,7 +212,12 @@ globalThis.empty = (view, calls) => {
         ensure_jvm();
         let jvm_ms = jvm_start.elapsed().as_secs_f64() * 1_000.0;
 
-        let kotlin_lib = unsafe { Library::new(exact_library_notes_kotlin()) }.expect("kotlin");
+        let kotlin_lib = unsafe {
+            Library::new(exact_library_notes_kotlin(
+                &exact_library_abi::Platform::NONE,
+            ))
+        }
+        .expect("kotlin");
         let first_turn_carrier = Carrier::start(kotlin_lib.clone(), |_| Offline);
         let args = Value::list(vec![]).to_bytes();
         let first_start = Instant::now();
@@ -232,8 +237,14 @@ globalThis.empty = (view, calls) => {
 
         let libraries = unsafe {
             [
-                ("Rust", Library::new(exact_library_notes_rust())),
-                ("C", Library::new(exact_library_notes_c())),
+                (
+                    "Rust",
+                    Library::new(exact_library_notes_rust(&exact_library_abi::Platform::NONE)),
+                ),
+                (
+                    "C",
+                    Library::new(exact_library_notes_c(&exact_library_abi::Platform::NONE)),
+                ),
                 ("Kotlin", Ok(kotlin_lib)),
             ]
         };
