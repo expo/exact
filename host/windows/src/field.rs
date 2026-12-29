@@ -182,36 +182,47 @@ pub(crate) fn hidden(snap: &Snapshot, node: u32) -> bool {
     })
 }
 
-/// Follow a single input as branches and tabs show and hide it. Paired inputs
-/// are permanent. Call this before presenting the frame with these controls.
+/// Follow the fields the painter found, including dialogs opened without a page revision.
+/// Keep each surviving editor in its slot so it keeps its draft.
 pub(crate) fn follow<C: Sources>(
     view: &mut Viewport,
     host: &Host<C>,
     controls: &[Painted],
 ) -> Result<(), String> {
-    if C::INPUTS != 1 {
+    if C::INPUTS == 0 {
         return Ok(());
     }
     let snap = host.snapshot();
-    let mut shown = controls.iter().map(|c| c.node).filter(|&node| {
+    let shown = controls.iter().map(|c| c.node).filter(|&node| {
         snap.item(node).is_some_and(|i| {
             Kind::of(i.node.kind) == Some(Kind::Field) && i.node.flags & flag::EDITABLE != 0
         }) && !hidden(snap, node)
     });
-    let node = shown.next();
-    if shown.next().is_some() {
-        return Err("show one input at a time in this display".into());
-    }
-    let slot = &mut view.entries[0];
-    match (&*slot, node) {
-        (Some(entry), Some(node)) if entry.matches(host, node) => (),
-        (_, None) => *slot = None,
-        (_, Some(node)) => {
-            let mut entry = Entry::mount(host, node)?;
-            // A changed set of controls gives this frame the next version.
-            entry.since = view.targets.version.load(Ordering::Acquire) + 1;
-            *slot = Some(entry);
+    let entries = &mut view.entries[..C::INPUTS];
+    for slot in entries.iter_mut() {
+        if slot
+            .as_ref()
+            .is_some_and(|entry| !shown.clone().any(|n| entry.matches(host, n)))
+        {
+            *slot = None;
         }
+    }
+    for node in shown {
+        if entries
+            .iter()
+            .flatten()
+            .any(|entry| entry.matches(host, node))
+        {
+            continue;
+        }
+        let slot = entries
+            .iter_mut()
+            .find(|slot| slot.is_none())
+            .ok_or("too many visible inputs for this display")?;
+        let mut entry = Entry::mount(host, node)?;
+        // A changed set of controls gives this frame the next version.
+        entry.since = view.targets.version.load(Ordering::Acquire) + 1;
+        *slot = Some(entry);
     }
     Ok(())
 }
@@ -526,7 +537,7 @@ impl<C: Sources> Display<C> {
         self.input_face_at(0)
     }
 
-    /// Read an editor's initial text and current bounds in startup reading order.
+    /// Read the initial text and current bounds of the editor in this slot.
     pub fn input_face_at(&self, index: usize) -> Option<(Face, u64)> {
         let mut face = self.view.entries.get(index)?.as_ref()?.face.clone();
         let painted = self.host.presented()?;

@@ -120,7 +120,15 @@ fn seeded_field_events_follow_their_editor_even_at_equal_revisions() {
     assert_eq!(app.host.field_text(b.field.node), "B");
     app.deliver(old, show).unwrap();
     app.deliver(up, show).unwrap();
-    assert!(app.take_field_replacement().is_none());
+    // The shell keeps a queued click when the edited text leaves the button in place.
+    let fill = app.take_field_replacement();
+    if cfg!(feature = "shell") {
+        let (field, revision, request) = fill.unwrap();
+        assert_eq!((field, revision), (a.field, 1));
+        assert_eq!(request.text, "Tea");
+    } else {
+        assert!(fill.is_none());
+    }
     app.deliver(targets.field_focus(a.field, true), show)
         .unwrap();
     app.deliver(targets.field_tab(a.field, false), show)
@@ -160,4 +168,64 @@ fn seeded_overlapping_editors_fail_before_display() {
         .dispatch(Expose, |_, _| panic!("presented overlapping text controls"))
         .unwrap_err();
     assert!(error.contains("separate rectangles"), "{error}");
+}
+
+#[cfg(feature = "shell")]
+#[test]
+fn paired_field_follows_a_dialog_over_inert_content() {
+    use exact_windows_editor::Document;
+    let mut app = open(
+        r#"component App:
+  state draft = ""
+  state query = ""
+  action change(value: string):
+    draft = value
+  action update(value: string):
+    query = value
+  view:
+    column:
+      button "Open" commandfor="ask" command="show-modal" testId="open"
+      input value=draft input=change aria-label="Draft" maxlength=30 height=32
+      column inert=true:
+        dialog id="ask" aria-label="Ask":
+          input value=query input=update aria-label="Name" maxlength=30 height=32
+          button "Done" commandfor="ask" command="close" testId="done"
+      text query testId="result"
+"#,
+    )
+    .unwrap();
+    let show = |frame, _| Ok(frame);
+    app.dispatch(Expose, show).unwrap();
+    let click = |app: &mut Display<Pair>, name| {
+        let id = app.host.find(name).unwrap();
+        let r = app
+            .host
+            .presented()
+            .unwrap()
+            .controls
+            .iter()
+            .find(|c| c.node == id)
+            .unwrap()
+            .rect;
+        let before = app.host.snapshot().header.revision;
+        for input in [Down(r.x + 4, r.y + 4), Up(r.x + 4, r.y + 4)] {
+            app.dispatch(input, show).unwrap();
+        }
+        assert_eq!(app.host.snapshot().header.revision, before);
+    };
+    let editor = |app: &Display<Pair>| {
+        (0..2)
+            .filter_map(|i| app.input_face_at(i))
+            .find(|(face, _)| face.label == "Name")
+    };
+    assert!(editor(&app).is_none());
+    click(&mut app, "open");
+    let (face, shown) = editor(&app).unwrap();
+    let mut doc = Document::new(face.field, shown, "").unwrap();
+    let edit = doc.replace(0..0, "Ada").unwrap().unwrap();
+    app.deliver(app.targets().edit(edit), show).unwrap();
+    assert_eq!(app.host.text("result").unwrap(), "Ada");
+    click(&mut app, "done");
+    assert!(editor(&app).is_none());
+    assert_eq!(app.input_face().unwrap().0.label, "Draft");
 }

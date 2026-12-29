@@ -101,10 +101,7 @@ pub(super) fn publish<C: crate::Sources>(
         .load(std::sync::atomic::Ordering::Acquire);
     for (i, slot) in faces.iter_mut().take(C::INPUTS).enumerate() {
         let Some((mut face, _)) = display.input_face_at(i) else {
-            if C::INPUTS == 1 {
-                continue;
-            }
-            return Err("paired native inputs must remain in the display".into());
+            continue;
         };
         face.area = grid.rect(face.area);
         let since = display.view.entries[i].as_ref().map_or(0, |e| e.since);
