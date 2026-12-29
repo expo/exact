@@ -121,20 +121,26 @@ extension SessionView {
       self.forgetMarkedRange(input)
       self.keepDraft(input, id)
       guard self.views[id] === input, let scene = self.snapshot, let current = scene.node(id),
-        mark.generation == current.generation,
+        mark.generation == current.generation
+      else { return }
+      guard
         mark.heard || current.flags & SceneFlag.disabled == 0 && !scene.fieldInert(id),
         let target = scene.nativeTarget(id)
-      else { return }
+      else { return self.settleFields() }
       let value = input.textInputText
       // A controlled editor with only a completion handler has no input turn to settle it.
       let readers = SceneFlag.fieldInput | SceneFlag.fieldChange
-      if current.flags & (readers | SceneFlag.fieldComputed) == SceneFlag.fieldComputed {
+      if current.flags & (readers | SceneFlag.fieldComputed) == SceneFlag.fieldComputed,
+        self.dirtyFields[id]?.source != .assignment
+      {
         self.dirtyFields[id] = (value, .composition)
       }
       let data = mark.segment(in: value, editor: input)
       let secure = mark.secure || input.textInputIsSecure
       let request = UInt64(data.utf8.count) << 1 | (secure ? 1 : 0)
-      self.nativeInput(target, .compositionend, request: request, value: data + value)
+      if !self.nativeInput(target, .compositionend, request: request, value: data + value) {
+        self.settleFields()
+      }
     }
   }
 }

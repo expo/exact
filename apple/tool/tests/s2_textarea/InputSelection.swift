@@ -180,20 +180,36 @@ extension TextAreaProbeMain {
         settleSelection()
         check(line.text == "ab", "composition-only field kept a plain edit: \(line.text ?? "")")
         check(host.commits.isEmpty, "plain edit completed a composition")
-        select(1, 1)
-        line.setMarkedText("か", selectedRange: NSRange(location: 1, length: 0))
-        edit()
-        line.unmarkText()
-        host.textInputDidChangeSelection(line)
-        scene.texts[1] = "reply"
-        host.fieldFace(1)
-        host.settleFields()
-        check(line.text == "aかb", "assignment ran before compositionend")
-        settleSelection()
-        check(host.commits == ["6 かaかb"], "lost the last candidate: \(host.commits)")
-        host.settleFields()
-        check(line.text == "reply", "composition lost the assignment")
-        host.commits.removeAll()
+        enum Finish { case disabled, inert, startOnly, delivered }
+        for finish in [Finish.disabled, .inert, .startOnly, .delivered] {
+          scene.hints[1]!.editor_events = finish == .startOnly ? 8 : 2
+          scene.texts[1] = "ab"
+          host.fieldFace(1)
+          select(1, 1)
+          line.setMarkedText("か", selectedRange: NSRange(location: 1, length: 0))
+          edit()
+          line.unmarkText()
+          host.textInputDidChangeSelection(line)
+          if finish == .disabled { scene.nodes[1]!.flags |= SceneFlag.disabled }
+          if finish == .inert { scene.inertIds.insert(1) }
+          scene.texts[1] = "reply"
+          host.fieldFace(1)
+          host.settleFields()
+          check(line.text == "aかb", "assignment ran before compositionend")
+          settleSelection()
+          if finish == .delivered {
+            check(host.commits == ["6 かaかb"], "lost the last candidate: \(host.commits)")
+            // The editor can change before its next edit callback.
+            line.text = "aかxb"
+            host.settleFields()
+          } else {
+            check(host.commits.isEmpty, "unexpected completion for \(finish)")
+          }
+          check(line.text == "reply", "\(finish) lost the assignment: \(line.text ?? "")")
+          host.commits.removeAll()
+          scene.nodes[1]!.flags &= ~SceneFlag.disabled
+          scene.inertIds.remove(1)
+        }
         scene.nodes[1]!.flags = original
         scene.hints[1]!.editor_events = 3
         line.text = "前"
