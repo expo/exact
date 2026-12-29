@@ -221,7 +221,7 @@ fn toolbar_scopes_follow_the_value_and_replacement_generation() {
         &source,
         [
             &rules[rules.find("struct MacProjectionIndex").unwrap()..],
-            &chrome[..chrome.find("    let icon = spec.symbolName").unwrap()],
+            &chrome[..chrome.find("    configureAction(item, spec)").unwrap()],
             "return nil\n}\n@objc func handleBack(_ sender: Any?) {}\n}",
             factory,
             include_str!("../../../../apple/scene/SearchOptions.swift"),

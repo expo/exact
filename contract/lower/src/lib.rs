@@ -394,6 +394,8 @@ pub(crate) struct Lowerer<'a> {
     pub(crate) in_header: bool,
     /// A row that iOS shows as its bottom toolbar does.
     pub(crate) in_bottom_toolbar: bool,
+    /// The parent is a window toolbar on macOS.
+    in_window_toolbar: bool,
     /// The element whose attributes are lowered has element children, which
     /// inherit its text rows (stage 6 C: no type token that varies there).
     pub(crate) element_children: bool,
@@ -458,6 +460,7 @@ struct Inside {
     in_dl_group: bool,
     in_header: bool,
     in_bottom_toolbar: bool,
+    in_window_toolbar: bool,
     route_entry_var: Option<String>,
 }
 
@@ -583,6 +586,7 @@ fn lower_with_sites(
         in_dl_group: false,
         in_header: false,
         in_bottom_toolbar: false,
+        in_window_toolbar: false,
         element_children: false,
         row_depth: 0,
         list_actions: Default::default(),
@@ -1383,7 +1387,8 @@ impl<'a> Lowerer<'a> {
             site_parent: Some(step.id.0),
             in_dl_group: parent_tag == Some("dl") && tables::is_div(step.tag),
             in_header: self.in_header || step.tag == "header",
-            in_bottom_toolbar: self.in_bottom_toolbar || button_spinner::bottom_toolbar(n),
+            in_bottom_toolbar: self.in_bottom_toolbar || button_spinner::toolbar(n, "bottom"),
+            in_window_toolbar: step.tag == "row" && button_spinner::toolbar(n, "window"),
             route_entry_var: None,
         };
         Ok((step, inside))
@@ -1410,6 +1415,7 @@ impl<'a> Lowerer<'a> {
         swap(&mut self.in_dl_group, &mut inside.in_dl_group);
         swap(&mut self.in_header, &mut inside.in_header);
         swap(&mut self.in_bottom_toolbar, &mut inside.in_bottom_toolbar);
+        swap(&mut self.in_window_toolbar, &mut inside.in_window_toolbar);
         swap(&mut self.route_entry_var, &mut inside.route_entry_var);
     }
 }

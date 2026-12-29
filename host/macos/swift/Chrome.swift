@@ -25,7 +25,8 @@ final class MacToolbarHost: NSObject, NSToolbarDelegate, NSToolbarItemValidation
     let leading: Bool
     var flags: UInt32 = 0
     var searchFlags: UInt32 { flags & ~(macHeaderDefaultFlag | macPriorityMask) }
-    var scopeContents: String?
+    // Changes to the scope options or a command's spoken name also refresh the item.
+    var detail: String?
     var hasMenu = false
   }
 
@@ -180,13 +181,20 @@ final class MacToolbarHost: NSObject, NSToolbarDelegate, NSToolbarItemValidation
       item.view = macToolbarScopes(host, spec.nodeId, spec.enabled)
       return item
     }
+    configureAction(item, spec)
+    return item
+  }
+
+  @MainActor func configureAction(_ item: NSToolbarItem, _ spec: ItemSpec, spoken: String? = nil) {
     let icon = spec.symbolName.flatMap {
       macTemplateIcon($0, 17) ?? NSImage(systemSymbolName: $0, accessibilityDescription: spec.title)
     }
     let press = #selector(handleItem(_:))
     let menuButton = spec.hasMenu ? toolbarMenuButton(spec.title, self, press) : nil
     let busy = isMacToolbarSpinner(spec.symbolName)
-    if let icon, spec.flags & ~macPriorityMask == 0, !MacShare.anchorsItems, menuButton == nil {
+    if let icon, spec.flags & ~macPriorityMask == 0, !MacShare.anchorsItems, menuButton == nil,
+      spoken == nil
+    {
       item.image = icon
     } else {
       let btn = menuButton ?? NSButton(title: spec.title, target: self, action: press)
@@ -207,14 +215,14 @@ final class MacToolbarHost: NSObject, NSToolbarDelegate, NSToolbarItemValidation
         btn.setAccessibilityLabel(spec.title)
       }
       if busy { showMacToolbarSpinner(spec.symbolName, in: btn) }
+      if let spoken { btn.setAccessibilityLabel(spoken) }
       installButton(btn, on: item, for: spec)
     }
     item.target = self
     item.action = #selector(handleItem(_:))
-    return item
   }
 
-  func installButton(_ btn: NSButton, on item: NSToolbarItem, for spec: ItemSpec) {
+  private func installButton(_ btn: NSButton, on item: NSToolbarItem, for spec: ItemSpec) {
     btn.bezelStyle = .texturedRounded
     btn.tag = Int(spec.nodeId)
     btn.isEnabled = spec.enabled
@@ -236,7 +244,7 @@ final class MacToolbarHost: NSObject, NSToolbarDelegate, NSToolbarItemValidation
     _ = host.performNavigationBack()
   }
 
-  @objc func handleItem(_ sender: AnyObject?) {
+  @objc private func handleItem(_ sender: AnyObject?) {
     guard
       let tag = (sender as? NSToolbarItem)?.tag ?? (sender as? NSControl)?.tag
         ?? (sender as? NSMenuItem)?.tag,

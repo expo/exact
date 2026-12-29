@@ -792,15 +792,9 @@ impl Lowerer<'_> {
             && !expanded
                 .iter()
                 .any(|a| matches!(a.name.as_str(), "navigationBar" | "navigationKey"))
-            && children.iter().any(|n| {
-                let Node::Element { attrs, .. } = n else {
-                    return false;
-                };
-                attrs.iter().any(|a| {
-                    a.name == "toolbarPlacement"
-                        && matches!(&a.value, Expr::Str(s, _) if s == "window")
-                })
-            })
+            && children
+                .iter()
+                .any(|n| button_spinner::toolbar(n, "window"))
         {
             bindings.push(prop_row(
                 exact_kernel_style::PropId::NavigationBar,

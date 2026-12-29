@@ -1057,10 +1057,12 @@ func refreshNavigationInsets(_ host: SessionView, route: UInt32? = nil) {
         while let id = parts.next() { bar.defaults.append(.init("exact.command.\(id)")) }
       }
       let item = MacToolbarHost.ItemSpec(identifier: "exact.command.\(command)",
-        title: name.isEmpty ? title : name, toolTip: macAdvisoryTitle(snapshot, id),
+        title: title.isEmpty ? name : title, toolTip: macAdvisoryTitle(snapshot, id),
         symbolName: symbol.isEmpty ? nil : symbol, nodeId: id,
         enabled: snapshot.acceptsTarget(id, generation: node.generation) && row.flags & 2 == 0,
-        leading: false, flags: row.flags & macPriorityMask)
+        leading: false, flags: row.flags & macPriorityMask,
+        detail: name.isEmpty || title.isEmpty || name == title ? nil : name,
+        hasMenu: snapshotContextMenuTarget(snapshot, id) != nil)
       return MacToolbarHost.Action(route: 0, ordinal: row.ordinal, item: item)
     }
 "#),
@@ -1076,7 +1078,7 @@ func refreshNavigationInsets(_ host: SessionView, route: UInt32? = nil) {
     let item = MacToolbarHost.ItemSpec(identifier: "exact.chrome.\(id)", title: display,
       toolTip: macAdvisoryTitle(snapshot, id), symbolName: symbol.isEmpty || row.flags & macSegmentFlag != 0 && !title.isEmpty ? nil : symbol,
       nodeId: id, enabled: enabled, leading: (row.flags & 1) == 0,
-      flags: row.flags & (2048 | 512 | 1024 | macPriorityMask | macHeaderDefaultFlag | macSegmentFlag), scopeContents: scopes ? "\(node.generation) \(title) \(states) \(Array(snapshot.text(id).utf8))" : nil,
+      flags: row.flags & (2048 | 512 | 1024 | macPriorityMask | macHeaderDefaultFlag | macSegmentFlag), detail: scopes ? "\(node.generation) \(title) \(states) \(Array(snapshot.text(id).utf8))" : nil,
       hasMenu: snapshotContextMenuTarget(snapshot, id) != nil)
     return MacToolbarHost.Action(route: row.route, ordinal: row.ordinal, item: item)
   }

@@ -45,7 +45,7 @@ component Sidebars:
                   text "Open notes"
                 link href="/" target="later" testId=`later-${e.name}`:
                   text "Open without tabs"
-      row role="tablist" aria-label="Sections" toolbarPlacement="sidebar-adaptable" display=(top(nav).name == "focus" || (page.name == "later" && added == 0) ? "none" : "flex"):
+      row role="tablist" aria-label="Sections" toolbarPlacement="sidebar-adaptable" display=(top(nav).name == "focus" || (page.name == "main" && added == 1) || (page.name == "later" && added == 0) ? "none" : "flex"):
         button role="tab" aria-controls="panel-library" aria-selected=(nav.tab == "library") press=pick("library") flex=1:
           image "symbol:book"
           text "Library"

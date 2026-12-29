@@ -203,7 +203,8 @@ final class MacTabSidebar: NSSplitViewController, NSOutlineViewDataSource,
   private func showButton(_ shown: Bool) {
     guard let window = host.window else { return }
     let owner = MacToolbarHost.of(host)
-    if !macProjectSidebar(owner, window) {
+    let projected = macProjectSidebar(owner, window)
+    if !projected {
       for (index, item) in Self.items.enumerated() {
         if shown {
           owner.toolbar.insertItem(withItemIdentifier: item, at: index)
@@ -213,7 +214,9 @@ final class MacTabSidebar: NSSplitViewController, NSOutlineViewDataSource,
       }
     }
     let atMinimum = window.frame.height == window.minSize.height
-    showMacToolbar(window, owner.toolbar, !owner.toolbar.items.isEmpty) { before in
+    // An empty customized toolbar must still offer the palette.
+    let visible = !owner.toolbar.items.isEmpty || (projected && !owner.items.isEmpty)
+    showMacToolbar(window, owner.toolbar, visible) { before in
       updateMinimum(window)
       if atMinimum { before = minimumFrame(window, before) }
     }

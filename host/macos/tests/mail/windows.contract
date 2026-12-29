@@ -17,6 +17,9 @@ component App:
   state requests = 0
   state query = ""
   state starred = false
+  state message = 1
+  state archivedOne = false
+  state archivedTwo = false
   state deliveries = 0
   state draft = "empty"
   action orders:
@@ -56,8 +59,13 @@ component App:
     requests = requests + 1
   action fresh:
     openWindow(path("note"), reuse=false)
-  action archive:
-    draft = starred ? "saved star" : "saved message"
+  action selectMessage(id: number):
+    message = id
+  action archive(id: number):
+    if id == 1:
+      archivedOne = true
+    else:
+      archivedTwo = true
   action star:
     starred = !starred
   action leave:
@@ -68,11 +76,11 @@ component App:
   view:
     main navigate=follow navigationKey=`${top(nav).id}` width="100%" height="100%":
       row role="toolbar" toolbarPlacement="window" id="mail" display=(signedIn ? "flex" : "none"):
-        button id="archive" press=archive:
+        button id="archive" press=archive(message):
           image "symbol:sf/archivebox" width=18 height=18
-          text "Archive"
+          text (message == 1 ? "Archive" : "Archive 2")
         button "Share" id="share" press=star display=(top(nav).name == "away" || (top(nav).name == "note" && !starred) ? "none" : "flex")
-        button "Refresh" id="refresh" press=star disabled=(draft == "saved star")
+        button "Refresh" id="refresh" press=star disabled=(archivedOne || archivedTwo)
       text `${page.visibilityState} ${page.persisted ? "kept" : "live"} ${page.restores} ${page.hasFocus ? "key" : "idle"}` testId="page"
       text `Window ${page.name}.` testId="window-name"
       link href="/note" testId="selected" background-color="SelectedItem" color="SelectedItemText":
@@ -118,6 +126,7 @@ component App:
           column navigationKey=`${e.id}`:
             header:
               h2 "Other"
+              button "Done" press=star -exact-return-presses="default" testId="done"
               input type="search" bind=query aria-label="Find" testId="find"
             text "Other" testId="other"
       if top(nav).name == "login":
@@ -129,6 +138,9 @@ component App:
         button "Sign out" press=signOut testId="reset"
       if top(nav).name == "singleton" || top(nav).name == "fresh":
         text searchParam(top(nav), "source") testId="source"
+      button "Message 1" press=selectMessage(1) testId="first"
+      button "Message 2" press=selectMessage(2) testId="second"
+      text `${archivedOne ? "archived" : "inbox"} ${archivedTwo ? "archived" : "inbox"}` testId="folders"
       text `${deliveries} opens ${draft}` testId="deliveries"
 
 component Order:

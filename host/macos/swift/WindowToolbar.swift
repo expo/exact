@@ -36,28 +36,17 @@ private func updateCommand(
   item.label = spec.title
   item.paletteLabel = spec.title
   item.toolTip = spec.toolTip ?? spec.title
-  let icon = spec.symbolName.flatMap {
-    macTemplateIcon($0, 17) ?? NSImage(systemSymbolName: $0, accessibilityDescription: spec.title)
-  }
-  if let icon {
-    if item.view != nil {
-      item.view = nil
-      item.menuFormRepresentation = nil
-    }
-    item.image = icon
-  } else {
-    let button =
-      item.view as? NSButton
-      ?? NSButton(title: spec.title, target: owner, action: #selector(owner.handleItem(_:)))
-    button.title = spec.title
-    owner.installButton(button, on: item, for: spec)
-  }
   item.tag = Int(spec.nodeId)
-  item.target = owner
-  item.action = #selector(owner.handleItem(_:))
   item.autovalidates = false
   item.isEnabled = spec.enabled
-  MainActor.assumeIsolated { macApplyPriority(item, spec.flags) }
+  if item.view != nil {
+    item.view = nil
+    item.menuFormRepresentation = nil
+  }
+  MainActor.assumeIsolated {
+    macApplyPriority(item, spec.flags)
+    owner.configureAction(item, spec, spoken: spec.detail)
+  }
 }
 
 // Register the delegate only once the whole command set is available for restoration.
@@ -128,6 +117,11 @@ private final class MacPageToolbar: NSToolbar {
       self.pending = false
       if from === self { self.saveEdit() }
       self.project(owner)
+      if let host = owner.host, let window = host.window, window.toolbar === self,
+        let scene = host.snapshot
+      {
+        installHeaderDefault(window, self, scene)
+      }
     }
   }
 

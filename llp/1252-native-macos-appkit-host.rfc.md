@@ -170,19 +170,24 @@ handler. In a shared view use
 `toolbarPlacement=(page.platform == "macos" ? "window" : "")`.
 On macOS AppKit saves the order, visible commands and display mode under the
 row ID. Each window supplies its own targets and enabled state. The button ID
-follows the command when its title changes. A command without a symbol uses
-the same text button and overflow entry as a header action.
+follows the command when its title changes. A command uses the same button,
+menu and Share anchor as a header action. With both text and an `aria-label`,
+the text names the palette and overflow entries and the label names the
+button for VoiceOver.
 
 AppKit mirrors edits by index across toolbars with the same identifier.
 Only window commands belong in that toolbar. A window with Back, search,
 header actions or sidebar controls presents them alongside the commands in a
 separate toolbar. A page can also hide a command with `display="none"` without
-changing the saved order. After a move, apply the most recent page state.
+changing the saved order. After a move, apply the most recent page state,
+including the default button for Return. An empty arrangement still offers
+Customize Toolbar while the page offers commands.
 
 `list_windows_on_main` and `list_windows_on_appkit` move a command beside Back
-and search, then check the order and display mode in another window and after
-a fresh launch. `each_window_finds_its_sidebar_as_it_was` shows a sidebar after
-a second window opens and checks that both saved toolbars contain only Add.
+and search, change its title and press Archive for a different message in
+each window. Both checks verify the order and display mode after relaunch.
+`each_window_finds_its_sidebar_as_it_was` hides the sidebar with an empty
+toolbar, restores Add and checks that only Add reaches both saved toolbars.
 
 Both Apple hosts share the Origin session bindings and select the clock and
 identifier entries only when needed. Origin windows omit the text-scale entry

@@ -103,6 +103,18 @@ extension ExactMacAppDelegate {
         placed(), "buttons at \(main.buttons().map(\.x)) beside \(main.edge)", line: line)
     }
     beside(1)
+    let toolbar = window.toolbar!
+    let owner = MacToolbarHost.of(host)
+    let add = NSToolbarItem.Identifier("exact.command.add")
+    toolbar.removeItem(at: main.items.firstIndex(of: add)!)
+    expect(owner.savedToolbar.items.isEmpty, "Add was not removed")
+    main.press("show-library")
+    expect(placement(main) == "none absent" && main.items.isEmpty, "the sidebar stayed visible")
+    expect(window.toolbar === toolbar, "the empty toolbar cannot be customized")
+    toolbar.insertItem(withItemIdentifier: add, at: 0)
+    expect(owner.savedToolbar.items.map(\.itemIdentifier) == [add], "Add was not restored")
+    main.press("show-library")
+    beside(1)
     let button = window.toolbar!.items[0]
     main.press("card-library")
     expect(main.shows("card"), "no card")
