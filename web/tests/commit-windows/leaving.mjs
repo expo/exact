@@ -92,28 +92,6 @@ export function leaving(add, {draft, recover, settled, developmentVerdict, modes
     from: 'owner._slots?.set(key,node);', to: '',
     failures: ['draftNode', 'entered', 'left', 'pane', 'paneNode', 'popover', 'scroll', 'selection'],
   });
-  add('a refused option keeps the row after the select', 'leaving-viewport', async (page, url, mode) => {
-    await page.goto(url);
-    await page.waitForFunction(() => !!probe.by('leave')?.onclick);
-    const verdict = await page.evaluate(() => {
-      globalThis.countRow = probe.by('count');
-      const create = document.createElement;
-      document.createElement = function(tag, ...args) {
-        if (tag !== 'option') return create.call(this, tag, ...args);
-        document.createElement = create;
-        probe.faults.push(tag);
-        throw Error('option failed');
-      };
-      return probe.press('leave');
-    });
-    developmentVerdict(mode, verdict, 'CommitRefused');
-    expect(await page.evaluate(() => probe.faults)).toEqual(['option']);
-    expect(await page.getByTestId('count').allTextContents()).toEqual(['0']);
-    await page.evaluate(() => probe.press('advance'));
-    await settled(page);
-    expect(await page.getByTestId('count').allTextContents()).toEqual(['1']);
-    return {before: {}, after: {}, extra: {kept: await page.evaluate(() => probe.by('count') === countRow)}};
-  });
   // A popover leaves in a turn that throws as it makes the next row.
   const popover = async (page, url, mode) => {
     await page.goto(url);

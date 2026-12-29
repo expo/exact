@@ -661,6 +661,8 @@ pub(crate) fn adopt_own_site(mut adoption: String, development: bool) -> Checked
 // For a change at the ends, give the ordinary patcher just the departing
 // and arriving rows. Descriptor identity proves the overlap needs no writes.
 // A returning key must still go through full placement to keep its node.
+// Even a partial batch gives its live slots back to the range. On failure,
+// leave its row cache empty so rollback visits those slots.
 const EDGES: &str = r#"
 function viewportEdges(unit,rows,batch){
   const before=unit._rows,slots=unit._slots;
@@ -682,13 +684,16 @@ function viewportEdges(unit,rows,batch){
   const added=lead?rows.slice(0,lead):rows.slice(count);
   if(added.some(row=>slots.has(row.key)))return false;
   const removed=skip?before.slice(0,skip):before.slice(count);
-  const leaving=new Map();
-  for(const row of removed)leaving.set(row.key,slots.get(row.key));
+  const changed=new Map();
+  for(const row of removed)changed.set(row.key,slots.get(row.key));
   const end=lead?slots.get(before[0].key):unit.end;
-  const edge={_slots:leaving,firstChild:null,insertBefore(node){unit.insertBefore(node,end);}};
-  patch(edge,added,null,batch);
-  for(const row of removed)slots.delete(row.key);
-  for(const row of added)slots.set(row.key,edge._slots.get(row.key));
+  const edge={_slots:changed,firstChild:null,insertBefore(node){unit.insertBefore(node,end);}};
+  unit._rows=null;
+  try{patch(edge,added,null,batch);}
+  finally{
+    for(const row of removed)slots.delete(row.key);
+    for(const [key,node]of changed)slots.set(key,node);
+  }
   unit._rows=rows;
   return true;
 }
