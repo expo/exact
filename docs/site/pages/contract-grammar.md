@@ -2384,7 +2384,7 @@ component App
       text problem
 ```
 
-Add `"fs.write app:/tmp"` to `grants` in `app.json`. The grant can name a single file or a folder. A path cannot contain `%` or `\\`. `exact check` checks literal paths, including calls with a clip. The host checks computed paths before writing. Exact creates missing folders and replaces an earlier file. Give each picture a name of its own, as here, because an `image` on the page keeps showing the file as it first read it.
+Add `"fs.write app:/tmp"` to `grants` in `app.json`. The grant can name a single file or a folder. A path cannot contain `%` or `\`. `exact check` checks literal paths, including calls with a clip. The host checks computed paths before writing. Exact creates missing folders and replaces an earlier file. Give each picture a name of its own, as here, because an `image` on the page keeps showing the file as it first read it.
 
 - The picture includes the line that `sign` draws in the same action. A child hidden behind another route stays hidden.
 - On a screen with a scale of 2, a canvas of 200 by 100 gives a PNG of 400 by 200 pixels. `e.width` and `e.height` are in pixels.

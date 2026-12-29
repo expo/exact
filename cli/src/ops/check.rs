@@ -795,11 +795,10 @@ fn check_report(
                 Err(message) => {
                     manifest_file = app_dir.join("app.json");
                     let mut finding = Diagnostic::new(ids::CHECK_FINDING, message);
-                    finding.range =
-                        contract::Manifest::span_of(bytes, contract::Manifest::ANDROID_MINIMUM)
-                            .and_then(|span| {
-                                locate(&manifest_file, std::str::from_utf8(bytes).ok()?, span)
-                            });
+                    let at = contract::Manifest::ANDROID_MINIMUM;
+                    finding.range = contract::Manifest::span_of(bytes, at).and_then(|span| {
+                        locate(&manifest_file, std::str::from_utf8(bytes).ok()?, span)
+                    });
                     findings.push(finding);
                 }
             }
@@ -1377,7 +1376,6 @@ fn check_report(
         if let Some(Err(why)) = files {
             findings.push(Diagnostic::new(ids::CHECK_FINDING, why));
         } else if matches!(host, "ios" | "macos" | "android") {
-            // The other hosts read each file while they check the plan.
             findings.extend(admit::missing_files(&ctx));
         }
         // Another command that runs this check has no such argument.

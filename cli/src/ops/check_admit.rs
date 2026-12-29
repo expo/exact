@@ -836,7 +836,8 @@ pub(super) fn refusal_ranges(
     mapped_ranges(ctx, sites)
 }
 
-/// The pictures and media that the plan names and the app does not hold.
+/// The pictures and media that the plan names and the app does not hold. The web, Linux and
+/// Windows read each file while they check the plan, and need no such list.
 pub(super) fn missing_files(ctx: &AdmissionContext<'_>) -> Vec<Diagnostic> {
     let mut missing = BTreeMap::<String, BTreeSet<AdmissionSite>>::new();
     for (node, binding, name) in exact_static_web::named_files(ctx.plan) {
