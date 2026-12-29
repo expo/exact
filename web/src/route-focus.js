@@ -1,5 +1,9 @@
-/*late-field{*//* What an arrival focused. If a later turn on the visit removes it, an autofocus field takes the focus. */let routeLanded;
-/*}else{*//*}late-field*/function routeArrive(visit/*split-editor{*/,field/*}else{*//*}split-editor*/){
+/*late-field{*/let routeLanded;
+r.addEventListener('focusout',({target})=>queueMicrotask(()=>{
+  if(target===routeLanded&&target.isConnected&&document.activeElement!==target)routeLanded=null;
+}));
+/*}else{*//*}late-field*/
+function routeArrive(visit/*split-editor{*/,field/*}else{*//*}split-editor*/){
   /*native-pop{*/entry/*}else{*/const entry/*}native-pop*/=historyEntry();
   /*split-editor{*/const editor=field?.matches('[data-route-list] :is(input,textarea)[autofocus]')&&routeVisible(field);
   (editor?queueMicrotask:/*}else{*//*}split-editor*/requestAnimationFrame/*split-editor{*/)/*}else{*//*}split-editor*/(()=>{
@@ -13,10 +17,10 @@
     }
     /*}else{*//*}arrival-autofocus*//*headings{*/const heading=pane?.querySelector(':scope>header :is(h1,h2,h3,h4,h5,h6,[role=heading])');
     /*}else{*//*}headings*/const node=/*headings{*/routeVisible(heading)?heading:/*}else{*//*}headings*/pane;
-    if(/*late-field{*/!routeLanded&&/*}else{*//*}late-field*/routeVisible(node)){
+    if(/*late-field{*/routeLanded!==false&&/*}else{*//*}late-field*/routeVisible(node)){
       if(!node.hasAttribute('tabindex'))node.tabIndex=-1;
       node.focus({preventScroll:true});
-      /*late-field{*/(routeLanded=node).onblur=()=>queueMicrotask(()=>{if(node.isConnected&&document.activeElement!==node)node._left=true});/*}else{*//*}late-field*/
+      /*late-field{*/if(node===heading)routeLanded=node;/*}else{*//*}late-field*/
     }
   });
 }

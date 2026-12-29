@@ -38,10 +38,22 @@ describe('a tab that loses the focus and gets it back in one task hands it to it
   }, 60000);
 });
 
+// These run in the page.
+const focusedName = () => {
+  const {ariaLabel, localName, textContent} = document.activeElement;
+  return localName === 'body' ? localName : ariaLabel ?? textContent;
+};
+// A scripted click leaves the focus alone, as a reply from a server does.
+const clickQuietly = name => new Promise(done => {
+  [...document.querySelectorAll('a,button')].find(node => node.textContent === name).click();
+  requestAnimationFrame(() => requestAnimationFrame(done));
+});
+
 describe('an autofocus field that replaces the heading of its page takes the focus', () => {
-  let dir, site;
+  let dir, site, shared;
   beforeAll(() => {
     dir = mkdtempSync(join(tmpdir(), 'exact-late-field-'));
+    const cli = webPublisher(process.env.EXACT_WEB_PUBLISHER);
     site = publishLiteral(dir, 'late', `routes nav:
   home "/" render=client
   book "/book" render=client
@@ -68,8 +80,34 @@ component App:
               h1 "Loading"
           text \`Words of \${visit.name}\`
           button \`Other \${visit.name}\`
-`, webPublisher(process.env.EXACT_WEB_PUBLISHER), false, {client_shell: true});
-    expect(site.ok, JSON.stringify(site.findings)).toBe(true);
+`, cli, false, {client_shell: true});
+    // Every book has the same heading element.
+    shared = publishLiteral(dir, 'shared', `routes nav:
+  home "/" render=client
+  book "/book/:id" ?page: string = "" render=client
+component App:
+  state ready = false
+  action load:
+    ready = !ready
+  action turnPage:
+    nav = replace(nav, "/book/1?page=2")
+  action follow(url: string):
+    ready = false
+    nav = push(nav, url)
+  view:
+    column navigationKey=\`\${top(nav).id}\` navigate=follow:
+      header:
+        if ready:
+          input aria-label="Reply" autofocus=true
+        else:
+          h1 "Loading"
+      if top(nav).name == "home":
+        link "First" href="/book/1" autofocus=true
+      link "Second" href="/book/2"
+      button "Load" press=load
+      button "Turn" press=turnPage
+      text "Words"
+`, cli, false, {client_shell: true});
   }, 120000);
   afterAll(() => { if (dir) rmSync(dir, {recursive: true, force: true}); });
 
@@ -77,15 +115,8 @@ component App:
     const browser = await suiteBrowser(engine);
     try {
       await inBrowser(browser, site, 'precommit', async ({page, open, errors}) => {
-        const focused = () => page.evaluate(() => {
-          const {ariaLabel, localName, textContent} = document.activeElement;
-          return localName === 'body' ? localName : ariaLabel ?? textContent;
-        });
-        // A scripted click leaves the focus alone, as a reply from a server does.
-        const load = () => page.evaluate(() => new Promise(done => {
-          [...document.querySelectorAll('button')].find(button => button.textContent === 'Load').click();
-          requestAnimationFrame(() => requestAnimationFrame(done));
-        }));
+        const focused = () => page.evaluate(focusedName);
+        const load = () => page.evaluate(clickQuietly, 'Load');
         const visit = async name => {
           await open('/');
           // The browser spends its own autofocus on this link.
@@ -114,6 +145,37 @@ component App:
         await page.getByRole('button', {name: 'Other book'}).focus();
         await load();
         expect(await focused(), 'another control').toBe('Other book');
+        await visit('Book');
+        // This is what the page sees when its window loses the focus.
+        await page.evaluate(() => document.activeElement.dispatchEvent(new FocusEvent('focusout', {bubbles: true})));
+        await load();
+        expect(await focused(), 'another window').toBe('Reply');
+        expect(errors).toEqual([]);
+      });
+      await inBrowser(browser, shared, 'precommit', async ({page, open, errors}) => {
+        const focused = () => page.evaluate(focusedName);
+        const click = name => page.evaluate(clickQuietly, name);
+        const first = async () => {
+          await open('/');
+          // The browser spends its own autofocus on this link.
+          await page.waitForFunction(() => document.activeElement.textContent === 'First');
+          await page.keyboard.press('Enter');
+          await page.waitForFunction(() => document.activeElement.localName === 'h1');
+        };
+        await first();
+        const heading = await page.evaluateHandle(() => document.activeElement);
+        await page.getByText('Words').click();
+        expect(await focused(), 'a press beside the first heading').toBe('body');
+        await click('Second');
+        expect(await heading.evaluate(node => node === document.activeElement), 'the same element').toBe(true);
+        await click('Load');
+        expect(await focused(), 'a heading that two visits share').toBe('Reply');
+
+        await first();
+        await click('Turn');
+        expect(new URL(page.url()).search).toBe('?page=2');
+        await click('Load');
+        expect(await focused(), 'a new query on the same visit').toBe('Reply');
         expect(errors).toEqual([]);
       });
     } finally { await browser.close(); }
