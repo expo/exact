@@ -14,7 +14,7 @@ function routeArrive(visit/*split-editor{*/,field/*}else{*//*}split-editor*/){
       field.focus({preventScroll:true});
       if(field.matches(':focus'))return;
     }
-    /*}else{*//*}split-editor*//*headings{*/const heading=pane?.querySelector(':scope>header :is(h1,h2,h3,h4,h5,h6,[role=heading])');
+    /*}else{*//*}split-editor*//*headings{*/const heading=pane?.querySelector('/*arrival-header{*/:scope>header /*}else{*//*}arrival-header*/:is(h1,h2,h3,h4,h5,h6,[role=heading])');
     /*}else{*//*}headings*/const node=/*headings{*/routeVisible(heading)?heading:/*}else{*//*}headings*/pane;
     if(routeVisible(node)){
       if(!node.hasAttribute('tabindex'))node.tabIndex=-1;

@@ -116,7 +116,7 @@ pub(crate) fn enabled(plan: &Plan) -> bool {
     *plan.facts.scroll_retention.get_or_init(|| {
         plan.facts.cold_region.is_none()
             && crate::routes::joined(plan)
-            && (crate::routes::split::selected(plan) || !crate::regions::eligible(plan))
+            && (plan.facts.split_navigation || !crate::regions::eligible(plan))
             && crate::routes::multiple_roots(plan)
             && !scroll_kinds(plan).is_empty()
             && (0..plan.regions.len()).any(|i| entries(plan, RegionsId(i as u32), true).is_some())
@@ -482,7 +482,7 @@ pub(crate) fn scroll_session(
     use crate::projection::nodes::{disposition, Disposition::Element, SVG};
     use crate::routes::select_template;
     const FOCUS: &str = "{focus,focusVisit:routeTop()[0],focusFrame:/*frame-record{*/routeOwner(node)/*}else{*/null/*}frame-record*/}";
-    let split = crate::routes::split::selected(plan);
+    let split = plan.facts.split_navigation;
     let columns = !plan.route_splits.is_empty();
     const SAVE: &str = "/*private-rows{*/savePaths/*}else{*/writeRecord/*}private-rows*/";
     let svg = plan.nodes.iter().enumerate().any(|(site, node)| {
