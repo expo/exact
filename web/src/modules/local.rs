@@ -651,6 +651,21 @@ fn shape(plan: &Plan, id: exact_plan::TypesId, depth: usize) -> Result<Value, St
     })
 }
 
+/// The shapes of an action's parameters after the first `bound`, as `mounted.decode` reads them.
+pub(super) fn shapes(
+    plan: &Plan,
+    action: exact_plan::ActionsId,
+    bound: usize,
+) -> Result<String, String> {
+    let params = plan.action(action).params.iter().skip(bound);
+    let params = params
+        .map(|id| shape(plan, plan.param(id).ty, 0))
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(crate::sanitize::escape_inline_script(
+        &serde_json::json!(params).to_string(),
+    ))
+}
+
 pub(crate) fn handler(
     plan: &Plan,
     h: &exact_plan::HandlersRow,
@@ -659,14 +674,7 @@ pub(crate) fn handler(
     let Some((name, bound)) = plan.view_event(h) else {
         return Ok(press);
     };
-    let params = plan
-        .action(h.action)
-        .params
-        .iter()
-        .skip(bound.len as usize)
-        .map(|id| shape(plan, plan.param(id).ty, 0))
-        .collect::<Result<Vec<_>, _>>()?;
-    let schema = crate::sanitize::escape_inline_script(&serde_json::json!(params).to_string());
+    let schema = shapes(plan, h.action, bound.len as usize)?;
     Ok(format!(
         "Object.assign({press},{{moduleEvent:{},moduleArgs:{schema}}})",
         quote(name)

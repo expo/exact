@@ -257,7 +257,7 @@ pub(crate) fn keep_rails(dom: &mut String, viewport_lists: bool) -> Result<(), S
         "if(row.text!==undefined){",
         "routeSplitRestore(node,row.attrs.style);",
     )?;
-    // The viewport list cursor and key map already skip unkeyed children.
+    // The viewport cursor skips unkeyed children and viewportUnkeyedRow excludes rails.
     if viewport_lists {
         return Ok(());
     }

@@ -355,6 +355,12 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         self.window_sample().unwrap_or_default()
     }
 
+    /// Whether an authored test has hidden the page.
+    #[cfg(exact_engine_development)]
+    pub fn page_hidden(&self) -> bool {
+        self.window_page().hidden
+    }
+
     /// Focus alone cannot make a hidden window visible.
     pub fn set_window_focus(&mut self, focused: bool) -> Verdict {
         self.set_window_visibility(focused, self.window_page().hidden)
@@ -450,12 +456,17 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         })
     }
 
-    pub fn delivery_checked(&mut self, status: u8, seq: u64, staged: bool) -> Verdict {
+    pub fn delivery_checked(
+        &mut self,
+        status: exact_core_plan::host_facts::DeliveryStatus,
+        seq: u64,
+        staged: bool,
+    ) -> Verdict {
         if !DATA {
             return Verdict::Accepted;
         }
         self.update_host_facts(|facts| {
-            facts.delivery.check_status = status;
+            facts.delivery.checked(status);
             facts.delivery.seq = seq;
             facts.delivery.staged = staged;
         })

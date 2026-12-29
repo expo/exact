@@ -2073,6 +2073,7 @@ component App:
 - On macOS and iOS you can also drag files below `app:/tmp/` without a grant. A `dropAccept="x-exact/file"` target in the same app can take copies from `app:/data/` and `app:/tmp/`.
 - Write each path exactly, without `..`, `%` or `\`. A computed path works too. One drag carries at most 20 app files. All files in the drag, including bundled pictures, share a 512 MiB limit.
 - All three hosts also take JPEG and PNG pictures below `assets/`. On macOS these go to other apps as file promises. A file target in the same Mac app cannot take a drag that includes one.
+- On Linux, a picture below `assets/` can have 32 MiB, and all of them 64 MiB. The build leaves out one that is larger, damaged or a symbolic link, and names it in a warning. It stops if Contract names the picture. A drag that computes the name of such a picture does not start.
 - `exact check` refuses other paths it can read in the source. Android refuses `files`.
 - Give each app file its export name, including the extension. The recipient gets a copy. Omit `effectAllowed` or set it to `"copy"`.
 - If a file is missing or unreadable when the drag starts, nothing is dragged. The app logs the path.

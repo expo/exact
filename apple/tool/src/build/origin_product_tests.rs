@@ -233,6 +233,7 @@ fn origin_archive_matches_the_swift_readers() {
             code: Default::default(),
             localized: false,
             bundle_version: false,
+            update_refusals: false,
             wall_clock: false,
             page: false,
             root_settings: false,

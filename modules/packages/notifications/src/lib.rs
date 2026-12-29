@@ -503,13 +503,13 @@ pub fn schema() -> ModuleSchema {
         }],
         shapes: vec![subscription(), push_event(), ShapeDecl {
             name: "NotificationEvent".into(),
-            fields: ["id", "action", "reply", "data"].map(|name| FieldDecl {
+            fields: ["id", "title", "body", "action", "reply", "data"].map(|name| FieldDecl {
                 name: name.into(),
                 ty: TypeRef::String { max_bytes: None },
                 optional: false,
                 doc: String::new(),
             }).into(),
-            doc: "A notification activation. An ordinary tap has an empty action.".into(),
+            doc: "A local reminder shown or activated. Only a button supplies an action.".into(),
         }, ShapeDecl {
             name: "NotificationSettings".into(),
             fields: ["authorizationStatus", "alertSetting", "badgeSetting"].map(|name| FieldDecl {
@@ -621,6 +621,18 @@ pub fn schema() -> ModuleSchema {
                 required_config_keys: vec![],
                 doc: "Pushes that arrive while the page is open, and clicks on the web.".into(),
             },
+            SliceDecl {
+                name: "show".into(),
+                link_unit: "exact_pkg_notifications_show".into(),
+                shared_rust_core: None,
+                host_services: vec![],
+                grants: vec![GrantSpec::Capability {
+                    name: "notifications.deliver".into(),
+                }],
+                contributions: vec![],
+                required_config_keys: vec![],
+                doc: "Reminders of this page that appear while it is visible.".into(),
+            },
         ],
         providers: vec![ProviderDecl {
             name: "default".into(),
@@ -639,7 +651,7 @@ pub fn schema() -> ModuleSchema {
                 limited(
                     Target::Web,
                     "createNotificationsSession",
-                    vec!["local".into(), "push".into(), "events".into(), "badge".into()],
+                    vec!["local".into(), "push".into(), "events".into(), "badge".into(), "show".into()],
                 ),
                 limited(
                     Target::Macos,
@@ -854,6 +866,15 @@ pub fn schema() -> ModuleSchema {
                 contract: StreamContract::Lossless { capacity: 128 },
                 grants: vec![GrantSpec::Capability { name: "notifications.push".into() }],
                 doc: "Pushes that arrive while the page is open, and clicks on the web.".into(),
+            },
+            StreamDecl {
+                name: local::NOTIFICATION_SHOW.into(),
+                slice: "show".into(),
+                args: vec![],
+                item: TypeRef::Named { name: "NotificationEvent".into() },
+                contract: StreamContract::Event { hold: 16 },
+                grants: vec![GrantSpec::Capability { name: "notifications.deliver".into() }],
+                doc: "A reminder that this page posted appeared while the page was visible.".into(),
             },
             StreamDecl {
                 name: "actions".into(),
