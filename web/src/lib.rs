@@ -61,6 +61,7 @@ mod drawing;
 #[doc(hidden)]
 pub mod drawing_layout;
 mod focus;
+mod font_pieces;
 mod list_hint;
 mod list_window;
 #[doc(hidden)]
@@ -560,7 +561,7 @@ fn prepare_inner(
         collected.head_sources.pictures();
     }
     plan.facts.data_symbols = projection::props::artwork::data_symbols(&plan);
-    let fonts = projection::styles::font_faces(&plan)
+    let fonts = projection::styles::font_faces(&plan, &collected.fingerprints)
         .map_err(input_error("Use a local font file in the assets directory"))?;
     let mut assets = collected.files;
     let mut external_inputs = BTreeMap::new();
@@ -1237,7 +1238,7 @@ fn prepare_inner(
     // Include generated sidecars and assets in the final overlap check.
     let names = files
         .keys()
-        .chain(collected.fingerprints.values().map(|fp| &fp.published_path));
+        .chain(assets::published(&collected.fingerprints).map(|file| &file.path));
     let paths = &plan.facts.route_options.external_paths;
     if let Some(refusal) = output::external_collision(paths, names) {
         return Err(refusal);

@@ -50,6 +50,11 @@ pub(super) fn to_core_env(sample: &ViewportSample) -> LayoutEnv {
         regions: sample.regions,
         fold: sample.fold,
         keyboard_height: sample.keyboard_height,
+        grouped_margin: match (sample.preferences >> 26) & 3 {
+            1 => 16,
+            2 => 20,
+            _ => 0,
+        },
         ..Default::default()
     }
 }

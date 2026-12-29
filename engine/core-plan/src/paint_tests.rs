@@ -250,7 +250,16 @@ fn paint_rows_reuse_the_operation_range_for_repeated_guards() {
 #[test]
 fn layout_only_rows_do_not_call_the_paint_parser() {
     let p = plan(
-        "component App:\n  state wide = true\n  view:\n    view:\n      if wide:\n        view width=(wide ? 24 : 12) height=16\n",
+        r#"component App:
+  state wide = true
+  state size = "30%"
+  action resize(value: string):
+    size = value
+  view:
+    view:
+      if wide:
+        view width=(wide ? 24 : 12) height=size
+"#,
     );
     let unit = DYNAMIC.styles.unwrap();
     let parsed = (unit.paint.unwrap().prepare)(
@@ -262,7 +271,7 @@ fn layout_only_rows_do_not_call_the_paint_parser() {
     assert!(parsed.is_none());
     const LINKS: Links = Links {
         styles: Some(&StyleUnit {
-            parse: |_, _, _| panic!("scalar widths need no linked parser"),
+            parse: |_, _, _| panic!("numeric widths and open heights need no linked parser"),
             ..*DYNAMIC.styles.unwrap()
         }),
         ..DYNAMIC
