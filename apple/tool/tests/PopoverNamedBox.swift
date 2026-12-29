@@ -134,7 +134,43 @@
   check(
     editor === dialogs.controllers[2] && note.text == "draft" && note.isFirstResponder, "lost draft"
   )
+  host.boxes[name] = nil
   host.views[name] = nil
   dialogs.refresh(replaced: [], animated: false)
-  _ = await require("source retired") { editor.presentingViewController == nil && !dialogs.moving }
+  guard
+    await require("source retired", { editor.presentingViewController == nil && !dialogs.moving })
+  else { return }
+
+  host.views[name] = page
+  host.snapshot?.painted = 2
+  host.snapshot?.dialogs[2]?.closedby = 0
+  dialogs.refresh(replaced: [2], animated: false)
+  dialogs.show(2, animated: false, fromRect: RectOpener(pageTarget, word))
+  check(!dialogs.stands(2), "a banner cannot point at a rectangle")
+  dialogs.show(2, animated: false)
+  check(dialogs.stands(2), "plain painted banner refused")
+  dialogs.close(2)
+  host.snapshot?.painted = nil
+  dialogs.refresh(replaced: [2], animated: false)
+
+  host.views[name] = nil
+  host.boxes[name] = near
+  dialogs.show(2, animated: false, fromRect: RectOpener(pageTarget, word))
+  func placed(_ frame: CGRect) -> Bool {
+    let pop = dialogs.controllers[2]?.popoverPresentationController
+    let rect = word.intersection(CGRect(origin: .zero, size: frame.size))
+    return dialogs.stands(2)
+      && pop?.sourceRect == host.convert(rect.offsetBy(dx: frame.minX, dy: frame.minY), to: window)
+  }
+  guard await require("layout-only source", { placed(near) && !dialogs.moving }) else { return }
+  host.boxes[name] = below
+  dialogs.refresh(replaced: [], animated: false)
+  check(placed(below), "layout-only revision")
+  guard let panel = dialogs.controllers[2], await close(panel) else { return }
+  host.views[name] = page
+  dialogs.show(2, animated: false, fromRect: RectOpener(pageTarget, word))
+  guard await require("before inert", { dialogs.stands(2) && !dialogs.moving }) else { return }
+  host.snapshot?.inertSource = name
+  dialogs.refresh(replaced: [], animated: false)
+  _ = await require("inert source retired") { !dialogs.stands(2) && !dialogs.moving }
 }

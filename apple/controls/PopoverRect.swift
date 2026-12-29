@@ -12,6 +12,25 @@ extension DialogHost {
 
 @MainActor final class RectOpener: SheetOpener {
   let local: CGRect
+  weak var holder: UIView?
+  var frame: CGRect?
+
+  func resolve(in host: SessionView) -> UIView? {
+    let id = mount.node
+    guard let snapshot = host.snapshot, let node = snapshot.node(id),
+      node.generation == mount.generation, !snapshot.inert(id)
+    else { return nil }
+    if let view = host.views[id] {
+      frame = nil
+      return view.window == nil ? nil : view
+    }
+    guard host.presentationTier(node, snapshot) != .view,
+      let (parent, box) = host.placement(id), parent.window != nil
+    else { return nil }
+    frame = box
+    return parent
+  }
+
   init(_ target: ExactSceneTarget, _ rect: CGRect) {
     local = rect
     super.init(target)
@@ -21,8 +40,9 @@ extension DialogHost {
     guard [local.origin.x, local.origin.y, local.width, local.height].allSatisfy(\.isFinite),
       local.size.width > 0, local.size.height > 0
     else { return nil }
-    let rect = local.offsetBy(dx: view.bounds.minX, dy: view.bounds.minY)
-    return DialogHost.visibleRect(rect.intersection(view.bounds), of: view, in: window)?.0
+    let bounds = frame ?? view.bounds
+    let rect = local.offsetBy(dx: bounds.minX, dy: bounds.minY)
+    return DialogHost.visibleRect(rect.intersection(bounds), of: view, in: window)?.0
   }
 }
 
@@ -40,15 +60,19 @@ extension DialogHost {
   _ controller: UIViewController?, _ opener: SheetOpener?, in host: SessionView
 ) -> Bool {
   guard let opener = opener as? RectOpener else { return true }
-  guard host.snapshot?.inert(opener.mount.node) == false else { return false }
+  if controller?.viewIfLoaded is DialogHost.Banner {
+    NSLog("Exact refused sourceRect on a manual banner. Remove its background to show an arrow.")
+    return false
+  }
   guard let panel = controller as? AnchoredPanel, let popover = panel.popoverPresentationController,
-    let view = opener.view(in: host), let window = view.window,
+    let view = opener.resolve(in: host), let window = view.window,
     let shown = opener.visible(view, in: window)
   else {
     NSLog(
       "Exact refused sourceRect. Give a finite rectangle with positive size visible in the source.")
     return false
   }
+  opener.holder = view
   panel.opener = opener
   popover.sourceItem = nil
   popover.sourceView = nil
@@ -60,9 +84,17 @@ extension DialogHost {
 
 @MainActor func followSourceRect(_ panel: AnchoredPanel, _ dialogs: DialogHost) -> Bool {
   guard let opener = panel.opener as? RectOpener, let host = dialogs.host else { return false }
-  if opener.view(in: host) == nil {
+  let previous = opener.frame
+  if let view = opener.resolve(in: host) {
+    if opener.holder !== view || previous != opener.frame,
+      let popover = panel.popoverPresentationController, let window = view.window
+    {
+      opener.holder = view
+      panel.follow(popover, view, window)
+    }
+  } else {
     DispatchQueue.main.async { [weak dialogs, weak panel] in
-      guard let panel, panel.opener === opener, opener.view(in: host) == nil else { return }
+      guard let panel, panel.opener === opener, opener.resolve(in: host) == nil else { return }
       dialogs?.close(UInt32(panel.view.tag))
     }
   }

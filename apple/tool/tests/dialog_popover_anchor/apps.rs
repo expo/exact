@@ -55,10 +55,7 @@ pub fn placement_seeds(read: impl Fn(&str) -> String) -> Vec<(&'static str, Seed
     let rects = [
         (
             "bounds",
-            rect.replace(
-                "local.offsetBy(dx: view.bounds.minX, dy: view.bounds.minY)",
-                "view.bounds",
-            ),
+            rect.replace("local.offsetBy(dx: bounds.minX, dy: bounds.minY)", "bounds"),
             "word bounds",
         ),
         (

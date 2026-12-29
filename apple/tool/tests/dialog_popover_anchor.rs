@@ -789,12 +789,14 @@ final class Snapshot {
   }
   func name(_ id: UInt32) -> String { "Action" }
   func text(_ id: UInt32) -> String { "Body" }
+  var painted: UInt32?
   var inertSource: UInt32?
   func inert(_ id: UInt32) -> Bool { id == inertSource }
   func nativeTarget(_ id: UInt32) -> NativeTarget? {
     NativeTarget(target: ExactSceneTarget(revision: 1, node: id, generation: 1))
   }
   func row<T>(_ id: UInt32, _ table: SceneTable) -> T? {
+    if table == .paint, id == painted { return ExactScenePaint(background_light: 255) as? T }
     if table == .invocation, id == 50 { return ExactSceneInvocation(target: 2, command: 4) as? T }
     return table == .dialog ? (dialogs[id] as? T) : parts[id] as? T
   }
@@ -806,6 +808,10 @@ final class SessionView: UIView {
   var views: [UInt32: UIView] = [:]
   // The boxes that only lay out their children.
   var boxes: [UInt32: CGRect] = [:]
+  enum Tier { case view, nothing }
+  func presentationTier(_ n: ExactSceneNode, _ snapshot: Snapshot) -> Tier {
+    boxes[n.node] == nil ? .view : .nothing
+  }
   var returned: [String]?
   var closes = 0
   let item = UIBarButtonItem()
