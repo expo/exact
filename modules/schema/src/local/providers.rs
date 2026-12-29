@@ -246,15 +246,19 @@ pub fn sign_in_provider(
     schema: ModuleSchema,
     target: Target,
 ) -> Result<ModuleSchema, String> {
-    let calls: (&str, &[&str]) = match target {
-        Target::Android => ("google", &["signInWithGoogle"]),
-        _ => ("apple", &["signInWithApple", "getAppleCredentialState"]),
-    };
+    let calls: &[(&str, &[&str])] = &[
+        ("google", &["signInWithGoogle"]),
+        ("apple", &["signInWithApple", "getAppleCredentialState"]),
+    ];
     linked_slice(
         plan,
         id,
         schema,
-        &[calls],
+        if target == Target::Android {
+            &calls[..1]
+        } else {
+            calls
+        },
         include_bytes!("../../../registry/declarations/sign-in.json"),
     )
 }
