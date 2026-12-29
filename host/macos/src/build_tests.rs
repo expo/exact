@@ -1307,6 +1307,8 @@ export function fetchNote(): string { return fetch("https://example.org/note"); 
 
 #[test]
 fn store_sandbox_allows_the_google_token_exchange_only_when_linked() {
+    use exact_module_schema::local::SIGN_IN;
+
     let dir = tempfile::tempdir().unwrap();
     let app = dir.path();
     let options = crate::MacosBuildOptions {
@@ -1316,17 +1318,25 @@ fn store_sandbox_allows_the_google_token_exchange_only_when_linked() {
     };
     let manifest = serde_json::json!({
         "app":{"id":"dev.example.preview","name":"Preview"},
-        "categories":["productivity"], "packages":["@exact/sign-in"], "grants":["signin.google","signin.apple"],
-        "config":{"@exact/sign-in":{
+        "categories":["productivity"], "packages":[SIGN_IN], "grants":["signin.google","signin.apple"],
+        "config":{(SIGN_IN):{
             "apple.clientId":"dev.example.preview",
             "google.serverClientId":"123-web.apps.googleusercontent.com",
             "google.iosClientId":"123-ios.apps.googleusercontent.com"
         }}
     });
     fs::write(app.join("app.json"), manifest.to_string()).unwrap();
-    let apple = include_str!("../../../modules/packages/sign-in/tests/apple/app.contract");
-    let google = apple.replace("signInWithApple", "signInWithGoogle");
-    for (source, linked) in [(apple, false), (google.as_str(), true)] {
+    for (call, linked) in [("signInWithApple", false), ("signInWithGoogle", true)] {
+        let source = format!(
+            r#"use {{ {call}, SignInCredential }} from "{SIGN_IN}"
+component App:
+  mutation cred as shape SignInCredential
+  action start:
+    send cred = {call}(nonce="0123456789abcdef")
+  view:
+    button("Continue", press=start)
+"#
+        );
         fs::write(app.join("app.contract"), source).unwrap();
         let mut result = serde_json::json!({});
         super::record_signing_plan(&mut result, app, &options, false, &mut vec![]).unwrap();
