@@ -1088,11 +1088,10 @@ func refreshNavigationInsets(_ host: SessionView, route: UInt32? = nil) {
   let backChanged = appToolbarBack(host).map { changed.contains($0.id) || removed.contains($0.id) } ?? false
   // Labels and title images can change without any change to the actions.
 "#,
-        if selected.wordmark {
-            "  let titleChanged = named || reordered || !revision.images.isEmpty || !revision.roles.isEmpty || !revision.headings.isEmpty || !revision.removals.isEmpty\n"
-        } else {
-            "  let titleChanged = named && macSegmentFlag != 0 && th.actions.values.contains { $0.item.flags & macSegmentFlag != 0 }\n"
-        },
+        "  let titleChanged = named && macSegmentFlag != 0 && th.actions.values.contains { $0.item.flags & macSegmentFlag != 0 }",
+        optional(selected.wordmark, " || th.wordmarkChanged(snapshot, revision, named || reordered)"),
+        optional(selected.wordmark && route_toolbars(selected), " || host.routeSheets.windows.contains { ($0.toolbarStorage as? MacToolbarHost)?.wordmarkChanged(snapshot, revision, named || reordered) == true }"),
+        "\n",
         r#"  guard updated || whole || routesChanged || modalChanged || backChanged || fieldChanged || titleChanged else { return }
   host.routeSheets.changedChrome()
   installMacToolbar(host, snapshot, win, th, th, host.routeRoots.toolbarRoutes,

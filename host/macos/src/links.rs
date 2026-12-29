@@ -826,7 +826,10 @@ extension MacTextBox {
 "#]);
     // AppKit titles a document's window with the name of its file.
     swift_sources!(swift; selected.document => ["  if host.window?.windowController != nil { return \"\" }\n"]);
-    swift_sources!(swift; selected.scene_admission => ["  return stringBytes { exact_snapshot_title(snapshot.raw, $0) }\n}\n"]
+    swift_sources!(swift; selected.scene_admission => [r#"  let title = stringBytes { exact_snapshot_title(snapshot.raw, $0) }
+  if !title.isEmpty { return title }
+"#]);
+    swift_sources!(swift; selected.wordmark => ["  return (host.toolbarHostStorage as? MacToolbarHost)?.wordmarkTitle ?? \"\"\n}\n"]
         else "  return \"\"\n}\n");
     hooks! { swift, selected.test_identifiers;
         "collectTestIdentifiers(_ session: UnsafeMutableRawPointer, _ cursor: inout OpaquePointer?, _ slots: inout [UInt32: UInt32], _ out: inout [UInt32: String])" => [r#"{

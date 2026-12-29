@@ -1,12 +1,33 @@
 /// Only windows built with wordmarks need to remember a pending load.
 class MacToolbarState: NSObject {
+  fileprivate var page: UInt32?
   fileprivate var wordmark: MacWordmark?
+  fileprivate var wordmarkTitle = ""
+
+  @MainActor fileprivate func wordmarkChanged(
+    _ scene: Snapshot, _ revision: Revision, _ renamedOrMoved: Bool
+  ) -> Bool {
+    guard let page,
+      renamedOrMoved || !revision.images.isEmpty || !revision.headings.isEmpty
+        || revision.removals.contains(where: {
+          $0.table == SceneTable.imagesource.rawValue || $0.table == SceneTable.heading.rawValue
+        })
+    else { return false }
+    return macWordmarkSource(scene, page) != wordmark?.source
+  }
 }
 
-private final class MacWordmark: NSToolbarItem {
-  var source = ""
-  var previousTitle = ""
-  var visibility: NSWindow.TitleVisibility = .visible
+private final class MacWordmark {
+  let source: String
+  let previousTitle: String
+  let visibility: NSWindow.TitleVisibility
+  var item: NSToolbarItem?
+
+  init(_ source: String, _ old: MacWordmark?, _ window: NSWindow) {
+    self.source = source
+    previousTitle = old?.previousTitle ?? window.title
+    visibility = old?.visibility ?? window.titleVisibility
+  }
 }
 
 @MainActor private func macWordmarkSource(_ scene: Snapshot, _ route: UInt32) -> String? {
@@ -37,35 +58,33 @@ private final class MacWordmark: NSToolbarItem {
         (scene.row($0, .chrome) as ExactSceneChrome?)?.header ?? 0 != 0
           && scene.showsOutsideStack($0)
       } : nil)
-  guard tabs.isEmpty, let page, let source = macWordmarkSource(scene, page) else {
+  owner.page = tabs.isEmpty ? page : nil
+  guard let page = owner.page, let source = macWordmarkSource(scene, page) else {
     if let old {
       owner.wordmark = nil
       window.titleVisibility = old.visibility
-      if window.title == old.label { window.title = old.previousTitle }
+      owner.wordmarkTitle = window.title == owner.wordmarkTitle ? old.previousTitle : ""
     }
     return tabs
   }
   let title = scene.sideText(page, .chrome)
-  let previous = window.title
-  if !title.isEmpty, previous != title { window.title = title }
+  owner.wordmarkTitle = title
   if let old, old.source == source {
-    old.label = title
-    if old.view == nil { return [] }
+    guard let item = old.item else { return [] }
+    item.label = title
     window.titleVisibility = .hidden
-    return [old]
+    return [item]
   }
-  let item = MacWordmark(itemIdentifier: .init("exact.wordmark"))
-  item.previousTitle = old?.previousTitle ?? previous
-  item.visibility = old?.visibility ?? window.titleVisibility
-  item.visibilityPriority = .low
-  item.label = title
-  item.source = source
-  window.titleVisibility = item.visibility
+  let mark = MacWordmark(source, old, window)
+  window.titleVisibility = mark.visibility
   let scale = window.backingScaleFactor
   let pixels = CGSize(width: max(96, window.frame.width) * scale, height: 24 * scale)
   macWindowImages(host).loader.loadBundledAsset(source, pixels: pixels) {
-    [weak item, weak owner, weak host] result in
-    guard let item, case .success(let loaded) = result else { return }
+    [weak mark, weak owner, weak host] result in
+    guard let mark, case .success(let loaded) = result else { return }
+    let item = NSToolbarItem(itemIdentifier: .init("exact.wordmark.\(source)"))
+    item.visibilityPriority = .low
+    item.label = title
     let size = CGSize(width: 24 * loaded.natural.width / loaded.natural.height, height: 24)
     let image = NSImage(cgImage: loaded.cgImage, size: size)
     image.isTemplate = true
@@ -73,11 +92,12 @@ private final class MacWordmark: NSToolbarItem {
     view.contentTintColor = .labelColor
     view.setAccessibilityElement(false)
     item.view = view
+    mark.item = item
     // A cache hit finishes before assignment. Only a later completion needs another projection.
-    if owner?.wordmark === item, let host { refreshDialogToolbar(host) }
+    if owner?.wordmark === mark, let host { refreshDialogToolbar(host) }
   }
-  owner.wordmark = item
-  if item.view == nil { return [] }
+  owner.wordmark = mark
+  guard let item = mark.item else { return [] }
   window.titleVisibility = .hidden
   return [item]
 }

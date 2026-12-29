@@ -18,6 +18,8 @@ extension ExactMacAppDelegate {
       window.toolbar?.items.compactMap { $0.view as? NSImageView }.first
     }
     window.setContentSize(NSSize(width: 960, height: 600))
+    until("initial scene") { host.snapshot != nil }
+    guard window.title == "Library" else { fatalError("initial title \(window.title)") }
     until("wordmark") { mark()?.image != nil && mark()?.window === window }
     guard let toolbar = window.toolbar, let view = mark(),
       let item = toolbar.items.first(where: { $0.view === view }),
@@ -30,6 +32,19 @@ extension ExactMacAppDelegate {
     else {
       fatalError(
         "lost title or actions \(window.title) \(window.toolbar?.items.map(\.label) ?? [])")
+    }
+    func swap() {
+      guard let settings = toolbar.items.first(where: { $0.label == "Settings" })?.view as? NSButton
+      else { fatalError("missing Settings") }
+      settings.performClick(nil)
+    }
+    swap()
+    until("invalid image") { mark() == nil && !macWindowImages(host).loader.hasPendingLoads }
+    precondition(window.titleVisibility == .visible && window.title == "Library")
+    swap()
+    until("reload") { mark()?.window === window }
+    guard let view = mark(), let item = toolbar.items.first(where: { $0.view === view }) else {
+      fatalError("missing replacement")
     }
     guard let sidebar = window.contentViewController as? NSSplitViewController else {
       fatalError("missing sidebar")

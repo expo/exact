@@ -404,12 +404,16 @@ fn toolbar_wordmark() {
         include_bytes!("../../../../game/fixtures/easel/assets/art/tiles.png"),
     )
     .unwrap();
+    fs::write(dir.join("assets/broken.png"), b"invalid").unwrap();
     fs::write(dir.join("app.json"), r#"{"app":{"name":"Mark","id":"org.example.mark"},"host":{"macos":{"workerEngine":false}}}"#).unwrap();
     fs::write(dir.join("app.contract"), r#"routes nav:
   tab home "/":
     detail "/detail"
   tab other "/other"
 component App:
+  state broken = false
+  action swap:
+    broken = !broken
   action pick(name: string):
     nav = select(nav, name)
   action open:
@@ -422,9 +426,9 @@ component App:
             column navigationKey=`${e.id}` navigationBar="auto" position="absolute" inset=0:
               if e.name == "home":
                 header:
-                  button "Settings" press=open
+                  button "Settings" press=swap
                   row:
-                    image "assets/mark.png" alt=""
+                    image (broken ? "assets/broken.png" : "assets/mark.png") alt=""
                     h2 "Library"
                   button "Add" press=open
               else:
@@ -443,6 +447,56 @@ component App:
         &workspace_root().join("target/macos-wordmark"),
         "Mark",
         include_str!("Wordmark.swift"),
+        false,
+    );
+}
+
+#[test]
+#[ignore = "opens a customizable window toolbar and changes its title image"]
+fn toolbar_wordmark_page() {
+    let app = tempfile::tempdir().unwrap();
+    let dir = app.path();
+    fs::create_dir(dir.join("assets")).unwrap();
+    for name in ["tiles", "sign"] {
+        let path = format!("assets/{name}.png");
+        fs::copy(
+            workspace_root()
+                .join("game/fixtures/easel/assets/art")
+                .join(format!("{name}.png")),
+            dir.join(path),
+        )
+        .unwrap();
+    }
+    fs::write(dir.join("app.json"), r#"{"app":{"name":"PageMark","id":"org.example.pagemark"},"host":{"macos":{"workerEngine":false,"window":{"hiddenTitle":true}}}}"#).unwrap();
+    fs::write(
+        dir.join("app.contract"),
+        r#"routes nav:
+  home "/"
+component App:
+  state step = 0
+  action next:
+    step = step + 1
+  view:
+    main navigationKey=`${top(nav).id}` width="100%" height="100%":
+      row role="toolbar" toolbarPlacement="window" id="library":
+        button "Next" id="next" press=next
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${e.id}` navigationBar="auto":
+          head title="Collection"
+          header:
+            row:
+              image (step == 1 ? "assets/sign.png" : "assets/tiles.png") alt=""
+              h2 "Library"
+          image (step == 3 ? "assets/sign.png" : "assets/tiles.png") alt="Preview"
+          text `Step ${step}`
+"#,
+    )
+    .unwrap();
+    exercise_window(
+        dir,
+        &workspace_root().join("target/macos-page-mark"),
+        "PageMark",
+        include_str!("PageMark.swift"),
         false,
     );
 }

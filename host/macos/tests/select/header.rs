@@ -78,6 +78,8 @@ component Tab(add: action()):
   image "assets/mark.png" alt="{alt}"
   h2 "Library""#
         );
+        let inline = check(&page(&header).replace(" title=\"Tip\"", ""), false);
+        assert!(!inline.native_hints && !inline.wordmark);
         let selected = check(&page(&header), linked);
         assert_eq!(
             emit_links(&selected).1.contains("class MacWordmark"),
