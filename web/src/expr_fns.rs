@@ -400,24 +400,45 @@ impl Call {
     }
 }
 
+/// A shared call is `fN(` or `gN(` with a decimal index. Skip property names
+/// and suffixes of longer identifiers.
+fn shared_calls(script: &str) -> impl Iterator<Item = &str> {
+    script.match_indices('(').filter_map(|(end, _)| {
+        let left = &script[..end];
+        let head = left.trim_end_matches(|c: char| c.is_ascii_digit());
+        let before = head.strip_suffix(['f', 'g'])?;
+        let joined =
+            before.ends_with(|c: char| c.is_alphanumeric() || matches!(c, '_' | '$' | '.'));
+        (!joined && head.len() < end).then_some(&left[before.len()..])
+    })
+}
+
 /// The functions that `scripts` call, and those that they call in turn.
 pub(crate) fn definitions(plan: &Plan, scripts: &[&str]) -> String {
     let printed = plan.facts.printed_fns.borrow();
     let mut definitions = BTreeMap::new();
-    let mut pending: Vec<&str> = scripts.to_vec();
+    let mut pending = scripts.to_vec();
     while let Some(script) = pending.pop() {
-        for (name, function) in printed.iter() {
-            let called = |(at, _): (usize, _)| {
-                let before = script[..at].chars().next_back();
-                !before.is_some_and(|c| c.is_alphanumeric() || matches!(c, '_' | '$' | '.'))
+        if definitions.len() == printed.len() {
+            break;
+        }
+        for name in shared_calls(script) {
+            let Some(function) = printed.get(name) else {
+                continue;
             };
-            if !definitions.contains_key(name)
-                && script.match_indices(&format!("{name}(")).any(called)
+            if definitions
+                .insert(name, function.definition.as_str())
+                .is_none()
             {
-                definitions.insert(name, function.definition.as_str());
                 pending.push(&function.definition);
             }
         }
     }
     definitions.into_values().collect()
+}
+
+#[test]
+fn shared_calls_are_separate_names() {
+    let script = "f0(g12(x)) + x.f1(x) + _g2(x) + $f0(x) + λg0(x) + f4g2(x) + g(x) + g3 (x)";
+    assert_eq!(shared_calls(script).collect::<Vec<_>>(), ["f0", "g12"]);
 }

@@ -37,6 +37,29 @@ use exact_core_regions::template::gated::{self, Gate, Stand};
 use exact_core_regions::template::{address, Forest, Hook, Occurrence, Rendered, Sole, SoleSite};
 use exact_plan::{BindingKind, NodesId, Opcode, Plan, StrId, Value};
 
+/// Only a literal opt-in can supply a stable scope for system customization.
+pub fn customizable_tabs(plan: &Plan) -> bool {
+    plan.nodes.iter().any(|n| {
+        node_bindings(plan, &n).any(|b| {
+            b.is_prop(PropId::ToolbarPlacement)
+                && b.direct_text(plan) == Some("sidebar-adaptable customizable")
+        })
+    })
+}
+
+/// A compact destination names a sibling by its authored id.
+pub fn compact_parent(placement: &str) -> Option<&str> {
+    let id = placement.strip_prefix("compact-in(")?.strip_suffix(')')?;
+    (!id.is_empty() && !id.contains(['(', ')']) && !id.contains(char::is_whitespace)).then_some(id)
+}
+
+pub fn compact_tabs(plan: &Plan) -> bool {
+    plan.bindings.iter().any(|b| {
+        b.is_prop(PropId::ToolbarPlacement)
+            && b.direct_text(plan).and_then(compact_parent).is_some()
+    })
+}
+
 /// The region link with the tab panels: the plan's program wrapped with its panels, its
 /// render and its kept rows. A plan with no panel keeps its program, and renders and keeps
 /// rows as [`crate::KEYED_REGIONS`] does.
@@ -967,7 +990,10 @@ fn facts_of(
         let panel = tabbed.panels.binary_search(&n.declaration).is_ok();
         let filled = |hole: &&String| hole.strip_suffix("/0") == Some(n.row.key.as_str());
         let hole = holes.iter().find(filled).cloned();
-        let read = panel || entry.selected || entry.strings.iter().any(Option::is_some);
+        let read = panel
+            || entry.str(KEY).is_some()
+            || matches!(entry.str(ROLE), Some("tab" | "tablist" | "tabpanel"))
+            || entry.selected && entry.str(CONTROLS).is_some();
         let kept = hole.is_some();
         // A contextual host can keep a declared virtual list as eager keyed rows.
         let window = !kept && tabbed.windows.binary_search(&n.declaration).is_ok();
@@ -1252,18 +1278,22 @@ impl Tree {
             .filter(|n| n.selected)
             .filter_map(|n| n.str(CONTROLS))
             .collect();
-        let (mut open, mut roots) = (Vec::new(), Vec::new());
+        let (mut open, mut roots) = (Vec::new(), BTreeMap::new());
         for w in (0..e.len()).filter(|&i| e[i].waiting.is_some()) {
-            let root = self.root_of(w);
-            let panels = root.map(|r| self.tab_panels(r)).unwrap_or_default();
-            let Some(root) = root.filter(|_| panels.contains(&w)) else {
+            let Some(root) = self.root_of(w) else {
                 open.push(w);
                 continue;
             };
-            if roots.contains(&root) {
+            let (panels, decided) = roots
+                .entry(root)
+                .or_insert_with(|| (self.tab_panels(root), false));
+            if !panels.contains(&w) {
+                open.push(w);
                 continue;
             }
-            roots.push(root);
+            if core::mem::replace(decided, true) {
+                continue;
+            }
             let key = e[root].str(KEY);
             let route = |&r: &usize| e[r].direct && e[r].str(KEY) == key;
             let held = (panels.iter()).any(|&p| e[p].kids.iter().any(route));

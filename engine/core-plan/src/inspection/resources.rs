@@ -211,6 +211,10 @@ pub(super) fn completions(
             site(AdmissionSite::Resource(res_id), support::SCROLL_PHASE);
             record(support::SCROLL_PHASE, 1);
         }
+        if state::geometry::geometry_tab_presentation(p, r) {
+            site(AdmissionSite::Resource(res_id), support::TAB_PRESENTATION);
+            record(support::TAB_PRESENTATION, 1);
+        }
         if state::geometry::geometry_tab_accessory(p, r) {
             site(AdmissionSite::Resource(res_id), support::TAB_ACCESSORY);
             record(support::TAB_ACCESSORY, 1);

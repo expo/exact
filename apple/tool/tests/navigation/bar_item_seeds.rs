@@ -1,6 +1,16 @@
 //! Single changes that the bar item walk must detect.
 pub(super) const SEEDS: &[(&str, &str, &str)] = &[
         (
+            "badge.title = change.fallback",
+            "",
+            "removed badge retained a stale image",
+        ),
+        (
+            "if retained, old.controller",
+            "if false, retained, old.controller",
+            "relabel rewrote the bar lists",
+        ),
+        (
             "updateLeadingTitleStyle(item)",
             "",
             "leading title missed a change in text size",
@@ -94,6 +104,11 @@ pub(super) const SEEDS: &[(&str, &str, &str)] = &[
             "large, index == 2 { opaque = false }",
             "large, index == 2 {}",
             "an opaque bar must not cover a large title",
+        ),
+        (
+            "projectTitleEditor(self, controller, routeNode, hasHeader ? chrome?.header : nil, in: s)",
+            "",
+            "missing Rename menu",
         ),
         (
             "projectWordmark(self, controller, chrome)",
@@ -301,8 +316,8 @@ pub(super) const SEEDS: &[(&str, &str, &str)] = &[
             "inactive removal revived the old action",
         ),
         (
-            "prior.trailing where owns(item)",
-            "prior.trailing where owns(item) || (next != nil && prior.route != next?.route)",
+            "guard owns(item)",
+            "guard owns(item) || (next != nil && prior.route != next?.route)",
             "swapping routes evicted a live action",
         ),
         (

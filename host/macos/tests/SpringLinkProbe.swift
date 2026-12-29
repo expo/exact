@@ -1,3 +1,5 @@
+let macCoreOffMain = false
+
 struct ExactSceneDragOffer {
   var moves: UInt32 = 0
   var drag_start: UInt32 = 0

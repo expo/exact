@@ -59,9 +59,9 @@ Verbs:
   check            Check Contract files and host admission or emit editor grammars.
   setup            Check host prerequisites.
   release          Inspect, sign or stage a mobile release.
-  build            Build Web, Mac, Linux or Windows, stamp iOS, or export mobile packages.
-  keys             Create an offline trust root and release keys.
-  sign             Sign an approved update manifest offline.
+  build            Build for web, desktop or mobile.
+  keys             Create a trust root and release keys.
+  sign             Sign an update manifest offline.
   push             Check, stage or publish local updates.
   symbolicate      Resolve a release fault record offline against a sidecar symbol archive.
   migrate          Inspect an Exact 2 project or migrate one Contract file.
@@ -1305,18 +1305,17 @@ Usage: exact module <action> <name> [--receipt <string>] [--app <string>]
 `new NAME` adds modules/NAME and updates app.json.
 `install NAME` providers
 Apple camera, contacts, live-text, reminders, scanner, speech, window-resize
-iOS scenes
+iOS reading-editor, scenes
 Android documents
 Web camera, maps
 Windows global-shortcuts, screen-capture
-Linux process
-Mac desktop-accessibility, shortcut-holds, system-audio
+Mac/Linux process
+Mac desktop-accessibility, login-item, shortcut-holds, system-audio
 Mac/Windows desktop-window, window-capture
 Apple/Android storage
-Apple/Android/web audio, microphone
+Apple/Android/web audio, microphone, speech-synthesis
 iOS/Android/web midi
 Apple/web gamepad, reading-text
-Apple/Android/web speech-synthesis
 `inspect HOST` lists members and grants.
 
 Hosts: none; it takes no host.
@@ -5285,7 +5284,7 @@ Its result, when it passes:
 ### `build`
 
 ```text
-exact build: Build Web, Mac, Linux or Windows, stamp iOS, or export mobile packages.
+exact build: Build for web, desktop or mobile.
 
 Usage: exact build [host] [--abis <string>] [--store-input <string>] [--expect <string>] [--profile <string>] [--sdk <string>] [--out <string>] [--host-pack <string>] [--bundle-id <string>] [--version <string>] [--build-number <string>] [--notary-profile <string>] [--sign-identity <string>] [--provisioning-profile <string>] [--device <string>] [--release] [--plan] [--unsigned] [--link-resources] [--allow-unpinned-host-pack] [--export-host-pack] [--dmg]
 
@@ -5308,7 +5307,7 @@ Arguments:
   --bundle-id <string>  optional. Set CFBundleIdentifier.
   --version <string>  optional. Debian version or CFBundleShortVersionString.
   --build-number <string>  optional. Linux build number or CFBundleVersion.
-  --notary-profile <string>  optional. Notarize a direct macOS release with this Keychain profile and verify the stapled ticket.
+  --notary-profile <string>  optional. Keychain profile for Mac notarization and ticket verification.
   --sign-identity <string>  optional. macOS release identity or iOS development certificate fingerprint.
   --provisioning-profile <string>  optional. iOS development profile path for --sign-identity.
   --device <string>  optional. Check the iPhone UDID against the profile.
@@ -5742,16 +5741,16 @@ Its result, when it passes:
 ### `keys`
 
 ```text
-exact keys: Create an offline trust root and release keys.
+exact keys: Create a trust root and release keys.
 
 Usage: exact keys <config> --out <string>
 
-Keep the new directory private and outside the app. Copy only delivery.json into the build. Back up root.pk8 offline.
+Keep keys private outside the app. Back up root.pk8 offline. Ship only delivery.json.
 
 Hosts: none; it takes no host.
 Target: <config>, required. Bootstrap JSON without root_text or root_version.
 Arguments:
-  --out <string>  required. New directory for unencrypted keys.
+  --out <string>  required. New folder for unencrypted keys.
 Global flags: --json, --strict, --help.
 Side effects: writes-files.
 Progress: none. Cancellation: per-file.
@@ -5779,20 +5778,20 @@ Its result, when it passes:
 ### `sign`
 
 ```text
-exact sign: Sign an approved update manifest offline.
+exact sign: Sign an update manifest offline.
 
 Usage: exact sign <manifest> --keys <string> --bootstrap <path> --sha256 <string> --sequence <integer> --commit <string>
 
-Verify the digest and the signed result, advance the sequence and write update.json beside the manifest. Use exact push to publish.
+Verify, reserve the sequence and write update.json beside the manifest.
 
 Hosts: none; it takes no host.
 Target: <manifest>, required. Unsigned manifest.json.
 Arguments:
-  --keys <string>  required. Private release directory from exact keys.
-  --bootstrap <path>  required. The build's delivery.json.
-  --sha256 <string>  required. Approved manifest SHA-256 in lowercase hex.
-  --sequence <integer>  required. Sequence above the last signed release.
-  --commit <string>  required. Source revision for this manifest.
+  --keys <string>  required. Release folder from exact keys.
+  --bootstrap <path>  required. Bundled delivery.json.
+  --sha256 <string>  required. Approved SHA-256 in lowercase hex.
+  --sequence <integer>  required. Higher than the last signed sequence.
+  --commit <string>  required. Source revision.
 Global flags: --json, --strict, --help.
 Side effects: writes-files.
 Progress: none. Cancellation: per-file.
@@ -5826,26 +5825,30 @@ Its result, when it passes:
 ```text
 exact push: Check, stage or publish local updates.
 
-Usage: exact push [--set <path>] [--ios-build <string>] [--fleet-sha256 <string>] [--profile <string>] [--bootstrap <path>] [--recovery <path>] [--candidate <path>] [--expect <string>] [--out <string>] [--check] [--publish] [--stage]
+Usage: exact push [host] [--against <string>] [--keys <string>] [--sequence <integer>] [--commit <string>] [--set <path>] [--ios-build <string>] [--fleet-sha256 <string>] [--profile <string>] [--bootstrap <path>] [--recovery <path>] [--candidate <path>] [--expect <string>] [--out <string>] [--check] [--publish] [--stage]
 
-Check before signing. Mobile decoding stays pending.
+Use --against to build and sign a Mac update from source. Mobile decoding stays pending.
 
-Hosts: none; it takes no host.
+Hosts: macos; optional (with none, uses app.json or prepared files).
 Target: none.
 Arguments:
+  --against <string>  optional. Shipped .app or its delivery.json.
+  --keys <string>  optional. Release keys folder.
+  --sequence <integer>  optional. Next sequence.
+  --commit <string>  optional. Source revision.
   --set <path>  optional. Release set JSON.
   --ios-build <string>  optional. Check expressions and selected styles for RECORD_SHA256:EXECUTABLE.
-  --fleet-sha256 <string>  optional. Pin this digest and require all routes.
-  --profile <string>  optional. Policy check only.
+  --fleet-sha256 <string>  optional. Require the entire pinned fleet.
+  --profile <string>  optional. Policy check or direct for Mac.
   --bootstrap <path>  optional. Binary delivery.json.
-  --recovery <path>  optional. Prior state, modules or signed update.json.
-  --candidate <path>  optional. Next state, modules, manifest or signed update.json.
-  --expect <string>  optional. Comparison digest from --check.
+  --recovery <path>  optional. Prior state, modules or update.json.
+  --candidate <path>  optional. New state, modules, manifest or update.json.
+  --expect <string>  optional. Digest from --check.
   --out <string>  optional. Stage or local origin.
 Flags:
-  --check    Compare a pair or signed set.
-  --publish  Switch to a checked set.
-  --stage    Verify and stage a signed candidate.
+  --check    Check only.
+  --publish  Publish a checked set.
+  --stage    Stage a signed update.
 Global flags: --json, --strict, --help.
 Side effects: writes-files.
 Progress: none. Cancellation: per-file.
@@ -5879,6 +5882,17 @@ Its result, when it passes:
         "admitted",
         "published",
         "verdict"
+      ]
+    },
+    {
+      "required": [
+        "state",
+        "target",
+        "manifest_sha256",
+        "manifest_bytes",
+        "bootstrap_provenance",
+        "plan_decoding",
+        "sequence"
       ]
     },
     {
@@ -5971,6 +5985,12 @@ Its result, when it passes:
     "release": {
       "type": [
         "object",
+        "null"
+      ]
+    },
+    "sequence": {
+      "type": [
+        "integer",
         "null"
       ]
     },

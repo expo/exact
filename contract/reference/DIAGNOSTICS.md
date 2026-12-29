@@ -3732,7 +3732,7 @@ component App:
 ```
 
 ```text
-4:5 [type-popover-command] popover commands take an element id string; showPopover and togglePopover also take source= followed by an element id string
+4:5 [type-popover-command] Use showPopover("definition"), togglePopover("definition") or hidePopover("definition"). To point at part of a source, use showPopover("definition", source="page", sourceRect=DOMRect(x=20, y=32, width=64, height=18)). Both showPopover and togglePopover accept source= alone or with sourceRect=.
 ```
 
 ### `type-post-message`
@@ -5601,6 +5601,12 @@ component ErrPage:
 4:7 [route-guard-target-params] guard on route `secret` cannot redirect to `errPage` because target routes may not require path or query parameters
 ```
 
+### `route-handoff-target`
+
+```text
+Remove handoff=true on … or build for iOS.
+```
+
 ### `route-no-match`
 
 ```contract
@@ -6929,7 +6935,6 @@ Move `-exact-confirm-leave` to the content root of a component named by a route.
 
 ```text
 Put `Count` directly in a `link` that is a row of a `list` with a grouped `listStyle`, after the title. Only `image "symbol:forward-chevron"` can follow it. Elsewhere write a `text`.
-`Count` works on the web, Android, iOS and macOS. For this host write the number as a `text` in the `link`, inside `if unread > 0:`, and `image "symbol:forward-chevron" alt=""` after it.
 ```
 
 ### `lower-count-plural`
@@ -8126,6 +8131,7 @@ component App:
 A command with `alternate` replaces the button directly before it while Option is held. Put both in the same menu, give that button one shortcut, and give this one the same shortcut with Alt, as in `aria-keyshortcuts="Mod+Shift+C"` and `"Mod+Alt+Shift+C"`. To list both commands, remove `alternate`
 An alternate needs the same menu bar placement as the command above it, with no separator or Dock item. To list both commands, remove `alternate`
 Write `toolbarPlacement="keyboard"` and `command="capture-text-from-camera"` as literals so the compiler can pair each button with its editor.
+`-exact-menu="selection"` on a reader requires iOS. Put a button with press and aria-controls naming the preceding iframe with sandbox="" directly after it. Remove shortcuts and other placements or omit the button.
 `-exact-menu` on a button takes one standard id or `menu(Title)`, optionally with `icon`, `separator` and `only`, or with `alternate` and `only`. Use `none` for no menu, `icon` (or `dock`) for the menu of the app's icon alone, `status`, `selection` or `selection only` alone, or `search`, optionally with `separator`, for the menu of the toolbar's search field. A link takes only `icon`
 `only` gives the button's place to an item in the menu bar, so name the menu as in `-exact-menu="view only"`. To show the button in the window, remove `only`
 `only` takes the button out of the window on macOS alone. Remove it here, or put the button inside `if page.platform == "macos":`, with `page` from `exactPage()`
@@ -10135,6 +10141,7 @@ no `members "…"` line in `…` lists this text, so its members belong to no co
 
 ```text
 Declare `…` in `background_tasks` of app.json, as in `{"id": "…", "kind": "refresh", "handler": "refreshFeeds"}`. The handler is an app source that app.ts exports.
+For `fetch=`, import a local async operation with a final string argument and a { type: string, body: bytes } result. Leave out the path, as in fetch=illustration(book).
 Pass `at` for one time or `daily` for every day, not both.
 Pass `group` with `groupSummary`: a summary stands for the reminders of its group.
 Write `daily` as hours and minutes from "00:00" to "23:59", as in "08:30", not "…".
@@ -10157,6 +10164,7 @@ no implementation of `…` declares words for `…` on `…`; the platforms with
 ### `contract-module-bytes`
 
 ```text
+Use `…` only in `fetch=`. Contract cannot store its bytes.
 … carries bytes, which Contract has none of, and `app.ts` cannot …: change the provider to give Contract a type it can read, such as the path of a file with the bytes
 … carries bytes, which Contract has none of: call it in `app.ts` and send Contract what it needs
 ```
@@ -10926,6 +10934,7 @@ Read the full message for this ID in the compiler output for your program.
 /dataActor: `…` needs a foreground session. Use a separate background handler.
 Call subscribePush() from @exact/notifications or remove quiet_push_when_shown from app.json.
 Only the Mac, iOS and Android hosts draw with the uniform renderer yet. Remove `renderer` from app.json.
+Use an ordinary iOS window host or remove handoff=true from the route.
 ```
 
 ### `grant-missing`
@@ -11206,6 +11215,7 @@ Android cannot load `…` as an image. Use an inline `svg` or a PNG asset.
 ### `event-field-target`
 
 ```text
+On `linux` a `contextmenu` action gets no `PointerEvent`. Omit `…` there and bind what the action needs, as in `contextmenu=open("title")`.
 On `…` a native … does not say what pressed it. Omit `…` here or use an ordinary button in the page.
 `…` does not send `…`. … Or target ….
 ```

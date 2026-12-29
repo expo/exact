@@ -9,12 +9,20 @@ use crate::build::{
 #[test]
 fn session_bridge_compiles_for_vectors_with_and_without_image_records() {
     let dir = tempfile::tempdir().unwrap();
-    for (images, area, backdrop, limits) in [
-        (false, "", false, false),
-        (true, r#"position-area="right""#, false, true),
-        (false, r#"position-anchor="--word""#, true, true),
-        (false, "", true, false),
+    for (images, area, backdrop, limits, rect) in [
+        (false, "", false, false, false),
+        (true, r#"position-area="right""#, false, true, false),
+        (false, r#"position-anchor="--word""#, true, true, false),
+        (false, "", true, false, false),
+        (true, "", false, false, true),
     ] {
+        let action = if rect {
+            r#"  action define(x: number):
+    showPopover("definition", source="page", sourceRect=DOMRect(x=x, y=32, width=64, height=18))
+"#
+        } else {
+            ""
+        };
         let rows = if backdrop {
             "        ::backdrop:\n          backdrop-filter=\"blur(8px)\"\n"
         } else {
@@ -22,9 +30,9 @@ fn session_bridge_compiles_for_vectors_with_and_without_image_records() {
         };
         let plan = contract::compile(&format!(
             r#"component App:
-  view:
+{action}  view:
     column:
-      button "Word" anchor-name="--word" popovertarget="definition"
+      button "Word" id="page" anchor-name="--word" popovertarget="definition"
       column id="definition" popover="auto" {area}:
         text "Definition"
       dialog aria-label="Edit":
@@ -32,7 +40,7 @@ fn session_bridge_compiles_for_vectors_with_and_without_image_records() {
 "#
         ))
         .unwrap();
-        let side = !area.is_empty();
+        let side = !area.is_empty() || rect;
         let named = area.contains("position-anchor");
         let mut own = Selected::of(&BuildAction::LinkOwn(Own::Core));
         own.configure_plan_providers(&plan, &serde_json::json!({}), (false, false, false))
@@ -48,6 +56,7 @@ fn session_bridge_compiles_for_vectors_with_and_without_image_records() {
             ("exact_apple_backdrop", backdrop),
             ("exact_popover_side", side),
             ("exact_popover_anchor", named),
+            ("exact_popover_rect", rect),
         ] {
             assert_eq!(
                 args.iter().any(|arg| arg.contains(flag)),
@@ -71,7 +80,11 @@ fn session_bridge_compiles_for_vectors_with_and_without_image_records() {
         let mut bridge = String::from("#include \"Carrier.h\"\n");
         own.select_scene_fields(&mut bridge);
         hooks.link_dialog_fields(&mut bridge, &mut sources);
-        for (file, selected) in [("PopoverSide.swift", side), ("PopoverAnchor.swift", named)] {
+        for (file, selected) in [
+            ("PopoverSide.swift", side),
+            ("PopoverAnchor.swift", named),
+            ("PopoverRect.swift", rect),
+        ] {
             assert_eq!(
                 sources.iter().any(|p| p.ends_with(file)),
                 selected,

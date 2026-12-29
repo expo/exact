@@ -12,6 +12,29 @@ fn seeded_window_capture_keeps_only_the_newest_waiting_frame() {
     run_provider(fixture, &format!("{frame}\n{provider}"));
 }
 
+#[test]
+fn window_capture_keeps_app_audio_on_the_video_clock() {
+    let (shared, _) = include_str!("../../../tests/WindowCaptureTest.swift")
+        .split_once("@main")
+        .unwrap();
+    let fixture = include_str!("../../../tests/WindowAudioTest.swift");
+    let files = local::install::files("window-capture").unwrap();
+    let source = |name| &files.iter().find(|(path, _)| path == name).unwrap().1;
+    let frame = source("macos/Frame.swift");
+    let audio = source("macos/Audio.swift.in")
+        .replace("import ExactAppModules", "")
+        .replace("import ExactModules", "");
+    let guide = fs::read_to_string(root().join("modules/AUTHORING.md")).unwrap();
+    let provider = with_window_audio(
+        provider_source("window-capture"),
+        window_audio_guide(&guide),
+    );
+    run_provider(
+        &format!("{shared}\n{fixture}"),
+        &format!("{frame}\n{audio}\n{provider}"),
+    );
+}
+
 fn window_encoder_source() -> String {
     let files = local::install::files("window-capture").unwrap();
     let source = |name| &files.iter().find(|(path, _)| path == name).unwrap().1;

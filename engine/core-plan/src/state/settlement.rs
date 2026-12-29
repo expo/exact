@@ -1182,13 +1182,13 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                             true
                         }
                         ("showModal" | "close", [id, ..]) => ok(id, Modal),
-                        ("showPopover", [id, Value::Option(None)]) | ("hidePopover", [id]) => {
-                            ok(id, Popover)
-                        }
-                        ("showPopover", [id, src]) => {
-                            id != src && ok(id, Popover) && ok(src, Anchor)
-                        }
-                        ("showModal" | "showPopover" | "hidePopover", _) => false,
+                        ("showPopover" | "togglePopover", [id, Value::Option(None)])
+                        | ("hidePopover", [id]) => ok(id, Popover),
+                        (
+                            "showPopover" | "togglePopover",
+                            [id, src] | [Value::Record(_), id, src],
+                        ) => id != src && ok(id, Popover) && ok(src, Anchor),
+                        ("showModal" | "showPopover" | "togglePopover" | "hidePopover", _) => false,
                         _ => true,
                     })
                 {

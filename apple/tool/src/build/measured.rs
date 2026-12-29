@@ -61,6 +61,14 @@ pub(super) fn bind<'a>(
     }
 }
 
+pub fn bind_view_geometry(prefix: &str, header: &mut String, swift: &mut String) {
+    bind(header, swift, |_, name| {
+        ["next_view_geometry", "update_view_geometry"]
+            .contains(&name)
+            .then_some(prefix)
+    });
+}
+
 /// Bind those of the view of an AppKit app with a collection, which reports its scroll views.
 pub fn bind_scroll(prefix: &str, header: &mut String, swift: &mut String) {
     bind(header, swift, |_, name| {

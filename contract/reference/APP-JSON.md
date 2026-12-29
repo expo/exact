@@ -720,7 +720,7 @@ Each `intents.tools` key names a Contract `tool`. Its entry requires a nonempty 
 - `apple.openOnFailure` defaults to `false`. Set it to `true` to offer to open the app when the tool’s `fails when` condition is true after the action.
 - `confirm` is what a web page asks the person before a `destroys` tool runs. It takes a `message` and an optional `cancel`, the label of the button that refuses.
 
-A standalone single-window iOS app targeting iOS 17 or later can offer a local action with one string argument and a numeric result. Use `"doors": ["apple"]` and an `apple` object. Remove `apple.tool` if present.
+A standalone single-window iOS app targeting iOS 17 or later can offer a local action with one or more arguments. Each argument can be a string, a finite number, a safe integer or an entity offered by a declared widget. The result is optional and must be numeric when present. Use `"doors": ["apple"]` and an `apple` object. Remove `apple.tool` if present.
 
 With a valid tool and its metadata, `exact build ios --plan --json` exits 0 with `stampable: false`. The `native_reasons` list identifies two blockers.
 
@@ -834,7 +834,7 @@ For an [app-owned iOS call transport](../../modules/AUTHORING.md#bring-a-call-tr
 
 For an [iOS or web provider that reads recordings](../../modules/PACKAGES.md#exactmedia), declare `requires fs.read` in the local module and list `"fs.read app:/tmp"` in `app.json` grants. To delete a clip, declare `requires fs.write` and grant `"fs.write app:/tmp"`.
 
-To [run a command-line tool](../../modules/AUTHORING.md#run-a-command-line-tool) from a Linux app, install `local/process` and name each program in `grants`, as in `"process.run git node"`. A call of any other program is refused.
+To [run a command-line tool](../../modules/AUTHORING.md#run-a-command-line-tool) from a Mac or Linux app, install `local/process` and name each program in `grants`, as in `"process.run git node"`. A call of any other program is refused.
 
 To [open a route from a Spotlight result](../../modules/AUTHORING.md#open-a-link-in-the-app) on iOS or macOS, declare `requires app.spotlight` in the `module.contract` of one Swift module and list `"app.spotlight"` in `grants`. The app must declare `routes`, and only one of its modules can require this grant. Build a standalone app without collections. On iOS, also omit Canvas drawers in `data/`, `surfaces` and `worlds`.
 
@@ -889,7 +889,7 @@ If the app uses a Rust data crate instead, return the literal from `grants()` in
 | `net.fetch https://*.example.com` | `*` as the leftmost label of a domain with at least two labels | `fetch` to every host strictly under the domain. |
 | `net.fetch https:` | A scheme alone | `fetch` to every origin of the scheme. |
 | `net.fetch local-network` | The word `local-network` | `fetch` to devices on the local network. From `app.ts`, [also in plain HTTP](../../docs/site/pages/typescript.md#talk-to-a-device-on-the-local-network). |
-| `net.websocket wss://feed.example.com` | The same four forms, with `ws` and `wss` | Allows a [declared WebSocket stream](docs/recipes/socket-ticket.md) on the web, iOS, macOS, Android, Linux and Windows. Use `ws:` only for loopback in a development build, and not on Android. |
+| `net.websocket wss://feed.example.com` | The same four forms, with `ws` and `wss` | Allows a [declared WebSocket stream](docs/recipes/socket-ticket.md) on the web, iOS, macOS, Android, Linux and Windows. In `app.ts`, allows the [`WebSocket` of a session actor](../../docs/site/pages/typescript.md#share-typescript-state-across-calls). Use `ws:` only for loopback in a development build, and not on Android. |
 | `net.dns-sd _wled._tcp` | A DNS-SD service type | Discovering that service on the local network. |
 | `net.listen unix:/tmp/app` | `unix:` or `unix:<absolute path prefix>` | Listening on a Unix domain socket with `exactListen` on desktop hosts. |
 | `fs.read app:/`, `fs.write doc:/` | An absolute path, `app:/`, `doc:/`, `home:/<folder>` or, for `fs.read` only, `bundle:/` (JSON-quote a path with spaces) | Reading or writing files under the path. `home:/` needs a folder under it. |

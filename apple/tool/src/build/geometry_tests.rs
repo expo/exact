@@ -950,11 +950,7 @@ component App:
     };
     let nonreader = source.replace(query, "true");
     preflight(&nonreader).unwrap();
-    let err = preflight(source).unwrap_err().to_string();
-    assert!(
-        err.contains("splitCollapsed") && err.contains("standalone"),
-        "{err}"
-    );
+    preflight(source).unwrap();
     let plain = contract::compile(&nonreader).unwrap();
     let reader = contract::compile(source).unwrap();
     let plan = Plan::decode(&reader.encode()).unwrap();
@@ -1062,19 +1058,57 @@ fn size_class_observers_link_only_for_local_traits() {
 }
 
 #[test]
-fn embedded_host_refuses_tab_accessory_environment() {
+fn embedded_host_refuses_tab_readings_by_name() {
+    for (field, ty) in [
+        ("tabAccessoryEnvironment", "string"),
+        ("tabBarPlacement", "string"),
+        ("isTabBarShowingSections", "bool"),
+    ] {
+        let plan = contract::compile(&format!(
+            r#"type Box = {{ {field}: {ty}? }}
+component App:
+  resource box = exactGeometry("card") as shape Box
+  view:
+    column id="card":
+      text (match box.{field} {{ case some(v) => "present", case none => "absent" }})
+"#
+        ))
+        .unwrap();
+        let error = crate::build::native_session::Host::default()
+            .native_hints()
+            .viewport()
+            .fold_env()
+            .emit(&plan)
+            .err()
+            .expect("embedded host accepted a tab reader");
+        assert!(error.to_string().contains(field), "{error}");
+    }
+}
+
+#[test]
+fn visible_keys_keep_the_worker_without_native_scroll_samples() {
     let plan = contract::compile(
-        "type Box = { tabAccessoryEnvironment: string? }\ncomponent App\n  resource box = exactGeometry(\"card\") as shape Box\n  view\n    column id=\"card\"\n      text (box.tabAccessoryEnvironment ?? \"regular\")\n"
-    ).unwrap();
-    let error = crate::build::native_session::Host::default()
-        .native_hints()
-        .viewport()
-        .fold_env()
-        .emit(&plan)
-        .err()
-        .expect("embedded host accepted the accessory reader");
-    assert!(
-        error.to_string().contains("tabAccessoryEnvironment"),
-        "{error}"
-    );
+        r#"type Port = { visibleKeys: number[] }
+type Seen = { scroll: Port? }
+component App:
+  resource seen = exactGeometry("words", threshold=0.5) as shape Seen
+  view:
+    list id="words" virtualized=true height=100 estimated-item-height=40:
+      for n in range(100) key=n:
+        text n.toString()
+"#,
+    )
+    .unwrap();
+    let hooks = SwiftHooks {
+        row_recycle: true,
+        text_styles: true,
+        scroll: true,
+        owner: owner_policy(&plan),
+        ..Default::default()
+    };
+    let mut out = String::new();
+    hooks.emit(&mut out);
+    assert!(!hooks.owner.scroll_geometry);
+    assert!(!out.contains("exact_session_update_scroll_geometry("));
+    assert!(hooks.worker_engine_enabled(std::path::Path::new("."), true, false, false));
 }

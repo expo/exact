@@ -679,7 +679,9 @@ fn apple_ios_host_lifecycle_safety_and_parity_contracts_hold() {
     assert!(
         raster.contains("pending.captured.subtree.contains(where: { removedSet.contains($0) })")
     );
-    assert!(raster.contains("guard !token.isCancelled, self.inFlightTokens[rowId] === token"));
+    assert!(raster.contains("let current = self.inFlightTokens[rowId] === token"));
+    assert!(raster.contains("current && !token.isCancelled"));
+    assert!(raster.contains("row.owner.matches(rowId, $0)"));
     assert!(raster.contains("self.shelf.envEpoch == expectedEpoch"));
     assert!(raster.contains("private func draftKey(for snap: RowRasterSnapshot) -> RowRasterKey"));
     assert!(painter.contains("case pushClip(rect: CGRect, cornerRadius: CGFloat)"));
@@ -715,7 +717,7 @@ fn apple_ios_host_lifecycle_safety_and_parity_contracts_hold() {
     let (_, legacy_tabs) = tabs
         .split_once("if #unavailable(iOS 18.4), let barItems = authoredItems(in: tbc)")
         .unwrap();
-    assert!(legacy_tabs.contains("barItems[idx].isEnabled = !spec.disabled"));
+    assert!(legacy_tabs.contains("barItems[idx]?.isEnabled = !spec.disabled"));
     assert!(tabs.contains("view.autoresizingMask = []"));
     assert!(tabs.contains("layer.removeFromSuperlayer()"));
     assert!(tabs.contains("multiColumn = session.splitColumnCount(outletNode) > 1"));
@@ -922,6 +924,7 @@ struct WindowHost {
     count = 1
     return ptr
   }
+  OPENING
   EXPORT
 }
 @MainActor struct Scene {
@@ -951,6 +954,10 @@ struct WindowHost {
   }
   METHOD
   func check() {
+    let opening = WindowHost().openingActivity(
+      "/draft/1", webURL: URL(string: "https://example.org/draft/1"), reuse: true, epoch: 7)
+    precondition(!opening.isEligibleForHandoff, "window opening must stay local")
+    precondition(activityLocation(opening) == "/draft/1")
     let activity = NSUserActivity(activityType: NSUserActivityTypeBrowsingWeb)
     precondition(activityLocation(activity) == nil)
     for suffix in ["/a%20b/%3F%23/%2F/?q=a%2Bb%20c#part%202", "?x=1&x=2#top", ""] {
@@ -974,6 +981,7 @@ struct WindowHost {
         defer { screen.sessions = [] }
         return delegate.stateRestorationActivity(for: scene)!
       }
+      precondition(!saved.isEligibleForHandoff)
       precondition(saved.requiredUserInfoKeys == ["nav", "rooted"])
       connect(saved: saved) {
         precondition($0.rootedLaunch == rooted)
@@ -1048,6 +1056,7 @@ precondition(!supportsWindowRestoration(UIViewController()))
         .replace("SAVE", &method(delegate, "func stateRestorationActivity"))
         .replace("FIELDS", fields)
         .replace("SUPPORT", support)
+        .replace("OPENING", &method(window, "func openingActivity"))
         .replace("EXPORT", &export)
         .replace("FALLBACK", fallback)
         .replace("CONNECT", connect);

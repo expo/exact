@@ -40,7 +40,7 @@ pub fn plan_uses_native_tab_bar(p: &Plan) -> bool {
 
 /// Whether `p` can let a tab bar turn into a sidebar.
 pub fn plan_uses_sidebar_tabs(p: &Plan) -> bool {
-    uses_placement(p, "sidebar-adaptable")
+    uses_placement(p, "sidebar-adaptable") || exact_core_plan::customizable_tabs(p)
 }
 
 pub fn plan_uses_sidebar_sections(p: &Plan) -> bool {
@@ -487,6 +487,17 @@ pub fn system_vector_paints(p: &Plan) -> std::collections::BTreeSet<u8> {
         matches!(b.style_id(), Some(StyleId::Fill | StyleId::Stroke)) && b.direct_text(p).is_none()
     });
     system_colours(p, bindings, false)
+}
+
+/// Only a window that can draw a selected item needs to refresh on key changes.
+pub fn appkit_selection_colours(p: &Plan) -> bool {
+    let bindings = p
+        .bindings
+        .iter()
+        .filter(|b| b.is_style(StyleId::TextColor) || b.is_style(StyleId::BackgroundColor));
+    system_colours(p, bindings, true).into_iter().any(|role| {
+        exact_kernel_style::style::roles::role_of(role - 1).is_some_and(|r| r.window_selection())
+    })
 }
 
 /// Roles that AppKit resolves on the surface itself or as the current colour of a drawing.
@@ -969,17 +980,12 @@ pub fn plan_uses_paragraphs(p: &Plan) -> bool {
         .any(|id| p.node(id).node_type == NodeType::Text as u8)
 }
 
-/// A press handler or href on a run needs the geometry of its enclosing paragraph.
-pub fn plan_uses_inline_controls(plan: &Plan) -> bool {
-    exact_core_plan::any_run(plan, |n| exact_core_plan::has_press_action(plan, n))
-}
-
 /// Whether `p` declares any inline `<svg>` vector node (`vectors.bin`).
 pub fn plan_uses_vectors(p: &Plan) -> bool {
     p.nodes.iter().any(|n| n.node_type == NodeType::Svg as u8)
 }
 
-pub use exact_core_plan::{plan_uses_hrefs, plan_uses_link_role};
+pub use exact_core_plan::{plan_uses_hrefs, plan_uses_inline_controls, plan_uses_link_role};
 
 /// The only member of a constant gesture dataset. Conditional values and
 /// additional properties require a host that can rebind the whole program.

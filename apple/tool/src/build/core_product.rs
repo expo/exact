@@ -279,7 +279,9 @@ impl Selected {
             "showPicker requires a per-app UIKit archive. Build with core instead of core-seed.".into());
         self.config.uikit.shared_elements = exact_core_plan::shared_elements(plan);
         let per_app = standalone && !matches!(self.own, Some(Own::Seed | Own::DynamicCore));
-        self.config.uikit.button_metrics = per_app && super::button_metrics::sized(plan);
+        self.config.uikit.date_metrics = per_app && exact_apple_stamp::kinds::date_button(plan);
+        self.config.uikit.button_metrics =
+            self.config.uikit.date_metrics || per_app && super::button_metrics::sized(plan);
         self.config.uikit.remote_tab_icons =
             per_app && exact_core_link::native_tabs(plan, true).remote_icons;
         self.config.playback =
@@ -307,6 +309,7 @@ impl Selected {
         if let Some((_, message)) = exact_apple_stamp::classify::unlinked_reader(plan) {
             reject_if!(!per_app => message.into());
             self.config.reader = true;
+            self.config.reader_selection = exact_core_link::reader::selection(plan);
             self.config.reader_links = !reader::listeners(plan, EventKind::Navigate).is_empty();
             self.config.reader_place = !reader::listeners(plan, EventKind::Scroll).is_empty()
                 || reader::opens_at_a_place(plan);
@@ -394,6 +397,8 @@ impl Selected {
             resident || self.is_dynamic_core() || selection::text_popover(plan);
         self.config.popover_anchor =
             resident || self.is_dynamic_core() || selection::popover_anchor(plan);
+        self.config.popover_rect =
+            resident || self.is_dynamic_core() || selection::popover_rect(plan);
         self.config.shared_labels =
             resident || self.is_dynamic_core() || selection::shared_labels(plan);
         self.config.scroll_zoom =

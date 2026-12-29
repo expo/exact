@@ -44,6 +44,7 @@ void exact_session_set_dual_screen(void *, bool);
 void exact_session_set_fold_geometry(void *, bool, uint32_t, uint32_t);
 int32_t exact_session_set_split_width(void *, uint32_t, uint32_t);
 int32_t exact_session_set_modal_bounds(void *, uint32_t, float, float);
+bool exact_session_allows_handoff(void *);
 const uint8_t *exact_session_target_id(void *, size_t *);
 bool exact_session_sync_auth_fence(void *);
 uint32_t exact_session_take_window_intent(void *, const uint8_t **, size_t *, const uint8_t **, size_t *, bool *, uint64_t *);
@@ -210,7 +211,8 @@ typedef struct {
     bool present;
     float edges[5][4];
 } ExactLayoutRegions;
-// Request bit 8 selects local size classes and bit 9 the tab accessory environment.
+// Request bits 8, 9 and 10 select size classes, accessory environment and tab presentation.
+// Placement bits 4–6 give absent, top, bottom, leading, trailing or sidebar. Bit 7 marks sections.
 uint16_t exact_session_next_view_geometry(void *, size_t *cursor, ExactContentOwnerId *);
 // The guides are the readable content's and a bar's. The arrangement is 0 outside of one. Else bit 0
 // is set, bit 1 if the pane lies in front, and bits 2 and 3 are 1 for a horizontal split, 2 for a vertical.

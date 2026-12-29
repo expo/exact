@@ -615,23 +615,17 @@ fn a_field_of_an_event_requires_a_host_that_sends_it() {
         (
             "PointerEvent",
             r#"view id="pad" width=40 height=40 pointerdown"#,
-            &["e.target", "e.width", "e.height"],
-            &["web", "macos"],
-        ),
-        (
-            "PointerEvent",
-            r#"view id="pad" width=40 height=40 pointerdown"#,
-            &["e.movementX", "e.movementY"],
+            &[
+                "e.target",
+                "e.width",
+                "e.height",
+                "e.movementX",
+                "e.movementY",
+            ],
             &["web", "macos", "linux"],
         ),
     ] {
-        // GTK tells the lock keys of a pointer, and not the size of its contact.
-        let locks = if reads.contains(&"e.width") {
-            &[]
-        } else {
-            &locks[..]
-        };
-        for read in reads.iter().chain(locks) {
+        for read in reads.iter().chain(&locks) {
             let source = app(record, node, read);
             for host in ["web", "android", "linux", "ios", "macos", "windows"] {
                 let out = check_focus(host, &source);
@@ -651,6 +645,15 @@ fn a_field_of_an_event_requires_a_host_that_sends_it() {
         for host in ["ios", "macos", "windows"] {
             assert!(finding(&check_focus(host, &source), "[event-field-target]").is_none());
         }
+    }
+    // GTK opens a context menu without a record.
+    for read in ["e.target", "e.movementX"] {
+        let node = r#"view id="pad" width=40 height=40 contextmenu"#;
+        let source = app("PointerEvent", node, read);
+        assert!(finding(&check_focus("web", &source), "[event-field-target]").is_none());
+        let out = check_focus("linux", &source);
+        let error = finding(&out, "[event-field-target]").unwrap();
+        assert!(error.message.contains("`contextmenu`"), "{}", error.message);
     }
     let alert = r#"component App
   state seen = ""
@@ -788,7 +791,6 @@ component App:
         ("ios", menu, "menu action"),
         ("ios", header, "navigation item"),
         ("ios", toolbar, "toolbar item"),
-        ("ios", glass, "interactive glass button"),
         ("ios", radio, "segmented radio button"),
     ] {
         let out = check(host, "auto", content);
@@ -804,6 +806,8 @@ component App:
     }
     for (bar, content) in [
         ("none", header),
+        ("auto", glass),
+        ("auto", &glass.replace("\"glass\"", "\"glass-clear\"")),
         ("auto", &format!("{glass} glassInteractive=false")),
         (
             "auto",

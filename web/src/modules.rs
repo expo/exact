@@ -1,6 +1,7 @@
 //! Pay-for-use native-module web package bundling and runtime wiring (`LLP 1241` D3, P9, P12).
 //! Emits zero bytes and zero files when a plan reaches no native modules, views, or events.
 pub(crate) mod local;
+mod rust;
 mod split;
 use crate::control_emission::{optional, pick};
 use crate::diagnostic::{input_error, Refused};
@@ -91,8 +92,7 @@ pub(crate) struct Modules {
     press_free: BTreeSet<(String, String)>,
     /// A script of the app or of a provider can need more than the policy of a split page admits.
     beyond_policy: bool,
-    /// A `local/*` provider can start a worker of `modules/web`.
-    pub(crate) local_workers: bool,
+    pub(crate) workers: crate::chunk_api::Workers,
     /// The page loads the app's trusted module, which can hold file handlers.
     pub(crate) app_sources: bool,
     pub(crate) file_picker: bool,
@@ -493,6 +493,7 @@ impl Modules {
         }
 
         // A provider can address the files published above, so its own digest covers theirs.
+        let mut in_rust = Vec::new();
         for (ext, pkg) in own {
             let bundle = local::bundle(plan, app, pkg, &mut views, assets, &mut local_grants)?;
             modules.needs_activation |= bundle.needs_activation;
@@ -500,7 +501,14 @@ impl Modules {
             modules
                 .press_free
                 .extend(free.map(|op| (ext.to_owned(), op)));
-            modules.local_workers |= bundle.workers;
+            modules.workers.own |= bundle.workers;
+            if bundle.runs_wasm {
+                modules.workers.verified = true;
+                in_rust.push(format!(
+                    "exact-pkg/local/{}/",
+                    exact_module_schema::local::slug(pkg)?
+                ));
+            }
             if !bundle.split.is_empty() {
                 modules.split.insert(ext.to_owned(), bundle.split);
             }
@@ -593,12 +601,20 @@ impl Modules {
 
         // The packages of the SDK run under the policy. Without an entry of the app's own, its
         // files are the workers of a provider, which the page's policy does not govern.
-        let workers = modules.local_workers;
+        let workers = modules.workers;
         let beyond_policy = assets.iter().any(|(path, js)| {
             let page = path.starts_with("exact-pkg/local/") && !split::generated(path)
                 || providers.contains(path)
                 || path.starts_with(APP_FILES) && loaders.contains_key("app");
-            page && beyond_policy(path, js, workers)
+            let verified = in_rust.iter().any(|folder| path.starts_with(folder));
+            page && beyond_policy(
+                path,
+                js,
+                crate::chunk_api::Workers {
+                    verified,
+                    ..workers
+                },
+            )
         });
         Ok(Self {
             host,
@@ -1266,9 +1282,9 @@ pub(crate) fn row_name<'a>(plan: &'a Plan, row: &exact_plan::ModulesRow) -> &'a 
 /// Whether a module file names what `script-src 'self'` refuses, or a worker where the policy
 /// does not admit the app's `workers`. A name in a comment counts too, which only keeps the page
 /// whole.
-fn beyond_policy(path: &str, js: &[u8], workers: bool) -> bool {
+fn beyond_policy(path: &str, js: &[u8], workers: crate::chunk_api::Workers) -> bool {
     const WORKERS: [&str; 3] = ["Worker", "SharedWorker", "serviceWorker"];
-    const NAMES: [&str; 4] = ["WebAssembly", "importScripts", "eval", "Function"];
+    const NAMES: [&str; 3] = ["importScripts", "eval", "Function"];
     let text = String::from_utf8_lossy(js);
     // An element name and a scheme can have capitals.
     let lower = text.to_ascii_lowercase();
@@ -1284,9 +1300,16 @@ fn beyond_policy(path: &str, js: &[u8], workers: bool) -> bool {
             .iter()
             .any(|import| before.trim_end().ends_with(import))
     };
-    path.ends_with(".wasm")
+    if path.ends_with(".wasm") {
+        return !workers.verified;
+    }
+    // The policy admits WebAssembly for a module in Rust.
+    !workers.verified && word(&text, "WebAssembly")
         || NAMES.iter().any(|name| word(&text, name))
-        || !workers && WORKERS.iter().any(|name| word(&text, name))
+        || !workers.own
+            && WORKERS
+                .iter()
+                .any(|&name| word(&text, name) && !(workers.verified && name == "Worker"))
         || script.iter().any(|tag| lower.contains(tag))
         || lower.match_indices("//").any(remote)
 }

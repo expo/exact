@@ -122,7 +122,7 @@ impl Spot {
 fn bar_preference(a: &Attr) -> bool {
     matches!(a.name.as_str(), AXIS | PRIORITY)
         || a.name == "toolbarPlacement"
-            && matches!(&a.value, contract_syntax::Expr::Str(word, _) if matches!(word.as_str(), "pinned-trailing" | "overflow"))
+            && matches!(&a.value, contract_syntax::Expr::Str(word, _) if matches!(word.as_str(), "pinned-trailing" | "overflow" | "title"))
 }
 
 const PRIORITY: &str = "-exact-visibility-priority";
@@ -163,6 +163,16 @@ impl Check<'_> {
         for attr in attrs.iter().filter(|a| bar_preference(a)) {
             let name = &attr.name;
             let placement = name == "toolbarPlacement";
+            if placement && literal(attrs, name) == Some("title") {
+                if parent != Items::Header {
+                    self.out.push(LowerError {
+                        id: "lower-route-bar",
+                        message: r#"Use toolbarPlacement="title" as the only heading in the route's first native header, or put the input in the page without toolbarPlacement."#.into(),
+                        span: attr.span,
+                    });
+                }
+                continue;
+            }
             if parent == Items::None
                 || placement && parent != Items::Header
                 || !header_bar::action(node, self.styles)
@@ -178,6 +188,13 @@ impl Check<'_> {
         }
         if self.routed && tag == "header" && bar(node, attrs, children, route, self.styles).is_ok()
         {
+            if header_bar::title_conflict(node, self.styles) {
+                self.out.push(LowerError {
+                    id: "lower-route-bar",
+                    message: r#"The input with toolbarPlacement="title" and the row with role="tablist" both need the navigation title. Move the tab list below the header."#.into(),
+                    span: node.span(),
+                });
+            }
             return Items::Header;
         }
         if self.routed

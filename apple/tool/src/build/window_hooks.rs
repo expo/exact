@@ -454,26 +454,8 @@ pub(super) fn emit_session_hooks(out: &mut String, hooks: &super::SwiftHooks) {
         !body.is_empty(), "declaredRouteDetents(_ route: UInt32, visit: UInt64) -> [UISheetPresentationController.Detent]?" =>
             &body, "nil";
     }
-    if activity {
-        let host = swift(
-            hooks.restoration_lookup,
-            "RestoringWindowHost",
-            "WindowHost",
-        );
-        let _ = writeln!(out, "  private func ensureWindowHost() -> WindowHost {{ if let h = windowHost as? WindowHost {{ return h }}; let h = {host}(); windowHost = h; return h }}");
-    }
-    methods! { out;
-        activity, "publishWindowActivity()" => "ensureWindowHost().publishActivity(self)";
-        activity || scenes, "drainWindowIntents()" =>
-            if scenes { "AccountScenes.open(askedBy: self)" } else { "ensureWindowHost().drainIntents(self)" };
-        activity, "syncWindowAuthFence()" => "ensureWindowHost().syncAuthFence(self)";
-        activity, "exportWindowRestorationActivity() -> NSUserActivity?" =>
-            "ensureWindowHost().exportRestorationActivity(self)", "nil";
-        activity, "restoreWindowActivity(_ activity: NSUserActivity) -> Bool" =>
-            "ensureWindowHost().restoreActivity(self, activity)", "false";
-        activity, "isWindowAtURL(_ url: String) -> Bool" => "ensureWindowHost().committedWebpageURL == url", "false";
-    }
-    let split = hooks.window_host && hooks.route_split;
+    emit_activity_hooks(out, activity, scenes, hooks.restoration_lookup);
+    let split = hooks.presents_splits();
     let widths = || {
         let entries = hooks
             .route_splits
@@ -518,6 +500,25 @@ pub(super) fn emit_session_hooks(out: &mut String, hooks: &super::SwiftHooks) {
         );
     } else {
         out.push_str("  @inline(__always) func createSessionInApp(_ app: UnsafeMutableRawPointer, _ id: UInt64, _ primary: Bool, _ rooted: Bool, _ w: Float, _ h: Float, _ font: Float, _ openAtCreation: Bool) -> UnsafeMutableRawPointer? { nil }\n");
+    }
+}
+
+pub fn emit_activity_hooks(out: &mut String, activity: bool, scenes: bool, lookup: bool) {
+    if activity {
+        let host = swift(lookup, "RestoringWindowHost", "WindowHost");
+        let _ = writeln!(out, "  private func ensureWindowHost() -> WindowHost {{ if let h = windowHost as? WindowHost {{ return h }}; let h = {host}(); windowHost = h; return h }}");
+    }
+    methods! { out;
+        activity, "disposeWindowHost()" => "(windowHost as? WindowHost)?.withdraw()";
+        activity, "publishWindowActivity()" => "ensureWindowHost().publishActivity(self)";
+        activity || scenes, "drainWindowIntents()" =>
+            if scenes { "AccountScenes.open(askedBy: self)" } else { "ensureWindowHost().drainIntents(self)" };
+        activity, "syncWindowAuthFence()" => "ensureWindowHost().syncAuthFence(self)";
+        activity, "exportWindowRestorationActivity() -> NSUserActivity?" =>
+            "ensureWindowHost().exportRestorationActivity(self)", "nil";
+        activity, "restoreWindowActivity(_ activity: NSUserActivity) -> Bool" =>
+            "ensureWindowHost().restoreActivity(self, activity)", "false";
+        activity, "isWindowAtURL(_ url: String) -> Bool" => "ensureWindowHost().committedWebpageURL == url", "false";
     }
 }
 
@@ -909,6 +910,9 @@ func lendPixels(_ view: UIView, from source: UIView) {
     return_if!(!sheets);
     out.when(hooks.modal_sheets, "@MainActor func scheduleModalBoundsSyncHook(_ view: SessionView) { view.scheduleModalBoundsSync() }\n");
     if let Some(fitted) = fits_route(hooks, "view") {
+        if hooks.scroll && hooks.viewport {
+            out.push_str(&emit_fitted_axis(&fitted, hooks.scroll_zoom));
+        }
         out.push_str(include_str!("../../../swift/RouteFit.swift"));
         let _ = writeln!(
             out,
@@ -939,6 +943,23 @@ func lendPixels(_ view: UIView, from source: UIView) {
         let stacked = super::swift(live || insets.below_bar, &stacked, "");
         writeln!(out, "@MainActor func acceptsOwner(_ view: SessionView, _ route: UInt32) -> Bool {{ route != 0{active}{stacked} }}").unwrap();
     }
+}
+
+pub fn emit_fitted_axis(fitted: &str, zoom: bool) -> String {
+    let limit = super::swift(zoom, "zoomLimit(scene, id) == 0, ", "");
+    format!(
+        r#"@MainActor func usesFittedSheets(_: SessionView) -> Bool {{ true }}
+@MainActor func fittedAxis(_ view: SessionView, _ node: UInt32, _ id: UInt32) -> UInt32? {{
+  guard let entry = view.entryByNode[node], entry.modal_group != 0,
+    entry.presentation == ScenePresentation.sheet.rawValue,
+    {fitted}, let scene = view.snapshot,
+    {limit}let chrome: ExactSceneChrome = scene.row(node, .chrome), chrome.scroll == id
+  else {{ return nil }}
+  let extent: ExactSceneScrollExtent? = scene.row(id, .scrollextent)
+  return extent?.report_axis == 1 ? 1 : 2
+}}
+"#
+    )
 }
 
 fn no_chrome_badges(out: &mut String) {

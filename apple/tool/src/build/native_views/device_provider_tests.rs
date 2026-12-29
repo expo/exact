@@ -139,8 +139,10 @@ fn installed(check: impl Fn(&str, &Packages)) {
         panic!()
     };
     let encoder = app.join("modules/window-capture/macos/Encoder.swift");
+    let audio = encoder.with_file_name("Audio.swift");
     let selected = macos(&plan, app).unwrap();
     assert!(!selected.providers[0].sources.contains(&encoder));
+    assert!(!selected.providers[0].sources.contains(&audio));
     check("macos", &selected);
     fs::rename(encoder.with_extension("swift.in"), &encoder).unwrap();
     let provider = encoder.with_file_name("Provider.swift");
@@ -162,9 +164,42 @@ fn installed(check: impl Fn(&str, &Packages)) {
     source.push_str(
         "\nfunc receive(_ sample: WindowEncoder.Sample) {}\nfunc finish(_ error: Error?) {}\n",
     );
-    fs::write(provider, source).unwrap();
+    fs::write(&provider, &source).unwrap();
     let selected = macos(&plan, app).unwrap();
     assert!(selected.providers[0].sources.contains(&encoder));
+    assert!(!selected.providers[0].sources.contains(&audio));
+    check("macos", &selected);
+
+    fs::rename(audio.with_extension("swift.in"), &audio).unwrap();
+    let guide = window_audio_guide(&guide);
+    let schema = app.join("modules/window-capture/module.contract");
+    let mut contract = fs::read_to_string(&schema).unwrap();
+    let scope = guide
+        .split('`')
+        .find(|s| s.starts_with("enum WindowAudioScope ="))
+        .unwrap();
+    let read = guide
+        .split('`')
+        .find(|s| s.starts_with("read windowAudioScope("))
+        .unwrap();
+    contract.insert_str(0, &format!("{scope}\n"));
+    contract.push_str(&format!("\n  {read}\n"));
+    fs::write(schema, contract).unwrap();
+    let (_, example) = guide.split_once("```contract\n").unwrap();
+    fs::write(&entry, example.split_once("```").unwrap().0).unwrap();
+    let source = with_window_audio(source, guide);
+    fs::write(
+        provider,
+        format!("{source}\nfunc receiveAudio(_ sample: WindowAudio.Sample) {{}}\n"),
+    )
+    .unwrap();
+    let contract::PortCompiled::Ordinary(plan, _) =
+        contract::compile_path_ported_for_target(&entry, "macos").unwrap()
+    else {
+        panic!()
+    };
+    let selected = macos(&plan, app).unwrap();
+    assert!(selected.providers[0].sources.contains(&audio));
     check("macos", &selected);
 }
 
@@ -484,6 +519,8 @@ mod audio;
 #[path = "secret_tests.rs"]
 mod secrets;
 
+mod login_item_tests;
+
 #[cfg(target_os = "macos")]
 fn compile_example(app: &str) {
     let app = root().join("modules/packages").join(app);
@@ -651,6 +688,16 @@ fn speech_stop_waits_for_the_last_words() {
 
 #[cfg(target_os = "macos")]
 #[test]
+fn a_cancelled_dictionary_check_does_not_search() {
+    let source = include_str!("../../../../../modules/packages/dictionary/swift/Dictionary.swift");
+    // The test's own `DCSCopyTextDefinition` takes the place of the system's.
+    let (_, macos) = source.split_once("#if os(macOS)").unwrap();
+    let (queue, _) = macos.split_once("#else").unwrap();
+    run_provider(include_str!("../../../tests/DictionaryTest.swift"), queue);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
 fn gamepad_shortcuts_follow_the_connected_profiles() {
     let provider = provider_source("gamepad").replace("GCController.controllers()", "[initial]");
     run_provider(include_str!("../../../tests/GamepadTest.swift"), &provider);
@@ -678,6 +725,35 @@ fn seeded_focused_text_checks_the_caret_before_and_after_the_read() {
         "desktop-accessibility",
         include_str!("../../../tests/FocusedTextTest.swift"),
     );
+}
+
+fn window_audio_guide(guide: &str) -> &str {
+    let (_, section) = guide.split_once("### Include app audio on macOS").unwrap();
+    section.split("\n### ").next().unwrap()
+}
+
+fn with_window_audio(mut provider: String, section: &str) -> String {
+    let mut swift = section
+        .split("```swift\n")
+        .skip(1)
+        .map(|block| block.split_once("```").unwrap().0);
+    let enabled = section
+        .split('`')
+        .find(|s| s.starts_with("options.capturesAudio ="))
+        .unwrap();
+    provider = provider.replace("options.capturesAudio = false", enabled);
+    for before in [
+        "  private let frames: WindowFrames",
+        "      try await stream.startCapture()",
+        "    return code ==",
+    ] {
+        let at = provider
+            .find(before)
+            .unwrap_or_else(|| panic!("missing insertion point for window audio: {before}"));
+        provider.insert_str(at, swift.next().unwrap());
+    }
+    assert!(swift.next().is_none());
+    provider
 }
 
 #[cfg(target_os = "macos")]
@@ -817,7 +893,6 @@ fn provider_reads_only_its_sessions_picks_until_the_operation_ends() {
         .arg(sdk.join("ExactTemporaryFiles.swift"))
         .arg(sdk.join("ExactFileSnapshot.swift"))
         .arg(sdk.join("ExactPickedFiles.swift"))
-        .arg(root.join("modules/apple-runtime/UnsafeInteger.swift"))
         .arg(root.join("apple/image-pipeline/ExactAppFiles.swift"))
         .arg(root.join("apple/scene/PickedFiles.swift"))
         .arg(root.join("apple/tool/tests/PickedFileTest.swift"))
