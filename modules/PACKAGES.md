@@ -2,7 +2,7 @@
 
 # Standard packages
 
-Exact includes 30 standard packages, named `@exact/<name>`. Their
+Exact includes 31 standard packages, named `@exact/<name>`. Their
 declarations ship with the toolchain. Check which operations your hosts can run
 before adding a package to
 [`packages` in `app.json`](../contract/reference/APP-JSON.md#packages-and-modules).
@@ -505,6 +505,11 @@ component App:
   view:
     button "Scan" press=scan()
 ```
+
+| Operation | Options | Result | Grants |
+|---|---|---|---|
+| `detectBarcodes` | `image: string`, `formats?: string[]` | `DetectedBarcodes` | `fs.read` for the folder of a file |
+| `detectText` | `image: string` | `DetectedText` | `fs.read` for the folder of a file |
 
 Each call returns `width` and `height` after turning the picture upright and
 reducing its longer side to at most 4096 pixels. Each item in `barcodes` or

@@ -225,6 +225,24 @@ Declare each [`source`](#resources-and-mutations) and `api` in `app.contract`. E
 
 For a few lines, a condition is enough. In a view or an action, a build for another platform leaves out what stands under `if page.platform == "ios":`, with `page` from [`exactPage()`](../../@main/modules/BUILTINS.md). It keeps both sides of a condition that also needs a value of the running app, such as `page.platform == "ios" || busy`. [`exact why ios/platform`](../../@main/cli/REFERENCE.md#why) lists these conditions and names that value.
 
+To reuse a condition, put it in a function in the file that uses it. Its one parameter is the page, and its body compares only the platform:
+
+```contract
+type Page = { platform: string }
+
+fn onApple(device: Page) -> bool = device.platform == "ios" || device.platform == "macos"
+
+component App:
+  resource page = exactPage() as shape Page
+  view:
+    column:
+      if onApple(page):
+        text "On an Apple device"
+      text "Inbox"
+```
+
+A build for Android leaves out the first text. If the function is imported from another file, takes other values or relies on another function, the build keeps both sides of the condition, and `exact why` can miss it. In those cases, write the comparison in the `if` itself.
+
 End a `use` line with `by platform` to give one platform its own version of a component or another declaration:
 
 ```text

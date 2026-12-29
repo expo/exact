@@ -78,6 +78,13 @@ component App:
   comparisons with `||`, as in
   `page.platform == "ios" || page.platform == "macos"`.
 
+  To reuse a comparison, put it in a function in the same file, such as
+  `fn onApple(device: Page) -> bool = device.platform == "ios" || device.platform == "macos"`,
+  and write `if onApple(page):`. The function takes only the page and compares
+  only its platform. With a function imported from another file, every build
+  keeps both sides of the condition. See also
+  [Use another file on one platform](../docs/site/pages/contract.md#use-another-file-on-one-platform).
+
   Use this for [a package that some hosts lack](PACKAGES.md#call-a-package-on-some-platforms-only).
 
   `exact test`, `exact open` and `exact verify` answer `"web"` on every
@@ -735,9 +742,10 @@ On these hosts, `exact check` refuses a literal path that
 no grant covers or that contains `%`, `\` or an empty, `.` or `..` part. Exact checks computed
 paths when the action runs. It refuses missing files and symbolic links, and logs the refusal.
 
-On iOS and macOS, use a standalone app without a Rust world or surface. Quick Look
-reads a private copy and Exact removes it on close. The file can be under `app:/data/`,
-`app:/cache/` or `app:/tmp/`. On iOS the preview opens over the page or sheet.
+On iOS and macOS, use a standalone app without a Rust world or surface, and on iOS
+without a Canvas drawer. Quick Look reads a private copy and Exact removes it on close.
+The file can be under `app:/data/`, `app:/cache/` or `app:/tmp/`. On iOS the preview
+opens over the page or sheet.
 
 On macOS, `showFile` opens Quick Look. A second call changes the document and title in the
 same window. The arrow keys go to the control that had focus when the preview opened. If you

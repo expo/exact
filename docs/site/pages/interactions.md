@@ -1173,6 +1173,9 @@ On macOS, `scrolldragend` runs once on release or when a wheel without phases co
 
 The web, Linux and Windows send neither drag event. On the web a wheel event alone cannot tell whether a view moved or when the reader released the wheel.
 
+- **Web:** `exact check web` accepts both handlers with a warning for each, which fails the check only with `--strict`. The page leaves the handlers out, so they never run their actions. Use `scroll` for movement and `scrollend` for the end of it, including momentum.
+- **Linux and Windows:** `exact check` refuses both handlers. In an app that also runs there, write the list with them under `if page.platform == "ios" || page.platform == "android" || page.platform == "macos":` and one without them in the `else:`, with `page` from [`exactPage()`](../../@main/modules/BUILTINS.md). Windows refuses `scroll` and `scrollend` too, so leave those out of the list it gets. If the other hosts need them, give Windows its own list under `elif page.platform == "windows":`.
+
 ### Follow until a person scrolls
 
 A transcript that moves with the sound should stop moving once a person scrolls it. `scroll` cannot tell the two apart. On Android, macOS and standalone iOS, use `scrolldragstart` to stop following as soon as the reader takes over.
