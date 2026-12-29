@@ -58,6 +58,9 @@ fn a_locked_keyring_is_said_and_not_taken_for_an_absent_secret() {
     let mut kept = Kept::new("secret.keep token", || Ok(OAuthMemoryStore::new()));
     assert_eq!(kept.give(read("token")), secrets(&[]));
     kept.store.as_ref().unwrap().set_locked(true);
+    // A source without file grants hears that, and not what is wrong with the secrets.
+    let storage = kept.give(Need::Storage("{}".into()));
+    assert!(refusal(storage).contains("has no storage"));
     assert!(refusal(kept.give(read("token"))).contains("unlock it"));
 }
 

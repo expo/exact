@@ -22,14 +22,17 @@ impl<S: LeasedBackend> Kept<S> {
         }
     }
 
-    fn serve(&mut self, need: Need) -> Result<Given, SecretError> {
-        let store = match &mut self.store {
+    fn opened(&mut self) -> Result<&mut S, SecretError> {
+        Ok(match &mut self.store {
             Some(store) => store,
             none => none.insert((self.open)()?),
-        };
-        let lease = store.lease()?;
+        })
+    }
+
+    fn serve(&mut self, need: Need) -> Result<Given, SecretError> {
         Ok(match need {
             Need::Read(names) => {
+                let lease = self.opened()?.lease()?;
                 let mut values = std::collections::BTreeMap::new();
                 for name in names {
                     if let Some(value) = lease.read_credential(&name)? {
@@ -39,6 +42,7 @@ impl<S: LeasedBackend> Kept<S> {
                 Given::Secrets(values)
             }
             Need::Keep(writes) => {
+                let lease = self.opened()?.lease()?;
                 for (name, value) in writes {
                     lease.write_credential(&name, value.as_deref())?;
                 }

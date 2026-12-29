@@ -391,4 +391,8 @@ fn a_rust_data_source_reads_and_keeps_only_the_secrets_it_names() {
     ops.locked.store(false, Ordering::SeqCst);
     assert_eq!(host.give(keep("token", None)), Given::Kept);
     assert_eq!(host.give(read("token")), Given::Secrets(BTreeMap::new()));
+    // A source without file grants hears that, and not what is wrong with the secrets.
+    let mut absent = KeptQueries::<Double>::new("secret.keep token", Err("no store".into()));
+    let storage = absent.give(Need::Storage("{}".into()));
+    assert!(matches!(storage, Given::Refused(why) if why.contains("has no storage")));
 }

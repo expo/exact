@@ -15,9 +15,10 @@ impl<S: SecOps> KeptQueries<S> {
 
     fn serve(&self, need: Need) -> Result<Given, String> {
         need.within(self.grants)?;
-        let store = self.store.as_ref().map_err(String::clone)?;
+        let store = || self.store.as_ref().map_err(String::clone);
         Ok(match need {
             Need::Read(names) => {
+                let store = store()?;
                 let mut values = std::collections::BTreeMap::new();
                 for name in names {
                     if let Some(value) = store.read(&name)? {
@@ -27,6 +28,7 @@ impl<S: SecOps> KeptQueries<S> {
                 Given::Secrets(values)
             }
             Need::Keep(writes) => {
+                let store = store()?;
                 for (name, value) in writes {
                     store.write(&name, None, value.as_deref())?;
                 }

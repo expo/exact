@@ -52,7 +52,7 @@ const WAKE: &str = "\"wake\"";
 
 /// After [`MARK`], the [`Need`] of the call that the source is answering.
 const NEEDS: &str = "needs ";
-/// Starts the line that carries the [`Given`] back. No call is between a need and its line.
+/// Starts the line that carries the [`Given`] back. Calls can come before that line.
 const GIVEN: &str = "given ";
 
 /// A call as the session asks it: a key unique while the carrier runs, the source's name,
