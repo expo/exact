@@ -148,7 +148,7 @@ fn write_options() -> [FieldDecl; 3] {
             name: SENSITIVE.into(),
             ty: TypeRef::Bool,
             optional: true,
-            doc: "Keep the content out of the preview that Android shows after a copy.".into(),
+            doc: "Hide the Android preview, keep the copy local on iOS or mark it as concealed on macOS.".into(),
         },
         FieldDecl {
             name: EXPIRES_IN.into(),

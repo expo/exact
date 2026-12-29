@@ -200,8 +200,9 @@ impl Runtime {
     /// Sends a request for the call whose code runs now.
     pub fn send(
         &self,
-        method: &'static str,
+        method: String,
         url: String,
+        headers: Vec<(String, String)>,
         body: Option<Vec<u8>>,
     ) -> impl Future<Output = Result<Reply, String>> {
         let (call, number) = (self.call.get(), self.requests.get() + 1);
@@ -209,10 +210,15 @@ impl Runtime {
         let slot = Slot::new();
         let mut replies = self.replies.borrow_mut();
         replies.insert(number, (call, slot.clone()));
+        let headers = headers
+            .into_iter()
+            .map(|(name, value)| Value::List(vec![Value::Text(name), Value::Text(value)]))
+            .collect();
         let fields = [
             Value::Number(number as f64),
-            method.into(),
+            Value::Text(method),
             Value::Text(url),
+            Value::List(headers),
         ];
         self.work.borrow_mut().push_back(Work {
             request: Some(number),
@@ -583,10 +589,36 @@ impl<A: App> Open<A> {
             }
             abi::event::REPLY => {
                 let (request, status) = (next()?.whole()?, next()?.whole()?);
+                let Value::List(raw_headers) = next()? else {
+                    return None;
+                };
+                let mut headers = Vec::with_capacity(raw_headers.len());
+                for pair in raw_headers {
+                    let Value::List(mut pair) = pair else {
+                        return None;
+                    };
+                    if pair.len() != 2 {
+                        return None;
+                    }
+                    let Value::Text(value) = pair.pop()? else {
+                        return None;
+                    };
+                    let Value::Text(name) = pair.pop()? else {
+                        return None;
+                    };
+                    headers.push((name, value));
+                }
                 let view = views.get(next()?.whole()? as usize)?;
                 let body = read_view(view)?;
                 let status = u16::try_from(status).ok()?;
-                runtime.reply(request, Ok(Reply { status, body }));
+                runtime.reply(
+                    request,
+                    Ok(Reply {
+                        status,
+                        headers,
+                        body,
+                    }),
+                );
             }
             abi::event::REPLY_FAILED => {
                 let request = next()?.whole()?;
