@@ -80,7 +80,7 @@ component App:
       text (sent ? "Sent" : "Send times")
 ```
 
-Add `flex-direction="column"` to center the icon over the label. Without `display="flex"`, `flex-direction`, `gap` and `align-items` do nothing, and `exact check` says so (`lower-flex-on-block`). It also warns about an icon and a label with no layout at all (`lower-button-stacks`).
+Add `flex-direction="column"` to center the icon over the label. Without `display="flex"`, `flex-direction`, `gap` and `align-items` do nothing, and `exact check` says so (`lower-flex-on-block`). It also warns about an icon and a label with no layout at all (`lower-button-stacks`). A `width` or `height` on the icon makes a default button a plain box too, so a tab with `image "symbol:home" width=22 height=22` needs a layout. Without them the button stays the platform's, with the symbol beside the caption.
 
 A plain box fades to 45% while it is `disabled`. To draw your own disabled look, write an `opacity`, or read the same state in the button's `background-color`, `color`, border or `filter`, directly or through a `derive`. `opacity=1` keeps full strength. In a Windows contrast theme, the box keeps full strength and its text takes the theme's disabled color.
 
@@ -1144,7 +1144,7 @@ These roles pass on every host: `alert`, `dialog`, `grid`, `group`, `heading`, `
 
 ## Accent colour on controls
 
-An `accent-color` on a control or on an element around it, or an `AccentColor` token in the app's [Forma design](forma.md), sets a control's accent colour. Some hosts keep the platform's accent on some controls, such as macOS on a switch or a slider. Linux and Windows draw a checkbox, a switch, a slider and a progress bar in the platform's blue. The text cursor takes the accent on iOS only; elsewhere, set `caret-color`, described below. `exact check` warns `forma-unreachable` for each, but only for the hosts that the app ships: the keys under `host` in `app.json`. `exact check <host>`, such as `exact check macos`, limits this warning to that host. If the platform's look is fine there, leave the warning. To colour only your own boxes and text, name the token otherwise in the design, as in `brand.accent`, because only `AccentColor` reaches the controls.
+An `accent-color` on a control or on an element around it, or an `AccentColor` token in the app's [Forma design](forma.md), sets a control's accent colour. Some hosts keep the platform's accent on some controls, such as macOS on a switch or a slider. Without an accent from the app, Linux and Windows draw a checkbox, a switch, a slider and a progress bar in the platform's blue. The text cursor takes the accent on iOS only; elsewhere, set `caret-color`, described below. `exact check` warns `forma-unreachable` for each, but only for the hosts that the app ships: the keys under `host` in `app.json`. `exact check <host>`, such as `exact check macos`, limits this warning to that host. If the platform's look is fine there, leave the warning. If the warning says to keep the token, controls of the app take it on the hosts that it names, and go back to the platform's colour without it. To colour only your own boxes and text, name the token otherwise in the design, as in `brand.accent`, because only `AccentColor` reaches the controls.
 
 Text, fills, borders, symbols and SVG shapes in the system colour `AccentColor` take the nearest `accent-color` too. `AccentColorText` is then black or white, whichever has more contrast with it.
 

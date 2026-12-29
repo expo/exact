@@ -242,6 +242,7 @@ private final class PartObservers {
 @MainActor func enterPart(_ view: SceneVideoView, _ player: AVPlayer?) {
   VideoPart.of(view)?.enter(player)
 }
+@MainActor func followVideoPart(_ view: SceneVideoView) { VideoPart.of(view)?.follow() }
 @MainActor func changePart(_ view: SceneVideoView, paused: Bool) -> (start: Double, goesOn: Bool)? {
   VideoPart.of(view)?.change(paused: paused)
 }

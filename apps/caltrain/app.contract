@@ -7,8 +7,8 @@ use Deck from "./deck.contract" by platform
 // No JavaScript anywhere: schedule data comes from the Rust data crate
 // (apps/caltrain/data) through `resource` declarations; the clock time comes
 // from the stdlib roster's `formatTime`; everything else is Contract. The
-// first frame is compiled data — the build bakes every resource's boot value
-// into the plan.
+// build bakes the first frame into the plan. The widget waits for the
+// device clock before it requests its timeline.
 
 // @ref LLP 1038 D2, D6 — each screen has a URL and a retained stack entry.
 routes nav:
@@ -84,6 +84,10 @@ type Activities = {
 type Clock = {
   epochAtZero: number,
 }
+type NextTrainsEntry = {
+  date: number,
+  props: NextTrainsProps,
+}
 
 component Caltrain:
   derive current = top(nav)
@@ -123,6 +127,9 @@ component Caltrain:
   // seeded day's moved onto it, as the watch entry's are.
   resource clock = exactTime() as shape Clock
   derive realOffset = clock.epochAtZero - seededEpoch
+  // Each timeline covers several hours. Renew it hourly while the app is open.
+  derive widgetHour = clock.epochAtZero + floor((nowMs - seededEpoch) / 3600000) * 3600000
+  resource nextTrains = nextTrains(widgetHour) when clock.epochAtZero > 0 as shape NextTrainsEntry[]
   derive tracked = first(activities.activities.filter(a => a.kind == "departure" && (a.activityState == "active" || a.activityState == "stale")))
   derive departureListed = match tracked { case some(a) => true, case none => false }
   derive trackedId = match tracked { case some(a) => a.id, case none => following && !pending(started) ? match started { case some(a) => a.id, case none => "" } : "" }

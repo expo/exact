@@ -178,9 +178,17 @@ pub fn check_ios_product(
             exact_module_schema::local::standalone_ios_refusals(plan)
                 .map(|(message, fix)| app_error(Some("modules.send".into()), message, Some(fix))),
         );
-    } else if canvas {
-        refusals.extend(beside_data_drawers(plan, &manifest));
     }
+    let session = match (is_origin, account) {
+        (true, true) => Some(Unlinked::AccountCollection),
+        (true, false) => Some(Unlinked::Collection),
+        _ => canvas.then_some(Unlinked::Drawers),
+    };
+    refusals.extend(
+        session
+            .into_iter()
+            .flat_map(|session| unlinked_providers(plan, &manifest, session)),
+    );
     if let Some((node, message)) = build::button_metrics::target_error(plan, &manifest) {
         let binding = plan
             .node(node)
@@ -355,8 +363,13 @@ pub fn check_ios_product(
                 || local::has_calls(plan)
                 || local::has_views(plan)))
     {
-        match local::check_with_requests(plan, app_dir, exact_module_schema::Target::Ios, requests)
-        {
+        match local::check_with_requests(
+            plan,
+            app_dir,
+            exact_module_schema::Target::Ios,
+            requests,
+            None,
+        ) {
             Ok(mut packages) => {
                 if let Err(message) = build::widgets::check_shortcuts(
                     &build::activities::for_plan(&manifest, plan, is_origin),

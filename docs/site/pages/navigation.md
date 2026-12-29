@@ -91,7 +91,7 @@ component Search:
 
 The screens of a stack share the `outlet`. Here the outermost element of each one has `position="absolute"` and `inset=0`, so it fills the box around the `outlet`. A screen without them starts where the screen below it started, and is as tall as its content.
 
-The `column` around the `outlet` leaves room for the tab bar. In an app without tabs, put the `outlet` directly in `main` with `position="relative"` on `main`, as the example under [Grow a screen out of what was pressed](#grow-a-screen-out-of-what-was-pressed) does. `exact check` refuses a box between them (`lower-route-place`).
+The `column` around the `outlet` leaves room for the tab bar. On Android `Compose` opens in that column, with the tabs below it; `modal detents="large"` opens it as a sheet over them. In an app without tabs, put the `outlet` directly in `main` with `position="relative"` on `main`, as the example under [Grow a screen out of what was pressed](#grow-a-screen-out-of-what-was-pressed) does. `exact check` refuses a box between them (`lower-route-place`).
 
 This app passes `exact check` on the web, iOS, macOS, Android and Linux. For Windows, remove `empty=NoMessage`.
 
@@ -727,7 +727,7 @@ A covered or hidden page keeps its timers and requests running. To pause one of 
 
 ## Sheets
 
-Write `modal` on the route to open a sheet on the web, iOS, macOS and Android. Give the sheet a heading, as in `Compose` above. To choose the opening height on the web, iOS and Android, put it first in `detents`.
+Write `modal` on the route to open a sheet on the web, iOS, macOS and Android. Give the sheet a heading, as in `Compose` above. To choose the opening height on the web, iOS and Android, put it first in `detents`. On Android only a route with `detents` opens as a sheet.
 
 ```text
 settings "/settings" modal detents="medium,large" Settings
@@ -805,11 +805,11 @@ column navigationKey=`${e.id}` navigationFullSizeContent="true" background-color
 - The first page of the sheet decides for the pages pushed inside it. The value can be computed.
 - iOS, macOS and the web accept the attribute on a sheet, and it changes nothing there.
 
-On Android a modal route without `detents` covers the whole window, and so does one that shows a `video`. With `viewport-fit="cover"` such a page starts under the status bar. Add `padding-top="var(--exact-safe-area-inset-top)"` to its outer element. On Android a page’s `navigationDetent` can only choose among the `detents` of its route. On macOS, Linux and Windows a page cannot set it.
+On Android a modal route without `detents` opens as a page in the box that holds the `outlet`, and so does one that shows a `video`. It covers the window only where that box does: a tab bar outside the box stays in view and can be pressed. To cover the bar, give the route `detents="large"`, which opens a sheet up to the status bar, or hide the bar with [`tab-bar = false`](#hide-the-bar-or-make-it-clear) in the page's `chrome`. With `viewport-fit="cover"` a page at the top of the window starts under the status bar. Add `padding-top="var(--exact-safe-area-inset-top)"` to its outer element. On Android a page’s `navigationDetent` can only choose among the `detents` of its route. On macOS, Linux and Windows a page cannot set it.
 
 Three other route options change the presentation.
 
-- `fullscreen` covers the whole window.
+- `fullscreen` covers the whole window. On Android it opens in the box that holds the `outlet`, as a modal route without `detents` does.
 - `modal-on-compact` is a sheet below 600 pixels and an ordinary pushed screen above that.
 - `inspector` is a column at the trailing edge, beside the page it belongs to. macOS and iOS 26 or later show the column when that page is the second column of a `split` and the window has room. Everywhere else the route is a sheet, as with `modal`. Nest it under the route of that page.
 
@@ -831,7 +831,7 @@ main navigationKey=`${top(nav).id}` navigationBack="back" width="100%" height="1
 - With an empty value, a page whose route line has no `modal` opens as an ordinary pushed screen.
 - On iOS, macOS and Android, a computed value works only inside a navigation root: put `navigationKey` on the app's outer root element, or `navigationBack` on an enclosing element. Outside one, the page opens in place.
 - The value can read state or `exactViewport()`. An open page then changes its presentation when the value changes.
-- On Android the page covers the whole window, as a `modal` route without `detents` does. For a sheet with heights there, write `modal` and `detents` on the route line.
+- On Android the page opens in the box that holds the `outlet`, as a `modal` route without `detents` does. For a sheet with heights there, write `modal` and `detents` on the route line.
 - In a browser, a computed `"modal"` makes the page a modal dialog with the size that you give it, not a sheet. The page below stays visible behind it, so set a `background-color`. For a sheet in the browser, write `modal` on the route line and leave out `navigationPresentation`.
 - Linux and Windows refuse the attribute.
 

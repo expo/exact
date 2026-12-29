@@ -1199,6 +1199,8 @@ fn take_facts<T>(
 mod activities;
 #[cfg(any(exact_page, exact_scene_capture, all(test, not(exact_core_product))))]
 mod page;
+#[cfg(any(exact_frame_counts, not(exact_core_product)))]
+pub use exact_core_plan::host_facts::FrameCounts;
 #[cfg(all(
     target_vendor = "apple",
     any(exact_widget_values, all(test, not(exact_core_product)))
@@ -1358,7 +1360,7 @@ pub unsafe extern "C" fn exact_session_image_sizes(
 #[cfg(not(exact_core_no_std))]
 pub use exact_core_engine::{Lifecycle, LifecyclePublisher, DEFAULT_VIEWPORT};
 #[cfg(exact_native)]
-pub use exact_core_plan::lists::SECTION_REORDER;
+pub use exact_core_plan::lists::{ACROSS as LIST_STRIP, SECTION_REORDER};
 #[cfg(exact_host_appkit)]
 pub use exact_core_plan::ListRows;
 #[cfg(not(exact_core_no_std))]

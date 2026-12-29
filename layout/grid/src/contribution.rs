@@ -720,5 +720,9 @@ impl GridFrame {
             self.repeat_columns |= repeats;
             self.axes[1].as_mut().unwrap().used_by_columns |= repeats && !assumed;
         }
+        // Once the grid is given its height, the columns also read the space between the rows.
+        let span = self.range(item, 1);
+        let rows = self.axes[1].as_ref().unwrap();
+        self.measured_block &= !reads_row || rows.review_extent(span.clone()) == rows.area(span).1;
     }
 }

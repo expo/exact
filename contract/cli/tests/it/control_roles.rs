@@ -175,6 +175,20 @@ fn an_accent_role_says_what_to_use_instead() {
     assert!(!said[0].contains(instead), "{said:?}");
 }
 
+/// A token that one host leaves out of a control can colour the same control on another, and the
+/// line says so, also when the check names one host.
+#[test]
+fn a_token_that_colours_a_control_elsewhere_is_one_to_keep() {
+    let view = "component App\n  action go\n  view\n    column\n      button \"Book\" buttonStyle=\"bordered-prominent\" press=go\n      input value=\"\" aria-label=\"Words\"\n";
+    let design = "  AccentColor = #1b6b4a\n  Field = #fff1a8\n";
+    let hosts = "\"web\": {}, \"ios\": {}, \"macos\": {}, \"android\": {}";
+    let said = unreachable(&app("kept", hosts, design, view));
+    assert_eq!(said.len(), 2, "{said:?}");
+    assert!(said[0].contains(". Keep `Field`: under another name it no longer colours fields on iOS, the web and Android"), "{said:?}");
+    assert!(said[1].contains(". Keep `AccentColor`: under another name it no longer colours prominent buttons on iOS, macOS and Android"), "{said:?}");
+    assert!(!said[1].contains("name the token otherwise"), "{said:?}");
+}
+
 /// a class may set the button's style; a conditional class's accent counts; a type in
 /// capitals is the same control; a control of the author's own (`appearance="none"`) is not
 /// judged.

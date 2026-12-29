@@ -315,3 +315,38 @@ component App
         );
     }
 }
+
+#[test]
+#[ignore = "chooses a WebKit context menu item on both AppKit session owners"]
+fn a_reader_action_reads_the_current_selection() {
+    let source = include_str!("selection.contract");
+    let rows = r#"      list virtualized=true width="100%" height=100
+        for i in range(200) key=`${i}`
+          row height=32
+            text `Chapter ${i}`
+"#;
+    let app = tempfile::tempdir().unwrap();
+    for worker in [false, true] {
+        let manifest = serde_json::json!({
+            "app":{"name":"ReaderSelection","id":"org.example.readerselection"},
+            "grants":["fs.write doc:/"], "host":{"macos":{"workerEngine":worker}}
+        });
+        fs::write(app.path().join("app.json"), manifest.to_string()).unwrap();
+        fs::write(
+            app.path().join("app.contract"),
+            [source, if worker { rows } else { "" }].concat(),
+        )
+        .unwrap();
+        let exercise = format!(
+            "private let expectsWorker = {worker}\n{}",
+            include_str!("SelectionWindow.swift")
+        );
+        exercise_window(
+            app.path(),
+            &workspace_root().join(format!("target/macos-readerselection-{worker}")),
+            "ReaderSelection",
+            &exercise,
+            true,
+        );
+    }
+}
