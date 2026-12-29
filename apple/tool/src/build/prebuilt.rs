@@ -270,6 +270,7 @@ impl Recipe {
             (app.update_refusals, "exact_update_refusals"),
             (app.delivery_check, "exact_delivery_check"),
             (app.update_script, "exact_update_script"),
+            (self.live, "exact_app_library"),
             (app.app_http || self.live, "exact_app_http"),
             (app.app_upload || self.live, "exact_app_upload"),
             (app.app_download || self.live, "exact_app_download"),
@@ -691,9 +692,29 @@ pub(super) fn stamp_with<'a>(
         plan_started,
     );
     plan_step.inputs.extend(input);
-    let (mut recipe, mut app_code) = (Recipe::new(kind), None);
+    let (mut recipe, mut app_code, mut rust_code) = (Recipe::new(kind), None, None);
     if interactive && !kind.draws() {
         recipe = Recipe::LIVE;
+        if app_code::file(data_app).is_some() {
+            app_code::check_ios(data_app, &manifest, false, false).map_err(Failure::check)?;
+            let work = output
+                .path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .filter(|name| name.starts_with("gen-"))
+                .and_then(|_| output.path.parent())
+                .unwrap_or(output.path)
+                .join("app-code");
+            let build = app_code::Build {
+                app: data_app,
+                manifest: &manifest.json,
+                work,
+                target: catalogue::target(true),
+                minimum: "16.0",
+            };
+            let dylib = build.compile_bundle().map_err(Failure::check)?;
+            rust_code = Some((build, dylib));
+        }
         // npm packages resolve from the app's own directory, not from the private copy.
         app_code =
             app_bytecode::resolve(data_app, &plan, &map, true, false).map_err(Failure::check)?;
@@ -832,6 +853,9 @@ pub(super) fn stamp_with<'a>(
     ));
     let signing_started = Instant::now();
     publication::sign_simulator(&bundle)?;
+    if let Some((build, dylib)) = rust_code {
+        build.copy_bundle(&dylib, &bundle).map_err(Failure::check)?;
+    }
     steps.push(step(
         "signing",
         BuildStatus::Rebuilt,

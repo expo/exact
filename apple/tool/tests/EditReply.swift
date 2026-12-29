@@ -22,18 +22,33 @@ final class Listener {
     receive()
   }
   var host: Listener { self }
-  var session = 1
+  var session: Int? = 1
+  var currentUrl = "/notes/42"
   var frame: OpenPresentation?
   var answers = [Bool]()
+  var urls = [String]()
   var pending: (() -> Void)?
   var edits = 0
   func settled(_ done: @escaping () -> Void) { pending = done }
-  func exact_host_edit(_: Int, _ bytes: UnsafePointer<UInt8>?, _ length: Int) -> Bool {
+  func stringBytes(_ read: (UnsafeMutablePointer<Int>) -> UnsafePointer<UInt8>?) -> String {
+    var count = 0
+    guard let ptr = read(&count) else { return "" }
+    return String(decoding: UnsafeBufferPointer(start: ptr, count: count), as: UTF8.self)
+  }
+  func exact_session_url(_: Int, _ count: UnsafeMutablePointer<Int>) -> UnsafePointer<UInt8>? {
+    let bytes = Array(currentUrl.utf8)
+    count.pointee = bytes.count
+    let copy = UnsafeMutablePointer<UInt8>.allocate(capacity: bytes.count)
+    copy.initialize(from: bytes, count: bytes.count)
+    return UnsafePointer(copy)
+  }
+  func exact_host_edit(_: Int?, _ bytes: UnsafePointer<UInt8>?, _ length: Int) -> Bool {
     edits += 1
     return length == 1 && bytes?.pointee == 42
   }
   func takeOpening(_ attempt: OpenPresentation) { frame = attempt }
   func send(_ reply: [String: Bool]) { answers.append(reply["applied"]!) }
+  func send(_ reply: [String: String]) { urls.append(reply["url"]!) }
   func disconnect() { connection += 1 }
   // receiveEdit
   func run(_ leave: Int, _ accept: Bool) -> Bool {
@@ -65,3 +80,7 @@ both.automation = true
 both.request([42, 10])
 both.pending?()
 precondition(both.answers == [true])
+
+let query = Listener()
+query.request([0, 0, 0, 0])
+precondition(query.urls == ["/notes/42"] && query.connection == 2 && query.edits == 0)

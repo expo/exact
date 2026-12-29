@@ -32,7 +32,7 @@ impl Resident {
     pub(crate) fn accepts_edits(plan: &exact_plan::Plan, bundle: &Path) -> bool {
         !publication::supports_multiple_scenes(plan)
             && !bundle.join("canvas-drawers.json").exists()
-            && !bundle.join("app.ibc").exists()
+            && (!bundle.join("app.ibc").exists() || bundle.join(app_code::IOS_BUNDLED).exists())
     }
 
     pub fn app_sources(bytes: &[u8]) -> Result<Vec<String>> {
@@ -102,6 +102,7 @@ impl Resident {
         map: &contract::SourceMap,
     ) -> Result<InteractiveHost> {
         check_manifest(manifest)?;
+        app_code::check_ios(app, manifest, false, false).map_err(Failure::check)?;
         reject_if!(links_whole_apps() && manifest.watch()?.is_some_and(|entry| entry.syncs()) =>
             Failure::check("watch.sync needs the phone app’s WatchConnectivity delegate. Run exact dev ios from an Exact checkout on a Mac."));
         reject_if!(exact_core_plan::has_app_sources(plan) && queries::package(app, manifest).is_some() =>
@@ -111,6 +112,7 @@ impl Resident {
                 let (draws, admission) = Self::admission(app, manifest, plan, map, true)?;
                 admission.finish()?;
                 if draws {
+                    app_code::check_ios(app, manifest, false, true).map_err(Failure::check)?;
                     check_canvas(plan)?;
                 }
                 InteractiveHost::Resident

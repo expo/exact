@@ -376,6 +376,12 @@ pub fn launch_bundle(
     launch_with_edits(sim, bundle, identifier, url, None)
 }
 
+/// The installed `.app` bundle path inside `sim` for `identifier`.
+pub fn app_container(sim: &HumanSimulator, identifier: &str) -> Result<std::path::PathBuf> {
+    let path = simulator::simctl(&["get_app_container", &sim.udid, identifier, "app"])?;
+    Ok(std::path::PathBuf::from(path.trim()))
+}
+
 pub fn launch_with_edits(
     sim: &HumanSimulator,
     bundle: &Path,
@@ -386,24 +392,44 @@ pub fn launch_with_edits(
     let bundle = bundle.to_str().ok_or("stamped bundle path is not UTF-8")?;
     let stdout = crate::stage("installing and opening the app", || {
         simulator::simctl(&["install", &sim.udid, bundle])?;
-        let mut args = vec![
-            "launch",
-            "--terminate-running-process",
-            &sim.udid,
-            identifier,
-            "--interactive",
-            "--url",
-            url,
-        ];
-        if let Some(path) = edits {
-            args.extend([
-                "--edit-socket",
-                path.to_str().ok_or("invalid edit socket path")?,
-            ]);
-        }
-        simulator::simctl(&args)
+        launch_installed(sim, identifier, url, edits)
     })?;
     Ok(parse_launch_pid(&stdout))
+}
+
+/// Relaunches an already-installed simulator app without running `simctl install` again.
+pub fn relaunch_with_edits(
+    sim: &HumanSimulator,
+    identifier: &str,
+    url: &str,
+    edits: Option<&Path>,
+) -> Result<Option<u32>> {
+    let stdout = launch_installed(sim, identifier, url, edits)?;
+    Ok(parse_launch_pid(&stdout))
+}
+
+fn launch_installed(
+    sim: &HumanSimulator,
+    identifier: &str,
+    url: &str,
+    edits: Option<&Path>,
+) -> Result<String> {
+    let mut args = vec![
+        "launch",
+        "--terminate-running-process",
+        &sim.udid,
+        identifier,
+        "--interactive",
+        "--url",
+        url,
+    ];
+    if let Some(path) = edits {
+        args.extend([
+            "--edit-socket",
+            path.to_str().ok_or("invalid edit socket path")?,
+        ]);
+    }
+    simulator::simctl(&args)
 }
 
 /// Where a development launch opens the app in `bundle`: its `start_url`, or the root. The launch

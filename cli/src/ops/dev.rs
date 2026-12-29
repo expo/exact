@@ -110,7 +110,7 @@ pub fn run(request: &Request) -> Outcome {
     // These start no web server unless the person presses `w` (`LLP 1258.002` D1).
     let native = matches!(host, Some("ios" | "macos"));
     let mut last_poll = Instant::now();
-    let mut interval = poll_interval(host == Some("macos"), Duration::ZERO);
+    let mut interval = poll_interval(matches!(host, Some("macos" | "ios")), Duration::ZERO);
 
     let mut server: Option<DevServer> = if native {
         None
@@ -232,7 +232,7 @@ pub fn run(request: &Request) -> Outcome {
                     observe_ios(inputs, &app);
                 }
                 if manual {
-                    (ios.running, macos.running) = (None, None);
+                    (ios.running, ios.installed, macos.running) = (None, None, None);
                 }
                 if let Err(err) = ios.reload() {
                     report_ios_error(request, err);
@@ -242,7 +242,7 @@ pub fn run(request: &Request) -> Outcome {
                 }
                 scan = Instant::now();
             });
-            interval = poll_interval(macos.active, scan.elapsed());
+            interval = poll_interval(macos.active || ios.active_sim.is_some(), scan.elapsed());
         }
     }
 
@@ -461,6 +461,15 @@ fn resolve_simulator(
     Ok(chosen.map(|sim| (sim, true)))
 }
 
+struct InstalledAppCode {
+    container: PathBuf,
+    identifier: String,
+    manifest: serde_json::Value,
+    non_code: String,
+    sources: Vec<String>,
+    dylib_digest: String,
+}
+
 struct IosRunner {
     app: PathBuf,
     run_root: PathBuf,
@@ -472,6 +481,7 @@ struct IosRunner {
     current_dir: Option<PathBuf>,
     /// What the running app was built into.
     running: Option<String>,
+    installed: Option<InstalledAppCode>,
     active_sim: Option<HumanSimulator>,
     warned_split: bool,
     /// Why the last build linked the whole app.
@@ -494,6 +504,7 @@ impl IosRunner {
             watch: interactive::WatchApp::default(),
             current_dir: None,
             running: None,
+            installed: None,
             active_sim: None,
             warned_split: false,
             whole: None,
@@ -563,8 +574,99 @@ impl IosRunner {
         if self.active_sim.is_none() {
             return Ok(());
         }
+        if let Some(result) = self.try_fast_app_code_reload() {
+            return result;
+        }
         let host = self.preflight(io::stderr())?;
         self.stamp(Some(host), self.running.is_some())
+    }
+
+    /// When only `app.rs` changed (same screens, manifest, assets and exported source names),
+    /// recompile only `AppCode.dylib`, replace it inside the already-installed simulator bundle,
+    /// and relaunch at the running session's URL without re-running `simctl install` or `codesign`.
+    fn try_fast_app_code_reload(&mut self) -> Option<exact_apple_tool::Result<()>> {
+        let sim = self.active_sim.clone()?;
+        let _pid = self.launched_pid.filter(|pid| pid_alive(*pid))?;
+        let installed = self.installed.as_ref()?;
+        if !installed.container.join(app_code::IOS_BUNDLED).is_file() {
+            self.installed = None;
+            return None;
+        }
+        if ios::non_code_digest(&self.app).as_deref() != Some(installed.non_code.as_str()) {
+            return None;
+        }
+        let sources = match app_code::sources(&self.app) {
+            Ok(sources) => sources,
+            Err(why) => return Some(Err(exact_apple_tool::Failure::check(why))),
+        };
+        if sources != installed.sources {
+            return None;
+        }
+        let build = app_code::Build {
+            app: &self.app,
+            manifest: &installed.manifest,
+            work: self.run_root.join("app-code"),
+            target: "aarch64-apple-ios-sim",
+            minimum: "16.0",
+        };
+        let compiled = match build.compile_bundle() {
+            Ok(path) => path,
+            Err(why) => return Some(Err(exact_apple_tool::Failure::check(why))),
+        };
+        let dylib_digest = fs::read(&compiled)
+            .ok()
+            .map(|bytes| exact_toolchain::digest(&bytes))?;
+        if dylib_digest == installed.dylib_digest {
+            eprintln!("exact dev (iOS): nothing in the app changed, so it keeps running");
+            return Some(Ok(()));
+        }
+        let restart_url = self
+            .edits
+            .as_ref()
+            .and_then(|dir| ios::current_url(dir.path()));
+        let default_url = self
+            .current
+            .as_ref()
+            .and_then(|pub_| interactive::launch_details(&self.app, &pub_.bundle).ok())
+            .map(|(url, _)| url)
+            .unwrap_or_else(|| "exact3:///".into());
+        let url = restart_url.unwrap_or(default_url);
+        let edits = match make_edit_dir(cfg!(unix) && self.edits.is_some()) {
+            Ok(edits) => edits,
+            Err(err) => return Some(Err(err.into())),
+        };
+        let socket = edits.as_ref().map(|dir| dir.path().join("edit"));
+        if ios::replace_dylib(&compiled, &installed.container).is_err() {
+            self.installed = None;
+            return None;
+        }
+        if let Some(current) = &self.current {
+            let _ = ios::replace_dylib(&compiled, &current.bundle);
+        }
+        let identifier = installed.identifier.clone();
+        let pid = match interactive::relaunch_with_edits(&sim, &identifier, &url, socket.as_deref())
+        {
+            Ok(pid) => pid,
+            Err(_) => {
+                self.installed = None;
+                return None;
+            }
+        };
+        self.edits = edits;
+        self.launched_pid = pid;
+        if let Some(installed) = &mut self.installed {
+            installed.dylib_digest = dylib_digest;
+        }
+        if let Some(current) = &self.current {
+            self.running = bundle_digest(&current.bundle);
+        }
+        if self.logs_enabled {
+            if let Err(err) = self.restart_logs() {
+                return Some(Err(err.into()));
+            }
+        }
+        eprintln!("{}", running_ios(&identifier, &sim, pid));
+        Some(Ok(()))
     }
 
     fn stamp_and_launch(&mut self, host: Option<InteractiveHost>) -> exact_apple_tool::Result<()> {
@@ -609,46 +711,63 @@ impl IosRunner {
             let _ = fs::remove_dir_all(gen_dir);
             return Ok(());
         }
+        let mut restart_url = None;
         if let Some(pid) = open.filter(|_| saving) {
             if let (Some(edits), Some(current)) = (&self.edits, &self.current) {
-                let result = ios::publish(
-                    edits.path(),
-                    ios::bundle(current),
-                    publication.as_ref().and_then(ios::bundle),
-                    &mut self.running,
-                    built,
-                );
-                if let Err(why) = result {
+                let next = publication.as_ref().and_then(ios::bundle);
+                if ios::needs_restart(ios::bundle(current), next) {
+                    restart_url = ios::current_url(edits.path());
+                } else {
+                    let result = ios::publish(
+                        edits.path(),
+                        ios::bundle(current),
+                        next,
+                        &mut self.running,
+                        built,
+                    );
+                    if let Err(why) = result {
+                        drop(publication);
+                        let _ = fs::remove_dir_all(gen_dir);
+                        return Err(format!(
+                            "{why} Press r or restart `exact dev ios` to rebuild."
+                        )
+                        .into());
+                    }
+                    self.installed = None;
+                    self.follow_watch(&sim, &bundle);
                     drop(publication);
                     let _ = fs::remove_dir_all(gen_dir);
-                    return Err(
-                        format!("{why} Press r or restart `exact dev ios` to rebuild.").into(),
-                    );
+                    eprintln!("exact dev (iOS): applied the save in place [pid {pid}]");
+                    return Ok(());
                 }
-                self.follow_watch(&sim, &bundle);
-                drop(publication);
-                let _ = fs::remove_dir_all(gen_dir);
-                eprintln!("exact dev (iOS): applied the save in place [pid {pid}]");
-                return Ok(());
             }
         }
-        let (url, accepts_edits) = interactive::launch_details(&self.app, &bundle)?;
-        let edits = (cfg!(unix) && publication.is_some() && accepts_edits)
-            .then(|| {
-                let mut builder = tempfile::Builder::new();
-                #[cfg(unix)]
-                {
-                    use std::os::unix::fs::PermissionsExt;
-                    builder.permissions(fs::Permissions::from_mode(0o700));
-                }
-                builder.prefix("exact-edit-").tempdir_in("/tmp")
-            })
-            .transpose()?;
+        let (default_url, accepts_edits) = interactive::launch_details(&self.app, &bundle)?;
+        let url = restart_url.unwrap_or(default_url);
+        let edits = make_edit_dir(cfg!(unix) && publication.is_some() && accepts_edits)?;
         let socket = edits.as_ref().map(|dir| dir.path().join("edit"));
         interactive::boot_and_raise(&sim)?;
         let pid =
             interactive::launch_with_edits(&sim, &bundle, &identifier, &url, socket.as_deref())?;
         self.edits = edits;
+        self.installed = publication
+            .as_ref()
+            .filter(|_| bundle.join(app_code::IOS_BUNDLED).is_file())
+            .and_then(|pub_| {
+                let container = interactive::app_container(&sim, &identifier).ok()?;
+                let non_code = ios::non_code_digest(&self.app)?;
+                let sources = app_code::sources(&self.app).ok()?;
+                let dylib_digest =
+                    exact_toolchain::digest(&fs::read(bundle.join(app_code::IOS_BUNDLED)).ok()?);
+                Some(InstalledAppCode {
+                    container,
+                    identifier: identifier.clone(),
+                    manifest: pub_.manifest().json.clone(),
+                    non_code,
+                    sources,
+                    dylib_digest,
+                })
+            });
 
         // Swap the live publication only after stamp, install, and launch succeed so the
         // previous generation stays locked until replaced and no directory deadlock occurs.
@@ -709,6 +828,20 @@ impl IosRunner {
             let _ = child.wait();
         }
     }
+}
+
+fn make_edit_dir(enabled: bool) -> io::Result<Option<tempfile::TempDir>> {
+    enabled
+        .then(|| {
+            let mut builder = tempfile::Builder::new();
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                builder.permissions(fs::Permissions::from_mode(0o700));
+            }
+            builder.prefix("exact-edit-").tempdir_in("/tmp")
+        })
+        .transpose()
 }
 
 /// A build that makes what is running came from an edit to a file the app does not use.
