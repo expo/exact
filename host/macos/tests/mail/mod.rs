@@ -1345,6 +1345,74 @@ fn motion_results() {
 }
 
 #[test]
+#[ignore = "chooses a header select in an AppKit toolbar"]
+fn header_select_in_the_window_toolbar() {
+    for worker in [false, true] {
+        exercise_list_fixture(
+            worker,
+            "HeaderSelect",
+            r#"routes nav:
+  home "/":
+    settings "/settings" modal
+component App:
+  state mode = "system"
+  state locked = false
+  state empty = false
+  state held = false
+  state renamed = false
+  action hold:
+    held = !held
+  action rename:
+    renamed = !renamed
+  action show:
+    nav = push(nav, "/settings")
+  action close:
+    nav = back(nav)
+  action clear:
+    empty = !empty
+  action pick(value: string):
+    if value != "stay":
+      mode = value
+  action reset:
+    if mode == "system":
+      locked = true
+    mode = "system"
+  view:
+    main navigationKey=`${top(nav).id}` navigationBack="back" width="100%" height="100%":
+      for e in stack(nav) key=e.id:
+        if e.name == "settings":
+          column navigationKey=`${e.id}` position="absolute" inset=0:
+            header:
+              h2 "Settings"
+            button "Dark" press=pick("dark") testId="dark"
+            button "Done" press=close testId="done"
+        else:
+          column navigationKey=`${e.id}` position="absolute" inset=0:
+            header inert=held:
+              select value=mode change=pick disabled=locked testId=(renamed ? "theme" : "appearance") aria-label=(renamed ? "Theme" : "Appearance"):
+                if !empty:
+                  option "System" value="system"
+                  option "Light" value="light" disabled=true
+                  option "Dark" value="dark"
+                  option "Keep" value="stay"
+              h2 "Style"
+            text mode testId="mode"
+            button "Reset" press=reset testId="reset"
+            button "Clear" press=clear testId="clear"
+            button "Hold" press=hold testId="hold"
+            button "Rename" press=rename testId="rename"
+            button "Settings" press=show testId="settings"
+            list virtualized=true listStyle="none" width=240 height=200 estimated-item-height=40:
+              for i in range(20) key=i:
+                row height=40:
+                  text `Item ${i}`
+"#,
+            include_str!("HeaderSelectWindow.swift"),
+        );
+    }
+}
+
+#[test]
 #[ignore = "holds a retired AppKit worker through a second window's restart"]
 fn restart_worker_window() {
     exercise_list_fixture(

@@ -6,6 +6,12 @@ pub fn unlinked_delivery(plan: &Plan) -> Option<(&'static str, &'static str)> {
     Some((key, "To use deliveryCheck() or checkStatus on iOS, add a signed delivery.json beside app.contract and build a standalone app."))
 }
 
+pub const STRIP_REMEDY: &str = "Build a standalone UIKit app to window a horizontal list, or omit virtualized=true to build every item.";
+
+pub fn unlinked_list_strip(plan: &Plan) -> Option<(&'static str, &'static str)> {
+    exact_core_plan::lists::uses_strip(plan).then_some(("list.window-axis", STRIP_REMEDY))
+}
+
 /// An initial end position requires a host that answers placement requests
 /// (LLP 1172.002.001). Following later appends is independent.
 pub fn unlinked_list_placement(plan: &Plan) -> Option<(&'static str, &'static str)> {
@@ -39,6 +45,14 @@ pub fn unlinked_split_reader(plan: &Plan) -> Option<(&'static str, &'static str)
     plan.visits_follow_split().then_some((
         "visitVisible",
         "To use visitVisible in an app with a split, build a standalone UIKit app with the split presenter.",
+    ))
+}
+
+pub fn unlinked_sidebar(plan: &Plan) -> Option<(&'static str, &'static str)> {
+    use exact_core_plan::BindingKey;
+    plan.bindings.iter().any(|b| b.is_prop(exact_schema::PropId::ListStyle) && b.direct_text(plan) == Some("sidebar")).then_some((
+        "prop.listStyle",
+        r#"Build a standalone UIKit app for `listStyle="sidebar"`. On this host use `listStyle="inset-grouped"`."#,
     ))
 }
 
@@ -110,6 +124,13 @@ pub fn unlinked_video_events(plan: &Plan) -> Option<(&'static str, &'static str)
     plan.nodes.iter().any(|n| hears(&n)).then_some((
         "handlers.player-unlinked",
         "Build a standalone UIKit app to receive playback events from a video.",
+    ))
+}
+
+pub fn unlinked_video_poster(plan: &Plan) -> Option<(&'static str, &'static str)> {
+    exact_core_plan::native_tables::video_poster(plan).then_some((
+        "video.poster",
+        "Remove `poster` from the video or build a standalone iOS app.",
     ))
 }
 

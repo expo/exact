@@ -347,10 +347,12 @@ pub(crate) struct Facts {
     pub(crate) scalar_decoder: Cell<bool>,
     pub(crate) array_decoder: Cell<bool>,
     pub(crate) flat_view: Cell<bool>,
-    pub(crate) outer_item_reads: RefCell<BTreeSet<(exact_plan::RegionsId, exact_plan::RegionsId)>>,
+    /// Fields read from each enclosing row. A whole-row read records None.
+    pub(crate) outer_item_reads: RefCell<BTreeMap<(RegionsId, RegionsId), BTreeSet<Option<u64>>>>,
     pub(crate) route_inputs: BTreeSet<usize>,
     pub(crate) view_each: Cell<bool>,
     pub(crate) multiple_lists: OnceCell<bool>,
+    pub(crate) inline_arms: OnceCell<bool>,
     /// Whether `each` takes the start of the row key as its first argument, in every call of a view.
     pub(crate) each_prefix: Cell<bool>,
     pub(crate) indexed_lists: OnceCell<bool>,
@@ -420,6 +422,7 @@ pub(crate) struct Facts {
     /// Slots a handler's action writes (`active::writable`).
     pub(crate) writable: OnceCell<BTreeSet<u32>>,
     pub(crate) changing_slots: OnceCell<BTreeSet<u32>>,
+    pub(crate) delayed_slots: OnceCell<Vec<bool>>,
     pub(crate) length_stops: OnceCell<crate::bindings::stops::Stops>,
     pub(crate) color_literals: RefCell<BTreeMap<u32, crate::option_color::Literals>>,
     pub(crate) fixed_values: RefCell<BTreeMap<(u32, u32), Option<exact_plan::Value>>>,
@@ -773,7 +776,8 @@ impl<'p> Plan<'p> {
     }
 
     /// The actions that a turn runs without an event of the page or a timer: those of the
-    /// mutations' replies, of the commands' results and of the tools that the page offers.
+    /// mutations' replies, of the commands' results, of the tools that the page offers and of the
+    /// events of packages.
     pub(crate) fn eventless_actions(&self) -> impl Iterator<Item = ActionsId> + '_ {
         self.mutations
             .iter()
@@ -781,6 +785,7 @@ impl<'p> Plan<'p> {
             .chain(self.mutation_failures.iter().map(|row| row.action))
             .chain(self.result_actions())
             .chain(crate::webmcp::actions(self))
+            .chain(self.module_events.iter().map(|e| e.action))
     }
 
     pub(crate) fn mutation_arms(&self, index: usize) -> impl Iterator<Item = ActionsId> {
@@ -1164,6 +1169,39 @@ impl<'p> Plan<'p> {
         self.conditional_mutations()
             .values()
             .any(|&i| self.mutation_status(i).is_some())
+    }
+
+    /// Earlier slots have known timing. A forward read waits for the declarations
+    /// to finish, except for the router, whose value comes from the opening URL.
+    pub(crate) fn delayed_slot(&self, id: usize) -> bool {
+        self.facts.delayed_slots.get_or_init(|| {
+            let mut delayed = Vec::with_capacity(self.slots.len());
+            for slot in &self.slots {
+                if slot.owner.is_some() || slot.late {
+                    delayed.push(!crate::resource::sources::constant(self, slot));
+                    continue;
+                }
+                let mut waits = false;
+                // The walk enters derives. One that reads only static data is ready at once.
+                crate::active::visit(self, vec![slot.init], |ops, _| {
+                    waits |= ops.iter().any(|op| match op.op {
+                        Opcode::LoadSlot => {
+                            let input = op.args[0] as usize;
+                            self.router.is_none_or(|r| r.0 as usize != input)
+                                && (input >= delayed.len() || delayed[input])
+                        }
+                        // The keyboard has an inline startup value.
+                        Opcode::LoadResource => {
+                            self.str(self.resources[op.args[0] as usize].name)
+                                != exact_plan::page::KEYBOARD
+                        }
+                        op => crate::active::reads_resource(op),
+                    });
+                });
+                delayed.push(waits);
+            }
+            delayed
+        })[id]
     }
 
     /// Reached slots in declaration order, with their runtime index and plan id.

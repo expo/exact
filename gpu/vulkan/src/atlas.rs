@@ -45,7 +45,7 @@ impl<M: Mode> GraphicsQueue<M> {
     ) -> Result<AtlasBacking, String> {
         self.settle();
         atlas.validate()?;
-        #[cfg(target_os = "android")]
+        #[cfg(any(target_os = "android", target_os = "linux"))]
         if self.layer_memory.contains_key(&handle.index) {
             return Err("layer memory cannot back an atlas".into());
         }

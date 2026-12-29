@@ -178,7 +178,7 @@ fn seeded_two_copies_of_one_field_cannot_share_the_window() {
     show(&mut app, Input::Expose);
     app.host.press(app.host.find("toggle").unwrap()).unwrap();
     let why = app.dispatch(Input::Tick, |f, _| Ok(f)).err().unwrap();
-    assert!(why.contains("one input at a time"), "{why}");
+    assert!(why.contains("too many visible inputs"), "{why}");
 }
 
 /// Each instance of a component has its own state, so a closed branch drops the draft.

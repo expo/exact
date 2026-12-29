@@ -1417,7 +1417,7 @@ for (const engine of ['chromium', 'firefox', 'webkit']) {
       [], /prior draft at cookie change/],
     'routed sign-in keeps a private draft': [changing, edit('restore(initial);', ''),
       [], /prior draft at cookie change/],
-    'routed sign-in reuses a cached visit': [changing, edit('bindingVersions=bindingVersions.map(v=>v+1);', 'void 0;'),
+    'routed sign-in reuses a cached visit': [changing, edit('$bv=$bv.map(v=>v+1);', 'void 0;'),
       [], /prior visit draft at cookie change/],
     'routed sign-in accepts a stale confirmation': [changing, edit('if(accountWait!==null', 'if(false'),
       [], /stale confirmation reopened the old login/],

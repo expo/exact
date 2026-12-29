@@ -549,7 +549,7 @@ impl<V: Clone> Instances<V> {
     /// broader match is valid only along a path of decimal positions.
     pub(super) fn staged_sites(
         &self,
-        replaced: &[String],
+        replaced: &[Rc<str>],
         dropped: &[SlotId],
         render: Self,
     ) -> Self {

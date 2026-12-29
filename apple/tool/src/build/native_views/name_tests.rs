@@ -13,7 +13,7 @@ pub(super) fn meter_bindings(contract: &str) -> String {
         .unwrap()
         .content;
     calls::adapter(&schema, "LocalMeter", "MeterModule", &mut bindings);
-    views::emit(&schema, "LocalMeter", "MeterModule", &mut bindings);
+    views::emit(&schema, "LocalMeter", "MeterModule", false, &mut bindings);
     bindings
 }
 
@@ -51,7 +51,8 @@ fn compile_provider_names() {
     let mut sources = Vec::new();
     for kind in ["value", "lossless(2)", "latest-value", "views"] {
         let mut contract = String::from("module:\n");
-        let mut provider = String::from("@MainActor final class MeterModule: ExactModule {\n");
+        let mut provider =
+            String::from("@MainActor public final class MeterModule: ExactModule {\n");
         if kind == "latest-value" {
             let types = ["AsyncStream", "AsyncThrowingStream"].map(|name| {
                 writeln!(contract, "  stream of{name}: {name} latest-value").unwrap();
@@ -61,6 +62,21 @@ fn compile_provider_names() {
             contract.insert_str(0, &types.concat());
         }
         if kind == "views" {
+            contract.push_str("  view meter-card:\n    slot\n");
+            provider.push_str(
+                r#"  public func place(_ child: ExactSlotted, _ view: ExactSlotView) -> ExactSlottedView {
+    func observe<T: ObservableObject>(_ object: T) {}
+    observe(view)
+    #if os(macOS)
+      func represent<T: NSViewRepresentable>(_ type: T.Type) {}
+    #else
+      func represent<T: UIViewRepresentable>(_ type: T.Type) {}
+    #endif
+    represent(ExactSlottedView.self)
+    return ExactSlottedView(child)
+  }
+"#,
+            );
             // The generated event methods capitalize their first letter.
             for (index, upper) in [false, true].into_iter().enumerate() {
                 let mut props = format!("  view meter-props{index}:\n");

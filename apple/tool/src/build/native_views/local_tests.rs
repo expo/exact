@@ -376,6 +376,40 @@ fn legacy_sdk_can_supply_a_controller_without_naming_the_hook_in_app_source() {
 }
 
 #[test]
+fn only_a_slot_links_child_placement() {
+    let root = root().join("apple/tool/tests/native_views");
+    for (name, slotted) in [("slots", true), ("gauge", false)] {
+        let dir = root.join(name);
+        let plan = contract::compile_path(&dir.join("app.contract")).unwrap();
+        assert_eq!(exact_core_link::plan_uses_native_slots(&plan), slotted);
+        let packages = resolve(&plan, &dir, Target::Ios).unwrap();
+        let mut files = Vec::new();
+        packages.add_host_sources("iphonesimulator", &mut files);
+        assert!(files.iter().any(|path| path.ends_with("NativeMount.swift")));
+        assert_eq!(
+            files.iter().any(|path| path.ends_with("NativeSlots.swift")),
+            slotted
+        );
+    }
+}
+
+#[test]
+fn an_empty_card_needs_no_placement_host() {
+    let dir = root().join("apple/tool/tests/native_views/slots");
+    let plan = contract::compile_path_source(
+        &dir.join("app.contract"),
+        "use glass-card from \"local/card\"\ncomponent App:\n  view:\n    glass-card title=\"Empty\"\n",
+    )
+    .unwrap();
+    assert!(!exact_core_link::plan_uses_native_slots(&plan));
+    for target in [Target::Ios, Target::Macos] {
+        let packages = resolve(&plan, &dir, target).unwrap();
+        assert!(!packages.slots);
+        assert!(packages.can_reuse_host());
+    }
+}
+
+#[test]
 fn only_reachable_providers_supply_views_on_the_selected_host() {
     let app = tempfile::tempdir().unwrap();
     let root = app.path();
@@ -393,13 +427,14 @@ fn only_reachable_providers_supply_views_on_the_selected_host() {
         fs::create_dir_all(dir.join("ios")).unwrap();
         fs::write(
             dir.join("module.contract"),
-            "module:\n  view map-view:\n    prop city: string\n",
+            "module:\n  view map-view:\n    prop city: string\n  view sibling-view:\n    slot\n",
         )
         .unwrap();
         fs::write(dir.join("ios/Provider.swift"), "").unwrap();
     }
     let providers = resolve(&plan, root, Target::Ios).unwrap();
     assert_eq!(providers.providers.len(), 2);
+    assert!(!providers.slots);
     assert!(providers.independent_providers());
     let mut installed = Packages::default();
     installed.enable_installed_abi();

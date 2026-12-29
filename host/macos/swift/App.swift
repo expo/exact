@@ -114,7 +114,16 @@ extension ExactWindow {
     self.init(contentRect: contentRect, styleMask: style, backing: .buffered, defer: true)
     self.title = title
     backgroundColor = macosHasWindowBackground ? Self.openingBackground : .windowBackgroundColor
-    if macosHasHiddenTitle, named, Self.options["hiddenTitle"] as? Bool == true {
+    if macosCanHideButtons, named, Self.options["trafficLights"] as? Bool == false {
+      styleMask.insert(.fullSizeContentView)
+      titleVisibility = .hidden
+      titlebarAppearsTransparent = true
+      titlebarSeparatorStyle = .none
+      for button in [ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
+        standardWindowButton(button)?.isHidden = true
+      }
+      setContentSize(contentRect.size)
+    } else if macosHasHiddenTitle, named, Self.options["hiddenTitle"] as? Bool == true {
       objc_setAssociatedObject(self, HiddenTitleFrame.key, true, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
       titleVisibility = .hidden
       titlebarAppearsTransparent = true
@@ -143,6 +152,12 @@ extension NSSize {
 }
 
 extension NSWindow {
+  var hasHiddenWindowButtons: Bool {
+    macosCanHideButtons && self is ExactWindow
+      && standardWindowButton(.closeButton)?.isHidden == true
+      && ExactWindow.options["trafficLights"] as? Bool == false
+  }
+
   var reservesWindowButtons: Bool {
     macosHasHiddenTitle && objc_getAssociatedObject(self, HiddenTitleFrame.key) != nil
   }

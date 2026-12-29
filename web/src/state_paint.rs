@@ -293,6 +293,7 @@ pub(crate) fn control_paint(
             .or_default()
             .push_str(hover("}"));
     }
+    let mut choices = std::collections::BTreeMap::<_, Vec<_>>::new();
     for (site, node) in plan.view_nodes() {
         if dims_disabled(plan, site, &node) && !dims_alike(plan, census) {
             let rule = census.control_paint.entry(site).or_default();
@@ -346,8 +347,18 @@ pub(crate) fn control_paint(
                         continue;
                     }
                     if crate::bindings::styles::live_choice(plan, &b) {
-                        // The live template adds rules to this site after admission.
-                        separate.insert(site);
+                        // Group matching expressions so each number has few choices. The
+                        // template still selects each declaration by its property and digest.
+                        census.control_paint.entry(site).or_default();
+                        if property == StyleId::Cursor {
+                            // A canvas can own the press.
+                            separate.insert(site);
+                        } else {
+                            choices
+                                .entry(site)
+                                .or_default()
+                                .push((b.id, plan.code(b.expr)));
+                        }
                         continue;
                     }
                     b.id = property as u16;
@@ -403,7 +414,8 @@ pub(crate) fn control_paint(
             return true;
         }
         let owner = format!(r#"[data-exact-control="{site}"]"#);
-        let number = *first.entry(rules.replace(&owner, "&")).or_insert(site);
+        let key = (rules.replace(&owner, "&"), choices.remove(&site));
+        let number = *first.entry(key).or_insert(site);
         if site == number {
             return true;
         }
