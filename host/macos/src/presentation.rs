@@ -49,7 +49,7 @@ impl std::fmt::Display for BuildError {
         match self {
             Self::ExternalSigning => write!(
                 f,
-                "Sign in with Apple, CloudKit, iCloud Documents and passkeys need a provisioning profile that the Mac builder cannot embed. Run `exact build macos --unsigned` and sign externally. {EXTERNAL_PROFILE}"
+                "Sign in with Apple, CloudKit, iCloud Documents and passkeys need a provisioning profile. For a signed release, supply --sign-identity and --provisioning-profile. Otherwise run `exact build macos --unsigned` and sign externally. {EXTERNAL_PROFILE}"
             ),
             Self::EntitlementsConflict(path, SigningConflict::Plist(reason)) => write!(
                 f,

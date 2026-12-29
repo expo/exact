@@ -690,6 +690,8 @@ fn build_compiled(
         let file = publish::signing_input(&stage_bundle);
         publish::check_signing_input(published(&file), true)?;
         file
+    } else if options.provisioning_profile.is_some() {
+        stage_root.join("SignedEntitlements.plist")
     } else {
         work_dir.join("ModuleEntitlements.plist")
     };
@@ -995,7 +997,10 @@ fn build_compiled(
     let signed = !options.unsigned;
     let identity = package::identity(options.signing_identity.as_deref());
     let hardened_runtime = signed && identity.is_some();
-    let capture = hardened_runtime && (!packages.entitlements.is_empty() || !groups.is_empty());
+    let capture = hardened_runtime
+        && (options.provisioning_profile.is_some()
+            || !packages.entitlements.is_empty()
+            || !groups.is_empty());
     if capture || external {
         fs::write(
             &entitlements,
@@ -1008,6 +1013,21 @@ fn build_compiled(
         )
         .map_err(|e| e.to_string())?;
     }
+    let selector = if let Some(profile) = &options.provisioning_profile {
+        Some(
+            exact_apple_tool::sign::mac_profile(
+                profile,
+                identity.ok_or(BuildError::ExternalSigning)?,
+                &config.bundle_id,
+                &entitlements,
+                &contents_dir,
+            )
+            .map_err(BuildError::Admission)?,
+        )
+    } else {
+        None
+    };
+    let identity = selector.as_deref().or(identity);
     if signed {
         let child = declared_helper.map(|path| contents_dir.join(path));
         package::sign_app(
@@ -1017,7 +1037,7 @@ fn build_compiled(
             identity,
             capture.then_some(&entitlements),
         )?;
-        if let Some(group) = groups.first() {
+        if let Some(group) = groups.iter().find(|g| !g.starts_with("group.")) {
             let info = run_tool!("codesign", "--display", "--verbose=4", &stage_bundle => "read signing team")?;
             plan::verify_team(group, &String::from_utf8_lossy(&info.stderr))?;
         }

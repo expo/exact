@@ -2180,7 +2180,7 @@ A burst of scripted reveals inside the quiet range reports the final offset once
 
 ### D4. Staged Vertical Slices (`W4`, Hardware-Measured Between Every Slice)
 
-When a selected local provider has the app’s `signin.apple` grant, or the app calls `@exact/passkeys` (LLP 1133.011 D4), refuse ad hoc and Developer ID signing before staging. Use `--unsigned` and sign externally with a matching Mac development or Mac App Store profile because the builder cannot embed profiles and [Developer ID cannot authorize Sign in with Apple](https://developer.apple.com/help/account/reference/supported-capabilities-macos/).
+When a selected local provider has the app’s `signin.apple` grant, or the app calls `@exact/passkeys` (LLP 1133.011 D4), require a profile for signing. A signed release takes `--provisioning-profile` (LLP 1258.002 D3). For external signing use `--unsigned`. [Developer ID cannot authorize Sign in with Apple](https://developer.apple.com/help/account/reference/supported-capabilities-macos/).
 
 A selected provider with `device.cloudkit` or `device.icloud-documents` also requires `--unsigned` and an external signer. Write the selected entitlements of LLP 1172.008.003 using the named container or `iCloud.` followed by the Mac bundle ID. The build uses `app.id` unless `--bundle-id` overrides it. Request `Production` for a release and `Development` otherwise. The signer verifies and embeds the matching profile.
 
@@ -2235,7 +2235,7 @@ When a build must publish a plist, check both paths even if the plist is absent.
 
 A local collection uses the styled text measurer and links the AppKit control measurements it calls. The account host measures plain text. For a translated account app, the session clock reads the preferred languages and regional settings at each mount (LLP 1060 §2). The local collection alone uses the collection clock observer.
 
-The checker refuses document windows and unsupported inputs at the collection declaration. The host checks the running signature against `anchor apple generic` and requires the app’s own identifier as its only Keychain group. The builder cannot embed a provisioning profile, so an account build with `--sign-identity` stops before staging and explains how to sign the `--unsigned` bundle. An ad hoc build displays the signing remedy before opening the door. A missing item cannot establish access. A data protection Keychain read on the test Mac returned `-25300` and an add returned `-34018`.
+The checker refuses document windows and unsupported inputs at the collection declaration. The host checks the running signature against `anchor apple generic` and requires the app’s own identifier as its only Keychain group. An account build with `--sign-identity` requires a matching provisioning profile. An ad hoc build displays the signing remedy before opening the door. A missing item cannot establish access. A data protection Keychain read on the test Mac returned `-25300` and an add returned `-34018`.
 
 A second process (`open -n`) can start. Both processes share the Keychain items and the app’s Application Support directory. AppKit supplies that directory for both the credential lease and the rows, even when `HOME` differs. The door checks the login revision under the lease at dispatch and reply. The native store holds an exclusive lock on the partition directory for the writer’s lifetime. A competing open returns `Busy`, preserving a single writer. An idle process can keep its current view until it pumps or becomes active.
 

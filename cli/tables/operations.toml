@@ -2575,7 +2575,7 @@ args = [
   { name = "notary-issuer", type = "string", required = false, help = "Issuer UUID for a team key (EXACT_NOTARY_ISSUER). Omit for individual keys." },
   { name = "notary-profile", type = "string", required = false, help = "Keychain profile for Mac notarization and ticket verification." },
   { name = "sign-identity", type = "string", required = false, help = "macOS release identity or iOS development certificate fingerprint." },
-  { name = "provisioning-profile", type = "string", required = false, help = "iOS development profile path for --sign-identity." },
+  { name = "provisioning-profile", type = "string", required = false, help = "iOS development or macOS release provisioning profile path for --sign-identity." },
   { name = "device", type = "string", required = false, help = "Check the iPhone UDID against the profile." },
 ]
 side_effects = ["writes-files", "network", "spawns"]

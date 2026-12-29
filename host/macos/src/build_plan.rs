@@ -32,7 +32,7 @@ pub(super) fn admit_helpers(
 }
 
 pub(super) fn account_signing() -> String {
-    format!("{ACCOUNT_SIGNING_REMEDY} Use --unsigned instead of --sign-identity, then embed the profile and sign the bundle.")
+    format!("{ACCOUNT_SIGNING_REMEDY} Supply --provisioning-profile for a signed release or use --unsigned and sign externally.")
 }
 
 /// The settings of signed updates, if this kind of product can have them. A host pack is one Core
@@ -146,6 +146,20 @@ pub(super) fn check_signing(
     account: bool,
 ) -> Result<(), BuildError> {
     let identity = options.signing_identity.is_some();
+    if options.provisioning_profile.is_some() {
+        if !options.release
+            || !permits_helper(options)
+            || matches!(
+                package::identity(options.signing_identity.as_deref()),
+                None | Some("-")
+            )
+        {
+            return Err(BuildError::Admission(
+                "Use --provisioning-profile with a signed direct Mac release.".into(),
+            ));
+        }
+        return Ok(());
+    }
     if profile && (!options.unsigned || identity) {
         return Err(BuildError::ExternalSigning);
     }
@@ -189,8 +203,8 @@ pub(super) fn check_groups(
     }
     let identity = package::identity(options.signing_identity.as_deref());
     if let Some(group) = groups.iter().find(|id| id.starts_with("group.")) {
-        if !options.unsigned || identity.is_some() {
-            return Err(BuildError::GroupProfile(format!("App Group {group} requires external signing. Run exact build macos --release --unsigned, embed a provisioning profile authorizing the app's entitlements and sign with the emitted plist.")));
+        if options.provisioning_profile.is_none() && (!options.unsigned || identity.is_some()) {
+            return Err(BuildError::GroupProfile(format!("App Group {group} requires --provisioning-profile or external signing. Run exact build macos --release --unsigned, embed a provisioning profile authorizing the app's entitlements and sign with the emitted plist.")));
         }
     } else if !needs_profile && (options.unsigned || matches!(identity, None | Some("-"))) {
         return Err(identity_required(first));

@@ -5313,7 +5313,7 @@ Arguments:
   --notary-issuer <string>  optional. Issuer UUID for a team key (EXACT_NOTARY_ISSUER). Omit for individual keys.
   --notary-profile <string>  optional. Keychain profile for Mac notarization and ticket verification.
   --sign-identity <string>  optional. macOS release identity or iOS development certificate fingerprint.
-  --provisioning-profile <string>  optional. iOS development profile path for --sign-identity.
+  --provisioning-profile <string>  optional. iOS development or macOS release provisioning profile path for --sign-identity.
   --device <string>  optional. Check the iPhone UDID against the profile.
 Flags:
   --release                   Package a release.

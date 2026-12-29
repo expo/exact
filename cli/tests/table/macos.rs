@@ -63,7 +63,7 @@ fn seeded_a_mobile_check_locates_a_text_save() {
 }
 
 #[test]
-fn macos_apple_sign_in_plans_require_an_external_profile() {
+fn macos_apple_sign_in_plans_require_a_profile() {
     let files: Files = &[
         ("app.json", br#"{"app":{"id":"test.probe","name":"Probe"},"packages":["local/probe"],"grants":["signin.apple"]}"#),
         ("modules/probe/module.contract", b"module:\n  requires signin.apple\n  async read() -> string\n"),
@@ -107,6 +107,12 @@ component App:
             );
         }
     }
+    let (plan, _) = run("exact build macos --release --plan --sign-identity Example --provisioning-profile Probe.provisionprofile", files);
+    assert_eq!(plan.result["state"], "prepared", "{plan:?}");
+    assert!(plan.result["entitlements"]
+        .as_str()
+        .unwrap()
+        .contains("com.apple.developer.applesignin"));
     for flags in [
         "--unsigned",
         "--release --unsigned",

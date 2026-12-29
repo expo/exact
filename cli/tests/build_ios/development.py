@@ -204,6 +204,53 @@ class Publication(Identity):
 
 
 class Signing(Identity):
+    def test_mac_profile(self):
+        app = "com.apple.application-identifier"
+        allowed = {app: PREFIX + ".*", dev.TEAM: TEAM, SIGN_IN: ["Default"], DOMAIN: "*"}
+        profile = dict(self.profile, Platform=["OSX"], Entitlements=allowed)
+        profile_path = self.root / "Mac.provisionprofile"
+        contents = self.root / "Mac.app/Contents"
+        contents.mkdir(parents=True)
+        plan = self.root / "plan.plist"
+        required = {SIGN_IN: ["Default"]}
+        embedded = contents / "embedded.provisionprofile"
+
+        def prepare(**changes):
+            plan.write_bytes(plistlib.dumps(required))
+            raw = self.cms(plistlib.dumps(dict(profile, **changes)))
+            profile_path.write_bytes(raw)
+            with patch.object(dev, "run", partial(private_tools, self.chain)):
+                selector = dev.mac_profile(profile_path, NAME, ID, plan, contents)
+            self.assertEqual(selector, self.sha1.upper())
+            self.assertEqual(embedded.read_bytes(), raw)
+            self.assertEqual(plistlib.loads(plan.read_bytes()),
+                             {**required, app: PREFIX + "." + ID, dev.TEAM: TEAM})
+
+        for field, change in [
+            ("ExpirationDate", dict(ExpirationDate=self.now)),
+            ("certificate.OU", dict(TeamIdentifier=[PREFIX], Entitlements={**allowed, dev.TEAM: PREFIX})),
+            ("DeveloperCertificates", dict(DeveloperCertificates=[])),
+            (SIGN_IN, dict(Entitlements={app: PREFIX + ".*", dev.TEAM: TEAM})),
+            (app, dict(Entitlements={**allowed, app: PREFIX + ".wrong"})),
+            ("Platform", dict(Platform=["iOS"])),
+        ]:
+            with self.subTest(field=field), self.assertRaisesRegex(dev.Refusal, field):
+                prepare(**change)
+            self.assertFalse(embedded.exists())
+        prepare()
+
+        binary = contents / "MacOS/Test"
+        binary.parent.mkdir()
+        tool("xcrun", "--sdk", "macosx", "clang", "-x", "c", "-", "-o", binary,
+             data=b"int main(void) {return 0;}")
+        info = dict(CFBundleIdentifier=ID, CFBundleExecutable="Test", CFBundlePackageType="APPL")
+        (contents / "Info.plist").write_bytes(plistlib.dumps(info))
+        tool("codesign", "--force", "--keychain", self.chain, "--sign", self.sha1,
+             "--options", "runtime", "--timestamp=none", "--entitlements", plan, contents.parent)
+        tool("codesign", "--verify", "--deep", "--strict", contents.parent)
+        actual = tool("codesign", "-d", "--entitlements", "-", "--xml", contents.parent)
+        self.assertEqual(plistlib.loads(actual), plistlib.loads(plan.read_bytes()))
+
     def test_cli(self):
         unsigned = self.root / "external"
         signed = app_dir / ".exact/build/ios/device-signed"
