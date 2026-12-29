@@ -1167,7 +1167,7 @@ MainActor.assumeIsolated {
   guard host.scrollReports.pending[5]?.offset == 150 else {
     fatalError("lost scroll under worker pressure")
   }
-  precondition(host.scrollReports.observer == nil && host.scrollReports.needsFlushAfterDrain)
+  precondition(!host.scrollReports.armed && host.scrollReports.needsFlushAfterDrain)
   other.contentView.scrollToPosition(CGPoint(x: 0, y: 180))
   host.flushMacScrollReports()
   host.full = false
