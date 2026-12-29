@@ -1184,6 +1184,30 @@ component Bad:
 6:3 [syntax-no-two-way-binding] `in-out` two-way bindings violate single-owner state: declare `in` prop plus an `event` callback instead
 ```
 
+### `syntax-outlet-key`
+
+```contract
+routes nav:
+  one "/" One:
+    two "/two" Two
+component App:
+  view:
+    main navigationKey=`${top(nav).id}`:
+      outlet
+component One:
+  view:
+    column navigationKey=`${top(nav).id}`:
+      text "One"
+component Two:
+  view:
+    column:
+      text "Two"
+```
+
+```text
+10:12 [syntax-outlet-key] Remove `navigationKey` from this screen. `outlet` gives each screen the ID of its own visit. `top(nav).id` is the ID of the open screen, so every screen would claim to be open, and a tab could show another tab's screen. Write it on the root element alone.
+```
+
 ### `syntax-param-attribute`
 
 ```text
