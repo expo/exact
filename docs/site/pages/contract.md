@@ -1174,7 +1174,7 @@ component App:
 
 ### Show a picture that needs a header
 
-An `image` with an address sends no header of yours. When the picture's server wants one, such as a token, declare a source that answers `Image` and show the resource. This works on the web, iOS and macOS. On Windows, Android and Linux, `exact check` refuses this source with `source-image-target`. Give `image` a signed address from your server there.
+An `image` with an address sends no header of yours. When the picture's server wants one, such as a token, declare a source that answers `Image` and show the resource. This works on the web, iOS, macOS, Android, Windows and Linux. A Linux window that signs in with an [account](sign-in.md) shows no pictures from the network yet.
 
 ```contract
 source thumb(id: string, token: string) -> Image:
@@ -1194,9 +1194,11 @@ component App:
 - `Image` is a built-in record with `src`, `width` and `height`. The two numbers are the picture's own size in pixels, and 0 until it arrives. A `type Image` of your own takes its place, and its source answers JSON.
 - `src` is good only while the resource holds the picture. The memory is freed when the item leaves the list, the `when` turns false or another picture replaces it. Read `src` from the resource in the view, and do not copy it to a `state` or save it.
 - For a list, give the resource only the items on screen. Each one is one request, and a picture that comes back into the list is asked for again.
-- A reply that is no picture, or is an SVG, fails the resource with the code `error`, and one over 16 MiB with `refused`. `failed` and `refresh` work as for any resource.
+- The picture is decoded away from the thread that draws. On Windows and Linux it can be a PNG, a JPEG or a WebP without animation, and a HEIC or AVIF where the computer has a decoder.
+- A reply that is an SVG, or that the device cannot decode, fails the resource with the code `error`, and one over 16 MiB with `refused`. On Windows and Linux a HEIC or AVIF over 8 MiB also fails with `error`. `failed` and `refresh` work as for any resource.
 - If the app passes a token, clear it at sign-out and empty the list or turn off the resource with `when`.
 - On iOS and macOS, an app with an account partition can leave the token to the data layer. Declare `source thumb(id: string) -> Image`, use `header "Authorization" "Bearer {secret:auth.access_token}"` and call `thumb(id)` for the signed-in account. The data layer refreshes once on a 401. Signing out releases the pictures.
+- On Android, Windows and Linux, the app passes the token as a parameter, as in the example. When you replace the token, the resource asks again with the new one. Do not use `{secret:…}` in this source there. Windows and Linux refuse it. Android keeps no token to fill it with, so the request never leaves.
 - On the web, your server must allow the page's origin and the header ([CORS](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CORS)). Answer the browser's `OPTIONS` request with `Access-Control-Allow-Origin` and `Access-Control-Allow-Headers: Authorization`. Exact follows no redirect, so the header reaches no other server.
 - A page's script can read every header it sends, so `{secret:…}` is refused on the web, as in any source. If your site signs in with a cookie, a plain `image` with an address on your site already sends it.
 - The source takes no `pointer`, `graphql`, `live`, `next` or `socket` line. A `send` or a `keep` resource cannot use it.
@@ -1541,7 +1543,7 @@ The clauses of a mutation go under it in this order: `queue` or `parallel`, `ref
 - By default, a second `send` replaces the request that is in flight, and one path through an action can send that mutation only once (`analyze-send-twice`). `mutation saved as shape Reply queue` sends requests one at a time in order, and `mutation saved as shape Reply parallel` runs sends together without cancelling earlier ones; both are exempt from `analyze-send-twice`.
 - When several rows send one `parallel` mutation, add a key to each send: `send archived = archive(id) key=id`. `pending(archived, id)` is then true only for the rows that are waiting, and `on failed(e, id):` receives the key of the send that failed. The key is not part of the request.
 - A `parallel` mutation shows only the latest send that ended, so a reply that another overtakes never reaches `saved`. Its `then` action receives every reply instead: with `mutation saved as shape Reply parallel then landed`, `action landed(reply, id):` runs once for each reply, in the order they arrive, with the key of its send. Without `key=` on the sends, write `action landed(reply):`. An action without the reply parameter is refused (`type-parallel-then`).
-- The action in `then` cannot send its own mutation again (`analyze-then-self-send`). To send several writes in order, declare the mutation `queue` and send each write from the action that makes it. The next one goes out when the one before it answers.
+- The action in `then` cannot send its own mutation again (`analyze-then-self-send`). To send several writes in order, declare the mutation `queue` and send each write from the action that makes it. The next one goes out when the one before it answers. For the items of a list, see [Send a write for each item of a list](#send-a-write-for-each-item-of-a-list).
 - Setting the mutation, as in `saved = none`, cancels its default send that is in flight. If that send’s reply still arrives, Exact drops it: `saved` stays `none`, and neither `then` nor `on failed` runs. The server may already have taken that request, so the resources named by `refreshes` are asked again once no other send that refreshes them is pending. With `queue` or `parallel`, `saved = none` only clears the value. The sends continue, and the next reply sets `saved` again. A `change` or `after` task that waits for such a resource, as in `when !pending(items)`, and sets the mutation would then run again. The compiler refuses it (`analyze-change-cycle`) unless its gate also requires that no send is pending, or its action itself decides whether the task runs again. Gate or key it on the resource's value instead. In the mutation's `on failed` handler, `saved = none` only clears the failure.
 - `added is Pending` is true while the request is in flight, which stops a second press from sending again.
 - Give a write's source a [`timeout`](#limit-how-long-a-request-may-take), or on the web a write that never gets an answer stays pending.
@@ -1555,6 +1557,54 @@ After a `timeout` or a lost connection, you don't know whether the server made t
 - In a `queue`, the next send leaves as soon as the one before it ends, even at its limit or offline. The server may still be working on the earlier write and can apply the two in either order. If the order matters, send a sequence number for the server to check.
 
 For an editor that saves as the person types, see [Send text as a person types](data.md#send-text-as-a-person-types). It keeps the unsent words through a lost connection, a closed screen and a relaunch.
+
+#### Send a write for each item of a list
+
+An action has no `for`, and one path sends a mutation once. If you can change the server, give it one request that takes the whole list, so that it can save every item or none.
+
+Otherwise keep the ids that wait in a state, and let a task send the next one when the last one has answered. After a failure this app stops and reads the list again:
+
+```contract
+type Dish = { id: string, name: string }
+type Saved = { ok: bool }
+api potluck:
+  url "https://api.example.com"
+  source dishes() -> Dish[100]:
+    get "/dishes"
+  source claim(id: string) -> Saved:
+    post "/claim"
+    body json
+
+component App:
+  state waiting: string[100] = []
+  state problem = ""
+  resource items = potluck.dishes()
+  mutation claimed as shape Saved
+    then landed
+    on failed(e):
+      waiting = []
+      problem = "Not every dish was saved. Check the list."
+      refresh items
+  task next when waiting.length > 0 && !pending(claimed):
+    after(1, claimNext)
+  action claimAll:
+    problem = ""
+    waiting = items.map(d => d.id)
+  action claimNext:
+    send claimed = potluck.claim(waiting.at(0) ?? "")
+  action landed:
+    let rest = waiting.slice(1)
+    waiting = rest
+    if rest.length == 0:
+      refresh items
+  view:
+    column:
+      button "Bring them all" press=claimAll disabled=(waiting.length > 0)
+      text `${waiting.length} left` role="status"
+      text problem role="alert"
+```
+
+A `change` task cannot do this, because its action would change its own key (`analyze-change-cycle`). A function in `app.ts` can [send the requests from a loop](typescript.md#what-a-function-can-use) instead, on the hosts that let it use `exact:http`. The app then gets one result for the whole list.
 
 #### Refresh a page from its sheet
 

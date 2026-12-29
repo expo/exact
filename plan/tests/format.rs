@@ -311,6 +311,11 @@ fn loading_is_a_validation_pass() {
         "encoded dangling reference is refused on load"
     );
 
+    assert_eq!(
+        plan.check_code(Code { offset: 0, len: 0 }),
+        Err(CodeError::Empty)
+    );
+
     // A code body that indexes a missing slot is refused by pc and table.
     let mut bad_code = plan.clone();
     let start = bad_code.code.len() as u32;

@@ -858,6 +858,7 @@ fn reads_body_cold<const BOUND: bool, const DYNAMIC: bool, const ROWS: u32>(
 fn is_paint_style<const ROWS: u32>(b: BindingsRow) -> bool {
     use crate::support::{binding, unread_style, Lower};
     b.kind == BindingKind::Style
+        && !crate::support::browser_only(&b)
         && !unread_style::<ROWS>(b.id)
         && !matches!(binding(b.kind, b.id), Some(Lower::Style(_)))
 }

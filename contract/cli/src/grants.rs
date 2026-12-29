@@ -58,6 +58,8 @@ pub(crate) fn share_permitted(grants: &exact_grants::GrantSet, path: &str) -> bo
 pub(crate) struct FetchGrants {
     span: Span,
     lines: Vec<String>,
+    /// The names that app.ts exports.
+    pub(crate) exports: std::collections::BTreeSet<String>,
 }
 
 impl FetchGrants {
@@ -73,6 +75,7 @@ impl FetchGrants {
         Some(Box::new(Self {
             span: Span::at(line, col, end, 0),
             lines: export.fetch,
+            exports: Default::default(),
         }))
     }
 
@@ -103,6 +106,18 @@ impl FetchGrants {
                     exact_data_seam::grants::admitting(line, None, plan.str(row.origin)).is_some()
                 })
         })?;
+        // On the web the app's crate answers the sources that app.ts does not export, with
+        // these grants.
+        let mut sources = exact_core_plan::app_source_names(plan);
+        if sources.any(|name| !self.exports.contains(name))
+            && crate::Manifest::read(root).is_ok_and(|manifest| {
+                let mut tags = manifest.json["modules"].as_array().into_iter().flatten();
+                manifest.json["rust"]["module"]["package"].is_string()
+                    && tags.any(|tag| tag == "app-sources")
+            })
+        {
+            return None;
+        }
         let name = if exact_grants::GrantSet::parse(grant).is_ok() {
             grant.as_str()
         } else {

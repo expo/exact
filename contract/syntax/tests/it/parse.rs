@@ -1387,3 +1387,21 @@ fn a_task_takes_its_gate_and_key_in_either_order() {
         assert_eq!(e.id, "syntax-expected-newline");
     }
 }
+
+#[test]
+fn a_presentation_after_the_screen_name_says_where_it_goes() {
+    let line = |rest: &str| {
+        let source = format!("routes nav:\n  home \"/\" Home\n  add \"/add\" {rest}\n");
+        parse(&source).map_err(|e| e.message)
+    };
+    for word in ["modal", "fullscreen", "split"] {
+        assert!(line(&format!("{word} Add")).is_ok());
+        let message = line(&format!("Add {word}")).unwrap_err();
+        assert!(
+            message.contains(&format!("as in `{word} Add`")),
+            "{message}"
+        );
+    }
+    let other = line("Add sheet").unwrap_err();
+    assert!(other.starts_with("unexpected positional"), "{other}");
+}
