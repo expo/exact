@@ -163,10 +163,11 @@ A key has the `code` and the `key` of a `KeyboardEvent`. Only Android fills `key
 modifiers. `repeat` comes from the keys that the surface already holds, on every host. On Android
 the keys wait beside the mount's queue in one order with the edits, so a character from a
 hardware keyboard and one from the software keyboard keep their places. A press takes one of 63
-places, and the release of a press that was taken always has room. When Alt chose the character,
+places, and the release of a press that was taken always has room. A press that arrives before the
+surface hears of its focus or its window waits for them. When Alt chose the character,
 as AltGr does, the key has no `alt`. The surface hears Tab, and Control+Tab moves the focus.
 
-On Android, a tap on a surface with `inputmode="text" opens the software keyboard. The page
+On Android, a tap on a surface with `inputmode="text"` opens the software keyboard. The page
 makes room as it does for a field. While the keyboard moves, the page scales the last buffer
 to the canvas. Vulkan resizes once when the motion ends. The drawer owns the document and
 cursor. The input method owns only a draft. Each `Input::Edit` replaces the draft and its
