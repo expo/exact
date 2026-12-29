@@ -1,6 +1,7 @@
 //! An Apple app that `exact dev` opened, read at its development listener.
 use super::{read_answer, send_line};
 use exact_diag::{ids, Applicability, Fix};
+use exact_session::api::NO_LISTENER;
 use exact_session_host::{About, Answer, Answered, Diagnostic, Host, Record, Revisions};
 use std::{
     io::{BufReader, ErrorKind},
@@ -52,7 +53,7 @@ impl Attached {
     /// The listener opens its socket after the first screen, so a missing one can still come.
     fn connect(&self) -> Result<UnixStream, Box<Diagnostic>> {
         let socket = self.socket.as_deref().ok_or_else(|| {
-            refused(&format!("`exact dev {}` opened a build of this app that has no listener, so no command can read it.", self.about.host))
+            refused(&format!("No command can read the app that `exact dev {}` opened, or act in it. {NO_LISTENER}", self.about.host))
         })?;
         let until = Instant::now() + BOUND;
         loop {
