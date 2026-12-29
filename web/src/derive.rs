@@ -171,8 +171,7 @@ pub(crate) fn inputs(plan: &Plan, code: Code, scope: &Scope) -> Result<Vec<Strin
             inputs.insert(projected(&ops[at + 1..], value));
         }
     }
-    // The definition of a derive that all rows share has no row parameter to name.
-    if !scope.flat && (scope.pending_derives.is_none() || !share_across_rows(plan, code)) {
+    if !scope.flat && (scope.pending_derives.is_none() || needs_frames(plan, code)) {
         inputs.extend(scope.values(plan));
     }
     Ok(inputs.into_iter().collect())
@@ -268,13 +267,13 @@ fn projected(ops: &[exact_plan::bytecode::Instruction], mut value: String) -> St
     value
 }
 
-// A component argument that only reads root state has one value across
-// rows. Keep each reader in the scope graph under the same empty key.
-fn share_across_rows(plan: &Plan, body: Code) -> bool {
-    !plan.facts.development
-        && !plan.facts.test_hooks
-        && crate::routes::joined(plan)
-        && !effects(plan, body).instance
+// An instance slot needs only the key to find its value. Row reads
+// need the surrounding arrays on a joined release page.
+fn needs_frames(plan: &Plan, body: Code) -> bool {
+    plan.facts.development
+        || plan.facts.test_hooks
+        || !crate::routes::joined(plan)
+        || effects(plan, body).frames
 }
 
 pub(crate) fn call(plan: &Plan, mut id: u32, scope: &Scope) -> Result<String, String> {
@@ -330,8 +329,9 @@ pub(crate) fn call(plan: &Plan, mut id: u32, scope: &Scope) -> Result<String, St
             return Ok(format!("d{id}()"));
         }
     }
-    let local = d.owner.is_some() && !share_across_rows(plan, d.body);
-    let args = if !local {
+    let frames = d.owner.is_some() && needs_frames(plan, d.body);
+    let local = d.owner.is_some() && (frames || effects(plan, d.body).local_slot);
+    let args = if !frames {
         String::new()
     } else if crate::routes::joined(plan) {
         let offset = owner.route_depth(0);
@@ -411,13 +411,13 @@ fn define(plan: &Plan, root: u32) -> Result<(), String> {
                     literal_op(i.op) && !matches!(i.op, List | Record)
                         || matches!(i.op, LoadItem | LoadIndex | Field)
                 });
-        let local = d.owner.is_some() && !share_across_rows(plan, d.body);
-        let params = optional(local, || {
+        let frames = d.owner.is_some() && needs_frames(plan, d.body);
+        let params = optional(frames, || {
             crate::shapes::environment(plan, &declared).join(",")
         });
         let comma = if params.is_empty() { "" } else { "," };
         let mut definition = format!("function d{id}(k{comma}{params}){{");
-        definition.push_if(joined && local, "const v=items[0];");
+        definition.push_if(joined && frames, "const v=items[0];");
         if trivial_tx {
             definition.push_str(&format!("return {body};"));
         } else {
@@ -713,7 +713,8 @@ fn candidate(plan: &Plan, id: u32) -> bool {
 /// Reachable reads and refusal triggers. Route decisions stay with the caller.
 #[derive(Default, Copy, Clone)]
 pub(crate) struct Effects {
-    instance: bool,
+    frames: bool,
+    local_slot: bool,
     pub nonliteral: bool,
     pub arithmetic: bool,
     pub resource: bool,
@@ -742,11 +743,11 @@ fn summarize(plan: &Plan, code: Code) -> Effects {
             | Opcode::LoadIndex
             | Opcode::LoadBound
             | Opcode::LoadParam
-            | Opcode::NativeProps => e.instance = true,
-            Opcode::LoadSlot => e.instance |= plan.slots[i.args[0] as usize].owner.is_some(),
+            | Opcode::NativeProps => e.frames = true,
+            Opcode::LoadSlot => e.local_slot |= plan.slots[i.args[0] as usize].owner.is_some(),
             Opcode::Concat => e.concat = true,
             Opcode::Call => match Stdlib::from_wire(i.args[0] as u8) {
-                Some(Stdlib::PerformanceNow) => e.instance = true,
+                Some(Stdlib::PerformanceNow) => e.frames = true,
                 Some(Stdlib::Range) => e.range = true,
                 Some(Stdlib::ToFixed) => e.to_fixed = true,
                 Some(f) => e.lengthens |= stdlib_checks_string_extent(f),

@@ -198,6 +198,45 @@ if(deriveCache.size!==6)throw Error('expected two codes and one title per compon
 }
 
 #[test]
+fn an_instance_slot_needs_the_row_key_but_no_frame_arrays() {
+    let compiled = contract::compile(
+        r#"component App:
+  view:
+    column:
+      for row, i in [1, 2] key=row:
+        Entry(seed=row + i)
+component Entry(seed: number):
+  state saved = seed
+  derive doubled = saved + saved
+  view:
+    text doubled.toString()
+"#,
+    )
+    .unwrap();
+    let plan = Plan::new(&compiled);
+    plan.facts.derive_cache.set(true);
+    plan.facts.joined.set(true).unwrap();
+    let id = plan
+        .derives
+        .iter()
+        .position(|d| plan.str(d.name).starts_with("doubled"))
+        .unwrap();
+    let scope = Scope::at_arm(&plan, plan.derives[id].owner.unwrap());
+    let value = call(&plan, id as u32, &scope).unwrap();
+    crate::tests::run_js(&format!(
+        r#"{}{}
+const slots={{a:{{value:1}},b:{{value:2}}}};
+function routeLocal(_,k){{return slots[k]}}
+function read(k){{return {value}}}
+if(read('a')!==2 || read('b')!==4) throw Error('wrong instance');
+slots.a.value=3;
+if(read('a')!==6 || read('b')!==4 || deriveCache.size!==2) throw Error('stale slot');"#,
+        runtime(false, false, false),
+        prelude(&plan),
+    ));
+}
+
+#[test]
 fn moving_a_row_preserves_its_field_and_forwarded_argument() {
     let plain = runtime(false, false, false);
     let source = "type Row = {\n  id: number,\n  label: string,\n}\ncomponent App:\n  state rows = [Row(id=1, label=\"one\"), Row(id=2, label=\"two\")]\n  view:\n    column:\n      for row in rows key=row.id:\n        Label(value=row.label)\ncomponent Label(value: string):\n  view:\n    Caption(label=value)\ncomponent Caption(label: string):\n  view:\n    text label\n";
