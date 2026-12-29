@@ -123,7 +123,8 @@ impl Album {
                 continue;
             }
             let picture = mime(&key).is_some() || copies(plan) && webp(&key);
-            if !picture && !(kind.is_symlink() && path.is_dir()) {
+            // A link to a folder, or to nothing, can stand for pictures below its name.
+            if !picture && !(kind.is_symlink() && !path.is_file()) {
                 continue;
             }
             let mut bytes = Vec::new();
@@ -247,6 +248,7 @@ mod tests {
         link("assets", "linked");
         link("assets/badge.png", "other.png");
         link("app.json", "notes.txt");
+        link("gone", "missing");
         let entry = app.join("app.contract");
         let copy = fs::read_to_string(&entry).unwrap();
         for source in [copy.as_str(), DRAG] {
@@ -263,6 +265,7 @@ mod tests {
                 ("assets/damaged.png", "damaged"),
                 ("assets/large.png", "32 MiB"),
                 ("assets/linked", "symbolic link"),
+                ("assets/missing", "symbolic link"),
                 ("assets/other.png", "symbolic link"),
             ];
             assert_eq!(held.left_out().len(), left.len(), "{:?}", held.left_out());
@@ -270,7 +273,7 @@ mod tests {
                 assert!(told.contains(&format!("`{name}`")) && told.contains(why));
                 for spelled in [name.to_owned(), format!("./{name}")] {
                     let spelled = match name {
-                        "assets/linked" => format!("{spelled}/badge.png"),
+                        "assets/linked" | "assets/missing" => format!("{spelled}/badge.png"),
                         _ => spelled,
                     };
                     let refused = build(&spelled).unwrap_err();

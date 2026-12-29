@@ -497,27 +497,21 @@ fn seeded_a_photo_keeps_the_size_of_its_file_in_the_layout() {
         "width=(wide ? 2000 : 80) height=(wide ? 1500 : 60) ",
         "width=80 ",
     );
-    let root = tempfile::tempdir().unwrap();
-    std::fs::create_dir(root.path().join("assets")).unwrap();
-    std::fs::write(
-        root.path().join("assets/photo.jpg"),
-        turned(&jpeg(4000, 3000), 6),
-    )
-    .unwrap();
     let apps = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../apps/apple-images");
-    let plan = contract::compile(&source.replace("SOURCE", "assets/photo.jpg")).unwrap();
-    let mut page = Page::open(|wake| {
-        launch(
-            root.path(),
-            describe(&apps, false).unwrap(),
-            plan,
-            None,
-            wake,
-        )
-    });
-    page.says("told loaded.");
-    let [_, _, w, h] = bounds(&page.display, "photo");
-    assert_eq!((w, h), (80, 107));
+    for (name, bytes) in [
+        ("assets/photo.jpg", turned(&jpeg(4000, 3000), 6)),
+        ("assets/photo.png", png(400, 300, 6)),
+    ] {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::create_dir(root.path().join("assets")).unwrap();
+        std::fs::write(root.path().join(name), bytes).unwrap();
+        let plan = contract::compile(&source.replace("SOURCE", name)).unwrap();
+        let app = describe(&apps, false).unwrap();
+        let mut page = Page::open(|wake| launch(root.path(), app, plan, None, wake));
+        page.says("told loaded.");
+        let [_, _, w, h] = bounds(&page.display, "photo");
+        assert_eq!((w, h), (80, 107), "{name}");
+    }
 }
 
 #[test]

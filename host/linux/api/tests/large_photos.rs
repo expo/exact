@@ -1,7 +1,7 @@
 //! A JPEG above four megapixels, reduced while it decodes (LLP 1231.000 D3).
 #[path = "../../tests/photos/large.rs"]
 mod large;
-use exact_linux_api::{copied_png, own_still, raster, still, Still};
+use exact_linux_api::{copied_png, own_still, raster, still, Images, Raster, Still};
 use large::*;
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
@@ -186,4 +186,35 @@ fn a_png_with_its_orientation_after_the_pixels_stays_as_it_is() {
     assert_eq!((shown.width, shown.height), (40, 30));
     assert!(shown.rgba == plain.rgba);
     assert!(*copied_png(&after).unwrap() == *after);
+}
+
+/// Only opaque three-channel rows can become a thumbnail while they decode.
+#[test]
+fn a_packaged_turned_png_keeps_opaque_rows_and_alpha() {
+    let _one = ONE.lock();
+    let opaque = png(40, 80, 6);
+    let mut clear = Vec::new();
+    let mut encoder = png::Encoder::new(&mut clear, 40, 80);
+    encoder.set_color(png::ColorType::Rgba);
+    let mut writer = encoder.write_header().unwrap();
+    writer.write_image_data(&[9, 9, 9, 7].repeat(3200)).unwrap();
+    writer.finish().unwrap();
+    // The EXIF chunk follows the signature and the header.
+    clear.splice(33..33, opaque[33..71].iter().copied());
+
+    let app = tempfile::tempdir().unwrap();
+    std::fs::create_dir(app.path().join("assets")).unwrap();
+    let source = "component App:\n  view:\n    image \"assets/a.png\" width=80 height=40\n";
+    let plan = contract::compile(source).unwrap();
+    let packaged = |bytes: &[u8]| {
+        std::fs::write(app.path().join("assets/a.png"), bytes).unwrap();
+        let images = Images::bundled(app.path(), &plan).unwrap();
+        images.files["assets/a.png"].clone()
+    };
+    let (shown, kept) = (packaged(&opaque), packaged(&clear));
+    assert!(raster(&shown).unwrap().rgba == raster(&opaque).unwrap().rgba);
+    assert!(Raster::rgb_rows(&shown, 20, 10).is_some());
+    let kept = raster(&kept).unwrap();
+    assert_eq!((kept.width, kept.height), (80, 40));
+    assert_eq!(kept.rgba[..4], [9, 9, 9, 7]);
 }

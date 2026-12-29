@@ -647,7 +647,8 @@ fn bake_photo(bytes: &[u8], format: ImageFormat) -> Result<Baked, String> {
         ..
     } = still_of::<false>(bytes, (u32::MAX, u32::MAX), 4 * MIB as u32)?;
     let reduced = (natural != (photo.width, photo.height)).then_some(natural);
-    Ok((pack(&photo)?, reduced))
+    let data = pack(&photo, png::ColorType::Rgba, &photo.rgba)?;
+    Ok((data, reduced))
 }
 
 /// The PNG again with its pixels turned, or `None` if it is upright. The presenters then
@@ -656,17 +657,22 @@ fn upright_png(bytes: &[u8]) -> Result<Option<Vec<u8>>, String> {
     if orientation(png_reader(bytes)?.info()) == Orientation::NoTransforms {
         return Ok(None);
     }
-    pack(&png(bytes)?).map(Some)
+    let photo = png(bytes)?;
+    let pixels = photo.rgba.as_chunks::<4>().0;
+    // The presenters show opaque pixels faster without an alpha channel.
+    if pixels.iter().all(|pixel| pixel[3] == 255) {
+        let rgb: Vec<_> = pixels.iter().map(|&[r, g, b, _]| [r, g, b]).collect();
+        return pack(&photo, png::ColorType::Rgb, rgb.as_flattened()).map(Some);
+    }
+    pack(&photo, png::ColorType::Rgba, &photo.rgba).map(Some)
 }
 
-fn pack(photo: &Raster) -> Result<Vec<u8>, String> {
+fn pack(photo: &Raster, color: png::ColorType, pixels: &[u8]) -> Result<Vec<u8>, String> {
     let mut data = vec![];
     let mut encoder = png::Encoder::new(&mut data, photo.width, photo.height);
-    encoder.set_color(png::ColorType::Rgba);
+    encoder.set_color(color);
     let mut writer = encoder.write_header().map_err(|e| e.to_string())?;
-    writer
-        .write_image_data(&photo.rgba)
-        .map_err(|e| e.to_string())?;
+    writer.write_image_data(pixels).map_err(|e| e.to_string())?;
     writer.finish().map_err(|e| e.to_string())?;
     Ok(data)
 }
