@@ -503,3 +503,19 @@ fn suggestion_values_bound_fn_dags_derive_dags_and_long_derive_chains_on_small_s
         .join()
         .unwrap();
 }
+
+#[test]
+fn forget_unknown_state_names_both_kinds_of_kept_state() {
+    let err = contract::compile(
+        "component App:\n  action clear:\n    forget units\n  view:\n    text \"Settings\"\n",
+    )
+    .err()
+    .unwrap();
+    assert_eq!(err.id, "syntax-forget-target");
+    assert!(
+        err.message
+            .contains("Name a state that says `persist` or `restore`"),
+        "{}",
+        err.message
+    );
+}

@@ -2,7 +2,7 @@
 
 **Type:** RFC
 **Status:** Implemented in part, 2026-12-28
-**Systems:** Windowed lists, layout, the web window, the test runner
+**Systems:** Windowed lists, layout, the web window, UIKit, the test runner
 **Related:** LLP 1172.002, LLP 1172.002.001, LLP 1070.000
 **Scope:** A virtualized list that runs from left to right builds only the items near its port. The public text for a virtualized list inside another list's row (N1 to N6) is pending.
 
@@ -54,7 +54,15 @@ one with `display="none"` takes none. The index records which items have no box,
 since a width of zero does not tell. A change of the gap keeps the measured
 widths and the item under the finger.
 
-A product build has no horizontal windows, so its index has no field for the gap.
+Standalone iOS release apps link the gap field only when they use a strip.
+A strip evaluates its width estimate before it builds the index and chooses
+the first window. Unless the app sets `initial-item-count`, that window covers
+512 estimated points, rounded up to a whole card and limited to 16 cards.
+A computed width estimate subscribes to the cells it reads. When it changes,
+one pass updates unmeasured and invalidated widths.
+Measured cards keep their widths and hidden cards stay hidden. The window
+restores the reading key and measures the mounted cards. A refused turn
+restores the previous estimate and widths.
 
 ## H5. The web
 
@@ -74,11 +82,15 @@ those out of view:
 
 ## H6. The hosts
 
-The web and the test runner window a horizontal list. iOS, macOS, Android and
-Linux refuse it in `exact check` as `list.window-axis`, whose repair says what
-works there. Windows refuses the property `estimated-item-width`. The scroll
-views and accessibility trees of these hosts still place a windowed row by its
-vertical offset.
+The web, the test runner and standalone UIKit apps window a horizontal list.
+UIKit uses the axis of the published scroll extent for placement, including
+the leading and trailing insets. Only list placement restores that axis after
+an edit. A status bar tap leaves a strip alone. An `x` snap port with aligned cards
+describes even unmounted targets as runs of equal strides. The stride includes
+the gap, which the snap area excludes.
+
+macOS, Android and Linux refuse the strip in `exact check` as
+`list.window-axis`. Windows refuses the property `estimated-item-width`.
 
 ## H7. Snapping strips and pagers on the web
 

@@ -15,16 +15,21 @@ use ring::signature::{Ed25519KeyPair, KeyPair};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::io::{Read, Write};
-use std::net::TcpListener;
 use std::path::Path;
 use std::sync::{
     atomic::{AtomicBool, Ordering},
     Arc,
 };
 use std::thread;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{SystemTime, UNIX_EPOCH};
+#[cfg(target_os = "macos")]
+use std::{
+    io::{Read, Write},
+    net::TcpListener,
+    time::Duration,
+};
 
+#[cfg(target_os = "macos")]
 #[path = "delivery_host/swift_host.rs"]
 mod swift_host;
 
@@ -287,12 +292,14 @@ fn make_config(
     serde_json::to_vec(&cfg).unwrap()
 }
 
+#[cfg(target_os = "macos")]
 struct MockServer {
     base_url: String,
     stop: Arc<AtomicBool>,
     handle: Option<thread::JoinHandle<()>>,
 }
 
+#[cfg(target_os = "macos")]
 impl MockServer {
     fn start(routes: BTreeMap<String, (u16, Vec<u8>, Option<String>)>) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -354,6 +361,7 @@ impl MockServer {
     }
 }
 
+#[cfg(target_os = "macos")]
 impl Drop for MockServer {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Relaxed);

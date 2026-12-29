@@ -29,6 +29,20 @@ fn accent_arm(p: &Plan, role: u8, host: AdmissionHost) -> Option<String> {
     ))
 }
 
+fn line_height_reader(p: &Plan) -> &'static str {
+    use exact_core_plan::BindingKey;
+    use exact_kernel_style::StyleId;
+    if exact_core_plan::LineHeights::needs_theme(p) {
+        "Some(exact_core_plan::LineHeights::THEMED)"
+    } else if p.bindings.iter().any(|b| {
+        b.is_style(StyleId::LineHeight) && exact_core_plan::LineHeights::needs_writers(p, &b)
+    }) {
+        "Some(exact_core_plan::LineHeights::PLAIN)"
+    } else {
+        "Some(exact_core_plan::LineHeights::PLAIN_NO_WRITERS)"
+    }
+}
+
 /// A declaration with a value for each mode, given the source of its values.
 #[cfg(exact_theme_modes)]
 fn moded(moded: &exact_core_plan::modes::Moded, values: &str) -> String {
@@ -126,7 +140,7 @@ pub(super) fn style_entries<const EMIT: bool>(
     let theme_numbers = p.theme.iter().any(|row| row.kind == 2);
     let mut open_numbers = false;
     let mut line_height = None;
-    let live_height = std::cell::LazyCell::new(|| style::line_height_reader(p));
+    let live_height = std::cell::LazyCell::new(|| line_height_reader(p));
     let mut open_edge = false;
     let mut paints = false;
     let mut bound_paint = false;
@@ -509,7 +523,7 @@ pub(super) fn style_entries<const EMIT: bool>(
                 if !closed && exact_core_plan::themed_line_height(p, &b, v).is_some() {
                     continue;
                 }
-                let decl = parse_fn(p, &b, v).filter(style::lowers);
+                let decl = parse_fn(p, &b, v).filter(crate::open_lengths::lowers);
                 let d = match decl {
                     None | Some(Declaration::Invalid(_)) if !closed && initial => continue,
                     None | Some(Declaration::Invalid(_)) if !closed => Declaration::MalformedHeight,
@@ -527,7 +541,7 @@ pub(super) fn style_entries<const EMIT: bool>(
             if closed {
                 line_height.get_or_insert("Some(exact_core_plan::LineHeights::FIXED)");
             } else {
-                for (v, d) in style::open_lengths(p, &b, index, parse_fn).fixed {
+                for (v, d) in crate::open_lengths::open_lengths(p, &b, index, parse_fn).fixed {
                     arm(&v, d)?;
                 }
                 if exact_core_plan::may_return_unit(p, &b, "rem") {
@@ -585,7 +599,7 @@ pub(super) fn style_entries<const EMIT: bool>(
                 let android = host == AdmissionHost::AndroidCanvas;
                 if srgb || android && matches!(field, Some(F::AccentColor | F::GlassTint | F::Tint))
                 {
-                    style::open_roles(p, &b, parse_fn, &mut arm, android)?;
+                    crate::open_colours::open_roles(p, &b, parse_fn, &mut arm, android)?;
                 }
                 // A token name may come from state or an argument, outside the binding's code.
                 if srgb
@@ -655,7 +669,7 @@ pub(super) fn style_entries<const EMIT: bool>(
                             b.id
                         ));
                     }
-                    let lengths = style::open_lengths(p, &b, index, parse_fn);
+                    let lengths = crate::open_lengths::open_lengths(p, &b, index, parse_fn);
                     for (v, d) in lengths.fixed {
                         if operand
                             .is_some_and(|prop| exact_core_plan::baked::needs_table(prop, &v, &d))
@@ -664,7 +678,7 @@ pub(super) fn style_entries<const EMIT: bool>(
                         }
                         arm(&v, d)?;
                     }
-                    for style::Term {
+                    for crate::open_lengths::Term {
                         pieces,
                         sum,
                         source,

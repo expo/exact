@@ -323,11 +323,6 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             true => self.moved(),
             false => Moved::default(),
         };
-        #[cfg(test)]
-        let moved = match self.tests.seed {
-            Seed::BlindCoverage => Moved::default(),
-            _ => moved,
-        };
         if !self.view.status.routed() && moved.is_empty() {
             return self.published_covers(id, node, !dirty);
         }

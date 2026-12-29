@@ -276,7 +276,7 @@ pub fn plan_uses_android_palette(p: &Plan) -> bool {
         || exact_core_plan::needs_slider(p)
         || plan_uses_refresh(p)
         || p.bindings.iter().any(|b| {
-            b.is_style(StyleId::CaretColor) && crate::style::caret_follows_host(p, &b)
+            b.is_style(StyleId::CaretColor) && crate::open_colours::caret_follows_host(p, &b)
                 || b.is_prop(PropId::ButtonStyle)
                     && word_binding_active(p, &b, |name| {
                         exact_kernel_style::generated::button_style(name)
@@ -571,7 +571,7 @@ fn system_colours(
                 found.push(form);
                 Some(())
             };
-            crate::style::open_roles(p, &b, read, &mut fallback, false);
+            crate::open_colours::open_roles(p, &b, read, &mut fallback, false);
         }
     }
     let system = |&role: &u8| {
@@ -1076,7 +1076,7 @@ pub fn plan_uses_standalone_translate(p: &Plan) -> bool {
 pub fn plan_uses_android_transforms(plan: &Plan) -> bool {
     let mut bindings = plan.bindings.iter().enumerate();
     plan_uses_standalone_translate(plan)
-        || bindings.any(|(i, b)| crate::style::moves_by_percent(plan, i, &b, true))
+        || bindings.any(|(i, b)| crate::open_lengths::moves_by_percent(plan, i, &b, true))
         || exact_core_plan::presentation::uses_planar_rotation(plan)
         || plan
             .bindings
