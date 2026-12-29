@@ -18,9 +18,16 @@ private func ink(
   return ink
 }
 
+@MainActor private func keyframeAnimations(_ source: CALayer) -> [(String, CAAnimation)] {
+  (source.animationKeys() ?? []).filter { $0.hasPrefix("exact.") }.map {
+    ($0, source.animation(forKey: $0)!)
+  }
+}
+
 @MainActor private func drawKeyframes(
   _ source: CALayer, _ start: Double, _ times: [Double], _ device: MTLDevice, side: Int = 64,
-  at position: CGPoint = CGPoint(x: 12, y: 24.5), _ expected: (Int, CGRect) -> Bool
+  at position: CGPoint = CGPoint(x: 12, y: 24.5), animations: [(String, CAAnimation)]? = nil,
+  _ expected: (Int, CGRect) -> Bool
 ) {
   let descriptor = MTLTextureDescriptor.texture2DDescriptor(
     pixelFormat: .bgra8Unorm, width: side, height: side, mipmapped: false)
@@ -43,8 +50,8 @@ private func ink(
   renderer.layer = root
   renderer.bounds = root.bounds
   defer { renderer.layer = nil }
-  for key in source.animationKeys() ?? [] where key.hasPrefix("exact.") {
-    box.add(source.animation(forKey: key)!, forKey: key)
+  for (key, animation) in animations ?? keyframeAnimations(source) {
+    box.add(animation, forKey: key)
   }
   for (i, time) in times.enumerated() {
     root.timeOffset = start + time
