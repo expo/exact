@@ -97,13 +97,14 @@ final class MacLoadedImage {
   let natural: CGSize
   let decodedOnMain = Thread.isMainThread
   let vector: Bool
-  init(cgImage: CGImage, natural: CGSize, vector: Bool = false) {
+  /// What it keeps in memory: its pixels, or the file of one that is not decoded.
+  let bytes: Int
+  init(cgImage: CGImage, natural: CGSize, vector: Bool = false, bytes: Int? = nil) {
     self.vector = vector
     self.cgImage = cgImage
     self.natural = natural
+    self.bytes = bytes ?? cgImage.bytesPerRow * cgImage.height
   }
-
-  var bytes: Int { cgImage.bytesPerRow * cgImage.height }
 }
 
 final class MacImageLoader {
@@ -487,6 +488,9 @@ final class MacImageLoader {
     -> MacLoadedImage
   {
     try autoreleasepool {
+      if pixels == ImagePixels.whole, let file = ImagePixels.undecoded(source) {
+        return MacLoadedImage(cgImage: file.image, natural: file.size, bytes: file.bytes)
+      }
       let (cg, natural) = try ImagePixels.decode(
         source, pixels: pixels, fit: fit, allowFullImage: true)
       return MacLoadedImage(cgImage: cg, natural: natural)
@@ -728,7 +732,8 @@ final class MacImageLoader {
             let image = try Self.decodeCGImage(ImagePixels.source(data), pixels: pixels, fit: fit)
             let (width, height) = (image.natural.width / scale, image.natural.height / scale)
             return MacLoadedImage(
-              cgImage: image.cgImage, natural: CGSize(width: width, height: height))
+              cgImage: image.cgImage, natural: CGSize(width: width, height: height),
+              bytes: image.bytes)
           }
           source =
             try imageDataURL(relPath, limit: ImagePixels.encodedLimit)

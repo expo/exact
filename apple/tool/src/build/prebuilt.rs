@@ -227,6 +227,10 @@ impl Recipe {
             (shared || app.popover_side, "exact_popover_side"),
             (shared || app.popover_anchor, "exact_popover_anchor"),
             (shared || app.popover_rect, "exact_popover_rect"),
+            (
+                !canvas && (shared || app.box_transforms),
+                "exact_box_transforms",
+            ),
             (shared || app.background_layers, "exact_background_layers"),
             (shared && !canvas, "exact_motion_results"),
             (shared, "exact_motion_transaction"),
