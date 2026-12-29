@@ -1,5 +1,9 @@
 import UIKit
 
+@MainActor func presentedRouteWindow(_ host: SessionView) -> UIWindow? {
+  host.modals.presentedWindow
+}
+
 @MainActor func detachStack(_ controller: UIViewController) {
   controller.willMove(toParent: nil)
   controller.view.removeFromSuperview()

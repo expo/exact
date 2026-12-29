@@ -17,6 +17,10 @@
 mod applier_helpers;
 #[path = "dialog_popover_anchor/apps.rs"]
 mod apps;
+#[path = "navigation_forms/observer.rs"]
+mod observer;
+#[path = "dialog_popover_anchor/share_fullscreen.rs"]
+mod share_fullscreen;
 #[path = "dialog_popover_anchor/simulator.rs"]
 mod simulator;
 #[path = "support/ui.rs"]
