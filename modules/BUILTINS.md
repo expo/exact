@@ -78,12 +78,9 @@ component App:
   comparisons with `||`, as in
   `page.platform == "ios" || page.platform == "macos"`.
 
-  To reuse a comparison, put it in a function in the same file, such as
-  `fn onApple(device: Page) -> bool = device.platform == "ios" || device.platform == "macos"`,
-  and write `if onApple(page):`. The function takes only the page and compares
-  only its platform. With a function imported from another file, every build
-  keeps both sides of the condition. See also
-  [Use another file on one platform](../docs/site/pages/contract.md#use-another-file-on-one-platform).
+  To reuse a comparison, put it in
+  [a function that takes the page](../docs/site/pages/contract.md#use-another-file-on-one-platform)
+  and write `if onApple(page):`.
 
   Use this for [a package that some hosts lack](PACKAGES.md#call-a-package-on-some-platforms-only).
 

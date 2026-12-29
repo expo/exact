@@ -517,11 +517,6 @@ component App:
     button "Scan" press=scan()
 ```
 
-| Operation | Options | Result | Grants |
-|---|---|---|---|
-| `detectBarcodes` | `image: string`, `formats?: string[]` | `DetectedBarcodes` | `fs.read` for the folder of a file |
-| `detectText` | `image: string` | `DetectedText` | `fs.read` for the folder of a file |
-
 Each call returns `width` and `height` after turning the picture upright and
 reducing its longer side to at most 4096 pixels. Each item in `barcodes` or
 `lines` has `rawValue` and a `boundingBox` with `x`, `y`, `width` and `height`
@@ -1186,11 +1181,11 @@ grants without asking the person. `exitReasons` works on Android, iOS and macOS.
 |---|---|---|---|
 | `getInfo` | none | `DeviceInfo` | none |
 | `getNetwork` | none | `NetworkState` | none |
-| `exitReasons` | none | `ExitReason[]` | none |
 | `requestPinWidget` | `kind`, optional `configuration` | `bool` | none |
 
 The [`networkChanges` stream](#send-again-after-a-reconnect) follows
-`NetworkState`. It needs no grant.
+`NetworkState`, and the [`exitReasons` stream](#read-how-the-app-ended-before)
+gives `ExitReason[]`. Neither needs a grant.
 
 `DeviceInfo` is `{ os: string, arch: string, logicalCpus: number }`. On
 the web, `os` is `"web"`. `NetworkState` has these fields:

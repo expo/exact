@@ -2,9 +2,8 @@
 
 # Recipe: a fragment shader in WGSL
 
-Draw fog behind your controls from one WGSL file. Change the resolution without
-moving the controls. On the web and Android you can also animate the fog and
-change its speed without a jump.
+Draw fog behind your controls from one WGSL file, and change its resolution
+without moving them. On the web and Android you can also animate the fog.
 
 **Targets** Web, Android, iOS, macOS. On iOS and macOS the picture is still.
 
