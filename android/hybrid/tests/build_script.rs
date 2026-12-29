@@ -959,9 +959,12 @@ rust_queries=0
 has_pan=0
 has_route_sheets=0
 has_native_views=0
+has_native_slots=0
 has_local_calls=0
 has_quiet_push=0
 has_uniform=0
+installed=0
+export_kit=
 has_clipboard_html=0
 has_clipboard_png=0
 has_color_scheme=0
@@ -977,6 +980,10 @@ case "$3" in
     general) use_core=0 ;;
     routed) has_route_sheets=1 ;;
     image-events) has_images=1; has_image_events=1 ;;
+    view-signed) has_native_views=1; has_delivery=1 ;;
+    view-collection) has_native_views=1; has_collection=1 ;;
+    view-kit) has_native_views=1; export_kit=kit ;;
+    children-signed) has_native_views=1; has_native_slots=1; has_delivery=1 ;;
 esac
 case "$3" in
     chart) bound="bound_shapes=1 bound_dashes=0 bound_outlines=1 vector_loops=1" ;;
@@ -1025,7 +1032,7 @@ esac
 links=""
 stub_gestures=0
 {selection}
-echo "$stub_gestures tap_positions=$tap_positions image_data=$has_image_data route_sheets=$has_route_sheets $rustflags"
+echo "$stub_gestures tap_positions=$tap_positions image_data=$has_image_data route_sheets=$has_route_sheets native_slots=$has_native_slots $rustflags"
 "#
     );
     let select = |profile, root, gestures, assets, backdrop| {
@@ -1148,6 +1155,19 @@ echo "$stub_gestures tap_positions=$tap_positions image_data=$has_image_data rou
             fixed,
             "{assets}"
         );
+    }
+    // The check of the APK asks only the plan whether the host places children in native views.
+    for (assets, profile, children) in [
+        ("view-signed", "release", false),
+        ("view-collection", "release", false),
+        ("view-kit", "host-dev", false),
+        ("children-signed", "release", true),
+    ] {
+        let out = select(profile, "text_root=0", "gestures=0", assets, plain);
+        assert!(out.status.success(), "{out:?}");
+        let flags = String::from_utf8(out.stdout).unwrap();
+        assert!(!flags.contains("--cfg exact_core_product "), "{assets}");
+        assert_eq!(flags.contains("native_slots=1"), children, "{assets}");
     }
     for (assets, shapes, dashes, outlines, loops) in [
         ("chart", true, false, true, true),
@@ -1325,6 +1345,11 @@ echo "$f"
             "SheetStopsStub.kt",
             "has_sheet_stops",
             "dialogs/SheetStops.kt",
+        ),
+        (
+            "NativeSlotsStub.kt",
+            "has_native_slots",
+            "slots/NativeSlots.kt",
         ),
         (
             "PageKeyframesStub.kt",

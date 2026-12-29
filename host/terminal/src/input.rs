@@ -38,11 +38,8 @@ impl<
             Key::Char(_)
                 | Key::Named("Backspace" | "Delete" | "ArrowLeft" | "ArrowRight" | "Home" | "End")
         );
-        let active_modal = self
-            .companion
-            .open_modals
-            .last()
-            .and_then(|id| self.find_by_id(id));
+        let top = self.companion.open_modals.last();
+        let active_modal = top.and_then(|id| self.companion.dialog(id));
         if !(editing_focused && is_field_edit_key)
             && self
                 .engine
@@ -89,14 +86,10 @@ impl<
             }
         }
 
-        // Escape closes the topmost open modal (firing `cancel`), or navigates Back.
+        // Escape asks the topmost open modal to close (firing `cancel`), or navigates Back.
         if key == Key::Named("Escape") {
-            if let Some(top_modal) = self.companion.open_modals.last().cloned() {
-                let dlg = self.find_by_id(&top_modal);
-                if dlg.is_some_and(|d| self.is_armed(d)) {
-                    self.dismiss(&top_modal, dlg, true)?;
-                    self.settle()?;
-                }
+            if self.has_layer() {
+                self.request_close(false)?;
                 return Ok(if self.closed {
                     After::Quit
                 } else {
@@ -410,7 +403,8 @@ impl<
                         self.press_node(node)?;
                     }
                 }
-                Hit::OutsideLayer | Hit::None => {}
+                Hit::OutsideLayer => self.request_close(true)?,
+                Hit::None => {}
             },
             MouseKind::WheelUp | MouseKind::WheelDown => {
                 if let Some((node, _, max_off)) = scroller_at(painted, ev.col, row) {

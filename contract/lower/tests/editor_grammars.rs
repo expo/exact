@@ -1,6 +1,6 @@
 //! The grammars in `editors/` are what the compiler tables generate (LLP 1209.009 D3).
 //!
-//! `EXACT_BLESS=1 cargo test -p contract-lower --test editor_grammars` writes them.
+//! `EXACT_BLESS=1 cargo test -p contract-lower --test all editor_grammars::` writes them.
 
 use contract_lower::editor_grammar as grammar;
 use std::path::Path;
@@ -47,7 +47,7 @@ fn committed_grammars_match_the_compiler_tables() {
     assert_eq!(
         stale(read),
         [""; 0],
-        "Run EXACT_BLESS=1 cargo test -p contract-lower --test editor_grammars. If grammar.js \
+        "Run EXACT_BLESS=1 cargo test -p contract-lower --test all editor_grammars::. If grammar.js \
          changes, build its parser too: EXACT_BLESS=1 cargo test -p exact-zed"
     );
 }

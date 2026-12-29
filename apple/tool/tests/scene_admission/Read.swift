@@ -35,6 +35,7 @@ final class SceneAdmissionObserver {
   private var firstHeadDepths: [Int] = []
   private var materialViews: [UInt32: UIView] = [:]
   private var materialChanges = 0
+  private var pairSteps = 0
   private var groupReads = 0
   private var innerHits = [Bool]()
   private var openedAlert = false
@@ -117,6 +118,56 @@ final class SceneAdmissionObserver {
       if controller.sessions.first?.seeded("scheme-window") == true {
         window.overrideUserInterfaceStyle = .dark
         if #available(iOS 17, *) { window.updateTraitsIfNeeded() }
+      }
+    #endif
+    #if BUTTON
+      if #available(iOS 26, *), CommandLine.arguments.contains("--glass-pair"),
+        let session = controller.sessions.first, let prev = control("Previous", in: session),
+        let next = control("Next", in: session), let more = control("More", in: session)
+      {
+        func glass(_ view: UIView) -> UIVisualEffectView? {
+          view.subviews.compactMap { $0 as? UIVisualEffectView }.first {
+            $0.effect is UIGlassEffect
+          }
+        }
+        func frame(_ view: UIView) -> CGRect { view.convert(view.bounds, to: window) }
+        let mode = pairSteps / 3 % 4
+        let vertical = mode % 2 == 1
+        func gap(_ a: UIView, _ b: UIView) -> CGFloat {
+          vertical ? frame(b).minY - frame(a).maxY : frame(b).minX - frame(a).maxX
+        }
+        let spacing: CGFloat = mode < 2 ? 8 : 12
+        guard prev.isEnabled == (pairSteps % 3 == 1),
+          abs(gap(prev, next) - spacing) < 1, abs(gap(next, more) - spacing) < 1
+        else { return true }
+        let buttons = [next, prev, more]
+        if let pair = session.views.values.compactMap(glass).first(where: {
+          prev.isDescendant(of: $0.contentView) && next.isDescendant(of: $0.contentView)
+        }), !more.isDescendant(of: pair),
+          buttons.map({ ($0 as? SceneButton)?.faceSignature?.face?.style }) == [1, 1, 9],
+          buttons.allSatisfy({
+            $0.isAccessibilityElement && $0.accessibilityTraits.contains(.button)
+          }),
+          prev.accessibilityTraits.contains(.notEnabled) == !prev.isEnabled,
+          pairSteps < 12
+        {
+          let button = buttons[pairSteps % 3]
+          let rect = frame(button)
+          if let hit = window.hitTest(CGPoint(x: rect.midX, y: rect.midY), with: nil) as? UIControl,
+            hit === button
+          {
+            hit.isHighlighted = true
+            hit.sendActions(for: .touchDown)
+            precondition(buttons.filter { $0.isHighlighted } == [button])
+            hit.isHighlighted = false
+            pairSteps += 1
+            hit.sendActions(for: .touchUpInside)
+            return true
+          }
+        }
+        observer.write(name, controller)
+        observer.link?.invalidate()
+        return true
       }
     #endif
     if #available(iOS 26, *), CommandLine.arguments.contains("--glass-group"),
@@ -426,7 +477,9 @@ final class SceneAdmissionObserver {
     var row: [String: Any] = [
       "admission": session.admissionObservation(window), "rotationError": rotationError as Any,
     ]
-    if CommandLine.arguments.contains("--glass-group") {
+    if CommandLine.arguments.contains("--glass-pair") {
+      row["pairSteps"] = pairSteps
+    } else if CommandLine.arguments.contains("--glass-group") {
       row["groupChanges"] = groupReads - 1
     } else if !materialViews.isEmpty {
       row["materialChanges"] = materialChanges

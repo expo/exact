@@ -7,7 +7,7 @@ component App:
       button "Turn" press=turn testId="turn"
       column direction="ltr":
         button width=300 height=64 buttonStyle="bordered" press=turn text-align="start" flex-direction=(stacked ? "column" : "row") testId="ltr-start":
-          image "symbol:star"
+          image "symbol:star" -exact-symbol-scale=(stacked ? "large" : "small")
           text "Archive"
         button width=300 height=64 buttonStyle="bordered" press=turn text-align="center" flex-direction=(stacked ? "column" : "row") testId="ltr-center":
           image "symbol:star"

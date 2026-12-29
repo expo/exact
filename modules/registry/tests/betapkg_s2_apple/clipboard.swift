@@ -54,6 +54,21 @@ struct Probe {
       context: gesture, args: .init(html: "<b>note</b>", localOnly: true))
     checks.that(writer.localOnly == true, "writeHtml omitted localOnly")
 
+    try await writer.writeText(
+      context: gesture, args: .init(text: "314159", sensitive: true, localOnly: false))
+    checks.that(writer.localOnly == true, "a sensitive code could leave the device")
+    _ = try await writer.writeHtml(
+      context: gesture, args: .init(html: "<b>note</b>", sensitive: false))
+    checks.that(writer.localOnly == false, "an ordinary copy stayed local")
+    _ = try await writer.writeHtml(
+      context: gesture,
+      args: .init(html: "<b>note</b><script>x</script>", text: "Note", sensitive: true))
+    checks.that(
+      writer.localOnly == true
+        && writer.item?[UTType.utf8PlainText.identifier] as? String == "Note"
+        && writer.item?[UTType.html.identifier] as? String == #"<meta charset="utf-8"><b>note</b>"#,
+      "a sensitive copy needs local, sanitized HTML and plain text")
+
     let address = "https://example.org/käse?q=日本"
     try await writer.writeUrl(context: gesture, args: .init(url: address, title: "Käse"))
     let link = writer.item?[UTType.url.identifier]

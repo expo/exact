@@ -63,6 +63,11 @@ pub const EXGL_SWIFT: &str = include_str!(concat!(env!("OUT_DIR"), "/ExglWire.sw
 pub const SHADOW_SWIFT: &str = include_str!(concat!(env!("OUT_DIR"), "/ShadowWire.swift"));
 
 #[cfg(feature = "native_headers")]
+pub const VIEW_LIST_MOTION_SWIFT: &str =
+    include_str!(concat!(env!("OUT_DIR"), "/ViewListMotionWire.swift"));
+#[cfg(feature = "native_headers")]
+pub const LIST_MOTION_SWIFT: &str = include_str!(concat!(env!("OUT_DIR"), "/ListMotionWire.swift"));
+#[cfg(feature = "native_headers")]
 pub const VIEW_MOTION_SWIFT: &str = include_str!(concat!(env!("OUT_DIR"), "/ViewMotionWire.swift"));
 #[cfg(feature = "native_headers")]
 pub const MOTION_SWIFT: &str = include_str!(concat!(env!("OUT_DIR"), "/MotionWire.swift"));

@@ -406,7 +406,8 @@ extension SessionView {
       state.settle(scroll)
       if !placed.answer.cancelled {
         let end = max(-scroll.listLeading, scroll.listSize - scroll.listPort + scroll.listTrailing)
-        let y = placed.end ? end : min(end, max(-scroll.listLeading, requested))
+        let last = listAcross(scroll) && scrollsLeft(self, id) ? -scroll.listLeading : end
+        let y = placed.end ? last : min(end, max(-scroll.listLeading, requested))
         if y != scroll.listOffset {
           var next = scroll.contentOffset
           if listAcross(scroll) { next.x = y } else { next.y = y }
@@ -450,6 +451,7 @@ private func carryReveal(_: some UIScrollView, _: CGPoint) -> Bool { false }
 private func finishListSnap<T>(_: T, _: UIScrollView, _: CGFloat) {}
 
 @MainActor private func listAcross(_ scroll: some UIView) -> Bool { false }
+@MainActor private func scrollsLeft<T>(_: T, _: UInt32) -> Bool { false }
 
 @MainActor extension UIScrollView {
   fileprivate var listOffset: CGFloat {

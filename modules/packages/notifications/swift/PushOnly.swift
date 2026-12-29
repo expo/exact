@@ -8,7 +8,7 @@ extension UNNotificationResponse {
 
 /// The provider of an app that does not call `scheduleLocal`.
 final class ExactNotificationsModule: ExactModule {
-  var cancelPush: (() -> Void)?
+  var pushReply: ((Result<(Data, String), Error>?) -> Void)?
 
   /// An earlier version of the app can have left a reminder with a time. The identifier is that of
   /// `exactAppReminder` in `ExactNotifications.swift`, which this app does not link.
@@ -19,6 +19,6 @@ final class ExactNotificationsModule: ExactModule {
   }
 
   override func destroy() {
-    cancelPush?()
+    pushReply?(nil)
   }
 }

@@ -1,0 +1,28 @@
+component Calendar:
+  state details = false
+  state entered = false
+  action openDay:
+    details = !details
+  action readHover(inside: bool):
+    entered = inside
+  view:
+    scroll width="100%" height=320:
+      column padding=80 height=720 flex-shrink=0:
+        row:
+          button "12" width=48 height=48 title="Tuesday, 12 May · 18 minutes" press=openDay testId="active" aria-description="Opens details" -exact-input-labels=["May 12"]
+          text "13" width=48 height=48 title="Wednesday, 13 May · No activity" testId="empty"
+          box width=48 height=48 title=(details ? "" : "Thursday") testId="next":
+            text "14" testId="fourteen"
+          box width=48 height=48 title=(details ? "Friday" : "") testId="plain":
+            text "15" testId="fifteen"
+        row:
+          column width=96 height=48 title="Week" testId="week":
+            row width=48 height=48 title="Saturday" testId="row":
+              text "16"
+          text "17" width=48 height=48 title="Sunday" testId="round" border-radius=24 overflow="hidden"
+          text "18" width=48 height=48 title="Monday" testId="hover" border-radius=24 overflow="hidden" hover=readHover
+          box width=48 height=48 pointer-events="none" title="Ignored":
+            button "19" width=48 height=48 pointer-events="auto" press=openDay testId="child"
+          text "20" width=48 height=48 title="Disabled" testId="disabled" disabled=true
+        if details:
+          text "Details" testId="details"

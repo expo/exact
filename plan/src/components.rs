@@ -109,6 +109,17 @@ impl Plan {
         move |node| self.declaration_parent(node, |id| by_arm.get(id.0 as usize).copied().flatten())
     }
 
+    /// The private slot that gives the tasks of a screen a mount of their own.
+    pub const VISIT_TIMER_SLOT: &str = "#timer";
+
+    /// Whether a definition only runs the tasks of the screen that uses it.
+    pub fn visit_timers(&self, def: ComponentDefsId) -> bool {
+        self.def_frame(def).is_some_and(|frame| {
+            let mut slots = frame.slots.iter();
+            slots.any(|id| self.str(self.slot(id).name) == Self::VISIT_TIMER_SLOT)
+        })
+    }
+
     /// Resolve a single declaration without allocating a batch index.
     pub fn layout_parent(&self, node: &NodesRow) -> Option<NodesId> {
         self.declaration_parent(node, |id| {
@@ -336,6 +347,16 @@ impl Plan {
                     .iter()
                     .any(|f| self.str(self.field(f).name) == field)
         })
+    }
+
+    /// The second argument of hover selects either the element box or the pointer.
+    pub fn hover_pointer(&self, handler: &super::HandlersRow) -> bool {
+        handler.event == super::EventKind::Hover
+            && self.takes_record(core::iter::once(handler), 1, |action| {
+                self.action(action).params.iter().last().is_some_and(|id| {
+                    self.str(self.type_(self.param(id).ty).name) == "PointerEvent"
+                })
+            })
     }
 
     /// Follow action props through component uses, counting the event's scalar arguments.

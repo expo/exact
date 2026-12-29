@@ -115,7 +115,11 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         if list.len() != 0 {
             list.port?;
         }
-        let (offset, _) = self.window_position(id)?;
+        // Compare layout boxes in physical coordinates. The window keeps its quiet
+        // interval in the direction of increasing keys.
+        let (offset, maximum) = self.window_position(id)?;
+        let leftward = self.strip_leftward(id);
+        let offset = if leftward { maximum - offset } else { offset };
         let offset = crate::vocab::float::floor(offset / UNIT + 0.5) * UNIT;
         let mut clip = self.list_clip(id, document, travel)?;
         // The window counts along `y`, so a horizontal list has its sides turned.
@@ -167,7 +171,11 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         Some(Shown {
             keys: keys.into(),
             // A list that rests on an edge has it on one side, so the next offset can differ.
-            quiet: (lo < hi && (lo..=hi).contains(&offset)).then_some((lo, hi)),
+            quiet: (lo < hi && (lo..=hi).contains(&offset)).then_some(if leftward {
+                (maximum - hi, maximum - lo)
+            } else {
+                (lo, hi)
+            }),
         })
     }
 }

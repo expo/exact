@@ -199,6 +199,7 @@ extension AppleKeyframeTracks {
       && a.direction == b.direction
       && a.fillMode == b.fillMode
       && a.easing == b.easing
+      && a.transformStops == b.transformStops
       && a.stops == b.stops
   }
 
@@ -419,6 +420,66 @@ extension AppleKeyframeTracks {
     guard !times.isEmpty else { return nil }
     if needsEnd { emit(1, spec.easing, resting) }
     return ResolvedTrack(times: times, values: values, timings: timings)
+  }
+
+  // The engine has already eased continuous legs. For steps it sent the levels.
+  // Use the same clock as the other properties to place each jump and its reverse.
+  private func listClock(_ spec: MotionAnimSpec) -> MotionAnimSpec? {
+    guard !spec.transforms.isEmpty else { return nil }
+    var legs: [(Float, Float, MotionEasingSpec)] = []
+    var start: Float = 0
+    var curve = spec.easing
+    func finish(_ end: Float) {
+      if case .steps = curve, end > start { legs.append((start, end, curve)) }
+    }
+    for (i, stop) in spec.stops.enumerated() where spec.transformStops & (1 << i) != 0 {
+      finish(stop.offset)
+      start = stop.offset
+      curve = stop.easing ?? spec.easing
+    }
+    finish(1)
+    guard !legs.isEmpty else { return nil }
+    var clock = spec
+    let discrete = spec.discrete
+    clock.stops = spec.transforms.compactMap { sample in
+      let t = sample[0]
+      let leg = legs.first { $0.0 <= t && t < $0.1 }
+      if let leg, t > leg.0 { return nil }
+      return MotionStopSpec(
+        offset: t, easing: discrete ? nil : (leg?.2 ?? .linear), opacity: nil, translate: nil,
+        scale: nil, rotate: nil, background: nil)
+    }
+    return clock
+  }
+
+  func listValue(_ spec: MotionAnimSpec, _ p: Double, before: Bool) -> MotionList {
+    let time = listClock(spec).flatMap {
+      sampleTrack(
+        spec: $0, progress: p, before: before, resting: 0,
+        extract: { Double($0.offset) }, lerp: { $0 + ($1 - $0) * $2 })
+    }
+    return MotionList(samples: spec.transforms, progress: time ?? p)
+  }
+
+  func listTrack(_ spec: MotionAnimSpec, _ apply: (MotionList) -> CATransform3D) -> ResolvedTrack<
+    NSValue
+  >? {
+    guard !spec.transforms.isEmpty else { return nil }
+    let reverse = spec.direction == 1 || spec.direction == 3
+    if let clock = listClock(spec),
+      let track = buildTrack(
+        spec: clock, reverse: reverse, resting: 0, extract: { Double($0.offset) })
+    {
+      let values = track.values.map {
+        NSValue(caTransform3D: apply(MotionList(samples: spec.transforms, progress: $0)))
+      }
+      return ResolvedTrack(times: track.times, values: values, timings: track.timings)
+    }
+    let samples = reverse ? Array(spec.transforms.reversed()) : spec.transforms
+    return ResolvedTrack(
+      times: samples.map { NSNumber(value: reverse ? 1 - $0[0] : $0[0]) },
+      values: samples.map { NSValue(caTransform3D: apply(MotionList(sample: $0))) },
+      timings: Array(repeating: linearTiming, count: samples.count - 1))
   }
 
   func makeAppleKeyframe(

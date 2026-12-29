@@ -87,6 +87,8 @@ pub struct DevServer {
     session: exact_static_web::DevSession,
     state: Arc<Publication>,
     warnings: Vec<String>,
+    /// The last `app.rs` compile error kept off screen while a working build stayed up.
+    last_app_code_error: Option<String>,
     /// The last build, if it matched the shown one. The next build links its assets from here.
     unshown: Option<PathBuf>,
     worker: Option<(Wake, JoinHandle<()>)>,
@@ -148,6 +150,7 @@ impl DevServer {
             session: exact_static_web::DevSession::with_surfaces(crate::web_surfaces::compile),
             state,
             warnings: Vec::new(),
+            last_app_code_error: None,
             unshown: None,
             worker: Some((wake, worker)),
         })
@@ -188,12 +191,34 @@ impl DevServer {
             fragment: None,
         });
         let passed = envelope.verdict == Verdict::Pass;
+        let app_code_error = !passed
+            && !envelope.findings.is_empty()
+            && envelope.findings.iter().all(|f| f.id == "web.app-code");
         let mut warnings: Vec<_> = envelope.findings.iter().map(exact_diag::render).collect();
         let compiler = envelope.result["layout_warnings"].as_array();
         let compiler = compiler.into_iter().flatten().filter_map(|w| w.as_str());
         warnings.extend(compiler.map(|warning| format!("warning: {warning}")));
         let mut summary = envelope.text;
         let active = Arc::clone(&self.state.active.lock().unwrap());
+        // An error in `app.rs` leaves the running web app untouched (LLP 1279 D2).
+        if app_code_error && !active.retained.is_empty() && active.error_html.is_none() {
+            let _ = fs::remove_dir_all(&out);
+            if !warnings.is_empty() {
+                summary = warnings.join("\n\n");
+                warnings.clear();
+            }
+            let repeated = !force && self.last_app_code_error.as_deref() == Some(summary.as_str());
+            self.last_app_code_error = Some(summary.clone());
+            return BuildOutcome {
+                source_paths,
+                passed: false,
+                revision: active.revision.clone(),
+                summary,
+                warnings,
+                repeated,
+            };
+        }
+        self.last_app_code_error = None;
         let mut next = ActiveState {
             revision: revision.clone(),
             retained: active.retained.clone(),

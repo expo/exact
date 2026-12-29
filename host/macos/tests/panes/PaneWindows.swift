@@ -18,6 +18,7 @@ extension ExactMacAppDelegate {
     expect(find()?.sessionView?.testIds.isEmpty == false, "no second window")
     let second = PaneChecks(window: find()!, host: find()!.sessionView!)
     view.front(second)
+    expect(host.commandWindow?.sessionView === second.host, "commands still reach the first window")
     second.press("open")
     second.shows(library: true, "the second window opens")
 

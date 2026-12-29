@@ -55,6 +55,8 @@ pub(super) struct ComputeState {
 }
 pub(super) struct TextureData {
     pub layer_backed: bool,
+    /// Whether the CPU has written its pixels before it was made.
+    pub written: bool,
     pub sparse: Option<Box<ffi::SparseAtlas>>,
     pub raw: Obj<dyn MTLTexture>,
     pub desc: TextureDesc,
@@ -357,6 +359,10 @@ impl MetalDevice {
                     .map_err(|reason| fail(reason.into()))?;
                     Object::Texture(TextureData {
                         layer_backed: self.layer_memory.contains_key(&id),
+                        written: self
+                            .layer_memory
+                            .get(&id)
+                            .is_some_and(ffi::LayerMemory::is_written),
                         sparse: None,
                         raw,
                         desc: d.clone(),

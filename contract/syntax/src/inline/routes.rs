@@ -298,7 +298,7 @@ fn reads_route_hold(node: &Node) -> bool {
     matches!(first, Expr::Ident(name, _) if name == ROUTE_HOLD_SLOT)
 }
 
-fn has_outlet(nodes: &[Node]) -> bool {
+pub(crate) fn has_outlet(nodes: &[Node]) -> bool {
     nodes.iter().any(|n| match n {
         Node::Element { tag, children, .. } => tag == "outlet" || has_outlet(children),
         node => node.child_lists().into_iter().any(has_outlet),
@@ -383,7 +383,7 @@ fn build_outlet(file: &File, routes: &RoutesDecl, span: Span) -> Vec<Node> {
 
 /// Find the page below the first declared modal group, including pushes inside it.
 /// Appending true makes the end of a stack without a sheet the slice boundary.
-fn split_page_is(routes: &RoutesDecl, name: &str, span: Span) -> Expr {
+fn split_page_is(file: &File, routes: &RoutesDecl, row: &RouteDecl, span: Span) -> Expr {
     let sheets: Vec<_> = routes
         .rows
         .iter()
@@ -396,7 +396,7 @@ fn split_page_is(routes: &RoutesDecl, name: &str, span: Span) -> Expr {
         .map(|row| Expr::Str(row.name.clone(), span))
         .collect();
     if sheets.is_empty() {
-        return top_is(routes, name, span);
+        return top_is(routes, &row.name, span);
     }
     let call = |op: &str, args| Expr::Call(op.into(), args, span);
     let stack = || call("stack", vec![Expr::Ident(routes.slot.clone(), span)]);
@@ -419,21 +419,26 @@ fn split_page_is(routes: &RoutesDecl, name: &str, span: Span) -> Expr {
     );
     let first = call("indexOf", vec![end, Expr::Bool(true, span)]);
     let pages = call("slice", vec![stack(), Expr::Number(0., span), first]);
+    let mut visible = Expr::Binary(
+        BinOp::Eq,
+        Box::new(page()),
+        Box::new(Expr::Str(row.name.clone(), span)),
+        span,
+    );
+    if let Some(drawn) = not_refused(file, routes, row, "@page") {
+        visible = Expr::Binary(BinOp::And, Box::new(visible), Box::new(drawn), span);
+    }
     Expr::Match {
         subject: Box::new(call("at", vec![pages, Expr::Number(-1., span)])),
         var: "@page".into(),
-        some: Box::new(Expr::Binary(
-            BinOp::Eq,
-            Box::new(page()),
-            Box::new(Expr::Str(name.into(), span)),
-            span,
-        )),
+        some: Box::new(visible),
         none: Box::new(Expr::Bool(false, span)),
         span,
     }
 }
 
 fn build_split_empty_nodes(
+    file: &File,
     routes: &RoutesDecl,
     tabbed: bool,
     settled_guards: bool,
@@ -454,7 +459,7 @@ fn build_split_empty_nodes(
         }) else {
             continue;
         };
-        let top_is_row = split_page_is(routes, &row.name, span);
+        let top_is_row = split_page_is(file, routes, row, span);
         let cond = if tabbed {
             Expr::Binary(
                 BinOp::And,
@@ -629,7 +634,7 @@ fn build_outlet_inner(file: &File, routes: &RoutesDecl, span: Span) -> Vec<Node>
     };
     let (arms, index) = build_route_arms(file, routes, settled_guards, &stack);
     let key = stack_key_expr(file, routes, span);
-    let empty_nodes = build_split_empty_nodes(routes, tabbed, settled_guards, span);
+    let empty_nodes = build_split_empty_nodes(file, routes, tabbed, settled_guards, span);
     let mut result = if tabbed {
         let panel_id = Expr::Template(
             vec![

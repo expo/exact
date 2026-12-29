@@ -1200,10 +1200,14 @@ fn redirect_status_selects_the_method_and_body_for_the_next_grant_check() {
             let carrier = ExactHttpCarrier::new(session, transport.clone());
             let body = if method == "HEAD" { vec![] } else { vec![1; 7] };
             carrier
-                .fetch_simple(
+                .fetch(
                     "app",
                     "https://api.example.com/start",
                     method,
+                    vec![
+                        ("content-Type".into(), "text/plain".into()),
+                        ("X-Note".into(), "kept".into()),
+                    ],
                     body.clone(),
                     4096,
                 )
@@ -1214,12 +1218,43 @@ fn redirect_status_selects_the_method_and_body_for_the_next_grant_check() {
                 (303, _) | (301 | 302, "POST") => ("GET", vec![]),
                 _ => (method, body),
             };
+            let names: Vec<_> = calls[1].headers.iter().map(|(name, _)| &name[..]).collect();
+            if expected.0 == method {
+                assert_eq!(names, ["content-Type", "X-Note"], "{status} {method}");
+            } else {
+                assert_eq!(names, ["X-Note"], "{status} {method}");
+            }
             assert_eq!(
                 (calls[1].method.as_str(), &calls[1].body),
                 (expected.0, &expected.1),
                 "{status} {method}"
             );
         }
+    }
+}
+
+#[test]
+fn a_header_of_the_transport_is_refused_before_a_request() {
+    for (name, value) in [("Proxy-Connection", "keep-alive"), ("X-Note", "a\r\nX: b")] {
+        let transport = Arc::new(MockTransport {
+            dns: BTreeMap::new(),
+            seen_requests: Mutex::default(),
+            hops_sent: AtomicUsize::default(),
+            responder: Box::new(|_| unreachable!("it was sent")),
+        });
+        let carrier = ExactHttpCarrier::new(CapSecSession::new(build_resolved_policy()), transport);
+        let refused = carrier.fetch(
+            "sdk-a@1.0.0",
+            "https://api.example.com/",
+            "GET",
+            vec![(name.into(), value.into())],
+            vec![],
+            4096,
+        );
+        assert!(
+            matches!(refused, Err(CarrierError::InvalidInput(_))),
+            "{name}"
+        );
     }
 }
 

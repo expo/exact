@@ -3,6 +3,7 @@
 //! disabled state and test identifier from the row. In a grouped list
 //! the scroll owns the separator and the content owns the row insets.
 
+use crate::list_actions::SwipeButton;
 use crate::metrics::grouped as metric;
 use crate::{tags, LowerError};
 use contract_syntax::{Attr, BinOp, Expr, Node, Span, StyleDecl, TemplatePart, VisitSpans};
@@ -71,6 +72,8 @@ pub(super) fn actions(
     tag: &str,
     attrs: &mut Cow<'_, [Attr]>,
     children: &[Node],
+    cell: Option<(&crate::Lowerer<'_>, &mut usize)>,
+    menu: &[SwipeButton],
 ) -> Result<Option<Vec<Node>>, LowerError> {
     let Some(at) = attrs
         .iter()
@@ -116,9 +119,7 @@ pub(super) fn actions(
             order.extend(ids.into_iter().rev());
         }
     }
-    if order.len() != children.len() {
-        return Err(invalid());
-    }
+
     let mut by_id = std::collections::BTreeMap::new();
     for child in children {
         let Node::Element { tag, attrs, .. } = child else {
@@ -130,13 +131,202 @@ pub(super) fn actions(
         if id != content && (tag != "button" || last(attrs, "press").is_none()) {
             return Err(invalid());
         }
-        by_id.insert(id, child);
+        if by_id.insert(id, child.clone()).is_some() {
+            return Err(invalid());
+        }
     }
-    let result = order
+    if let Some((lower, class_len)) = cell {
+        let Some(Node::Element { attrs: inner, .. }) = by_id.get_mut(&content) else {
+            return Err(invalid());
+        };
+        cell_padding(lower, attrs.to_mut(), class_len, inner)?;
+    }
+    if !menu.is_empty() {
+        for id in &order {
+            if id != &content && !by_id.contains_key(id) {
+                by_id.insert(id.clone(), menu_action(menu, id, at)?);
+            }
+        }
+    }
+    if by_id.len() != order.len() {
+        return Err(invalid());
+    }
+    order
         .iter()
-        .map(|id| by_id.remove(id).cloned().ok_or_else(invalid))
-        .collect::<Result<_, _>>()?;
-    Ok(Some(result))
+        .map(|id| by_id.remove(id).ok_or_else(invalid))
+        .collect::<Result<_, _>>()
+        .map(Some)
+}
+
+// Keep vertical padding on the scroll. Move both physical and logical insets
+// inside the content width, below the content's own declarations.
+fn cell_padding(
+    lower: &crate::Lowerer<'_>,
+    outer: &mut Vec<Attr>,
+    class_len: &mut usize,
+    inner: &mut Vec<Attr>,
+) -> Result<(), LowerError> {
+    if !outer.iter().any(|a| a.name.starts_with("padding")) {
+        return Ok(());
+    }
+    if let Some(error) = crate::lint::inset_conflict(outer) {
+        return Err(error);
+    }
+    let mut moved = Vec::new();
+    let class = *class_len;
+    let mut place = |a: Attr, outer: &mut Vec<Attr>| match a.name.as_str() {
+        "padding-left"
+        | "padding-right"
+        | "padding-inline"
+        | "padding-inline-start"
+        | "padding-inline-end" => moved.push(a),
+        _ => outer.push(a),
+    };
+    for (i, a) in std::mem::take(outer).into_iter().enumerate() {
+        if let Some(sides) = matches!(a.name.as_str(), "padding" | "padding-inline")
+            .then(|| crate::class::longhands(&a, true))
+            .flatten()
+        {
+            for side in sides {
+                place(side, outer);
+            }
+        } else {
+            place(a, outer);
+        }
+        if i + 1 == class {
+            *class_len = outer.len();
+        }
+    }
+    if moved.is_empty() {
+        return Ok(());
+    }
+    let class = lower
+        .class_rows(inner)?
+        .map(|(_, rows)| rows)
+        .unwrap_or_default();
+    let physical = ["padding-left", "padding-right"];
+    let logical = ["padding-inline-start", "padding-inline-end"];
+    let owns = |side: &str| {
+        class
+            .iter()
+            .chain(inner.iter())
+            .any(|a| match a.name.as_str() {
+                "padding" => physical.contains(&side),
+                "padding-inline" => logical.contains(&side),
+                name => name == side,
+            })
+    };
+    for (from, to) in [(physical, logical), (logical, physical)] {
+        if !to.iter().any(|side| owns(side)) {
+            continue;
+        }
+        // Either edge can overlap when the direction changes. A symmetric
+        // inset still supplies the unused edge in either direction.
+        let sides = from.map(|name| last(&moved, name));
+        moved.retain(|a| !from.contains(&a.name.as_str()));
+        if let [Some(a), Some(b)] = sides {
+            if contract_syntax::same::same(&a.value, &b.value) {
+                moved.extend(to.map(|name| Attr {
+                    name: name.into(),
+                    ..a.clone()
+                }));
+            }
+        }
+    }
+    moved.retain(|a| !owns(&a.name));
+    inner.splice(0..0, moved);
+    Ok(())
+}
+
+fn menu_action(menu: &[SwipeButton], id: &str, at: Span) -> Result<Node, LowerError> {
+    let mut matches = menu.iter().filter(|item| {
+        matches!(&item.node, Node::Element { attrs, .. }
+            if crate::menus::literal(attrs, "id") == Some(id))
+    });
+    let invalid = || LowerError {
+        id: "lower-attr-value",
+        message: format!(
+            "SwipeActions needs one button with id `{id}`. Put it beside the content or \
+             directly in this list's contextPopover menu with a ListActionEvent press, \
+             a title and an optional symbol."
+        ),
+        span: at,
+    };
+    let candidate = matches.next().ok_or_else(invalid)?;
+    if matches.next().is_some() {
+        return Err(invalid());
+    }
+    if let Some(error) = &candidate.refusal {
+        return Err(error.clone());
+    }
+    let Node::Element {
+        attrs,
+        positional,
+        children,
+        instance,
+        ..
+    } = &candidate.node
+    else {
+        return Err(invalid());
+    };
+    let mut rows = vec![
+        n("flex-shrink", 0., at),
+        s("align-items", "center", at),
+        s("justify-content", "center", at),
+        s("display", "flex", at),
+        s("min-width", "5rem", at),
+    ];
+    let destructive =
+        last(attrs, "destructive").filter(|a| !matches!(a.value, Expr::Bool(false, _)));
+    let colour =
+        |name: &str, danger: &str, normal: &str| match destructive.as_ref().map(|a| &a.value) {
+            None => s(name, normal, at),
+            Some(Expr::Bool(true, _)) => s(name, danger, at),
+            Some(condition) => {
+                let role = |value: &str| Box::new(Expr::Str(value.into(), at));
+                implied(
+                    name,
+                    Expr::Ternary(Box::new(condition.clone()), role(danger), role(normal), at),
+                    at,
+                )
+            }
+        };
+    rows.push(colour(
+        "background-color",
+        "-exact-system-red",
+        "-exact-secondary-background",
+    ));
+    if destructive.is_some() {
+        rows.push(colour("color", "-exact-swipe-delete-color", "-exact-label"));
+    }
+    for a in attrs {
+        match a.name.as_str() {
+            // A swipe dispatches at the row site. The original press site
+            // takes its keys from the menu snapshot.
+            "press" => rows.push(implied("press", a.value.clone(), at)),
+            "id" | "disabled" | "destructive" | "aria-label" => rows.push(a.clone()),
+            "popovertarget" | "popovertargetaction" | "-exact-menu" | "accesskey" | "aria-keyshortcuts" | "testId" => (),
+            _ => return crate::err(
+                "lower-attr-value",
+                format!("SwipeActions cannot share `{}` on `{id}`. Omit it or put a separate button beside the swipe content.", a.name),
+                a.span,
+            ),
+        }
+    }
+    if !children.iter().all(|child| {
+        matches!(child, Node::Element { tag, children, .. }
+            if matches!(tag.as_str(), "text" | "image") && children.is_empty())
+    }) {
+        return Err(invalid());
+    }
+    Ok(Node::Element {
+        tag: "button".into(),
+        attrs: rows,
+        positional: positional.clone(),
+        children: children.clone(),
+        span: at,
+        instance: *instance,
+    })
 }
 
 /// A card's `swipeTrailing`: a group of one that a full swipe presses. Its own policy word tells

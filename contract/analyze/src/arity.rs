@@ -24,8 +24,7 @@ struct Need {
     /// The event's optional record, the slot past `min` (`handler_accepts`).
     record: Option<&'static str>,
     list_action: bool,
-    /// The event can hand a `TextRange` in place of its record.
-    range: bool,
+    alternate: Option<&'static str>,
 }
 impl Need {
     fn shifted(&self, bound: usize) -> Self {
@@ -166,7 +165,7 @@ pub(super) fn check(file: &File, types: &Types, expanded: &Component) -> Result<
         let record = |n: usize| match need.record {
             Some(record) if n == need.max && need.min < need.max => {
                 matches!(params.last(), Some(Ty::Record(r))
-                    if r == record || need.range && r == contract_types::TEXT_RANGE)
+                    if r == record || need.alternate == Some(r.as_str()))
                     || matches!(params.last(), Some(Ty::Unknown))
             }
             _ => true,
@@ -336,9 +335,12 @@ impl Graph<'_> {
                 max: agreed[agreed.len() - 1],
                 ..need
             };
-            let narrowed = old.list_action && !need.list_action || old.range && !need.range;
+            let narrowed = old.list_action && !need.list_action
+                || old.alternate.is_some() && old.alternate != need.alternate;
             old.list_action &= need.list_action;
-            old.range &= need.range;
+            if old.alternate != need.alternate {
+                old.alternate = None;
+            }
             if !narrowed && need.min <= old.min && need.max >= old.max {
                 return Ok(());
             }
@@ -460,10 +462,7 @@ impl Graph<'_> {
                                 max: *range.end(),
                                 record: contract_types::event_record(event),
                                 list_action: given == 0 && matches!(event, "press" | "delete"),
-                                range: contract_types::event_hands(
-                                    event,
-                                    contract_types::TEXT_RANGE,
-                                ),
+                                alternate: contract_types::alternate_event_record(event),
                                 low: origin.clone(),
                                 high: origin,
                             },

@@ -106,7 +106,9 @@ extension SessionView {
     // symbol's place depends on the size of its item.
     if view.displayedImage?.isSymbolImage == true, let snapshot,
       (snapshot.row(next, .imagesource) as ExactSceneImageSource?)?.kind == 2,
-      view.shows(symbol: currentImageSource(snapshot, next), symbolFont(next, snapshot))
+      view.shows(
+        symbol: currentImageSource(snapshot, next), symbolFont(next, snapshot),
+        symbolScale(snapshot.row(next, .imagestyle) as ExactSceneImageStyle?))
     {
       return view.keepRecycledSymbol()
     }
@@ -219,7 +221,8 @@ extension SessionView {
     let paint = row?.kind == 2 ? symbolPaint(style, tint) : nil
     if row?.kind == 2, let list = listSymbolConfiguration(snapshot, id) {
       view.listSymbol = true
-      view.preferredSymbolConfiguration = paint.map { list.applying($0) } ?? list
+      let configuration: UIImage.SymbolConfiguration? = paint.map { list.applying($0) } ?? list
+      view.preferredSymbolConfiguration = scaledSymbol(configuration, symbolScale(style))
     } else {
       view.listSymbol = false
       view.preferredSymbolConfiguration = paint
@@ -233,10 +236,12 @@ extension SessionView {
     #endif
     let replace = imageReplacement(view, style, source)
     defer { replace?() }
+    prepareImageArrival(view, snapshot, id, source, row?.kind ?? 0)
     view.configure(
       source: source, kind: row?.kind ?? 0, fit: style?.fit ?? 0, tint: tint,
       label: snapshot.name(id), loader: imageLoader, initialSize: initialSize, lazy: lazy,
-      symbolFont: row?.kind == 2 ? symbolFont(id, snapshot) : nil, symbolValue: symbolValue(style)
+      symbolFont: row?.kind == 2 ? symbolFont(id, snapshot) : nil, symbolValue: symbolValue(style),
+      symbolScale: symbolScale(style)
     ) { [weak self, weak view] size in
       guard let self = self, let view = view, self.views[id] === view else { return }
       // Clearing a source can reset intrinsic size. A nonempty source
@@ -335,6 +340,8 @@ extension SessionView {
 ) -> (() -> Void)? { nil }
 
 private func symbolValue<T>(_ style: T?) -> UInt32 { 0 }
+@inline(__always) private func scaledSymbol<T>(_ font: T, _: UInt32) -> T { font }
+@inline(__always) private func symbolScale<T>(_ style: @autoclosure () -> T?) -> UInt32 { 0 }
 private func variableButtonSymbol<T>(_ name: String, _ style: T?) -> UIImage? { nil }
 private func symbolPaint<T>(_ style: T?, _ tint: UIColor?) -> UIImage
   .SymbolConfiguration?
@@ -342,3 +349,7 @@ private func symbolPaint<T>(_ style: T?, _ tint: UIColor?) -> UIImage
 private func symbolForeground<T>(_ style: T?) -> UIColor? { nil }
 
 @MainActor private func tabShowsImage(_: some UIView, _: UInt32) -> Bool { false }
+
+@inline(__always) private func prepareImageArrival<T>(
+  _ view: T, _: Snapshot, _: UInt32, _: String, _: UInt32
+) {}

@@ -2,7 +2,7 @@
 //! Equal values on opposing declarations require the decision, not a value comparison.
 #[path = "style_selection/conditional_attribute_selection.rs"]
 mod conditional_attribute_selection;
-mod support;
+use crate::support;
 use exact_core_engine::{Compiled, CoreEngine};
 use exact_engine_api::{Answered, Engine, Event, Question, Verdict};
 use exact_style::StyleRead;

@@ -22,6 +22,18 @@ pub fn open() -> (exact_gpu_metal::MetalDevice, [ShaderKey; 2]) {
     (device, keys)
 }
 
+#[cfg(target_os = "windows")]
+fn open() -> (exact_gpu_d3d11::D3d11Device, [ShaderKey; 2]) {
+    use exact_gpu_d3d11::{D3d11Device, compile};
+    let bake = |wgsl, layout| exact_gpu_bake::bake_dxbc(wgsl, &[layout], compile).unwrap();
+    let shaders = [bake(PAGE_WGSL, &[vertex_layout()]), bake(COPY_WGSL, &[])];
+    let keys = shaders.each_ref().map(|shader| shader.reflection.key);
+    let mut device = D3d11Device::open(false).unwrap();
+    eprintln!("drawing on {:?}", device.adapter());
+    device.register_shaders(shaders.into()).unwrap();
+    (device, keys)
+}
+
 #[cfg(target_os = "linux")]
 fn open() -> (exact_gpu_vulkan::VulkanDevice, [ShaderKey; 2]) {
     let validator = std::env::var_os("EXACT_SPIRV_VAL").unwrap_or_else(|| "spirv-val".into());
@@ -71,6 +83,8 @@ fn admit(bundle: &[u8]) -> exact_gpu_vulkan::VulkanDevice {
 type Gpu = exact_gpu_metal::MetalDevice;
 #[cfg(any(target_os = "android", target_os = "linux"))]
 type Gpu = exact_gpu_vulkan::VulkanDevice;
+#[cfg(target_os = "windows")]
+type Gpu = exact_gpu_d3d11::D3d11Device;
 
 pub struct Screen {
     device: Gpu,

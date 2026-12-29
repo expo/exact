@@ -20,6 +20,9 @@ component App:
 component Home(visitId: string):
   inject:
     open: action()
+  state holds = 0
+  action hold:
+    holds = holds + 1
   view:
     column navigationKey=visitId navigationBar="none" position="absolute" inset=0 background-color="#ffffff":
       column height=200 flex-shrink=0 overflow-y="auto" testId="list":
@@ -33,6 +36,16 @@ component Home(visitId: string):
         text "Yellow"
       button "Open" press=open testId="open"
       button "Ask" command="show-modal" commandfor="ask" testId="ask-button"
+      button press=hold testId="hold" width=200 height=50 padding=0 border-radius=0 background-color="#ffa500":
+        :active:
+          background-color="#008080"
+        row align-items="center":
+          box width=20 height=20 background-color="#ff00ff"
+          text "Hold"
+      button press=hold testId="shrink" width=200 height=50 padding=0 border-radius=0 background-color="#a52a2a":
+        :active:
+          scale=0.5
+        text "Shrink"
       dialog id="ask" aria-label="Ask" width="20rem" height="20rem":
         row width="100%" height="100%" gap=40 background-color="#00ffff":
           text "Cyan"

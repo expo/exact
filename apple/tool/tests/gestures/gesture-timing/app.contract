@@ -9,6 +9,9 @@ style Plain:
   width=70
 
 component App:
+  state ends = ""
+  action ended(key: string, scale: number, x: number, y: number):
+    ends = `${ends}${key}${round(scale * 100)}`
   state step = 0
   state width = 0
   action measure(cw: number, ch: number, pw: number, ph: number):
@@ -33,3 +36,7 @@ component App:
           box testId="handle" width=200 height=30 transformDragFor="image" transformgeometry=measure transformrelease=place touch-action="none":
             text "Handle" testId="second" animation="fade 1s linear both" animation-timeline="--image" animation-range="0px 64px"
           box testId="grip" width=200 height=30 transformDragFor="image" transformgeometry=measure transformrelease=place touch-action="none":
+      box testId="grid" width=100 height=24 gesture="pinch" pinchrelease=ended("a")
+      box testId="chart" width=100 height=24 gesture="pinch" pinchrelease=ended("b")
+      box testId="mixed" width=100 height=24 gesture="pan(x, scroll=block); pinch" pinchrelease=ended("c")
+      text ends testId="ends"

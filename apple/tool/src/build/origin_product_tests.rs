@@ -40,7 +40,8 @@ fn only_a_persisted_state_selects_the_preference_store() {
 
 #[test]
 fn a_mac_app_with_a_collection_gets_the_parts_its_plan_selects() {
-    let parts: [(fn(&mut CoreArchivePlan), &str); 17] = [
+    let parts: [(fn(&mut CoreArchivePlan), &str); 19] = [
+        (|p| p.uikit.widget_values = true, "exact_widget_values"),
         (|p| p.mac_access_sets = true, "exact_access_sets"),
         (|p| p.mac_table = true, "exact_mac_table"),
         (|p| p.mac_type_select = true, "exact_mac_type_select"),
@@ -56,6 +57,7 @@ fn a_mac_app_with_a_collection_gets_the_parts_its_plan_selects() {
         (|p| p.scroll_clip = true, "exact_scroll_clip"),
         (|p| p.hover_look = true, "exact_hover_look"),
         (|p| p.scroll_zoom = true, "exact_scroll_zoom"),
+        (|p| p.image_fade = true, "exact_image_fade"),
         (|p| p.list_selection = true, "exact_list_selection"),
         (|p| p.bundle_version = true, "exact_bundle_version"),
     ];
@@ -98,11 +100,21 @@ fn local_origin_links_only_the_text_readers_its_plan_uses() -> Result<()> {
     let out = tempfile::tempdir()?;
     let source = out.path().join("app.contract");
     let editor = include_str!("../../tests/origin/outbox.contract");
-    for (app, runs, subtitle) in [
-        (editor.to_string(), false, false),
+    for (app, runs, subtitle, lines) in [
+        (editor.to_string(), false, false, false),
+        (
+            editor.replace(
+                "text n.body",
+                r##"text n.body text-decoration-color="#245c46""##,
+            ),
+            false,
+            false,
+            true,
+        ),
         (
             editor.replace("text n.body", r#"text n.body markup="markdown""#),
             true,
+            false,
             false,
         ),
         (
@@ -114,11 +126,21 @@ fn local_origin_links_only_the_text_readers_its_plan_uses() -> Result<()> {
             ),
             false,
             true,
+            false,
         ),
     ] {
         fs::write(&source, app)?;
         let app = contract::compile_path_collection_mapped(&source).unwrap();
         let archive = crate::selection::OriginArchive::for_envelope(&app.envelope)?;
+        if lines {
+            assert!(origin_product::command(
+                out.path(),
+                (catalogue::target(true), false),
+                ("rust", "shown"),
+                (false, archive, &Default::default()),
+            )
+            .is_err());
+        }
         let (_, args) = origin_product::command(
             out.path(),
             (catalogue::target(true), false),
@@ -129,6 +151,7 @@ fn local_origin_links_only_the_text_readers_its_plan_uses() -> Result<()> {
         for (flag, suffix, enabled) in [
             ("exact_apple_markdown", "-markdown", runs),
             ("exact_button_subtitles", "-subtitles", subtitle),
+            ("exact_text_line_ink", "-line-ink", lines),
         ] {
             assert_eq!(args.iter().any(|arg| arg.contains(flag)), enabled, "{flag}");
             assert_eq!(
@@ -236,6 +259,7 @@ fn origin_archive_matches_the_swift_readers() {
             update_refusals: false,
             wall_clock: false,
             page: false,
+            frame_counts: false,
             root_settings: false,
             system_spacing: false,
             text_language: false,
@@ -243,9 +267,11 @@ fn origin_archive_matches_the_swift_readers() {
             scroll_clip: false,
             hover_look: false,
             scroll_zoom: false,
+            image_fade: false,
             inset_clip: false,
             button_subtitles: false,
             text_size_limit: false,
+            text_line_ink: false,
             conditional_pan: false,
             slider_limits: false,
             keyboard_context: false,

@@ -164,7 +164,7 @@ impl<const SELECT: u32> Sites<SELECT> {
             numbers,
             &entries.pushed,
             &self.plan,
-            self.dialogs,
+            self.has_dialogs(),
             self.native.copied(),
         )?;
         self.publish_tab_bars(core, numbers, projection);
@@ -498,8 +498,10 @@ impl Staged {
         removals: &[exact_scene::Removal],
     ) {
         #[cfg(exact_native)]
-        for (node, entry) in self.dialog_updates {
-            last.dialogs.apply(node, entry);
+        if exact_core_plan::DIALOG_ROWS {
+            for (node, entry) in self.dialog_updates {
+                last.dialogs.apply(node, entry);
+            }
         }
         for (at, item) in self.items {
             last.tables.items[at].node = item.node;

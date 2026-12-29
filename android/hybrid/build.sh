@@ -183,8 +183,8 @@ if [ -n "$play_input" ] && [ -e "$play_input" ]; then
     echo "Remove $play_input before you export Play inputs to it" >&2
     exit 2
 fi
-if [ -n "$play_input" ] && [ "$profile:$use_core:$allow_cleartext:$origin_set" != "release:1:0:0" ]; then
-    echo "Play needs a core release without cleartext traffic or a local origin" >&2
+if [ -n "$play_input" ] && [ "$profile:$use_core:$allow_cleartext:$origin_set:$development" != "release:1:0:0:0" ]; then
+    echo "Play needs a core release without cleartext traffic, a local origin or development features" >&2
     exit 2
 fi
 
@@ -315,6 +315,20 @@ host_tool exact-android-tool \
 # A `collection` compiles to a second asset, which names its records beside the plan.
 if [ -f "$stage/assets/app.collection" ]; then has_collection=1; else has_collection=0; fi
 
+has_app_code=0
+app_code_ts=0
+app_code_http=0
+app_code_dev=0
+if [ -f "$app_dir/app.rs" ]; then
+    app_code_pack=0
+    if [ "$installed" = 1 ] || [ -n "$export_kit" ]; then app_code_pack=1; fi
+    host_tool exact-android-tool app-code-info \
+        "$app_dir" "$stage/assets/app.plan" "$has_collection" "$app_code_pack" > "$stage/app-code.meta"
+    has_app_code=$(awk -F= '$1=="has_app_code"{print $2}' "$stage/app-code.meta")
+    app_code_ts=$(awk -F= '$1=="needs_ts"{print $2}' "$stage/app-code.meta")
+    app_code_http=$(awk -F= '$1=="sends_http"{print $2}' "$stage/app-code.meta")
+fi
+
 nv_stage=$(mktemp -d "${TMPDIR:-/tmp}/.exact-nv-stage.XXXXXX")
 nv_stage=$(CDPATH= cd -P -- "$nv_stage" && pwd)
 . "$root/android/hybrid/icons.sh"
@@ -323,6 +337,7 @@ set -- "$stage/assets/app.plan" "$app_dir" "$nv_stage/src"
 # With all plain HTTP permitted, the bytecode has nothing to add.
 if [ "$allow_cleartext" = 0 ] && [ -s "$stage/assets/app.ibc" ]; then set -- "$@" "$stage/assets/app.ibc"; fi
 if [ "$offline" = 1 ]; then set -- "$@" --offline; fi
+if [ "$has_app_code" = 1 ] && [ "$allow_cleartext" = 1 ]; then set -- "$@" --allow-cleartext; fi
 EXACT_AAPT2="$build_tools/aapt2" EXACT_ANDROID_JAR="$android_jar" EXACT_ANDROID_PACKAGE="$pkg" \
     R8_JAR="$r8_jar" KOTLIN_STDLIB="$kotlin_stdlib" host_tool exact-android-tool \
     stage-native-views "$@" > "$stage/providers.meta"
@@ -354,6 +369,11 @@ done
 
 . "$root/android/hybrid/plan-features.sh"
 . "$root/android/hybrid/rust-queries.sh"
+if [ "$has_app_code" = 1 ]; then
+    has_ibc=$app_code_ts
+    # An app to give to someone opens only the library in its APK.
+    if [ "$development$profile$installed$export_kit" = 1host-dev0 ]; then app_code_dev=1; fi
+fi
 app_ibc=$has_ibc app_vectors=$has_vectors
 dev_host=0
 # An edit of a development build compiles no host for a feature that the last build lacked
@@ -366,6 +386,7 @@ if [ "$all_features$profile$installed$has_tier2$drawn$export_kit" = 1host-dev00 
         case $feature in
             # These add a permission, a service or a declaration to the manifest, or another activity.
             has_background_playback | has_frame_tabs | has_media_artwork | has_share | has_tier2 | has_video_picture) ;;
+            has_native_slots) has_native_slots=$has_native_views ;;
             has_*) eval "$feature=1" ;;
         esac
     done
@@ -406,6 +427,9 @@ if [ "$app_ibc" = "1" ]; then
     has_app_secrets=$(provider_flag app_secrets)
 else
     rm -f "$stage/assets/app.ibc"
+fi
+if [ "$app_code_http" = 1 ]; then
+    has_app_http=1
 fi
 app_http=$has_app_http app_upload=$has_app_upload app_download=$has_app_download
 if [ "$dev_host" = 1 ]; then has_app_http=1 has_app_upload=1 has_app_download=1; fi
@@ -554,6 +578,7 @@ for option in \
     "$has_event_facts:--cfg exact_event_facts" \
     "$has_focus_pairs:--cfg exact_focus_pairs" \
     "$has_list_reveals:--cfg exact_list_reveals" \
+    "$has_list_strip:--cfg exact_list_strip" \
     "$has_forget:--cfg exact_forget" \
     "$has_reveal_results:--cfg exact_reveal_results" \
     "$has_scroll_metrics:--cfg exact_scroll_metrics" \
@@ -593,6 +618,7 @@ for option in \
     "$has_dialog_backdrop:--cfg exact_dialog_backdrop" \
     "$has_full_size_sheets:--cfg exact_full_size_sheets" \
     "$has_sheet_stops:--cfg exact_sheet_stops" \
+    "$has_native_slots:--cfg exact_native_slots" \
     "$has_page_keyframes:--cfg exact_page_keyframes" \
     "$has_context:--cfg exact_context_events"
 do
@@ -679,9 +705,13 @@ if [ "$has_native_views" = "1" ]; then
     rustflags="--cfg exact_native_views $rustflags"
 fi
 # Requests of `app.ts` share the queue of the calls to app-owned modules.
-if [ "$has_local_calls$has_app_http" != 00 ]; then
+if [ "$has_local_calls" = 1 ] || { [ "$has_ibc" = 1 ] && [ "$has_app_http" = 1 ]; }; then
     rustflags="--cfg exact_local_calls $rustflags"
     [ "$has_local_calls" = 1 ] || rustflags="--cfg exact_no_module_calls $rustflags"
+fi
+if [ "$has_app_code" = 1 ]; then
+    rustflags="--cfg exact_app_library $rustflags"
+    [ "$app_code_dev" = 0 ] || rustflags="--cfg exact_app_code_dev $rustflags"
 fi
 if [ "$has_app_http" = 1 ]; then
     rustflags="--cfg exact_app_http $rustflags"
@@ -762,10 +792,11 @@ for option in \
     "$((has_motion_results * gestures)):motion-results:Java_exact_android_MotionResultsNative_*;" \
     "$has_page_keyframes:page-keyframes:Java_exact_android_PageKeyframesNative_sample;" \
     "$rust_queries:queries:Java_exact_android_RustSources_*;" \
+    "$has_app_code:app-code:Java_exact_android_AppCodeNative_*;" \
     "$has_ibc:ibc:Java_exact_android_IbexNative_*;" \
     "$has_colour_roles:colours:Java_exact_android_DynamicPaletteNative_*;" \
     "$has_hrefs:hrefs:Java_exact_android_HrefNative_*;" \
-    "$has_native_views:native-views:Java_exact_android_ExactNativeViewHost_nativeCapability; Java_exact_android_NativeMeasurement_report;" \
+    "$has_native_views:native-views:Java_exact_android_ExactNativeViewHost_nativeCapability; Java_exact_android_NativeMeasurement_report; Java_exact_android_SlotNative_*;" \
     "$has_local_calls:calls:Java_exact_android_LocalCalls_*;" \
     "$has_app_http:http:Java_exact_android_AppHttpNative_*;" \
     "$has_app_secrets:secrets:Java_exact_android_KeptSecretsNative_install;" \
@@ -1009,6 +1040,16 @@ for abi in $(printf '%s' "$abis" | tr ',' ' '); do
     delivery_library
     sound_library
     widget_library
+    if [ "$has_app_code" = 1 ]; then
+        echo "[2b/6] Building libexact_app_code.so ($rust_target, profile=$profile)..." >&3
+        app_code_mode=dev
+        [ "$profile" = host-dev ] || app_code_mode=release
+        # Builds for two devices can run at once.
+        app_code_work="${EXACT_APP_CODE_WORK:-$storage/app-code-$pkg}"
+        host_tool exact-android-tool build-app-code \
+            "$app_dir" "$app_code_work" "$rust_target" "$api_level" "$app_code_mode" \
+            "$stage/lib/$abi/libexact_app_code.so"
+    fi
     if [ -f "$nv_stage/src/RustModule.kt" ]; then
         . "$root/android/hybrid/rust-modules.sh"
     fi
@@ -1265,7 +1306,7 @@ else
     if [ -f "$r8_jar" ]; then
         set -- --release --min-api "$api_level" --lib "$android_jar" \
             --pg-conf "$root/android/hybrid/app/proguard-rules.pro" --output "$stage/dex" "$@"
-        for option in "$has_ibc:ibex" "$has_hrefs:hrefs" "$has_delivery:delivery" "$has_widgets:widgets"; do
+        for option in "$has_ibc:ibex" "$has_app_code:app-code" "$app_code_dev:app-code-dev" "$has_hrefs:hrefs" "$has_delivery:delivery" "$has_widgets:widgets"; do
             if [ "${option%%:*}" = 1 ]; then
                 set -- "$@" --pg-conf "$root/android/hybrid/app/proguard-${option#*:}.pro"
             fi

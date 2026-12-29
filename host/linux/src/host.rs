@@ -10,7 +10,7 @@ use crate::answer::{Answer, HttpAnswer, Mail, Mailbox, Typed};
 use crate::font;
 use crate::frame::{Frame, Picture, Rect};
 use crate::keys::{chord_matches, Held, Key, Keys};
-use crate::paint::{dialog, field_value, paint_with, scroll_limit, Control, Effect, Painted, View};
+use crate::paint::{field_value, paint_with, scroll_limit, Control, Effect, Painted, View};
 use crate::remote::{nearest, Direction};
 #[cfg(feature = "hints")]
 pub use exact_core_engine::terminal_menus::Binding;
@@ -276,6 +276,9 @@ pub enum Aimed {
     Reveal,
     /// Move a scroller by signed x and y distances, in finite float bits.
     ScrollBy([u32; 2]),
+    /// Move a list as little as brings its offset between a least and a greatest, in float bits.
+    #[cfg(feature = "list-seek")]
+    ScrollWithin([u64; 2]),
     #[cfg(feature = "commands")]
     Edit(exact_core_engine::EditorCommand),
     /// Open the picker of a control.
@@ -430,6 +433,9 @@ pub struct Host<
     /// The revision applied and not yet presented.
     unshown: Option<u64>,
     awaiting_display: bool,
+    /// The texts of `postMessage` from the turns up to the applied revision.
+    #[cfg(feature = "surfaces")]
+    pub(crate) messages: Vec<exact_core_engine::SurfaceMessage>,
     presented: Option<Painted>,
     focus: Option<u32>,
     scroll: HashMap<u32, f32>,
@@ -458,6 +464,9 @@ pub struct Host<
     /// What actions asked of an `iframe`, with its `id`.
     #[cfg(any(feature = "pages", feature = "reader"))]
     asks: Vec<(String, asks::Ask)>,
+    /// The web addresses that presses asked the GTK window to open.
+    #[cfg(feature = "reader")]
+    pub(crate) links: Vec<String>,
     #[cfg(feature = "pages")]
     entry: pages::Entry,
     editor: Option<Box<Editing>>,
@@ -749,7 +758,7 @@ impl<
         }
     }
 
-    fn settle_from(&mut self, press: bool) -> Result<(), String> {
+    pub(crate) fn settle_from(&mut self, press: bool) -> Result<(), String> {
         self.settle_with(press, true)
     }
 
@@ -758,6 +767,8 @@ impl<
         let mut _resume = None;
         for turn in 0..64 {
             self.drain_input();
+            #[cfg(feature = "picture-cache")]
+            self.observe_picture_account()?;
             // This display never replays old turns. Each can hold a whole field.
             self.engine.forget_turns(self.engine.next_turn_index());
             let mut calls: Vec<exact_engine_api::Call<Capability>> = self.engine.released_calls();
@@ -812,8 +823,6 @@ impl<
                     self.calls.write_text(text);
                 });
             }
-            #[cfg(feature = "app-surfaces")]
-            self.engine.collect_surface_messages();
             let commands = self.engine.drain_terminal_commands();
             for call in &calls {
                 // A completion in the next turn cannot reuse the initiating press.
@@ -870,6 +879,10 @@ impl<
                     item.headers.truncate(item.headers.len() - 2);
                 }
                 let limit = self.engine.request_limit(&item.capability);
+                #[cfg(feature = "picture-cache")]
+                if self.submit_cached_picture(&item, limit) {
+                    continue;
+                }
                 let answer = HttpAnswer::to(item.capability.clone(), limit, &self.mailbox);
                 #[cfg(feature = "loopback")]
                 if let Some(local) = &mut self.loopback {
@@ -893,10 +906,7 @@ impl<
             #[cfg(feature = "web-links")]
             if press && turn == 0 {
                 self.preview_file(&commands);
-                let asked = commands.iter().find(|(name, _)| name == "openURL");
-                if let Some(address) = asked.and_then(|(_, args)| args.first()?.as_str()) {
-                    self.browse(address);
-                }
+                self.open_url(&commands);
             }
             for (name, arguments) in commands {
                 self.command(&name, &arguments);
@@ -1082,12 +1092,6 @@ impl<
         self.calls.call(&call.source, args, answer);
     }
 
-    /// How many pictures of declared sources the resources hold.
-    #[cfg(any(feature = "web-reads", all(target_os = "linux", feature = "reads")))]
-    pub fn pictures_held(&self) -> usize {
-        self.http.pictures().map_or(0, |pictures| pictures.count())
-    }
-
     /// Call `wake` whenever something arrives for the session from another thread: the
     /// loop that shows the session wakes and settles it.
     pub fn wake_with(&self, wake: Box<dyn Fn() + Send>) {
@@ -1180,7 +1184,7 @@ impl<
     ) -> Result<bool, String> {
         self.prevented = false;
         let top = self.companion.open_modals.last();
-        let dialog = top.and_then(|id| dialog(&self.companion, id));
+        let dialog = top.and_then(|id| self.companion.dialog(id));
         let modifiers = [held.shift, held.control, held.alt, held.meta];
         self.engine
             .dispatch_display_key(focus, dialog, name, Some((modifiers, repeat)), locks)?;
@@ -1217,7 +1221,11 @@ impl<
         if self.enabled(node) && !self.inert(node) {
             self.engine.terminal_submit(node)?;
             // Enter sends a form as a press on its button does.
-            let press = cfg!(any(feature = "native-fields", feature = "loopback"));
+            let press = cfg!(any(
+                feature = "native-fields",
+                feature = "loopback",
+                feature = "web-links"
+            ));
             self.settle_from(press)?;
         }
         Ok(())
@@ -1227,8 +1235,11 @@ impl<
         &self,
         normalize: impl Fn(&str) -> Option<K>,
     ) -> Vec<exact_core_engine::DesktopCommand<K>> {
-        self.engine
-            .desktop_commands(&self.snapshot, |node| !self.inert(node), normalize)
+        self.engine.desktop_commands(
+            &self.snapshot,
+            |node| !self.inert(node) && !self.companion.unseen(&self.snapshot, node),
+            normalize,
+        )
     }
 
     pub fn region(
@@ -1366,52 +1377,6 @@ impl<
     /// Transfer ordered focus, reveal and editor requests to the native presenter.
     pub fn take_native_aim(&mut self) -> Vec<(u32, Aimed)> {
         std::mem::take(self.native_aim.get_or_insert_with(Vec::new))
-    }
-
-    /// GTK keeps the live offset and reports only travel the engine observes.
-    pub fn scroll_quiet_interval(&self, node: u32) -> Option<(f64, f64)> {
-        self.engine.scroll_quiet_interval(node)
-    }
-
-    pub fn report_scroll(&mut self, node: u32, position: ScrollPosition) -> Result<(), String> {
-        if self.has_scroller(node) && self.post_scroll(node, position) {
-            self.settle()?;
-        }
-        Ok(())
-    }
-
-    fn has_scroller(&self, node: u32) -> bool {
-        self.presented
-            .as_ref()
-            .is_some_and(|frame| frame.scrollers.iter().any(|s| s.node == node))
-    }
-
-    fn moves_observers(&self, _node: u32) -> bool {
-        #[cfg(feature = "desktop")]
-        return self.engine.scroll_moves_observers(_node);
-        #[cfg(not(feature = "desktop"))]
-        false
-    }
-
-    fn post_scroll(&mut self, node: u32, position: ScrollPosition) -> bool {
-        // A queued offset can already be covered by the latest refill.
-        // A second, shorter step could otherwise retire visible rows.
-        if self
-            .scroll_quiet_interval(node)
-            .is_some_and(|(lo, hi)| (lo..hi).contains(&position.offset))
-        {
-            // The rows stay, and what reads the offset still follows it.
-            let moved = self.engine.move_quiet_window(node, position.offset);
-            if moved || !self.moves_observers(node) {
-                return false;
-            }
-        }
-        self.engine.post(Event::Scroll {
-            node,
-            motion: ScrollMotion::Offset(position.offset),
-            position: Some(position),
-        });
-        true
     }
 
     /// Back: an open dialog is dismissed, else the route goes back one entry, else the

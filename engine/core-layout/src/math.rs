@@ -469,19 +469,6 @@ fn eval_scalar(ops: &[MathOp], idx: u16, env: &MathEnv<'_>) -> Option<f64> {
     }
 }
 
-pub fn eval_font_ops(
-    ops: &[MathOp],
-    root: u16,
-    input_px: f64,
-    bases: FontBases<'_>,
-) -> Option<FontCalculation> {
-    let read = eval_px(ops, root, input_px, bases)?;
-    Some(FontCalculation {
-        points: read.points.max(0.),
-        ..read
-    })
-}
-
 /// Resolve the two axes of a calculated `translate` to px. A percentage is of the box's `size`.
 pub fn eval_offset(
     ops: &[MathOp],
@@ -496,12 +483,14 @@ pub fn eval_offset(
             parent: size[i],
             pane: &|| [None; 2],
         };
-        Some(eval_px(ops, roots[i], 0., bases)?.points)
+        Some(eval_font_ops(ops, roots[i], 0., bases)?.points)
     };
     Some([axis(0)?, axis(1)?])
 }
 
-fn eval_px(
+/// Resolve a length of the text to px, as a font size, a line height or the distance of an
+/// underline. The distance can be negative, so the caller sets the floor.
+pub fn eval_font_ops(
     ops: &[MathOp],
     root: u16,
     input_px: f64,
@@ -667,7 +656,7 @@ pub fn eval_ops<'a>(
             let scaled = f64::from(p) * 100.0;
             let bp = (scaled + if scaled >= 0.0 { 0.5 } else { -0.5 }) as i32;
             Some(if (f64::from(bp) / 100.0) as f32 == p {
-                LengthValue::AuthoredPercent(AuthoredPercentage::from_basis_points(bp))
+                LengthValue::from_basis_points(bp)
             } else {
                 LengthValue::Percent(p / 100.0)
             })

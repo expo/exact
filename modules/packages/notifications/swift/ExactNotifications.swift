@@ -763,7 +763,7 @@ public final class ExactNotificationsSession: ExactNotificationsLocalSlice, @unc
 }
 
 final class ExactNotificationsModule: ExactModule {
-  var cancelPush: (() -> Void)?
+  var pushReply: ((Result<(Data, String), Error>?) -> Void)?
   private var session: ExactNotificationsSession?
   /// Shows reminders in front from the start of the window, also those of an earlier run.
   private var router: ExactNotificationsCenterRouter? = .attach(
@@ -791,7 +791,7 @@ final class ExactNotificationsModule: ExactModule {
   }
 
   override func destroy() {
-    cancelPush?()
+    pushReply?(nil)
     session?.destroy()
     session = nil
     router?.detach(from: UNUserNotificationCenter.current())

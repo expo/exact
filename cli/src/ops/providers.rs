@@ -11,6 +11,18 @@ use std::{
     process::Command,
 };
 
+/// Whether the app chose the uniform renderer, which is in a program of its own
+/// (LLP 1172.023.007 D18 and D19).
+pub(super) fn uniform(root: &Path) -> Result<bool, String> {
+    Ok(contract::Manifest::read(root)?.json["renderer"] == "uniform")
+}
+
+/// The flags of a program with the uniform renderer: the engine lays the text out, and the scene
+/// keeps the pictures and vectors that the renderer reads. A host whose controls are the platform's
+/// adds `exact_native`. With it the engine leaves a press on a checkbox to the platform.
+pub(super) const UNIFORM_FLAGS: &str =
+    "--cfg exact_tier2_text --cfg exact_typography --cfg exact_canvas_images --cfg exact_vectors";
+
 /// The files of a generated program. It reads no others.
 #[derive(Clone, Default)]
 pub(super) struct Stage {

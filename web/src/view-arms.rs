@@ -46,6 +46,8 @@ pub(super) fn initializers(
                     plan.str(slot.name),
                 );
                 format!("routeLocal({i},k,()=>{value})")
+            } else if plan.direct_local_defaults() {
+                format!("routeLocal({i},k,()=>s{i})")
             } else {
                 format!("routeLocal({i},k)")
             });
@@ -525,6 +527,7 @@ pub(super) fn regions(
                 None => {}
             }
         }
+        let inputs = crate::viewport_list::inputs(plan, id, scope)?;
         let mut arms = Vec::with_capacity(region.arms.len as usize);
         for (n, a) in region.arms.iter().enumerate() {
             let skipped = !plan.baked_arm(a)
@@ -541,6 +544,9 @@ pub(super) fn regions(
             };
             let (body, inner) = arms.push_mut(arm());
             if !skipped {
+                if scope.flat && !plan.facts.development && scope.uses_route_frames(plan) {
+                    inner.enclosing_list = inputs.clone();
+                }
                 *body = Some(super::nested(plan, None, Some(a), census, inner, split)?);
             }
         }
@@ -629,7 +635,7 @@ pub(super) fn regions(
         }
         rows.push((
             region.order,
-            crate::viewport_list::region(plan, id, scope, value, census)?,
+            crate::viewport_list::region(plan, id, scope, value, census, inputs)?,
         ));
     }
     Ok(None)

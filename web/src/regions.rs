@@ -450,7 +450,7 @@ pub(crate) fn record_policies(
             files,
             import_map,
             split.verified_template_modules,
-            plan.facts.motion.links_wasm(),
+            plan.facts.links_wasm(),
             plan.facts.modules.workers,
             head,
         )?;
