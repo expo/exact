@@ -422,6 +422,7 @@ pub(super) struct SwiftHooks {
     pub popover_anchor: bool,
     pub popover_rect: bool,
     pub popover_range: bool,
+    pub box_transforms: bool,
     pub background_layers: bool,
     pub pane_choice: bool,
     pub menu_commands: bool,
@@ -563,6 +564,7 @@ pub(super) struct SwiftHooks {
     pub inset_clip: bool,
     /// A subtree stops the reader's text size from growing.
     pub text_size_limit: bool,
+    pub text_line_ink: bool,
     pub symbol_variants: bool,
     pub app_fonts: Vec<String>,
     pub app_accent: Option<[u32; 2]>,

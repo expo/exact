@@ -99,11 +99,21 @@ fn local_origin_links_only_the_text_readers_its_plan_uses() -> Result<()> {
     let out = tempfile::tempdir()?;
     let source = out.path().join("app.contract");
     let editor = include_str!("../../tests/origin/outbox.contract");
-    for (app, runs, subtitle) in [
-        (editor.to_string(), false, false),
+    for (app, runs, subtitle, lines) in [
+        (editor.to_string(), false, false, false),
+        (
+            editor.replace(
+                "text n.body",
+                r##"text n.body text-decoration-color="#245c46""##,
+            ),
+            false,
+            false,
+            true,
+        ),
         (
             editor.replace("text n.body", r#"text n.body markup="markdown""#),
             true,
+            false,
             false,
         ),
         (
@@ -115,11 +125,21 @@ fn local_origin_links_only_the_text_readers_its_plan_uses() -> Result<()> {
             ),
             false,
             true,
+            false,
         ),
     ] {
         fs::write(&source, app)?;
         let app = contract::compile_path_collection_mapped(&source).unwrap();
         let archive = crate::selection::OriginArchive::for_envelope(&app.envelope)?;
+        if lines {
+            assert!(origin_product::command(
+                out.path(),
+                (catalogue::target(true), false),
+                ("rust", "shown"),
+                (false, archive, &Default::default()),
+            )
+            .is_err());
+        }
         let (_, args) = origin_product::command(
             out.path(),
             (catalogue::target(true), false),
@@ -130,6 +150,7 @@ fn local_origin_links_only_the_text_readers_its_plan_uses() -> Result<()> {
         for (flag, suffix, enabled) in [
             ("exact_apple_markdown", "-markdown", runs),
             ("exact_button_subtitles", "-subtitles", subtitle),
+            ("exact_text_line_ink", "-line-ink", lines),
         ] {
             assert_eq!(args.iter().any(|arg| arg.contains(flag)), enabled, "{flag}");
             assert_eq!(
@@ -248,6 +269,7 @@ fn origin_archive_matches_the_swift_readers() {
             inset_clip: false,
             button_subtitles: false,
             text_size_limit: false,
+            text_line_ink: false,
             conditional_pan: false,
             slider_limits: false,
             keyboard_context: false,

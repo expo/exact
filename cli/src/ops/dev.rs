@@ -5,6 +5,7 @@
 mod interactive_tests;
 mod ios;
 mod server;
+mod sharing;
 mod terminal;
 pub(super) mod watch;
 
@@ -28,6 +29,7 @@ use std::{
 };
 
 use server::DevServer;
+use sharing::Sharing;
 use terminal::TerminalGuard;
 use watch::{InputWatch, SourceTarget};
 
@@ -46,6 +48,10 @@ pub fn run(request: &Request) -> Outcome {
     }
 
     let host = request.host;
+    let sharing = match Sharing::new(request) {
+        Ok(sharing) => sharing,
+        Err(why) => return Outcome::refused(vec![refused(why, None)]),
+    };
     let preview = request.string("preview");
     if preview.is_some() && host != Some("macos") {
         return Outcome::refused(vec![refused(
@@ -85,6 +91,7 @@ pub fn run(request: &Request) -> Outcome {
     }
 
     let mut ios = IosRunner::new(app.clone());
+    ios.sharing = Some(sharing);
     let mut ios_host = None;
     if host == Some("ios") {
         match ios.choose(sim_arg, pick, can_tty.then_some(&mut None)) {
@@ -202,6 +209,12 @@ pub fn run(request: &Request) -> Outcome {
                         }
                         if let Err(err) = chosen.and_then(|host| ios.stamp_and_launch(host)) {
                             report_ios_error(request, err);
+                        }
+                    }
+                    b'a' => {
+                        let sharing = ios.sharing.as_mut().expect("set above");
+                        if let Err(err) = sharing.toggle_input() {
+                            eprintln!("exact dev (agent input): {err}");
                         }
                     }
                     b'l' => {
@@ -483,12 +496,21 @@ struct InstalledAppCode {
     code: String,
 }
 
+fn listener_socket(dir: &Option<tempfile::TempDir>) -> Option<PathBuf> {
+    dir.as_ref().map(|dir| dir.path().join("edit"))
+}
+
 struct IosRunner {
     app: PathBuf,
     run_root: PathBuf,
     generation: u64,
     current: Option<Publication>,
-    edits: Option<tempfile::TempDir>,
+    /// Where the running app listens, for a host with a listener.
+    listener: Option<tempfile::TempDir>,
+    /// Whether that app takes a save in place.
+    accepts_edits: bool,
+    /// How the app's session reaches the running app.
+    sharing: Option<Sharing>,
     modules: ios::Modules,
     watch: interactive::WatchApp,
     current_dir: Option<PathBuf>,
@@ -514,7 +536,9 @@ impl IosRunner {
             run_root,
             generation: 0,
             current: None,
-            edits: None,
+            listener: None,
+            accepts_edits: false,
+            sharing: None,
             modules: ios::Modules::default(),
             watch: interactive::WatchApp::default(),
             current_dir: None,
@@ -587,7 +611,7 @@ impl IosRunner {
             // What is open there says nothing about the new one.
             self.stop_logs();
             (self.installed, self.running) = (None, None);
-            (self.launched_pid, self.edits) = (None, None);
+            (self.launched_pid, self.listener) = (None, None);
         }
         self.active_sim = Some(chosen);
         Ok(Some(host))
@@ -645,7 +669,7 @@ impl IosRunner {
             return Some(Ok(()));
         }
         let current = self.current.as_ref()?;
-        let url = self.edits.as_ref();
+        let url = self.listener.as_ref();
         let url = url.and_then(|dir| ios::current_url(dir.path()));
         let url = match url {
             Some(url) => url,
@@ -655,12 +679,12 @@ impl IosRunner {
                     .0
             }
         };
-        let edits = make_edit_dir(cfg!(unix) && self.edits.is_some()).ok()?;
-        let socket = edits.as_ref().map(|dir| dir.path().join("edit"));
+        let listener = make_listener(self.listener.is_some()).ok()?;
+        let socket = listener_socket(&listener);
         ios::replace_dylib(&built.library, &container).ok()?;
         let pid =
             interactive::relaunch_with_edits(&sim, &identifier, &url, socket.as_deref()).ok()?;
-        (self.edits, self.launched_pid) = (edits, pid);
+        (self.listener, self.launched_pid) = (listener, pid);
         // The next whole build compares itself with this bundle.
         if ios::replace_dylib(&built.library, &current.bundle).is_ok() {
             self.running = bundle_digest(&current.bundle);
@@ -672,6 +696,9 @@ impl IosRunner {
             }
         }
         eprintln!("{}", running_ios(&identifier, &sim, pid));
+        if let Some(sharing) = &mut self.sharing {
+            sharing.opened(socket);
+        }
         Some(Ok(()))
     }
 
@@ -718,17 +745,21 @@ impl IosRunner {
             self.follow_watch(&sim, &bundle);
             drop(publication);
             let _ = fs::remove_dir_all(gen_dir);
+            // `exact close ios` can have let the app go.
+            if let Some(sharing) = self.sharing.as_mut().filter(|_| !saving) {
+                sharing.opened(listener_socket(&self.listener));
+            }
             return Ok(());
         }
         let mut restart_url = None;
         if let Some(pid) = open.filter(|_| saving) {
-            if let (Some(edits), Some(current)) = (&self.edits, &self.current) {
+            if let (Some(listener), Some(current)) = (&self.listener, &self.current) {
                 let next = publication.as_ref().and_then(ios::bundle);
                 if ios::needs_restart(ios::bundle(current), next) {
-                    restart_url = ios::current_url(edits.path());
-                } else {
+                    restart_url = ios::current_url(listener.path());
+                } else if self.accepts_edits {
                     let result = ios::publish(
-                        edits.path(),
+                        listener.path(),
                         ios::bundle(current),
                         next,
                         &mut self.running,
@@ -752,12 +783,13 @@ impl IosRunner {
         }
         let (default_url, accepts_edits) = interactive::launch_details(&self.app, &bundle)?;
         let url = restart_url.unwrap_or(default_url);
-        let edits = make_edit_dir(cfg!(unix) && publication.is_some() && accepts_edits)?;
-        let socket = edits.as_ref().map(|dir| dir.path().join("edit"));
+        let listener = make_listener(cfg!(unix) && publication.is_some())?;
+        let socket = listener_socket(&listener);
         interactive::boot_and_raise(&sim)?;
         let pid =
             interactive::launch_with_edits(&sim, &bundle, &identifier, &url, socket.as_deref())?;
-        self.edits = edits;
+        self.listener = listener;
+        self.accepts_edits = accepts_edits;
         self.installed = publication
             .as_ref()
             .filter(|_| bundle.join(app_code::IOS_BUNDLED).is_file())
@@ -787,6 +819,9 @@ impl IosRunner {
             self.restart_logs()?;
         }
         eprintln!("{}", running_ios(&identifier, &sim, pid));
+        if let Some(sharing) = &mut self.sharing {
+            sharing.opened(socket);
+        }
         self.follow_watch(&sim, &bundle);
         Ok(())
     }
@@ -835,7 +870,7 @@ impl IosRunner {
     }
 }
 
-fn make_edit_dir(enabled: bool) -> io::Result<Option<tempfile::TempDir>> {
+fn make_listener(enabled: bool) -> io::Result<Option<tempfile::TempDir>> {
     enabled
         .then(|| {
             let mut builder = tempfile::Builder::new();
@@ -1408,7 +1443,7 @@ fn report_build(inputs: &mut InputWatch, outcome: server::BuildOutcome) {
 }
 
 fn print_keybar() {
-    eprintln!("keys: w web · i iOS · I pick sim · m macOS · r reload · l logs · ? keys · q quit");
+    eprintln!("keys: w web · i iOS · I pick sim · m macOS · r reload · a agent input · l logs · ? keys · q quit");
 }
 
 fn simulator_json(sim: &HumanSimulator) -> Value {

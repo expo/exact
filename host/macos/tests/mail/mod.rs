@@ -983,7 +983,10 @@ fn exercise_collection_sides(worker: bool) {
         worker,
         "Collection",
         include_str!("collection.contract"),
-        include_str!("CollectionWindow.swift"),
+        concat!(
+            include_str!("CollectionWindow.swift"),
+            include_str!("DrawKeyframes.swift")
+        ),
     );
 }
 
@@ -1437,5 +1440,30 @@ component App:
           text n.toString()
 "#,
         include_str!("RestartWindow.swift"),
+    );
+}
+
+#[test]
+#[ignore = "checks transform lists on the layers of an offscreen AppKit window"]
+fn awning_lists_follow_the_box_and_its_clock() {
+    exercise_list_fixture(
+        false,
+        "Awning",
+        include_str!("awning.contract"),
+        concat!(
+            include_str!("AwningWindow.swift"),
+            include_str!("DrawKeyframes.swift")
+        ),
+    );
+}
+
+#[test]
+#[ignore = "drives magnification phases in an AppKit window"]
+fn pinch_on_appkit() {
+    exercise_list_fixture(
+        false,
+        "Pinch",
+        include_str!("pinch.contract"),
+        include_str!("PinchWindow.swift"),
     );
 }

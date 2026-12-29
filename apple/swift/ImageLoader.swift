@@ -6,12 +6,17 @@ final class LoadedImage {
   let decodedOnMain = Thread.isMainThread
   /// For an `app:/` picture whose file nothing wrote to during the read.
   var file: AppImageFile?
-  init(_ cg: CGImage, natural: CGSize, mode: UIImage.RenderingMode, scale: CGFloat? = nil) {
+  /// What it keeps in memory: its pixels, or the file of one that is not decoded.
+  let bytes: Int
+  init(
+    _ cg: CGImage, natural: CGSize, mode: UIImage.RenderingMode, scale: CGFloat? = nil,
+    bytes: Int? = nil
+  ) {
     let scale = scale ?? CGFloat(cg.width) / natural.width
     image = UIImage(cgImage: cg, scale: scale, orientation: .up).withRenderingMode(mode)
     self.natural = natural
+    self.bytes = bytes ?? cg.bytesPerRow * cg.height
   }
-  var bytes: Int { image.cgImage.map { $0.bytesPerRow * $0.height } ?? 0 }
 }
 
 // URLSession + ImageDiskCache own encoded bytes; bounded concurrent priority scheduler owns decodes.

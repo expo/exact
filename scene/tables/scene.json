@@ -3603,6 +3603,12 @@
     },
     {
       "name": "Transform",
+      "list_fields": [
+        ["has_list", "u32"],
+        ["matrix", "f32", {"repeat": 6}],
+        ["pivot_x", "f32"],
+        ["pivot_y", "f32"]
+      ],
       "rows": "transforms",
       "exclusive_arena": "positions",
       "feature": "native",
@@ -5774,6 +5780,7 @@
       "allows_tightening",
       "max_text_size",
       "text_decoration_line",
+      "text_decoration_color",
       "text_transform",
       "box_shadow",
       "clip_path",
@@ -5808,6 +5815,7 @@
       "font_variant_caps",
       "allows_tightening",
       "text_decoration_line",
+      "text_decoration_color",
       "text_transform",
       "direction"
     ],
@@ -5836,6 +5844,7 @@
       "font_variant_caps",
       "allows_tightening",
       "text_decoration_line",
+      "text_decoration_color",
       "text_transform",
       "direction"
     ]
@@ -7084,6 +7093,7 @@
     "box_shadow": "shadows",
     "text_shadow": "shadows",
     "background_image": "gradients",
+    "transform": "transforms",
     "translate": "transforms",
     "translate_percent": "transforms",
     "translate_z": "transforms",
