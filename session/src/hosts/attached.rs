@@ -72,9 +72,13 @@ impl Running {
             Asked::Other(verb) if name == "macos" => format!(
                 "`{verb}` cannot run in the shared Mac app. Use `exact close macos` to stop sharing and leave the app open."
             ),
-            Asked::Other(verb) => format!(
-                "`{verb}` does not run here, because a person owns the app that `exact dev {name}` opened. For a copy of your own, run `exact close {name}`, then `exact open {name} /`."
-            ),
+            Asked::Other(verb) => {
+                // Frames are recorded in device time.
+                let live = if verb == "record" { " --live" } else { "" };
+                format!(
+                    "`{verb}` does not run here, because a person owns the app that `exact dev {name}` opened. For a copy of your own, run `exact close {name}`, then `exact open {name} /{live}`."
+                )
+            }
         };
         Some(Refused::new(Code::Busy, why))
     }
