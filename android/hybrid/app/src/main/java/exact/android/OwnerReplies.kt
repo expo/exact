@@ -105,7 +105,7 @@ internal fun ExactActivity.dispatchHttp(r: DecodedHttpRequest) {
         r.headers.map { (key, value) ->
             if (!value.startsWith('\u0000')) return@map key to value
             val bearer = if (key.equals("Authorization", true)) {
-                localCalls?.authorization(value.drop(1), url)
+                localCalls?.authorization(value.substring(1), url)
             } else null
             if (bearer == null) {
                 Native.failHttp(sessionHandle, r.id, HTTP_FAIL_REFUSED,
