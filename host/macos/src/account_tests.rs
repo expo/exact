@@ -204,6 +204,53 @@ fn a_macos_collection_app_binds_the_scroll_entries_of_its_own_view() {
 }
 
 #[test]
+fn account_widgets_are_refused_before_staging_and_in_the_signing_plan() {
+    use super::{compile_presented_app, record_signing_plan, MacosBuildOptions};
+    use serde_json::json;
+
+    let app = tempfile::tempdir().unwrap();
+    let dir = app.path();
+    let path = editor_control(
+        dir,
+        "  derive entries = [ReadingEntry(date=1, props=Props(title=draft))]\n",
+        "",
+    );
+    let mut source = fs::read_to_string(&path).unwrap();
+    source.push_str(
+        r#"
+type Props = { title: string }
+type ReadingEntry = { date: number, props: Props }
+component Reading:
+  props:
+    title: string
+  view:
+    text title
+"#,
+    );
+    fs::write(path, source).unwrap();
+    let file = dir.join("app.json");
+    let mut manifest: serde_json::Value =
+        serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+    manifest["widgets"] = json!([{"kind":"reading","families":["systemSmall"],
+        "component":"Reading","props":"Props","refresh":"entries","preview":{"title":""}}]);
+    fs::write(file, manifest.to_string()).unwrap();
+    let options = MacosBuildOptions {
+        unsigned: true,
+        release: true,
+        ..Default::default()
+    };
+    let error = record_signing_plan(&mut json!({}), dir, &options, false, &mut Vec::new())
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.contains("cannot publish account collection data"),
+        "{error}"
+    );
+    let build = compile_presented_app(dir, None, true).err().unwrap();
+    assert_eq!(build.to_string(), error);
+}
+
+#[test]
 fn a_macos_account_collection_refuses_shader_canvases() {
     use exact_module_schema::local::shader::PACKAGE_ID;
 
@@ -717,7 +764,7 @@ fn staged_bundle_declares_the_apps_languages() {
         "component App:\n  view:\n    text \"Shop\"\n",
     )
     .unwrap();
-    let stage = |keys, expected: &[&str]| {
+    let stage = |keys, expected: &[&str], preview_region: &str| {
         let doc = json!({
             "app": {"id": "com.example.shop", "name": "Shop"}, "lang": "de",
             "host": {"macos": {"infoPlist": keys}}
@@ -726,28 +773,38 @@ fn staged_bundle_declares_the_apps_languages() {
         let config = MacosAppConfig::load(app).unwrap();
         let presented = compile_presented_app(app, None, false).unwrap();
         presented.stage(app, &contents, &config).unwrap();
-        let xml = fs::read_to_string(contents.join("Info.plist")).unwrap();
+        let preview = app.join("Preview.plist");
+        fs::write(&preview, crate::plist::render_info_plist(&config).unwrap()).unwrap();
+        let staged = contents.join("Info.plist");
         let strings: String = expected
             .iter()
             .map(|tag| format!("<string>{tag}</string>"))
             .collect();
         let languages = format!("<key>CFBundleLocalizations</key><array>{strings}</array>");
-        let region = format!(
-            "<key>CFBundleDevelopmentRegion</key><string>{}</string>",
-            expected[0]
-        );
+        let xml = fs::read_to_string(&staged).unwrap();
         assert_eq!(xml.matches("<key>CFBundleLocalizations</key>").count(), 1);
-        assert!(xml.contains(&languages) && xml.contains(&region), "{xml}");
+        assert!(xml.contains(&languages), "{xml}");
+        for (path, region) in [(&staged, expected[0]), (&preview, preview_region)] {
+            let xml = fs::read_to_string(path).unwrap();
+            let xml: String = xml.lines().map(str::trim).collect();
+            let key = "<key>CFBundleDevelopmentRegion</key>";
+            assert_eq!(xml.matches(key).count(), 1, "{xml}");
+            assert!(
+                xml.contains(&format!("{key}<string>{region}</string>")),
+                "{xml}"
+            );
+        }
     };
-    stage(json!({}), &["de"]);
+    stage(json!({}), &["de"], "de");
     fs::create_dir(app.join("strings")).unwrap();
     for tag in ["en", "ja"] {
         fs::write(app.join(format!("strings/{tag}.json")), "{}").unwrap();
     }
-    stage(json!({}), &["en", "ja"]);
+    stage(json!({}), &["en", "ja"], "de");
     stage(
         json!({"CFBundleLocalizations": ["fr", "ja"]}),
         &["fr", "ja"],
+        "fr",
     );
 }
 

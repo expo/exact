@@ -25,21 +25,23 @@ enum ImagePixels {
   /// The box of the uniform renderer, whose threads decode a picture for each size that they show.
   static let whole = CGSize(width: 1 << 16, height: 1 << 16)
 
-  /// The picture as its file has it, or nil for one that its file turns.
-  static func undecoded(_ source: CGImageSource?) -> (CGImage, CGSize)? {
+  /// The picture as its file has it, with the bytes of that file, which are all that it keeps in memory.
+  /// Nil for one that its file turns.
+  static func undecoded(_ source: CGImageSource?) -> (image: CGImage, size: CGSize, bytes: Int)? {
     guard let source,
       let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
       props[kCGImagePropertyOrientation] as? Int ?? 1 == 1,
       let image = CGImageSourceCreateImageAtIndex(
         source, 0, [kCGImageSourceShouldCache: false] as CFDictionary)
     else { return nil }
-    return (image, CGSize(width: image.width, height: image.height))
+    let file = CGImageSourceCopyProperties(source, nil) as? [CFString: Any]
+    let bytes = file?[kCGImagePropertyFileSize] as? Int ?? image.bytesPerRow * image.height
+    return (image, CGSize(width: image.width, height: image.height), bytes)
   }
 
   static func decode(
     _ source: CGImageSource?, pixels: CGSize, fit: UInt32, allowFullImage: Bool = false
   ) throws -> (CGImage, CGSize) {
-    if pixels == whole, let image = undecoded(source) { return image }
     return try decode(source, allowFullImage: allowFullImage) {
       longestEdge($0, pixels: pixels, fit: fit)
     }

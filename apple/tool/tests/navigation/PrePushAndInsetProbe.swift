@@ -170,6 +170,9 @@ final class Snapshot {
   var kids: [UInt32: [UInt32]] = [:]
   var names: [UInt32: String] = [:]
   func node(_ id: UInt32) -> ExactSceneNode? { nodes[id] }
+  func parent(_ id: UInt32) -> Int {
+    kids.first { $0.value.contains(id) }.map { Int($0.key) } ?? -1
+  }
   func children(_ id: UInt32) -> [UInt32] { kids[id] ?? [] }
   func name(_ id: UInt32) -> String { names[id] ?? "" }
   func text(_ id: UInt32) -> String { "" }
@@ -251,6 +254,7 @@ final class SessionView: UIView {
   let hostWitness = Witness()
   var backSink: ((UInt32) -> Void)?
   var usesBackGuards = true
+  var inspectorGuarded = false
   var cleared = 0
   var complete: ((Bool) -> Void)?
   func runPosted(completion: ((Bool) -> Void)? = nil) {
@@ -325,6 +329,31 @@ private final class PopNav: UINavigationController {
   }
 }
 
+@MainActor func inspectorGuardsDetail(_ session: SessionView, _: UINavigationController) -> Bool {
+  session.inspectorGuarded
+}
+
+final class SceneNativeViewContainer: UIView {
+  weak var session: SessionView?
+  let nonce: UInt64 = 1
+  let nodeId: UInt32 = 23
+  let shown = true
+  let instance: UIView = HistoryView()
+}
+
+private final class HistoryView: UIView, ExactNavigationHistory {
+  @objc dynamic var hasHistory = true
+  var navigationBack: ExactNavigationBack { .init(self, canGoBack: \.hasHistory) { _ in } }
+}
+
+private final class GuardSpy: GuardedNavigationController {
+  var exposedPop = false
+  override func updatePopGuard() {
+    if topViewController?.navigationItem.allowsPopGesture == true { exposedPop = true }
+    super.updatePopGuard()
+  }
+}
+
 private final class SpyNav: UINavigationController {
   var largeAtInstall = false
   override func setViewControllers(_ stack: [UIViewController], animated: Bool) {
@@ -383,6 +412,64 @@ struct PrePushAndInsetProbeMain {
     snap.names[10] = "Home"
     snap.names[20] = "Detail"
     host.snapshot = snap
+
+    do {
+      let session = SessionView()
+      let nav = GuardSpy(outlet: detail.outlet)
+      let page = UIViewController()
+      nav.setViewControllers([UIViewController(), page], animated: false)
+      session.controllers[detail.visit] = page
+      session.entryByNode[detail.node] = detail
+      let box = SceneNativeViewContainer(frame: window.bounds)
+      box.session = session
+      box.addSubview(box.instance)
+      box.semanticContentAttribute = .forceRightToLeft
+      session.views[box.nodeId] = box
+      session.snapshot = Snapshot()
+      session.snapshot?.kids[detail.node] = [box.nodeId]
+
+      session.usesBackGuards = false
+      configureWidgetBack(box)
+      check(box.gestureRecognizers?.first == nil, "inactive Back attached a widget gesture")
+      session.usesBackGuards = true
+      configureWidgetBack(box)
+      let edge = box.gestureRecognizers?.first as? UIScreenEdgePanGestureRecognizer
+      check(edge?.edges == .right, "a right-to-left widget missed the leading edge")
+      let item = page.navigationItem
+      let widget = item.routeBackAction?.identifier
+      check(widget != nil, "the widget did not take Back")
+      func checkOwner(_ enabled: Bool, _ step: String) {
+        refreshWidgetBackOwners(session, [box.nodeId])
+        check(item.routeBackAction?.identifier == (enabled ? widget : nil), step)
+      }
+      box.isUserInteractionEnabled = false
+      checkOwner(false, "a disabled widget held Back")
+      box.isUserInteractionEnabled = true
+      checkOwner(true, "an enabled widget missed Back")
+      box.frame = .zero
+      checkOwner(false, "an empty widget held Back")
+      box.frame = window.bounds
+      checkOwner(true, "a resized widget missed Back")
+
+      nav.exposedPop = false
+      var held = detail
+      held.back_guarded = 1
+      session.entryByNode[detail.node] = held
+      session.updateBackGuard(held)
+      check(item.routeBackAction?.identifier != widget, "the widget kept guarded Back")
+      session.entryByNode[detail.node] = detail
+      session.updateBackGuard(detail)
+      check(item.routeBackAction?.identifier == widget, "the guard did not return widget Back")
+      session.inspectorGuarded = true
+      session.updateBackGuard(detail)
+      check(item.routeBackAction?.identifier != widget, "the widget bypassed the inspector guard")
+      session.inspectorGuarded = false
+      session.updateBackGuard(detail)
+      check(item.routeBackAction?.identifier == widget, "the inspector kept Back")
+      session.entryByNode[detail.node] = held
+      retireWidgetBack(box)
+      check(!nav.exposedPop, "switching guards exposed the route pop gesture")
+    }
 
     for large in [false, true] {
       let session = SessionView(frame: host.bounds)

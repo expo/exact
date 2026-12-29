@@ -191,12 +191,11 @@ test('a check names what a host cannot paint',()=>{
       ['background-color="currentcolor" color="#0000ff"','background-color="currentcolor"',/explicit `color`/],
     ])expect(check(host,input.replace(from,to))).toMatch(why);
     expect(check('web',input.replace(' aria-label',' type="password" aria-label'))).toMatch(/`text`, `search`/);
-    const italic=code(SOURCE);
-    expect(check('web',italic)).toBe('');
-    for(const host of ['ios','macos','android'])
-      expect(check(host,italic)).toMatch(/cannot draw the `font-style` of `decoration comment`.*Remove `font-style` from the declaration to keep its colours, or target web/);
+    const italic=area.replace('decoration mention','decoration comment font-style="italic"')
+      .replace('name="mention"','name="comment"');
+    for(const host of ['web','ios','macos','android'])expect(check(host,italic)).toBe('');
     for(const host of ['linux','windows'])expect(check(host,italic)).toMatch(/cannot draw the `font-style` of `decoration comment`/);
-    expect(check('web',italic.replace('textarea id','input id'))).toMatch(/An `input` has one font/);
+    expect(check('web',italic.replace('textarea value','input value'))).toMatch(/An `input` has one font/);
     const unset=code(SOURCE,{style:'font-style="unset"'});
     for(const [host,contract] of [['web',unset.replace('textarea id','input id')],['ios',unset]])
       expect(check(host,contract)).toBe('');

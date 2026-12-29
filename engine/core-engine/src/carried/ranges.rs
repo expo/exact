@@ -176,7 +176,11 @@ pub(in super::super) fn form_control_row(
         #[cfg(any(not(exact_core_product), exact_file_input))]
         Kind::File => {
             let m = u32::from(properties.flag(PropId::Multiple as u16) == Some(true));
-            Some(FormControl::new(node, m << 5, 0., 0., 0., 0.))
+            let flags = m << 5;
+            #[cfg(any(not(exact_core_product), exact_file_folders))]
+            let flags = flags
+                | (u32::from(properties.flag(PropId::Webkitdirectory as u16) == Some(true)) << 9);
+            Some(FormControl::new(node, flags, 0., 0., 0., 0.))
         }
         #[cfg(any(not(exact_core_product), exact_date_input))]
         Kind::Date | Kind::Time | Kind::DateTimeLocal => {

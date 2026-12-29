@@ -353,7 +353,7 @@ private final class Session {
     var items = [WatchItem]()
     for id in UnsafeBufferPointer(start: all, count: count) {
       let node = exact_snapshot_node(snapshot, id).pointee
-      guard exact_snapshot_node_table_mask(snapshot, id) & ~supported == 0 else {
+      guard exact_snapshot_node_table_mask(snapshot, id, ~supported) == 0 else {
         throw WatchRefusal(
           "Unsupported watch styling at node \(id). Check the entry with exact check ios.")
       }

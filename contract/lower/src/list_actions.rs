@@ -17,6 +17,7 @@ pub(super) const PENDING: &str = "@listPending";
 pub(super) struct ListActions {
     /// Two copies of a component share their spans, so an element's copy is part of its key.
     pub captures: BTreeMap<(Span, u32), ActionsId>,
+    swipe_items: BTreeMap<(Span, u32), Vec<SwipeButton>>,
     pub buttons: BTreeMap<(Span, u32), SlotsId>,
     /// The copy of the element that is being lowered.
     pub instance: u32,
@@ -320,17 +321,80 @@ impl Lowerer<'_> {
     }
 }
 
+pub(super) struct SwipeButton {
+    pub node: Node,
+    pub refusal: Option<LowerError>,
+}
+
+// A button can be shared only if moving it to a row preserves what it reads.
+// Keep the refusal on the candidate until a swipe actually asks for its ID.
+#[derive(Clone, Default)]
+struct MenuScope<'a> {
+    locals: Vec<&'a str>,
+    gated: bool,
+    depth: usize,
+}
+
+impl<'a> MenuScope<'a> {
+    fn descend(&self, node: &'a Node, stack: &mut Vec<(&'a Node, Self)>) {
+        let fieldset = matches!(node, Node::Element { tag, attrs, .. }
+            if tag == "fieldset" && attrs.iter().any(|a| a.name == "disabled"));
+        for (children, binds) in node.scoped_child_lists() {
+            for (child, gated) in crate::fieldset::grouped(children, fieldset) {
+                let mut inner = self.clone();
+                if !matches!(node, Node::Let { .. } | Node::WithStyle { .. }) {
+                    inner.depth += 1;
+                }
+                inner.gated |= gated;
+                inner.locals.extend(binds.iter());
+                stack.push((child, inner));
+            }
+        }
+    }
+
+    fn refusal(&self, button: &Node) -> Option<LowerError> {
+        let read = Node::walk(std::slice::from_ref(button))
+            .flat_map(Node::exprs)
+            .find_map(|expr| {
+                contract_syntax::first_free(expr, &|_, _| false, &mut |name| {
+                    self.locals.contains(&name)
+                })
+            });
+        if let Some((name, span)) = read {
+            let written = name.split('#').next().unwrap();
+            return Some(LowerError {
+                id: "lower-attr-value",
+                message: format!("SwipeActions cannot share a button that reads the local binding `{written}`. Use component state or a prop, or put a separate button beside the swipe content."),
+                span,
+            });
+        }
+        self.gated.then(|| LowerError {
+            id: "lower-attr-value",
+            message: "SwipeActions cannot share a menu button disabled by a fieldset. Move the menu outside the fieldset and put the disabled condition on the button.".into(),
+            span: button.span(),
+        })
+    }
+}
+
 impl Lowerer<'_> {
+    pub(super) fn swipe_items(&self, span: Span, instance: u32) -> &[SwipeButton] {
+        self.list_actions
+            .swipe_items
+            .get(&(span, instance))
+            .map(Vec::as_slice)
+            .unwrap_or_default()
+    }
+
     // Resolve the popover before lowering either sibling. The menu can precede its list.
     pub(super) fn list_menus(&mut self, view: &[Node], scope: &Scope) -> Result<(), LowerError> {
         if self.list_actions.actions.is_empty() {
             return Ok(());
         }
-        let mut nodes: Vec<_> = view.iter().collect();
+        let mut nodes: Vec<_> = view.iter().map(|n| (n, MenuScope::default())).collect();
         let mut menus = BTreeMap::new();
         let mut lists = Vec::new();
-        while let Some(node) = nodes.pop() {
-            nodes.extend(node.children());
+        while let Some((node, outer)) = nodes.pop() {
+            outer.descend(node, &mut nodes);
             let Node::Element {
                 tag,
                 attrs,
@@ -349,45 +413,15 @@ impl Lowerer<'_> {
                 }
             } else if literal("role") == Some("menu") {
                 if let Some(id) = literal("id") {
-                    menus.insert(id, children);
+                    menus.insert(id, (node, outer));
                 }
             }
         }
         for (name, attrs, children, site) in lists {
             let span = site.0;
-            let Some(menu) = menus.get(name) else {
+            let Some((menu, outer)) = menus.get(name) else {
                 continue;
             };
-            let mut buttons = Vec::new();
-            let mut items: Vec<_> = menu.iter().collect();
-            while let Some(node) = items.pop() {
-                if let Node::Element {
-                    tag,
-                    attrs,
-                    instance,
-                    ..
-                } = node
-                {
-                    if tag == "button" {
-                        let press = self.invocation(attrs);
-                        buttons.extend(press.map(|(press, _)| (press.span, *instance)));
-                        continue;
-                    }
-                    if tag == "list" {
-                        continue;
-                    }
-                }
-                items.extend(node.children());
-            }
-            if buttons.is_empty() {
-                continue;
-            }
-            if !self
-                .row_key(children, scope)
-                .is_some_and(|key| key.is_string())
-            {
-                return err("lower-handler-type","A `ListActionEvent` in a menu needs string keys. Use a string key and bind the list to its string selection.",span);
-            }
             let [Node::Each { body, .. }] = children.as_slice() else {
                 continue;
             };
@@ -400,10 +434,58 @@ impl Lowerer<'_> {
             else {
                 continue;
             };
+            let mut buttons = Vec::new();
+            let mut candidates = Vec::new();
+            let swipes = row.iter().any(|a| a.name == "swipeContent");
+            let mut items = Vec::new();
+            outer.descend(menu, &mut items);
+            while let Some((node, context)) = items.pop() {
+                if let Node::Element {
+                    tag,
+                    attrs,
+                    instance,
+                    ..
+                } = node
+                {
+                    if tag == "button" {
+                        if let Some((press, _)) = self.invocation(attrs) {
+                            buttons.push((press.span, *instance));
+                            if swipes && crate::menus::literal(attrs, "id").is_some() {
+                                let refusal = context.refusal(node);
+                                if refusal.is_some() || context.depth == outer.depth + 1 {
+                                    candidates.push(SwipeButton {
+                                        node: node.clone(),
+                                        refusal,
+                                    });
+                                }
+                            }
+                        }
+                        continue;
+                    }
+                    if tag == "list" {
+                        continue;
+                    }
+                }
+                context.descend(node, &mut items);
+            }
+            if buttons.is_empty() {
+                continue;
+            }
+            if !self
+                .row_key(children, scope)
+                .is_some_and(|key| key.is_string())
+            {
+                return err("lower-handler-type","A `ListActionEvent` in a menu needs string keys. Use a string key and bind the list to its string selection.",span);
+            }
             if attrs.iter().chain(row).any(|a| a.name == "contextmenu")
                 || row.iter().any(|a| a.name == "contextPopover")
             {
                 return err("lower-handler-type","A `ListActionEvent` in the menu of a list takes its keys when the menu opens. Remove `contextmenu`, and write `contextPopover` on the list alone.",span);
+            }
+            if !candidates.is_empty() {
+                self.list_actions
+                    .swipe_items
+                    .insert((*row_span, *row_instance), candidates);
             }
             let event = self.ty_ids["ListActionEvent"];
             let number = self.ty_id(&Ty::Number)?;
@@ -434,7 +516,6 @@ impl Lowerer<'_> {
                 };
                 sites.slots.push(site());
                 sites.actions.push(site());
-                sites.list_menu.get_or_insert(span);
             }
             for site in [site, (*row_span, *row_instance)] {
                 self.list_actions.captures.insert(site, action);

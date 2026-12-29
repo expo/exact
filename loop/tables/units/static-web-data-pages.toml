@@ -23,6 +23,7 @@ paths = [
   "web/tests/static_data_pages",
   "web/serve/static-publication.mjs",
   "web/tests/routes",
+  "app-library/web/carrier.mjs",
   "apps",
   "contract/reference/docs/patterns/site/app.contract",
   "contract/reference/docs/recipes/corner-overlay.md",

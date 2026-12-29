@@ -3,15 +3,9 @@
 use super::*;
 use crate::native_tables::scroll_edges;
 
-/// The clip offset that shows a span of content, as the hosts align it: scroll padding keeps as
-/// much clearance as leaves the span visible.
-fn align(
-    block: &str,
-    from: f64,
-    port: f64,
-    [top, bottom]: [f64; 2],
-    [above, below]: [f64; 2],
-) -> f64 {
+/// The clip offsets that show a span of content at the start and at the end of a port, as the
+/// hosts align it: scroll padding keeps as much clearance as leaves the span visible.
+fn edges(port: f64, [top, bottom]: [f64; 2], [above, below]: [f64; 2]) -> [f64; 2] {
     // Negative margins can leave nothing of the target.
     let bottom = bottom.max(top);
     let spare = (port - (bottom - top)).max(0.);
@@ -20,7 +14,10 @@ fn align(
     } else {
         1.
     };
-    let (start, end) = (top - above * scale, bottom + below * scale - port);
+    [top - above * scale, bottom + below * scale - port]
+}
+
+fn align(block: &str, from: f64, [start, end]: [f64; 2]) -> f64 {
     match block {
         "center" => (start + end) / 2.,
         "end" => end,
@@ -56,23 +53,32 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         id: SlotId,
         block: &str,
         start: Option<f64>,
-        [top, bottom]: [f64; 2],
+        span: [f64; 2],
         margins: [f64; 2],
     ) -> Option<f64> {
         let list = self.list(id)?;
         let index = list.index.borrow();
-        let port = self.list_port(id)?;
         let from = match start {
             Some(at) => at + index.leading(),
             None if cfg!(exact_android_canvas) || self.hostless_lists() => list.observed_offset,
             None => list.offset + index.leading(),
         };
-        let height = f64::from(port.height);
+        self.reach(id, align(block, from, self.edges(id, span, margins)?))
+    }
+
+    /// The offsets at which a list shows a target with its margins at the start and at the end.
+    pub(super) fn edges(
+        &self,
+        id: SlotId,
+        [top, bottom]: [f64; 2],
+        margins: [f64; 2],
+    ) -> Option<[f64; 2]> {
+        let height = f64::from(self.list_port(id)?.height);
         // The host needs the target in the window that a longer margin would take it out of.
         let [above, below] = margins.map(|edge| edge.min(height).max(top - bottom));
         let span = [top - above, bottom + below];
-        let clear = self.clearance(id, false, list.options.across());
-        self.reach(id, align(block, from, height, span, clear))
+        let clear = self.clearance(id, false, self.list(id)?.options.across());
+        Some(edges(height, span, clear))
     }
 
     /// An offset within a list's range.

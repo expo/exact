@@ -667,12 +667,16 @@ impl MeasuredBlockFrame {
         space: &ConstraintSpace,
         height_known: HeightKnown,
     ) -> FrameStep {
+        let mut hints = ctx.tree.hints(node);
+        if space.ignore_own_bounds[0] {
+            hints.let_go();
+        }
         FrameStep::Ask(Question {
             node,
             solver: solver(ctx.tree.style(node)),
             kind: QuestionKind::Intrinsic(IntrinsicInput {
                 percent_basis: space
-                    .normalize_for(ctx.tree.deps(node), ctx.tree.hints(node))
+                    .normalize_for(ctx.tree.deps(node), hints)
                     .percent_basis,
                 ..space.intrinsic_input(ctx.tree.epoch(node), height_known)
             }),

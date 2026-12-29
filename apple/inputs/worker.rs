@@ -152,6 +152,8 @@ enum WorkerSignal {
     Delivery(exact_apple_session::DeliveryStatus, u64, bool),
     Deadline(ArmedDeadline, f64),
     Frames(f64),
+    #[cfg(any(exact_frame_counts, test))]
+    FrameCounts(exact_apple_session::FrameCounts),
     #[cfg(exact_wall_clock)]
     WallClock,
     #[cfg(any(exact_page, test))]
@@ -363,6 +365,13 @@ impl WorkerCore {
                 }
                 Some(WorkerSignal::Deadline(arm, now_ms)) => {
                     self.loaded.engine.post_deadline(arm, now_ms)
+                }
+                #[cfg(any(exact_frame_counts, test))]
+                Some(WorkerSignal::FrameCounts(counts)) => {
+                    match self.loaded.engine.attach_frame_counts(counts) {
+                        Ok(()) => Verdict::Accepted,
+                        Err(_) => Verdict::CommitRefused,
+                    }
                 }
                 Some(WorkerSignal::Frames(interval_ms)) => {
                     self.loaded.engine.present_frames(interval_ms)
@@ -952,24 +961,6 @@ impl WorkerSession {
                 None
             }
         }
-    }
-}
-
-impl Drop for WorkerSession {
-    fn drop(&mut self) {
-        let old_wake = {
-            let mut m = self.meta.0.lock().unwrap();
-            m.closed = true;
-            self.meta.1.notify_all();
-            m.wake.take()
-        };
-        // Dropping the handle signals stop. The AppKit worker owns every
-        // callback context, so the window never needs to wait for the join.
-        #[cfg(not(exact_host_appkit))]
-        if let Some(worker) = self.worker.take() {
-            worker.stop_and_join();
-        }
-        drop(old_wake);
     }
 }
 

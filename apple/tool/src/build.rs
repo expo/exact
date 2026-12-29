@@ -125,11 +125,17 @@ fn build_at(
     }
     // Account apps dispatch through the door. Their view is never a Session pointer.
     // A shared host links both before it has seen an app's code.
-    let live = own.module_host || resident.is_some_and(|(_, _, recipe)| recipe.live);
+    let resident_live = resident.is_some_and(|(_, _, recipe)| recipe.live);
+    let live = own.module_host || resident_live;
+    let app_code_present = !shared_host && app_code::file(app_dir).is_some();
+    let app_code = app_code_present || resident_live;
     let ibex_carrier = live || origin.is_none() && app_bytecode.is_some();
-    let app_http = live || ibex_carrier && app_http(app_bytecode.as_deref());
+    let app_http = live
+        || ibex_carrier && app_http(app_bytecode.as_deref())
+        || app_code_present && app_code::sends(&manifest.json);
     let app_upload = live || app_http && app_upload(app_bytecode.as_deref());
     let app_download = live || app_http && app_download(app_bytecode.as_deref());
+    own.config.app_code = app_code;
     own.config.app_http = app_http;
     own.config.app_upload = app_upload;
     own.config.app_download = app_download;
@@ -479,6 +485,7 @@ fn build_at(
         own.config.event_facts = reloadable || plan.reads_event_facts();
         own.config.uikit.press_detail = hooks.press_detail;
         hooks.surfaces = has_drawer(&app_worlds);
+        hooks.surface_colours = reloadable || plan.has_surface_colors();
         hooks.shaders = has_shader(&plan);
         hooks.surface_events =
             hooks.surfaces && (reloadable || hooks.canvas_capture || hears_surfaces(&plan));
@@ -531,7 +538,9 @@ fn build_at(
             || reloadable
             || hooks.needs_native_hints(&plan)
             || own.config.uikit.hatches
-            || (dedicated && !own.is_core() && (shortcuts || own.config.button_hints));
+            || (dedicated
+                && !own.is_core()
+                && (shortcuts || own.config.button_hints || own.config.uikit.pointer_titles));
         sources.swift(flags.nav_chrome, "swift/Chrome");
         let bar_select = hooks.select_control && (reloadable || header_controls.select);
         sources.swift(flags.nav_chrome && bar_select, "controls/BarSelect");
@@ -715,7 +724,7 @@ fn build_at(
             "transport"
         } else if session_archive.is_none()
             && catalogue == "rust"
-            && (!dedicated || own.is_record() && origin.is_none() && !ibex_carrier)
+            && (!dedicated || own.is_record() && origin.is_none() && !ibex_carrier && !app_code)
         {
             own.base_session(&plan)
         } else {
@@ -760,6 +769,8 @@ fn build_at(
             worlds: !app_worlds.is_empty(),
             development,
             ibex_carrier,
+            app_code,
+            app_code_loaded: app_code && simulator && development,
             secret_unlocks: own.config.app_secrets && own.packages.local_auth(),
             rust_queries: own.config.queries.is_some(),
             app_http,
@@ -767,6 +778,7 @@ fn build_at(
             app_download,
             app_socket: own.config.app_socket,
             account_view: account,
+            local_collection: origin.is_some() && !account,
             account_windows: origin.as_ref().is_some_and(|o| o.account_windows),
             ..hooks
         };
@@ -796,9 +808,9 @@ fn build_at(
             && !canvas
             && !companion
             && !own.packages.selected()
-            && !own.config.wakelock
+            && !own.config.screen_requests()
+            && !own.config.uikit.scene_capture
             && own.config.event_streams.is_empty()
-            && !own.config.uikit.orientationlock
             && !commands.requires_direct_session()
             && (!hooks.material || own.config.uikit.button_metrics)
             && !selection::native_hints(&plan)
@@ -838,17 +850,11 @@ fn build_at(
         }
         let archives = (session_archive, canvas_config);
         own.emit_wall_clock(archives, worker_engine, &mut header, &mut registry);
-        let account_page = account && origin.as_ref().is_some_and(|o| o.archive.page);
-        let page = account_page
-            || is_resident
-            || session_archive.is_some_and(|archive| archive.page)
-            || canvas_config.is_some_and(|canvas| canvas.page);
-        own.emit_page(
-            page,
-            worker_engine,
-            account_page,
-            &mut header,
-            &mut registry,
+        own.link_page(
+            (&plan, &manifest),
+            (worker_engine, is_resident),
+            (session_archive, canvas_config, origin.as_ref()),
+            (&mut header, &mut registry),
         );
         let activities = session_archive.is_some_and(|archive| archive.activities)
             || canvas_config.is_some_and(|canvas| canvas.activities);
@@ -882,6 +888,9 @@ fn build_at(
         }
         text_size_limit::emit(&hooks, companion, &mut header, &mut registry);
         registry += frame_health;
+        if hooks.surfaces && hooks.surface_colours {
+            registry += surface::TRAITS;
+        }
         own.emit_image_sizes(selected_inputs, worker_engine, &mut header, &mut registry);
         reader::emit(&hooks, selected_inputs, &mut header, &mut registry);
         let captured_inputs = selected_inputs.filter(|_| origin.is_none());
@@ -891,7 +900,7 @@ fn build_at(
             if !app_worlds.is_empty() {
                 selected.emit_worlds(hooks.surfaces, &mut header, &mut registry);
             }
-            selected.emit(
+            selected.emit_for_host(
                 &mut header,
                 &mut registry,
                 captured_inputs::LinkSelection {
@@ -912,6 +921,8 @@ fn build_at(
                     styled: text_styles,
                     worker: worker_engine,
                 },
+                false,
+                hooks.state_only_scene,
             );
             if hooks.resizable_split() || hooks.hides_panes() {
                 selected.emit_split_width(&mut header, &mut registry);
@@ -1108,9 +1119,11 @@ fn build_at(
             hooks.image_accessibility_acceptance,
             "tool/tests/images/MixedChecks",
         );
-        sources.swift(
-            hooks.gestures || hooks.layout_pan.is_some() || flags.back_guards || hooks.snap,
-            "swift/GestureScroll",
+        hooks.scroll_policy(
+            &plan,
+            flags.back_guards || hooks.snap,
+            &mut sources,
+            &mut registry,
         );
         if app_http {
             registry += http_reader_link(!own.config.data_actor.is_empty());
@@ -1171,7 +1184,6 @@ fn build_at(
         hooks.icon_items = exact_apple_stamp::plist::ios_info_keys(&manifest.json)?
             .keys()
             .any(|key| key.starts_with("UIApplicationShortcutItems"));
-        hooks.local_collection = origin.is_some() && !account;
         hooks.prepare_background(
             &identifier,
             &manifest,
@@ -1212,6 +1224,7 @@ fn build_at(
             sandbox,
             &plan,
             manifest.json["quiet_push_when_shown"] == true,
+            hooks.window_host,
             &mut registry,
             &mut sources,
         );
@@ -1301,6 +1314,7 @@ fn build_at(
         if let Some(target) = app_target {
             share_target::link(&target.json, &identifier, &mut registry, &mut sources);
         }
+        registry += world::motion_stub(&app_worlds);
         motion::link(
             &hooks,
             &own.config,
@@ -1326,6 +1340,7 @@ fn build_at(
                 || own.config.sounds
                 || !hooks.app_fonts.is_empty()
                 || images::declared(&manifest)
+                || own.packages.writes_clipboard_image()
                 || selection::drag_assets(&plan)
                 || exact_module_schema::local::maps::has_layers(&plan),
         )?;
@@ -1379,25 +1394,14 @@ fn build_at(
                 development,
                 carrier_prefix,
                 live_reads,
+                hooks.source_pictures,
                 &mut sources,
             )?;
         }
         hooks
     } else {
         sources.push(root().join("apple/swift/Reference.swift"));
-        swift_hooks::SwiftHooks {
-            typography,
-            native_hints,
-            document_head: is_resident,
-            colour_scopes: is_resident,
-            alerts: is_resident,
-            visual_effects: is_resident,
-            snap: is_resident,
-            scrolls_left: is_resident,
-            hrefs: is_resident,
-            viewport: is_resident,
-            ..Default::default()
-        }
+        swift_hooks::SwiftHooks::without_a_plan(typography, native_hints, is_resident)
     };
     publication::add_launch_sources(&mut sources, &out, options, launch_marks, audit_launch)?;
     let keeps = simulator_dev && matches!(action, BuildAction::LinkPath { core: true, .. });

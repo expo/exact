@@ -1,7 +1,7 @@
 // The instance of app.ts that `dataActor` keeps on a page: its state, its timers, its sockets and
 // what ends them.
 import { afterAll, beforeAll, expect, test } from 'bun:test';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { webPublisher } from './support/browser.mjs';
@@ -577,3 +577,194 @@ test('the build refuses what a client on the web cannot do', () => {
   refused('empty-label', 'empty DNS label', {}, { 'app.ts': words.replace('local-network', 'wss://*..a.example') });
   refused('undeclared', 'WebSocket', { dataActor: undefined }, { 'app.ts': words.replace('net.websocket local-network', 'clock').replace("return ''", "return new WebSocket('wss://a.example').url") });
 }, 15000);
+
+const watching = `let update: (s: string) => void = () => {}
+let stopped = ""
+export function list(key: number): AsyncIterableIterator<string> {
+  let first = true
+  return {
+    [Symbol.asyncIterator]() { return this },
+    async next(): Promise<IteratorResult<string>> {
+      if (first) {
+        first = false
+        return { done: false, value: "first " + key }
+      }
+      const value = await new Promise<string>(resolve => { update = resolve })
+      return { done: false, value }
+    },
+    async return() {
+      stopped += key
+      console.log("unsubscribe " + key)
+      update("late")
+      return { done: true, value: undefined }
+    }
+  }
+}
+export function add(text: string) {
+  update(text)
+  return "stopped " + stopped
+}
+`;
+const reads = `routes nav:
+  home "/" Home
+  detail "/detail" Detail
+
+component App:
+  state key = 0
+  resource items = list(key) when top(nav).name == "home" as shape string else empty()
+  mutation saved as shape string
+  action save(text: string):
+    send saved = add(text)
+  action change:
+    key = key + 1
+  action follow(url: string):
+    nav = go(nav, url)
+  action leave:
+    nav = reset(nav, path("home"))
+  view:
+    main navigationKey=\`\${top(nav).id}\` navigate=follow:
+      match failure(items):
+        some(f):
+          text f.message testId="error"
+        none:
+          text "ok"
+      text items testId="items"
+      text (match saved { case some(s) => s, case none => "" }) testId="saved"
+      button "Send" press=save("second")
+      button "Again" press=save("third")
+      button "Change" press=change
+      button "Leave" press=leave
+      outlet
+
+component Home:
+  view:
+    link "Open" href=path("detail")
+
+component Detail:
+  view:
+    text "Away"
+`;
+
+for (const trusted of [false, true]) {
+  test(`an actor iterator follows its resource (app-sources ${trusted})`, async () => {
+    const manifest = { dataActor: { scope: 'session-reset', sources: ['list', 'add'] } };
+    if (trusted) manifest.modules = ['app-sources'];
+    site = published(app('iterator-' + trusted, manifest, { 'app.contract': reads, 'app.ts': watching }));
+    const scripts = ['index.html', ...new Bun.Glob('regions/*.js').scanSync(site)]
+      .map(file => readFileSync(join(site, file), 'utf8')).join('');
+    expect(scripts.includes('$clientReader')).toBe(true);
+    expect(scripts.includes('$sourceCall')).toBe(trusted);
+    await open(async ({ page, press, items, errors }) => {
+      const stops = [];
+      page.on('console', line => {
+        if (line.text().startsWith('unsubscribe ')) stops.push(line.text());
+      });
+      const shows = text => until(text, async () => await items() === text);
+      await shows('first 0');
+      await press('Send');
+      await shows('second');
+      await press('Again');
+      await shows('third');
+      await press('Change');
+      await shows('first 1');
+      await press('Send');
+      await shows('second');
+      await page.getByText('stopped 0', { exact: true }).waitFor();
+      await page.getByRole('link', { name: 'Open' }).click();
+      await page.getByText('Away').waitFor();
+      await press('Again');
+      await page.getByText('stopped 01', { exact: true }).waitFor();
+      await page.goBack();
+      await shows('first 1');
+      await press('Leave');
+      expect(await items()).not.toBe('late');
+      await press('Send');
+      await page.getByText('stopped', { exact: true }).waitFor();
+      expect(stops).toEqual(['unsubscribe 0', 'unsubscribe 1', 'unsubscribe 1']);
+      expect(await page.getByTestId('error').allTextContents()).toEqual([]);
+      await shows('second');
+      expect(errors).toEqual([]);
+    });
+  });
+}
+
+test('a paginated actor resource takes one answer per page', () => {
+  const out = build(app('iterator-pages', {
+    dataActor: { scope: 'session-reset', sources: ['batch'] },
+  }, {
+    'app.contract': `type Page = { token: string? }
+component App:
+  resource feed = batch(cursor)
+    pages cursor: string
+    next page => page.token
+    limit 3
+    as shape Page
+  view:
+    text feed.length.toString()
+`,
+    'app.ts': 'export async function* batch() { yield { token: null } }',
+  }));
+  expect(out.ok).toBe(false);
+  expect(out.text).toContain('Check `batch`. Only dataActor sources used exclusively for resources without pages or `each`');
+});
+
+test('an actor answers each keyed member once', () => {
+  const out = build(app('iterator-each', {
+    dataActor: { scope: 'session-reset', sources: ['item'] },
+  }, {
+    'app.contract': `component App:
+  resource parts = item(part) for part in ["a", "b"] key=part as shape string
+  view:
+    text parts.join(",")
+`,
+    'app.ts': 'export async function* item(part: string) { yield part }',
+  }));
+  expect(out.ok).toBe(false);
+  expect(out.text).toContain('Check `item`. Only dataActor sources used exclusively for resources without pages or `each`');
+});
+
+test('an iterator must answer an actor resource with its declared shape', () => {
+  for (const [name, sources, script, source] of [
+    ['outside', ['add'], watching, 'list'],
+    ['mutation', ['add', 'list'], watching.replace('return "stopped " + stopped', 'return list(0)'), 'add'],
+    ['number', ['list'], 'export async function* list(key: number) { yield key }\nexport function add(text: string) { return text }', 'list'],
+  ]) {
+    const out = build(app('iterator-' + name, {
+      dataActor: { scope: 'session-reset', sources },
+    }, { 'app.contract': reads, 'app.ts': script }));
+    expect(out.ok).toBe(false);
+    expect(out.text).toContain('Check `' + source + '`');
+  }
+});
+
+test('a rejected read ends its subscription and a completed one keeps the last value', async () => {
+  const script = watching.replace('if (first)', `
+      if (key === 3) return { done: true, value: undefined }
+      if (key === 4) return { done: false, value: 1 as unknown as string }
+      if (first)`).replace('return { done: false, value }', `
+    if (key === 0) throw Error("lost connection")
+    return { done: true, value: undefined }`).replace('return "stopped "', 'return text + " stopped "');
+  const manifest = { dataActor: { scope: 'session-reset', sources: ['list', 'add'] } };
+  site = published(app('iterator-end', manifest, { 'app.contract': reads, 'app.ts': script }));
+  await open(async ({ page, press, items, errors }) => {
+    await until('first reply', async () => await items() === 'first 0');
+    await press('Send');
+    await page.getByTestId('error').getByText(/lost connection/).waitFor();
+    await press('Change');
+    await until('new subscription', async () => await items() === 'first 1');
+    await press('Send');
+    await page.getByText('second stopped 0', { exact: true }).waitFor();
+    await press('Change');
+    await until('after completion', async () => await items() === 'first 2');
+    await press('Again');
+    await page.getByText('third stopped 0', { exact: true }).waitFor();
+    expect(await items()).toBe('first 2');
+    await press('Change');
+    await page.getByTestId('error').filter({ hasText: 'Stream ended without a reply' }).waitFor();
+    await press('Change');
+    await page.getByTestId('error').filter({ hasNotText: 'Stream ended without a reply' }).waitFor();
+    await press('Send');
+    await page.getByText('second stopped 04', { exact: true }).waitFor();
+    expect(errors).toEqual([]);
+  });
+});

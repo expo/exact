@@ -283,7 +283,7 @@ impl<const SELECT: u32> Sites<SELECT> {
                     .is_some()
             {
                 helpers::route_insets(node, sides, insets.unwrap_or_default(), ignores);
-            } else if let Some([top, right, bottom, left]) = insets {
+            } else if let Some([top, right, bottom, left]) = insets.filter(|e| *e != [0.; 4]) {
                 side(
                     sides,
                     exact_scene::FieldInsets::new(node, top, right, bottom, left),
@@ -504,7 +504,7 @@ impl<const SELECT: u32> Sites<SELECT> {
         // A menu stacks the two texts of a row unless its author wrote a horizontal direction.
         // The image placement cannot say so: a block with a trailing symbol has one too.
         #[cfg(exact_native)]
-        if self.dialogs
+        if self.has_dialogs()
             && (crate::native::UIKIT_BAR_MENUS || cfg!(exact_host_appkit))
             && matches!(kind, Kind::Button | Kind::Pressable)
             && computed_style.as_deref().is_some_and(helpers::written_row)
@@ -777,16 +777,27 @@ impl<const SELECT: u32> Sites<SELECT> {
                     &self.plan.node(exact_plan::NodesId(site.declaration)),
                     exact_plan::EventKind::Error,
                 );
-            let switch_press = cfg!(any(not(exact_core_product), exact_switch_control))
-                && kind == Kind::Switch
-                && site.press;
-            if SELECT & exact_core_plan::CARRIED != 0 || cancel || file_error || switch_press {
+            let toggle_press = site.press
+                && (cfg!(any(not(exact_core_product), exact_switch_control))
+                    && kind == Kind::Switch
+                    || cfg!(any(not(exact_core_product), exact_checkbox_control))
+                        && kind == Kind::Checkbox);
+            if SELECT & exact_core_plan::CARRIED != 0 || cancel || file_error || toggle_press {
                 if let Some(mut fc) =
                     crate::carried::form_control_row(node, kind, &row.properties, &mut state)
                 {
                     fc.flags |= (u32::from(cancel) << 6)
-                        | (u32::from(switch_press) << 7)
+                        | (u32::from(toggle_press) << 7)
                         | (u32::from(file_error) << 8);
+                    #[cfg(any(not(exact_core_product), exact_file_photos))]
+                    if kind == Kind::File
+                        && exact_core_plan::photo_input(
+                            &self.plan,
+                            &self.plan.node(exact_plan::NodesId(site.declaration)),
+                        )
+                    {
+                        fc.flags |= 1 << 10;
+                    }
                     #[cfg(exact_slider_limits)]
                     if kind == Kind::Range {
                         if let Some((low, high)) = crate::carried::slider_limits(&row.properties) {
@@ -1268,7 +1279,15 @@ impl<const SELECT: u32> Sites<SELECT> {
                     let displayed = pieces.into_iter().map(|piece| piece.text).collect();
                     text = displayed;
                 }
-                #[cfg(exact_typography)]
+                #[cfg(any(
+                    exact_typography,
+                    not(any(
+                        target_os = "android",
+                        target_os = "ios",
+                        exact_no_scene_colours,
+                        exact_core_no_std
+                    ))
+                ))]
                 if let Some(row) = extended {
                     let hyphens = crate::viewport::paragraph_hyphens(row.typography.hyphens);
                     text = hyphens.shown(text.into()).into_owned();

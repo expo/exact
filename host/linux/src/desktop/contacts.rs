@@ -108,6 +108,8 @@ impl Hold {
 
 struct Listener {
     target: Target,
+    /// The widget of the target, for a listener on a fixed box that the target does not hold.
+    owner: Option<glib::WeakRef<Widget>>,
     hears: PointerHandlers,
     tx: Sender<Action>,
     held: RefCell<Option<Hold>>,
@@ -115,6 +117,21 @@ struct Listener {
 }
 
 impl Listener {
+    /// The pointer of an event, from the corner of the target.
+    fn contact(&self, widget: &Widget, event: &gdk::Event) -> Option<Contact> {
+        let Some(owner) = &self.owner else {
+            return forms::contact(widget, event);
+        };
+        let root = widget.root()?;
+        let shown = owner.upgrade().filter(|w| w.is_ancestor(&root));
+        let shown = shown.or_else(|| {
+            let found = native::named(root.upcast_ref(), self.target)?;
+            owner.set(Some(&found));
+            Some(found)
+        });
+        forms::contact(&shown?, event)
+    }
+
     fn tell(&self, edge: ContactEdge, mut contact: Contact) {
         let moves = matches!(edge, ContactEdge::Move | ContactEdge::Over);
         if moves && self.trail.last.get() == Some(contact.at.client) {
@@ -129,10 +146,15 @@ impl Listener {
         let second = event
             .downcast_ref::<gdk::TouchEvent>()
             .is_some_and(|touch| !touch.is_emulating_pointer());
+        // A fixed box can itself be a control, which keeps its press as one inside an element does.
+        let control = self.owner.is_some()
+            && (widget.has_css_class(FIELD)
+                || gesture::is_control(widget)
+                || native::editor(widget).is_some());
         let hit = gesture::gesture_target(widget, event).filter(|hit| {
-            !inside(widget, hit).any(|w| w.has_css_class(FIELD) || hears(&w, PRESSES))
+            !control && !inside(widget, hit).any(|w| w.has_css_class(FIELD) || hears(&w, PRESSES))
         });
-        let (false, Some(hit), Some(contact)) = (second, hit, forms::contact(widget, event)) else {
+        let (false, Some(hit), Some(contact)) = (second, hit, self.contact(widget, event)) else {
             return false;
         };
         // As in a browser, `touch-action` counts up to the first scroller around the finger.
@@ -156,7 +178,7 @@ impl Listener {
         let Some(widget) = gesture.widget() else {
             return;
         };
-        let Some(contact) = forms::contact(&widget, event) else {
+        let Some(contact) = self.contact(&widget, event) else {
             return;
         };
         let mut held = self.held.borrow_mut();
@@ -191,7 +213,7 @@ impl Listener {
 
     /// The pointer lifted. After a drag, the button under it hears no release.
     fn release(&self, gesture: &GestureDrag, event: &gdk::Event) {
-        let place = gesture.widget().and_then(|w| forms::contact(&w, event));
+        let place = gesture.widget().and_then(|w| self.contact(&w, event));
         let taken = self.held.borrow_mut().as_mut().and_then(|hold| {
             if let Some(contact) = place {
                 hold.place(contact);
@@ -261,18 +283,33 @@ fn scrolls_inside(hit: &Widget, widget: &Widget, [dx, dy]: [f64; 2]) -> bool {
         .any(|scroller| room(&scroller)[along])
 }
 
-/// Tell `target` of the pointer over its widget. A slider tells its own presses, and shares the
-/// trail of them.
+/// Whose pointer a listener tells of.
+pub(super) enum Over {
+    /// The widget's own element.
+    Own,
+    /// A slider, which tells its own presses and shares the trail of them.
+    Slider(Rc<Trail>),
+    /// The element that a fixed box is written in. GTK sends it nothing of the box.
+    Fixed,
+}
+
+/// Tell `target` of the pointer over the widget. The handler ends a press when the widget goes.
 pub(super) fn attach(
     widget: &Widget,
     target: Target,
     hears: PointerHandlers,
-    slider: Option<Rc<Trail>>,
+    over: Over,
     tx: Sender<Action>,
-) {
+) -> Option<glib::SignalHandlerId> {
+    let owner = matches!(over, Over::Fixed).then(glib::WeakRef::new);
+    let slider = match over {
+        Over::Slider(trail) => Some(trail),
+        _ => None,
+    };
     let tells_presses = slider.is_some();
     let listener = Rc::new(Listener {
         target,
+        owner,
         hears,
         tx,
         held: RefCell::default(),
@@ -282,7 +319,7 @@ pub(super) fn attach(
         hover(widget, listener.clone());
     }
     if tells_presses {
-        return;
+        return None;
     }
     let gesture = GestureDrag::new();
     gesture.set_name(Some(PRESSES));
@@ -305,7 +342,7 @@ pub(super) fn attach(
     });
     // GTK tells a gesture nothing when its widget goes away during the press.
     let to = listener.clone();
-    widget.connect_unmap(move |_| to.end(ContactEdge::Cancel));
+    let unmap = widget.connect_unmap(move |_| to.end(ContactEdge::Cancel));
     let to = listener.clone();
     gesture.connect_cancel(move |_, _| to.end(ContactEdge::Cancel));
     gesture.connect_drag_end(move |gesture, _, _| {
@@ -318,6 +355,7 @@ pub(super) fn attach(
         }
     });
     widget.add_controller(gesture);
+    Some(unmap)
 }
 
 /// Follow a pointer with no button down. Only the innermost element tells of a move, which goes on
@@ -338,7 +376,7 @@ fn hover(widget: &Widget, listener: Rc<Listener>) {
         if let Some(widget) = events.widget().filter(|_| over) {
             let innermost = gesture::hit(&widget, event)
                 .is_some_and(|hit| !inside(&widget, &hit).any(|w| hears(&w, MOVES)));
-            if let Some(contact) = forms::contact(&widget, event).filter(|_| innermost) {
+            if let Some(contact) = listener.contact(&widget, event).filter(|_| innermost) {
                 listener.tell(ContactEdge::Over, contact);
             }
         }

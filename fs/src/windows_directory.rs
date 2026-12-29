@@ -64,6 +64,7 @@ fn validate(file: &File, walk: Walk) -> io::Result<()> {
 #[derive(Clone, Copy, Debug)]
 enum Walk {
     App,
+    Cleanup,
     Selected,
     Stream,
     Known,
@@ -214,6 +215,12 @@ fn open_encoded(
     // FILE_DIRECTORY_FILE rejects FILE_OPEN_NO_RECALL. Check each
     // directory's attributes before traversing or enumerating it.
     let (share, options) = match walk {
+        // The staging handle holds write and delete access from creation through rename.
+        // Sharing only reads makes the open fail while that handle is live.
+        Walk::Cleanup => (
+            FILE_SHARE_READ,
+            FILE_SYNCHRONOUS_IO_NONALERT | FILE_NON_DIRECTORY_FILE,
+        ),
         Walk::Stream => (
             FILE_SHARE_READ | FILE_SHARE_DELETE,
             FILE_OPEN_NO_RECALL | FILE_NON_DIRECTORY_FILE,
@@ -251,7 +258,7 @@ fn open_encoded(
     // SAFETY: a successful NtCreateFile transfers ownership of a new handle.
     let file = unsafe { File::from_raw_handle(handle) };
     match walk {
-        Walk::App | Walk::Selected | Walk::Stream => {
+        Walk::App | Walk::Cleanup | Walk::Selected | Walk::Stream => {
             validate(&file, walk)?;
             Ok(file)
         }
@@ -556,6 +563,20 @@ impl Directory {
     }
 
     pub fn visit_names(&self, mut visit: impl FnMut(String) -> io::Result<()>) -> io::Result<()> {
+        self.visit_entries(|units| {
+            let leaf = String::from_utf16(units).map_err(|_| refuse("non-Unicode filename"))?;
+            if leaf != "." && leaf != ".." {
+                name(&leaf)?;
+                visit(leaf)?;
+            }
+            Ok(())
+        })
+    }
+
+    pub(crate) fn visit_entries(
+        &self,
+        mut visit: impl FnMut(&[u16]) -> io::Result<()>,
+    ) -> io::Result<()> {
         // An empty NT relative name reopens the owned object, creating an
         // independent enumeration cursor without looking up its old pathname.
         let cursor = open_encoded(
@@ -608,11 +629,7 @@ impl Directory {
                 // SAFETY: the preceding check bounds this variable-length UTF-16 field.
                 let units =
                     unsafe { std::slice::from_raw_parts(entry.FileName.as_ptr(), length / 2) };
-                let leaf = String::from_utf16(units).map_err(|_| refuse("non-Unicode filename"))?;
-                if leaf != "." && leaf != ".." {
-                    name(&leaf)?;
-                    visit(leaf)?;
-                }
+                visit(units)?;
                 if entry.NextEntryOffset == 0 {
                     break;
                 }
@@ -627,6 +644,18 @@ impl Directory {
     }
     pub fn unlink(&self, leaf: &str) -> io::Result<()> {
         delete(&open(self, leaf, DELETE, FILE_OPEN, false)?)
+    }
+    pub(crate) fn remove_if_idle(&self, leaf: &str) -> io::Result<()> {
+        let file = open_encoded(
+            &self.0,
+            name(leaf)?,
+            DELETE,
+            FILE_OPEN,
+            false,
+            self.1,
+            Walk::Cleanup,
+        )?;
+        delete(&file)
     }
     pub fn rename(&self, file: &File, leaf: &str) -> io::Result<()> {
         self.rename_using(file, leaf, true)

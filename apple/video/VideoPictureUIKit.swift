@@ -6,32 +6,36 @@ typealias PictureControls = AVPlayerViewController
 func entryPresentedStack(_ entry: ExactSceneEntry) -> UInt32 { entry.presented_stack }
 func entryBackWithheld(_ entry: ExactSceneEntry) -> Bool { entry.backGuarded }
 
-extension VideoPicture: @preconcurrency AVPlayerViewControllerDelegate {
+extension VideoPicture {
   /// The system floats a video only in a session for playback.
   func preparePlayback() {
     let session = AVAudioSession.sharedInstance()
     guard session.category != .playback, session.category != .playAndRecord else { return }
     try? session.setCategory(.playback, options: .mixWithOthers)
   }
+}
 
+extension SceneVideoView {
   func playerViewControllerWillStartPictureInPicture(_ controller: AVPlayerViewController) {
-    willOpen(controller)
+    VideoPicture.of(self)?.willOpen(controller)
   }
 
-  func playerViewControllerDidStartPictureInPicture(_: AVPlayerViewController) { opened() }
+  func playerViewControllerDidStartPictureInPicture(_: AVPlayerViewController) {
+    VideoPicture.of(self)?.opened()
+  }
 
   func playerViewControllerDidStopPictureInPicture(_ controller: AVPlayerViewController) {
-    closed(controller)
+    VideoPicture.of(self)?.closed(controller)
   }
 
   func playerViewController(
     _ controller: AVPlayerViewController, failedToStartPictureInPictureWithError _: Error
-  ) { failed(controller) }
+  ) { VideoPicture.of(self)?.failed(controller) }
 
   func playerViewController(
     _: AVPlayerViewController,
     restoreUserInterfaceForPictureInPictureStopWithCompletionHandler done: @escaping (Bool) -> Void
-  ) { restore(done) }
+  ) { VideoPicture.of(self)?.restore(done) ?? done(false) }
 }
 
 @MainActor func videoFloats(_ view: SceneVideoView) -> Bool {
@@ -39,8 +43,7 @@ extension VideoPicture: @preconcurrency AVPlayerViewControllerDelegate {
 }
 
 @MainActor func adoptPicture(_ view: SceneVideoView, _ controls: AVPlayerViewController) {
-  guard let picture = VideoPicture.of(view), picture.adopt(controls) else { return }
-  controls.delegate = picture
+  _ = VideoPicture.of(view)?.adopt(controls)
 }
 
 extension SceneVideoView {

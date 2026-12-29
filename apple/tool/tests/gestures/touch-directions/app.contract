@@ -1,0 +1,31 @@
+component App:
+  state swipes = 0
+  state moved = false
+  state kept = false
+  state ended = false
+  action stop:
+    ended = true
+  action drag(dx: number, dy: number):
+    moved = moved || dx < 0
+  action settle(vx: number, vy: number):
+    if moved:
+      swipes = swipes + 1
+    moved = false
+  action move:
+    kept = true
+  action cancel:
+    kept = false
+  view:
+    column padding-top=80:
+      text `Swipes ${swipes}` height=30
+      scroll width=320 height=120 overflow-x="auto" overflow-y="hidden" scrollLeft=240:
+        row width=800 height=120 touch-action="pan-left pan-y" pan=drag panrelease=settle background-color="-exact-fill":
+          box width=330
+          text "Row"
+      text (kept ? "Kept" : "Free") height=30
+      text (ended ? "Settled" : "Ready") height=25
+      scroll height=300 width=320 scrollend=stop:
+        column height=900 touch-action="pan-x pan-down" background-color="-exact-fill":
+          column height=900 pointermove=move pointercancel=cancel:
+            box height=180
+            text "Feed"

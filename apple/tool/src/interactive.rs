@@ -381,6 +381,12 @@ pub fn launch_bundle<'a>(
     }
 }
 
+/// The installed `.app` bundle path inside `sim` for `identifier`.
+pub fn app_container(sim: &HumanSimulator, identifier: &str) -> Result<std::path::PathBuf> {
+    let path = simulator::simctl(&["get_app_container", &sim.udid, identifier, "app"])?;
+    Ok(std::path::PathBuf::from(path.trim()))
+}
+
 pub fn launch_with_edits(
     sim: &HumanSimulator,
     bundle: &Path,
@@ -388,6 +394,20 @@ pub fn launch_with_edits(
     url: &str,
     edits: Option<&Path>,
 ) -> Result<Option<u32>> {
+    install_and_launch(sim, bundle, identifier, &interactive(url, edits)?)
+}
+
+/// Starts the installed app again.
+pub fn relaunch_with_edits(
+    sim: &HumanSimulator,
+    identifier: &str,
+    url: &str,
+    edits: Option<&Path>,
+) -> Result<Option<u32>> {
+    launch(sim, identifier, &interactive(url, edits)?)
+}
+
+fn interactive<'a>(url: &'a str, edits: Option<&'a Path>) -> Result<Vec<&'a str>> {
     let mut arguments = vec!["--interactive", "--url", url];
     if let Some(path) = edits {
         arguments.extend([
@@ -395,7 +415,7 @@ pub fn launch_with_edits(
             path.to_str().ok_or("invalid edit socket path")?,
         ]);
     }
-    install_and_launch(sim, bundle, identifier, &arguments)
+    Ok(arguments)
 }
 
 fn install_and_launch(
@@ -405,16 +425,20 @@ fn install_and_launch(
     arguments: &[&str],
 ) -> Result<Option<u32>> {
     let bundle = bundle.to_str().ok_or("stamped bundle path is not UTF-8")?;
-    let stdout = crate::stage("installing and opening the app", || {
+    crate::stage("installing and opening the app", || {
         simulator::simctl(&["install", &sim.udid, bundle])?;
-        let launch = [
-            "launch",
-            "--terminate-running-process",
-            &sim.udid,
-            identifier,
-        ];
-        simulator::simctl(&[&launch, arguments].concat())
-    })?;
+        launch(sim, identifier, arguments)
+    })
+}
+
+fn launch(sim: &HumanSimulator, identifier: &str, arguments: &[&str]) -> Result<Option<u32>> {
+    let launch = [
+        "launch",
+        "--terminate-running-process",
+        &sim.udid,
+        identifier,
+    ];
+    let stdout = simulator::simctl(&[&launch, arguments].concat())?;
     Ok(parse_launch_pid(&stdout))
 }
 

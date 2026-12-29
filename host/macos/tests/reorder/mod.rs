@@ -113,3 +113,24 @@ fn a_grip_lifts_the_selected_rows_together() {
         false,
     );
 }
+
+#[test]
+#[ignore = "drags a clip to the edge of a strip in an offscreen AppKit window"]
+fn reorder_a_horizontal_strip() {
+    let ws = workspace_root();
+    let app = tempfile::tempdir().unwrap();
+    let source = ws.join("apple/tool/tests/gestures/strip-reorder/app.contract");
+    fs::copy(source, app.path().join("app.contract")).unwrap();
+    fs::write(
+        app.path().join("app.json"),
+        r#"{"app":{"name":"Clips","id":"org.example.clips"}}"#,
+    )
+    .unwrap();
+    exercise_window(
+        app.path(),
+        &ws.join("target/macos-reorder-strip"),
+        "Clips",
+        include_str!("Strip.swift"),
+        false,
+    );
+}

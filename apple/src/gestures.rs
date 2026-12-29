@@ -6,7 +6,7 @@
 use crate::{let_or_return, return_if};
 use core::ffi::c_void;
 use exact_motion::gesture::program::SwipeHaptic;
-use exact_motion::gesture::reorder::ReorderViewport;
+use exact_motion::gesture::reorder::{ReorderAxis, ReorderViewport};
 use exact_motion::gesture::{
     observe_style, EdgeDistances, GestureCommit, GestureCommitKind, GestureDsl, GestureEventKind,
     GestureId, GestureProgramEvent, GestureRuntime, HapticCue, HapticKind, PlatformFeel,
@@ -186,7 +186,11 @@ impl AppleGestureSession {
         if self.height_nodes.is_empty() && self.height_nodes.capacity() > 8 {
             self.height_nodes = Vec::new();
         }
-        self.pending_commits.retain(|commit| commit.node != node);
+        // UIKit may already have cancelled the owning touch before removing its bridge.
+        self.pending_commits.retain(|commit| {
+            commit.node != node
+                || matches!(&commit.kind, GestureCommitKind::Pinch(p) if p.parts().1)
+        });
         self.pending_haptics.retain(|cue| cue.node != node);
         self.record_events(evs);
     }
@@ -296,12 +300,13 @@ pub unsafe extern "C" fn exact_gesture_set_still(raw: *mut c_void, still: bool) 
 pub struct GestureRegistration {
     primary: u32,
     photo: bool,
+    pinch: bool,
     press_only: bool,
     handoff: bool,
     minimum: f64,
 }
 
-/// Registers a gesture declaration, returning a zero primary id on failure.
+/// The first non-pinch clause arbitrates scrolling. A pinch alone or a failed registration has no primary id.
 ///
 /// # Safety
 /// `raw` must be a live handle and `dsl_ptr` valid for `dsl_len` bytes.
@@ -316,19 +321,30 @@ pub unsafe extern "C" fn exact_gesture_register_dsl(
     let_or_return!(Ok(dsl) = crate::read(dsl_ptr, dsl_len) => Default::default());
     let_or_return!(Ok((ids, parsed)) = session.register_with_clauses(node, dsl) => Default::default());
     let bounds = session.runtime.handoff_detent_bounds(node);
+    let is_pinch = |clause: &exact_motion::gesture::GestureClause| {
+        matches!(
+            clause,
+            exact_motion::gesture::GestureClause::Recognizer {
+                spec: exact_motion::gesture::GestureSpec::Pinch { .. },
+                ..
+            }
+        )
+    };
+    let primary = parsed.clauses.iter().position(|clause| !is_pinch(clause));
     GestureRegistration {
-        primary: ids
-            .first()
+        primary: primary
+            .and_then(|index| ids.get(index))
             .and_then(|id| session.runtime.primary_gesture_id(*id))
             .map_or(0, |id| id.0),
         photo: parsed.has_photo_transform(),
+        pinch: parsed.clauses.iter().any(is_pinch),
         press_only: parsed.press_only(),
         handoff: bounds.is_some(),
         minimum: bounds.map_or(0.0, |(minimum, _)| minimum),
     }
 }
 
-/// Keep the current contact if only the swipe cues changed.
+/// Keep the current contact if the swipe still accepts its direction.
 ///
 /// # Safety
 /// `raw` must be a live handle. Both texts must be readable for their respective lengths.
@@ -598,7 +614,7 @@ pub unsafe extern "C" fn exact_gesture_take_commits(
 }
 
 /// Query each mounted tile for its root-space box in the first four entries.
-/// Query each reorderable list to fill `[vp_x, vp_y, vp_w, vp_h, scroll_y, max_scroll_y, content_extent, document_x, top_clip]`.
+/// Query each reorderable list to fill `[vp_x, vp_y, vp_w, vp_h, travel, maximum, extent, cross_origin, leading_clip]`.
 /// A grid below the top of its scrolling page has a negative top_clip.
 pub type ExactReorderListQuery =
     extern "C" fn(ctx: *mut c_void, list_node: u32, out9: *mut f64) -> bool;
@@ -631,6 +647,23 @@ fn reorder_viewport(
 
 /// Callback invoked once per mounted reorder handle `(handle_node, disabled)`.
 pub type ExactReorderHandleEmit = extern "C" fn(ctx: *mut c_void, handle_node: u32, disabled: bool);
+
+fn reorder_axis<const STRIPS: bool>(flags: u32, rows: &[ReorderSlot]) -> (ReorderAxis, f64) {
+    if !STRIPS {
+        return (ReorderAxis::Vertical, 0.);
+    }
+    let axis = match flags & 24 {
+        8 => ReorderAxis::Horizontal,
+        24 => ReorderAxis::HorizontalRtl,
+        _ => return (ReorderAxis::Vertical, 0.),
+    };
+    // Pinned rows can be disjoint. Only neighbours measure the used column gap.
+    let gap = rows
+        .windows(2)
+        .find(|w| w[1].logical_index == w[0].logical_index + 1)
+        .map_or(0., |w| (w[1].y - w[0].y - w[0].height).max(0.));
+    (axis, gap)
+}
 
 /// Read rows through the snapshot's visitor and query the host once per list for live
 /// geometry. Returns whether the session still owns a touch.
@@ -733,7 +766,10 @@ pub unsafe extern "C" fn exact_gesture_reorder_sync_snapshot(
                 }
                 tiles
             };
+            let (axis, gap) = reorder_axis::<{ exact_core_plan::lists::ACROSS }>(row.flags, &rows);
             Some(ReorderListDesc {
+                axis,
+                gap,
                 #[cfg(any(not(exact_core_product), exact_tile_reorder))]
                 tiles,
                 list_node: u64::from(row.node),
@@ -750,7 +786,6 @@ pub unsafe extern "C" fn exact_gesture_reorder_sync_snapshot(
                 total_count: row.index as usize,
                 slots: rows,
                 several: row.flags & 2 != 0,
-                ..Default::default()
             })
         })
         .collect();

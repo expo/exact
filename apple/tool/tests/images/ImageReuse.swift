@@ -1,5 +1,12 @@
 import UIKit
 
+// Stand in for the shared picture layer in this loader-only build.
+@MainActor func updateBorrowedPicture(_ view: SceneImageView) {
+  if !view.waitsForPicture {
+    view.layer.sublayers?.first { $0.name == "thumbnail" }?.removeFromSuperlayer()
+  }
+}
+
 private final class Arrivals: @unchecked Sendable {
   var count: Int?
 }
@@ -43,7 +50,9 @@ final class ReuseScene: UIResponder, UIWindowSceneDelegate {
     Task { @MainActor in
       var report: [String: Any] = [:]
       do {
-        if args[3] == "redisplay" {
+        if args[3] == "arrival" {
+          report = try await fixture.checkArrival(args[1])
+        } else if args[3] == "redisplay" {
           report = try await fixture.redisplay(args[1])
         } else if args[3] == "same-turn" {
           report = try await fixture.sameTurn(args[1])
@@ -109,6 +118,106 @@ final class ReuseScene: UIResponder, UIWindowSceneDelegate {
     #if DEVELOPMENT
       loader.seed = seed
     #endif
+  }
+
+  func checkArrival(_ base: String) async throws -> [String: Any] {
+    loader.setDecodedLimit(8 << 20)
+    let box = CGRect(x: 0, y: 100, width: 120, height: 120)
+    let photo = SceneImageView(frame: box)
+    scroll.addSubview(photo)
+    var loads = 0
+    var failures = 0
+    var fade: CFTimeInterval?
+    func show(_ path: String, _ name: String) {
+      let source = base + path
+      photo.prepareArrival(source, 0, name, 250)
+      photo.configure(source: source, kind: 0, fit: 3, tint: nil, label: "", loader: loader) {
+        fade = photo.layer.animation(forKey: "transition")?.duration
+        if $0 == nil { failures += 1 } else { loads += 1 }
+      }
+    }
+    func wait(_ condition: () -> Bool) async throws {
+      let deadline = CACurrentMediaTime() + 10
+      while !condition() {
+        if CACurrentMediaTime() > deadline { throw URLError(.timedOut) }
+        try await Task.sleep(nanoseconds: 10_000_000)
+      }
+    }
+    // A scroll can defer the next size while the visible request is still running.
+    for path in ["/lazy/fast", "/lazy/fail"] {
+      let pending = SceneImageView(frame: box)
+      let thumbnail = CALayer()
+      thumbnail.name = "thumbnail"
+      var finished = false
+      pending.configure(
+        source: base + path, kind: 0, fit: 5, tint: nil, label: "", loader: loader, lazy: true
+      ) { size in
+        precondition((size == nil) == path.hasSuffix("fail"))
+        finished = true
+      }
+      pending.layer.addSublayer(thumbnail)
+      pending.setImagePriority(.behind)
+      pending.layoutSubviews()
+      precondition(pending.hasDeferredLazyLoad && thumbnail.superlayer != nil)
+      try await wait { finished }
+      guard !pending.waitsForPicture, thumbnail.superlayer == nil else {
+        throw NSError(domain: "thumbnail survived " + path, code: 1)
+      }
+    }
+    show("/photo", base + "/fast")
+    try await wait { photo.image != nil }
+    precondition(photo.image?.size.width == 40 && photo.frame == box && loads == 0)
+    try await wait { loads > 0 }
+    precondition(photo.image?.size.width == 4000 && photo.frame == box && loads == 1)
+    precondition(UIAccessibility.isReduceMotionEnabled ? fade == nil : fade == 0.25)
+    let full = photo.image
+    photo.resetRecycledImage()
+    photo.frame = box
+    show("/photo", base + "/unused")
+    precondition(photo.image === full && loads == 2 && fade == nil)
+    show("/replacement", "")
+    let retained = photo.image === full
+    try await wait { loads == 3 }
+    precondition(UIAccessibility.isReduceMotionEnabled ? fade == nil : fade == 0.25)
+    let thumb = URL(string: base + "/detached/slow")!
+    autoreleasepool {
+      let pending = SceneImageView(frame: box)
+      let source = base + "/detached"
+      pending.prepareArrival(source, 0, thumb.absoluteString, 0)
+      pending.configure(
+        source: source, kind: 0, fit: 3, tint: nil, label: "", loader: loader)
+      withExtendedLifetime(pending) {
+        precondition(loader.flights[thumb]?.demands.count == 1)
+      }
+    }
+    let cancelled = loader.flights[thumb]?.demands.isEmpty != false
+    show("/fail", "rotated.png")
+    try await wait { failures > 0 && photo.image != nil }
+    precondition(photo.image?.size.width == 20 && failures == 1 && loads == 3)
+
+    // Keep the old row's request in flight even after the view leaves it.
+    var late = false
+    loader.load(URL(string: base + "/slow")!, pixels: box.size, fit: 3) { _ in late = true }
+    scroll.contentSize.height = 201 * scroll.bounds.height
+    for i in 0..<200 {
+      photo.resetRecycledImage()
+      scroll.contentOffset.y = CGFloat(i) * scroll.bounds.height
+      photo.frame = box.offsetBy(dx: 0, dy: scroll.contentOffset.y)
+      if i.isMultiple(of: 2) {
+        show("/pending", base + "/slow")
+        precondition(photo.image == nil)
+      } else {
+        show("/fast", base + "/unused")
+        precondition(photo.image?.size.width == 40)
+      }
+    }
+    try await wait { late && loader.flights.isEmpty }
+    precondition(photo.image?.size.width == 40 && loads == 103 && failures == 1)
+    return [
+      "rows": 200, "loads": loads, "failures": failures,
+      "reduced": UIAccessibility.isReduceMotionEnabled, "retained": retained,
+      "cancelled": cancelled,
+    ]
   }
 
   func show(_ prefix: String, row index: Int) async throws -> UIImage {

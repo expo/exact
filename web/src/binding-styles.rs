@@ -56,6 +56,11 @@ pub(crate) fn margin(id: StyleId) -> bool {
     )
 }
 
+/// Whether `id` is a padding or a margin.
+pub(crate) fn spacing(id: StyleId) -> bool {
+    margin(id) || exact_kernel_style::style::sides::is_padding(id)
+}
+
 pub(crate) fn inset(id: StyleId) -> bool {
     use StyleId::*;
     matches!(
@@ -65,48 +70,53 @@ pub(crate) fn inset(id: StyleId) -> bool {
 }
 
 pub(crate) fn numeric(b: &BindingsRow) -> Option<StyleId> {
+    StyleId::from_bit(b.id.into()).filter(|&id| sized(id))
+}
+
+fn sized(id: StyleId) -> bool {
     use StyleId::*;
-    let id = StyleId::from_bit(b.id.into())?;
-    if inset(id) {
-        return Some(id);
-    }
-    matches!(
-        id,
-        Width
-            | Height
-            | MinWidth
-            | MinHeight
-            | MaxWidth
-            | MaxHeight
-            | FlexBasis
-            | FlexGrow
-            | FlexShrink
-            | Order
-            | Rotate
-            | LineHeight
-            | LineClamp
-            | FontSize
-            | ColumnGap
-            | RowGap
-            | BorderRadiusTopLeft
-            | BorderRadiusTopRight
-            | BorderRadiusBottomLeft
-            | BorderRadiusBottomRight
-            | Scale
-            | Translate
-            | TransformOrigin
-            | AspectRatio
-            | X
-            | Y
-            | Rx
-            | Ry
-            | Cx
-            | Cy
-            | R
-            | GridTemplateColumns
-            | GridTemplateRows
-    )
-    .then_some(id)
+    inset(id)
+        || matches!(
+            id,
+            Width
+                | Height
+                | MinWidth
+                | MinHeight
+                | MaxWidth
+                | MaxHeight
+                | FlexBasis
+                | FlexGrow
+                | FlexShrink
+                | Order
+                | Rotate
+                | LineHeight
+                | LineClamp
+                | FontSize
+                | ColumnGap
+                | RowGap
+                | BorderRadiusTopLeft
+                | BorderRadiusTopRight
+                | BorderRadiusBottomLeft
+                | BorderRadiusBottomRight
+                | Scale
+                | Translate
+                | TransformOrigin
+                | AspectRatio
+                | X
+                | Y
+                | Rx
+                | Ry
+                | Cx
+                | Cy
+                | R
+                | GridTemplateColumns
+                | GridTemplateRows
+        )
+}
+
+/// Whether the page checks each number that it writes in the style `id`.
+pub(crate) fn checked(id: StyleId) -> bool {
+    sized(id) || spacing(id)
 }
 
 // Fixed routes use the runner's markup. Check the same result alternatives
@@ -257,7 +267,7 @@ impl Site<'_> {
         if let Some((selector, property)) = crate::projection::styles::part(style) {
             if style != StyleId::PlaceholderColor && live_choice(plan, b) {
                 let paint = BindingsRow {
-                    id: property as u16,
+                    id: crate::projection::styles::part_row(b.id, property),
                     ..*b
                 };
                 let number = census.control_number(node_site).unwrap_or(node_site);
@@ -408,7 +418,15 @@ impl Site<'_> {
         };
         // A direct padding or margin slot needs finite stops. A computed length
         // can use the numeric printer after that check.
-        if margin(style) || exact_kernel_style::style::sides::is_padding(style) {
+        // In a shared body, so can each other style with a unit.
+        let unit = || {
+            use crate::projection::styles::Printer::{Length, Percent, Px};
+            matches!(
+                disposition(style),
+                Disposition::Print(Length | Percent | Px)
+            )
+        };
+        if spacing(style) || scope.component_def.is_some() && unit() {
             style_scope.numeric_style = Some(style);
         }
         if plan.facts.motion.enabled()

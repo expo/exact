@@ -843,7 +843,7 @@ fn session_view_dispose_clears_held_state_and_refuses_leak_seed() {
     let applier_src = fs::read_to_string(swift.join("Applier.swift")).unwrap();
 
     let mut hooks = String::new();
-    exact_apple_tool::build::emit_activity_hooks(&mut hooks, true, false, false);
+    exact_apple_tool::build::emit_activity_hooks(&mut hooks, true, false, false, false);
     let harness = DISPOSE_HARNESS_SWIFT.replace("ACTIVITY_HOOKS", &hooks);
     let host = fs::read_to_string(swift.join("WindowHost.swift")).unwrap();
     let compile = |dir: &Path, src: &str, name: &str| -> PathBuf {
@@ -901,7 +901,8 @@ fn session_view_dispose_clears_held_state_and_refuses_leak_seed() {
     };
 
     let tmp = tempfile::tempdir().unwrap();
-    let applier_src = format!("{applier_src}\n{host}");
+    let record = include_str!("../../restoration/SceneRecord.swift");
+    let applier_src = format!("{applier_src}\n{record}\n{host}");
     let bin = compile(tmp.path(), &applier_src, "dispose_fix");
     let Some(sim) = acquire_simulator() else {
         eprintln!("no simulator runtime; verified compilation only");
@@ -1292,6 +1293,10 @@ mod tab_stacks;
 fn reorder_viewport_tracks_the_native_row_during_inset_changes() {
     let src = include_str!("../../motion/ReorderGesture.swift");
     let tiles = include_str!("../../motion/ReorderTiles.swift");
+    let axis = include_str!("../../motion/AppleReorder.swift")
+        .split_once("@MainActor\nextension GestureSessionHost")
+        .unwrap()
+        .0;
     let geometry = src.split_once("@MainActor\nstruct ReorderState").unwrap().0;
     let resize = include_str!("../../swift/GestureBridge.swift")
         .split_once("@MainActor private func cancelFoldAnimations")
@@ -1305,63 +1310,17 @@ fn reorder_viewport_tracks_the_native_row_during_inset_changes() {
         "../../swift/Applier.swift"
     ));
     check_gesture_probe(
-        &format!("{resize}\n{geometry}\n{tiles}\n{recognizer}\n{helpers}\n{modals}"),
+        &format!("{resize}\n{axis}\n{geometry}\n{tiles}\n{recognizer}\n{helpers}\n{modals}"),
         include_str!("gestures/ReorderViewport.swift"),
         "reorder geometry passed",
     );
 }
 
-#[test]
-fn pan_reports_incremental_window_points_and_one_release() {
-    let src = include_str!("../../transform/TransformHost.swift");
-    let start = src.find("class ScrollPolicyPan:").unwrap();
-    let end = src.find("private final class PresentationPolicy").unwrap();
-    let gate = src[start..end].trim_end().trim_end_matches("@MainActor");
-    // Let the probe supply location and velocity and observe failure before UIKit resets.
-    let layout = include_str!("../../transform/LayoutPan.swift")
-        .replace("final class LayoutPan:", "class LayoutPan:");
-    let axis = include_str!("../../transform/AxisLayoutPan.swift");
-    let selection = include_str!("../../transform/PanSelection.swift");
-    let ink = include_str!("../../../apps/apple-gestures/ink/modules/ink/ios/InkSurface.swift");
-    let modules = include_str!("../../../modules/apple-runtime/ExactAppModules.swift");
-    let providers = include_str!("../../native-views/NativeProviders.swift");
-    let mount = include_str!("../../native-views/NativeMount.swift");
-    let (container, _) = include_str!("../../native-views/NativeViewHost.swift")
-        .split_once("extension SessionView {")
-        .unwrap();
-    let owner = include_str!("../../transform/TouchOwner.swift");
-    let scroll = include_str!("../../swift/GestureScroll.swift");
-    let probe = include_str!("gestures/Pan.swift");
-    let source = format!("{scroll}\n{modules}\n{providers}\n{mount}\n{container}\n{ink}\n@MainActor {gate}\n{layout}\n{axis}\n{selection}\n{probe}");
-    let sim = acquire_simulator();
-    run_simulator_sources(
-        sim.as_ref(),
-        &[&source, owner],
-        "incremental pan passed",
-        true,
-    );
-    run_simulator_sources(sim.as_ref(), &[&source], "wrong ink decision", false);
-}
+#[path = "gestures/pan.rs"]
+mod pan;
 
-#[test]
-fn outgoing_video_pauses_without_losing_its_frame() {
-    // The probe's session view stands in for the scene that `syncVideoFace` reads.
-    let (view, _) = include_str!("../../video/VideoView.swift")
-        .split_once("  func clipVideoCorners(")
-        .unwrap();
-    let files = include_str!("../../image-pipeline/ExactAppFiles.swift");
-    let clip = include_bytes!("../../../host/macos/tests/mail/clip.mp4");
-    let probe = include_str!("VideoRetirement.swift").replace("CLIP_BYTES", &format!("{clip:?}"));
-    let policy = exact_apple_tool::admit::Playback::default().swift();
-    check_simulator_sources(
-        &[
-            &format!("{policy}{view}}}\n{files}\n{probe}"),
-            include_str!("../../swift/FieldCommands.swift"),
-            include_str!("../../video/VideoSeek.swift"),
-        ],
-        "video retirement passed",
-    );
-}
+#[path = "video/retirement.rs"]
+mod retirement;
 
 #[test]
 fn a_floating_video_tells_the_app_and_outlives_its_page() {
@@ -1380,6 +1339,7 @@ fn a_floating_video_tells_the_app_and_outlives_its_page() {
     let probe = include_str!("VideoPicture.swift").replace("CLIP_BYTES", &format!("{clip:?}"));
     check_simulator_sources(
         &[
+            include_str!("../../video/VideoResolution.swift"),
             &format!("{policy}{view}  func retireVideoView({retire}"),
             include_str!("../../video/VideoPicture.swift"),
             include_str!("../../video/VideoPictureUIKit.swift"),
@@ -1409,6 +1369,7 @@ fn video_reports_what_its_player_does() {
     let probe = include_str!("VideoReports.swift").replace("CLIP_BYTES", &format!("{clip:?}"));
     check_simulator_sources(
         &[
+            include_str!("../../video/VideoResolution.swift"),
             &format!("{policy}{view}}}"),
             include_str!("../../video/VideoReports.swift"),
             include_str!("../../video/PlaybackControls.swift"),

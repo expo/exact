@@ -356,9 +356,9 @@ class GestureController(
             val (id, registered) = it.next()
             val wanted = next[id]
             if (wanted != registered) {
-                // A swipe that only plays other cues keeps the finger it follows.
+                // The runtime checks whether the swipe still accepts the held direction.
                 val replacing = wanted != null && wanted.copy(spec = registered.spec) == registered
-                if (replacing && Native.gestureRetune(h, id.toLong(), registered.spec, wanted.spec)) {
+                if (replacing && Native.gestureRetune(h, id.toLong(), registered.spec, wanted.spec, registered.contactWidth.toDouble())) {
                     registered.spec = wanted.spec
                     continue
                 }
@@ -580,12 +580,12 @@ class GestureController(
             val p = scene.nodes[pid] ?: break
             if (rootOverride != 0 && pid == rootOverride) {
                 if (p.isScrollable) {
-                    x -= p.scrollX
+                    x -= scene.shownScrollX(p)
                     y -= scene.shownScrollY(p)
                 }
                 break
             }
-            x += p.x - if (p.isScrollable) p.scrollX else 0f
+            x += p.x - if (p.isScrollable) scene.shownScrollX(p) else 0f
             y += p.y - if (p.isScrollable) scene.shownScrollY(p) else 0f
             pid = p.parentId
             steps++
@@ -751,6 +751,7 @@ class GestureController(
     fun performReorderAction(handleNode: Int, kind: Int, targetListNode: Long): Boolean {
         val h = handle
         if (h == 0L) return false
+        syncReorderToNative(h)
         val ok = Native.gestureReorderStepAction(h, handleNode.toLong(), kind, targetListNode, nowSeconds())
         if (ok) deliverGestures()
         return ok
@@ -788,9 +789,9 @@ class GestureController(
                     val id = hitGestureChain[it]
                     registrations[id]?.let { binding ->
                         binding.contactSequence++
-                        // A knee in percent follows the width that the element has now.
-                        if ('%' in binding.spec) {
-                            Native.gestureMeasure(h, id.toLong(), (scene.nodes[id]?.width ?: 0f).toDouble())
+                        if ("swipe" in binding.spec) {
+                            binding.contactWidth = scene.nodes[id]?.width ?: 0f
+                            if ('%' in binding.spec) Native.gestureMeasure(h, id.toLong(), binding.contactWidth.toDouble())
                         }
                     }
                     id.toLong()
@@ -932,8 +933,8 @@ class GestureController(
                     }
                 }
                 if (!hasHandle) return null
-                // A page can have scrolled since the scene last changed, and a grid moves with it.
-                if (TILE_REORDER && scene.reorderLists.any { it.tiles }) syncReorderToNative(h)
+                // A scroll moves the rows, and does not always change the scene.
+                syncReorderToNative(h)
                 val pid = event.getPointerId(0)
                 val chain = LongArray(hitGestureChain.size) { hitGestureChain[it].toLong() }
                 val bits = Native.gestureReorderStepPointer(
@@ -1148,12 +1149,12 @@ class GestureController(
             val p = scene.nodes[pid] ?: break
             if (rootOverride != 0 && pid == rootOverride) {
                 if (p.isScrollable) {
-                    ax -= p.scrollX
+                    ax -= scene.shownScrollX(p)
                     ay -= scene.shownScrollY(p)
                 }
                 break
             }
-            ax += p.x - if (p.isScrollable) p.scrollX else 0f
+            ax += p.x - if (p.isScrollable) scene.shownScrollX(p) else 0f
             ay += p.y - if (p.isScrollable) scene.shownScrollY(p) else 0f
             pid = p.parentId
             steps++

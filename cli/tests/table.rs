@@ -298,7 +298,7 @@ keyframes grow:
 }
 
 #[test]
-fn macos_refuses_one_direction_of_touch_action_where_it_would_ignore_it() {
+fn macos_accepts_directional_touch_action_on_pans_and_canvases() {
     let app = br#"component App:
   action drag(dx: number, dy: number):
     let moved = dx
@@ -319,7 +319,7 @@ fn macos_refuses_one_direction_of_touch_action_where_it_would_ignore_it() {
     let (out, _) = run("exact check macos", &[("app.contract", app)]);
     assert_eq!(
         finding_sites(&out, "host.macos.touch-action"),
-        [6, 7, 12, 13].map(|line| ("app.contract", line))
+        [7].map(|line| ("app.contract", line))
     );
     assert_eq!(out.result["errors"], 1, "{:?}", out.findings);
     let (out, _) = run("exact check android", &[("app.contract", app)]);
@@ -751,7 +751,7 @@ fn fix_states_its_model_in_the_same_words_in_its_schema_and_its_rule() {
 
 #[test]
 fn dev_refuses_unsupported_registered_host_without_session_engine_wording() {
-    let (envelope, _) = run("exact dev android", &[]);
+    let (envelope, _) = run("exact dev tvos", &[]);
     assert_eq!(envelope.verdict, Verdict::Usage);
     assert_eq!(envelope.findings[0].id, "cli.host-unsupported");
     let rendered = exact_cli::render::envelope(&envelope);

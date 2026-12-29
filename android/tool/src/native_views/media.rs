@@ -104,7 +104,15 @@ pub(super) fn stage(
         let part = slice_of(schema, slice);
         let (field, class, start, sources) = if slice == VIDEO {
             staged.camera = true;
-            let sources = vec![source!("VideoProvider.kt"), source!("MovieTake.kt")];
+            let mut sources = vec![source!("VideoProvider.kt"), source!("MovieTake.kt")];
+            if schema.slice(CAMERA).is_some() {
+                sources.push(source!("SharedTake.kt"));
+            } else {
+                sources.push((
+                    "Take.kt",
+                    "package exact.modules.exact_media\ninternal typealias Take = MovieTake\n",
+                ));
+            }
             ("camera", "VideoProvider", START_VIDEO, sources)
         } else {
             let mut sources = vec![source!("ExactMedia.kt"), source!("RecordingProvider.kt")];
@@ -121,13 +129,8 @@ pub(super) fn stage(
         let bindings = bindings(&part, "exact.android.app", Some((KOTLIN_PACKAGE, class)))?
             .ok_or("Missing recording operations")?;
         add(&format!("{class}Bindings.kt"), &bindings)?;
-        let preview = if slice == VIDEO && schema.slice(CAMERA).is_some() {
-            "{ context, lost -> exact.modules.exact_media.photo.borrowCamera(context, lost) }"
-        } else {
-            ""
-        };
         staged.held.push_str(&format!(
-            "    private val {field} = {KOTLIN_PACKAGE}.{class}({preview})\n"
+            "    private val {field} = {KOTLIN_PACKAGE}.{class}()\n"
         ));
         staged.closes.push(if slice == VIDEO {
             "camera.close()"

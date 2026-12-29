@@ -13,6 +13,7 @@ use actor::{Actor, Exchange, Input, Turn};
 use exact_engine_api::{CallFailure, CallFailureKind, Kind, Reply, Ticket, Work};
 use exact_engine_carrier::{Answered, Asked, Heard};
 use exact_js_ibex::actor::http::FetchReply;
+use exact_js_ibex::actor::{ActorRead, ActorTicket};
 use exact_js_ibex::capsec_carriers::{CarrierError, HttpRequest, HttpResponse, HttpTransport};
 use exact_js_ibex::carrier::HostlessCarrier;
 use exact_js_ibex::upload;
@@ -283,6 +284,7 @@ impl Call {
 /// What the session decides for a script.
 pub(crate) trait Door {
     fn live(&self, ticket: Ticket) -> bool;
+    fn publish(&mut self, ticket: Ticket, read: ActorRead) -> bool;
     /// It grows with each reset of navigation, which ends the actor.
     fn epoch(&self) -> u64;
     fn now_ms(&self) -> f64;
@@ -365,7 +367,7 @@ struct Session {
     sources: Vec<String>,
     epoch: u64,
     /// The calls it has not answered, by key.
-    calls: BTreeMap<u64, Call>,
+    calls: BTreeMap<u64, (Call, Option<ActorTicket>)>,
     /// Its requests whose replies the session holds, by number.
     fetches: BTreeMap<u64, (Cause, SyncSender<Reply>, Exchange)>,
     /// When its next timer is due.
@@ -414,7 +416,7 @@ impl Scripts {
     pub fn ask(&mut self, issued: Issued, Asked { key, source, args }: Asked) {
         let call = Call { key, issued };
         let job = if self.shares(&source) {
-            self.actor.calls.insert(key, call.clone());
+            self.actor.calls.insert(key, (call.clone(), None));
             let cause = Cause {
                 call,
                 refused: false,
@@ -434,6 +436,15 @@ impl Scripts {
             self.script.abandon();
             self.cancelled.push(call.key);
         }
+        self.actor.calls.retain(|&key, (call, reader)| {
+            if let Some(reader) = reader.take_if(|_| !live(call.ticket())) {
+                self.queue
+                    .push_front(Job::Actor(self.actor.caller.clone(), Input::Cancel(reader)));
+                self.cancelled.push(key);
+                return false;
+            }
+            true
+        });
         self.queue.retain(|job| {
             let Job::Function(call, ..) = job else {
                 return true;
@@ -448,11 +459,25 @@ impl Scripts {
 
     /// Run calls in order until one waits for a reply that the session holds.
     fn advance(&mut self, door: &mut dyn Door, faults: Option<&Faults>) {
+        let mut budget = exact_core_plan::TIMER_FIRE_LIMIT;
         while self.parked.is_none() {
             match self.queue.pop_front() {
                 Some(Job::Function(call, source, args)) => {
                     self.script.call(&call.issued, source, args);
                     self.follow(call, door, faults);
+                }
+                Some(Job::Actor(cause, Input::Read(key, reader))) => {
+                    if budget == 0 {
+                        let why = "The actor kept yielding values without waiting. Wait for an update before yielding another value.";
+                        if let Some(faults) = faults {
+                            faults.lock().error(why.into());
+                        }
+                        self.settle(key, failed("dataActor", why), faults);
+                        self.turn(cause, Input::Cancel(reader), door, faults);
+                    } else {
+                        budget -= 1;
+                        self.turn(cause, Input::Read(key, reader), door, faults);
+                    }
                 }
                 Some(Job::Actor(cause, input)) => self.turn(cause, input, door, faults),
                 None => {
@@ -526,17 +551,48 @@ impl Scripts {
         });
         let refused = cause.as_ref().is_some_and(|cause| cause.refused);
         for (key, reply) in turn.replies {
-            if let (Some(call), Some(faults)) = (self.actor.calls.get(&key), faults) {
+            if let (Some((call, _)), Some(faults)) = (self.actor.calls.get(&key), faults) {
                 let refused = refused || excused.is_some() && thrown(&reply) == excused.as_deref();
                 faults.lock().settled.insert(call.ticket(), refused);
             }
             self.settle(key, reply, faults);
+        }
+        for (key, reader, read) in turn.reads {
+            let Some((call, slot)) = self.actor.calls.get_mut(&key) else {
+                continue;
+            };
+            let ticket = call.ticket();
+            let end = matches!(read, ActorRead::End);
+            let accepted = door.live(ticket) && door.publish(ticket, read);
+            if accepted && !end && door.live(ticket) {
+                *slot = Some(reader.clone());
+                self.queue
+                    .push_back(Job::Actor(cause.clone(), Input::Read(key, reader)));
+            } else {
+                if !end {
+                    self.queue
+                        .push_front(Job::Actor(cause.clone(), Input::Cancel(reader)));
+                }
+                if !accepted && door.live(ticket) {
+                    self.settle(key, failed("dataActor", "Invalid iterator result"), faults);
+                } else {
+                    self.actor.calls.remove(&key);
+                    self.cancelled.push(key);
+                }
+            }
         }
         if let Some(faults) = faults {
             for why in turn.faults {
                 let failure = CallFailure::new(CallFailureKind::Unavailable, why);
                 faults.lock().called("dataActor".into(), &Err(failure));
             }
+        }
+        // A value can make a guard reset navigation. Retire this turn before taking
+        // the replacement calls that the reset released.
+        let epoch = door.epoch();
+        if epoch != self.actor.epoch {
+            self.follow_navigation(epoch, faults);
+            return;
         }
         if turn.ended && !reset {
             self.end_actor(faults);
@@ -602,7 +658,7 @@ impl Scripts {
 
     /// Answer a call of the actor.
     fn settle(&mut self, key: u64, reply: Reply, faults: Option<&Faults>) {
-        if let Some(call) = self.actor.calls.remove(&key) {
+        if let Some((call, _)) = self.actor.calls.remove(&key) {
             self.finish(call, reply, faults);
         }
     }
@@ -652,7 +708,7 @@ impl Scripts {
             Job::Function(call, ..) => Some(call),
             Job::Actor(..) => None,
         });
-        let actor = self.actor.calls.values();
+        let actor = self.actor.calls.values().map(|(call, _)| call);
         parked.chain(queued).chain(actor).map(Call::ticket)
     }
 }

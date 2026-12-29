@@ -17,6 +17,27 @@ fn a_signed_update_needs_row_toggle_reporting() {
 }
 
 #[test]
+fn an_ios_update_needs_the_window_counter_in_the_binary() {
+    let plan = contract::compile(
+        r#"type Counts = { late: number }
+component App:
+  resource frames = exactFrames() as shape Counts
+  view:
+    text `${frames.late}`
+"#,
+    )
+    .unwrap();
+    let needs = ios_needs(&plan);
+    let mut update = signed::Fixture::new().manifest(&[]);
+    update.linked_capabilities.clear();
+    let error = check_ios_update(None, &plan, &update).unwrap_err();
+    assert!(error.contains("exactFrames()"), "{error}");
+    check_ios_update(Some(&plan), &plan, &update).unwrap();
+    assert_ne!(stage(&Names::new(), &plan, needs.clone()), "staged");
+    assert_eq!(stage(&needs, &plan, needs.clone()), "staged");
+}
+
+#[test]
 fn only_a_binary_with_a_store_can_stage_a_secret_call() {
     use crate::build::{core_product::Own, prebuilt_reader_tests::Linked};
     let dir = tempfile::tempdir().unwrap();

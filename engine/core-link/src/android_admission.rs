@@ -388,8 +388,8 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
             };
             let known = binding_closed_values(p, &b, |value| {
                 let rows = Transitions::parse(transition_text(&value)?).ok()?;
-                use Property::{Opacity, Rotate, Scale, Translate};
-                for property in [Translate, Opacity, Rotate, Scale] {
+                use Property::{Opacity, Rotate, Scale, Translate, Visibility};
+                for property in [Translate, Opacity, Rotate, Scale, Visibility] {
                     if !plays(property) && rows.matching(property).is_some_and(|row| row.starts()) {
                         record(Gap::Transition(property), site);
                     }

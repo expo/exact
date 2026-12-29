@@ -9,7 +9,7 @@ extension ExactClipboardModule {
     // Some apps read HTML without a declared encoding as Latin-1.
     try write(
       [.html: #"<meta charset="utf-8">"# + html, .utf8PlainText: text], for: call,
-      expiresIn: args.expiresIn, localOnly: args.localOnly)
+      expiresIn: args.expiresIn, localOnly: args.localOnly, sensitive: args.sensitive)
     return html
   }
 }

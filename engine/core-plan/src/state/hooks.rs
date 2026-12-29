@@ -187,7 +187,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             .as_mut()?
             .data
             .as_mut()
-            .map(|d| d.enable_accounts())
+            .map(|d| d.enable_accounts(false))
     }
 
     /// Return the 32-hex-digit account header seal when account mode is active.
@@ -793,6 +793,12 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                     if let Some((_, value)) =
                         self.row_fields(slot).iter().rfind(|(f, _)| *f == cached)
                     {
+                        if field == Field::Text {
+                            return Err(format!(
+                                "Text binding {} needs its row to remount.",
+                                b_id.0
+                            ));
+                        }
                         rows.push((slot, cached, value.clone()));
                         continue;
                     }
@@ -831,6 +837,8 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                         _ => value,
                     };
                     dynamic.push((slot, field, value, style));
+                } else if changed.is_some() {
+                    return Err(format!("Binding {} needs a new mount.", b_id.0));
                 }
             }
         }

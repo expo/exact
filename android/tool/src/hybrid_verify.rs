@@ -10,6 +10,7 @@
 //! `extractNativeLibs=false`, release-not-debuggable, no default cleartext traffic, cryptographic
 //! `apksigner verify`, and `ExactWorldSurface` DEX P9 zero-world isolation.
 
+pub(crate) mod app_code;
 pub(crate) mod assets;
 mod collection;
 pub(crate) mod delivery;
@@ -216,6 +217,8 @@ pub fn check_play_input(stage: &Path) -> Result<()> {
         let bytes = io(fs::read(dir.join(name)), "read staged DEX")?;
         game::collect_dex_classes(&bytes, &mut dex)?;
     }
+    reject_if!(dex.contains(crate::app_code::DEV_CLASS) =>
+        "Play cannot take an app that loads edited code");
     check_play_providers(stage, &dex)?;
     library::check_stage(stage, &plan, &dex, |entry| {
         let library = stage.join(entry);
@@ -540,11 +543,17 @@ fn verify_folder(
 ) -> Result<HybridSizes> {
     // Stage 1: pre-strip symbol audit on private unstripped .so copies.
     let mut unstripped_has_views = None;
+    let mut unstripped_has_ibex = None;
     if let Some(unstripped_android) = &options.unstripped_android {
         let symbols = tools.unstripped_symbols(HYBRID_LIB, unstripped_android)?;
         verify::no_driver(&symbols)?;
         check_dynamic_colour_symbols(options.expect_dynamic_colours, &symbols)?;
         unstripped_has_views = Some(symbols.contains("exact_android::native_views::"));
+        unstripped_has_ibex = Some(
+            symbols.contains("ibex_vm::")
+                || symbols.contains("ibex_bc::")
+                || symbols.contains("ibex_heap::"),
+        );
     }
     let shader = first_shader(bytes);
     if let (Some(_), Some(name)) = (&expected.world, &shader) {
@@ -726,7 +735,14 @@ fn verify_folder(
                 sizes.plan += len;
                 continue;
             }
-            name if [uniform::LIB, delivery::LIB, sounds::LIB, widgets::LIB].contains(&name)
+            name if [
+                uniform::LIB,
+                delivery::LIB,
+                sounds::LIB,
+                widgets::LIB,
+                crate::app_code::LIB,
+            ]
+            .contains(&name)
                 || library::is_library(name) =>
             {
                 item.require_stored("zip -0")?;
@@ -876,7 +892,7 @@ fn verify_folder(
             match entry.symbol_kind.as_str() {
                 "operation" | "published-value" | "stream" => local_calls = true,
                 "view" => {
-                    local_views = true;
+                    local_views |= native_views::shows_views(&decoded_plan, &entry.package_id);
                     local_calls |= !entry.view_commands.is_empty();
                 }
                 _ => bail!("unsupported symbol in {MODULES}"),
@@ -929,12 +945,19 @@ fn verify_folder(
         } else if vectors_bytes.is_some() {
             bail!("{HYBRID_VECTORS} present on non-vector plan (violates P9)");
         }
-        let needs_ibc = crate::queries::needs_bytecode(
-            plan,
-            &dex_classes,
-            &android_exports,
-            ibc_bytes.is_some(),
-        )?;
+        let app_code_sources =
+            app_code::check(options, &entries, &dex_classes, &android_exports, tools)?;
+        let needs_ibc = match &app_code_sources {
+            Some(sources) if options.app_dir.is_some() => exact_core_plan::app_source_names(plan)
+                .any(|name| !sources.iter().any(|own| own == name)),
+            Some(_) => ibc_bytes.is_some(),
+            None => crate::queries::needs_bytecode(
+                plan,
+                &dex_classes,
+                &android_exports,
+                ibc_bytes.is_some(),
+            )?,
+        };
         let has_ibex_native_class = dex_classes.contains(IBEX_NATIVE_CLASS);
         if needs_ibc {
             let Some(ibc) = ibc_bytes else {
@@ -948,7 +971,8 @@ fn verify_folder(
             } else {
                 exact_js_ibex::IbexAppCarrier::verify_sending
             };
-            verify(plan, ibc, &[])
+            let native_sources = app_code_sources.as_deref().unwrap_or(&[]);
+            verify(plan, ibc, native_sources)
                 .map_err(|e| format!("{HYBRID_IBC} export parity failed: {e}"))?;
             // Only an app whose bytecode keeps a secret links the Keystore store (P9).
             reject_if!(keeps != android_exports.contains(KEPT_SECRETS_EXPORT) =>
@@ -973,6 +997,8 @@ fn verify_folder(
             }) {
                 bail!("non-ibc APK {HYBRID_LIB} leaked JNI export {leaked} (violates P9)");
             }
+            reject_if!(!options.all_features && unstripped_has_ibex == Some(true) =>
+                "non-ibc {HYBRID_LIB} linked JavaScript engine symbols (violates P9)");
         }
     }
 
@@ -1201,6 +1227,7 @@ fn verify_folder(
         TARGET_SDK,
         activity,
     )?;
+    verify::debuggable(&badge, options.expect_app_code_dev)?;
     if let Some(manifest) = &expected.manifest {
         options.apk_version(manifest)?.verify(&tree)?;
     }
@@ -1227,10 +1254,15 @@ fn verify_folder(
             ))
         },
     )?;
-    native_views::network::verify(
+    let app_code_plain_http = match (options.app_dir.as_deref(), expected.manifest.as_ref()) {
+        (Some(app), Some(manifest)) => crate::app_code::plain_http(app, &manifest.json)?,
+        _ => false,
+    };
+    native_views::network::verify_with_app_code(
         &tree,
         &entries,
         ibc_bytes,
+        app_code_plain_http,
         expected.allow_cleartext,
         |file| tools.compiled_xml(file),
     )?;

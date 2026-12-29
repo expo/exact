@@ -1,4 +1,4 @@
-function $sourceCall(fn,args,receiver){
+/*owned{*/function $sourceCall(fn,args,receiver){
   const pure=fn.pure===true, value=Reflect.apply(fn,receiver,args);
   if(!pure)return value;
   if(value instanceof ReadableStream)value.cancel().catch(()=>{});
@@ -6,7 +6,7 @@ function $sourceCall(fn,args,receiver){
   else return value;
   throw TypeError('A pure source must return a synchronous value');
 }
-// Readers belong to committed requests. Retire after commit so rollback leaves
+/*}else{*//*}owned*/// Readers belong to committed requests. Retire after commit so rollback leaves
 // the previous reader live. A late module may return a stream after retirement.
 const $readers=new Map();
 function $retireSources(all=false){
@@ -20,12 +20,15 @@ function $retireSources(all=false){
 addEventListener('pagehide',e=>{if(!e.persisted)$retireSources(true)});
 r.addEventListener('exact-retire',()=>{hidden=true;$retireSources(true)});
 async function $sourceResult(i, seq, value, settle){
-  if (!(value instanceof ReadableStream)) return settle(true,value);
+  /*client{*/const iterator=value instanceof $clientReader;
+  if(!iterator&&!(value instanceof ReadableStream))return settle(true,value);
+  /*}else{*/if (!(value instanceof ReadableStream)) return settle(true,value);/*}client*/
   if (hidden || resources[i]?.seq!==seq) return value.cancel().catch(()=>{});
   let reader;
   try {
-    reader=value.getReader();
-    $readers.set(i,{seq,reader});
+    reader=/*client{*/iterator?value.getReader(i,seq):/*}else{*//*}client*/value.getReader();
+    $readers.set(i,{seq,reader});/*client{*/
+    if(iterator&&reader.signal.aborted)return reader.abort();/*}else{*//*}client*/
     for (;;) {
       const {done,value}=await reader.read();
       if ($readers.get(i)?.reader!==reader) break;
@@ -33,10 +36,19 @@ async function $sourceResult(i, seq, value, settle){
         if (resources[i]?.pending) settle(false,Error("Stream ended without a reply"));
         break;
       }
-      settle(true,value);
+      settle(true,value);/*client{*/
+      if($readers.get(i)?.reader!==reader)break;
+      if(iterator&&resources[i]?.failed){
+        reader.cancel().catch(()=>{});
+        break;
+      }/*}else{*//*}client*/
     }
   } catch (e) {
-    settle(false,e);
+    /*client{*/if(iterator){
+      if($readers.get(i)?.reader!==reader)return;
+      reader.cancel().catch(()=>{});
+    }
+    /*}else{*//*}client*/settle(false,e);
   } finally {
     reader?.releaseLock();
     if ($readers.get(i)?.reader===reader) $readers.delete(i);

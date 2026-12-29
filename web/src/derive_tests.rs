@@ -308,7 +308,9 @@ fn field_paths_and_conservative_reads_keep_their_outcomes() {
         ("box.inner.value", vec![1, 1, 2], 2),
         ("[1, 2].filter(n => box.show).length", vec![2, 0, 0], 2),
         ("box.items.length", vec![2, 2, 3], 2),
-        ("box.items.isEmpty() ? 1 : 0", vec![0, 0, 0], 2),
+        ("box.items.isEmpty() ? 1 : 0", vec![0, 0, 0], 1),
+        ("box.items.length > 0 ? 1 : 0", vec![1, 1, 1], 1),
+        ("box.items.length > 2 ? 1 : 0", vec![0, 0, 1], 2),
         (
             "match first(box.items) { case some(n) => n, case none => 0 }",
             vec![3, 3, 7],

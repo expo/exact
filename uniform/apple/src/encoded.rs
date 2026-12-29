@@ -1,13 +1,10 @@
 //! Pictures as the host has them.
-use exact_uniform::{Bytes, Picture, RasterKey};
-use objc2::{
-    AnyThread, msg_send,
-    rc::{Retained, autoreleasepool},
-};
+use exact_gpu_metal::LayerMemory;
+use exact_uniform::{Bytes, Encoded as _, Picture, RasterKey, Source};
+use objc2::rc::autoreleasepool;
 use objc2_core_foundation::{CFRetained, CGPoint, CGRect, CGSize};
 use objc2_core_graphics::*;
-use objc2_foundation::{NSDiscardableContent, NSPurgeableData};
-use std::{ffi::c_void, sync::Mutex};
+use std::sync::{Arc, Mutex};
 
 /// How many rasters of a picture are kept, and from how many bytes on.
 const RASTERS: usize = 2;
@@ -18,7 +15,78 @@ pub struct Encoded {
     image: CFRetained<CGImage>,
     size: [u32; 2],
     /// What boxes showed of it, the last one last, in memory that the system takes when it is short.
-    rasters: Mutex<Vec<(RasterKey, Retained<NSPurgeableData>)>>,
+    rasters: Mutex<Vec<(RasterKey, Arc<Kept>)>>,
+}
+
+/// What a box shows of a picture, in memory that the GPU reads and that the system may take while
+/// nothing uses it.
+struct Kept {
+    memory: LayerMemory,
+    opaque: bool,
+    users: Mutex<u32>,
+}
+
+/// A use of that memory. The system may take it when the last one ends.
+pub struct Lease(Arc<Kept>);
+
+impl Kept {
+    /// None when the system took it.
+    fn lease(self: &Arc<Self>) -> Option<Lease> {
+        let mut users = self.users.lock().unwrap();
+        if *users == 0 && !self.memory.hold() {
+            return None;
+        }
+        *users += 1;
+        Some(Lease(self.clone()))
+    }
+}
+
+impl Lease {
+    /// What `key` takes of a picture, or why the system has no memory for it.
+    pub fn new(key: &RasterKey, picture: &Picture) -> Result<Self, String> {
+        let mut opaque = false;
+        let write = |out: &mut [u8], pitch| opaque = key.resample_into(picture, out, pitch);
+        let memory = LayerMemory::written(key.size, write)?;
+        Ok(Self(Arc::new(Kept {
+            memory,
+            opaque,
+            users: Mutex::new(1),
+        })))
+    }
+
+    /// Whether every pixel is opaque.
+    pub fn is_opaque(&self) -> bool {
+        self.0.opaque
+    }
+
+    pub fn memory(&self) -> &LayerMemory {
+        &self.0.memory
+    }
+}
+
+impl Clone for Lease {
+    fn clone(&self) -> Self {
+        *self.0.users.lock().unwrap() += 1;
+        Self(self.0.clone())
+    }
+}
+
+impl Drop for Lease {
+    fn drop(&mut self) {
+        let mut users = self.0.users.lock().unwrap();
+        *users -= 1;
+        if *users == 0 {
+            self.0.memory.let_go();
+        }
+    }
+}
+
+/// What a box shows of a picture, for a texture.
+pub enum Raster {
+    /// To be copied into it.
+    Copied(Bytes),
+    /// In the memory that it reads.
+    Lent(Lease),
 }
 
 // SAFETY: an image does not change, and Core Graphics draws one on any thread. One thread at a time
@@ -43,50 +111,51 @@ impl Encoded {
     }
 
     /// A raster that is kept, unless the system took it.
-    fn kept(&self, key: &RasterKey) -> Option<Bytes> {
+    fn kept(&self, key: &RasterKey) -> Option<Lease> {
         let mut rasters = self.rasters.lock().unwrap();
         let at = rasters.iter().position(|(kept, _)| kept == key)?;
         let raster = rasters.remove(at);
-        if !raster.1.beginContentAccess() {
-            return None;
-        }
-        let mut pixels = Bytes::zeros(raster.1.len());
-        // SAFETY: Nothing changes the data, and it is there until the access ends.
-        pixels.copy_from_slice(unsafe { raster.1.as_bytes_unchecked() });
-        raster.1.endContentAccess();
+        let lease = raster.1.lease()?;
         rasters.push(raster);
-        Some(pixels)
+        Some(lease)
     }
 
-    fn keep(&self, key: RasterKey, pixels: &[u8]) {
-        let bytes = pixels.as_ptr().cast::<c_void>();
-        // SAFETY: This is `NSData`'s initializer, which copies the bytes.
-        let data: Retained<NSPurgeableData> = unsafe {
-            msg_send![NSPurgeableData::alloc(), initWithBytes: bytes, length: pixels.len()]
+    fn decoded(&self, key: &RasterKey) -> Raster {
+        let picture = self.decode();
+        let Ok(lease) = Lease::new(key, &picture) else {
+            return Raster::Copied(key.resample(&picture));
         };
-        // New data is being accessed.
-        data.endContentAccess();
         let mut rasters = self.rasters.lock().unwrap();
         if rasters.len() == RASTERS {
             rasters.remove(0);
         }
-        rasters.push((key, data));
+        rasters.push((*key, lease.0.clone()));
+        Raster::Lent(lease)
+    }
+}
+
+impl Source<Raster> for Encoded {
+    fn make(&self, key: &RasterKey) -> Raster {
+        autoreleasepool(|_| {
+            if key.size.iter().product::<u32>() as usize * 4 < LARGE {
+                return Raster::Copied(key.resample(&self.decode()));
+            }
+            match self.kept(key) {
+                Some(lease) => Raster::Lent(lease),
+                None => self.decoded(key),
+            }
+        })
+    }
+
+    fn copied(raster: &Raster) -> usize {
+        match raster {
+            Raster::Copied(bytes) => bytes.len(),
+            Raster::Lent(_) => 0,
+        }
     }
 }
 
 impl exact_uniform::Encoded for Encoded {
-    fn raster(&self, key: &RasterKey) -> Bytes {
-        autoreleasepool(|_| {
-            self.kept(key).unwrap_or_else(|| {
-                let pixels = key.resample(&self.decode());
-                if pixels.len() >= LARGE {
-                    self.keep(*key, &pixels);
-                }
-                pixels
-            })
-        })
-    }
-
     /// The picture in sRGB. One that cannot be read is clear.
     fn decode(&self) -> Picture {
         let [width, height] = self.size.map(|side| side as usize);
@@ -119,7 +188,7 @@ impl exact_uniform::Encoded for Encoded {
 mod tests {
     use super::*;
     use exact_painted::{Clip, Drawing, Figure};
-    use exact_uniform::{Encoded as _, Item, Pictures, Scheme, Vectors, lower};
+    use exact_uniform::{Item, Pictures, Scheme, Vectors, lower};
 
     /// What a box of 200 by 300 pixels shows of a picture of `size`.
     fn key(size: [u32; 2]) -> RasterKey {
@@ -179,16 +248,24 @@ mod tests {
         };
         let picture = Encoded::new(image.unwrap()).unwrap();
         let key = key(size);
+        let pixels = |raster: Raster| match raster {
+            Raster::Lent(lease) => lease.memory().pixels(),
+            Raster::Copied(_) => panic!("a large one is kept"),
+        };
         assert!(picture.kept(&key).is_none());
-        let made = picture.raster(&key);
-        assert_eq!(made, key.resample(&picture.decode()));
-        assert!(picture.kept(&key).is_some_and(|kept| kept == made));
+        let made = picture.make(&key);
+        let wanted = key.resample(&picture.decode()).to_vec();
+        assert_eq!(pixels(made), wanted);
+        assert_eq!(pixels(Raster::Lent(picture.kept(&key).unwrap())), wanted);
 
-        picture.rasters.lock().unwrap()[0]
-            .1
-            .discardContentIfPossible();
+        // While a texture uses it, the system cannot take it.
+        let memory = || picture.rasters.lock().unwrap()[0].1.memory.clone();
+        let (one, two) = (picture.kept(&key).unwrap(), picture.kept(&key).unwrap());
+        drop(one);
+        assert_eq!(pixels(Raster::Lent(two)), wanted);
+        memory().lose();
         assert!(picture.kept(&key).is_none());
-        assert_eq!(picture.raster(&key), made);
-        assert!(picture.kept(&key).is_some_and(|kept| kept == made));
+        assert_eq!(pixels(picture.make(&key)), wanted);
+        assert!(picture.kept(&key).is_some());
     }
 }

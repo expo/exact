@@ -105,6 +105,11 @@ pub const DYNAMIC: Links = Links {
     native: Some(&NativeTables::DYNAMIC),
 };
 
+/// The columns of [`DYNAMIC`] for a host that hides any element by its `visibility`.
+#[cfg(not(exact_core_product))]
+pub const VISIBILITY_COLUMNS: &exact_core_plan::ColumnLink =
+    &DYNAMIC.columns.unwrap().with_visibility();
+
 /// The columns of [`DYNAMIC`] for a host that shows status items outside its windows.
 pub const STATUS_COLUMNS: &exact_core_plan::ColumnLink =
     &DYNAMIC.columns.unwrap().with_status_items();
@@ -114,6 +119,7 @@ const fn test_columns(authored: bool) -> exact_core_plan::ColumnLink {
     let mut columns = *DYNAMIC.columns.unwrap();
     columns.lenient = true;
     columns.authored = authored;
+    columns.visibility = authored;
     columns
 }
 
@@ -241,7 +247,11 @@ pub const fn dynamic_images(column: StyleColumn) -> Links {
 /// Android can answer account calls in an Auth Tab without opening a partition.
 pub fn android_accounts(mut links: Links, plan: &Plan) -> Links {
     if plan.account_call().is_some() {
-        links.data = Some(&const { development::DATA.with_public_account() });
+        links.data = Some(if exact_core_plan::secret_header_names(plan).is_empty() {
+            &const { development::DATA.with_public_account() }
+        } else {
+            &const { development::DATA.with_public_account().with_accounts() }
+        });
     }
     links
 }

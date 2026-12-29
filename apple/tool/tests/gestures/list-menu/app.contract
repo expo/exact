@@ -1,0 +1,21 @@
+component App:
+  state selected: string[] = ["C", "A", "B"]
+  state locked = false
+  action toggleLock():
+    locked = !locked
+  state saved = "-"
+  action archive(e: ListActionEvent):
+    saved = e.keys.slice(0, 4).join(",")
+  view:
+    column padding=24:
+      text `Archived [${saved}]`
+      button "Lock" press=toggleLock
+      column id="actions" role="menu" popover="auto":
+        button id="archive" disabled=locked press=archive -exact-menu="edit" popovertarget="actions" popovertargetaction="hide":
+          image "symbol:sf/archivebox" alt=""
+          text "Archive"
+      list virtualized=true bind=selected contextPopover="actions" height=240 estimated-item-height=56:
+        for card in ["A", "B", "C", "D"] key=card:
+          scroll width="100%" height=56 swipeContent="body" swipeTrailing=SwipeActions(ids=["archive"]):
+            row id="body" width="100%" height=56 flex-shrink=0 scroll-snap-align="start" testId=card:
+              text card

@@ -4,6 +4,9 @@
 use crate::no_std_prelude::*;
 use crate::*;
 
+/// Whether this product places boxes outside normal flow.
+pub const OUT_OF_FLOW: bool = cfg!(exact_out_of_flow);
+
 type U = LayoutUnit;
 const Z: U = U::ZERO;
 
@@ -139,7 +142,8 @@ impl BoxStyle {
     /// image has none. Without a ratio, a keyword for the height is the height of the content
     /// (CSS Sizing 3 §5.1), whatever the room between the insets.
     pub fn is_simple_absolute_but_for_alignment(&self) -> bool {
-        self.position == Position::Absolute
+        OUT_OF_FLOW
+            && self.position == Position::Absolute
             && self.writing == Writing::default()
             && (self.aspect_ratio.is_none() || self.leaf_sizing.is_replaced() && !self.uses_ratio())
             && self.block.is_none()

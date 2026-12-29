@@ -52,6 +52,7 @@ pub fn rank(id: &str, message: &str) -> u8 {
         | "lower-signed-out-answer"
         | "lower-sound-undeclared"
         | "lower-stale-answer"
+        | "lower-surface-unknown"
         | "lower-symbol-tint"
         | "lower-unheard-failure"
         | "lower-unshown-app"

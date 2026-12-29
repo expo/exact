@@ -1,4 +1,4 @@
-check = "RUSTFLAGS='--cfg exact_rust_sources --cfg exact_android_open_url --cfg exact_wall_clock' cargo test -p exact-android --test ibex_carrier"
+check = "RUSTFLAGS='--cfg exact_rust_sources --cfg exact_android_open_url --cfg exact_wall_clock' cargo test -p exact-android --test all ibex_carrier::"
 gate = false
 package = "exact-android"
 paths = ["android/hybrid"]
