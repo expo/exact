@@ -4,7 +4,7 @@
 //! is therefore refused until a change adds it here with its behaviour.
 use crate::App;
 use exact_core_plan::{
-    native_tables::plan_uses_menu_placement, result_literals, AdmissionSite, BindingKey,
+    native_tables::plan_uses_menu_placement, result_literals, AdmissionSite, BindingKey, Mounts,
     StyleColumn,
 };
 use exact_kernel_style::{style::theme::typeface, StyleValue};
@@ -602,19 +602,17 @@ impl Report<'_> {
         if !unscaled {
             return false;
         }
-        let around = exact_core_plan::ancestor_nodes(self.plan, node.parent, node.arm);
-        for id in std::iter::once(id).chain(around) {
-            let node = self.plan.node(id);
-            let mut bindings = exact_core_plan::node_bindings(self.plan, &node);
-            if bindings.any(|b| b.is_style(StyleId::Scale)) {
-                return true;
-            }
-            // The boxes around a dialog do not move it.
-            if dialog(&node) {
-                return false;
-            }
-        }
-        false
+        // A dialog cuts off its own path. Other calls can still be in a scaled box.
+        let mut cache = Default::default();
+        let mounts: Mounts = Mounts::new(self.plan, &mut cache);
+        let stop = |id, _, _| dialog(&self.plan.node(id));
+        mounts
+            .ancestors_until(Some(id), None, None, stop)
+            .into_iter()
+            .any(|id| {
+                exact_core_plan::node_bindings(self.plan, &self.plan.node(id))
+                    .any(|b| b.is_style(StyleId::Scale))
+            })
     }
 
     /// Whether a key can come to an element: it, or one inside it, can have the focus.
@@ -1006,7 +1004,7 @@ const FIT: &str =
     "Put `text-fit` on a `text` that has a literal `white-space=\"nowrap\"` and no elements inside it. To shrink the title of a `button`, put that `text` in a `button appearance=\"none\"`. Windows keeps the font size of any other text. To cut a long line off, use `white-space=\"nowrap\" overflow=\"hidden\" text-overflow=\"ellipsis\"`.";
 
 const SCALED: &str =
-    "Windows does not scale a text field, a slider, a `scroll`, a list, an `iframe`, a `canvas`, a `dialog` or an element with a sticky or fixed `position`. Put `scale` on a box that is none of these and holds none of them.";
+    "Windows does not scale a text field, a slider, a `scroll`, a list, an `iframe`, a `canvas` or a sticky or fixed box. Move `scale` to a box without these elements. A `dialog` cannot have `scale` and ignores it on an outer box.";
 
 const HEAD: &str =
     "Windows shows the title of one `head`, directly under the root view and outside any `if`.";

@@ -1481,6 +1481,7 @@ fn a_scaled_box_holds_only_what_the_page_draws_itself() {
         "iframe src=\"https://example.com/\" title=\"a\"",
         "column position=\"sticky\" top=0",
         "column position=\"fixed\" top=0",
+        "dialog id=\"d\" scale=2:\n          text \"a\"",
     ] {
         assert!(inside(body).contains("does not scale"), "{body}");
     }
@@ -1491,4 +1492,26 @@ fn a_scaled_box_holds_only_what_the_page_draws_itself() {
         "keyframes grow\n  from scale=\"0 1\"\n  to scale=\"1 1\"\n\ncomponent App:\n  view:\n    column animation=\"grow 1s linear\"\n",
     ));
     assert!(played.contains("`animation`"), "{played}");
+}
+
+#[test]
+fn a_dialog_shields_only_the_call_inside_it() {
+    let dialog = "dialog id=\"d\":\n        Field()";
+    let row = "row scale=2:\n        Field()";
+    for (a, b) in [(dialog, row), (row, dialog)] {
+        let page = plan(&format!(
+            r#"component App:
+  view:
+    column:
+      {a}
+      {b}
+component Field():
+  view:
+    column:
+      input aria-label="Name"
+"#
+        ));
+        assert_eq!(page.component_uses.len(), 2);
+        assert!(refused(&page).contains("does not scale"), "{a} then {b}");
+    }
 }

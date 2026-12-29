@@ -89,6 +89,7 @@ fn a_box_grows_on_one_axis_and_takes_the_pointer_where_it_shows() {
 #[test]
 fn a_scale_that_follows_state_moves_the_pixels_and_the_targets() {
     let mut display = open(&page("`${n} 1`"));
+    let watch = display.targets().watch();
     for (n, shown) in [
         (1, Some([100, 50, 140, 70])),
         (2, Some([80, 50, 160, 70])),
@@ -97,6 +98,16 @@ fn a_scale_that_follows_state_moves_the_pixels_and_the_targets() {
     ] {
         click(&mut display, &format!("set-{n}"));
         assert_eq!(red(&display), shown, "scale {n}");
+        let tree = watch.tree();
+        let bounds = tree
+            .items
+            .iter()
+            .find(|e| e.name == "Box")
+            .map(|e| e.bounds);
+        let visible = bounds
+            .filter(|r| !r.is_empty())
+            .map(|r| [r.x, r.y, r.x + r.w, r.y + r.h]);
+        assert_eq!(visible, shown, "reader at scale {n}");
         press(&mut display, 84, 60);
         assert_eq!(heard(&mut display).is_empty(), n != 2, "scale {n}");
         press(&mut display, 120, 60);
@@ -192,15 +203,17 @@ fn a_transition_of_none_changes_the_box_at_once() {
 
 #[test]
 fn a_drawing_fills_its_scaled_box() {
-    let display = open(
-        r##"component App:
+    for (scale, left, right) in [(1.25, 105, 145), (1.5, 102, 150), (2., 96, 160)] {
+        let display = open(&format!(
+            r##"component App:
   view:
     column width=400 height=400:
-      svg viewBox="0 0 40 20" position="absolute" left=100 top=50 width=40 height=20 scale="2 1":
-        rect x=10 width=30 height=20 fill="#ff0000"
+      svg viewBox="0 0 40 20" position="absolute" left=100 top=50 width=40 height=20 scale="{scale} 1":
+        rect x=8 width=32 height=20 fill="#ff0000"
 "##,
-    );
-    assert_eq!(red(&display), Some([100, 50, 160, 70]));
+        ));
+        assert_eq!(red(&display), Some([left, 50, right, 70]), "scale {scale}");
+    }
 }
 
 #[test]
