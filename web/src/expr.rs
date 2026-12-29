@@ -178,6 +178,8 @@ struct Entry {
     binding: Option<(String, usize)>,
     projection: Option<(String, u32)>,
     slot: Option<u32>,
+    /// The literal list that `at` took this item from.
+    among: Option<Value>,
     carried: bool,
     forwards: bool,
     // Static UTF-8 byte upper bound for strings and scalar number/bool proof for short path segments.
@@ -186,8 +188,6 @@ struct Entry {
     bool_text: bool,
     scalar_text: bool,
     bool_val: bool,
-    data_key: Option<(usize, usize)>,
-    data_words: Vec<dataset::Word>,
     lazy_derive: Option<(u32, Option<exact_plan::ArmsId>)>,
 }
 

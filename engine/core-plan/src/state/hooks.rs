@@ -775,6 +775,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                         v => Some(v.map_err(|e| format!("binding {}: {e:?}", b_id.0))?),
                     };
                     let style = if SELECT & crate::BOUND_STYLE != 0
+                        && b.kind == exact_plan::BindingKind::Style
                         && matches!(field, Field::Style(..) | Field::HostStyle(_))
                         && self.core.declaration(slot).is_none()
                     {

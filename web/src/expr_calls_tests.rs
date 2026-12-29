@@ -686,3 +686,74 @@ fn shortcut_labels_match_the_page_cases() {
         }
     }
 }
+
+#[test]
+fn branch_temporaries_keep_both_selected_values() {
+    let compiled = contract::compile(
+        r#"component App:
+  state first = true
+  state second = false
+  state label = "Ink"
+  state result = ""
+  action pair:
+    result = (first ? label + "a" : label + "b") + (second ? label + "c" : label + "d")
+  view:
+    button press=pair:
+      text result
+"#,
+    )
+    .unwrap();
+    let plan = Plan::new(&compiled);
+    let mut scope = Scope::default();
+    scope.turns = true;
+    let body = crate::expr::lower(&plan, plan.actions[0].body, &scope).unwrap();
+    let names: std::collections::BTreeSet<_> = body
+        .split("var ")
+        .skip(1)
+        .map(|s| s.split_once('=').unwrap().0)
+        .collect();
+    assert_eq!(names.len(), 2, "{body}");
+    crate::tests::run_js(&format!(
+        r#"const s2="Ink", $concat=(a,b)=>a+b;
+for (const s0 of [false,true]) for (const s1 of [false,true]) {{
+    const results=[], write=(_,v)=>results.push(v);
+    {body}
+    const expected = (s0?"Inka":"Inkb")+(s1?"Inkc":"Inkd");
+    if (results.length!==1 || results[0]!==expected) throw Error(results);
+}}"#
+    ));
+}
+
+#[test]
+fn deferred_writes_keep_their_names_distinct_from_block_locals() {
+    let compiled = contract::compile(
+        r#"component App:
+  view:
+    column:
+      for i in [1, 2] key=i:
+        Counter()
+component Counter:
+  state n = 0
+  state seen = 0
+  action step:
+    let next = n + 1
+    n = next
+    seen = next + 1
+  view:
+    button press=step:
+      text `${n}:${seen}`
+"#,
+    )
+    .unwrap();
+    let plan = Plan::new(&compiled);
+    let mut scope = Scope::default();
+    scope.turns = true;
+    scope.instances = true;
+    let body = crate::expr::lower(&plan, plan.actions[0].body, &scope).unwrap();
+    crate::tests::run_js(&format!(
+        r#"const k = "row", routeLocal = () => ({{value: 4}}), finite = n => n;
+const writes = [], routeWrite = (slot, key, value) => writes.push([slot,key,value]);
+{body}
+if (JSON.stringify(writes) !== '[[0,"row",5],[1,"row",6]]') throw Error(writes);"#
+    ));
+}

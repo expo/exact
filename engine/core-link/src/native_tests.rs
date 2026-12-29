@@ -1454,3 +1454,33 @@ component App:
         [0xffffffffu32, 0x1c1c1eff]
     )));
 }
+
+#[test]
+fn apple_windows_link_session_restart() {
+    let plan = contract::compile(
+        r#"routes nav:
+  home "/"
+  login "/login"
+component App:
+  action leave:
+    restartSession(path("login"))
+  view:
+    button "Leave" press=leave
+"#,
+    )
+    .unwrap();
+    for host in [AdmissionHost::UIKit, AdmissionHost::AppKit] {
+        for reach in [Reach::Plan, Reach::Development] {
+            let result = emit_apple_with_sites(
+                &plan,
+                false,
+                false,
+                host,
+                Some(false),
+                reach,
+                &mut ProductGaps::default(),
+            );
+            assert!(result.unwrap().0.contains("with_session_restart"));
+        }
+    }
+}

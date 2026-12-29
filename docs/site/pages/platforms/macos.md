@@ -653,7 +653,29 @@ component App:
 3. Close A. Only B’s observation remains. Press **Elm** in B, then **Open**. Both windows show **oak elm**, with one observation each.
 4. Press **Sign out**. Both show **Signed out** and the observation count falls to zero. An old window can no longer write.
 
-In a real app, call `WordStore.signIn()` after successful authentication. On sign-out, call `signOut()` on that store, clear any private state in the UI and close the old account’s windows before the next login. Finishing a stream alone can leave its last value on screen.
+To keep the current window open on macOS or iOS, add `login "/login"` to the routes. Show the login form there and start the words resource only on signed-in routes. Keep the Swift provider bound to the store it captured. After authentication, open a separate database for that account and start a fresh session on the signed-in route.
+
+For sign-out, let `endLogin()` revoke the store first. Close the account’s other windows in the app and cancel queued writes. Check cancellation inside the database queue before starting each edit. A write already sent to an outside service can still finish.
+
+```swift
+try await db.write { db in
+  try Task.checkCancellation()
+  try Word.insert { Word.Draft(text: word) }.execute(db)
+}
+```
+
+Wait for the successful reply before replacing the session. Keep the existing `signOut` action and add the following to the component.
+
+```contract
+  task signedOut when ended == some(true):
+    after(1, showLogin)
+  action showLogin:
+    restartSession(path("login"))
+```
+
+If you already call an action, action prop or injected action named `restartSession`, rename it and its bindings first. As with `close()`, the compiler refuses a call that could also name a host command. A direct binding such as `press=restartSession` still refers to your action.
+
+`restartSession` ends the action. The initiating window drops its route history, undo actions, providers, pending calls and resource values. A late reply for row 7 from the first account cannot update row 7 in the second. The app still owns any data it saved outside the session.
 
 ### Open a persistent store while windows load
 
@@ -771,7 +793,7 @@ let account = try Account.signIn(UUID(uuidString: "00000000-0000-4000-8000-00000
 return { account.signOut() }
 ```
 
-Import Foundation in that file. On iOS call `Account.signIn(id)` once from the app's sign-in flow before mounting the signed-in screen. A window that closes cancels its own wait in `open()`. Only sign-out cancels the shared task. A migration already inside SQLite can finish, but its cancelled task cannot install the result. Close the account's windows and clear their private state on sign-out.
+Import Foundation in that file. On iOS call `Account.signIn(id)` once from the app's sign-in flow before mounting the signed-in screen. A window that closes cancels its own wait in `open()`. Only sign-out cancels the shared task. A migration already inside SQLite can finish, but its cancelled task cannot install the result. On sign-out, close the account’s other windows and [restart the current session](#check-the-window-lifetimes).
 
 ### Observe an existing fetch
 
