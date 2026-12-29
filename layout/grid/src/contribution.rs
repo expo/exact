@@ -551,7 +551,7 @@ impl GridFrame {
                 && (preferred.is_none() || style.has_intrinsic_bounds(0))
                 && ctx.tree.hints(item.node).intrinsic_depends_on_block != 0
                 && block_reads_row(ctx.tree.style(ctx.node), style, calc);
-            let stretches = orthogonal || replaced || asks && wraps_columns(style);
+            let stretches = orthogonal || replaced || asks && always_uses_row(ctx.tree, item.node);
             let reads = orthogonal || !replaced || reads_row;
             self.revise_column(item, contribution, reads, stretches);
             if asks && self.column_uses_content(item) && self.may_shrink_rows_of(item) {

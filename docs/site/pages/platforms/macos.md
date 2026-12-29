@@ -1162,7 +1162,9 @@ Return `false` on `.cancel`. If the destination is missing or the write fails, t
 
 ## Preview a document
 
-On macOS, Space in a list can open [Quick Look](https://developer.apple.com/documentation/quicklookui/qlpreviewpanel), with the preview following the selection. On iOS, a button can show the selected document. A module of your app keeps the files and Contract passes their IDs.
+For files under `app:/`, call [`showFile("app:/data/plan.pdf", title="Plan")`](../../../@main/modules/BUILTINS.md#show-a-file) in a standalone app with `"fs.read app:/data"` in the `grants` of `app.json`. Quick Look sends the arrow keys to the control that had focus. Call `showFile` for the next row to replace the document and title without moving the window. Space and Escape close it and return focus to the control.
+
+If Swift keeps the files, Space in a list can open [Quick Look](https://developer.apple.com/documentation/quicklookui/qlpreviewpanel), with the preview following the selection. On iOS, a button can show the selected document. A module of your app keeps the files and Contract passes their IDs.
 
 ```json app.json
 {

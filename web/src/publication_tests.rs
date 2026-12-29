@@ -272,6 +272,25 @@ fn a_site_goes_into_an_empty_folder_and_into_no_other() {
 }
 
 #[test]
+fn one_job_runs_on_the_caller_in_input_order() {
+    let caller = std::thread::current().id();
+    let sizes = [1, 3, 2];
+    let results = crate::output_measure::in_parallel(
+        &sizes,
+        &crate::CheckJobs {
+            limit: std::num::NonZeroUsize::new(1),
+            ..Default::default()
+        },
+        |&size| size,
+        |&size| {
+            assert_eq!(std::thread::current().id(), caller);
+            size
+        },
+    );
+    assert_eq!(results, sizes);
+}
+
+#[test]
 fn parallel_measure_matches_sequential() {
     use super::{brotli_bytes, measure_brotli_parallel};
     let payloads: Vec<(String, Vec<u8>)> = (0..12)
@@ -1255,11 +1274,26 @@ fn dot_relative_fonts_share_the_published_file() {
     let relative = builder.str("./assets/Book.ttf");
     let mut compiled = builder.finish().unwrap();
     compiled.faces[0].source = relative;
-    let mut plan = crate::plan::Plan::new(&compiled);
-    let published = ("assets/Book.ttf".into(), "assets/Book.1.woff2".into());
-    plan.facts.asset_urls = std::sync::Arc::new([published].into());
-    let css = crate::projection::styles::font_faces(&plan).unwrap();
-    assert!(css.contains("/assets/Book.1.woff2"), "{css}");
+    let plan = crate::plan::Plan::new(&compiled);
+    let app = tempfile::tempdir().unwrap();
+    std::fs::create_dir(app.path().join("assets")).unwrap();
+    let font = include_bytes!("../../layout/corpus/data/flow-square.ttf");
+    std::fs::write(app.path().join("assets/Book.ttf"), font).unwrap();
+    let site = crate::assets::collect(
+        &plan,
+        &app.path().canonicalize().unwrap(),
+        None,
+        &serde_json::Value::Null,
+        None,
+        true,
+        &mut crate::assets::Faces::new(false, Default::default()),
+        &mut std::path::Path::canonicalize,
+    )
+    .unwrap();
+    let published: Vec<_> = site.files.keys().collect();
+    let css = crate::projection::styles::font_faces(&plan, &site.fingerprints).unwrap();
+    assert_eq!(published.len(), 1);
+    assert!(css.contains(published[0]), "{css}");
 }
 
 #[test]
@@ -1365,4 +1399,106 @@ if (JSON.stringify(result) !== '{{"status":404}}') throw Error(JSON.stringify(re
         "{}",
         String::from_utf8_lossy(&run.stderr)
     );
+}
+
+#[test]
+fn only_an_app_that_hears_a_reminder_publishes_the_code_for_it() {
+    let scoped = |text: &str| text.replace("{scope}", "@exact");
+    let quiet = r#"use scheduleLocal from "{scope}/notifications"
+component App:
+  action remind:
+    scheduleLocal(id="r", title="Read")
+  view:
+    column:
+      button "Remind" press=remind
+"#;
+    let hears = r#"use scheduleLocal, notificationshow, NotificationEvent from "{scope}/notifications"
+fn wrap(a: string) -> string = a.length > 3 ? `long reminder ${a} here` : `short reminder ${a} there`
+component App:
+  state heard = ""
+  action remind:
+    scheduleLocal(id="r", title="Read")
+  action arrived(e: NotificationEvent):
+    heard = wrap(e.title) + wrap(e.body) + wrap(e.id)
+  view:
+    column notificationshow=arrived:
+      text heard
+      button "Remind" press=remind
+"#;
+    for (source, heard) in [(quiet, false), (hears, true)] {
+        let (_dir, mut request) = crate::regressions_tests::fixture(&scoped(source));
+        request.development = false;
+        let manifest = r#"{"app":{"id":"dev.exact.test","name":"Test"},
+            "packages":["{scope}/notifications"],"grants":["notifications.deliver"]}"#;
+        std::fs::write(request.app.join("app.json"), scoped(manifest)).unwrap();
+        let site = crate::prepare(&request).unwrap();
+        let text = |file: &str| {
+            let (_, bytes) = site
+                .files
+                .iter()
+                .find(|(name, _)| name.ends_with(file))
+                .unwrap();
+            String::from_utf8(bytes.to_vec()).unwrap()
+        };
+        let page = text("index.html");
+        assert_eq!(page.matches("long reminder").count(), usize::from(heard));
+        assert_eq!(page.matches("notifications.mjs").count(), 1);
+        assert_eq!(page.contains("moduleEvents"), heard, "{page}");
+        let adapter = text("/notifications.mjs");
+        assert_eq!(adapter.contains("onshow"), heard, "{adapter}");
+        assert!(!adapter.contains("/*show{*/"), "{adapter}");
+    }
+}
+
+#[test]
+fn a_reminder_can_start_the_only_turn_on_the_page() {
+    let source = r#"use notificationshow from "{scope}/notifications"
+component App:
+  state heard = "waiting"
+  action arrived:
+    heard = "shown"
+  view:
+    column notificationshow=arrived:
+      text heard
+"#;
+    let resource = source
+        .replace(
+            "component App:",
+            r#"source read(kind: string) -> number[]:
+  url "https://rows.example/{kind}"
+component App:
+  resource feed = read("a") as shape number[] else empty()"#,
+        )
+        .replace("text heard", "text heard\n      text `${feed.length}`");
+    let clock = source.replace(r#""shown""#, r#"`${performanceNow()}`"#);
+    for (app, development) in [
+        (source, false),
+        (source, true),
+        (&resource, false),
+        (&clock, false),
+        (&clock, true),
+    ] {
+        let scoped = |text: &str| text.replace("{scope}", "@exact");
+        let (_dir, mut request) = crate::regressions_tests::fixture(&scoped(app));
+        request.development = development;
+        let manifest = r#"{"app":{"id":"dev.exact.test","name":"Test"},
+            "packages":["{scope}/notifications"],"grants":["notifications.deliver"]}"#;
+        std::fs::write(request.app.join("app.json"), scoped(manifest)).unwrap();
+        let site = crate::prepare(&request).unwrap();
+        let page = std::str::from_utf8(&site.files["index.html"]).unwrap();
+        assert_eq!(page.matches("notifications.mjs").count(), 1);
+        let (_, event) = page
+            .split_once("notifications.notificationshow")
+            .expect("the package event");
+        let (handler, _) = event.split_once("};").expect("the handler body");
+        assert!(
+            handler.contains("turn(") && handler.contains("write("),
+            "{handler}"
+        );
+        assert_eq!(
+            handler.contains("actionElapsed()"),
+            app == clock,
+            "{handler}"
+        );
+    }
 }

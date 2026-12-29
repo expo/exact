@@ -42,6 +42,14 @@ pub fn unlinked_split_reader(plan: &Plan) -> Option<(&'static str, &'static str)
     ))
 }
 
+pub fn unlinked_sidebar(plan: &Plan) -> Option<(&'static str, &'static str)> {
+    use exact_core_plan::BindingKey;
+    plan.bindings.iter().any(|b| b.is_prop(exact_schema::PropId::ListStyle) && b.direct_text(plan) == Some("sidebar")).then_some((
+        "prop.listStyle",
+        r#"Build a standalone UIKit app for `listStyle="sidebar"`. On this host use `listStyle="inset-grouped"`."#,
+    ))
+}
+
 pub fn unlinked_pane_choice(plan: &Plan) -> Option<(&'static str, &'static str)> {
     plan.pane_slots().next().is_some().then_some((
         "paneHidden",
@@ -110,6 +118,13 @@ pub fn unlinked_video_events(plan: &Plan) -> Option<(&'static str, &'static str)
     plan.nodes.iter().any(|n| hears(&n)).then_some((
         "handlers.player-unlinked",
         "Build a standalone UIKit app to receive playback events from a video.",
+    ))
+}
+
+pub fn unlinked_video_poster(plan: &Plan) -> Option<(&'static str, &'static str)> {
+    exact_core_plan::native_tables::video_poster(plan).then_some((
+        "video.poster",
+        "Remove `poster` from the video or build a standalone iOS app.",
     ))
 }
 

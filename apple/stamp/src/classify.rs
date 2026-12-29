@@ -487,6 +487,12 @@ pub(crate) fn classify_and_compile(
         if local::subscribes_to_push(&plan) {
             standalone("push_unsupported", "support for `subscribePush`");
         }
+        if local::notification_clicks(&plan) {
+            standalone(
+                "reminder_path_unsupported",
+                "support for `notificationclick`",
+            );
+        }
         if local::routed_reminders(&plan) {
             standalone(
                 "reminder_path_unsupported",
@@ -1027,6 +1033,17 @@ fn classify_plan(
             "For showPicker, update the iOS host pack or build the app from source.",
         );
     }
+    if plan
+        .nodes
+        .iter()
+        .any(|node| scrolling_material(plan, &node))
+    {
+        contract_reason(
+            reasons,
+            "scrolling_material_unsupported",
+            format!("{SCROLLING_MATERIAL} {MATERIAL_HINT}"),
+        );
+    }
     if let Some(message) = crate::popovers::inspect(plan, |_, _| false).message() {
         contract_reason(reasons, "uikit_popover_unsupported", message);
     }
@@ -1040,6 +1057,7 @@ fn classify_plan(
         ("video_policy_unlinked", unlinked_video_policy(plan)),
         ("video_seek_unlinked", unlinked_video_seek(plan)),
         ("video_events_unlinked", unlinked_video_events(plan)),
+        ("video_poster_unlinked", unlinked_video_poster(plan)),
         ("video_part_unlinked", unlinked_video_part(plan)),
         ("video_picture_unlinked", unlinked_video_picture(plan)),
         ("list_placement_unlinked", unlinked_list_placement(plan)),
@@ -1050,6 +1068,7 @@ fn classify_plan(
             unlinked_split_reader(plan).filter(|_| !template.split_presenter),
         ),
         ("pane_choice_unlinked", unlinked_pane_choice(plan)),
+        ("sidebar_unlinked", unlinked_sidebar(plan)),
         ("decorations_unlinked", unlinked_field_decorations(plan)),
         ("atom_faces_unlinked", unlinked_atom_faces(plan)),
         ("orientationlock_unlinked", unlinked_orientationlock(plan)),

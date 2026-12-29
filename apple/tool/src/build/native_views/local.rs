@@ -75,11 +75,13 @@ pub struct Packages {
     pub callbacks: BTreeSet<String>,
     pub(super) installed_abi: bool,
     pub(super) resident: bool,
+    pub slots: bool,
     pub views: bool,
     pub calls: bool,
     pub background_calls: bool,
     /// A notification tap can open a page.
     pub reminder_paths: bool,
+    notification_clicks: bool,
     /// Swift that runs the providers granted `app.launch`.
     launch: String,
     /// The only package allowed to resolve a Spotlight selection.
@@ -298,10 +300,12 @@ pub(crate) fn check_with_requests(
     }
     let mut result = Packages {
         calls: has_calls(plan),
+        slots: exact_core_link::plan_uses_native_slots(plan),
         routes: protocol_routes(app).map_err(general)?,
         lock: app.join("modules/Package.resolved"),
         views: has_views(plan) || !uses.is_empty(),
-        reminder_paths: local::routed_reminders(plan),
+        reminder_paths: local::routed_reminders(plan) || local::notification_clicks(plan),
+        notification_clicks: local::notification_clicks(plan),
         ..Packages::default()
     };
     if target == Target::Macos {
@@ -605,6 +609,9 @@ impl Packages {
             writeln!(registry, "let exactPushRoutes = {}", plan.router.is_some()).unwrap();
             writeln!(registry, "let exactPushNotFound: UInt32? = {fallback}").unwrap();
         }
+        if self.notification_clicks {
+            sources.push(folder.join("NotificationClicks.swift"));
+        }
         if self.reminder_paths {
             sources.push(folder.join("ReminderTap.swift"));
             // `ModuleLaunch.swift` has the one launch method of the app delegate.
@@ -646,7 +653,7 @@ impl Packages {
         }
         if !self.can_register() || self.launches() {
             let uses =
-                "app.launch, app.spotlight, notifications that open a page, background tasks, launch files, temporary files or the playback level";
+                "slot, app.launch, app.spotlight, notifications that open a page, background tasks, launch files, temporary files or the playback level";
             return Ok(Err(format!("a module uses {uses}")));
         }
         if let Some(shader) = self.graph.shaders.first() {
@@ -748,7 +755,7 @@ impl Packages {
     /// object and links the two SDK archives once in the final executable.
     pub fn attach_installed(&self, ctx: &Build<'_>, sdk_dir: &Path) -> Result<Vec<String>, String> {
         reject_if!(!self.can_register() =>
-            "the installed host supports only local providers without background tasks, launch files, temporary files, reminder paths, playback levels or app.spotlight");
+            "the installed host supports only local providers without slot, background tasks, launch files, temporary files, reminder paths, playback levels or app.spotlight");
         fs::create_dir_all(ctx.out).map_err(|e| e.to_string())?;
         let mode = Composition::Installed(sdk_dir);
         let mut flags = development_flags(ctx.sdk_name, ctx.cache, "");
@@ -975,7 +982,7 @@ impl Packages {
     }
 
     fn can_register(&self) -> bool {
-        self.mac_widgets.is_none() && !self.temporary_files
+        !self.slots && self.mac_widgets.is_none() && !self.temporary_files
             && !self.launch_file
             && !self.playback_level
             // The host imports the provider for the path of a tap.
@@ -1263,6 +1270,9 @@ impl Packages {
         }
         if self.views {
             sources.push(host.join("NativeMount.swift"));
+            if self.slots {
+                sources.push(host.join("NativeSlots.swift"));
+            }
         }
         if !self.legacy.is_empty() && sdk != "macosx" {
             sources.push(host.join("ExactHatchProvider.swift"));
@@ -1286,6 +1296,10 @@ impl Packages {
             let path = ctx.out.join("ProtocolRoutes.swift");
             fs::write(&path, swift).map_err(|e| e.to_string())?;
             sources.push(path);
+        }
+        if self.notification_clicks && ctx.sdk_name == "macosx" {
+            sources
+                .push(root().join("modules/packages/notifications/swift/NotificationClicks.swift"));
         }
         if self.reminder_paths && ctx.sdk_name == "macosx" {
             sources.push(root().join("modules/packages/notifications/swift/MacReminderTap.swift"));
@@ -1337,6 +1351,9 @@ impl Packages {
             ];
             // The published SDK must support later grants, independent of the
             // example app. Each service checks the current call and manifest.
+            if self.slots {
+                runtime.push(sdk.join("ExactSlotted.swift"));
+            }
             if self.needs_capture_permission() {
                 runtime.push(sdk.join("ExactCapturePermission.swift"));
                 #[cfg(test)]

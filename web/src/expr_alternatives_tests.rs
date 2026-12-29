@@ -74,6 +74,12 @@ fn nested_choices_exhaust_credential_budget_and_stay_conservative() {
     outer.spend(7).unwrap();
     assert!(constant(&plan, code, &scope).is_none());
     assert_eq!(spent.get(), 7);
+
+    // Constant probes read locals by name. The chain fits a fresh budget,
+    // but a child must still stop when its parent has spent the allowance.
+    assert!(constant(&plan, code, &outer).is_none());
+    assert!(spent.get() > 7 && spent.get() < BUDGET);
+    outer.spend(BUDGET - spent.get()).unwrap();
     assert!(constant(&plan, code, &outer).is_none());
     assert!(spent.get() > BUDGET);
 }

@@ -212,6 +212,11 @@ impl Host {
                 "command.showPicker requires the iOS product builder to link the native picker controls",
             ));
         }
+        if commands.canvas_capture {
+            return Err(Failure::check(
+                "command.captureScreenshot requires the iOS product builder to link the surface and PNG writer",
+            ));
+        }
         if commands.restart {
             return Err(Failure::check("command.restartSession requires the iOS product builder to replace the window session"));
         }
@@ -249,7 +254,7 @@ impl Host {
         };
 
         need.images = selection::native(plan, "Image");
-        need.hover = selection::listens(plan, Hover);
+        need.hover = exact_core_plan::hover_looks(plan) || selection::listens(plan, Hover);
         need.clock = selection::clock(plan);
         need.viewport = exact_core_plan::uses_display_corner(plan)
             || selection::viewport(plan)
@@ -415,6 +420,7 @@ impl Host {
         hooks.frame_timers = selection::frame_timers(plan);
         hooks.popover_rect = selection::popover_rect(plan);
         hooks.popover_side = hooks.popover_rect;
+        hooks.popover_range = exact_core_plan::native_tables::popover_range(plan);
         let mut sources = Vec::new();
         super::system_colours::attach_colours(hooks, plan, false, false, &mut sources);
         let mut selected = Selected::default();
@@ -449,6 +455,7 @@ impl Host {
                 (hooks.popover_side, "exact_popover_side"),
                 (hooks.popover_rect, "exact_popover_rect"),
                 (scroll_clip, "exact_scroll_clip"),
+                (exact_core_plan::hover_looks(plan), "exact_hover_look"),
                 (hooks.scroll_zoom, "exact_scroll_zoom"),
                 (hooks.inset_clip, "exact_inset_clip"),
                 (hooks.accessibility_actions, "exact_accessibility_actions"),
@@ -457,6 +464,7 @@ impl Host {
                 (hooks.vertical_input, "exact_vertical_input"),
                 (hooks.list_rotors, "exact_list_rotors"),
                 (hooks.keyboard_context, "exact_keyboard_context"),
+                (hooks.focus_pairs, "exact_focus_pairs"),
                 (number, "exact_number_field"),
                 (
                     exact_core_plan::presentation::conditional_pan(plan),
@@ -554,6 +562,10 @@ impl Host {
             ];
             *swift += &super::moments::moments(sources.into_iter().flatten());
         }
+        if exact_core_plan::hover_looks(plan) {
+            super::hover_look::emit(false, header, swift);
+            files.swift(true, "hover/HoverLook");
+        }
         if scroll_clip {
             super::scroll_clip::emit(false, header, swift);
             files.swift(true, "clip/ScrollPaint");
@@ -577,7 +589,13 @@ impl Host {
         );
         let keys = selection::window_keys(plan) || separator;
         let receiver = hooks.gesture_commits || hooks.layout_pan.is_some();
-        let receivers = [flags.field_policy, submit, keys, hooks.hover, receiver];
+        let receivers = [
+            flags.field_policy,
+            submit,
+            keys,
+            selection::listens(plan, Hover),
+            receiver,
+        ];
         let elapsed = !hooks.clock && exact_engine_origin::reads_elapsed_clock(plan);
         captured_inputs::emit_session_installers(
             header,
@@ -621,6 +639,7 @@ impl Host {
             || answers
             || hooks.paste;
         captured_inputs::add_event_sources(files, plan, hooks.field, false, native);
+        files.swift(hooks.focus_pairs && hooks.field, "focus/FocusPairs");
         if hooks.field {
             files.swift(hooks.field_length, "controls/FieldLength");
             let refuses = hooks.field_length || selection::field_refuses(plan);
@@ -644,6 +663,8 @@ impl Host {
         hooks.select_menus(swift, files, false, false, false);
         haptics::Patterns::default().link(None, hooks.gestures, header, swift, files);
 
+        // The file starts with UIKit. Presenters also import it when built alone.
+        *swift = swift.replace("\nimport UIKit\n", "\n");
         Ok(bindings)
     }
 }

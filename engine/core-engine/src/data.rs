@@ -355,6 +355,12 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         self.window_sample().unwrap_or_default()
     }
 
+    /// Whether an authored test has hidden the page.
+    #[cfg(exact_engine_development)]
+    pub fn page_hidden(&self) -> bool {
+        self.window_page().hidden
+    }
+
     /// Focus alone cannot make a hidden window visible.
     pub fn set_window_focus(&mut self, focused: bool) -> Verdict {
         self.set_window_visibility(focused, self.window_page().hidden)
@@ -654,12 +660,14 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         if let Due::Timeout(ticket) = due {
             return self.time_out(ticket, live);
         }
-        self.fire_action(due, windows, |session| session.run_due_at(live, cutoff))
+        self.fire_action(self.due_action(due), windows, |session| {
+            session.run_due_at(live, cutoff)
+        })
     }
 
     fn fire_action(
         &mut self,
-        due: Due,
+        action: Option<exact_plan::ActionsId>,
         windows: &mut WindowCommit,
         run: impl FnOnce(&mut Session<DATA, SELECT>) -> Result<Vec<exact_plan::SlotsId>, ActionError>,
     ) -> (Verdict, Vec<Write>) {
@@ -682,7 +690,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 (Verdict::Accepted, writes)
             }
             Err(error) => {
-                let (reason, verdict) = refusal::Reason::delivery(self.due_action(due), error);
+                let (reason, verdict) = refusal::Reason::delivery(action, error);
                 self.log.refused.push((self.recorded(), reason));
                 (verdict, Vec::new())
             }

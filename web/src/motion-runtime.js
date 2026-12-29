@@ -1130,11 +1130,6 @@ export async function mountMotion(root, options = {}) {
     mo.flush();
     /*drag{*/resolveDrags();
     /*}else{*//*}drag*/  }
-  function collect(node, query, into) {
-    if (node.nodeType !== 1) return;
-    if (query === '*' || node.matches(query)) into.add(node);
-    for (const el of node.querySelectorAll(query)) into.add(el);
-  }
   function changed(mutations) {
     if (closed) return;
     const removed = new Set(), touched = new Set();
@@ -1150,14 +1145,23 @@ export async function mountMotion(root, options = {}) {
           for (const el of mutation.target.querySelectorAll('[data-transformdragfor]')) touched.add(el);
         }/*}else{*//*}photo*/
       } else {
-        for (const node of mutation.removedNodes) collect(node, '*', removed);
-        for (const node of mutation.addedNodes) collect(node, selector, touched);
+        for (const node of mutation.removedNodes) if (node.nodeType === 1) removed.add(node);
+        for (const node of mutation.addedNodes) {
+          if (node.nodeType !== 1) continue;
+          if (node.matches(selector)) touched.add(node);
+          for (const el of node.querySelectorAll(selector)) touched.add(el);
+        }
       }
     }
-    for (const el of removed) if (records.has(el) && !root.contains(el)) retire(el);
+    // A registered element can lose its gesture attribute in the same batch that removes its parent.
+    if (removed.size) for (const el of records.keys()) if (!root.contains(el)) retire(el);
     for (const el of touched) if (root.contains(el)) update(el);
     if (touched.size) mo.flush();
-    /*drag{*/if (touched.size || [...removed].some(el => drags.has(el) || scopes.has(el))) resolveDrags();
+    /*drag{*/function moved(el) {
+      for (; el; el = el.parentElement) if (removed.has(el)) return true;
+      return false;
+    }
+    if (touched.size || removed.size && [...drags.keys(), ...scopes.keys()].some(moved)) resolveDrags();
     /*}else{*//*}drag*/}
   const observer = typeof MutationObserver === 'function' && root?.nodeType ? new MutationObserver(changed) : null;
   observer?.observe(root, {subtree:true, childList:true, attributes:true, attributeFilter:[/*surface{*/'style',/*}else{*//*}surface*//*order{*/'data-reorderfor',/*}else{*//*}order*/'data-exact-gesture','data-k' /*photo{*/, 'data-transformdragfor', 'id' /*}else{*//*}photo*/]});

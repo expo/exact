@@ -52,7 +52,7 @@ internal fun note(context: Context, channel: String, tag: String, title: CharSeq
         .setAutoCancel(true)
 
 /** A tap opens the running app or starts it. A path arrives as a link does. */
-private fun tap(context: Context, tag: String, path: String?): PendingIntent {
+internal fun tap(context: Context, tag: String, path: String?): PendingIntent {
     // The launcher entry can be an alias that a later choice of icon disables.
     val open = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
         .setClassName(context, "exact.android.ExactActivity").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)

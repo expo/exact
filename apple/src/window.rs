@@ -457,7 +457,7 @@ fn prepare_window(
 pub use exact_core_engine::HostCommand;
 
 /// The bytes of a text, four to a word of the first kind, then their count in the last.
-#[cfg(any(exact_mac_text_export, exact_document_commands))]
+#[cfg(any(exact_mac_text_export, exact_document_commands, exact_canvas_capture))]
 fn text_words(parts: &mut Vec<(u32, u32)>, kinds: RangeInclusive<u32>, text: &str) {
     parts.reserve(text.len().div_ceil(4) + 1);
     for chunk in text.as_bytes().chunks(4) {
@@ -495,6 +495,14 @@ pub fn host_command_wire(command: HostCommand) -> impl Iterator<Item = (u32, u32
         (57, receiver)
     };
     let first = match command {
+        #[cfg(exact_canvas_capture)]
+        HostCommand::CaptureCanvas(node, capture) => {
+            text_words(&mut parts, 128..=129, &capture.path);
+            match capture.clip {
+                Some(clip) => fixed(122..=126, node, &clip),
+                None => (127, node),
+            }
+        }
         #[cfg(any(not(exact_core_product), exact_share_results))]
         HostCommand::ShareTicket(ticket) => {
             fixed(110..=111, ticket as u32, &[(ticket >> 32) as u32])
@@ -527,6 +535,14 @@ pub fn host_command_wire(command: HostCommand) -> impl Iterator<Item = (u32, u32
         HostCommand::OpenUrl(url) => encode_url(&mut parts, &url, 0, false),
         #[cfg(any(not(exact_core_product), exact_url_results))]
         HostCommand::UrlResult { id, url, query } => encode_url(&mut parts, &url, id, query),
+        #[cfg(exact_show_file)]
+        HostCommand::ShowFile(file) => {
+            let (path, title) = *file;
+            parts.extend(path.chars().map(|c| (119, u32::from(c))));
+            parts.extend(title.chars().map(|c| (120, u32::from(c))));
+            parts.push((121, 0));
+            (118, 0)
+        }
         #[cfg(exact_mac_text_export)]
         HostCommand::TextExport(token, request) => {
             let (name, text) = *request;

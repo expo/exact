@@ -1,5 +1,45 @@
 use super::*;
 
+/// A dictionary of distinct bindings answers a feature query as the flat table does,
+/// wherever the one binding with the feature stands.
+#[test]
+fn feature_queries_answer_alike_for_shared_and_flat_bindings() {
+    use crate::native_tables::selection_for_native;
+    let queries = |p: &Plan| {
+        (
+            crate::uses_text_selection(p),
+            crate::measures_typography(p),
+            crate::unread_rows(p),
+            crate::grid_style_links(p),
+            selection_for_native(p, true),
+        )
+    };
+    for feature in [
+        "user-select=\"text\"",
+        "letter-spacing=2",
+        "grid-template-columns=\"1fr 1fr\"",
+        "width=8",
+    ] {
+        let mut expected = None;
+        for at in [0, 199] {
+            let mut source = String::from("component App\n  view\n    view\n");
+            for i in 0..200 {
+                let row = if i == at { feature } else { "height=8" };
+                source.push_str(&format!("      view {row}\n"));
+            }
+            let bytes = contract::compile(&source).unwrap().encode();
+            let shared = Plan::decode(&bytes).unwrap();
+            assert!(shared.bindings.fact_slots().0 < shared.bindings.len());
+            let mut flat = shared.clone();
+            flat.bindings.to_mut();
+            assert_eq!(flat.bindings.fact_slots().0, flat.bindings.len());
+            let expected = *expected.get_or_insert_with(|| queries(&flat));
+            assert_eq!(queries(&flat), expected, "flat, {feature} at {at}");
+            assert_eq!(queries(&shared), expected, "shared, {feature} at {at}");
+        }
+    }
+}
+
 #[test]
 fn inspection_keeps_solver_caption_and_binding_refusals_in_wire_order() {
     let plan = contract::compile(

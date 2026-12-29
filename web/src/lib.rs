@@ -61,6 +61,7 @@ mod drawing;
 #[doc(hidden)]
 pub mod drawing_layout;
 mod focus;
+mod font_pieces;
 mod list_hint;
 mod list_window;
 #[doc(hidden)]
@@ -96,6 +97,7 @@ mod orientation_lock;
 mod outbound;
 pub(crate) mod output;
 mod output_measure;
+pub use output_measure::CheckJobs;
 mod page_data;
 pub use output_measure::{report_largest_page, Measure};
 mod offline;
@@ -172,7 +174,7 @@ use exact_op::Envelope;
 use serde_json::json;
 use sha2::{Digest, Sha256};
 
-pub use admission::{check_session, check_source};
+pub use admission::{check_session, check_session_with_jobs, check_source};
 pub use diagnostic::{build_usage, usage};
 pub use provenance::why;
 pub use tokens::{Design, SourceEdit, TokenEdit};
@@ -556,7 +558,7 @@ fn prepare_inner(
         collected.head_sources.pictures();
     }
     plan.facts.data_symbols = projection::props::artwork::data_symbols(&plan);
-    let fonts = projection::styles::font_faces(&plan)
+    let fonts = projection::styles::font_faces(&plan, &collected.fingerprints)
         .map_err(input_error("Use a local font file in the assets directory"))?;
     let mut assets = collected.files;
     let mut external_inputs = BTreeMap::new();
@@ -1233,7 +1235,7 @@ fn prepare_inner(
     // Include generated sidecars and assets in the final overlap check.
     let names = files
         .keys()
-        .chain(collected.fingerprints.values().map(|fp| &fp.published_path));
+        .chain(assets::published(&collected.fingerprints).map(|file| &file.path));
     let paths = &plan.facts.route_options.external_paths;
     if let Some(refusal) = output::external_collision(paths, names) {
         return Err(refusal);

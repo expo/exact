@@ -250,6 +250,7 @@ private func returningSheetTop(_: some UIView, _: UIView, _: CGRect) -> CGFloat?
 {
   false
 }
+@MainActor private func readyForClicks(_: some UIView) {}
 @MainActor private func reminderLocation<T>(_: some UIScene, _: T) -> String? { nil }
 @MainActor private func quickActionLocation(
   _: some UIViewController, _: UIScene.ConnectionOptions
@@ -342,6 +343,7 @@ class ScreenController: WindowScreen {
           restorationActivity = nil
           _ = session.restoreWindowActivity(activity)
         }
+        readyForClicks(session)
       #endif
     }
   }

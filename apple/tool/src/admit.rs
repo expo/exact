@@ -479,6 +479,7 @@ pub struct Playback {
     pub video_policy: bool,
     /// A video plays the part of its file between `startTime` and `endTime`.
     pub part: bool,
+    pub poster: bool,
     /// A video can float above other apps, for the app's command or the system's own button.
     pub picture: bool,
     pub background: bool,
@@ -500,7 +501,12 @@ impl Playback {
 
     /// Whether a host that several apps share lacks this playback.
     pub(crate) fn needs_own_app(self) -> bool {
-        self.audio || self.video_policy || self.part || self.picture || self.drives_video()
+        self.audio
+            || self.video_policy
+            || self.part
+            || self.poster
+            || self.picture
+            || self.drives_video()
     }
 }
 
@@ -562,6 +568,7 @@ pub(crate) fn playback(
         .or(video_seek)
         .or(events)
         .or(part)
+        .or(exact_apple_stamp::classify::unlinked_video_poster(plan))
         .or(picture);
     reject_if!(!standalone && reason.is_some() => reason.unwrap_or_default());
     if picture.is_some() {
@@ -599,6 +606,7 @@ pub(crate) fn playback(
         video_seeked: video_handles(plan, exact_plan::EventKind::Seeked),
         video_ticks: video_handles(plan, exact_plan::EventKind::Timeupdate),
         video_policy: policy.is_some(),
+        poster: exact_core_plan::native_tables::video_poster(plan),
         part: part.is_some(),
         picture: picture.is_some() || button,
         background,
@@ -698,20 +706,6 @@ pub fn menu_warnings(plan: &Plan) -> Vec<(AdmissionSite, String)> {
 struct SceneAdmission {
     refusals: Vec<IosAdmissionRefusal>,
     bar_menus: bool,
-}
-
-/// Whether the reader can scroll the box. A bound overflow can change to one that scrolls.
-fn scrolls(plan: &Plan, node: &NodesRow) -> bool {
-    use exact_core_plan::BindingKey as _;
-    use exact_schema::StyleId::{OverflowX, OverflowY};
-
-    NodeType::from_wire(node.node_type).is_some_and(NodeType::scrolls_by_default)
-        || exact_core_plan::node_bindings(plan, node).any(|b| {
-            (b.is_style(OverflowX) || b.is_style(OverflowY))
-                && !all_closed_words(plan, &b, |word| {
-                    matches!(word, "visible" | "hidden" | "clip")
-                })
-        })
 }
 
 /// What to do about an `iframe` that iOS cannot show.
@@ -843,15 +837,16 @@ fn inspect_scene(plan: &Plan, canvas: bool, has_world: bool) -> SceneAdmission {
                 });
             }
         };
-        if faded
-            .iter()
-            .any(|&id| node.bindings.iter().any(|b| b == id))
-            && scrolls(plan, &node)
-        {
+        if classify::scrolling_material(plan, &node) {
+            let key = if node.bindings.iter().any(|id| faded.contains(&id)) {
+                "host.ios.progressive-blur"
+            } else {
+                "host.ios.scrolling-material"
+            };
             refuse(
-                "host.ios.progressive-blur".into(),
-                "UIKit would scroll a box's own `progressive-blur` away with its content".into(),
-                "Put the material on a box around the one that scrolls, or on one over it.",
+                key.into(),
+                classify::SCROLLING_MATERIAL.into(),
+                classify::MATERIAL_HINT,
             );
         }
         for r in drags.iter().filter(|r| r.node == node_id) {

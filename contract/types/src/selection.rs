@@ -866,6 +866,35 @@ pub(super) fn popover_args(
                 && infer(source, scope, shapes)?.is_string()
                 && match tail {
                     [] => true,
+                    [Expr::NamedArg(a, start, _), Expr::NamedArg(b, end, _)]
+                        if name == "showPopover"
+                            && matches!(
+                                (a.as_str(), b.as_str()),
+                                ("selectionStart", "selectionEnd")
+                                    | ("selectionEnd", "selectionStart")
+                            ) =>
+                    {
+                        let (start, end) = if a == "selectionStart" {
+                            (start, end)
+                        } else {
+                            (end, start)
+                        };
+                        let offset = |e: &Expr| match e {
+                            Expr::Number(n, _) => {
+                                n.fract() == 0. && (0.0..=u32::MAX as f64).contains(n)
+                            }
+                            Expr::Unary(contract_syntax::UnOp::Neg, n, _) => {
+                                !matches!(n.as_ref(), Expr::Number(..))
+                            }
+                            _ => true,
+                        };
+                        matches!(source.as_ref(), Expr::Str(id, _) if !id.is_empty())
+                            && infer(start, scope, shapes)? == Ty::Number
+                            && infer(end, scope, shapes)? == Ty::Number
+                            && offset(start)
+                            && offset(end)
+                            && !matches!((start.as_ref(), end.as_ref()), (Expr::Number(a, _), Expr::Number(b, _)) if a >= b)
+                    }
                     [Expr::NamedArg(key, rect, _)] if key == "sourceRect" => {
                         super::frame_commands::is_dom_rect(infer(rect, scope, shapes)?)
                     }
@@ -879,7 +908,7 @@ pub(super) fn popover_args(
     }
     err(
         "type-popover-command",
-        r#"Use showPopover("definition"), togglePopover("definition") or hidePopover("definition"). To point at part of a source, use showPopover("definition", source="page", sourceRect=DOMRect(x=20, y=32, width=64, height=18)). Both showPopover and togglePopover accept source= alone or with sourceRect=."#,
+        r#"Use showPopover("definition"), togglePopover("definition") or hidePopover("definition"). To point at part of a source, use showPopover("definition", source="page", sourceRect=DOMRect(x=20, y=32, width=64, height=18)). Both showPopover and togglePopover accept source= alone or with sourceRect=. For a plain text editor, use showPopover("reading", source="sentence", selectionStart=start, selectionEnd=end) with integer UTF-16 offsets 0 <= start < end <= text length."#,
         span,
     )
 }

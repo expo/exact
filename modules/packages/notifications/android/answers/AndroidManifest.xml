@@ -1,0 +1,6 @@
+<!-- What `notification_actions` in app.json adds. A button of a notification starts the receiver. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+  <application>
+    <receiver android:name="exact.modules.exact_notifications.PushAnswerReceiver" android:exported="false"/>
+  </application>
+</manifest>

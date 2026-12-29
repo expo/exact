@@ -144,7 +144,7 @@ class MacWorldView: NSView, WorldGamepadHost {
 
   func mountIfNeeded() {
     guard !surfaceName.isEmpty, handle == nil, failure == nil,
-      bounds.width > 1, bounds.height > 1, let metalLayer = self.metalLayer
+      !bounds.isEmpty, let metalLayer = self.metalLayer
     else { return }
     let scale = max(window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2.0, 1.0)
     let (wPx, hPx) = drawablePixels(scale)
@@ -208,7 +208,7 @@ class MacWorldView: NSView, WorldGamepadHost {
   }
 
   private func syncDrawableSize() {
-    guard let handle, let metalLayer, bounds.width > 1, bounds.height > 1 else { return }
+    guard let handle, let metalLayer, !bounds.isEmpty else { return }
     let scale = max(window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2.0, 1.0)
     guard bounds.size != lastDrawableSize || scale != lastScale else { return }
     lastDrawableSize = bounds.size
@@ -259,7 +259,7 @@ class MacWorldView: NSView, WorldGamepadHost {
     visible = windowVisible
     exact_world_set_visible(handle, visible)
     syncWorldActivity()
-    if visible, bounds.width > 1, bounds.height > 1 {
+    if visible, !bounds.isEmpty {
       let scale = max(window.backingScaleFactor, 1.0)
       let (wPx, hPx) = drawablePixels(scale)
       exact_world_resize(handle, wPx, hPx, Float(scale))

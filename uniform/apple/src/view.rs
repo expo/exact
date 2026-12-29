@@ -275,8 +275,9 @@ impl View {
     }
 
     pub fn picture(&mut self, source: &str, picture: Encoded) {
-        // A part lowers its page again for one that it lacks.
-        if self.pictures.size(source).is_some() {
+        if let Some(before) = self.pictures.remove(source) {
+            self.workers.remove(before);
+            // A part lowers its page again for one that it lacks.
             self.again();
         }
         let number = self.pictures.insert(source, picture.size());
@@ -384,17 +385,11 @@ impl View {
         self.surfaces.insert(top, surface);
         let surfaces = &mut self.surfaces;
         self.workers.give(GIVEN, |key, pixels| {
-            let mut asked: Vec<_> = surfaces
-                .values_mut()
-                .filter_map(|surface| surface.asked.remove(&key).then_some(surface))
-                .collect();
-            let last = asked.pop();
-            for surface in asked {
-                surface.tiles.give(key, pixels.clone());
-            }
-            if let Some(surface) = last {
-                surface.tiles.give(key, pixels);
-            }
+            let asked = surfaces.values_mut();
+            let mut asked = asked.filter_map(|it| it.asked.remove(&key).then_some(&mut it.tiles));
+            let Some(first) = asked.next() else { return };
+            asked.for_each(|tiles| tiles.give(key, pixels.clone()));
+            first.give(key, pixels);
         });
         let (scrollers, scene) = (&self.scrollers, &self.scene);
         let scrolled = |node: u32| match scrollers.get(&node) {

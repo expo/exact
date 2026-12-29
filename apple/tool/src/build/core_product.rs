@@ -270,6 +270,7 @@ impl Selected {
         self.config.uikit.list_rotors = exact_core_plan::list_rotors(plan);
         self.config.accessibility_actions = exact_core_plan::accessibility_actions(plan);
         self.config.uikit.access_focus = selection::accessibility_focus(plan);
+        self.config.focus_pairs = plan.reads_focus_pairs();
         self.config.uikit.access_disabled = selection::access_disabled(plan);
         self.config.show_picker = super::sharing::uses_show_picker(plan);
         self.config.uikit.url_results = exact_apple_stamp::classify::url_results(plan);
@@ -401,6 +402,8 @@ impl Selected {
             resident || self.is_dynamic_core() || selection::popover_rect(plan);
         self.config.shared_labels =
             resident || self.is_dynamic_core() || selection::shared_labels(plan);
+        self.config.hover_look =
+            resident || self.is_dynamic_core() || exact_core_plan::hover_looks(plan);
         self.config.scroll_zoom =
             resident || self.is_dynamic_core() || exact_core_plan::max_zoom(plan);
         self.config.scroll_clip =
@@ -434,7 +437,9 @@ impl Selected {
             reject_if!(!(standalone || origin) || matches!(self.own, Some(Own::Seed | Own::DynamicCore)) => message.into());
             self.config.geometry_observers = true;
         }
-        if let Some((_, message)) = choice {
+        if let Some((_, message)) =
+            choice.or_else(|| exact_apple_stamp::classify::unlinked_sidebar(plan))
+        {
             reject_if!(!standalone => message.into());
         }
         self.select_app_providers(plan, manifest, standalone)
