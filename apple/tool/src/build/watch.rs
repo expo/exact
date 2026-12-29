@@ -110,10 +110,7 @@ fn session(platform: &Platform, product: &Product) -> Result<PathBuf> {
     let target = platform.target;
     let base = Path::new("target/skelios");
     let mut args = rust_archive_in(target, "target/skelios/rust-watch", "exact-apple-session");
-    product.modules.features(&mut args, &product.plan);
-    if product.plan.root_settings_required() {
-        push_rustflags(&mut args, &["--cfg", "exact_root_settings"]);
-    }
+    product.features(&mut args);
     args.push("--message-format=json-render-diagnostics".into());
     let mut cargo = catalogue::device_cargo(&root(), base, &mut args)?;
     cargo.env("WATCHOS_DEPLOYMENT_TARGET", MINIMUM_OS);
@@ -142,10 +139,7 @@ fn query_archive(
         directory.to_str().ok_or("watch path is not UTF-8")?,
     );
     push_rustflags(&mut args, &["--cfg", "exact_live_queries"]);
-    product.modules.features(&mut args, &product.plan);
-    if product.plan.root_settings_required() {
-        push_rustflags(&mut args, &["--cfg", "exact_root_settings"]);
-    }
+    product.features(&mut args);
     let mut cargo = queries::command(
         &work,
         &directory,
@@ -187,6 +181,19 @@ pub struct Product {
 }
 
 impl Product {
+    fn features(&self, args: &mut Vec<String>) {
+        self.modules.features(args, &self.plan);
+        if self.plan.root_settings_required() {
+            push_rustflags(args, &["--cfg", "exact_root_settings"]);
+        }
+        if images::uses_images(&self.plan) {
+            push_rustflags(
+                args,
+                &["--cfg", "exact_canvas_images", "--cfg", "exact_typography"],
+            );
+        }
+    }
+
     pub fn uses_purpose(&self, key: &str) -> bool {
         self.modules.purposes.contains_key(key)
     }
@@ -341,9 +348,11 @@ impl Watch<'_> {
         publication::prepare_extension(bundle, &properties)?;
         fs::write(bundle.join("watch.plan"), plan.encode())?;
         fs::create_dir_all(work)?;
-        fs::write(work.join("Scene.h"), exact_scene::C_HEADER)?;
+        let images = images::uses_images(plan);
+        let (header, swift) = scene_headers(false, false, false, images, images, false);
+        fs::write(work.join("Scene.h"), header)?;
         let scene = work.join("Scene.swift");
-        fs::write(&scene, exact_scene::SWIFT)?;
+        fs::write(&scene, swift)?;
 
         let sdk = sdk_tool(
             "xcrun",
@@ -364,6 +373,9 @@ impl Watch<'_> {
         declarations.push_str(native_views::calls::HEADER);
         fs::write(&header, declarations)?;
         let mut sources = vec!["WatchApp", "WatchDriver"];
+        if images {
+            args.extend(strings(&["-D", "WATCH_IMAGES"]));
+        }
         if queries.is_some() {
             args.extend(strings(&["-D", "WATCH_QUERIES"]));
         }

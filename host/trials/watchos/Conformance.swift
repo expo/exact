@@ -1,11 +1,15 @@
 import Foundation
 
 private func measure(
-  _ text: UnsafePointer<UInt8>?, _ count: Int, _ size: Float, _ width: Float,
+  _ runs: UnsafePointer<ExactSceneMeasureRun>?, _ count: Int,
+  _ paragraph: UnsafePointer<ExactSceneMeasureParagraph>?, _ bytes: UnsafePointer<UInt8>?,
+  _ length: Int, _ width: Float,
   _ metrics: UnsafeMutablePointer<ExactSceneMetrics>?
 ) {
+  guard let first = runs?.pointee else { return }
+  let size = first.style.size
   metrics?.pointee = ExactSceneMetrics(
-    width: min(Float(count) * size / 2, width), height: size, baseline: size * 0.8)
+    width: min(Float(first.text_count) * size / 2, width), height: size, baseline: size * 0.8)
 }
 
 /// Milliseconds since the check began. Only the check moves it.
@@ -100,12 +104,13 @@ enum Conformance {
     let last = try await driver.send(.press(resized.items[2].target!))!
     precondition(last.items[0].title == "Laps: 0" && !last.items[2].enabled)
     let styled = WatchDriver(plan: URL(fileURLWithPath: CommandLine.arguments[2]), measure: measure)
-    do {
-      _ = try await styled.send(.size(size))
-      preconditionFailure("The watch silently discarded the authored text colour")
-    } catch let refusal as WatchRefusal {
-      precondition(refusal.description.contains("unstyled"))
-    }
+    let sets = try await styled.send(.size(size))!
+    precondition(sets.items.count == 3)
+    precondition(sets.items[0].weight == 700 && sets.items[0].colour == 0xff77_00ff)
+    precondition(sets.items[1].progress == 0.25)
+    _ = try await styled.send(.shown(sets.ack))
+    let more = try await styled.send(.press(sets.items[2].target!))!
+    precondition(more.items[1].progress == 0.5)
     // An app that opens knows the time, so its first timer can end at a Unix time.
     let alarm = WatchDriver(
       plan: URL(fileURLWithPath: CommandLine.arguments[4]), measure: measure,
@@ -196,6 +201,7 @@ enum Conformance {
     precondition(due.haptics.isEmpty)
     let renewed = try await send(.press(running.items[2].target!))!
     precondition(renewed.items[0].title == "Set 1 · 5 reps")
-    print("watch counter, style refusal, offline workout, timed rest and phone state passed")
+    print(
+      "watch counter, styled list and progress, offline workout, timed rest and phone state passed")
   }
 }

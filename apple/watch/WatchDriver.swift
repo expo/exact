@@ -71,8 +71,13 @@ func watchClock() -> Double { start.duration(to: .now) / .milliseconds(1) }
 struct WatchItem: Identifiable, Sendable {
   let id: UInt32
   let frame: CGRect
+  let rank: Int64
   let title, name: String
   let font: CGFloat
+  let weight: UInt32
+  let colour: UInt32?
+  let symbol: String?
+  let progress: Double?
   let target: ExactSceneTarget?
   let enabled: Bool
   let hidden: Bool
@@ -96,7 +101,7 @@ private func string(_ read: (UnsafeMutablePointer<Int>) -> UnsafePointer<UInt8>?
 
 actor WatchDriver {
   private let plan: URL
-  private let measure: ExactMeasure
+  private let measure: ExactStyledMeasure
   private let clock: @convention(c) () -> Double
   private let date: @Sendable () -> Date
   private var session: Session?
@@ -104,7 +109,7 @@ actor WatchDriver {
   /// `date` is the device's clock. It can be corrected at any time, so the session takes it
   /// before it opens and before each turn that can run a timer.
   init(
-    plan: URL, measure: @escaping ExactMeasure,
+    plan: URL, measure: @escaping ExactStyledMeasure,
     clock: @escaping @convention(c) () -> Double = { watchClock() },
     date: @escaping @Sendable () -> Date = { Date() }
   ) {
@@ -151,12 +156,12 @@ private final class Session {
   private var size: WatchSize
 
   init(
-    data: Data, size: WatchSize, measure: ExactMeasure,
+    data: Data, size: WatchSize, measure: ExactStyledMeasure,
     clock: @escaping @convention(c) () -> Double, date: @escaping () -> Date
   ) throws {
     guard
       let handle = data.withUnsafeBytes({
-        exact_session_create(
+        exact_session_create_styled(
           $0.bindMemory(to: UInt8.self).baseAddress, $0.count, 1,
           size.width, size.height, size.font, measure, exact_links_create_deferred())
       })
@@ -278,14 +283,27 @@ private final class Session {
       generation: header.generation)
     var count = 0
     let all = exact_snapshot_all(snapshot, &count)
-    let supported = [SceneTable.text, .font, .label].reduce(UInt64(0)) { $0 | (1 << $1.rawValue) }
+    func row<T>(_ id: UInt32, _ table: SceneTable) -> T? {
+      exact_snapshot_row(snapshot, table.rawValue, UInt64(id))?.assumingMemoryBound(to: T.self)
+        .pointee
+    }
+    let common = [
+      SceneTable.text, .font, .label, .authored, .textstyle, .textcolour,
+      .scrollextent, .cliprect, .paintorder,
+    ].reduce(UInt64(0)) { $0 | (1 << $1.rawValue) }
+    #if WATCH_IMAGES
+      let supported = common | (1 << SceneTable.imagesource.rawValue)
+    #else
+      let supported = common
+    #endif
     var origins: [UInt32: CGPoint] = [:]
     var buttons = Set<UInt32>()
     var items = [WatchItem]()
     for id in UnsafeBufferPointer(start: all, count: count) {
       let node = exact_snapshot_node(snapshot, id).pointee
       guard exact_snapshot_node_table_mask(snapshot, id) & ~supported == 0 else {
-        throw WatchRefusal("Use unstyled text and buttons on the watch (node \(id)).")
+        throw WatchRefusal(
+          "Unsupported watch styling at node \(id). Check the entry with exact check ios.")
       }
       let parent = UInt32(exactly: exact_snapshot_parent(snapshot, id))
       let origin = parent.flatMap { origins[$0] } ?? .zero
@@ -293,7 +311,29 @@ private final class Session {
       origins[id] = frame.origin
       let title: String
       let target: ExactSceneTarget?
+      var symbol: String?
+      var progress: Double?
+      var label = id
       switch SceneKind(rawValue: node.kind) {
+      case .scroll where node.flags & SceneFlag.pressable == 0:
+        // A plain list shares the outer scroll view. Its children keep their layout origins.
+        continue
+      case .progress:
+        let authored: ExactSceneAuthored? = row(id, .authored)
+        progress = Double(authored?.value ?? 0) / 1_000_000
+        title = ""
+        target = nil
+      #if WATCH_IMAGES
+        case .image:
+          guard let image: ExactSceneImageSource = row(id, .imagesource), image.kind == 2 else {
+            throw WatchRefusal("Use a symbol: image on the watch.")
+          }
+          title = string {
+            exact_snapshot_side_text(snapshot, SceneTable.imagesource.rawValue, UInt64(id), $0)
+          }
+          symbol = title
+          target = nil
+      #endif
       case .box where node.flags & SceneFlag.pressable == 0:
         continue
       case .text where node.flags & SceneFlag.pressable == 0:
@@ -308,17 +348,23 @@ private final class Session {
         guard length == 1, let child = children?.pointee,
           exact_snapshot_node(snapshot, child).pointee.kind == SceneKind.text.rawValue
         else { throw WatchRefusal("Use one text child for watch button \(id).") }
+        label = child
         title = string { exact_snapshot_text(snapshot, child, $0) }
         target = ExactSceneTarget(revision: header.revision, node: id, generation: node.generation)
       default:
-        throw WatchRefusal("Unsupported watch node \(id). Use boxes, text and buttons.")
+        throw WatchRefusal(
+          "Unsupported watch node \(id). Check the watch entry with exact check ios.")
       }
       let name = string { exact_snapshot_name(snapshot, id, $0) }
-      let font = exact_snapshot_font(snapshot, id)?.pointee.size ?? size.font
+      let font = exact_snapshot_font(snapshot, label)?.pointee.size ?? size.font
+      let order: ExactScenePaintOrder? = row(id, .paintorder)
+      let style: ExactSceneTextStyle? = row(label, .textstyle)
+      let colour: ExactSceneTextColour? = row(label, .textcolour)
       items.append(
         WatchItem(
-          id: id, frame: frame, title: title, name: name,
-          font: CGFloat(font), target: target,
+          id: id, frame: frame, rank: order?.rank ?? 0, title: title, name: name,
+          font: CGFloat(font), weight: style?.weight ?? 0, colour: colour?.dark, symbol: symbol,
+          progress: progress, target: target,
           enabled: exact_snapshot_accepts_target(snapshot, id, node.generation),
           hidden: exact_snapshot_inert(snapshot, id)))
     }

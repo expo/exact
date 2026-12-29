@@ -2,12 +2,27 @@ import CoreText
 import SwiftUI
 import WatchKit
 
+private func watchFont(_ size: CGFloat, _ weight: UInt32) -> CTFont {
+  let base = CTFontCreateUIFontForLanguage(.system, size, nil)!
+  guard weight != 0 && weight != 400 else { return base }
+  let weights = [-0.8, -0.6, -0.4, 0, 0.23, 0.3, 0.4, 0.56, 0.62]
+  let index = min(8, max(0, (Int(weight) + 50) / 100 - 1))
+  let traits = [kCTFontWeightTrait: weights[index]]
+  let descriptor = CTFontDescriptorCreateWithAttributes(
+    [kCTFontTraitsAttribute: traits] as CFDictionary)
+  return CTFontCreateCopyWithAttributes(base, size, nil, descriptor)
+}
+
 private func measureText(
-  _ bytes: UnsafePointer<UInt8>?, _ count: Int, _ size: Float, _ width: Float,
-  _ out: UnsafeMutablePointer<ExactSceneMetrics>?
+  _ runs: UnsafePointer<ExactSceneMeasureRun>?, _ count: Int,
+  _ paragraph: UnsafePointer<ExactSceneMeasureParagraph>?, _ bytes: UnsafePointer<UInt8>?,
+  _ length: Int, _ width: Float, _ out: UnsafeMutablePointer<ExactSceneMetrics>?
 ) {
-  let text = String(decoding: UnsafeBufferPointer(start: bytes, count: count), as: UTF8.self)
-  let font = CTFontCreateUIFontForLanguage(.system, CGFloat(size), nil)!
+  guard count == 1, let first = runs?.pointee else { return }
+  let arena = UnsafeBufferPointer(start: bytes, count: length)
+  let range = Int(first.text_offset)..<Int(first.text_offset + first.text_count)
+  let text = String(decoding: arena[range], as: UTF8.self)
+  let font = watchFont(CGFloat(first.style.size), first.style.weight)
   let run = NSAttributedString(
     string: text, attributes: [.init(kCTFontAttributeName as String): font])
   let framesetter = CTFramesetterCreateWithAttributedString(run)
@@ -130,7 +145,7 @@ private struct WatchContent: View {
             ZStack(alignment: .topLeading) {
               ForEach(frame.items) { item in
                 control(item)
-                  .font(.system(size: item.font))
+                  .font(Font(watchFont(item.font, item.weight)))
                   .accessibilityLabel(Text(verbatim: item.name.isEmpty ? item.title : item.name))
                   .accessibilityHidden(item.hidden)
                   // watchOS sets a button's height and greatest width. Centre it in its box.
@@ -139,6 +154,7 @@ private struct WatchContent: View {
                     alignment: item.target == nil ? .leading : .center
                   )
                   .offset(x: item.frame.minX, y: item.frame.minY)
+                  .zIndex(Double(item.rank))
               }
             }
             .frame(
@@ -161,16 +177,30 @@ private struct WatchContent: View {
 
   @ViewBuilder
   private func control(_ item: WatchItem) -> some View {
-    if let target = item.target {
+    if let symbol = item.symbol {
+      Image(systemName: symbol).resizable().scaledToFit()
+    } else if let progress = item.progress {
+      ProgressView(value: progress).progressViewStyle(.linear)
+    } else if let target = item.target {
       Button {
         model.post(.press(target))
       } label: {
-        Text(verbatim: item.title).frame(maxWidth: .infinity)
+        label(item).frame(maxWidth: .infinity)
       }
       .disabled(!item.enabled)
     } else {
-      Text(verbatim: item.title)
+      label(item)
     }
+  }
+
+  private func label(_ item: WatchItem) -> Text {
+    let text = Text(verbatim: item.title)
+    guard let rgba = item.colour else { return text }
+    return text.foregroundColor(
+      Color(
+        .sRGB, red: Double(rgba >> 24) / 255,
+        green: Double(rgba >> 16 & 255) / 255, blue: Double(rgba >> 8 & 255) / 255,
+        opacity: Double(rgba & 255) / 255))
   }
 }
 
