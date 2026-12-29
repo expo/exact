@@ -368,3 +368,17 @@ fn fixed_products_refuse_unlinked_readers() {
         String::from_utf8_lossy(&out.stderr)
     );
 }
+
+#[test]
+fn a_fixed_line_colour_compiles_without_theme_modes() {
+    let out = Command::new("cargo")
+        .current_dir(repo_root())
+        .args(["check", "--offline", "--lib", "-p", "exact-core", "--target-dir"])
+        .arg(check_target_dir("fixed-line-colour"))
+        .env_remove("EXACT_CORE_LINKS")
+        .env("EXACT_ORIGIN_CODE", "flat+decoration-ink")
+        .env("RUSTFLAGS", "--cfg exact_typography")
+        .output()
+        .expect("check an archive with line colours and no theme modes");
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+}

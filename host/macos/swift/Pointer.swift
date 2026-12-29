@@ -231,7 +231,7 @@ func macHasPointerTarget(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
     _ host: SessionView, _ c: Listener, _ box: NSView, _ kind: SceneNativeEvent,
     _ event: NSEvent, _ movement: MacMovement
   ) {
-    let offset = box.convert(event.locationInWindow, from: nil)
+    guard let offset = listWindowPoint(box, event.locationInWindow) else { return }
     let point = host.pointerRoot.convert(event.locationInWindow, from: nil)
     let pressed = kind != .pointerup && kind != .pointercancel && event.type != .mouseMoved
     let pressure = pressed ? (event.pressure > 0 ? min(event.pressure, 1) : 0.5) : 0

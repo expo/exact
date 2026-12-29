@@ -1329,6 +1329,7 @@ fn build_at(
                 || own.config.sounds
                 || !hooks.app_fonts.is_empty()
                 || images::declared(&manifest)
+                || own.packages.writes_clipboard_image()
                 || selection::drag_assets(&plan)
                 || exact_module_schema::local::maps::has_layers(&plan),
         )?;

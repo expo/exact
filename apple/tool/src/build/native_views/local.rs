@@ -145,9 +145,10 @@ pub fn shows_definitions(plan: &Plan) -> bool {
         .any(|m| plan.str(m.package) == PROVIDER && plan.str(m.declared) == LOOK_UP)
 }
 
-/// Whether a linked provider calls the HTML sanitizer of the engine archive.
-pub fn writes_clipboard_html(plan: &Plan) -> bool {
-    local::sanitizes_clipboard(plan, local::clipboard::WRITE_HTML)
+pub fn needs_clipboard_sanitizer(plan: &Plan) -> bool {
+    [local::clipboard::WRITE_HTML, local::clipboard::WRITE_PNG]
+        .into_iter()
+        .any(|call| local::sanitizes_clipboard(plan, call))
 }
 
 /// The engine of a collection has no entry for the commands of a browser tab.
@@ -381,6 +382,9 @@ pub(in crate::build) fn check_unbound_calls(plan: &Plan) -> Result<(), String> {
     Ok(())
 }
 
+#[path = "local_notifications.rs"]
+mod notifications;
+
 #[path = "local_packages.rs"]
 mod packages;
 use packages::resolve_packages;
@@ -590,58 +594,10 @@ impl Packages {
         }
     }
 
-    pub(in crate::build) fn link_notifications(
-        &self,
-        sandbox: bool,
-        plan: &Plan,
-        quiet: bool,
-        window_host: bool,
-        registry: &mut String,
-        sources: &mut Vec<PathBuf>,
-    ) {
-        let folder = root().join("modules/packages/notifications/swift");
-        if self.push_registration() {
-            let environment = if sandbox { "sandbox" } else { "production" };
-            writeln!(registry, "let exactPushEnvironment = {environment:?}").unwrap();
-            sources.push(folder.join("PushDelegate.swift"));
-        }
-        if self.push_notifications() {
-            sources.push(folder.join("PushPresentation.swift"));
-            let group = if window_host {
-                "view.modals.group(of: controller)"
-            } else {
-                "nil"
-            };
-            writeln!(registry, "@MainActor func pushModalGroup(_ view: SessionView, _ controller: UIViewController) -> UInt32? {{ {group} }}").unwrap();
-            writeln!(registry, "let exactQuietPushWhenShown = {quiet}").unwrap();
-            let fallback = plan
-                .routes
-                .iter()
-                .position(|r| r.notfound)
-                .map_or_else(|| "nil".into(), |i| (i + 1).to_string());
-            writeln!(registry, "let exactPushRoutes = {}", plan.router.is_some()).unwrap();
-            writeln!(registry, "let exactPushNotFound: UInt32? = {fallback}").unwrap();
-        }
-        if self.notification_clicks {
-            sources.push(folder.join("NotificationClicks.swift"));
-        }
-        if self.reminder_paths {
-            sources.push(folder.join("ReminderTap.swift"));
-            // `ModuleLaunch.swift` has the one launch method of the app delegate.
-            if !self.launches() {
-                sources.push(folder.join("ReminderLaunch.swift"));
-            }
-        }
-    }
-
-    fn push_registration(&self) -> bool {
-        self.push_notifications() || !self.push_handlers.is_empty()
-    }
-
-    pub(in crate::build) fn push_notifications(&self) -> bool {
+    pub(in crate::build) fn writes_clipboard_image(&self) -> bool {
         self.operations
             .iter()
-            .any(|op| op.module == "ExactNotifications" && op.name == "subscribePush")
+            .any(|op| op.module == "ExactClipboard" && op.name == local::clipboard::WRITE_IMAGE)
     }
 
     pub(in crate::build) fn has_module(&self, name: &str) -> bool {

@@ -134,6 +134,7 @@ pub(super) fn host_sources(s: &SelectedPlan, work: &Path, calls: bool) -> Vec<Pa
             s.archive_plan.playback.audio_level,
             "apple/video/AudioLevel.swift",
         ),
+        (s.video, "apple/video/VideoResolution.swift"),
         (s.video_poster, "apple/video/VideoPoster.swift"),
         (
             s.video_poster && s.video_controls,

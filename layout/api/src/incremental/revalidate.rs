@@ -227,7 +227,10 @@ impl LayoutJob {
         self.state.txn.as_wide = AsWide::No;
         if !self.state.txn.other_dirty && self.state.txn.dirty.len() == 1 {
             let leaf = *self.state.txn.dirty.last_mut().expect("one");
-            self.keep_widths_beside(leaf);
+            // The turn may also have removed it.
+            if self.tree.contains(leaf) {
+                self.keep_widths_beside(leaf);
+            }
             if slices.unbounded() {
                 self.state.txn.as_wide = AsWide::Ask;
             }
