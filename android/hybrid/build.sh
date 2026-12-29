@@ -1064,7 +1064,7 @@ case "$has_gradients$has_background_layers" in
     10) set -- "$@" "$host_dir/gradients/BackgroundLayersStub.kt" ;;
     11) set -- "$@" "$host_dir/gradients/BackgroundLayers.kt" ;;
 esac
-if [ "$has_key_routes$has_key_shortcuts" != 00 ]; then
+if [ "$has_key_routes$has_key_shortcuts$has_surfaces" != 000 ]; then
     set -- "$@" "$host_dir/keyboard/KeyNames.kt"
 fi
 case $has_event_streams$has_socket_streams in

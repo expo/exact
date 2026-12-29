@@ -17,7 +17,7 @@ component App:
   action row:
     rowed = rowed + 1
   action begin:
-    draft = begun ? "- [ ] Send the notes to everyone who came to the meeting\n- [X] Book **the** [rooms](who:1)\ncontinuation" : "[Sam](who:1)"
+    draft = begun ? "- [ ] Send the notes to everyone who came to the meeting\n- [X] Book **the** [rooms](who:1)\ncontinuation\n> - [x] Milk\n- Bread\n* אורז\n> Tea\n> שלום\n>> text\n> > text" : "[Sam](who:1)"
     begun = true
     edits = 0
   action edit(value: string):
@@ -41,7 +41,7 @@ component App:
       button press=row testId="row":
         text "In a row [Kim](who:2)" markup="markdown" atoms="who" atomFaces=faces atompress=pressed testId="inrow"
       text "To [Sam](who:1)" markup="markdown" atoms="who" atomFaces=faces testId="quiet"
-      textarea value=draft input=edit markup="markdown" atoms="who tag" atomFaces=faces atompress=pressed aria-label="Draft" testId="field" width=300 height=60
+      textarea accent-color="#ff0000" value=draft input=edit markup="markdown" atoms="who tag" atomFaces=faces atompress=pressed aria-label="Draft" testId="field" width=300 height=60
       textarea bind=to atoms="at" atomFaces=faces atompress=pressed aria-label="To" testId="plain" width=300 height=40
       text said testId="said"
       text rowed testId="rowed"

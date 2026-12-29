@@ -611,6 +611,8 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
     // The length before the name tells a class reference from the source map of an inlined call.
     let stub = b"\0\x1fexact/android/TileReorderStubKt";
     assert!(!controller.windows(stub.len()).any(|w| w == stub));
+    // D8 keeps an unused private method, so the pinch in a sheet has none.
+    assert!(!controller.windows(7).any(|w| w == b"\0\x05pinch"));
 
     // Compile behavioral plain-app tests against `stub_classes` (`EXACT_NATIVE_VIEWS_ENABLED = false`),
     // then delete the inline-only stub facade class (mirroring `build.sh`) BEFORE executing on `java`

@@ -68,8 +68,15 @@ impl Surface {
             self.flying.push_back((number, gpu.give(frame, into)));
         }
         for view in &plan.free {
-            match gpu.drawn.get(&view.index).map(Memory::size) {
-                Some(size) => self.idle.push_front((view.index, size, now)),
+            match gpu.drawn.get(&view.index) {
+                // The window reads the copy, and never the texture.
+                Some(Memory::Copied(size, _)) => {
+                    self.idle
+                        .push_front((view.index, *size, now.saturating_sub(READ)));
+                    gpu.drawn.remove(&view.index);
+                    gone.push(view.index);
+                }
+                Some(memory) => self.idle.push_front((view.index, memory.size(), now)),
                 None => free.push(view.index),
             }
         }

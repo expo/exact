@@ -82,6 +82,7 @@ func macEditsMarkdown(_ editor: NSTextView?) -> Bool {
           source.utf8.elementsEqual(area.string.utf8)
         {
           current.paint(style)
+          area.needsLayout = true
         } else {
           current.refresh()
         }
@@ -93,6 +94,7 @@ func macEditsMarkdown(_ editor: NSTextView?) -> Bool {
       (area as? MacMarkdownArea)?.expandImages()
       area.delegate = nil
       area.formatting = nil
+      (area as? MacTaskArea)?.markers = []
       (area as? MacTaskArea)?.tasks = []
       let base: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: color]
       if let storage = area.textStorage {
@@ -147,6 +149,7 @@ func macEditsMarkdown(_ editor: NSTextView?) -> Bool {
         if self.presented?.1.rules != style.rules || self.presented?.1.code != style.code {
           area.needsDisplay = true
         }
+        (area as? MacTaskArea)?.markers = style.markers
         self.presented = (source, style)
         self.paint(style)
         return
@@ -276,6 +279,27 @@ private final class MacTaskBox: NSButton {
 
   required init?(coder: NSCoder) { nil }
 
+  private func checkColor(_ tint: NSColor) -> NSColor {
+    guard let space = CGColorSpace(name: CGColorSpace.linearSRGB),
+      let linear = NSColorSpace(cgColorSpace: space), let rgb = tint.usingColorSpace(linear)
+    else { return .white }
+    let luminance =
+      0.2126 * rgb.redComponent + 0.7152 * rgb.greenComponent + 0.0722 * rgb.blueComponent
+    return luminance > 0.179 ? .black : .white
+  }
+
+  // AppKit always paints a switch with the system accent.
+  override func draw(_ dirtyRect: NSRect) {
+    guard state == .on, let tint = contentTintColor,
+      let image = NSImage(systemSymbolName: "checkmark.square.fill", accessibilityDescription: nil)?
+        .withSymbolConfiguration(.init(paletteColors: [checkColor(tint), tint]))
+    else { return super.draw(dirtyRect) }
+    let size = min(18, bounds.width, bounds.height)
+    let rect = NSRect(
+      x: bounds.midX - size / 2, y: bounds.midY - size / 2, width: size, height: size)
+    image.draw(in: rect, from: .zero, operation: .sourceOver, fraction: isEnabled ? 1 : 0.5)
+  }
+
   @objc private func tick() {
     guard let task, let area = superview as? MacTaskArea else { return }
     // A refused edit leaves the control in the state of its source.
@@ -290,6 +314,7 @@ private final class MacTaskBox: NSButton {
 }
 
 class MacTaskArea: MacMarkdownArea, MarkdownTaskEditor {
+  var markers: [MarkdownMarker] = [] { didSet { needsLayout = true } }
   var tasks: [MarkdownTask] = [] { didSet { if oldValue != tasks { needsLayout = true } } }
 
   override var isEditable: Bool { didSet { if oldValue != isEditable { needsLayout = true } } }
@@ -299,6 +324,11 @@ class MacTaskArea: MacMarkdownArea, MarkdownTaskEditor {
   override func layout() {
     super.layout()
     guard let layout = textLayoutManager, let container = textContainer else { return }
+    MarkdownMarkerView.place(
+      markers, in: self, layout: layout, origin: textContainerOrigin,
+      color: authoredStyle?.color ?? .labelColor)
+    let tint = host?.snapshot.flatMap { macButtonAccent($0, nodeId) }
+      .map { macCaptionColor($0.light, $0.dark) }
     var held = boxes[...]
     for task in tasks {
       guard let frame = task.frame(layout, textContainerOrigin, container.size.width) else {
@@ -311,6 +341,10 @@ class MacTaskArea: MacMarkdownArea, MarkdownTaskEditor {
         box.setAccessibilityLabel(task.label)
         box.state = task.checked ? .on : .off
         box.setAccessibilityValue(NSNumber(value: task.checked))
+      }
+      if box.contentTintColor != tint {
+        box.contentTintColor = tint
+        box.needsDisplay = true
       }
       box.isEnabled = isEditable
       if box.superview == nil { addSubview(box) }

@@ -144,6 +144,7 @@ unexpected_cfgs = { level = "warn", check-cfg = [
   'cfg(exact_clock)',
   'cfg(exact_collection)',
   'cfg(exact_root_settings)',
+  'cfg(exact_restoration_state)',
   'cfg(exact_widget_values)',
   'cfg(exact_orientationlock)',
   'cfg(exact_wakelock)',
