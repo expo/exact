@@ -24,6 +24,7 @@ import {
   okReply,
   openSession,
   orders,
+  putVal,
   text,
   unit,
 } from './support.mjs';
@@ -37,6 +38,7 @@ beforeAll(async () => {
   fixtures = await buildFixtures();
   libraries = [['Rust', fixtures.rustModule]];
   if (fixtures.cModule) libraries.push(['C', fixtures.cModule]);
+  if (fixtures.kotlin) libraries.push(['Kotlin', fixtures.kotlin.library]);
   carelessMod = await buildRustWasm(
     join(ROOT, 'app-library/web/tests/careless.rs'),
     'exact_library_careless',
@@ -324,12 +326,15 @@ describe('app-library wasm32 carrier', () => {
 
       const [token, request] = await session.sent();
       expect(request.method, language).toBe('POST');
+      expect(request.headers, language).toEqual([['Content-Type', 'text/plain']]);
       expect(new TextDecoder().decode(request.body)).toBe('Milk');
 
       expect(await session.get('count')).toEqual(countVal(1, false));
 
       const read = session.ask('readNotes');
-      const [second] = await session.sent();
+      const [second, readReq] = await session.sent();
+      expect(readReq.method, language).toBe('GET');
+      expect(readReq.headers, language).toEqual([]);
       session.replies.give(second, okReply(200, '[]'));
       expect(decodeValue(await read)).toEqual(noteVal(200, '[]'));
       expect(addedSettled).toBe(false);
@@ -356,6 +361,49 @@ describe('app-library wasm32 carrier', () => {
       expect(emptyErr).toBeInstanceOf(LibraryFailure);
       expect(emptyErr.kind).toBe('app');
       expect(emptyErr.code).toBe('E_EMPTY');
+      session.close();
+    });
+  });
+
+  test('a request carries headers and method and reads reply headers', async () => {
+    await eachLanguage(async (language, mod) => {
+      const session = openSession(mod);
+      const put = session.ask('putNote', [text('Milk'), text('Bearer tok')]);
+      const [token, request] = await session.sent();
+      expect(request.method, language).toBe('PUT');
+      expect(request.url, language).toBe('https://notes.test/notes');
+      expect(request.headers, language).toEqual([
+        ['Authorization', 'Bearer tok'],
+        ['X-Tag', 'a'],
+        ['X-Tag', 'b'],
+      ]);
+      expect(new TextDecoder().decode(request.body), language).toBe('Milk');
+
+      const replyHeaders = [
+        ['Content-Type', 'text/plain'],
+        ['ETag', '"v1"'],
+        ['etag', '"v2"'],
+        ['Set-Cookie', 'a=1'],
+        ['Set-Cookie', 'b=2'],
+      ];
+      session.replies.give(token, okReply(200, 'saved', replyHeaders));
+      expect(decodeValue(await put), language).toEqual(putVal(200, 'saved', '"v1"', replyHeaders));
+
+      const absent = session.ask('putNote', [text('Plain'), text('Bearer 2')]);
+      const [token2] = await session.sent();
+      session.replies.give(token2, okReply(204, ''));
+      expect(decodeValue(await absent), language).toEqual(putVal(204, '', '', []));
+
+      // PUT is a write: ending during it reports an unknown outcome.
+      const writing = session.ask('putNote', [text('Eggs'), text('Bearer 3')]);
+      await session.sent();
+      const [crashErr, writeErr] = await Promise.all([
+        session.ask('crash').catch((e) => e),
+        writing.catch((e) => e),
+      ]);
+      expect(crashErr.kind, language).toBe('unavailable');
+      expect(writeErr.kind, language).toBe('unknown');
+      expect(writeErr.unknown, language).toBe(true);
       session.close();
     });
   });
@@ -777,7 +825,7 @@ describe('app-library wasm32 carrier', () => {
 
   test('work that is not allowed ends the library before any of it happens', async () => {
     expect(fixtures.cModule).not.toBeNull();
-    for (let how = 0; how <= 7; how++) {
+    for (let how = 0; how <= 14; how++) {
       await withInstanceSpy(async (log) => {
         const session = openSession(fixtures.cModule);
         const err = await session.ask('misbehave', [num(how)]).catch((e) => e);

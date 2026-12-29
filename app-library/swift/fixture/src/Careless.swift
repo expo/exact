@@ -1,0 +1,604 @@
+// Test-only Swift apps exercising ExactApp's executor, batch limits, table rules, and value codec.
+
+import CExactLibrary
+import Darwin
+@_spi(ExactTesting) import ExactApp
+
+private func currentTid() -> UInt64 {
+  var tid: UInt64 = 0
+  pthread_threadid_np(nil, &tid)
+  return tid
+}
+
+private final class TestProbe: @unchecked Sendable {
+  private var mutex = pthread_mutex_t()
+  var readAtClose: Int32 = -1
+  var deinitCount: UInt32 = 0
+  var bgFinished: Bool = false
+  var bgBytesOk: Bool = false
+
+  init() {
+    pthread_mutex_init(&mutex, nil)
+  }
+
+  deinit {
+    pthread_mutex_destroy(&mutex)
+  }
+
+  func setReadAtClose(_ ok: Bool) {
+    pthread_mutex_lock(&mutex)
+    readAtClose = ok ? 1 : 0
+    pthread_mutex_unlock(&mutex)
+  }
+
+  func takeReadAtClose() -> Int32 {
+    pthread_mutex_lock(&mutex)
+    let value = readAtClose
+    readAtClose = -1
+    pthread_mutex_unlock(&mutex)
+    return value
+  }
+
+  func resetCloseProbes() {
+    pthread_mutex_lock(&mutex)
+    deinitCount = 0
+    bgFinished = false
+    bgBytesOk = false
+    pthread_mutex_unlock(&mutex)
+  }
+
+  func recordDeinit() {
+    pthread_mutex_lock(&mutex)
+    deinitCount += 1
+    pthread_mutex_unlock(&mutex)
+  }
+
+  func loadDeinitCount() -> UInt32 {
+    pthread_mutex_lock(&mutex)
+    let value = deinitCount
+    pthread_mutex_unlock(&mutex)
+    return value
+  }
+
+  func recordBgDone(bytesOk: Bool) {
+    pthread_mutex_lock(&mutex)
+    bgFinished = true
+    bgBytesOk = bytesOk
+    pthread_mutex_unlock(&mutex)
+  }
+
+  func loadBgStatus() -> Int32 {
+    pthread_mutex_lock(&mutex)
+    let status: Int32 = !bgFinished ? 0 : (bgBytesOk ? 2 : 1)
+    pthread_mutex_unlock(&mutex)
+    return status
+  }
+}
+
+private final class AtomicFlag: @unchecked Sendable {
+  private var mutex = pthread_mutex_t()
+  private var value = false
+
+  init() {
+    pthread_mutex_init(&mutex, nil)
+  }
+
+  deinit {
+    pthread_mutex_destroy(&mutex)
+  }
+
+  func set() {
+    pthread_mutex_lock(&mutex)
+    value = true
+    pthread_mutex_unlock(&mutex)
+  }
+
+  func get() -> Bool {
+    pthread_mutex_lock(&mutex)
+    let current = value
+    pthread_mutex_unlock(&mutex)
+    return current
+  }
+}
+
+/// Test-only probe read by Rust tests after `close()`. Not part of `ExactApp`.
+private let probe = TestProbe()
+
+private struct StopEarly: Error {}
+private struct CarelessCrash: Error {}
+
+private final class Careless: App {
+  private var heldTable: Table?
+  private var closeCheckTable: Table?
+  private var lentOutcome: Result<Value, any Error>?
+  private var borrower: CheckedContinuation<Value, any Error>?
+  private var trackDeinit = false
+  private let closing = AtomicFlag()
+  private let bgEntered = AtomicFlag()
+
+  init(afterFailure: Bool) {}
+
+  func close() {
+    closing.set()
+    if let borrower = self.borrower {
+      self.borrower = nil
+      borrower.resume(throwing: CancellationError())
+    }
+    if let table = closeCheckTable {
+      closeCheckTable = nil
+      let ok = (try? table.read { $0.count }) != nil
+      probe.setReadAtClose(ok)
+    }
+  }
+
+  deinit {
+    if trackDeinit {
+      probe.recordDeinit()
+    }
+  }
+
+  func call(source: String, args: [Value], tables: [Table]) async throws -> Value {
+    switch source {
+    case "keep twice":
+      let table = tables[0]
+      let keptTwo: Kept = try await {
+        async let first = table.keep()
+        async let second = table.keep()
+        _ = try await first
+        return try await second
+      }()
+      // `first` has left scope, so a premature `EXACT_RELEASE` would free `table` before the
+      // reply arrives on the next turn.
+      _ = try? await HTTP.get("https://notes.test/").send()
+      let total = keptTwo.withUnsafeBytes { bytes -> Int in
+        guard let base = bytes.baseAddress?.assumingMemoryBound(to: UInt8.self) else { return 0 }
+        var sum = 0
+        for i in 0..<bytes.count { sum += Int(base[i]) }
+        return sum
+      }
+      return .number(Double(total))
+
+    case "keep and cancel":
+      let table = tables[0]
+      async let keptTwo = table.keep()
+      // Start a second concurrent `keep()` in this same turn, then cancel it before the turn
+      // ends so Exact receives one `EXACT_KEEP` and `EXACT_KEPT` finds one live waiter.
+      do {
+        try await withThrowingTaskGroup(of: Void.self) { group in
+          group.addTask {
+            _ = try await table.keep()
+          }
+          group.addTask {
+            await Task.yield()
+            throw StopEarly()
+          }
+          for try await _ in group {}
+        }
+      } catch is StopEarly {}
+      let kept = try await keptTwo
+      _ = try? await HTTP.get("https://notes.test/").send()
+      let total = kept.withUnsafeBytes { bytes -> Int in
+        guard let base = bytes.baseAddress?.assumingMemoryBound(to: UInt8.self) else { return 0 }
+        var sum = 0
+        for i in 0..<bytes.count { sum += Int(base[i]) }
+        return sum
+      }
+      return .number(Double(total))
+
+    case "send":
+      for _ in 0..<3 {
+        _ = try await HTTP.get("https://notes.test/").send()
+      }
+      return .number(3)
+
+    case "sign out":
+      try ExactApp.reopen()
+      return .number(0)
+
+    case "spin":
+      while !Task.isCancelled {
+        await Task.yield()
+      }
+      return .number(0)
+
+    case "spin uncooperative":
+      while true {
+        await Task.yield()
+      }
+
+    case "large":
+      return .text(String(repeating: "x", count: Int(EXACT_BYTES)))
+
+    case "large boundary":
+      // 28 bytes of record overhead + 16_777_122 = 16_777_150, in [EXACT_BYTES - 68, EXACT_BYTES - 64].
+      return .text(String(repeating: "x", count: Int(EXACT_BYTES) - 64 - 28 - 2))
+
+    case "large post":
+      let body = [UInt8](repeating: 0, count: Int(EXACT_BYTES))
+      do {
+        _ = try await HTTP.post("https://notes.test/", body: body).send()
+        return .number(0)
+      } catch {
+        return .number(1)
+      }
+
+    case "large post boundary":
+      // 80 bytes of SEND record overhead + 16_777_070 = 16_777_150.
+      let body = [UInt8](repeating: 0, count: Int(EXACT_BYTES) - 64 - 80 - 2)
+      do {
+        _ = try await HTTP.post("https://notes.test/", body: body).send()
+        return .number(0)
+      } catch {
+        return .number(1)
+      }
+
+    case "deep":
+      let depth = args.first?.number.map(Int.init) ?? 100
+      var value: Value = .unit
+      for _ in 0..<depth {
+        value = .some(value)
+      }
+      return value
+
+    case "crash":
+      throw CarelessCrash()
+
+    case "noop":
+      return .unit
+
+    case "keep and wait":
+      let kept = try await tables[0].keep()
+      _ = try await HTTP.get("https://notes.test/").send()
+      return .number(Double(kept.count))
+
+    case "track deinit":
+      trackDeinit = true
+      return .unit
+
+    case "bg kept task":
+      // Unstructured Task holding Kept, awaited by this call. When `close()` runs,
+      // `close()` must signal the app and wait until the Task finishes reading `kept`
+      // and this call drops its own copy of `kept`.
+      let kept = try await tables[0].keep()
+      let closing = self.closing
+      let bgEntered = self.bgEntered
+      let task = Task.detached { () -> Bool in
+        bgEntered.set()
+        var ok = true
+        while !closing.get() {
+          ok = ok && Self.verifyBytes(kept, expected: 0x5a)
+        }
+        // Keep scanning for a deterministic number of passes after close starts so an
+        // early return from `close()` is immediately caught.
+        for _ in 0..<500 {
+          ok = ok && Self.verifyBytes(kept, expected: 0x5a)
+        }
+        probe.recordBgDone(bytesOk: ok)
+        return ok
+      }
+      let ok = await task.value
+      return .bool(ok)
+
+    case "bg kept detached":
+      // Fire-and-forget detached Task reading Kept until close, tested beside an
+      // uncooperative spinning call.
+      let kept = try await tables[0].keep()
+      let closing = self.closing
+      let bgEntered = self.bgEntered
+      Task.detached {
+        bgEntered.set()
+        var ok = true
+        while !closing.get() {
+          ok = ok && Self.verifyBytes(kept, expected: 0x5a)
+        }
+        for _ in 0..<500 {
+          ok = ok && Self.verifyBytes(kept, expected: 0x5a)
+        }
+        probe.recordBgDone(bytesOk: ok)
+      }
+      return .unit
+
+    case "bg entered":
+      return .bool(bgEntered.get())
+
+    case "lend":
+      let outcome: Result<Value, any Error>
+      do {
+        _ = try await HTTP.get("https://notes.test/").send()
+        outcome = .success(.unit)
+      } catch {
+        outcome = .failure(error)
+      }
+      if let borrower = self.borrower {
+        self.borrower = nil
+        borrower.resume(with: outcome)
+      } else {
+        self.lentOutcome = outcome
+      }
+      return .unit
+
+    case "borrow":
+      if let outcome = self.lentOutcome {
+        self.lentOutcome = nil
+        return try outcome.get()
+      }
+      return try await withCheckedThrowingContinuation { continuation in
+        self.borrower = continuation
+      }
+
+    case "flood":
+      let count = args.first?.number.map(Int.init) ?? 40_000
+      try await withThrowingTaskGroup(of: Void.self) { group in
+        for _ in 0..<count {
+          group.addTask {
+            _ = try await HTTP.get("https://notes.test/").send()
+          }
+        }
+        for try await _ in group {}
+      }
+      return .number(0)
+
+    case "burst":
+      try await withThrowingTaskGroup(of: Void.self) { group in
+        for _ in 0..<5 {
+          group.addTask {
+            _ = try await HTTP.get("https://notes.test/").send()
+          }
+        }
+        for try await _ in group {}
+      }
+      return .number(5)
+
+    case "hold":
+      heldTable = tables[0]
+      let length = try tables[0].read { $0.count }
+      return .number(Double(length))
+
+    case "hold for close":
+      closeCheckTable = tables[0]
+      let length = try tables[0].read { $0.count }
+      return .number(Double(length))
+
+    case "read stale":
+      guard let table = heldTable else {
+        throw ExactError.code("E_MISSING", "no table held")
+      }
+      let length = try table.read { $0.count }
+      return .number(Double(length))
+
+    case "keep stale":
+      guard let table = heldTable else {
+        throw ExactError.code("E_MISSING", "no table held")
+      }
+      _ = try await table.keep()
+      return .number(0)
+
+    case "read on thread":
+      let table = tables[0]
+      let count = try await thread {
+        try table.read { $0.count }
+      }
+      return .number(Double(count))
+
+    case "reopen off thread":
+      try await thread {
+        try ExactApp.reopen()
+      }
+      return .unit
+
+    case "reopen off task":
+      let task = Task.detached {
+        try ExactApp.reopen()
+      }
+      try await task.value
+      return .unit
+
+    case "read range":
+      let table = tables[0]
+      let (baseAddr, subAddr, subBytes) = try table.read { whole -> (UInt, UInt, [UInt8]) in
+        let base = UInt(bitPattern: whole.baseAddress)
+        return try table.readRange(10..<26) { slice in
+          (base, UInt(bitPattern: slice.baseAddress), Array(slice))
+        }
+      }
+      let kept = try await table.keep()
+      let keptBase = kept.withUnsafeBytes { UInt(bitPattern: $0.baseAddress) }
+      let (keptSub, keptBytes) = try kept.readRange(10..<26) { slice in
+        (UInt(bitPattern: slice.baseAddress), Array(slice))
+      }
+      let sum = subBytes.reduce(0) { $0 + Int($1) }
+      return .record([
+        .bool(table.count == 64 && !table.isEmpty),
+        .bool(kept.count == 64 && !kept.isEmpty),
+        .bool(subAddr == baseAddr + 10),
+        .bool(keptSub == keptBase + 10),
+        .bool(subBytes == keptBytes),
+        .number(Double(sum)),
+      ])
+
+    case "bad range":
+      _ = try tables[0].readRange(0..<100) { $0.count }
+      return .unit
+
+    case "thread panic":
+      let v: Int = try await thread {
+        throw CarelessCrash()
+      }
+      return .number(Double(v))
+
+    case "thread exact error":
+      let v: Int = try await thread {
+        throw ExactError.code("E_CUSTOM", "from thread")
+      }
+      return .number(Double(v))
+
+    case "thread checks":
+      let entryTid = currentTid()
+      let helperTid = await asyncHelper()
+      await Task.yield()
+      let afterYieldTid = currentTid()
+      async let childTidValue = currentTid()
+      let asyncLetTid = await childTidValue
+      let groupTid = await withTaskGroup(of: UInt64.self) { group in
+        group.addTask { currentTid() }
+        var found: UInt64 = 0
+        for await tid in group { found = tid }
+        return found
+      }
+      _ = try await HTTP.get("https://notes.test/").send()
+      let afterHttpTid = currentTid()
+      let workerTid = try await thread { currentTid() }
+      let afterThreadTid = currentTid()
+      // An unstructured Task started by the author runs on the global pool; awaiting it
+      // wakes Exact via `host.wake` and resumes on the turn thread.
+      let authorTask = Task { () -> UInt64 in
+        currentTid()
+      }
+      let authorTaskTid = await authorTask.value
+      let afterAuthorTaskTid = currentTid()
+      return .record([
+        .bool(helperTid == entryTid),
+        .bool(afterYieldTid == entryTid),
+        .bool(asyncLetTid == entryTid),
+        .bool(groupTid == entryTid),
+        .bool(afterHttpTid == entryTid),
+        .bool(workerTid != entryTid),
+        .bool(afterThreadTid == entryTid),
+        .bool(authorTaskTid != entryTid),
+        .bool(afterAuthorTaskTid == entryTid),
+        .number(Double(entryTid & 0xFFFF_FFFF)),
+      ])
+
+    default:
+      throw ExactError.code("E_ARGUMENTS", source)
+    }
+  }
+
+  private func asyncHelper() async -> UInt64 {
+    currentTid()
+  }
+
+  private static func verifyBytes(_ kept: Kept, expected: UInt8) -> Bool {
+    kept.withUnsafeBytes { bytes in
+      guard let base = bytes.baseAddress?.assumingMemoryBound(to: UInt8.self) else {
+        return bytes.count == 0
+      }
+      for i in 0..<bytes.count where base[i] != expected {
+        return false
+      }
+      return bytes.count > 0
+    }
+  }
+}
+
+private final class Waiting: App {
+  init(afterFailure: Bool) {}
+
+  func call(source: String, args: [Value], tables: [Table]) async throws -> Value {
+    if source == "jobs" {
+      return .number(Double(ExactApp.lastTurnJobCount()))
+    }
+    _ = try await HTTP.get("https://notes.test/").send()
+    return .unit
+  }
+}
+
+private enum CarelessLibrary {
+  static let table: LibraryTable = makeLibrary(
+    exports: Export.encode([]),
+    functions: [],
+    open: { host in ExactApp.open(Careless.self, host: host) }
+  )
+}
+
+private enum WaitingLibrary {
+  static let table: LibraryTable = makeLibrary(
+    exports: Export.encode([]),
+    functions: [],
+    open: { host in ExactApp.open(Waiting.self, host: host) }
+  )
+}
+
+@_cdecl("exact_library_careless_swift")
+public func exactLibraryCarelessSwift(_: UnsafePointer<exact_platform>?) -> UnsafePointer<
+  exact_library
+> {
+  CarelessLibrary.table.pointer
+}
+
+@_cdecl("exact_library_waiting_swift")
+public func exactLibraryWaitingSwift(_: UnsafePointer<exact_platform>?) -> UnsafePointer<
+  exact_library
+> {
+  WaitingLibrary.table.pointer
+}
+
+@_cdecl("swift_careless_take_read_at_close")
+public func swiftCarelessTakeReadAtClose() -> Int32 {
+  probe.takeReadAtClose()
+}
+
+@_cdecl("swift_careless_reset_close_probes")
+public func swiftCarelessResetCloseProbes() {
+  probe.resetCloseProbes()
+}
+
+@_cdecl("swift_careless_deinit_count")
+public func swiftCarelessDeinitCount() -> UInt32 {
+  probe.loadDeinitCount()
+}
+
+@_cdecl("swift_careless_bg_status")
+public func swiftCarelessBgStatus() -> Int32 {
+  probe.loadBgStatus()
+}
+
+/// Decodes `input` with `ExactApp.Value` and re-encodes it into `out`. Returns the encoded byte
+/// count, or -1 if decoding failed or `out` is too small.
+@_cdecl("swift_value_roundtrip")
+public func swiftValueRoundtrip(
+  _ input: UnsafePointer<UInt8>?,
+  _ inputLength: Int,
+  _ out: UnsafeMutablePointer<UInt8>?,
+  _ outCapacity: Int
+) -> Int {
+  let buffer =
+    inputLength == 0
+    ? UnsafeRawBufferPointer(start: nil, count: 0)
+    : UnsafeRawBufferPointer(start: input, count: inputLength)
+  guard let decoded = Value.decode(buffer), let encoded = try? decoded.encoded() else { return -1 }
+  guard encoded.count <= outCapacity else { return -1 }
+  if !encoded.isEmpty, let out {
+    encoded.withUnsafeBytes { src in
+      if let base = src.baseAddress {
+        UnsafeMutableRawPointer(out).copyMemory(from: base, byteCount: encoded.count)
+      }
+    }
+  }
+  return encoded.count
+}
+
+/// Encodes the same sample record as `app-library/sdk/src/value.rs` into `out`.
+@_cdecl("swift_value_encode_sample")
+public func swiftValueEncodeSample(
+  _ out: UnsafeMutablePointer<UInt8>?,
+  _ outCapacity: Int
+) -> Int {
+  let sample = Value.record([
+    .number(-1.5),
+    .bool(true),
+    .text("héllo"),
+    .unit,
+    .none,
+    .some(.list([.text(""), .number(9e15)])),
+  ])
+  guard let encoded = try? sample.encoded(), encoded.count <= outCapacity else { return -1 }
+  if let out {
+    encoded.withUnsafeBytes { src in
+      if let base = src.baseAddress {
+        UnsafeMutableRawPointer(out).copyMemory(from: base, byteCount: encoded.count)
+      }
+    }
+  }
+  return encoded.count
+}
