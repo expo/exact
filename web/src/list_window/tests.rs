@@ -200,6 +200,24 @@ fn a_strip_is_windowed_where_a_slot_draws_an_item_as_the_row_would() {
         ("estimated-item-width=60", start.into(), None),
         ("", format!("width=96 min-width=size {start}"), None),
         ("", format!("width=96 margin-right=8 {start}"), None),
+        // Padding and borders add to the width of a content box.
+        ("", format!("width=96 padding=8 {start}"), None),
+        (
+            "",
+            format!(r#"width="100%" border-left-width=1 {start}"#),
+            None,
+        ),
+        (
+            "",
+            format!(r#"width=96 padding=8 box-sizing="border-box" {start}"#),
+            Some(96.),
+        ),
+        // The empty elements have no theme to read a margin from.
+        (
+            "",
+            format!(r#"width=96 {start} scroll-margin-left="space.md""#),
+            None,
+        ),
         (
             "",
             r#"width=96 scroll-snap-align=(i == size ? "start" : "center")"#.into(),
@@ -209,6 +227,16 @@ fn a_strip_is_windowed_where_a_slot_draws_an_item_as_the_row_would() {
         let list = format!(r#"height=96 scroll-snap-type="x mandatory" {list}"#);
         assert_eq!(window(&list, &item), pitch, "{list} {item}");
     }
+    // Without a snap position it is a plain strip, whose items can differ in width.
+    assert_eq!(
+        window(r#"height=96 scroll-snap-type="x mandatory""#, ""),
+        Some(32.)
+    );
+    let none = window(
+        r#"height=96 scroll-snap-type="none""#,
+        r#"scroll-snap-align="start""#,
+    );
+    assert_eq!(none, Some(32.));
 }
 
 #[test]

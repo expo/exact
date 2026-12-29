@@ -17,6 +17,8 @@ const app = (list, item) => `component App:
     scrollIntoView("strip", 1500, inline="start")
   action glide:
     scrollIntoView("strip", 900, inline="start", behavior="smooth")
+  action by:
+    scrollBy("strip", 100000, 0)
   action before:
     more = 5
   action widen:
@@ -32,6 +34,7 @@ const app = (list, item) => `component App:
       row:
         button "Far" press=far
         button "Glide" press=glide
+        button "By" press=by
         button "Before" press=before
         button "Widen" press=widen
         button "Grow" press=grow
@@ -179,6 +182,43 @@ published('cards of a computed width follow it', 'snap-computed',
     rests(seen, 1500, 'new width');
     near(seen.at, 1500 * 158, 'offset');
   }, [], {}, engine);
+
+published('a step far along lands on the item there', 'snap-step', app(...cards), '/', async page => {
+  await rest(page);
+  await press(page, 'By');
+  // 100,000 pixels end a quarter of the way into this item.
+  rests(await rest(page), 781, 'step');
+}, [], {}, engine);
+
+published('padding and borders of a border box are part of the width', 'snap-boxed',
+  app(cards[0], cards[1] + ' padding=16 border-width=3 border-style="solid" box-sizing="border-box"'), '/', async page => {
+    await rest(page);
+    await press(page, 'Far');
+    const seen = await rest(page);
+    rests(seen, 1500, 'command');
+    near(seen.items[1500][1], 120, 'card');
+    near(seen.items[1501][0], 128, 'next card');
+  }, [], {}, engine);
+
+published('padding outside the width does not make the cards overlap', 'snap-padded',
+  app(cards[0], cards[1] + ' padding=16').replace(`range(${COUNT} `, 'range(200 '), '/', async page => {
+  const {items} = await rest(page);
+  near(items[0][1], 152, 'card');
+  near(items[1][0], 160, 'next card');
+}, [], {}, engine);
+
+published('a pager scrolls beside a strip that snaps', 'pager-beside', app('gap=8', 'width="100%"').replace('      row:\n', `      list virtualized=true display="flex" listStyle="none" height=96 ${cards[0]}:
+        for i in range(${COUNT}) key=i:
+          view height="100%" ${cards[1]}:
+            text \`\${i}\`
+      row:
+`), '/', async page => {
+  await rest(page);
+  await press(page, 'Far');
+  rests(await rest(page), 1500, 'command');
+  await scroll(page, 700 * 398);
+  rests(await rest(page), 700, 'script');
+}, [], {}, engine);
 
 published('a pager without snap positions holds the pages near the screen', 'pager',
   app('gap=8 padding-left=10 padding-right=20', 'width="100%"'), '/', async page => {

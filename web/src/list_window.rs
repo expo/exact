@@ -316,11 +316,13 @@ fn admit(plan: &Plan, id: NodesId, node: &NodesRow) -> Option<Window> {
     let share = across
         && first_style(plan, &row, Width).and_then(|b| literal_string(plan, b.expr))
             == Some("100%");
-    let snap = has_style(node, ScrollSnapType).then_some(NodesId(root as u32));
+    let mut snap = None;
+    if has_style(node, ScrollSnapType) && !one_of(node, ScrollSnapType, &["none"]) {
+        let item = NodesId(root as u32);
+        snap = (!snap_styles(plan, item)?.is_empty()).then_some(item);
+    }
     if share || snap.is_some() {
-        (exact_across(plan, node, &row, share)
-            && snap.is_none_or(|item| snap_styles(plan, item).is_some()))
-        .then_some(())?;
+        exact_across(plan, node, &row, share).then_some(())?;
     }
     let fits = if across {
         fits_across(plan, node, &row, share)
@@ -581,19 +583,30 @@ fn exact_across(plan: &Plan, list: &NodesRow, item: &NodesRow, share: bool) -> b
         MarginRight,
         MarginInlineStart,
         MarginInlineEnd,
-        BoxSizing,
     ];
+    let edges = [
+        PaddingLeft,
+        PaddingRight,
+        PaddingInlineStart,
+        PaddingInlineEnd,
+        BorderWidthLeft,
+        BorderWidthRight,
+    ];
+    let without = |ids: &[StyleId]| ids.iter().all(|&id| first_style(plan, item, id).is_none());
+    // Padding and borders are part of the width only in a border box.
+    let boxed = first_style(plan, item, BoxSizing)
+        .is_some_and(|b| literal_string(plan, b.expr) == Some("border-box"));
     (share || written)
-        && changes
-            .iter()
-            .all(|&id| first_style(plan, item, id).is_none())
+        && without(&changes)
+        && (boxed || without(&edges))
         // The snap positions scroll with the list only where it is their containing block.
         && first_style(plan, list, PositionType)
             .is_none_or(|b| literal_string(plan, b.expr) == Some("relative"))
 }
 
-/// The declarations that make an element without content a snap position of this item. None if they
-/// depend on state, or if an element inside the item has a position of its own.
+/// The declarations that make an element without content a snap position of this item, or nothing if
+/// it has no position. None if they depend on state, if a margin is not in pixels, or if an element
+/// inside the item has a position of its own.
 fn snap_styles(plan: &Plan, item: NodesId) -> Option<String> {
     use StyleId::*;
     let node = plan.node(item);
@@ -602,7 +615,13 @@ fn snap_styles(plan: &Plan, item: NodesId) -> Option<String> {
         inside |= first_style(plan, node, ScrollSnapAlign).is_some();
         true
     });
+    if inside {
+        return None;
+    }
     let mut css = String::new();
+    if first_style(plan, &node, ScrollSnapAlign).is_none() {
+        return Some(css);
+    }
     for (id, name) in [
         (ScrollSnapAlign, "scroll-snap-align"),
         (ScrollSnapStop, "scroll-snap-stop"),
@@ -614,10 +633,14 @@ fn snap_styles(plan: &Plan, item: NodesId) -> Option<String> {
         };
         match scalar_literal(plan, binding.expr)? {
             Value::Number(n) => css.push_str(&format!("{name}:{n}px;")),
+            _ if matches!(id, ScrollMarginLeft | ScrollMarginRight) => {
+                let length = crate::list_hint::literal_length(plan, binding.expr, id)?;
+                css.push_str(&format!("{name}:{length};"));
+            }
             value => css.push_str(&format!("{name}:{};", value.as_str()?)),
         }
     }
-    (!inside).then_some(css)
+    Some(css)
 }
 
 /// Whether a slot that fits one item draws it as the row that holds them all would.

@@ -67,7 +67,7 @@ Some lists keep all their items in the page, where `content-visibility` skips
 those out of view:
 
 - a list with `scroll-snap-type` whose items do not meet the conditions of H7
-- an item whose width, margin or padding is a percentage, except a width of `100%` without margins
+- an item whose width, margin or padding is a percentage, except a width of `100%` that meets the conditions of H7
 - an item that grows, has a `flex-basis` or aligns to a shared baseline
 - an item with an `order` or an automatic margin, which moves its siblings. The
   test runner builds every item of a strip with an `order` too.
@@ -88,7 +88,7 @@ lifts. So the strip holds an empty element, a mark, with the item's
 `scroll-snap-align`, `scroll-snap-stop` and scroll margins at the place of each
 item near the reader. Marks reach at least 6,000 pixels each way, past the end of
 an ordinary fling. The first and last items always have one, and a script that
-scrolls the strip first puts marks at its destination.
+scrolls the strip, with `scrollTo` or `scrollBy`, first puts marks at its destination.
 
 A mark belongs to the key of its item. The browser stays on the mark when the item
 is built or removed, and follows it when a resize or an insertion moves it.
@@ -101,5 +101,9 @@ snapping strip only if every item has the same width:
 - a computed number that `estimated-item-width` repeats
 - `100%`, which the page reads from the list, also without `scroll-snap-type`
 
-The item has no horizontal margin, minimum or maximum width. Its snap styles do
-not depend on state, and no element inside it has a `scroll-snap-align`.
+The item has no horizontal margin, minimum or maximum width. With horizontal
+padding or a border it has `box-sizing="border-box"`, because a content box is
+wider than its `width`. Its snap styles do not depend on state, its scroll margins
+are in pixels, and no element inside it has a `scroll-snap-align`. A strip whose
+items have no `scroll-snap-align`, or whose `scroll-snap-type` is `none`, is a
+plain strip without marks.
