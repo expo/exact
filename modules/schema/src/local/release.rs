@@ -445,7 +445,7 @@ fn selected_release(
                 approved_capability(&manifest, id, grant)?;
             }
         }
-        if target.is_apple() && !grants.is_empty() {
+        if target.is_apple() {
             let approvals = apple_access(&app, id, target, grants).map_err(|e| e.message)?;
             let requires = |grant| approvals.names.iter().any(|name| name == grant);
             if requires(apple::CALLS) {
@@ -458,9 +458,11 @@ fn selected_release(
             for scheme in &approvals.schemes {
                 protocol_routes.remove(scheme);
             }
-            let bytes =
-                serde_json::to_vec(&(implementation, approvals)).map_err(|e| e.to_string())?;
-            implementation = crate::digest::sha256_hex(&bytes);
+            if !grants.is_empty() {
+                let bytes =
+                    serde_json::to_vec(&(implementation, approvals)).map_err(|e| e.to_string())?;
+                implementation = crate::digest::sha256_hex(&bytes);
+            }
         }
         let projection = serde_json::to_vec(&(implementation, unit.defaults, unit.origins))
             .map_err(|e| e.to_string())?;
