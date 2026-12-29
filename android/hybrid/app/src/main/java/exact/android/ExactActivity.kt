@@ -718,6 +718,7 @@ open class ExactActivity : SourcePictureActivity() {
         super.dump(prefix, fd, writer, args)
         writer.print(prefix)
         writer.println("ExactSession: scrollWakes=$scrollWakeCount revision=${scene.revision}")
+        dumpScreen(writer)
     }
 
     private fun updateRefreshRate(displayChanged: Boolean = false) {
