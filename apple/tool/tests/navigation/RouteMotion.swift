@@ -54,7 +54,12 @@ final class Observe: XCTestCase {
     guard stopped.wait(timeout: .now() + 20) == .success else {
       return XCTFail("screen recorder did not stop")
     }
-    let frames = try ([first] + capture.shots + [XCUIScreen.main.screenshot()]).map(sample)
+    var frames = try ([first] + capture.shots).map(sample)
+    // A press can return while the final frame is still being composited.
+    let deadline = Date().addingTimeInterval(5)
+    repeat {
+      frames.append(try sample(XCUIScreen.main.screenshot()))
+    } while frames.last?.0 != end && Date() < deadline
     print("UIKIT FIELD red and boundary \(frames)")
     XCTAssertEqual(frames.first?.0, start)
     XCTAssertEqual(frames.last?.0, end)
