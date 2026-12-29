@@ -96,8 +96,8 @@ pub(super) fn emit(
     let params: String = env.iter().map(|name| format!(",{name}")).collect();
     let frame = |value: &str, row_index: &str| {
         if joined {
-            let indices = index.map_or_else(String::new, |_| format!(",[{row_index},...indices]"));
-            format!(",[{value},...items]{indices}")
+            let position = optional(index.is_some(), || format!(",{row_index}"));
+            format!(",[{value}{position},...items]")
         } else {
             params.clone()
         }
@@ -164,21 +164,26 @@ pub(super) fn emit(
             let key_expr = key(&item_scope)?;
             let parent =
                 if joined && scope.instances && unused_tab(plan, scope, RegionsId(id as u32)) {
-                    choose(index.is_some(), ",[[],indices]", ",[],").into()
+                    // Only the tab index may still be read in this visit.
+                    choose(
+                        index.is_some(),
+                        ",items.map((v,i)=>i%2?v:undefined)",
+                        ",[],",
+                    )
+                    .into()
                 } else {
                     capture(plan, scope)
                 };
             let pattern = index.map_or_else(|| item.into(), |i| format!("[{item},{i}]"));
             let layout = match (joined, env.as_slice()) {
-                (true, [_, _]) => ",[a,b]".into(),
                 (true, _) => ",a".into(),
                 (false, []) => String::new(),
                 (false, [one]) => format!(",{one}"),
                 (false, many) => format!(",[{}]", many.join(",")),
             };
             let frames = optional(joined, || {
-                let indices = index.map_or_else(String::new, |i| format!(",indices=[{i},...b]"));
-                format!("const items=[{item},...a]{indices};")
+                let position = index.map_or_else(String::new, |i| format!(",{i}"));
+                format!("const items=[{item}{position},...a];")
             });
             // Match the lowered expression so a guard or a projection on an
             // outer frame can never be dropped with the unused parameters.
@@ -301,7 +306,6 @@ pub(super) fn emit(
                     plan,
                     RegionsId(id as u32),
                     scope,
-                    joined,
                 ) {
                     format!("(({gate})?{subject}:[])")
                 } else {
@@ -507,7 +511,7 @@ pub(super) fn regions(
                         let side = |index: usize| match arms.get(index) {
                             None => "[]".into(),
                             Some(a) if indexed => format!(
-                                "((items,indices)=>{a})([undefined,...items],[undefined,...indices])"
+                                "((items)=>{a})([undefined,undefined,...items])"
                             ),
                             Some(a) if joined => format!("((items)=>{a})([undefined,...items])"),
                             Some(a) => a.clone(),
@@ -519,7 +523,7 @@ pub(super) fn regions(
                     }
                     (RegionKind::Each, [a]) => {
                         let (names, values) = if indexed {
-                            ("items,indices", "[v,...items],[x,...indices]")
+                            ("items", "[v,x,...items]")
                         } else if joined {
                             ("items", "[v,...items]")
                         } else {
@@ -553,7 +557,7 @@ pub(super) fn regions(
                         }
                     }
                     (RegionKind::Match, [a, b]) if indexed => format!(
-                        "...(({v})=>((items,indices)=>{v}===null?{b}:{a})([{v},...items],[undefined,...indices]))({subject})"
+                        "...(({v})=>((items)=>{v}===null?{b}:{a})([{v},undefined,...items]))({subject})"
                     ),
                     (RegionKind::Match, [a, b]) => format!("...(({v})=>{v}===null?{b}:{a})({subject})"),
                     _ => return Err("resource region beyond keyed each and option match".into()),

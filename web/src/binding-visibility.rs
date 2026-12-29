@@ -29,7 +29,7 @@ pub(super) fn visit_visibility(plan: &Plan, site: NodesId, scope: &Scope) -> Opt
         (Return, 0),
     ])
     .then_some(())?;
-    let item = scope.item(depth, scope.uses_route_frames(plan))?;
+    let item = scope.item(plan, depth)?;
     Some(format!("({item}[0]===routeTop()[0])"))
 }
 
@@ -71,7 +71,7 @@ pub(crate) fn hidden(
         !split && !plan.route_splits.is_empty() && crate::routes::split::active(plan, census)
     }) {
         let item = scope
-            .item(depth, scope.uses_route_frames(plan))
+            .item(plan, depth)
             .ok_or("Split visit is outside its stack")?;
         shown.push_str(&format!("||routeSplitVisible({item})"));
     }
@@ -118,7 +118,7 @@ pub(crate) fn hidden(
             .ok_or("Partitioned membership needs a visit")?
             .1;
         let item = scope
-            .item(depth, scope.uses_route_frames(plan))
+            .item(plan, depth)
             .ok_or("membership visit is outside its shell scope")?;
         let common = version_inputs(
             plan,

@@ -152,7 +152,7 @@ pub(super) fn tree(
     let frame = |body: Option<&str>, value: &str, index: &str| {
         let Some(body) = body else { return "[]".into() };
         if joined && indexed {
-            format!("((items,indices)=>{body})([{value},...items],[{index},...indices])")
+            format!("((items)=>{body})([{value},{index},...items])")
         } else if joined {
             format!("((items)=>{body})([{value},...items])")
         } else {
@@ -249,7 +249,7 @@ pub(super) fn tree(
                 );
                 if joined && indexed {
                     format!(
-                        "each({subject}.map((v,i)=>[v,i]),([v,x])=>{},([v,x],key)=>((items,indices,parentKey)=>{{{prefix}}})([v,...items],[x,...indices],k))",
+                        "each({subject}.map((v,i)=>[v,i]),([v,x])=>{},([v,x],key)=>((items,parentKey)=>{{{prefix}}})([v,x,...items],k))",
                         frame(Some(&key), "v", "x")
                     )
                 } else if joined {

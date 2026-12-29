@@ -68,16 +68,26 @@ impl Scope {
     pub(crate) fn shift(&self) -> u32 {
         self.shift
     }
+    /// Joined routes store the innermost frame first. If any row reads its index,
+    /// each frame reserves the slot after its value, including conditions.
+    pub(crate) fn frame_offset(&self, plan: &Plan, depth: u64) -> u64 {
+        let at = depth + u64::from(self.shift);
+        if indexed(plan) {
+            at * 2
+        } else {
+            at
+        }
+    }
     pub(crate) fn values(&self, plan: &Plan) -> Vec<String> {
         self.visible_frames()
             .iter()
             .enumerate()
             .flat_map(|(i, (value, index, ..))| {
                 if self.uses_route_frames(plan) {
-                    let at = self.frames.len() - 1 - i;
+                    let at = self.frame_offset(plan, (self.visible_frames().len() - 1 - i) as u64);
                     let mut values = vec![format!("items[{at}]")];
                     if crate::expr::indexed(plan) {
-                        values.push(format!("indices[{at}]"));
+                        values.push(format!("items[{}]", at + 1));
                     }
                     values
                 } else {

@@ -373,7 +373,7 @@ impl Scope {
     }
     pub(crate) fn row_item(&self, plan: &Plan, depth: u64) -> Option<String> {
         self.record_outer_item_read(plan, depth);
-        self.item(depth, self.uses_route_frames(plan))
+        self.item(plan, depth)
     }
     /// The items of every row around this code, from the innermost.
     pub(crate) fn row_items(&self, plan: &Plan) -> Vec<String> {
@@ -381,9 +381,10 @@ impl Scope {
             .filter_map(|depth| self.row_item(plan, depth))
             .collect()
     }
-    pub(crate) fn item(&self, depth: u64, joined: bool) -> Option<String> {
-        if joined && !self.fixed_fields {
-            Some(format!("items[{}]", depth + u64::from(self.shift)))
+    pub(crate) fn item(&self, plan: &Plan, depth: u64) -> Option<String> {
+        if self.uses_route_frames(plan) && !self.fixed_fields {
+            let at = self.frame_offset(plan, depth);
+            Some(format!("items[{at}]"))
         } else {
             self.frame(depth)?.0.clone()
         }
