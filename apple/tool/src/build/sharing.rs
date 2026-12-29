@@ -11,6 +11,16 @@ pub fn share_html_required(plan: &Plan) -> bool {
             && exact_plan_analysis::arguments::sends_share_html(plan)
 }
 
+pub fn share_files_required(plan: &Plan, host: &str) -> bool {
+    uses_share(plan)
+        && plan.actions.iter().any(|row| {
+            let ops: Vec<_> = exact_plan::bytecode::instructions_of(plan.code_at(row.body))
+                .flatten()
+                .collect();
+            exact_plan_analysis::arguments::shares_files(plan, &ops, host)
+        })
+}
+
 pub(super) fn uses_share(plan: &Plan) -> bool {
     exact_core_plan::share_required(plan)
 }
@@ -179,6 +189,7 @@ pub(super) fn select(
         show_file,
         copy_image: captured || exact_core_plan::copy_image_required(plan),
         share_results: captured || exact_core_plan::share_results_required(plan),
+        share_files: captured || share_files_required(plan, "ios"),
         share_html: captured || share_html_required(plan),
         share_preview: captured || exact_core_plan::share_preview_required(plan),
         reveal_results: captured || reveal_results,
@@ -270,6 +281,7 @@ pub(super) struct Commands {
     pub copy_image: bool,
     pub share_results: bool,
     pub share_html: bool,
+    pub share_files: bool,
     pub share_preview: bool,
     pub reveal: bool,
     pub reveal_results: bool,
@@ -297,6 +309,7 @@ impl Commands {
         config.uikit.show_file = self.show_file;
         config.uikit.url_results = self.url_results;
         config.share_html = self.share_html;
+        config.share_files = self.share_files;
         config.share_preview = self.share_preview;
         config.show_picker = self.show_picker;
         config.restart_session = self.restart;
@@ -378,7 +391,16 @@ pub(super) fn emit(
         commands.share || commands.copy_image,
         "clipboard/MountedPicture",
     );
-    sources.swift(commands.show_file, "share-files/ShareCopies");
+    sources.swift(
+        commands.show_file || commands.share_files,
+        "share-files/ShareCopies",
+    );
+    sources.swift(commands.share_files, "share-files/ShareFiles");
+    sources.swift(commands.share_files, "share-files/ActivityFile");
+    sources.swift(
+        commands.share && !commands.share_files,
+        "share-files/NoFiles",
+    );
     sources.swift(commands.show_file, "share-files/ShownFile");
     sources.swift(commands.show_file, "share-files/ShowFile");
     if commands.share {
@@ -387,7 +409,7 @@ pub(super) fn emit(
         sources.swift(commands.share_results, "share-outcome/ShareAnswer");
         sources.swift(commands.share_results, "share-outcome/ActivityResult");
         sources.swift(commands.share_html, "excerpt/Excerpt");
-        sources.swift(commands.share_html, "excerpt/Sheet");
+        sources.swift(commands.share_html || commands.share_files, "excerpt/Sheet");
         sources.swift(!commands.share_html, "excerpt/Plain");
         sources.swift(commands.share_preview, "share-preview/Preview");
         sources.swift(!commands.share_preview, "share-preview/None");

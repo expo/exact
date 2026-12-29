@@ -20,14 +20,17 @@ extension SessionView {
 
 /// Both AppKit delegates are weak. A composer can outlive the picker that opened it.
 @MainActor final class MacShareResults {
-  var pending: [UInt64: MacShareService] = [:]
+  var pending: [ObjectIdentifier: MacShareService] = [:]
 
-  func observe(_ host: SessionView, _ ticket: UInt64?, _ picker: NSSharingServicePicker)
+  func observe(
+    _ host: SessionView, _ ticket: UInt64?, _ picker: NSSharingServicePicker,
+    _ retire: (@MainActor () -> Void)?
+  )
     -> NSSharingServicePickerDelegate?
   {
-    guard let ticket else { return nil }
-    let observer = MacShareService(host, ticket, picker)
-    pending[ticket] = observer
+    guard ticket != nil || retire != nil else { return nil }
+    let observer = MacShareService(host, ticket, picker, retire)
+    pending[ObjectIdentifier(observer)] = observer
     return observer
   }
 
@@ -42,15 +45,19 @@ final class MacShareService: NSObject, @MainActor NSSharingServicePickerDelegate
 {
   private weak var sharing: MacShare?
   private weak var picker: NSSharingServicePicker?
-  private let answer: ShareAnswer
-  private let ticket: UInt64
+  private let answer: ShareAnswer?
+  private var retire: (@MainActor () -> Void)?
+  private var transfer: MacShareService?
   private var service: NSSharingService?
 
-  init(_ host: SessionView, _ ticket: UInt64, _ picker: NSSharingServicePicker) {
+  init(
+    _ host: SessionView, _ ticket: UInt64?, _ picker: NSSharingServicePicker,
+    _ retire: (@MainActor () -> Void)?
+  ) {
     sharing = host.sharing
     self.picker = picker
-    self.ticket = ticket
-    answer = ShareAnswer(host, ticket)
+    self.retire = retire
+    answer = ticket.map { ShareAnswer(host, $0) }
   }
 
   func sharingServicePicker(
@@ -59,6 +66,8 @@ final class MacShareService: NSObject, @MainActor NSSharingServicePickerDelegate
     guard sender === picker, sender === sharing?.picker else { return }
     sharing?.sharingServicePicker(sender, didChoose: choice)
     guard let choice else { return finish("cancelled") }
+    // A file transfer can outlive the window. AppKit holds its delegate weakly.
+    if retire != nil { transfer = self }
     service = choice
     if choice.delegate == nil { choice.delegate = self }
   }
@@ -85,7 +94,10 @@ final class MacShareService: NSObject, @MainActor NSSharingServicePickerDelegate
   private func finish(_ result: String) {
     picker = nil
     service = nil
-    sharing?.results.pending[ticket] = nil
-    answer.finish(result)
+    sharing?.results.pending[ObjectIdentifier(self)] = nil
+    retire?()
+    retire = nil
+    transfer = nil
+    answer?.finish(result)
   }
 }

@@ -581,6 +581,20 @@ fn prepare_apple(engine: &mut Interim) {
     #[cfg(any(exact_wall_clock, all(test, unix)))]
     engine.set_wall_clock(wall_clock);
     prepare_buttons(engine);
+    // A shared development executable can run an app with no installed read grants.
+    #[cfg(all(exact_share_files, target_vendor = "apple", not(exact_core_no_std)))]
+    if core_foundation::bundle::CFBundle::main_bundle()
+        .bundle_resources_url()
+        .and_then(|url| url.to_path())
+        .is_some_and(|dir| dir.join("ExactShareReads.json").is_file())
+    {
+        engine.update_host_facts(|facts| {
+            facts
+                .window_page
+                .get_or_insert_with(Default::default)
+                .can_share_files = true;
+        });
+    }
     #[cfg(all(target_os = "ios", not(exact_no_system_spacing)))]
     engine.set_display_scale(crate::display::scale());
     // A newly constructed window is not key yet. Seed before the first open, including

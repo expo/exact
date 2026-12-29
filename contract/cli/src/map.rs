@@ -427,9 +427,12 @@ impl SourceMap {
         }
     }
 
-    /// The app files that `plan` can share on `host`, once that host delivers files.
+    /// The app files that `plan` can share or preview on `host`.
     /// Drag and upload grants are separate.
     pub fn share_reads(&self, plan: &exact_plan::Plan, host: &str) -> exact_grants::GrantSet {
+        if matches!(host, "ios" | "macos") && self.collection.is_some() {
+            return Default::default();
+        }
         let mut calls = self.sites.share_files.keys();
         let manifest = self.sources.manifest.as_ref();
         manifest

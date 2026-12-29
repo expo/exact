@@ -346,6 +346,60 @@ fn only_a_selection_that_names_an_action_links_its_answer() {
 }
 
 #[test]
+fn only_an_app_file_selects_the_share_reader() {
+    for (call, files) in [
+        (r#"share(text="Words")"#, false),
+        (r##"share(files=["#card"])"##, false),
+        (r#"share(files=["app:/data/words.csv"])"#, true),
+        (r#"send outcome = share(files=[path])"#, true),
+    ] {
+        let plan = contract::compile(&format!(
+            r#"type Page = {{ canShareFiles: bool }}
+component App:
+  resource page = exactPage() as shape Page
+  state path = "app:/data/words.csv"
+  mutation outcome as shape string
+  action send:
+    if page.canShareFiles:
+      {call}
+  view:
+    button "Share" id="card" press=send
+"#
+        ))
+        .unwrap();
+        let commands = select(&plan, false, false, false).unwrap();
+        let mut archive = super::super::CoreArchivePlan::default();
+        commands.configure_archive(&mut archive);
+        assert_eq!(archive.share_files, files, "{call}");
+        assert_eq!(
+            super::super::delivery::ios_needs(&plan).contains("host.ios.v1.share_files"),
+            files,
+            "{call}"
+        );
+        let mut sources = Vec::new();
+        emit(
+            None,
+            commands,
+            &mut sources,
+            &mut String::new(),
+            &mut String::new(),
+        );
+        for name in [
+            "ShareCopies.swift",
+            "ShareFiles.swift",
+            "ActivityFile.swift",
+            "Sheet.swift",
+        ] {
+            assert_eq!(
+                sources.iter().any(|p| p.ends_with(name)),
+                files,
+                "{call}: {name}"
+            );
+        }
+    }
+}
+
+#[test]
 fn a_share_without_a_field_selects_one_acknowledged_command_drain() {
     let plan = contract::compile(
         r#"component App:
@@ -381,6 +435,7 @@ fn a_share_without_a_field_selects_one_acknowledged_command_drain() {
         &[
             "FieldCommands.swift",
             "MountedPicture.swift",
+            "NoFiles.swift",
             "ShareRequest.swift",
             "Share.swift",
             "Excerpt.swift",
@@ -421,6 +476,7 @@ fn a_share_without_a_field_selects_one_acknowledged_command_drain() {
             &[
                 "FieldCommands.swift",
                 "MountedPicture.swift",
+                "NoFiles.swift",
                 "ShareRequest.swift",
                 "Share.swift",
                 "Plain.swift",

@@ -141,6 +141,28 @@ fn check_read_update(mac: bool, share: bool) {
 }
 
 #[test]
+fn an_ios_file_share_needs_the_reader_even_when_quick_look_installed_the_grants() {
+    let plan = contract::compile(
+        r#"component App:
+  action send:
+    share(files=["app:/data/words.csv"])
+  view:
+    button "Send" press=send
+"#,
+    )
+    .unwrap();
+    let mut update = signed::Fixture::new().manifest(&[("hello.plan", &plan.encode())]);
+    update.linked_capabilities.insert(format!(
+        "host.ios.v1.file:ExactShareReads.json#{}",
+        digest(r#"["app:/data"]"#)
+    ));
+    let error = check_ios_update(None, &plan, &update).unwrap_err();
+    assert!(error.contains("share(files="), "{error}");
+    update.linked_capabilities.extend(ios_needs(&plan));
+    check_ios_update(None, &plan, &update).unwrap();
+}
+
+#[test]
 fn an_ios_file_preview_needs_quick_look_and_the_read_table() {
     let before = contract::compile("component App:\n  view:\n    text \"Plan\"\n").unwrap();
     let plan = contract::compile("component App:\n  action read:\n    showFile(\"app:/data/plan.pdf\")\n  view:\n    button \"Read\" press=read\n").unwrap();

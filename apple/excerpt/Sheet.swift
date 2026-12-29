@@ -17,6 +17,7 @@ extension ShareExcerpt {
       itemProviders: items.compactMap { item in
         switch item {
         case let provider as NSItemProvider: provider
+        case let text as String: NSItemProvider(object: text as NSString)
         case let url as URL: NSItemProvider(object: url as NSURL)
         case let image as UIImage: NSItemProvider(object: image)
         default: nil

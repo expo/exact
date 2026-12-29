@@ -67,6 +67,10 @@ fn compile_swift(files: &[&Path], out_bin: &Path) {
     for file in [
         "swift/FieldCommands.swift",
         "swift/ShareRequest.swift",
+        "image-pipeline/ExactAppFiles.swift",
+        "share-files/ShareFiles.swift",
+        "share-files/ShareCopies.swift",
+        "share-files/ActivityFile.swift",
         "clipboard/MountedPicture.swift",
         "swift/Share.swift",
         "share-outcome/ShareAnswer.swift",
@@ -376,6 +380,7 @@ struct DialogPopoverAnchorMain {
       check(host.answers.count == 6, "duplicate extension reply")
       checkClipboardPicture(in: host, chart: hero, parent: child.view)
       check(child.shares.count == 6, "copy without presenting a share sheet")
+      try! checkFiles(in: host)
       checkExcerpt(in: host)
       checkPreview(in: host, report: hero)
       checkBox(in: host)

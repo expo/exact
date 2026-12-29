@@ -106,9 +106,10 @@ pub fn forward<T: Clone + Default>(
 
 /// Only an explicit fourth argument to a reachable share needs file support.
 pub fn shares_files(plan: &Plan, ops: &[Instruction], host: &str) -> bool {
-    share_argument(plan, ops.iter().copied().map(Some), 3, |op| {
+    let apple = matches!(host, "ios" | "macos");
+    share_argument(plan, ops.iter().copied().map(Some), 3, apple, |op| {
         let at = ops.partition_point(|other| other.pc < op.pc);
-        !crate::page::skips_command(plan, ops, at, host)
+        !crate::page::skips_with_file_sharing(plan, ops, at, host, apple || host == "web")
     })
 }
 
@@ -116,7 +117,9 @@ pub fn shares_files(plan: &Plan, ops: &[Instruction], host: &str) -> bool {
 pub fn sends_share_html(plan: &Plan) -> bool {
     plan.actions.iter().any(|row| {
         let ops = exact_plan::bytecode::instructions_of(plan.code_at(row.body));
-        share_argument(plan, ops.map(Result::ok), 4, |op| op.op == Opcode::Send)
+        share_argument(plan, ops.map(Result::ok), 4, false, |op| {
+            op.op == Opcode::Send
+        })
     })
 }
 
@@ -124,6 +127,7 @@ fn share_argument(
     plan: &Plan,
     ops: impl Iterator<Item = Option<Instruction>>,
     index: usize,
+    skip_pictures: bool,
     applies: impl Fn(&Instruction) -> bool,
 ) -> bool {
     let mut shares = false;
@@ -143,8 +147,16 @@ fn share_argument(
         if shares_here && omitted.get(first + index) == Some(&false) {
             shares |= applies(op);
         }
+        // On Apple a list made only of picture references needs no file reader.
+        let skip = op.op == Opcode::None
+            || skip_pictures
+                && match op.op {
+                    Opcode::Str => plan.str(StrId(op.args[0] as u32)).starts_with('#'),
+                    Opcode::List => omitted[first..].iter().all(|&picture| picture),
+                    _ => false,
+                };
         omitted.truncate(first);
-        omitted.extend(left.then_some(op.op == Opcode::None));
+        omitted.extend(left.then_some(skip));
         Some(())
     });
     shares
