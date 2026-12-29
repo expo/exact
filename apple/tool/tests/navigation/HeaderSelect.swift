@@ -19,7 +19,7 @@ final class Observe: XCTestCase {
     let tabs = app.tabBars.firstMatch
     XCTAssertTrue(tabs.buttons["Controls"].isHittable)
     for (title, value) in [("Reshape", "reshape"), ("Animate", "animate"), ("Widget", "widget")] {
-      let item = app.toolbars.buttons[title]
+      let item = app.buttons[title]
       XCTAssertLessThanOrEqual(item.frame.maxY, tabs.frame.minY, title)
       XCTAssertTrue(item.isHittable, title)
       item.tap()
@@ -43,7 +43,7 @@ final class Observe: XCTestCase {
     bar.buttons["BackButton"].tap()
     XCTAssertTrue(app.buttons["Open appearance"].waitForExistence(timeout: 10))
     XCTAssertFalse(choice.exists)
-    XCTAssertFalse(app.toolbars.buttons["Widget"].exists)
+    XCTAssertFalse(app.buttons["Widget"].exists)
     XCTAssertTrue(tabs.buttons["Controls"].isHittable)
   }
 }
