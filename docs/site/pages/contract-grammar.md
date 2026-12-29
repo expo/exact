@@ -2131,7 +2131,7 @@ To put text on the clipboard at another time, call `copyText` from any action.
 
 On Android, use `iframe id="credits" src="https://example.com/" width=300 height=200 load=loaded`. Omit `sandbox` or set `sandbox=""` to keep scripts off. Set `sandbox="allow-scripts"` to run the page’s JavaScript. The page scrolls inside its box. A failed request shows Android’s error page and leaves `loaded` uncalled. Call `reload("credits")` to try again.
 
-An HTML document in a `data:` URL loads nothing from the web in a [standalone iOS app](platforms/ios.md#build-a-standalone-simulator-app) or on macOS, Windows and Linux. On Android it can, as in a browser. A [content security policy](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CSP) in the document stops its pictures and requests there, but not WebRTC.
+An HTML document in a `data:` URL loads nothing from the web in a [standalone iOS app](platforms/ios.md#build-a-standalone-simulator-app) or on macOS, Windows and Linux. On Android it can, as in a browser. A [content security policy](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CSP) in the document stops its pictures and requests there, but not WebRTC. The document can hold PNG, JPEG, WebP and GIF pictures as `data:` addresses. iOS and macOS show no SVG from such an address.
 
 To show a whole message in a scrolling page, let the frame take the height of its document. This example keeps scripts off on Android, macOS, Linux, Windows and standalone iOS. Leave `height` unset. If the message is taller than `max-height`, it scrolls inside the frame.
 
@@ -2577,6 +2577,8 @@ A host can accept a command and do nothing. For example, [`haptic`](interactions
 | `setSelectionRange(…, then=selected(ticket))` | Selects as above, then runs `action selected(ticket: number, outcome: string, start: number, end: number)` once. See [learn what a field selected](#learn-what-a-field-selected). | Web, iOS, macOS, Linux |
 | `setRangeText(id, text[, start, end[, mode]])` | Replaces a range of a field. The mode is `"select"`, `"start"`, `"end"` or `"preserve"`. | Web, iOS, macOS, Linux |
 | `removeAllRanges()` | Clears the text selected in the document. Fields keep theirs. | Web, macOS, Linux |
+
+In a list, the field of every row can have the same `id`. On the web, iOS, macOS and Android, a command from an action of a row then takes the field in that row. On Linux and Windows, give each field its own `id`, for example ``id=`note-${note.id}` ``.
 
 When the app changes the value of a focused field, the caret stays beside the text it was next to on the web, iOS and macOS, without `setSelectionRange`. On iOS and macOS, the call does nothing while the field holds typing that the app has not received yet, because its offsets are for an older text.
 

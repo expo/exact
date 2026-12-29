@@ -5,6 +5,7 @@ use super::{open, Faults, HttpRequest, HttpTransport, Local, Reply, Step, Transp
 use exact_js_api::{EngineConfig, ExecutionMode};
 use exact_js_ibex::actor::http::{Fetch, FetchReply};
 use exact_js_ibex::actor::sockets::{SocketEvent, SocketRequest};
+use exact_js_ibex::actor::{ActorRead, ActorTicket};
 use exact_js_ibex::{actor::ActorOperation, IbexActorRuntime, IbexAppCarrier, LocalRequest};
 use std::collections::BTreeMap;
 use std::sync::mpsc::{channel, Receiver, SyncSender};
@@ -16,6 +17,8 @@ pub(super) enum Input {
         source: String,
         args: Vec<u8>,
     },
+    Read(u64, ActorTicket),
+    Cancel(ActorTicket),
     Fetched(FetchReply),
     /// Answer an operation of a module.
     Operation(ActorOperation, LocalRequest),
@@ -31,6 +34,7 @@ pub(super) enum Input {
 #[derive(Default)]
 pub(super) struct Turn {
     /// The answers, by the keys of their calls.
+    pub reads: Vec<(u64, ActorTicket, ActorRead)>,
     pub replies: Vec<(u64, Reply)>,
     pub fetches: Vec<Fetch>,
     pub operations: Vec<(ActorOperation, LocalRequest)>,
@@ -80,6 +84,11 @@ impl Actor {
                     }
                 }
             }
+            Input::Read(_, ticket) => self.vm.resume_read(&ticket, false),
+            Input::Cancel(ticket) => {
+                self.vm.resume_read(&ticket, true);
+                self.calls.remove(&ticket.id);
+            }
             Input::Fetched(reply) => self.vm.complete_fetch(reply),
             Input::Operation(operation, request) => {
                 let answer = local.expect("the plan declares each operation")(request);
@@ -94,12 +103,26 @@ impl Actor {
         turn.operations = self.vm.take_requests();
         turn.fetches = std::iter::from_fn(|| self.vm.take_fetch()).collect();
         turn.ended = self.vm.instance() != instance;
+        for (ticket, read) in self.vm.take_reads() {
+            if let Some(&key) = self.calls.get(&ticket.id) {
+                if matches!(read, ActorRead::End) {
+                    self.calls.remove(&ticket.id);
+                }
+                turn.reads.push((key, ticket, read));
+            }
+        }
         let answered = self.vm.take_replies().into_iter();
         let answered = answered.filter_map(|(t, reply)| Some((self.calls.remove(&t.id)?, reply)));
         turn.replies.extend(answered);
         let faults = self.vm.take_diagnostics().into_iter();
         turn.faults = faults.map(|(_, fault)| fault.to_string()).collect();
         turn
+    }
+}
+
+impl Drop for Actor {
+    fn drop(&mut self) {
+        self.vm.begin_shutdown();
     }
 }
 

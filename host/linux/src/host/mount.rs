@@ -151,6 +151,8 @@ impl<
             artwork: None,
             unshown: None,
             awaiting_display: false,
+            #[cfg(feature = "surfaces")]
+            messages: Vec::new(),
             presented: None,
             focus: None,
             scroll: HashMap::new(),

@@ -126,6 +126,9 @@ fn sanitize_embed_body(
         ("r.addEventListener('", "__on(r,'"),
         ("routeSplitMedia.addEventListener('", "__on(routeSplitMedia,'"),
         ("r.querySelector('#'+CSS.escape(id))", "r.querySelector('#'+CSS.escape(instPrefix(id)))"),
+        ("r.getRootNode().getElementById(id)", "__byId(id)"),
+        ("target.id!==id&&!root.getElementById(id)", "target.id!==instPrefix(id)&&!__byId(id)"),
+        ("target.id=id", "target.id=instPrefix(id)"),
         ("const domId=node.id", "const domId=__ownId(node.id)"),
         ("new ResizeObserver(", "new __RO("),
         ("new MutationObserver(", "new __MO("),
@@ -208,7 +211,8 @@ fn rewrite_code(raw_js: &str, rules: &[(&str, &str)]) -> Result<String, String> 
         );
         if at < copied
             || of_receiver
-            || !matches!(token.kind(), Kind::Ident | Kind::Const | Kind::New)
+            // The name `target` has a kind of its own.
+            || !matches!(token.kind(), Kind::Ident | Kind::Target | Kind::Const | Kind::New)
         {
             continue;
         }
