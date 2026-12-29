@@ -63,3 +63,27 @@ fn a_scene_launched_in_the_background_opens_hidden() {
     session.engine().unwrap().open("/").unwrap();
     assert!(text(&mut session).starts_with("hidden false"));
 }
+
+#[test]
+fn capture_before_open_and_changes_reach_the_page_of_one_scene() {
+    let plan = contract::compile(
+        "type Page = { screenCaptured: bool }\ncomponent App:\n  resource page = exactPage() as shape Page\n  view:\n    text (page.screenCaptured ? \"Hidden\" : \"Ticket\")\n",
+    ).unwrap().encode();
+    let boot = || Session::boot::<false>(&plan, 1, 390., 700., 17., Box::new(Measured)).unwrap();
+    let mut first = boot();
+    let mut other = boot();
+    let capture = |s: &mut Session, active| unsafe {
+        crate::page::exact_session_screen_captured((s as *mut Session).cast(), active)
+    };
+    assert_eq!(capture(&mut first, true), 0);
+    first.engine().unwrap().open("/").unwrap();
+    other.engine().unwrap().open("/").unwrap();
+    assert_eq!(text(&mut first), "Hidden");
+    assert_eq!(text(&mut other), "Ticket");
+    assert_eq!(capture(&mut first, true), 0);
+    assert_eq!(capture(&mut first, false), 1);
+    assert_eq!(text(&mut first), "Ticket");
+    assert_eq!(capture(&mut first, true), 1);
+    assert_eq!(text(&mut first), "Hidden");
+    assert!(other.take().is_none());
+}

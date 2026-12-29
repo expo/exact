@@ -1031,7 +1031,26 @@ text. The magnifier shows some of that text.
 
 The web, iOS, macOS, Linux and Windows refuse the attribute, so an app for
 them too keeps it under `if page.platform == "android":`. There, show the
-private value only after a press.
+private value only after a press. On macOS, the window's sharing setting
+cannot guarantee that a recording leaves the window out.
+
+In a standalone iOS app, hide a private value while the scene is being
+recorded or mirrored. On iOS 17 and later, `screenCaptured` is true when
+the scene reports an active capture. It is false without a reading.
+This cannot prevent a screenshot or hide the first frame of a recording.
+
+```contract
+type Page = { screenCaptured: bool }
+
+component App:
+  resource page = exactPage() as shape Page
+  view:
+    column:
+      if page.screenCaptured:
+        text "Hidden"
+      else:
+        text "Card number"
+```
 
 ## Set the brightness of the screen
 

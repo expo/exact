@@ -183,6 +183,12 @@ component App:
                 run(&format!("exact check {host}"), files).0
             };
             let report = check(&everywhere);
+            if host == "ios" && name == "`screencapture`" {
+                assert!(report
+                    .findings
+                    .iter()
+                    .any(|d| d.message.contains("exactPage().screenCaptured")));
+            }
             let refused = host != "android";
             assert_eq!(report.exit_code, i32::from(refused), "{host} {report:?}");
             let named = report.findings.iter().any(|d| {

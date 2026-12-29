@@ -210,6 +210,7 @@ fn rustflags(plan: &CoreArchivePlan, linked: bool) -> Vec<&'static str> {
         (plan.screen_turn, "exact_screen_turn"),
         (plan.wall_clock, "exact_wall_clock"),
         (plan.uikit.page, "exact_page"),
+        (plan.uikit.scene_capture, "exact_scene_capture"),
         (plan.uikit.activities, "exact_activities"),
     ]));
     if product {
@@ -517,6 +518,7 @@ pub struct UIKitFeatures {
     pub(super) keyboard_accessory: bool,
     pub(super) number_field: bool,
     pub(super) orientationlock: bool,
+    pub(super) scene_capture: bool,
     pub(super) bar_menus: bool,
     pub(super) title_editor: bool,
     pub(super) title_group: bool,

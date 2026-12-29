@@ -1109,7 +1109,7 @@ fn repairs() -> impl Iterator<Item = (&'static str, &'static str)> {
         #[cfg(not(exact_core_product))]
         ("prop.keyboardAccessory", "Only iOS presents `-exact-keyboard-accessory`. Omit it and put a Done button beside the editor."),
         #[cfg(not(exact_core_product))]
-        ("prop.screencapture", "Only Android keeps a window out of screenshots and recordings so far. Put the element with `screencapture` under `if page.platform == \"android\":`, and on this host show the private value only after a press."),
+        ("prop.screencapture", "Only Android keeps a window out of screenshots and recordings. On iOS, read `exactPage().screenCaptured` to hide content during recording or mirroring. A screenshot gives no warning. Put the element with `screencapture` under `if page.platform == \"android\":`, and on this host show the private value only after a press."),
         #[cfg(not(exact_core_product))]
         ("prop.screenbrightness", "Only Android sets the brightness of its window so far. Put the element with `screenbrightness` under `if page.platform == \"android\":`, and on this host show the code large, dark on white."),
         #[cfg(not(exact_core_product))]

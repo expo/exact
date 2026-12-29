@@ -26,6 +26,10 @@ impl Selected {
         let entry = format!("exact_{owner}_window_visibility");
         writeln!(header, "int32_t {entry}(void *, bool, bool);").unwrap();
         writeln!(registry, "let setSessionPage = {entry}").unwrap();
+        if self.config.uikit.scene_capture {
+            header.push_str("int32_t exact_session_screen_captured(void *, bool);\n");
+            registry.push_str(include_str!("../../../page/ScreenCapture.swift"));
+        }
         registry.push_str(include_str!("../../../page/PageVisibility.swift"));
     }
 }

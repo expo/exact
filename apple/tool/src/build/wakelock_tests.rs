@@ -131,3 +131,18 @@ fn the_check_refuses_wakelock_where_the_build_links_no_reader() {
             .1
     );
 }
+
+#[test]
+fn only_a_scene_capture_reader_links_the_trait() {
+    for (field, linked) in [("screenCaptured", true), ("hasFocus", false)] {
+        let plan = contract::compile(&format!(
+            "type Page = {{ {field}: bool }}\ncomponent App:\n  resource page = exactPage() as shape Page\n  view:\n    text `${{page.{field}}}`\n"
+        )).unwrap();
+        let product = select(&plan, BuildAction::Link, true).unwrap();
+        let (mut header, mut registry) = (String::new(), String::new());
+        product.emit_page(true, false, false, &mut header, &mut registry);
+        assert_eq!(registry.contains("sceneCaptureState"), linked);
+        assert_eq!(header.contains("exact_session_screen_captured"), linked);
+        assert_eq!(select(&plan, BuildAction::Link, false).is_err(), linked);
+    }
+}

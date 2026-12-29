@@ -155,6 +155,7 @@ pub fn check_ios_product(
             check(Some(("grants", "app.spotlight needs a standalone iOS app. Remove the provider or build without collections, Canvas or a world.")));
         }
         check(classify::unlinked_wakelock(plan));
+        check(classify::unlinked_scene_capture(plan));
         check(classify::unlinked_sounds(plan));
         check(classify::unlinked_field_decorations(plan));
         check(classify::unlinked_atom_faces(plan));

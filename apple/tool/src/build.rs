@@ -797,6 +797,7 @@ fn build_at(
             && !companion
             && !own.packages.selected()
             && !own.config.wakelock
+            && !own.config.uikit.scene_capture
             && own.config.event_streams.is_empty()
             && !own.config.uikit.orientationlock
             && !commands.requires_direct_session()
