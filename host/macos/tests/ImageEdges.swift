@@ -611,6 +611,68 @@ extension MacImageLoader {
     loader.expectNoNetwork()
   }
 
+  @MainActor func checkArrival() throws {
+    precondition(!shouldFadeImage(after: 0.05, reduced: false))
+    precondition(shouldFadeImage(after: 0.051, reduced: false))
+    precondition(!shouldFadeImage(after: 1, reduced: true))
+    let name = "https://example.org/large"
+    let request = Request(url: URL(string: name)!, kind: CacheOnlyField(0))
+    let flight = Flight()
+    flights[request] = flight
+    let png = try Data(contentsOf: URL(fileURLWithPath: "tests/mail/assets/sender.png"))
+    let small = "data:image/png;base64," + png.base64EncodedString()
+    let box = NSRect(x: 0, y: 0, width: 80, height: 80)
+    let view = SceneImageView(nodeId: 1, frame: box)
+    var sizes: [CGSize?] = []
+    var fade: CFTimeInterval?
+    func show(_ preview: String) {
+      view.prepareArrival(name, 0, preview, 250)
+      view.configure(
+        source: name, kind: 0, fit: 3, tint: nil, label: "", scale: 1, loader: self
+      ) {
+        fade = view.imageLayer.animation(forKey: "transition")?.duration
+        sizes.append($0)
+      }
+    }
+    func wait(_ condition: () -> Bool) {
+      let deadline = Date().addingTimeInterval(5)
+      while !condition() && Date() < deadline {
+        _ = RunLoop.main.run(mode: .default, before: deadline)
+      }
+      precondition(condition())
+    }
+    show(small)
+    wait { view.imageLayer.contents != nil }
+    precondition(sizes.isEmpty && view.currentImage == nil && view.imageLayer.frame == box)
+    precondition(view.imageLayer.contentsGravity == .resizeAspectFill)
+    let old = flight.waiters.values.first!.done
+    view.resetForRecycle(newId: 2)
+    old(.success(try Self.decodeCGImage(ImagePixels.source(png), pixels: box.size, fit: 3)))
+    precondition(sizes.isEmpty && view.imageLayer.contents == nil)
+    flights[request] = Flight()
+    show(small)
+    let preview = view.imageLayer.contents as AnyObject?
+    precondition(preview != nil)
+    fail(request, flights[request]!, URLError(.badServerResponse))
+    wait { !sizes.isEmpty }
+    precondition(sizes == [nil] && view.imageLayer.contents as AnyObject? === preview)
+    view.resetForRecycle(newId: 3)
+    flights[request] = Flight()
+    show(small)
+    view.arrival?.started = CACurrentMediaTime() - 1
+    decodeAndFinish(request, flight: flights[request]!, data: png)
+    wait { sizes.count == 2 }
+    precondition(
+      NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        ? fade == nil : fade == 0.25)
+    precondition(view.currentImage === view.imageLayer.contents as AnyObject?)
+    precondition(
+      view.imageLayer.frame == box && view.imageLayer.contentsGravity == .resizeAspectFill)
+    view.resetForRecycle(newId: 4)
+    show("https://example.org/unused")
+    precondition(sizes.count == 3 && !hasPendingLoads && view.imageLayer.animationKeys() == nil)
+  }
+
   @MainActor func checkRemoteSVG() {
     let svg = Data(
       """
@@ -937,6 +999,7 @@ MainActor.assumeIsolated {
   try! MacImageLoader.checkDecodedEviction()
   MacImageLoader.checkDecodedTrim()
   MacImageLoader.checkCancelledStart()
+  try! MacImageLoader().checkArrival()
   MacImageLoader().checkRemoteSVG()
   try! MacImageLoader().checkDiskBudget()
   try! MacImageLoader().checkFreshDiskHit()

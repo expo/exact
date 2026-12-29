@@ -407,6 +407,7 @@ impl Host {
         hooks.numerals = selection::numerals(plan);
         hooks.face_options = selection::face_options(plan);
         hooks.scroll_zoom = exact_core_plan::max_zoom(plan);
+        hooks.image_fade = exact_core_plan::image_fade(plan);
         let scroll_clip = exact_core_plan::scroll_clip_margin(plan);
         hooks.inset_clip = exact_core_plan::inset::inset_clip(plan);
         hooks.accessibility_actions = exact_core_plan::accessibility_actions(plan);
@@ -467,6 +468,7 @@ impl Host {
                 (scroll_clip, "exact_scroll_clip"),
                 (exact_core_plan::hover_looks(plan), "exact_hover_look"),
                 (hooks.scroll_zoom, "exact_scroll_zoom"),
+                (hooks.image_fade, "exact_image_fade"),
                 (hooks.inset_clip, "exact_inset_clip"),
                 (hooks.accessibility_actions, "exact_accessibility_actions"),
                 (selection::access_disabled(plan), "exact_access_disabled"),
@@ -559,6 +561,9 @@ impl Host {
         files.swift(scroll_policy, "swift/GestureScroll");
         self.links.native = hooks.native_hints;
         carrier.emit(header, swift, self.links);
+        if hooks.image_fade {
+            super::images::emit_image_fade(false, header, swift);
+        }
         if hooks.scroll_zoom {
             super::scroll_zoom::emit(false, header, swift);
             files.swift(true, "scroll/ScrollZoom");

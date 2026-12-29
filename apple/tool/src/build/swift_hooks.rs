@@ -495,6 +495,7 @@ pub(super) struct SwiftHooks {
     pub image_data: bool,
     pub source_pictures: bool,
     pub image_cache_only: bool,
+    pub image_fade: bool,
     pub image_edges: bool,
     pub symbol_paint: bool,
     pub symbol_replace: bool,
