@@ -52,6 +52,8 @@ enum SceneTable: UInt32 { case videomedia, cliprect }
 
 /// A stack of pages with one video on each.
 struct Snapshot {
+  var frame: CGRect { .zero }
+  func node(_ id: UInt32) -> Snapshot? { nil }
   let raw: UnsafeRawPointer? = nil
   let header = ExactSceneAcknowledgement(session: 1, revision: 2, generation: 3)
   var entries: [ExactSceneEntry]

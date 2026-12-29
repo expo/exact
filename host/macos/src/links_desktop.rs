@@ -837,7 +837,8 @@ struct MacVideoSeek {{
   vid.axHidden = snapshot.isAccessibilityHidden(id)
 "#, ready, report, r#"  vid.configure(
     source: src, flags: row?.flags ?? 1, fit: row?.fit ?? 0, label: snapshot.name(id), paint: paint,
-    volume: row?.volume ?? 1, rate: row?.rate ?? 1, position: row?.position ?? -1)
+    volume: row?.volume ?? 1, rate: row?.rate ?? 1, position: row?.position ?? -1,
+    viewport: (snapshot.node(id)?.frame.size ?? .zero, SceneVideoView.displayScale(host.window)))
 "#, optional(selected.video_poster, r#"  let poster: ExactSceneImageSource? = snapshot.row(id, .imagesource)
   vid.showPoster(poster == nil ? "" : snapshot.sideText(id, .imagesource), kind: poster?.kind ?? 0,
     fit: row?.fit ?? 0, loader: macWindowImages(host).loader,

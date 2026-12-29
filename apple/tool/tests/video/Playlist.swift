@@ -1,5 +1,31 @@
 import AVKit
 
+/// Observe the item before layout or a presentation-size callback can repair it.
+@MainActor func queuedResolution(_ mount: () -> Void) -> CGSize {
+  let selector = #selector(AVQueuePlayer.insert(_:after:))
+  let method = class_getInstanceMethod(AVQueuePlayer.self, selector)!
+  typealias Insert = @convention(c) (AVQueuePlayer, Selector, AVPlayerItem, AVPlayerItem?) -> Void
+  let original = method_getImplementation(method)
+  let insert = unsafeBitCast(original, to: Insert.self)
+  var observed: CGSize?
+  let record: @convention(block) (AVQueuePlayer, AVPlayerItem, AVPlayerItem?) -> Void = {
+    queue, item, previous in
+    if (item.asset as? AVURLAsset)?.url.path == "/mount/master.m3u8" {
+      observed = item.preferredMaximumResolution
+    }
+    insert(queue, selector, item, previous)
+  }
+  let hook = imp_implementationWithBlock(record)
+  method_setImplementation(method, hook)
+  defer {
+    method_setImplementation(method, original)
+    imp_removeBlock(hook)
+  }
+  mount()
+  guard let observed else { fatalError("the applier did not queue the playlist") }
+  return observed
+}
+
 @MainActor func checkPlaylist(_ stream: SceneVideoView, scale: CGFloat) {
   let film = CGSize(width: 640, height: 360)
   let box = CGSize(width: 100, height: 150)
@@ -57,8 +83,23 @@ import AVKit
   // Drive the same geometry and delegate callbacks as the system transport.
   stream.configure(source: "PLAYLIST_BASE/encrypted/master.m3u8", flags: 37, fit: 2, label: "")
   let current = stream.player!.currentItem!
+  let ready = Date().addingTimeInterval(10)
+  while current.presentationSize != film {
+    precondition(Date() < ready, "waiting for inline dimensions")
+    RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+  }
   let inline = current.preferredMaximumResolution
   let screen = CGSize(width: 1920 / scale, height: 1080 / scale)
+  func checkScreen() {
+    for mode: UInt32 in [4, 5] {
+      stream.configure(
+        source: "PLAYLIST_BASE/encrypted/master.m3u8", flags: 37, fit: mode, label: "")
+      precondition(
+        current.preferredMaximumResolution == CGSize(width: 1920, height: 1080),
+        "full screen fit \(mode)")
+    }
+    stream.configure(source: "PLAYLIST_BASE/encrypted/master.m3u8", flags: 37, fit: 2, label: "")
+  }
   #if os(iOS)
     let controller = stream.controls as! AVPlayerViewController
     controller.view.layoutIfNeeded()
@@ -66,7 +107,10 @@ import AVKit
     let original = overlay.bounds
     overlay.bounds.size = screen
     overlay.layoutIfNeeded()
-    precondition(current.preferredMaximumResolution == CGSize(width: 1920, height: 1080))
+    checkScreen()
+    overlay.bounds.size = .zero
+    overlay.layoutIfNeeded()
+    precondition(current.preferredMaximumResolution == .zero)
     overlay.bounds = original
     overlay.layoutIfNeeded()
   #else
@@ -74,11 +118,27 @@ import AVKit
     let original = face.frame
     face.setFrameSize(screen)
     face.delegate!.playerViewDidEnterFullScreen!(face)
-    precondition(current.preferredMaximumResolution == CGSize(width: 1920, height: 1080))
+    checkScreen()
+    face.setFrameSize(.zero)
+    stream.updateResolution()
+    precondition(current.preferredMaximumResolution == .zero)
     face.frame = original
     face.delegate!.playerViewDidExitFullScreen!(face)
   #endif
   precondition(current.preferredMaximumResolution == inline)
+  #if os(iOS)
+    if #available(iOS 17, *) {
+      let bounds = stream.bounds
+      stream.traitOverrides.displayScale = 2 * scale
+      stream.updateTraitsIfNeeded()
+      precondition(
+        stream.bounds == bounds
+          && current.preferredMaximumResolution == CGSize(width: 400, height: 225))
+      stream.traitOverrides.remove(UITraitDisplayScale.self)
+      stream.updateTraitsIfNeeded()
+      precondition(current.preferredMaximumResolution == inline)
+    }
+  #endif
   stream.configure(source: "PLAYLIST_BASE/loop/master.m3u8", flags: 7, fit: 2, label: "")
   let queue = stream.player!
   let until = Date().addingTimeInterval(10)
@@ -88,6 +148,16 @@ import AVKit
   }
   stream.frame.size = screen
   stream.updateVideoLayout()
+  // A replica can arrive after the current item already has the right preference.
+  queue.items().last!.preferredMaximumResolution = .zero
+  stream.updateResolution()
+  let first = queue.currentItem!
+  queue.play()
+  let boundary = Date().addingTimeInterval(10)
+  while queue.currentItem === first || queue.items().count < 2 {
+    precondition(Date() < boundary, "waiting for the loop boundary")
+    RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+  }
   for copy in queue.items() {
     precondition(copy.preferredMaximumResolution == CGSize(width: 1920, height: 1080))
   }

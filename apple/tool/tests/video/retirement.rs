@@ -16,6 +16,7 @@ fn outgoing_video_pauses_without_losing_its_frame() {
         include_str!("../VideoRetirement.swift").replace("CLIP_BYTES", &format!("{clip:?}"));
     let policy = exact_apple_tool::admit::Playback::default().swift();
     playlist::check(|base| {
+        let probe = probe.replace("PLAYLIST_BASE", base);
         let check = include_str!("Playlist.swift").replace("PLAYLIST_BASE", base);
         check_simulator_sources(
             &[

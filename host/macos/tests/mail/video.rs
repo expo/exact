@@ -32,7 +32,7 @@ fn video_controls_on_appkit() {
         exercise_list_fixture(
             true,
             "VideoControls",
-            include_str!("video_controls.contract"),
+            &include_str!("video_controls.contract").replace("PLAYLIST_BASE", base),
             &format!("{fixture}\n{check}"),
         );
     });

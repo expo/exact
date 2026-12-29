@@ -4,7 +4,9 @@ import AVFoundation
 /// Use the box until then. AVFoundation applies this preference only to HLS,
 /// including playlists served at addresses without a file extension.
 func videoResolution(box: CGSize, scale: CGFloat, fit: UInt32, picture: CGSize) -> CGSize {
-  guard box.width > 0, box.height > 0, scale > 0 else { return .zero }
+  guard box.width > 0, box.height > 0, scale > 0, box.width.isFinite, box.height.isFinite,
+    scale.isFinite
+  else { return .zero }
   var size = box
   if fit != 1, picture.width > 0, picture.height > 0, picture.width.isFinite,
     picture.height.isFinite
@@ -23,18 +25,27 @@ func videoResolution(box: CGSize, scale: CGFloat, fit: UInt32, picture: CGSize) 
   return CGSize(width: ceil(size.width * scale), height: ceil(size.height * scale))
 }
 
-extension AVPlayerItem {
-  @MainActor func fitVideo(
-    to box: CGSize, scale: CGFloat, fit: UInt32, picture: CGSize, looper: AVPlayerLooper?
+/// The applier configures a video before it mounts or resizes the view.
+struct VideoResolution {
+  var snapshot: (size: CGSize, scale: CGFloat)?
+  var template: AVPlayerItem?
+
+  @MainActor func update(
+    _ item: AVPlayerItem, box: CGSize, scale: CGFloat, fit: UInt32, picture: CGSize,
+    fullScreen: Bool, looper: AVPlayerLooper?
   ) {
-    guard let asset = asset as? AVURLAsset, !asset.url.isFileURL else { return }
-    let limit = videoResolution(box: box, scale: scale, fit: fit, picture: picture)
-    if limit != .zero && preferredMaximumResolution != limit {
-      preferredMaximumResolution = limit
-      // A looper has already prepared the next pass at the old size.
-      for copy in looper?.loopingPlayerItems ?? [] where copy !== self {
-        copy.preferredMaximumResolution = limit
-      }
+    guard let asset = item.asset as? AVURLAsset, !asset.url.isFileURL else { return }
+    let limit =
+      fullScreen
+      ? videoResolution(box: box, scale: scale, fit: 1, picture: .zero)
+      : videoResolution(
+        box: snapshot?.size ?? box, scale: snapshot?.scale ?? scale,
+        fit: fit, picture: picture)
+    func apply(_ target: AVPlayerItem) {
+      if target.preferredMaximumResolution != limit { target.preferredMaximumResolution = limit }
     }
+    apply(item)
+    if let template { apply(template) }
+    for copy in looper?.loopingPlayerItems ?? [] where copy !== item { apply(copy) }
   }
 }

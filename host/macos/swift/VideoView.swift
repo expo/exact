@@ -30,7 +30,10 @@ final class SceneVideoView: NSView, MacBorderSurface {
   var controls: NSView?
   var disabled = false
   var pointerNone = false
-  private var looper: AVPlayerLooper?
+  private var resolution = VideoResolution()
+  private var looper: AVPlayerLooper? {
+    didSet { if looper == nil { resolution.template = nil } }
+  }
   private var currentItemObserver: NSKeyValueObservation?
   private var sizeObserver: NSKeyValueObservation?
   /// A seek waits for the first item, then belongs to that pass until it completes.
@@ -142,8 +145,10 @@ final class SceneVideoView: NSView, MacBorderSurface {
 
   func configure(
     source: String, flags: UInt32, fit: UInt32, label: String, paint: ExactScenePaint? = nil,
-    volume: Float = 1, rate: Float = 1, position: Float = -1
+    volume: Float = 1, rate: Float = 1, position: Float = -1, viewport: (CGSize, CGFloat)? = nil
   ) {
+    resolution.snapshot = viewport
+    defer { resolution.snapshot = nil }
     let paintChanged = !macPaintMatches(boxPaint, paint)
     boxPaint = paint
     if paintChanged || boxDark != macViewIsDark(self) { applyBoxChrome() }
@@ -326,6 +331,10 @@ final class SceneVideoView: NSView, MacBorderSurface {
     }
   }
 
+  static func displayScale(_ window: NSWindow?) -> CGFloat {
+    window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
+  }
+
   weak var fullScreenPicture: NSView?
 
   func updateResolution() {
@@ -335,9 +344,9 @@ final class SceneVideoView: NSView, MacBorderSurface {
 
   private func setResolution(_ item: AVPlayerItem, picture: CGSize) {
     let face = fullScreenPicture ?? self
-    item.fitVideo(
-      to: face.bounds.size, scale: face.window?.backingScaleFactor ?? 1, fit: playback.fit,
-      picture: picture, looper: looper)
+    resolution.update(
+      item, box: face.bounds.size, scale: Self.displayScale(face.window),
+      fit: playback.fit, picture: picture, fullScreen: fullScreenPicture != nil, looper: looper)
   }
 
   private func fillQueue(_ queuePlayer: AVQueuePlayer, _ url: URL) {
@@ -346,6 +355,7 @@ final class SceneVideoView: NSView, MacBorderSurface {
     let item = AVPlayerItem(url: url)
     setResolution(item, picture: .zero)
     if playback.looping {
+      resolution.template = item
       looper = AVPlayerLooper(player: queuePlayer, templateItem: item)
     } else {
       queuePlayer.insert(item, after: nil)
