@@ -30,6 +30,7 @@ func installIbexSockets(_ worker: UnsafeMutableRawPointer) {
 
 /// Everything after `init` runs on `queue`, where the session also calls its delegate and the
 /// completion handlers. The session keeps the socket until the task completes.
+/// https://developer.apple.com/documentation/foundation/urlsession/init(configuration:delegate:delegatequeue:)
 private final class ActorSocket: NSObject, URLSessionWebSocketDelegate, @unchecked Sendable {
   typealias Event =
     @convention(c) (UnsafeRawPointer?, UInt8, UInt16, UnsafePointer<UInt8>?, Int) -> Void

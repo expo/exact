@@ -56,6 +56,10 @@ impl Timers {
                 "dataActor has {LIMIT} timers waiting. Clear one before setting another"
             ));
         }
+        Ok(self.add(delay_ms, repeats))
+    }
+
+    fn add(&mut self, delay_ms: f64, repeats: bool) -> u64 {
         let least = if repeats || self.running {
             REPEATED_MS
         } else {
@@ -68,7 +72,7 @@ impl Timers {
             every_ms: repeats.then_some(delay),
         };
         self.waiting.insert(self.last, timer);
-        Ok(self.last)
+        self.last
     }
 
     fn next(&self) -> Option<(f64, u64)> {
@@ -131,6 +135,8 @@ impl ActorCalls for Calls {
                     .map_err(|why| vm.make_range_error(&why))?;
                 Ok(Value::from_f64(id as f64))
             }
+            // The turn of a socket without a grant, which fails also when no timer is left.
+            "@actor.fail" => Ok(Value::from_f64(timers.add(0., false) as f64)),
             "@actor.clear" => {
                 timers.waiting.remove(&(number(0) as u64));
                 Ok(Value::NULL)

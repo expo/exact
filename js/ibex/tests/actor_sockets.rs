@@ -42,6 +42,7 @@ export function close() {
   return refused.join() + socket.readyState;
 }
 export function denied() { watch(new WebSocket("wss://b.example.test/"), "d"); return log; }
+export function crowded() { for (let i = 0; i < 256; i++) setTimeout(() => {}, 1000); return caught(denied); }
 export function wrong() {
   return [() => new WebSocket("ftp://a.example.test"), () => new WebSocket("wss://a.example.test/#x"),
     () => new WebSocket("wss://a.example.test", "a b"), () => new WebSocket("wss://a.example.test", ["a", "a"]),
@@ -60,13 +61,13 @@ fn app() -> Carrier {
     let mut plan = PlanBuilder::new(0, 0);
     let text = plan.primitive(TypeKind::String);
     for name in [
-        "read", "open", "plain", "talk", "amount", "close", "denied", "wrong", "many", "wait",
-        "broken",
+        "read", "open", "plain", "talk", "amount", "close", "denied", "crowded", "wrong", "many",
+        "wait", "broken",
     ] {
         plan.source(name, &[], text);
     }
     let (names, _) = NAMES.rsplit_once("export {").unwrap();
-    let source = format!("{names}const WebSocket = Socket;{APP}");
+    let source = format!("{names}const WebSocket = Socket, setTimeout = startTimeout;{APP}");
     let grants = [
         "net.fetch https://b.example.test",
         "net.websocket wss://a.example.test",
@@ -195,6 +196,11 @@ fn an_origin_without_a_grant_fails_inside_the_actor() {
     let why = "derror Add `net.websocket wss://b.example.test` to the grants of app.ts to open this WebSocket;dclose3 1006false;";
     assert_eq!(h.call("read"), why);
     assert_eq!(h.0.take_sockets(), []);
+    // The timers that wait leave no room for another.
+    let mut h = Host::new();
+    assert_eq!(h.call("crowded"), "ran");
+    assert!(h.0.run_timer().is_some());
+    assert_eq!(h.call("read"), why);
 }
 
 #[test]

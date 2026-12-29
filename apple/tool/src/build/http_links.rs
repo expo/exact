@@ -45,11 +45,13 @@ pub const APP_SOCKET_STUB: &str =
     "@inline(__always) func installIbexSockets(_ worker: UnsafeMutableRawPointer) {}\n";
 pub const APP_SOCKET_HEADER: &str = "void exact_actor_socket_install(void *, void *(*)(const uint8_t *, size_t, const void *, void (*)(const void *, uint8_t, uint16_t, const uint8_t *, size_t)), void (*)(void *, uint8_t, uint16_t, const uint8_t *, size_t));\n";
 
-/// The TypeScript build keeps a `net.websocket` line only for an actor that names `WebSocket`.
-pub fn app_socket(ibc: Option<&[u8]>) -> bool {
-    ibc.is_some_and(|bytes| {
-        exact_js_ibex::socket_grants(bytes).is_ok_and(|lines| !lines.is_empty())
-    })
+/// The TypeScript build keeps a `net.websocket` line only for an actor that names `WebSocket`. A
+/// precompiled `app.ibc` can have one in an app whose `actor` names no source.
+pub fn app_socket(ibc: Option<&[u8]>, actor: &[String]) -> bool {
+    !actor.is_empty()
+        && ibc.is_some_and(|bytes| {
+            exact_js_ibex::socket_grants(bytes).is_ok_and(|lines| !lines.is_empty())
+        })
 }
 
 fn names_files(ibc: Option<&[u8]>, grant: &str) -> bool {

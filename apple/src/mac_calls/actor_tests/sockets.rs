@@ -186,10 +186,9 @@ fn a_reset_closes_the_sockets_and_drops_the_message_that_waits() {
     server.hear(1, 0, "later");
     server.hear(4, 1000, "");
     let commands = std::iter::from_fn(|| server.commands.recv_timeout(LIMIT).ok());
-    assert!(!commands
-        .collect::<Vec<_>>()
-        .iter()
-        .any(|c| c.starts_with("send")));
+    let commands: Vec<_> = commands.collect();
+    assert!(!commands.iter().any(|c| c.starts_with("send")));
+    assert_eq!(commands.last().unwrap(), "free");
     assert_eq!(window.count("read"), 0.);
 }
 

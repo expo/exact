@@ -75,13 +75,14 @@ class Socket extends EventTarget {
       sockets.set(id, hear)
       return
     }
-    startTimeout(() => {
+    const callback = () => {
       try {
         hear("error", `Add \`net.websocket ${new URL(address).origin}\` to the grants of app.ts to open this WebSocket`)
       } finally {
         hear("close", "", 1006)
       }
-    }, 0)
+    }
+    waiting.set(ask("WebSocket", "fail"), { callback, args: [] })
   }
 
   get bufferedAmount() {
