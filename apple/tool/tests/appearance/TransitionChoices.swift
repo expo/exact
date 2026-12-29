@@ -41,7 +41,7 @@ extension SessionView {
     row.transitions = 8 | 32
     row.height_timing.duration = 0.4
     (row.scale, row.scale_y) = (1.5, 1.5)
-    func size(_ width: CGFloat, _ height: CGFloat) {
+    func size(_ width: CGFloat, _ height: CGFloat, hold: Double = 0) {
       below.layer.timeOffset = layer.timeOffset
       rememberPlacement(self, id, self.layer)
       rememberPlacement(self, id + 1, self.layer)
@@ -54,6 +54,8 @@ extension SessionView {
       snapshot.transform = row
       presenter.sync(id, on: self)
       presenter.finish(in: self)
+      layer.timeOffset += hold
+      below.layer.timeOffset = layer.timeOffset
       CATransaction.flush()
     }
     func sample(_ elapsed: Double, _ height: CGFloat, _ label: String) {
@@ -86,6 +88,16 @@ extension SessionView {
     sample(0, 80, "instant scale")
     sample(0.2, 120, "scaled halfway")
     sample(0.21, 160, "scaled at rest")
+
+    // With scale unchanged, its pivot follows height even if the transaction commits late.
+    row.transitions |= 1
+    row.scale_timing.duration = 1
+    size(200, 160)
+    size(200, 80, hold: 0.1)
+    sample(0, 140, "late resize commit")
+    sample(0.1, 120, "shrinking")
+    size(200, 160, hold: 0.05)
+    sample(0, 130, "late reversal")
   }
 
   private func checkBackdrop(_ snapshot: Snapshot, _ check: (Bool, String) -> Void) {

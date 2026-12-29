@@ -1,5 +1,6 @@
 import UIKit
 
+@inline(__always) private func hasStyledScrollEdge(_: some UIView) -> Bool { false }
 private func outerShadowLayers(_: some UIView, _: UInt32) -> [CALayer] { [] }
 
 @MainActor func pressEndEvents(_ host: MotionHost, _ control: UIControl) -> UIControl.Event {
@@ -18,11 +19,12 @@ func drawDisplayedExit(
   _ view: UIView, over paint: CALayer?, from presented: CALayer?, bounds: CGRect,
   in context: CGContext, motion: MotionHost, session: SessionView
 ) -> Bool {
-  // Layer rendering omits shadows and the backdrop behind a scroll-edge title.
+  // Layer rendering omits shadows and scroll-edge effects.
   func needsDisplayCapture(_ layer: CALayer) -> Bool {
     if layer.shadowOpacity > 0 { return true }
     if #available(iOS 26.0, *), let owner = layer.delegate as? UIView,
-      owner.interactions.contains(where: { $0 is UIScrollEdgeElementContainerInteraction })
+      hasStyledScrollEdge(owner)
+        || owner.interactions.contains(where: { $0 is UIScrollEdgeElementContainerInteraction })
     {
       return true
     }

@@ -42,10 +42,14 @@ func checkExitSnapshots(
 
   // A failed capture may have drawn partial pixels. Repaint the backing only once.
   var modes = ["shown", "partial", "alpha", "fill", "plain", "new"]
-  if #available(iOS 26.0, *) { modes += ["edge", "edgeTop", "edgePartial"] }
+  if #available(iOS 26.0, *) {
+    modes += ["edge", "edgeTop", "edgePartial", "edgeHard", "edgeSoft", "hidden", "automatic"]
+  }
   for (index, mode) in modes.enumerated() {
     let edge = mode.hasPrefix("edge")
+    let scroller = edge || mode == "hidden" || mode == "automatic"
     let id = UInt32(index + 401)
+    let scrollID = id + 100
     let wire = mode == "fill" ? exitBgWire : exitWire
     let view = ExitView(frame: CGRect(x: 0, y: 0, width: 16, height: 16))
     (view.layer as! PresentedLayer).displayed = mode != "new"
@@ -56,22 +60,30 @@ func checkExitSnapshots(
     view.addSubview(child)
     let shade = CALayer()
     shade.frame = child.bounds
-    shade.shadowOpacity = mode == "plain" || edge ? 0 : 1
+    shade.shadowOpacity = mode == "plain" || scroller ? 0 : 1
     child.layer.addSublayer(shade)
-    if #available(iOS 26.0, *), edge {
-      // The title owns the interaction. Its sibling scrolls beneath it.
+    if #available(iOS 26.0, *), scroller {
       child.frame.size.height = 2
       let scroll = UIScrollView(frame: CGRect(x: 0, y: 0, width: 16, height: 6))
       scroll.contentInsetAdjustmentBehavior = .never
       scroll.contentSize = CGSize(width: 16, height: 32)
       scroll.contentOffset.y = mode == "edgeTop" ? 0 : 12
-      scroll.topEdgeEffect.style = .hard
-      scroll.topEdgeEffect.isHidden = mode == "edgeTop"
       view.insertSubview(scroll, belowSubview: child)
-      let interaction = UIScrollEdgeElementContainerInteraction()
-      interaction.scrollView = scroll
-      interaction.edge = .top
-      child.addInteraction(interaction)
+      switch mode {
+      case "edgeSoft": snap.edges[scrollID] = ExactSceneScrollEdge(soft: 4)
+      case "edgeHard": snap.edges[scrollID] = ExactSceneScrollEdge(hard: 1)
+      case "hidden": snap.edges[scrollID] = ExactSceneScrollEdge(hard: 1, hidden: 1)
+      case "automatic": break
+      default:
+        // The title owns the interaction. Its sibling scrolls beneath it.
+        scroll.topEdgeEffect.isHidden = mode == "edgeTop"
+        let interaction = UIScrollEdgeElementContainerInteraction()
+        interaction.scrollView = scroll
+        interaction.edge = .top
+        child.addInteraction(interaction)
+      }
+      session.views[scrollID] = scroll
+      ScrollEdgeHost.sync(scrollID, on: session)
     }
     let paint = CALayer()
     paint.frame = view.frame
@@ -102,6 +114,11 @@ func checkExitSnapshots(
         "fallback must paint the view and its backing exactly once, got \(pixel)")
     }
     session.retireMotion(id)
+    if scroller {
+      ScrollEdgeHost.detach(from: session)
+      snap.edges[scrollID] = nil
+      session.views[scrollID] = nil
+    }
   }
   checkReleasedTap(session, exitWire)
 }
