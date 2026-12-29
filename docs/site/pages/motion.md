@@ -22,7 +22,7 @@ component Card:
         transition="opacity 200ms ease, scale 200ms ease"
 ```
 
-- **Properties:** `translate`, `scale`, `rotate`, `opacity`, `color`, `background-color`, `border-color` and each side, `-exact-tint-color`, `box-shadow`, a numeric `height`, and the SVG properties `fill`, `stroke`, `stroke-dashoffset`, `r`, `cx`, `cy`, `x`, `y`, `rx`, `ry` and `d`. Layout properties such as `width`, `margin` and `gap` are refused with `lower-attr-value`: use `-exact-layout-transition` for them.
+- **Properties:** `translate`, `scale`, `rotate`, `opacity`, [`visibility`](#hide-a-panel-after-it-has-closed), `color`, `background-color`, `border-color` and each side, `-exact-tint-color`, `box-shadow`, a numeric `height`, and the SVG properties `fill`, `stroke`, `stroke-dashoffset`, `r`, `cx`, `cy`, `x`, `y`, `rx`, `ry` and `d`. Layout properties such as `width`, `margin` and `gap` are refused with `lower-attr-value`: use `-exact-layout-transition` for them.
 - **Easings:** `linear`, `ease`, `ease-in`, `ease-out`, `ease-in-out`, `step-start`, `step-end`, `cubic-bezier()`, `steps()`, `linear()` and `-exact-spring()`.
 - A node takes at most 8 transitions, each with its own duration, easing and delay. Interrupting and reversing one follow the CSS Transitions rules.
 - A bound value, such as `transition=(still ? "none" : "opacity 200ms ease")`, turns a transition on and off.
@@ -35,6 +35,7 @@ component Card:
 | `background-color` | Yes | Yes | Yes | Not yet | Yes |
 | `translate` | Yes | Yes | Yes | Yes | Yes |
 | `transform` | Yes | Refused | Refused | Refused | Yes |
+| `visibility` | Yes | Refused | Refused | Refused | Yes |
 | `height` | Yes | Yes | Yes | Not yet | On a [sheet](#resize-a-sheet) |
 | A bound `rotate` | Yes | Yes | Yes | Yes | Yes |
 | `color` | Yes | Refused | Refused | Not yet | On a `text` |
@@ -45,7 +46,8 @@ component Card:
 | `steps()`, `step-start`, `step-end` or `linear()` easing | Yes | Refused | Refused | Refused on the properties it plays | Yes |
 
 - `scale` takes one factor for both axes, or one for each: `scale="1 0.5"` halves the height. A template computes them, as in ``scale=`${progress} 1` ``. Use one number on a box with a `gesture` and in an `:active` block. A factor of zero hides the box, and it takes no press.
-- `translate` takes pixels, percentages of the box, viewport units and the `calc()`, `min()`, `max()` and `clamp()` of these, as a literal or a choice between literals. `translate="0 min(50vh, 320px)"` moves a sheet down by half the window, and by at most 320 pixels. A new window size moves the box again. The browser then plays the box's `translate` transition, as CSS defines it. Every other host moves the box at once and plays only the app's own changes. A computed `translate` takes pixels and percentages. On an element with a `gesture`, put a `translate` that has a viewport unit or a calculation on a box around it. Windows refuses `translate`.
+- `translate` takes pixels, percentages of the box, viewport units and the `calc()`, `min()`, `max()` and `clamp()` of these, as a literal or a choice between literals. `translate="0 min(50vh, 320px)"` moves a sheet down by half the window, and by at most 320 pixels. A new window size moves the box again. The browser then plays the box's `translate` transition, as CSS defines it. Every other host moves the box at once and plays only the app's own changes. On an element with a `gesture`, put a `translate` that has a viewport unit or a calculation on a box around it. Windows refuses `translate`.
+  - A computed `translate` takes pixels and percentages. On the web, compute it in pixels and write `px` after every length, also after a zero, as in ``translate=`${x}px 0px` ``. For a percentage that changes on the web, choose between literals, as in `translate=(open ? "0 0" : "0 100%")`.
 - Windows applies `scale` immediately and accepts only `transition="none"`. `exact check windows` refuses `scale` on or around a text field, a slider, a `scroll`, a list, an `iframe`, a `canvas` or an element with a sticky or fixed `position`. A `dialog` cannot have `scale`. A scale on an outer box leaves the dialog and its contents unchanged.
 - `transform` takes CSS's list of 2D functions, for a shear or for functions in another order: `transform="skewX(-3deg) scaleY(1.06)"`. A box takes up to 8 of `translate()`, `translateX()`, `translateY()`, `scale()`, `scaleX()`, `scaleY()`, `rotate()`, `skew()`, `skewX()`, `skewY()` and `matrix()`, as a literal or a choice between literals. They apply after the box's own `translate`, `rotate` and `scale`, around `transform-origin`. A press lands where the box is drawn. Give both ends of a transition the same functions in the same order, or `none`. For a percentage, a viewport unit or a calculation, use the `translate` property. Every host draws a list that is only `translate()`, `rotate()` and `scale()`, each at most once and in that order, when nothing else transforms the box: no `translate`, `rotate` or `scale` of its own and no transition of `transform`. The web, iOS, macOS and Linux draw other lists at rest and in `keyframes`. Only the web and Linux transition a list. On other hosts, set and transition the three properties by name.
 - macOS animates `scale` when the box keeps its size, or when the same list names `rotate` or `height`. It hides the box at once when a factor becomes 0. `exact check macos` refuses a literal pair with opposite signs, such as `scale="-1 1"`, because AppKit cannot mirror a view.
@@ -60,6 +62,27 @@ component Card:
 - `exact check android` refuses a transition that names `opacity`, `rotate`, `scale` or `translate` but cannot play (`host.android.transition.<property>`). The last entry that matches each property wins, including `all`. On a box with a `gesture` it refuses `opacity`, and on a photo moved by `transformDragFor` also `rotate`. For example, `transition="opacity 1s, opacity 0s"` passes there because the change is immediate. On such a photo it also refuses `translate` when the value has a percentage.
 - Linux draws a moving box where it is, and a press lands on it there. A `transform` list that leaves the box no area, such as `scaleX(0)`, hides it. `exact check linux` refuses `scale` in a `:hover`, `:active` or `:focus-visible` block of a box with a `transform` list, keyframes of `transform` or a `transform-origin`: put them on a box around that one. `exact check linux` refuses a transition of any other property by name, and a `rotate` about another axis than z. A `color` moves on the `text` itself, in a `transition` or in `keyframes`: a text that only inherits a changing color changes at once. A text inside it with a `color` of its own keeps that color. The check also refuses motion on a popover, a sticky box, a row that a drag reorders, an `svg` and its shapes, text inside a paragraph and a box with a `gesture`: put it on a box inside or around that one. A `dialog` itself plays only `opacity`, from a `transition` or from the keyframes of its `animation`, which start each time it opens. It blocks the page from the first frame of the fade. Put other motion on a box inside the dialog.
 - On Linux, a row or another box of an app with a device-local collection moves like any other box. An app with an account, a collection and `app.ts`, Rust packages or queries, live activities, build facts, signed updates, server regions or a game cannot move its boxes yet. `exact check linux` names the part that prevents it. The window of a collection takes no gesture.
+
+### Hide a panel after it has closed
+
+A box with `visibility="hidden"` keeps its place, but it is not drawn and takes no press, no focus and no place in the accessibility tree. A `transition` of `visibility` changes in one step, so a delay as long as the movement keeps the panel until it has moved away:
+
+```contract
+component Drawer:
+  state open = true
+  action toggle:
+    open = !open
+  view:
+    column gap=12:
+      button "Menu" press=toggle
+      column(width=240, visibility=(open ? "visible" : "hidden"), translate=(open ? "0 0" : "min(100px, 50%) 0"), transition=(open ? "translate 600ms" : "translate 600ms, visibility 0s 600ms")):
+        button "Settings" press=toggle
+```
+
+- The list for `open` names no `visibility`, so an opening panel shows at once. Opening it again during the delay keeps it on screen.
+- With a duration instead of a delay, as in `visibility 600ms`, the box is visible for the whole time in both directions. `keyframes` take `visibility` too, and show the box between a `"visible"` and a `"hidden"` step.
+- The web and Linux play both. iOS, macOS, Android and Windows refuse both, and a `visibility` that changes: put the panel under an `if` there. An [exit animation](#exit-and-layout-animations) moves it away on every host except Windows.
+- Linux hides everything inside a hidden box. `exact check linux` refuses `visibility="visible"` inside a box that can be hidden: write `"unset"` there. It also refuses `visibility` on a `dialog`, a popover, a sticky box, a row that a drag reorders, an `svg` and its shapes and text inside a paragraph.
 
 ### Skip the transitions of one update
 
@@ -247,7 +270,7 @@ component App:
 - Android plays `opacity`, `translate`, `scale`, `rotate` and `background-color` tracks. A `light-dark()` colour follows the scheme of its box, also while it plays. A box that a `gesture` or `transformDragFor` moves plays no `animation`, and `exact check android` warns at it, except with `--strict`. An animation on a covered page starts when the page shows. An endless one stops drawing while its page is covered or the app is hidden, and its clock goes on. A box that keyframes hold at zero opacity takes no press, and TalkBack skips it. Video and native views take no `opacity` from keyframes.
 - The web prints CSS `@keyframes` that the browser runs, so a page with only constant animations can ship no JavaScript. iOS animates `opacity`, `translate`, `scale`, `rotate`, `transform` and `background-color` tracks.
 - macOS plays `opacity`, `translate`, `scale`, `transform` and planar `rotate` tracks. Scale keyframes use the center of the layer, and a view with a static scale of zero stays hidden. A view can move off its center if it changes size while `scale` keyframes play. A `scale` or layout transition can also move it off if the keyframes or the view's own `scale` give a factor for each axis. Keyframes that already play on a view go on during its `rotate` transition, and the part of the turn that is left adds to the angle of `rotate` keyframes.
-- Linux plays `opacity`, `translate`, `scale`, `rotate`, `transform` and `background-color` tracks, and refuses an `animation` or `-exact-exit-animation` whose `keyframes` have any other.
+- Linux plays `opacity`, `translate`, `scale`, `rotate`, `transform`, `visibility` and `background-color` tracks, and refuses an `animation` or `-exact-exit-animation` whose `keyframes` have any other.
 
 Android check and build point to `animation` or `-exact-exit-animation` if the product cannot read every possible value. For a fixed delay, write `animation="wiggle 5000ms ease-in-out 1200ms infinite"`. To vary the delay, choose between complete strings as in the Save example.
 
@@ -907,7 +930,7 @@ component Card:
 | `haptic=both` | A light tap each time the element passes the knee, and another when it comes back. |
 | `haptic=none` | None. The swipe still calls its handler. |
 
-Small movements around the knee play nothing more: the next cue waits until the element has moved 4 logical pixels away from it. A change of `haptic` during a drag counts from the next crossing and leaves the drag as it is. Any other change of `gesture` ends the drag.
+Small movements around the knee play nothing more: the next cue waits until the element has moved 4 logical pixels away from it. A change of `haptic` during a drag counts from the next crossing and leaves the drag as it is. Changing `knee` keeps the card in place and applies the new distance to the next movement and to release, while removing the held direction cancels the swipe and returns the card to rest.
 
 A page vibrates only if you write `haptic=outward` or `haptic=both`, in a browser that has [`navigator.vibrate`](https://developer.mozilla.org/en-US/docs/Web/API/Navigator/vibrate). Chrome on Android allows it after the first tap on the page. Safari has no vibration. The settings of an Android device can turn the feedback off.
 

@@ -1,6 +1,6 @@
 //! Inspection and live style edits read the file a `by platform` import selects for the
 //! host that is asked (LLP 1091).
-mod support;
+use crate::support;
 
 use exact_engine_api::{Site, Source};
 use exact_op::{Arg, Request};

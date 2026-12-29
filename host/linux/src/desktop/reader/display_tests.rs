@@ -281,6 +281,54 @@ fn a_frame_that_asks_for_the_height_of_its_document_gets_what_it_has_without_ask
     assert!(passed.get());
 }
 
+#[gtk4::test]
+#[ignore = "requires an isolated display with WebKitGTK 6"]
+fn a_document_without_scripts_takes_the_focus_as_before_after_it_was_hidden() {
+    let source = r#"component App:
+  state open = true
+  action toggle:
+    open = !open
+  view:
+    column:
+      button "Toggle" press=toggle
+      iframe "data:text/html,Plain" sandbox="" width=300 height=60 visibility=(open ? "visible" : "hidden")
+"#;
+    let plan = contract::compile(source).unwrap();
+    let root = tempfile::tempdir().unwrap();
+    let app = api::describe(root.path(), &plan, false).unwrap();
+    let passed = Rc::new(Cell::new(false));
+    let done = passed.clone();
+    glib::spawn_future_local(async move {
+        let view = || Some(readers(&window()?).first()?.first_child()?);
+        until("the document", || view().is_some_and(|v| !v.can_focus())).await;
+        let window = window().unwrap();
+        let frame = readers(&window).remove(0);
+        let focus = || {
+            let page = view().unwrap();
+            let own = (frame.can_focus(), frame.is_focusable(), frame.grab_focus());
+            (own, page.can_focus(), page.grab_focus())
+        };
+        let before = focus();
+        // The document is a stop for Tab, and its page is none.
+        assert_eq!(before, ((true, true, true), false, false));
+        let toggle = widgets(&window)
+            .into_iter()
+            .find_map(|w| w.downcast::<gtk4::Button>().ok())
+            .unwrap();
+        toggle.emit_clicked();
+        until("the hidden document", || !frame.is_mapped()).await;
+        assert!(!frame.grab_focus());
+        toggle.emit_clicked();
+        until("the document again", || frame.is_mapped()).await;
+        assert_eq!(focus(), before);
+        done.set(true);
+        window.close();
+    });
+    super::super::super::start::show::<true, ()>(app, plan, Default::default(), false, |_| Ok(()))
+        .unwrap();
+    assert!(passed.get());
+}
+
 fn widget_text(widget: &Widget) -> Option<String> {
     let label = widget.first_child()?.downcast::<Label>().ok()?;
     Some(label.text().into())

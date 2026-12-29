@@ -41,7 +41,7 @@ pub(super) fn owned(app: &App, p: &Plan, presenter: Provider, drags: bool) -> Re
     if drags {
         return Err(no_drags(part));
     }
-    Err(format!("The Linux window of an app with {part} plays no transition, animation, exit animation or transform. Remove transition, animation, -exact-exit-animation, scale, translate, rotate, transform, transform-origin and the styles of a drag timeline from its Linux entry"))
+    Err(format!("The Linux window of an app with {part} plays no transition, animation, exit animation or transform, and hides nothing by its visibility. Remove transition, animation, -exact-exit-animation, visibility, scale, translate, rotate, transform, transform-origin and the styles of a drag timeline from its Linux entry"))
 }
 
 pub(super) fn no_drags(part: &str) -> String {
@@ -50,8 +50,9 @@ pub(super) fn no_drags(part: &str) -> String {
 
 /// Opacity comes first, because it is all that a dialog plays, and color last, because only a text
 /// plays it.
-const PLAYED: [Property; 6] = [
+const PLAYED: [Property; 7] = [
     Property::Opacity,
+    Property::Visibility,
     Property::Scale,
     Property::Translate,
     Property::Rotate,
@@ -130,6 +131,7 @@ pub(super) fn moves(style: StyleId) -> bool {
             | Transition
             | Animation
             | ExitAnimation
+            | Visibility
     ) || names_drag(style)
 }
 
@@ -142,7 +144,7 @@ pub(super) fn names_drag(style: StyleId) -> bool {
     )
 }
 
-/// The bindings that move a box outside a gesture and outside a sheet's own height.
+/// The bindings that move or hide a box outside a gesture and outside a sheet's own height.
 fn motions(
     p: &Plan,
 ) -> impl Iterator<Item = (NodesId, exact_plan::NodesRow, exact_plan::BindingsRow)> + '_ {
@@ -188,7 +190,7 @@ fn played(p: &Plan, n: &exact_plan::NodesRow) -> &'static [Property] {
         // Text inside another box only inherits its color.
         &PLAYED
     } else {
-        &PLAYED[..5]
+        &PLAYED[..6]
     }
 }
 
@@ -268,6 +270,9 @@ pub(super) fn check(p: &Plan) -> Result<(), String> {
             own.any(|b| b.is_style(style) && exact_core_plan::literal_value(p, &b).is_none())
         };
         if let Some(kind) = never_moves(p, &n) {
+            if b.is_style(StyleId::Visibility) {
+                return Err(format!("{kind} takes no visibility on Linux. Put it on a box around it, or remove the element with an if"));
+            }
             return Err(format!("{kind} takes no transition, animation or transform on Linux. Put them on a box inside or around it"));
         }
         // The style sheet scales a box for a state, inside the box that the window moves.
@@ -290,7 +295,7 @@ pub(super) fn check(p: &Plan) -> Result<(), String> {
         let played = played(p, &n);
         let timed = b.is_style(StyleId::Transition) || b.is_style(StyleId::Animation);
         if played.len() == 1 && !timed {
-            return Err("A dialog only fades on Linux, by a transition of opacity or by keyframes. Put an exit animation or a transform on a box inside it".into());
+            return Err("A dialog only fades on Linux, by a transition of opacity or by keyframes. Put a visibility, an exit animation or a transform on a box inside it".into());
         }
         if b.is_style(StyleId::TransformOrigin) {
             unscaled("transform-origin")?;
@@ -322,6 +327,9 @@ pub(super) fn check(p: &Plan) -> Result<(), String> {
             );
         }
     }
+    if exact_core_plan::visibility::shows_inside_hidden(p) {
+        return Err("Linux hides everything inside an element that is not visible, also an element with visibility=\"visible\". Write \"unset\" there instead, or put the element beside the hidden one".into());
+    }
     Ok(())
 }
 
@@ -334,7 +342,7 @@ fn transitions(
         Err(if played.len() == 1 {
             format!("Linux plays no transition of {name} on a dialog. Name only opacity there, and put the rest on a box inside the dialog")
         } else {
-            format!("Linux plays no transition of {name}. Name the properties to animate: opacity, scale, translate, rotate, transform, background-color, or color on a text")
+            format!("Linux plays no transition of {name}. Name the properties to animate: opacity, visibility, scale, translate, rotate, transform, background-color, or color on a text")
         })
     };
     let starts = |property| list.matching(property).is_some_and(|t| t.starts());

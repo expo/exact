@@ -145,6 +145,8 @@ impl<'a> Instances<'a> {
         let mask = place.map_or(NO_MASK, |place| place.at[0] | place.at[1] << 16);
         let place = || place.expect("it has a mask");
         let quad = match item {
+            // Clear until a state gives it a colour.
+            Item::Quad(quad) if quad.colour[3] == 0 => return,
             Item::Quad(quad) => return self.add(*quad, NO_MASK, name, Shows::None),
             Item::Image(image) => {
                 let shows = Shows::Picture(image.key);

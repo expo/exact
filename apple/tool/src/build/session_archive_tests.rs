@@ -2,9 +2,18 @@ use super::SessionArchive;
 
 #[test]
 fn shortcuts_add_a_row_and_hints_select_the_publisher_on_every_catalogue() {
-    for (prop, feature) in [
-        (r#"aria-keyshortcuts="Meta+Shift+S""#, "shortcuts"),
-        (r#"aria-description="Sends a copy""#, "advisory"),
+    for (prop, feature, suffix) in [
+        (
+            r#"aria-keyshortcuts="Meta+Shift+S""#,
+            "shortcuts",
+            "-shortcuts",
+        ),
+        (
+            r#"aria-description="Sends a copy""#,
+            "advisory",
+            "-advisory",
+        ),
+        (r#"title="Send""#, "advisory", "-advisory-titles"),
     ] {
         let plan = contract::compile(&format!(
             "component App:\n  view:\n    button \"Share\" {prop}\n"
@@ -18,11 +27,14 @@ fn shortcuts_add_a_row_and_hints_select_the_publisher_on_every_catalogue() {
             ("rust-admission", false),
         ] {
             let (_, _, args) = archive.recipe("out", "aarch64-apple-ios", catalogue, "session");
+            assert_eq!(
+                args.iter().any(|arg| arg.contains("exact_pointer_titles")),
+                prop.starts_with("title")
+            );
             let enabled = standalone || feature == "advisory";
             let flag = format!("exact_{feature}");
-            let suffix = format!("-{feature}");
             assert_eq!(args.iter().any(|arg| arg.contains(&flag)), enabled);
-            assert_eq!(args.iter().any(|arg| arg.ends_with(&suffix)), enabled);
+            assert_eq!(args.iter().any(|arg| arg.ends_with(suffix)), enabled);
         }
     }
 }
@@ -204,6 +216,7 @@ fn selected_archive_keeps_other_session_features_and_isolates_the_cache() {
             shared_answers: mask & 1024 != 0,
             send_keys: mask & 262144 != 0,
             update_script: mask & 6 == 6,
+            app_code: false,
             app_http: mask & 1024 != 0,
             app_upload: mask & 32 != 0,
             app_download: mask & 64 != 0,
@@ -238,6 +251,7 @@ fn selected_archive_keeps_other_session_features_and_isolates_the_cache() {
             context_events: mask & 4096 != 0,
             shortcuts: false,
             button_hints: false,
+            pointer_titles: false,
             access_options: false,
             list_rotors: false,
             route_motion: false,
@@ -1031,4 +1045,31 @@ fn inactive_row_skips_context_menu_actions() {
     fixed.regions[0].subject = code;
     fixed.validate().unwrap();
     assert!(!crate::selection::context_menu_actions(&fixed));
+}
+
+#[test]
+fn app_code_selects_the_library_flag_without_javascript_and_leaves_plain_apps_unchanged() {
+    let plan = contract::compile("component App:\n  view:\n    text \"Hello\"\n").unwrap();
+    assert!(SessionArchive::for_plan_with_code(&plan, false, false, None).is_none());
+    let archive = SessionArchive::for_plan_with_code(&plan, false, true, None).unwrap();
+    let (_, _, args) = archive.recipe("out", "aarch64-apple-ios", "rust", "session");
+    assert!(args.iter().any(|arg| arg.contains("exact_app_library")));
+    assert!(!args.iter().any(|arg| arg.contains("ibex-carrier")));
+
+    let mut core_plain = crate::build::core_archive::CoreArchivePlan {
+        target: "aarch64-apple-ios".into(),
+        catalogue: "rust".into(),
+        piece: "session".into(),
+        ..Default::default()
+    };
+    assert!(core_plain.uses_no_std());
+    assert!(!core_plain
+        .product_rustflags()
+        .contains(&"exact_app_library"));
+
+    core_plain.app_code = true;
+    assert!(!core_plain.uses_no_std());
+    assert!(core_plain
+        .product_rustflags()
+        .contains(&"exact_app_library"));
 }

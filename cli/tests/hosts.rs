@@ -1,5 +1,5 @@
 //! Host selection for session verbs (LLP 1172.025 A2a) and other verbs with optional hosts.
-mod support;
+use crate::support;
 
 use exact_cli::parse::{parse, Grammar};
 use exact_cli::spec::{Cancellation, OpSpec, Progress, TargetSpec};

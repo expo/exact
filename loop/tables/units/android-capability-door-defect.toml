@@ -1,4 +1,4 @@
-check = "cargo test -p exact-android --test apps -- capability_door:: --nocapture"
+check = "cargo test -p exact-android --test all -- apps::capability_door:: --nocapture"
 hourly_seconds = 3.0
 
 gate = false

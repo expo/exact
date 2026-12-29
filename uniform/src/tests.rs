@@ -431,6 +431,7 @@ fn page(items: Vec<Item>) -> Page {
         fades,
         apart: vec![],
         lacks: vec![],
+        changes: vec![],
     }
 }
 
@@ -935,7 +936,7 @@ fn a_line_under_text_leaves_a_gap_around_each_letter_that_crosses_it() {
 }
 
 /// A translucent node in the page's own group.
-fn faded(node: u32, opacity: f32, around: Option<Arc<Faded>>) -> Option<Arc<Faded>> {
+pub(crate) fn faded(node: u32, opacity: f32, around: Option<Arc<Faded>>) -> Option<Arc<Faded>> {
     Some(Arc::new(Faded {
         node,
         opacity,
@@ -992,9 +993,12 @@ fn what_is_refused_leaves_nothing_of_it_in_the_page() {
         &[],
         &Pictures::default(),
         &Vectors::default(),
-        Scheme::Light,
-        1.,
-        [0.; 2],
+        Manner {
+            scheme: Scheme::Light,
+            scale: 1.,
+            by: [0.; 2],
+            looks: &[],
+        },
     );
     assert_eq!((page.items.len(), page.fades.len()), (2, 0));
     assert!(matches!(&refused[..], [why] if why.starts_with("node 10:")));
