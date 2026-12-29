@@ -335,6 +335,24 @@ fn touch_action_says_which_scrolls_a_canvas_leaves_to_the_page() {
 }
 
 #[test]
+fn a_canvas_action_answers_its_surface() {
+    let source = r#"component App:
+  action hear(text: string):
+    postMessage(`heard ${text}`, "meter")
+  view:
+    canvas surface=meter() width=20 height=20 message=hear testId="meter"
+"#;
+    let mut engine = boot_plan(contract::compile(source).unwrap());
+    let meter = node(&mut engine, "meter");
+    let generation = engine.node_generation(meter).unwrap();
+    engine
+        .surface_event(meter, generation, false, "tick")
+        .unwrap();
+    let messages = engine.take_surface_messages();
+    check_fifo_order(&messages, &[("meter", "heard tick")]).unwrap();
+}
+
+#[test]
 fn chronobounce_post_message_drains_fifo_and_surface_updates_hud() {
     let mut engine = boot_contract("../../apps/chronobounce/app.contract");
     assert!(engine.take_surface_messages().is_empty());

@@ -53,7 +53,7 @@ internal object UniformNative {
         view: Long, revision: Long, width: Int, height: Int, scale: Float, dark: Boolean, ground: Int, moves: IntArray,
         pulled: Int, x: Float, y: Float, due: Long, by: Long, refresh: Long,
     ): Int
-    @JvmStatic external fun rest(view: Long)
+    @JvmStatic external fun rest(view: Long): Boolean
     @JvmStatic external fun letGo(view: Long): String?
     @JvmStatic external fun missing(view: Long): String?
     @JvmStatic external fun still(view: Long, node: Int, width: Int, height: Int)
@@ -205,11 +205,15 @@ internal class UniformPage {
             val wait = drawn + REST_MS - SystemClock.uptimeMillis()
             rests = wait > 0 && view != 0L && main.postDelayed(this, wait)
             if (rests || view == 0L) return
-            UniformNative.rest(view)
+            val covered = UniformNative.rest(view)
             letGo()
             while (true) images?.give(UniformNative.letGo(view) ?: break)
+            if (covered) screen?.freeWindow()
         }
     }
+
+    /** Whether the renderer draws the page. The host does where it cannot. */
+    val draws: Boolean get() = view != 0L
 
     /** Takes the scenes of a session, before it gives the first. The compiled shaders are kept in `cache`. */
     fun join(session: Long, cache: File) {

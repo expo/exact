@@ -1341,30 +1341,13 @@ pub(crate) fn is_non_literal_symbol_expr(
     }
 }
 
-/// Whether every prop/derive referenced by a `StyleSyntax::Sides` attribute (`border-radius=radius`,
-/// `padding=pad`) is strictly `Ty::Number` (no string/template multi-value splitting possible).
-pub(crate) fn is_numeric_only_sides_expr(
-    value: &Expr,
-    props: &BTreeMap<&str, &Ty>,
-    read_names: &BTreeSet<&str>,
-) -> bool {
-    let no_strings = !value
-        .walk()
-        .any(|e| matches!(e, Expr::Str(..) | Expr::Template(..)));
-    no_strings
-        && !read_names.is_empty()
-        && read_names
-            .iter()
-            .all(|name| props.get(name).is_some_and(|ty| **ty == Ty::Number))
-}
-
 pub(crate) fn style_results(value: &Expr) -> impl Iterator<Item = &Expr> {
     scoped_style_results(value).map(|(result, _)| result)
 }
 
 /// Only the result arms supply a style value. Keep their local bindings
 /// separate from props and derives with the same name.
-fn scoped_style_results(value: &Expr) -> impl Iterator<Item = (&Expr, Vec<&str>)> {
+pub(crate) fn scoped_style_results(value: &Expr) -> impl Iterator<Item = (&Expr, Vec<&str>)> {
     let mut pending = vec![(value, Vec::new())];
     std::iter::from_fn(move || {
         while let Some((value, mut bound)) = pending.pop() {
