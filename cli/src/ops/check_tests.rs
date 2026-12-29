@@ -346,7 +346,7 @@ fn a_watch_app_needs_a_source_build_and_a_profile_of_its_own() {
                 .is_some_and(|r| r.file == "watch.contract" && r.line == 3)),
         "{findings:?}"
     );
-    entry("progress value=1 max=2");
+    entry("slider value=1 max=2");
     assert!(run("check web").findings.is_empty());
     let findings = run("check ios").findings;
     let range = findings[0].range.as_ref().unwrap();

@@ -638,6 +638,8 @@ pub(super) fn select_opt_in_hosts(
     sources.swift(hooks.remote_tab_icons, "tabs/TabPhotos");
     let sidebar = hooks.native_tab_bar && (reloadable || link::plan_uses_sidebar_tabs(plan));
     sources.swift(sidebar, "tabs/SidebarTabs");
+    hooks.tab_customization = sidebar && (reloadable || exact_core_plan::customizable_tabs(plan));
+    sources.swift(hooks.tab_customization, "tabs/CustomizableTabs");
     let sections = sidebar && (reloadable || link::plan_uses_sidebar_sections(plan));
     let compact = hooks.native_tab_bar && (reloadable || exact_core_plan::compact_tabs(plan));
     sources.swift(sections, "tabs/SidebarSections");
@@ -743,6 +745,7 @@ pub(super) fn host_defines(
         (hooks.tabs_acceptance, "TABS_ACCEPTANCE"),
         (hooks.images, "IMAGES"),
         (hooks.remote_tab_icons, "REMOTE_TAB_ICONS"),
+        (hooks.tab_customization, "CUSTOMIZABLE_TABS"),
         (flags.image_control_hit, "IMAGE_CONTROL_HIT"),
         (hooks.vectors, "VECTORS"),
         (hooks.vector_acceptance, "VECTOR_ACCEPTANCE"),
@@ -947,7 +950,7 @@ pub(super) fn compile_and_link(
     }
     if ctx.own.tools.is_some() {
         reject_if!(hooks.worker_engine || !ctx.own.config.uikit.app_intents => "App Intents require the window session archive");
-        bridge += "bool exact_session_tool(void *, uint32_t, uint32_t, uint32_t, const uint8_t *, size_t, double *, bool *);\n";
+        bridge += "uint8_t exact_session_tool(void *, uint32_t, uint32_t, uint32_t, const uint8_t *, size_t, double *, bool *);\n";
     }
     bridge += "#include \"Clock.h\"\n";
     if ctx.resident.is_some() {
