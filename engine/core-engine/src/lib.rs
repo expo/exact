@@ -1074,6 +1074,14 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         url: &str,
         kept_seed: Option<&exact_core_plan::kept::KeptImage>,
     ) -> Result<String, Refusal> {
+        #[cfg(any(not(exact_core_product), exact_restart_session))]
+        if self.retired {
+            return Err(Refusal {
+                reason: Reason::Table,
+                detail: "session retired".into(),
+                fix: "open the route in a fresh session",
+            });
+        }
         // Boot refuses a router the product does not link (`ROUTES` false), so such a
         // product opens no route and links no route code.
         let routed = ROUTES && self.plan.router.is_some();

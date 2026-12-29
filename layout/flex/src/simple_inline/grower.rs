@@ -103,8 +103,13 @@ fn reads_content(s: &BoxStyle) -> bool {
 /// The border-box height that the content of a column or block gives it, from its layout `id` at
 /// a given height, below its minimum too, though not below its padding and border. `None` where
 /// items may have shrunk, or where margins collapse through the last box of a block. The box
-/// [`adds_up`].
-fn content_height(tree: &dyn LayoutTree, arena: &FragmentArena, id: FragmentId) -> Option<U> {
+/// [`adds_up`]. The second answer is whether it added up the content of an item that grew, which
+/// [`records_heights_inside`] then looks for.
+fn content_height(
+    tree: &dyn LayoutTree,
+    arena: &FragmentArena,
+    id: FragmentId,
+) -> Option<(U, bool)> {
     let calc = tree.calc_table();
     arena.with(id, |f| {
         let s = tree.style(f.node);
@@ -128,10 +133,11 @@ fn content_height(tree: &dyn LayoutTree, arena: &FragmentArena, id: FragmentId) 
                     }
                 });
             }
-            return Some((end? + f.padding.bottom + f.border.bottom).max(vertical(f)));
+            let height = (end? + f.padding.bottom + f.border.bottom).max(vertical(f));
+            return Some((height, false));
         }
         let mut sum = i64::from(vertical(f).raw());
-        let (mut items, mut shrinks) = (0, false);
+        let (mut items, mut shrinks, mut reads) = (0, false, false);
         for child in f.children.iter() {
             arena.with(child.fragment, |c| {
                 let cs = tree.style(c.node);
@@ -149,7 +155,10 @@ fn content_height(tree: &dyn LayoutTree, arena: &FragmentArena, id: FragmentId) 
                 } else {
                     let px = |v| resolve_border_axis(v, None, cs.box_sizing, vertical(c), calc);
                     let content = match reads_content(cs) {
-                        true => content_height(tree, arena, child.fragment)?,
+                        true => {
+                            reads = true;
+                            content_height(tree, arena, child.fragment)?.0
+                        }
                         false => ZERO,
                     };
                     let base = px(cs.flex_basis)?.or(px(cs.size[1])?).unwrap_or(content);
@@ -170,7 +179,8 @@ fn content_height(tree: &dyn LayoutTree, arena: &FragmentArena, id: FragmentId) 
         if shrinks && sum >= i64::from(f.size.height.raw()) {
             return None;
         }
-        Some(LayoutSum::from_raw(sum).saturate_to_unit().max(vertical(f)))
+        let height = LayoutSum::from_raw(sum).saturate_to_unit().max(vertical(f));
+        Some((height, reads))
     })
 }
 
@@ -270,7 +280,10 @@ pub(super) fn lay_out_grower(
         if !settled {
             return None;
         }
-        content = content_height(tree, arena, id);
+        if let Some((height, reads)) = content_height(tree, arena, id) {
+            content = Some(height);
+            line.reads_inside = reads;
+        }
     }
     let settled = content.is_some_and(|height| height <= it.target + it.edges[1]);
     if content.is_none() {
@@ -293,7 +306,7 @@ pub(super) fn lay_out_grower(
         }
         let height = it.prebuilt_size[1];
         debug_assert!(
-            content_height(tree, arena, id).is_none_or(|read| read.max(it.min[1]) == height),
+            content_height(tree, arena, id).is_none_or(|(read, _)| read.max(it.min[1]) == height),
             "the content height of {:?}",
             it.node
         );

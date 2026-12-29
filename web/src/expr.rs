@@ -108,6 +108,7 @@ pub(crate) struct Scope {
     pub(crate) numeric_style: Option<exact_kernel_style::StyleId>,
     pub(crate) block_gutter: bool,
     pub(crate) flat: bool,
+    named_key: bool,
     pub(crate) direct_rows: bool,
     pub(crate) shared_press: bool,
     pub(crate) root_text: bool,
@@ -173,10 +174,12 @@ struct Entry {
     credential: alternatives::Evidence,
     id_text: Option<Box<IdText>>,
     choice: Option<std::rc::Rc<(Condition, Entry, Entry)>>,
-    negates: Option<Condition>,
+    negates: Option<Box<Condition>>,
     binding: Option<(String, usize)>,
     projection: Option<(String, u32)>,
     slot: Option<u32>,
+    /// The literal list that `at` took this item from.
+    among: Option<Value>,
     carried: bool,
     forwards: bool,
     // Static UTF-8 byte upper bound for strings and scalar number/bool proof for short path segments.
@@ -185,8 +188,6 @@ struct Entry {
     bool_text: bool,
     scalar_text: bool,
     bool_val: bool,
-    data_key: Option<(usize, usize)>,
-    data_words: Vec<dataset::Word>,
     lazy_derive: Option<(u32, Option<exact_plan::ArmsId>)>,
 }
 
