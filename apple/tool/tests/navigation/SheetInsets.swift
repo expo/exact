@@ -35,23 +35,41 @@ extension SessionView {
   func awaitingSheetBounds(_ route: UInt32?) -> Bool { route == 75 }
 }
 
-@MainActor func usesFittedSheets(_: SessionView) -> Bool { true }
-
-// Supply the detent and reported axis that the app reads from the scene.
-@MainActor func fittedAxis(_ host: SessionView, _ route: UInt32, _ id: UInt32) -> UInt32? {
-  guard let entry = host.entryByNode[route], entry.modal_group == 88,
-    host.chrome(route)?.scroll == id
-  else { return nil }
-  return entry.route
+func zoomLimit(_ scene: ProbeSnapshot, _ id: UInt32) -> CGFloat {
+  id == 11 ? scene.zoom : 0
 }
 
 extension FoldHostProbeMain {
+  private static func fittedPhoto() {
+    let list = ViewportScroll(frame: CGRect(x: 0, y: 0, width: 320, height: 400))
+    list.tag = 11
+    let host = insetHost(list, size: list.bounds.size)
+    host.entryByNode[73] = ProbeEntry(
+      presentation: ScenePresentation.sheet.rawValue, modal_group: 88, route: 3)
+    addPane(host, 73).addSubview(list)
+    list.addSubview(UIImageView(frame: list.bounds))
+    var extent = ExactSceneScrollExtent()
+    extent.node = 11
+    extent.report_axis = 2
+    host.snapshot?.extent = extent
+    // Insets read the new scene before UIKit receives the zoom limit.
+    host.snapshot?.zoom = 2
+    host.applyReportedInsets()
+    list.maximumZoomScale = 2
+    check(!list.alwaysBounceVertical, "a zoom surface gained vertical travel")
+    host.snapshot?.zoom = 0
+    host.applyReportedInsets()
+    list.maximumZoomScale = 1
+    check(list.alwaysBounceVertical, "removing zoom left the reader rigid")
+  }
+
   private static func fittedReader() {
     let list = ViewportScroll(frame: CGRect(x: 0, y: 0, width: 320, height: 400))
     list.tag = 11
     let host = insetHost(list, size: list.bounds.size)
     let page = addPane(host, 73)
-    host.entryByNode[73] = ProbeEntry(modal_group: 88, route: 2)
+    host.entryByNode[73] = ProbeEntry(
+      presentation: ScenePresentation.sheet.rawValue, modal_group: 88, route: 3)
     let paint = UIView(frame: page.bounds)
     paint.tag = page.tag
     page.addSubview(paint)
@@ -67,14 +85,26 @@ extension FoldHostProbeMain {
     host.applyReportedInsets()
     check(list.contentInset.bottom == 120, "fitted bounce displaced keyboard clearance")
     host.terms.keyboard.bottom = 0
-    host.entryByNode[73]?.route = 1
+    var extent = ExactSceneScrollExtent()
+    extent.node = 11
+    host.snapshot?.extent = extent
+    host.applyReportedInsets()
+    check(list.alwaysBounceVertical, "a reader without listeners lost bounce")
+    list.contentSize.width = 640
+    check(!list.alwaysBounceVertical, "a wide strip gained vertical travel")
+    list.contentSize.width = 320
+    extent.report_axis = 1
+    host.snapshot?.extent = extent
     host.applyReportedInsets()
     check(!list.alwaysBounceVertical && list.contentInset == .zero, "a strip kept vertical travel")
-    host.entryByNode[73]?.route = 2
-    list.maximumZoomScale = 2
+    extent.report_axis = 2
+    host.snapshot?.extent = extent
+    host.entryByNode[73]?.column = 3
+    host.entryByNode[73]?.presentation = ScenePresentation.inspector.rawValue
     host.applyReportedInsets()
-    check(!list.alwaysBounceVertical, "a zoom surface gained vertical travel")
-    list.maximumZoomScale = 1
+    check(!list.alwaysBounceVertical, "an inspector gained sheet bounce")
+    host.entryByNode[73]?.column = 0
+    host.entryByNode[73]?.presentation = ScenePresentation.sheet.rawValue
     page.addSubview(list)
     host.applyReportedInsets()
     check(list.alwaysBounceVertical, "a fitted page lost bounce without its paint")
@@ -91,6 +121,12 @@ extension FoldHostProbeMain {
     host.locateScrollInset(12, under: page)
     host.applyReportedInsets()
     check(!other.alwaysBounceVertical, "a secondary reader acquired the primary gesture")
+    list.refreshControl = UIRefreshControl()
+    host.entryByNode[73]?.route = 2
+    host.applyReportedInsets()
+    check(list.alwaysBounceVertical, "leaving a fitted sheet disabled refresh")
+    list.refreshControl = nil
+    list.alwaysBounceVertical = false
     host.entryByNode[73]?.modal_group = 0
     host.applyReportedInsets()
     check(!list.alwaysBounceVertical, "an ordinary route kept fitted bounce")
@@ -100,6 +136,7 @@ extension FoldHostProbeMain {
   // allocation. The keyboard stays in the window as the sheet changes size.
   static func sheetInsets() {
     fittedReader()
+    fittedPhoto()
     let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
     let list = UIScrollView(frame: window.bounds)
     let session = insetHost(list, size: window.bounds.size)

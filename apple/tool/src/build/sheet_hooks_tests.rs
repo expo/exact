@@ -22,12 +22,17 @@ fn only_fitted_sheets_with_scroll_ports_link_the_axis_reader() {
     for term in [
         "[3] as [UInt32]",
         "entry.modal_group != 0",
-        "entry.presentation != ScenePresentation.fullscreen",
+        "entry.presentation == ScenePresentation.sheet",
         "chrome.scroll == id",
         "extent?.report_axis",
     ] {
         assert!(body.contains(term), "{body}");
     }
+    assert!(!body.contains("zoomLimit"));
+    hooks.scroll_zoom = true;
+    output.clear();
+    hooks.emit(&mut output);
+    assert!(output.contains("zoomLimit(scene, id) == 0"));
     hooks.scroll = false;
     output.clear();
     hooks.emit(&mut output);

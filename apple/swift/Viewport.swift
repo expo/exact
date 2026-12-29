@@ -52,7 +52,7 @@ import UIKit
     private func fittedReader(_ host: SessionView) -> Bool {
       guard usesFittedSheets(host), let id = UInt32(exactly: tag),
         let route = host.scrollInsets.routes[id] ?? nil, superview?.tag == Int(route),
-        maximumZoomScale == 1
+        contentSize.width <= bounds.width
       else { return false }
       return fittedAxis(host, route, id) == 2
     }
