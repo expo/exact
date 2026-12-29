@@ -423,7 +423,6 @@ pub(crate) fn emit_use_call(
     {
         format!(r#"'[["u",{id}]]'"#)
     } else {
-        // Qualified keys are JSON arrays. Only the first step omits the comma.
         crate::expr::Helper::UseKey.require(plan);
         format!("$uk(k,{id})")
     };
