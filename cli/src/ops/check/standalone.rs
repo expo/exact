@@ -47,8 +47,18 @@ pub(super) fn check_standalone(
     }
     let root = map.compiled_app_root();
     use exact_apple_tool::build::app_code;
-    if host == "macos" && !standalone && app_code::file(root).is_some() {
-        return Err(app_code::STANDALONE.into());
+    if app_code::file(root).is_some() {
+        if host == "ios" {
+            if !source_ios {
+                return Err(app_code::IOS_STANDALONE.into());
+            }
+            if request.verb == "build" && !cfg!(windows) {
+                exact_apple_stamp::classify::standalone_sdk(arg("sdk"), flag("unsigned"))?;
+            }
+        }
+        if host == "macos" && !standalone {
+            return Err(app_code::STANDALONE.into());
+        }
     }
     if matches!(host, "ios" | "macos") && exact_core_plan::has_app_sources(plan) {
         if let Some((manifest, _)) = map

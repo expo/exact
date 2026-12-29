@@ -1,3 +1,6 @@
+@inline(__always) private func resizeEditorLines<T>(_: @autoclosure () -> T) {}
+@inline(__always) private func editorFallback<T>(_: T, _: @autoclosure () -> Bool) {}
+
 class MacGrowingArea: MacGrowingBase {
   override var growsWithText: Bool { growingHeight != nil }
 
@@ -23,6 +26,7 @@ class MacGrowingArea: MacGrowingBase {
 
   override func setFrameSize(_ size: NSSize) {
     super.setFrameSize(fitted(size))
+    resizeEditorLines(textLayoutManager)
   }
 
   private func fitted(_ size: NSSize) -> NSSize {
@@ -55,6 +59,7 @@ class MacGrowingArea: MacGrowingBase {
     let own = formatting == nil ? (authoredStyle?.font).flatMap { normalLine($0) } : nil
     let line = fixedLine(authored) == nil && (grows || authored == nil) ? own : nil
     let height = fixedLine(authored) ?? line?.height ?? 0
+    editorFallback(textLayoutManager, grows && line != nil)
     omitsLineGap(self, own != nil && height > 0)
     let paragraph = NSMutableParagraphStyle()
     paragraph.lineSpacing = lineRoom(authored)

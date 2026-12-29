@@ -78,26 +78,8 @@ pub(crate) fn flat_controls(plan: &Plan) -> bool {
 pub(crate) fn slots<'a>(plan: &'a Plan) -> &'a BTreeSet<u32> {
     plan.facts.leaf_slots.get_or_init(|| {
         let flat = flat_controls(plan);
-        let mut eligible = active::writable(plan)
-            .iter()
-            .copied()
-            .filter(|id| {
-                let slot = &plan.slots[*id as usize];
-                slot.owner.is_none()
-                    && (plan.type_(slot.ty).kind == TypeKind::String
-                        || flat
-                            && matches!(
-                                plan.type_(slot.ty).kind,
-                                TypeKind::Bool | TypeKind::Number
-                            ))
-            })
-            .collect::<BTreeSet<_>>();
-        let mut observed = BTreeSet::new();
-        let mut exclude = |reads: BTreeSet<u32>| {
-            for id in reads {
-                eligible.remove(&id);
-            }
-        };
+        let mut eligible = BTreeSet::new();
+        let mut excluded = Vec::new();
         // A split page without binding scopes redraws its rows. Copies on that page
         // need not disable leaf updates for a loop confined to another page.
         let lists = std::cell::LazyCell::new(|| {
@@ -129,46 +111,49 @@ pub(crate) fn slots<'a>(plan: &'a Plan) -> &'a BTreeSet<u32> {
             let leaf = matches!(plan.children(Some(NodesId(id as u32)), node.arm), ([], []));
             let repeated = plan.repeated(node.arm);
             for binding in crate::plan::bindings(plan, &node).filter(|b| !props::inert_binding(b)) {
-                let reads = active::access(plan, binding.expr, Opcode::LoadSlot);
-                if repeated {
-                    observed.extend(reads.iter().copied());
-                } else if flat {
-                    observed.extend(reads.iter().copied().filter(|id| {
-                        matches!(
-                            plan.type_(plan.slots[*id as usize].ty).kind,
-                            TypeKind::Bool | TypeKind::Number
-                        )
-                    }));
-                }
-                let body = exact_plan::bytecode::instructions(plan.code(binding.expr))
-                    .map(Result::unwrap)
-                    .filter(|i| i.op != Opcode::Return)
-                    .collect::<Vec<_>>();
-                let direct = body.first().is_some_and(|i| i.op == Opcode::LoadSlot)
-                    && (body.len() == 1
-                        || flat
-                            && body.len() == 2
-                            && body[1].op == Opcode::Call
-                            && body[1].args[0] == exact_plan::Stdlib::ToString as u64);
                 let plain = binding.kind == BindingKind::Prop
                     && match PropId::from_wire(binding.id) {
                         Some(PropId::Text | PropId::Value) => true,
                         Some(PropId::Checked | PropId::AccessibilityChecked) => flat,
                         _ => false,
                     };
-                if !leaf || !direct || !plain || sized(&binding) || copied && may_link(node.arm) {
-                    exclude(reads);
+                let direct = if leaf && plain && !sized(&binding) && !(copied && may_link(node.arm))
+                {
+                    crate::bindings::stops::slot_text(plan, binding.expr)
+                        .filter(|&(_, converted)| flat || !converted)
+                } else {
+                    None
+                };
+                let Some((slot, _)) = direct else {
+                    excluded.push(binding.expr);
+                    continue;
+                };
+                let row = &plan.slots[slot as usize];
+                let observed = match plan.type_(row.ty).kind {
+                    TypeKind::String => repeated,
+                    TypeKind::Bool | TypeKind::Number => flat,
+                    _ => false,
+                };
+                if observed && row.owner.is_none() && active::writable(plan).contains(&slot) {
+                    eligible.insert(slot);
                 }
             }
-            for argument in crate::drawing::codes(plan, &node) {
-                exclude(active::access(plan, argument, Opcode::LoadSlot));
+            excluded.extend(crate::drawing::codes(plan, &node));
+        }
+        if eligible.is_empty() {
+            return eligible;
+        }
+        // A slot used outside a direct leaf must update its row. Walk all such
+        // expressions together so they visit a shared derive only once.
+        excluded.extend(plan.regions.iter().flat_map(|r| [r.subject, r.key]));
+        active::visit(plan, excluded, |ops, pending| {
+            for op in ops.iter().filter(|op| op.op == Opcode::LoadSlot) {
+                eligible.remove(&(op.args[0] as u32));
             }
-        }
-        for region in &plan.regions {
-            exclude(active::access(plan, region.subject, Opcode::LoadSlot));
-            exclude(active::access(plan, region.key, Opcode::LoadSlot));
-        }
-        eligible.retain(|id| observed.contains(id));
+            if eligible.is_empty() {
+                pending.clear();
+            }
+        });
         eligible
     })
 }

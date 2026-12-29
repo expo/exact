@@ -522,9 +522,7 @@ pub(super) fn plan_refusals(
             });
         }
     }
-    if exact_core_plan::any_command(plan, |name, _| name == "showPicker")
-        && (is_origin || !file_picker_targets(plan))
-    {
+    if exact_core_plan::uses_show_picker(plan) && (is_origin || !file_picker_targets(plan)) {
         out.push(keyed(
             "command.showPicker",
             "On macOS, use showPicker with the id of a file input in a standalone app. For other controls, show the control itself.",
@@ -567,7 +565,7 @@ pub(super) fn plan_refusals(
     }
     out.extend(refusals.into_values());
     out.extend(audio_level_refusal(plan, is_origin));
-    if exact_core_plan::any_command(plan, |name, _| name == "fastSeek") {
+    if exact_core_plan::calls_command(plan, "fastSeek") {
         let refusal = if !exact_core_link::plan_uses_video(plan)
             && !exact_core_plan::native_tables::uses_audio(plan)
         {

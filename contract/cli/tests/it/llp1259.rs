@@ -1031,21 +1031,19 @@ const LIST_MENU: &str = r#"component App:
 "#;
 
 #[test]
-fn list_menu_selection_requires_macos() {
+fn list_menu_selection_on_apple_hosts() {
     let path = std::path::Path::new("app.contract");
     let (plan, map) = contract::compile_path_source_mapped(path, LIST_MENU).unwrap();
     let saved = exact_plan::Plan::decode(&plan.encode()).unwrap();
     for (plan, map) in [(&plan, Some(&map)), (&saved, None)] {
         contract::check_plan_target(plan, "macos", map, path).unwrap();
-        for (target, expected) in [
-            ("ios", "On `ios`, a menu cannot take the selection"),
-            ("web", "List `bind` is unavailable on `web`"),
-        ] {
-            let errors = contract::check_plan_target(plan, target, map, path).unwrap_err();
-            let error = errors.iter().find(|e| e.message.contains(expected));
-            let error = error.unwrap_or_else(|| panic!("{target}: {errors:?}"));
-            assert!(map.is_none() || error.span.line == 9, "{error:?}");
-        }
+        contract::check_plan_target(plan, "ios", map, path).unwrap();
+        let errors = contract::check_plan_target(plan, "web", map, path).unwrap_err();
+        let error = errors
+            .iter()
+            .find(|e| e.message.contains("List `bind` is unavailable on `web`"))
+            .unwrap_or_else(|| panic!("{errors:?}"));
+        assert!(map.is_none() || error.span.line == 9, "{error:?}");
     }
 }
 
