@@ -442,7 +442,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 let base = s.core().scene_base();
                 if !self.view.status.routed()
                     && (base.head == base.frozen.unwrap_or(base.acknowledged)
-                        || self.pending_preserves_published_input(s, base.head))
+                        || self.pending_preserves_published_input(s, base.head, Some(target.node)))
                 {
                     return Some(id);
                 }

@@ -31,6 +31,14 @@ pub(crate) struct NavProps {
     symbol: Option<String>,
 }
 
+impl NavProps {
+    /// Outside the subtrees read by native bars, disabled affects only the control.
+    pub(crate) fn keep_disabled(&mut self, shown: &Self) {
+        self.disabled = shown.disabled;
+        self.facts = (self.facts & !fact::DISABLED) | (shown.facts & fact::DISABLED);
+    }
+}
+
 #[derive(Clone, Default)]
 pub(crate) struct NavNode {
     pub(crate) props: NavProps,

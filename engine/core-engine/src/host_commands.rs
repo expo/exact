@@ -883,7 +883,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             return;
         }
         // The last reveal decides where the clips rest.
-        let (mut targets, mut last) = (None, None);
+        let (mut lists, mut last) = (None, None);
         for command in &self.window.pending_host_commands {
             let Reveal(target, position) = command else {
                 continue;
@@ -892,12 +892,14 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 last = None;
                 continue;
             };
-            let by_id = targets.get_or_insert_with(|| {
-                let lists = self.session.as_ref().map(|s| s.virtualized_list_slots());
-                let any = lists.is_some_and(|lists| !lists.is_empty());
-                any.then(|| self.command_targets()).unwrap_or_default()
-            });
-            let Some(slot) = by_id.get(id).map(|target| target.slot) else {
+            if !*lists.get_or_insert_with(|| {
+                self.session
+                    .as_ref()
+                    .is_some_and(|s| !s.virtualized_list_slots().is_empty())
+            }) {
+                continue;
+            }
+            let Some(CommandTarget { slot, .. }) = self.command_target(id, &[]) else {
                 continue;
             };
             #[cfg(all(exact_native, target_os = "ios"))]
@@ -976,15 +978,13 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let image =
             |name: &str| name == exact_core_plan::COPY_IMAGE && plan.module_named(name).is_none();
         let copy = |name: &str| image(name) || exact_core_plan::clipboard_command(plan, name);
-        let targets = core::cell::OnceCell::new();
         for (name, args) in session.drain_matching_commands(copy) {
             if image(&name) {
                 let [value] = args.as_slice() else { continue };
                 let Some(id) = value.as_str().and_then(|s| s.strip_prefix('#')) else {
                     continue;
                 };
-                let targets = targets.get_or_init(|| self.command_targets());
-                if let Some(target) = targets.get(id).filter(|t| t.unique) {
+                if let Some(target) = self.command_target(id, &[]).filter(|t| t.unique) {
                     if let Some(generation) = self.slot_generation(target.slot) {
                         write(None, target.node, generation);
                     }
@@ -1002,17 +1002,30 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     }
 
     pub(super) fn targets_in_scope(&self, scope: &[String]) -> BTreeMap<String, CommandTarget> {
+        self.targets(None, scope)
+    }
+
+    fn command_target(&self, id: &str, scope: &[String]) -> Option<CommandTarget> {
+        self.targets(Some(id), scope).remove(id)
+    }
+
+    fn targets(&self, only: Option<&str>, scope: &[String]) -> BTreeMap<String, CommandTarget> {
         let mut targets = BTreeMap::<_, CommandTarget>::new();
         let Some(session) = &self.session else {
             return targets;
         };
         let reader = session.reader();
-        let numbers = &self.view.numbers;
-        let target = |slot| {
-            let row = reader.get(slot)?;
-            let id = row.properties.owned(StringProperty::Id).ok()??;
-            let node = numbers.held(slot).or_else(|| reader.number(slot))?;
-            let unique = true;
+        let mut mounted = Vec::new();
+        let mut add = |row: &exact_core::scene_delta::TextNode, place: usize| {
+            let id = row.properties.string(StringProperty::Id);
+            let Some(id) = id.filter(|id| only.is_none_or(|only| *id == only)) else {
+                return;
+            };
+            let Ok(id) = id.try_string() else {
+                return;
+            };
+            let slot = row.id;
+            let node = self.view.numbers.held(slot).unwrap_or(row.number);
             let depth = if scope.is_empty() {
                 0
             } else {
@@ -1022,19 +1035,42 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     .take_while(|(a, b)| *a == b.as_str())
                     .count()
             };
-            Some((id, CommandTarget { node, slot, unique }, depth))
+            let unique = true;
+            mounted.push((id, CommandTarget { node, slot, unique }, depth, place));
         };
-        let mut mounted: Vec<_> = self.mounted_slots(&reader).filter_map(target).collect();
+        if let Some(rows) = self.published_rows() {
+            // This visit is not in tree order, so each row brings its published place.
+            reader.for_each_named(|row| {
+                if let Some(place) = rows.index(row.id) {
+                    add(row, place);
+                }
+            });
+        } else {
+            for row in self.mounted_slots(&reader).filter_map(|id| reader.get(id)) {
+                add(&row, 0);
+            }
+        }
         let covered = |target: &CommandTarget| self.view.scene.snapshot().inert(target.node);
-        mounted
-            .small_sort_by_key(|(_, target, depth)| (covered(target), core::cmp::Reverse(*depth)));
-        for (id, target, _) in mounted {
+        mounted.small_sort_by_key(|(_, target, depth, place)| {
+            (covered(target), core::cmp::Reverse(*depth), *place)
+        });
+        for (id, target, ..) in mounted {
             let entry = targets.entry(id);
             entry
                 .and_modify(|t| t.unique &= covered(t) != covered(&target))
                 .or_insert(target);
         }
         targets
+    }
+
+    /// The places of the published rows, while they still describe the mounted tree. A take
+    /// that finds nothing to send clears the dirty flag, so this compares epochs.
+    fn published_rows(&self) -> Option<&exact_core::scene_names::PublishedRows> {
+        let base = self.session.as_ref()?.core().scene_base();
+        let current = base.head == base.frozen.unwrap_or(base.acknowledged);
+        let last = self.view.last.as_ref();
+        last.filter(|_| current && !self.view.status.recovering())
+            .map(|last| &last.rows)
     }
 
     /// The mounted scrollers of the scene that are `scroll document`, in the order of the page.
@@ -1090,7 +1126,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     /// Without exactly one, an origin that no element has.
     #[cfg(all(feature = "app-modules", exact_host_appkit))]
     pub fn named_origin(&self, id: &str) -> exact_engine_api::ContentOwnerId {
-        let found = self.command_targets().get(id).and_then(|target| {
+        let found = self.command_target(id, &[]).and_then(|target| {
             let node = target.unique.then_some(target.node)?;
             Some((node, self.node_generation(node)?))
         });
@@ -1113,7 +1149,6 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let pending = core::mem::take(&mut self.window.pending_host_commands);
         #[cfg(exact_motion_results)]
         let mut motions = Vec::new();
-        let targets = std::cell::OnceCell::new();
         #[cfg(any(not(exact_core_product), exact_reveal_results))]
         let mut ticket = None;
         #[cfg(any(exact_show_picker, not(exact_core_product)))]
@@ -1125,13 +1160,11 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 self.window.pending_host_commands.push(cmd);
                 continue;
             }
-            let target = |id: &str| targets.get_or_init(|| self.command_targets()).get(id);
+            let target = |id: &str| self.command_target(id, &[]);
             let node = |id: &str| target(id).map(|t| t.node);
             let command = match cmd {
-                Focus(field) if field.scope.is_empty() => node(&field.id).map(Focus),
                 Focus(field) => self
-                    .targets_in_scope(&field.scope)
-                    .get(&field.id)
+                    .command_target(&field.id, &field.scope)
                     .map(|t| Focus(t.node)),
                 #[cfg(all(exact_native, any(exact_android_frames, exact_document_commands)))]
                 Frame(id, command) => match &command {

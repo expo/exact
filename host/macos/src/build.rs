@@ -242,7 +242,8 @@ fn write_host_headers(
         scene_headers(
             selected.scene_admission,
             plan.catalogue.starts_with("rust-vectors"),
-            selected.native_hints,
+            // As the engine's own rows are chosen.
+            selected.native_hints || selected.uniform,
             selected.typography || selected.archive_plan.images,
             plan.images,
             plan.tier2,

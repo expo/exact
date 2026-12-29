@@ -1727,6 +1727,11 @@ Run `exact module install login-item` to add `"@exact/login-item"` to
 the app's registration at launch, after a change and whenever the app
 becomes active. Other hosts refuse the import.
 
+| Operation | Options | Result | Grants |
+|---|---|---|---|
+| `setLoginItem` | `enabled: bool` | `LoginItem` | none |
+| `openLoginItemSettings` | none | `bool` | none |
+
 The [Mac example](../docs/site/pages/platforms/macos.md#add-commands-to-the-menu-bar)
 uses two actions that need a press. `setLoginItem(enabled=true)` registers
 the main app and `setLoginItem(enabled=false)` unregisters it. Both return
