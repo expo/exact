@@ -114,7 +114,7 @@ pub(crate) fn hidden(
     let version = if !membership.collection {
         None
     } else if !partitioned && !wide {
-        let narrow = version_inputs(plan, all, scope, Version::Membership, false)?.values;
+        let narrow = version_inputs(plan, all, scope, Version::Membership(&deps), false)?.values;
         deps.retain(|dep| !narrow.contains(dep));
         deps.extend(narrow.iter().cloned());
         let narrow = print(narrow);
@@ -133,13 +133,14 @@ pub(crate) fn hidden(
             plan,
             std::mem::take(&mut membership.codes),
             scope,
-            Version::Membership,
+            Version::Membership(&deps),
             false,
         )?
         .values;
         let mut groups = BTreeMap::<_, Vec<_>>::new();
         for (name, codes) in std::mem::take(&mut membership.arms) {
-            let mut inputs = version_inputs(plan, codes, scope, Version::Membership, false)?.values;
+            let mut inputs =
+                version_inputs(plan, codes, scope, Version::Membership(&deps), false)?.values;
             inputs.retain(|dep| common.binary_search(dep).is_err());
             if !inputs.is_empty() {
                 groups.entry(inputs).or_default().push(name);

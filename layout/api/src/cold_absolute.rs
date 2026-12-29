@@ -94,7 +94,13 @@ impl AbsoluteParent {
                 }
                 // An image keeps its natural size between two insets (CSS 2 §10.3.8, §10.6.5).
                 (Some(_), Some(_)) if style.size[axis].is_auto() && !is_image => {
-                    let [min, max] = space.border_limits(style, axis, edges[axis], calc).ok()?;
+                    // Without limits of its own the box needs no call to `border_limits`.
+                    let [min, max] =
+                        if style.min_size[axis].is_auto() && style.max_size[axis].is_auto() {
+                            [edges[axis], U::MAX]
+                        } else {
+                            space.border_limits(style, axis, edges[axis], calc).ok()?
+                        };
                     let size = room[axis].min(max).max(min);
                     space.fixed[axis] = Some((size, Definite(true)));
                 }
@@ -249,6 +255,9 @@ impl ColdContext<'_> {
             }
             let memos = &mut *self.leaf_memos;
             if child.shrinks {
+                // Its width follows its content alone, within these limits.
+                let [least, most] = space.border_limits(style, 0, edges[0], calc).ok()?;
+                let width = |content: U| (content + edges[0]).min(most).max(least);
                 let (height, given) = used(1, U::ZERO)?;
                 let (min, max) = if given {
                     let known = [None, Some(height - edges[1])];
@@ -257,12 +266,12 @@ impl ColdContext<'_> {
                 } else {
                     // A minimum within the room does not show (CSS 2 §10.3.7), nor does one within
                     // the box's own least width.
-                    let room = child.room[0].max(used(0, U::ZERO)?.0) - edges[0];
+                    let room = child.room[0].max(width(U::ZERO)) - edges[0];
                     measure_leaf_over(tree, node, source, space.env, room, memos)?
                 };
                 let sizes = MinMaxSizes {
-                    min_content: used(0, min)?.0,
-                    max_content: used(0, max)?.0,
+                    min_content: width(min),
+                    max_content: width(max),
                 };
                 child.widths = Some(sizes);
                 let fit = sizes.max_content.min(child.room[0]).max(sizes.min_content);
