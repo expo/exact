@@ -8,6 +8,7 @@ from fontTools.cu2qu.cu2qu import curve_to_quadratic
 
 drawings = {}
 encoding = {}
+components = {}
 
 def glyphname(c):
     if len(c) != 1:
@@ -20,6 +21,20 @@ def put(c, width, outline):
     if len(c) == 1:
         encoding[ord(c)] = name
     return outline
+
+def compose(c, width, *parts):
+    """Translated components are already in the final writing angle."""
+    put(c, width, po.Path())
+    components[glyphname(c)] = [(glyphname(b), round(x), round(y)) for b, x, y in parts]
+
+
+def composites(glyphs):
+    for name, parts in components.items():
+        pen = TTGlyphPen(glyphs)
+        for base, x, y in parts:
+            pen.addComponent(base, (1, 0, 0, 1, x, y))
+        glyphs[name] = pen.glyph()
+
 
 def ink(c):
     return drawings[glyphname(c)][1]

@@ -542,9 +542,11 @@ pub(crate) fn check_document_assets(
     assets: &crate::assets::Cache,
 ) -> Result<(), Box<Diagnostic>> {
     let mut keys: BTreeMap<_, _> = BTreeMap::new();
-    for (authored, fp) in assets {
+    for authored in assets.keys() {
         keys.insert(folded(authored), authored.as_str());
-        keys.insert(folded(&fp.published_path), fp.published_path.as_str());
+    }
+    for file in crate::assets::published(assets) {
+        keys.insert(folded(&file.path), file.path.as_str());
     }
     for (url, doc) in documents {
         // A capture can materialize a reserved name through pages, links or snapshots.
@@ -579,7 +581,8 @@ pub(crate) fn publish_recorded(
 ) -> Result<Outcome, Box<Diagnostic>> {
     let mut assets: BTreeMap<_, _> = assets
         .values_mut()
-        .map(|fp| (fp.published_path.clone(), fp))
+        .flat_map(|asset| &mut asset.files)
+        .map(|file| (file.path.clone(), file))
         .collect();
     let names: BTreeSet<_> = files.keys().chain(assets.keys()).cloned().collect();
     let mut keys = BTreeMap::new();
@@ -634,7 +637,7 @@ pub(crate) fn publish_recorded(
     for (name, bytes) in &files {
         let revision = assets.get(name).map_or_else(
             || format!("{:x}", Sha256::digest(bytes)),
-            |asset| asset.published_digest().to_owned(),
+            |asset| asset.digest.clone(),
         );
         if measure == Measure::ExactBrotli {
             distinct_blobs.entry(revision.clone()).or_insert(bytes);
@@ -686,7 +689,7 @@ pub(crate) fn publish_recorded(
                 (_, Some(size)) => Some(size),
                 (_, None) => Some(brotli_bytes(&std::fs::read(&path).map_err(write_refusal)?)?),
             };
-            (raw, brotli, asset.published_digest().to_owned())
+            (raw, brotli, asset.digest.clone())
         };
         if let Some(asset) = asset {
             asset
