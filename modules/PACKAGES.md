@@ -65,8 +65,8 @@ a host that cannot link these providers.
   can use [`@exact/passkeys`](#exactpasskeys).
 - Standalone iOS and macOS apps without collections can use
   [`@exact/dictionary`](#exactdictionary).
-- Standalone Android apps without collections can use
-  [`@exact/app-icon`](#exactapp-icon).
+- Standalone iOS and Android apps without collections can change their icon
+  with [`@exact/app-icon`](#exactapp-icon).
 - Standalone macOS and Android apps without collections can call
   `scheduleLocal` and `cancelLocal`. Those Android apps can also call
   `subscribePush` and `unsubscribePush`, and read `pushEvents`.
@@ -85,8 +85,9 @@ draws the [map](#exactmaps). Set `config["@exact/maps"].styleUrl` in
 `app.json` on both hosts. On the web, also install the `maplibre-gl` npm
 package.
 
-On **Windows**, the only standard package operation that Contract can call is
-`writeImage`, which [copies a picture](#copy-a-picture-by-its-address).
+On **Windows**, `writeImage` [copies a picture](#copy-a-picture-by-its-address).
+`appIcon()` reports that the app keeps its original icon. A call to
+`setAppIcon` fails because Windows keeps the icon fixed.
 
 For other device features, check the [built-ins](BUILTINS.md) or supply
 an [app-owned module](AUTHORING.md) for each target. The built-ins table
@@ -105,7 +106,7 @@ Check each package's entry for browser requirements.
 
 | Package | Declared purpose | On the web |
 |---|---|---|
-| [`@exact/app-icon`](#exactapp-icon) | Let a person choose the app's icon on standalone iOS or Android | Refused |
+| [`@exact/app-icon`](#exactapp-icon) | Let a person choose the app's icon on standalone iOS or Android | `appIcon()` reports `available = false`. `setAppIcon` fails. |
 | [`@exact/auth-session`](#exactauth-session) | Sign in through the system browser | `openAuthSession` |
 | [`@exact/background`](#exactbackground) | Recurring and one-shot background sync on iOS | Refused |
 | [`@exact/vision`](#exactvision) | Read barcodes and text in a picture | Refused |
@@ -141,7 +142,8 @@ Contract imports operations, result shapes, sets of names such as
 `BarcodeFormat`, the `Map` view from `@exact/maps`, the iOS, Android and web
 `Viewfinder` from `@exact/media`, the iOS, macOS, Android and web `barcode-scanner`
 view from `@exact/barcode-scanner`, the iOS `pencil-interaction` view from
-`@exact/pencil`, the web and Android `shader` surface from `@exact/shader`, the
+`@exact/pencil`, the `shader` surface from `@exact/shader` on the web and Android
+and for still pictures on iOS and macOS, the
 macOS `Browser` view from `@exact/webview`, the `audioLevel` and
 `playbackLevel` streams from `@exact/media`, the `networkChanges` stream from
 `@exact/device`, the `hingeChanges` stream from `@exact/sensors`, the `state`,
@@ -339,8 +341,11 @@ Each row includes the grants of the part of the package it belongs to.
 ### `@exact/app-icon`
 
 Let a person choose the app's icon on iOS or Android. Use a standalone app
-without collections. Build iOS alternate icons with Xcode. `exact check`
-refuses the package on every other host.
+without collections. Build iOS alternate icons with Xcode. On macOS,
+Linux, Windows and the web, `appIcon()` returns `available = false`, `icon = none`
+and an empty `icons` list. Hide the choices with `if now.available` as below.
+On these hosts `setAppIcon` fails because the icon is fixed. tvOS refuses
+the package.
 
 List the icons in `app.json`. Each needs a PNG:
 
@@ -378,7 +383,7 @@ component Settings:
 ```
 
 `AppIcon` is `{ available: bool, icon: string?, icons: [string] }`. `icon` is
-`none` for the app's own icon, and `icons` has the names from `app.json`.
+`none` for the app's own icon, and on iOS and Android `icons` has the names from `app.json`.
 Without `alternate_icons`, `available` is `false` unless iOS still has a retired
 icon selected. In that case the person can restore the original.
 
@@ -2873,7 +2878,7 @@ and on an ordinary tap.
 
 | Root attribute | Host | When the handler runs |
 |---|---|---|
-| [`notificationshow`](#hear-that-a-reminder-appeared) | Web and `exact test` | A local reminder appears while the page is visible |
+| [`notificationshow`](#hear-that-a-reminder-appeared) | Standalone iOS, macOS, web and `exact test` | A local reminder appears while the page is visible |
 | [`notificationclick`](#hear-a-reminder-tap) | Standalone iOS and macOS | The person activates a local reminder without a destination |
 
 #### Hear a reminder tap
@@ -2892,7 +2897,7 @@ Linux, use `tapUrl` to open a page instead.
 
 #### Hear that a reminder appeared
 
-On the web, an app can update itself when one of its reminders appears while
+On iOS, macOS and the web, an app can update itself when a reminder appears while
 the person has the page in view. Import `notificationshow` and
 [`NotificationEvent`](#notificationevent), and name an action of the root component on its outermost
 node:
@@ -2914,7 +2919,13 @@ component App:
 `e.id`, `e.title` and `e.body` are what the app gave to `scheduleLocal`. The
 body is empty if the app gave none. The other three strings are `e.action`
 and `e.reply`, both empty on show, and `e.data`, the reminder’s data as JSON
-or `"{}"` if it has none. The action runs when the browser
+or `"{}"` if it has none. On iOS and macOS, build a standalone app. The
+action runs when the notification center chooses to present the reminder
+in front. The system can still silence a banner. We verified a live banner on
+the iOS simulator. On macOS we tested the adapter with a substitute notification
+center because the test app lacked permission to show a banner.
+
+On the web the action runs when the browser
 [shows the notification](https://developer.mozilla.org/en-US/docs/Web/API/Notification/show_event)
 and the page is visible. It does not run for a reminder that appears while the
 page is hidden, for one that another page or an earlier load of this page
@@ -2923,8 +2934,8 @@ press anything, so the action cannot do what a browser
 [allows only after a press](https://developer.mozilla.org/en-US/docs/Web/Security/User_activation),
 such as asking for permission.
 
-`exact check` refuses `notificationshow` for iOS, macOS, Android, Linux and
-Windows. To open a page when the person taps the reminder on the first four, pass
+`exact check` refuses `notificationshow` for Android, Linux and Windows.
+On Android and Linux, to open a page when the person taps the reminder, pass
 `tapUrl` to `scheduleLocal`.
 
 `exact test` without a target also accepts `at`, and shows the reminder when
@@ -3878,8 +3889,9 @@ split. Before the first `fold`, the test has no hinge.
 
 ### `@exact/shader`
 
-Web and Android. `shader` draws one WGSL fragment shader in a `canvas`. Other targets
-refuse the package by name. It needs no grant. The
+`shader` draws one WGSL fragment shader in a `canvas` on the web and Android.
+Standalone iOS and macOS builds also draw shaders without a `time` uniform.
+Other targets refuse the package by name. It needs no grant. The
 [shader recipe](../contract/reference/docs/recipes/gpu-shader.md) has a complete
 app, the uniforms and what each argument accepts.
 

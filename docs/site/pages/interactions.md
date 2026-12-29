@@ -935,6 +935,8 @@ This app passes `exact check` on the web, iOS, macOS and Android. Linux refuses 
 
 The rows share one panel, which sits outside the loop. The button's `press` action runs as the panel opens, so it can choose what the panel shows. iOS needs this shape: it refuses a panel inside a `for` or an `if`, one with a computed `id`, and `popover="hint"`.
 
+A [hint that `interestfor` names](../../@main/web/INTERACTIONS.md#show-a-tooltip) is an exception. On iOS it can be inside a `for` or an `if`, unless a button or an action also opens it there. It still needs a literal `id`. iOS does not show it on hover. With `aria-describedby`, VoiceOver reads its text as the control's hint.
+
 | `popover` | A press outside | Use it for |
 | --- | --- | --- |
 | `auto` | Closes it | Details, pickers and menus |
@@ -1040,7 +1042,8 @@ component Chapters:
           text "The end" id="end"
 ```
 
-- Every host except Windows sends `scroll`. The web, iOS, macOS and Android send `scrollend` when scrolling stops. On Linux, `scrollend` runs after each scroll step rather than at the end (and does not run in an app with a native module view). Windows refuses both. To load more rows there, use `reachend` on a [virtualized list](#long-and-grouped-lists).
+- Every host except Windows sends `scroll`. Windows refuses both `scroll` and `scrollend`. To load more rows there, use `reachend` on a [virtualized list](#long-and-grouped-lists).
+- On Linux, `scrollend` does not wait until scrolling stops. With a `scroll` action on the same element, it runs on each offset change. Without one it can miss the movement, so bind both. An app that shows a [module's view](../../@main/modules/AUTHORING.md#build-a-widget) gets no `scrollend` there.
 - `scroll` runs each time the position changes, whatever moved it: a finger, `scrollIntoView`, content that became too short, or rows that changed height above the visible ones in a virtualized list. A page that comes back at the position it had sends nothing. To react to a person alone, see [Follow until a person scrolls](#follow-until-a-person-scrolls).
 - Use `scrollIntoView("end")` for the last element in this example. For a virtualized row, use `scrollIntoView("list-id", key)`. Windows refuses the keyed form. The Android presenter handles both.
 - When two screens that stay mounted use the same `id`, `scrollIntoView` takes the one on the open screen.
@@ -1195,7 +1198,11 @@ On macOS, a trackpad gesture, a mouse wheel or a scroll bar drag sends `scrolldr
 
 On macOS, `scrolldragend` runs once on release or when a wheel without phases comes to rest. Both velocity fields are zero. During momentum, `e.settling` is true and `e.targetLeft` and `e.targetTop` give the position at release because the destination is unknown. For a snap without momentum, the target is the stop. Only a glide there sets `e.settling` to true. A list that jumps straight to the stop is already at rest.
 
-The web, Linux and Windows send neither drag event. On the web a wheel event alone cannot tell whether a view moved or when the reader released the wheel.
+The web, Linux and Windows send neither drag event.
+
+- `exact check web` warns at each drag handler. The web build leaves both handlers out of the page, so you can share the view with native apps.
+- `exact check linux` refuses both attributes. Use `scroll` to follow movement.
+- `exact check windows` refuses both attributes, and also `scroll` and `scrollend`. To load more rows, use `reachend` on a virtualized `list`.
 
 ### Follow until a person scrolls
 

@@ -5,7 +5,7 @@ pub mod calls;
 mod frameworks;
 pub(super) use frameworks::link_with_runtime;
 pub use frameworks::sign_frameworks;
-mod library;
+pub(super) mod library;
 pub mod local;
 pub mod reuse;
 mod routes;

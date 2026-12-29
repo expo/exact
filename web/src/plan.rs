@@ -433,7 +433,9 @@ pub(crate) struct Facts {
     pub(crate) derive_checks: OnceCell<Vec<crate::derive::BodyChecks>>,
     pub(crate) validation_writes: OnceCell<BTreeSet<u32>>,
     /// Whether any reachable code does arithmetic (`resource::guarded`).
-    pub(crate) guarded: OnceCell<bool>,
+    pub(crate) guarded: Rc<OnceCell<bool>>,
+    /// The same for the whole plan, whatever this page selects. The probes of image sources share it.
+    pub(crate) artwork_guarded: Rc<OnceCell<bool>>,
     pub(crate) finite_writes: NumberChecks,
     pub(crate) effects: Rc<RefCell<HashMap<exact_plan::Code, crate::derive::Effects>>>,
     pub(crate) app_id: Option<String>,
@@ -748,6 +750,9 @@ impl<'p> Plan<'p> {
         // These read the plan alone, never what a route selects from it or publishes without.
         out.facts.effects.clone_from(&source.facts.effects);
         out.facts.indexed.clone_from(&source.facts.indexed);
+        out.facts
+            .artwork_guarded
+            .clone_from(&source.facts.artwork_guarded);
         out.facts.url_input.clone_from(&source.facts.url_input);
         out.facts
             .viewport_reads

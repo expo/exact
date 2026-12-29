@@ -281,6 +281,26 @@ pub fn describe(
     )
 }
 
+/// As [`describe`], with the compiled functions of the app's `app.ts`.
+#[cfg(feature = "script")]
+pub fn describe_script(
+    root: &Path,
+    envelope: Vec<u8>,
+    auth: AuthConfig,
+    module: Option<Vec<u8>>,
+) -> Result<(App, Plan), Refusals> {
+    prepare(
+        root,
+        envelope,
+        auth,
+        false,
+        module,
+        #[cfg(feature = "providers")]
+        None,
+        "",
+    )
+}
+
 pub fn prepare(
     root: &Path,
     envelope: Vec<u8>,

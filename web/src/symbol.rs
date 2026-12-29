@@ -82,6 +82,11 @@ impl Sources {
         let mut probe = plan.unselected();
         probe.facts.templates = Default::default();
         probe.facts.data_symbols = false;
+        #[cfg(test)]
+        {
+            probe.facts.publication_work = plan.facts.publication_work.clone();
+        }
+        probe.facts.guarded.clone_from(&plan.facts.artwork_guarded);
         let mut scope = Scope::at_arm(&probe, arm);
         scope.finite_items = !self.live;
         scope.string_choices = !self.live;

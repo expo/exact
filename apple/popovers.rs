@@ -987,6 +987,7 @@ fn menu_nodes(
             has_popover: has(n, Popover),
             press: handles(&node, EventKind::Press),
             opens: has(n, Popovertarget) || has(n, Commandfor),
+            context_menu: has(n, ContextPopover),
             ..Default::default()
         })
     };
