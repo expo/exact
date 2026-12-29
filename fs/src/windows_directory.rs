@@ -46,6 +46,9 @@ fn name(value: &str) -> io::Result<Vec<u16>> {
 pub fn validate_name(value: &str) -> io::Result<()> {
     name(value).map(|_| ())
 }
+pub(crate) fn valid_token(token: &str) -> bool {
+    token.len() == 48 && token.bytes().all(|b| b.is_ascii_hexdigit())
+}
 fn validate(file: &File, walk: Walk) -> io::Result<()> {
     let attributes = file.metadata()?.file_attributes();
     if attributes & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
@@ -64,6 +67,7 @@ fn validate(file: &File, walk: Walk) -> io::Result<()> {
 #[derive(Clone, Copy, Debug)]
 enum Walk {
     App,
+    Cleanup,
     Selected,
     Stream,
     Known,
@@ -214,6 +218,12 @@ fn open_encoded(
     // FILE_DIRECTORY_FILE rejects FILE_OPEN_NO_RECALL. Check each
     // directory's attributes before traversing or enumerating it.
     let (share, options) = match walk {
+        // The staging handle holds write and delete access from creation through rename.
+        // Sharing only reads makes the open fail while that handle is live.
+        Walk::Cleanup => (
+            FILE_SHARE_READ,
+            FILE_SYNCHRONOUS_IO_NONALERT | FILE_NON_DIRECTORY_FILE,
+        ),
         Walk::Stream => (
             FILE_SHARE_READ | FILE_SHARE_DELETE,
             FILE_OPEN_NO_RECALL | FILE_NON_DIRECTORY_FILE,
@@ -251,7 +261,7 @@ fn open_encoded(
     // SAFETY: a successful NtCreateFile transfers ownership of a new handle.
     let file = unsafe { File::from_raw_handle(handle) };
     match walk {
-        Walk::App | Walk::Selected | Walk::Stream => {
+        Walk::App | Walk::Cleanup | Walk::Selected | Walk::Stream => {
             validate(&file, walk)?;
             Ok(file)
         }
@@ -628,6 +638,18 @@ impl Directory {
     pub fn unlink(&self, leaf: &str) -> io::Result<()> {
         delete(&open(self, leaf, DELETE, FILE_OPEN, false)?)
     }
+    pub(crate) fn remove_if_idle(&self, leaf: &str) -> io::Result<()> {
+        let file = open_encoded(
+            &self.0,
+            name(leaf)?,
+            DELETE,
+            FILE_OPEN,
+            false,
+            self.1,
+            Walk::Cleanup,
+        )?;
+        delete(&file)
+    }
     pub fn rename(&self, file: &File, leaf: &str) -> io::Result<()> {
         self.rename_using(file, leaf, true)
     }
@@ -677,7 +699,7 @@ impl Directory {
             Err(e) => Err(e),
         };
         target()?;
-        if token.len() != 48 || !token.bytes().all(|b| b.is_ascii_hexdigit()) {
+        if !valid_token(token) {
             return Err(refuse("invalid temporary-file token"));
         }
         let temp = format!(".tmp-{}-{token}", std::process::id());

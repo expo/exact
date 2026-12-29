@@ -439,6 +439,16 @@ impl AppDirectories {
             Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(error(e)),
             _ => {}
         }
+        // A failed cleanup can wait for the next download in this folder.
+        let _ = parent.visit_names(|name| {
+            let digits = name
+                .strip_prefix(".exact-")
+                .and_then(|s| s.strip_suffix(".partial"));
+            if digits.is_some_and(windows_directory::valid_token) {
+                let _ = parent.remove_if_idle(&name);
+            }
+            Ok(())
+        });
         let temp = format!(".exact-{}.partial", token().map_err(error)?);
         let file = parent
             .file(&temp, OPEN_WRONLY | OPEN_CREAT | OPEN_EXCL)
