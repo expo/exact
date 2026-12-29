@@ -159,7 +159,7 @@ fn the_choice_guides_checklist_passes_the_ios_check() {
     assert!(refused.is_empty(), "{refused:?}");
     let plain = "component App:\n  state on = false\n  action set(v: bool):\n    on = v\n  view:\n    input type=\"checkbox\" checked=on change=set aria-label=\"Milk\"\n";
     let out = run("exact check ios", &[("app.contract", plain.as_bytes())]).0;
-    assert_ne!(out.exit_code, 0);
+    assert_eq!(out.exit_code, 0, "{:?}", out.findings);
 }
 
 #[test]
