@@ -869,8 +869,7 @@ fn compact_tabs_expose_history_while_library_is_hidden() {
 fn rename_inline_title() {
     use exact_engine_api::{Event, ShownInputs, Verdict};
     use exact_scene::{Chrome, ChromeItem, NativeEvent, Target};
-    let plan = contract::compile(
-        r#"routes nav:
+    let source = r#"routes nav:
   home "/"
 component App:
   state name = "Alpine"
@@ -882,9 +881,16 @@ component App:
         column navigationKey=`${e.id}` testId="route":
           header:
             input type="text" toolbarPlacement="title" value=name change=rename("A: ") aria-label="Deck name" testId="name"
-"#,
-    )
-    .unwrap();
+"#;
+    let flags = ["readonly", "disabled"].map(|attr| {
+        let locked = source.replace("value=name", &format!("{attr}=true value=name"));
+        let plan = contract::compile(&locked).unwrap();
+        let (mut h, _) = host(&plan);
+        let node = h.node("name");
+        h.scene.row::<ChromeItem>(node).unwrap().0.flags
+    });
+    assert_eq!(flags, [(1 << 25) | 2; 2]);
+    let plan = contract::compile(source).unwrap();
     let (mut h, _) = host(&plan);
     let node = h.node("name");
     let route = h.node("route");

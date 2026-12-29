@@ -815,11 +815,26 @@ extension ChromeBarItemsMain {
   static func checkRename(_ session: SessionView, _ snap: Snapshot, _ item: UINavigationItem) {
     let kids = snap.kids[21]
     snap.kids[21] = (kids ?? []) + [67]
-    snap.kinds[67] = .field
     snap.subtitles[67] = "Detail"
-    snap.chromeItems[67] = ExactSceneChromeItem(
-      node: 67, route: 20, header: 21, ordinal: 0, flags: 1 << 18)
-    session.applyNavigationChrome(changed: true, coverage: [])
+    func project(_ flags: UInt32) {
+      snap.chromeItems[67] = ExactSceneChromeItem(
+        node: 67, route: 20, header: 21, ordinal: 0, flags: flags)
+      session.applyNavigationChrome(changed: true, coverage: [])
+    }
+    let title: UInt32 = 1 << 25
+    snap.kinds[67] = .button
+    project(1 << 18)
+    check(item.renameDelegate == nil, "horizontal button offered Rename")
+    project(title)
+    check(item.renameDelegate == nil, "non-field offered Rename")
+    snap.kinds[67] = .field
+    project(title | 2)
+    check(item.renameDelegate == nil, "disabled field offered Rename")
+    session.arrangementOwner = session.controllers[2]
+    project(title)
+    check(item.renameDelegate == nil, "arranged pane offered Rename")
+    session.arrangementOwner = nil
+    project(title)
     guard let editor = item.renameDelegate, item.titleMenuProvider != nil else {
       return check(false, "missing Rename menu")
     }
@@ -851,13 +866,14 @@ extension ChromeBarItemsMain {
     begin()
     snap.generations[67] = 8
     finish("Retired")
+    snap.generations[67] = nil
+    begin()
     snap.kids[21] = kids
     snap.chromeItems[67] = nil
     snap.kinds[67] = nil
-    snap.generations[67] = nil
     snap.subtitles[67] = nil
     session.applyNavigationChrome(changed: true, coverage: [])
-    editor.navigationItem(item, didEndRenamingWith: "Removed")
+    finish("Removed")
     check(
       item.renameDelegate == nil && item.titleMenuProvider == nil && session.renamed.count == 1,
       "a retired title kept Rename")

@@ -188,6 +188,13 @@ impl Check<'_> {
         }
         if self.routed && tag == "header" && bar(node, attrs, children, route, self.styles).is_ok()
         {
+            if header_bar::title_conflict(node, self.styles) {
+                self.out.push(LowerError {
+                    id: "lower-route-bar",
+                    message: r#"The input with toolbarPlacement="title" and the row with role="tablist" both need the navigation title. Move the tab list below the header."#.into(),
+                    span: node.span(),
+                });
+            }
             return Items::Header;
         }
         if self.routed

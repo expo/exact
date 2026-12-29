@@ -247,7 +247,9 @@ impl Navigation {
                 scrolls,
                 leading_title,
                 implicit_background,
-                disabled,
+                disabled: disabled
+                    || TITLE_EDITOR && facts & fact::TITLE_FIELD != 0
+                        && props_read.flag(PropId::Editable as u16) == Some(false),
                 readout_kind: matches!(node_type, NodeType::Text | NodeType::Image)
                     || (node_type == NodeType::Control && site.control(plan) == Some("progress")),
                 symbol,

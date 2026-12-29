@@ -1,5 +1,18 @@
 import UIKit
 
+private let titleFieldFlag: UInt32 = 1 << 25
+
+@MainActor
+private func editableTitle(_ scene: Snapshot, _ id: UInt32, _ route: UInt32, _ header: UInt32)
+  -> Bool
+{
+  guard let row: ExactSceneChromeItem = scene.row(id, .chromeitem),
+    row.route == route, row.header == header,
+    row.flags & (titleFieldFlag | 2) == titleFieldFlag
+  else { return false }
+  return scene.node(id)?.kind == SceneKind.field.rawValue
+}
+
 @MainActor
 private final class TitleEditor: UINavigationItemRenameDelegate {
   weak var host: SessionView?
@@ -21,10 +34,8 @@ private final class TitleEditor: UINavigationItemRenameDelegate {
     guard let page, page.navigationController?.topViewController === page,
       page.navigationItem === item, item.renameDelegate === self,
       let scene = host?.snapshot, scene.acceptsTarget(id, generation: generation),
-      let row: ExactSceneChromeItem = scene.row(id, .chromeitem),
-      row.route == route, row.flags & ((1 << 18) | 2) == 1 << 18,
       let chrome: ExactSceneChrome = scene.row(route, .chrome),
-      chrome.bar != 2, chrome.header == row.header
+      chrome.bar != 2, editableTitle(scene, id, route, chrome.header)
     else { return false }
     return true
   }
@@ -47,10 +58,10 @@ private final class TitleEditor: UINavigationItemRenameDelegate {
   }
 
   func navigationItem(_ item: UINavigationItem, didEndRenamingWith title: String) {
+    // UIKit can finish after the field disappears, without calling shouldEndRenaming.
+    item.title = page?.title
     guard item.renameDelegate === self, let (target, saved) = edit else { return }
     edit = nil
-    // UIKit has changed the title already. A push can skip shouldEndRenaming.
-    item.title = page?.title
     guard let host, navigationItemShouldBeginRenaming(item),
       navigationItem(item, shouldEndRenamingWith: title),
       host.snapshot?.text(id) == saved, title != saved
@@ -66,12 +77,12 @@ func projectTitleEditor(
 ) {
   let item = page.navigationItem
   let old = item.renameDelegate as? TitleEditor
-  let field = header.flatMap { root in
-    scene.children(root).first { id in
-      guard let row: ExactSceneChromeItem = scene.row(id, .chromeitem) else { return false }
-      return row.route == route && row.header == root && row.flags & ((1 << 18) | 2) == 1 << 18
+  let field = header.flatMap { root -> ExactSceneNode? in
+    guard !arrangementOwnsBar(host, page) else { return nil }
+    return scene.children(root).first { editableTitle(scene, $0, route, root) }.flatMap {
+      scene.node($0)
     }
-  }.flatMap { scene.node($0) }
+  }
   if let old {
     if old.route == route, old.id == field?.node, old.generation == field?.generation { return }
     item.renameDelegate = nil

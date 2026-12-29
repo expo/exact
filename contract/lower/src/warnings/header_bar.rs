@@ -324,6 +324,12 @@ impl Bar<'_> {
     }
 }
 
+pub(super) fn title_conflict(header: &Node, styles: &[StyleDecl]) -> bool {
+    let mut bar = Bar::default();
+    walk(header, &mut bar, styles);
+    bar.tablist && matches!(bar.title, Some(Node::Element { tag, .. }) if tag == "input")
+}
+
 /// Whether `header`, which has no heading, is a bar with no title.
 pub(super) fn untitled(header: &Node, styles: &[StyleDecl]) -> bool {
     let mut bar = Bar::default();

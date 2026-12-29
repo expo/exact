@@ -30,15 +30,16 @@ pub(crate) fn check_title_editor(
         && parent == Some("header")
         && matches!(value("type"), Some(Expr::Str(t, _)) if t == "text")
         && matches!(placement.value, Expr::Str(..))
-        && ["value", "change", "aria-label"]
-            .iter()
-            .all(|key| value(key).is_some())
+        && value("value").is_some()
+        && value("change").is_some()
+        && value("aria-label")
+            .is_some_and(|label| !matches!(label, Expr::Str(s, _) if s.trim().is_empty()))
     {
         return Ok(());
     }
     err(
         "lower-attr-tag",
-        r#"Use toolbarPlacement="title" on an input type="text" with value, change and aria-label directly in a route header, or remove toolbarPlacement and put the input in the page."#,
+        r#"Use toolbarPlacement="title" on an input type="text" with value, change and a nonblank aria-label directly in a route header, or remove toolbarPlacement and put the input in the page."#,
         placement.span,
     )
 }

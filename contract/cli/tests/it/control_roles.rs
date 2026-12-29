@@ -1031,7 +1031,15 @@ fn rename_inline_title_is_an_ios_header_field() {
             "{host}: {errors:?}"
         );
     }
+    let tabs = source.replace(
+        "              input",
+        "              row role=\"tablist\":\n                button \"All\" role=\"tab\"\n              input",
+    );
     for invalid in [
+        tabs,
+        source.replace("Deck name", "  "),
+        source.replace("Deck name", ""),
+        source.replace(r#"aria-label="Deck name""#, ""),
         source.replace("change=rename(e.params.id)", ""),
         source.replace(
             "input type=\"text\"",
@@ -1039,12 +1047,14 @@ fn rename_inline_title_is_an_ios_header_field() {
         ),
         source.replace("header:", "column:"),
     ] {
+        let tablist = invalid.contains(r#"role="tablist""#);
         std::fs::write(&path, invalid).unwrap();
         let errors = check("ios").err().expect("invalid title field");
         assert!(
             errors
                 .iter()
-                .any(|e| e.message.contains(r#"toolbarPlacement="title""#)),
+                .any(|e| e.message.contains(r#"toolbarPlacement="title""#)
+                    && (!tablist || e.message.contains(r#"role="tablist""#))),
             "{errors:?}"
         );
     }
