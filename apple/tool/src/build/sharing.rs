@@ -13,13 +13,21 @@ pub fn share_html_required(plan: &Plan) -> bool {
 }
 
 pub fn share_files_required(plan: &Plan, host: &str) -> bool {
-    uses_share(plan)
-        && plan.actions.iter().any(|row| {
-            let ops: Vec<_> = exact_plan::bytecode::instructions_of(plan.code_at(row.body))
-                .flatten()
-                .collect();
-            exact_plan_analysis::arguments::shares_files(plan, &ops, host)
-        })
+    uses_share(plan) && plan.account_call().is_none() && shares_files(plan, host, true)
+}
+
+pub(super) fn shares_files(plan: &Plan, host: &str, can_share_files: bool) -> bool {
+    plan.actions.iter().any(|row| {
+        let ops: Vec<_> = exact_plan::bytecode::instructions_of(plan.code_at(row.body))
+            .flatten()
+            .collect();
+        exact_plan_analysis::arguments::shares_files_with_capability(
+            plan,
+            &ops,
+            host,
+            can_share_files,
+        )
+    })
 }
 
 pub(super) const SCROLL_DRAG_END_REFUSAL: &str =
@@ -182,7 +190,7 @@ pub(super) fn select(
         show_file,
         copy_image: captured || exact_core_plan::copy_image_required(plan),
         share_results: captured || exact_core_plan::share_results_required(plan),
-        share_files: captured || share_files_required(plan, "ios"),
+        share_files: !limited && (reloadable || share_files_required(plan, "ios")),
         share_html: captured || share_html_required(plan),
         share_preview: captured || exact_core_plan::share_preview_required(plan),
         reveal_results: captured || reveal_results,

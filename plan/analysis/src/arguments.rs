@@ -106,10 +106,21 @@ pub fn forward<T: Clone + Default>(
 
 /// Only an explicit fourth argument to a reachable share needs file support.
 pub fn shares_files(plan: &Plan, ops: &[Instruction], host: &str) -> bool {
+    let files = matches!(host, "web" | "ios" | "macos");
+    shares_files_with_capability(plan, ops, host, files)
+}
+
+/// An update without read grants can still include a share guarded by `canShareFiles`.
+pub fn shares_files_with_capability(
+    plan: &Plan,
+    ops: &[Instruction],
+    host: &str,
+    files: bool,
+) -> bool {
     let apple = matches!(host, "ios" | "macos");
     share_argument(plan, ops.iter().copied().map(Some), 3, apple, |op| {
         let at = ops.partition_point(|other| other.pc < op.pc);
-        !crate::page::skips_with_file_sharing(plan, ops, at, host, apple || host == "web")
+        !crate::page::skips_with_file_sharing(plan, ops, at, host, files)
     })
 }
 

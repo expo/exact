@@ -141,17 +141,30 @@ fn check_read_update(mac: bool, share: bool) {
 }
 
 #[test]
-fn an_ios_file_share_needs_the_reader_even_when_quick_look_installed_the_grants() {
-    let plan = contract::compile(
-        r#"component App:
+fn an_ios_file_share_update_needs_the_reader_and_grants_for_unguarded_paths() {
+    let source = r#"type Page = { canShareFiles: bool }
+component App:
+  resource page = exactPage() as shape Page
   action send:
     share(files=["app:/data/words.csv"])
   view:
     button "Send" press=send
-"#,
-    )
-    .unwrap();
-    let mut update = signed::Fixture::new().manifest(&[("hello.plan", &plan.encode())]);
+"#;
+    let plan = contract::compile(source).unwrap();
+    let guarded = source.replace("    share(", "    if page.canShareFiles:\n      share(");
+    let prior = contract::compile(&guarded).unwrap();
+    let fixture = signed::Fixture::new();
+    let mut installed = fixture.manifest(&[("hello.plan", &prior.encode())]);
+    installed.linked_capabilities = ios_needs(&prior);
+    check_ios_update(None, &prior, &installed).unwrap();
+
+    let mut update = fixture.manifest(&[("hello.plan", &plan.encode())]);
+    update.linked_capabilities = installed.linked_capabilities;
+    let error = check_ios_update(Some(&prior), &plan, &update).unwrap_err();
+    assert!(error.contains("ExactShareReads.json"), "{error}");
+
+    // Quick Look alone can install grants without the share reader.
+    update.linked_capabilities.clear();
     update.linked_capabilities.insert(format!(
         "host.ios.v1.file:ExactShareReads.json#{}",
         digest(r#"["app:/data"]"#)

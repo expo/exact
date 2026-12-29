@@ -435,6 +435,28 @@ component App:
         }
     }
     assert_eq!(check(&direct, read, "android").unwrap_err().len(), 2);
+    let preview = r#"type Page = { canShareFiles: bool, platform: string }
+component App:
+  resource page = exactPage() as shape Page
+  action open:
+    showFile("app:/data/a.pdf")
+    if page.canShareFiles:
+      showFile("app:/cache/b.pdf")
+  view:
+    button "Open" press=open
+"#;
+    check(preview, read, "ios").unwrap();
+    let sharing = preview.replace(
+        r#"showFile("app:/data/a.pdf")"#,
+        r#"share(files=["app:/data/words.csv"])"#,
+    );
+    let web = sharing.replace(
+        "    share(",
+        "    if page.platform == \"web\":\n      share(",
+    );
+    check(&web, read, "ios").unwrap();
+    let errors = check(&sharing, read, "ios").unwrap_err();
+    assert_eq!(errors[0].id, "command.showFile");
     std::fs::remove_dir_all(dir).unwrap();
 }
 

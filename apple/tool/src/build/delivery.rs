@@ -484,8 +484,13 @@ pub fn check_ios_update(
                 .is_some_and(|file| file.starts_with(prefix))
         })
     };
-    if needs.contains(SHARE_FILES) && !listed.contains(SHARE_FILES) {
-        return Err(format!("The update uses `share(files=...)` without listing file sharing. Ship a binary with file sharing. {COPY}"));
+    if needs.contains(SHARE_FILES) {
+        if !listed.contains(SHARE_FILES) {
+            return Err(format!("The update uses `share(files=...)` without listing file sharing. Ship a binary with file sharing. {COPY}"));
+        }
+        if !has_table(SHARE_READS) && sharing::shares_files(plan, "ios", false) {
+            return Err(format!("The update uses `share(files=...)` but lists no digest for ExactShareReads.json. Grant read access in the binary or guard the share with `canShareFiles`. {COPY}"));
+        }
     }
     if needs.contains(SHOW_FILE) {
         if !listed.contains(SHOW_FILE) {
