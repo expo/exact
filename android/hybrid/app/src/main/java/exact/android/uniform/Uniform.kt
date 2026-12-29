@@ -624,10 +624,16 @@ internal class UniformPage {
         givePictures(host)
     }
 
+    private fun forget(host: ExactCanvasView, url: String) {
+        UniformNative.forget(view, url)
+        // The store may have dropped the pixels, which the renderer had. Now nothing has them.
+        host.images.takeBack(url)
+    }
+
     /** Gives the bitmaps that the store has for the scene and that the view does not have yet. */
     private fun givePictures(host: ExactCanvasView) {
         val scene = host.scene
-        given.keys.removeAll { url -> (url !in scene.imageNodesByUrl).also { if (it) UniformNative.forget(view, url) } }
+        given.keys.removeAll { url -> (url !in scene.imageNodesByUrl).also { if (it) forget(host, url) } }
         for ((url, nodes) in scene.imageNodesByUrl) {
             val picture = nodes.mapNotNull { id -> scene.nodeById(id)?.let { host.imageBitmap(it, draws = false) } }
                 .maxByOrNull { it.width } ?: continue
