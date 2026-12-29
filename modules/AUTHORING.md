@@ -5910,10 +5910,12 @@ The arrow follows the drag. To cancel, drag a short way, pause and lift.
 Both histories stay intact. A drag from inside the page stays in the page. When
 `canGoBack` becomes false, the button and swipe return to the route.
 
-This works in a standalone iOS app with a native bar. A Contract guard
-takes precedence. Two visible widgets offering history on one route
-leave Back to the route. This hook does not add WebKit’s page preview
-or forward gesture, and does not apply to an `iframe` or to other hosts.
+This works in a standalone iOS app with a native bar. A route or inspector
+guard takes precedence. Only visible, interactive widgets with nonempty
+bounds count. If two such widgets offer history, Back belongs to the route
+even if only one has a previous page. For a custom view, change the observed
+flag on the main actor. This hook does not add WebKit’s page preview or
+forward gesture, and does not apply to an `iframe` or to other hosts.
 See the [working widget and stack](../apple/tool/tests/native_views/hosted/).
 
 Choose which HTTPS origins to allow. Check the initial URL, links and

@@ -33,7 +33,32 @@ final class Observe: XCTestCase {
       expect(b, "link")
     }
 
+    func change(_ mode: String) {
+      app.buttons[mode].tap()
+      XCTAssertTrue(app.buttons["Restore"].isEnabled, mode)
+    }
+
     visitB()
+    change("Disable")
+    back.tap()
+    expect(open, "disabled widget yields Back")
+
+    visitB()
+    change("Shrink")
+    swipe()
+    expect(open, "empty widget yields Back")
+
+    visitB()
+    change("Pair")
+    expect(app.staticTexts["Second page"], "second widget")
+    back.tap()
+    expect(open, "two widgets yield Back")
+
+    visitB()
+    change("Pair")
+    expect(app.staticTexts["Second page"], "competing widget")
+    app.buttons["Restore"].tap()
+    expect(b, "one widget again")
     swipe(to: 0.13)
     expect(b, "cancel")
     swipe(from: 0.25)
@@ -57,6 +82,9 @@ final class Observe: XCTestCase {
     back.tap()
     expect(b, "release guard")
     XCTAssertTrue(hold.isHittable)
+    change("Shrink")
+    app.buttons["Restore"].tap()
+    expect(b, "restored bounds")
     back.tap()
     expect(a, "page tap")
     back.tap()

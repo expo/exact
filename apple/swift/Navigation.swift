@@ -847,20 +847,24 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
         nav.viewControllers.first !== controller
         && (entry.backGuarded
           || (nav.topViewController === controller && inspectorGuardsDetail(self, nav)))
-      if projectWidgetBack(self, entry, controller, nav, guarded) { return }
-      guard (item.routeBackAction != nil) != guarded else { return }
+      if !guarded, let action = widgetBackAction(self, entry, controller, nav) {
+        guard item.routeBackAction?.identifier != action.identifier else { return }
+        item.routeBackAction = action
+      } else {
+        guard (item.routeBackAction != nil) != guarded || widgetOwnsBack(item) else { return }
+        // backAction preserves UIKit's button appearance and replaces its tap action.
+        // https://developer.apple.com/documentation/uikit/uinavigationitem/backaction
+        item.routeBackAction =
+          guarded
+          ? UIAction { [weak self, weak controller] _ in
+            guard let controller,
+              let nav = controller.navigationController as? GuardedNavigationController,
+              nav.topViewController === controller
+            else { return }
+            self?.postBack(nav.outlet)
+          } : nil
+      }
       worked("back-guard-update", entry.node)
-      // backAction preserves UIKit's button appearance and replaces its tap action.
-      // https://developer.apple.com/documentation/uikit/uinavigationitem/backaction
-      item.routeBackAction =
-        guarded
-        ? UIAction { [weak self, weak controller] _ in
-          guard let controller,
-            let nav = controller.navigationController as? GuardedNavigationController,
-            nav.topViewController === controller
-          else { return }
-          self?.postBack(nav.outlet)
-        } : nil
       if nav.topViewController === controller { nav.updatePopGuard() }
     }
   #endif
@@ -1399,6 +1403,8 @@ private func setRouteMotion(_: some UIView, _: ExactSceneEntry, _: UIViewControl
 private func configureFullscreenMotion(_: some UIView, _: UINavigationController) {}
 private func installRouteSwipe(_: some UIView, _: UINavigationController) {}
 
-@MainActor private func projectWidgetBack(
-  _: some UIView, _: ExactSceneEntry, _: UIViewController, _: UINavigationController, _: Bool
-) -> Bool { false }
+@MainActor private func widgetBackAction(
+  _: some UIView, _: ExactSceneEntry, _: UIViewController, _: UINavigationController
+) -> UIAction? { nil }
+
+@MainActor private func widgetOwnsBack(_: some NSObject) -> Bool { false }

@@ -2,6 +2,10 @@
   import UIKit
 
   @MainActor func configureWidgetBack(_ box: SceneNativeViewContainer) {
+    guard box.session?.backGuardsActive == true else {
+      retireWidgetBack(box)
+      return
+    }
     if let edge = box.widgetBack {
       if edge.mount == box.nonce { return }
       edge.detach()
@@ -15,46 +19,48 @@
   @MainActor func refreshWidgetBack(_ box: SceneNativeViewContainer) { box.widgetBack?.refresh() }
   @MainActor func retireWidgetBack(_ box: SceneNativeViewContainer) { box.widgetBack?.detach() }
 
+  // A mount can gain or lose input or space without a change to its history or parent.
+  @MainActor func refreshWidgetBackOwners(
+    _ host: SessionView, _ changed: @autoclosure () -> Set<UInt32>
+  ) {
+    guard host.backGuardsActive else { return }
+    for id in changed() {
+      (host.views[id] as? SceneNativeViewContainer)?.widgetBack?.refresh()
+    }
+  }
+
   extension SceneNativeViewContainer {
     fileprivate var widgetBack: WidgetBack? {
       gestureRecognizers?.first { $0 is WidgetBack } as? WidgetBack
     }
 
     fileprivate var acceptsBack: Bool {
-      shown && !bounds.isEmpty && isUserInteractionEnabled
+      isUserInteractionEnabled && !bounds.isEmpty && shown
     }
   }
 
   // Leave an explicit route or inspector guard in charge. Two visible widgets
   // cannot both own the single button, even when only one has history.
-  @MainActor func projectWidgetBack(
+  @MainActor func widgetBackAction(
     _ host: SessionView, _ entry: ExactSceneEntry, _ controller: UIViewController,
-    _ nav: GuardedNavigationController, _ guarded: Bool
-  ) -> Bool {
-    let item = controller.navigationItem
+    _ nav: GuardedNavigationController
+  ) -> UIAction? {
+    guard nav.viewControllers.first !== controller, let scene = host.snapshot else { return nil }
     var selected: WidgetBack?
-    if !guarded, nav.viewControllers.first !== controller, let scene = host.snapshot {
-      for id in scene.children(entry.node) {
-        guard let box = host.views[id] as? SceneNativeViewContainer, box.acceptsBack,
-          let edge = box.widgetBack, edge.history.view.isDescendant(of: box)
-        else { continue }
-        if selected != nil {
-          selected = nil
-          break
-        }
-        selected = edge
-      }
+    for id in scene.children(entry.node) {
+      guard let box = host.views[id] as? SceneNativeViewContainer, box.acceptsBack,
+        let edge = box.widgetBack, edge.history.view.isDescendant(of: box)
+      else { continue }
+      if selected != nil { return nil }
+      selected = edge
     }
-    let action = selected?.history.canGoBack() == true ? selected?.action : nil
-    // UIKit copies the action but preserves its identifier.
-    let current = item.routeBackAction?.identifier
-    if current != action?.identifier,
-      action != nil || current?.rawValue.hasPrefix(WidgetBack.prefix) == true
-    {
-      item.routeBackAction = action
-      if nav.topViewController === controller { nav.updatePopGuard() }
-    }
-    return action != nil
+    guard let selected, selected.history.canGoBack() else { return nil }
+    return selected.action
+  }
+
+  // UIKit copies the action but preserves its identifier.
+  @MainActor func widgetOwnsBack(_ item: UINavigationItem) -> Bool {
+    item.routeBackAction?.identifier.rawValue.hasPrefix(WidgetBack.prefix) == true
   }
 
   @MainActor
@@ -84,14 +90,16 @@
       arrow?.removeFromSuperview()
       let box = view as? SceneNativeViewContainer
       box?.removeGestureRecognizer(self)
-      if let route, let host = box?.session, let old = host.entryByNode[route] {
+      if let route, let host = box?.session, host.backGuardsActive,
+        let old = host.entryByNode[route]
+      {
         host.updateBackGuard(old)
       }
     }
 
     func refresh() {
       guard let box = view as? SceneNativeViewContainer, let host = box.session,
-        let scene = host.snapshot
+        host.backGuardsActive, let scene = host.snapshot
       else { return }
       let edge: UIRectEdge =
         box.effectiveUserInterfaceLayoutDirection == .rightToLeft ? .right : .left
@@ -106,7 +114,8 @@
 
     private var available: Bool {
       guard let box = view as? SceneNativeViewContainer, box.acceptsBack, box.nonce == mount,
-        let route, let host = box.session, let entry = host.entryByNode[route],
+        let route, let host = box.session, host.backGuardsActive,
+        let entry = host.entryByNode[route],
         let owner = host.controllers[entry.visit],
         owner.navigationItem.routeBackAction?.identifier == action.identifier,
         let nav = owner.navigationController, host.settledTop(nav) === owner,

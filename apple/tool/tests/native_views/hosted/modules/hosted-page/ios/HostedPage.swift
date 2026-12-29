@@ -41,6 +41,7 @@ private final class Pages: NSObject, WKURLSchemeHandler {
       switch url.lastPathComponent {
       case "A": #"<a href="/B">Open B</a>"#
       case "B": #"<a href="/C">Open C</a>"#
+      case "Other": "Second page"
       default: "Page C"
       }
     let data = Data(
