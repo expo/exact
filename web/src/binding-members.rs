@@ -148,9 +148,9 @@ pub(super) fn tree(
     let frame = |body: Option<&str>, value: &str, index: &str| {
         let Some(body) = body else { return "[]".into() };
         // A body that reads no row needs no frame.
-        let joined = joined && ["items", "indices"].iter().any(|name| body.contains(name));
+        let joined = joined && body.contains("items");
         if joined && indexed {
-            format!("((items,indices)=>{body})([{value},...items],[{index},...indices])")
+            format!("((items)=>{body})([{value},{index},...items])")
         } else if joined {
             format!("((items)=>{body})([{value},...items])")
         } else {
@@ -265,9 +265,7 @@ pub(super) fn tree(
                     Some(a) => {
                         let body = format!("['p|'+k,...{a}]");
                         if joined && indexed {
-                            format!(
-                                "((items,indices,k)=>{body})([v,...items],[x,...indices],{path})"
-                            )
+                            format!("((items,k)=>{body})([v,x,...items],{path})")
                         } else if joined {
                             format!("((items,k)=>{body})([v,...items],{path})")
                         } else {

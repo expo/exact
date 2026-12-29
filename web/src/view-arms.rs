@@ -135,8 +135,8 @@ pub(super) fn emit(
         }
         (RegionKind::Match, [(some, some_scope), (none, none_scope)]) => {
             let some_args = if joined {
-                let indices = choose(index.is_some(), ",[undefined,...indices]", "");
-                format!(",[{item},...items]{indices}")
+                let position = choose(index.is_some(), ",undefined", "");
+                format!(",[{item}{position},...items]")
             } else {
                 format!("{params},{item}")
             };
@@ -152,7 +152,7 @@ pub(super) fn emit(
             let item_scope = scope
                 .with(Some(item.into()), index.map(str::to_owned), false)
                 .in_region(id as u32);
-            // In an indexed view each key would copy both parent arrays.
+            // In an indexed view each key would copy the parent array.
             let key_arguments = joined && index.is_some() && !census.development;
             let key_expr = if key_arguments {
                 key(&item_scope.clone().key_arguments())?
@@ -161,21 +161,26 @@ pub(super) fn emit(
             };
             let parent =
                 if joined && scope.instances && unused_tab(plan, scope, RegionsId(id as u32)) {
-                    choose(index.is_some(), ",[[],indices]", ",[],").into()
+                    // Only the tab index may still be read in this visit.
+                    choose(
+                        index.is_some(),
+                        ",items.map((v,i)=>i%2?v:undefined)",
+                        ",[],",
+                    )
+                    .into()
                 } else {
                     capture(plan, scope)
                 };
             let pattern = index.map_or_else(|| item.into(), |i| format!("[{item},{i}]"));
             let layout = match (joined, env.as_slice()) {
-                (true, [_, _]) => ",[a,b]".into(),
                 (true, _) => ",a".into(),
                 (false, []) => String::new(),
                 (false, [one]) => format!(",{one}"),
                 (false, many) => format!(",[{}]", many.join(",")),
             };
             let frames = optional(joined, || {
-                let indices = index.map_or_else(String::new, |i| format!(",indices=[{i},...b]"));
-                format!("const items=[{item},...a]{indices};")
+                let position = index.map_or_else(String::new, |i| format!(",{i}"));
+                format!("const items=[{item}{position},...a];")
             });
             // Match the lowered expression so a guard or a projection on an
             // outer frame can never be dropped with the unused parameters.
@@ -206,11 +211,7 @@ pub(super) fn emit(
                     .declare("v", &format!("return {value}{path}"))
             } else {
                 // Calls to a derived value can still pass the complete frame.
-                let key_frames = choose(
-                    !key_arguments || key_expr.contains("items") || key_expr.contains("indices"),
-                    &frames,
-                    "",
-                );
+                let key_frames = choose(!key_arguments || key_expr.contains("items"), &frames, "");
                 census.view_functions.declare(
                     &format!("{pattern},[k{layout}]"),
                     &format!("{key_frames}return {key_expr}"),
@@ -297,7 +298,6 @@ pub(super) fn emit(
                     plan,
                     RegionsId(id as u32),
                     scope,
-                    joined,
                 ) {
                     format!("(({gate})?{subject}:[])")
                 } else {
@@ -508,7 +508,7 @@ pub(super) fn regions(
                     }
                     (RegionKind::Each, [a]) => {
                         let (names, values) = if indexed {
-                            ("items,indices", "[v,...items],[x,...indices]")
+                            ("items", "[v,x,...items]")
                         } else if joined {
                             ("items", "[v,...items]")
                         } else {
@@ -542,7 +542,7 @@ pub(super) fn regions(
                         }
                     }
                     (RegionKind::Match, [a, b]) if indexed => format!(
-                        "...(({v})=>{v}===null?{b}:((items,indices)=>{a})([{v},...items],[undefined,...indices]))({subject})"
+                        "...(({v})=>{v}===null?{b}:((items)=>{a})([{v},undefined,...items]))({subject})"
                     ),
                     (RegionKind::Match, [a, b]) => format!("...(({v})=>{v}===null?{b}:{a})({subject})"),
                     _ => return Err("resource region beyond keyed each and option match".into()),

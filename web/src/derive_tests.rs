@@ -229,7 +229,7 @@ fn moving_a_row_preserves_its_field_and_forwarded_argument() {
     let script = format!(
         r#"{}{plain}
 const $work={{derives:{{}}}};
-function read(k,label,index){{const items=[[1,label]],indices=[index];return {expr};}}
+function read(k,label,index){{const items=[[1,label],index];return {expr};}}
 if([read('x','A',0),read('x','A',1),read('x','B',1),read('y','B',1)].join('')!=='A!A!B!B!')process.exit(1);
 if([0,1,2].some(id=>$work.derives[id]!==3))process.exit(1);
 "#,
@@ -423,7 +423,7 @@ let s0 = [0, 0], s1 = 0, calls = 0;
 const threshold = d0;
 d0 = (...args) => {{ calls++; return threshold(...args) }};
 function check(k, bin, expected, count) {{
-    const items = [bin], indices = [0];
+    const items = [bin];
     calls = 0;
     if ({read}.join() !== expected || calls !== count) throw Error('reads ' + calls);
 }}
