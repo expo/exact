@@ -198,19 +198,19 @@ pub(crate) fn runtime(
                 "literal-items",
                 selection.literal_items || !selection.patch_items,
             ),
+            ("either-pins", selection.unpinned),
+            ("pins", selection.pins),
             ("patch-items", selection.patch_items),
             // A refused turn binds only the published slots. A frame would
             // evaluate additional rows after the restored preference returns.
             ("restores", publication.is_some_and(|a| a.restore_window)),
             // A newly built subtree can receive a focus command as soon as the turn mounts it.
             ("keep", selection.keep),
-            ("either-pins", selection.unpinned),
             (
                 "either-margin",
                 selection.edge_margin && selection.no_edge_margin,
             ),
             ("margin", selection.edge_margin),
-            ("pins", selection.pins),
             ("pinned", pinned),
             (
                 "enters",

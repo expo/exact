@@ -961,6 +961,19 @@ pub(crate) fn resource(plan: &Plan, row: &ResourcesRow) -> bool {
         .uses_module_request(plan, plan.str(row.source))
 }
 
+/// The names under which the app calls the writes of the clipboard package.
+pub(crate) fn copy_names<'a>(plan: &'a Plan<'_>) -> impl Iterator<Item = &'a str> {
+    let writes = plan.modules.iter().filter(|row| {
+        plan.str(row.package) == CLIPBOARD && plan.str(row.declared).starts_with("write")
+    });
+    writes.map(|row| plan.str(plan.sources[row.source.0 as usize].name))
+}
+
+/// Whether `name` writes the clipboard through its package.
+pub(crate) fn copies(plan: &Plan, name: &str) -> bool {
+    copy_names(plan).any(|write| write == name)
+}
+
 /// Whether the app loads the standard package of this name.
 fn waits(loaders: &BTreeMap<String, String>, extension: &str) -> bool {
     let standard = format!("exact-pkg/{extension}/");

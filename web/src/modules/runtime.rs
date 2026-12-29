@@ -190,13 +190,16 @@ fn module_host(plan: &Plan, census: &crate::census::Census) -> String {
     // `saveFile` belongs to the instance that answers `pickFiles` and `shareFiles`.
     let client = plan.facts.app_module.client.is_some() && crate::commands::saves_file(plan);
     let command = if client {
-        "function moduleCommand([ext,op,args]){(ext==='app'?$pageSources().then(app=>app[op](...args)):$modReady.then(h=>h?.command(ext,op,args))).catch(e=>e?.quiet||console.error('exact: '+op+' did nothing.',e));}"
+        "function moduleCommand([ext,op,args]){ANSWER(ext==='app'?$pageSources().then(app=>app[op](...args)):$modReady.then(h=>h?.command(ext,op,args))).catch(e=>e?.quiet||console.error('exact: '+op+' did nothing.',e));}"
     } else if m.account_sources {
         "function moduleCommand([ext,op,args]){const gen=accountGen;if(accountHold)return;\
-        $modReady.then(h=>gen===accountGen&&h?.command(ext,op,args)).catch(e=>e?.quiet||console.error('exact: '+op+' did nothing.',e));}"
+        ANSWER$modReady.then(h=>gen===accountGen&&h?.command(ext,op,args)).catch(e=>e?.quiet||console.error('exact: '+op+' did nothing.',e));}"
     } else {
-        "function moduleCommand([ext,op,args]){$modReady.then(h=>h?.command(ext,op,args)).catch(e=>e?.quiet||console.error('exact: '+op+' did nothing.',e));}"
+        "function moduleCommand([ext,op,args]){ANSWER$modReady.then(h=>h?.command(ext,op,args)).catch(e=>e?.quiet||console.error('exact: '+op+' did nothing.',e));}"
     };
+    // The next copy waits until this one has ended.
+    let answer = pick(crate::commands::orders_copies(plan), "return ");
+    let command = command.replace("ANSWER", answer);
     // Only hand the host a view we asked it to mount. It walks the view’s children itself.
     let view_helpers = pick(m.has_views(), "function $modDispatch(node,name,payload){const h=node._modEvents?.[name];if(h){const args=h.moduleArgs?$modHost.decode(payload,h.moduleArgs,name):null;if(h.moduleArgs&&!args)return;h({args,target:node,key:payload,data:payload,value:payload,payload,type:name==='hover'?(payload?'pointerenter':'pointerleave'):name,/*cancel{*/preventDefault(){},/*}else{*//*}cancel*/stopPropagation(){}});}}\
         function $modMountView(node,spec){if(!spec)return;const [tag,props]=spec;node._modSpec=spec;const emit=(n,p)=>$modDispatch(node,n,p);if($modHost){$modHost.mountView(node,tag,props,emit);}else{$modReady.then(h=>{if(!hidden&&node.isConnected&&node._modSpec)h.mountView(node,node._modSpec[0],node._modSpec[1],emit);},()=>{});}}\

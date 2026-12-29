@@ -206,6 +206,90 @@ fn mac_lists_keep_native_controls_inside_the_transformed_box() {
 }
 
 #[test]
+fn android_list_pivot_leaves_individual_tracks_available() {
+    for motion in ["transition=\"translate 200ms\"", "animation=\"turn 200ms\""] {
+        let app = format!(
+            r#"keyframes turn:
+  to rotate="20deg" translate="12px"
+component App:
+  view:
+    box transform="skewX(10deg)" transform-origin="50% 0" {motion}
+"#
+        );
+        let out = check("android", &app);
+        assert_eq!(out.exit_code, 0, "{motion}: {:?}", out.findings);
+    }
+}
+
+#[test]
+fn android_reports_the_animated_list_and_leaves_svg_to_its_own_checks() {
+    let out = check(
+        "android",
+        r#"keyframes motion:
+  to transform="rotate(15deg)"
+component App:
+  view:
+    box transform="skewX(10deg)" animation="motion 200ms"
+"#,
+    );
+    assert!(
+        out.findings
+            .iter()
+            .any(|f| f.message.contains("only at rest")
+                && !f.message.contains("skewX")
+                && f.range.as_ref().is_some_and(|r| r.line == 2)),
+        "{:?}",
+        out.findings
+    );
+    let svg = check(
+        "android",
+        r#"component App:
+  view:
+    svg width=100 height=100 transform="skewX(10)" transition="all 200ms":
+      rect width=10 height=10
+"#,
+    );
+    assert!(
+        !svg.findings
+            .iter()
+            .any(|f| f.message.contains("cannot transition `transform`")),
+        "{:?}",
+        svg.findings
+    );
+}
+
+#[test]
+fn android_checks_the_last_transition_that_matches_the_box_list() {
+    for (timing, starts) in [
+        ("transform 0s", false),
+        ("transform 200ms -200ms", false),
+        ("transform 1s, transform 0s", false),
+        ("transform 0s 1s", true),
+        ("all 200ms", true),
+        ("all 200ms, transform 0s", false),
+    ] {
+        let app = format!(
+            r#"component App:
+  view:
+    box transform="skewX(10deg)" transition="{timing}"
+"#
+        );
+        let out = check("android", &app);
+        assert_eq!(
+            out.findings
+                .iter()
+                .any(|f| f.message.contains("cannot transition `transform`")),
+            starts,
+            "{timing}: {:?}",
+            out.findings
+        );
+        if !starts && !timing.contains("all") {
+            assert_eq!(out.exit_code, 0, "{timing}: {:?}", out.findings);
+        }
+    }
+}
+
+#[test]
 fn transform_lists_of_css_name_the_hosts_that_draw_them() {
     let sway = |rule: &str| {
         format!("fn lean(on: bool) -> string:\n  on ? \"skewX(5deg)\" : \"none\"\nkeyframes k:\n{rule}component App:\n  view:\n    box animation=\"k 1s\"\n")
@@ -267,7 +351,24 @@ component App:
         }
         for host in ["android", "windows"] {
             let out = check(host, &list);
+            if host == "android" && !list.contains("keyframes") && !list.contains("transition=") {
+                assert_eq!(out.exit_code, 0, "{list}: {:?}", out.findings);
+                continue;
+            }
             assert_ne!(out.exit_code, 0, "{host}: {list}");
+            if host == "android" {
+                let reason = if list.contains("transition=") {
+                    "cannot transition `transform`".to_owned()
+                } else {
+                    format!("Android draws {named} only at rest")
+                };
+                assert!(
+                    out.findings.iter().any(|f| f.message.contains(&reason)),
+                    "{:?}",
+                    out.findings
+                );
+                continue;
+            }
             let refusal =
                 format!("{named} is not drawn on `{host}`, only on the web, iOS, macOS and Linux");
             assert!(

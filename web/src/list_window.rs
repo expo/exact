@@ -938,7 +938,12 @@ fn reached(
 }
 
 pub(crate) fn contains_node(plan: &Plan, node: &NodesRow) -> bool {
-    crate::mode::ancestry(plan, crate::mode::parent(plan, node)).any(|site| {
+    contains(plan, crate::mode::parent(plan, node))
+}
+
+/// Whether what `parent` holds is in a row of a windowed list.
+pub(crate) fn contains(plan: &Plan, parent: Option<NodesId>) -> bool {
+    crate::mode::ancestry(plan, parent).any(|site| {
         NodeType::from_wire(plan.node(site).node_type) == Some(NodeType::List)
             && pitch(plan, site).is_some()
     })
