@@ -261,6 +261,7 @@ impl<V: Clone> Instances<V> {
         &self,
         address: &str,
         writes: &LocalWrites<V>,
+        timed: bool,
         init: impl FnOnce() -> Result<BTreeMap<u32, V>, E>,
     ) -> Result<(Option<Rc<str>>, Locals<V>), E> {
         let previous = self.frames.get_key_value(address);
@@ -302,7 +303,7 @@ impl<V: Clone> Instances<V> {
             }
         };
         // A patch replaces the value at an existing key and retains that key.
-        let key = locals.is_some().then(|| match previous {
+        let key = (timed || locals.is_some()).then(|| match previous {
             Some((key, _)) => key.clone(),
             None => Rc::from(address),
         });
@@ -381,7 +382,7 @@ impl<V: Clone> Instances<V> {
         region: Option<u32>,
         init: impl FnOnce() -> Result<BTreeMap<u32, V>, E>,
     ) -> Result<Context<V>, E> {
-        let (address, locals) = previous.locals(address, writes, init)?;
+        let (address, locals) = previous.locals(address, writes, false, init)?;
         Ok(self.push_frame(Frame {
             region,
             outer: outer.clone(),
@@ -406,9 +407,10 @@ impl<V: Clone> Instances<V> {
         use_id: u32,
         props_start: u32,
         prop_values: Rc<[V]>,
+        timed: bool,
         init: impl FnOnce() -> Result<BTreeMap<u32, V>, E>,
     ) -> Result<Context<V>, E> {
-        let (address, locals) = previous.locals(address, writes, init)?;
+        let (address, locals) = previous.locals(address, writes, timed, init)?;
         Ok(self.push_frame(Frame {
             region: Some(region),
             outer: outer.clone(),
@@ -429,7 +431,7 @@ impl<V: Clone> Instances<V> {
             let (id, _, _) = frame.component_use.as_ref()?;
             let frame = if writes.get(&**address).is_some_and(|w| !w.is_empty()) {
                 let init = || Ok::<_, ()>(BTreeMap::new());
-                let (_, locals) = self.locals(address, writes, init).ok()?;
+                let (_, locals) = self.locals(address, writes, false, init).ok()?;
                 Rc::new(Frame {
                     locals,
                     ..(**frame).clone()

@@ -39,6 +39,56 @@ impl Lowerer<'_> {
         Ok(())
     }
 
+    /// Keep the screen's elements and slots in the visit arm. An empty component
+    /// frame gives the timers a mount address and inherits that arm's scope.
+    pub(crate) fn visit_timers(
+        &mut self,
+        ex: &contract_syntax::Expanded,
+    ) -> Result<(), Vec<LowerError>> {
+        use exact_plan::{ComponentUsesRow, RegionKind};
+        for (owner, instance, tasks) in &ex.visit_tasks {
+            let contract_syntax::Owner::Arm { tag, arm } = *owner else {
+                unreachable!()
+            };
+            let (visit, mut scope) = self.arm_scopes[&(tag, arm)].clone();
+            scope.push_none();
+            let call = &ex.instances[*instance as usize];
+            let unit = self.b.constant(&Value::Unit);
+            let body = self
+                .b
+                .region(RegionKind::When, None, None, 0, unit, unit, 2)
+                .1[0];
+            let def = self
+                .b
+                .component_def(&call.component, body, Default::default());
+            // Action pruning shifts even an empty range past removed screen actions.
+            let actions = exact_plan::ActionsRange {
+                start: self.b.plan().actions.len() as u32,
+                len: 0,
+            };
+            self.b.component_def_frame(def, Default::default(), actions);
+            let site = self.b.component_use(
+                ComponentUsesRow {
+                    def,
+                    parent: None,
+                    arm: Some(visit),
+                    order: 0,
+                    args: Default::default(),
+                },
+                &[],
+            );
+            if let Some(sites) = &mut self.sites {
+                sites.region(0, call.call, Some(*instance));
+                sites.component_uses.push((call.call, site));
+            }
+            self.sharing.arm = Some(visit);
+            self.sharing.instance = *instance;
+            self.def_timers(def, &ex.framed_tasks[tasks.clone()], &scope)?;
+            self.sharing.arm = None;
+        }
+        Ok(())
+    }
+
     /// A framed def's own tasks, under its name tables: one row each, run once per
     /// mounted instance in its frame (`component_def_timers`).
     pub(crate) fn def_timers(

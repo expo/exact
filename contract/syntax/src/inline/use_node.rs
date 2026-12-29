@@ -987,13 +987,14 @@ fn prepare_use<'a>(
     // A keyed mount runs its tasks in the frame that owns this state.
     let row_task =
         !c.tasks.is_empty() && !screen && owned::framed_row(ctx) && c.supports_frame_tasks(true);
-    if row_task && ctx.route_entry.is_some() {
+    let visit_task = screen && !c.tasks.is_empty() && c.supports_frame_tasks(true);
+    if (visit_task || row_task) && ctx.route_entry.is_some() {
         ctx.page_task.get_or_insert(*span);
     }
     if row_task || (!c.tasks.is_empty() && !c.mutations.is_empty() && owned::keyed_mount(ctx)) {
         ctx.task_frames.entry(c.name.clone()).or_insert(*span);
     }
-    let lift_tasks = !c.tasks.is_empty() && !row_task && !owned::keyed_mount(ctx);
+    let lift_tasks = !c.tasks.is_empty() && !visit_task && !row_task && !owned::keyed_mount(ctx);
     let panel_work = ctx.fixed_panel() && (lift_tasks || !data_resources.is_empty());
     let state_owner = if lift_tasks || panel_work {
         Owner::Instance
@@ -1033,17 +1034,31 @@ fn prepare_use<'a>(
         };
         callbacks.extend(wrappers);
     } else {
+        let start = ctx.framed_tasks.len();
         for t in &c.tasks {
-            if t.gate.is_some() || t.key.is_some() {
+            if visit_task || t.gate.is_some() || t.key.is_some() {
                 let mut task = t.clone();
                 task.gate = t.gate.as_ref().map(|e| subst_expr(e, &mut child));
                 task.key = t.key.as_ref().map(|e| subst_expr(e, &mut child));
                 task.timer.0 = subst_expr(&t.timer.0, &mut child);
-                if let Some(Expr::Call(action, ..)) = child.map().get(&t.timer.1) {
+                if visit_task {
+                    task.timer.1 = owned::callback(
+                        &t.timer.1,
+                        t.timer.2,
+                        child.map(),
+                        || lifted(&format!("@task:{}", t.name), n),
+                        &[],
+                        &mut callbacks,
+                    );
+                } else if let Some(Expr::Call(action, ..)) = child.map().get(&t.timer.1) {
                     task.timer.1.clone_from(action);
                 }
                 ctx.framed_tasks.push(task);
             }
+        }
+        if visit_task {
+            ctx.visit_tasks
+                .push((owner, instance, start..ctx.framed_tasks.len()));
         }
     }
     ctx.extra_actions

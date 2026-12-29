@@ -677,7 +677,7 @@ fn row_refusal(r: &ResourceDecl) -> Option<String> {
 
 /// A lifted action takes its captured props before any argument from the
 /// scheduler. Only actions with captures need a wrapper to supply them.
-fn callback(
+pub(super) fn callback(
     action: &str,
     at: crate::Span,
     subst: &BTreeMap<String, Expr>,

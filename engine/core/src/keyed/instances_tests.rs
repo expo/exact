@@ -168,7 +168,9 @@ fn patches_share_the_local_address_and_preserve_other_sites() {
     let current = next.frames.get(address).unwrap().locals.as_ref().unwrap();
     assert!(Rc::ptr_eq(retained, current));
     let writes = LocalWrites::from([(address.into(), BTreeMap::from([(0, 42)]))]);
-    let (_, updated) = next.locals(address, &writes, || Err("lost local")).unwrap();
+    let (_, updated) = next
+        .locals(address, &writes, false, || Err("lost local"))
+        .unwrap();
     let updated = updated.unwrap();
     assert_eq!(updated.len(), 1);
     assert_eq!(*updated[0].1.value.borrow(), 42);

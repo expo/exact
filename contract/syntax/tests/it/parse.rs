@@ -221,7 +221,7 @@ fn a_task_fires_each_frame_with_every_frame() {
 }
 
 #[test]
-fn a_child_s_wrong_task_body_names_the_places_without_tasks_first() {
+fn a_wrong_task_body_has_the_same_remedy_in_a_child() {
     let task = "  task t mount\n    scrollIntoView(\"boats\")\n  view\n    text \"a\"\n";
     let refusal = |src: String| {
         let error = parse(&src).unwrap_err();
@@ -234,9 +234,7 @@ fn a_child_s_wrong_task_body_names_the_places_without_tasks_first() {
     let child = refusal(format!(
         "component App\n  view\n    Boats()\ncomponent Boats\n{task}"
     ));
-    let place =
-        "a component that a tab or a route shows cannot own a task: declare it in the root.";
-    assert!(child.starts_with(place) && child.contains(body), "{child}");
+    assert_eq!(child, root);
 }
 
 #[test]
