@@ -274,6 +274,12 @@ fn class(node: u32) -> String {
 const KEYED: &str = "exact-keyed";
 const KEYED_SELECTOR: &str = ".exact-keyed";
 
+/// Whether the focus came to the widget by a key.
+#[cfg(feature = "uniform")]
+pub(in crate::desktop) fn keyed(widget: &Widget) -> bool {
+    widget.has_css_class(KEYED)
+}
+
 /// GTK's focus indicator times out. Keep the app's look until the focus moves or a pointer presses.
 pub(in crate::desktop) fn follow_focus(window: &gtk4::Window) {
     const NAME: &str = "exact-focus-origin";

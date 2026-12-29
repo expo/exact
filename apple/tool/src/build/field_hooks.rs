@@ -48,16 +48,16 @@ impl SwiftHooks {
             *header += &format!("_Bool {changed}(const void *);\n");
             *registry += &format!("func routeMotionChanged(_ revision: Revision) -> Bool {{ {changed}(revision.raw) }}\n");
         }
+        if self.list_rotors {
+            CoreArchivePlan::emit_list_rotor(companion, header, registry);
+        }
         for (selected, symbol, function) in [
-            (self.list_rotors, "list_rotor", "listRotorName"),
             (self.route_motion, "route_motion", "routeMotionWire"),
             (self.keyboard_context, "keyboard_context", "keyboardContext"),
             (self.suggestions, "suggestion", "suggestion"),
         ] {
             if selected {
-                let read = format!("{prefix}snapshot_{symbol}");
-                *header += &format!("const uint8_t *{read}(const void *, uint32_t, size_t *);\n");
-                *registry += &format!("func {function}(_ scene: Snapshot, _ id: UInt32) -> String {{ stringBytes {{ {read}(scene.raw, id, $0) }} }}\n");
+                emit_string(prefix, symbol, function, header, registry);
             }
         }
     }
@@ -338,4 +338,24 @@ fn paragraphs_select_reports_without_editors() {
             .any(|p| p.ends_with("SelectionActions.swift")));
         assert!(!hooks.field_selection);
     }
+}
+
+impl CoreArchivePlan {
+    /// Sparse table numbers vary with the linked features. Both hosts use the named reader.
+    pub fn emit_list_rotor(images: bool, header: &mut String, swift: &mut String) {
+        let prefix = if images { "exact_images_" } else { "exact_" };
+        emit_string(prefix, "list_rotor", "listRotorName", header, swift);
+    }
+}
+
+fn emit_string(
+    prefix: &str,
+    symbol: &str,
+    function: &str,
+    header: &mut String,
+    registry: &mut String,
+) {
+    let read = format!("{prefix}snapshot_{symbol}");
+    *header += &format!("const uint8_t *{read}(const void *, uint32_t, size_t *);\n");
+    *registry += &format!("func {function}(_ scene: Snapshot, _ id: UInt32) -> String {{ stringBytes {{ {read}(scene.raw, id, $0) }} }}\n");
 }

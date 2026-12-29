@@ -1,6 +1,8 @@
 # The Win32 trial shares the CPU display. Only Linux links Wayland (LLPs 1197, 1231).
 [package]
 name = "exact-linux"
+# Add new suites to tests/all.rs. Keep desktop and feature-gated suites separate.
+autotests = false
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -249,7 +251,7 @@ drag-trial = ["transfers"]
 glass-trial = ["desktop"]
 transfers = ["rustix/process", "dep:tempfile", "dep:scraper", "commands", "exact-linux-api/transfers", "drag-source"]
 # Pages in an `iframe`. WebKitGTK opens with the first one (LLP 1231.000 D20).
-reader = ["desktop", "exact-linux-api/reader", "exact-core-engine/document-reader", "dep:tempfile", "dep:libloading"]
+reader = ["desktop", "web-links", "exact-linux-api/reader", "exact-core-engine/document-reader", "dep:tempfile", "dep:libloading"]
 # Canvases that the app's own Rust types draw, from the library that the build puts beside the
 # app (LLP 1009). It adds no dependency, so the lock files of the provider SDK stay as they are.
 surfaces = ["desktop", "exact-linux-api/surfaces"]
@@ -573,3 +575,11 @@ name = "exact-linux-updates"
 test = false
 path = "src/updates_main.rs"
 required-features = ["signed-live", "signed-network"]
+
+[[test]]
+name = "all"
+path = "tests/all.rs"
+
+[[test]]
+name = "desktop"
+path = "tests/desktop.rs"

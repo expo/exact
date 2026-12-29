@@ -1,4 +1,4 @@
-//! An app that `exact dev ios` opened, read at its development listener.
+//! An Apple app that `exact dev` opened, read at its development listener.
 use super::{read_answer, send_line};
 use exact_diag::{ids, Applicability, Fix};
 use exact_session_host::{About, Answer, Answered, Diagnostic, Host, Record, Revisions};
@@ -29,11 +29,19 @@ fn refused(message: &str) -> Box<Diagnostic> {
 
 impl Attached {
     pub fn new(socket: Option<&Path>) -> Self {
+        Self::apple("ios", socket)
+    }
+
+    pub fn macos(socket: Option<&Path>) -> Self {
+        Self::apple("macos", socket)
+    }
+
+    fn apple(name: &str, socket: Option<&Path>) -> Self {
         Self {
             about: About {
-                host: "ios".into(),
+                host: name.into(),
                 design: String::new(),
-                platform: Some("ios".into()),
+                platform: Some(name.into()),
                 refuses: vec![],
             },
             socket: socket.map(Path::to_path_buf),
@@ -44,19 +52,29 @@ impl Attached {
     /// The listener opens its socket after the first screen, so a missing one can still come.
     fn connect(&self) -> Result<UnixStream, Box<Diagnostic>> {
         let socket = self.socket.as_deref().ok_or_else(|| {
-            refused("`exact dev ios` opened a build of this app that has no listener, so no command can read it.")
+            refused(&format!("`exact dev {}` opened a build of this app that has no listener, so no command can read it.", self.about.host))
         })?;
         let until = Instant::now() + BOUND;
         loop {
             match UnixStream::connect(socket) {
                 Ok(stream) => return Ok(stream),
-                Err(e) if e.kind() == ErrorKind::NotFound && Instant::now() < until => {
+                // AppKit binds the socket before it starts accepting connections.
+                Err(e)
+                    if Instant::now() < until
+                        && (e.kind() == ErrorKind::NotFound
+                            || (self.about.host == "macos"
+                                && self.at.applied == 0
+                                && e.kind() == ErrorKind::ConnectionRefused)) =>
+                {
                     std::thread::sleep(Duration::from_millis(50));
                 }
-                Err(_) => {
+                Err(error) => {
+                    if self.about.host == "macos" {
+                        return Err(refused(&format!("The Mac app is not running ({error}). Press m in the development terminal to reopen it.")));
+                    }
                     return Err(refused(
                         "The app that `exact dev ios` opened is not running. Press i in that terminal to open it again.",
-                    ))
+                    ));
                 }
             }
         }
@@ -70,9 +88,18 @@ impl Attached {
             .and_then(|()| stream.set_write_timeout(Some(BOUND)))
             .and_then(|()| send_line(&mut BufReader::new(stream), &wire));
         let line = line.map_err(|_| {
+            if self.about.host == "macos" {
+                return refused("The Mac app did not answer. Read the screen before you repeat an input.");
+            }
             refused("The app that `exact dev ios` opened did not answer. Bring it to the front of the Simulator. Read the screen before you repeat an input.")
         })?;
-        let value = serde_json::from_slice(&line).map_err(|e| refused(&e.to_string()))?;
+        let value: serde_json::Value =
+            serde_json::from_slice(&line).map_err(|e| refused(&e.to_string()))?;
+        if self.about.host == "macos" {
+            if let Some(why) = value["error"].as_str() {
+                return Err(refused(why));
+            }
+        }
         read_answer(&mut self.at, &wire, value)
     }
 }

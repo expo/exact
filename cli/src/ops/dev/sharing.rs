@@ -1,4 +1,4 @@
-//! Gives the app that `exact dev ios` opened to the session of its folder, so that commands
+//! Gives the app that `exact dev` opened to the session of its folder, so that commands
 //! such as `exact show ios` answer for that app (LLP 1172.025 A2a).
 use exact_session::{
     api::{Attach, Code, Op, Refused},
@@ -8,6 +8,7 @@ use exact_session::{
 use std::path::PathBuf;
 
 pub(super) struct Sharing {
+    host: &'static str,
     app: PathBuf,
     /// The session holds the app for as long as this connection lasts.
     session: Option<Client>,
@@ -17,28 +18,31 @@ pub(super) struct Sharing {
 }
 
 impl Sharing {
-    pub fn new(request: &exact_op::Request) -> Result<Self, &'static str> {
+    pub fn pair(request: &exact_op::Request) -> Result<(Self, Self), &'static str> {
         let input = request.flag("agent-input");
-        if input && (request.host != Some("ios") || request.flag("once")) {
-            return Err("`--agent-input` lets commands act in the app that `exact dev ios` opens. Use it with host `ios` and without `--once`.");
+        if input && (!matches!(request.host, Some("ios" | "macos")) || request.flag("once")) {
+            return Err("`--agent-input` lets commands act in the app that `exact dev` opens. Use it with host `ios` or `macos` and without `--once`.");
         }
-        Ok(Self {
+        let sharing = |host| Self {
+            host,
             app: request.cwd.clone(),
             session: None,
             open: None,
-            input,
-        })
+            input: input && request.host == Some(host),
+        };
+        Ok((sharing("ios"), sharing("macos")))
     }
 
-    /// A launch or the i key offers the open app, even after `exact close ios`.
+    /// The launch key offers the open app again after `exact close`.
     pub fn opened(&mut self, listener: Option<PathBuf>) {
+        let name = self.host;
         self.open = Some(listener);
         match self.attach(self.input) {
             Err(why) => {
-                eprintln!("exact dev (iOS): `exact show ios` does not read this app. {why}")
+                eprintln!("exact dev ({name}): `exact show {name}` does not read this app. {why}")
             }
             Ok(()) if self.open != Some(None) => {
-                eprintln!("exact dev (iOS): `exact show ios` reads this app");
+                eprintln!("exact dev ({name}): `exact show {name}` reads this app");
                 self.tell_input();
             }
             Ok(()) => {}
@@ -47,7 +51,7 @@ impl Sharing {
 
     pub fn toggle_input(&mut self) -> Result<(), String> {
         match &self.open {
-            None => return Err("launch iOS first with `i`".into()),
+            None => return Err("launch an app first with `i` or `m`".into()),
             Some(None) => return Err("this build of the app has no listener".into()),
             Some(Some(_)) => {}
         }
@@ -59,8 +63,11 @@ impl Sharing {
 
     fn tell_input(&self) {
         eprintln!(
-            "exact dev (iOS): {}",
-            if self.input {
+            "exact dev ({}): {}",
+            self.host,
+            if self.input && self.host == "macos" {
+                "agent input is on. Commands can press and type with your account and data"
+            } else if self.input {
                 "agent input is on. Commands can press, type, scroll and go back in this app, with your account and data"
             } else {
                 "agent input is off"
@@ -70,7 +77,7 @@ impl Sharing {
 
     fn attach(&mut self, input: bool) -> Result<(), String> {
         let op = Op::Attach(Attach {
-            host: "ios".into(),
+            host: self.host.into(),
             socket: self.open.clone().flatten(),
             owner: std::process::id(),
             input,

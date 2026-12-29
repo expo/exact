@@ -223,6 +223,16 @@ fn a_page_pauses_while_a_person_hides_its_pane() {
         READER
             .replace("component App:\n", actions)
             .replacen("        button \"Home\"", buttons, 1);
+    // Back leaves the list hidden only when the empty pane can still be shown.
+    let empty = source.replace("700 Reader:", "700 Reader empty=Note:");
+    for (app, beats) in [(&source, 2), (&empty, 0)] {
+        let mut engine = open(app, "/reader", 900.);
+        press(&mut engine, "open");
+        press(&mut engine, "hide");
+        send(&mut engine, Event::Back);
+        assert_eq!(engine.column_rects()[0].visible, beats == 2);
+        assert_eq!(after(&mut engine, 2), [beats, 2]);
+    }
     let mut engine = open(&source, "/reader", 900.);
     press(&mut engine, "open");
     press(&mut engine, "hide");
@@ -449,8 +459,14 @@ component Timer:
     text `${{beats}}` testId="seen"
 "#
     );
-    for (left, beats) in [("260", "0"), ("520", "2")] {
-        let mut engine = open(&source.replace("LEFT", left), "/page", 1000.);
+    let empty = source.replace("700 Book:", "700 Book empty=Page:");
+    for (app, url, left, beats) in [
+        (&source, "/page", "260", "0"),
+        (&source, "/page", "520", "2"),
+        (&source, "/book", "260", "2"),
+        (&empty, "/book", "260", "0"),
+    ] {
+        let mut engine = open(&app.replace("LEFT", left), url, 1000.);
         engine.set_fold_geometry(true, 490, 20);
         let shown = engine.column_rects()[0].visible;
         assert_eq!(shown, beats == "2", "{left}");

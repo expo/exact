@@ -9,6 +9,7 @@ const MEASURE: usize = 1;
 const LABELS: usize = 2;
 const WORKER: usize = 3;
 const HOOK: usize = 4;
+const EDITOR: usize = 6;
 
 #[test]
 #[ignore = "uses a dedicated iOS simulator for UIKit measurement and pixel readback"]
@@ -32,6 +33,7 @@ fn every_line_has_the_height_that_its_fonts_give() {
             "swift/TextSelectionLayout",
             "fonts/LineHeight",
             "fonts/NormalBox",
+            "fonts/EditorLines",
             "fonts/NormalLine",
             "fonts/LineRoom",
         ]
@@ -46,6 +48,11 @@ fn every_line_has_the_height_that_its_fonts_give() {
         ]
         .concat(),
         read("swift/TextStyle.swift"),
+        read("swift/GrowingTextArea.swift")
+            .split("extension SessionView")
+            .next()
+            .unwrap()
+            .to_owned(),
         [
             &HARNESS.replace(
                 "static func main() {",
@@ -82,6 +89,12 @@ fn every_line_has_the_height_that_its_fonts_give() {
 
     for (at, find, replace, expected) in [
         (
+            EDITOR,
+            "editorFallback(",
+            "ignoreFallback(",
+            "FAIL: text area",
+        ),
+        (
             LABELS,
             "CTFontGetLeading(font) > 0",
             "CTFontGetLeading(font) > 99",
@@ -95,13 +108,13 @@ fn every_line_has_the_height_that_its_fonts_give() {
         ),
         (
             LABELS,
-            "strutted(paragraph, platformFont(id))",
+            "strutted(paragraph, platformFont(id), white)",
             "paragraph",
             "FAIL: mixed line",
         ),
         (
             LABELS,
-            "if line == nil { content = strutted(content, label.font) }",
+            "if line == nil && !section { content = strutted(content, label.font, white) }",
             "",
             "FAIL: mixed line",
         ),
@@ -113,13 +126,13 @@ fn every_line_has_the_height_that_its_fonts_give() {
         ),
         (
             LABELS,
-            "fonts.contains(where: { CTFontGetLeading($0) > 0 })",
+            "fonts.contains(where: needsLineBox)",
             "false",
             "FAIL: mixed line",
         ),
         (
             LABELS,
-            "container.maximumNumberOfLines > 1, ",
+            "container.maximumNumberOfLines > 0, ",
             "false, ",
             "FAIL: mixed line",
         ),
@@ -149,7 +162,7 @@ fn every_line_has_the_height_that_its_fonts_give() {
         ),
         (
             MEASURE,
-            "let own = p.field != 0",
+            "let own = p.field == 1",
             "let own = false",
             "FAIL: field 1",
         ),
@@ -168,19 +181,19 @@ fn every_line_has_the_height_that_its_fonts_give() {
         ),
         (
             WORKER,
-            "field: paragraph.field != 0)\n          if",
-            "field: false)\n          if",
+            "field: paragraph.field)\n          if",
+            "field: 0)\n          if",
             "FAIL: field",
         ),
         (
             WORKER,
-            "ctFont, field: paragraph.field != 0",
+            "ctFont, field: paragraph.field == 1",
             "ctFont, field: false",
             "FAIL: field",
         ),
         (
             MEASURE,
-            "paragraph = strutted(paragraph, resolveFont(p.strut))",
+            "paragraph = strutted(\n          paragraph, resolveFont(p.strut), p.whitespace, editorWidth: p.field >= 2 ? width : nil)",
             "",
             "FAIL: mixed line",
         ),

@@ -1484,3 +1484,6 @@ component Labels(flag: bool, enabled: bool, name: string):
 
 #[path = "components_forwarded.rs"]
 mod forwarded_actions;
+
+#[path = "components_sizes.rs"]
+mod sizes;

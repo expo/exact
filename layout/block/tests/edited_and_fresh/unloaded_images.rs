@@ -381,3 +381,38 @@ fn rows_at_a_maximum_follow_a_box_around_a_picture_in_them() {
         }
     }
 }
+
+/// They also follow a picture that leaves, where the box beside it holds the size of the item.
+#[test]
+fn rows_at_a_maximum_follow_a_picture_that_leaves_them() {
+    let whole = LengthValue::Percent(1.);
+    let limited = |mut s: BoxStyle| {
+        s.max_size[1] = whole;
+        s
+    };
+    let mut item = style(Display::Block);
+    item.min_size[1] = px(20.);
+    let mut limit = style(Display::Grid);
+    limit.max_size[1] = px(40.);
+    let picture = limited(image(sized(px(160.), AUTO), None));
+    let beside = node(limited(sized(px(200.), px(80.))), vec![]);
+    let item = node(item, vec![Node(picture, UNLOADED, vec![]), beside]);
+    let page = node(column(), vec![node(limit, vec![item])]);
+    assert_fresh(page.clone(), &[Edit::Move(3, 0, 0), Edit::Move(3, 2, 1)]);
+    assert_fresh(page, &[Edit::Remove(3)]);
+}
+
+/// An image whose box is removed stays in the tree, outside the page. A turn may then change its
+/// source and remove it.
+#[test]
+fn an_image_outside_the_page_changes_and_goes_in_one_turn() {
+    let image = Node(open(None), UNLOADED, vec![]);
+    let page = block(vec![block(vec![image])]);
+    let leaves = Edit::AtOnce(vec![Edit::Text(2, loaded(8, 1)), Edit::Remove(2)]);
+    let edits = [Edit::Remove(1), leaves];
+    let last = |page, edits: &[Edit], how| turns(&in_width(320), &page, edits, how).0.pop();
+    let empty = last(block(vec![]), &[], Lay::Fresh);
+    for how in [Lay::Edited, Lay::EditedInSteps] {
+        assert_eq!(last(page.clone(), &edits, how), empty);
+    }
+}

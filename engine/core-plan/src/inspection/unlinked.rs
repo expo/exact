@@ -25,6 +25,27 @@ pub(super) fn solvers<const SELECT: u32>(
     }
 }
 
+/// Boxes that need an explicit place in the paint order, and fixed boxes in a list's window.
+#[inline]
+pub(super) fn paint_order<const SELECT: u32>(
+    p: &Plan,
+    links: Links,
+    missing: bool,
+    fixed: bool,
+    a: &mut Admission,
+) {
+    // The rank of a fixed box among the children of the box that holds it is always published.
+    if missing || fixed {
+        a.count_str(style_selection::paint_order_key::<SELECT>(links), 1, true);
+    }
+    #[cfg(exact_fixed_boxes)]
+    if fixed && crate::fixed::in_window(p) {
+        a.count_str("list.window-fixed", 1, true);
+    }
+    #[cfg(not(exact_fixed_boxes))]
+    let _ = p;
+}
+
 /// A component's slot that a virtualized list fills.
 #[inline]
 pub(super) fn window_slots<const SELECT: u32>(

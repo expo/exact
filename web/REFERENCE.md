@@ -57,6 +57,8 @@ the app's script removes other content, such as a loading placeholder. The fragm
 head and document shell. Its host typography is scoped with `@scope (#left)`.
 Authored styles belong to the emitted elements. Build each mount with a
 different root id so generated login form ids stay unique.
+A fragment shows one page at a time, also when its routes declare a `split`.
+Use `--embed` for columns.
 
 For a browser test, build a standalone page with `--dev --test-hooks`.
 The page exposes its data and lets the runner replace replies. Serve it only

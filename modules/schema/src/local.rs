@@ -213,11 +213,12 @@ pub fn provider_ids(plan: &exact_plan::Plan) -> impl Iterator<Item = &str> {
         .filter(move |id| id.starts_with("local/") && seen.insert(*id))
 }
 
+pub const PUSH_REGISTRATION: &str = "notifications.push";
 pub const PUSH_REQUIREMENT: &str = "requires notifications.push";
-pub const PUSH_REFUSAL: &str = "Push registration events for app-owned modules are deferred to 1.0. Remove `requires notifications.push` from the module. On iOS and Android, call `subscribePush()` from `@exact/notifications` for one registration result.";
+pub const PUSH_REFUSAL: &str = "Only a Swift provider in a standalone iOS app can receive push registration events. Remove `requires notifications.push` on this host. For one registration result on Android or the web, call `subscribePush()` from `@exact/notifications`.";
 
 pub fn refuses_local_push(target: &str) -> bool {
-    matches!(target, "ios" | "macos" | "android")
+    target != "ios"
 }
 
 /// Map a local export to a host tag without collisions between hyphenated slugs.
@@ -684,6 +685,10 @@ pub fn vapid_encoding(key: &str) -> bool {
 
 pub const NOTIFICATIONS: &str = "@exact/notifications";
 
+pub fn clipboard_image_refusal(target: &str) -> String {
+    format!("Use `readImage` on iOS and macOS. On `{target}`, omit the Paste picture button.")
+}
+
 pub fn clipboard_items_refusal(target: &str) -> String {
     format!("`writeItems` works on iOS and macOS. On `{target}`, use `copyText` and paste plain text into a text field.")
 }
@@ -692,6 +697,9 @@ impl ModuleSchema {
     /// Use a slice-specific remedy when a target excludes several different features.
     pub fn slice_refusal(&self, row: &TargetSupport, slice: &str) -> Option<String> {
         let reason = row.refusal_for_slice(slice)?;
+        if self.package_id == clipboard::PACKAGE_ID && slice == clipboard::PASTE {
+            return Some(clipboard_image_refusal(row.target.as_str()));
+        }
         if self.package_id == clipboard::PACKAGE_ID && slice == clipboard::ITEMS {
             return Some(clipboard_items_refusal(row.target.as_str()));
         }
@@ -1019,7 +1027,8 @@ pub fn links_call(package: &str, slice: &str, declared: &str, target: &str) -> b
         (clipboard::PACKAGE_ID, clipboard::IMAGE, clipboard::WRITE_IMAGE) => {
             matches!(target, "ios" | "macos" | "android" | "linux" | "windows")
         }
-        (clipboard::PACKAGE_ID, clipboard::ITEMS, clipboard::WRITE_ITEMS)
+        (clipboard::PACKAGE_ID, clipboard::PASTE, clipboard::READ_IMAGE)
+        | (clipboard::PACKAGE_ID, clipboard::ITEMS, clipboard::WRITE_ITEMS)
         | (clipboard::PACKAGE_ID, clipboard::DETECT, _) => matches!(target, "ios" | "macos"),
         (webview::PACKAGE_ID, webview::BROWSER, _) => target == "macos",
         (app_icon::PACKAGE_ID, app_icon::CORE, app_icon::READ | app_icon::SET) => {

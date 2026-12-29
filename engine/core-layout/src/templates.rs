@@ -2,7 +2,7 @@
 use alloc::collections::BTreeMap;
 use alloc::{boxed::Box, string::String, vec::Vec};
 use exact_core::layout_seam::LayoutDriver;
-use exact_layout::{AuthoredPercentage, GridAutoRepeat, GridTrackSize, LengthValue};
+use exact_layout::{GridAutoRepeat, GridTrackSize, LengthValue};
 
 pub(crate) type Tracks =
     Box<dyn Fn(u32, f32) -> Option<(Vec<GridTrackSize>, Option<GridAutoRepeat>)>>;
@@ -41,7 +41,7 @@ pub enum Track {
 }
 
 fn breadth(value: Breadth, rem: f32) -> GridTrackSize {
-    let percent = |n| LengthValue::AuthoredPercent(AuthoredPercentage::from_basis_points(n));
+    let percent = LengthValue::from_basis_points;
     let length = |l| match l {
         Length::LengthPx(n) => LengthValue::Px(n),
         Length::LengthRem(n) => LengthValue::Px(n * rem),

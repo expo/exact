@@ -171,6 +171,8 @@ impl<
             replacement: None,
             #[cfg(any(feature = "pages", feature = "reader"))]
             asks: Vec::new(),
+            #[cfg(feature = "reader")]
+            links: Vec::new(),
             #[cfg(feature = "pages")]
             entry: Default::default(),
             editor: None,

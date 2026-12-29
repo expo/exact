@@ -1,5 +1,5 @@
 //! Read the receipts of two standalone bakes without starting a session.
-mod support;
+use crate::support;
 use serde_json::Value;
 use std::{
     fs,

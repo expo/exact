@@ -126,6 +126,9 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     }
 
     pub(super) fn sync_input_frames(&mut self, origin: Option<SlotId>) {
+        if !exact_core_plan::LayoutReads::LINKED {
+            return;
+        }
         self.refresh_input_frames(origin);
         #[cfg(any(exact_point_reads, not(exact_core_product)))]
         self.sync_points();
@@ -223,13 +226,15 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 }
             }
             #[cfg(any(exact_range_frames, not(exact_core_product)))]
-            if let Some(id) = name
-                .as_ref()
-                .filter(|_| node.kind == exact_scene::Kind::Field as u32)
-            {
-                geometry
-                    .fields
-                    .insert(id.clone(), [node.node, node.generation]);
+            if let Some(id) = name.as_ref() {
+                // The box that `frames` keeps for an id is also the one a range is read from.
+                if node.kind == exact_scene::Kind::Field as u32 {
+                    geometry
+                        .fields
+                        .insert(id.clone(), [node.node, node.generation]);
+                } else {
+                    geometry.fields.remove(id);
+                }
             }
             Some(exact_scene::Mounted {
                 key: row.id,

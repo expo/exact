@@ -160,28 +160,24 @@ pub(super) fn follows_content(track: &crate::tracks::Track) -> bool {
 }
 
 /// The widths of the columns of a grid sized under a max-content constraint, added up. The widest
-/// share of a flexible one sizes all of them (CSS Grid 2 §12.7.1). `None` where rounding leaves a
-/// column less than its minimum, which need not be exact here.
+/// share of a flexible one sizes all of them (CSS Grid 2 §12.7.1).
 #[cold]
-pub(super) fn max_content_sum(cols: &[crate::tracks::Track]) -> Option<LayoutSum> {
+pub(super) fn max_content_sum(cols: &[crate::tracks::Track]) -> LayoutSum {
     use crate::{
         sizing::Fraction,
-        tracks::{FrRemainder, ONE_FR},
+        tracks::{ColumnShares, ONE_FR},
     };
     let mut widest = Fraction::new(0, ONE_FR);
     for col in cols.iter().filter(|col| col.weight() > 0) {
         widest.include(Fraction::new(i64::from(col.limit().raw()), col.weight()));
     }
-    let mut remainder = FrRemainder::default();
-    cols.iter().try_fold(LayoutSum::ZERO, |sum, col| {
-        let width = match col.weight() {
+    let mut shares = ColumnShares::default();
+    cols.iter().fold(LayoutSum::ZERO, |sum, col| {
+        let (space, all) = (widest.numerator, widest.denominator);
+        sum.add_unit(match col.weight() {
             0 => col.limit(),
-            weight => {
-                let (space, all) = (widest.numerator, widest.denominator);
-                remainder.expand(space, all, weight, LayoutUnit::ZERO)
-            }
-        };
-        (width >= col.base).then(|| sum.add_unit(width))
+            weight => shares.expand(space, all, weight, col.base),
+        })
     })
 }
 

@@ -2,6 +2,9 @@ component App:
   state name = "Towering Peaks"
   state automatic = true
   state explicit = false
+  state choice = "a"
+  state agreed = false
+  state presses = 0
   state day = "2026-09-28"
   state empty = ""
   state tongue = "en"
@@ -10,8 +13,11 @@ component App:
     name = value
   action later:
     day = "2026-05-01"
+    choice = "b"
   action translate:
     tongue = "ar"
+  action pressed:
+    presses = presses + 1
   action mark:
     name = "Pressed"
   view:
@@ -36,6 +42,23 @@ component App:
           input type="date" appearance="auto" bind=day lang="ar" direction="rtl" aria-label="Arabic"
           input type="date" appearance="auto" bind=day width=180 height=60 aria-label="Sized"
           input type="date" appearance="auto" bind=day lang=tongue aria-label="Spoken"
+          column -exact-max-text-size="large" align-items="flex-start":
+            input type="date" bind=day aria-label="Limited"
+            input type="date" bind=empty aria-label="Limited empty"
+            select appearance="auto" bind=choice aria-label="Limited choice" -exact-control-size="mini":
+              option "Alpha" value="a"
+              option "Beta group" value="b"
+          select appearance="auto" bind=choice aria-label="Choice" -exact-control-size=(agreed ? "mini" : "regular"):
+            option "Alpha" value="a"
+            option "Beta group" value="b"
+          select appearance="-exact-wheel" bind=choice aria-label="Wheel":
+            option "Alpha" value="a"
+            option "Beta" value="b"
+          label testId="check-label":
+            text "Agree"
+            input type="checkbox" appearance="auto" bind=agreed press=pressed testId="check"
+          text `Presses ${presses}`
+          input type="checkbox" checked=true disabled=true width=70 height=44 aria-label="Fixed check"
           input type="date" multiple bind=days aria-label="Days"
           column width=90 align-items="flex-start":
             input type="date" appearance="auto" bind=day aria-label="Narrow"
