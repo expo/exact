@@ -892,6 +892,7 @@ async fn session(
         .map(|spec| workspace::Workspace::new(&window, &fixed, input.clone(), spec));
     #[cfg(feature = "commands")]
     let page = options.commands.as_ref().is_some_and(|p| p.page);
+    inline::copy_keys(&window);
     #[cfg(feature = "commands")]
     let commands = options.commands.map(|policy| {
         commands::Menus::attach(
@@ -935,7 +936,6 @@ async fn session(
         glib::Propagation::Proceed
     });
     window.add_controller(keys);
-    window.add_controller(inline::copying());
     #[cfg(all(feature = "canvas-trial", exact_canvas_draw))]
     let follow_canvas_scale = options.follow_canvas_scale;
     #[cfg(not(all(feature = "canvas-trial", exact_canvas_draw)))]

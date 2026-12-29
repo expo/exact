@@ -190,6 +190,18 @@ impl Hand {
         }
         panic!("the window does not show {text}");
     }
+
+    /// Wait until the clipboard holds what `key` should have copied.
+    async fn copied(&self, key: &str, text: &str) {
+        let clipboard = self.0.clipboard();
+        for _ in 0..250 {
+            if clipboard.read_text_future().await.ok().flatten().as_deref() == Some(text) {
+                return;
+            }
+            glib::timeout_future(Duration::from_millis(20)).await;
+        }
+        panic!("{key} does not copy {text}");
+    }
 }
 
 /// Without a window, a key goes through the X server, which repeats it while it is down.
@@ -364,18 +376,8 @@ async fn copy_with_the_keyboard() {
         let label = shown(text).and_downcast::<Label>().unwrap();
         label.select_region(0, to);
     };
-    let copied = async |key: &str, text: &str| {
-        let clipboard = hand.0.clipboard();
-        for _ in 0..250 {
-            if clipboard.read_text_future().await.ok().flatten().as_deref() == Some(text) {
-                return;
-            }
-            glib::timeout_future(Duration::from_millis(20)).await;
-        }
-        panic!("{key} does not copy {text}");
-    };
-    let clipboard = hand.0.clipboard();
-    clipboard.set_text("before");
+    let copied = async |key: &str, text: &str| hand.copied(key, text).await;
+    hand.0.clipboard().set_text("before");
     select("Plain words", 5);
     hand.key("ctrl+c").await;
     copied("Ctrl+C", "Plain").await;
@@ -414,6 +416,81 @@ fn seeded_the_keyboard_copies_the_words_that_are_selected() {
         name,
         contract::compile(COPIED).unwrap(),
         copy_with_the_keyboard(),
+    );
+}
+
+#[cfg(feature = "commands")]
+async fn copy_beside_a_command() {
+    let hand = Hand::opened("Plain words").await;
+    let plain = labelled(hand.0.upcast_ref(), "Plain words");
+    let plain = plain.and_downcast::<Label>().unwrap();
+    plain.select_region(0, 5);
+    hand.key("ctrl+c").await;
+    hand.shows("1 copied").await;
+
+    // Undo selects the word again, and the text keeps its own selection.
+    fn editor(widget: &Widget) -> Option<gtk4::TextView> {
+        let inside = || {
+            std::iter::successors(widget.first_child(), Widget::next_sibling)
+                .find_map(|child| editor(&child))
+        };
+        widget.clone().downcast().ok().or_else(inside)
+    }
+    let draft = editor(hand.0.upcast_ref()).unwrap();
+    let selects = async |ends: Option<(i32, i32)>| {
+        let ends_now = || {
+            let bounds = draft.buffer().selection_bounds();
+            bounds.map(|(a, z)| (a.offset(), z.offset()))
+        };
+        for _ in 0..250 {
+            if ends_now() == ends {
+                return;
+            }
+            glib::timeout_future(Duration::from_millis(20)).await;
+        }
+        panic!("the field selects {:?}, not {ends:?}", ends_now());
+    };
+    assert!(draft.grab_focus());
+    hand.key("ctrl+a").await;
+    selects(Some((0, 4))).await;
+    hand.key("ctrl+b").await;
+    selects(Some((2, 6))).await;
+    plain.select_region(0, 5);
+    selects(None).await;
+    hand.key("ctrl+c").await;
+    hand.copied("Ctrl+C beside a field", "Plain").await;
+    hand.key("ctrl+z").await;
+    selects(Some((0, 4))).await;
+    assert_eq!(plain.selection_bounds(), Some((0, 5)));
+    hand.key("ctrl+c").await;
+    hand.copied("Ctrl+C after Undo", "word").await;
+    hand.shows("1 copied").await;
+    hand.0.close();
+}
+
+#[cfg(feature = "commands")]
+#[test]
+#[ignore = "requires an isolated X11 display with xdotool"]
+fn seeded_a_command_and_a_field_copy_before_the_selected_words() {
+    const COMMANDS: &str = r#"component App:
+  state count = 0
+  action copy():
+    count = count + 1
+  action bold():
+    format("draft", "bold")
+  view:
+    column width=300 height=250:
+      text "Plain words" user-select="text"
+      text `${count} copied`
+      button "Copy" press=copy aria-keyshortcuts="Control+C" width=100 height=32
+      button "Bold" press=bold aria-keyshortcuts="Control+B" width=100 height=32
+      textarea id="draft" markup="markdown" value="word" aria-label="Draft" width=200 height=60
+"#;
+    let name = "layers::tests::seeded_a_command_and_a_field_copy_before_the_selected_words";
+    in_window(
+        name,
+        contract::compile(COMMANDS).unwrap(),
+        copy_beside_a_command(),
     );
 }
 
