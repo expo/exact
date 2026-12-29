@@ -138,8 +138,8 @@ struct MacFrameCommands {
         &Answers {
             live: "!host.retired, ",
             post: r"    let event = ExactSceneTarget(revision: shown.header.revision, node: id, generation: target.generation)
-    guard postAppNativeEventWithRequest(current, event, kind.rawValue, request, value, shown) else {
-      return !macCoreOffMain
+    guard postAppNativeEventWithRequest(current, event, kind.rawValue, request, value, shown) || !macCoreOffMain else {
+      return false
     }
     host.take()
     return true

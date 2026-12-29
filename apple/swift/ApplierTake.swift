@@ -47,6 +47,7 @@ extension SessionView {
   private func applyAutofocus<T>(_ ids: T, owner: UnsafeMutableRawPointer) {}
   func fieldCompletionAcknowledged<T>(_ accepted: T) {}
   func fieldCompletionDidRun<T>(_ session: T, reported: Bool? = nil) {}
+  func fieldCompletionInputsDrained<T>(_ remaining: T) {}
 
   #if RESIDENT
     func takeOpening(_ attempt: OpenPresentation) {
@@ -518,12 +519,10 @@ extension SessionView {
     shown: Bool = false, activation: Bool = false, immediately: Bool = false,
     completion: ((Bool) -> Void)? = nil
   ) {
-    #if FIELD
+    #if FIELD || (CAPTURED_SHOWN && CAPTURED_CLOCK)
       postedRuns += 1
     #endif
-    #if CAPTURED_SHOWN || CANVAS_FIELD_EVENTS
-      let observeClose = listPostsClose()
-    #endif
+    let observeClose = listPostsClose()
     let refreshTurn = beginRefreshPostedTurnHook(self)
     let run = { @MainActor [weak self] in
       guard let self = self, let session = self.session else {
@@ -532,22 +531,37 @@ extension SessionView {
       }
       let ready =
         self.acknowledgement == nil && !self.publication.unapplied && !self.applyingRevision
-      // A recorded input turn requests a take even when it only changed focus.
+      // A timer can publish a revision that removes the target of the queued input.
       var publish = true
-      #if CAPTURED_SHOWN || CANVAS_FIELD_EVENTS
+      #if CAPTURED_SHOWN && CAPTURED_CLOCK
+        var delivered = false
+        let accepted: Bool
+        // A wake or layout report can drain earlier inputs before their callbacks run.
+        if !exact_session_has_posted_run(session, self.postedRuns) {
+          accepted = true
+          publish = false
+        } else if shown {
+          accepted = exact_session_run_shown_with_delivery(session, &publish, &delivered)
+        } else {
+          accepted = exact_session_run(session)
+          delivered = accepted
+        }
+      #elseif CAPTURED_SHOWN || CANVAS_FIELD_EVENTS
         let accepted =
           shown ? exact_session_run_shown(session, &publish) : exact_session_run(session)
+        let delivered = accepted && publish
       #else
         let accepted = exact_session_run(session)
+        let delivered = accepted
       #endif
       if !accepted { self.refuse(self.sessionError()) }
-      if accepted && publish && activation { activateNativeModules(self) }
+      if delivered && activation { activateNativeModules(self) }
       let ibexDelivered = pumpIbexCarrier(self)
       #if FIELD && DEVELOPMENT
         self.worked("input-turn", 0)
       #endif
       #if CAPTURED_SHOWN || CANVAS_FIELD_EVENTS
-        self.fieldCompletionDidRun(session, reported: accepted && publish)
+        self.fieldCompletionDidRun(session, reported: delivered)
         var needsTake = publish || ibexDelivered
         #if FIELD
           // A layout report can drain an edit without taking its revision.
@@ -562,20 +576,18 @@ extension SessionView {
           self.drainImmediateCommands()
           if settled && sequence == self.publication.sequence { self.drainWorldCommands() }
         }
-        if accepted && publish && observeClose { self.recordListCloseWake() }
       #else
         self.take()
       #endif
+      if delivered && observeClose { self.recordListCloseWake() }
       self.drainWindowIntents()
       reconcileRefreshHost(self, refreshTurn)
       completion?(
-        ready && accepted && publish && self.session == session && !self.publication.unapplied
+        ready && delivered && self.session == session && !self.publication.unapplied
           && self.publication.failure == nil)
-      #if FIELD
+      #if FIELD || (CAPTURED_SHOWN && CAPTURED_CLOCK)
         self.postedRuns -= 1
-        #if CAPTURED_SHOWN || CANVAS_FIELD_EVENTS
-          self.fieldCompletionInputsDrained(self.postedRuns)
-        #endif
+        self.fieldCompletionInputsDrained(self.postedRuns)
       #endif
       #if DEVELOPMENT
         if self.presentationIsSettled { self.afterPresentation?() }

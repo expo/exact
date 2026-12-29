@@ -748,7 +748,6 @@ pub(in super::super) fn place(
     event: &gdk::Event,
     detail: u32,
 ) -> Option<MouseRelease> {
-    use gdk::ModifierType as M;
     let (x, y) = event.position()?;
     let window = widget.native().and_downcast::<Window>()?;
     let (dx, dy) = window.surface_transform();
@@ -756,17 +755,22 @@ pub(in super::super) fn place(
     let client = window.compute_point(&viewport(&window)?, &point)?;
     let local = window.compute_point(widget, &point)?;
     let bounds = widget.compute_bounds(widget)?;
-    let mask = event.modifier_state();
-    let held = crate::Held {
-        shift: mask.contains(M::SHIFT_MASK),
-        control: mask.contains(M::CONTROL_MASK),
-        alt: mask.contains(M::ALT_MASK),
-        meta: mask.intersects(M::SUPER_MASK | M::META_MASK),
-    };
+    let held = held(event);
     let border = [local.x() - bounds.x(), local.y() - bounds.y()];
     let mut release = held.release([client.x(), client.y()], Some(border), detail);
     release.modifiers |= pointer(event) << 4 | locks(event);
     Some(release)
+}
+
+pub(in super::super) fn held(event: &gdk::Event) -> crate::Held {
+    use gdk::ModifierType as M;
+    let mask = event.modifier_state();
+    crate::Held {
+        shift: mask.contains(M::SHIFT_MASK),
+        control: mask.contains(M::CONTROL_MASK),
+        alt: mask.contains(M::ALT_MASK),
+        meta: mask.intersects(M::SUPER_MASK | M::META_MASK),
+    }
 }
 
 fn pointer(event: &gdk::Event) -> u8 {

@@ -582,6 +582,8 @@ extension SessionView {
     func runTier2BenchIfNeeded(_ session: UnsafeMutableRawPointer) {}
     func detachAllGestureBridges() {}
     func drainWindowIntents() {}
+    func listPostsClose() -> Bool { false }
+    func recordListCloseWake() {}
     func drainWorldCommands() {
         if worldPending { delivered += 1; worldPending = false }
     }
