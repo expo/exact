@@ -151,7 +151,13 @@ pub(super) fn resolve_packages(
                 &images,
                 &mut bindings,
             );
-            super::super::views::emit(&schema, &module, &provider_type, &mut bindings);
+            super::super::views::emit(
+                &schema,
+                &module,
+                &provider_type,
+                result.slots,
+                &mut bindings,
+            );
         }
         if local::provider_interface(id) == local::NOTIFICATIONS
             && schema

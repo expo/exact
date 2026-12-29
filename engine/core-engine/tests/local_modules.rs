@@ -13,6 +13,7 @@ use std::fs;
 
 mod restart;
 mod shared_reads;
+mod slots;
 
 struct Fixed;
 impl StyledPlatform for Fixed {
@@ -56,6 +57,10 @@ fn boot_with_source(contract: &str) -> (Plan, CoreEngine, Snapshot) {
 }
 
 fn module_plan(contract: &str) -> Plan {
+    module_plan_with_view(contract, "")
+}
+
+fn module_plan_with_view(contract: &str, members: &str) -> Plan {
     let app = tempfile::tempdir().unwrap();
     let root = app.path();
     let module = root.join("modules/meter");
@@ -89,7 +94,9 @@ module:
     event changed(sample: Sample)
     event cleared()
     command flash(times: number) once
-"#,
+"#
+        .to_owned()
+            + members,
     )
     .unwrap();
     let source = root.join("app.contract");

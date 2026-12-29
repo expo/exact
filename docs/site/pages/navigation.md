@@ -109,6 +109,7 @@ Put a `header` first in the route's component, after an optional `head`. Give it
 | Other buttons and links before the heading | Items on the leading side |
 | The same after the heading | Items on the trailing side |
 | `role="status"` text | An item on the corresponding side on iOS. The Mac toolbar skips it. |
+| A [single-choice `select`](#show-the-current-choice-in-the-header) | A pop-up on the corresponding side, showing the chosen option |
 | The first other text after the heading | The subtitle, on macOS and on iOS 26 and later |
 | The first `input type="search"` | The search field |
 | The first `role="tablist"` | A segmented control, one segment for each tab: in place of the title on iOS, in the middle of the toolbar on macOS. Keep the heading. It still names the page for the Back button’s history and for screen readers. |
@@ -137,6 +138,55 @@ On these hosts the `header` is an ordinary box, so its title and buttons stand u
 - To be told when a refactor takes the bar away, add `requires="navigation-bar"` to the `header`, for example in a component that your screens share. `exact check` then refuses the header with the reason, such as a view that comes before it. The attribute adds nothing to the app.
 - On iOS and macOS, a pushed screen with no `header` still gets a bar with a Back button. The first screen of a stack gets none.
 - A `header` in the navigation root, beside the screens, is no bar. Every host draws it as you wrote it, and it stays when the screen changes. On iOS, it starts below the navigation bar of the current screen. With `viewport-fit="cover"` on the root, or `navigationBar="transparent"` on that screen, the bar takes no space from the root, so a header at the top overlaps it. It also overlaps the bar if the header itself reads `var(--exact-safe-area-inset-top)`, which starts it at the top of the window. To show only the shared header, set `navigationBar="none"` on the screens.
+
+### Show the current choice in the header
+
+Put a single-choice `select` before the heading for a leading item or after it for a trailing item. iOS shows a pop-up in the navigation bar and macOS shows one in the window toolbar. Android, Linux, Windows and the web keep the control in the page.
+
+```contract
+routes nav:
+  appearance "/"
+
+component App:
+  state mode = "system"
+  action pick(value: string):
+    mode = value
+  view:
+    main navigationKey=`${top(nav).id}` width="100%" height="100%":
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${e.id}` position="absolute" inset=0:
+          header display="flex" align-items="center":
+            h2 "Style" flex=1
+            select value=mode change=pick aria-label="Appearance":
+              option "System" value="system"
+              option "Light" value="light"
+              option "Dark" value="dark"
+          scroll flex=1 min-height=0:
+            text `Mode: ${mode}`
+          row role="toolbar" toolbarPlacement="bottom":
+            button "Use system setting" press=pick("system")
+```
+
+Choosing Dark sends `"dark"` to `pick`. The bar shows **Dark** and reads it as the value of **Appearance**. Pressing Use system setting changes the same control back to **System**. Bar options use text alone. An image on a UIKit menu action would hide the selected title, so the bar leaves out option symbols. To group the pop-up with nearby buttons on iOS, put them together in a `row role="group"`. Keep a select with `optgroup` in the page.
+
+The last row belongs to this screen. On iOS and iPadOS it becomes the [bottom toolbar](#put-actions-and-search-at-the-bottom). When the tabs are at the bottom, the toolbar sits above them. Omit `toolbarPlacement` on Linux and Windows.
+
+For controls shared across tabs, put an accessory beside the tab list. For example, a player can show the current track and a Pause button above the tabs on iOS 26 and later and on Android.
+
+```text
+row navigationTabAccessory=true height=52 align-items="center":
+  text track flex=1
+  button "Pause" press=pause
+row role="tablist" aria-label="Music" tab-bar-minimize="on-scroll-down":
+  button role="tab" aria-controls="panel-library" aria-selected=(nav.tab == "library") press=choose("library"):
+    image "symbol:play"
+    text "Library"
+  button role="tab" rel="search" aria-controls="panel-search" aria-selected=(nav.tab == "search") press=choose("search"):
+    image "symbol:search"
+    text "Search"
+```
+
+On iOS 26 and later, `tab-bar-minimize="on-scroll-down"` lets the tab bar shrink as the page scrolls down. Use `"on-scroll-up"` for the other direction or `"never"` to keep the full bar. See [Tabs](#tabs) for the search tab and its placement.
 
 ### Offer recent searches on macOS
 

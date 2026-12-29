@@ -1,7 +1,6 @@
 //! What `showFile` can open in an Android app (LLP 1069.012).
 use crate::hybrid_verify::app_config;
 use exact_plan::Plan;
-use exact_surface_build::capture::{folders, literal_calls, staged, ungranted};
 use std::path::Path;
 
 /// The key that `exact check` points at in the source.
@@ -13,35 +12,5 @@ pub fn show_file(plan: &Plan, app: &Path) -> Result<Option<Vec<String>>, String>
     if !exact_core_plan::show_file_required(plan) {
         return Ok(None);
     }
-    let calls = literal_calls(plan, "showFile").ok_or(
-        "Cannot read the arguments of `showFile` in this plan. Rebuild the app from source.",
-    )?;
-    let folders = folders(&app_config(app)?, "fs.read")?;
-    let mut paths = calls.iter().filter_map(|[path, _]| *path);
-    if let Some(path) = paths.clone().find(|path| !readable(path)) {
-        return Err(format!(
-            "`showFile` cannot read {path}. Name a file under app:/data, app:/cache or app:/tmp, \
-             without `%`, `\\` or an empty, `.` or `..` part."
-        ));
-    }
-    if let Some((path, grant)) = paths.find_map(|p| ungranted(p, &folders, "fs.read")) {
-        return Err(format!(
-            "No grant in app.json lets `showFile` read {path}. Add {grant} to `grants`."
-        ));
-    }
-    if folders.is_empty() {
-        return Err("`showFile` needs a grant for the folder of the file. Add \"fs.read app:/data\" to `grants` in app.json.".into());
-    }
-    Ok(Some(staged(&folders)))
-}
-
-/// Whether the running app can read a path of this form. `AppFiles.kt` has the same rule.
-fn readable(path: &str) -> bool {
-    let parts: Vec<_> = path.split('/').collect();
-    let ["app:", "data" | "cache" | "tmp", names @ ..] = &parts[..] else {
-        return false;
-    };
-    !names.is_empty()
-        && !path.contains(['\0', '\\', '%'])
-        && !names.iter().any(|name| matches!(*name, "" | "." | ".."))
+    contract::file_commands::show_file(plan, &app_config(app)?).map(Some)
 }
