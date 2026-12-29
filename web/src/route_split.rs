@@ -253,7 +253,10 @@ pub(crate) fn has_resizable(plan: &Plan) -> bool {
 pub(crate) fn keep_rails(dom: &mut String, viewport_lists: bool) -> Result<(), String> {
     // A style write clears the measured widths. A layout read before the
     // commit would then clamp a strip against the default divider position.
-    dom.before("if(row.text!==undefined){", "routeSplitRestore(node);")?;
+    dom.before(
+        "if(row.text!==undefined){",
+        "routeSplitRestore(node,row.attrs.style);",
+    )?;
     // The viewport list cursor and key map already skip unkeyed children.
     if viewport_lists {
         return Ok(());

@@ -294,6 +294,8 @@ pub(crate) struct State<E: Engine> {
     waited: BTreeSet<Ticket>,
     /// The numbers of the requests that `app.ts` waits for.
     requests: BTreeSet<u64>,
+    /// When the next timer of the session actor is due.
+    script_timer: Option<f64>,
     /// The unanswered calls of the session actor: the epoch each was asked in, and its source.
     actor_calls: BTreeMap<Ticket, (u64, String)>,
     asking: Option<replies::Asking>,
@@ -399,6 +401,7 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
             scripted: BTreeSet::new(),
             waited: BTreeSet::new(),
             requests: BTreeSet::new(),
+            script_timer: None,
             actor_calls: BTreeMap::new(),
             asking: None,
             restarted: false,

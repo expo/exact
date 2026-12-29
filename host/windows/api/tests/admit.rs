@@ -4,6 +4,9 @@ use exact_windows_api::{admit, decode, describe, encode, keeps, App, Art, Runner
 use sha2::{Digest, Sha256};
 use std::path::Path;
 
+#[path = "admit/motion.rs"]
+mod motion;
+
 fn plan(source: &str) -> Plan {
     contract::compile(source).unwrap_or_else(|e| panic!("{e}\n{source}"))
 }
@@ -476,7 +479,7 @@ fn a_pinch_is_refused_with_what_windows_has() {
 #[test]
 fn local_traits_are_refused_with_alternatives() {
     let why = refused(&plan(
-        r#"type Box = { horizontalSizeClass: string?, verticalSizeClass: string?, tabAccessoryEnvironment: string? }
+        r#"type Box = { horizontalSizeClass: string?, verticalSizeClass: string?, tabAccessoryEnvironment: string?, isTabBarShowingSections: bool? }
 component App
   resource box = exactGeometry("review") as shape Box
   view
@@ -488,6 +491,8 @@ component App
         "horizontalSizeClass",
         "verticalSizeClass",
         "tabAccessoryEnvironment",
+        "isTabBarShowingSections",
+        "page shortcuts",
         "both placements",
         "exactViewport()",
     ] {

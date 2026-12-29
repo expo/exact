@@ -197,6 +197,13 @@ final class Snapshot {
 func projectNativeNavigationItem(_ host: SessionView, _ controller: UIViewController) {
   guard let menu = host.menu, controller === host.controllers[2] else { return }
   let item = controller.navigationItem
+  if !item.leadingItemGroups.isEmpty {
+    let groups = item.leadingItemGroups
+    item.leadingItemGroups =
+      groups.filter { $0.barButtonItems.contains(menu) }
+      + groups.filter { !$0.barButtonItems.contains(menu) }
+    return
+  }
   let prior = host.replacesLeadingItems ? [] : item.leftBarButtonItems ?? []
   item.leftBarButtonItems = [menu] + prior.filter { $0 !== menu }
 }
@@ -587,6 +594,19 @@ struct PrePushAndInsetProbeMain {
       scene.nodes[22]?.flags = 0
       session.applyNavigationChrome(changed: false, coverage: [], gates: [22])
       check(canSwipe(), "an enabled Back button blocked a swipe")
+      let original = item.leftBarButtonItems!
+      item.leadingItemGroups = original.map {
+        UIBarButtonItemGroup(barButtonItems: [$0], representativeItem: nil)
+      }
+      check(canSwipe(), "grouped Back blocked a swipe")
+      original[0].isEnabled = false
+      check(!canSwipe(), "disabled grouped Back allowed a swipe")
+      original[0].isEnabled = true
+      session.notifyNavigationObservers(page)
+      check(
+        item.leadingItemGroups.first?.barButtonItems.first === original[0]
+          && item.leadingItemGroups.count == original.count, "moving Back flattened groups")
+      item.leftBarButtonItems = original
       var guarded = 0
       let action = UIAction { _ in guarded += 1 }
       item.routeBackAction = action

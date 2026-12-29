@@ -105,6 +105,9 @@ pub trait MeasureLeaf {
     fn cuts_text(&self, _: [U; 2], _ellipsis: bool) -> Result<bool, LeafFailure> {
         Ok(false)
     }
+    /// The size of the content, on each axis the one given if there is one, and its contributions.
+    /// A height that is given does not change the block contributions: those are the natural height
+    /// at this width, which is kept to answer for other heights.
     fn measure(&self, known: [Option<U>; 2]) -> Result<LeafMetrics, LeafFailure>;
 }
 

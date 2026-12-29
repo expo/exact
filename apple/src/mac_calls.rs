@@ -196,12 +196,20 @@ mod modules;
 
 #[cfg(feature = "data-actor")]
 pub(crate) mod actor;
+#[cfg(all(feature = "data-actor", any(exact_app_socket, test)))]
+mod sockets;
 
 enum Request {
     #[cfg(all(feature = "ibex-carrier", any(exact_app_http, test)))]
     Configure(url_session::Sender<Ticket>),
     #[cfg(all(feature = "data-actor", any(exact_app_http, test)))]
     Fetched(exact_js_ibex::actor::http::FetchReply, actor::Lease, Ticket),
+    #[cfg(feature = "data-actor")]
+    Timer,
+    #[cfg(all(feature = "data-actor", any(exact_app_socket, test)))]
+    Sockets(sockets::Transport),
+    #[cfg(feature = "data-actor")]
+    Socket(u64, exact_js_ibex::actor::sockets::SocketEvent),
     #[cfg(feature = "data-actor")]
     Reset(actor::Scope),
     #[cfg(feature = "data-actor")]
@@ -253,7 +261,7 @@ impl Worker {
         let scope = actor::Scope::default();
         #[cfg(feature = "data-actor")]
         let initial = scope.clone();
-        #[cfg(all(feature = "data-actor", any(exact_app_http, test)))]
+        #[cfg(feature = "data-actor")]
         let resume = requests.clone();
         #[cfg(exact_app_secrets)]
         let unlocks = exact_apple_keychain::Unlocks::from_grants(
@@ -282,7 +290,7 @@ impl Worker {
             .name("exact.mac.calls".into())
             .spawn(move || {
                 #[cfg(feature = "data-actor")]
-                let Ok(actor) = actor::Actor::new(sources, initial, &bytecode) else {
+                let Ok(actor) = actor::Actor::new(sources, initial, &bytecode, resume) else {
                     wake.post(true);
                     return;
                 };
@@ -308,12 +316,21 @@ impl Worker {
                 if runtime.ibex.is_err() {
                     wake.post(true);
                 }
-                for request in receive {
+                loop {
+                    #[cfg(feature = "data-actor")]
+                    let request = jobs.actor.next(&receive);
+                    #[cfg(not(feature = "data-actor"))]
+                    let request = receive.recv().ok();
+                    let Some(request) = request else {
+                        break;
+                    };
+                    #[cfg(feature = "data-actor")]
+                    let mut wake_empty = true;
                     let answers = match request {
                         #[cfg(all(feature = "ibex-carrier", any(exact_app_http, test)))]
                         Request::Configure(sender) => {
                             #[cfg(feature = "data-actor")]
-                            jobs.actor.configure_http(&sender, resume.clone());
+                            jobs.actor.configure_http(&sender);
                             runtime.http = sender.owner.clone();
                             runtime.ibex = runtime.ibex.and_then(|ibex| {
                                 ibex.with_http_transport(std::sync::Arc::new(sender))
@@ -326,6 +343,24 @@ impl Worker {
                         #[cfg(all(feature = "data-actor", any(exact_app_http, test)))]
                         Request::Fetched(reply, lease, cap) => {
                             jobs.actor.fetched(reply, lease, cap, &jobs.dispatch)
+                        }
+                        #[cfg(feature = "data-actor")]
+                        Request::Timer => {
+                            let (answers, dispatched) = jobs.actor.timer(&jobs.dispatch);
+                            wake_empty = dispatched;
+                            answers
+                        }
+                        #[cfg(all(feature = "data-actor", any(exact_app_socket, test)))]
+                        Request::Sockets(transport) => {
+                            jobs.actor.sockets.transport = Some(transport);
+                            continue;
+                        }
+                        #[cfg(feature = "data-actor")]
+                        Request::Socket(id, event) => {
+                            let (answers, dispatched) =
+                                jobs.actor.socket(id, event, &jobs.dispatch);
+                            wake_empty = dispatched;
+                            answers
                         }
                         #[cfg(feature = "data-actor")]
                         Request::Reset(scope) => jobs.actor.reset(scope),
@@ -367,6 +402,10 @@ impl Worker {
                             continue;
                         }
                     };
+                    #[cfg(feature = "data-actor")]
+                    if answers.is_empty() && !wake_empty {
+                        continue;
+                    }
                     if !answers.is_empty() && send.send(answers).is_err() {
                         break;
                     }
@@ -648,6 +687,24 @@ pub unsafe extern "C" fn exact_http_download_install(
     if let (Some(worker), Ok(folder)) = (raw.cast::<Worker>().as_mut(), folder) {
         let folder = std::path::Path::new(folder).into();
         worker.download = Some(url_session::download::Download { folder, start });
+    }
+}
+
+/// Let the actor open WebSockets.
+///
+/// # Safety
+/// The worker is live. Both callbacks can run on any thread for as long as the process lives, and
+/// borrow their bytes for the call.
+#[cfg(all(feature = "data-actor", any(exact_app_socket, test)))]
+#[no_mangle]
+pub unsafe extern "C" fn exact_actor_socket_install(
+    raw: *mut c_void,
+    open: sockets::Open,
+    control: sockets::Control,
+) {
+    if let Some(worker) = raw.cast::<Worker>().as_ref() {
+        let transport = sockets::Transport { open, control };
+        let _ = worker.requests.send(Request::Sockets(transport));
     }
 }
 

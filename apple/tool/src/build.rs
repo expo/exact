@@ -132,6 +132,7 @@ fn build_at(
     own.config.app_http = app_http;
     own.config.app_upload = app_upload;
     own.config.app_download = app_download;
+    own.config.app_socket = app_socket(app_bytecode.as_deref(), &own.config.data_actor);
     own.config.app_secrets = ibex_carrier && app_secrets(app_bytecode.as_deref());
     let (dedicated, mut session_archive) = own.select_session_archive(
         compiled.as_ref().map(|((plan, _), _, _)| plan),
@@ -332,6 +333,9 @@ fn build_at(
         own.config.uikit.arrangement = owner.arrangement || owner.route_bar;
         let header_controls = selection::headers::controls(&plan);
         let wordmark = images && (reloadable || header_controls.wordmark);
+        own.config.uikit.title_editor = enabled(exact_core_plan::title_editor);
+        flags.nav_chrome |= own.config.uikit.title_editor;
+        sources.swift(own.config.uikit.title_editor, "title/TitleEditor");
         flags.nav_chrome |= header_controls.wordmark
             || (own.config.uikit.bar_menus && plan.router.is_some())
             || owner.route_bar
@@ -479,6 +483,7 @@ fn build_at(
             hooks.field && origin.is_none(),
             reloadable || canvas_field_events,
             hooks.reads_input_rows()
+                || own.config.uikit.title_editor
                 || own.config.list_selection
                 || keys
                 || hooks.gesture_commits
@@ -736,6 +741,7 @@ fn build_at(
             app_http,
             app_upload,
             app_download,
+            app_socket: own.config.app_socket,
             account_view: account,
             account_windows: origin.as_ref().is_some_and(|o| o.account_windows),
             ..hooks
@@ -864,6 +870,7 @@ fn build_at(
                 &mut header,
                 &mut registry,
                 captured_inputs::LinkSelection {
+                    motion: hooks.motion,
                     native: own.native_inputs(native_hints, worker_engine),
                     reports,
                     development,

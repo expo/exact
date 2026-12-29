@@ -575,6 +575,8 @@ pub(crate) struct Table {
     /// keeps this.
     idle_defers: Vec<(ReplySelector, Span)>,
     pub streams: HashMap<String, crate::state::streams::Fixture>,
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    pub servers: crate::scripts::sockets::Servers,
     /// While any response is armed, every live request needs a local reply.
     active_answers: usize,
     permission: Option<contract::test_permission::Permission>,
@@ -877,6 +879,16 @@ impl Table {
                 resource, events, ..
             } => {
                 self.arm_stream(resource, events);
+                return true;
+            }
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            Step::AnswerSocket {
+                prefix,
+                events,
+                code,
+                ..
+            } => {
+                self.servers.arm(prefix, events, *code);
                 return true;
             }
             Step::AnswerCall { source, body, span } => {
