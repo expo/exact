@@ -137,7 +137,7 @@ Contract checks each answer against the type that the resource or mutation names
 | A list, `T[]` | An array, `T[]` |
 | An option, `T?` | `T \| null` |
 
-A function can return its answer or a promise of it. Contract has no bytes type, so a function cannot return an `ArrayBuffer` or a `Uint8Array`. The web refuses TypeScript `enum` declarations, so use a string literal union for a Contract string enum. A declaration such as `enum Level = Low | High` defines cases and has a different type.
+A function can return its answer or a promise of it. Contract has no bytes type, so a function cannot return an `ArrayBuffer` or a `Uint8Array`. Without [`app-sources`](#keep-a-client-on-the-web), the web refuses TypeScript `enum` declarations, so use a string literal union for a Contract string enum. A declaration such as `enum Level = Low | High` defines cases and has a different type.
 
 With the TypeScript tools installed (see [Check your code](#check-your-code)), a build also checks each function's signature against the call. A call such as `greet(name)` cannot use an export that requires both `name` and `suffix`.
 
@@ -474,11 +474,12 @@ For a web-only cache, queue or image, enable `"modules": ["app-sources"]` in `ap
 `app.ts` imports other files of the app by relative path, with named imports, such as `import { words } from "./text"`. The path can also end in `.ts`, as in `"./text.ts"`, on every host.
 
 - To run on every host, import only `.ts` files inside the app folder with named imports.
-- The web refuses packages from `node_modules`, default exports, re-exports and `import()`. Native builds can bundle pure packages from `node_modules` and accept default exports and re-exports inside imported files.
+- Without `app-sources`, the web refuses packages from `node_modules`, default exports, re-exports and `import()`. Native builds can bundle pure packages from `node_modules` and accept default exports and re-exports inside imported files.
 - If a package's default entry point cannot be bundled for iOS, macOS, Android, `exact open`, `exact test` or `exact verify`, for example because it imports `node:path`, the build tries again with the `browser` condition in the `exports` of every package. If that fails too, the error describes the default entry point. A package that bundles but uses a refused global, such as `window`, gets no second try.
-- Linux and Windows builds, and builds of an app with `dataActor`, never try the `browser` condition and refuse a package that writes a key it computes, as `table[key] = value` does in Zod 4. `exact test` builds an app with `dataActor` the same way. For other apps, such a package can run in `exact test` and still fail on Linux or Windows. To avoid the difference, copy the function you need into a file beside `app.ts`.
+- With [`app-sources`](#keep-a-client-on-the-web), the web build bundles packages for the browser, with or without `dataActor`. It uses the `browser` condition and accepts a package that writes a key it computes, as `table[key] = value` does. `exact test web` runs this build.
+- Linux and Windows builds, and iOS and macOS builds of an app with `dataActor`, never try the `browser` condition and refuse a package that writes a key it computes, as `table[key] = value` does in Zod 4. `exact test` without `web` builds an app with `dataActor` the same way. For other apps, such a package can run in `exact test` and still fail on Linux or Windows. To avoid the difference, copy the function you need into a file beside `app.ts`.
 - A file that `app.ts` imports only for its types, with `import type`, is checked but not published.
-- On the web, each file can be at most 256 KiB.
+- Without `app-sources`, each file can be at most 256 KiB on the web.
 - Native hosts refuse an export of `app.ts` that Contract does not call, other than `grants` (`contract-ts-exports`). Keep helpers in another file, as `words` is in `text.ts`. They leave out `pickFiles`, `saveFile` and `shareFiles`, which [only a page calls](../../@main/web/DATA.md#share-a-file), with the code that nothing else uses.
 - `app.ts` can import operations and types from an app-owned `local/<slug>` module listed in `app.json` (on the web, iOS, macOS, Android and Linux).
 - `app.ts` can also import operations and types from a [standard package](../../@main/modules/PACKAGES.md#call-a-package-from-typescript) listed in `app.json`, such as `import { getCurrentPosition } from "@exact/location"`. Operations that need a press stay in Contract.
@@ -530,7 +531,7 @@ The web and ibex give `app.ts` different sets of globals. This table lists what 
 | `fetch`, `setTimeout` and `WebSocket` | No. A [session actor](#keep-a-client-on-the-web) has `setTimeout` and `WebSocket` | No. A [session actor](#share-typescript-state-across-calls) has `setTimeout` and `WebSocket` |
 | `window`, `document`, `navigator`, `self` | No | No |
 
-The web refuses each "No" when it builds the app, with `web.static-required`. The native build refuses `Math.random()`, `setTimeout`, and `Date` and `crypto` without their grants, with `contract-ts-admission`, and `window`, `document`, `navigator` and `self` as forbidden globals. ibex has no global `fetch` or `Intl`. In an ordinary app a call that uses either fails. If the app declares `dataActor`, the build rejects global `fetch`. Use the [granted import](#share-typescript-state-across-calls) inside the actor.
+Without [`app-sources`](#keep-a-client-on-the-web), the web refuses each "No" when it builds the app, with `web.static-required`. The native build refuses `Math.random()`, `setTimeout`, and `Date` and `crypto` without their grants, with `contract-ts-admission`, and `window`, `document`, `navigator` and `self` as forbidden globals. ibex has no global `fetch` or `Intl`. In an ordinary app a call that uses either fails. If the app declares `dataActor`, the build rejects global `fetch`. Use the [granted import](#share-typescript-state-across-calls) inside the actor.
 
 For HTTP reads, use a Contract source with a `url`. In `exact dev ios`, a standalone iOS or macOS app without a collection, or an Android, Linux or Windows app, you can use `import { fetch } from "exact:http"` for a mutation. In an app with `dataActor`, the [session actor](#share-typescript-state-across-calls) can also use it to answer a resource. In `exact test`, [the test answers the request](testing.md#answer-a-request-from-typescript).
 
@@ -688,7 +689,7 @@ The native build admits one use of a forbidden global: a single property read di
 
 A package from `node_modules` gets one more allowance. Inside its functions the native build replaces each read it would refuse with a throw, so the package builds. It does the same for `typeof navigator.userAgent` anywhere in a package, including outside a function, where a package may keep it behind a test the build does not recognize, such as an `if` block. Code that reaches such a throw fails with a `ReferenceError` whose message names the global. If a line in `grants` would admit the call, as `clock` does for `Date.now()`, the message names that grant too. The build still refuses a read that is certain to run while the package loads, such as `(() => window.name)()` outside other functions, and gives its place in the package.
 
-Builds for iOS, macOS and Android, `exact open`, `exact test` and `exact verify` let a package call `Math.random()` when `app.ts` declares the `crypto.random` grant. Some packages, such as `bignumber.js`, make this call while they load, so they need the grant even if your code uses no random numbers. Linux and Windows builds, and builds of an app with `dataActor`, do not allow the call, and they refuse `bignumber.js`.
+Builds for iOS, macOS and Android, `exact open`, `exact test` and `exact verify` let a package call `Math.random()` when `app.ts` declares the `crypto.random` grant. Some packages, such as `bignumber.js`, make this call while they load, so they need the grant even if your code uses no random numbers. Linux and Windows builds do not allow the call, and they refuse `bignumber.js`. For an app with `dataActor`, iOS and macOS builds and `exact test` without `web` do the same. With [`app-sources`](#keep-a-client-on-the-web), the web build lets a package make the call, with or without the grant.
 
 `app.ts` declares grants in one export, one grant on each line:
 
@@ -710,7 +711,7 @@ Named sources receive no `Storage` object. Native builds and the hostless runner
 
 On the web, call the clock and UUID functions directly inside a function. The grants in `app.ts` apply to its imports too. Avoid generating IDs inside a resource that may refresh.
 
-Write functions that use only their arguments and constants, so they behave the same on every host. The web refuses state outside a function, and more of TypeScript than the native build does:
+Write functions that use only their arguments and constants, so they behave the same on every host. Without [`app-sources`](#keep-a-client-on-the-web), the web refuses more of TypeScript than the native build does, and without `dataActor` it also refuses state outside a function:
 
 | The web refuses | Write |
 | --- | --- |

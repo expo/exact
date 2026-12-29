@@ -547,13 +547,13 @@ On Android and Linux, `:hover` shows while a pointer is over the element or anyt
 
 On Linux, `:focus-visible` shows on an element that took the focus after a key, such as Tab, and not after a click. A text field shows it for any focus, as on the web.
 
-On iOS and macOS the look changes at once. For a hover background, use a literal colour such as `#9ac6ff` or a `light-dark()` pair. A colour role such as `AccentColor` leaves the resting background in place.
+On iOS and macOS the look changes at once. For a hover background on both, use a literal colour such as `#9ac6ff` or a `light-dark()` pair. On macOS, a colour role that your design doesn't set, such as the system `AccentColor` (or `AccentColor` in an app that sets `accent-color`), leaves the resting background in place. On iOS, colour roles draw unless the app sets `accent-color`, which leaves the resting background in place for `AccentColor` and for roles that follow it (such as `Highlight` and `LinkText`) unless your design sets them.
 
 On the web, Android and Linux it changes at once unless the element has a [`transition`](motion.md#animate-a-change-with-transition) for that property. On Android that eases `opacity` and `scale` only, and the colours change at once. On these three hosts a `color` in `:hover` also reaches the text inside that inherits it. Android and Linux don't draw a state block on a `text` inside another `text`.
 
 | State | Web | iOS | macOS | Android | Linux |
 | --- | --- | --- | --- | --- | --- |
-| `:hover` with `background-color` | Yes | Literal or light and dark pair | Literal or light and dark pair | Yes | Yes |
+| `:hover` with `background-color` | Yes | Yes, with the `accent-color` limit above | Literal, `light-dark()`, or a role your design sets (except `AccentColor` with `accent-color`) | Yes | Yes |
 | `:hover` with `opacity` or `scale` | Yes | Yes | Yes | Yes | Yes |
 | `:hover` with `color` or `border-color` | Yes | Not yet | Not yet | Yes | Yes |
 | `:hover` with `box-shadow` or `outline` | Yes | Not yet | Not yet | Not yet | Not yet |
