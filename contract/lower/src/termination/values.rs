@@ -81,8 +81,8 @@ impl Inputs {
 
     pub(super) fn values_counted(&self, visits: &mut Visits) -> Vec<Input> {
         let mut pending = vec![self.root];
-        let mut visited = HashSet::new();
-        let mut seen = HashSet::new();
+        // `Graph::leaf` gives each input one source, so visiting a source once lists it once.
+        let mut visited = HashSet::with_hasher(super::FnvBuildHasher);
         let mut values = Vec::new();
         while let Some(source) = pending.pop() {
             visits.count(1);
@@ -90,13 +90,28 @@ impl Inputs {
                 continue;
             }
             match self.causes[source] {
-                Cause::Input(input) if seen.insert(input) => values.push(input),
-                Cause::Input(_) => {}
+                Cause::Input(input) => values.push(input),
                 Cause::Both(a, b) => pending.extend([b, a]),
             }
         }
         values
     }
+}
+
+#[test]
+fn shared_inputs_keep_their_first_position() {
+    let mut graph = Graph::new();
+    let clock = graph.leaf(Input::Clock);
+    let route = graph.leaf(Input::Route);
+    let shared = graph.both(clock, route);
+    let again = graph.leaf(Input::Clock);
+    let other = graph.both(route, again);
+    let root = graph.both(shared, other);
+    let inputs = Inputs {
+        causes: graph.causes.into(),
+        root,
+    };
+    assert_eq!(inputs.values(), [Input::Clock, Input::Route]);
 }
 
 impl PartialEq for Inputs {

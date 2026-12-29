@@ -368,6 +368,23 @@ impl Host {
         self.waits
     }
 
+    /// Lets the system have the memory of every tile, while none is on a screen. Uses no GPU.
+    pub fn hide(&mut self, tiles: &mut Tiles) {
+        tiles.hide(&mut Planning {
+            textures: &mut self.textures,
+            device: &mut self.device,
+            label: None,
+            made: vec![],
+        });
+        // The window system reads none of them either.
+        for (at, _) in self.textures.leaving.drain(..) {
+            if let Some(held) = self.textures.held.get_mut(&at) {
+                held.lent = held.memory.let_go();
+            }
+        }
+        self.waits = self.display.waits();
+    }
+
     /// Whether there is memory left that [`Self::tidy`] can let the system have.
     pub fn waits(&self) -> bool {
         self.waits

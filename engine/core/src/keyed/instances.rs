@@ -259,12 +259,12 @@ impl<V> Instances<V> {
 impl<V: Clone> Instances<V> {
     fn locals<E>(
         &self,
-        address: String,
+        address: &str,
         writes: &LocalWrites<V>,
         init: impl FnOnce() -> Result<BTreeMap<u32, V>, E>,
     ) -> Result<(Option<Rc<str>>, Locals<V>), E> {
-        let previous = self.frames.get_key_value(address.as_str());
-        let changes = writes.get(&address).filter(|c| !c.is_empty());
+        let previous = self.frames.get_key_value(address);
+        let changes = writes.get(address).filter(|c| !c.is_empty());
         let locals = match (previous, changes) {
             (Some((_, frame)), None) => frame.locals.clone(),
             (Some((_, frame)), Some(changes)) => {
@@ -362,7 +362,7 @@ impl<V: Clone> Instances<V> {
         previous: &Self,
         writes: &LocalWrites<V>,
         outer: &Context<V>,
-        address: String,
+        address: &str,
         item: Option<V>,
         index: usize,
         init: impl FnOnce() -> Result<BTreeMap<u32, V>, E>,
@@ -375,7 +375,7 @@ impl<V: Clone> Instances<V> {
         previous: &Self,
         writes: &LocalWrites<V>,
         outer: &Context<V>,
-        address: String,
+        address: &str,
         value: Option<V>,
         index: impl Into<Option<usize>>,
         region: Option<u32>,
@@ -401,7 +401,7 @@ impl<V: Clone> Instances<V> {
         previous: &Self,
         writes: &LocalWrites<V>,
         outer: &Context<V>,
-        address: String,
+        address: &str,
         region: u32,
         use_id: u32,
         props_start: u32,
@@ -429,7 +429,7 @@ impl<V: Clone> Instances<V> {
             let (id, _, _) = frame.component_use.as_ref()?;
             let frame = if writes.get(&**address).is_some_and(|w| !w.is_empty()) {
                 let init = || Ok::<_, ()>(BTreeMap::new());
-                let (_, locals) = self.locals(String::from(&**address), writes, init).ok()?;
+                let (_, locals) = self.locals(address, writes, init).ok()?;
                 Rc::new(Frame {
                     locals,
                     ..(**frame).clone()
@@ -453,7 +453,7 @@ impl<V: Clone> Instances<V> {
         })
     }
 
-    pub fn bind(&mut self, key: String, site: u32, context: &Context<V>) {
+    pub fn bind(&mut self, key: &str, site: u32, context: &Context<V>) {
         self.sites.insert(Rc::from(key), (site, context.clone()));
     }
     /// A surviving frame keeps its address allocation across renders.
@@ -573,7 +573,7 @@ fn drop_under<T: Clone>(
 impl<V: Clone> Instances<V> {
     /// A tab panel whose contents were made at `address`, its node's site. It is held as a
     /// frame without locals, so it lasts while a render keeps the panel and goes with it.
-    pub fn make(&mut self, address: String) {
+    pub fn make(&mut self, address: &str) {
         self.frames
             .insert(Rc::from(address), Rc::new(Frame::default()));
     }
