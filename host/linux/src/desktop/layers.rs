@@ -429,12 +429,16 @@ impl Display {
     pub fn update(&self, stack: Stack, widgets: &HashMap<Target, Native>) -> Option<Widget> {
         if let Some(hints) = self.hints.get() {
             let opener = stack.hint.as_ref().and_then(|hint| {
-                let target = Target {
+                let target = |o: exact_core_engine::terminal_menus::Occurrence| Target {
                     visit: stack.active,
-                    node: hint.opener.node,
-                    generation: hint.opener.generation,
+                    node: o.node,
+                    generation: o.generation,
                 };
-                Some((target, &widgets.get(&target)?.widget))
+                // A box around the hint can hide it.
+                let root = widgets.get(&target(hint.root));
+                root.filter(|n| n.widget.is_child_visible())?;
+                let opener = target(hint.opener);
+                Some((opener, &widgets.get(&opener)?.widget))
             });
             hints.present(stack.hint.as_ref(), opener);
         }
