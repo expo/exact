@@ -277,6 +277,75 @@ ${counter}`, async page => {
     expect(await text(page, 'north')).toBe('South');
   });
 
+for (const engine of ['chromium', 'firefox', 'webkit']) {
+  published(`a fragment opens the detail of a declared split (${engine})`, 'split-fragment', `routes nav:
+  home "/" split width=280 minWidth=600:
+    detail "/detail"
+component App:
+  state picked = "none"
+  action show:
+    nav = push(nav, "/detail")
+  action pick:
+    picked = "one"
+  action leave:
+    nav = back(nav)
+  view:
+    main navigationKey=\`\${top(nav).id}\`:
+      for visit in stack(nav) key=visit.id:
+        column navigationKey=\`\${visit.id}\`:
+          if visit.name == "home":
+            scroll height=100 testId="list":
+              text "Above" height=60
+              button "Show" press=show
+              text picked testId="picked"
+              text "Below" height=900
+          else:
+            h1 "Detail"
+            button "Pick" press=pick
+            button "Leave" press=leave
+`, null, async (page, mode, html) => {
+    const url = 'https://site.example/';
+    await page.route(url + '**', route => route.fulfill({contentType: 'text/html',
+      body: `<!doctype html><div id="mount">${html}</div>`}));
+    await page.goto(url);
+    const list = page.getByTestId('list');
+    await list.evaluate(node => { node.scrollTop = 50; });
+    await press(page, 'Show');
+    await heading(page, 'Detail');
+    await press(page, 'Pick');
+    await press(page, 'Leave');
+    await page.waitForFunction(() => location.pathname === '/');
+    expect(await text(page, 'picked')).toBe('one');
+    expect(await list.evaluate(node => node.scrollTop)).toBe(50);
+    await press(page, 'Show');
+    await heading(page, 'Detail');
+  }, ['--fragment', 'mount'], {}, engine);
+}
+
+for (const engine of ['chromium', 'firefox', 'webkit']) {
+  published(`a key goes after new text that extends the letter before it (${engine})`, 'extended-letter', `component App:
+  state draft = "cafe menu"
+  action edit(value: string):
+    draft = value
+  action rewrite:
+    draft = "cafe\u0301s menu"
+  view:
+    column:
+      input value=draft input=edit aria-label="Line"
+      textarea value=draft input=edit aria-label="Text"
+      button "Rewrite" press=rewrite
+`, '/', async page => {
+    for (const name of ['Line', 'Text']) {
+      const field = page.getByLabel(name);
+      await field.fill('cafe menu');
+      await field.evaluate(node => node.setSelectionRange(3, 4));
+      await page.getByRole('button', {name: 'Rewrite'}).evaluate(node => node.click());
+      await page.keyboard.type('x');
+      expect(await field.inputValue(), name).toBe('cafe\u0301sx menu');
+    }
+  }, [], {}, engine);
+}
+
 for (const [kind, field, target] of [
   ['input', 'input aria-label=name', 'input'],
   ['Markdown link', 'text "[Guide](https://example.com/)" markup="markdown"', 'a'],

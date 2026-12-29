@@ -1174,6 +1174,13 @@ pub(crate) fn session(plan: &Plan, options: Session) -> Result<String, String> {
     let source = select_template(&source, "redo", redo);
     let source = select_template(&source, "saved-router", redo && ops.saved);
     let source = select_template(&source, "stamp-skip", !slots.is_empty());
+    let returns = native && plan.facts.split_navigation;
+    let dialogs = framed && plan.nodes.iter().any(|node| props::dialog(plan, &node));
+    // A list that stays shown, or a dialog above the pages, keeps the focus in it.
+    let source = select_template(&source, "split-return", returns);
+    let source = select_template(&source, "page-dialog", dialogs);
+    // Back shows its page and focuses the opener before the browser confirms it. The confirmation
+    // then keeps the control that has the focus, because the person can have moved it since.
     let source = select_template(&source, "native-pop", native);
     // Boot opens an empty stack. Later live writes on a single stack preserve its root.
     let source = select_template(&source, "empty-stack", expanded || native);
