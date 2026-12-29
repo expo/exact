@@ -7,7 +7,9 @@ extension UITextField {
   }
 }
 extension SessionView {
-  @inline(__always) private func numberSign<T>(_ field: T) -> Selector? { nil }
+  @inline(__always) private func numberSign<T>(_ field: T) -> (action: Selector, label: String)? {
+    nil
+  }
   @objc func textFieldShouldBeginEditing(_ field: UITextField) -> Bool {
     _ = updateFieldAccessory(field, refreshing: false)
     return true
@@ -39,7 +41,7 @@ extension SessionView {
     }
     // The keyboard window does not inherit the field's accent color.
     if let accessory = field.inputAccessoryView as? UIToolbar,
-      accessory.items?.first?.action == sign,
+      accessory.items?.first?.action == sign?.action,
       (accessory.items?.last?.action == action) == padSubmit
     {
       if accessory.tintColor != field.tintColor { accessory.tintColor = field.tintColor }
@@ -55,8 +57,8 @@ extension SessionView {
     toolbar.tintColor = field.tintColor
     var items = [UIBarButtonItem]()
     if let sign {
-      let button = UIBarButtonItem(title: "−", style: .plain, target: field, action: sign)
-      button.accessibilityLabel = NSLocalizedString("Minus", comment: "Insert a minus sign")
+      let button = UIBarButtonItem(title: "−", style: .plain, target: field, action: sign.action)
+      button.accessibilityLabel = sign.label
       items.append(button)
     }
     if padSubmit {
