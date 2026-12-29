@@ -1,5 +1,6 @@
 //! Compile an app's plan for a build and refuse what the chosen product cannot do.
 use super::*;
+use crate::admit::Unlinked;
 use contract::SourceMap;
 use exact_plan::Plan;
 
@@ -233,12 +234,17 @@ pub(super) fn admit(
             ));
         }
         let check = ["exact", "check", "ios", &source.to_string_lossy()];
+        let session = match &origin {
+            Some(origin) if origin.account.is_some() => Some(Unlinked::AccountCollection),
+            Some(_) => Some(Unlinked::Collection),
+            None => has_canvas.then_some(Unlinked::Drawers),
+        };
         (own.config.uikit.bar_menus, own.packages) = crate::admit::check_product(
             &compiled,
             app_dir,
             has_canvas,
             has_world,
-            (origin.is_none() && has_canvas).then_some(manifest),
+            session.map(|session| (manifest, session)),
             refusals,
             &check,
         )?;

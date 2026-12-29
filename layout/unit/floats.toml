@@ -165,6 +165,7 @@ reason = "A host's measurement states its ratio as a float. A ratio equal to the
 class = "distribution"
 reason = "The flex factors are tested against zero and one, and an authored percentage against 100%, to find an item that keeps its size or fills its column. A margin in percent is tested for its sign. A grid whose rows are given a height keeps its layout only if no row's flex factor is under 1, so the factors are compared with 1; no share is computed from a float."
 "fills_column" = "comparison 1, constant 1, field 1"
+"grows" = "comparison 1, constant 1, field 1"
 "has_negative_margin" = "local 1, comparison 1, constant 1"
 "is_full_height" = "constant 1"
 "keeps_item_full" = "comparison 1, constant 1, field 1"
@@ -385,11 +386,6 @@ reason = "Inline flex support stores item flex factors from computed style, test
 "resolve_line_flex" = "named 5, local 7, arithmetic 5, comparison 3, cast 2, call 7, constant 5, field 9"
 "reveal_held_bases" = "comparison 4, constant 4, field 4"
 "validate_flex_children" = "comparison 2, constant 2, field 2"
-
-["layout/flex/src/simple_inline/height_readers.rs"]
-class = "distribution"
-reason = "An item's grow factor is tested against zero."
-"grows" = "comparison 1, constant 1, field 1"
 
 ["layout/flex/src/simple_inline/grower.rs"]
 class = "distribution"

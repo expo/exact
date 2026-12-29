@@ -79,6 +79,7 @@ with MapKit, [open at login](#exactlogin-item), embed a [browser tab](#exactwebv
 [translate text](#exacttranslation) on the device. Standalone iOS apps
 without collections or Canvas drawers in `data/` can display the map,
 translate text and receive [Apple Pencil gestures](#exactpencil) on iPad.
+In other iOS apps, `exact check ios` names the line of each such view.
 
 On the web and in standalone Android apps without collections, MapLibre
 draws the [map](#exactmaps). Set `config["@exact/maps"].styleUrl` in

@@ -400,30 +400,50 @@ pub(crate) fn canvas_hosts(plan: &Plan, resident: bool) -> impl Iterator<Item = 
     .chain(selection::canvas_traits(plan).map(|(_, message)| message.to_owned()))
 }
 
+/// The iOS sessions that link no Swift provider.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Unlinked {
+    /// A Canvas session with the drawers of `data/`.
+    Drawers,
+    Collection,
+    /// `check_files` in `build/origin.rs` answers for the calls.
+    AccountCollection,
+}
+
 /// Use the same provider rows as `Selected::select_app_providers`, including
 /// standard packages that the compiler binds to a local Swift provider.
-fn beside_data_drawers(plan: &Plan, manifest: &contract::Manifest) -> Vec<IosAdmissionRefusal> {
+fn unlinked_providers(
+    plan: &Plan,
+    manifest: &contract::Manifest,
+    session: Unlinked,
+) -> Vec<IosAdmissionRefusal> {
     if !local::has_calls(plan) && !local::has_views(plan) {
         return Vec::new();
     }
-    let drawing = "each `canvas` that `data/` draws";
+    let (place, other) = match session {
+        Unlinked::Drawers => (
+            "in the Canvas session that links drawers from `data/`",
+            "each `canvas` that `data/` draws",
+        ),
+        _ => ("in an iOS app with a collection", "the collection"),
+    };
     let refusal = |key: &str, what: String, package| {
         let package = modules::provider_interface(plan.str(package));
         let guidance = if manifest.linked_locals().any(|id| id == package) {
-            format!("Remove `{package}` from `link` in app.json and remove its uses, or remove {drawing}.")
+            format!("Remove `{package}` from `link` in app.json and remove its uses, or remove {other}.")
         } else {
-            format!("Remove {what} or {drawing}.")
+            format!("Remove {what} or {other}.")
         };
         IosAdmissionRefusal {
             key: Some(key.into()),
-            message: format!(
-                "{what} from `{package}` cannot run in the Canvas session that links drawers from `data/`."
-            ),
+            message: format!("{what} from `{package}` cannot run {place}."),
             guidance: Some(guidance),
             ..Default::default()
         }
     };
-    let calls = local::calls(plan).map(|row| IosAdmissionRefusal {
+    let answered = session == Unlinked::AccountCollection;
+    let calls = local::calls(plan).filter(|_| !answered);
+    let calls = calls.map(|row| IosAdmissionRefusal {
         site: Some(AdmissionSite::ModuleSource(
             plan.sources[row.source.0 as usize].name,
         )),
@@ -1090,7 +1110,7 @@ pub(crate) fn check_product(
     app_dir: &Path,
     canvas: bool,
     has_world: bool,
-    drawing: Option<&contract::Manifest>,
+    unlinked: Option<(&contract::Manifest, Unlinked)>,
     other: Vec<String>,
     fix: &[&str],
 ) -> crate::Result<(bool, local::Packages)> {
@@ -1101,8 +1121,9 @@ pub(crate) fn check_product(
     }
     let mut scene = inspect_scene(plan, canvas, has_world);
     scene.refusals.extend(paste_refusals(plan, canvas, false));
-    if let Some(manifest) = drawing {
-        scene.refusals.extend(beside_data_drawers(plan, manifest));
+    if let Some((manifest, session)) = unlinked {
+        let refusals = unlinked_providers(plan, manifest, session);
+        scene.refusals.extend(refusals);
     }
     match ios_packages(plan, app_dir) {
         Ok(packages) if scene.refusals.is_empty() && other.is_empty() => {
