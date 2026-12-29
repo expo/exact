@@ -350,6 +350,7 @@ pub fn enable_plan_updates(links: &mut String) {
         FILE_SIZES,
         ACCENT_ROLES,
         THEME_MODES,
+        VISIT_VISIBLE,
     ] {
         if !links.contains(marker) {
             links.insert_str(header(true).len(), marker);

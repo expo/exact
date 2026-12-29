@@ -21,7 +21,7 @@ describe('cold shell', () => {
       (temp = mkdtempSync(join(tmpdir(), 'exact-delivery-startup-')));
     if (temp) {
       const publish = Bun.spawn(['cargo', 'test', '-q', '-p', 'exact-static-web', '--test',
-        'turn-journey', 'delivery_startup_publications'], {
+        'turn-journey', 'startup_publications', '--', '--exact'], {
         env: {...process.env, CARGO_INCREMENTAL:'0', EXACT_DELIVERY_STARTUP_OUTPUT:output},
         stdout:'inherit', stderr:'inherit',
       });

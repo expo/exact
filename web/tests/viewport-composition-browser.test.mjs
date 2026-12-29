@@ -384,6 +384,33 @@ theme
 const backgrounds = page => page.evaluate(() => [document.body, document.querySelector('[data-testid=root]')]
   .map(node => getComputedStyle(node).backgroundColor));
 
+test('a large page behind the viewport guard shows its color and skips the layout of its rows', async () => {
+  const rows = Array.from({length:1200}, (_, i) => `        text "Row ${i}"`);
+  await publications(`type Window = { width: number }
+component App:
+  resource viewport = exactViewport() as shape Window
+  view:
+    column background-color="#103060":
+      text (viewport.width >= 640 ? "Wide" : "Narrow")
+      if viewport.width < 640:
+${rows.join('\n')}
+`, {}, async (page, url, site, development) => {
+    // Keep only the guard and stop its fallback timer, so the page stays as it is before the session starts.
+    const html = readFileSync(resolve(site, 'index.html'), 'utf8')
+      .replace(/<script[\s\S]*?<\/script>/g, script => script.includes('exactViewportPending') ? script : '');
+    await page.route(url, route => route.fulfill({contentType:'text/html', body:html}));
+    await page.addInitScript('window.setTimeout = () => 0');
+    await page.goto(url);
+    expect(await page.locator('style[data-exact-viewport-pending]').count()).toBe(1);
+    expect(await page.evaluate('document.documentElement.scrollHeight === innerHeight')).toBe(true);
+    // A development page takes its color from the session.
+    if (development) return;
+    const pending = await page.screenshot();
+    await page.setContent('<body style="background:#103060">');
+    expect(pending.equals(await page.screenshot())).toBe(true);
+  });
+}, 30000);
+
 test('the page resolves the background in the root’s own mode', async () => {
   await publications(`component App:
   state night = false

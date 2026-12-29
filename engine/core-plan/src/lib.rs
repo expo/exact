@@ -172,7 +172,7 @@ pub const FORMAT_HOURS: bool = cfg!(exact_format_hours);
 pub const FIRST_DAY: bool = cfg!(exact_first_day);
 #[cfg(not(exact_core_no_std))]
 pub use queries::{
-    any_command, app_source_names, app_sources, back_guards_required, binds_dialog,
+    any_command, app_source_names, app_sources, back_guards_required, binds_dialog, calls_command,
     closes_bound_dialog, delivery_check_key, dialog_commands_required,
     direct_dialog_commands_required, document_command, document_commands_required, frame_command,
     haptic_commands_required, has_app_sources, has_focus_stops, hears_paste, list_seek_required,
