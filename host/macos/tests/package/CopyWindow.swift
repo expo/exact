@@ -77,12 +77,14 @@ extension ExactMacAppDelegate {
     let local = class_getInstanceMethod(
       NSPasteboard.self, #selector(NSPasteboard.prepareLocalCopy(with:)))!
     method_exchangeImplementations(prepare, local)
-    copy("note", ["public.utf8-plain-text": "Tea at four"])
+    let concealed = "org.nspasteboard.ConcealedType"
+    copy("note", ["public.utf8-plain-text": "Tea at four", concealed: ""])
     let meta = #"<meta charset="utf-8">"#
     copy(
       "styled",
       [
-        "public.html": meta + "<b>Tea</b> at six", "public.utf8-plain-text": "*Tea* at six",
+        concealed: "", "public.html": meta + "<b>Tea</b> at six",
+        "public.utf8-plain-text": "*Tea* at six",
       ])
     method_exchangeImplementations(prepare, local)
     until("no answer") { label("copied") == "<b>Tea</b> at six" }
