@@ -48,7 +48,7 @@ pub fn run(request: &Request) -> Outcome {
     }
 
     let host = request.host;
-    let sharing = match Sharing::new(request) {
+    let (ios_share, mac_share) = match Sharing::pair(request) {
         Ok(sharing) => sharing,
         Err(why) => return Outcome::refused(vec![refused(why, None)]),
     };
@@ -91,7 +91,7 @@ pub fn run(request: &Request) -> Outcome {
     }
 
     let mut ios = IosRunner::new(app.clone());
-    ios.sharing = Some(sharing);
+
     let mut ios_host = None;
     if host == Some("ios") {
         match ios.choose(sim_arg, pick, can_tty.then_some(&mut None)) {
@@ -146,6 +146,9 @@ pub fn run(request: &Request) -> Outcome {
     let interactive = term.is_some();
 
     let mut macos = MacosRunner::new(app.clone());
+    macos.sharing = Some(mac_share);
+    ios.sharing = Some(ios_share);
+    let mut last_mac = host == Some("macos");
     macos.preview = preview.map(str::to_owned);
     if let (Some("web"), Some(s)) = (host, server.as_ref()) {
         open_browser(s.url());
@@ -199,6 +202,8 @@ pub fn run(request: &Request) -> Outcome {
                         inputs.opens(Some("macos"));
                         if let Err(err) = macos.launch(&mut inputs) {
                             report_macos_error(request, err);
+                        } else {
+                            last_mac = true;
                         }
                     }
                     key @ (b'i' | b'I') => {
@@ -209,10 +214,17 @@ pub fn run(request: &Request) -> Outcome {
                         }
                         if let Err(err) = chosen.and_then(|host| ios.stamp_and_launch(host)) {
                             report_ios_error(request, err);
+                        } else {
+                            last_mac = false;
                         }
                     }
                     b'a' => {
-                        let sharing = ios.sharing.as_mut().expect("set above");
+                        let sharing = if last_mac {
+                            &mut macos.sharing
+                        } else {
+                            &mut ios.sharing
+                        };
+                        let sharing = sharing.as_mut().expect("set above");
                         if let Err(err) = sharing.toggle_input() {
                             eprintln!("exact dev (agent input): {err}");
                         }
@@ -916,6 +928,8 @@ impl Drop for IosRunner {
 }
 
 struct MacosRunner {
+    sharing: Option<Sharing>,
+    listener: Option<tempfile::TempDir>,
     preview: Option<String>,
     app: PathBuf,
     cache_dir: PathBuf,
@@ -949,6 +963,8 @@ impl MacosRunner {
         Self {
             app,
             cache_dir,
+            sharing: None,
+            listener: None,
             preview: None,
             generation: 0,
             current_bundle: None,
@@ -960,7 +976,23 @@ impl MacosRunner {
 
     fn launch(&mut self, inputs: &mut InputWatch) -> Result<(), BuildError> {
         self.active = true;
+        if self.sharing.is_some() && self.is_running() {
+            self.share();
+            return Ok(());
+        }
         self.reload(inputs)
+    }
+
+    fn is_running(&mut self) -> bool {
+        self.child
+            .as_mut()
+            .is_some_and(|child| matches!(child.try_wait(), Ok(None)))
+    }
+
+    fn share(&mut self) {
+        if let Some(sharing) = &mut self.sharing {
+            sharing.opened(listener_socket(&self.listener));
+        }
     }
 
     /// Non-destructive staged reload (`LLP 1258.002` D2, `P13`): stamp, sign, and launch the
@@ -982,9 +1014,7 @@ impl MacosRunner {
         inputs.observe(SourceTarget::Macos, paths, product.is_ok());
         let mut product = product?;
         let built = MacosDigest::of(&product.bundle);
-        let child = self.child.as_mut();
-        let open = child.is_some_and(|child| matches!(child.try_wait(), Ok(None)));
-        if open && built.is_some() && built == self.running {
+        if self.is_running() && built.is_some() && built == self.running {
             Self::prune_generation_bundle(&self.cache_dir, &product.bundle);
             eprintln!("exact dev (macOS): nothing in the app changed, so it keeps running");
             return Ok(());
@@ -1004,7 +1034,12 @@ impl MacosRunner {
                 product.bundle = bundle;
             }
         }
-        let child = match Command::new(&product.executable)
+        let mut command = Command::new(&product.executable);
+        let listener = make_listener(self.sharing.is_some()).map_err(|e| e.to_string())?;
+        if let Some(socket) = listener_socket(&listener) {
+            command.arg("--host-socket").arg(socket);
+        }
+        let child = match command
             .stdout(Stdio::null())
             .stderr(Stdio::inherit())
             .spawn()
@@ -1021,6 +1056,8 @@ impl MacosRunner {
         // New generation is live: now stop the old process and clean up its generation directory.
         let prev_child = self.child.replace(child);
         let prev_bundle = self.current_bundle.replace(product.bundle.clone());
+        self.listener = listener;
+        self.share();
         self.generation = next_gen;
         self.running = built;
         if let Some(mut old) = prev_child {
@@ -1443,7 +1480,7 @@ fn report_build(inputs: &mut InputWatch, outcome: server::BuildOutcome) {
 }
 
 fn print_keybar() {
-    eprintln!("keys: w web · i iOS · I pick sim · m macOS · r reload · a agent input · l logs · ? keys · q quit");
+    eprintln!("keys: w web · i iOS · I pick sim · m macOS · r reload · a agent input for last app · l logs · ? keys · q quit");
 }
 
 fn simulator_json(sim: &HumanSimulator) -> Value {
