@@ -118,6 +118,7 @@ Then read the part you need:
 - [Implement the same member on each host](#implement-the-same-member-on-each-host): the entry file, libraries and resources for each host.
 - [Pin Swift dependencies](#pin-swift-dependencies): one lock for every module's Swift packages.
 - [Reuse a Swift package result](#reuse-a-swift-package-result): convert a package's type to the module's.
+- [Test a Swift provider](#test-a-swift-provider) through its generated adapter on a Mac.
 - [Build for a phone](#build-for-a-phone): preview builds and development signing.
 - [Build a widget](#build-a-widget): a native view with props and events.
 - [Ask for access](#ask-for-access): grants, permission prompts and location.
@@ -4490,6 +4491,56 @@ it twice. In `Words.swift`, replace `import Lexicon` with
 `import WordReader` and replace the method body with
 `try await WordReader.lookup(id: args.id, as: WordReply.self)`. Rebuild
 the framework when the query or its dependencies change.
+
+## Test a Swift provider
+
+On a Mac with Xcode, run `exact module test words` from the app directory.
+Exact builds the modules selected by the Mac app and links their generated
+bindings, Swift packages and frameworks into a fresh Swift Testing target.
+Tests can use the same package macros as the provider. The app doesn't
+launch. A module listed in `packages` alone doesn't qualify. Use
+a call from `local/words` in the app or select the module with `link`.
+
+Suppose `insert(id:)` adds a word with no reading to a store owned by the
+provider. Its `lookup(id:)` returns a record with a nullable `reading`
+or throws `LookupError.missing` from the provider's `Lexicon` package.
+Put these tests in `modules/words/tests/Words.swift`.
+
+```swift
+import Foundation
+import Lexicon
+import LocalWords
+import Testing
+
+@Test @MainActor func nullableReading() async throws {
+  try await withModule { call in
+    let args = #"{"id":"1"}"#
+    _ = try await call("insert", args)
+    let data = try await call("lookup", args)
+    let word = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+    #expect(word["reading"] is NSNull)
+  }
+}
+
+@Test @MainActor func emptyStore() async throws {
+  try await withModule { call in
+    await #expect(throws: LookupError.missing) {
+      _ = try await call("lookup", #"{"id":"1"}"#)
+    }
+  }
+}
+```
+
+Each `withModule` creates a provider and an `ExactModuleContext`, then
+closes the context and destroys the provider when the block ends. Supply
+a separate in-memory database per test if the provider uses shared storage.
+The call takes an operation name and JSON text. It returns the adapter's
+reply bytes. Checking for `NSNull` fails if the key is absent.
+
+Keep Swift test files directly in `tests/`. The command tests Swift calls
+on macOS. It supplies a foreground app call without a user gesture, window
+or device services. Use `exact dev macos` for a window and `answer call`
+in a Contract test to check how the page handles a given reply.
 
 ## Build for a phone
 
