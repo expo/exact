@@ -1,0 +1,17 @@
+routes nav:
+  home "/" render=build:
+    detail "/detail" render=build
+  notfound render=build
+component App:
+  view:
+    main navigationKey=`${top(nav).id}` position="relative" min-height=300:
+      for visit in stack(nav) key=visit.id:
+        if visit.name == "home":
+          column navigationKey=`${visit.id}` navigationSplit=280 position="absolute" inset=0 testId="list":
+            link href="/detail":
+              text "Open"
+        if visit.name == "detail":
+          column navigationKey=`${visit.id}` position="absolute" inset=0 testId="detail":
+            text "Detail"
+        if visit.name == "notfound":
+          text "Missing"

@@ -18,6 +18,9 @@ extension SceneScrollView {
 
   /// Note the rows on screen before a revision that carries a displacement.
   func captureRows(for row: ListPlacementRow) {
+    // A strip keeps its distance from the first key as the document width changes.
+    // Core already measures its correction from that edge.
+    if macosHasListStrip, reportAxis == 1 { return }
     guard let snapshot = host?.snapshot, let placement, row.sequence > placement.sequence,
       placement.asksRows(row)
     else { return }

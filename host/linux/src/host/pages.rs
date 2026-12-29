@@ -38,7 +38,7 @@ pub struct Page {
     /// Its `sandbox` allows scripts. The check then asks a document of the app for a `message`
     /// handler.
     pub scripts: bool,
-    /// The app listens to what a page of the web does.
+    /// The app listens to what a page of the web does, or takes the links of a document.
     pub listens: bool,
 }
 
@@ -240,7 +240,7 @@ impl<
     pub fn page_told(&mut self, page: &Page, told: &Told) -> Result<(), String> {
         let from = (page.session, page.target, page.declaration, &*page.source);
         told.report(&mut self.engine, from)?;
-        self.settle()
+        self.settle_from(told.pressed())
     }
 
     /// A shown document sent the app a text, or none when it has ended its messages.

@@ -414,7 +414,8 @@ extension SessionView {
           withLineInks(withImageArrivals(revision.presented, revision), revision), revision),
         revision))
     #if APPEARANCE
-      for id in raisedNodes(self, revision, revision.raising) + movedChildren {
+      let raised = raisedNodes(self, revision, revision.raising)
+      for id in withTitleChanges(raised, revision) + movedChildren {
         let view = views[id]
         let mounted: SceneTier = view != nil ? .view : layers[id] != nil ? .layer : .nothing
         let next = snapshot.node(id).map { presentationTier($0, snapshot) } ?? .nothing
@@ -1019,6 +1020,7 @@ private func applyTransformOnlyHook(_: some UIView, _: SceneRevision, _: UInt64,
   false
 }
 private func raisedNodes<T>(_: some UIView, _: SceneRevision, _ ids: T) -> T { ids }
+@inline(__always) private func withTitleChanges<T>(_ ids: T, _: Revision) -> T { ids }
 private func syncSharedElements(_: some UIView, applying: Bool) {}
 private func applyRouteSources(_: some UIView, _: SceneRevision) {}
 private func applyRouteMotions(_: some UIView, _: Revision) {}

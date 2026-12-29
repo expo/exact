@@ -3,6 +3,10 @@ import Foundation
 
 @inline(__always) private func areaDrop<T>(_ area: T, _ text: String) -> String { text }
 
+// Secure fields and address lists do not take a plain text drop.
+protocol MacDropLine: MacSingleLine {}
+extension SceneTextField: MacDropLine {}
+
 /// The platform can ask about a drag many times without dropping. Resolve just the hit
 /// chain against the latest publication, and read the pasteboard payload only on drop.
 @MainActor
@@ -28,7 +32,7 @@ final class MacDragDropHost {
     var hit = view.contentHit(at: point)
     while let current = hit, current !== view {
       let id: UInt32
-      if let field = current as? SceneTextField, field.isEditable, field.isEnabled,
+      if let field = current as? any MacDropLine, field.isEditable, field.isEnabled,
         !field.isComposing
       {
         id = field.nodeId
@@ -81,7 +85,7 @@ final class MacDragDropHost {
       return current
     }
     guard currentTarget(location()) != nil else { return false }
-    let field = control as? SceneTextField
+    let field = control as? any MacDropLine
     let area = (control as? SceneTextAreaScroll)?.textArea
     guard let responder = area as NSView? ?? field,
       let window = control.window, view.activePointerRoot(in: window) != nil,

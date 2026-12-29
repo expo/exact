@@ -35,6 +35,7 @@ let macosHasMaterial = false
 let macosHasNavChrome = false
 let macosHasSceneAdmission = false
 let macosHasVisualEffects = false
+let macosHasListStrip = true
 let macosHasSnap = false
 let macCoreOffMain = false
 func macEditsSettled(_ host: SessionView, includingModules: Bool = true) -> Bool { true }
@@ -409,7 +410,11 @@ func makeMacGlyphTextView() -> NSView { NSView() }
 func resetRecycledMacGlyphText(_ v: NSView, _ s: Snapshot?, _ id: UInt32) {}
 func snapshotFieldHints(_ s: Snapshot, _ id: UInt32) -> Int? { nil }
 func macFieldInsets(_ s: Snapshot, _ id: UInt32) -> NSEdgeInsets { NSEdgeInsets() }
-func matchesMacFieldView(_ v: NSView, multiline: Bool, hints: Int?) -> Bool { false }
+func projectsSearchTokens(_: Snapshot, _: UInt32) -> Bool { false }
+func macTokenFields(_: Snapshot, _: some Sequence<UInt32>) -> [UInt32] { [] }
+func matchesMacFieldView(
+  _ v: NSView, _ node: ExactSceneNode, _ scene: Snapshot, multiline: Bool, hints: Int?
+) -> Bool { false }
 private final class ReluctantField: NSTextField {
   var attempts = 0
   override func becomeFirstResponder() -> Bool {

@@ -46,6 +46,10 @@ pub(crate) fn hidden(
     if !plan.facts.binding_graph.get() || inert.is_empty() {
         return Ok(body);
     }
+    // The tasks of a covered page go on, so what they read has to stay current.
+    if split::pane(plan, id) && runs_tasks(plan, NodesId(id as u32)) {
+        return Ok(body);
+    }
     plan.facts.covered_regions.set(true);
     census.covered.insert(id);
     let site = NodesId(id as u32);
@@ -69,7 +73,7 @@ pub(crate) fn hidden(
         ..Default::default()
     };
     // A detail can be on top while its primary pane still reads live bindings.
-    if !split && !plan.route_splits.is_empty() && split::active(plan, census) {
+    if !split && split::watched(plan) {
         if let Some((_, depth)) = membership.visit {
             let item = scope
                 .item(plan, depth)

@@ -1,6 +1,54 @@
 use super::*;
 
 #[test]
+fn mac_store_installer_must_be_signed_by_the_app_team() {
+    let bundle = Path::new("Notes.app");
+    let identity = "3rd Party Mac Developer Installer: Example (ABC1234567)";
+    let stage = |leaf: &str, team: &str| {
+        stage_installer(bundle, identity, |cmd, _| {
+            let mut out = Output {
+                status: Default::default(),
+                stdout: vec![],
+                stderr: vec![],
+            };
+            let args: Vec<_> = cmd.get_args().collect();
+            if cmd.get_program() == "/usr/bin/productbuild" {
+                assert_eq!(
+                    args,
+                    [
+                        "--component",
+                        "Notes.app",
+                        "/Applications",
+                        "--sign",
+                        identity,
+                        "Notes.pkg"
+                    ]
+                );
+            } else if cmd.get_program() == "/usr/sbin/pkgutil" {
+                assert_eq!(args, ["--check-signature", "Notes.pkg"]);
+                out.stdout =
+                    format!("Certificate Chain:\n    1. {leaf}\n    2. {identity}\n").into_bytes();
+            } else {
+                assert_eq!(cmd.get_program(), "/usr/bin/codesign");
+                assert_eq!(args.last().unwrap(), &bundle.as_os_str());
+                out.stderr = format!("TeamIdentifier={team}\n").into_bytes();
+            }
+            Ok(out)
+        })
+    };
+    let team = "ABC1234567";
+    assert_eq!(stage(identity, team).unwrap(), Path::new("Notes.pkg"));
+    stage("3rd Party Mac Developer Installer: ABC1234567", team).unwrap();
+    assert!(stage(identity, "XYZ1234567").is_err());
+    for leaf in [
+        "3rd Party Mac Developer Installer: Example (XYZ1234567)",
+        "Developer ID Installer: Example (ABC1234567)",
+    ] {
+        assert!(stage(leaf, team).is_err(), "{leaf}");
+    }
+}
+
+#[test]
 fn only_an_accepted_submission_with_an_id_can_be_stapled() {
     accepted(br#"{"status":"Accepted","id":"ticket"}"#).unwrap();
     for reply in [

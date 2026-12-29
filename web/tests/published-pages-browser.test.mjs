@@ -941,6 +941,25 @@ for (const path of ['/', '/order']) {
     await page.getByRole('button', {name: 'Send', exact: true}).click();
     expect((await posted).postData()).toBe('order=one');
   });
+  published(`a label outside a form can post it before the first action on ${path}`, 'post-label-form',
+    storefront, path, async page => {
+      const address = page.url();
+      for (const markup of [
+        '<label for="send">Label</label><form action="/catering"><button id="send" formmethod="post" name="order" value="one">Send</button></form>',
+        '<form id="order" action="/catering" method="post"></form><label>Label <button form="order" name="order" value="one">Send</button></label>',
+        '<form id="order" action="/catering"></form><label>Label <button form="order" formmethod="post" name="order" value="one">Send</button></label>',
+      ]) {
+        await page.goto(address);
+        const posts = [], posted = page.waitForRequest(request => request.method() === 'POST');
+        page.on('request', request => request.method() === 'POST' && posts.push(request.postData()));
+        await page.evaluate(markup => document.body.insertAdjacentHTML('beforeend', markup), markup);
+        await page.getByText('Label').click({position: {x: 2, y: 2}});
+        await posted;
+        await page.waitForLoadState();
+        expect(posts, markup).toEqual(['order=one']);
+        page.removeAllListeners('request');
+      }
+    });
   published(`Enter in a field can post through a button before the first action on ${path}`, 'post-field-form',
     storefront, path, async page => {
       const requests = [], posted = page.waitForRequest(request => request.method() === 'POST');

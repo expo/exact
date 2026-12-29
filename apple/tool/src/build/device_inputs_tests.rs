@@ -1101,6 +1101,7 @@ fn core_and_origin_archives_run_the_wrapper_snapshot() {
                 update_refusals: false,
                 wall_clock: false,
                 page: false,
+                frame_counts: false,
                 root_settings: false,
                 code: Default::default(),
                 system_spacing: false,

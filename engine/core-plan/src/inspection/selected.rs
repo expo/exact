@@ -67,7 +67,6 @@ impl BoxCache {
             return build(kind, &mut |key| record_gap(&key));
         }
         let kind_bits = u8::from(kind.text)
-            | (u8::from(kind.unmeasured_control) << 2)
             | (u8::from(kind.field) << 3)
             | (u8::from(kind.image) << 4)
             | (u8::from(kind.metadata) << 5)
@@ -130,8 +129,8 @@ pub(super) fn needs_node_check<const SELECT: u32>(
         Some(Fill | Stroke | Cx | Cy | R | StopColor | StopOpacity) => rule.is_some() && !computed,
         Some(
             ControlSize | ClipRule | ScrollBehavior | FieldSizing | Resize | BackgroundImage
-            | TransformOrigin | SymbolRendering | SymbolPalette | SymbolEffect | SymbolValue
-            | Rotate | RotateAxis | LayoutTransition,
+            | TransformOrigin | SymbolRendering | SymbolPalette | SymbolEffect | SymbolScale
+            | SymbolValue | Rotate | RotateAxis | LayoutTransition,
         ) => true,
         #[cfg(not(exact_core_product))]
         Some(BorderStyleTop | BorderStyleRight | BorderStyleBottom | BorderStyleLeft) => true,

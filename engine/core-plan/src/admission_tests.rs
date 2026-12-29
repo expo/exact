@@ -531,6 +531,25 @@ fn hosts_that_scroll_a_box_and_read_scrollers_and_ranges() {
 }
 
 #[test]
+fn a_windows_display_moves_and_reads_a_scroller() {
+    use native_tables::NativeTables;
+    let plan = contract::compile(
+        "component App:\n  state read = false\n  action go:\n    scrollBy(\"feed\", 0, 200)\n    scrollBy(0, 200)\n    let m = scrollMetrics(\"feed\")\n  view:\n    scroll id=\"feed\" height=200:\n      button \"Go\" press=go\n",
+    )
+    .unwrap();
+    for native in [
+        &const { NativeTables::DYNAMIC.with_windows_display(false) },
+        &const { NativeTables::DYNAMIC.with_windows_display(true) },
+    ] {
+        let links = Links {
+            native: Some(native),
+            ..DYNAMIC
+        };
+        assert_eq!(links.admit(&plan).unwrap().missing, Default::default());
+    }
+}
+
+#[test]
 fn orientationlock_requires_its_own_consumer_and_a_wired_host() {
     let plan = contract::compile(
         "component App\n  view\n    column orientationlock=\"current\"\n      text \"a\"\n",
@@ -1474,5 +1493,36 @@ fn only_a_linux_markdown_field_reports_the_formats_of_its_selection() {
         AdmissionHost::Portable,
     ] {
         assert!(missing(host, markdown).contains_key("handlers.event.select"));
+    }
+}
+
+#[test]
+fn only_appkit_admits_the_pointer_on_native_hover() {
+    let plan = contract::compile(
+        r#"component App:
+  state x = 0
+  action over(tag: number, inside: bool, e: PointerEvent):
+    x = tag + e.clientX
+  view:
+    Pad(hear=over(3))
+component Pad(hear: action(bool, PointerEvent)):
+  view:
+    box width=50 height=50 hover=hear
+"#,
+    )
+    .unwrap();
+    for host in [
+        AdmissionHost::AppKit,
+        AdmissionHost::UIKit,
+        AdmissionHost::Gtk,
+        AdmissionHost::AndroidCanvas,
+        AdmissionHost::Portable,
+    ] {
+        let missing = DYNAMIC.admit_on(host, &plan, |_, _| {}).unwrap().missing;
+        assert_eq!(
+            missing.contains_key("handlers.hover-pointer"),
+            host != AdmissionHost::AppKit,
+            "{missing:?}"
+        );
     }
 }

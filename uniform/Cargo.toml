@@ -16,5 +16,8 @@ exact-scene = { path = "../scene" }
 exact-vector = { path = "../vector" }
 memmap2 = "0.9"
 
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(exact_hover_look)", "cfg(exact_no_scene_colours)"] }
+
 [dev-dependencies]
 exact-layout = { path = "../layout/api" }

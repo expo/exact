@@ -719,6 +719,13 @@ fn gestures_select_measurement_and_feedback_independently() {
             false,
         ),
         (r#""swipe(left, haptic=none)""#, false, false, false),
+        (r#""swipe(both)" data-count=n"#, false, true, false),
+        (
+            r#"(n == 1 ? "swipe(both, knee=40)" : "swipe(both)")"#,
+            false,
+            true,
+            true,
+        ),
         (r#""swipe(left, haptic=both)""#, false, true, false),
         (
             r#""tap(taps=2)" data-help="haptic=both""#,
@@ -730,7 +737,7 @@ fn gestures_select_measurement_and_feedback_independently() {
             r#"(n == 1 ? "swipe(left)" : "swipe(right)") data-help="haptic=both""#,
             false,
             true,
-            false,
+            true,
         ),
         (
             r#"(n == 1 ? "swipe(left, haptic=both)" : "swipe(left, haptic=none)")"#,
@@ -742,7 +749,7 @@ fn gestures_select_measurement_and_feedback_independently() {
             r#"(n == 1 ? "swipe(left, haptic=both)" : "swipe(right, haptic=both)")"#,
             false,
             true,
-            false,
+            true,
         ),
         (
             r#"`swipe(left, haptic=${n == 1 ? "both" : "none"})`"#,
@@ -758,6 +765,12 @@ fn gestures_select_measurement_and_feedback_independently() {
         ),
         (r#""tap(taps=2)" dblclick=act"#, false, false, false),
         (r#""long-press""#, false, true, false),
+        (
+            r#"(n == 1 ? "tap(taps=2)" : "long-press")"#,
+            false,
+            true,
+            false,
+        ),
     ] {
         let plan = contract::compile(&format!(
             "component App:\n  state n = 0\n  action act:\n    n = 1\n  view:\n    box gesture={gesture}\n"
@@ -774,7 +787,7 @@ fn gestures_select_measurement_and_feedback_independently() {
             "{gesture}"
         );
         assert_eq!(
-            links.contains("let changesSwipeCues = true"),
+            links.contains("let changesSwipes = true"),
             changes,
             "{gesture}"
         );

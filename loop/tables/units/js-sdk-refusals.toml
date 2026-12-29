@@ -10,7 +10,7 @@ check = '''
 set -e
 export SDK_RELEASE_BUNDLES="$EXACT_HOURLY_PRODUCTS"
 SDK_MATRIX="$EXACT_HOURLY_PRODUCTS" cargo test --locked -p exact-js-ts-build --lib -- --ignored --exact admit::tests::sdk::release_refusals
-cargo test --locked -p exact-js-ibex --test sdk_matrix_15 -- --ignored --exact pinned_stateless_entries
+cargo test --locked -p exact-js-ibex --test all -- --ignored --exact sdk_matrix_15::pinned_stateless_entries
 '''
 
 builds = "Cargo builds the import checks with the SDK installed in the private product directory."

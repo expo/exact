@@ -216,7 +216,7 @@ impl Publication {
             || Output::claim(out),
             source,
             &self.data_app,
-            false,
+            prebuilt::Mode::Session,
             |_| Ok(()),
             Some(prebuilt::Edit {
                 previous: self,

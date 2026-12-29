@@ -362,6 +362,31 @@ fn seeded_apple_hybrid_scroll_arbitration_and_haptics() {
 }
 
 #[test]
+fn reorder_axis_ignores_strip_flags_in_a_vertical_product() {
+    let slot = |logical_index, y| ReorderSlot {
+        logical_index,
+        y,
+        height: 60.,
+        key: String::new(),
+        row_node: 0,
+        selected: false,
+    };
+    let rows = [slot(0, 0.), slot(4, 320.), slot(5, 388.)];
+    assert_eq!(
+        reorder_axis::<false>(24, &rows),
+        (ReorderAxis::Vertical, 0.)
+    );
+    assert_eq!(
+        reorder_axis::<true>(24, &rows),
+        (ReorderAxis::HorizontalRtl, 8.)
+    );
+    assert_eq!(
+        reorder_axis::<true>(8, &rows[..2]),
+        (ReorderAxis::Horizontal, 0.)
+    );
+}
+
+#[test]
 fn seeded_apple_reorder_c_abi_drag_commit_and_a11y() {
     extern "C" fn collect_commit(
         ctx: *mut c_void,
@@ -856,9 +881,14 @@ fn retuning_a_held_swipe_keeps_its_pose_crossings_and_release() {
     assert!(step(&mut s, Move, 95.).is_empty());
     assert_eq!(step(&mut s, Move, 35.), [HapticKind::ImpactLight]);
     assert_eq!(step(&mut s, Move, 95.), [HapticKind::ImpactLight]);
-    assert!(!retune(&mut s, both, "swipe(both, knee=100)"));
-    assert!(retune(&mut s, both, none));
-    assert!(step(&mut s, Up, 95.).is_empty());
+    let far = "swipe(both, knee=100)";
+    assert!(retune(&mut s, both, far));
+    assert_eq!(s.sample_transform(7, 0.7).0[0], held);
+    assert!(step(&mut s, Move, 100.).is_empty());
+    assert_eq!(s.sample_transform(7, 0.8).0[0], held + 5.);
+    assert!(!retune(&mut s, far, "swipe(left)"));
+    assert!(retune(&mut s, far, none));
+    assert!(step(&mut s, Up, 100.).is_empty());
     let commits = s.take_commits();
     assert_eq!(commits.len(), 1);
     assert!(matches!(commits[0].kind, GestureCommitKind::SwipeRight));

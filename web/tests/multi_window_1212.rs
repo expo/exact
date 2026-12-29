@@ -359,9 +359,10 @@ component NotFound
     assert!(html.contains("@container exact-split (min-width:600px)"));
     assert!(html.contains("data-route-list=\"260\" data-route-min=\"600\" data-route-col=\"0\""));
     assert!(html.contains("\"folders\":[260,600]"));
-    assert!(out.contains("container:exact-split/inline-size;min-inline-size:0"));
+    assert!(out.contains("container:exact-split exact-unfolded/inline-size;min-inline-size:0"));
     assert!(out.contains("@container exact-split (min-width:600px)"));
     assert!(out.contains("@container exact-split (min-width:960px)"));
+    assert!(!out.contains("@media not"));
     assert!(!out.contains("@media (min-width:600px)"));
     assert!(!out.contains("@media (min-width:960px)"));
     assert!(!out.contains("@media (width<"));
@@ -689,6 +690,7 @@ component NotFound
         !mem_js.contains("horizontal-viewport-segments"),
         "leaked foldable @media into --embed"
     );
+    assert!(!mem_js.contains("exact-unfolded"));
     assert!(
         !mem_js.contains("routeFoldMedia"),
         "leaked routeFoldMedia into --embed"

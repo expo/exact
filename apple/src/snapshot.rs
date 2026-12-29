@@ -18,6 +18,8 @@ pub struct Held {
     all_ready: Cell<bool>,
     modal_nodes: BTreeSet<u32>,
     entries: Vec<Entry>,
+    /// The tables with a row for any node, once asked for since the last change.
+    filled: Cell<Option<u64>>,
     name: String,
     error: Box<str>,
 }
@@ -304,6 +306,7 @@ pub unsafe extern "C" fn exact_snapshot_apply(raw: *mut c_void, revision: *const
             h.clear_inert();
             h.order_ready.set(false);
             h.all_ready.set(false);
+            h.filled.set(None);
             h.sync_applied(r);
             true
         }
@@ -662,35 +665,59 @@ pub unsafe extern "C" fn exact_snapshot_row(
     row.found
 }
 
-/// # Safety
-/// Consumer is live. Summarizes node rows using the scene header’s table bits (LLP 1250.002 D3).
-/// A consumer limited to low-numbered tables refuses a node carrying an extended table.
-#[no_mangle]
-pub unsafe extern "C" fn exact_snapshot_node_table_mask(raw: *const c_void, node: u32) -> u64 {
-    struct Mask<'a> {
-        scene: &'a Snapshot,
-        node: u32,
-        mask: u64,
-    }
-    impl exact_scene::Visit for Mask<'_> {
+/// The scene header's bits of the tables among `within` for which `found` finds a row.
+fn tables(scene: &Snapshot, within: u64, found: Found) -> u64 {
+    struct Tables<'a>(&'a Snapshot, u64, Found, u64);
+    impl exact_scene::Visit for Tables<'_> {
         fn side<R: exact_scene::Side>(&mut self) {
             // `RowTemplate` is an SDUI/catalogue metadata row with no visual effect on rasterization.
             #[cfg(all(not(target_os = "ios"), not(exact_no_scene_colours)))]
             if R::TABLE == Table::RowTemplate {
                 return;
             }
-            if R::BY_NODE && self.scene.row::<R>(self.node).is_some() {
-                self.mask |= exact_scene::Header::table_bit(R::TABLE as u32);
+            let bit = exact_scene::Header::table_bit(R::TABLE as u32);
+            if R::BY_NODE
+                && self.1 & bit != 0
+                && match self.2 {
+                    Found::Any => !self.0.rows::<R>().is_empty(),
+                    Found::Of(node) => self.0.row::<R>(node).is_some(),
+                }
+            {
+                self.3 |= bit;
             }
         }
     }
-    let mut m = Mask {
-        scene: &(*raw.cast::<Held>()).scene,
-        node,
-        mask: 0,
-    };
-    exact_scene::each_side(&mut m);
-    m.mask
+    let mut tables = Tables(scene, within, found, 0);
+    exact_scene::each_side(&mut tables);
+    tables.3
+}
+
+#[derive(Clone, Copy)]
+enum Found {
+    Any,
+    Of(u32),
+}
+
+/// # Safety
+/// Consumer is live. The tables among `within` that have a row of the node, as the scene header's bits
+/// (LLP 1250.002 D3). One bit is of every extended table, so a consumer limited to low-numbered tables
+/// refuses a node carrying one.
+#[no_mangle]
+pub unsafe extern "C" fn exact_snapshot_node_table_mask(
+    raw: *const c_void,
+    node: u32,
+    within: u64,
+) -> u64 {
+    let held = &*raw.cast::<Held>();
+    let filled = held.filled.get().unwrap_or_else(|| {
+        let filled = tables(&held.scene, !0, Found::Any);
+        held.filled.set(Some(filled));
+        filled
+    });
+    match within & filled {
+        0 => 0,
+        within => tables(&held.scene, within, Found::Of(node)),
+    }
 }
 
 /// # Safety
@@ -795,14 +822,35 @@ pub unsafe extern "C" fn exact_snapshot_visit_reorders(
             let Some(item) = scene.item(row.row_node) else {
                 continue;
             };
-            let (mut y, mut node) = (item.node.y, row.row_node);
-            if SECTION_REORDER && row.flags != 0 {
-                while let Some(parent) = scene.parent(node).filter(|p| *p != row.parent_list) {
-                    y += scene.item(parent).expect("mounted ancestor").node.y;
-                    node = parent;
+            let flags = if LIST_STRIP {
+                scene
+                    .row::<exact_scene::Reorder>(row.parent_list)
+                    .map_or(0, |(list, _)| list.flags)
+            } else {
+                0
+            };
+            if flags & 8 != 0 {
+                let mut start = item.node.x;
+                if flags & 16 != 0 {
+                    let width = scene
+                        .row::<exact_scene::ScrollExtent>(row.parent_list)
+                        .map_or(0., |(e, _)| e.width);
+                    let port = scene
+                        .item(row.parent_list)
+                        .map_or(0., |list| list.node.width);
+                    start = width.max(port) - start - item.node.width;
                 }
+                (start, item.node.width)
+            } else {
+                let (mut y, mut node) = (item.node.y, row.row_node);
+                if SECTION_REORDER && row.flags != 0 {
+                    while let Some(parent) = scene.parent(node).filter(|p| *p != row.parent_list) {
+                        y += scene.item(parent).expect("mounted ancestor").node.y;
+                        node = parent;
+                    }
+                }
+                (y, item.node.height)
             }
-            (y, item.node.height)
         } else {
             (row.first_y, 0.0)
         };
@@ -954,6 +1002,7 @@ fn uikit_presentation(r: &Revision) -> Result<(), String> {
 #[cfg(exact_apple_canvas)]
 impl Held {
     pub(crate) fn apply_drawing(&mut self, revision: &Revision) -> bool {
+        self.filled.set(None);
         match self.scene.advance_drawing(revision) {
             Ok(()) => true,
             Err(error) => {

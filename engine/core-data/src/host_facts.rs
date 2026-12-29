@@ -143,7 +143,11 @@ impl Default for DeliveryFacts {
 }
 
 /// Whether this build can answer `exactFrames()`.
-pub(crate) const LINKS_FRAMES: bool = cfg!(any(not(exact_core_product), exact_frame_counts));
+pub(crate) const LINKS_FRAMES: bool = cfg!(any(
+    not(exact_core_product),
+    exact_frame_counts,
+    exact_zero_frames
+));
 
 /// Whether the app reads `exactFrames()`.
 pub fn reads_frames(plan: &Plan) -> bool {
@@ -162,6 +166,14 @@ pub struct FrameCounts(Option<alloc::sync::Arc<core::sync::atomic::AtomicU64>>);
 impl FrameCounts {
     pub fn open(&mut self) {
         self.0.get_or_insert_default();
+    }
+
+    /// UIKit can revise its verdict at a second commit of the same update.
+    pub fn set(&self, updates: u32, late: u32) {
+        let both = u64::from(updates) << 32 | u64::from(late);
+        if let Some(counts) = &self.0 {
+            counts.store(both, core::sync::atomic::Ordering::Relaxed);
+        }
     }
 
     pub fn add(&self, updates: u32, late: u32) {
@@ -263,6 +275,23 @@ impl Default for HostFacts {
     }
 }
 
+impl HostFacts {
+    /// The Apple scene samples both counts in the turn that changes page visibility.
+    pub fn samples_frames_on_visibility(&self) -> bool {
+        // Release windows on Linux and Windows are built without `exact_core_product`.
+        #[cfg(any(
+            all(target_vendor = "apple", not(exact_core_product)),
+            all(target_os = "ios", exact_frame_counts)
+        ))]
+        return self.frames.0.is_some();
+        #[cfg(not(any(
+            all(target_vendor = "apple", not(exact_core_product)),
+            all(target_os = "ios", exact_frame_counts)
+        )))]
+        false
+    }
+}
+
 pub type Project = fn(&Plan, &ResourcesRow, &HostFacts) -> Option<Value>;
 
 /// Whether `source` is a host-owned resource projected by [`project`].
@@ -314,6 +343,8 @@ pub fn project(plan: &Plan, row: &ResourcesRow, facts: &HostFacts) -> Option<Val
         "exactActivities" if row.args.len == 0 => project_activities(plan, row.ty, facts),
         #[cfg(any(not(exact_core_product), exact_frame_counts))]
         exact_plan::FRAMES if row.args.len == 0 => facts.frames.project(plan, row.ty),
+        #[cfg(all(exact_core_product, exact_zero_frames, not(exact_frame_counts)))]
+        exact_plan::FRAMES if row.args.len == 0 => zero(plan, row.ty),
         "exactSurface" => {
             let name = surface_name(plan, row)?;
             project_surface(plan, row.ty, facts.surfaces.get(name).map(String::as_str))

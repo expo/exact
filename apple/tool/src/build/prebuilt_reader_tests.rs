@@ -151,14 +151,7 @@ impl Linked {
         source: &Path,
         included: &Included,
     ) -> Result<Self> {
-        let mut linked = Self {
-            out: tempfile::tempdir()?,
-            names: BTreeSet::new(),
-            links: String::new(),
-        };
-        let action = BuildAction::ListSwift(&build, &mut linked);
-        let app = ("readers", source);
-        build_at(options, app, true, false, None, action, None)?;
+        let mut linked = Self::select(build, options, source, None)?;
         for line in linked.links.lines() {
             for (name, text) in included.get(line).into_iter().flatten() {
                 if linked.links.contains(text) {
@@ -167,6 +160,23 @@ impl Linked {
             }
             linked.names.extend(switch(line).map(str::to_owned));
         }
+        Ok(linked)
+    }
+
+    fn select(
+        build: BuildAction<'_>,
+        options: Options,
+        source: &Path,
+        canvas: Option<&canvas::CanvasProduct>,
+    ) -> Result<Self> {
+        let mut linked = Self {
+            out: tempfile::tempdir()?,
+            names: BTreeSet::new(),
+            links: String::new(),
+        };
+        let action = BuildAction::ListSwift(&build, &mut linked);
+        let app = ("readers", source);
+        build_at(options, app, true, false, None, action, canvas)?;
         Ok(linked)
     }
 }
@@ -727,4 +737,108 @@ fn title_buttons_link_only_for_a_group_with_an_inline_heading() {
             assert!(linked.names.contains("apple/title/TitleView.swift"));
         }
     });
+}
+
+#[test]
+fn only_a_title_links_pointer_tips() {
+    let app = tempfile::tempdir().unwrap();
+    let source = app.path().join("app.contract");
+    for (element, tips) in [
+        (r#"text "13""#, false),
+        (r#"button "12" aria-description="Opens details""#, false),
+        (r#"text "13" title="No activity""#, true),
+        (
+            r#"button "12" title="18 minutes" aria-description="Opens details""#,
+            true,
+        ),
+    ] {
+        fs::write(&source, format!("component App:\n  view:\n    {element}\n")).unwrap();
+        let linked = Linked::of(
+            BuildAction::LinkOwn(Own::Core),
+            Options::release(true),
+            &source,
+            &BTreeMap::new(),
+        )
+        .unwrap();
+        assert_eq!(
+            linked.names.contains("apple/tooltips/PointerTips.swift"),
+            tips,
+            "{element}"
+        );
+    }
+}
+
+#[test]
+fn scene_record_follows_the_session_that_opens_the_plan() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("app.contract");
+    fs::write(
+        dir.path().join("app.json"),
+        r#"{"app":{"id":"org.example.scene","name":"Scene"}}"#,
+    )
+    .unwrap();
+    let check = |build, text: &str, canvas, record, worker| {
+        fs::write(&source, text).unwrap();
+        let selected = Linked::select(build, Options::release(false), &source, canvas).unwrap();
+        assert_eq!(
+            selected
+                .names
+                .contains("apple/restoration/SceneRecord.swift"),
+            record,
+            "{text}"
+        );
+        assert_eq!(
+            selected
+                .names
+                .contains("apple/restoration/CanvasLaunch.swift"),
+            canvas.is_some() && record
+        );
+        assert_eq!(selected.links.contains("SceneRecord.restore("), record);
+        assert_eq!(selected.links.contains("SceneRecord.export("), record);
+        assert_eq!(
+            selected
+                .links
+                .contains("exact_worker_create_styled_ctx_inputs"),
+            worker,
+            "{text}"
+        );
+        assert!(!selected.names.contains("apple/swift/WindowHost.swift"));
+    };
+    let core = || BuildAction::LinkOwn(Own::Core);
+    let plain = r#"component App:
+  state selection = "" restore
+  view:
+    text selection
+"#;
+    check(core(), plain, None, true, false);
+    check(core(), &plain.replace(" restore", ""), None, false, false);
+    let button = r#"component App:
+  state count = 1
+  action more:
+    count = 2
+  view:
+    column:
+      text count.toString() font-size=20
+      button "More" appearance="auto" -exact-control-size="regular" press=more
+"#;
+    check(core(), button, None, false, true);
+    check(
+        core(),
+        &button.replace("count = 1", "count = 1 restore"),
+        None,
+        true,
+        false,
+    );
+    let canvas = canvas::CanvasProduct {
+        drawers: vec!["bar".into()],
+        ..Default::default()
+    };
+    let drawing = include_str!("../../tests/canvas/workspace/app.contract");
+    check(core(), drawing, Some(&canvas), false, false);
+    let marked = drawing.replace("presses = 0", "presses = 0 restore");
+    check(core(), &marked, Some(&canvas), true, false);
+    let notes = include_str!("../../tests/origin/default-order/app.contract");
+    let marked = notes.replace("state opened = \"\"", "state opened = \"\" restore");
+    assert_ne!(marked, notes);
+    check(BuildAction::Link, &marked, None, false, false);
 }

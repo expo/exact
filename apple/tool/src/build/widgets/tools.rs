@@ -53,7 +53,11 @@ pub fn lower(
         return Err((0,"App Intents bind the action and result in the bundled plan. Remove delivery.json or the tool declarations.".into()));
     }
     let descriptors = project_apple_intents(&agent_manifest(plan).map_err(|e| (0, e))?);
-    let mut swift = include_str!("../../../../intents/Tool.swift").to_owned();
+    let mut swift = concat!(
+        include_str!("../../../../intents/Windowless.swift"),
+        include_str!("../../../../intents/Tool.swift")
+    )
+    .to_owned();
     let mut shortcuts = String::new();
     let mut names = Vec::new();
     let mut entities = BTreeSet::new();
@@ -396,6 +400,10 @@ fn only_the_standalone_build_consumes_the_apple_door() {
             assert!(output
                 .swift
                 .contains("requestConfirmation(dialog: \"Add Note\")"));
+            assert!(output
+                .swift
+                .contains("if toolHost(start: true)?.session == nil"));
+            assert!(output.swift.contains("requestToContinueInForeground("));
             assert!(!output.swift.contains("AppShortcutsProvider"));
             assert!(!output.swift.contains("requestValueDialog"));
             assert!(!output.swift.contains("needsToContinueInForegroundError"));

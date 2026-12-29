@@ -139,7 +139,7 @@ class MacWorldView: NSView, WorldGamepadHost {
     )
   }
 
-  private var windowVisible: Bool { computedVisible(for: window) }
+  var windowVisible: Bool { computedVisible(for: window) }
 
   private func computedVisible(for window: NSWindow?) -> Bool {
     guard let window else { return false }
@@ -198,7 +198,7 @@ class MacWorldView: NSView, WorldGamepadHost {
   private func reportWindow(_ window: NSWindow) {
     visible = computedVisible(for: window)
     guard let handle else { return }
-    exact_world_set_visible(handle, visible)
+    syncVisibility()
     _ = exact_world_set_focus(handle, window.isKeyWindow)
     if suspended { exact_world_set_suspended(handle, true) }
   }
@@ -250,9 +250,16 @@ class MacWorldView: NSView, WorldGamepadHost {
     audio.setActive(window != nil && !suspended && visible)
   }
 
+  var shaderVisible: Bool { visible && !suspended }
+
+  func syncVisibility() {
+    if let handle { exact_world_set_visible(handle, visible) }
+  }
+
   private func setSuspended(_ next: Bool) {
     guard suspended != next else { return }
     suspended = next
+    if isShader { syncVisibility() }
     if let handle { exact_world_set_suspended(handle, next) }
     syncWorldActivity()
   }
@@ -260,15 +267,15 @@ class MacWorldView: NSView, WorldGamepadHost {
   private func setVisible(_ next: Bool) {
     guard visible != next else { return }
     visible = next
-    if let handle { exact_world_set_visible(handle, next) }
+    syncVisibility()
     syncWorldActivity()
   }
 
   /// Non-polling recovery wake after display sleep or screen change (`LLP 1258.000` D1).
   private func wakeAfterDisplayChange() {
-    guard window != nil, let handle else { return }
+    guard window != nil, handle != nil else { return }
     visible = windowVisible
-    exact_world_set_visible(handle, visible)
+    syncVisibility()
     syncWorldActivity()
     if visible { updateDrawable(force: true) }
   }
@@ -328,7 +335,7 @@ class MacWorldView: NSView, WorldGamepadHost {
       gamepads.input?.setActive(false, running: false)
       audio.setActive(false)
       if let handle {
-        exact_world_set_visible(handle, false)
+        syncVisibility()
         _ = exact_world_set_focus(handle, false)
       }
     }

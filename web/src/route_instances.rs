@@ -6,6 +6,12 @@ use serde_json::json;
 
 use super::{commit_body, enabled, kept, select_template, InstanceSlots};
 
+#[path = "route_covered.rs"]
+pub(crate) mod covered;
+
+/// A task needs a mount that ends with its component. State that a visit keeps outlives it.
+const CLOCK_MOUNT: &str = "function clockMount(identity){(/*graph{*/routeSeen.locals??=new Set()/*}else{*/routeSeen/*}graph*/).add(identity);if(!routeLocals.has(identity))routeLocals.set(identity,{});return identity;}";
+
 /// A row or a repeated fill can extend the key of the component that owns the state.
 fn extends_state_key(plan: &Plan) -> bool {
     let owners: std::collections::BTreeSet<_> = plan
@@ -147,10 +153,12 @@ pub(crate) fn instances(
         runtime.patch("{value:read()[slot]}", value)?;
     }
     if !plan.component_def_timers.is_empty() {
+        let mounts = crate::component_factories::mounts_tasks(plan, slots);
         tail.patch(
             "routeLocals=saved.instances;",
             "routeLocals=saved.instances;clockDraft=new Map(clockRows);",
         )?;
+        runtime.push_if(mounts, &select_template(CLOCK_MOUNT, "graph", graph));
         runtime.patch(
             "routeLocals.set(identity,{value:",
             "routeLocals.set(identity,{identity,value:",
@@ -183,5 +191,6 @@ pub(crate) fn instances(
         }
         "new Set()"
     };
-    Ok(format!("{{routeSeen={scope};return {view}}}"))
+    let covered = covered::before_view(plan);
+    Ok(format!("{{{covered}routeSeen={scope};return {view}}}"))
 }

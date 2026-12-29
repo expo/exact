@@ -625,6 +625,9 @@ fn build_admitted(request: &Request) -> Outcome {
     if let Some(dir) = out.strip_suffix(".apk").or(out.strip_suffix(".ipa")) {
         return usage(format!("--out names a folder. Write `--out {dir}`."));
     }
+    if request.string("installer-identity").is_some() && host_str != "macos" {
+        return usage("--installer-identity requires a macOS app-store release.");
+    }
     if host_str != "android" && request.string("abis").is_some() {
         return usage("--abis requires a direct Android APK build from source.");
     }
@@ -963,6 +966,12 @@ fn build_mobile(
     let app_drop = app_drop(request, ios, profile);
     let pack = request.string("host-pack").filter(|_| !ios);
     if pack.is_some() {
+        if exact_android_tool::app_code::present(&request.cwd) {
+            return Outcome::refused(vec![Diagnostic::new(
+                ids::CHECK_FINDING,
+                "Android cannot use app.rs with a prebuilt host pack yet; build from an Exact checkout on macOS or Linux without --host-pack.",
+            )]);
+        }
         if let Some(refusal) = super::check::browser_refusal(request, manifest) {
             return refusal;
         }
@@ -1238,8 +1247,22 @@ fn build_web(request: &Request, profile: DistributionProfile, release: bool) -> 
         "bundle": null,
     });
     let profile = profile.as_str();
+    let options = exact_static_web::Build {
+        app: request.cwd.clone(),
+        out: request
+            .cwd
+            .join(request.string("out").unwrap_or(".exact/build/web")),
+        development: !release,
+        fragment: None,
+    };
     if request.flag("plan") {
-        return Outcome::new(result, format!("build web ({profile}, plan): ok"));
+        let findings = exact_static_web::check_options(&options);
+        if Verdict::of(&findings, request.flag("strict")) != Verdict::Pass {
+            return Outcome::refused(findings);
+        }
+        let mut outcome = Outcome::new(result, format!("build web ({profile}, plan): ok"));
+        outcome.findings = findings;
+        return outcome;
     }
     let revision = match crate::build_why::revision() {
         Ok(r) => r,
@@ -1248,14 +1271,6 @@ fn build_web(request: &Request, profile: DistributionProfile, release: bool) -> 
                 Diagnostic::new(ids::CLI_INTERNAL, message).lost("No web site was published.")
             ]);
         }
-    };
-    let options = exact_static_web::Build {
-        app: request.cwd.clone(),
-        out: request
-            .cwd
-            .join(request.string("out").unwrap_or(".exact/build/web")),
-        development: !release,
-        fragment: None,
     };
     let envelope = publish_web(&options, &revision);
     if envelope.verdict != Verdict::Pass {

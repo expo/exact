@@ -422,7 +422,7 @@ pub fn uikit_admits_popover_close(
     !has_commandfor && action_is_hide && target_is_alertdialog_popover
 }
 
-#[cfg(exact_native)]
+#[cfg(any(exact_native, not(exact_core_no_std)))]
 const FIELD: u8 = 1;
 #[cfg(exact_native)]
 const VIEWPORT: u8 = 2;
@@ -461,15 +461,28 @@ pub(crate) fn uikit_scene(host: crate::AdmissionHost, column: Option<crate::Styl
             && column == Some(crate::StyleColumn::Ios))
 }
 
+/// A reserved dataset key selects the field reader even on a plain textarea.
+#[cfg(not(exact_core_no_std))]
+pub fn editor_find(plan: &Plan) -> bool {
+    plan.strings.iter().any(|s| s == "exact-find")
+        && plan.nodes.iter().any(|node| {
+            node.node_type == NodeType::TextInput as u8
+                && crate::presentation::may_have_dataset_key(plan, &node, "exact-find")
+        })
+}
+
 pub(crate) fn handlers(plan: &Plan, selection: bool) -> u8 {
     #[cfg(not(exact_core_no_std))]
-    if crate::presentation::hears_pan(plan)
-        || (selection && crate::uses_selection_group(plan, false))
     {
-        return PRESENTATION;
+        let presentation = crate::presentation::hears_pan(plan)
+            || (selection && crate::uses_selection_group(plan, false));
+        (u8::from(presentation) * PRESENTATION) | (u8::from(editor_find(plan)) * FIELD)
     }
-    let _ = (plan, selection);
-    0
+    #[cfg(exact_core_no_std)]
+    {
+        let _ = (plan, selection);
+        0
+    }
 }
 
 /// A page's stops belong to the declaration that requested a sheet. Two
@@ -1037,7 +1050,7 @@ fn supports_sheets(host: crate::AdmissionHost) -> bool {
 fn adaptive_panel(plan: &Plan, node: &NodesRow) -> bool {
     use crate::sites::{dialog_block, literal_text};
     let prop = |key| literal_text(plan, node, key);
-    node.node_type == NodeType::View as u8
+    uikit_panel_box(node)
         && !dialog_block(plan, node)
         && prop(PropId::Id).is_some_and(|s| !s.is_empty())
         && prop(PropId::Popover).is_some_and(uikit_panel_mode)
@@ -1300,6 +1313,15 @@ mod rows;
 mod workspace;
 #[cfg(any(not(exact_core_product), exact_core_dynamic, exact_mac_table))]
 pub use workspace::*;
+
+/// The scroller's direction determines the start edge (CSS Scroll Snap 1 §6.1).
+#[cfg(exact_native)]
+pub(crate) fn physical_snap_align(align: u32, rtl: bool) -> u32 {
+    match align {
+        1 | 2 if rtl => 3 - align,
+        _ => align,
+    }
+}
 
 /// Resolve scroll spacing for both reveal and snap, in 1/64 points.
 /// Percentages use the settled scrollport, before native insets.

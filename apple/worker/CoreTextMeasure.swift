@@ -126,7 +126,9 @@ final class WorkerCoreTextMeasurer {
     if let hit = fonts[key] { return hit }
     let points = CGFloat(style.size)
     var resolved: CTFont
-    if let custom = resolveWorkerCustomFontHook(
+    if let face = sectionWorkerFont(style.family, points) {
+      resolved = face
+    } else if let custom = resolveWorkerCustomFontHook(
       self, style.family, points, style.weight, style.slant)
     {
       resolved =
@@ -229,6 +231,7 @@ final class WorkerCoreTextMeasurer {
           var hash = Hasher()
           hash.combine(bytes: UnsafeRawBufferPointer(normalized))
           hashLanguage(&hash, run, bytes)
+          hashSectionBreaks(&hash, paragraph)
           let font = FontKey(
             size: run.style.size.bitPattern, weight: run.style.weight, slant: run.style.slant,
             family: run.style.family, numeric: run.style.numeric)
@@ -266,16 +269,7 @@ final class WorkerCoreTextMeasurer {
         let host = workerLabelText(self, decoded, paragraph.whitespace)
         let text = host ?? decoded
         let ctFont = resolveFont(run.style)
-        var content = inLanguage(attributed(text, ctFont, run.style.spacing), run, bytes)
-        let fixedLH =
-          fixedLH
-          ?? workerNormalLine(
-            self, &content, ctFont, field: paragraph.field == 1,
-            editorWidth: paragraph.field >= 2 ? offer : nil)
-        let label = workerParagraph(self, content, paragraph.whitespace)
-        let width = fittingWidth(offer, label, paragraph.wrap, &breaks)
-        let labelWidth = offer == 0 ? width : labelOffer
-        let measureWidth: Float = preserveNoWrap ? .infinity : width
+        let width: Float
         func store(_ lines: ExactSceneMetrics, advance: CGFloat? = nil) -> ExactSceneMetrics {
           var metrics = lines
           if offer == 0 { metrics.width = width }
@@ -289,6 +283,22 @@ final class WorkerCoreTextMeasurer {
           return metrics
         }
 
+        if let section = sectionMetrics(
+          run, text, ctFont, labelOffer, paragraph, bytes, &breaks)
+        {
+          width = section.metrics.width
+          return store(section.metrics, advance: section.advance)
+        }
+        var content = inLanguage(attributed(text, ctFont, run.style.spacing), run, bytes)
+        let fixedLH =
+          fixedLH
+          ?? workerNormalLine(
+            self, &content, ctFont, field: paragraph.field == 1,
+            editorWidth: paragraph.field >= 2 ? offer : nil)
+        let label = workerParagraph(self, content, paragraph.whitespace)
+        width = fittingWidth(offer, label, paragraph.wrap, &breaks)
+        let labelWidth = offer == 0 ? width : labelOffer
+        let measureWidth: Float = preserveNoWrap ? .infinity : width
         if let measured = workerSingleLabel(
           self, text, label, ctFont, run.style.spacing, CGFloat(labelWidth), clamp,
           authored, alphabetic)
@@ -539,6 +549,13 @@ func measureWorkerCoreText(
   _: UnsafeBufferPointer<UInt8>, _: Float
 ) -> ExactSceneMetrics? { nil }
 
+@inline(__always) private func sectionMetrics<T>(
+  _: T, _: @autoclosure () -> String, _: @autoclosure () -> CTFont,
+  _: Float, _: ExactSceneMeasureParagraph, _: UnsafeBufferPointer<UInt8>,
+  _: inout CFStringTokenizer?
+) -> (metrics: ExactSceneMetrics, advance: CGFloat?)? { nil }
+@inline(__always) private func hashSectionBreaks<T>(_: inout Hasher, _: T) {}
+@inline(__always) private func sectionWorkerFont<T>(_: T, _: CGFloat) -> CTFont? { nil }
 @inline(__always) private func trimWorkerMetrics<P>(
   _: P, _ metrics: ExactSceneMetrics, _: @autoclosure () -> CTFont
 ) -> ExactSceneMetrics { metrics }

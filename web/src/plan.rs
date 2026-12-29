@@ -391,6 +391,8 @@ pub(crate) struct Facts {
     pub(crate) shared_derives: RefCell<HashMap<(Code, TypesId, bool), u32>>,
     /// The place among the page's functions of each `fn` body it prints once and calls.
     pub(crate) shared_fns: OnceCell<Vec<Option<usize>>>,
+    /// The constant lists that a page prints once and names, each at its place.
+    pub(crate) shared_lists: OnceCell<Vec<crate::expr::fns::ConstantList>>,
     pub(crate) printed_fns: RefCell<crate::expr::fns::Printed>,
     pub(crate) view: Arc<ViewIndex>,
     #[cfg(test)]
@@ -549,6 +551,11 @@ impl Deref for ConstantDerives {
 }
 
 impl Facts {
+    /// Whether the documents themselves compile WebAssembly, so that their policy must admit it.
+    pub(crate) fn links_wasm(&self) -> bool {
+        self.motion.links_wasm() || self.app_module.links_wasm() || self.worlds.links_wasm()
+    }
+
     pub(crate) fn worker(&self) -> impl Fn() -> Self + Send + Sync + use<> {
         crate::route_documents::worker_inputs!(
             self,

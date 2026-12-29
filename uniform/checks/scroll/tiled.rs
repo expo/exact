@@ -128,6 +128,7 @@ pub fn frames(given: Given, scale: u32, rate: f32, seconds: f64, rows: Rows) {
         let scrolled = |of| [0, if of == node { down } else { 0 }];
         let ground = Some([255; 3]);
         let plan = layers.refresh(&mut gpu, &mut tiles, ground, scrolled, |_| None, &[]);
+        gpu.flush();
         workers.serve(plan.wanted, |key, pixels| tiles.give(key, pixels));
         if begun.is_some() {
             late += usize::from(plan.late);

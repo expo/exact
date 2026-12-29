@@ -178,6 +178,7 @@ impl super::Worlds {
                     url: url.clone(),
                     messages: BTreeMap::new(),
                     worker: true,
+                    mixer: false,
                 });
             worlds.names.insert(name);
         }

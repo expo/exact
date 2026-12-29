@@ -468,7 +468,13 @@ fn check_web(
         .and_then(|_| request.integer("jobs"))
         .and_then(|n| usize::try_from(n).ok())
         .and_then(std::num::NonZeroUsize::new);
-    exact_static_web::check_session_with_jobs(path, session, &jobs)
+    let mut findings = exact_static_web::check_session_with_jobs(path, session, &jobs);
+    if request.flag("strict") {
+        findings.retain(|d| {
+            d.id != ids::CHECK_WARNING.name || d.actual.as_deref() != Some(exact_plan::FRAMES)
+        });
+    }
+    findings
 }
 
 fn check_report(
@@ -594,7 +600,14 @@ fn check_report(
                     "linux" => super::linux::check_collection(&coll.map, coll.envelope, &coll.plan),
                     "macos" => exact_macos::admit::admit_collection(&coll).map_err(Into::into),
                     "windows" => Err(super::windows::COLLECTION.into()),
-                    "android" => contract::check_android_collection(&coll.plan).map_err(Into::into),
+                    "android" => exact_android_tool::app_code::check_android(
+                        coll.map.compiled_app_root(),
+                        coll.plan.plan(),
+                        true,
+                        false,
+                    )
+                    .and_then(|()| contract::check_android_collection(&coll.plan))
+                    .map_err(Into::into),
                     _ => Ok(()),
                 };
                 match admission {
@@ -890,6 +903,15 @@ fn check_report(
             cwd: &request.cwd,
             host,
         };
+        if request.verb == "check"
+            && !request.flag("strict")
+            && exact_core_plan::host_facts::reads_frames(&plan)
+        {
+            findings.push(Diagnostic::new(
+                ids::CHECK_WARNING,
+                contract::frame_counts_note(host),
+            ));
+        }
         if host == "macos" && exact_core_plan::text_size_limit(&plan) {
             let key = "style.max_text_size";
             let message = "macOS ignores `-exact-max-text-size` because Exact uses a fixed body size there. Keep the limit for iOS or omit it on macOS.";
@@ -1178,6 +1200,21 @@ fn check_report(
                 );
             }
             let pack = request.args.get("host-pack").is_some_and(Option::is_some);
+            let has_app_code = exact_android_tool::app_code::present(app_dir);
+            if has_app_code {
+                let has_pack = pack
+                    || request.flags.get("export-host-pack") == Some(&true)
+                    || std::env::var_os("EXACT_TOOLCHAIN_ROOT").is_some()
+                    || (cfg!(windows) && request.verb == "build");
+                if let Err(message) = exact_android_tool::app_code::check_android(
+                    app_dir,
+                    &plan,
+                    map.collection_source().is_some(),
+                    has_pack,
+                ) {
+                    refuse(message, Some("app.rs".into()), None, Default::default());
+                }
+            }
             let queries = admit::android_queries(&ctx, request, pack, is_origin);
             let streams = (map.admitted_manifest())
                 .map_or(Ok(String::new()), |(m, _)| m.android_streams(&plan, !pack));
@@ -1195,7 +1232,7 @@ fn check_report(
                         Default::default(),
                     );
                 };
-                if queries.is_ok() && exact_core_plan::has_app_sources(&plan) {
+                if !has_app_code && queries.is_ok() && exact_core_plan::has_app_sources(&plan) {
                     unsupported("app sources");
                 }
                 if exact_core_link::plan_uses_native_views(&plan) {
@@ -1424,7 +1461,10 @@ fn test_steps(
     target: &str,
     host: Option<&str>,
 ) -> (bool, Vec<(contract_syntax::Span, String)>) {
-    let host_step = host.is_some() && (text.contains("burst") || text.contains("fail"));
+    let host_step = host.is_some()
+        && (text.contains("burst")
+            || text.contains("fail")
+            || (text.contains("drag") && text.contains("release")));
     if !host_step && !text.contains("stored") {
         return (false, vec![]);
     }

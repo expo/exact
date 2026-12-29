@@ -1286,3 +1286,46 @@ fn grouped_reorder_reads_the_current_card_in_list_coordinates() {
         Verdict::Accepted
     );
 }
+
+#[test]
+fn the_tables_of_a_node_follow_each_revision() {
+    use exact_scene::{Font, Header, Item, Kind, Node, Producer, Table, Tables, Text};
+    let mut tables = Tables {
+        roots: vec![1],
+        items: vec![
+            Item {
+                node: Node::new(1, 1, Kind::Box as u32, 0, 0., 0., 100., 40.),
+                children: vec![2],
+            },
+            Item {
+                node: Node::new(2, 1, Kind::Text as u32, 0, 0., 0., 50., 20.),
+                children: vec![],
+            },
+        ],
+        ..Default::default()
+    };
+    let (text, font) = [Table::Text, Table::Font]
+        .map(|table| Header::table_bit(table as u32))
+        .into();
+    let mut producer = Producer::new(1, 1).unwrap();
+    let held = unsafe { exact_snapshot_create() };
+    let mut shows = |tables: &Tables| unsafe {
+        let revision = producer.next(tables.clone()).unwrap().unwrap();
+        assert!(exact_snapshot_apply(
+            held,
+            (&revision as *const exact_scene::Revision).cast()
+        ));
+        let taken = Acknowledgement::new(1, revision.header.revision, 1);
+        producer.acknowledge(&taken).unwrap();
+        [(2, !0), (2, text), (2, !text), (1, !0)]
+            .map(|(node, within)| exact_snapshot_node_table_mask(held, node, within))
+    };
+    tables.sides.texts.insert(2, (Text::new(2), "hi".into()));
+    assert_eq!(shows(&tables), [text, text, 0, 0]);
+    let font_row = (Font::new(2, 14.), String::new());
+    tables.sides.fonts.insert(2, font_row);
+    assert_eq!(shows(&tables), [text | font, text, font, 0]);
+    tables.sides.fonts.clear();
+    assert_eq!(shows(&tables), [text, text, 0, 0]);
+    unsafe { exact_snapshot_free(held) };
+}

@@ -55,7 +55,7 @@ fn color_value(c: ColorValue) -> bool {
         _ => true,
     }
 }
-fn color(s: &str) -> bool {
+pub(super) fn color(s: &str) -> bool {
     s.eq_ignore_ascii_case("currentcolor")
         || ColorValue::parse_light_dark(s)
             .or_else(|| Color::parse(s).map(ColorValue::Fixed))
@@ -135,12 +135,19 @@ fn gradient(s: &str) -> bool {
     })
 }
 
-/// The paint values the snapshot driver's leaves draw. `live` is the watch's
+/// The paint values the snapshot driver's leaves draw. The watch passes no palette for its
 /// live driver (LLP 1126.002 D9), which draws with the same leaves: it scrolls
 /// (its own admission refuses a horizontal scroller), its rows are its own
 /// column's, and a computed value or a design token is the runtime's to meet,
 /// not the bake's.
-pub(crate) fn attribute(a: &Attr, errors: &mut Vec<CompileError>, live: bool) {
+pub(crate) fn attribute(
+    a: &Attr,
+    errors: &mut Vec<CompileError>,
+    palette: Option<&std::collections::HashSet<String>>,
+) {
+    let live = palette.is_none();
+    let drawable =
+        |s: &str| color(s) || palette.map_or_else(|| !parsed_color(s), |names| names.contains(s));
     let fail = |id, edit: &str| refusal(id, format!("`{}`: {edit}", a.name), a.span);
     let border = a.name == "border" || a.name.starts_with("border-") && !a.name.ends_with("radius");
     if border
@@ -207,8 +214,8 @@ pub(crate) fn attribute(a: &Attr, errors: &mut Vec<CompileError>, live: bool) {
             TextOverflow => Some((words(&value, &["clip"]), "snapshot-text-overflow", "use line-clamp instead of text-overflow: ellipsis")),
             BorderStyleTop | BorderStyleRight | BorderStyleBottom | BorderStyleLeft => Some((words(&value, &["solid", "dashed", "dotted", "none", "hidden"]), "snapshot-border", BORDER)),
             BorderRadiusTopLeft | BorderRadiusTopRight | BorderRadiusBottomLeft | BorderRadiusBottomRight => Some((choices(&value, &radius), "snapshot-radius", RADIUS)),
-            BackgroundColor | TextColor | TintColor | BorderColorTop | BorderColorRight | BorderColorBottom | BorderColorLeft => Some((choices(&value, &|e| matches!(e, Expr::Str(s, _) if color(s) || live && !parsed_color(s))), "snapshot-color", COLOR)),
-            AccentColor => Some((choices(&value, &|e| matches!(e, Expr::Str(s, _) if s == "auto" || color(s) || live && !parsed_color(s))), "snapshot-color", COLOR)),
+            BackgroundColor | TextColor | TintColor | BorderColorTop | BorderColorRight | BorderColorBottom | BorderColorLeft => Some((choices(&value, &|e| matches!(e, Expr::Str(s, _) if drawable(s))), "snapshot-color", COLOR)),
+            AccentColor => Some((choices(&value, &|e| matches!(e, Expr::Str(s, _) if s == "auto" || drawable(s))), "snapshot-color", COLOR)),
             BackgroundImage => Some((choices(&value, &|e| matches!(e, Expr::Str(s, _) if gradient(s) || live && unparsed_gradient(s))), "snapshot-gradient", GRADIENT)),
             _ => None,
         };

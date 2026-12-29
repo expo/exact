@@ -2,7 +2,7 @@ check = """
 set -e
 export RUSTFLAGS='--cfg exact_native --cfg exact_android_canvas --cfg exact_typography --cfg exact_dialogs --cfg exact_back_fence'
 cargo test -p exact-android --lib gestures::tests::layout_pan
-cargo test -p exact-android --test defect_pointer_occlusion -- --include-ignored --nocapture
+cargo test -p exact-android --test all defect_pointer_occlusion:: -- --include-ignored --nocapture
 """
 hourly_seconds = 25.0
 

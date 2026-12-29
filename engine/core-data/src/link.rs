@@ -281,7 +281,7 @@ fn resources<const CALLS: bool, const MEMBERS: bool, const PAGINATED: bool>(
                 .transpose()?
             },
             binding: 0,
-            sample,
+            sample: sample.into(),
             fetch: fetch_by_source
                 .get(&row.source.0)
                 .map(|&i| {

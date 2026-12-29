@@ -8,13 +8,13 @@ import { fixture, handle, implementation } from './upload-fixture.mjs';
 
 // The refusal corpus the shared validator, the reference and Metal answer
 // (`gpu/wgpu/tests/fixtures/refusals.rs`): a release ring, with no
-// validator, refuses each malformed frame by the same name before any GPU
-// call, its first write included, and its reader and preflight pass the
-// frames the others accept.
+// validator, refuses each malformed frame by the same name and command
+// index before any GPU call, its first write included, and its reader and
+// preflight pass the frames the others accept.
 globalThis.GPUTextureUsage = { COPY_SRC: 1, COPY_DST: 2, TEXTURE_BINDING: 4, RENDER_ATTACHMENT: 16 };
 const cases = (await readFile(new URL('./refusal-cases.hex', import.meta.url), 'utf8')).trim().split('\n').map(line => {
-  const [refusal, name, hex] = line.split('\t');
-  return { refusal, name, bytes: Uint8Array.from(hex.match(/../g), h => parseInt(h, 16)) };
+  const [refusal, index, name, hex] = line.split('\t');
+  return { refusal, index: Number(index), name, bytes: Uint8Array.from(hex.match(/../g), h => parseInt(h, 16)) };
 });
 const named = reason => String(reason).replace(/^Error: /, '').split(';')[0];
 
@@ -38,6 +38,7 @@ async function answers(api) {
       const reply = s.replies().find(r => r.submission === id);
       const reason = reply?.body.refusal?.reason;
       if (reply?.body.name !== 'Refused' || named(reason) !== c.refusal) wrong.push(`${c.name}: ${reply?.body.name} ${reason}`);
+      else if (reply.body.refusal.command_index !== c.index) wrong.push(`${c.name}: command ${reply.body.refusal.command_index}, not ${c.index}`);
       if (calls !== before) wrong.push(`${c.name}: ${calls - before} GPU calls before the refusal`);
     }
   } finally { s.device.free(); }
@@ -50,6 +51,8 @@ test('the ring refuses each malformed frame as the validator does', async () => 
 });
 for (const [name, from, to] of [
   ['depth copies whole', "if(isDepth(a.format.name)", "if(false&&isDepth(a.format.name)"],
+  ['buffer writes past the end', "if(c.name==='WriteBuffer')", "if(false)"],
+  ['scan without its index', 'frame.failedAt=state.index', 'frame.failedAt=0'],
   ['constant reset a pass', 's.pass=true;s.constant=s.reads=false;', 's.pass=true;'],
 ]) test(`seed: ${name}`, async () => {
   const wrong = await answers(await implementation(`refusals-${name.replaceAll(' ', '-')}`, from, to));

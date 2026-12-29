@@ -58,12 +58,10 @@ fn only_sharing_requires_a_unique_command_target() {
             preview: preview.map(str::to_owned),
         })))
     };
+    let name = |id| ElementName::new(id, &[]);
     host.engine.window.pending_host_commands.extend([
-        HostCommand::Focus(FocusName {
-            id: "shared".into(),
-            scope: Vec::new(),
-        }),
-        Reveal(RevealTarget::Element("shared".into()), position),
+        HostCommand::Focus(name("shared")),
+        Reveal(RevealTarget::Element(name("shared")), position),
         share("shared", None),
         share("anchor", Some("shared")),
         share("anchor", Some("absent")),
@@ -798,6 +796,74 @@ fn focus_follows_moved_and_renamed_rows_before_and_after_publication() {
         check(&host, node, unique);
         host.apply(&Op::Present);
         check(&host, node, unique);
+    }
+}
+
+#[cfg(exact_native)]
+#[test]
+fn element_commands_name_the_row_whose_action_ran() {
+    use crate::failure_tests::{Host, Op};
+    let field = cfg!(any(exact_host_appkit, exact_field_commands));
+    let picker = cfg!(any(exact_host_appkit, exact_show_picker));
+    let mut calls = vec!["focus(\"field\")"];
+    if picker {
+        calls.push("showPicker(\"file\")");
+    }
+    if field {
+        calls.extend([
+            "selectText(\"field\")",
+            "setSelectionRange(\"field\", 0, 1)",
+            "blur(\"field\")",
+        ]);
+    }
+    if cfg!(exact_host_appkit) {
+        calls.extend([
+            "setRangeText(\"field\", \"x\")",
+            "format(\"field\", \"bold\")",
+            "scrollIntoView(\"field\")",
+        ]);
+    }
+    let plan = contract::compile(&format!(
+        r#"component App:
+  action all:
+    {}
+  view:
+    column:
+      for row in ["a", "b"] key=row:
+        column:
+          input id="field" testId=`field-${{row}}` value="ab" aria-label=row
+          input id="file" type="file" testId=`file-${{row}}` aria-label=row
+          button "All" press=all testId=`all-${{row}}`
+"#,
+        calls.join("\n    ")
+    ))
+    .unwrap();
+    let mut host = Host::new(&plan);
+    host.apply(&Op::Open("/"));
+    host.apply(&Op::Present);
+    for (row, button) in [("b", "all-b"), ("a", "all-a")] {
+        let [field, file] = ["field", "file"].map(|id| host.node(&format!("{id}-{row}")));
+        host.apply(&Op::Press(button));
+        assert!(host.engine.take_revision().unwrap().is_none());
+        let commands = host.engine.take_host_commands();
+        // AppKit's `blur(id)` takes the focus from any field, and the insets go with the reveal.
+        let commands = commands
+            .iter()
+            .filter(|c| !matches!(c, Blur | RevealInsets(..)));
+        let named: Vec<_> = commands
+            .map(|command| match command {
+                Focus(n) | SelectText(n) | ReplaceText(n, _) | Format(n, _) => *n,
+                TextRange(n, _) | Reveal(n, _) | ShowPicker { id: n, .. } => *n,
+                #[cfg(exact_field_commands)]
+                BlurField(n) => *n,
+                other => panic!("{other:?}"),
+            })
+            .collect();
+        let mut expected = vec![field; calls.len() - usize::from(cfg!(exact_host_appkit))];
+        if picker {
+            expected[1] = file;
+        }
+        assert_eq!(named, expected, "{row}: {calls:?}");
     }
 }
 

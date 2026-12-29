@@ -184,3 +184,44 @@ fn a_text_that_comes_to_its_minimum_changes_a_column_that_shrinks() {
         }
     }
 }
+
+/// Beside an item that takes half of the missing space, one held at its minimum counts with its
+/// content's width: the longest word, the whole text, or with `fit-content` the text up to the
+/// width of the row. Held at more than that, it is frozen first, and the other item takes half of
+/// what is then missing. The widths are those of browsers.
+#[test]
+fn an_item_shrinks_beside_one_of_a_keyword_width_held_at_its_minimum() {
+    let row = BoxStyle {
+        size: [px(60.), AUTO],
+        ..flex(FlexDirection::Row)
+    };
+    let texts = [3, 6, 1, 3].map(|words| Edit::Text(4, words));
+    // Each after the first layout, with one word, and after the edits.
+    let cases = [
+        (SizeKeyword::FitContent, 80., [50.; 5]),
+        (SizeKeyword::FitContent, 60., [60.; 5]),
+        (SizeKeyword::FitContent, 50., [65., 60., 60., 65., 60.]),
+        (SizeKeyword::MinContent, 80., [50.; 5]),
+        (SizeKeyword::MinContent, 50., [65.; 5]),
+        (SizeKeyword::MaxContent, 80., [50., 30., 0., 50., 30.]),
+        (SizeKeyword::MaxContent, 50., [65., 30., 10., 65., 30.]),
+    ];
+    for display in [Display::Block, Display::Flex, Display::Grid] {
+        for (keyword, minimum, widths) in cases {
+            for grow in [0., 0.5, 1.] {
+                let held = BoxStyle {
+                    size: [LengthValue::Keyword(keyword), AUTO],
+                    min_size: [px(minimum), AUTO],
+                    flex_direction: FlexDirection::Column,
+                    ..style(display)
+                };
+                let beside = node(sized(px(120.), px(10.)), vec![]);
+                let items = vec![
+                    node(item(grow, 0.5, [px(0.), AUTO]), vec![beside]),
+                    node(held, vec![text(style(Display::Block), 1)]),
+                ];
+                wrapping_columns::assert_widths(&node(row.clone(), items), &texts, 1, &widths);
+            }
+        }
+    }
+}

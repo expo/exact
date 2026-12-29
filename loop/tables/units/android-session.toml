@@ -7,6 +7,6 @@ gate = true
 
 package = "exact-android-session"
 
-paths = ["android/session", "plan/tests/support/heap.rs"]
+paths = ["android/session"]
 
 reason = "The Android facade checks plan admission, independent sessions, revision ownership and recovery, input, and wake teardown without a device."

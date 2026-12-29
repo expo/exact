@@ -2,7 +2,7 @@
 extension GestureSessionHost {
   func retune(_ node: UInt64, from: String, to: String) -> Bool {
     if from == to { return true }
-    guard changesSwipeCues, let raw else { return false }
+    guard changesSwipes, let raw else { return false }
     var old = from
     var new = to
     return old.withUTF8 { a in
