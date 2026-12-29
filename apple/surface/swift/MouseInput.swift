@@ -7,6 +7,7 @@ final class SurfaceInput {
   fileprivate var button: Int?
   /// Whether the surface takes the scroll that goes on, as its start decided.
   fileprivate var scrolls = false
+  fileprivate var pendingStart: NSEvent?
   fileprivate var area: NSTrackingArea?
 }
 
@@ -107,13 +108,30 @@ extension SurfaceView {
   }
 
   override func scrollWheel(with event: NSEvent) {
+    // A trackpad can begin at rest. Send the start and first movement to the same owner.
+    if event.phase == .began { input.pendingStart = event }
+    if let start = input.pendingStart, !event.phase.isEmpty {
+      if event.phase == .cancelled || event.phase == .ended {
+        input.pendingStart = nil
+        return
+      }
+      let delta = event.macWheelPoints
+      guard delta != .zero else { return }
+      input.pendingStart = nil
+      input.scrolls = !leaves(delta)
+      if start !== event { sendWheel(start) }
+    }
+    sendWheel(event)
+  }
+
+  private func sendWheel(_ event: NSEvent) {
     let momentum = !event.momentumPhase.isEmpty
     let steps = event.phase.isEmpty && !momentum
     let phase = steps ? 255 : (momentum ? event.momentumPhase : event.phase).step
     let delta = event.macWheelPoints
-    // Momentum belongs to whoever took the fingers' scroll.
-    if steps || event.phase == .began { input.scrolls = !leaves(delta) }
-    guard input.scrolls, let handle, let phase else { return super.scrollWheel(with: event) }
+    // A wheel step is independent of the fingers and their momentum.
+    let takes = steps ? !leaves(delta) : input.scrolls
+    guard takes, let handle, let phase else { return super.scrollWheel(with: event) }
     let at = at(event)
     exact_world_wheel(
       handle, phase, momentum, event.hasPreciseScrollingDeltas, Float(at.x), Float(at.y),

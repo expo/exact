@@ -1,5 +1,5 @@
 //! Real layout feedback, collection arrivals and every at-rest edge re-arm.
-mod support;
+use crate::support;
 use serde_json::{json, Value};
 use support::{exact, Scratch};
 

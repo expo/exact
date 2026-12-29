@@ -200,3 +200,219 @@ fn an_image_of_given_width_that_gets_another_source_stays_in_the_box_around_it()
     let [short, long] = charges.map(|ways| ways.map(|edits| edits[1..].to_vec()));
     assert_eq!(short, long);
 }
+
+/// The rows of a grid at its maximum height follow a picture that loads, changes its size, gets or
+/// loses a width of its own, or comes and goes, also where every width in the item stays.
+#[test]
+fn rows_at_a_maximum_follow_a_picture_in_them() {
+    let whole = LengthValue::Percent(1.);
+    let mut limited = image(sized(px(160.), AUTO), None);
+    limited.max_size[1] = whole;
+    let mut open = limited.clone();
+    open.size[0] = AUTO;
+    let mut at_least = open.clone();
+    at_least.min_size[0] = px(160.);
+    let mut away = limited.clone();
+    away.position = Position::Absolute;
+    let plain = image(sized(px(160.), AUTO), None);
+    let pictures = [limited, open, at_least, away, plain];
+    let sources = [UNLOADED, loaded(2, 6), loaded(8, 1)];
+    let item = |display| BoxStyle {
+        min_size: [AUTO, px(20.)],
+        ..style(display)
+    };
+    let given = BoxStyle {
+        size: [px(200.), AUTO],
+        ..item(Display::Block)
+    };
+    let items = [
+        item(Display::Block),
+        item(Display::Flex),
+        item(Display::Grid),
+        given,
+    ];
+    let mut limit = style(Display::Grid);
+    limit.max_size[1] = px(40.);
+    for around in &items {
+        for inner in [None, Some(sized(AUTO, whole))] {
+            for (p, picture) in pictures.iter().enumerate() {
+                let page = |source| {
+                    let mut content = Node(picture.clone(), source, vec![]);
+                    if let Some(inner) = &inner {
+                        content = node(inner.clone(), vec![content]);
+                    }
+                    let item = node(around.clone(), vec![content]);
+                    node(column(), vec![node(limit.clone(), vec![item])])
+                };
+                let at = 3 + usize::from(inner.is_some());
+                for source in sources {
+                    for next in sources {
+                        let edits = [Edit::Text(at, next), Edit::Text(at, source)];
+                        assert_fresh(page(source), &edits);
+                    }
+                    for next in pictures.iter().skip(p + 1) {
+                        let styles = [next, picture, next].map(|s| Edit::Style(at, s.clone()));
+                        assert_fresh(page(source), &styles);
+                    }
+                    for next in &items {
+                        let styles = [next, around].map(|s| Edit::Style(2, s.clone()));
+                        assert_fresh(page(source), &styles);
+                    }
+                    assert_fresh(page(source), &[Edit::Move(at, 0, 0), Edit::Move(at, 2, 0)]);
+                    assert_fresh(page(source), &[Edit::Remove(at)]);
+                }
+            }
+        }
+    }
+}
+
+/// They also follow a box that gets or loses a ratio, or a width beside it.
+#[test]
+fn rows_at_a_maximum_follow_a_box_with_a_ratio_in_them() {
+    let whole = LengthValue::Percent(1.);
+    let ratio = |size: [LengthValue; 2], max_size| BoxStyle {
+        aspect_ratio: wide(),
+        max_size,
+        ..sized(size[0], size[1])
+    };
+    let mut at_least = ratio([AUTO; 2], [AUTO; 2]);
+    at_least.min_size[0] = px(160.);
+    let styles = [
+        ratio([AUTO; 2], [AUTO, whole]),
+        at_least,
+        ratio([px(160.), AUTO], [AUTO; 2]),
+        ratio([AUTO; 2], [px(160.), whole]),
+        ratio([px(160.), AUTO], [AUTO, whole]),
+        ratio([AUTO; 2], [AUTO; 2]),
+        sized(px(160.), px(80.)),
+        style(Display::Block),
+    ];
+    let mut limit = style(Display::Grid);
+    limit.max_size[1] = px(40.);
+    let mut open = limit.clone();
+    open.max_size[1] = AUTO;
+    let low = |display| BoxStyle {
+        min_size: [AUTO, px(20.)],
+        ..style(display)
+    };
+    // Its box is as wide as its content.
+    let mut fitted = low(Display::Grid);
+    fitted.justify_content = JustifyContent::FlexStart;
+    let [block_item, row, grid] = [Display::Block, Display::Flex, Display::Grid].map(low);
+    for around in [block_item, row, grid, fitted] {
+        for deep in [false, true] {
+            let at = 3 + usize::from(deep);
+            for (i, one) in styles.iter().enumerate() {
+                let mut content = node(one.clone(), vec![]);
+                if deep {
+                    content = block(vec![content]);
+                }
+                let item = node(around.clone(), vec![content]);
+                let page = node(column(), vec![node(limit.clone(), vec![item])]);
+                for next in styles.iter().skip(i + 1) {
+                    let turns = [next, one, next].map(|s| Edit::Style(at, s.clone()));
+                    assert_fresh(page.clone(), &turns);
+                }
+                let limits = [&open, &limit].map(|s| Edit::Style(1, s.clone()));
+                assert_fresh(page.clone(), &limits);
+                assert_fresh(page.clone(), &[Edit::Move(at, 0, 0), Edit::Move(at, 2, 0)]);
+                assert_fresh(page, &[Edit::Remove(at)]);
+            }
+        }
+    }
+}
+
+/// They follow it too if it had a height of its own when it came into the tree.
+#[test]
+fn rows_at_a_maximum_follow_a_picture_that_loses_its_height() {
+    let page = |picture: &BoxStyle| {
+        let picture = Node(picture.clone(), loaded(2, 6), vec![]);
+        let mut item = style(Display::Flex);
+        item.min_size[1] = px(20.);
+        let mut limit = style(Display::Grid);
+        limit.max_size[1] = px(40.);
+        let limit = node(limit, vec![node(item, vec![picture])]);
+        node(column(), vec![limit])
+    };
+    let fixed = image(sized(px(160.), px(80.)), None);
+    let open = image(sized(px(160.), AUTO), None);
+    let last = |page, edits: &[Edit], how| turns(&in_width(320), &page, edits, how).0.pop();
+    let edit = [Edit::Style(3, open.clone())];
+    let fresh = last(page(&open), &[], Lay::Fresh);
+    for how in [Lay::Edited, Lay::EditedInSteps] {
+        assert_eq!(last(page(&fixed), &edit, how), fresh);
+    }
+}
+
+/// They also follow a box around a picture that gets or loses a width, a height or its display.
+#[test]
+fn rows_at_a_maximum_follow_a_box_around_a_picture_in_them() {
+    let whole = LengthValue::Percent(1.);
+    let mut limited = image(sized(px(160.), AUTO), None);
+    limited.max_size[1] = whole;
+    let mut at_least = style(Display::Block);
+    at_least.min_size[0] = px(160.);
+    let mut row = at_least.clone();
+    row.display = Display::Flex;
+    let mut narrow = style(Display::Grid);
+    narrow.grid.columns = vec![GridTrackSize::Length(px(160.))].into();
+    let styles = [
+        sized(px(160.), AUTO),
+        at_least,
+        sized(px(160.), whole),
+        sized(AUTO, whole),
+        row,
+        narrow,
+        style(Display::Grid),
+    ];
+    let mut limit = style(Display::Grid);
+    limit.max_size[1] = px(40.);
+    for display in [Display::Block, Display::Flex, Display::Grid] {
+        let mut item = style(display);
+        item.min_size[1] = px(20.);
+        for (i, one) in styles.iter().enumerate() {
+            let picture = Node(limited.clone(), loaded(2, 6), vec![]);
+            let item = node(item.clone(), vec![node(one.clone(), vec![picture])]);
+            let page = node(column(), vec![node(limit.clone(), vec![item])]);
+            for next in styles.iter().skip(i + 1) {
+                let turns = [next, one, next].map(|s| Edit::Style(3, s.clone()));
+                assert_fresh(page.clone(), &turns);
+            }
+        }
+    }
+}
+
+/// They also follow a picture that leaves, where the box beside it holds the size of the item.
+#[test]
+fn rows_at_a_maximum_follow_a_picture_that_leaves_them() {
+    let whole = LengthValue::Percent(1.);
+    let limited = |mut s: BoxStyle| {
+        s.max_size[1] = whole;
+        s
+    };
+    let mut item = style(Display::Block);
+    item.min_size[1] = px(20.);
+    let mut limit = style(Display::Grid);
+    limit.max_size[1] = px(40.);
+    let picture = limited(image(sized(px(160.), AUTO), None));
+    let beside = node(limited(sized(px(200.), px(80.))), vec![]);
+    let item = node(item, vec![Node(picture, UNLOADED, vec![]), beside]);
+    let page = node(column(), vec![node(limit, vec![item])]);
+    assert_fresh(page.clone(), &[Edit::Move(3, 0, 0), Edit::Move(3, 2, 1)]);
+    assert_fresh(page, &[Edit::Remove(3)]);
+}
+
+/// An image whose box is removed stays in the tree, outside the page. A turn may then change its
+/// source and remove it.
+#[test]
+fn an_image_outside_the_page_changes_and_goes_in_one_turn() {
+    let image = Node(open(None), UNLOADED, vec![]);
+    let page = block(vec![block(vec![image])]);
+    let leaves = Edit::AtOnce(vec![Edit::Text(2, loaded(8, 1)), Edit::Remove(2)]);
+    let edits = [Edit::Remove(1), leaves];
+    let last = |page, edits: &[Edit], how| turns(&in_width(320), &page, edits, how).0.pop();
+    let empty = last(block(vec![]), &[], Lay::Fresh);
+    for how in [Lay::Edited, Lay::EditedInSteps] {
+        assert_eq!(last(page.clone(), &edits, how), empty);
+    }
+}

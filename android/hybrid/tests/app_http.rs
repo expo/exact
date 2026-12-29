@@ -1,5 +1,5 @@
 //! A mutation that an action sends can request over `exact:http`. The owner thread never waits.
-#![cfg(exact_app_http)]
+#![cfg(all(exact_app_http, exact_local_calls, feature = "ibex-carrier"))]
 
 use exact_android::app_http::Step;
 use exact_android::{encode_http_headers, FixedMeasure, Session};
@@ -112,6 +112,8 @@ fn boot(
             let _ = wake.lock().unwrap().send(());
         }),
     );
+    #[cfg(exact_app_library)]
+    session.install_no_app_libraries(0);
     let mut mirror = Mirror::default();
     mirror.apply(&session.take_and_acknowledge_delta().unwrap());
     App {

@@ -17,7 +17,7 @@ final class MacCalls: AppWorker {
     let worker = withDecodedPlanBytes(plan) {
       MacCalls(owner: host, plan: $0, ibc: bytes, library: library)
     }
-    guard let worker, installAppCode(worker.raw) else {
+    guard let worker else {
       host.presentRefusal("Cannot start the app worker. Check the bundled plan and app data.")
       return false
     }

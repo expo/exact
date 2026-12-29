@@ -275,17 +275,21 @@ pub(crate) fn lookup_for(
             Some(Column(crate::vocab::PropId::Screencapture as u16, K::Str))
         }
         #[cfg(any(not(exact_core_product), exact_window_requests))]
-        "prop.screenbrightness" if WINDOW_REQUESTS && canvas => Some(Column(
-            crate::vocab::PropId::Screenbrightness as u16,
-            K::Float,
-        )),
+        "prop.screenbrightness"
+            if WINDOW_REQUESTS && (canvas || host == crate::AdmissionHost::UIKit) =>
+        {
+            Some(Column(
+                crate::vocab::PropId::Screenbrightness as u16,
+                K::Float,
+            ))
+        }
         "prop.textAxis" if VERTICAL_INPUT && apple_canvas => Some(Metadata),
         "style.cursor" if appkit => Some(Paint(crate::vocab::StyleId::Cursor as u16)),
         "style.font_smoothing" if appkit => {
             Some(Paint(crate::vocab::StyleId::FontSmoothing as u16))
         }
         #[cfg(not(exact_core_product))]
-        "style.transform" if host != crate::AdmissionHost::Gtk => Some(Metadata),
+        "style.transform" if !apple && host != crate::AdmissionHost::Gtk => Some(Metadata),
         "style.transition" if !apple => Some(Metadata),
         // The system places UIKit menus, so an app without a panel links no side.
         "style.position_area" if !apple || !POPOVER_SIDE => Some(Metadata),
@@ -305,7 +309,7 @@ pub(crate) fn lookup_for(
             None
         }
         "command.showPopover" | "command.togglePopover" | "command.hidePopover" if !apple => None,
-        "style.symbol_effect" | "style.symbol_value" if !apple => None,
+        "style.symbol_effect" | "style.symbol_scale" | "style.symbol_value" if !apple => None,
         "style.resize" if !apple => None,
         "style.overscroll_behavior_y" if !appkit => None,
         "style.content_transition"
@@ -319,7 +323,6 @@ pub(crate) fn lookup_for(
         // The text of a Mac app does not follow a size of the reader, so no limit is reached there.
         "style.max_text_size" if appkit => Some(Metadata),
         "style.max_text_size" if !uikit => None,
-        "style.text_decoration_color" if apple => None,
         "style.text_underline_offset" if !canvas && host != crate::AdmissionHost::Portable => None,
         #[cfg(any(not(exact_core_product), exact_vector_clips, exact_vector_gradients))]
         "node.SvgDefs" if host != crate::AdmissionHost::UIKit => None,

@@ -56,11 +56,24 @@ pub(crate) fn attribute<'a>(tree: &'a str, element: &str, name: &str) -> Option<
 fn badging(output: &str, product: Product) -> Result<()> {
     let package = product.package();
     let activity = format!("{package}.MainActivity");
-    launchable(output, package, MIN_SDK, TARGET_SDK, Some(&activity))
+    launchable(output, package, MIN_SDK, TARGET_SDK, Some(&activity))?;
+    debuggable(output, false)
+}
+
+/// Whether the badging says that a debugger may open the app is `expected`. The shell can then
+/// also write into the app's private storage.
+pub(crate) fn debuggable(output: &str, expected: bool) -> Result<()> {
+    match output.lines().any(|line| line == "application-debuggable") {
+        true if !expected => Err("release APK is debuggable; rebuild the release manifest".into()),
+        false if expected => {
+            Err("an APK that takes edited app code must be debuggable; rebuild the APK".into())
+        }
+        _ => Ok(()),
+    }
 }
 
 /// Checks the badging names `package`, its least API, the API it targets and the one
-/// launchable `activity`, and is not debuggable. The badging names no launcher alias, so an APK
+/// launchable `activity`. The badging names no launcher alias, so an APK
 /// that has only aliases has no such `activity`.
 pub(crate) fn launchable(
     output: &str,
@@ -89,9 +102,6 @@ pub(crate) fn launchable(
             let value = value.as_deref().unwrap_or("absent");
             bail!("{name} must be {value}; rebuild the manifest");
         }
-    }
-    if output.lines().any(|line| line == "application-debuggable") {
-        return Err("release APK is debuggable; rebuild the release manifest".into());
     }
     Ok(())
 }

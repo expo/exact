@@ -8,11 +8,11 @@ component App:
     writeText(text="replaced by the HTML")
     send copied = writeHtml(html="<b>Tea</b> at four<script>x</script>", text="*Tea* at four")
   action note:
-    writeText(text="Tea at four", localOnly=true)
+    writeText(text="Tea at four", sensitive=true)
   action styled:
-    send copied = writeHtml(html="<b>Tea</b> at six", text="*Tea* at six", localOnly=true)
+    send copied = writeHtml(html="<b>Tea</b> at six<script>x</script>", text="*Tea* at six", localOnly=true, sensitive=true)
   action derived:
-    send copied = writeHtml(html="<b>Tea</b> at five")
+    send copied = writeHtml(html="<b>Tea</b> at five", sensitive=false)
   action address:
     writeUrl(url="https://example.org/käse?a=1&b=2", title="Käse & Tee")
   action bare:

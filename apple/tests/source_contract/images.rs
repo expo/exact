@@ -276,6 +276,22 @@ cache.withPausedWrites {
   precondition(unrelated.wait(timeout: .now() + 5) == .success, "unrelated lookup waited for a write")
 }
 precondition(group.wait(timeout: .now() + 5) == .success, "lookup did not resume after write")
+// An entry's bytes are pages of its file, and stay as they were once it is replaced and removed.
+let kept = url.appendingPathComponent("kept")
+let first = Data((0..<100_000).map { UInt8(truncatingIfNeeded: $0 &* 31 &+ $0 >> 8) })
+let mapped = cache.keep(kept, response: resp, data: first)
+var backing = [CChar](repeating: 0, count: Int(MAXPATHLEN))
+mapped.withUnsafeBytes {
+  let address = UInt64(UInt(bitPattern: $0.baseAddress!))
+  _ = proc_regionfilename(getpid(), address, &backing, UInt32(backing.count))
+}
+precondition(String(cString: backing).hasSuffix(".exic"), "an entry was read into the app's own memory")
+cache.store(kept, response: resp, data: Data("newer".utf8))
+precondition(cache.lookup(kept)?.data == Data("newer".utf8))
+cache.remove(kept)
+precondition(cache.lookup(kept) == nil && mapped == first, "a mapped entry changed with its file")
+let refused = HTTPURLResponse(url: kept, statusCode: 200, httpVersion: nil, headerFields: ["Cache-Control": "no-store"])
+precondition(cache.keep(kept, response: refused, data: first) == first && cache.lookup(kept) == nil)
 let small = ImageDiskCache(partition: "small", maxBytes: 1024, baseDirectory: base)
 for i in 0..<2 {
   small.store(url.appendingPathComponent("\(i)"), response: resp, data: Data(count: 480))

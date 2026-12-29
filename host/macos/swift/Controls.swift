@@ -24,6 +24,22 @@ private func clearMacMeter<T>(_: T) {}
 private func applyBoxEdges(_: some NSView, _: UInt32) {}
 private func boxEdgeFace(_ view: some NSView) -> NSView { view }
 
+extension NSView {
+  func enclosingSessionView(_ nodeId: UInt32) -> SessionView? {
+    for v in sequence(first: self as NSView, next: \.superview).dropFirst() {
+      if let s = v as? SessionView { return s }
+    }
+    if let first = window?.sheetParent ?? window?.parent {
+      for w in sequence(first: first, next: \.sheetParent) {
+        if let s = w.contentView as? SessionView ?? pageBesideSidebar(w) { return s }
+      }
+    }
+    return NSApp?.windows.lazy
+      .compactMap { $0.contentView as? SessionView ?? pageBesideSidebar($0) }
+      .first { $0.views[nodeId] === self }
+  }
+}
+
 final class MacBoxContent: SceneIdentifiedView {
   weak var owner: SceneBoxView?
 }
@@ -456,19 +472,7 @@ class SceneBoxView: SceneLayerNode {
     return enclosingSessionView()?.performAccessiblePress(nodeId) ?? false
   }
 
-  func enclosingSessionView() -> SessionView? {
-    for v in sequence(first: self as NSView, next: \.superview).dropFirst() {
-      if let s = v as? SessionView { return s }
-    }
-    if let first = window?.sheetParent ?? window?.parent {
-      for w in sequence(first: first, next: \.sheetParent) {
-        if let s = w.contentView as? SessionView ?? pageBesideSidebar(w) { return s }
-      }
-    }
-    return NSApp?.windows.lazy
-      .compactMap { $0.contentView as? SessionView ?? pageBesideSidebar($0) }
-      .first { $0.views[nodeId] === self }
-  }
+  func enclosingSessionView() -> SessionView? { enclosingSessionView(nodeId) }
 
   override func layout() {
     super.layout()
@@ -494,7 +498,7 @@ class SceneBoxView: SceneLayerNode {
   override func hitTest(_ point: NSPoint) -> NSView? {
     // An inert subtree skips native children too. Zero opacity still permits hits.
     guard !isHidden, !isInert else { return nil }
-    let local = convert(point, from: superview)
+    guard let local = listHit(self as NSView, convert(point, from: superview)) else { return nil }
     let inside = clipMaskLayer?.path?.contains(local) ?? true
     if !inside {
       // With the mask on the content, the visible border around it still takes a hit.
@@ -994,3 +998,5 @@ final class SceneProgressView: SceneBoxView {
 @inline(__always) private func isMacHeading<T>(_: T) -> Bool { false }
 
 @inline(__always) private func macCollectionElement<T>(_: T) -> Bool { false }
+
+@MainActor private func listHit<T: NSView>(_ v: T, _ p: CGPoint) -> CGPoint? { p }

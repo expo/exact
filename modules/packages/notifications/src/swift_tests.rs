@@ -825,3 +825,68 @@ fn retiring_window_drops_shows_before_teardown() {
         include_str!("../tests/MacReminderShowProbe.swift").to_owned() + &mac_notification_types();
     run_slice_probe("local", &sources, &probe, "mac-show").unwrap();
 }
+
+#[test]
+#[ignore = "compiles the registration provider with swiftc"]
+fn subscribe_push_answers_once_and_drops_late_callbacks() {
+    let adapter = format!(
+        "{}\n{}",
+        include_str!("../swift/PushOnly.swift"),
+        include_str!("../swift/PushProvider.swift")
+            .replace("UNUserNotificationCenter.current()", "UIApplication.shared")
+    )
+    .replace("import ExactAppModules\n", "")
+    .replace("import UIKit\n", "");
+    let probe = r#"
+import ExactModules
+import Foundation
+import UserNotifications
+
+@MainActor public class ExactModule {
+  func destroy() {}
+}
+
+@MainActor final class UIApplication {
+  static let shared = UIApplication()
+  let module = ExactNotificationsModule()
+  var register: () -> Void = {}
+
+  func requestAuthorization(options: UNAuthorizationOptions) async throws -> Bool { true }
+  func registerForRemoteNotifications() { register() }
+  func unregisterForRemoteNotifications() {}
+}
+
+@main struct Probe {
+  @MainActor static func main() async throws {
+    let app = UIApplication.shared
+    let module = app.module
+    let call = CallContext(
+      sessionId: 1, generation: 1, owner: 0, requestId: 1, origin: .app,
+      userActivation: false, foreground: true)
+    func subscribe() async throws -> PushSubscription {
+      try await module.subscribePush(context: call, args: .init())
+    }
+    app.register = {
+      exactAnswerPush(module, .success(Data([1, 255])), "sandbox")
+      exactAnswerPush(module, .failure(URLError(.timedOut)), "sandbox")
+    }
+    let first = try await subscribe()
+    precondition(first.token == "01ff" && first.apnsEnvironment == "sandbox")
+    exactAnswerPush(module, .success(Data([2])), "sandbox")
+    app.register = { exactAnswerPush(module, .failure(URLError(.timedOut)), "sandbox") }
+    do {
+      _ = try await subscribe()
+      fatalError("replayed an earlier token")
+    } catch URLError.timedOut {}
+    app.register = { module.destroy() }
+    do {
+      _ = try await subscribe()
+      fatalError("answered after teardown")
+    } catch is CancellationError {}
+    app.register = {}
+    print("ok")
+  }
+}
+"#;
+    run_slice_probe("push", &adapter, probe, "registration").unwrap();
+}

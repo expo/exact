@@ -502,6 +502,7 @@ fn write_value_css(out: &mut String, property: Property, v: Value) {
         Property::Scale | Property::Opacity | Property::StrokeDashoffset | Property::FontWeight => {
             let _ = write!(out, "{}", Shortest(v.x));
         }
+        Property::Visibility => out.push_str(if v.x > 0.0 { "visible" } else { "hidden" }),
         Property::FontStretch => {
             let _ = write!(out, "{}%", Shortest(v.x));
         }
@@ -976,6 +977,11 @@ fn keyframe_value(property: Property, value: &str) -> Result<Value, ParseError> 
                 .filter(|n| (1.0..=1000.0).contains(n))
                 .ok_or_else(bad)?,
         }),
+        // `collapse` is `hidden` outside a table row.
+        Property::Visibility => {
+            let word = word::keyword(value, &["visible", "hidden", "collapse"]).ok_or_else(bad)?;
+            Value::scalar(f64::from(word == "visible"))
+        }
         // CSS Fonts 4 §2.4: a non-negative percentage or a keyword.
         Property::FontStretch => {
             let keyword = [

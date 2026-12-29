@@ -71,6 +71,7 @@ pub fn motion(plan: &Plan) -> (bool, bool, bool) {
         uses_timing(StyleId::LayoutTransition) || presentation::uses_height_transition(plan);
     let transitions = layout || uses_timing(StyleId::Transition);
     let transform = transitions
+        || exact_core_link::plan_uses_box_lists(plan)
         || exact_core_link::plan_uses_translate(plan)
         || plan.bindings.iter().any(|b| {
             presentation::planar_rotation(plan, &b).map_or_else(

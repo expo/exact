@@ -26,7 +26,7 @@ internal fun SceneState.origin(node: SceneNode): FloatArray {
     var y = 0f
     anyAbove(node) {
         if (it !== node && it.isScrollable) {
-            x -= it.scrollX
+            x -= shownScrollX(it)
             y -= shownScrollY(it)
         }
         x += it.shownX + transforms.dx(it) + (columnOf(it.id)?.colX ?: 0f)

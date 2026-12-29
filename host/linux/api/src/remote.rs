@@ -127,7 +127,8 @@ pub(crate) fn window_sources(
             }
             ids.insert(id);
         }
-        if name == "exactTime" && clock(app, plan) {
+        // Its two zeros need no window.
+        if name == exact_plan::FRAMES || name == "exactTime" && clock(app, plan) {
             ids.insert(id);
         }
         if name == "exactSurface" && app.surfaces.is_some() {

@@ -1,0 +1,193 @@
+use super::{err, result_arms, Attr, Expr, LowerError};
+use exact_kernel_style::{ControlSize, NodeType};
+
+const SIZE: &str = "-exact-control-size";
+
+fn container(tag: &str) -> bool {
+    crate::tags::tag(tag).is_some_and(|t| {
+        matches!(
+            t.node_type,
+            NodeType::View | NodeType::List | NodeType::ScrollView
+        )
+    })
+}
+
+fn mentions_size<'a>(attrs: &[Attr], style: impl Fn(&str) -> Option<&'a [Attr]>) -> bool {
+    attrs.iter().any(|a| {
+        sized(a) || a.name == "class" && a.value.walk().any(|e| {
+            matches!(e, Expr::Ident(name, _) if style(name).is_some_and(|rows| rows.iter().any(sized)))
+        })
+    })
+}
+
+pub(crate) fn sets_size(
+    tag: &str,
+    attrs: &[Attr],
+    styles: &std::collections::BTreeMap<&str, &[Attr]>,
+) -> bool {
+    mentions_size(attrs, |name| styles.get(name).copied()) && container(tag)
+}
+
+fn word(name: &str) -> Option<ControlSize> {
+    ControlSize::from_name(if name == "regular" { "medium" } else { name })
+}
+
+pub(crate) fn range(a: &Attr) -> Result<Option<(usize, usize)>, LowerError> {
+    let Expr::Str(text, _) = &a.value else {
+        return Ok(None);
+    };
+    let mut parts = text.split_ascii_whitespace();
+    let first = parts.next();
+    let Some(end) = parts.next() else {
+        return Ok(None);
+    };
+    if let (Some(lo), Some(hi), None) = (first.and_then(word), word(end), parts.next()) {
+        if lo as usize <= hi as usize {
+            return Ok(Some((lo as usize, hi as usize)));
+        }
+    }
+    err(
+        "lower-button-style-attr",
+        "Write two sizes in increasing order for `-exact-control-size`, such as \"small regular\".",
+        a.span,
+    )
+}
+
+fn clamp(a: &Attr, parent: Option<&Attr>, (lo, hi): (usize, usize)) -> Result<Attr, LowerError> {
+    let mut size = a.clone();
+    size.value = parent.map_or_else(
+        || Expr::Str(ControlSize::default().name().into(), a.span),
+        |p| p.value.clone(),
+    );
+    // Each result stays a literal so the host can prepare just the reachable metrics.
+    result_arms(&mut size.value, false, &mut |value| {
+        if let Expr::Str(name, _) = value {
+            if let Some(s) = word(name) {
+                *name = ControlSize::ALL[(s as usize).clamp(lo, hi)].name().into();
+                return Ok(());
+            }
+        }
+        err("lower-button-style-attr", "To clamp `-exact-control-size`, write the enclosing size as a literal or a choice between literal sizes.", a.span)
+    })?;
+    Ok(size)
+}
+
+fn sized(a: &Attr) -> bool {
+    a.written && a.name == SIZE
+}
+
+fn inherited(frames: &[Vec<Attr>]) -> Option<&Attr> {
+    frames.iter().flatten().rev().find(|a| sized(a))
+}
+
+impl crate::Lowerer<'_> {
+    fn resolved_size(
+        &self,
+        tag: &str,
+        local: Option<&Attr>,
+        frames: &[Vec<Attr>],
+    ) -> Result<Option<Attr>, LowerError> {
+        let parent = || {
+            let size = inherited(frames);
+            if let Some(row) = size {
+                self.check_carried(std::slice::from_ref(row), tag)?;
+            }
+            Ok::<_, LowerError>(size)
+        };
+        let Some(size) = local else {
+            return Ok(parent()?.cloned());
+        };
+        if let Some(bounds) = range(size)? {
+            return clamp(size, parent()?, bounds).map(Some);
+        }
+        let mut size = size.clone();
+        result_arms(&mut size.value, false, &mut |value| {
+            if matches!(value, Expr::None(_)) {
+                *value = parent()?.map_or_else(
+                    || Expr::Str(ControlSize::default().name().into(), size.span),
+                    |a| a.value.clone(),
+                );
+            } else if matches!(value, Expr::Str(name, _) if word(name).is_none())
+                || matches!(value, Expr::Bool(..) | Expr::Number(..))
+            {
+                return err("lower-attr-value", "Use mini, small, regular, large or extra-large for `-exact-control-size`, or a pair such as \"small regular\".", value.span());
+            }
+            Ok(())
+        })?;
+        Ok(Some(size))
+    }
+
+    /// Apply the same optional overrides and class choices before allocating keyed bodies.
+    pub(crate) fn size_context(
+        &mut self,
+        writer: &contract_syntax::Component,
+        tag: &str,
+        attrs: &[Attr],
+        frames: &mut Vec<Vec<Attr>>,
+    ) -> Result<(), LowerError> {
+        let style = |name: &str| self.styles.get(name).map(Vec::as_slice);
+        if !mentions_size(attrs, style) || !container(tag) {
+            return Ok(());
+        }
+        let Some(types) = self.types.components.iter().find(|c| c.name == writer.name) else {
+            return Ok(());
+        };
+        let scope = self.types.component_scope(writer, types);
+        let (prepared, optional) =
+            crate::media_rows::declarations(attrs, &scope, &self.types.shapes, &|f| {
+                self.fns.get(f).map(|(_, body)| *body)
+            })?;
+        let attrs = prepared.as_deref().unwrap_or(attrs);
+        let mut class = crate::class::rows_mapped(attrs, &[], &style, &[], &optional, None, None)?
+            .map(|(_, rows)| rows);
+        let filled = crate::media_rows::fill(&mut class, attrs, &Vec::new, &optional);
+        let rows = class
+            .iter()
+            .flatten()
+            .chain(filled.as_deref().unwrap_or(attrs));
+        if let Some(row) = rows.rev().find(|a| sized(a)) {
+            let mut size = std::borrow::Cow::Borrowed(std::slice::from_ref(row));
+            self.resolve_properties(tag, &mut size, &scope)?;
+            if let Some(size) = self.resolved_size(tag, size.first(), frames)? {
+                frames.push(vec![size]);
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn apply_control_size(
+        &self,
+        tag: &str,
+        button: bool,
+        attrs: &mut std::borrow::Cow<'_, [Attr]>,
+        class_len: &mut usize,
+    ) -> Result<Option<Box<Attr>>, LowerError> {
+        let index = attrs.iter().rposition(sized);
+        if let Some(i) = index {
+            if container(tag) {
+                let size = self.resolved_size(tag, Some(&attrs[i]), &self.inherited_styles)?;
+                *class_len -= attrs.iter().take(*class_len).filter(|a| sized(a)).count();
+                attrs.to_mut().retain(|a| !sized(a));
+                return Ok(size.map(Box::new));
+            }
+        }
+        if button || crate::controls::sized_input(tag, attrs) {
+            if index.is_none()
+                && tag == "select"
+                && (contract_syntax::select_multiple(tag, attrs)
+                    || crate::menu_rows::literal(attrs, "appearance") == Some("-exact-wheel"))
+            {
+                return Ok(None);
+            }
+            if let Some(size) =
+                self.resolved_size(tag, index.map(|i| &attrs[i]), &self.inherited_styles)?
+            {
+                match index {
+                    Some(i) => attrs.to_mut()[i] = size,
+                    None => attrs.to_mut().push(size),
+                }
+            }
+        }
+        Ok(None)
+    }
+}

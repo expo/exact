@@ -43,6 +43,10 @@ fn viewport() -> exact_engine_api::Viewport {
 mod native_call_tests;
 
 #[cfg(all(exact_native, exact_native_views))]
+#[path = "native_views/slots.rs"]
+mod slot_tests;
+
+#[cfg(all(exact_native, exact_native_views))]
 mod native_view_tests {
     use super::wire::Mirror;
     use super::{compile_module_app, tools, viewport};
@@ -951,6 +955,7 @@ class ExactFieldHost {
         var portScale = 1f
         var portScaleY = 1f
         val drawInPort get() = port != 0
+        val drawnBounds = android.graphics.RectF()
         var viewportClip: android.graphics.Rect? = null
     }
     class FieldBinding
@@ -1086,6 +1091,7 @@ class ExactCanvasView(context: android.content.Context) : InterestCanvas(context
             .arg(root.join("app/src/main/java/exact/android/SelectMenuStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/TextLanguageStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/TextLineInkStub.kt"))
+            .arg(root.join("app/src/main/java/exact/android/NativeSlotsStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/ScrollClipStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/TextSelectionStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/TextGroupsStub.kt"))
@@ -1093,6 +1099,7 @@ class ExactCanvasView(context: android.content.Context) : InterestCanvas(context
             .arg(root.join("app/src/main/java/exact/android/PointerInputStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/controls/Toggles.kt"))
             .arg(root.join("app/src/main/java/exact/android/SliderStub.kt"))
+            .arg(root.join("app/src/main/java/exact/android/ListStripStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/ScrollSnapStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/PullRefreshStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/ScrollZoomStub.kt"))

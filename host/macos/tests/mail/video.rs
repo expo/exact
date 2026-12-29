@@ -25,12 +25,17 @@ fn exercise_list_video(worker: bool) {
 #[test]
 #[ignore = "shows, toggles and retires AVKit playback controls on bundled video"]
 fn video_controls_on_appkit() {
-    exercise_list_fixture(
-        true,
-        "VideoControls",
-        include_str!("video_controls.contract"),
-        include_str!("VideoControlsWindow.swift"),
-    );
+    playlist::check(|base| {
+        let check = include_str!("../../../../apple/tool/tests/video/Playlist.swift")
+            .replace("PLAYLIST_BASE", base);
+        let fixture = include_str!("VideoControlsWindow.swift");
+        exercise_list_fixture(
+            true,
+            "VideoControls",
+            &include_str!("video_controls.contract").replace("PLAYLIST_BASE", base),
+            &format!("{fixture}\n{check}"),
+        );
+    });
 }
 
 #[test]
@@ -82,3 +87,6 @@ fn audio_follows_its_controls_and_outlives_focus() {
         include_str!("AudioWindow.swift"),
     );
 }
+
+#[path = "../../../../apple/tool/tests/video/playlist.rs"]
+mod playlist;

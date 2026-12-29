@@ -67,3 +67,36 @@ fn a_return_to_the_app_wakes_main_for_the_next_ask_of_a_live_read() {
         exact_worker_free(session);
     }
 }
+
+#[cfg(target_vendor = "apple")]
+#[test]
+fn the_worker_samples_the_shared_counter_with_page_visibility() {
+    let plan = contract::compile(
+        r#"type Frames = { late: number }
+type Page = { visibilityState: string }
+component App:
+  resource frames = exactFrames() as shape Frames
+  resource page = exactPage() as shape Page
+  view:
+    text `${page.visibilityState} ${frames.late}`
+"#,
+    )
+    .unwrap()
+    .encode();
+    unsafe {
+        let session = grid_worker(&plan, 107, 17.);
+        let wake = attach_wake(session);
+        assert_eq!(
+            revision_texts(&wait_revision(session, &wake)),
+            ["visible 0"]
+        );
+        let mut counts = exact_apple_session::FrameCounts::default();
+        counts.open();
+        assert!(exact_worker_frame_counts(session, &counts));
+        counts.set(3, 1);
+        drop(counts);
+        assert_eq!(exact_worker_window_visibility(session, false, true), 0);
+        assert_eq!(revision_texts(&wait_revision(session, &wake)), ["hidden 1"]);
+        exact_worker_free(session);
+    }
+}

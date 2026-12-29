@@ -43,23 +43,35 @@ fn answers(plan: &Plan, row: &ResourcesRow) -> bool {
 
 /// One refusal for each such resource on a host without a counter.
 pub(crate) fn refusals(plan: &Plan, target: &str, map: Option<&SourceMap>) -> Vec<CompileError> {
-    if target == "android" {
+    if matches!(
+        target,
+        "android" | "ios" | "macos" | "web" | "linux" | "windows"
+    ) {
         return Vec::new();
     }
-    let instead = match target {
-        "ios" => " There `\"frame_health\": {\"mode\": \"core\"}` in app.json shows the late updates of a development build on the device.",
-        _ => "",
-    };
     let rows = (0..).zip(plan.resources.iter());
     rows.filter(|(_, row)| plan.str(row.source) == FRAMES)
         .map(|(id, row)| {
             let site = map.and_then(|map| map.resource_source(ResourcesId(id)));
             let mut error = refusal(
-                format!("`{FRAMES}()` counts screen updates on Android only, not on {target}. Remove `{}` from an app that builds for {target}.{instead}", plan.str(row.name)),
+                format!("`{FRAMES}()` is unavailable on {target}. Remove `{}` from an app that builds for {target}.", plan.str(row.name)),
                 site.map_or(Span::default(), |(_, span)| span),
             );
             error.file = site.map(|(file, _)| file.into());
             error
         })
         .collect()
+}
+
+/// The platform limits that a frame reader needs to know when checking an app.
+pub fn frame_counts_note(host: &str) -> String {
+    let where_zero = match host {
+        "ios" => "before iOS 18",
+        "android" => "before Android 12",
+        "web" => "on the web",
+        "macos" => "on macOS",
+        "windows" => "on Windows",
+        _ => "on Linux",
+    };
+    format!("`{FRAMES}()` returns 0 for both updates and late {where_zero}.")
 }
