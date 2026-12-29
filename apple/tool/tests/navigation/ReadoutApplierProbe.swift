@@ -33,6 +33,7 @@ enum SceneKind: UInt32 {
   case date = 11
   case time = 12
   case select = 13
+  case pressable = 14
 }
 struct RoleAccess {
   var element: Bool = true
@@ -54,6 +55,7 @@ enum SceneRole: UInt32 {
   case group = 8
   case image = 9
   case spinbutton = 10
+  case option = 11
   var control: Bool { self == .button }
   var traits: UIAccessibilityTraits {
     switch self {
@@ -170,7 +172,11 @@ struct ExactScenePaint {
 struct ExactSceneText { var node: UInt32 }
 
 typealias Revision = SceneRevision
+func withTextSizeLimits<T>(_ nodes: T, _: Revision) -> T { nodes }
+func applyPointer(_: SessionView, _: Snapshot, _: UIView, _: UInt32, _: Bool) {}
+
 final class SceneRevision {
+  let scroll_extents: [UInt32] = []
   var header = ExactSceneHeader()
   var nodes: [ExactSceneNode] = []
   var children: [UInt32] = []
@@ -409,6 +415,7 @@ struct ScrollPositionWrites {
 }
 
 final class SessionView: UIView {
+  func pointerGates(_: SceneRevision, _: Snapshot, _: inout Set<UInt32>) {}
   var onProjection: ((UIViewController) -> Void)?
   var onAppearance: (() -> Void)?
   var finishedLayout = false

@@ -429,6 +429,31 @@ extension SessionView {
   }
 
   #if NAV_CHROME
+    // UIKit captures the destination bar before ordinary view placement.
+    @MainActor
+    func prepareNativeNavigationItems(
+      _ host: SessionView, _ route: UInt32, _ controller: UIViewController
+    ) {
+      guard let scene = host.snapshot else { return }
+      for id in scene.children(route) where host.views[id] == nil {
+        guard let node = scene.node(id), node.kind == SceneKind.nativeview.rawValue,
+          node.frame.size == .zero
+        else { continue }
+        let payload = stringBytes {
+          exact_snapshot_side_text(scene.raw, SceneTable.nativeviewdata.rawValue, UInt64(id), $0)
+        }
+        let tag = payload.prefix { $0 != "\0" }
+        guard !tag.isEmpty, let (type, declared) = exactAppModule(String(tag)),
+          type.views[declared]?.firstFrame == true
+        else { continue }
+        UIView.performWithoutAnimation {
+          host.update(id)
+          let box = host.views[id] as? SceneNativeViewContainer
+          (box?.instance as? ExactNavigationItemObserver)?.updateNavigationItem(for: controller)
+        }
+      }
+    }
+
     // WebKit publishes a fitting document before the real page. Selecting it then can
     // collapse the title at the top. Wait on the mounted widget, which can move
     // between route roots, then let the live route choose its scroller again.

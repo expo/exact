@@ -53,8 +53,12 @@ import QuartzCore
   /// Dismissing search can repeat the callback when it restores a styled page.
   /// Changes to buttons or search text alone do not trigger it.
   /// Inactive tabs wait for projection. Observer order is unspecified.
-  /// An animated push can begin before the first callback. Earlier projections are not replayed
-  /// when a module loads, including through a deferred view mount.
+  /// UIKit calls loaded modules before an animated push with a visible bar. A module
+  /// loaded later does not receive earlier projections.
+  ///
+  /// A native instance can install a bar item before the push if its factory requests
+  /// `firstFrame` and its node is a new zero-size direct child of the route. Its view
+  /// is still detached. Handle ordinary attachment and removal on every mount.
   /// Filter controllers and apply changes idempotently. Do not retain a controller or replace its actions.
   @MainActor
   public protocol ExactNavigationItemObserver: AnyObject {

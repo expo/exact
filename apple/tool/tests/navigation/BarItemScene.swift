@@ -933,15 +933,30 @@ struct ChromeBarItemsMain {
     initial.text = "B"
     refreshChromeBadges(session, [26], [22, 25])
     check(first != nil && first != profile.image?.pngData(), "updated badge initial did not draw")
+    let avatar = profile.image
+    let pending = profile.primaryAction
+    for label in ["Close", "Open"] {
+      snap.store.texts[(UInt64(SceneTable.chromeitem.rawValue) << 32) | 22] =
+        "0:0:\(label.utf8.count):\(label)"
+      session.applyNavigationChrome(changed: false, coverage: [], itemRoutes: [20])
+      check(
+        detailVC.navigationItem.leftBarButtonItem === profile && profile.image === avatar
+          && profile.primaryAction === pending
+          && detailVC.navigationItem.rightBarButtonItem === sibling,
+        "a spoken label change replaced the highlighted badge or its neighbour")
+      check(
+        profile.accessibilityLabel == label && (profile.title ?? "").isEmpty,
+        "the badge lost its spoken label")
+    }
     snap.paints.removeValue(forKey: 25)
     snap.subtitles[31] = "No badge"
     session.projectedSubtitles.removeAll()
     session.applyNavigationChrome(changed: false, coverage: [], touched: [25, 31], ancestors: [22])
     check(
-      profile.image == nil && profile.title == "Profile", "removed badge retained a stale image")
+      profile.image == nil && profile.title == "Open", "removed badge retained a stale image")
     if #available(iOS 26, *) {
       check(
-        session.projectedSubtitles == ["No badge"] && session.projectedButton == "Profile"
+        session.projectedSubtitles == ["No badge"] && session.projectedButton == "Open"
           && !session.projectedBadge, "module saw a stale badge")
     }
     if #available(iOS 26, *) {
@@ -1012,7 +1027,7 @@ struct ChromeBarItemsMain {
       refresh()
       let separated = bar.leftBarButtonItems ?? []
       check(
-        separated.count == 3 && separated[0].title == "Profile" && separated[2].title == "Done",
+        separated.count == 3 && separated[0].title == "Open" && separated[2].title == "Done",
         "leading group lost its boundary")
       bar.leftBarButtonItems = separated + [tools]
       snap.groups = []

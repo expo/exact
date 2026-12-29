@@ -89,8 +89,9 @@ private func replacingProjectedButtons(
 // The visible Back item owns both the guard and the native pop gesture.
 @MainActor @discardableResult
 private func moveBackFirst(_ back: BoundBackItem, in items: inout [UIBarButtonItem]) -> Bool {
-  guard let index = items.firstIndex(of: back), index > 0 else { return false }
-  items.insert(items.remove(at: index), at: 0)
+  guard items.first !== back else { return false }
+  items.removeAll { $0 === back }
+  items.insert(back, at: 0)
   return true
 }
 
@@ -102,9 +103,20 @@ private struct WeakViewRef: Equatable {
 private struct ChromeBarItemKey: Equatable {
   let group: UInt32?
   let id, generation, flags: UInt32
-  let spec: String
+  var spec: String
   let readout: WeakViewRef?
   let search: Bool
+
+  func changedLabel(to next: Self) -> (label: String, fallback: String)? {
+    var revised = self
+    revised.spec = next.spec
+    guard revised == next else { return nil }
+    let (oldTitle, oldSymbol, _) = decodeChromeItemSpec(spec)
+    let (title, symbol, label) = decodeChromeItemSpec(next.spec)
+    guard oldTitle.utf8.elementsEqual(title.utf8), oldSymbol.isEmpty, symbol.isEmpty, !label.isEmpty
+    else { return nil }
+    return (label, title.isEmpty ? label : title)
+  }
 
   /// By bytes: a font can draw canonical equivalents with different glyphs.
   static func == (a: Self, b: Self) -> Bool {
@@ -350,6 +362,11 @@ final class ChromeBarCache {
       let trackReadouts = chromeReadoutCacheEnabled(self)
       for item in prior.tools + prior.leading + prior.trailing where owns(item) {
         if buttons[item.id] == item { continue }
+        if let next = buttons[item.id],
+          relabelBadge(itemsByNode[item.id], item.changedLabel(to: next))
+        {
+          continue
+        }
         if trackReadouts, (item.flags & chromeReadoutFlag) != 0 { releasedReadouts.append(item.id) }
         itemsByNode[item.id] = nil
       }
@@ -404,6 +421,10 @@ final class ChromeBarCache {
     return cache
   }
 }
+
+@inline(__always) private func relabelBadge<T>(
+  _: T?, _: @autoclosure () -> (label: String, fallback: String)?
+) -> Bool { false }
 
 func decodeChromeItemSpec(_ raw: String) -> (String, String, String) {
   var bytes = raw.utf8[...]
@@ -823,6 +844,7 @@ extension SessionView {
         bindChromeBackItem(destination, routeNode: entry.node, chrome: row)
       }
       applyChromeBarItems(destination, routeNode: entry.node, chrome: row, in: snapshot)
+      if row?.bar != 2 { notifyNavigationObservers(destination, preparing: entry.node) }
       reveal = navigation[entry.outlet] === nav && nav.isNavigationBarHidden && row?.bar != 2
     }
     nav.pushViewController(destination, animated: true)
@@ -867,13 +889,15 @@ extension SessionView {
     notifyNavigationObservers(c)
   }
 
-  func notifyNavigationObservers(_ controller: UIViewController) {
+  func notifyNavigationObservers(_ controller: UIViewController, preparing route: UInt32? = nil) {
     let item = controller.navigationItem
     let back = item.leftBarButtonItem as? BoundBackItem
+    if let route { prepareNativeNavigationItems(self, route, controller) }
     projectNativeNavigationItem(self, controller)
     // A module menu must supplement system Back or follow the host's bound Back.
-    if let back, var items = item.leftBarButtonItems, moveBackFirst(back, in: &items) {
-      item.leftBarButtonItems = items
+    if let back {
+      var items = item.leftBarButtonItems ?? []
+      if moveBackFirst(back, in: &items) { item.leftBarButtonItems = items }
     }
     item.leftItemsSupplementBackButton = !item.hidesBackButton && item.leftBarButtonItem != nil
   }
@@ -1039,6 +1063,7 @@ extension SessionView {
   (host.snapshot?.row(id, .covered) as ExactSceneCovered?)?.whole == 1
 }
 private func lacksBox(_: some UIView, _: ExactSceneNode?) -> Bool { false }
+private func prepareNativeNavigationItems(_: some UIView, _: UInt32, _: UIViewController) {}
 private func projectNativeNavigationItem<T: UIView>(_: T, _: UIViewController) {}
 private func restoreBarEdge(_: some UIViewController) {}
 private func dimTop<T: UIView>(_: T?, _: Bool) {}
