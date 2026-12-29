@@ -265,7 +265,31 @@ fn app_icon_publishes_both_calls() {
     let temp = tempfile::tempdir().unwrap();
     let out = temp.path().join("out");
     let html = crate::tests::publish(&root, &out);
-    assert!(addressed(&out, "exact-pkg/app-icon/*/app-icon.mjs").is_some());
+    let adapter = addressed(&out, "exact-pkg/app-icon/*/app-icon.mjs").unwrap();
+    let status = std::process::Command::new("node")
+        .args([
+            "--input-type=module",
+            "-e",
+            r#"
+import assert from "node:assert/strict";
+import { pathToFileURL } from "node:url";
+const module = await import(pathToFileURL(process.argv[1]));
+const userActivation = { isActive: false };
+const doc = { defaultView: { navigator: { userActivation } }, hidden: false };
+const api = module.implementation?.({ root: { ownerDocument: doc } }) ?? module;
+assert.deepEqual(api.appIcon(), { available: false, icon: null, icons: [] });
+const refusal = { message: "Presentation needs a foreground user action" };
+assert.throws(() => api.setAppIcon(), refusal);
+userActivation.isActive = true;
+assert.throws(() => api.setAppIcon(), /unavailable/);
+doc.hidden = true;
+assert.throws(() => api.setAppIcon(), refusal);
+"#,
+        ])
+        .arg(adapter)
+        .status()
+        .unwrap();
+    assert!(status.success());
     for name in ["appIcon", "setAppIcon"] {
         assert!(html.contains(name), "{name}");
     }

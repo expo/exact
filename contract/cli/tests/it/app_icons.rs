@@ -126,6 +126,11 @@ fn an_alternate_icon_for_android_needs_a_name_of_its_own_and_a_png() {
     )
     .unwrap();
     let damaged = check(&format!(r#"[{{"name":"a",{png}}}]"#));
+    assert!(manifest
+        .check_files(&dir, "ios")
+        .unwrap_err()
+        .contains("icon-paper.png"));
+    manifest.check_files(&dir, "web").unwrap();
     assert!(
         damaged.contains(r#""assets/icon-paper.png" cannot be decoded"#),
         "{damaged}"

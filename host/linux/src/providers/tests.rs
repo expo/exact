@@ -1207,6 +1207,12 @@ fn app_icon_answers_on_both_desktops_and_refuses_a_change() {
             ])
         );
         let change = Value::record(vec![Value::Option(None)]);
+        assert_eq!(
+            call(3, "setAppIcon", std::slice::from_ref(&change))
+                .unwrap_err()
+                .message,
+            "Presentation needs a foreground user action"
+        );
         assert!(call(2, "setAppIcon", &[change])
             .unwrap_err()
             .message
