@@ -14,8 +14,15 @@ pub struct RecordedCall {
     pub reply: Result<Json, String>,
 }
 
-/// A double that answered a recorded fixture's calls as the fixture did. Only [`qualify_double`]
-/// makes one, so scripted answers alone cannot count as coverage.
+/// Properties sent to a passive view and independently recorded at its native mount.
+#[derive(Clone, Debug)]
+pub struct RecordedMount {
+    pub view: String,
+    pub sent: BTreeMap<String, Json>,
+    pub received: BTreeMap<String, Json>,
+}
+
+/// A double that matched the recorded calls or mounts of its package.
 #[derive(Clone, Debug)]
 pub struct QualifiedDouble {
     pub(crate) assumption: ProtocolAssumption,
@@ -27,7 +34,7 @@ impl QualifiedDouble {
         &self.assumption.package_id
     }
 
-    /// Whether the fixture showed this operation's success and its refusal.
+    /// Whether the fixture covered the operation or compiled view tag.
     pub fn covers(&self, operation: &str) -> bool {
         self.operations.contains(operation)
     }
@@ -42,6 +49,20 @@ pub fn qualify_double<R: L1Reducer>(
     provider: &str,
     reducer: R,
     fixture: &[RecordedCall],
+    open: impl Fn(Binding) -> ModuleDoor,
+) -> Result<QualifiedDouble, String> {
+    qualify_double_with_views(schema, provider, reducer, fixture, &[], open)
+}
+
+/// Checks calls as [`qualify_double`] does. For a view with no child slot, commands,
+/// events or grants, compare every declared property with what the provider received.
+/// This covers the mount boundary only. It says nothing about rendered pixels.
+pub fn qualify_double_with_views<R: L1Reducer>(
+    schema: &ModuleSchema,
+    provider: &str,
+    reducer: R,
+    fixture: &[RecordedCall],
+    mounts: &[RecordedMount],
     open: impl Fn(Binding) -> ModuleDoor,
 ) -> Result<QualifiedDouble, String> {
     let package = &schema.package_id;
@@ -107,11 +128,43 @@ pub fn qualify_double<R: L1Reducer>(
         };
     }
     compare_door_traces(double_door.trace(), fixture_door.trace())?;
-    let operations: BTreeSet<String> = (schema.operations.iter())
+    let mut operations: BTreeSet<String> = (schema.operations.iter())
         .filter(|op| succeeded.contains(&*op.name))
         .filter(|op| op.errors.is_empty() || refused.contains(&*op.name))
         .map(|op| op.name.clone())
         .collect();
+    if !mounts.is_empty() && schema.kind != exact_module_schema::ModuleKind::AppLocal {
+        return Err(format!(
+            "expected a local module for recorded mounts of `{package}`"
+        ));
+    }
+    for mount in mounts {
+        let name = &mount.view;
+        let view = schema
+            .views
+            .iter()
+            .find(|v| v.name == *name)
+            .ok_or_else(|| format!("unknown view `{name}` in `{package}`"))?;
+        if view.slot
+            || !view.commands.is_empty()
+            || !view.events.is_empty()
+            || !view.grants.is_empty()
+        {
+            return Err(format!("a mount alone cannot qualify `{name}`"));
+        }
+        if mount.sent != mount.received || mount.sent.len() != view.props.len() {
+            return Err(format!("incomplete or mismatched properties for `{name}`"));
+        }
+        for prop in &view.props {
+            let value = mount
+                .received
+                .get(&prop.name)
+                .ok_or_else(|| format!("missing property `{name}.{}`", prop.name))?;
+            exact_module_door::validate_json_value(schema, &prop.name, &prop.ty, value)
+                .map_err(|e| format!("invalid property `{name}.{}`: {e:?}", prop.name))?;
+        }
+        operations.insert(exact_module_schema::local::view_tag(package, name));
+    }
     if operations.is_empty() {
         return Err(format!(
             "the fixture of `{package}` has no operation with both a success and a refusal"

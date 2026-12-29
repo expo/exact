@@ -7,7 +7,9 @@ mod qualify;
 #[cfg(test)]
 mod tests;
 
-pub use qualify::{qualify_double, QualifiedDouble, RecordedCall};
+pub use qualify::{
+    qualify_double, qualify_double_with_views, QualifiedDouble, RecordedCall, RecordedMount,
+};
 
 use exact_engine_api::{DurableCompletion, DurableFailure, DurableFailureKind, Recovery};
 use exact_module_door::lease::{Admission, HostCoordinatorRegistry, LeaseId};

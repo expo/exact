@@ -275,3 +275,64 @@ fn an_operation_outside_the_fixture_is_not_covered() {
         assert_eq!(coverage.coverage_complete, complete, "{operation}");
     }
 }
+
+#[test]
+fn a_local_view_needs_a_matching_record_of_the_mounted_properties() {
+    use exact_module_doubles::{qualify_double_with_views, RecordedMount};
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    let write = |path: &str, text: &str| std::fs::write(app.join(path), text).unwrap();
+    std::fs::create_dir_all(app.join("modules/desk/web")).unwrap();
+    write("app.json", r#"{"app":{"id":"test.desk","name":"Desk"},"packages":["local/desk"]}"#);
+    write("modules/desk/module.contract", "module:\n  view desk-gauge:\n    prop level: number\n");
+    write("modules/desk/web/index.mjs", "export function mount() {}");
+    write("app.contract", "use desk-gauge as desk-dial from \"local/desk\"\ncomponent App:\n  view:\n    desk-dial level=2 width=100 height=100\n");
+    let schema = exact_module_schema::local::load(app, "local/desk", Target::Web).unwrap();
+    let mut mount = RecordedMount {
+        view: "desk-gauge".into(),
+        sent: BTreeMap::from([("level".into(), json!(2))]),
+        received: BTreeMap::from([("level".into(), json!(2))]),
+    };
+    let qualify = |mount: &RecordedMount| {
+        let open = |_| {
+            ModuleDoor::new(
+                1,
+                1,
+                Target::Web,
+                vec![schema.clone()],
+                SessionGrants::default(),
+                false,
+            )
+            .unwrap()
+        };
+        qualify_double_with_views(
+            &schema,
+            &schema.providers[0].name,
+            ClipboardReducer,
+            &[],
+            std::slice::from_ref(mount),
+            open,
+        )
+    };
+    let receipt = |modeled_protocols| {
+        exact_session_verify::verify(
+            app,
+            &Options { depth: 0, modeled_protocols, ..Options::default() },
+            exact_session::built_carrier(),
+            None,
+        )
+        .unwrap()
+    };
+    assert!(receipt(vec![]).to_string().contains("protocol-coverage: not proven"));
+    let result = receipt(vec![qualify(&mount).unwrap()]);
+    assert!(!result.to_string().contains("protocol-coverage"), "{result}");
+    assert!(result.exit_ok(), "{result}");
+    mount.received.insert("level".into(), json!(3));
+    assert!(qualify(&mount).is_err());
+    mount.sent.clear();
+    mount.received.clear();
+    assert!(qualify(&mount).is_err());
+    mount.sent.insert("level".into(), json!("2"));
+    mount.received = mount.sent.clone();
+    assert!(qualify(&mount).is_err());
+}
