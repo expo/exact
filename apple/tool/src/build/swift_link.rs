@@ -496,6 +496,10 @@ pub(super) fn select_opt_in_hosts(
         window_tint: reloadable || app_accent.is_some(),
         native_views: own.packages.views,
         native_controllers: own.packages.may_embed_controller(),
+        widget_back: !canvas
+            && (resident || exact_core_plan::back_guards_required(plan))
+            && own.packages.may_supply_history()
+            && (resident || selection::uikit_navigation_chrome(plan)),
         hatches: own.packages.has_hatches(),
         select_control: selection::select_control(plan, canvas, reloadable),
         sized_select: reloadable
@@ -524,6 +528,7 @@ pub(super) fn select_opt_in_hosts(
     sources.swift(hooks.control_label, "controls/ControlLabel");
     sources.swift(hooks.radio_segments, "controls/RadioSegments");
     sources.swift(hooks.native_views, "native-views/NativeViewHost");
+    sources.swift(hooks.widget_back, "native-views/WidgetBack");
     sources.swift(hooks.hatches, "native-views/HatchHost");
     sources.swift(hooks.select_control, "swift/Select");
     hooks.select_push =
@@ -568,6 +573,14 @@ pub(super) fn select_opt_in_hosts(
                     .any(|id| handles(plan, &plan.node(id), event)))
     };
     hooks.file_cancel = file_listener(exact_plan::EventKind::Cancel);
+    hooks.file_folders = hooks.file_picker && (reloadable || exact_core_plan::folder_input(plan));
+    sources.swift(hooks.file_folders, "scene/FileFolders");
+    sources.swift(
+        hooks.file_picker && !hooks.file_folders,
+        "scene/FileFoldersStub",
+    );
+    hooks.file_photos = hooks.file_picker && (reloadable || exact_core_plan::photo_inputs(plan));
+    sources.swift(hooks.file_photos, "scene/FilePhotos");
     hooks.file_error = file_listener(exact_plan::EventKind::Error);
     sources.swift(hooks.file_picker || hooks.file_drops, "scene/PickedFiles");
     sources.swift(hooks.file_drops, "motion/FileDrop");

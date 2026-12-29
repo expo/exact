@@ -354,6 +354,16 @@ impl Snapshot {
         self.inert_reading(node, None, false)
     }
 
+    /// Whether a cover starts at `node`. It hides all in the node except a dialog or popover, so a
+    /// walk from the root that leaves those out needs no `navigation_covered` of each node.
+    pub fn starts_cover(&self, node: u32) -> bool {
+        #[cfg(exact_native)]
+        if self.has_covered() && self.bar_replaces(node) {
+            return true;
+        }
+        self.covered.contains(&node)
+    }
+
     /// Nodes where a cover starts. A retained tree can hide the subtree there. Where native bars
     /// cover a header, the subtree can hold a dialog or popover that stays uncovered.
     pub fn cover_roots(&self) -> impl Iterator<Item = u32> + '_ {
