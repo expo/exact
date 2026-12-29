@@ -187,6 +187,7 @@ class PackHost(unittest.TestCase):
                          "modules/packages/device/swift/DeviceProvider.swift",
                          "modules/packages/device/swift/ExactDevice.swift",
                          "modules/packages/dictionary/swift/Dictionary.swift",
+                         "modules/packages/login-item/swift/LoginItem.swift",
                          "modules/packages/in-app-browser/swift/Browser.swift",
                          "modules/packages/language-model/swift/Model.swift",
                          "modules/packages/language-model/swift/Availability.swift",

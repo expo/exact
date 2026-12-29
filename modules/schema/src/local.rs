@@ -89,6 +89,8 @@ pub mod app_icon;
 pub mod calls;
 #[path = "../../packages/dictionary/src/schema.rs"]
 pub mod dictionary;
+#[path = "../../packages/login-item/src/schema.rs"]
+pub mod login_item;
 #[path = "../../packages/maps/src/schema.rs"]
 pub mod maps;
 #[path = "../../packages/pencil/src/schema.rs"]
@@ -751,6 +753,7 @@ pub fn provider_interface(id: &str) -> &str {
             | location::PACKAGE_ID
             | language_model::PACKAGE_ID
             | calls::PACKAGE_ID
+            | login_item::PACKAGE_ID
             | dictionary::PACKAGE_ID
             | SIGN_IN
             | passkeys::PACKAGE_ID
@@ -804,6 +807,7 @@ pub fn standalone_apple_calls(plan: &exact_plan::Plan) -> impl Iterator<Item = (
             | location::PACKAGE_ID
             | language_model::PACKAGE_ID
             | calls::PACKAGE_ID
+            | login_item::PACKAGE_ID
             | dictionary::PACKAGE_ID
             | passkeys::PACKAGE_ID
             | photos::PACKAGE_ID
@@ -941,6 +945,7 @@ pub fn links_call(package: &str, slice: &str, declared: &str, target: &str) -> b
             matches!(target, "ios" | "android")
         }
         (scanner::PACKAGE_ID, _, _) => matches!(target, "ios" | "macos" | "android" | "web"),
+        (login_item::PACKAGE_ID, _, _) => target == "macos",
         (calls::PACKAGE_ID, _, _) => target == "ios",
         (dictionary::PACKAGE_ID | translation::PACKAGE_ID, _, _) => {
             matches!(target, "ios" | "macos")
