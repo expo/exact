@@ -626,6 +626,11 @@ fn prepare_inner(
     census.modules.address(&mut assets);
     plan.facts.modules = census.modules.clone();
     world::link_host_records(&mut plan, standalone && snapshot.is_none());
+    if manifest["web_routes"]["report_visible_visits"] == true {
+        world::link_navigation_record(&mut plan).map_err(diagnostic::input_error(
+            r#"Use a routed host page that reads exactSurface("exact.navigation"), or remove web_routes.report_visible_visits"#,
+        ))?;
+    }
     census.worlds = plan.facts.worlds.clone();
     // The pages' policy then lets the canvases' worker start.
     plan.facts.modules.local_workers |= plan.facts.worlds.has_workers();

@@ -57,6 +57,9 @@ pub(crate) fn emit_live_regions(selected: &SelectedPlan, swift: &mut String) {
 
 pub(crate) fn emit_disclosures(selected: &SelectedPlan, swift: &mut String) {
     use exact_scene::state::{COLLAPSED, EXPANDED};
+    if selected.disclosures && selected.section_disclosures {
+        swift.push_str(include_str!("../swift/SectionDisclosure.swift"));
+    }
     swift_sources!(swift; selected.disclosures => [include_str!("../swift/Disclosure.swift"), &format!(
         "let macExpandedMask: UInt32 = {EXPANDED}\nlet macCollapsedMask: UInt32 = {COLLAPSED}\n"
     )] else r#"typealias MacDisclosureBox = SceneBoxView
@@ -659,6 +662,13 @@ extension Revision { var macTransformNodes: EmptyCollection<(UInt32, Bool)> { .i
 "#);
     if selected.layout_transitions && selected.archive_plan.shared_labels {
         swift.push_str(include_str!("../../../apple/transform/SharedLabels.swift"));
+    }
+    swift_sources!(swift; selected.archive_plan.motion_results => [
+        include_str!("../../../apple/motion/MotionResults.swift"),
+        include_str!("../swift/AnswerMotion.swift")
+    ]);
+    if selected.archive_plan.motion_results && selected.transitions {
+        swift.push_str(include_str!("../swift/MotionFill.swift"));
     }
     if selected.archive_plan.motion_transaction && selected.transitions {
         header.push_str("bool exact_revision_still(const void *);\n");

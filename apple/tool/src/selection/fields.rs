@@ -30,12 +30,7 @@ pub(crate) struct DatePickers {
 impl DatePickers {
     pub fn select(plan: &Plan, canvas: bool, all: bool) -> Self {
         Self {
-            day: !canvas
-                && (all
-                    || plan.nodes.iter().any(|node| {
-                        super::native_kind(plan, &node) == Some(exact_scene_images::Kind::Date)
-                            && !super::has_prop(plan, &node, PropId::Multiple)
-                    })),
+            day: !canvas && (all || exact_apple_stamp::kinds::date_button(plan)),
             multiple: !canvas && (all || exact_core_plan::multiple_dates(plan)),
             time: !canvas && (all || native(plan, "Time")),
             date_time: !canvas && (all || native(plan, "DateTimeLocal")),

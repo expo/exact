@@ -5,6 +5,8 @@
 #[path = "buffers.rs"]
 pub(crate) mod buffers;
 mod emit;
+mod images;
+pub(crate) use images::{Image, Pixels, IMAGE_BYTES};
 mod msaa;
 mod named;
 mod pipelines;
@@ -70,25 +72,6 @@ struct Base {
 struct MadePipeline {
     handle: Handle<RenderPipeline>,
     inputs: Option<Handle<BindGroupLayout>>,
-}
-
-/// Registration selects the upload function so single-level games omit mip commands.
-type MakeImage = fn(&mut Gpu, &mut Writer, &Image) -> (Handle<Texture>, Handle<TextureView>);
-
-pub(crate) struct Image {
-    pub binding: u32,
-    pub size: [u32; 2],
-    pub pixels: Vec<u8>,
-    pub levels: u32,
-    pub make: MakeImage,
-}
-
-impl Image {
-    /// The command uses a u32 range and the frame's Vec uses signed pointer offsets.
-    pub fn fits(offset: usize, length: usize) -> bool {
-        let limit = (u32::MAX as usize).min(isize::MAX as usize);
-        offset.checked_add(length).is_some_and(|end| end <= limit)
-    }
 }
 
 /// One producer's resources.
@@ -188,6 +171,7 @@ pub(crate) struct Gpu {
     /// Layer writes asked for and not yet written whole, in the order asked.
     pub writes: Vec<LayerWrite>,
     pub external: bool,
+    pub images: Option<Box<images::Cursor>>,
     /// Writes rows of layers into a frame, once a producer's array is made.
     pub layer_write: Option<fn(&mut crate::Renderer, &mut Writer)>,
     /// The bytes a frame writes into layers, at most.
@@ -271,6 +255,7 @@ impl Gpu {
             newest: generation,
             writes: Vec::new(),
             external: false,
+            images: None,
             layer_write: None,
             bound: layers::LAYER_BYTES,
             #[cfg(debug_assertions)]
@@ -397,57 +382,6 @@ impl Gpu {
         let view = self.handle();
         w.push(Command::CreateTextureView(view, texture));
         view
-    }
-
-    // Each registered upload fixes the format so unused formats link no code.
-    #[inline(always)]
-    pub(crate) fn immutable<const MIPS: bool>(
-        &mut self,
-        w: &mut Writer,
-        image: &Image,
-        format: Format,
-    ) -> (Handle<Texture>, Handle<TextureView>) {
-        let levels = if MIPS { image.levels } else { 1 };
-        let [mut width, mut height] = image.size;
-        if MIPS && !Image::fits(w.bytes.len(), image.pixels.len()) {
-            crate::refusal::mip_texture(image.binding, width, height, levels as usize);
-        }
-        if format == Format::R8Unorm && !Image::fits(w.bytes.len(), image.pixels.len()) {
-            crate::refusal::r8_texture(image.binding, width, height, image.pixels.len());
-        }
-        let desc = TextureDesc {
-            size: extent(image.size),
-            format,
-            usage: TextureUsage::TEXTURE_BINDING | TextureUsage::COPY_DST,
-            samples: SampleCount::One,
-            layers: 0,
-        };
-        let texture = self.create_texture::<MIPS>(w, desc, levels);
-        let mut bytes = w.arena(&image.pixels);
-        w.written += image.pixels.len() as u64;
-        for mip in 0..levels {
-            let region = Rect {
-                x: 0,
-                y: 0,
-                width,
-                height,
-            };
-            let pitch = width * format.bytes_per_pixel();
-            if MIPS {
-                bytes.length = pitch * height;
-            }
-            w.push(if mip == 0 {
-                Command::WriteTexture(texture, region, bytes, pitch, 0)
-            } else {
-                Command::WriteTextureMip(texture, region, bytes, pitch, 0, mip)
-            });
-            if MIPS {
-                bytes.offset += bytes.length;
-                [width, height] = crate::producer::next_mip([width, height]);
-            }
-        }
-        // Upload every mip before a view can expose the image to a pass.
-        (texture, self.full_view(w, texture))
     }
 
     /// The first slot of the pose buffer's second range.
@@ -616,6 +550,7 @@ impl Gpu {
                 }
             }
         }
+        self.images = None;
         for (generation, buffer) in pose.into_iter().enumerate() {
             let [entities, instances] = poses.mirrors(generation);
             if self.fault(RenderFault::PoseUploadPerRow) {

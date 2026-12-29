@@ -122,10 +122,12 @@ pub struct Archive {
     pub theme_modes: bool,
     /// Compute the colours that follow a dial while the app runs.
     pub dials: bool,
+    /// Whether a routed editor can defer a user move.
+    pub confirm_leave: bool,
 }
 
 impl Archive {
-    fn markers(&mut self) -> [(&mut bool, &'static str); 23] {
+    fn markers(&mut self) -> [(&mut bool, &'static str); 24] {
         [
             (&mut self.defaults, "+defaults"),
             (&mut self.functions, FUNCTION_SUFFIX),
@@ -150,6 +152,7 @@ impl Archive {
             (&mut self.accent_roles, "+accent-roles"),
             (&mut self.theme_modes, "+theme-modes"),
             (&mut self.dials, "+dials"),
+            (&mut self.confirm_leave, "+confirm-leave"),
         ]
     }
 
@@ -185,6 +188,7 @@ impl Archive {
             NUMERALS => self.numerals,
             ACCENT_ROLES => self.accent_roles,
             THEME_MODES => self.theme_modes || self.dials,
+            CONFIRM_LEAVE => self.confirm_leave,
             DIALS => self.dials,
             _ => true,
         }
@@ -294,6 +298,9 @@ pub const RUN_ROOM: &str = "// room beside runs\n";
 
 /// Fixed products only keep a mode on each box when the design has axes.
 pub const THEME_MODES: &str = "// theme modes\n";
+
+/// Select the departure check for routed editors.
+pub const CONFIRM_LEAVE: &str = "// confirm leave\n";
 
 /// Fixed products only compute colours when the design has a dial that changes while the app
 /// runs. Its links have [`THEME_MODES`] too, whose code holds and applies those colours.

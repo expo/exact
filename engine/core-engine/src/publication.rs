@@ -10,112 +10,7 @@ mod project;
 mod sites;
 mod structure;
 mod update;
-
-#[cfg(any(
-    exact_native,
-    exact_host_appkit,
-    all(target_os = "linux", not(exact_core_no_std))
-))]
-type RepeatedSites = core::cell::RefCell<alloc::collections::BTreeMap<u32, Option<(Kind, Site)>>>;
-
-type Concentric = (&'static exact_core_plan::paint::Following, Vec<SlotId>);
-
-pub(super) struct Sites<const SELECT: u32> {
-    // Authored rows never grow. A boxed slice saves the word that `concentric` needs.
-    authored: Box<[(Kind, Site)]>,
-    clips: Option<&'static exact_core_plan::ClipUnit>,
-    #[cfg(any(exact_host_appkit, all(target_os = "linux", not(exact_core_no_std))))]
-    pub(super) repeated: RepeatedSites,
-    #[cfg(all(exact_native, not(any(exact_host_appkit, target_os = "linux"))))]
-    repeated: Option<Box<RepeatedSites>>,
-    columns: Option<&'static exact_core_plan::ColumnLink>,
-    #[cfg(exact_inline_atoms)]
-    pub(super) atoms: alloc::rc::Rc<crate::carried::atoms::Reader>,
-    #[cfg(exact_native)]
-    pub(super) native: Option<&'static exact_core_plan::native_tables::NativeTables>,
-    #[cfg(exact_native)]
-    presentation: exact_core_plan::presentation::Policies,
-    pub roots: Vec<SlotId>,
-    root_font: bool,
-    pub(super) hidden_text: bool,
-    pub stacking: bool,
-    #[cfg(exact_fixed_boxes)]
-    fixed: bool,
-    /// Tracks writes and clone copies of retained stacking inputs during development.
-    pub(super) stacking_written: crate::stacking::Written,
-    pub(super) plan: exact_core_plan::PlanRef,
-    pub(super) keyboard_policy: core::cell::OnceCell<Option<KeyboardPolicy>>,
-    #[cfg(feature = "development")]
-    unsupported_colours: Vec<(u32, &'static str, String)>,
-    pub back_guards: bool,
-    pub drawn_bars: bool,
-    pub(super) uikit: bool,
-    #[cfg(exact_dynamic_slider_text)]
-    slider_text: bool,
-    #[cfg(any(
-        exact_hover_look,
-        not(any(target_os = "android", target_os = "ios", exact_no_scene_colours))
-    ))]
-    hovers: Option<Box<exact_core_plan::paint::hover::StateLooks>>,
-    #[cfg(exact_canvas_images)]
-    pub portable_symbols: bool,
-    #[cfg(exact_native)]
-    pub navigation: bool,
-    #[cfg(all(exact_native, exact_host_appkit))]
-    pub history_policy: bool,
-    #[cfg(exact_native)]
-    pub dialogs: bool,
-    #[cfg(exact_native)]
-    pub modal_back: bool,
-    #[cfg(all(exact_native, exact_invokers))]
-    pub invokers: bool,
-    #[cfg(exact_native)]
-    pub submit: bool,
-    #[cfg(exact_native)]
-    pub field_policy: bool,
-    #[cfg(exact_native)]
-    pub selectable_paragraphs: Option<Box<Vec<u32>>>,
-    #[cfg(not(exact_core_no_std))]
-    pub focus_bubbles: bool,
-    #[cfg(exact_native)]
-    pub hover: bool,
-    #[cfg(all(exact_native, any(exact_host_appkit, exact_key_routes)))]
-    pub key_capture: bool,
-    #[cfg(all(exact_native, any(exact_host_appkit, exact_key_routes)))]
-    pub key_release: bool,
-    #[cfg(all(exact_native, any(exact_host_appkit, exact_key_routes)))]
-    pub bubbling_keys: alloc::collections::BTreeSet<exact_plan::ActionsId>,
-    #[cfg(all(exact_native, any(exact_host_appkit, exact_pointer_events)))]
-    pointer: bool,
-    /// The boxes with a corner that follows the box around, and the code for them.
-    pub(super) concentric: core::cell::Cell<Option<Box<Concentric>>>,
-    /// The style whose changes alone publish only a transform: `translate`, where the plan
-    /// computes one. Snap points read the boxes that it moves.
-    #[cfg(exact_native)]
-    pub moves: Option<u16>,
-    #[cfg(exact_accent_roles)]
-    accents: Option<Box<accents::Accents>>,
-    #[cfg(exact_native)]
-    pub snap: bool,
-    #[cfg(exact_native)]
-    pub reorder: bool,
-    #[cfg(exact_native)]
-    pub refresh: bool,
-    /// Seed: an update in place fails after its first rebuilt row.
-    #[cfg(test)]
-    pub refuse_after_row: bool,
-    /// Seed: a structural revision rebuilds every child of each changed parent.
-    #[cfg(test)]
-    pub rebuild_siblings: bool,
-    /// Seed a needless clone of the stacking map while publishing the original.
-    #[cfg(test)]
-    pub copy_stacking: bool,
-    #[cfg(test)]
-    pub repeated_reads: core::cell::Cell<usize>,
-    /// Seeds in the structural builder.
-    #[cfg(test)]
-    pub defects: Defects,
-}
+pub(super) use sites::Sites;
 
 impl<const SELECT: u32> Sites<SELECT> {
     fn row_with_site(
@@ -646,8 +541,10 @@ impl<const SELECT: u32> Sites<SELECT> {
         #[cfg(all(exact_native, target_os = "ios", exact_list_selection))]
         let leading_edge = leading_edge || bound_list;
         #[cfg(all(exact_native, exact_host_appkit))]
-        let leading_edge =
-            presentation.grouped_edges & exact_core_plan::presentation::GROUPED_TITLE != 0;
+        let leading_edge = presentation.grouped_edges
+            & (exact_core_plan::presentation::GROUPED_TITLE
+                | exact_core_plan::presentation::SECTION_DISCLOSURE)
+            != 0;
         #[cfg(all(exact_native, any(exact_host_appkit, target_os = "ios")))]
         let rtl = rtl
             || (leading_edge
@@ -1449,7 +1346,8 @@ impl<const SELECT: u32> Sites<SELECT> {
                         edge: t.text_box_edge().into(),
                         overflow: t.overflow.into(),
                         spacing: f32::from_bits(t.spacing),
-                        decoration: extended.map_or(0, |r| r.decoration.into()),
+                        decoration: extended.map_or(0, |r| u32::from(r.decoration))
+                            | crate::vertical_text_bit(t.writing_mode()),
                         slant: text.face.slant.into(),
                         numeric: {
                             let bits = u32::from(text.face.numeric);

@@ -559,7 +559,10 @@ pub(super) fn select_opt_in_hosts(
     sources.swift(hooks.date_picker.wall_time(), "swift/TimePicker");
     sources.swift(hooks.date_picker.date_time, "swift/DateTimePicker");
     sources.swift(
-        button || hooks.material || (hooks.radio_segments && hooks.window_tint),
+        button
+            || own.config.uikit.date_metrics
+            || hooks.material
+            || (hooks.radio_segments && hooks.window_tint),
         "glass/ButtonConfiguration",
     );
     sources.swift(hooks.material, "glass/GlassHost");
@@ -595,7 +598,11 @@ pub(super) fn select_opt_in_hosts(
         sources.swift(hooks.scroll_timelines, "motion/ScrollTimelines");
         sources.swift(hooks.view_timelines, "motion/ViewTimeline");
         sources.swift(hooks.drag_timelines, "motion/DragTimeline");
-        sources.swift(hooks.box_shadow, "motion/ShadowExit");
+        sources.swift(
+            (reloadable || link::plan_uses_exits(plan))
+                && (hooks.box_shadow || hooks.scroll_edge || selection::scroll_edge_bar(plan)),
+            "motion/ShadowExit",
+        );
         hooks.keyframe_shadows =
             hooks.box_shadow && (reloadable || super::motion::keyframe_shadows(plan));
         sources.swift(hooks.keyframe_shadows, "motion/ShadowKeyframes");
@@ -620,7 +627,10 @@ pub(super) fn select_opt_in_hosts(
     sources.swift(hooks.refresh, "refresh/RefreshHost");
     sources.swift(hooks.inset_clip, "clip/InsetClip");
     sources.swift(hooks.inset_clip && hooks.button, "clip/ButtonClip");
-    sources.swift(hooks.text_size_limit, "text-size/TextSizeCategory");
+    sources.swift(
+        hooks.text_size_limit || own.config.uikit.date_metrics,
+        "text-size/TextSizeCategory",
+    );
     sources.swift(hooks.text_size_limit, "text-size/TextSizeLimit");
     sources.swift(hooks.native_tab_bar, "tabs/TabBarHost");
     sources.swift(hooks.native_tab_bar, "tabs/TabBarLayout");
