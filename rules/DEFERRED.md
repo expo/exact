@@ -239,7 +239,7 @@ than the beta still needs that reason answered.
   LLP 1209.001 D1). The panel granted this beta waiver on 2026-12-19,
   pending owner ratification, for the session client port. It covers one
   actor in ordinary standalone iOS and macOS development apps. The owner
-  waiver of 2026-12-23 lets several sources share that actor, and
+  waiver of 2026-12-23 lets 1 to 32 sources share that actor, and
   `exact test` runs it.
   The Apple worker retains its realm from first use until navigation
   resets, the session ends or code changes. Standalone apps must reset
@@ -370,6 +370,8 @@ than the beta still needs that reason answered.
   LLP 1172.011). The owner waiver of 2026-12-23 covers `target`,
   `defaultPrevented` and the lock keys of a `KeyboardEvent` and a
   `MouseEvent`, and `MouseEvent.pointerType`, on the web, macOS, iOS, Android and Linux.
+  On Windows the owner waiver also covers `MouseEvent.target` and
+  `MouseEvent.defaultPrevented` as a press reaches enclosing buttons.
   On the web and macOS it also covers `target`, `isPrimary`, the contact size, the
   movement and the lock keys of a `PointerEvent`. The other hosts refuse a
   read at check. The same waiver covers `PointerEvent.samples` on iOS

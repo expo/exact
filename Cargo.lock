@@ -1617,12 +1617,10 @@ version = "0.1.0"
 dependencies = [
  "contract",
  "dunce",
- "exact-core-eval",
  "exact-core-link",
  "exact-core-plan",
  "exact-delivery",
  "exact-engine-carrier",
- "exact-grants",
  "exact-js-ibex",
  "exact-js-ibex-compile",
  "exact-loader",
@@ -4546,9 +4544,12 @@ name = "exact-surface-build"
 version = "0.1.0"
 dependencies = [
  "contract",
+ "exact-core-eval",
  "exact-core-plan",
+ "exact-grants",
  "exact-plan",
  "exact-schema",
+ "serde_json",
  "toml",
 ]
 

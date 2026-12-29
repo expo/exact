@@ -1345,6 +1345,7 @@ fn origin_archives_select_their_readers_and_spacing_from_the_envelope() -> Resul
             link_moves: bound,
             drag_results: bound,
             access_focus: bound,
+            focus_pairs: bound,
             access_disabled: bound,
             images: bound,
             ..Default::default()
@@ -1421,6 +1422,7 @@ fn origin_archives_select_their_readers_and_spacing_from_the_envelope() -> Resul
                 ("exact_link_drags", bound),
                 ("exact_drag_results", bound),
                 ("exact_access_focus", bound),
+                ("exact_focus_pairs", bound),
                 ("exact_access_disabled", bound),
                 ("exact_native", bound),
                 ("exact_vectors", bound),

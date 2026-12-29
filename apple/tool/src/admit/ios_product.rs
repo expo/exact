@@ -48,11 +48,20 @@ pub fn check_ios_product(
     }
     let tier2 = !is_origin && selection::needs_tier2_text(plan);
     match build::check_worlds(app_dir, &manifest.json) {
-        Ok((rows, _)) => refusals.extend(
-            build::canvas_refusals(plan, &rows)
-                .into_iter()
-                .map(|message| app_error(Some("surfaces".into()), message, None)),
-        ),
+        Ok((rows, _)) => {
+            if let Err(message) = build::capture_folders(plan, &manifest.json, &rows) {
+                refusals.push(app_error(
+                    Some("command.captureScreenshot".into()),
+                    message,
+                    None,
+                ));
+            }
+            refusals.extend(
+                build::canvas_refusals(plan, &rows)
+                    .into_iter()
+                    .map(|message| app_error(Some("surfaces".into()), message, None)),
+            );
+        }
         Err(finding) => {
             let mut error = app_error(finding.actual, finding.message, finding.expected);
             error.range = finding.range;

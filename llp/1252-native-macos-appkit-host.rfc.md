@@ -372,7 +372,7 @@ Every structural bottleneck observed in exact2's AppKit host is prevented by des
 native input and AppKit observer together (LLP 1047.001). After acknowledgement, sample
 only mounted listener sites. Deliver the displayed content size. Compare the live size
 immediately before and after each callback to suppress only that callback's own resize.
-Deliver whether a listening `text` is cut, which the layout decides (LLP 1258.003 D4).
+Deliver whether a listening `text` is cut after line tightening (LLP 1258.003 D4).
 Report the initial intersection and crossings of the nearest scroll clip or viewport,
 including edge contact. Resolve all percentage margins against the unexpanded root
 width, following [Intersection Observer](https://www.w3.org/TR/intersection-observer/#intersectionobserver-root-intersection-rectangle).
@@ -806,6 +806,16 @@ Keep the control in the toolbar while other items change, so that it keeps the k
 focus. The arrow keys pass over disabled tabs. The overflow menu lists the same tabs. The
 control is one accessibility group and takes the list's label, or the page's heading when
 the list has none. A tab list in the body of the page stays in the page.
+
+An inline wordmark (LLP 1172.007 E7) takes the same centered position when there
+are no segments. The document title from `head` names the window for accessibility
+and the Window menu. Fall back to the heading when the document has no title.
+A loaded template hides the text. When the image leaves, restore the window's
+title visibility and clear the heading fallback. A window with `hiddenTitle`
+keeps its title hidden even if decoding fails. Only that setting reserves
+space for the window buttons.
+Give the image low visibility priority so the actions keep their space. Check
+sidebar changes, a narrow window and Back with `images::toolbar_wordmark`.
 
 #### The subtitle in a native header
 

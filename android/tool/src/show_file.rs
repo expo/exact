@@ -1,7 +1,7 @@
 //! What `showFile` can open in an Android app (LLP 1069.012).
-use crate::canvas_capture::{folders, literal_calls, staged, ungranted};
 use crate::hybrid_verify::app_config;
 use exact_plan::Plan;
+use exact_surface_build::capture::{folders, literal_calls, staged, ungranted};
 use std::path::Path;
 
 /// The key that `exact check` points at in the source.

@@ -2,6 +2,7 @@
   "app": { "id": "org.example.pushanswer", "name": "Rota" },
   "packages": ["@exact/notifications"],
   "grants": ["notifications.push"],
+  "permissions": { "android.permission.POST_NOTIFICATIONS": "Tells you about requests to swap a shift." },
   "notification_actions": {
     "swap": {
       "url": "http://127.0.0.1:8787/answers",

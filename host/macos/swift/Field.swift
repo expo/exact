@@ -1255,12 +1255,13 @@ extension SessionView {
   }
 
   func deliverFieldFocus(nodeId: UInt32, focused: Bool) {
+    var left = ""
     if focused {
       fieldViews.focusEvent = NSApp.currentEvent?.timestamp
       syncAppCaret(self, field: nodeId)
-      flushPendingFocusOut()
+      left = flushPendingFocusOut(to: nodeId)
     }
-    deliverMacNodeFocus(nodeId, focused: focused)
+    deliverMacNodeFocus(nodeId, focused: focused, other: left)
   }
 
   // An edit no handler reads stays a native draft. Recording it as authored would let the
@@ -1307,14 +1308,6 @@ extension SessionView {
     let target = ExactSceneTarget(
       revision: snapshot.header.revision, node: nodeId, generation: node.generation)
     return finishActivation(postAppFieldSubmit(session, target, snapshot))
-  }
-
-  func noteFieldBlur(_ nodeId: UInt32) {
-    guard fieldFocus?.node == nodeId, fieldFocus?.ending == false else { return }
-    fieldFocus?.ending = true
-    // AppKit can end editing inside a responder change. A subsequent input
-    // flushes this first. Without another input, blur still needs a turn.
-    DispatchQueue.main.async { [weak self] in self?.flushPendingFocusOut() }
   }
 }
 

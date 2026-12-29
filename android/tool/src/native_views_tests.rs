@@ -689,6 +689,8 @@ mod sign_in;
 
 #[path = "native_views/language_model_tests.rs"]
 mod language_model;
+#[path = "native_views/push_answer_tests.rs"]
+mod push_answers;
 
 /// `ran_apart` for a test whose app also links libraries against the host's Kotlin.
 fn ran_with_kotlin(test: &str) -> bool {
