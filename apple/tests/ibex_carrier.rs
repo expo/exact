@@ -1333,7 +1333,7 @@ fn identical_activations_reach_only_the_bound_session() {
     use exact_engine_api::Engine;
     let entry = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../modules/packages/notifications/tests/clicks/app.contract");
-    let contract::PortCompiled::Ordinary(plan, _) =
+    let contract::PortCompiled::Ordinary(mut plan, _) =
         contract::compile_path_ported_for_target(&entry, "ios").unwrap()
     else {
         panic!()
@@ -1352,6 +1352,18 @@ fn identical_activations_reach_only_the_bound_session() {
             generation: revision.header.generation,
         })
     );
+    let null = std::ptr::null();
+    let click = c"notificationclick".as_ptr();
+    for (pkg, name, len) in [
+        (null, click, 0),
+        (package.as_ptr(), null, 0),
+        (package.as_ptr(), click, 0),
+        (package.as_ptr(), click, 1),
+    ] {
+        assert!(!unsafe {
+            exact_app_module_activation(native::raw(&mut session), pkg, name, null.cast(), len)
+        });
+    }
     let mut send = |name: &std::ffi::CStr, body: &str| unsafe {
         exact_app_module_activation(
             native::raw(&mut session),
@@ -1377,4 +1389,22 @@ fn identical_activations_reach_only_the_bound_session() {
         .values()
         .any(|(_, text)| text == "gatereplyyes{}gatereplyyes{}"));
     assert!(peer.engine().unwrap().next_turn_index() < session.engine().unwrap().next_turn_index());
+
+    // A handler that ignores the event needs no payload.
+    let post = plan
+        .actions
+        .iter()
+        .position(|a| plan.str(a.name) == "post")
+        .unwrap();
+    plan.module_events[0].action = exact_plan::ActionsId(post as u32);
+    let mut no_arg = worker_session(&plan.encode());
+    assert!(unsafe {
+        exact_app_module_activation(
+            native::raw(&mut no_arg),
+            package.as_ptr(),
+            click,
+            null.cast(),
+            0,
+        )
+    });
 }

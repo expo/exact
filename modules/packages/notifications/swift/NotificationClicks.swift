@@ -50,7 +50,9 @@ private struct Click: Sendable {
 @MainActor private final class ClickInbox {
   private let views = NSHashTable<SessionView>.weakObjects()
   private var pending: [Click] = []
-  private var reports: [String: Bool] = [:]
+  #if os(iOS)
+    private var reports: [(delivery: String, connection: Bool)] = []
+  #endif
 
   static func of(_ delegate: ClickDelegate) -> ClickInbox {
     let key = unsafeBitCast(ClickInbox.self, to: UnsafeRawPointer.self)
@@ -61,9 +63,13 @@ private struct Click: Sendable {
   }
 
   func receive(_ click: Click, connection: Bool) {
-    if let other = reports.removeValue(forKey: click.delivery), other != connection { return }
-    if reports.count == 128 { reports.removeAll() }
-    reports[click.delivery] = connection
+    #if os(iOS)
+      if let index = reports.firstIndex(where: { $0.delivery == click.delivery }) {
+        if reports.remove(at: index).connection != connection { return }
+      }
+      if reports.count == 128 { reports.removeFirst() }
+      reports.append((click.delivery, connection))
+    #endif
     guard pending.count < 128 else {
       NSLog("Exact refused notificationclick because the launch queue is full")
       return
@@ -84,8 +90,7 @@ private struct Click: Sendable {
     let waiting = pending
     pending.removeAll(keepingCapacity: true)
     for click in waiting {
-      let view =
-        live.first { $0.clickOwner == click.owner } ?? (click.owner == nil ? live.first : nil)
+      let view = live.first { $0.clickOwner == click.owner } ?? live.first
       guard let view, let raw = view.session else {
         pending.append(click)
         continue

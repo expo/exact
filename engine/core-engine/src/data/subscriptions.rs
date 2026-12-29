@@ -343,17 +343,32 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             return Verdict::Dropped;
         }
         let now = self.prepare_input(None);
+        #[cfg(exact_engine_development)]
+        let before = self.dev_snapshot_slots();
         let mut windows = WindowCommit::default();
         let (verdict, writes) = self.fire_action(Some(action), &mut windows, |s| {
             s.root_activation(action, arg.as_slice(), now)
         });
         self.collect_host_commands(None);
         self.apply_changes(windows);
-        self.record(
+        let verdict = self.record(
             Cause::Event(Event::Clock { by_ms: Some(0.) }),
             verdict,
             writes,
-        )
+        );
+        #[cfg(exact_engine_development)]
+        if let Some(old) = before {
+            let handler = Some(self.plan.str(self.plan.action(action).name).to_owned());
+            self.describe_last_turn(
+                Detail {
+                    handler,
+                    ..Detail::default()
+                },
+                old,
+                false,
+            );
+        }
+        verdict
     }
 
     fn stream_change(&mut self) -> Option<Verdict> {

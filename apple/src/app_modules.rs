@@ -540,8 +540,8 @@ pub unsafe extern "C" fn exact_app_modules_reply(
 }
 
 /// # Safety
-/// The caller exclusively owns the session. Both names are C strings and body
-/// points to len readable bytes until the call returns.
+/// The caller exclusively owns the session. Non-null names are C strings.
+/// A non-null body points to len readable bytes until the call returns.
 #[no_mangle]
 pub unsafe extern "C" fn exact_app_module_activation(
     raw: *mut c_void,
@@ -551,6 +551,7 @@ pub unsafe extern "C" fn exact_app_module_activation(
     len: usize,
 ) -> bool {
     use std::ffi::CStr;
+    return_if!(package.is_null() || name.is_null() || (body.is_null() && len != 0) => false);
     let_or_return!(Some(session) = raw.cast::<Session>().as_mut() => false);
     let settle = session.settler();
     let_or_return!(Some(loaded) = session.engine.as_mut() => false);
@@ -558,7 +559,12 @@ pub unsafe extern "C" fn exact_app_module_activation(
     let_or_return!(Ok(name) = CStr::from_ptr(name).to_str() => false);
     let result = loaded.engine.module_activation(package, name, |plan, ty| {
         let shape = Shape::from_plan(plan, ty).ok()?;
-        let text = std::str::from_utf8(std::slice::from_raw_parts(body, len)).ok()?;
+        let bytes = if len == 0 {
+            &[]
+        } else {
+            std::slice::from_raw_parts(body, len)
+        };
+        let text = std::str::from_utf8(bytes).ok()?;
         exact_js_value::from_json_text(text, &shape).ok()
     });
     settle(loaded);

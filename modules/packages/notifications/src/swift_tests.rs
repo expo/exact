@@ -685,19 +685,7 @@ fn a_press_never_claims_an_outcome_the_server_did_not_give() {
 #[test]
 #[ignore = "hourly: compiles MacReminderTap.swift with swiftc"]
 fn a_tap_opens_its_page_on_a_mac() {
-    let doubles = include_str!("../tests/ReminderTapProbe.swift");
-    let start = doubles.find("final class UNNotificationRequest").unwrap();
-    let end = doubles.find("final class Taps").unwrap();
-    let probe = include_str!("../tests/MacReminderTapProbe.swift").to_owned()
-        + &doubles[start..end]
-            .replace("let targetScene: UIScene?", "let targetScene: Never?")
-            .replace("_ scene: UIScene?", "_ scene: Never?");
-    let router = ADAPTER.replace("public ", "");
-    let tap = include_str!("../swift/MacReminderTap.swift").replace(
-        "import AppKit\nimport ExactNotifications\nimport UserNotifications\n",
-        "",
-    );
-    let sources = format!("{router}\n{tap}");
+    let (sources, probe) = mac_tap(false);
     run_slice_probe("local", &sources, &probe, "mac-tap").unwrap();
     let anchor = "      reminderDelegate = NSApp?.delegate as? UNUserNotificationCenterDelegate\n";
     assert_eq!(sources.matches(anchor).count(), 1);
@@ -728,7 +716,8 @@ fn clicks_wait_for_their_session_and_keep_repeated_answers() {
             "final class SessionView {",
             "final class SessionView: NSObject {",
         );
-    let probe = format!("{doubles}}}\n{}", include_str!("../tests/ClickProbe.swift"));
+    let probe = format!("{doubles}}}\n{}", include_str!("../tests/ClickProbe.swift"))
+        .replace("#if os(macOS)", "#if false");
     let clicks = include_str!("../swift/NotificationClicks.swift")
         .replace("import ExactNotifications", "")
         .replace("import UIKit", "")
@@ -736,10 +725,86 @@ fn clicks_wait_for_their_session_and_keep_repeated_answers() {
         .replace("#if os(macOS)", "#if false");
     let sources = format!("{}\n{clicks}", tap_sources());
     run_slice_probe("local", &sources, &probe, "clicks").unwrap();
-    let seeded = sources.replace(
-        "pending.append(click)",
-        "if views.count > 0 { pending.append(click) }",
+    click_seeds(
+        &sources,
+        &probe,
+        "click-seed",
+        &[
+            (
+                "pending.append(click)",
+                "if views.count > 0 { pending.append(click) }",
+                "early answer lost",
+            ),
+            (
+                "!= connection { return }",
+                "!= connection { }",
+                "duplicate delivery",
+            ),
+            (
+                "reports.removeFirst()",
+                "reports.removeAll()",
+                "delivery paired twice",
+            ),
+            ("response.exactReminderPath == nil, ", "", "lost route"),
+        ],
     );
-    let error = run_slice_probe("local", &seeded, &probe, "lost-click").unwrap_err();
-    assert!(error.contains("early answer lost"), "{error}");
+}
+
+fn click_seeds(sources: &str, probe: &str, tag: &str, seeds: &[(&str, &str, &str)]) {
+    for &(anchor, replacement, error) in seeds {
+        let seeded = sources.replace(anchor, replacement);
+        let result = run_slice_probe("local", &seeded, probe, tag).unwrap_err();
+        assert!(result.contains(error), "{result}");
+    }
+}
+
+fn mac_tap(clicks: bool) -> (String, String) {
+    let doubles = include_str!("../tests/ReminderTapProbe.swift");
+    let start = doubles.find("final class UNNotificationRequest").unwrap();
+    let end = doubles.find("final class Taps").unwrap();
+    let main = include_str!("../tests/MacReminderTapProbe.swift");
+    let mut probe = if clicks {
+        let (head, _) = main.split_once("  static func main() async {").unwrap();
+        format!("{head}}}\n{}", include_str!("../tests/ClickProbe.swift"))
+    } else {
+        main.to_owned()
+    };
+    probe += &doubles[start..end]
+        .replace("let targetScene: UIScene?", "let targetScene: Never?")
+        .replace("_ scene: UIScene?", "_ scene: Never?");
+    let router = ADAPTER.replace("public ", "");
+    let tap = include_str!("../swift/MacReminderTap.swift").replace(
+        "import AppKit\nimport ExactNotifications\nimport UserNotifications\n",
+        "",
+    );
+    let sources = format!("{router}\n{tap}");
+    (sources, probe)
+}
+
+#[test]
+#[ignore = "compiles the Mac notification delegate with swiftc"]
+fn mac_clicks_reopen_the_window_and_preserve_routes() {
+    let (tap, probe) = mac_tap(true);
+    let clicks =
+        include_str!("../swift/NotificationClicks.swift").replace("import ExactNotifications", "");
+    let sources = format!("{tap}\n{clicks}");
+    run_slice_probe("local", &sources, &probe, "mac-clicks").unwrap();
+    click_seeds(
+        &sources,
+        &probe,
+        "mac-click-seed",
+        &[
+            (
+                "UNUserNotificationCenter.current().delegate = app",
+                "",
+                "missing Mac delegate",
+            ),
+            ("click(self, false)", "_ = click", "missing Mac click"),
+            (
+                "showMacWindow(hidden)",
+                "_ = hidden",
+                "window stayed hidden",
+            ),
+        ],
+    );
 }

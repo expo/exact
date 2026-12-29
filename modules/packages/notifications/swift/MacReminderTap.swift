@@ -6,8 +6,6 @@ private func reminderClick(_: some NSObject) -> (@MainActor @Sendable (NSObject,
   nil
 }
 
-/// The reminder router, which the first window installs, hands this delegate each tap that opens
-/// a page.
 extension ExactMacAppDelegate: UNUserNotificationCenterDelegate {
   nonisolated func userNotificationCenter(
     _ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
@@ -19,10 +17,11 @@ extension ExactMacAppDelegate: UNUserNotificationCenterDelegate {
       defer { completion() }
       if let click {
         click(self, false)
+      } else if let path {
+        openMacProtocol(self, path)
+      } else {
         return
       }
-      guard let path else { return }
-      openMacProtocol(self, path)
       if let hidden = keptWindow.window { showMacWindow(hidden) }
     }
   }
