@@ -12,6 +12,9 @@ pub fn target_links(host: &str, plan: &Plan) -> (Links, AdmissionHost) {
         "ios" => exact_core_link::ios_target(),
         // The shared Mac host reads the web column, but has no scroll timelines.
         "macos" => Links {
+            native: Some(
+                &const { exact_core_plan::native_tables::NativeTables::DYNAMIC.with_vertical_text() },
+            ),
             styles: Some(&StyleUnit {
                 parse: |p, b, v| (WEB.parse)(p, b, v).filter(|d| !exact_core_link::follows_view(d)),
                 ..WEB

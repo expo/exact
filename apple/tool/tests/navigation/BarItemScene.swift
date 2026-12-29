@@ -348,6 +348,7 @@ struct ChromeBarItemsMain {
     session.snapshot = snap
 
     #if BUTTON
+      if #available(iOS 27, *) { print("CHROME_PRIORITY") }
       checkBarItems(session, snap)
     #else
       checkConfirmation(session, snap)
@@ -415,6 +416,7 @@ struct ChromeBarItemsMain {
         fatalError("missing system button")
       }
       check([leave, save].map(\.accessibilityLabel) == words, "a system button lost its name")
+      check(overflowCommands([leave, save]).map(\.title) == words, "lost overflow role labels")
       let entry = leave.menuRepresentation as? UIAction
       check(
         entry?.title == (words[0] == "Close Draft" ? "Close Draft" : nil),
@@ -461,6 +463,110 @@ struct ChromeBarItemsMain {
     session.modal = nil
     session.modals.navigation[9] = nil
     session.controllers[3] = nil
+  }
+
+  static func checkPlacement() {
+    let session = SessionView(frame: .zero)
+    let snap = Snapshot()
+    session.snapshot = snap
+    let detailVC = UIViewController()
+    let nav = BarNavigation(rootViewController: detailVC)
+    session.navigation[1] = nav
+    session.controllers[2] = detailVC
+    snap.entries = [ExactSceneEntry(visit: 2, node: 20, outlet: 1, column: 0)]
+    session.entriesByOutlet[1] = snap.entries
+    session.views[21] = UIView()
+    snap.kids[21] = [22, 23, 24, 25]
+    snap.chromes[20] = ExactSceneChrome(
+      node: 20, bar: 0, mode: 0, title_mode: 0, scroll: 0, header: 21)
+    snap.covered[21] = ExactSceneCovered(node: 21, whole: 1)
+    for (offset, title) in ["Undo", "Done", "Archive", "Share"].enumerated() {
+      let id = UInt32(offset + 22)
+      snap.chromeItems[id] = ExactSceneChromeItem(
+        node: id, route: 20, header: 21, ordinal: UInt32(offset), flags: 1)
+      snap.store.texts[(UInt64(SceneTable.chromeitem.rawValue) << 32) | UInt64(id)] =
+        "\(title.utf8.count):\(title)0:0:"
+    }
+    let screen = ScreenController()
+    screen.soleSession = session
+    snap.store.texts[(UInt64(SceneTable.shortcut.rawValue) << 32) | 25] = "Meta+Shift+S"
+    let navigation = detailVC.navigationItem
+    snap.chromeItems[22]?.flags = 1 | 2 << 21
+    snap.chromeItems[23]?.flags = 1 | 1 << 23
+    snap.chromeItems[24]?.flags = 3 | 2 << 23
+    session.applyNavigationChrome(changed: true, coverage: [21])
+    let search = UISearchController(searchResultsController: nil)
+    navigation.searchController = search
+    search.searchBar.text = "draft"
+    let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 834, height: 900))
+    window.rootViewController = nav
+    window.isHidden = false
+    window.layoutIfNeeded()
+    UIView.performWithoutAnimation { search.isActive = true }
+    for (step, width) in [834, 375, 375, 834].enumerated() {
+      nav.view.frame = CGRect(x: 0, y: 0, width: width, height: 900)
+      if #available(iOS 17, *), step == 2 {
+        nav.traitOverrides.preferredContentSizeCategory = .accessibilityExtraExtraExtraLarge
+      }
+      nav.view.layoutIfNeeded()
+      check(
+        navigation.pinnedTrailingGroup?.barButtonItems.first?.title == "Done"
+          && navigation.additionalOverflowItems != nil
+          && navigation.rightBarButtonItems?.compactMap(\.title) == ["Share", "Undo"]
+          && search.isActive && search.searchBar.text == "draft",
+        "lost reserved navigation commands")
+      let chords = screen.keyCommands?.filter { $0.input == "s" } ?? []
+      check(chords.count == 1, "missing or duplicate Share")
+      _ = screen.perform(chords[0].action, with: chords[0])
+      check(session.pressed.map { $0.0 } == [25], "Share must fire once")
+      session.pressed.removeAll()
+    }
+    let archive = session.projectedBarItems[24]!
+    check(
+      session.sharingBarItem(24, in: window)?.1 === archive,
+      "overflow command lost its menu owner")
+    check(barPopoverSource(archive) === nav.navigationBar, "overflow must anchor on the bar")
+    archive.isEnabled = true
+    archive.menu = UIMenu(children: [UIAction(title: "Move") { _ in }])
+    let submenu = overflowCommands([archive]).first as? UIMenu
+    check(submenu?.children.last?.title == "Move", "lost overflow submenu")
+    archive.menu = nil
+    archive.isEnabled = false
+    UIView.performWithoutAnimation { search.isActive = false }
+    window.isHidden = true
+    window.rootViewController = nil
+    navigation.searchController = nil
+    if #available(iOS 17, *) {
+      nav.traitOverrides.remove(UITraitPreferredContentSizeCategory.self)
+    }
+    func overflow() -> UIAction {
+      overflowCommands([session.projectedBarItems[24]!]).first as! UIAction
+    }
+    check(
+      overflow().title == "Archive" && overflow().attributes.contains(.disabled),
+      "disabled overflow command lost its name or state")
+    snap.chromeItems[24]?.flags = 1 | 2 << 23
+    session.applyNavigationChrome(changed: true, coverage: [21])
+    let stale = overflow()
+    snap.generations[24] = 8
+    session.applyNavigationChrome(changed: true, coverage: [21])
+    stale.performWithSender(nil, target: nil)
+    overflow().performWithSender(nil, target: nil)
+    check(
+      session.pressed.map { $0.0 } == [24] && session.pressed.first?.1 == 8,
+      "overflow dispatched a stale generation")
+    session.pressed.removeAll()
+    snap.chromeItems[23]?.flags = 1
+    snap.chromeItems[24]?.flags = 1
+    session.applyNavigationChrome(changed: true, coverage: [21])
+    check(
+      navigation.pinnedTrailingGroup == nil && navigation.additionalOverflowItems == nil,
+      "retired commands still occupy the navigation bar")
+    let module = UIDeferredMenuElement.uncached { $0([]) }
+    navigation.additionalOverflowItems = module
+    snap.chromeItems[22]?.flags = 1
+    session.applyNavigationChrome(changed: true, coverage: [21])
+    check(navigation.additionalOverflowItems === module, "lost module overflow commands")
   }
 
   static func checkBarItems(_ session: SessionView, _ snap: Snapshot) {
@@ -573,6 +679,21 @@ struct ChromeBarItemsMain {
 
     checkConfirmation(session, snap)
 
+    if #available(iOS 27, *) {
+      snap.chromeItems[23]?.flags = 1 | 2 << 21
+      session.applyNavigationChrome(changed: true, coverage: [21])
+      check(session.projectedBarItems[23]?.visibilityPriority == .high, "stale bar priority")
+      snap.chromeItems[24]?.flags = 3 | 1 << 21
+      session.applyNavigationChrome(changed: true, coverage: [21])
+      let right = detailVC.navigationItem.rightBarButtonItems ?? []
+      check(
+        right.count == 2 && right[0].visibilityPriority == .low && !right[0].isEnabled
+          && right[1].visibilityPriority == .high && right[1].isEnabled
+          && leftItems[0].visibilityPriority == .standard, "incorrect toolbar priorities")
+      snap.chromeItems[23]?.flags = 1
+      snap.chromeItems[24]?.flags = 1
+      session.applyNavigationChrome(changed: true, coverage: [21])
+    }
     // Trailing items preserve left-to-right visual order via UIKit rightBarButtonItems reversal:
     // index 0 is rightmost (Settings gear), index 1 is to its left (Restore).
     let rightItems = detailVC.navigationItem.rightBarButtonItems ?? []
@@ -721,6 +842,8 @@ struct ChromeBarItemsMain {
     check(
       profile.accessibilityLabel == "Profile" && placeholder?.renderingMode == .alwaysOriginal,
       "the projected badge lost its label or colours")
+    let badge = overflowCommands([profile]).first
+    check(badge?.title == "Profile" && badge?.image != nil, "lost overflow badge")
     let sibling = detailVC.navigationItem.rightBarButtonItem
     let source = UIGraphicsImageRenderer(size: CGSize(width: 72, height: 36)).image { ctx in
       UIColor.red.setFill()
@@ -1035,6 +1158,11 @@ struct ChromeBarItemsMain {
         return detailVC.toolbarItems?.last
       }
     }
+    if #available(iOS 27, *) {
+      snap.chromeItems[42]?.flags = 1 << 6 | 2 << 21
+      session.applyNavigationChrome(changed: true, coverage: [40])
+      check(detailVC.toolbarItems?.last?.visibilityPriority == .high, "lost bottom priority")
+    }
     let bottomItems = detailVC.toolbarItems ?? []
     check(
       !nav.isToolbarHidden && bottomItems.count == 2 && bottomItems.last?.title == "Press"
@@ -1124,6 +1252,7 @@ struct ChromeBarItemsMain {
         scroll.subviews == original, "navigation raised the document above native scroll chrome")
     }
 
+    checkPlacement()
     print("CHROME_BAR_ITEMS_PASSED")
     exit(0)
   }

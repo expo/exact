@@ -116,3 +116,25 @@ component App:
     let error = compiled(&action, &present, &[lock("version = 4\n")]).unwrap_err();
     assert!(error.contains("Windows runs"), "{error}");
 }
+
+#[test]
+fn windows_modules_leave_cargo_room_for_import_libraries() {
+    use super::module_builds;
+    let temp = tempfile::tempdir().unwrap();
+    let local = temp.path();
+    let builds = |root: &std::path::Path| module_builds(root, Some(local)).unwrap();
+    let short = std::path::Path::new("app");
+    assert_eq!(builds(short).0, short.join("target/exact-windows/modules"));
+    let app = local.join("a".repeat(112));
+    let (first, lease) = builds(&app);
+    assert!(lease.is_some());
+    assert!(first.starts_with(local.join("exact/windows")));
+    drop(lease);
+    assert_ne!(first, builds(&local.join("b".repeat(112))).0);
+    assert_eq!(builds(&app).0, first);
+    for unusable in [None, Some(short), Some(app.as_path())] {
+        let (folder, lease) = module_builds(&app, unusable).unwrap();
+        assert!(lease.is_none());
+        assert_eq!(folder, app.join("target/exact-windows/modules"));
+    }
+}

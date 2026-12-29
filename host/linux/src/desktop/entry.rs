@@ -23,7 +23,8 @@ impl LaunchUrl {
         self.path = other.path;
     }
 
-    fn at(path: &str) -> Self {
+    /// Open at a path and query of the app, which are checked when the app opens.
+    pub fn at(path: &str) -> Self {
         Self {
             path: Some(path.to_owned()),
             ..Self::default()

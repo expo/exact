@@ -1,5 +1,9 @@
 import UIKit
 
+@MainActor private func barPopoverSource(_ item: some UIBarButtonItem)
+  -> UIPopoverPresentationControllerSourceItem
+{ item }
+
 // UIKit owns the live presentation. The scene owns its words, actions and invoker targets.
 enum AlertClose {
   case immediate, afterPostedTurn
@@ -568,7 +572,7 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
   ) {
     guard let popover = controller.popoverPresentationController else { return }
     if let item = opener?.barItem(in: host) {
-      popover.sourceItem = item
+      popover.sourceItem = barPopoverSource(item)
       return
     }
     if let anchor = popoverAnchor(self, controller, opener, container) ?? opener?.view(in: host),

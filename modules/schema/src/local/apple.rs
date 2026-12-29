@@ -797,7 +797,8 @@ pub fn apple_provider(
             .ok_or_else(|| format!("No browser provider for {}", target.as_str()))?;
         let sources = paths.iter().map(|path| folder.join(path)).collect();
         (schema, folder, sources)
-    } else if let package @ (background::PACKAGE_ID
+    } else if let package @ (app_icon::PACKAGE_ID
+    | background::PACKAGE_ID
     | clipboard::PACKAGE_ID
     | contacts::PACKAGE_ID
     | device::PACKAGE_ID
@@ -814,6 +815,7 @@ pub fn apple_provider(
     | photos::PACKAGE_ID) = provider_interface(id)
     {
         let schema = match package {
+            app_icon::PACKAGE_ID => app_icon_provider(plan, id),
             background::PACKAGE_ID => background_provider(plan, id, background_schema()),
             clipboard::PACKAGE_ID => clipboard_provider(plan, id, clipboard_schema(), target),
             contacts::PACKAGE_ID => contacts_provider(plan, id, contacts_schema()),

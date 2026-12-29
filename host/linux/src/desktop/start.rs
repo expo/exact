@@ -113,19 +113,102 @@ pub fn run_providers(
         return Ok(());
     };
     let (app, plan) = bundle.decode(|data| api::providers::decode(data, identity))?;
-    show_providers(app, plan, entry, dev, release, packages, factories)
+    let linked = Linked {
+        release,
+        packages,
+        factories,
+    };
+    let launch = Launch {
+        entry,
+        dev,
+        flag: std::env::args_os().nth(1),
+        ..Default::default()
+    };
+    show_providers(app, plan, linked, launch)
+}
+
+/// An application that a program opens in its own process.
+#[cfg(feature = "providers")]
+pub struct Embedded<'a> {
+    /// The application package, as `exact_linux_api::encode` writes it.
+    pub bundle: &'a [u8],
+    /// The SHA-256 of `bundle`, recorded when the program was built.
+    pub identity: [u8; 32],
+    /// The JSON of the application's `exact_module_schema::local::Release`.
+    pub release: &'a [u8],
+    /// The providers that the release names, in its order.
+    pub packages: Vec<crate::providers::Package>,
+    pub factories: &'a [views::Bindings],
+    pub entry: LaunchUrl,
+    /// The folder that the paths of the application's font files start from.
+    pub folder: &'a std::path::Path,
+    /// The first width and height of the window in logical pixels, or the usual ones.
+    pub size: Option<(i32, i32)>,
+}
+
+/// Opens an application under the checks of `run_providers`, and returns when its window closes.
+/// It reads neither the program's arguments nor a package beside the program. Call it on the
+/// thread that uses GTK.
+#[cfg(feature = "providers")]
+pub fn present_providers(embedded: Embedded) -> Result<(), String> {
+    let size = embedded.size;
+    if size.is_some_and(|(w, h)| worker::dimensions(w, h).is_err()) {
+        return Err("Use a window size of at least 1 by 1 and at most 16 megapixels.".into());
+    }
+    let (app, plan) = api::providers::decode(embedded.bundle, embedded.identity)?;
+    let linked = Linked {
+        release: embedded.release,
+        packages: embedded.packages,
+        factories: embedded.factories,
+    };
+    let launch = Launch {
+        entry: embedded.entry,
+        folder: Some(embedded.folder),
+        size,
+        ..Default::default()
+    };
+    show_providers(app, plan, linked, launch)
+}
+
+/// What the executable links for its application.
+#[cfg(feature = "providers")]
+pub(super) struct Linked<'a> {
+    pub release: &'a [u8],
+    pub packages: Vec<crate::providers::Package>,
+    pub factories: &'a [views::Bindings],
+}
+
+#[cfg(feature = "providers")]
+#[derive(Default)]
+pub(super) struct Launch<'a> {
+    entry: LaunchUrl,
+    dev: bool,
+    /// The first argument of a packaged program.
+    flag: Option<std::ffi::OsString>,
+    /// Where the fonts are, unless they are beside the program.
+    folder: Option<&'a std::path::Path>,
+    size: Option<(i32, i32)>,
 }
 
 #[cfg(feature = "providers")]
 pub(super) fn show_providers(
     mut app: api::App,
     plan: exact_plan::Plan,
-    entry: LaunchUrl,
-    dev: bool,
-    release: &[u8],
-    packages: Vec<crate::providers::Package>,
-    factories: &[views::Bindings],
+    linked: Linked,
+    launch: Launch,
 ) -> Result<(), String> {
+    let Linked {
+        release,
+        packages,
+        factories,
+    } = linked;
+    let Launch {
+        entry,
+        dev,
+        flag,
+        folder,
+        size,
+    } = launch;
     app.images.open_saved(&plan, data_dir(&app).ok());
     entry.check(&plan)?;
     if dev && !app.dev {
@@ -167,17 +250,16 @@ pub(super) fn show_providers(
     }
     #[cfg(all(feature = "notifications", feature = "tray"))]
     let badges = Some(calls.badges());
-    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--verify")) {
+    if flag.as_deref() == Some(std::ffi::OsStr::new("--verify")) {
         return entry::check_surfaces(&app);
     }
-    fonts::load(&plan)?;
     let Some(entry) = entry.first(&plan, dev)? else {
         return Ok(());
     };
     #[cfg(feature = "notifications")]
     let (receiver, entry) = {
         let mut entry = entry;
-        let service = std::env::args_os().nth(1).is_some_and(|s| s == "--dbus");
+        let service = flag.is_some_and(|flag| flag == "--dbus");
         let receiver = if exact_module_schema::local::routed_reminders(&plan) {
             let Some(receiver) = reminders::Receiver::register(&app, &plan, &mut entry, service)?
             else {
@@ -200,11 +282,22 @@ pub(super) fn show_providers(
             calls.run_script(&plan, module.clone())?;
         }
     }
+    // All text of the process sees the fonts, so they enter it after the last refusal. GTK
+    // refuses without a display.
+    let fonts = || {
+        gtk4::init().map_err(|e| e.to_string())?;
+        match folder {
+            Some(folder) => fonts::register(&plan, folder),
+            None => fonts::load(&plan),
+        }
+    };
     #[cfg(feature = "origin")]
     if let Some(api::Payload::Providers(data)) = &app.payload {
         if let Some(envelope) = data.envelope()? {
+            fonts()?;
             let mut options = Options::collection(&app.id, commands, &plan, dev);
             options.entry = entry;
+            options.size = size;
             options.hint_delays = app.hint_delays;
             #[cfg(feature = "surfaces")]
             {
@@ -235,7 +328,24 @@ pub(super) fn show_providers(
             });
         }
     }
+    #[cfg(not(feature = "origin"))]
+    if matches!(&app.payload, Some(api::Payload::Providers(data)) if data.collection.is_some()) {
+        return Err(
+            "Linux module presenter lacks the app's collection. Link it with the `origin` feature."
+                .into(),
+        );
+    }
     use api::providers::Transport;
+    let transport = api::providers::transport(&app, &plan);
+    let linked = match transport {
+        Transport::Offline => true,
+        Transport::Reads => cfg!(feature = "reads"),
+        Transport::Sends => cfg!(feature = "sends"),
+    };
+    if !linked {
+        return Err("Linux module presenter lacks the required HTTP transport".into());
+    }
+    fonts()?;
     let options = Options {
         settings: settings::open(&plan, || data_dir(&app)),
         #[cfg(feature = "notifications")]
@@ -254,11 +364,12 @@ pub(super) fn show_providers(
         editors,
         before_unload: Rc::new(Cell::new(api::before_unload(&plan))),
         entry,
+        size,
         dev,
         hint_delays: app.hint_delays,
         ..Default::default()
     };
-    match api::providers::transport(&app, &plan) {
+    match transport {
         Transport::Offline => {
             let start = worker::work::<false, _, _>(plan, false, catalogue, move |_| {
                 Ok((app.images, calls, ()))
@@ -276,7 +387,7 @@ pub(super) fn show_providers(
         #[cfg(feature = "sends")]
         Transport::Sends => with_sends(app, plan, calls, catalogue, options),
         #[cfg(not(feature = "sends"))]
-        _ => Err("Linux module presenter lacks the required HTTP transport".into()),
+        _ => unreachable!("refused above"),
     }
 }
 
@@ -332,3 +443,7 @@ pub(super) fn show<const MOTION: bool, H: Http + 'static>(
     });
     window(name, options, start)
 }
+
+#[cfg(all(test, feature = "clipboard"))]
+#[path = "start_tests.rs"]
+mod tests;

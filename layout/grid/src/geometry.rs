@@ -865,7 +865,7 @@ impl ItemGeometry {
         Ok(())
     }
 
-    fn ratio_block_sizes(
+    pub(super) fn ratio_block_sizes(
         &self,
         style: &BoxStyle,
         edges: LayoutUnit,
@@ -1113,7 +1113,7 @@ impl GridFrame {
             && child.display.child_solver() == Solver::Flex
             && !wraps_columns(child)
             && ctx.tree.hints(item.node).intrinsic_depends_on_block != 0
-            && self.height_known(ctx, item) == HeightKnown::Late;
+            && self.height_known(item) == HeightKnown::Late;
         Ok(geometry)
     }
 
