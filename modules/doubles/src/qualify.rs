@@ -82,14 +82,118 @@ pub fn qualify_double_with_views<R: L1Reducer>(
     mounts: &[RecordedMount],
     open: impl Fn(Binding) -> ModuleDoor,
 ) -> Result<QualifiedDouble, String> {
+    qualify_sessions_with_views(schema, provider, reducer, &[fixture], mounts, open)
+}
+
+/// Replays independent recordings of one reducer on one target. Each starts at the
+/// reducer's initial state with fresh doors. The success and the declared refusal of an
+/// operation may come from different sessions, but every reply and trace must match.
+pub fn qualify_sessions<R: L1Reducer>(
+    schema: &ModuleSchema,
+    provider: &str,
+    reducer: R,
+    sessions: &[&[RecordedCall]],
+    open: impl Fn(Binding) -> ModuleDoor,
+) -> Result<QualifiedDouble, String> {
+    qualify_sessions_with_views(schema, provider, reducer, sessions, &[], open)
+}
+
+/// Checks calls as [`qualify_sessions`] does and mounts as [`qualify_double_with_views`]
+/// does. The mounts have their own pair of doors, on the target that all sessions share.
+pub fn qualify_sessions_with_views<R: L1Reducer>(
+    schema: &ModuleSchema,
+    provider: &str,
+    mut reducer: R,
+    sessions: &[&[RecordedCall]],
+    mounts: &[RecordedMount],
+    open: impl Fn(Binding) -> ModuleDoor,
+) -> Result<QualifiedDouble, String> {
     let package = &schema.package_id;
+    let mut target = None;
+    let mut open_pair = || {
+        let (double, reference) = (open(Binding::Double), open(Binding::Fixture));
+        let expected = *target.get_or_insert(double.target);
+        for (door, binding) in [(&double, Binding::Double), (&reference, Binding::Fixture)] {
+            let bound = door
+                .binding_of(package)
+                .is_some_and(|b| b.provider == provider && b.binding == binding);
+            if door.target != expected || !bound {
+                return Err(format!(
+                    "bind `{package}` to {binding:?} of `{provider}` on {}",
+                    expected.as_str()
+                ));
+            }
+        }
+        Ok((double, reference))
+    };
+    let mut operations = BTreeSet::new();
+    let mounts = if mounts.is_empty() {
+        None
+    } else {
+        let (double, reference) = open_pair()?;
+        Some(Box::new(MountedSlices::qualify(
+            schema,
+            provider,
+            mounts,
+            &double,
+            &reference,
+            &mut operations,
+        )?))
+    };
+    let mut evidence = Evidence::default();
+    for (index, fixture) in sessions.iter().enumerate() {
+        let in_session = |why: String| match sessions.len() {
+            1 => why,
+            _ => format!("session {index}, {why}"),
+        };
+        let (double, reference) = open_pair().map_err(in_session)?;
+        let mut host = L1SessionHost::new(package, provider, Binding::Double, reducer);
+        replay(schema, &mut host, fixture, double, reference, &mut evidence).map_err(in_session)?;
+        reducer = host.reducer;
+    }
+    let Evidence { succeeded, refused } = evidence;
+    operations.extend(
+        (schema.operations.iter())
+            .filter(|op| succeeded.contains(&*op.name))
+            .filter(|op| op.errors.is_empty() || refused.contains(&*op.name))
+            .map(|op| op.name.clone()),
+    );
+    if operations.is_empty() {
+        return Err(format!(
+            "the fixture of `{package}` has no operation with both a success and a refusal"
+        ));
+    }
+    Ok(QualifiedDouble {
+        assumption: ProtocolAssumption {
+            package_id: package.clone(),
+            version: schema.version.clone(),
+            binding: Binding::Double,
+        },
+        operations,
+        mounts,
+    })
+}
+
+#[derive(Default)]
+struct Evidence<'a> {
+    succeeded: BTreeSet<&'a str>,
+    refused: BTreeSet<&'a str>,
+}
+
+fn replay<'a, R: L1Reducer>(
+    schema: &ModuleSchema,
+    double: &mut L1SessionHost<R>,
+    fixture: &'a [RecordedCall],
+    mut double_door: ModuleDoor,
+    mut fixture_door: ModuleDoor,
+    evidence: &mut Evidence<'a>,
+) -> Result<(), String> {
+    let package = &schema.package_id;
+    let Evidence { succeeded, refused } = evidence;
     let gesture = (CallOrigin::UserGesture, true, true);
     let (owner, (origin, activation, foreground)) = (1, gesture);
-    let mut double = L1SessionHost::new(package, provider, Binding::Double, reducer);
-    let (mut double_door, mut fixture_door) = (open(Binding::Double), open(Binding::Fixture));
     let mut double_coords = HostCoordinatorRegistry::default();
     let mut fixture_coords = HostCoordinatorRegistry::default();
-    let (mut succeeded, mut refused) = (BTreeSet::new(), BTreeSet::new());
     let declares = |operation: &str, code: &String| {
         (schema.operations.iter()).any(|op| op.name == operation && op.errors.contains(code))
     };
@@ -144,38 +248,7 @@ pub fn qualify_double_with_views<R: L1Reducer>(
             }
         };
     }
-    compare_door_traces(double_door.trace(), fixture_door.trace())?;
-    let mut operations: BTreeSet<String> = (schema.operations.iter())
-        .filter(|op| succeeded.contains(&*op.name))
-        .filter(|op| op.errors.is_empty() || refused.contains(&*op.name))
-        .map(|op| op.name.clone())
-        .collect();
-    let mounts = if mounts.is_empty() {
-        None
-    } else {
-        Some(Box::new(MountedSlices::qualify(
-            schema,
-            provider,
-            mounts,
-            &double_door,
-            &fixture_door,
-            &mut operations,
-        )?))
-    };
-    if operations.is_empty() {
-        return Err(format!(
-            "the fixture of `{package}` has no operation with both a success and a refusal"
-        ));
-    }
-    Ok(QualifiedDouble {
-        assumption: ProtocolAssumption {
-            package_id: package.clone(),
-            version: schema.version.clone(),
-            binding: Binding::Double,
-        },
-        operations,
-        mounts,
-    })
+    compare_door_traces(double_door.trace(), fixture_door.trace())
 }
 
 // Local modules share a version number. A tag can survive a change to its protocol.
@@ -221,14 +294,9 @@ impl MountedSlices {
             }
             if !digests.contains_key(slice) {
                 for (door, binding) in [(double, Binding::Double), (fixture, Binding::Fixture)] {
-                    let bound = door
-                        .binding_of(package)
-                        .is_some_and(|b| b.provider == provider && b.binding == binding);
-                    if door.target != target
-                        || !bound
-                        || !door
-                            .availability(package, slice, &BTreeMap::new())
-                            .is_callable()
+                    if !door
+                        .availability(package, slice, &BTreeMap::new())
+                        .is_callable()
                     {
                         return Err(format!(
                             "bind `{package}` to {binding:?} on {} with `{slice}` available",
