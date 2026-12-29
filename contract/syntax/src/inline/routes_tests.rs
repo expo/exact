@@ -238,6 +238,47 @@ component Search:
     );
 }
 
+/// An `outlet` keys its pages by visit, so the root's key is the compiler's to choose. The author's
+/// stays only when the outermost elements of every screen have keys of their own.
+#[test]
+fn the_root_key_is_the_authors_only_for_screens_with_keys() {
+    use crate::Node;
+    let written = |root: &str, screen: &str, more: &str| {
+        let source = format!(
+            "routes nav:\n  home \"/\" Home\n  far \"/far\" Far\ncomponent App:\n  view:\n    main navigationKey={root}:\n      outlet\n\
+             component Home:\n  view:\n    {screen}\n\
+             component Far:\n  view:\n    column navigationKey=\"/far\":\n      text \"Far\"\n{more}"
+        );
+        let file = crate::parse(&source).unwrap();
+        let view = super::routes::expand_outlets(&file, &file.components[0].view).unwrap();
+        let [Node::Element { attrs, .. }] = &view[..] else {
+            panic!("the root is an element")
+        };
+        attrs[0].written
+    };
+    let text = "text \"Home\"";
+    let card = "component Card:\n  view:\n    column navigationKey=\"/\":\n      text \"Card\"\n";
+    let url = "top(nav).url";
+    for root in [url, "`page-${top(nav).id}`", "key", "\"home\""] {
+        assert!(!written(root, text, ""), "{root}");
+    }
+    for root in ["`${top(nav).id}`", "top(nav).id"] {
+        assert!(written(root, text, ""), "{root}");
+    }
+    assert!(!written(url, text, card), "no screen draws the card");
+    let own = "column navigationKey=\"/\":\n      text \"Home\"";
+    assert!(written(url, own, ""));
+    assert!(written(url, "Card()", card));
+    let arms = |other: &str| {
+        format!(
+            "if top(nav).url == \"/\":\n      {own_in_arm}\n    else:\n      {other}",
+            own_in_arm = own.replace("\n", "\n  ")
+        )
+    };
+    assert!(written(url, &arms("Card()"), card));
+    assert!(!written(url, &arms(text), ""), "one arm has no key");
+}
+
 /// Every visit stays mounted, so the open visit's key on a screen is on all of them at once.
 #[test]
 fn a_screen_of_an_outlet_cannot_take_the_key_of_the_open_visit() {
