@@ -343,7 +343,7 @@ component App:
   action remind(id: string):
     scheduleLocal(id=id, title="Read", body="Chapter 3")
   action arrived(e: NotificationEvent):
-    heard = e.id + ", " + e.title + ", " + e.body
+    heard = e.id + ", " + e.title + ", " + e.body + e.action + e.reply + e.data
   view:
     column notificationshow=arrived:
       text heard testId="heard"
@@ -378,11 +378,11 @@ component App:
         const heard = () => page.getByTestId("heard").textContent();
         await press("First");
         await shows(1);
-        expect(await heard()).toBe("first, Read, Chapter 3");
+        expect(await heard()).toBe("first, Read, Chapter 3{}");
         await page.evaluate(() => Object.defineProperty(document, "visibilityState", {value: "hidden"}));
         await press("Second");
         await shows(2);
-        expect(await heard()).toBe("first, Read, Chapter 3");
+        expect(await heard()).toBe("first, Read, Chapter 3{}");
       } finally {
         await context.close();
       }

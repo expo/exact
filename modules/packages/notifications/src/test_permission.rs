@@ -80,7 +80,11 @@ pub fn posting(plan: &Plan, source: &str, args: &[u8]) -> Option<Posting> {
             let param = plan.action(heard.action).params.iter().next();
             let fields = param.map(|p| plan.type_(plan.param(p).ty).fields.iter());
             let fields = fields.into_iter().flatten();
-            let event = fields.map(|f| text(plan.str(plan.field(f).name)));
+            let event = fields.map(|f| match plan.str(plan.field(f).name) {
+                "data" => "{}",
+                "action" | "reply" => "",
+                name => text(name),
+            });
             let event = serde_json::json!(event.collect::<Vec<_>>());
             let at = given("at").and_then(Value::as_number);
             Some(Posting::Reminder {

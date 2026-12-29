@@ -439,6 +439,19 @@ fn check_target_with(
         error.file = Some(file.into());
         error
     };
+    if target != "web" && local::hears_reminders(plan).is_some() {
+        let message = format!(
+            "Remove `{}` from `{}` on `{target}`. {}",
+            local::NOTIFICATION_SHOW,
+            local::NOTIFICATIONS,
+            local::SHOW_REFUSAL
+        );
+        return Err(vec![at_use(
+            local::NOTIFICATION_SHOW,
+            "contract-module-target-unsupported",
+            message,
+        )]);
+    }
     let preview = plan
         .views
         .iter()
@@ -513,23 +526,6 @@ fn check_target_with(
             let name = plan.str(plan.source(row.source).name);
             errors.push(at_use(name, "contract-module-target-unsupported", message));
         }
-    }
-    for event in compiled_events(plan).filter(|event| {
-        target != "web"
-            && event.name == local::NOTIFICATION_SHOW
-            && local::provider_interface(event.package) == local::NOTIFICATIONS
-    }) {
-        let message = format!(
-            "Remove `{}` from `{}` on `{target}`. {}",
-            event.name,
-            local::NOTIFICATIONS,
-            local::SHOW_REFUSAL
-        );
-        errors.push(at_use(
-            event.name,
-            "contract-module-target-unsupported",
-            message,
-        ));
     }
     for (name, message) in option_refusals(plan, target) {
         errors.push(at_use(name, "contract-module-target-unsupported", message));

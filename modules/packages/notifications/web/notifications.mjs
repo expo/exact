@@ -212,10 +212,13 @@ export function createNotificationsSession({
       handle.onclick = () => {
         dispatchTap(reminder.id, "default");
       };
-      /*show{*/// https://notifications.spec.whatwg.org/#show-steps
+      /*show{*/// Only page notifications fire show. A service worker posts persistent notifications.
       handle.onshow = () => {
         if (isCurrentOp(reminder.id, op) && globalThis.document?.visibilityState === "visible") {
-          onShow?.({ id: reminder.id, title: reminder.title, body: reminder.body ?? "" });
+          onShow?.({
+            id: reminder.id, title: reminder.title, body: reminder.body ?? "",
+            action: "", reply: "", data: "{}",
+          });
         }
       };
       /*}else{*//*}show*/

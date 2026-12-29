@@ -575,7 +575,10 @@ describe("@exact/notifications web adapter (local Beta slice)", () => {
       expect(heard).toEqual([]);
       shown[0].onshow();
       shown[1].onshow();
-      expect(heard).toEqual([{ id: "a", title: "Read", body: "Chapter 3" }, { id: "b", title: "Rest", body: "" }]);
+      expect(heard).toEqual([
+        { id: "a", title: "Read", body: "Chapter 3", action: "", reply: "", data: "{}" },
+        { id: "b", title: "Rest", body: "", action: "", reply: "", data: "{}" },
+      ]);
       globalThis.document.visibilityState = "hidden";
       shown[1].onshow();
       globalThis.document.visibilityState = "visible";

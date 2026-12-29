@@ -655,6 +655,11 @@ component App:
     assert_eq!(plan.module_events.len(), 1);
     assert_eq!(refusals(&app, Some("web")), []);
     contract::check_plan_target(&plan, "web", Some(&map), &path).unwrap();
+    for target in ["windows", "tvos"] {
+        let errors = contract::check_plan_target(&plan, target, Some(&map), &path).unwrap_err();
+        assert_eq!(errors.len(), 1, "{target}: {errors:?}");
+        assert!(errors[0].message.contains("notificationshow"));
+    }
     let does = "Only the web reports that a reminder appeared.";
     for host in ["ios", "macos", "android", "linux"] {
         let remedy =
@@ -675,7 +680,7 @@ component App:
 #[test]
 fn a_saved_web_plan_can_hear_that_a_reminder_appeared() {
     let app = App::new();
-    let source = r#"use scheduleLocal, notificationshow, NotificationEvent from "@exact/notifications"
+    let source = r#"use scheduleLocal, notificationshow as shown, NotificationEvent from "@exact/notifications"
 component App:
   state heard = ""
   action remind:
@@ -683,7 +688,7 @@ component App:
   action arrived(e: NotificationEvent):
     heard = e.id
   view:
-    column notificationshow=arrived:
+    column shown=arrived:
       text heard
       button "Remind" press=remind
 "#;
@@ -709,8 +714,13 @@ component App:
     let span = &errors[0].span;
     assert_eq!((span.line, span.col, span.end_col), (1, 20, 36));
 
-    // The event must be the one that the declaration declares.
+    // A stream event has the declared hold and no activation budget.
+    let admitted = |plan: &exact_plan::Plan| {
+        contract::admit_saved_web_plan(plan, &bytes, &path, &app.0, None, &[]).is_ok()
+    };
     plan.module_events[0].hold += 1;
-    let errors = contract::admit_saved_web_plan(&plan, &bytes, &path, &app.0, None, &[]);
-    assert!(errors.is_err());
+    assert!(!admitted(&plan));
+    plan.module_events[0].hold -= 1;
+    plan.module_events[0].budget = 1;
+    assert!(!admitted(&plan));
 }

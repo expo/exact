@@ -1397,11 +1397,20 @@ component App:
     column:
       button "Remind" press=remind
 "#;
-    let hears = quiet
-        .replace("use scheduleLocal", "use scheduleLocal, notificationshow, NotificationEvent")
-        .replace("  view:", "  state heard = \"\"\n  action arrived(e: NotificationEvent):\n    heard = e.title\n  view:")
-        .replace("column:", "column notificationshow=arrived:\n      text heard");
-    for (source, heard) in [(quiet, false), (&hears, true)] {
+    let hears = r#"use scheduleLocal, notificationshow, NotificationEvent from "{scope}/notifications"
+fn wrap(a: string) -> string = a.length > 3 ? `long reminder ${a} here` : `short reminder ${a} there`
+component App:
+  state heard = ""
+  action remind:
+    scheduleLocal(id="r", title="Read")
+  action arrived(e: NotificationEvent):
+    heard = wrap(e.title) + wrap(e.body) + wrap(e.id)
+  view:
+    column notificationshow=arrived:
+      text heard
+      button "Remind" press=remind
+"#;
+    for (source, heard) in [(quiet, false), (hears, true)] {
         let (_dir, mut request) = crate::regressions_tests::fixture(&scoped(source));
         request.development = false;
         let manifest = r#"{"app":{"id":"dev.exact.test","name":"Test"},
@@ -1417,6 +1426,8 @@ component App:
             String::from_utf8(bytes.to_vec()).unwrap()
         };
         let page = text("index.html");
+        assert_eq!(page.matches("long reminder").count(), usize::from(heard));
+        assert_eq!(page.matches("notifications.mjs").count(), 1);
         assert_eq!(page.contains("moduleEvents"), heard, "{page}");
         let adapter = text("/notifications.mjs");
         assert_eq!(adapter.contains("onshow"), heard, "{adapter}");

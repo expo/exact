@@ -2703,8 +2703,8 @@ because Android draws the opaque parts in one color.
 On iOS, macOS and Android, pass `tapUrl=path("note", note.id)` to open a declared route when the
 person taps the reminder. The path reaches the running app as an external
 navigation, or starts the app there. If the installed version no longer has
-the route, the app starts at its start page. Without `tapUrl`, a tap only
-opens the app. On iOS, macOS, Android and Linux the path can end in a section of
+the route, the app starts at its start page. Without `tapUrl`, a tap opens the app and can
+[run an action](#hear-a-reminder-tap) on iOS and macOS. On iOS, macOS, Android and Linux the path can end in a section of
 the page, as in `tapUrl="/notes/1#tasks"`.
 
 On iOS and macOS the [Imports example](packages/notifications/tests/route/app.contract)
@@ -2804,11 +2804,32 @@ first test to set a default for the file. The `denied` preference fails
 `fail call "scheduleLocal" as unavailable times 1`. Without a preference
 or a reply, the test fails when the app makes one of these calls.
 
+#### NotificationEvent
+
+Both handlers receive the same record. All six fields are strings.
+`id`, `title` and `body` come from the reminder. An omitted body is empty.
+For local reminders, `data` is the JSON string `"{}"`. Only a button sets
+`action`, and only a text reply sets `reply`. Both are empty on display
+and on an ordinary tap.
+
+| Root attribute | Host | When the handler runs |
+|---|---|---|
+| [`notificationshow`](#hear-that-a-reminder-appeared) | Web and `exact test` | A local reminder appears while the page is visible |
+| [`notificationclick`](#hear-a-reminder-tap) | Standalone iOS and macOS | The person activates a local reminder without a destination |
+
+#### Hear a reminder tap
+
+On iOS and macOS, import `notificationclick` and [`NotificationEvent`](#notificationevent)
+alongside `scheduleLocal`. Write `column notificationclick=receive` on the
+root component's outermost node. The [clicks example](packages/notifications/tests/clicks/app.contract)
+reads all six fields in `action receive(e: NotificationEvent)`.
+A reminder with `tapUrl` opens that destination instead.
+
 #### Hear that a reminder appeared
 
 On the web, an app can update itself when one of its reminders appears while
 the person has the page in view. Import `notificationshow` and
-`NotificationEvent`, and name an action of the root component on its outermost
+[`NotificationEvent`](#notificationevent), and name an action of the root component on its outermost
 node:
 
 ```contract

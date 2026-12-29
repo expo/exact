@@ -993,11 +993,14 @@ pub(crate) fn events(plan: &Plan) -> Result<String, String> {
     let mut rows = String::new();
     for event in &plan.module_events {
         let action = plan.action(event.action);
-        let (extension, name) = (plan.str(event.extension), plan.str(event.declared));
+        let extension = page_name(plan.str(event.extension), plan.str(event.package));
+        let name = plan.str(event.declared);
         let shapes = local::shapes(plan, event.action, 0)?;
         let params = (0..action.params.len).map(|i| format!("p{i}"));
         let params = params.collect::<Vec<_>>().join(",");
-        let scope = crate::expr::Scope::default();
+        let mut scope = crate::expr::Scope::default();
+        scope.action = Some(event.action);
+        scope.shares_fns = true;
         let body = crate::expr::lower(plan, action.body, &scope)?;
         rows.push_str(&format!(
             "{}:(...sent)=>{{const args=$modHost.decode(sent.slice(0,{}),{shapes},{});if(!args)return;const [{params}]=args;turn(({})=>{{{body}}});}},",
@@ -1315,6 +1318,9 @@ fn page_name<'a>(extension: &'a str, package: &'a str) -> &'a str {
     if package == MEDIA_PROVIDER {
         // The view shares its camera with `takePhoto`.
         "media"
+    } else if package == NOTIFICATIONS {
+        // The event carries its schema digest but shares the session that posted the reminder.
+        "notifications"
     } else if package.starts_with("local/") && !extension.starts_with("local/") {
         package
     } else {

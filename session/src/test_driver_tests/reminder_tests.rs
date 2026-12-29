@@ -16,7 +16,7 @@ component App:
   action drop:
     cancelLocal(id="r")
   action arrived(e: NotificationEvent):
-    heard = `${e.id}, ${e.title}, ${e.body}`
+    heard = `${e.id}, ${e.title}, ${e.body}${e.action}${e.reply}${e.data}`
     count = count + 1
   view:
     column notificationshow=arrived:
@@ -61,17 +61,17 @@ fn a_visible_page_hears_a_reminder_when_the_clock_reaches_it() {
   clock +4999
   expect text "heard" == "none"
   clock +1
-  expect text "heard" == "r, Read, Chapter 3"
+  expect text "heard" == "r, Read, Chapter 3{}"
 test "passed":
   epoch 1000
   tap "remind"
   clock +60000
-  expect text "heard" == "r, Read, Chapter 3"
+  expect text "heard" == "r, Read, Chapter 3{}"
   expect text "count" == "1"
 test "without a time":
   epoch 1000
   tap "soon"
-  expect text "heard" == "now, Now, "
+  expect text "heard" == "now, Now, {}"
 "#,
     );
 }
@@ -102,7 +102,7 @@ fn a_page_hears_only_the_reminders_that_were_shown() {
   clock +5000
   expect text "heard" == "none"
   clock +3000
-  expect text "heard" == "r, Again, "
+  expect text "heard" == "r, Again, {}"
   expect text "count" == "1"
 test "cancelled":
   epoch 1000
@@ -134,7 +134,7 @@ fn a_replayed_session_hears_the_reminder_again() {
   epoch 1000
   tap "remind"
   clock +5000
-  expect text "heard" == "r, Read, Chapter 3"
+  expect text "heard" == "r, Read, Chapter 3{}"
 "#,
     );
     let mode = CompileMode::Authored;
