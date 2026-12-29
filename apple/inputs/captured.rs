@@ -635,12 +635,16 @@ macro_rules! host_entries {
     }
 }
 
-#[cfg(all(not(exact_apple_canvas), exact_native, test))]
+#[cfg(all(
+    not(exact_apple_canvas),
+    any(exact_core_product, all(exact_native, test))
+))]
 pub(crate) fn prepare_window(
     engine: exact_apple_session::CoreEngine,
     initial: Option<&str>,
     open_default: bool,
 ) -> Result<Session<exact_apple_session::CoreEngine>, String> {
+    #[cfg(exact_native)]
     let engine = select_dialog_carrier(engine)?;
     Session::prepare_with_url(engine, initial.or_else(|| open_default.then_some("/")))
 }
