@@ -24,6 +24,8 @@ mod convert;
 mod encode;
 mod ffi;
 pub use cache::{PIPELINE_CACHE_LIMIT, PipelineCacheReport, read_saved_pipeline_cache};
+#[cfg(target_os = "windows")]
+pub use ffi::OwnedWindow;
 #[cfg(any(feature = "runtime-creation", feature = "borrowed-presentation"))]
 pub use ffi::VulkanBinding;
 #[cfg(target_os = "android")]

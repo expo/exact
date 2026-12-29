@@ -608,6 +608,13 @@ pub fn key_shortcuts(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::AccessibilityKeyShortcuts)
 }
 
+/// Whether a route offers inline title editing.
+pub fn title_editor(plan: &Plan) -> bool {
+    plan.nodes.iter().any(|node| {
+        literal_text(plan, &node, crate::vocab::PropId::ToolbarPlacement) == Some("title")
+    })
+}
+
 /// Whether a header reserves commands for the trailing edge or overflow.
 pub fn bar_placement(plan: &Plan) -> bool {
     plan.nodes.iter().any(|node| {

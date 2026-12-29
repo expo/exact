@@ -16,6 +16,23 @@ extension SessionView {
   @inline(__always) private func floatVideo<T>(_: T?) {}
   @inline(__always) private func documentCommand<T>(_: UInt32, _: T) {}
 
+  @inline(__always) private func takeFinalBlur<T>(_: inout T) -> UInt32? { nil }
+
+  func finishFieldCommands(
+    _ owner: UnsafeMutableRawPointer, _ ack: ExactSceneAcknowledgement,
+    pending: ArraySlice<(UInt32, UInt32)>?, blur: inout UInt32?
+  ) -> Bool {
+    guard session == owner else { return false }
+    var commands = pending ?? fieldCommands(owner, ack)
+    blur = takeFinalBlur(&commands)
+    return applyFieldCommands(owner, commands) || blur != nil
+  }
+
+  func applyFocusCommand(_ kind: UInt32, _ argument: UInt32) {
+    applyEditorCommand(kind, argument)
+    applySurfaceCommand(self, kind, argument)
+  }
+
   @discardableResult
   func applyFieldCommands(_ owner: UnsafeMutableRawPointer, _ ack: ExactSceneAcknowledgement?)
     -> Bool
@@ -58,8 +75,7 @@ extension SessionView {
       case 1: applyWindowScheme(argument)
       case 2, 3, 60:
         explicit = true
-        applyEditorCommand(kind, argument)
-        applySurfaceCommand(self, kind, argument)
+        applyFocusCommand(kind, argument)
       case 16...47, 56, 101, Float.leastNormalMagnitude.bitPattern...:
         if !followReveal(batch) { revealElement(batch) }
       case 65: explicit = replaceTextCommand(batch) || explicit
