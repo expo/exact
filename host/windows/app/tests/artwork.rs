@@ -492,6 +492,33 @@ fn seeded_a_phones_photo_shows_upright_from_the_package_and_the_network() {
 }
 
 #[test]
+fn an_image_load_reports_each_upright_source_once_in_a_fixed_box() {
+    let source = r#"component App:
+  state second = false
+  state told = ""
+  action loaded(e: ImageLoadEvent):
+    told = `${told}${e.naturalWidth}x${e.naturalHeight}.`
+  action change:
+    second = true
+  view:
+    column:
+      image (second ? "NEXT" : "assets/photo.jpg") width=100 height=100 load=loaded
+      button "Change" press=change testId="change"
+      text told testId="told"
+"#;
+    let next = serve(png(40, 20, 1));
+    let mut page = photo_app(
+        &turned(&jpeg(4032, 3024), 6),
+        &source.replace("NEXT", &next),
+    );
+    page.says("3024x4032.");
+    click(&mut page.display, "change");
+    page.says("40x20.");
+    show(&mut page.display);
+    assert_eq!(page.display.host.text("told").unwrap(), "3024x4032.40x20.");
+}
+
+#[test]
 fn seeded_a_photo_keeps_the_size_of_its_file_in_the_layout() {
     let source = PHOTO.replace(
         "width=(wide ? 2000 : 80) height=(wide ? 1500 : 60) ",
