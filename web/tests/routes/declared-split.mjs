@@ -737,6 +737,34 @@ export function declaredSplitTests({ test, afterAll }) {
     });
   }
 
+  regressionTest('split-fragment-scroll', 900, 'places the scrolling list of a fragment', async (page, url) => {
+    await page.goto(url.href);
+    const list = page.getByTestId('list-scroll'), detail = page.getByTestId('detail-scroll');
+    const top = box => box.evaluate(node => node.scrollTop);
+    const scroll = (box, y) => box.evaluate((node, y) => (node.scrollTop = y, node.scrollTop), y);
+    const size = () => page.getByTestId('list').evaluate(node => [node.offsetWidth, node.offsetHeight]);
+    const shown = await size();
+    assert.equal(await scroll(list, 127), 127);
+    await page.getByTestId('first-link').evaluate(node => node.click());
+    await frames(page);
+    assert.equal(new URL(page.url()).pathname, '/first');
+    assert.ok(await page.getByTestId('pane-first').isVisible());
+    assert.equal(await list.isVisible(), false, 'a fragment shows one page');
+    assert.deepEqual(await size(), shown, 'the covered list keeps its size');
+    assert.equal(await scroll(detail, 40), 40);
+    await page.getByTestId('more').click();
+    await frames(page);
+    assert.equal(new URL(page.url()).pathname, '/second');
+    assert.equal(await top(page.getByTestId('pane-second').getByTestId('detail-scroll')), 0, 'a new page starts at its top');
+    await backAndPaint(page);
+    assert.equal(new URL(page.url()).pathname, '/first');
+    assert.equal(await top(page.getByTestId('pane-first').getByTestId('detail-scroll')), 40);
+    await backAndPaint(page);
+    assert.equal(new URL(page.url()).pathname, '/');
+    assert.ok(await list.isVisible());
+    assert.equal(await top(list), 127, 'Back returns to the place in the list');
+  }, engines);
+
   regressionTest('modal-tabs', 900, `ignores modals in another stack`, async (page, url) => {
     const listInteractive = () => page.getByTestId('other-list').evaluate(node => !node.closest('[inert]'));
     await page.goto(url.href);

@@ -54,3 +54,47 @@ fn finish(session: &mut Session, result: Result<bool, String>) -> i32 {
         -1
     }
 }
+
+#[cfg(any(exact_frame_counts, all(test, not(exact_core_product))))]
+mod frames {
+    use super::*;
+    use crate::FrameCounts;
+    use alloc::boxed::Box;
+
+    #[no_mangle]
+    pub extern "C" fn exact_frame_counts_create() -> *mut FrameCounts {
+        let mut counts = Box::<FrameCounts>::default();
+        counts.open();
+        Box::into_raw(counts)
+    }
+
+    /// The window owns the handle. Each mounted engine keeps its own share of the atomic pair.
+    #[no_mangle]
+    pub unsafe extern "C" fn exact_session_frame_counts(
+        raw: *mut Session,
+        counts: *const FrameCounts,
+    ) -> bool {
+        let session = &mut *raw;
+        let result = session.engine().and_then(|loaded| {
+            loaded
+                .engine
+                .attach_frame_counts((*counts).clone())
+                .map_err(Into::into)
+        });
+        session.record(result)
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn exact_frame_counts_set(
+        counts: *const FrameCounts,
+        updates: u32,
+        late: u32,
+    ) {
+        (*counts).set(updates, late);
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn exact_frame_counts_free(counts: *mut FrameCounts) {
+        drop(Box::from_raw(counts));
+    }
+}
