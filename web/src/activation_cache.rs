@@ -22,7 +22,11 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 pub(crate) struct ActivationInput {
     route_arms: Option<BTreeMap<u32, usize>>,
     cold: crate::control::ColdControls,
-    request_head_html: String,
+    /// Exact `page.request_head` fields read by `resource::script` (`mutation::script` and
+    /// `tx_opt::sources_table`). `request_head.html` carries per-route URLs and is only spliced
+    /// outside `ActivationCache::run`, so keying on it broke sharing across parameterized routes.
+    request_head_sources: BTreeSet<usize>,
+    request_head_eager: bool,
     tab_keys: crate::tab_keys::Selection,
     fragment_mode: Option<String>,
     unreachable_destructive: BTreeSet<u32>,
@@ -211,7 +215,8 @@ impl ActivationCache {
         ActivationInput {
             route_arms: plan.facts.route_arms.clone(),
             cold: page.cold,
-            request_head_html: page.request_head.html.clone(),
+            request_head_sources: page.request_head.sources.clone(),
+            request_head_eager: page.request_head.eager,
             tab_keys: plan.facts.tab_keys.clone(),
             fragment_mode: census.fragment_mode.clone(),
             unreachable_destructive: census.unreachable_destructive.iter().map(|n| n.0).collect(),
@@ -225,7 +230,14 @@ impl ActivationCache {
             mounted_shadows: census.mounted_shadows.clone(),
             inline_ground: census.inline_ground.map(|site| site.0),
             script_flags: script_flags(&plan.facts).map(Cell::get),
-            selections: selections(page, census).map(|flag| *flag),
+            // `census.mode_children` (index 11) is reset unconditionally inside `mutation::script`
+            // and only accumulates across routes on the same worker; mask it out of the input key
+            // so a worker's second route matches the first route's cached entry.
+            selections: {
+                let mut s = selections(page, census).map(|flag| *flag);
+                s[11] = false;
+                s
+            },
             flags: [
                 census.pattern_cover,
                 plan.facts.variable_address,
