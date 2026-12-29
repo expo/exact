@@ -530,7 +530,6 @@ pub(crate) fn request_expr(plan: &Plan, code: exact_plan::Code) -> Checked<Strin
 /// derives can double in print at each link, so the search stops at the limit of a probe.
 pub(crate) fn request_refusal(plan: &Plan, code: exact_plan::Code) -> Option<String> {
     let scope = Scope {
-        shares_fns: false,
         budget: Some(Default::default()),
         ..request_scope(plan)
     };
