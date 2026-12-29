@@ -625,6 +625,9 @@ fn build_admitted(request: &Request) -> Outcome {
     if let Some(dir) = out.strip_suffix(".apk").or(out.strip_suffix(".ipa")) {
         return usage(format!("--out names a folder. Write `--out {dir}`."));
     }
+    if request.string("installer-identity").is_some() && host_str != "macos" {
+        return usage("--installer-identity requires a macOS app-store release.");
+    }
     if host_str != "android" && request.string("abis").is_some() {
         return usage("--abis requires a direct Android APK build from source.");
     }

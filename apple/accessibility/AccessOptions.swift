@@ -1,5 +1,9 @@
 import UIKit
 
+@inline(__always) private func spokenHint<T: StringProtocol>(_ advice: T) -> String? {
+  advice.isEmpty ? nil : String(advice)
+}
+
 /// The description of an element, the names that Voice Control takes for it, where a touch of
 /// VoiceOver starts in it, and the value of a button. The point is a share of the width and an
 /// offset, then the same of the height.
@@ -13,7 +17,7 @@ func accessAdvice(_ scene: Snapshot, _ id: UInt32) -> (
   let names = parts.dropFirst().first?.split(separator: "\n").compactMap(\.removingPercentEncoding)
   let point = parts.dropFirst(2).first?.split(separator: " ").compactMap { Double($0) }
   return (
-    parts[0].isEmpty ? nil : String(parts[0]), names,
+    spokenHint(parts[0]), names,
     point.flatMap { $0.count == 4 ? $0.map { CGFloat($0) } : nil },
     parts.dropFirst(3).first.map(String.init)
   )
