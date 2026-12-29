@@ -864,6 +864,7 @@ fn build_at(
                 &mut header,
                 &mut registry,
                 captured_inputs::LinkSelection {
+                    motion: hooks.motion,
                     native: own.native_inputs(native_hints, worker_engine),
                     reports,
                     development,

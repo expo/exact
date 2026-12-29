@@ -576,6 +576,8 @@ fn emit_session_and_input_links(selected: &SelectedPlan, header: &mut String, sw
             header,
             swift,
             LinkSelection {
+                // UIKit's tap feedback reads the queued inputs.
+                motion: false,
                 native: selected.native_hints,
                 reports: selected.scroll,
                 development: selected.archive_plan.development,
