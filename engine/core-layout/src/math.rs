@@ -486,7 +486,7 @@ pub fn eval_font_ops(
         font: Some((&bases, &reads)),
         ..MathEnv::from(&document)
     };
-    let points = narrow_px(eval_scalar(ops, root, &env)?).max(0.);
+    let points = narrow_px(eval_scalar(ops, root, &env)?);
     Some(FontCalculation {
         points,
         ..reads.get()

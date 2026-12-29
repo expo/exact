@@ -243,35 +243,28 @@ impl StyleSite {
                             named = Some(font)
                         }
                         _ if prop.font_math()
+                            && !prop.underline_offset()
                             && let Some(input) = v.math_input() =>
                         {
-                            use crate::layout_seam::insets::{FONT_PANE, FONT_ROOT, FONT_VIEWPORT};
                             let font = environment
                                 .and_then(|(e, pane)| {
                                     e.font(input, body.points(), parent_font, pane)
                                 })
                                 .ok_or(MalformedStyle)?;
+                            let points = font.points.max(0.);
                             if prop == StylePropId::LINE_HEIGHT {
                                 style.apply(
                                     prop,
-                                    StyleValue::Points(font.points.to_bits()),
+                                    StyleValue::Points(points.to_bits()),
                                     parent_font,
                                 )?;
                             } else {
-                                style.set_font_points(font.points)?;
+                                style.set_font_points(points)?;
                                 if !font.reads_parent {
                                     style.inherits &= !2;
                                 }
                             }
-                            if font.reads_root {
-                                insets_read |= u16::from(FONT_ROOT);
-                            }
-                            if font.reads_pane {
-                                insets_read |= u16::from(FONT_PANE);
-                            }
-                            if font.reads_viewport {
-                                insets_read |= u16::from(FONT_VIEWPORT);
-                            }
+                            insets_read |= u16::from(font.readers());
                         }
                         (StylePropId::FONT_SIZE, StyleValue::Factor(bits)) => {
                             style.set_font_points(parent_font * f32::from_bits(bits))?;
@@ -335,6 +328,11 @@ impl StyleSite {
             implied |= ALIGN;
         }
         style.finish_typography(parent, kind)?;
+        #[cfg(exact_decoration_ink)]
+        style.resolve_line_inks(parent, |calculation, size| {
+            let (insets, pane) = environment?;
+            insets.font(calculation, body.points(), size, pane)
+        })?;
         if parent.and_then(ComputedStyle::interactive) == Some(false)
             && style.interactive().is_none()
         {

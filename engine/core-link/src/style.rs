@@ -667,7 +667,7 @@ fn set(
         .as_str()
         .filter(|name| match id {
             K::TextColor => !allow_roles.keeps_name(plan, name),
-            _ => id == K::PlaceholderColor,
+            _ => matches!(id, K::PlaceholderColor | K::TextDecorationColor),
         })
         .and_then(|name| (super::THEME.colour)(plan, name))
         .map(Value::str);
@@ -677,8 +677,10 @@ fn set(
         // `family` theme tokens (`kind == 6`) resolved directly onto `plan.stacks`.
         let lower = text.to_ascii_lowercase();
         #[cfg(exact_theme_modes)]
-        let ink = matches!(id, K::TextColor | K::PlaceholderColor)
-            && exact_core_plan::modes::token(plan, text.trim()).is_some();
+        let ink = matches!(
+            id,
+            K::TextColor | K::PlaceholderColor | K::TextDecorationColor
+        ) && exact_core_plan::modes::token(plan, text.trim()).is_some();
         #[cfg(not(exact_theme_modes))]
         let ink = false;
         let fixed_family_token = id == K::FontFamily
@@ -742,7 +744,12 @@ fn set(
     }
     if let Some(p) = box_property {
         return box_values::lower(p, id, &patch, value)
-            .filter(|v| !p.scroll_spacing() || !matches!(v, StyleValue::Math(_)))
+            .filter(|v| match v {
+                StyleValue::Math(id) if p.underline_offset() => math::font_length(*id),
+                StyleValue::Math(_) => !p.scroll_spacing(),
+                StyleValue::Inset(_) => !p.underline_offset(),
+                _ => true,
+            })
             .map(Declaration::Set);
     }
     let typed = match id {
