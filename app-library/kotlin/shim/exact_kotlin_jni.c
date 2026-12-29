@@ -300,13 +300,19 @@ static int32_t kotlin_turn(void *open, const exact_batch *events, exact_batch *w
 
     const uint8_t *base = (const uint8_t *)(*env)->GetDirectBufferAddress(env, out_bb);
     jlong cap = (*env)->GetDirectBufferCapacity(env, out_bb);
-    if (base == NULL || cap < 8) goto fail;
+    if (base == NULL || cap < 12) goto fail;
 
-    uint32_t rec_len = read_u32_le(base);
-    uint32_t view_count = read_u32_le(base + 4);
+    int32_t turn_status = (int32_t)read_u32_le(base);
+    if (turn_status != 0) {
+        status = turn_status;
+        goto fail;
+    }
+
+    uint32_t rec_len = read_u32_le(base + 4);
+    uint32_t view_count = read_u32_le(base + 8);
     if (view_count > EXACT_RECORDS) goto fail;
 
-    size_t header_len = 8u + (size_t)view_count * 4u;
+    size_t header_len = 12u + (size_t)view_count * 4u;
     if ((size_t)cap < header_len || (size_t)cap - header_len < rec_len) goto fail;
 
     if (view_count > app->out_views_cap) {
@@ -318,7 +324,7 @@ static int32_t kotlin_turn(void *open, const exact_batch *events, exact_batch *w
 
     size_t offset = header_len + rec_len;
     for (uint32_t i = 0; i < view_count; i++) {
-        uint32_t vlen = read_u32_le(base + 8u + (size_t)i * 4u);
+        uint32_t vlen = read_u32_le(base + 12u + (size_t)i * 4u);
         if ((size_t)cap - offset < vlen) goto fail;
         app->out_views[i].handle = 0;
         app->out_views[i].bytes.data = vlen > 0 ? (base + offset) : NULL;

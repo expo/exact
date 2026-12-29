@@ -40,36 +40,48 @@ public enum Value: Equatable, Sendable {
     return UInt64(n)
   }
 
-  public func encode(into out: inout [UInt8]) {
+  public func encode(into out: inout [UInt8]) throws {
+    guard tryEncode(into: &out, depth: 0) else {
+      throw ExactError.code("E_TOO_DEEP", "value exceeds maximum nesting depth")
+    }
+  }
+
+  public func encoded() throws -> [UInt8] {
+    var bytes: [UInt8] = []
+    try encode(into: &bytes)
+    return bytes
+  }
+
+  internal func tryEncode(into out: inout [UInt8], depth: Int) -> Bool {
+    guard depth <= deepestNesting else { return false }
     switch self {
     case .number(let n):
       out.append(UInt8(EXACT_NUMBER))
       appendLittleEndian(n.bitPattern, to: &out)
+      return true
     case .bool(let b):
       out.append(UInt8(EXACT_BOOL))
       out.append(b ? 1 : 0)
+      return true
     case .text(let s):
       let utf8 = s.utf8
       appendCount(UInt8(EXACT_TEXT), utf8.count, to: &out)
       out.append(contentsOf: utf8)
+      return true
     case .unit:
       out.append(UInt8(EXACT_UNIT))
+      return true
     case .option(nil):
       out.append(UInt8(EXACT_NONE))
+      return true
     case .option(let wrapped?):
       out.append(UInt8(EXACT_SOME))
-      wrapped.encode(into: &out)
+      return wrapped.tryEncode(into: &out, depth: depth + 1)
     case .list(let items):
-      appendItems(UInt8(EXACT_LIST), items, to: &out)
+      return appendItems(UInt8(EXACT_LIST), items, depth: depth, to: &out)
     case .record(let items):
-      appendItems(UInt8(EXACT_RECORD), items, to: &out)
+      return appendItems(UInt8(EXACT_RECORD), items, depth: depth, to: &out)
     }
-  }
-
-  public func encoded() -> [UInt8] {
-    var bytes: [UInt8] = []
-    encode(into: &bytes)
-    return bytes
   }
 
   /// Reads exactly one value.
@@ -105,11 +117,15 @@ private func appendCount(_ tag: UInt8, _ length: Int, to out: inout [UInt8]) {
   appendLittleEndian(UInt32(length), to: &out)
 }
 
-private func appendItems(_ tag: UInt8, _ items: [Value], to out: inout [UInt8]) {
+private func appendItems(_ tag: UInt8, _ items: [Value], depth: Int, to out: inout [UInt8]) -> Bool
+{
   appendCount(tag, items.count, to: &out)
   for item in items {
-    item.encode(into: &out)
+    if !item.tryEncode(into: &out, depth: depth + 1) {
+      return false
+    }
   }
+  return true
 }
 
 private func readByte(_ bytes: UnsafeRawBufferPointer, cursor: inout Int) -> UInt8? {

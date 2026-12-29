@@ -295,8 +295,12 @@ internal final class Runtime: @unchecked Sendable {
     return try await waiter.wait()
   }
 
-  fileprivate func refuse(call: UInt64, request: UInt64?) {
-    let why = "it is larger than Exact takes from a library at once"
+  fileprivate func refuse(
+    call: UInt64,
+    request: UInt64?,
+    code: String = "E_TOO_LARGE",
+    why: String = "it is larger than Exact takes from a library at once"
+  ) {
     if let request {
       reply(request: request, result: .failure(ExactError.code("E_NETWORK", why)))
     } else {
@@ -307,7 +311,7 @@ internal final class Runtime: @unchecked Sendable {
           fields: [
             .number(Double(EXACT_FAIL)),
             .number(Double(call)),
-            .text("E_TOO_LARGE"),
+            .text(code),
             .text(why),
           ],
           body: nil
@@ -361,6 +365,7 @@ internal final class Runtime: @unchecked Sendable {
       liveTasks -= 1
       calls.removeValue(forKey: id)
     }
+    guard calls[id] != nil && !Task.isCancelled else { return }
     do {
       let value = try await app.app.call(source: source, args: args, tables: tables)
       guard calls[id] != nil else { return }
@@ -546,8 +551,9 @@ internal final class OpenSession {
   }
 
   private func hear(fields: [Value], views: UnsafeBufferPointer<exact_view>) -> Bool {
-    guard let first = fields.first, let kind = first.whole else { return false }
-    switch Int32(kind) {
+    guard let first = fields.first, let kind = first.whole, let kindCode = Int32(exactly: kind)
+    else { return false }
+    switch kindCode {
     case Int32(EXACT_OPENED):
       guard fields.count == 2, let afterFailure = fields[1].bool else { return false }
       app = CurrentContext.$runtime.withValue(runtime) {
@@ -687,11 +693,21 @@ internal final class OpenSession {
           item.body != nil ? .option(.number(Double(bodies.count))) : .option(nil)
         item.fields.append(place)
       }
-      Value.list(item.fields).encode(into: &recordsScratch)
+      if !Value.list(item.fields).tryEncode(into: &recordsScratch, depth: 1) {
+        recordsScratch.removeSubrange(start..<recordsScratch.count)
+        runtime.refuse(
+          call: item.call,
+          request: item.request,
+          code: "E_TOO_DEEP",
+          why: "value exceeds maximum nesting depth"
+        )
+        continue
+      }
       let bodyLength = item.body?.count ?? 0
       let itemBytes = recordsScratch.count - start + bodyLength
 
-      if itemBytes + spare > maxBytes {
+      // Include the 5-byte outer list header so items near the limit fail instead of spinning.
+      if 5 + itemBytes + spare > maxBytes {
         recordsScratch.removeSubrange(start..<recordsScratch.count)
         runtime.refuse(call: item.call, request: item.request)
         continue
@@ -736,7 +752,7 @@ private func appendControlRecord(_ kind: UInt8, handle: UInt64?, to out: inout [
   if let handle {
     fields.append(.number(Double(handle)))
   }
-  Value.list(fields).encode(into: &out)
+  _ = Value.list(fields).tryEncode(into: &out, depth: 1)
 }
 
 internal let exactTurnCallback:

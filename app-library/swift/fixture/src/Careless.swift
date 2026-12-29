@@ -148,6 +148,10 @@ private final class Careless: App {
     case "large":
       return .text(String(repeating: "x", count: Int(EXACT_BYTES)))
 
+    case "large boundary":
+      // 28 bytes of record overhead + 16_777_122 = 16_777_150, in [EXACT_BYTES - 68, EXACT_BYTES - 64].
+      return .text(String(repeating: "x", count: Int(EXACT_BYTES) - 64 - 28 - 2))
+
     case "large post":
       let body = [UInt8](repeating: 0, count: Int(EXACT_BYTES))
       do {
@@ -156,6 +160,24 @@ private final class Careless: App {
       } catch {
         return .number(1)
       }
+
+    case "large post boundary":
+      // 75 bytes of SEND record overhead + 16_777_075 = 16_777_150.
+      let body = [UInt8](repeating: 0, count: Int(EXACT_BYTES) - 64 - 75 - 2)
+      do {
+        _ = try await HTTP.post("https://notes.test/", body: body).send()
+        return .number(0)
+      } catch {
+        return .number(1)
+      }
+
+    case "deep":
+      let depth = args.first?.number.map(Int.init) ?? 100
+      var value: Value = .unit
+      for _ in 0..<depth {
+        value = .some(value)
+      }
+      return value
 
     case "lend":
       let outcome: Result<Value, any Error>
@@ -295,7 +317,7 @@ private final class Waiting: App {
 
 private enum CarelessLibrary {
   static let table: LibraryTable = makeLibrary(
-    exports: Value.list([]).encoded(),
+    exports: Export.encode([]),
     functions: [],
     open: { host in ExactApp.open(Careless.self, host: host) }
   )
@@ -303,7 +325,7 @@ private enum CarelessLibrary {
 
 private enum WaitingLibrary {
   static let table: LibraryTable = makeLibrary(
-    exports: Value.list([]).encoded(),
+    exports: Export.encode([]),
     functions: [],
     open: { host in ExactApp.open(Waiting.self, host: host) }
   )
@@ -351,8 +373,7 @@ public func swiftValueRoundtrip(
     inputLength == 0
     ? UnsafeRawBufferPointer(start: nil, count: 0)
     : UnsafeRawBufferPointer(start: input, count: inputLength)
-  guard let decoded = Value.decode(buffer) else { return -1 }
-  let encoded = decoded.encoded()
+  guard let decoded = Value.decode(buffer), let encoded = try? decoded.encoded() else { return -1 }
   guard encoded.count <= outCapacity else { return -1 }
   if !encoded.isEmpty, let out {
     encoded.withUnsafeBytes { src in
@@ -378,8 +399,7 @@ public func swiftValueEncodeSample(
     .none,
     .some(.list([.text(""), .number(9e15)])),
   ])
-  let encoded = sample.encoded()
-  guard encoded.count <= outCapacity else { return -1 }
+  guard let encoded = try? sample.encoded(), encoded.count <= outCapacity else { return -1 }
   if let out {
     encoded.withUnsafeBytes { src in
       if let base = src.baseAddress {

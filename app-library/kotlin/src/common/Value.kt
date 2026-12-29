@@ -33,40 +33,66 @@ sealed class Value {
             return n.toLong()
         }
 
+    internal val wholeInt: Int?
+        get() {
+            val w = whole ?: return null
+            return if (w <= Int.MAX_VALUE.toLong()) w.toInt() else null
+        }
+
     fun encode(out: ByteBuilder) {
+        if (!tryEncode(out, 0)) {
+            throw ExactError("E_TOO_DEEP", "value exceeds maximum nesting depth")
+        }
+    }
+
+    internal fun tryEncode(out: ByteBuilder, depth: Int): Boolean {
+        if (depth > DEEPEST) return false
         when (this) {
             is Number -> {
                 out.putByte(Abi.TAG_NUMBER)
                 out.putDoubleLE(value)
+                return true
             }
             is Bool -> {
                 out.putByte(Abi.TAG_BOOL)
                 out.putByte(if (value) 1 else 0)
+                return true
             }
             is Text -> {
                 val utf8 = value.encodeToByteArray()
                 out.putByte(Abi.TAG_TEXT)
                 out.putIntLE(utf8.size)
                 out.putBytes(utf8)
+                return true
             }
-            Unit -> out.putByte(Abi.TAG_UNIT)
+            Unit -> {
+                out.putByte(Abi.TAG_UNIT)
+                return true
+            }
             is Option -> {
-                if (value == null) {
+                return if (value == null) {
                     out.putByte(Abi.TAG_NONE)
+                    true
                 } else {
                     out.putByte(Abi.TAG_SOME)
-                    value.encode(out)
+                    value.tryEncode(out, depth + 1)
                 }
             }
             is List -> {
                 out.putByte(Abi.TAG_LIST)
                 out.putIntLE(items.size)
-                for (item in items) item.encode(out)
+                for (item in items) {
+                    if (!item.tryEncode(out, depth + 1)) return false
+                }
+                return true
             }
             is Record -> {
                 out.putByte(Abi.TAG_RECORD)
                 out.putIntLE(items.size)
-                for (item in items) item.encode(out)
+                for (item in items) {
+                    if (!item.tryEncode(out, depth + 1)) return false
+                }
+                return true
             }
         }
     }

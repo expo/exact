@@ -83,7 +83,9 @@ public struct Export: Sendable {
         .text(export.digest),
       ])
     }
-    return Value.list(list).encoded()
+    var bytes: [UInt8] = []
+    _ = Value.list(list).tryEncode(into: &bytes, depth: 0)
+    return bytes
   }
 }
 

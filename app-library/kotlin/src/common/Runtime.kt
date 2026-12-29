@@ -240,7 +240,11 @@ internal class Runtime(val shared: SharedState) {
             }
         }
         // `createCoroutine` intercepts the initial continuation through `LibraryDispatcher`.
-        block.createCoroutine(completion).resume(Unit)
+        val wrapped: suspend () -> T = {
+            if (childState.cancelled) throw CallCancelledException()
+            block()
+        }
+        wrapped.createCoroutine(completion).resume(Unit)
         return deferred
     }
 
@@ -308,7 +312,10 @@ internal class Runtime(val shared: SharedState) {
         val state = CallState(id)
         calls[id] = state
         liveCalls++
-        val block: suspend () -> Value = { app.call(source, args, tables) }
+        val block: suspend () -> Value = {
+            if (state.cancelled || !calls.containsKey(id)) Value.Unit
+            else app.call(source, args, tables)
+        }
         val completion = object : Continuation<Value> {
             override val context: CoroutineContext = dispatcher + CallContext(this@Runtime, id)
             override fun resumeWith(result: Result<Value>) {
@@ -419,8 +426,12 @@ internal class Runtime(val shared: SharedState) {
         return true
     }
 
-    private fun refuse(call: Long, request: Long?) {
-        val why = "it is larger than Exact takes from a library at once"
+    private fun refuse(
+        call: Long,
+        request: Long?,
+        code: String = "E_TOO_LARGE",
+        why: String = "it is larger than Exact takes from a library at once",
+    ) {
         if (request != null) {
             deliverReply(request, Result.failure(ExactError("E_NETWORK", why)))
         } else {
@@ -431,7 +442,7 @@ internal class Runtime(val shared: SharedState) {
                     fields = mutableListOf(
                         Value.Number(Abi.WORK_FAIL.toDouble()),
                         Value.Number(call.toDouble()),
-                        Value.Text("E_TOO_LARGE"),
+                        Value.Text(code),
                         Value.Text(why),
                     ),
                     body = null,
@@ -504,11 +515,16 @@ internal class Runtime(val shared: SharedState) {
                 }
                 item.fields.add(place)
             }
-            Value.List(item.fields).encode(recordsOut)
+            if (!Value.List(item.fields).tryEncode(recordsOut, 1)) {
+                recordsOut.truncate(start)
+                refuse(item.call, item.request, "E_TOO_DEEP", "value exceeds maximum nesting depth")
+                continue
+            }
             val bodyLen = item.body?.size ?: 0
             val itemBytes = (recordsOut.size - start) + bodyLen
 
-            if (itemBytes + spare > maxBytes) {
+            // Include the 5-byte outer list header so items near the limit fail instead of spinning.
+            if (5 + itemBytes + spare > maxBytes) {
                 recordsOut.truncate(start)
                 refuse(item.call, item.request)
                 continue
@@ -638,7 +654,7 @@ internal class OpenSession(
     }
 
     private fun hear(fields: List<Value>, views: List<IncomingView>): Boolean {
-        val kind = fields.firstOrNull()?.whole?.toInt() ?: return false
+        val kind = fields.firstOrNull()?.wholeInt ?: return false
         return when (kind) {
             Abi.EVENT_OPENED -> {
                 if (fields.size != 2) return false
@@ -655,7 +671,7 @@ internal class OpenSession(
                 val places = (fields[4] as? Value.List)?.items ?: return false
                 val tables = ArrayList<Table>(places.size)
                 for (placeVal in places) {
-                    val place = placeVal.whole?.toInt() ?: return false
+                    val place = placeVal.wholeInt ?: return false
                     if (place < 0 || place >= views.size) return false
                     val view = views[place]
                     tables.add(
@@ -680,9 +696,9 @@ internal class OpenSession(
             Abi.EVENT_REPLY -> {
                 if (fields.size != 4) return false
                 val request = fields[1].whole ?: return false
-                val status = fields[2].whole?.toInt() ?: return false
+                val status = fields[2].wholeInt ?: return false
                 if (status < 0 || status > 0xffff) return false
-                val place = fields[3].whole?.toInt() ?: return false
+                val place = fields[3].wholeInt ?: return false
                 if (place < 0 || place >= views.size) return false
                 val view = views[place]
                 val body = view.raw.copyAll(view.handle, view.length) ?: return false

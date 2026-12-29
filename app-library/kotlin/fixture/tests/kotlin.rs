@@ -368,6 +368,151 @@ fn work_that_no_batch_can_hold_fails_alone() {
     let post = session.ask("large post", vec![]);
     assert!(matches!(value(&large), Err(Failure::App { code, .. }) if code == "E_TOO_LARGE"));
     assert_eq!(value(&post), Ok(Value::Number(1.0)));
+
+    let boundary = session.ask("large boundary", vec![]);
+    let boundary_post = session.ask("large post boundary", vec![]);
+    let short = Duration::from_secs(2);
+    let boundary_ans = boundary
+        .recv_timeout(short)
+        .expect("boundary answer did not spin forever");
+    assert!(
+        matches!(boundary_ans, Err(Failure::App { ref code, .. }) if code == "E_TOO_LARGE"),
+        "expected E_TOO_LARGE, got {boundary_ans:?}"
+    );
+    let post_ans = boundary_post
+        .recv_timeout(short)
+        .expect("boundary post did not spin forever")
+        .map(|bytes| Value::from_bytes(&bytes).unwrap());
+    assert_eq!(post_ans, Ok(Value::Number(1.0)));
+    session.carrier.close();
+}
+
+#[test]
+fn a_call_dropped_in_the_same_batch_never_runs() {
+    ensure_jvm();
+    let library = unsafe {
+        Library::new(exact_library_notes_kotlin(
+            &exact_library_abi::Platform::NONE,
+        ))
+    }
+    .unwrap();
+    let session = Session::new(library);
+    assert_eq!(session.get("count", vec![]), Ok(count(1, false)));
+
+    let open = session.block();
+    let (dropped_count, _) = session.ask_with("count", vec![], vec![]);
+    session.carrier.drop_call(dropped_count);
+    let (dropped_signout, _) = session.ask_with("signOut", vec![], vec![]);
+    session.carrier.drop_call(dropped_signout);
+    drop(open);
+
+    assert_eq!(session.get("count", vec![]), Ok(count(3, false)));
+    assert_eq!(session.get("count", vec![]), Ok(count(4, false)));
+    session.carrier.close();
+}
+
+#[test]
+fn malformed_events_return_code_two_without_truncating() {
+    ensure_jvm();
+    unsafe extern "C" fn noop_wake(_: *mut c_void, _: u64) {}
+    let lib = unsafe { &*exact_library_careless_kotlin(&abi::Platform::NONE) };
+    let host = abi::Host {
+        opening: 1,
+        context: std::ptr::null_mut(),
+        wake: noop_wake,
+    };
+    let app = unsafe { (lib.open)(&host) };
+    assert!(!app.is_null());
+
+    let run_turn = |records: &[u8], views: &[abi::View]| -> i32 {
+        let events = abi::Batch {
+            records: abi::Bytes {
+                data: records.as_ptr(),
+                length: records.len(),
+            },
+            views: if views.is_empty() {
+                std::ptr::null()
+            } else {
+                views.as_ptr()
+            },
+            view_count: views.len(),
+        };
+        let mut work = abi::Batch {
+            records: abi::Bytes {
+                data: std::ptr::null(),
+                length: 0,
+            },
+            views: std::ptr::null(),
+            view_count: 0,
+        };
+        let rc = unsafe { (lib.turn)(app, &events, &mut work) };
+        if rc == 0 {
+            unsafe { (lib.release)(app) };
+        }
+        rc
+    };
+
+    let opened = Value::list(vec![Value::list(vec![
+        Value::Number(f64::from(abi::event::OPENED)),
+        Value::Bool(false),
+    ])])
+    .to_bytes();
+    assert_eq!(run_turn(&opened, &[]), 0);
+
+    // Malformed encoding must return code 2 (not collapsed to 1).
+    assert_eq!(run_turn(&[255], &[]), 2);
+
+    // Out-of-range event kind (2^32 + 1) must not truncate to EVENT_OPENED.
+    let bad_kind = Value::list(vec![Value::list(vec![
+        Value::Number(4_294_967_297.0),
+        Value::Bool(false),
+    ])])
+    .to_bytes();
+    assert_eq!(run_turn(&bad_kind, &[]), 2);
+
+    let one_byte = [1u8];
+    let one_view = [abi::View {
+        handle: 1,
+        bytes: abi::Bytes {
+            data: one_byte.as_ptr(),
+            length: one_byte.len(),
+        },
+    }];
+
+    // Out-of-range view index (2^32) must not truncate to 0.
+    let bad_place = Value::list(vec![Value::list(vec![
+        Value::Number(f64::from(abi::event::CALL)),
+        Value::Number(1.0),
+        Value::str("hold"),
+        Value::list(vec![]),
+        Value::list(vec![Value::Number(4_294_967_296.0)]),
+    ])])
+    .to_bytes();
+    assert_eq!(run_turn(&bad_place, &one_view), 2);
+
+    // Out-of-range HTTP status (2^32 + 200) must not truncate to 200.
+    let bad_status = Value::list(vec![Value::list(vec![
+        Value::Number(f64::from(abi::event::REPLY)),
+        Value::Number(1.0),
+        Value::Number(4_294_967_496.0),
+        Value::Number(0.0),
+    ])])
+    .to_bytes();
+    assert_eq!(run_turn(&bad_status, &one_view), 2);
+
+    unsafe { (lib.close)(app) };
+}
+
+#[test]
+fn deeply_nested_return_value_fails_only_the_call() {
+    let session = careless();
+    let deep = session.get("deep", vec![Value::Number(100.0)]);
+    assert!(
+        matches!(deep, Err(Failure::App { ref code, .. }) if code == "E_TOO_DEEP"),
+        "expected E_TOO_DEEP, got {deep:?}"
+    );
+    let (_, held) = session.ask_with("hold", vec![], vec![Table::new(&[1, 2, 3])]);
+    assert_eq!(value(&held), Ok(Value::Number(3.0)));
     session.carrier.close();
 }
 

@@ -116,6 +116,8 @@ internal class Careless(afterFailure: Boolean) : App {
 
             "large" -> Value.Text("x".repeat(MAX_WORK_BYTES))
 
+            "large boundary" -> Value.Text("x".repeat(MAX_WORK_BYTES - 64 - 28 - 2))
+
             "large post" -> {
                 val body = ByteArray(MAX_WORK_BYTES)
                 try {
@@ -124,6 +126,23 @@ internal class Careless(afterFailure: Boolean) : App {
                 } catch (_: ExactError) {
                     Value.Number(1.0)
                 }
+            }
+
+            "large post boundary" -> {
+                val body = ByteArray(MAX_WORK_BYTES - 64 - 75 - 2)
+                try {
+                    Http.post("https://notes.test/", body).send()
+                    Value.Number(0.0)
+                } catch (_: ExactError) {
+                    Value.Number(1.0)
+                }
+            }
+
+            "deep" -> {
+                val depth = args.firstOrNull()?.number?.toInt() ?: 100
+                var v: Value = Value.Unit
+                repeat(depth) { v = Value.some(v) }
+                v
             }
 
             "lend" -> {

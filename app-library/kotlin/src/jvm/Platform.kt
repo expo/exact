@@ -317,14 +317,13 @@ class JniSession internal constructor(private val session: OpenSession) {
 
     /**
      * Runs one turn. Returns a direct [ByteBuffer] formatted as:
-     * `[recordsLen: i32][viewCount: i32][viewLen0: i32 ...][records bytes][view0 bytes ...]`
-     * or `null` when the turn failed.
+     * `[status: i32][recordsLen: i32][viewCount: i32][viewLen0: i32 ...][records bytes][view0 bytes ...]`
      */
     fun turn(
         recordsBuf: ByteBuffer?,
         viewHandles: LongArray?,
         viewBuffers: Array<ByteBuffer?>?,
-    ): ByteBuffer? {
+    ): ByteBuffer {
         val reader: ByteReader = if (recordsBuf == null || recordsBuf.limit() == 0) {
             ByteArrayReader(EMPTY_BYTES)
         } else {
@@ -343,11 +342,19 @@ class JniSession internal constructor(private val session: OpenSession) {
         }
 
         val status = session.turn(reader, views)
-        if (status != 0) return null
+        if (status != 0) {
+            val buf = outBuf
+            buf.clear()
+            buf.putInt(status)
+            buf.putInt(0)
+            buf.putInt(0)
+            buf.flip()
+            return buf
+        }
 
         val rec = session.recordsScratch
         val bodies = session.bodiesScratch
-        val headerSize = 8 + bodies.size * 4
+        val headerSize = 12 + bodies.size * 4
         var totalSize = headerSize + rec.size
         for (body in bodies) totalSize += body.size
 
@@ -361,6 +368,7 @@ class JniSession internal constructor(private val session: OpenSession) {
 
         val buf = outBuf
         buf.clear()
+        buf.putInt(0)
         buf.putInt(rec.size)
         buf.putInt(bodies.size)
         for (body in bodies) buf.putInt(body.size)
