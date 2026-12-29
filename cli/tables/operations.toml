@@ -123,8 +123,8 @@ verbs = 58 # Export Swift inputs to a native host (LLP 1172.025 A4).
 # +135 names the platforms that `test --target` takes (LLP 1172.025 A4).
 # +250 covers `--target` on `open` and `verify` (LLP 1172.025 A4).
 # +236 covers the action that `press` runs by its spoken name (LLP 1114.008).
-# +712 covers Swift source selection and its SDK input (LLP 1172.025 A4).
-help_bytes = 52598
+# +706 covers Swift source selection and its SDK input (LLP 1172.025 A4).
+help_bytes = 52592
 
 [[flag]]
 name = "json"
@@ -2544,13 +2544,13 @@ output = '''
 verb = "swift"
 summary = "Select Swift inputs for an app-owned session."
 description = """
-In the app directory, use --json for files, defines and Rust flags.
-Decode base64 resources to bundle paths. Use --sdk on iOS.
+From the app root, use --json for sources, defines and Rust flags.
+Decode each base64 resource to its path in the bundle.
 With no app.ts or app.ibc, answer app-source calls."""
 handler = "crate::ops::release::swift"
 hosts = ["ios", "macos"]
 args = [
-  { name = "out", type = "string", required = true, help = "New directory for generated files." },
+  { name = "out", type = "string", required = true, help = "New output directory." },
   { name = "sdk", type = "string", required = false, help = "iOS SDK directory." },
 ]
 side_effects = ["writes-files"]
