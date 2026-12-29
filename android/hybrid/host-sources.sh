@@ -84,6 +84,7 @@ for f in "$host_dir"/*.kt; do
         PopoverAnchorStub.kt) [ "$has_popover_anchor" = 0 ] || f="$host_dir/dialogs/PopoverAnchor.kt" ;;
         DialogBackdropStub.kt) [ "$has_dialog_backdrop" = 0 ] || f="$host_dir/dialogs/DialogBackdrop.kt" ;;
         PopoverStub.kt) [ "$has_popovers" = 0 ] || f="$host_dir/dialogs/Popover.kt" ;;
+        LayerPlacesStub.kt) [ "$has_dialogs$has_point_reads" != 11 ] || f="$host_dir/dialogs/LayerPlaces.kt" ;;
         FullSizeSheetsStub.kt) [ "$has_full_size_sheets" = 0 ] || f="$host_dir/dialogs/FullSizeSheets.kt" ;;
         SheetStopsStub.kt) [ "$has_sheet_stops" = 0 ] || f="$host_dir/dialogs/SheetStops.kt" ;;
         RouteSheetsStub.kt) [ "$has_route_sheets" = 0 ] || f="$host_dir/dialogs/RouteSheets.kt" ;;

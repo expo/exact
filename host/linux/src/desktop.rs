@@ -315,7 +315,9 @@ impl WindowState {
         }
         if frame.observed && !self.ground.imp().follows.replace(true) {
             scroll::follow_page(&self.body, &self.input);
+            self.layers.follow(&self.card, &self.input);
         }
+        self.card.shown.set(frame.dialog.as_ref().map(|d| d.target));
         self.visit.set(frame.back);
         if let Some(back) = &self.back {
             back.set_visible(frame.back.is_some());

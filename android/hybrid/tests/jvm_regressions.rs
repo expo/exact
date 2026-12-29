@@ -363,6 +363,7 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
         root.join("android/hybrid/tests/jvm/gesture_stubs/exact/android/PointersNative.java"),
     );
     gestures.push(root.join("android/hybrid/tests/jvm/DialogBackdropTest.java"));
+    gestures.push(root.join("android/hybrid/tests/jvm/LayerPlacesTest.java"));
     let gesture_cp =
         std::env::join_paths([&full_classes, &android_jar, &shell_classes, &stdlib]).unwrap();
     run_checked(
@@ -883,6 +884,7 @@ object PlainStubParityTest {
         "KeyframesStubKt.class",
         "LaunchQueueStubKt.class",
         "LaunchingApplicationStubKt.class",
+        "LayerPlacesStubKt.class",
         "LineRoomStubKt.class",
         "ListRevealsStubKt.class",
         "LiveUpdateStubKt.class",
@@ -1023,6 +1025,7 @@ object PlainStubParityTest {
                 "KeyframesStubKt",
                 "HoverLookStubKt",
                 "\0\u{22}exact/android/DialogBackdropStubKt",
+                "LayerPlacesStubKt",
                 "ScrollDragsStubKt",
                 "SwipeRowsStubKt",
                 "SnapChangesStubKt",

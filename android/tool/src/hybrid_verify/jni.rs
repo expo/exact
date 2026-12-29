@@ -147,6 +147,9 @@ pub(crate) fn bridges(
     let scheme = exact_core_link::plan_uses_set_scheme(plan);
     let motion = exact_core_link::plan_uses_reduced_motion(plan);
     let pointers = (plan.resources.iter()).any(|r| exact_core_plan::reads_pointers(plan, &r));
+    let layers = exact_core_plan::reads_points(plan)
+        && (exact_core_link::plan_uses_dialogs(plan)
+            || exact_core_link::plan_uses_route_sheets(plan));
     let screen_turn = (plan.resources.iter()).any(|r| exact_core_plan::reads_orientation(plan, &r));
     // These bridges use the JNI short name. No identifier needs escaping.
     let classes: &[(&str, bool, &[&str])] = &[
@@ -256,6 +259,8 @@ pub(crate) fn bridges(
         ("ScreenTurnStubKt", false, &[]),
         ("PointersNative", pointers, &["set"]),
         ("PointersStubKt", false, &[]),
+        ("LayerNative", layers, &["show"]),
+        ("LayerPlacesStubKt", false, &[]),
         ("WallClockNative", wall_clock, &["create", "refresh"]),
         (
             "HapticNative",

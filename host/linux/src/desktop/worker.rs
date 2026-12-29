@@ -755,7 +755,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     watch_focus: shown.is_none()
                         && exact_core_plan::focus_looks(surface.engine.plan()),
                     watch_keys: shown.is_none().then(|| api::keydown(plan)),
-                    observed: observed || surface.engine.reads_points(),
+                    observed: observed || surface.engine.reads_places(),
                     #[cfg(feature = "commands")]
                     epoch,
                     #[cfg(feature = "commands")]
@@ -962,6 +962,10 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                 }
                 action @ (Action::Appearance(_) | Action::Screen(_) | Action::Page(_)) => {
                     seen.hear(&action);
+                    continue;
+                }
+                Action::Layers(layers) => {
+                    host.show_layers(layers);
                     continue;
                 }
                 Action::Presented(id) => {

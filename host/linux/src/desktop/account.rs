@@ -368,6 +368,12 @@ impl<B: LeasedBackend + 'static> Backend for Session<'_, B> {
         Ok(())
     }
 
+    fn show_layers(&mut self, layers: Vec<exact_core_engine::ShownLayer>) {
+        if let Some(engine) = self.door.engine().filter(|_| self.born.is_some()) {
+            engine.engine_mut().show_layers(layers);
+        }
+    }
+
     fn stale(&self) -> bool {
         self.view.dirty
     }

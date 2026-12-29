@@ -285,11 +285,14 @@ fn an_action_finds_what_shows_under_a_point() {
       button "Ask" press=ask testId="ask"
       text seen testId="seen"
       dialog id="ask" aria-label="Ask" width=200 height=100:
+        button "There" id="there" press=look("pile", 65, 305) testId="there"
         button "Behind" press=look("pile", 5, 5) testId="behind"
 "#,
     );
     let [feed, rail] = ["feed", "rail"].map(|name| scene.by_test_id(name).unwrap());
     assert!(scene.nodes[&rail].reports_scroll_x && !scene.nodes[&feed].reports_scroll_x);
+    let ask = scene.nodes[&scene.any_by_test_id("behind")[0]].parent;
+    let generation = scene.nodes[&ask].generation;
     let mut look = |session: &mut Session, name: &str| {
         // A dialog is not reachable from the page.
         let id = scene.any_by_test_id(name)[0];
@@ -313,6 +316,21 @@ fn an_action_finds_what_shows_under_a_point() {
     assert!(session.scroll(rail, 300., 3));
     assert_eq!(look(&mut session, "along"), "right: right rail");
     look(&mut session, "ask");
+    // The layout has the dialog at the top. Its window stands where the system puts it, and a row
+    // for a dialog that is gone changes nothing.
+    assert_eq!(look(&mut session, "behind"), "there: there ask");
+    let row = |generation: u32| {
+        let at = [60_f32, 300.].map(f32::to_le_bytes).concat();
+        [ask.to_le_bytes(), generation.to_le_bytes()]
+            .concat()
+            .into_iter()
+            .chain(at)
+            .collect::<Vec<_>>()
+    };
+    session.show_layers(&row(generation + 1));
+    assert_eq!(look(&mut session, "there"), "ask: ask");
+    session.show_layers(&row(generation));
+    assert_eq!(look(&mut session, "there"), "there: there ask");
     assert_eq!(look(&mut session, "behind"), "ask: ask");
 }
 

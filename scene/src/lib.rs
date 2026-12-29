@@ -85,7 +85,7 @@ pub mod points;
 #[cfg(not(exact_core_no_std))]
 pub mod stacking;
 #[cfg(not(exact_core_no_std))]
-pub use placement::Placement;
+pub use placement::{Mounted, Placement, Stand};
 #[cfg(exact_native)]
 mod positions;
 mod producer;

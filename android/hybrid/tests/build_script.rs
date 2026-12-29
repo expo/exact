@@ -1322,6 +1322,11 @@ echo "$f"
             "has_route_sheets",
             "dialogs/RouteSheets.kt",
         ),
+        (
+            "LayerPlacesStub.kt",
+            "has_point_reads",
+            "dialogs/LayerPlaces.kt",
+        ),
         ("NodeViewsStub.kt", "has_keyboard", "order/NodeViews.kt"),
         ("NodeViewsStub.kt", "has_frames", "order/NodeViews.kt"),
     ] {
@@ -1330,6 +1335,7 @@ echo "$f"
                 .args(["-c", &select])
                 .env("base", base)
                 .envs(["has_keyboard", "has_frames"].map(|f| (f, "0")))
+                .env("has_dialogs", "1")
                 .env(flag, value)
                 .output()
                 .unwrap();

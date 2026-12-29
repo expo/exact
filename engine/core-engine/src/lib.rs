@@ -144,6 +144,11 @@ mod origin_hooks;
     any(exact_point_reads, not(exact_core_product))
 ))]
 mod point_reads;
+#[cfg(all(
+    not(exact_core_no_std),
+    any(exact_point_reads, not(exact_core_product))
+))]
+pub use state::ShownLayer;
 mod publication;
 mod publish;
 #[cfg(all(
@@ -189,6 +194,7 @@ pub use reorder::{ListAnchor, ListDestination, ReorderPart};
     exact_orientationlock,
     exact_wakelock,
     exact_window_requests,
+    exact_point_reads,
     feature = "development"
 ))]
 mod screen;

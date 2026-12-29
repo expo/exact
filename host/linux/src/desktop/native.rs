@@ -26,6 +26,8 @@ fn turn(widget: &Widget, direction: gtk4::TextDirection) {
 pub(super) struct DialogSlot {
     root: gtk4::Overlay,
     widgets: std::cell::OnceCell<DialogWidgets>,
+    /// The dialog of the last frame.
+    pub shown: Cell<Option<Target>>,
 }
 
 pub(super) struct DialogWidgets {
@@ -39,6 +41,7 @@ impl DialogSlot {
         Self {
             root: root.clone(),
             widgets: Default::default(),
+            shown: Default::default(),
         }
     }
 
