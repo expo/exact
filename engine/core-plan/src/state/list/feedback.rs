@@ -1167,7 +1167,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             {
                 next.opening_reserve = None;
             }
-            let anchor = index.capture_anchor(
+            let mut anchor = index.capture_anchor(
                 offset - previous_leading,
                 old.port.map_or(height, |s| s.0),
                 old.follow_anchor(),
@@ -1183,12 +1183,14 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             }
             index.set_padding(leading, trailing);
             index.set_spacing(gap, next.options.estimate)?;
-            // At the start the initial rows already fit the port. Measure them before
-            // they leave the window. A first jump needs its own rows, and a width
-            // change leaves the mounted rows at the old width.
-            let new_width = old.port.map_or(offset != 0., |s| s.1 != width);
+            // After a width change mounted rows still have the old width. After a font
+            // or content height change, and before the first report, they already have
+            // their frames, so measure them before they leave the window.
+            let new_width = old.port.is_some_and(|s| s.1 != width);
             let new_body = old.port.is_some_and(|s| s.2 != body);
-            let reading = next.read_section(&index, offset - previous_leading);
+            let reading = old
+                .port
+                .and_then(|_| next.read_section(&index, offset - previous_leading));
             let new_height = old.options.percentage_height
                 && (padding_changed || old.port.is_some_and(|s| s.0 != height));
             if new_width || new_body || new_height {
@@ -1218,6 +1220,11 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                         zeroes.remove(key);
                     }
                 }
+            }
+            if old.port.is_none() {
+                // The first page is laid out at its own heights, so the offset counts them.
+                let at = offset - previous_leading;
+                anchor = index.capture_anchor(at, height, old.follow_anchor())?;
             }
             let inside = reading.map_or(0., |at| old.moved_inside(at, height, next.section(at.0)));
             next.placement.move_section(inside);
