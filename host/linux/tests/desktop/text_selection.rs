@@ -291,19 +291,27 @@ fn seeded_the_window_reports_no_place_for_a_selection_without_words() {
 #[ignore = "requires a GTK display"]
 fn seeded_a_markdown_paragraph_keeps_its_lines_and_its_links_take_the_focus() {
     const GUIDE: &str = r##"component Reader:
-  state body = "# Heading\n\nA **bold** word and [a link](https://example.test/?a&b).\n\n- One\n- Two"
+  state count = 0
+  state body = "# Heading\n\nA **bold** word and [a *formatted* link](https://example.test/?a&b).\n\n- One\n- Two"
+  action more:
+    count = count + 1
   action plain:
     body = "No *link* < here"
   action linked:
     body = "[Another](https://example.test/2) one"
   view:
-    column width=300 height=300:
+    column width=300 height=400:
       text body markup="markdown" user-select="text"
+      button press=more width=200 height=60:
+        column:
+          text "Read [more](https://example.test/3)" markup="markdown" color="#a01020"
+          text `count ${count}`
+      button "More" press=more
       button "Plain" press=plain
       button "Linked" press=linked
       text "nothing yet"
 "##;
-    const SHOWN: &str = "Heading\n\nA bold word and a link.\n\n• One\n• Two";
+    const SHOWN: &str = "Heading\n\nA bold word and a formatted link.\n\n• One\n• Two";
     let use_reader = async {
         let reader = Reader::opened().await;
         let guide = reader.label(SHOWN);
@@ -316,10 +324,32 @@ fn seeded_a_markdown_paragraph_keeps_its_lines_and_its_links_take_the_focus() {
             assert!(guide.child_focus(gtk4::DirectionType::TabForward));
             guide.current_uri().map(String::from)
         };
-        // The text takes the focus first, and then its link.
+        // The text takes the focus first, and then its link, whatever styles the link has.
         assert_eq!(focus(), None);
         assert_eq!(focus().as_deref(), Some("https://example.test/?a&b"));
         assert!(!guide.child_focus(gtk4::DirectionType::TabForward));
+
+        // A frame that leaves the text as it was leaves its focus and its selection.
+        reader.press("More");
+        reader.shows("count 1").await;
+        assert_eq!(
+            guide.current_uri().as_deref(),
+            Some("https://example.test/?a&b")
+        );
+        guide.select_region(2, 9);
+        reader.press("More");
+        reader.shows("count 2").await;
+        assert_eq!(guide.selection_bounds(), Some((2, 9)));
+
+        // A button takes the focus and the press, so its words have no link and keep their colour.
+        let caption = reader.label("Read more");
+        assert!(!caption.can_focus() && !caption.uses_markup());
+        let colours = |label: &Label| {
+            let attrs = label.attributes().unwrap().attributes();
+            let inks = |a: &&gtk4::pango::Attribute| a.type_() == gtk4::pango::AttrType::Foreground;
+            attrs.iter().filter(inks).count()
+        };
+        assert_eq!(colours(&caption), 2);
 
         reader.press("Plain");
         reader.shows("No link < here").await;

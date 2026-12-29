@@ -118,7 +118,8 @@ pub(super) fn runs(
         }
         let room = if id == node { [0.; 2] } else { [before, after] };
         let end = seen(title, spaces);
-        let markdown = companion.markdown.get(&id);
+        // Layout measures a text inside another in one style.
+        let markdown = companion.markdown.get(&id).filter(|_| id == node);
         if markdown.is_some() {
             // Its parts append their own words below.
         } else if room == [0.; 2] && end == title.len() {
@@ -166,8 +167,12 @@ pub(super) fn runs(
             push(run);
             continue;
         };
-        // The reader separates its blocks with line breaks, so they stay by default.
-        let space = if m.white_space == 0 { 3 } else { m.white_space };
+        // The reader separates its blocks with line breaks, so they stay in every mode.
+        let space = match m.white_space {
+            0 => 3,
+            1 => 4,
+            space => space,
+        };
         for part in markdown.runs(run.face) {
             let start = title.len();
             exact_core_plan::presentation::append_caption(title, &part.text, space);
@@ -177,9 +182,12 @@ pub(super) fn runs(
             run.italic |= part.italic;
             run.decoration |= u8::from(part.strike) << 1;
             if let Some(address) = part.link {
-                // The theme has a colour for a link.
-                run.ink = None;
-                links.push((start..title.len(), address));
+                let whole = links.last_mut();
+                match whole.filter(|(range, to)| range.end == start && *to == address) {
+                    // The styled words of one link follow each other.
+                    Some((range, _)) => range.end = title.len(),
+                    None => links.push((start..title.len(), address)),
+                }
             }
             push(run);
         }
@@ -221,7 +229,12 @@ pub(super) fn attrs(c: &Control) -> pango::AttrList {
     let mut start = 0;
     let inks = c.inner.as_ref().map_or(&[][..], |i| &i.parts.line_inks);
     let mut inks = inks.iter().peekable();
-    for (i, run) in c.runs.iter().enumerate() {
+    for (i, &run) in c.runs.iter().enumerate() {
+        let mut run = run;
+        // The theme has a colour for a link.
+        if links(c).iter().any(|(r, _)| r.contains(&(start as usize))) {
+            run.ink = None;
+        }
         run.apply(&attrs, start);
         if let Some((_, inks)) = inks.next_if(|(run, _)| *run == i) {
             run.colour_lines(&attrs, start, inks);

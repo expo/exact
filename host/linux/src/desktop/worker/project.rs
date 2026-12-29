@@ -714,8 +714,14 @@ pub(super) fn project<const MOTION: bool>(
                 rect.h += amount;
             }
         }
-        // The text of a button cannot be selected, so a press on it reaches the button.
-        meta.pointer_ignored |= in_button && kind == Kind::Text;
+        // The text of a button cannot be selected and has no links, so a press on it reaches the
+        // button.
+        if in_button && kind == Kind::Text {
+            meta.pointer_ignored = true;
+            if let Some(inner) = &mut inner {
+                inner.parts.links.clear();
+            }
+        }
         if let Some(origin) = offset {
             rect.x -= origin.x;
             rect.y -= origin.y;

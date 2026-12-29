@@ -627,13 +627,20 @@ fn a_padded_run_collapses_the_spaces_around_it_and_fits_its_box() {
     }
 }
 
-#[test]
-fn a_markdown_text_keeps_its_lines_styles_and_links_in_the_box_that_it_measured() {
-    let source = r##"component App:
-  view:
-    column align-items="start" width=300:
-      text "# Heading\n\nA **bold** and *sloped* and ~~gone~~ [a & b](https://example.test/?a&b) [path](/here).\n\n- One\n- `Two`" markup="markdown" user-select="text" font-size=16 testId="line"
-"##;
+/// What a window draws for the text named `line`, and its size with and without the styles.
+struct Shown {
+    title: String,
+    runs: Vec<Run>,
+    links: Vec<(std::ops::Range<usize>, String)>,
+    drawn: (i32, i32),
+    plain: (i32, i32),
+    measured: (f32, f32),
+}
+
+fn shown(text: &str, wraps: bool) -> Shown {
+    let source = format!(
+        "component App:\n  view:\n    column align-items=\"start\" width=300:\n      {text}\n"
+    );
     let font = Font {
         row: 24.,
         edges: 0.,
@@ -644,7 +651,7 @@ fn a_markdown_text_keeps_its_lines_styles_and_links_in_the_box_that_it_measured(
     .measurer();
     let context = font.context.clone();
     let mut host: crate::Host = crate::Host::boot_measured(
-        contract::compile(source).unwrap(),
+        contract::compile(&source).unwrap(),
         "/",
         (),
         (),
@@ -656,58 +663,108 @@ fn a_markdown_text_keeps_its_lines_styles_and_links_in_the_box_that_it_measured(
     host.frame().unwrap();
     let (view, node) = (host.view(), host.find("line").unwrap());
     let (mut title, mut parts) = (String::new(), inline::Parts::default());
-    let palette = Default::default();
-    let styles = super::runs(
+    let runs = super::runs(
         view.snapshot,
         view.companion,
-        palette,
+        Default::default(),
         node,
         &mut title,
         1,
         &mut parts,
         false,
     );
-    assert_eq!(
+    let attrs = pango::AttrList::new();
+    for space in &parts.spaces {
+        space.space.apply(&attrs, &title);
+    }
+    let mut at = 0;
+    for run in &runs {
+        run.apply(&attrs, at);
+        at = run.end;
+    }
+    let size = |attrs: Option<&pango::AttrList>| {
+        let layout = pango::Layout::new(&context);
+        layout.set_text(&title);
+        layout.set_attributes(attrs);
+        if wraps {
+            layout.set_wrap(pango::WrapMode::WordChar);
+            layout.set_width(units(300.));
+        }
+        layout.pixel_size()
+    };
+    let (drawn, plain) = (size(Some(&attrs)), size(None));
+    let item = view.snapshot.item(node).unwrap().node;
+    Shown {
+        links: parts.links,
+        runs,
+        drawn,
+        plain,
+        measured: (item.width, item.height),
         title,
+    }
+}
+
+#[test]
+fn a_markdown_text_keeps_its_lines_styles_and_links_in_the_box_that_it_measured() {
+    let text = shown(
+        r##"text "# Heading\n\nA **bold** and *sloped* and ~~gone~~ [a & b](https://example.test/?a&b) [path](/here).\n\n- One\n- `Two`" markup="markdown" user-select="text" font-size=16 testId="line""##,
+        true,
+    );
+    assert_eq!(
+        text.title,
         "Heading\n\nA bold and sloped and gone a & b path.\n\n• One\n• Two"
     );
-    let style = |word: &str| {
-        let at = title.find(word).unwrap() as u32;
-        let run = styles.iter().find(|run| run.end > at).unwrap();
-        (run.face.size, run.face.weight, run.decoration)
+    let run = |word: &str| {
+        let at = text.title.find(word).unwrap() as u32;
+        *text.runs.iter().find(|run| run.end > at).unwrap()
     };
-    let (size, weight, _) = style("A ");
+    let style = |word: &str| {
+        let run = run(word);
+        (run.face.size, run.face.weight, run.decoration, run.italic)
+    };
+    let (size, weight, ..) = style("A ");
     assert_eq!(size, 16.);
-    assert_eq!(style("Heading"), (16. * 1.6, 700, 0));
-    assert_eq!(style("bold"), (16., 700, 0));
-    assert_eq!(style("gone"), (16., weight, 2));
-    let [(range, address)] = parts.links.as_slice() else {
+    assert_eq!(style("Heading"), (16. * 1.6, 700, 0, false));
+    assert_eq!(style("bold"), (16., 700, 0, false));
+    assert_eq!(style("sloped"), (16., weight, 0, true));
+    assert_eq!(style("gone"), (16., weight, 2, false));
+    assert_eq!((run("Two").face.family, run("One").face.family), (6, 0));
+    let [(range, address)] = text.links.as_slice() else {
         panic!("only a web address is a link")
     };
     assert_eq!(
-        (&title[range.clone()], address.as_str()),
+        (&text.title[range.clone()], address.as_str()),
         ("a & b", "https://example.test/?a&b")
     );
     assert_eq!(
         linked("<x> a & b", &[(4..9, address.clone())]),
         "&lt;x&gt; <a href=\"https://example.test/?a&amp;b\">a &amp; b</a>"
     );
+    assert_eq!(text.drawn.1 as f32, text.measured.1);
+    assert_ne!(text.plain.1 as f32, text.measured.1);
+}
 
-    let attrs = pango::AttrList::new();
-    let mut at = 0;
-    for run in &styles {
-        run.apply(&attrs, at);
-        at = run.end;
-    }
-    let shown = |attrs: Option<&pango::AttrList>| {
-        let layout = pango::Layout::new(&context);
-        layout.set_text(&title);
-        layout.set_attributes(attrs);
-        layout.set_wrap(pango::WrapMode::WordChar);
-        layout.set_width(units(300.));
-        layout.pixel_size().1
-    };
-    let measured = view.snapshot.item(node).unwrap().node.height;
-    assert_eq!(shown(Some(&attrs)) as f32, measured);
-    assert_ne!(shown(None) as f32, measured);
+#[test]
+fn a_markdown_text_that_does_not_wrap_keeps_the_lines_that_it_measured() {
+    let text = shown(
+        r#"text "A **bold** line\n\ntwo" markup="markdown" white-space="nowrap" font-size=16 testId="line""#,
+        false,
+    );
+    assert_eq!(text.title, "A bold line\n\ntwo");
+    let (width, height) = text.drawn;
+    assert_eq!((width as f32, height as f32), text.measured);
+}
+
+#[test]
+fn a_markdown_run_inside_a_text_stays_plain_and_keeps_its_padding() {
+    let text = shown(
+        r##"text testId="line":
+        text "Before "
+        text "# A [link](https://example.test)" markup="markdown" padding="0 20px"
+        text " after""##,
+        true,
+    );
+    assert_eq!(text.title, "Before \u{2060}A link\u{2060} after");
+    assert_eq!((text.runs.len(), text.links.len()), (3, 0));
+    assert!(text.drawn.0 as f32 <= text.measured.0);
 }
