@@ -168,10 +168,7 @@ fn open_when<'a>(
     let cond = subst_expr(written, subst);
     // Later tags stay those of the full expansion, which names their call sites.
     let tag = ctx.tag();
-    // Large apps with hundreds of component declarations hit quadratic expansion blowup
-    // if every constant-false variant arm is expanded before pruning; prune decided arms
-    // directly during expansion once the file exceeds 64 component declarations.
-    let prunes = ctx.mode.prunes() || ctx.file.components.len() > 64;
+    let prunes = ctx.mode.prunes();
     let selected = settled(&cond);
     if let Some(selected) = selected.filter(|_| ctx.folds([then, otherwise])) {
         if !ctx.mode.owning() {
