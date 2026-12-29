@@ -25,7 +25,14 @@ pub(crate) fn enabled(plan: &Plan) -> bool {
 
 /// Whether only a mounted page tells what it covers, since it can ask for a presentation or a width.
 fn late(plan: &Plan) -> bool {
-    split::has_route_modal(plan) || !plan.route_splits.is_empty() && split::any_asks(plan)
+    split::has_route_modal(plan)
+        || beside(plan)
+        || !plan.route_splits.is_empty() && split::any_asks(plan)
+}
+
+/// Whether a page can stay beside the page on top without a declared split.
+fn beside(plan: &Plan) -> bool {
+    plan.facts.split_navigation && plan.route_splits.is_empty()
 }
 
 /// Counts the visits as a view is made, for a document without requests.
@@ -41,14 +48,14 @@ pub(crate) fn opened(plan: &Plan) -> &'static str {
 /// Adds the count to the page's functions.
 ///
 /// `coveredVisits` counts as `exact_route::covered_visits` does. `coverVisits` writes the slot before
-/// a turn reads a gate. If only a mounted page tells how it is presented, a visit that opens counts as
-/// covered until its commit. `coverCheck` starts a turn after a change that is no navigation, and does
+/// a turn reads a gate. If only the commit tells whether a visit shows, one that opens counts as covered
+/// until then. `coverCheck` starts a turn after a change that is no navigation, and does
 /// not repeat one that failed for the same visits.
 pub(crate) fn wire(plan: &Plan, js: &mut String) -> Result<(), String> {
     let Some(variable) = variable(plan) else {
         return Ok(());
     };
-    let split = !plan.route_splits.is_empty();
+    let split = plan.facts.split_navigation && !plan.route_splits.is_empty();
     let compact = exact_plan::RoutePresentation::ModalOnCompact;
     let mut source = include_str!("route-covered.js").to_owned();
     for (choice, selected) in [
@@ -58,7 +65,10 @@ pub(crate) fn wire(plan: &Plan, js: &mut String) -> Result<(), String> {
         ("split", split),
         ("asks", split::has_route_modal(plan)),
         ("declared", split::has_presentation(plan)),
-        ("late", late(plan)),
+        ("beside", beside(plan)),
+        // A split's first commit tells the width of its host, and any commit which pane a hinge hides.
+        ("asking", late(plan)),
+        ("late", late(plan) || split),
         (
             "compact",
             plan.routes.iter().any(|r| r.presentation == compact),

@@ -357,11 +357,13 @@ pub(crate) fn has_route_modal(plan: &Plan) -> bool {
     plan.router.is_some() && (0..plan.nodes.len()).any(|site| owns_modal_presentation(plan, site))
 }
 
-/// Whether a page that asks for its presentation names its visit. A repeated sound goes on or ends by
-/// it (`sounds.js`), and so does what `visitVisible()` says of the pages below (`route-covered.js`).
+/// Whether a page that asks for its presentation or its own column names its visit. A repeated sound
+/// goes on or ends by it (`sounds.js`), and so does what `visitVisible()` says of the pages below
+/// (`route-covered.js`).
 pub(crate) fn names_visit(plan: &Plan, site: usize) -> bool {
-    owns_modal_presentation(plan, site)
-        && (crate::commands::selected(plan).sound_loops || super::covered::enabled(plan))
+    let covered = super::covered::enabled(plan);
+    owns_modal_presentation(plan, site) && (crate::commands::selected(plan).sound_loops || covered)
+        || covered && (width(plan, site).is_some() || bound_width(plan, site))
 }
 
 /// Whether a declared route opens as anything other than a pushed page.

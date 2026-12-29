@@ -90,7 +90,7 @@ afterAll(async () => {
   if (dir) rmSync(dir, {recursive: true, force: true});
 });
 
-async function open(name, source, path, {width = 900, flags = [], items, timers = true} = {}) {
+async function open(name, source, path, {width = 900, flags = [], items, timers = true, fold = false} = {}) {
   const at = join(dir, name), site = join(at, 'site');
   mkdirSync(at);
   writeFileSync(join(at, 'app.contract'), source);
@@ -103,6 +103,13 @@ async function open(name, source, path, {width = 900, flags = [], items, timers 
   const errors = [];
   page.on('pageerror', error => errors.push(String(error)));
   await page.setViewportSize({width, height: 600});
+  if (fold) {
+    const session = await page.context().newCDPSession(page);
+    await session.send('Emulation.setDeviceMetricsOverride', {
+      width, height: 600, deviceScaleFactor: 1, mobile: true,
+      displayFeature: {orientation: 'vertical', offset: width / 2 - 10, maskLength: 20},
+    });
+  }
   await page.addInitScript(clock);
   await page.route('https://notes.example/**', route => {
     items?.push(route.request().url());
@@ -162,6 +169,74 @@ for (const flags of [[], ['--dev']]) {
     await at.close();
   }, 60000);
 
+  test(`a hinge hides the first of two lists beside an empty pane, ${form}`, async () => {
+    const at = await open(`fold-${form}`, edit(
+      ['"/" Reader:\n    note "/note" Note\n', '"/" split Reader empty=Note:\n    note "/note" split Note empty=Note:\n      deep "/note/deep" Note\n'],
+    ), '/', {flags, fold: true});
+    expect(await at.page.evaluate(() => matchMedia('(horizontal-viewport-segments:2)').matches)).toBe(true);
+    expect(await at.after(1500)).toBe('1 1 1');
+    await at.press('note');
+    await at.settled();
+    expect(await at.page.locator('[data-route-split-fold-hide] [data-testid=screen]').count()).toBe(1);
+    expect(await at.after(3000)).toBe('1 1 4');
+    await at.press('back');
+    await at.settled();
+    expect(await at.after(1000)).toBe('2 2 5');
+    await at.close();
+  }, 60000);
+
+  test(`a page that hides its own column pauses, ${form}`, async () => {
+    const at = await open(`asked-column-${form}`, edit(
+      ['"/" Reader:', '"/" split Reader empty=Note:'],
+      ['component App:\n', 'component App:\n  state shut = false\n  provide:\n    shut = shut\n  action fold:\n    shut = !shut\n'],
+      ['testId="back"\n', 'testId="back"\n        button "Fold" press=fold testId="fold"\n'],
+      ['component Reader:\n', 'component Reader:\n  inject:\n    shut: bool\n'],
+      ['inset=0:\n      text `${seconds}`', 'inset=0 navigationSplit=(shut ? "collapsed" : "320"):\n      text `${seconds}`'],
+    ), '/', {flags});
+    await at.press('note');
+    await at.settled();
+    expect(await at.after(1500)).toBe('1 1 1');
+    await at.press('fold');
+    await at.settled();
+    expect(await at.after(3000)).toBe('1 1 4');
+    await at.press('fold');
+    await at.settled();
+    expect(await at.after(1000)).toBe('2 2 5');
+    await at.close();
+  }, 60000);
+
+  for (const [name, width] of [['fixed', '320'], ['computed', '(seconds < 100 ? "320" : "0")']])
+    test(`a list with a ${name} width goes on beside its detail, ${form}`, async () => {
+      const at = await open(`list-${name}-${form}`, edit(
+        ['inset=0:\n      text `${seconds}`', `inset=0 navigationSplit=${width}:\n      text \`\${seconds}\``],
+      ), '/', {flags, width: 1000});
+      expect(await at.after(1500)).toBe('1 1 1');
+      await at.press('note');
+      await at.settled();
+      expect(await at.after(1500)).toBe('3 3 3');
+      if (name === 'fixed') {
+        await at.page.setViewportSize({width: 500, height: 600});
+        await at.settled();
+        expect(await at.after(3000)).toBe('3 3 6');
+        await at.page.setViewportSize({width: 1000, height: 600});
+        await at.settled();
+        expect(await at.after(1000)).toBe('4 4 7');
+      }
+      await at.close();
+    }, 60000);
+
+  test(`a page that is a sheet only in a narrow window follows its width, ${form}`, async () => {
+    const at = await open(`compact-resize-${form}`, edit(['"/note" Note', '"/note" modal-on-compact Note']), '/', {flags});
+    await at.press('note');
+    expect(await at.after(1000)).toBe('0 0 1');
+    for (const [width, reading] of [[500, '1 1 2'], [900, '1 1 3']]) {
+      await at.page.setViewportSize({width, height: 600});
+      await at.settled();
+      expect(await at.after(1000)).toBe(reading);
+    }
+    await at.close();
+  }, 60000);
+
   test(`an unselected tab pauses, ${form}`, async () => {
     const source = edit(
       ['  reader "/" Reader:', '  tab reader "/" Reader:'],
@@ -186,15 +261,20 @@ for (const flags of [[], ['--dev']]) {
   }, 60000);
 
   // A sheet leaves the page below it on screen, and a full-screen page covers it.
-  for (const [name, change, shown, width] of [
+  for (const [name, change, shown, width, ...more] of [
     ['sheet', ['"/note" Note', '"/note" modal Note'], true],
     ['fullscreen', ['"/note" Note', '"/note" fullscreen Note'], false],
     ['compact-sheet', ['"/note" Note', '"/note" modal-on-compact Note'], true, 500],
     ['wide-push', ['"/note" Note', '"/note" modal-on-compact Note'], false, 900],
     ['asked-sheet', ['inset=0:\n      text "Note"', 'inset=0 navigationPresentation="sheet":\n      text "Note"'], true],
     ['asked-fullscreen', ['inset=0:\n      text "Note"', 'inset=0 navigationPresentation="fullscreen":\n      text "Note"'], false],
+    ['asked-push', ['"/note" Note', '"/note" modal Note'], false, 900,
+      ['inset=0:\n      text "Note"', 'inset=0 navigationPresentation="push":\n      text "Note"']],
+    ['asked-push-in-split', ['"/" Reader:\n    note "/note" Note', '"/" split Reader empty=Blank:\n    note "/note" modal Note\n    other "/other" Blank'], false, 900,
+      ['component Note:\n', 'component Blank:\n  view:\n    column:\n      text "Blank"\n\ncomponent Note:\n'],
+      ['inset=0:\n      text "Note"', 'inset=0 navigationPresentation="push":\n      text "Note"']],
   ]) test(`a page below ${name} ${shown ? 'goes on' : 'pauses'}, ${form}`, async () => {
-    const at = await open(`${name}-${form}`, edit(change), '/', {flags, width});
+    const at = await open(`${name}-${form}`, edit(change, ...more), '/', {flags, width});
     expect(await at.after(1500)).toBe('1 1 1');
     await at.press('note');
     await at.settled();
@@ -263,13 +343,18 @@ for (const flags of [[], ['--dev']]) {
     await at.close();
   }, 60000);
 
-  test(`a page that is covered as the app opens waits, ${form}`, async () => {
+  for (const [name, ...split] of [
+    ['a stack'],
+    // The window has room for both panes, and the box that holds them does not.
+    ['a narrow split', ['"/" Reader:', '"/" split Reader empty=Note:'], ['width="100%"', 'width=400']],
+  ]) test(`a page that ${name} covers as the app opens waits, ${form}`, async () => {
     const items = [];
     const source = 'source loadItem(id: string) -> string:\n  url "https://notes.example/items/{id}"\n\n' + edit(
       ['component Reader:\n', 'component Reader:\n  resource item = loadItem("a") when visitVisible() as shape string else empty()\n'],
       ['testId="screen"\n', 'testId="screen"\n      text item testId="item"\n'],
+      ...split,
     );
-    const at = await open(`opened-${form}`, source, '/note', {flags, items});
+    const at = await open(`opened-${split.length}-${form}`, source, '/note', {flags, items});
     expect(await at.after(2000)).toBe('0 0 2');
     expect(items).toEqual([]);
     await at.press('back');
