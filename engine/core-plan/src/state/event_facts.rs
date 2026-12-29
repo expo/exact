@@ -78,7 +78,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     #[cfg(not(exact_core_product))]
     pub fn pointer_facts(
         &self,
-        inner: SlotId,
+        inner: impl Fn() -> Option<SlotId>,
         moved: [f64; 2],
         [x, y]: [f64; 2],
         flags: u8,
@@ -89,7 +89,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             "samples" => Value::list(vec![Value::record(
                 [x, y, self.now()].map(Value::Number).into(),
             )]),
-            _ => self.pointer_field(field, || Some(inner), moved, flags),
+            _ => self.pointer_field(field, &inner, moved, flags),
         })
     }
 

@@ -42,13 +42,76 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             contact.pressure.into(),
             contact.at.modifiers,
             session.pointer_facts(
-                id,
+                || self.contact_target(node, id, contact),
                 contact.moved.map(f64::from),
                 offset,
                 contact.at.modifiers,
             ),
         );
         Some((id, kind, record))
+    }
+
+    /// The innermost element under a contact, also where the pointer left `node`. `None` is a
+    /// point outside the page.
+    fn contact_target(&self, node: u32, id: SlotId, contact: &Contact) -> Option<SlotId> {
+        let Some(aim) = contact.aim else {
+            return Some(id);
+        };
+        let session = self.session.as_ref()?;
+        let (from, at) = self.contact_place(node, aim.map(f64::from), contact)?;
+        Self::event_target(&self.view, session, from, at)
+    }
+
+    /// The element to search for the target of a contact, and the point in its border box.
+    /// Without a point, the element is the target.
+    fn contact_place(
+        &self,
+        node: u32,
+        aim: [f64; 2],
+        contact: &Contact,
+    ) -> Option<(u32, Option<[f64; 2]>)> {
+        let session = self.session.as_ref()?;
+        let (scene, reader) = (self.view.scene.snapshot(), session.reader());
+        let slot = |node| self.view.numbers.resolve(&reader, node);
+        let covers = |node: u32, [x, y]: [f64; 2]| {
+            scene.item(node).is_some_and(|item| {
+                let [width, height] = [item.node.width, item.node.height].map(f64::from);
+                (0.0..width).contains(&x) && (0.0..height).contains(&y)
+            })
+        };
+        let around = || std::iter::successors(scene.parent(node), |&n| scene.parent(n));
+        let modal = |n: &u32| {
+            let row = slot(*n).and_then(|s| reader.get(s));
+            row.is_some_and(|row| controls::is_dialog(&row.properties))
+        };
+        // The host places a dialog. Outside it is its backdrop.
+        if let Some(dialog) = around().find(modal) {
+            return Some(if covers(node, aim) {
+                (node, Some(aim))
+            } else {
+                (dialog, None)
+            });
+        }
+        // The pointer in the border box of an element around this one.
+        let within = |node: u32| {
+            let travel =
+                |port| slot(port).map_or([0.; 2], |s| Self::travel(session, &self.view.numbers, s));
+            let [x, y] = scene.press_offset(node, contact.at.client.map(f64::from), travel)?;
+            let [left, top] = scene.padding_edge(node);
+            Some([x + left, y + top])
+        };
+        let scrolls = |n: &u32| {
+            let item = scene.item(*n);
+            item.is_some_and(|i| i.node.flags & exact_scene::flag::SCROLLS != 0)
+        };
+        // A scroller can hide the part of the element under the pointer.
+        let shown = |n| within(n).is_none_or(|at| covers(n, at));
+        if covers(node, aim) && around().filter(scrolls).all(shown) {
+            return Some((node, Some(aim)));
+        }
+        let page = around().last().unwrap_or(node);
+        let at = within(page).filter(|at| covers(page, *at))?;
+        Some((page, Some(at)))
     }
 
     /// Tell an element of the shown scene about the pointer.

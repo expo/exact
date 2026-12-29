@@ -92,6 +92,20 @@ struct Hold {
     still: Option<Still>,
 }
 
+impl Hold {
+    /// Take the pointer's new place. A drag that the element took targets the element, a finger
+    /// keeps the target of its press, and a mouse targets what it is over
+    /// (https://www.w3.org/TR/pointerevents3/#pointer-capture).
+    fn place(&mut self, contact: Contact, moves: bool) {
+        let aim = match contact.pointer {
+            _ if moves && self.dragged => None,
+            PointerType::Touch => self.contact.aim,
+            _ => contact.aim,
+        };
+        self.contact = Contact { aim, ..contact };
+    }
+}
+
 struct Listener {
     target: Target,
     hears: PointerHandlers,
@@ -147,7 +161,8 @@ impl Listener {
         };
         let mut held = self.held.borrow_mut();
         let Some(hold) = held.as_mut() else { return };
-        hold.contact = contact;
+        hold.place(contact, self.hears.moves);
+        let contact = hold.contact;
         hold.dragged |= dx.hypot(dy) > DRAG;
         let finger = contact.pointer == PointerType::Touch && hold.still.is_none();
         if finger && scrolls_inside(&hold.hit, &widget, [dx, dy]) {
@@ -172,7 +187,9 @@ impl Listener {
     fn release(&self, gesture: &GestureDrag, event: &gdk::Event) {
         let place = gesture.widget().and_then(|w| forms::contact(&w, event));
         let taken = self.held.borrow_mut().as_mut().and_then(|hold| {
-            hold.contact = place.unwrap_or(hold.contact);
+            if let Some(contact) = place {
+                hold.place(contact, self.hears.moves);
+            }
             let claims = self.hears.moves && hold.dragged && !hold.claimed;
             claims.then(|| hold.hit.clone())
         });
