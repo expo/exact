@@ -334,6 +334,50 @@ fn an_action_finds_what_shows_under_a_point() {
     assert_eq!(look(&mut session, "behind"), "ask: ask");
 }
 
+/// A sheet shows its dialog from its corner, turned and scaled but without its `translate`.
+#[cfg(all(
+    exact_android_canvas,
+    exact_list_reveals,
+    exact_point_reads,
+    exact_transforms
+))]
+#[test]
+fn a_frame_and_a_point_agree_in_a_dialog_with_a_transform() {
+    let (mut session, mut scene) = mount(
+        r#"component App:
+  state seen = ""
+  action look(x: number, y: number):
+    let at = frame("there")
+    seen = `${at.x},${at.y} ${at.width}x${at.height} ${elementsFromPoint(x, y).join(" ")}`
+  view:
+    column width="100%" height="100%":
+      text seen testId="seen"
+      dialog id="ask" aria-label="Ask" width=200 height=100 translate="40px 20%" scale=0.5:
+        button "There" id="there" press=look(111, 326) width=100 height=40 testId="in"
+        button "Beside" press=look(105, 326) testId="beside"
+      button "Ask" commandfor="ask" command="show-modal" testId="open"
+"#,
+    );
+    let press = |session: &mut Session, scene: &mut wire::Mirror, name: &str| {
+        let id = scene.any_by_test_id(name)[0];
+        assert!(session.press(scene.revision, id, scene.nodes[&id].generation, 1));
+        while let Some(delta) = session.take_and_acknowledge_delta() {
+            scene.apply(&delta);
+        }
+        let seen = scene.any_by_test_id("seen")[0];
+        scene.nodes[&seen].text.clone()
+    };
+    press(&mut session, &mut scene, "open");
+    let ask = scene.nodes[&scene.any_by_test_id("in")[0]].parent;
+    let generation = scene.nodes[&ask].generation;
+    let at = [60_f32, 300.].map(f32::to_le_bytes).concat();
+    session.show_layers(&[&ask.to_le_bytes()[..], &generation.to_le_bytes(), &at].concat());
+    let seen = press(&mut session, &mut scene, "in");
+    assert_eq!(seen, "110,325 50x20 there ask");
+    let seen = press(&mut session, &mut scene, "beside");
+    assert_eq!(seen, "110,325 50x20 ask");
+}
+
 /// The sheet of a route is a modal layer too: its window hides the page behind it from the pointer.
 #[cfg(all(exact_android_canvas, exact_list_reveals, exact_point_reads))]
 #[test]

@@ -185,7 +185,7 @@ pub(super) fn read<const DATA: bool, const SELECT: u32>(
 }
 
 /// The transform that the styles of a box give it, as an affine in the axes of its parent.
-#[cfg(not(exact_native))]
+#[cfg(not(any(exact_native, exact_core_product)))]
 pub(super) fn pose<const DATA: bool, const SELECT: u32>(
     session: &Session<DATA, SELECT>,
     view: &crate::state::PublicationState<SELECT>,

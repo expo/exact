@@ -190,6 +190,11 @@ async fn look_at_what_is_over_the_page() {
     scroll(&page, 180.).await;
     hand.click("1", "Row 1").await;
     hand.shows("Saw row-1 page in").await;
+    hand.0.close();
+}
+
+async fn look_in_a_dialog() {
+    let hand = Hand::opened("Low").await;
     hand.click("1", "Ask").await;
     for id in ["First", "Second"] {
         hand.shows(id).await;
@@ -202,9 +207,19 @@ async fn look_at_what_is_over_the_page() {
 
 #[test]
 #[ignore = "requires an isolated X11 display with xdotool"]
-fn a_point_and_a_frame_agree_with_the_window_in_menus_dialogs_and_moved_boxes() {
+fn a_point_and_a_frame_agree_with_the_window_in_a_dialog() {
+    in_window(
+        "scroll::point_tests::a_point_and_a_frame_agree_with_the_window_in_a_dialog",
+        contract::compile(OVER).unwrap(),
+        look_in_a_dialog(),
+    );
+}
+
+#[test]
+#[ignore = "requires an isolated X11 display with xdotool"]
+fn a_point_and_a_frame_agree_with_the_window_in_menus_and_moved_boxes() {
     in_app(
-        "scroll::point_tests::a_point_and_a_frame_agree_with_the_window_in_menus_dialogs_and_moved_boxes",
+        "scroll::point_tests::a_point_and_a_frame_agree_with_the_window_in_menus_and_moved_boxes",
         contract::compile(OVER).unwrap(),
         look_at_what_is_over_the_page(),
         |app, plan| start::show::<true, ()>(app, plan, LaunchUrl::default(), false, |_| Ok(())),

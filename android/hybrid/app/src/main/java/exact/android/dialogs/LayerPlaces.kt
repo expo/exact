@@ -1,6 +1,7 @@
 package exact.android
 
 import android.view.View
+import android.view.ViewTreeObserver
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
@@ -12,12 +13,20 @@ internal object LayerNative {
     @JvmStatic external fun show(handle: Long, layers: ByteArray)
 }
 
-/** Look where this sheet or popover stands before each frame that it draws. */
+/** Look where this sheet or popover stands before each frame that it or the page draws. */
 internal fun ExactDialogHost.followPlace(canvas: ExactCanvasView) {
-    canvas.viewTreeObserver.addOnPreDrawListener {
-        tellPlaces()
-        true
+    val page = hostCanvas()
+    val look = object : ViewTreeObserver.OnPreDrawListener {
+        override fun onPreDraw(): Boolean {
+            tellPlaces()
+            if (presented.values.none { it.sheetCanvas === canvas }) {
+                page.viewTreeObserver.removeOnPreDrawListener(this)
+            }
+            return true
+        }
     }
+    canvas.viewTreeObserver.addOnPreDrawListener(look)
+    page.viewTreeObserver.addOnPreDrawListener(look)
 }
 
 /** Tell the engine where the sheets and popovers stand in the page, if that has changed. */

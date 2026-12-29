@@ -23,7 +23,7 @@ pub struct Mounted<K> {
     pub travel: [f64; 2],
     pub stand: Stand,
     /// The transform of the box, for a host that has no row of it.
-    #[cfg(not(exact_native))]
+    #[cfg(not(any(exact_native, exact_core_product)))]
     pub pose: Option<[f64; 6]>,
 }
 
@@ -82,8 +82,11 @@ impl crate::Tables {
             }
             let (x, y) = (px + dx, py + dy);
             #[allow(unused_mut)]
-            let mut placement = self.sides.placement(ancestor, node, [x, y]);
-            #[cfg(not(exact_native))]
+            let mut placement = match stand {
+                Stand::Host(at) => self.sides.shown(node, at),
+                _ => self.sides.placement(ancestor, node, [x, y]),
+            };
+            #[cfg(not(any(exact_native, exact_core_product)))]
             if let Some(pose) = mounted.pose.filter(|_| !matches!(stand, Stand::Host(_))) {
                 placement.get_or_insert_with(|| Placement::at(x, y)).pose(pose);
             }
@@ -201,7 +204,7 @@ impl Placement {
     }
 
     /// Apply an affine `[a, b, c, d, x, y]` in the axes of this placement.
-    #[cfg(not(exact_native))]
+    #[cfg(not(any(exact_native, exact_core_product)))]
     pub(crate) fn pose(&mut self, [a, b, c, d, x, y]: [f64; 6]) {
         self.shift(x, y);
         let ([a, b], [c, d]) = (self.vector(a, b), self.vector(c, d));
@@ -251,6 +254,22 @@ impl Placement {
 }
 
 impl crate::Sides {
+    /// The turn and scale of a layer whose top left corner the host shows at a point. The host
+    /// leaves out its `translate`.
+    pub(crate) fn shown(&self, _node: &crate::Node, _at: [f64; 2]) -> Option<Placement> {
+        #[cfg(exact_native)]
+        if let Some((row, _)) = self.transforms.get(&u64::from(_node.node)) {
+            if row.angle != 0. || [row.scale, row.scale_y] != [1.; 2] {
+                let row =
+                    crate::Transform { tx: 0., ty: 0., tx_pct: 0., ty_pct: 0., ..row.clone() };
+                let mut map = Placement::at(_at[0], _at[1]);
+                map.transform(&row, _node.width.into(), _node.height.into());
+                return Some(map);
+            }
+        }
+        None
+    }
+
     /// Compose a mounted node with its parent's transformed axes. The caller
     /// supplies the layout origin, including scroll travel up to this node.
     pub fn placement(

@@ -14,7 +14,7 @@ pub struct Reading {
     /// Where the host shows the top left corner of a layer, if it says so.
     pub shown: Option<[f64; 2]>,
     /// The transform of the box, for a host that has no row of it.
-    #[cfg(not(exact_native))]
+    #[cfg(not(any(exact_native, exact_core_product)))]
     pub pose: Option<[f64; 6]>,
 }
 
@@ -139,12 +139,12 @@ impl Snapshot {
             let inert = own || visit.inert && !modal;
             #[allow(unused_mut)]
             let Some(mut placement) = (match reading.shown {
-                Some([x, y]) => Some(Placement::at(x, y)),
+                Some(at) => sides.shown(node, at).or(Some(Placement::at(at[0], at[1]))),
                 None => sides.placement(Some(visit.around), node, [0.; 2]),
             }) else {
                 continue;
             };
-            #[cfg(not(exact_native))]
+            #[cfg(not(any(exact_native, exact_core_product)))]
             if let Some(pose) = reading.pose.filter(|_| reading.shown.is_none()) {
                 placement.pose(pose);
             }

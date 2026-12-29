@@ -179,7 +179,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let page = view.measured.as_ref().map_or([0.; 2], |m| m.page);
         #[cfg(exact_core_product)]
         let page = [0_f32; 2];
-        #[cfg(not(exact_native))]
+        #[cfg(not(any(exact_native, exact_core_product)))]
         let poses = {
             #[cfg(exact_engine_development)]
             let authored = _inspect.dev.as_ref().is_some_and(|dev| dev.authored);
@@ -240,7 +240,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 stand: view.stand(node, &row),
                 #[cfg(not(any(exact_point_reads, not(exact_core_product))))]
                 stand: exact_scene::Stand::Parent,
-                #[cfg(not(exact_native))]
+                #[cfg(not(any(exact_native, exact_core_product)))]
                 pose: poses
                     .then(|| terminal_motion::pose(session, view, node, &row))
                     .flatten(),

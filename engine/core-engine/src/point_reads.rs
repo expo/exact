@@ -10,7 +10,7 @@ use std::rc::Rc;
 
 /// Whether the host draws the transform that a style gives a box. Where the scene has rows for
 /// transforms, they answer instead.
-#[cfg(not(exact_native))]
+#[cfg(not(any(exact_native, exact_core_product)))]
 pub(super) const DRAWS_POSES: bool = cfg!(feature = "placed-boxes");
 
 /// Whether an element is a dialog, and whether it is a popover.
@@ -106,7 +106,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         #[cfg(exact_core_product)]
         let page: Option<[f32; 2]> = None;
         let page = page.unwrap_or_default().map(f64::from);
-        #[cfg(not(exact_native))]
+        #[cfg(not(any(exact_native, exact_core_product)))]
         let poses = DRAWS_POSES || self.authored_test();
         scene.points(sides, page, |node| {
             let slot = self.view.numbers.resolve(&reader, node.node)?;
@@ -137,7 +137,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 clips: clips || scrolls,
                 layer,
                 shown: shown_at.map(|(_, at)| at),
-                #[cfg(not(exact_native))]
+                #[cfg(not(any(exact_native, exact_core_product)))]
                 pose: if poses {
                     terminal_motion::pose(session, &self.view, node, &row)
                 } else {

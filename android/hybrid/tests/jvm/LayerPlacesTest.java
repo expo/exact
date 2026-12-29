@@ -93,10 +93,13 @@ final class LayerPlacesTest {
         page.setScreenLocForTest(0, 30);
         sheet.getViewTreeObserver().dispatchOnPreDraw();
         heard(owner, 2, "a page that moved under the sheet");
+        page.setScreenLocForTest(0, 50);
+        page.getViewTreeObserver().dispatchOnPreDraw();
+        heard(owner, 3, "a page that moved while its sheet drew nothing");
         presented.clear();
+        for (int frame = 0; frame < 2; frame++) page.getViewTreeObserver().dispatchOnPreDraw();
         LayerPlacesKt.tellPlaces(host);
-        LayerPlacesKt.tellPlaces(host);
-        heard(owner, 3, "a sheet that closed");
+        heard(owner, 4, "a sheet that closed");
         owner.close(() -> Unit.INSTANCE);
     }
 
