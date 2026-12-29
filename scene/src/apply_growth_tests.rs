@@ -285,6 +285,31 @@ fn nested_list_rows_share_the_walk_to_the_root() {
         assert_eq!(after.tables(), walk.tables());
         reads[i] = work.parent_reads;
         assert!(extra.parent_reads > depth as usize);
+
+        // Move each leaf under the next row and give it a child. The rows
+        // still share one path through unchanged ancestors.
+        let mut moved = Vec::new();
+        for i in 0..32 {
+            let row = depth + 2 + i * 2;
+            let leaf = depth + 3 + ((i + 31) % 32) * 2;
+            let child = row + 64;
+            moved.push(node_item(row, 1, 0., 0, vec![leaf]));
+            moved.push(node_item(leaf, 1, 0., 0, vec![child]));
+            moved.push(node_item(child, 1, 0., 0, vec![]));
+        }
+        let rows = moved.iter().collect::<Vec<_>>();
+        let delta = encode(header(3, 0), &[1], &rows, &Sides::default(), vec![]).unwrap();
+        let (next, work) = apply_edit(&after, &delta, ApplySeed::None);
+        assert_eq!(next.parent(depth + 3), Some(depth + 4));
+        assert!(work.parent_reads <= depth as usize + 128);
+
+        // A single walk has no shared path to remember.
+        let from = node_item(depth + 4, 1, 0., 0, vec![]);
+        let to = node_item(depth + 2, 1, 0., 0, vec![depth + 65, depth + 3]);
+        let items = [&from, &to, next.item(depth + 3).unwrap()];
+        let delta = encode(header(4, 0), &[1], &items, &Sides::default(), vec![]).unwrap();
+        let (_, work) = apply_edit(&next, &delta, ApplySeed::None);
+        assert_eq!(work.listings, 4);
     }
     assert_growth(reads, 100).unwrap();
 }
@@ -319,6 +344,40 @@ fn moving_a_root_under_its_grandchild_refuses_the_first_live_node() {
         assert_eq!(scene.parents, base.parents);
         assert_eq!(scene.header, base.header);
     }
+}
+
+#[test]
+fn a_replaced_branch_and_a_moved_leaf_still_check_their_new_ancestors() {
+    let item = |id, children| node_item(id, 1, 0., 0, children);
+    let root = item(1, vec![2, 5]);
+    let branch = item(2, vec![3]);
+    let middle = item(3, vec![4]);
+    let leaf = item(4, vec![]);
+    let other = item(5, vec![]);
+    let sides = Sides::default();
+    let whole =
+        encode(header(1, 1), &[1], &[&root, &branch, &middle, &leaf, &other], &sides, vec![])
+            .unwrap();
+    let mut scene = Snapshot::default();
+    scene.apply(&whole).unwrap();
+    let root = item(1, vec![5]);
+    let replaced = node_item(2, 2, 0., 0, vec![3]);
+    let gone = Removal::new(branch.node.key(), Table::Node as u32);
+    let closes = item(4, vec![2]);
+    let cycle =
+        encode(header(2, 0), &[1], &[&root, &replaced, &closes], &sides, vec![gone]).unwrap();
+    assert!(scene.apply(&cycle).unwrap_err().contains("own ancestor"));
+    assert_eq!(scene.item(2).unwrap().node.generation, 1);
+
+    // Move the leaf to the other branch before putting its old ancestor under it.
+    let other = item(5, vec![4]);
+    let middle = item(3, vec![]);
+    let delta =
+        encode(header(2, 0), &[1], &[&root, &other, &closes, &branch, &middle], &sides, vec![])
+            .unwrap();
+    scene.apply(&delta).unwrap();
+    assert_eq!(scene.parent(4), Some(5));
+    assert_eq!(scene.parent(2), Some(4));
 }
 
 #[test]
