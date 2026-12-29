@@ -43,9 +43,15 @@ cargo install --locked --path host/windows/app --bin exact-windows-streams --fea
 cargo install --locked --path host/windows/app --bin exact-windows-sockets --features sockets
 ```
 
-`exact-windows-web` shows an [`iframe`](#show-an-html-document), and `exact-windows-streams` also [follows a declared stream](../../../@main/web/DATA.md#follow-a-declared-stream). `exact-windows-sockets` also [opens a WebSocket](../../../@main/contract/reference/docs/recipes/socket-ticket.md). All three run `app.ts`, as `exact-windows-script` does. Building these four needs LLVM's `clang-cl`, with `CC_x86_64_pc_windows_msvc=clang-cl` set, and your app needs the [TypeScript tools](../start.md#typescript-tools). Skip them if your apps have no `app.ts`, no `iframe` and no stream: `exact setup` then names them as missing, and other apps still build.
+`exact-windows-web` shows an [`iframe`](#show-an-html-document), and `exact-windows-streams` also [follows a declared stream](../../../@main/web/DATA.md#follow-a-declared-stream). `exact-windows-sockets` also [opens a WebSocket](../../../@main/contract/reference/docs/recipes/socket-ticket.md). All three run `app.ts`, as `exact-windows-script` does. Building these four needs LLVM's `clang-cl`, with `CC_x86_64_pc_windows_msvc=clang-cl` set, and your app needs the [TypeScript tools](../start.md#typescript-tools). Skip them if your apps have no `app.ts`, no `iframe`, no declared stream and no WebSocket: `exact setup` then names them as missing, and other apps still build.
 
-Building an app copies one of these programs and compiles nothing in C++ or Rust, unless the app [calls Win32](#call-win32) itself.
+Building most apps copies one of these programs and compiles nothing in C++ or Rust. These apps compile a program of their own on your computer:
+
+- An app that uses a native module, such as one that [calls Win32](#call-win32) or copies a picture with [`writeImage`](../../../@main/modules/PACKAGES.md#copy-a-picture-by-its-address).
+- An app with a [GPU canvas](../../../@main/contract/reference/docs/recipes/gpu-module.md), which also needs the `spirv-val` tool that its recipe names.
+- An app that sets `"renderer": "uniform"` in `app.json` to [draw with Exact's renderer](../../../@main/contract/reference/APP-JSON.md#draw-the-app-with-exacts-renderer).
+
+They need Rust and the C++ build tools from the list above. An app that also has an `app.ts`, an `iframe`, a declared stream or a WebSocket needs `clang-cl` too, with `CC_x86_64_pc_windows_msvc=clang-cl` set. The build reads the source of the Windows host, so keep the clone that you installed `exact` from.
 
 ## Run the app
 
@@ -631,7 +637,7 @@ A function declared as a `stream` reports values at any time, for example `strea
 
 The stream ends when the last sender is dropped, and the resource keeps the last value. The [shortcut module](#hear-a-shortcut-in-any-program) is a complete example.
 
-`exact check windows` reads the declaration on any computer. `exact build windows` and `exact dev windows` compile the file, so they need the tools that [install Exact](#install-the-tools): Rust, the C++ build tools and, for an app that also has an `app.ts`, `clang-cl`. The build names what is missing. The first build compiles the Windows host and takes several minutes. An app without a module needs none of this.
+`exact check windows` reads the declaration on any computer. `exact build windows` and `exact dev windows` compile the file, so they need the build tools under [Install the tools](#install-the-tools): Rust, the C++ build tools and, if the app also has an `app.ts`, an `iframe`, a declared stream or a WebSocket, `clang-cl` with `CC_x86_64_pc_windows_msvc=clang-cl` set. The build names what is missing. The first build compiles the Windows host and takes several minutes.
 
 ## Use a Rust crate
 
@@ -770,4 +776,8 @@ The [Windows notes](https://github.com/expo/exact/blob/main/host/windows/README.
 
 ## Before you ship
 
-Try the app on the oldest computer you support. Windows draws with the CPU, so a very large window full of text costs more there. The host has been tried on Windows 11 x64 only. Arm computers, Windows 10 and signed delivery are still being qualified. Windows does not [show games or a `Canvas`](index.md#not-there-yet) yet.
+Try the app on the oldest computer you support. By default, Windows draws the page with the CPU, so a very large window full of text costs more there.
+
+An app that sets `"renderer": "uniform"` in `app.json` draws its page with Direct3D 11 instead, on the GPU or, when no suitable GPU driver is available, on the CPU. The host still paints text fields and other form controls with the CPU, and `exact check windows` refuses [a canvas or a box with `scale`](../../../@main/contract/reference/APP-JSON.md#draw-the-app-with-exacts-renderer) in such an app.
+
+The host has been tried on Windows 11 x64 only. Arm computers, Windows 10 and signed delivery are still being qualified. Windows does not [show games or a `Canvas`](index.md#not-there-yet) yet.
