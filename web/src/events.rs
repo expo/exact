@@ -347,6 +347,20 @@ pub(crate) fn on_node(
     mut row: Lowered,
 ) -> Result<Lowered, String> {
     let node = plan.node(id);
+    if kind == EventKind::Hover
+        && node
+            .handlers
+            .iter()
+            .any(|id| plan.hover_pointer(plan.handler(id)))
+    {
+        row.carried = if node.node_type == exact_kernel_style::NodeType::Text as u8
+            && plan.names_character()
+        {
+            Carried::Fixed(&["e.type==='pointerenter'", "pointerPayload(e,true)"])
+        } else {
+            Carried::Fixed(&["e.type==='pointerenter'", "pointerPayload(e)"])
+        };
+    }
     let html = || exact_core_plan::paste_html_required(plan);
     if kind == EventKind::Paste {
         row.carried = Carried::Paste(html());
@@ -507,10 +521,6 @@ pub(crate) fn parameters(
     if count == 1 && last.is_some_and(|p| plan.is_text_range(plan.param(p).ty)) {
         let value = crate::text_ranges::PAYLOAD;
         return Ok((format!("const p{authored}={value};"), String::new()));
-    }
-    let mut row = row;
-    if plan.hover_pointer(h) {
-        row.carried = Carried::Fixed(&["e.type==='pointerenter'", "pointerPayload(e,true)"]);
     }
     let offsets = count > 0 && plan.reads_mouse_offsets(h);
     let record = match h.event {

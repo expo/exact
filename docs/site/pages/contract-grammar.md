@@ -2506,7 +2506,11 @@ Three records have more fields. An app that reads none of them sends no more tha
 On the web and macOS, write `action over(inside: bool, e: PointerEvent)` for
 `hover=over` to read the pointer on entry and exit. For example, `e.shiftKey`
 tells whether Shift is down and `e.target` names the element entered or left
-or its nearest ancestor with an ID. Use `pointermove=` for movement within it.
+or its nearest ancestor with an ID. On entry and exit, `movementX` and
+`movementY` are zero. Use `pointermove=` for movement within the element.
+The offsets start just inside its border. When a page is restored or a row
+is removed and the host sends a leave without a pointer position, both
+client coordinates and both offsets are zero.
 For the element's size, take a `HoverEvent` instead. The width and height of a
 `PointerEvent` measure the contact.
 

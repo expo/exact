@@ -340,7 +340,7 @@ final class MacDialogHost {
       leavePopover(page)
     } else {
       pointedPopover = (page, window.convertPoint(toScreen: event.locationInWindow))
-      host.updatePointerTarget(windowPoint: event.locationInWindow, in: page)
+      host.updatePointerTarget(windowPoint: event.locationInWindow, entry: event, in: page)
     }
   }
 

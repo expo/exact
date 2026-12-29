@@ -1,7 +1,6 @@
 import AppKit
 
-/// The numbers of a `HoverEvent`: the box of an element from the viewport, and no pen. An inline
-/// element has a box in each line.
+/// The box and pointer share a sample when different hover actions need each record.
 @MainActor func hoverBox(
   _ host: SessionView, _ id: UInt32, _ run: MacHoverRun?, _ snapshot: Snapshot,
   _ point: NSPoint, _ event: NSEvent?, _ entered: Bool
@@ -23,15 +22,20 @@ import AppKit
   let shown = box.map { host.pointerRoot.convert($0, from: nil) } ?? .zero
   let bounds = entered ? "\(shown.minX),\(shown.minY),\(shown.width),\(shown.height),0" : ""
   guard macHoverPointer else { return bounds }
-  let client = host.pointerRoot.convert(point, from: nil)
+  let reset = !entered && event == nil && point == .zero
+  let client = reset ? .zero : host.pointerRoot.convert(point, from: nil)
+  let view = host.views[id]
+  let local =
+    view.flatMap { listWindowPoint($0, point) }
+    ?? NSPoint(x: client.x - shown.minX, y: client.y - shown.minY)
+  let border: ExactScenePaint? = snapshot.row(id, .paint)
+  let x = reset ? 0 : local.x - CGFloat(border?.left ?? 0)
+  let y = reset ? 0 : local.y - CGFloat(border?.top ?? 0)
   let flags = event.map { macPointerModifiers($0) } ?? 0
-  let down = event?.type == .leftMouseDown
-  var sample = "\(client.x - shown.minX),\(client.y - shown.minY),\(client.x),\(client.y),"
+  let down = event?.type == .leftMouseDown || event?.type == .leftMouseDragged
+  var sample = "\(x),\(y),\(client.x),\(client.y),"
   sample += "\(down ? 0.5 : 0),\(down ? 1 : 0),\(flags)"
-  sample += macCharacterRange(host.views[id], point)
-  if macPointerMovement, let event, event.type == .mouseMoved {
-    sample += ";\(event.deltaX),\(event.deltaY)"
-  }
+  sample += macCharacterRange(view, reset ? nil : point)
   if macPointerTarget { sample += "!\(id)" }
   return bounds + "|" + sample
 }

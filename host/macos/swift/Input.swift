@@ -205,7 +205,9 @@ extension SessionView {
     if appControlClick(self, event, sender), contextClick(event) { return true }
     let handled = pointerInput.route(self, event, from: sender)
     // Pointer down can present a sheet before the hover hit.
-    if macosHasHover, event.type == .leftMouseDown, event.belongs(to: sender),
+    if macosHasHover,
+      event.type == .leftMouseDown || (macHoverPointer && event.type == .leftMouseDragged),
+      event.belongs(to: sender),
       activePointerRoot(in: sender) != nil, tracksPointer(event)
     {
       clearAppPointedPopover(self)
@@ -244,7 +246,7 @@ extension SessionView {
 
   override func cursorUpdate(with event: NSEvent) {
     guard tracksPointer(event) else { return pointAppPopover(self, event) }
-    updatePointerTarget(windowPoint: event.locationInWindow)
+    updatePointerTarget(windowPoint: event.locationInWindow, entry: event)
   }
 
   override func rightMouseDown(with event: NSEvent) {
