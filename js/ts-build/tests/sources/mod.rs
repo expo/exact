@@ -412,3 +412,51 @@ export async function countLetters(text: string): Promise<number> {{
         assert!(error.message.contains("ExactId_Deck"), "{error}");
     }
 }
+
+#[test]
+fn web_uploads_follow_runtime_http_imports() {
+    let Some(tools) = resolve_tools_or_skip("web_uploads") else {
+        return;
+    };
+    let app = tempfile::tempdir().unwrap();
+    let (types, sources) = compile_contract_seam(&corpus_dir("web-fixture").join("app.contract"));
+    let bundle = |id: &str, import: &str, grants: &str| {
+        let code = format!("{import}\nexport const grants = {grants:?}\nexport function countLetters(text: string) {{ return text.length }}");
+        std::fs::write(app.path().join("app.ts"), code).unwrap();
+        exact_js_ts_build::bundle_app_sources(
+            &tools,
+            app.path(),
+            id,
+            &Default::default(),
+            &Default::default(),
+            &types,
+            &sources,
+            &[],
+            false,
+            None,
+            |_| {},
+        )
+    };
+    let wildcard = "net.fetch https://*.example.com";
+    let plain = bundle("", "", wildcard).unwrap();
+    for file in plain.values() {
+        let text = std::str::from_utf8(file).unwrap();
+        for marker in ["exactBodyFrom", "indexedDB", "net.fetch", "exact:app-files"] {
+            assert!(!text.contains(marker), "{text}");
+        }
+    }
+    let http = "import { fetch } from 'exact:http'";
+    let error = bundle("", http, "").unwrap_err().to_string();
+    assert!(
+        error.contains("app.id") && error.contains("exact:http"),
+        "{error}"
+    );
+    for grant in [wildcard, "net.fetch https:"] {
+        let error = bundle("org.exact.test", http, grant)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("exact HTTP origin"), "{error}");
+    }
+    let typed = "import type { fetch } from 'exact:http'";
+    assert_eq!(bundle("", typed, wildcard).unwrap(), plain);
+}

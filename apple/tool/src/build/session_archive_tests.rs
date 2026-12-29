@@ -203,6 +203,7 @@ fn selected_archive_keeps_other_session_features_and_isolates_the_cache() {
             route_results: mask & 65536 != 0,
             shared_answers: mask & 1024 != 0,
             send_keys: mask & 262144 != 0,
+            update_script: mask & 6 == 6,
             app_http: mask & 1024 != 0,
             app_upload: mask & 32 != 0,
             app_download: mask & 64 != 0,
@@ -276,6 +277,10 @@ fn selected_archive_keeps_other_session_features_and_isolates_the_cache() {
             .find(|arg| arg.starts_with("build.rustflags="))
             .unwrap();
         assert_eq!(flags.contains("exact_mac_file_drops"), selected.file_drops);
+        assert_eq!(
+            flags.contains("exact_update_script"),
+            selected.update_script
+        );
         assert_eq!(flags.contains("exact_app_http"), selected.app_http);
         assert_eq!(flags.contains("exact_app_upload"), selected.app_upload);
         assert_eq!(flags.contains("exact_app_download"), selected.app_download);
