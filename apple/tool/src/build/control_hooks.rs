@@ -125,12 +125,22 @@ pub fn standalone_search_hooks(padded_fields: bool) -> String {
 }
 
 impl SwiftHooks {
-    /// Link the field checks, and the reader that they name where the app does not link it itself.
-    pub(crate) fn add_field_checks(&self, sources: &mut Vec<std::path::PathBuf>, reader: bool) {
+    /// Link the field checks, and what they name where the app does not link it itself: the
+    /// selection reader and a stand-in for the native events.
+    pub(crate) fn add_field_checks(
+        &self,
+        sources: &mut Vec<std::path::PathBuf>,
+        reader: bool,
+        native_input: bool,
+    ) {
         sources.swift(self.fields_acceptance, "tool/tests/fields/Checks");
         sources.swift(
             self.fields_acceptance && !reader,
             "selection/SelectionResult",
+        );
+        sources.swift(
+            self.fields_acceptance && !native_input,
+            "tool/tests/fields/NoNativeInput",
         );
     }
 
