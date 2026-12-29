@@ -1222,6 +1222,10 @@ fn build_at(
         );
         let transport = account_origin::transport(transport, origin.as_ref());
         let launch_transport = transport::should_link(transport, reloadable, &plan);
+        let live_reads = reloadable || plan.has_live_sources();
+        let account_live = live_reads && account;
+        sources.swift(account_live, "transport/ReplyProtocol");
+        sources.swift(account_live, "account-origin/swift/AccountOriginProtocol");
         if hooks.source_pictures {
             images::link_source_pictures(&mut header, &mut registry, false, images, account);
         }
@@ -1334,6 +1338,7 @@ import ExactVectors
                 &triple,
                 development,
                 carrier_prefix,
+                live_reads,
                 &mut sources,
             )?;
         }
