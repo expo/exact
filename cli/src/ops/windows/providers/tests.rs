@@ -249,7 +249,7 @@ fn app_icon_uses_the_desktop_provider() {
     let package = super::super::compile(&root, true).unwrap();
     let (stage, _) = package.modules.unwrap();
     let (files, _) = super::program(
-        &stage,
+        (&stage, false),
         contract::root::sdk_root(),
         package.runner,
         "icon",
