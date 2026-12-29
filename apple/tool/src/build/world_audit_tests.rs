@@ -23,7 +23,7 @@ fn header_derives_exact_world_exports_mechanically_including_1225_004_additions(
         "_exact_world_pointer",
         "_exact_world_key",
         "_exact_world_key_usage",
-        "_exact_world_shake_generation",
+        "_exact_world_status",
         "_exact_world_shake",
         "_exact_world_gamepad_ready",
         "_exact_world_gamepad_left",

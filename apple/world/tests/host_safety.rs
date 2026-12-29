@@ -604,9 +604,7 @@ fn world_drawables_follow_the_visible_bounds_until_rotation_ends() {
 
 #[test]
 fn shake_binding_on_a_rendered_apple_world() {
-    use exact_apple_world::ffi::{
-        exact_world_shake, exact_world_shake_generation, exact_world_take_refusal,
-    };
+    use exact_apple_world::ffi::{exact_world_shake, exact_world_status, exact_world_take_refusal};
     use exact_apple_world::{ffi::mount_in, WorldRow};
     use exact_game_core::{components, Data, Player};
     use exact_game_session::{Bindings, Origin, Session};
@@ -672,13 +670,9 @@ fn shake_binding_on_a_rendered_apple_world() {
             None,
         );
         assert!(!handle.is_null());
-        until(|| {
-            (exact_world_shake_generation(handle) != 0
-                || exact_apple_world::ffi::exact_world_ended(handle))
-            .then_some(())
-        })
-        .expect("the mount accepted or refused Shake");
-        let generation = exact_world_shake_generation(handle);
+        let mut generation = 0;
+        until(|| (exact_world_status(handle, &mut generation) || generation != 0).then_some(()))
+            .expect("the mount accepted or refused Shake");
         assert!(!exact_world_shake(handle, generation + 2, 0.));
         if cfg!(target_os = "ios") {
             assert_ne!(generation, 0);
@@ -704,21 +698,59 @@ fn shake_binding_on_a_rendered_apple_world() {
 #[test]
 fn swift_shake_follows_the_shared_traces_and_ignores_late_samples() {
     use std::process::Command;
-    let exe = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("world-shake");
+    let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"));
+    let exe = dir.join("world-shake");
+    let source = dir.join("WorldDevicesTests.swift");
+    let view = include_str!("../swift/WorldView.swift");
+    let section = |from: &str, to: &str| {
+        let start = view.find(from).unwrap();
+        &view[start..start + view[start..].find(to).unwrap()]
+    };
+    let probe = include_str!("swift/WorldDevicesTests.swift")
+        .replace(
+            "// WorldView observers",
+            section("private final class WorldWake", "/// Native UIKit"),
+        )
+        .replace(
+            "worldViewWakeCallbacks",
+            section("UInt(bitPattern: wake)", "\n        )"),
+        )
+        .replace(
+            "// WorldView methods",
+            &[
+                section("private var devices", "private var lastRefusal"),
+                section("func drainWorldOutputs()", "/// Logs each refusal"),
+                section(
+                    "private func updateActivity()",
+                    "private func installLifecycleObservers",
+                ),
+                section("override func didMoveToWindow()", "func forgetTouches()"),
+                view[view.find("override func didMoveToSuperview()").unwrap()..]
+                    .trim_end()
+                    .strip_suffix('}')
+                    .unwrap(),
+            ]
+            .join("\n"),
+        );
+    std::fs::write(&source, probe).unwrap();
     assert!(Command::new("xcrun")
+        .current_dir(env!("CARGO_MANIFEST_DIR"))
         .args([
             "swiftc",
+            "-enable-actor-data-race-checks",
             "-swift-version",
             "5",
             "swift/WorldShake.swift",
             "tests/swift/WorldShakeTests.swift",
-            "-o"
         ])
+        .arg(source)
+        .arg("-o")
         .arg(&exe)
         .status()
         .unwrap()
         .success());
     assert!(Command::new(exe)
+        .current_dir(env!("CARGO_MANIFEST_DIR"))
         .arg("../../game/web/tests/shake-samples.txt")
         .status()
         .unwrap()

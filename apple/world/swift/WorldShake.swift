@@ -1,5 +1,19 @@
 import CoreMotion
 
+@MainActor
+struct WorldMotion {
+  private lazy var sensor = CMMotionManager()
+  private var reading: WorldShake?
+
+  mutating func listen(_ generation: UInt32, shaken: @escaping (Double) -> Void) {
+    guard generation != (reading?.generation ?? 0) else { return }
+    reading = nil
+    if generation != 0 {
+      reading = WorldShake(generation, sensor: sensor, shaken: shaken)
+    }
+  }
+}
+
 /// One uninterrupted subscription. A callback queued before stop holds only
 /// a weak reference to this reading, even if the same view starts again.
 @MainActor
@@ -15,7 +29,7 @@ final class WorldShake {
   private var done = false
 
   init(
-    _ generation: UInt32, sensor: CMMotionManager = CMMotionManager(),
+    _ generation: UInt32, sensor: CMMotionManager,
     shaken: @escaping (Double) -> Void
   ) {
     self.generation = generation

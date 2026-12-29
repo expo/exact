@@ -82,8 +82,9 @@ bool exact_world_key_usage(
     bool down,
     double timestamp_s);
 
-/* Zero while disabled. A shake carries the generation that started the reading. */
-uint32_t exact_world_shake_generation(ExactWorldHandle *handle);
+/* Returns whether the world ended and writes the current Shake generation,
+   zero while disabled. A shake carries the generation that started the reading. */
+bool exact_world_status(ExactWorldHandle *handle, uint32_t *shake_generation);
 bool exact_world_shake(ExactWorldHandle *handle, uint32_t generation, double timestamp_s);
 
 /* When the input queue is ready, write whether player zero binds a controller
