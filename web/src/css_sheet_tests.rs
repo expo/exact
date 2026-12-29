@@ -168,3 +168,20 @@ fn nested_workers_preserve_tokens() {
         r#" style="flex-direction:column;display:flex;" style="padding:12px;""#
     );
 }
+
+#[test]
+fn inline_styles_share_the_static_prefix_and_keep_the_live_width() {
+    let mut source = String::from(
+        "component App:\n  state wide = false\n  action toggle:\n    wide = !wide\n  view:\n    column --ink=\"#114477\":\n      button \"Change\" press=toggle\n",
+    );
+    for i in 0..48 {
+        source.push_str(&format!(
+            "      text \"Card {i}\" padding=8 color=\"#115599\" width=(wide ? 220 : 180)\n"
+        ));
+    }
+    let html = crate::expr_tests::build(&source).unwrap();
+    let js = crate::component_factories::component_dom::extract_scripts(&html);
+    assert_eq!(js.matches("padding:8px;").count(), 1);
+    assert!(js.contains("width:220px;"));
+    assert!(!js.contains('\0'));
+}

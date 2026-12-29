@@ -299,7 +299,7 @@ pub(crate) fn lookup_for(
         {
             None
         }
-        "command.showPopover" | "command.hidePopover" if !apple => None,
+        "command.showPopover" | "command.togglePopover" | "command.hidePopover" if !apple => None,
         "style.symbol_effect" | "style.symbol_value" if !apple => None,
         "style.resize" if !apple => None,
         "style.overscroll_behavior_y" if !appkit => None,
@@ -394,6 +394,7 @@ pub(crate) fn style_name(id: u16) -> Option<&'static str> {
 }
 
 pub(crate) const SCROLL_PHASE: &str = "resource.exactGeometry.scroll.phase";
+pub(crate) const TAB_PRESENTATION: &str = "resource.exactGeometry.tabBarPlacement";
 pub(crate) const TAB_ACCESSORY: &str = "resource.exactGeometry.tabAccessoryEnvironment";
 pub(crate) const SIZE_CLASSES: &str = "resource.exactGeometry.sizeClasses";
 

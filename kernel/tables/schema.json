@@ -6853,7 +6853,7 @@
       "#00000000"
     ]
   ],
-  "_colors": "@ref LLP 1095 D2, LLP 1115.000 D3.2: the colour roles, CSS's system colours first (written by their CSS names), then Exact's (written `-exact-<name>`). Each row: the name; WebKit's `-apple-system-*` alias or empty; UIColor's and NSColor's class property (`@tint` the view's inherited tint, which on the Mac is the nearest authored `accent-color` and else `controlAccentColor`; `/a` an alpha); Apple's light and dark pair, which an Apple host shows before it reports its own and every other host shows until it says otherwise (measured from UIKit on an iOS 27.0 simulator, in sRGB); the web draws it too, or in Safari WebKit's alias but for the backgrounds (host/web/look.mjs, LLP 1115.000 D4). Then the neutral light and dark pair, no platform's palette: what a host that paints its own controls shows (D17), and what the web's kernel resolves a role to that its page does not report, once a host says so (`roles::set_column`). The last row, `symbol`, is what a symbol nobody tinted draws in, the initial `-exact-tint-color` (LLP 1115.000 D3.9): the tint on iOS, the secondary label colour on the Mac. In the neutral column a text role reads at 4.5:1 or better on every background role of its scheme, and an ink on its own fill does (`AccentColorText` on `AccentColor`, `ButtonText` on `ButtonFace`, `HighlightText` on `Highlight`, `FieldText` on `Field`); `kernel/src/style/roles.rs` holds it to that.",
+  "_colors": "@ref LLP 1095 D2, LLP 1115.000 D3.2: the colour roles in wire order. CSS system colours use their CSS names and Exact roles use `-exact-<name>`. Each row: the name; WebKit's `-apple-system-*` alias or empty; UIColor's and NSColor's class property (`@fallback` keeps the pair, `@tint` the view's inherited tint, which on the Mac is the nearest authored `accent-color` and else `controlAccentColor`; `/a` an alpha); Apple's light and dark pair, which an Apple host shows before it reports its own and every other host shows until it says otherwise (measured from UIKit on an iOS 27.0 simulator in sRGB except for selection, which uses the neutral pair); the web draws it too, or in Safari WebKit's alias but for the backgrounds (host/web/look.mjs, LLP 1115.000 D4). Then the neutral light and dark pair, no platform's palette: what a host that paints its own controls shows (D17), and what the web's kernel resolves a role to that its page does not report, once a host says so (`roles::set_column`). The row `symbol` is what a symbol nobody tinted draws in, the initial `-exact-tint-color` (LLP 1115.000 D3.9): the tint on iOS, the secondary label colour on the Mac. In the neutral column a text role reads at 4.5:1 or better on every background role of its scheme, and an ink on its own fill does (`AccentColorText` on `AccentColor`, `ButtonText` on `ButtonFace`, `HighlightText` on `Highlight`, `FieldText` on `Field`, `SelectedItemText` on `SelectedItem`); `kernel/src/style/roles.rs` holds it to that.",
   "colors": [
     [
       "Canvas",
@@ -7294,6 +7294,26 @@
       "#0091ff",
       "#0b66d6",
       "#68a5fe"
+    ],
+    [
+      "SelectedItem",
+      "",
+      "@fallback",
+      "selectedContentBackgroundColor",
+      "#0b66d6",
+      "#68a5fe",
+      "#0b66d6",
+      "#68a5fe"
+    ],
+    [
+      "SelectedItemText",
+      "",
+      "@fallback",
+      "alternateSelectedControlTextColor",
+      "#ffffff",
+      "#000000",
+      "#ffffff",
+      "#000000"
     ]
   ],
   "_lengths": "@ref LLP 1115.000 D10.3: the named lengths, written `-exact-<name>` on any length row but a font's size and line height. `hairline` is one device pixel: 1 px over the display's scale, which the host reports as it reports the root font size (`Kernel::set_display_scale`: UIKit's `displayScale`, AppKit's `backingScaleFactor`, the browser's `devicePixelRatio`, the pixels a point a Linux, Android or Windows shell draws at) and which is 1 until a host says. The row holds the pixels the kernel resolves at the end of each commit, so every reader and the wire see pixels; the web's JS target, which keeps no kernel, writes `var(--exact-hairline)`, which the page's sheet keeps at one device pixel.",
@@ -7666,8 +7686,8 @@
     ["progress", "accent-color", "exact", "none: NSProgressIndicator takes no tint", "exact", "exact", "exact", "none: the terminal draws no colour", "exact"],
     ["spinner", "accent-color", "best-effort: UIKit fades its activity indicator's spokes", "none: NSProgressIndicator takes no tint", "exact", "exact", "exact", "none: the terminal draws no colour", "exact"],
     ["select", "accent-color", "exact", "none: NSPopUpButton takes no tint", "none: a browser's select takes no accent-color", "none: the neutral look, as the web's, draws a closed select without the accent", "none: the neutral look, as the web's, draws a closed select without the accent", "none: the terminal draws no colour", "none: Material's closed menu field takes no accent (the open menu marks its chosen row in it, which the table does not judge)"],
-    ["button-prominent", "accent-color", "exact", "exact", "none: a browser draws every button style as its plain button; use a background-color instead of a buttonStyle", "exact", "exact", "none: the terminal draws no colour", "exact"],
-    ["button-prominent:disabled", "accent-color", "none: iOS draws a disabled prominent glass button grey; style a pressable instead (LLP 1121 D8)", "best-effort: bezelColor under AppKit's disabled tint", "none: a browser draws every button style as its plain button; use a background-color instead of a buttonStyle", "none: the neutral look draws a disabled button grey; style a pressable instead (LLP 1121 D8)", "none: the neutral look draws a disabled button grey; style a pressable instead (LLP 1121 D8)", "none: the terminal draws no colour", "exact"],
+    ["button-prominent", "accent-color", "exact", "exact", "none: a browser draws every `buttonStyle`, `filled` too, as its plain grey button; for a filled one, write `background-color`, `color` and `padding` in place of `buttonStyle`", "exact", "exact", "none: the terminal draws no colour", "exact"],
+    ["button-prominent:disabled", "accent-color", "none: iOS draws a disabled prominent glass button grey; style a pressable instead (LLP 1121 D8)", "best-effort: bezelColor under AppKit's disabled tint", "none: a browser draws every `buttonStyle`, `filled` too, as its plain grey button; for a filled one, write `background-color`, `color` and `padding` in place of `buttonStyle`", "none: the neutral look draws a disabled button grey; style a pressable instead (LLP 1121 D8)", "none: the neutral look draws a disabled button grey; style a pressable instead (LLP 1121 D8)", "none: the terminal draws no colour", "exact"],
     ["field", "Field", "exact", "none: AppKit's bezeled NSTextField draws its own ground; an authored background-color paints Exact's box", "exact", "exact", "exact", "none: the terminal draws no colour", "exact"],
     ["field", "FieldText", "exact", "exact", "exact", "exact", "exact", "none: the terminal draws no colour", "exact"],
     ["field", "placeholder", "exact", "exact", "exact", "exact", "exact", "none: the terminal draws no colour", "exact"],

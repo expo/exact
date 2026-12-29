@@ -24,6 +24,7 @@ pub(super) struct Configuration {
     pub(super) widget_values: bool,
     pub(super) system_spacing: bool,
     pub(super) markdown: bool,
+    pub(super) delivery_check: bool,
     pub(super) update_script: bool,
     pub(super) app_http: bool,
     pub(super) app_upload: bool,
@@ -42,6 +43,7 @@ pub(super) struct Configuration {
     pub(super) modal_panels: bool,
     pub(super) popover_side: bool,
     pub(super) popover_anchor: bool,
+    pub(super) popover_rect: bool,
     pub(super) background_layers: bool,
     pub(super) text_language: bool,
     pub(super) box_edges: bool,
@@ -133,6 +135,7 @@ impl Configuration {
             modal_panels: resident || crate::selection::modal_panels(plan),
             popover_side: resident || crate::selection::popover_side(plan),
             popover_anchor: resident || crate::selection::popover_anchor(plan),
+            popover_rect: resident || crate::selection::popover_rect(plan),
             background_layers: resident || crate::selection::background_layers(plan),
             text_language: resident || exact_core_plan::text_language(plan),
             box_edges: resident || crate::selection::box_edges(plan),
@@ -161,6 +164,7 @@ impl Configuration {
             activities: !resident && exact_core_plan::uses_activities(plan),
             system_spacing: exact_core_plan::needs_system_spacing(plan),
             markdown: crate::selection::markdown_labels(plan),
+            delivery_check: false,
             update_script: false,
             app_http: false,
             app_upload: false,
@@ -257,13 +261,10 @@ pub(super) fn prepare(
     let mut configuration = Configuration::for_host(plan, host);
     configuration.widget_values = widget_values;
     configuration.live_queries = queries.is_some();
-    configuration.update_script = matches!(
-        host,
-        Host::Standalone {
-            ibex_carrier: true,
-            ..
-        }
-    ) && app.join("delivery.json").is_file();
+    if let Host::Standalone { ibex_carrier, .. } = host {
+        configuration.delivery_check = app.join("delivery.json").is_file();
+        configuration.update_script = ibex_carrier && configuration.delivery_check;
+    }
     let shim = Shim::write(app, out, host, selected.has_undrawn, queries)?;
     let target = catalogue::target(simulator);
     let flags = configuration.rust_flags(host, development);
@@ -349,15 +350,16 @@ impl Shim {
             Host::Resident(_) => ("exact-apple-development", "apple/development", features),
             Host::Standalone { .. } => ("exact-apple-inputs", "apple/inputs", &[][..]),
         };
+        let mut crates = vec![
+            ("exact-apple-session", "apple", session_features),
+            support,
+            ("exact-engine-api", "engine/api", &[]),
+        ];
+        crates.extend(queries::hosts(queries));
         let generated = Generated {
             head: "[package]\nname = \"exact-canvas-product\"\nversion = \"0.0.0\"\nedition = \"2021\"\n\
                    [lib]\npath = \"link.rs\"\ncrate-type = [\"staticlib\"]\n",
-            crates: &[
-                ("exact-apple-session", "apple", session_features),
-                support,
-                ("exact-engine-api", "engine/api", &[]),
-                ("exact-engine-carrier", "engine/carrier", &[]),
-            ],
+            crates: &crates,
         };
         let inputs = Inputs::checkout(&data, &package, &root(), &generated)?;
         fs::write(shim.join("Cargo.toml"), inputs.manifest())?;

@@ -59,8 +59,18 @@ fn parts(app: &api::App, plan: &exact_plan::Plan) -> Vec<Part> {
     let clock = api::clock(app, plan).then_some((api::CLOCK, api::CLOCK_REPAIR));
     let context = api::context_part(app, plan);
     let context = context.then_some((api::CONTEXT, api::CONTEXT_REPAIR));
+    let secrets = api::live::keeps_secrets(app);
+    let secrets = secrets.then_some((api::live::SECRETS, api::live::SECRETS_REPAIR));
+    let files = api::live::keeps_files(app);
+    let files = files.then_some((api::live::FILES, api::live::FILES_REPAIR));
     let parts = tray.into_iter().chain(reader).chain(surface).chain(context);
-    parts.chain(streams).chain(sockets).chain(clock).collect()
+    parts
+        .chain(streams)
+        .chain(sockets)
+        .chain(clock)
+        .chain(secrets)
+        .chain(files)
+        .collect()
 }
 
 fn probe_runner(runner: &str, protocol: &str) -> Result<PathBuf, String> {
@@ -473,7 +483,10 @@ fn needs_verification(provider: api::Provider, extended_origin: bool) -> bool {
 
 /// Whether the plan uses what an installed presenter of the same protocol may not know.
 fn plan_needs_verification(plan: &exact_plan::Plan) -> bool {
+    use exact_core_plan::{vocab::PropId, BindingKey};
     api::field_groups(plan)
+        || api::keydown(plan)
+        || plan.bindings.iter().any(|b| b.is_prop(PropId::TabIndex))
         || plan.reads_focus_pairs()
         || plan.reads_event_facts()
         || api::names_client(plan)
@@ -591,8 +604,22 @@ fn stamp(
             ));
         }
     }
+    // The presenter links the library whether or not this app keeps a secret.
+    let links_secrets = api::live::receipt(app).is_some()
+        && stage::installed(provider.runner())
+            .1
+            .is_some_and(|parts| parts.contains(api::live::SECRETS));
+    let library = if links_secrets { ", libsecret-1-0" } else { "" };
     let package = release
-        .map(|(version, depends)| debian(dir.path(), app, version, depends, plan))
+        .map(|(version, depends)| {
+            debian(
+                dir.path(),
+                app,
+                version,
+                &format!("{depends}{library}"),
+                plan,
+            )
+        })
         .transpose()
         .map_err(|e| format!("Debian package: {e}"))?;
     Ok(Product {

@@ -217,6 +217,8 @@ impl SwiftHooks {
         swift_sources! { out;
             self.back_display => [include_str!("../../../title/BackTitle.swift")]
                 else include_str!("../../../title/NoBackTitle.swift");
+            self.bar_groups || self.bar_placement => [include_str!("../../../panes/BarCommands.swift")];
+            self.bar_groups => [include_str!("../../../panes/BarGroups.swift")] else "";
             self.bar_placement => [include_str!("../../../panes/BarPlacement.swift")]
                 else "@inline(__always) var barPlacementMask: UInt32 { 0 }\n\
                 @MainActor @inline(__always) func installBarPlacements(_: UINavigationItem, _: [UIBarButtonItem], _: [UIBarButtonItem]) {}\n";
@@ -353,8 +355,11 @@ func withTabHints(_ host: SessionView, _ scene: Snapshot, _ update: ((UInt32) ->
         let delivery_view = self.delivery == DeliveryHooks::View;
         let shared_delivery = self.window_host && self.in_app_abi && delivery_view;
         swift_sources! { out;
-            delivery_view && !self.canvas && !self.resident && !self.worker_engine =>
-                [include_str!("../../../delivery/swift/SessionCheck.swift")];
+            delivery_view && !self.resident => [swift(
+                self.canvas || self.worker_engine,
+                include_str!("../../../delivery/swift/PlanCheck.swift"),
+                include_str!("../../../delivery/swift/SessionCheck.swift"),
+            )];
             self.checks_script() =>
                 [include_str!("../../../delivery/swift/ScriptCheck.swift")];
             self.delivery != DeliveryHooks::None && !shared_delivery => [DELIVERY_HOOKS];
@@ -379,6 +384,10 @@ func withTabHints(_ host: SessionView, _ scene: Snapshot, _ update: ((UInt32) ->
             crate::build::APP_HTTP_STUB,
         );
         out.when(
+            (self.ibex_carrier || self.rust_queries) && !self.app_socket,
+            crate::build::APP_SOCKET_STUB,
+        );
+        out.when(
             self.app_http && !self.app_upload,
             crate::build::APP_UPLOAD_STUB,
         );
@@ -394,6 +403,10 @@ func withTabHints(_ host: SessionView, _ scene: Snapshot, _ update: ((UInt32) ->
         out.when(
             self.app_modules,
             crate::build::native_views::calls::notice(self.development),
+        );
+        out.when(
+            self.native_controllers,
+            "@inline(__always) func embedsControllers(_: NativeMount.Type) -> Bool { true }\n",
         );
         crate::build::native_views::calls::pump(
             self.app_modules,

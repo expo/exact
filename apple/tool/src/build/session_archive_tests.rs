@@ -246,6 +246,7 @@ fn selected_archive_keeps_other_session_features_and_isolates_the_cache() {
             modal_panels: false,
             popover_side: false,
             popover_anchor: false,
+            popover_rect: false,
             background_layers: false,
             box_edges: false,
             scroll_clip: false,

@@ -1,5 +1,6 @@
 //! Pictures as the host has them.
-use exact_uniform::Picture;
+use exact_uniform::{Bytes, Picture};
+use objc2::rc::autoreleasepool;
 use objc2_core_foundation::{CFRetained, CGPoint, CGRect, CGSize};
 use objc2_core_graphics::*;
 
@@ -27,7 +28,7 @@ impl exact_uniform::Encoded for Encoded {
     /// The picture in sRGB. One that cannot be read is clear.
     fn decode(&self) -> Picture {
         let [width, height] = self.1.map(|side| side as usize);
-        let mut pixels = vec![0; width * height * 4];
+        let mut pixels = Bytes::zeros(width * height * 4);
         // SAFETY: the context has rows of this length in `pixels`, which outlive it.
         let context = unsafe {
             CGBitmapContextCreate(
@@ -43,8 +44,11 @@ impl exact_uniform::Encoded for Encoded {
         CGContext::set_blend_mode(context.as_deref(), CGBlendMode::Copy);
         let size = CGSize::new(width as f64, height as f64);
         let all = CGRect::new(CGPoint::ZERO, size);
-        CGContext::draw_image(context.as_deref(), all, Some(&self.0));
-        drop(context);
+        // The thread has no pool of its own, and the decoded image is in one until the pool ends.
+        autoreleasepool(|_| {
+            CGContext::draw_image(context.as_deref(), all, Some(&self.0));
+            drop(context);
+        });
         Picture::from_premultiplied(self.1, pixels)
     }
 }

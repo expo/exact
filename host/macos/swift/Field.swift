@@ -488,7 +488,7 @@ extension MacSingleLine {
     selectionWatch.reset()
     writingValue = true
     if let editor = activeEditor {
-      let (selection, old) = (editor.selectedRange(), editor.string)
+      let (selection, old) = (editor.selectedRange(), NSString(string: editor.string))
       editor.string = value
       editor.restoreSelection(selection, in: old)
     } else {
@@ -789,7 +789,7 @@ class SceneTextAreaView: NSTextView {
   func applyControlledValue(_ value: String) {
     guard acceptValue(value, isComposing: hasMarkedText()) else { return }
     if macSameUTF8(editSource, value) { return syncPlaceholderVisibility() }
-    let (prev, old) = (selectedRange(), string)
+    let (prev, old) = (selectedRange(), NSString(string: string))
     // A reused editor can now represent a different note. A normal edit echo returned above.
     breakUndoCoalescing()
     editorUndo.removeAllActions()
@@ -855,10 +855,11 @@ extension NSTextView {
     setSelectedRange(range)
   }
 
+  /// Snapshot the old value before editing. AppKit can return a string backed by live storage.
   /// An edge keeps its distance from the end if the text after it stayed, and otherwise from the
   /// start. A caret at the end thus follows the text the app added.
-  func restoreSelection(_ range: NSRange, in old: String) {
-    let (old, new) = (old as NSString, string as NSString)
+  func restoreSelection(_ range: NSRange, in old: NSString) {
+    let new = string as NSString
     func place(_ offset: Int) -> Int {
       let end = new.length - (old.length - offset)
       let stayed = end >= 0 && old.substring(from: offset) == new.substring(from: end)
@@ -1175,7 +1176,8 @@ extension MacTextDraft {
     if macPostEdit(self, host, value) ?? host.deliverFieldText(nodeId: id, value: value) {
       return true
     }
-    lastAuthoredValue = previous
+    // A timer may have supplied a new controlled value during delivery.
+    if macSameUTF8(lastAuthoredValue, value) { lastAuthoredValue = previous }
     return false
   }
 
@@ -1240,12 +1242,12 @@ extension SessionView {
   @discardableResult
   func deliverFieldText(nodeId: UInt32, value: String) -> Bool {
     flushPendingFocusOut()
-    guard let session, let snapshot, let node = snapshot.node(nodeId),
+    guard let snapshot, let node = snapshot.node(nodeId),
       acceptsMacEditor(node, snapshot)
     else { return false }
     let target = ExactSceneTarget(
       revision: snapshot.header.revision, node: nodeId, generation: node.generation)
-    guard postAppText(session, target, value, snapshot) else { return false }
+    guard postAppText(self, target, value, snapshot) else { return false }
     activateNativeModules(self)
     take()
     return true
@@ -1274,10 +1276,7 @@ extension SessionView {
     else { return false }
     let target = ExactSceneTarget(
       revision: snapshot.header.revision, node: nodeId, generation: node.generation)
-    guard postAppFieldSubmit(session, target, snapshot) else { return false }
-    activateNativeModules(self)
-    take()
-    return true
+    return finishActivation(postAppFieldSubmit(session, target, snapshot))
   }
 
   func noteFieldBlur(_ nodeId: UInt32) {
