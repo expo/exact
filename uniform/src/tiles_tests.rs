@@ -319,6 +319,35 @@ fn a_scroller_with_edges_between_two_pixels_is_a_layer() {
     assert_eq!(still.tiles.iter().find(off), None);
 }
 
+/// The layout rounds to a 64th of a point, here to 256.014 pixels on a screen of 256.
+#[test]
+fn a_row_a_hair_wider_than_the_screen_is_in_one_column_of_tiles() {
+    let (scale, width) = (2.4375, 105.03125);
+    let row = |at| Drawing {
+        rectangle: (0., at as f32 * 50., width, 40.),
+        within: Some(5),
+        ..boxed(filled())
+    };
+    let page = lower(
+        &(0..40).map(row).collect::<Vec<_>>(),
+        &[clipper(5, (0., 0., width, 640. / scale), 2000.)],
+        &Pictures::default(),
+        &Vectors::default(),
+        Scheme::Light,
+        scale,
+    );
+    let mut window = Window::new(&page.unwrap());
+    assert_eq!(window.plan(0).0, [TILE as u32; 4]);
+    window.done();
+    window.rest(-10);
+    let tiles = &window.layers[0].tiles;
+    assert!(
+        tiles
+            .iter()
+            .all(|tile| (tile.edges[0], tile.edges[2]) == (0, 256))
+    );
+}
+
 #[test]
 fn a_host_is_told_which_layers_show_a_scroller() {
     let row = |at: f32, within| Drawing {

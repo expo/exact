@@ -993,9 +993,15 @@ impl Tiles {
         let mut axis = |axis: usize| {
             let view = [clip[axis] - offset[axis], clip[axis + 2] - offset[axis]];
             let long = view[1] - view[0];
+            let [mut start, mut end] = [bounds[axis], bounds[axis + 2]];
+            // The layout rounds to a 64th of a CSS pixel, so what is as wide as the screen can end a hair
+            // past it.
+            if start >= view[0] - 1 && end <= view[1] + 1 {
+                (start, end) = (start.max(view[0]), end.min(view[1]));
+            }
             // A tile is as wide as the view, and as tall when its content does not scroll down.
             let divided = match plane.scroller {
-                Some(_) => bounds[axis] < view[0] || bounds[axis + 2] > view[1],
+                Some(_) => start < view[0] || end > view[1],
                 None => axis == 1,
             };
             let side = match divided {
@@ -1004,12 +1010,12 @@ impl Tiles {
             }
             .max(SHORTEST.min(long));
             let tile = |at: i32| (at - from[axis]).div_euclid(side);
-            let content = tile(bounds[axis])..tile(bounds[axis + 2] - 1) + 1;
+            let content = tile(start)..tile(end - 1) + 1;
             let seen = tile(view[0])..tile(view[1] - 1) + 1;
             // Content that fits in the view is divided only while it is pulled out of it.
             if let Some(steady) = &mut steady
                 && ever[axis]
-                && bounds[axis + 2] - bounds[axis] > long
+                && end - start > long
             {
                 // Its first and its last pixel stay in their tiles.
                 let ends = [(clip[axis], seen.start), (clip[axis + 2] - 1, seen.end - 1)];
