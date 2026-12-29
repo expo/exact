@@ -988,10 +988,9 @@ fn snapshot_delta_entries_dfs_all_and_post_burst_trim_hold() {
         assert_eq!(burst_entries.len(), 90);
 
         // 2. Delta without Entry additions or removals keeps entries identical.
-        let delta_no_entries = producer
-            .next(make_tables(150, 90, 1024, 4.))
-            .unwrap()
-            .unwrap();
+        let mut moved = make_tables(150, 90, 1024, 4.);
+        moved.items[1].node.flags |= flag::AUTHOREDINERT;
+        let delta_no_entries = producer.next(moved).unwrap().unwrap();
         assert_eq!(delta_no_entries.header.whole, 0);
         assert!(delta_no_entries.entries.is_empty());
         assert!(exact_snapshot_apply(
@@ -1008,12 +1007,13 @@ fn snapshot_delta_entries_dfs_all_and_post_burst_trim_hold() {
         let ent_ptr2 = exact_snapshot_entries(snap, &mut ent_len);
         let delta_entries = core::slice::from_raw_parts(ent_ptr2, ent_len);
         assert_eq!(delta_entries, burst_entries.as_slice());
+        assert!(exact_snapshot_inert(snap, 3));
+        assert!(!exact_snapshot_inert(snap, 5));
 
-        // 3. Delta removing entries updates cached entries immediately.
-        let mut delta_fewer_entries = producer
-            .next(make_tables(150, 2, 1024, 8.))
-            .unwrap()
-            .unwrap();
+        // 3. Keep both leaves but move the inert flag to the other parent.
+        let mut fewer = make_tables(150, 2, 1024, 8.);
+        fewer.items[3].node.flags |= flag::AUTHOREDINERT;
+        let mut delta_fewer_entries = producer.next(fewer).unwrap().unwrap();
         assert_eq!(delta_fewer_entries.header.whole, 0);
         // The scene accepts removals with an incomplete table hint.
         delta_fewer_entries.header.tables = 0;
@@ -1030,6 +1030,8 @@ fn snapshot_delta_entries_dfs_all_and_post_burst_trim_hold() {
             .unwrap();
         let _ = exact_snapshot_entries(snap, &mut ent_len);
         assert_eq!(ent_len, 2);
+        assert!(!exact_snapshot_inert(snap, 3));
+        assert!(exact_snapshot_inert(snap, 5));
 
         // A shrinking delta releases the traversal buffers before the next read.
         let shrink = producer.next(make_tables(2, 1, 8, 0.)).unwrap().unwrap();

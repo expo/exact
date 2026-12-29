@@ -13,6 +13,7 @@ pub struct Held {
     stack: UnsafeCell<Vec<u32>>,
     order: UnsafeCell<Vec<u32>>,
     order_ready: Cell<bool>,
+    inert: [Cell<Option<(u32, bool)>>; 8],
     all: UnsafeCell<Vec<u32>>,
     all_ready: Cell<bool>,
     modal_nodes: BTreeSet<u32>,
@@ -41,6 +42,7 @@ pub unsafe extern "C" fn exact_snapshot_set_modal_panel(
     let h = &mut *raw.cast::<Held>();
     let changed = h.scene.set_modal_panel(node, modal);
     if changed {
+        h.inert = Default::default();
         h.order_ready.set(false);
     }
     changed
@@ -144,6 +146,25 @@ impl Held {
         ] {
             assert!(buf.capacity() <= 128);
         }
+    }
+
+    // Repeated rows share a parent, and controls within different rows often
+    // share a grandparent. Beyond those two levels use the iterative scene walk.
+    fn inert_ancestor(&self, node: u32, parent: bool) -> bool {
+        let slot = &self.inert[node as usize % self.inert.len()];
+        if let Some((id, value)) = slot.get() {
+            if id == node {
+                return value;
+            }
+        }
+        let value = if parent {
+            self.scene
+                .inert_with_parent(node, |id| self.inert_ancestor(id, false))
+        } else {
+            self.scene.inert(node)
+        };
+        slot.set(Some((node, value)));
+        value
     }
 
     fn sync_applied(&mut self, r: &Revision) {
@@ -260,6 +281,7 @@ pub unsafe extern "C" fn exact_snapshot_apply(raw: *mut c_void, revision: *const
             if cfg!(exact_text_root) {
                 return true;
             }
+            h.inert = Default::default();
             h.order_ready.set(false);
             h.all_ready.set(false);
             h.sync_applied(r);
@@ -343,7 +365,9 @@ pub unsafe extern "C" fn exact_snapshot_role(raw: *const c_void, node: u32) -> u
 /// Consumer is live.
 #[no_mangle]
 pub unsafe extern "C" fn exact_snapshot_inert(raw: *const c_void, node: u32) -> bool {
-    (*raw.cast::<Held>()).scene.inert(node)
+    let h = &*raw.cast::<Held>();
+    h.scene
+        .inert_with_parent(node, |parent| h.inert_ancestor(parent, true))
 }
 
 /// # Safety
