@@ -109,6 +109,9 @@ fn seeded_tx_scalar_leaf_elision_and_cost_soundness() {
         column.enclosing_kept.as_deref().unwrap(),
         owner.enclosing_kept.as_deref().unwrap(),
     ));
+    // A row with the inputs of the row around it takes no entry of its own.
+    let (row, inner) = enter_row(&plan, 0, false, &column, false).unwrap();
+    assert!(row.is_none() && inner.is_none());
 
     // End-to-end release check: O(1) scalar leaves inside `for` omit `kept(` while LoadDerive
     // and list-equality keep `kept(` in the emitted script.
