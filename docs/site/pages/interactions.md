@@ -941,9 +941,17 @@ An action opens and closes one too. `showPopover("details", source="details-butt
 **Point at a word in an image or a native view.** On iOS, iPadOS and macOS, pass `sourceRect` to `showPopover` or `togglePopover` with the ID of the view in `source`. Measure the rectangle in points from the view's top left, with y increasing downwards. A web page in an `iframe` works too.
 
 ```contract
-action define(word: string, x: number, y: number, w: number, h: number):
-  entry = word
-  showPopover("definition", source="page", sourceRect=DOMRect(x=x, y=y, width=w, height=h))
+component App:
+  state entry = ""
+  action define(word: string, x: number, y: number):
+    entry = word
+    showPopover("definition", source="page", sourceRect=DOMRect(x=x, y=y, width=48, height=20))
+  view:
+    column:
+      box id="page" height=300:
+        button "Define" press=define("tide", 40, 120)
+      column id="definition" popover="auto":
+        text entry
 ```
 
 The arrow follows the visible part of the rectangle when a sidebar or the window changes size. If the view scrolls its own content, call `showPopover` again with the new rectangle. The panel moves without closing. A compact iOS window shows a sheet.
