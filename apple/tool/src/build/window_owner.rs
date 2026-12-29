@@ -154,6 +154,7 @@ pub(crate) fn owner_policy(plan: &exact_plan::Plan) -> OwnerPolicy {
             || vertical_bar
             || sidebar
             || split_sidebar
+            || exact_core_link::plan_uses_sidebar_content(plan)
             || arrangement
             || widget.is_some()
             || insets.controller
