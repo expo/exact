@@ -30,13 +30,20 @@ The sample uses the Simulator’s size, appearance and text settings. Run `contr
 
 Previews that need a separate native link, such as a local Swift provider or `text-wrap="balance"`, cannot run here. For example, in `apps/shop`, try `exact dev ios --preview "Skeleton · Reduced Motion"`. Both `ProductCard` examples use balanced text. A split view needs a CLI built from an Exact checkout. Swift provider setup is unsupported.
 
-In a single-window Contract app on the prebuilt Simulator host without a canvas or `app.ts`, save a change to `text "Hello world"` or to the words a condition displays. For example, with a numeric `count`, change `review` to `rating` in both branches of this label.
+In a single-window Contract app on the prebuilt Simulator host without a canvas or `app.ts`, save a change to `text "Hello world"` or to the words a condition displays. In this example, change `review` to `rating` in both branches, save, then tap One.
 
 ```contract
-text (count == 1 ? "1 review" : `${count} reviews`)
+component Reviews:
+  state count = 2
+  action one:
+    count = 1
+  view:
+    column:
+      text (count == 1 ? "1 review" : `${count} reviews`)
+      button "One" press=one
 ```
 
-The visible branch updates with the current count. The other branch uses the new wording when you switch to it. Your selected tab, scroll position and field contents stay in the running session.
+The label changes from “2 reviews” to “2 ratings” when you save. Tapping One shows “1 rating.” Your selected tab, scroll position and field contents stay in the running session.
 
 Changing the condition, an action or the view tree needs a rebuild. You may also need to rebuild if the text doubles as a state value or if the edit moves code the session still uses. The terminal tells you why and the current screen stays open. Press `r` to relaunch or run `exact dev ios` again. Apps with multiple windows, `app.ts`, a canvas or a separate native link still relaunch on changes. Live saves work only in the Simulator. On a physical iPhone, build and install the app again. `--lan` shares the web preview.
 
