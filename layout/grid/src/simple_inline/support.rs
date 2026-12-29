@@ -679,19 +679,23 @@ pub(super) fn record_grid_child_obs(
     let (_, max_content_only) = widths.unwrap_or_default();
     let mut obs = ColdObs {
         ineligible,
-        measure_unconstrained_block: measured && !ineligible,
+        content_height: match measured && !ineligible {
+            true => ContentHeight::Asked,
+            false => ContentHeight::Unread,
+        },
         intrinsic_sizes: widths.and_then(|(sizes, _)| sizes).filter(|_| !ineligible),
         max_content_only,
         ..obs
     };
     let has_kids = !info.children.is_empty();
-    if obs.measure_unconstrained_block && has_kids {
+    if obs.content_height == ContentHeight::Asked && has_kids {
         cold.note_content_height();
     }
     if !kept || !cold.observed(&obs) {
-        if obs.measure_unconstrained_block && !has_kids {
+        if obs.content_height == ContentHeight::Asked && !has_kids {
             match keep_content_layout(ctx, cold, (ch, &info), &obs) {
-                Some(kept) => obs.content_kept = kept,
+                Some(true) => obs.content_height = ContentHeight::Kept,
+                Some(false) => {}
                 None => obs.ineligible = true,
             }
         }

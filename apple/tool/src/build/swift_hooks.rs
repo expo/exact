@@ -635,6 +635,7 @@ pub(super) struct SwiftHooks {
     pub gesture_cues: bool,
     pub layout_pan: Option<LayoutPan>,
     pub window_host: bool,
+    pub handoff: bool,
     pub restoration_lookup: bool,
     pub back_history: bool,
     pub account_view: bool,

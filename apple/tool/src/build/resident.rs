@@ -133,11 +133,27 @@ impl Resident {
                     .all(|b| b.is_ascii_alphanumeric() || b == b'-')
         }) =>
             "open ios: invalid app.id; repair ASCII labels in app.json".into());
-        let (plan, map) = origin::compile(
-            &app.join("app.contract"),
-            origin::Target::Resident,
-            |errors| contract::format_compile_errors(&errors).into(),
-        )?;
+        let entry = app.join("app.contract");
+        let (plan, map) = origin::compile(&entry, origin::Target::Resident, |errors| {
+            let findings = errors
+                .into_iter()
+                .map(|error| {
+                    let mut finding = crate::failure::check_failed(
+                        format!("[{}] {}", error.id, error.message),
+                        &["exact", "check", "ios"],
+                    );
+                    let file = error.file.as_deref().unwrap_or(&entry);
+                    if let Ok(text) = fs::read_to_string(file) {
+                        finding.range = contract::edits::diagnostic_ranges(
+                            file.display().to_string(),
+                            &text,
+                        )(error.span);
+                    }
+                    finding
+                })
+                .collect();
+            Failure::Admission(findings)
+        })?;
         Ok((manifest, plan, map))
     }
     /// Whether the app draws a canvas, and what its host cannot do.

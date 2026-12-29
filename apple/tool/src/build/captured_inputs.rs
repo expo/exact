@@ -132,6 +132,7 @@ impl CapturedInputs {
             (navigation, session, "attach_inspector", "int32_t", "void *, uint64_t, ExactContentOwnerId, bool"),
             (navigation, session, "set_sheet_interaction", "int32_t", "void *, uint64_t, ExactContentOwnerId, bool"),
             (navigation, session, "set_modal_bounds", "int32_t", "void *, uint32_t, float, float"),
+            (navigation, session, "allows_handoff", "bool", "void *"),
             (navigation, session, "target_id", "const uint8_t *", length_out),
             (navigation, session, "sync_auth_fence", "bool", "void *"),
             (navigation, session, "take_window_intent", "uint32_t", "void *, const uint8_t **, size_t *, const uint8_t **, size_t *, bool *, uint64_t *"),
