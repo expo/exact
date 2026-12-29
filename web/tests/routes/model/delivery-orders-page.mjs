@@ -19,14 +19,14 @@ function overwriteRefusedEntry(source) {
 // A release's route script reads the library from `$`. A development page has it in scope.
 const library = source => source.includes('(0,$.') ? '$.' : '';
 
-const restored = /(\(0,\$\.routeRestore\)|routeRestore)\(\);\s*\}\);/;
+const restored = /(\(0,\$\.routeRestore\)|routeRestore)\((request)?\);\s*\}\);/;
 const mutations = {
   'forget-arrival-entry': {route: source => once(source, /if\(from===(\$\.)?entry\)(\$\.)?entry=(\(0,\$\.historyEntry\)|historyEntry)\(\);/, '')},
   'stamp-only-receipt': {
     library: withoutStampGuard,
     route: source => once(source, 'if(url&&!active){', `if(url&&!active){${library(source)}stamp(false);return;}if(url&&!active){`),
   },
-  'drop-forward-after-back': {route: source => once(source, restored, '$1();navigation.dropForward();});')},
+  'drop-forward-after-back': {route: source => once(source, restored, '$1($2);navigation.dropForward();});')},
   'push-from-wrong-entry': source => once(source, 'function stamp(url,push){',
     "function stamp(url,push){if(push&&url==='/x')navigation.stepBeforePush();"),
   'overwrite-refused-entry': overwriteRefusedEntry,
@@ -38,7 +38,7 @@ const mutations = {
     `${library(source)}keptLoad(${library(source)}routeTop()[0]);`)},
   'ignore-toolbar-back': {route: source => once(source, "if(navigationType!=='traverse'){",
     "if(navigationType==='traverse'&&navigation.personBack)return;if(navigationType!=='traverse'){")},
-  'push-at-toolbar-back': {route: source => once(source, restored, '$1();if(navigation.personBack&&' +
+  'push-at-toolbar-back': {route: source => once(source, restored, '$1($2);if(navigation.personBack&&' +
     `navigation.canSeedPush()){${library(source)}stamp(${library(source)}routeTop()[2],true);history.go(-1);}});`)},
   'push-before-back-refusal': source => once(source, /const result=(?:\$c\.)?navigation\.traverseTo\(key\);/,
     '$&if(navigation.currentEntry.index+1<navigation.entries().length)stamp(routeTop()[2],true);'),
