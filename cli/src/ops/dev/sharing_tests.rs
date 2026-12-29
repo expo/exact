@@ -161,6 +161,10 @@ impl Folder {
                     Ok(Box::new(Copy(about, app(70))))
                 }),
             )
+            .carrier(
+                "macos",
+                Arc::new(|_, _| Err("launched a Studio copy".into())),
+            )
             .attaching(
                 "macos",
                 Arc::new(|socket| Box::new(exact_session_ios::Attached::macos(socket))),
@@ -496,6 +500,12 @@ fn the_m_key_shares_the_same_running_generation_without_a_build() {
     runner.child = Some(Command::new("cat").stdin(Stdio::piped()).spawn().unwrap());
     runner.share();
     folder.passes("close macos");
+    let detached = folder.exact("show macos count");
+    assert!(
+        detached.findings[0].message.contains("press m"),
+        "{:?}",
+        detached.findings
+    );
     // Even a build that would fail must leave the running app available.
     std::fs::write(folder.dir.path().join("app.contract"), "invalid").unwrap();
     runner

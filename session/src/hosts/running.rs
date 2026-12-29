@@ -84,7 +84,8 @@ impl Running {
         if !self.held.contains_key(name) {
             let failed = |e| Refused::new(Code::NoHost, format!("`{name}` did not launch: {e}"));
             let carrier = name.split('#').next().unwrap_or(name);
-            if carrier == "macos" && !self.hosts.carries(carrier) {
+            // Studio launches its own copies directly. A session command needs the shared window.
+            if carrier == "macos" {
                 return Err(Refused::new(Code::NoHost, "Run `exact dev macos` in this folder or press m in its terminal to share the open window again."));
             }
             if !self.hosts.carries(carrier) {
