@@ -64,7 +64,7 @@ enum {
     EXACT_OPENED = 1,       /* whether an earlier library failed */
     EXACT_CALL = 2,         /* call, source, arguments, places of its views */
     EXACT_DROPPED = 3,      /* call. Nobody waits for it any more */
-    EXACT_REPLY = 4,        /* request, status, place of the body */
+    EXACT_REPLY = 4,        /* request, status, headers (list of [name, value]), place of the body */
     EXACT_REPLY_FAILED = 5, /* request, reason */
     EXACT_KEPT = 6          /* handle, whether Exact keeps it */
 };
@@ -72,7 +72,7 @@ enum {
 enum {
     EXACT_ANSWER = 1,  /* call, value */
     EXACT_FAIL = 2,    /* call, code, message */
-    EXACT_SEND = 3,    /* call, request, method, url, place of the body or none */
+    EXACT_SEND = 3,    /* call, request, method, url, headers (list of [name, value]), place of the body or none */
     EXACT_KEEP = 4,    /* a handle from this turn's events */
     EXACT_RELEASE = 5, /* handle, once however often it was kept */
     EXACT_AGAIN = 6,   /* another turn, after the events that wait */

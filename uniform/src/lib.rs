@@ -52,7 +52,7 @@ pub use shadow::{Blurred, Shadow};
 pub use tiles::{Layer, LayerKey, Memory, Place, Plan, Port, Shows, Tile, Tiles};
 pub use vector::Vectors;
 pub use whole::{Spans, Whole};
-pub use workers::{Encoded, Workers};
+pub use workers::{Encoded, Source, Workers};
 
 #[cfg(test)]
 mod tests;

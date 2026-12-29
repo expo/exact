@@ -162,6 +162,7 @@ pub(crate) struct Census {
     pub edit_scripts: Option<crate::tokens::EditScripts>,
     pub asset_cache: Option<std::sync::Arc<crate::assets::Cache>>,
     pub app_bundle: Option<exact_js_ts_build::AppBundleCache>,
+    pub app_code: Option<crate::app_data::code::Cache>,
     #[cfg(test)]
     pub asset_work: (usize, usize),
     /// Some documents of this publication are static and others live, so an item may be markup in one and script in another.
