@@ -408,7 +408,9 @@ extension SessionView {
     updateShortcutMenu(revision, whole, generations, rootsChanged, reordered)
     retainDepartingDialogLayers(self, replaced: generations, animated: prevAnim && !whole)
     defer { clearDepartingLayers() }
-    var touched = Set(withTextSizeLimits(withLanguages(revision.presented, revision), revision))
+    var touched = Set(
+      withTextSizeLimits(
+        withLanguages(withImageArrivals(revision.presented, revision), revision), revision))
     #if APPEARANCE
       for id in raisedNodes(self, revision, revision.raising) + movedChildren {
         let view = views[id]
@@ -1089,3 +1091,5 @@ private func withLanguages<T>(_ nodes: T, _: some SceneRevision) -> T { nodes }
 @inline(__always) private func settleRoundedClips(
   _: some UIView, _: Set<UInt32>, _: Set<UInt32>, _: Set<UInt32>, _: Revision?
 ) {}
+
+@inline(__always) private func withImageArrivals<T>(_ nodes: [UInt32], _: T) -> [UInt32] { nodes }

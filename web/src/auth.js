@@ -168,6 +168,7 @@ function accountFence(error=''){
   }
   accountGen++;/*views{*/
   accountViews();/*}else{*//*}views*//*esm{*/
+  /*library{*/$appModP?.then(m=>m['exact:close']?.(),()=>{});/*}else{*//*}library*/
   $appMod=$appModP=null;/*}else{*//*}esm*/
   accountAsked++;
   if(accountLease)accountLease.logout=null;

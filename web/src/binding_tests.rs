@@ -53,6 +53,8 @@ fn a_list_count_does_not_retain_the_items() {
   derive size = ids.length
   derive top = first(ids) ?? 0
   derive copies = [1].map(tag => tags).length
+  derive many = tags.length > 1
+  derive any = ids.length != 0
   action add:
     tags = tags.concat([2])
   view:
@@ -77,12 +79,15 @@ fn a_list_count_does_not_retain_the_items() {
         view
     };
     assert_eq!(read(&[0, 1]), ["s0?.length"]);
+    assert_eq!(read(&[1]), ["s0?.length>0"]);
     assert_eq!(read(&[0, 2]), ["s0"]);
     assert_eq!(read(&[2, 0]), ["s0"]);
     assert_eq!(read(&[4]), ["d3('')?.length"]);
     assert_eq!(read(&[4, 5]), ["d3('')"]);
     assert_eq!(read(&[5, 4]), ["d3('')"]);
     assert_eq!(read(&[6]), ["s0"]);
+    assert_eq!(read(&[7]), ["s0?.length"]);
+    assert_eq!(read(&[8]), ["d3('')?.length>0"]);
 }
 
 #[test]
@@ -107,6 +112,7 @@ component App:
     .unwrap();
     let plan = Plan::new(&compiled);
     let view = covered_region(&plan);
+    plan.facts.cache_journal.set(true);
     crate::tests::run_js(&format!(
         r#"{EQUALITY}{}{}
 const assert = require('node:assert/strict'), k = '';
@@ -119,8 +125,11 @@ assert.equal(read([2], false), 1);
 read([3], true);
 assert.deepEqual([builds, walks], [1, 1]);
 read([3, 4], true);
+assert.deepEqual([builds, walks], [1, 1]);
+read([], true);
+read([5, 6], true);
 assert.deepEqual([builds, walks], [1, 2]);
-assert.equal(read([3, 4], false), 2);
+assert.equal(read([5, 6], false), 2);
 assert.equal(builds, 2);
 "#,
         cache_runtime(&plan, true, false, false, true),
@@ -1335,21 +1344,27 @@ if(read([['Door',2]]).join()!=="4,5,lb2") throw Error("stale unit");"#,
 
 #[test]
 fn a_count_of_a_reply_is_read_only_by_the_visits_that_show_it() {
-    let source = include_str!("../tests/fixtures/reply-visits.contract")
-        .replace(
-            "  state asked",
-            "  derive next = list.rows.map(id => id + 1)\n  state asked",
-        )
-        .replace(
-            "                button press=open",
-            "                text `${next.length}`\n                button press=open",
+    for (read, input) in [
+        ("next.length", "?undefined:d0('')?.length"),
+        ("next.isEmpty()", "?undefined:d0('')?.length>0"),
+    ] {
+        let source = include_str!("../tests/fixtures/reply-visits.contract")
+            .replace(
+                "  state asked",
+                "  derive next = list.rows.map(id => id + 1)\n  state asked",
+            )
+            .replace(
+                "                button press=open",
+                &format!("                text `${{{read}}}`\n                button press=open"),
+            );
+        let (_dir, mut request) = crate::regressions_tests::fixture(&source);
+        request.development = false;
+        let site = crate::prepare(&request).unwrap_or_else(|e| panic!("{e:?}"));
+        assert!(
+            site.files
+                .values()
+                .any(|file| String::from_utf8_lossy(file).contains(input)),
+            "{read}"
         );
-    let (_dir, mut request) = crate::regressions_tests::fixture(&source);
-    request.development = false;
-    let site = crate::prepare(&request).unwrap_or_else(|e| panic!("{e:?}"));
-    let guard = "?undefined:d0('')?.length";
-    assert!(site
-        .files
-        .values()
-        .any(|file| String::from_utf8_lossy(file).contains(guard)));
+    }
 }
