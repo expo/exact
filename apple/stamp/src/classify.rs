@@ -377,6 +377,7 @@ pub(crate) fn classify_and_compile(
         template.map_or(&manifest.name, |t| &t.executable_name),
         req.development_host.map(|dev| dev.manifest.sdk.clone()),
     )?
+    .with_handoff(&manifest, plan.publishes_handoff())?
     .with_languages(req.app_dir, &manifest)?;
     let local = packages.values().any(|id| id.starts_with("local/"));
     let mut entitlements = Entitlements::new(
