@@ -68,6 +68,9 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         {
             return Some(Verdict::Dropped);
         }
+        if event == EventKind::Navigate {
+            return Some(self.deliver_reader_action(slot, event, record, writes));
+        }
         Some(self.deliver_action(slot, event, Some(record), writes))
     }
 }

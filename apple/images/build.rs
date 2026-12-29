@@ -40,6 +40,7 @@ const CFGS: &[&str] = &[
     "exact_suggestions",
     "exact_text_language",
     "exact_text_root",
+    "exact_text_line_ink",
     "exact_text_size_limit",
     "exact_tier2_text",
     "exact_vectors",
@@ -68,6 +69,7 @@ fn main() {
         "route_motion",
         "motion_transaction",
         "suggestions",
+        "line_ink",
         "text_sizes",
     ] {
         let source = format!("../src/{name}.rs");

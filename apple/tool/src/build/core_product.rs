@@ -374,6 +374,7 @@ impl Selected {
             && !(per_app && exact_core_plan::text_language(plan))
             && !(per_app && exact_core_plan::inset::inset_clip(plan))
             && !(per_app && exact_core_plan::text_size_limit(plan))
+            && !(per_app && exact_core_plan::decoration_ink(plan))
         {
             return Ok(());
         }

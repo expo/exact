@@ -290,7 +290,7 @@ pub(super) fn command(
         || hooks.access_focus;
     // Native controls also carry typography, including the line height for system gaps.
     let supported = (!needs_native || flags.contains(&"exact_native"))
-        && (!(selected.system_spacing || selected.text_language)
+        && (!(selected.system_spacing || selected.text_language || selected.text_line_ink)
             || flags.contains(&"exact_typography"));
     reject_if!(!supported || !matches!(piece, "shown" | "inputs") =>
         "The iOS collection host needs the shown or inputs archive, but this plan selects {catalogue}/{piece}.");
@@ -370,6 +370,7 @@ pub(super) fn command(
         (selected.hover_look, "-hover-look", "exact_hover_look"),
         (selected.scroll_zoom, "-scroll-zoom", "exact_scroll_zoom"),
         (selected.image_fade, "-image-fade", "exact_image_fade"),
+        (selected.text_line_ink, "-line-ink", "exact_text_line_ink"),
         (selected.inset_clip, "-inset-clip", "exact_inset_clip"),
         (
             selected.text_size_limit,
