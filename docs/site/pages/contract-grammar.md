@@ -136,12 +136,14 @@ Write tests (`test`) and top-level properties (`always`, `after` and `never`) in
 ### use
 
 ```text
-use      = "use" ( names | "{" names [ "," ] "}" ) "from" STRING [ "by" "platform" ] NL ;
+use      = "use" ( names | "{" names [ "," ] "}" | "*" "as" NAME ) "from" STRING [ "by" "platform" ] NL ;
 names    = use-name { "," use-name } ;
 use-name = NAME [ "as" NAME ] ;
 ```
 
 `use Card, Row as ListRow from "./parts.contract"` brings in declarations from another file. The specifier is a relative `.contract` path, a built-in `exact:` module (`exact:content`, `exact:motion`) or a package name. A TypeScript or JSON file cannot be imported (`contract-no-imports`): call its exports as a [source](typescript.md), or read a JSON file with [`data`](#data).
+
+`use * as shop from "./shop.contract"` lets this file call the other file's functions, record constructors and package operations as `shop.total(cart)`. Only the names that the file calls are imported. To use a component, a style or a type name, import it by name. The alias must differ from every other name in the file, including its states and parameters and the members of its component in other files (`contract-use-shadows`, `contract-use-duplicate`).
 
 With `by platform` at the end of the line, a build for iOS reads `parts.ios.contract` when it exists beside `parts.contract`. `parts.contract` must exist, and its path must start with `./` or `../`. Both files declare each name in the line, with the same props, callbacks, slots, parameters, results, fields and values (`contract-use-interface`). See [Use another file on one platform](contract.md#use-another-file-on-one-platform) and [Give a platform its own styles](styles.md#give-a-platform-its-own-styles).
 
@@ -308,13 +310,13 @@ style        = "style" NAME block(style-line)
 style-params = NAME ":" type-expr { "," NAME ":" type-expr } [ "," ] ;
 style-line   = row | style-state | part | media ;
 row          = NAME "=" value { NAME "=" value } NL ;
-style-state  = [ "&" ] ":" ( "hover" | "active" | "focus-visible" | "disabled" | "checked" ) block(row)
+style-state  = [ "&" ] ":" ( "hover" | "active" | "focus-visible" | "disabled" | "checked" | "destructive" | "has(:active)" ) block(row)
              | ":" ( "hover" | "active" ) "::slider-thumb" block(row) ;
 part         = "::" NAME block(row) ;
 media        = "@media" "(" ( "min-width" | "max-width" ) ":" NUMBER [ "px" ] ")" block(media-line)
              | "@media" "(" "prefers-reduced-motion" ":" "reduce" ")" block(media-line)
              | "when" "env" "." "reducedMotion" block(media-line) ;
-media-line   = row | part | [ "&" ] ":" ( "active" | "disabled" | "checked" ) block(row) ;
+media-line   = row | part | [ "&" ] ":" ( "active" | "disabled" | "checked" | "destructive" ) block(row) ;
 ```
 
 ```contract
@@ -349,7 +351,7 @@ component App:
 - `style Child = Base with:` copies `Base` and changes some rows. Neither can have parameters. Instead, put only the added rows in a style of their own and apply both, as in `style=[Base(active), Child(active)]`.
 - A style with parameters can compute its rows. Apply it with `style=Inset(amount)` or inside `style=[…]`.
 - The rows in a plain style are literals (plus unquoted `animation-timeline=Name` for a declared `timeline`).
-- `@media` widths take a nonnegative pixel number (`600px` or `600`); other units are refused (`syntax-media-unsupported`). `:hover` and `:focus-visible` cannot go inside `@media` (`lower-media-state-literal`).
+- `@media` widths take a nonnegative pixel number (`600px` or `600`); other units are refused (`syntax-media-unsupported`). `:hover` and `:focus-visible` cannot go inside `@media` (`lower-media-state-literal`), and neither can `:has(:active)` (`lower-state-literal`).
 
 [Style parts and states](#style-parts-and-states) lists the names that `::` and `:` accept and the hosts that draw them.
 
@@ -1681,7 +1683,7 @@ The size rows accept lengths, percentages and the [intrinsic sizing keywords](st
 
 ### Style parts and states
 
-A part styles a piece that the host draws inside an element. A state styles an element while it is hovered, pressed, focused, disabled or checked. Write either as an indented block, in a `style` or under an element, before the children.
+A part styles a piece that the host draws inside an element. A state styles an element while it is hovered, pressed, focused, disabled, checked or marked destructive. Write either as an indented block, in a `style` or under an element, before the children.
 
 ```contract
 style Field:
@@ -1735,9 +1737,9 @@ Slider part colours must be 6- or 8-digit hex literals (`#RRGGBB` or `#RRGGBBAA`
 | `:active` | Web, iOS, macOS, Android, Linux. The four native hosts take `background-color`, `opacity` and `scale` only (`color` and `cursor` are web-only). Windows refuses the block. |
 | `#name:` in one of these three | Web. In `:hover` also Android and Linux. In `:focus-visible` also Linux. In `:active` also iOS, Android and Linux, with the rows of the line above; macOS accepts the same rows and shows the child's resting style, and Windows refuses the block. In `:hover` and `:focus-visible`, the other hosts accept it and show the resting style. |
 | `:has(:active)` | Web and iOS. A literal `background-color` on the container while a descendant is pressed. |
-| `:disabled`, `:checked` | All five |
+| `:disabled`, `:checked`, `:destructive` | All five. `:destructive` reads a `button`'s [`destructive` flag](styles.md#states), and other elements refuse it. |
 
-A native control draws its own states, so most state blocks need an element that you style yourself, such as a `button` with `appearance="none"` (`lower-state-target`). Native buttons and list rows still accept `:active`, and native controls accept `:focus-visible` with `outline*` rows. `:hover` and `:focus-visible` require literal rows (`lower-state-literal`), while `:active`, `:disabled` and `:checked` accept expressions on an element (inside a plain `style`, all rows are literals).
+A native control draws its own states, so most state blocks need an element that you style yourself, such as a `button` with `appearance="none"` (`lower-state-target`). Native buttons and list rows still accept `:active`, list rows also accept `:has(:active)`, and native controls accept `:focus-visible` with `outline*` rows. `:hover`, `:focus-visible` and `:has(:active)` require literal rows (`lower-state-literal`), while `:active`, `:disabled`, `:checked` and `:destructive` accept expressions on an element (inside a plain `style`, all rows are literals).
 
 An element's own `:hover`, `:focus-visible` or `:active` can hold blocks for the children it names: `#dot:` and rows, which are literals. The name is the `id` of an element inside it, written in the same component and outside any `for` between the two (`syntax-state`). A `style`, an `atom` and `@media` take no such blocks. [Styles](styles.md) has an example.
 

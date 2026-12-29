@@ -3,7 +3,7 @@ use crate::{
     Shadow, Shape,
     atlas::{Atlas, Held, MaskKey, Place},
     lower::{Placed, UNCLIPPED, placed},
-    parts::{Cross, Making, Needs, Part, parts_of, splits_pixels},
+    parts::{Cross, Edges, Making, Needs, Part, meet, parts_of, splits_pixels},
     picture::is_opaque,
     quick::Quick,
 };
@@ -227,7 +227,8 @@ pub(crate) enum Texels {
     Sheet(usize),
 }
 
-pub(crate) type Draws = Vec<(Texels, Part, Range<u32>)>;
+/// Instances to draw together, with the box of the pixels that they touch.
+pub(crate) type Draws = Vec<(Texels, Part, Range<u32>, Edges)>;
 
 /// What is drawn into a target: the colour it is cleared to, premultiplied, and ranges of
 /// instances.
@@ -958,7 +959,7 @@ impl Renderer {
                 max_depth: one,
             }));
         }
-        self.add(draws, &mut commands, &mut reads);
+        self.add(&draws, None, &mut commands, &mut reads);
         reads.sort_unstable();
         reads.dedup();
         frame.commands.push(Command::BeginRenderPass(PassDesc {
@@ -979,15 +980,24 @@ impl Renderer {
         frame.commands.push(Command::EndRenderPass);
     }
 
-    /// Adds draws to a pass, and the textures that they read.
-    pub(crate) fn add(&self, draws: Draws, commands: &mut Vec<Command>, reads: &mut Vec<u32>) {
+    /// Adds draws to a pass, or those that touch the box `within`, and the textures that they read.
+    pub(crate) fn add(
+        &self,
+        draws: &Draws,
+        within: Option<Edges>,
+        commands: &mut Vec<Command>,
+        reads: &mut Vec<u32>,
+    ) {
         let Some((buffer, holds)) = self.buffer else {
             return;
         };
         let (mut bound, mut with, mut has_buffer) = (None, None, false);
         let buffer = Handle::new(buffer, 1);
         let atlas = self.texture.map_or(0, |(index, _)| index);
-        for (texels, part, Range { start, end }) in draws {
+        for &(texels, part, Range { start, end }, touched) in draws {
+            if within.is_some_and(|within| !meet(touched, within)) {
+                continue;
+            }
             let texture = match texels {
                 Texels::Any => bound.unwrap_or(atlas),
                 Texels::Atlas => atlas,

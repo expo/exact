@@ -766,7 +766,7 @@ export function declaredSplitTests({ test, afterAll }) {
     assert.deepEqual(await lists(), [['visible', false], ['hidden', true]]);
   });
 
-  // WebKit does not focus a slider that is dragged, so no blur ends the drag.
+  // WebKit can blur a held slider before it sends change on release.
   regressionTest('flat-tabs', 900, `ends a drag in the tab it leaves`, async (page, url) => {
     await page.goto(url.href);
     await press(page, 'Open');
@@ -775,12 +775,14 @@ export function declaredSplitTests({ test, afterAll }) {
     await page.mouse.move(x + 8, y + height / 2);
     await page.mouse.down();
     await page.mouse.move(x + 120, y + height / 2);
+    await level.focus();
     assert.notEqual(await level.inputValue(), '0');
     await page.getByRole('button', { name: 'Two', exact: true }).evaluate(node => node.click());
     await frames(page);
     assert.equal(await level.inputValue(), '0', 'the list drops the value it never sent');
     await page.mouse.up();
-  }, ['chromium', 'webkit']);
+    assert.equal(await level.inputValue(), '0', 'releasing the thumb cannot restore the edit');
+  }, engines);
 
   regressionTest('empty-tabs', 900, `observes the active tab with one observer`, async (page, url) => {
     await page.addInitScript(() => {

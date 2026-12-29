@@ -10592,6 +10592,7 @@ saved entry `…` is no longer declared; rebuild the bake
 ### `contract-use-duplicate`
 
 ```text
+`use * as …` takes the name `…`, which another `use` brings too; choose another alias
 `use …` brings the … `…` declared in …, and another `use` already brought the one declared in …: a declaration is its file's, however alike the two read; declare it once and `use` it from that file, or rename one with `as`
 ```
 
@@ -10618,6 +10619,13 @@ Import `…` from an app or package source.
 ```text
 `…` is a shape declared in `…`, and this file's `…` is a `fn`; rename one, then name the shape in a `use`
 `…` is a … declared in `…`, which this file does not name
+```
+
+### `contract-use-namespace`
+
+```text
+`…` is a …, and `use * as` reaches only what an expression or an action can call: import it by name, as in `use … from "…"`
+`…`, from `use * as …`, can only be called through, as in `….…(…)` in an expression or an action: import a component, a style or a type by name, as in `use … from …`
 ```
 
 ### `contract-use-package`
@@ -10655,6 +10663,7 @@ keep the app and its Contract source on the same filesystem path root
 ### `contract-use-shadows`
 
 ```text
+`use * as …` takes the name `…`, which already has a meaning in this file; choose another alias
 `use …` brings a … `…` that this file declares too; rename one with `as`
 ```
 

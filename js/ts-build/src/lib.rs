@@ -35,6 +35,8 @@ use std::process::{Command, Output as ProcessOutput};
 use std::{env, fmt, fs};
 
 pub const TOOLS_DIR_ENV: &str = "EXACT_TS_TOOLS_DIR";
+/// The checker that replaces the pinned `tsc`: a path, or a name on `PATH`.
+pub const CHECKER_ENV: &str = "EXACT_TS_CHECKER";
 pub const TOOLS_CACHE_SUBDIR: &str = "esbuild-0.28.2-tsc-7.0.2";
 pub const TARGET_ECMASCRIPT_EDITION: &str = "es2020";
 pub const BUNDLE_FILENAME: &str = "app.bundle.mjs";
@@ -56,20 +58,25 @@ impl Tools {
 
     pub fn resolve() -> Result<Self, BuildError> {
         let var = |k| env::var(k).ok().filter(|v| !v.is_empty());
-        if let Some(dir) = var(TOOLS_DIR_ENV) {
-            return Self::resolve_in(Path::new(&dir));
+        let tools = if let Some(dir) = var(TOOLS_DIR_ENV) {
+            Self::resolve_in(Path::new(&dir))?
+        } else {
+            let rel = Path::new("exact/ts-tools").join(TOOLS_CACHE_SUBDIR);
+            let dir = var("XDG_CACHE_HOME")
+                .map(|d| PathBuf::from(d).join(&rel))
+                .filter(|p| p.is_dir())
+                .or_else(|| {
+                    var("HOME")
+                        .or_else(|| var("USERPROFILE"))
+                        .map(|h| PathBuf::from(h).join(".cache").join(&rel))
+                })
+                .ok_or_else(|| missing_tools("no cache directory"))?;
+            Self::resolve_in(&dir)?
+        };
+        match var(CHECKER_ENV) {
+            Some(checker) => tools.with_checker(Path::new(&checker)),
+            None => Ok(tools),
         }
-        let rel = Path::new("exact/ts-tools").join(TOOLS_CACHE_SUBDIR);
-        let dir = var("XDG_CACHE_HOME")
-            .map(|d| PathBuf::from(d).join(&rel))
-            .filter(|p| p.is_dir())
-            .or_else(|| {
-                var("HOME")
-                    .or_else(|| var("USERPROFILE"))
-                    .map(|h| PathBuf::from(h).join(".cache").join(&rel))
-            })
-            .ok_or_else(|| missing_tools("no cache directory"))?;
-        Self::resolve_in(&dir)
     }
 
     /// The native checker the build runs and digests.
@@ -98,6 +105,13 @@ impl Tools {
                 .or_else(|| executable(Path::new("bin/tsc")))
                 .ok_or_else(|| missing(&format!("lib/tsc, {} or bin/tsc", platform.display())))?,
         })
+    }
+
+    /// Check with the program at `checker`, a path or a name on `PATH`, instead of
+    /// the pinned `tsc`. A program named `bun` runs `bun check`.
+    pub fn with_checker(mut self, checker: &Path) -> Result<Self, BuildError> {
+        self.checker = check::find(checker)?;
+        Ok(self)
     }
 }
 

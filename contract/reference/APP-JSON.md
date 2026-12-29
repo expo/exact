@@ -50,7 +50,7 @@ Set `host.android.minSdkVersion` to the oldest Android API level the app support
 
 A direct Android APK defaults to `["arm64-v8a"]`. For a 32-bit Arm device, install the Rust target with `rustup target add armv7-linux-androideabi` and set `host.android.abis` to `["armeabi-v7a"]`. List both ABIs to share one APK. A development build uses the connected device’s preferred ABI when available. To override the list for one build, run `exact build android --abis armeabi-v7a,arm64-v8a`.
 
-ARMv7 requires a source checkout. Use it for Contract and Rust data apps. The pinned TypeScript engine and prebuilt native modules require `arm64-v8a`.
+ARMv7 requires a source checkout on macOS or Linux. Use it for Contract and Rust data apps. The pinned TypeScript engine, Rust module providers and prebuilt native modules require `arm64-v8a`.
 
 To offer a direct APK on Android TV, set `host.android.television` to `{ "banner": "assets/tv-banner.png" }`. The [banner](https://developer.android.com/training/tv/get-started/create#banner) is a PNG of 320 by 180 pixels. The TV's home screen shows it without a title, so draw the app's name in it. The APK then lists the app on a TV and needs no touchscreen. Make every action reachable with a remote. A Play build refuses this setting.
 
@@ -104,9 +104,9 @@ How the app appears outside its own window: the system's menus, share sheets, li
 | `share_target` | `{ action, params, method, enctype, handle, claim }` | Set `action` to the receiving route. On the web, publish a [web app manifest](#identity-and-install) and give at least one of `params.title`, `params.text` and `params.url` a distinct query parameter name. The browser sends these fields by GET. Static sites cannot receive files. A [standalone iOS app](#receiving-a-share-on-ios) receives them too. |
 | `launch_handler` | `{ client_mode }` | Where a launch or an opened document lands: `navigate-existing` (default) delivers it to the front window, `navigate-new` opens a window per document, and `focus-existing` brings the front window forward. |
 | `open_url` | `{ schemes }` | URL schemes `openURL` may hand to the system beyond `http`, `https`, `mailto` and `tel`, such as an editor's `vscode`. An undeclared scheme stays refused. |
-| `intents` | `{ entities, tools }` | Describes Contract tools for Apple App Intents, Android AppFunctions and WebMCP. A web page offers its tools to the browser's assistant. The prebuilt iOS host cannot run these tools through Siri or Shortcuts. |
+| `intents` | `{ entities, tools }` | Describes Contract tools for Apple App Intents, Android AppFunctions and WebMCP. A web page offers its tools to the browser's assistant, and a standalone iOS app runs tools that [meet its requirements](#tool-metadata-on-ios) as App Intents, which the prebuilt iOS host cannot do. |
 | `controls` | one entry with `kind`, `title`, `symbol`, `tool` and `authentication` | A [recording button](#recording-control-on-ios) and its Live Activity for a standalone iOS 18 or later development app. |
-| `widgets` | list of widget entries | [Home Screen and Lock Screen widgets](#iphone-widgets) of a standalone iOS app, and [home screen widgets on Android](#android-widgets): each a `kind`, the `component` that draws it, its `props`, `refresh`, `families` and `preview`. On iOS, add a `configuration` to offer [choices in Edit Widget](#choices-in-edit-widget). |
+| `widgets` | list of widget entries | [Home Screen and Lock Screen widgets](#iphone-widgets) of a standalone iOS app, and [home screen widgets on Android](#android-widgets): each a `kind`, the `component` that draws it, its `props`, `refresh`, `families` and `preview`. Add a `configuration` to let a person [choose what each widget shows](#choices-in-edit-widget). |
 | `quiet_push_when_shown` | boolean, default `false` | In a standalone iOS or Android app with routes and `subscribePush()`, keep a [push](../../modules/PACKAGES.md#register-for-push) quiet when its path and query match the active window. |
 | `notification_actions` | object of `{ url, headers, buttons, unconfirmed }` by category | [Buttons on a push](../../modules/PACKAGES.md#answer-a-push-from-its-buttons) in a standalone iOS or Android app with routes and `subscribePush()`. A press sends one POST to `url` with the app closed. |
 | `live_activities` | list of Live Activity entries | [Live Activities](../../modules/BUILTINS.md#show-a-live-activity) each have a `kind`, the `component` that draws it, its `state` and `preview`, with `push` for updates by push, `press` for [its buttons on iOS](../../modules/BUILTINS.md#put-a-button-in-an-activity-on-ios), `android` for [the parts of its Android notification](../../modules/BUILTINS.md#show-a-live-activity-on-android), and [starts by push on iOS](../../modules/BUILTINS.md#start-an-activity-by-push-on-ios). |
@@ -409,7 +409,7 @@ To keep an existing SwiftUI [`WidgetBundle`](https://developer.apple.com/documen
 
 For Swift files and resources alone, use `"widgetBundle": "ios/Widgets"`. To share a Swift library, name one product whose package is in the `apple/SDK/` or `ios/SDK/` folder of a provider the app uses. Shelf puts [ShelfKit](../../apple/tool/tests/fixtures/widget-bundle/modules/shelf/ios/SDK/ShelfKit) in `modules/shelf/ios/SDK/ShelfKit/`. Its folder and library product have the same name.
 
-Both targets `import ShelfKit` to use the same Codable type and App Group store. Exact builds that product and its dependencies separately with extension API restrictions. The extension cannot import the app's Exact modules.
+Both targets `import ShelfKit` to use the same Codable type and App Group store. Exact builds that product and its dependencies separately with extension API restrictions. Neither the product nor its dependencies can use a Swift package binary target. The extension cannot import the app's Exact modules.
 
 The folder supplies one `@main` entry point. Exact compiles the Swift files together in Swift 5 mode and uses the app's minimum iOS version. Set `minimumOS` to at least `"17.0"` to use `containerBackground` without an availability check. Exact builds one widget extension, so omit `widgets`, `live_activities` and `controls` when you supply the bundle.
 
@@ -721,7 +721,12 @@ Each `intents.tools` key names a Contract `tool`. Its entry requires a nonempty 
 - `apple.openOnFailure` defaults to `false`. Set it to `true` to offer to open the app when the tool’s `fails when` condition is true after the action.
 - `confirm` is what a web page asks the person before a `destroys` tool runs. It takes a `message` and an optional `cancel`, the label of the button that refuses.
 
-A standalone single-window iOS app targeting iOS 17 or later can offer a local action with one or more arguments. Each argument can be a string, a finite number, a safe integer or an entity offered by a declared widget. The result is optional and must be numeric when present. Use `"doors": ["apple"]` and an `apple` object. Remove `apple.tool` if present.
+The Apple descriptor records the tool's inputs, result schema and confirmation requirement. A standalone iOS app also gets an App Intent for each tool, and an App Shortcut for each tool with `apple.phrases`. [Declare tools in your app](../../docs/site/pages/agents.md#declare-tools-in-your-app) shows the settings. This build requires:
+
+- `"minimumOS": "17.0"` or later in `host.ios`.
+- An `apple` object, which can be empty, in each tool's entry. If the entry lists `doors`, include `apple`. Remove `apple.tool` if present.
+- A local action with one or more required arguments. Each can be an unrestricted string, a finite number, a safe integer or an entity offered by a declared widget. The result is optional and must be numeric when present. Leave out the `destroys` and `available when` clauses.
+- One window without recording controls (`controls`), a custom widget bundle (`host.ios.widgetBundle`) or signed plan updates (`delivery.json`).
 
 With a valid tool and its metadata, `exact build ios --plan --json` exits 0 with `stampable: false`. The `native_reasons` list identifies two blockers.
 
@@ -786,7 +791,7 @@ For example, a web app that takes photos and copies text includes these entries 
 Contract accepts these standard package views.
 
 - [`Map`](../../modules/PACKAGES.md#exactmaps) from `@exact/maps` on iOS, Android, macOS and the web. On iOS, omit Canvas drawers in `data/`.
-- [`Viewfinder`](../../modules/PACKAGES.md#exactmedia) from `@exact/media` on iOS, Android and the web. On iOS, omit Canvas drawers in `data/`.
+- [`Viewfinder`](../../modules/PACKAGES.md#take-a-photo-on-ios-android-and-the-web) from `@exact/media` on iOS, Android and the web. On iOS, omit Canvas drawers in `data/`.
 - [`barcode-scanner`](../../modules/PACKAGES.md#exactbarcode-scanner) from `@exact/barcode-scanner` on iOS, macOS, Android and the web. On iOS, omit Canvas drawers in `data/`.
 - [`pencil-interaction`](../../modules/PACKAGES.md#exactpencil) from `@exact/pencil` in standalone iOS apps without collections or Canvas drawers in `data/`.
 - [`shader`](../../modules/PACKAGES.md#exactshader) from `@exact/shader` on the web and Android. The [shader recipe](docs/recipes/gpu-shader.md) lists the limits on Android.
@@ -821,7 +826,7 @@ The table lists declared capabilities, including ones a host refuses.
 | `geolocation` | `@exact/location` | `getCurrentPosition` and `geolocationPermission` |
 | `ipc.listen` | `@exact/local-server` | `bindUnixSocket` |
 | `local-auth` | `@exact/local-auth` | `authenticate` and `canAuthenticate` |
-| `media.camera` | `@exact/barcode-scanner`, `@exact/media` | The `barcode-scanner` view, `takePhoto`, `takeStillPhoto`, the `Viewfinder` view and all three video recording operations |
+| `media.camera` | `@exact/barcode-scanner`, `@exact/media` | The `barcode-scanner` view, `takePhoto`, `takeStillPhoto` (Android), the `Viewfinder` view and all three video recording operations |
 | `media.microphone` | `@exact/media` | `startAudioRecording`, `stopAudioRecording`, the latest-value stream `audioLevel` and all three video recording operations. For live samples on standalone iOS, macOS, Android and the web, see [`local/microphone`](../../modules/AUTHORING.md#hear-the-microphone). |
 | `net.dns-sd` | `@exact/local-network` | The `nearbyServices` stream. Write a grant for each service type, such as `net.dns-sd _example._tcp` |
 | `net.listen.loopback` | `@exact/local-server` | `bindLoopback`, `closeListener` and the `requests` stream |

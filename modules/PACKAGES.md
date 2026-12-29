@@ -35,8 +35,8 @@ a host that cannot link these providers.
 - Standalone iOS and Android apps without collections can let a person
   choose contacts with [`@exact/contacts`](#exactcontacts) and search the
   photo library with [`@exact/photos`](#find-a-photo-by-its-capture-time).
-  Standalone iOS, macOS and Android apps without collections can pick
-  photos or videos with [`pickMedia`](#exactphotos).
+- Standalone iOS, macOS and Android apps without collections can let a person
+  choose photos or videos with [`pickMedia`](#exactphotos).
 - Standalone iOS, macOS and Android apps without collections can read the
   device's details and follow its network with [`@exact/device`](#exactdevice).
   The Android apps can also read [how the app ended before](#read-how-the-app-ended-before)
