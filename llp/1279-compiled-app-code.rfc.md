@@ -93,8 +93,8 @@ typedef struct {
 - **`wake` takes a number and no pointer.** Exact ignores one that names a closed library, and drops a reply that was meant for it.
 - **An app can link several libraries.** The build hides every symbol except the one function, as it does for Rust modules
   on Apple systems. Without this, two libraries that each contain a language's own runtime do not link. On Windows each library is a DLL. Each source belongs to one library (LLP 1172.026 §3.2), and the build refuses a name that two of them answer.
-- **`exports` lists what the library offers:** each source, function and region (LLP 1279.001), with its kind, its name and the SHA-256 of its types, written out in full
-  with the names of their fields in order. For a region, its controls are part of this.
+- **`exports` lists what the library offers:** each source and function, with its kind, its name and the SHA-256 of its types, written out in full
+  with the names of their fields in order.
 - **The plan names one owner for each source.** Exact refuses a library of another version, or one that does not offer something that the plan or `app.ts` takes from it, with the same types. A library can offer more than is taken.
   Exact does not open one from which nothing is taken.
 
