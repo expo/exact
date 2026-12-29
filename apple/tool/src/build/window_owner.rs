@@ -49,6 +49,7 @@ pub(crate) struct OwnerPolicy {
     pub status_bar_ports: bool,
     pub sibling_scrolls: bool,
     pub scroll_changes: bool,
+    pub list_strip: bool,
     pub scroll_completion: bool,
 }
 
@@ -180,6 +181,7 @@ pub(crate) fn owner_policy(plan: &exact_plan::Plan) -> OwnerPolicy {
         status_bar_ports: arrangement || super::super::multiple_ports(plan),
         sibling_scrolls: super::super::sibling_scrolls(plan),
         scroll_changes: listens(exact_plan::EventKind::Scroll),
+        list_strip: exact_core_plan::lists::uses_strip(plan),
         scroll_completion: listens(exact_plan::EventKind::Scrollend)
             || exact_core_plan::snap_changes(plan)
             || exact_core_plan::presentation::has_swipe_toggles(plan),

@@ -1989,3 +1989,4 @@
 {"command":"cargo test -p exact-library-abi","seconds":0.183,"build_seconds":0.0,"evidence":"apportioned"}
 {"command":"cargo test -p exact-library-fixtures","seconds":0.164,"build_seconds":0.0,"evidence":"apportioned"}
 {"command":"cargo test -p exact-app","seconds":0.185,"build_seconds":0.0,"evidence":"apportioned"}
+{"command":"cargo test -p exact-apple-delivery --features refusals","seconds":60.0,"build_seconds":0.0,"evidence":"apportioned"}

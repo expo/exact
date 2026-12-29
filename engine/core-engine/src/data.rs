@@ -456,12 +456,17 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         })
     }
 
-    pub fn delivery_checked(&mut self, status: u8, seq: u64, staged: bool) -> Verdict {
+    pub fn delivery_checked(
+        &mut self,
+        status: exact_core_plan::host_facts::DeliveryStatus,
+        seq: u64,
+        staged: bool,
+    ) -> Verdict {
         if !DATA {
             return Verdict::Accepted;
         }
         self.update_host_facts(|facts| {
-            facts.delivery.check_status = status;
+            facts.delivery.checked(status);
             facts.delivery.seq = seq;
             facts.delivery.staged = staged;
         })

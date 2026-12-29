@@ -87,7 +87,9 @@ pub(crate) fn script(plan: &Plan) -> String {
     let mut files = String::new();
     if modules.shares_files || modules.shows_file {
         let source = include_str!("app-files.js");
-        files += &select_template(source, "login", modules.account_sources);
+        let client = plan.facts.app_module.client.is_some();
+        let source = select_template(source, "client", client);
+        files += &select_template(&source, "login", modules.account_sources);
     }
     if modules.shows_file {
         files += include_str!("show-file.js");
