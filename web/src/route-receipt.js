@@ -1,3 +1,9 @@
+/*late-field{*/if(moved||traversing===true)routeLanded=null;
+else if(routeLanded&&!routeLanded.isConnected){
+  routeLanded=false;
+  routeArrive(top);
+}
+/*}else{*//*}late-field*/
 if(published&&moved&&/*tabs{*//*tab-focus{*/!tabChanged&&traversing!==true&&/*}else{*/traversing!==true&&(tabChanged||/*}tab-focus*//*}else{*/traversing!==true&&/*}tabs*/now.length>=old.length/*tabs{*//*tab-focus{*//*}else{*/)/*}tab-focus*//*}else{*//*}tabs*/)routeArrive(top/*split-editor{*/,field/*}else{*//*}split-editor*/);
 /*stack-hash{*/routeJump(changed,(moved||prev[5]!==top[5])&&(!published||traversing!==true&&now.length>=old.length)&&top[5]);/*}else{*//*}stack-hash*/
 /*shell-travel{*/routeKeepControl(moved||prev[5]!==top[5]);/*}else{*//*}shell-travel*/

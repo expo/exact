@@ -404,10 +404,6 @@ pub(crate) fn literal_documents(
     Ok(routes)
 }
 
-fn all_render(plan: &Plan, policy: RenderPolicy) -> bool {
-    plan.routes.iter().all(|r| r.render == policy)
-}
-
 /// The declared redirects, for the server that reads `routes.json`.
 pub(crate) fn redirect_rows<'a>(plan: &'a Plan) -> impl Iterator<Item = serde_json::Value> + 'a {
     plan.redirects.iter().filter_map(|rd| {
@@ -564,7 +560,7 @@ fn only_router(plan: &Plan) -> bool {
 
 // A press on a build-rendered route can move even if it reads no stack.
 fn local_move(plan: &Plan) -> bool {
-    reached(plan).moves && all_render(plan, RenderPolicy::Build)
+    reached(plan).moves && plan.routes.iter().all(|r| r.render == RenderPolicy::Build)
 }
 
 fn moving_stack(plan: &Plan) -> bool {
@@ -1140,8 +1136,7 @@ pub(crate) fn session(plan: &Plan, options: Session) -> Result<String, String> {
     let drop = plan.facts.route_options.restored.as_deref();
     let restored = drop.is_some();
     let source = select_template(&source, "stays", asks || restored);
-    let asked = options.data_module && plan.facts.route_options.client_shell;
-    let source = select_template(&source, "asked", asked);
+    let source = select_template(&source, "asked", options.data_module && shell);
     let fresh = plan.facts.route_options.fresh.is_some();
     let source = select_template(&source, "fresh", fresh);
     let source = select_template(&source, "restored", restored);
@@ -1212,7 +1207,12 @@ pub(crate) fn session(plan: &Plan, options: Session) -> Result<String, String> {
     let visits = owner.or(visits).map(|row| row.0.to_string());
     let source = source.replace("/*visit-loop*/", visits.as_deref().unwrap_or("null"));
     let source = select_template(&source, "frame-walk", framed);
-    let source = select_template(&source, "headings", crate::resource_heading::possible(plan));
+    let headed = crate::resource_heading::possible(plan);
+    let source = select_template(&source, "headings", headed);
+    // `routeLanded` is the heading that the latest arrival focused, until the person leaves it. A
+    // blurred window keeps its active element. When a turn removes the heading, it is false, and an
+    // autofocus field gets one chance to take the focus.
+    let source = select_template(&source, "late-field", headed && shell && autofocus);
     let framed = framed || visits.is_some();
     let source = select_template(&source, "frame-record", plan.facts.development || framed);
     let source = select_template(&source, "visit-frame", framed);

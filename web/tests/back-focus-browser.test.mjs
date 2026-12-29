@@ -1,11 +1,186 @@
 import {afterAll, beforeAll, describe, test, expect} from 'bun:test';
-import {mkdtempSync, rmSync} from 'node:fs';
+import {mkdtempSync, readFileSync, rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {suiteBrowser} from '../../tools/browser/launch.mjs';
 import {inBrowser, publishLiteral} from './route-loading/literal-browser.mjs';
 import {prose} from './support/published-pages.mjs';
 import {webPublisher} from './support/browser.mjs';
+
+describe('a tab that loses the focus and gets it back in one task hands it to its neighbour', () => {
+  let dir, sites;
+  beforeAll(() => {
+    dir = mkdtempSync(join(tmpdir(), 'exact-tab-return-'));
+    const source = 'routes nav:\n  home "/"\n' +
+      readFileSync(new URL('./routes/focus-recovery.contract', import.meta.url), 'utf8');
+    const cli = webPublisher(process.env.EXACT_WEB_PUBLISHER);
+    sites = [false, true].map(dev => publishLiteral(dir, dev ? 'dev' : 'release', source, cli, dev));
+  }, 120000);
+  afterAll(() => { if (dir) rmSync(dir, {recursive: true, force: true}); });
+
+  for (const engine of ['chromium', 'firefox', 'webkit']) test(engine, async () => {
+    const browser = await suiteBrowser(engine);
+    try {
+      for (const site of sites) await inBrowser(browser, site, 'precommit', async ({page, open, errors}) => {
+        await open('/');
+        await page.evaluate(() => {
+          for (const id of ['two', 'one', 'two']) document.querySelector(`[data-testid=${id}]`).focus();
+        });
+        // Enter removes this tab. The tab beside it is disabled.
+        await page.keyboard.press('Enter');
+        await page.waitForFunction(() => !document.querySelector('[data-testid=two]'));
+        expect(await page.evaluate(() => [document.activeElement.dataset.testid,
+          ...[...document.querySelectorAll('[role=tab]')].filter(tab => tab.tabIndex === 0).map(tab => tab.dataset.testid),
+        ])).toEqual(['three', 'three']);
+        expect(errors).toEqual([]);
+      });
+    } finally { await browser.close(); }
+  }, 60000);
+});
+
+// These run in the page.
+const focusedName = () => {
+  const {ariaLabel, localName, textContent} = document.activeElement;
+  return localName === 'body' ? localName : ariaLabel ?? textContent;
+};
+// A scripted click leaves the focus alone, as a reply from a server does.
+const clickQuietly = name => new Promise(done => {
+  [...document.querySelectorAll('a,button')].find(node => node.textContent === name).click();
+  requestAnimationFrame(() => requestAnimationFrame(done));
+});
+
+describe('an autofocus field that replaces the heading of its page takes the focus', () => {
+  let dir, site, shared;
+  beforeAll(() => {
+    dir = mkdtempSync(join(tmpdir(), 'exact-late-field-'));
+    const cli = webPublisher(process.env.EXACT_WEB_PUBLISHER);
+    site = publishLiteral(dir, 'late', `routes nav:
+  home "/" render=client
+  book "/book" render=client
+  plain "/plain" render=client
+component App:
+  state ready = false
+  action load:
+    ready = !ready
+  action follow(url: string):
+    ready = false
+    nav = push(nav, url)
+  view:
+    column navigationKey=\`\${top(nav).id}\` navigate=follow:
+      button "Load" press=load
+      for visit in stack(nav) key=visit.id:
+        column navigationKey=\`\${visit.id}\` inert=(visit.id != top(nav).id):
+          header:
+            if visit.name == "home":
+              link "Book" href="/book" autofocus=true
+              link "Plain" href="/plain"
+            elif ready:
+              input aria-label="Reply" autofocus=(visit.name == "book")
+            else:
+              h1 "Loading"
+          text \`Words of \${visit.name}\`
+          button \`Other \${visit.name}\`
+`, cli, false, {client_shell: true});
+    // Every book has the same heading element.
+    shared = publishLiteral(dir, 'shared', `routes nav:
+  home "/" render=client
+  book "/book/:id" ?page: string = "" render=client
+component App:
+  state ready = false
+  action load:
+    ready = !ready
+  action turnPage:
+    nav = replace(nav, "/book/1?page=2")
+  action follow(url: string):
+    ready = false
+    nav = push(nav, url)
+  view:
+    column navigationKey=\`\${top(nav).id}\` navigate=follow:
+      header:
+        if ready:
+          input aria-label="Reply" autofocus=true
+        else:
+          h1 "Loading"
+      if top(nav).name == "home":
+        link "First" href="/book/1" autofocus=true
+      link "Second" href="/book/2"
+      button "Load" press=load
+      button "Turn" press=turnPage
+      text "Words"
+`, cli, false, {client_shell: true});
+  }, 120000);
+  afterAll(() => { if (dir) rmSync(dir, {recursive: true, force: true}); });
+
+  for (const engine of ['chromium', 'firefox', 'webkit']) test(engine, async () => {
+    const browser = await suiteBrowser(engine);
+    try {
+      await inBrowser(browser, site, 'precommit', async ({page, open, errors}) => {
+        const focused = () => page.evaluate(focusedName);
+        const load = () => page.evaluate(clickQuietly, 'Load');
+        const visit = async name => {
+          await open('/');
+          // The browser spends its own autofocus on this link.
+          await page.waitForFunction(() => document.activeElement.textContent === 'Book');
+          await page.getByRole('link', {name}).press('Enter');
+          await page.waitForFunction(() => document.activeElement.localName === 'h1');
+        };
+        await visit('Book');
+        await load();
+        await page.keyboard.type('w');
+        expect(await page.getByLabel('Reply').inputValue()).toBe('w');
+        // The person leaves the field. It takes the focus once.
+        await page.getByText('Words of book').click();
+        await load();
+        await load();
+        expect(await focused(), 'a second field').toBe('body');
+
+        await visit('Plain');
+        await load();
+        expect(await focused(), 'a field without autofocus').toBe('body');
+        await visit('Book');
+        await page.getByText('Words of book').click();
+        await load();
+        expect(await focused(), 'a press beside the heading').toBe('body');
+        await visit('Book');
+        await page.getByRole('button', {name: 'Other book'}).focus();
+        await load();
+        expect(await focused(), 'another control').toBe('Other book');
+        await visit('Book');
+        // This is what the page sees when its window loses the focus.
+        await page.evaluate(() => document.activeElement.dispatchEvent(new FocusEvent('focusout', {bubbles: true})));
+        await load();
+        expect(await focused(), 'another window').toBe('Reply');
+        expect(errors).toEqual([]);
+      });
+      await inBrowser(browser, shared, 'precommit', async ({page, open, errors}) => {
+        const focused = () => page.evaluate(focusedName);
+        const click = name => page.evaluate(clickQuietly, name);
+        const first = async () => {
+          await open('/');
+          // The browser spends its own autofocus on this link.
+          await page.waitForFunction(() => document.activeElement.textContent === 'First');
+          await page.keyboard.press('Enter');
+          await page.waitForFunction(() => document.activeElement.localName === 'h1');
+        };
+        await first();
+        const heading = await page.evaluateHandle(() => document.activeElement);
+        await page.getByText('Words').click();
+        expect(await focused(), 'a press beside the first heading').toBe('body');
+        await click('Second');
+        expect(await heading.evaluate(node => node === document.activeElement), 'the same element').toBe(true);
+        await click('Load');
+        expect(await focused(), 'a heading that two visits share').toBe('Reply');
+
+        await first();
+        await click('Turn');
+        expect(new URL(page.url()).search).toBe('?page=2');
+        await click('Load');
+        expect(await focused(), 'a new query on the same visit').toBe('Reply');
+        expect(errors).toEqual([]);
+      });
+    } finally { await browser.close(); }
+  }, 60000);
+});
 
 describe('Back returns to the control and the place that a document left', () => {
   let dir, sites, stateful;
