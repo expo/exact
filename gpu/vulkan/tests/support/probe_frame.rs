@@ -274,7 +274,13 @@ fn seeded_lap_not_taken_after_the_wait_is_refused_by_the_timed_waits() {
 fn seeded_phase_given_no_time_is_refused_by_the_sum() {
     let refused = checked(Fault::Lost(Phase::Commands), Default::default(), false);
     let reason = refused.unwrap_err();
-    assert!(reason.contains("the phases' CPU time is"), "{reason}");
+    // Without a thread CPU clock both CPU totals are zero, so elapsed time catches the loss.
+    let expected = if cfg!(any(target_os = "android", target_os = "linux")) {
+        "the phases' CPU time is "
+    } else {
+        "the phases' elapsed time is "
+    };
+    assert!(reason.starts_with(expected), "{reason}");
 }
 
 fn triple(values: [f64; 3]) -> String {
