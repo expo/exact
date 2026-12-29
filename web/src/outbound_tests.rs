@@ -1,7 +1,11 @@
 use crate::commands::selected;
 
 fn chosen(login: bool, send: bool) -> String {
-    let files = super::select_template(include_str!("app-files.js"), "login", login);
+    let files = super::select_template(
+        &super::select_template(include_str!("app-files.js"), "client", false),
+        "login",
+        login,
+    );
     let script = files + include_str!("show-file.js") + include_str!("outbound.js");
     let script = super::select_template(&script, "account", false);
     super::select_template(&script, "send", send)

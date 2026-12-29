@@ -1347,7 +1347,7 @@ mod progressive_blur_tests;
 #[path = "swift_link_tests.rs"]
 mod tests;
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "macos"))]
 #[path = "release_flags_tests.rs"]
 mod release_flags_tests;
 

@@ -5,8 +5,8 @@ use crate::control_emission::{
 };
 use exact_plan::{BindingsRow, EventKind, HandlersRow, NodesId, NodesRow, Plan};
 #[path = "events/selection.rs"]
-mod selection;
-pub(crate) use selection::{selects_formats, selects_source, selects_tables, source_selection};
+pub(crate) mod selection;
+pub(crate) use selection::{selects_formats, selects_source, selects_tables};
 pub(crate) use wanted::*;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Carried {

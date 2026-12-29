@@ -665,16 +665,20 @@ if (reads !== 3) throw Error("source reads " + reads);
 }
 
 #[test]
-fn a_row_predicate_reads_current_fields_without_comparing_the_list() {
+fn row_scalars_read_current_fields_without_comparing_the_list() {
     let compiled = contract::compile(
         r#"type Product = { id: number, count: number, hidden: bool, label: string, code: string }
+type Display = { enabled: bool, fallback: string }
 component App:
+  state display = Display(enabled=true, fallback="Offline")
   state products = [Product(id=1, count=2, hidden=false, label="Apple", code="P")]
   view:
     column:
       for p in products key=p.id:
         let available = !p.hidden && p.count > 0
         let first = p.label < p.code
+        let title = p.hidden ? "Hidden" : (display.enabled ? p.label : display.fallback)
+        text title
         text (available ? "Available" : "Sold out")
         text (first ? p.label : p.code)
 "#,
@@ -687,14 +691,19 @@ component App:
         plan.facts.derive_cache.set(true);
         define(&plan, 0).unwrap();
         define(&plan, 1).unwrap();
+        define(&plan, 2).unwrap();
         let script = format!(
             r#"{}{}
 const $work={{derives:{{}}}};
+let s0=[true,"Offline"];
 const item=(count,hidden)=>[[1,count,hidden,"Apple","P"]];
 const read=(count,hidden)=>d0('p',item(count,hidden));
 if(!read(1,false)||read(0,false)||read(1,true)) process.exit(1);
 if(deriveCache.size!=={expected}) process.exit(2);
 if(!d1('p',item(1,false))||deriveCache.size!=={expected}+1) process.exit(3);
+if(d2('p',item(1,false))!=="Apple"||d2('p',item(1,true))!=="Hidden") process.exit(4);
+s0=[false,"Closed"];
+if(d2('p',item(1,false))!=="Closed"||deriveCache.size!==2*{expected}+1) process.exit(5);
 "#,
             prelude(&plan),
             runtime(false, false, false),
