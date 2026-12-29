@@ -75,6 +75,8 @@ fn file_picker_cancels_only_on_the_original_mount_and_preserves_selection_order(
   view:
     column:
       input type="file" multiple change=picked aria-label="Upload" testId="plain"
+      input type="file" webkitdirectory=true error=failed aria-label="Folder" testId="folder"
+      input type="file" accept=(replaced ? ".csv" : "image/*") aria-label="Photo" testId="photo"
       if replaced:
         input type="file" cancel=cancelled error=failed aria-label="New draft" testId="replacement"
       else:
@@ -109,6 +111,8 @@ fn file_picker_cancels_only_on_the_original_mount_and_preserves_selection_order(
     let flags = |id| scene.row::<exact_scene::FormControl>(id).unwrap().0.flags;
     assert_eq!(flags(find("plain")), 32);
     assert_eq!(flags(file), 32 | 64 | 256);
+    let folder = find("folder");
+    assert_eq!((flags(folder), flags(find("photo"))), (256 | 512, 1024));
     let target = Target::new(scene.header.revision, file, node.generation);
     let post = |engine: &mut CoreEngine, target: Target, kind, value: &str| {
         let event = Event::Native {
@@ -122,19 +126,36 @@ fn file_picker_cancels_only_on_the_original_mount_and_preserves_selection_order(
             Verdict::Queued
         );
     };
-    let other = Target::new(
-        scene.header.revision,
-        log,
-        scene.item(log).unwrap().node.generation,
+    let at = |id| {
+        Target::new(
+            scene.header.revision,
+            id,
+            scene.item(id).unwrap().node.generation,
+        )
+    };
+    post(
+        &mut engine,
+        at(folder),
+        NativeEvent::FileError,
+        "too-many-files",
     );
-    post(&mut engine, other, NativeEvent::FileCancel, "");
+    assert_eq!(engine.run(), Verdict::Accepted);
+    post(&mut engine, at(log), NativeEvent::FileCancel, "");
     assert_eq!(engine.run(), Verdict::Dropped);
+    apply_next(&mut engine, &mut scene);
+    assert_eq!(
+        scene.row::<exact_scene::Text>(log).unwrap().1,
+        "too-many-files "
+    );
     post(&mut engine, target, NativeEvent::FileCancel, "unexpected");
     assert_eq!(engine.run(), Verdict::AppRefused);
     post(&mut engine, target, NativeEvent::FileCancel, "");
     assert_eq!(engine.run(), Verdict::Accepted);
     apply_next(&mut engine, &mut scene);
-    assert_eq!(scene.row::<exact_scene::Text>(log).unwrap().1, "cancel ");
+    assert_eq!(
+        scene.row::<exact_scene::Text>(log).unwrap().1,
+        "too-many-files cancel "
+    );
     post(&mut engine, target, NativeEvent::FileError, "private.txt");
     assert_eq!(engine.run(), Verdict::AppRefused);
     post(&mut engine, target, NativeEvent::FileError, "");
@@ -142,7 +163,7 @@ fn file_picker_cancels_only_on_the_original_mount_and_preserves_selection_order(
     apply_next(&mut engine, &mut scene);
     assert_eq!(
         scene.row::<exact_scene::Text>(log).unwrap().1,
-        "cancel copy-failed "
+        "too-many-files cancel copy-failed "
     );
     let wire = [
         "app:/tmp/picked/a/0",
@@ -169,6 +190,57 @@ fn file_picker_cancels_only_on_the_original_mount_and_preserves_selection_order(
     assert!(engine.take_revision().unwrap().is_none());
     assert_eq!(
         scene.row::<exact_scene::Text>(log).unwrap().1,
-        "cancel copy-failed one.png,two.jpg app:/tmp/picked/a/0 image/png 15,app:/tmp/picked/a/1 image/jpeg 24"
+        "too-many-files cancel copy-failed one.png,two.jpg app:/tmp/picked/a/0 image/png 15,app:/tmp/picked/a/1 image/jpeg 24"
     );
+}
+
+#[cfg(all(exact_host_appkit, exact_mac_file_drops))]
+#[test]
+fn a_finder_drop_cannot_report_a_folder_overflow() {
+    use exact_engine_api::ShownInputs;
+    let plan = contract::compile(
+        r#"component App:
+  state log = ""
+  action failed(message: string):
+    log = message
+  action receive(e: DragEvent):
+    log = "drop"
+  view:
+    column dropAccept=".csv" drop=receive error=failed:
+      text log
+"#,
+    )
+    .unwrap();
+    let host = HostInputs {
+        viewport: exact_engine_api::DEFAULT_VIEWPORT,
+        platform: Box::new(FixedMeasure),
+        column: StyleColumn::Mac,
+    };
+    let mut engine = CoreEngine::new(plan, 1, host).unwrap();
+    let mut scene = Snapshot::default();
+    engine.open("/").unwrap();
+    apply_next(&mut engine, &mut scene);
+    let id = scene.roots()[0];
+    let identity = engine.shown_identity();
+    let target = Target::new(
+        scene.header.revision,
+        id,
+        scene.item(id).unwrap().node.generation,
+    );
+    for (value, expected) in [
+        ("too-many-files", Verdict::AppRefused),
+        ("", Verdict::Accepted),
+    ] {
+        let event = Event::Native {
+            target,
+            kind: NativeEvent::FileError,
+            value: value.into(),
+            request: 0,
+        };
+        assert_eq!(
+            engine.post_shown(identity, target.revision, target.generation, event),
+            Verdict::Queued
+        );
+        assert_eq!(engine.run(), expected);
+    }
 }

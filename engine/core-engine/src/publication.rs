@@ -783,7 +783,7 @@ impl<const SELECT: u32> Sites<SELECT> {
                     fc.flags |= (u32::from(cancel) << 6)
                         | (u32::from(switch_press) << 7)
                         | (u32::from(file_error) << 8);
-                    #[cfg(exact_file_photos)]
+                    #[cfg(any(not(exact_core_product), exact_file_photos))]
                     if kind == Kind::File
                         && exact_core_plan::photo_input(
                             &self.plan,
