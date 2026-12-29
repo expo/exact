@@ -2437,9 +2437,11 @@ component App
       button "Player" press=turn position="absolute" left=0 right=0 bottom=0 height=(open ? 80 : 34)
 ```
 
-Measure from the edge of the frame. Include the safe area in that measurement. All supported iOS versions and macOS 26 or later use the larger of the two values. Earlier macOS versions add the padding inside the document and leave safe-area adjustment to WebKit. Changing the padding keeps the document loaded.
+Measure from the edge of the frame and include the safe area. For an 80-point player over a 34-point safe area, use 80 when the player is open and 34 when it closes. Changing the padding keeps the document loaded. Use `scroll-padding-top`, `scroll-padding-left` or `scroll-padding-right` for another edge, or `scroll-padding` for all four.
 
-Use `sandbox=""` on iPhone and iPad. macOS also supports `sandbox="allow-scripts"`. Other hosts do not support scroll padding on an `iframe`. `scroll-padding-top`, `scroll-padding-left`, `scroll-padding-right` and `scroll-padding` work the same way.
+On iPhone and iPad, use `sandbox=""`. The reader uses the larger of the safe area and the padding at each edge. With `viewport-fit=cover`, the document handles the safe area and the reader uses the padding alone. **iOS 26 and later** also keep fixed and sticky elements, anchor jumps and scripted scrolling such as `scrollIntoView()` clear of the bar. Earlier versions give you the extra room to scroll by hand.
+
+On macOS, both `sandbox=""` and `sandbox="allow-scripts"` work. macOS 26 and later use the larger of the safe area and the padding. Earlier versions add the padding inside the document and leave safe-area adjustment to WebKit. Other hosts do not support scroll padding on an `iframe`.
 
 ### Event records
 

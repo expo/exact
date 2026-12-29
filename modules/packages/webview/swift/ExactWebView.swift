@@ -282,12 +282,23 @@ public class ExactWebViewNavigationGate: NSObject, WKNavigationDelegate {
       // A `viewport` of the document can lay it out at another width.
       let zoom = webView.scrollView.zoomScale
     #endif
+    #if os(iOS) && READER_EDGES
+      // Before iOS 26 the extra scroll travel leaves the layout viewport unchanged.
+      // The visual viewport (innerWidth) can still lose part of its width.
+      if #unavailable(iOS 26.0) {
+        let travel = webView.scrollView.contentInset
+        viewportWidth += travel.left + travel.right
+      }
+      let pageWidth = "document.documentElement.clientWidth"
+    #else
+      let pageWidth = "innerWidth"
+    #endif
     // The root scroll height includes the current viewport, so it cannot report a shrink.
     let expression =
       local
       ? """
       (() => {
-        if (Math.abs(innerWidth * \(zoom) - \(viewportWidth)) >= \(max(1, zoom))) return null;
+        if (Math.abs(\(pageWidth) * \(zoom) - \(viewportWidth)) >= \(max(1, zoom))) return null;
         const body = document.body;
         if (!body) return 0;
         const html = document.documentElement;
@@ -370,10 +381,10 @@ public class ExactWebViewNavigationGate: NSObject, WKNavigationDelegate {
       <style>html { -webkit-text-size-adjust: 100% }</style>
       """
 
-    private var viewportSize: CGSize?
+    private var viewport: (size: CGSize, cover: Bool)?
 
     func resetViewport() {
-      viewportSize = nil
+      viewport = nil
       setNeedsLayout()
     }
 
@@ -398,11 +409,18 @@ public class ExactWebViewNavigationGate: NSObject, WKNavigationDelegate {
         let current = UIEdgeInsets(
           top: max(safe.top, bar.top), left: max(safe.left, bar.left),
           bottom: max(safe.bottom, bar.bottom), right: max(safe.right, bar.right))
-        // WebKit positions fixed elements. The scroll view needs its own travel past the last line.
+        // UIKit adjusts the indicators for the safe area even on a viewport-fit=cover page.
         let extra = UIEdgeInsets(
-          top: current.top - safe.top, left: current.left - safe.left,
-          bottom: current.bottom - safe.bottom, right: current.right - safe.right)
-        if scrollView.contentInset != extra { scrollView.contentInset = extra }
+          top: max(0, bar.top - local.top), left: max(0, bar.left - local.left),
+          bottom: max(0, bar.bottom - local.bottom), right: max(0, bar.right - local.right))
+        let travel = cover ? current : extra
+        if scrollView.contentInset != travel { scrollView.contentInset = travel }
+        if scrollView.verticalScrollIndicatorInsets != extra {
+          scrollView.verticalScrollIndicatorInsets = extra
+        }
+        if scrollView.horizontalScrollIndicatorInsets != extra {
+          scrollView.horizontalScrollIndicatorInsets = extra
+        }
       #else
         let current = safe
       #endif
@@ -410,8 +428,10 @@ public class ExactWebViewNavigationGate: NSObject, WKNavigationDelegate {
         obscuredContentInsets = current
       }
       if #available(iOS 15.5, *) {
-        updateViewportRange(current, reset: cover || viewportSize != bounds.size)
-        viewportSize = cover ? nil : bounds.size
+        let clear = cover && current == .zero
+        let reset = clear || viewport?.size != bounds.size || viewport?.cover != cover
+        updateViewportRange(current, reset: reset)
+        viewport = (bounds.size, cover)
       }
     }
   }

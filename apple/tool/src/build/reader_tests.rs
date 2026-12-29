@@ -179,7 +179,8 @@ fn only_a_reader_with_a_selection_button_links_the_menu() {
 fn only_a_reader_under_a_bar_links_the_insets() {
     use crate::build::{
         core_product::{Own, Selected},
-        BuildAction,
+        swift_flags::swift_defines,
+        swift_link, BuildAction,
     };
 
     let app = app();
@@ -198,5 +199,24 @@ fn only_a_reader_under_a_bar_links_the_insets() {
             archive.product_rustflags().contains(&"exact_reader_edges"),
             expected
         );
+        let hooks = swift_link::select_opt_in_hosts(
+            &plan,
+            app.path(),
+            false,
+            false,
+            false,
+            &mut Vec::new(),
+            &own,
+        )
+        .unwrap();
+        let flags = swift_link::host_defines(&hooks, &Default::default());
+        assert_eq!(swift_defines(flags).any(|s| s == "READER_EDGES"), expected);
+
+        let inputs = CapturedInputs::for_plan(&plan, false, hooks.scroll, false, false);
+        let mut swift = String::new();
+        emit(&hooks, inputs, &mut String::new(), &mut swift);
+        let (_, face) = swift.split_once("func syncReaderFace(").unwrap();
+        assert_eq!(face.contains(".scrollpolicy"), expected);
+        assert_eq!(face.contains("reader.covered ="), expected);
     }
 }
