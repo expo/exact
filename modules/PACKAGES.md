@@ -1193,7 +1193,7 @@ grants without asking the person. `exitReasons` works on Android, iOS and macOS.
 | `requestPinWidget` | `kind`, optional `configuration` | `bool` | none |
 
 The [`networkChanges` stream](#send-again-after-a-reconnect) follows
-`NetworkState`. The [`exitReasons` stream](#read-how-the-app-ended-before)
+`NetworkState`, and the [`exitReasons` stream](#read-how-the-app-ended-before)
 gives `ExitReason[]`. Neither needs a grant.
 
 `DeviceInfo` is `{ os: string, arch: string, logicalCpus: number }`. On

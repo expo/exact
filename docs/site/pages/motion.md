@@ -364,7 +364,7 @@ component App:
 - Write `animation-range` as two lengths. A drag to the left or up is negative, so its range descends. A drag has no length to take a percentage of, and the check refuses one.
 - Put the style on the element that moves along the named axis. On iOS, if a separate handle uses `transformDragFor="photo"`, put the timeline on the ancestor with `id="photo"`. Otherwise give the element its own `gesture`. A `swipe` moves along `x`, `detents(translate, ...)` along `y` and `photo-transform` along both. The check refuses the style on any other element, such as one that only takes a `tap` or `long-press`, on a drag handle for another element and beside `scroll-timeline`.
 - Animate an element inside or outside the dragged one, not the dragged one itself, because its gesture already sets its `translate`, `scale`, `rotate` and `opacity`. To fade the whole card, put its look and the animation on a `box` inside it.
-- Give a drag and a scroller different names. The check refuses a name that both use, anywhere in the app.
+- Give a drag timeline a different name from any `scroll-timeline` or `view-timeline`. The check refuses a shared name anywhere in the app.
 - An element outside the card can use the name if a parent of both has `timeline-scope="--grade"`.
 - With Reduce Motion on, the animation still follows the finger, as the card does.
 - On Linux, a swiped card returns to its place at once when the finger lifts, and the animation returns with it.
@@ -1068,13 +1068,15 @@ For the release alone, put `gesture="photo-transform(...)"` on the moving elemen
 `touch-action` differs by host:
 
 - **Web:** prints every CSS value. On an element with `gesture`, the page replaces your value with the one that the gesture needs. A `heightDragFor` or `transformDragFor` handle has a default value, and yours takes its place.
-- **iOS:** takes literal `auto`, `none`, `pan-x` and `pan-y`, which choose the pans an enclosing scroll view can take. It refuses computed values and every other value, such as `manipulation`, `pinch-zoom` and `pan-left`, with `host.ios.node.N.style.touch_action`.
+- **iOS** accepts literal `auto`, `none` and the `pan-` values. They choose the directions an enclosing scroll view can take. A [zoomable scroll](interactions.md#zoom-a-photo) also accepts `manipulation` to turn off double-tap zoom. UIKit refuses computed values and values that include `pinch-zoom` with `host.ios.node.N.style.touch_action`.
 - **Android:** takes every literal CSS value. `none` and the `pan-` words narrow what an enclosing scroll view can take from a finger, but not from a mouse wheel. `manipulation` leaves every scroll, and `pinch-zoom` alone leaves none. A [`scroll` that zooms](interactions.md#zoom-a-photo) keeps its pinch with either value, on the `scroll` or inside it, and an enlarged photo still moves under one finger. As in browsers, the value counts up to the nearest scroller around the finger. A `list` with `refresh` inside the element can be pulled whatever the element's value is, also when the list is too short to scroll.
-- **macOS:** uses `none`, `pan-x` and `pan-y` to pick the axis of a `pan=` mouse drag. On an element with `pan` and on a `canvas` it refuses a value that names one direction or adds `pinch-zoom` to one axis, and on a `canvas` also `pan-x pan-y`, with `host.macos.touch-action`.
+- **macOS** uses `none` and the `pan-` values to choose which mouse drags reach `pan=`. A mouse drag never scrolls the page. On a `canvas`, the value decides which wheel and trackpad scrolls reach the page. Keep `pinch-zoom` separate from the individual directions.
 - **Linux:** takes only `none`, and only on a `heightDragFor` or `reorderFor` handle. The canvases below take more.
 - **Windows:** refuses it.
 
-On the web and Android, `pan-left`, `pan-right`, `pan-up` and `pan-down` allow one direction each. The name says where the page scrolls, so the finger moves the other way: `pan-left` allows a finger that moves right. The first movement decides for the whole touch, and right-to-left text changes nothing. This row takes the drag to the left and leaves the drag to the right to a pager around it:
+On the web, iOS and Android, `pan-left`, `pan-right`, `pan-up` and `pan-down` each allow one scroll direction. The finger moves the other way. For example, `pan-left` lets the page scroll left when a finger moves right. You can combine one horizontal value and one vertical value. The direction at the start of the drag decides who keeps it, even if the finger turns back. Right-to-left text leaves the directions unchanged.
+
+This row takes a drag to the left and leaves a drag to the right to the pager around it. A vertical drag can scroll the feed. On macOS the row also takes a mouse drag to the left.
 
 ```contract
 component App:
@@ -1094,7 +1096,7 @@ On iOS, Android, macOS, Linux and the web, a `canvas` declared under [`surfaces`
 - `touch-action="pan-x"` leaves scrolls to the sides.
 - `touch-action="auto"` leaves both.
 - On Android, macOS and the web, `touch-action="manipulation"` leaves both and `touch-action="pinch-zoom"` leaves none.
-- On Android and the web, the values with one direction leave the scrolls that they name.
+- On iOS, macOS, Android and the web, each single direction leaves that scroll to the page.
 
 ## Haptic patterns on iOS
 
@@ -1118,14 +1120,14 @@ A pattern is `Version` 1.0 with at least one event. Event types are `HapticTrans
 
 | Id | Hosts | When |
 | --- | --- | --- |
-| `lower-attr-value` | All | A `transition` names a layout property, has more than 8 entries or gives a spring a duration, or an `animation` uses a spring. On Android, also the four cases that iOS reports under the `host.ios.drag-timeline` ids below. |
+| `lower-attr-value` | All | A `transition` names a layout property, has more than 8 entries or gives a spring a duration, or an `animation` uses a spring. On Android and Linux, also the four cases that iOS reports under the `host.ios.drag-timeline` ids below. |
 | `lower-gesture-spec` | All | A `gesture` string, or one of the strings it chooses from, does not parse. |
 | `lower-gesture-handler` | All | A gesture handler has no matching clause, such as `swiperight` on `swipe(left)` or `pinch` without a `pinch(...)`, or `pan=` sits beside `detents(...)`. |
 | `web.static-required` | Web | An `animation-timeline` with a custom clock. The four cases that iOS reports under the `host.ios.drag-timeline` ids below. A `dblclick`, `longpress`, `swipeleft`, `swiperight` or `detentrelease` handler without `gesture` on the same element. A `transformgeometry` handler without `transformDragFor` or with `gesture` on the handle. |
 | `value.style.animation_timeline` | iOS, Android, macOS, Linux | `scroll()` or a custom clock on any of them, `view()` on Android, macOS and Linux, or a length or percentage inside `view()` on iOS. |
 | `host.macos.drag-timeline` | macOS | Give a box with a `swipe` gesture an `x` timeline, such as `-exact-drag-timeline="--grade x"`. |
 | `host.ios.drag-timeline` | iOS | Neither the element’s own `gesture` nor a descendant’s `transformDragFor` moves it along the axis of its `-exact-drag-timeline`, or the element also has `scroll-timeline`, `transformDragFor` or `heightDragFor`. |
-| `host.ios.drag-timeline-name` | iOS | A drag and a scroller use the same timeline name. |
+| `host.ios.drag-timeline-name`, `host.macos.drag-timeline-name` | iOS, macOS | A drag uses the same timeline name as a `scroll-timeline` or a `view-timeline`. On iOS, give each timeline its own name. macOS refuses both of those styles under any name, so remove them there. |
 | `host.ios.drag-timeline-range`, `host.macos.drag-timeline-range` | iOS, macOS | An animation that follows a drag has no `animation-range` of two lengths, such as `0px 64px`. |
 | `host.ios.drag-timeline-self`, `host.macos.drag-timeline-self` | iOS, macOS | An element's animation follows its own drag. Put the animation on an element inside it, or outside it with `timeline-scope`. |
 | `value.style.transition` | iOS, macOS | A transition property or easing the host does not animate. |
@@ -1140,6 +1142,6 @@ A pattern is `Version` 1.0 with at least one event. Event types are `HapticTrans
 | `value.style.press_haptic` | Android, Linux | `-exact-press-haptic`. |
 | `style-binding.computed` | iOS, macOS, Android, Linux | A computed `animation` value on iOS, or a computed `touch-action` on macOS, Android or Linux. |
 | `host.macos.keyframe-animations` | macOS | An entry or exit animation uses an unsupported track, such as `background-color`. |
-| `host.macos.touch-action` | macOS | A `touch-action` on an element with `pan` or on a `canvas` that macOS does not obey, such as `pan-left pan-y`. |
+| `host.macos.touch-action` | macOS | A combination such as `pan-y pinch-zoom` on an element with `pan` or on a `canvas`. Omit `pinch-zoom` to keep the directions. |
 
 An id appears in the finding's message or in its `actual` field. Linux reports some refusals as plain messages, such as "Linux turns a box about the z axis only. Remove the other axis from rotate".

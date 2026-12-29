@@ -182,6 +182,13 @@ does not align blocks with `justify-self`, and where it differs from both the li
   where it has a height and a ratio. In Chromium one tree of 400,000 differs: a grid 80px high at 1:2 with
   `min-height: 100%` and `repeat(auto-fit, minmax(30px, 1fr))` columns is 60px wide there, and 40px here and
   in Firefox. With `min-height: 80px`, the same size, it is 40px wide in Chromium too.
+- A grid with `aspect-ratio: 1; min-height: 25%` in a column 100px high that does not stretch, around a box at 3:2, is
+  37.5px wide and high here, and 25px in both browsers. The size of the box from the minimum height widens the
+  grid. Chromium does the same in the three cases beside it: with `min-height: 25px`, in a row, and without the
+  ratio the grid is 37.5px wide there and here. Probably Chromium measures the flex base size without the
+  percentage; its code was not read. In Firefox the box takes no size from the minimum height in any of the
+  four. In a grid with `align-items: start; justify-items: start` it is the other way round: such a grid is
+  25px wide here and in Firefox, and 37.5px in Chromium.
 - `align-content` in a flex container can differ by up to 0.25px, from another order of rounding.
 - Open, not intended: a grid of `min-height: 100%` in a row that grows in a column and is not stretched
   across it takes its width from the ratio of a box in it.

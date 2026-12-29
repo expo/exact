@@ -476,7 +476,7 @@ impl Tiles {
             commands: vec![],
             bytes: vec![],
         };
-        if self.rests {
+        if self.rests || self.kept.is_empty() {
             self.renderer.forget(&mut frame, &QuickSet::default(), 0);
         }
         frame

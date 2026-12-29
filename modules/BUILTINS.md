@@ -78,28 +78,9 @@ component App:
   comparisons with `||`, as in
   `page.platform == "ios" || page.platform == "macos"`.
 
-  A function can hold the comparison, also one imported from another file:
-
-  ```contract
-  type Page = { platform: string }
-
-  fn onApple(p: Page) -> bool = p.platform == "ios" || p.platform == "macos"
-
-  component App:
-    resource page = exactPage() as shape Page
-    view:
-      column:
-        if onApple(page):
-          text "iOS or macOS"
-        else:
-          text "Another platform"
-  ```
-
-  Write the platform names in the function, and pass it the page. Any other
-  argument must be a literal, such as `true`. If an argument reads state, the
-  build keeps both sides, even if the function ignores that argument. Put a
-  condition that reads state beside the call, as in
-  `if onApple(page) && wide:`.
+  To reuse a comparison, put it in
+  [a function that takes the page](../docs/site/pages/contract.md#use-another-file-on-one-platform)
+  and write `if onApple(page):`.
 
   Use this for [a package that some hosts lack](PACKAGES.md#call-a-package-on-some-platforms-only).
 
@@ -761,9 +742,10 @@ On these hosts, `exact check` refuses a literal path that
 no grant covers or that contains `%`, `\` or an empty, `.` or `..` part. Exact checks computed
 paths when the action runs. It refuses missing files and symbolic links, and logs the refusal.
 
-On iOS and macOS, use a standalone app without a Rust world or surface. Quick Look
-reads a private copy and Exact removes it on close. The file can be under `app:/data/`,
-`app:/cache/` or `app:/tmp/`. On iOS the preview opens over the page or sheet.
+On iOS and macOS, use a standalone app without a Rust world or surface, and on iOS
+without a Canvas drawer. Quick Look reads a private copy and Exact removes it on close.
+The file can be under `app:/data/`, `app:/cache/` or `app:/tmp/`. On iOS the preview
+opens over the page or sheet.
 
 On macOS, `showFile` opens Quick Look. A second call changes the document and title in the
 same window. The arrow keys go to the control that had focus when the preview opened. If you

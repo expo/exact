@@ -216,6 +216,12 @@ pub(super) fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sourc
             }
             if let Some(v) = view.as_mut() {
                 v.pixels = pixels;
+                #[cfg(all(windows, feature = "uniform"))]
+                if let (Some(labels), Input::Resize(_, dpi)) = (&mut v.labels, input) {
+                    if let Some(uniform) = &mut labels.uniform {
+                        uniform.scale = dpi as f32 / 96.;
+                    }
+                }
             }
         }
         Input::Down(px, py) => {
@@ -339,6 +345,13 @@ pub(super) fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sourc
     #[cfg(not(all(windows, feature = "directwrite")))]
     let native = false;
     due |= native && resized;
+    #[cfg(all(windows, feature = "uniform"))]
+    if let Some(labels) = view.as_ref().and_then(|v| v.labels.as_ref()) {
+        due |= labels
+            .uniform
+            .as_ref()
+            .is_some_and(|uniform| uniform.is_lost());
+    }
     due |= !COLLECT && view.as_ref().is_some_and(|v| !v.text.is_empty());
     if (expose || resized) && !host.stale() && !due {
         if let Some(previous) = host.presented() {
@@ -447,6 +460,12 @@ pub(super) fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sourc
                 labels.begin(Grid::new(host.size(), dest));
                 labels.records = !COLLECT;
                 let restores = !COLLECT && count >= crate::labels::ground::LEAST;
+                #[cfg(all(windows, feature = "uniform"))]
+                let restores = restores && labels.uniform.is_none();
+                #[cfg(all(windows, feature = "uniform"))]
+                if let Some(uniform) = &mut labels.uniform {
+                    uniform.begin(host);
+                }
                 let spare = restores.then(|| std::mem::take(&mut pixels));
                 labels.ground.begin(spare);
                 #[cfg(feature = "forms")]
@@ -458,6 +477,10 @@ pub(super) fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sourc
                     effect,
                 );
                 labels.ground.end(&mut painted.frame);
+                #[cfg(all(windows, feature = "uniform"))]
+                if let Some(uniform) = &mut labels.uniform {
+                    uniform.show(host, host.palette(), &mut painted.frame, dest)?;
+                }
                 let pending = std::mem::take(&mut labels.pending);
                 labels.check()?;
                 (

@@ -314,7 +314,7 @@ pub(crate) struct Facts {
     pub(crate) test_hooks: bool,
     pub(crate) id_declarations: OnceCell<crate::projection::props::idref::Declarations>,
     pub(crate) grouped_parts: OnceCell<BTreeMap<usize, crate::grouped::Part>>,
-    dialog_arguments: Cell<Option<Box<Facts>>>,
+    argument_proofs: Cell<Option<Box<Facts>>>,
     pub(crate) dialog_copies: OnceCell<Arc<crate::projection::props::idref::ComponentCopies>>,
     pub(crate) part_rules: RefCell<BTreeSet<String>>,
     pub(crate) custom_properties: OnceCell<bool>,
@@ -690,12 +690,17 @@ impl<'p> Plan<'p> {
 
     /// Argument proofs share slot and arithmetic scans. Their helper selections
     /// must stay out of the script, and each argument keeps its caller's scope.
-    pub(crate) fn with_dialog_arguments<T>(&self, check: impl FnOnce(&Plan) -> T) -> T {
-        let cache = &self.facts.dialog_arguments;
+    pub(crate) fn with_argument_proof<T>(&self, check: impl FnOnce(&Plan) -> T) -> T {
+        let cache = &self.facts.argument_proofs;
         let mut facts = cache.take().unwrap_or_else(|| {
             #[cfg(test)]
-            crate::census::record_visit(&self.facts.publication_work.dialog_argument_plans);
-            Box::default()
+            crate::census::record_visit(&self.facts.publication_work.argument_plans);
+            Box::new(Facts {
+                guarded: self.facts.artwork_guarded.clone(),
+                #[cfg(test)]
+                publication_work: self.facts.publication_work.clone(),
+                ..Facts::default()
+            })
         });
         let proof = Plan::with_facts(self.plan, *facts);
         let result = check(&proof);
@@ -1209,6 +1214,14 @@ impl<'p> Plan<'p> {
             }
             delayed
         })[id]
+    }
+
+    // In a wide session, materializing read() for each new local copies hundreds
+    // of unrelated values. Only inline defaults where the session owns the slots.
+    pub(crate) fn direct_local_defaults(&self) -> bool {
+        self.facts.release_single_session
+            && !self.facts.tx_split
+            && crate::resource::slots(self).len() >= 512
     }
 
     /// Reached slots in declaration order, with their runtime index and plan id.
