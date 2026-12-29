@@ -117,10 +117,7 @@ fn button_metrics_match_independent_controls_before_mount() {
     let observe = "environment.observer = NotificationCenter.default.addObserver";
     std::fs::write(
         &environment,
-        source.replace(
-            observe,
-            &format!("view.observers += 1\n      {observe}"),
-        ),
+        source.replace(observe, &format!("view.observers += 1\n      {observe}")),
     )
     .unwrap();
     let mut command = Command::new(swift.get_program());
