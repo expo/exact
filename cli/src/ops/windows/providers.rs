@@ -27,6 +27,8 @@ pub fn package() -> Result<Package, String> {
 }
 "#;
 
+const IMAGE: &str = "src/clipboard.json";
+
 const MANIFEST: &str = r#"
 [workspace]
 resolver = "2"
@@ -69,6 +71,21 @@ pub(super) fn collect(
     }
     let mut stage = Stage::default();
     if !plan.modules.is_empty() || !plan.views.is_empty() {
+        for id in local::provider_ids(plan) {
+            if local::provider_interface(id) == local::clipboard::PACKAGE_ID {
+                let schema = local::clipboard_provider(
+                    plan,
+                    id,
+                    exact_pkg_clipboard::schema(),
+                    Target::Windows,
+                )?;
+                schema.validate().map_err(|errors| errors[0].to_string())?;
+                stage.files.insert(
+                    IMAGE.into(),
+                    serde_json::to_vec(&schema).map_err(|e| e.to_string())?,
+                );
+            }
+        }
         let release = local::inspect(root, plan, Target::Windows)?;
         for (id, digest) in &release.implementations {
             let schema = local::load(root, id, Target::Windows)?;
@@ -218,7 +235,7 @@ pub(super) fn link(
         _ => ("standard", "Standard"),
     };
     let mut built_surface = super::SurfaceBuild::default();
-    let mut digest_arg = String::new();
+    let mut extra_args = String::new();
     let mut feature = format!("{feature:?}");
     if let Some(library) = surfaces {
         let out = root.join("target/exact-windows/surface");
@@ -230,8 +247,12 @@ pub(super) fn link(
             read,
             digest: Some(digest),
         };
-        digest_arg = format!(", {digest:?}");
+        extra_args = format!(", {digest:?}");
         feature.push_str(r#", "surfaces""#);
+    }
+    if stage.files.contains_key(IMAGE) {
+        feature.push_str(r#", "clipboard-image""#);
+        extra_args.push_str(r#", include_bytes!("clipboard.json")"#);
     }
     let manifest = MANIFEST
         .replace("RUNNER", &feature)
@@ -251,7 +272,7 @@ pub(super) fn link(
 {modules}
 fn main() {{
     use exact_windows_app::modules::{{main, Runner}};
-    main(Runner::{variant}, {identity:?}, || Ok(vec![{packages}]){digest_arg});
+    main(Runner::{variant}, {identity:?}, || Ok(vec![{packages}]){extra_args});
 }}
 "
     );

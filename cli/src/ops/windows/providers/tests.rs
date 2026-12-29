@@ -138,3 +138,17 @@ fn windows_modules_leave_cargo_room_for_import_libraries() {
         assert_eq!(folder, app.join("target/exact-windows/modules"));
     }
 }
+
+#[test]
+fn a_copy_without_an_image_node_packages_the_picture_and_its_provider() {
+    let root = contract::root::checkout().join("modules/packages/clipboard/tests/image");
+    let package = super::super::compile(&root, false).unwrap();
+    let (_, _, art) = exact_windows_api::decode(&package.bytes, package.runner).unwrap();
+    let path = "assets/badge.png";
+    assert_eq!(art.pictures[path], fs::read(root.join(path)).unwrap());
+    let (stage, _) = package.modules.unwrap();
+    let schema: exact_module_schema::ModuleSchema =
+        serde_json::from_slice(&stage.files[super::IMAGE]).unwrap();
+    assert_eq!(schema.operations.len(), 1);
+    assert_eq!(schema.operations[0].name, "writeImage");
+}

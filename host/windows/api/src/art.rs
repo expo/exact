@@ -82,6 +82,32 @@ impl Art {
         let mut art = Self::default();
         let mut refusals = Vec::new();
         let mut left = 16 * MIB;
+        #[cfg(feature = "modules")]
+        if plan.modules.iter().any(|row| {
+            use exact_core_plan::clipboard_identity::{PACKAGE_ID, WRITE_IMAGE};
+            plan.str(row.package).strip_prefix("local/") == Some(PACKAGE_ID)
+                && plan.str(row.declared) == WRITE_IMAGE
+        }) {
+            for path in plan.strings.iter() {
+                let source = path.trim_start_matches("./");
+                if source.starts_with("assets/")
+                    && exact_plan::is_portable_asset_path(source)
+                    && matches!(
+                        source
+                            .rsplit('.')
+                            .next()
+                            .unwrap_or_default()
+                            .to_ascii_lowercase()
+                            .as_str(),
+                        "png" | "jpg" | "jpeg" | "webp"
+                    )
+                {
+                    if let Err(message) = art.add(root, source, &mut left) {
+                        refusals.push(format!("`{source}`: {message}").into());
+                    }
+                }
+            }
+        }
         for (index, node) in plan.nodes.iter().enumerate() {
             for id in node.bindings.iter() {
                 let binding = plan.binding(id);

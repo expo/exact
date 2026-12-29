@@ -23,6 +23,14 @@ pub fn link(
     packages: fn() -> Result<Vec<Package>, String>,
     folder: impl FnOnce(&App) -> Option<PathBuf>,
 ) -> impl FnOnce(&App, &Plan, &mut Standard) -> Result<(), String> {
+    link_page(identity, move |_| packages(), folder)
+}
+
+fn link_page(
+    identity: &'static str,
+    packages: impl FnOnce(&Standard) -> Result<Vec<Package>, String>,
+    folder: impl FnOnce(&App) -> Option<PathBuf>,
+) -> impl FnOnce(&App, &Plan, &mut Standard) -> Result<(), String> {
     move |app, plan, page| {
         if app.providers.as_deref() != Some(identity) {
             return Err(
@@ -39,7 +47,7 @@ pub fn link(
         }
         let services = Services::start(
             plan,
-            packages()?,
+            packages(page)?,
             grants,
             folder.as_deref(),
             Target::Windows,
@@ -95,11 +103,26 @@ pub fn main(
     identity: &'static str,
     packages: fn() -> Result<Vec<Package>, String>,
     #[cfg(feature = "surfaces")] digest: [u8; 32],
+    #[cfg(feature = "clipboard-image")] clipboard: &'static [u8],
 ) {
     #[cfg(windows)]
     let folder = |app: &App| crate::folder(app).ok();
     #[cfg(not(windows))]
     let folder = |_: &App| None;
+    #[cfg(all(feature = "clipboard-image", windows))]
+    let load = link_page(
+        identity,
+        move |page| {
+            let mut linked = packages()?;
+            let art = page.artwork.clone().ok_or("missing clipboard pictures")?;
+            linked.push(Package::linked(clipboard, move || {
+                Box::new(exact_windows::clipboard::Pictures(art))
+            })?);
+            Ok(linked)
+        },
+        folder,
+    );
+    #[cfg(not(all(feature = "clipboard-image", windows)))]
     let load = link(identity, packages, folder);
     crate::start(runner, move |app, plan, page| {
         #[cfg(feature = "surfaces")]

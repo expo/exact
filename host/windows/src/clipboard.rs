@@ -1,4 +1,4 @@
-//! Bounded Unicode text transfer for native Windows controls (LLP 1197 D2).
+//! Clipboard transfer for native Windows controls (LLP 1197 D2).
 use windows::core::{Error, Owned, Result};
 use windows::Win32::{
     Foundation::*,
@@ -65,12 +65,15 @@ fn lf(units: impl Iterator<Item = u16>) -> impl Iterator<Item = u16> {
 /// Copy Unicode text, including the case where a chunk ends between CR and LF.
 /// The caller owns the window and decides whether the input may write.
 pub fn write<'a>(hwnd: HWND, chunks: impl Iterator<Item = &'a str> + Clone) -> Result<()> {
-    let block = unicode(chunks)?;
+    publish(hwnd, TEXT, unicode(chunks)?)
+}
+
+fn publish(hwnd: HWND, format: u32, block: Owned<HGLOBAL>) -> Result<()> {
     unsafe {
         // Finish allocation and conversion before disturbing the clipboard.
         let _clipboard = Clipboard::open(hwnd)?;
         EmptyClipboard()?;
-        SetClipboardData(TEXT, Some(HANDLE(block.0)))?;
+        SetClipboardData(format, Some(HANDLE(block.0)))?;
         std::mem::forget(block);
         Ok(())
     }
@@ -182,4 +185,101 @@ pub fn replacement(
     }
     write(hwnd, store.selected_rope()?.chunks())?;
     Ok((command == WM_CUT).then(String::new))
+}
+
+/// Prepare a top-down CF_DIB before asking the session whether it still owns the copy.
+#[cfg(feature = "clipboard-image")]
+pub fn write_image(
+    bytes: &[u8],
+    owner: impl FnOnce() -> Option<HWND>,
+) -> std::result::Result<(), String> {
+    use windows::Win32::System::Ole::CF_DIB;
+    let picture = exact_linux_api::copied_raster(bytes)?;
+    let block = bitmap(picture).map_err(|e| e.to_string())?;
+    let window = owner().ok_or("writeImage requires the active window")?;
+    publish(window, CF_DIB.0.into(), block).map_err(|e| e.to_string())
+}
+
+#[cfg(feature = "clipboard-image")]
+fn bitmap(picture: exact_linux_api::Raster) -> Result<Owned<HGLOBAL>> {
+    use windows::Win32::Graphics::Gdi::BITMAPINFOHEADER;
+    let header = BITMAPINFOHEADER {
+        biSize: size_of::<BITMAPINFOHEADER>() as u32,
+        biWidth: picture.width as i32,
+        biHeight: -(picture.height as i32),
+        biPlanes: 1,
+        biBitCount: 32,
+        ..Default::default()
+    };
+    unsafe {
+        let len = picture.rgba.len();
+        let block = Owned::new(GlobalAlloc(GMEM_MOVEABLE, size_of_val(&header) + len)?);
+        locked(*block, |data| {
+            let start = data.cast::<BITMAPINFOHEADER>();
+            start.write(header);
+            let pixels = std::slice::from_raw_parts_mut(start.add(1).cast::<u8>(), len);
+            for (dest, pixel) in pixels.chunks_exact_mut(4).zip(picture.rgba.chunks_exact(4)) {
+                // BI_RGB has no alpha. Composite on the white page of a plain editor.
+                let white = |v: u8| 255 - ((255 - v as u16) * pixel[3] as u16 / 255) as u8;
+                dest.copy_from_slice(&[white(pixel[2]), white(pixel[1]), white(pixel[0]), 0]);
+            }
+            Ok(())
+        })?;
+        Ok(block)
+    }
+}
+
+#[cfg(all(
+    feature = "clipboard-image",
+    feature = "own-pictures",
+    feature = "modules"
+))]
+pub struct Pictures(pub std::sync::Arc<crate::Artwork>);
+
+#[cfg(all(
+    feature = "clipboard-image",
+    feature = "own-pictures",
+    feature = "modules"
+))]
+impl crate::modules::Service for Pictures {
+    fn invoke(
+        &mut self,
+        context: &crate::modules::Context,
+        operation: &str,
+        args: &crate::modules::Fields,
+    ) -> std::result::Result<crate::modules::Json, String> {
+        use crate::modules::Json;
+        use std::io::Read;
+        use windows_sys::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
+        const LIMIT: u64 = 64 << 20;
+        if operation != exact_core_plan::clipboard_identity::WRITE_IMAGE {
+            return Err(format!("Unknown clipboard operation {operation}"));
+        }
+        let window = crate::app_window().ok_or("No app window")?;
+        let source = args
+            .get("source")
+            .and_then(Json::as_str)
+            .ok_or("UNREADABLE_SOURCE")?;
+        let mut file = Vec::new();
+        let bytes = if let Some(picture) = self.0.pictures.get(source.trim_start_matches("./")) {
+            picture
+        } else {
+            let folder = self.0.folder.as_ref().ok_or("UNREADABLE_SOURCE")?;
+            let input =
+                exact_fs::open_data_file(folder, source).map_err(|_| "UNREADABLE_SOURCE")?;
+            input
+                .take(LIMIT + 1)
+                .read_to_end(&mut file)
+                .map_err(|_| "UNREADABLE_SOURCE")?;
+            &file
+        };
+        if bytes.len() as u64 > LIMIT {
+            return Err("PAYLOAD_TOO_LARGE".into());
+        }
+        write_image(bytes, || {
+            (!context.cancelled() && unsafe { GetForegroundWindow() } == window)
+                .then_some(HWND(window))
+        })?;
+        Ok(Json::Null)
+    }
 }
