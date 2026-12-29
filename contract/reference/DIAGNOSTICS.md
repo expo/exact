@@ -1949,6 +1949,33 @@ component A:
 4:5 [syntax-view-keyword] a view chooses with `if`: write `if <condition>:`, and `elif` for `else when`
 ```
 
+### `syntax-visit-visible`
+
+```contract
+routes nav:
+  home "/" Home
+component App:
+  view:
+    main navigationKey=`${top(nav).id}`:
+      Clock()
+      outlet
+component Home:
+  view:
+    Clock()
+component Clock:
+  state beats = 0
+  action beat:
+    beats = beats + 1
+  task clock when visitVisible():
+    every(1000, beat)
+  view:
+    text `${beats}`
+```
+
+```text
+15:19 [syntax-visit-visible] `visitVisible()` asks about a page that an `outlet` shows, and `Clock` is also used outside of one. Use `Clock` only on the page of a declared route, or pass the condition as a prop
+```
+
 ### `syntax-with-style-non-inherited`
 
 ```contract
@@ -4861,6 +4888,24 @@ component Row:
 `…` has no variant `…`; declared variants: …
 ```
 
+### `type-visit-visible`
+
+```contract
+routes nav:
+  home "/" Home
+component App:
+  view:
+    main navigationKey=`${top(nav).id}`:
+      outlet
+component Home:
+  view:
+    text (visitVisible() ? "Shown" : "Covered")
+```
+
+```text
+9:11 [type-visit-visible] `visitVisible()` takes no arguments and is read only in the `when` of a `task` or of a request, in the component of a page or one that the page uses. The root component is not a page
+```
+
 ### `type-when-not-bool`
 
 ```text
@@ -5923,6 +5968,7 @@ component Child:
 
 ```text
 This host cannot read splitCollapsed. Use empty= for the initial detail or a host bridge for the split state.
+This host shows one screen of a split at a time, so `visitVisible()` cannot follow the panes. Remove `split` from the route in this entry, or move the task or request to the root component and compare `top(nav).name` in its `when`.
 `…` cannot hide a split's pane. Keep … for iOS and macOS.…
 ```
 
@@ -12280,7 +12326,7 @@ unterminated escape in JSON string
 ### `source-image-target`
 
 ```text
-`…` cannot show the picture that `…` answers yet. The web, iOS and macOS take `-> Image`. Give `image` an address there that needs no header, such as a signed URL from the server.
+`…` cannot show the picture that `…` answers. The web, iOS, macOS, Android, Linux and Windows take `-> Image`.
 ```
 
 ### `source-line`

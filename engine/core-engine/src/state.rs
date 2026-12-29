@@ -587,6 +587,9 @@ pub(super) struct PublicationState<const SELECT: u32> {
     /// Whether the plan transforms or animates a box. The display reads its nodes only then.
     #[cfg(not(exact_core_no_std))]
     pub(super) moves: bool,
+    /// Whether an action can await an exit.
+    #[cfg(all(exact_motion_results, not(exact_native)))]
+    pub(super) awaits_exits: bool,
     /// Whether the plan gives any node an opacity.
     #[cfg(not(exact_core_no_std))]
     pub(super) fades: bool,
@@ -655,6 +658,9 @@ impl<const SELECT: u32> PublicationState<SELECT> {
             generation,
             #[cfg(not(exact_core_no_std))]
             moves: crate::terminal_motion::declared(_plan, _used),
+            #[cfg(all(exact_motion_results, not(exact_native)))]
+            awaits_exits: _used.contains_key("style.exit_animation")
+                && exact_core_plan::uses_motion_results(_plan),
             #[cfg(not(exact_core_no_std))]
             fades: _used.contains_key("style.opacity"),
             sites,
