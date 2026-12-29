@@ -930,7 +930,7 @@ component Card:
 | `haptic=both` | A light tap each time the element passes the knee, and another when it comes back. |
 | `haptic=none` | None. The swipe still calls its handler. |
 
-Small movements around the knee play nothing more: the next cue waits until the element has moved 4 logical pixels away from it. A change of `haptic` during a drag counts from the next crossing and leaves the drag as it is. Any other change of `gesture` ends the drag.
+Small movements around the knee play nothing more: the next cue waits until the element has moved 4 logical pixels away from it. A change of `haptic` during a drag counts from the next crossing and leaves the drag as it is. Changing `knee` keeps the card in place and applies the new distance to the next movement and to release, while removing the held direction cancels the swipe and returns the card to rest.
 
 A page vibrates only if you write `haptic=outward` or `haptic=both`, in a browser that has [`navigator.vibrate`](https://developer.mozilla.org/en-US/docs/Web/API/Navigator/vibrate). Chrome on Android allows it after the first tap on the page. Safari has no vibration. The settings of an Android device can turn the feedback off.
 

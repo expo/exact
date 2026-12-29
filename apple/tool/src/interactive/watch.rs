@@ -166,7 +166,7 @@ impl WatchApp {
             }),
             watch: watch.udid.clone(),
             plan: plan.plan.encode(),
-            info: plan.simulator_info(&given),
+            info: plan.simulator_info(&given, &manifest),
             sync: entry.sync.clone(),
             watch_state: entry.watch_state.clone(),
             carried: carried.is_some(),
@@ -180,7 +180,7 @@ impl WatchApp {
                         "exact dev (iOS): building the watch app for {}...",
                         watch.name
                     );
-                    watch::for_host(&entry, &plan, &given, out, archive)?
+                    watch::for_host(&manifest, &entry, &plan, &given, out, archive)?
                 }
             };
             simctl(&["bootstatus", &watch.udid])?;
@@ -188,7 +188,7 @@ impl WatchApp {
         } else if self.pid.is_none_or(alive) {
             return Ok(None);
         }
-        let id = format!("{}.watchkitapp", given.bundle_id);
+        let id = manifest.watch_bundle_id(&given.bundle_id);
         let launch = ["launch", "--terminate-running-process", &watch.udid, &id];
         self.pid = parse_launch_pid(&simctl(&launch)?);
         let pid = self

@@ -16,8 +16,41 @@ const GOLD: [u8; 3] = [255, 204, 0];
 const FIELD: &str = "        row height=40 flex-shrink=0 background-color=\"#ffcc00\":
           input value=\"Ada\" readonly=true width=120 aria-label=\"Name\" color=\"#000000\" \
     background-color=\"#ffcc00\"\n";
-const WEB: &str = "      iframe src=\"data:text/html,<body bgcolor=orange><span>Orange</span>\" \
-    title=\"Web\" sandbox=\"\" width=\"100%\" height=100\n";
+/// What the host shows with views beneath the canvas.
+const BENEATH: &str =
+    "      iframe src=\"data:text/html,<body bgcolor=orange><span>Orange</span>\" \
+    title=\"Web\" sandbox=\"\" width=\"100%\" height=100
+      tone-box words=\"Teal\" width=\"100%\" height=60\n";
+/// A view of Android's in the app.
+const TONE: [&str; 2] = [
+    "module:\n  view tone-box:\n    prop words: string\n",
+    r#"package exact.local.tone
+
+import android.widget.LinearLayout
+import android.widget.TextView
+import exact.android.*
+
+fun exactModule(context: ExactModuleContext): ExactModule = object : ExactModule(context) {
+    override val views = mapOf("tone-box" to ExactNativeFactory { module, props, events -> Tone(module, props, events) })
+}
+
+private class Tone(module: ExactModule, props: Map<String, String>, events: ExactNativeEvents) : ExactNativeInstance(events) {
+    private val words = TextView(module.androidContext)
+    override val view = LinearLayout(module.androidContext).apply {
+        setBackgroundColor(0xFF008080.toInt())
+        addView(words)
+    }
+
+    init {
+        setProps(props)
+    }
+
+    override fun setProps(props: Map<String, String>) {
+        words.text = props["words"]
+    }
+}
+"#,
+];
 
 /// The left, top, right and bottom of the first element with each of these attributes, once Android's
 /// accessibility describes one for all of them.
@@ -108,10 +141,14 @@ fn the_drawing_is_where_the_host_says() {
     let serial = serial.as_str();
     let stage = TempStage::new("exact-uniform");
     let app = stage.path().join("app");
+    let tone = app.join("modules/tone");
     fs::create_dir_all(app.join("assets/fonts")).unwrap();
+    fs::create_dir_all(tone.join("android")).unwrap();
+    fs::write(tone.join("module.contract"), TONE[0]).unwrap();
+    fs::write(tone.join("android/Tone.kt"), TONE[1]).unwrap();
     let shared = root.join("apple/tool/tests/uniform/app.contract");
-    // The page that opens is the last of the file. It has a web page too, beneath the canvas.
-    let page = fs::read_to_string(shared).unwrap() + WEB;
+    // The page that opens is the last of the file. It has a web page and a native view too, beneath the canvas.
+    let page = fs::read_to_string(shared).unwrap() + BENEATH;
     let blue = "          text \"Blue\"\n";
     assert_eq!(page.matches(blue).count(), 1);
     let page = page.replace(blue, &format!("{blue}{FIELD}"));
@@ -123,10 +160,12 @@ fn the_drawing_is_where_the_host_says() {
         "text \"Purple\" font-family=\"Own, serif\"",
     );
     assert_ne!(own, page);
-    let page = format!("font \"Own\" = \"assets/fonts/Own.ttf\"\n\n{own}");
+    let page = format!(
+        "use tone-box from \"local/tone\"\nfont \"Own\" = \"assets/fonts/Own.ttf\"\n\n{own}"
+    );
     fs::write(app.join("app.contract"), page).unwrap();
     let manifest = format!(
-        r#"{{"name":"Uniform","app":{{"name":"Uniform","id":"{PKG}"}},"renderer":"uniform"}}"#
+        r#"{{"name":"Uniform","app":{{"name":"Uniform","id":"{PKG}"}},"renderer":"uniform","packages":["local/tone"]}}"#
     );
     fs::write(app.join("app.json"), manifest).unwrap();
     let apk = stage.path().join("app.apk");
@@ -204,7 +243,11 @@ fn the_drawing_is_where_the_host_says() {
         // The grey box has a transform.
         let grey = ("Grey", [128, 128, 128]);
         let web = ("Orange", [255, 165, 0]);
-        check(serial, [grey, ("Back", FACE), web, ("Purple", PURPLE)]);
+        let native = ("Teal", [0, 128, 128]);
+        check(
+            serial,
+            [grey, ("Back", FACE), web, native, ("Purple", PURPLE)],
+        );
         tap(serial, "back");
         check(serial, [yellow, ("Purple", PURPLE)]);
     }

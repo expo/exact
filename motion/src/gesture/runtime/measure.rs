@@ -42,10 +42,12 @@ impl GestureRuntime {
             if let RegisteredProgram::Single {
                 gesture_id,
                 program,
+                width: measured,
                 ..
             } = registered
             {
                 if program.node == node && !self.arena.holds_contact(*gesture_id) {
+                    *measured = width;
                     program.measure(width);
                 }
             }
@@ -55,7 +57,7 @@ impl GestureRuntime {
 
 impl SingleProgram {
     /// Take the knee of a swipe from the layout width that the element has now.
-    fn measure(&mut self, width: f64) {
+    pub(super) fn measure(&mut self, width: f64) {
         let (
             Some(percent),
             ReleaseRule::CommitThreshold {

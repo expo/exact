@@ -120,6 +120,7 @@ const MOMENTS: [(&str, &str, &[&str]); 7] = [
             "stageListPlacementsHook(host)",
             "finishRowRasterApply(host, shown)",
             "applySystemBars(host, revision)",
+            "refreshWidgetBackOwners(host, changed().union(placed()))",
             "refreshDateSuggestions(host, shown, changed())",
             "refreshSliderLists(host, shown, changed(), !revision.removals.isEmpty)",
         ],

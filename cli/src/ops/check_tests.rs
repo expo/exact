@@ -333,6 +333,20 @@ fn a_watch_app_needs_a_source_build_and_a_profile_of_its_own() {
         let named = findings.iter().any(|f| f.message.contains(said));
         assert!(named, "{cmd}: {findings:?}");
     }
+    let file = app.path().join("app.json");
+    let original = std::fs::read_to_string(&file).unwrap();
+    write(
+        "app.json",
+        &original.replace(
+            r#""component": "Workout""#,
+            r#""component": "Workout", "bundleIdSuffix": "watch""#,
+        ),
+    );
+    let refusal = run("build ios --sdk device --sign-identity me --provisioning-profile gym");
+    assert!(refusal.findings.iter().any(|f| f
+        .message
+        .contains("`org.example.gym.watch` needs its own provisioning profile")));
+    write("app.json", &original);
     write(
         "watch.contract",
         "type Set = { reps: number }\ncomponent Workout\n  resource set = currentSet() as shape Set\n  view\n    text `${set.reps}`\n",
