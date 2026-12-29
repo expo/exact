@@ -357,6 +357,66 @@ fn seeded_selected_text_keeps_its_menu_beside_a_context_action() {
     );
 }
 
+async fn copy_with_the_keyboard() {
+    let hand = Hand::opened("Plain words").await;
+    let shown = |text: &str| labelled(hand.0.upcast_ref(), text);
+    let select = |text: &str, to: i32| {
+        let label = shown(text).and_downcast::<Label>().unwrap();
+        label.select_region(0, to);
+    };
+    let copied = async |key: &str, text: &str| {
+        let clipboard = hand.0.clipboard();
+        for _ in 0..250 {
+            if clipboard.read_text_future().await.ok().flatten().as_deref() == Some(text) {
+                return;
+            }
+            glib::timeout_future(Duration::from_millis(20)).await;
+        }
+        panic!("{key} does not copy {text}");
+    };
+    let clipboard = hand.0.clipboard();
+    clipboard.set_text("before");
+    select("Plain words", 5);
+    hand.key("ctrl+c").await;
+    copied("Ctrl+C", "Plain").await;
+    select("Mixed \u{fffc} words", -1);
+    hand.key("ctrl+Insert").await;
+    copied("Ctrl+Insert", "Mixed  words").await;
+
+    // A field keeps the focus when the person selects words of a text.
+    hand.click("1", "note").await;
+    hand.focused("note").await;
+    select("Plain words", 5);
+    hand.key("ctrl+c").await;
+    copied("Ctrl+C beside a field", "Plain").await;
+    // What the person selects in the field ends the selection in the text.
+    hand.key("ctrl+a").await;
+    hand.key("ctrl+c").await;
+    copied("Ctrl+C in the field", "note").await;
+    hand.0.close();
+}
+
+#[test]
+#[ignore = "requires an isolated X11 display with xdotool"]
+fn seeded_the_keyboard_copies_the_words_that_are_selected() {
+    const COPIED: &str = r#"component App:
+  view:
+    column width=300 height=200:
+      text "Plain words" user-select="text"
+      text user-select="text":
+        text "Mixed "
+        image "symbol:star" width=12 height=12 aria-label="Starred"
+        text " words"
+      input value="note" aria-label="Note" width=200 height=40
+"#;
+    let name = "layers::tests::seeded_the_keyboard_copies_the_words_that_are_selected";
+    in_window(
+        name,
+        contract::compile(COPIED).unwrap(),
+        copy_with_the_keyboard(),
+    );
+}
+
 const RENAMED: &str = r#"component App:
   state name = "Options"
   state presses = 0

@@ -935,6 +935,7 @@ async fn session(
         glib::Propagation::Proceed
     });
     window.add_controller(keys);
+    window.add_controller(inline::copying());
     #[cfg(all(feature = "canvas-trial", exact_canvas_draw))]
     let follow_canvas_scale = options.follow_canvas_scale;
     #[cfg(not(all(feature = "canvas-trial", exact_canvas_draw)))]

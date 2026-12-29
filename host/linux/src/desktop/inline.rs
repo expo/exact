@@ -518,6 +518,31 @@ fn plain(label: &Label, range: std::ops::Range<usize>) -> String {
     copy(&label.text(), range, signs.map(|a| a.start_index()))
 }
 
+/// The keys that copy the selection of a label, for a window. A label takes no focus, so what has
+/// the focus would copy instead. GTK ends the selection of a label when anything else selects.
+pub(super) fn copying() -> gtk4::ShortcutController {
+    fn choosing(widget: &Widget) -> Option<Label> {
+        if let Some(label) = widget.downcast_ref::<Label>() {
+            let chosen = label.is_mapped() && label.selection_bounds().is_some();
+            return chosen.then(|| label.clone());
+        }
+        std::iter::successors(widget.first_child(), Widget::next_sibling)
+            .find_map(|child| choosing(&child))
+    }
+    let copy = gtk4::CallbackAction::new(|window, _| match choosing(window) {
+        Some(label) => {
+            label.emit_copy_clipboard();
+            glib::Propagation::Stop
+        }
+        None => glib::Propagation::Proceed,
+    });
+    let trigger = gtk4::ShortcutTrigger::parse_string("<Control>c|<Control>Insert");
+    let keys = gtk4::ShortcutController::new();
+    keys.set_propagation_phase(gtk4::PropagationPhase::Capture);
+    keys.add_shortcut(gtk4::Shortcut::new(trigger, Some(copy)));
+    keys
+}
+
 fn copy_label(label: &Label) {
     if let Some(range) = selected(label) {
         label.stop_signal_emission_by_name("copy-clipboard");
