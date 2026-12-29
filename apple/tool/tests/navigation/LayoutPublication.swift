@@ -14,6 +14,9 @@ extension FoldHostProbeMain {
     case "rotating":
       rotatingOwner()
       exit(0)
+    case "replacement":
+      replacementPages()
+      exit(0)
     case "back":
       backToOtherBar()
       exit(0)
@@ -23,6 +26,63 @@ extension FoldHostProbeMain {
       exit(0)
     default:
       return
+    }
+  }
+
+  static func replacementPages() {
+    probe_contain()
+    defer { probe_cover() }
+    for push in [nil, 0, 1] as [Int?] {
+      let frame = CGRect(x: 0, y: 0, width: 390, height: 844)
+      let host = SessionView(frame: frame)
+      let window = UIWindow(frame: frame)
+      window.addSubview(host)
+      host.scheduleViewportUpdate()
+      host.publishPendingViewport()
+      let page = UIViewController()
+      let content = SceneContent(frame: frame)
+      page.view = content
+      content.tag = 7
+      let nav = UINavigationController(rootViewController: page)
+      nav.view.frame = frame
+      host.addSubview(nav.view)
+      nav.view.layoutIfNeeded()
+      host.controllers[42] = page
+      content.host = host
+      host.scheduleOwnerReport(content)
+      var revision = Revision()
+      var replacement = ExactSceneEntry()
+      replacement.visit = 42
+      revision.entries = [replacement]
+      if let push {
+        let other = UIViewController()
+        let view = SceneContent(frame: CGRect(x: 0, y: 0, width: 220, height: 844))
+        view.tag = 8
+        other.view = view
+        host.addSubview(view)
+        host.controllers[43] = other
+        host.entryByNode[8] = ProbeEntry(visit: 43)
+        host.pushing = other
+        view.host = host
+        host.scheduleOwnerReport(view)
+        var entry = ExactSceneEntry()
+        entry.visit = 43
+        revision.entries.insert(entry, at: push)
+      }
+      let before = probe_owner_calls()
+      host.acknowledgement = pendingObserver()
+      host.acknowledgeViewport = { _, _ in
+        check(host.pendingPushOwner === host.pushing, "replacement skipped a pushing owner")
+        host.pendingPushOwner = nil
+        host.acknowledgement = nil
+      }
+      let pending = flushOwnerLayout(host, revision)
+      host.acknowledgeViewport = nil
+      check(!pending && host.acknowledgement == nil, "replacement waited for the next turn")
+      check(probe_owner_calls() == before + 1, "replacement missed its first layout")
+      drainOwnerReports()
+      check(probe_owner_calls() == before + 1, "replacement published twice")
+      withExtendedLifetime(nav) {}
     }
   }
 

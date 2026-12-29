@@ -44,6 +44,7 @@ admission! {
         KeepMounted,
         NavigationInitialDetent,
         NavigationHistory,
+        ConfirmLeave,
         TypeSelect,
         // Only the Apple hosts turn them off.
         WritingSuggestions,

@@ -314,6 +314,7 @@ final class ExactMacAppDelegate: NSObject, NSApplicationDelegate {
       appHandle = nil
     }
     launchParts.stop()
+    finishMacStreams()
   }
 
   /// Intercept `SIGTERM` cleanly via `DispatchSource` so teardown finishes instead of leaving

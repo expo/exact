@@ -765,6 +765,12 @@ struct MacDocumentMotion {
 
     swift_sources!(swift; selected.visual_effects => ["func snapshotEffectRow(_ snapshot: Snapshot, _ id: UInt32) -> ExactSceneEffect? { snapshot.row(id, .effect) }\n"]
         else "struct StubEffect { let opacity: Float = 1; let interactive: UInt32 = 1; let disabled_styled: UInt32 = 0 }\n@inline(__always) func snapshotEffectRow(_ snapshot: Snapshot, _ id: UInt32) -> StubEffect? { nil }\n");
+    swift_sources!(swift; selected.vertical_text => [
+        include_str!("../../../apple/vertical/VerticalText.swift"),
+        include_str!("../swift/VerticalMetrics.swift"),
+        include_str!("../swift/VerticalParagraph.swift"),
+        optional(selected.worker_engine, include_str!("../swift/VerticalWorker.swift"))
+    ]);
     swift_sources!(swift; selected.text_box => [include_str!("../swift/TextBox.swift")]
         else r#"typealias MacTextBox = MacTextBase
 extension MacTextBox {

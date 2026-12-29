@@ -107,6 +107,16 @@ struct TabKeyboardMain {
         settle(floor - 300)
         expect(bottom(of: tabs.view), rest.maxY, "inside a painted root the tabs end at")
         expect(bottom(of: page), floor - 300, "inside a painted root the page ends at")
+        mount.clipsToBounds = true
+        settle(floor - 300)
+        expect(bottom(of: tabs.view), rest.maxY, "inside a keyboard clip the tabs end at")
+        expect(bottom(of: page), floor - 300, "inside a keyboard clip the page ends at")
+        for offset: CGFloat in [-70, 70] {
+          mount.frame.size.height = session.bounds.height + offset
+          settle(floor - 300)
+          expect(bottom(of: tabs.view), floor - 300 + offset, "at a fixed clip the tabs end at")
+          expect(bottom(of: page), floor - 300 + min(0, offset), "at a fixed clip the page ends at")
+        }
         return
       }
       if open {
