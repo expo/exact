@@ -44,16 +44,11 @@ impl<
         } else {
             let start = pages_end + self.failure_readers.len() + plan.mutations.len() * 2;
             // From here on a cell is a derive's or one that no root binding reads, such as a
-            // landing's: the map below names the derives.
+            // landing's. Only a bound derive has a producer here.
             if offset < start {
                 return None;
             }
-            let derives = self.derive_cells.get_or_init(|| {
-                exact_core::small_map((0..).map_while(roots).enumerate().filter_map(
-                    |(binding, root)| root.derive.map(|(cell, index)| (cell, (index, binding))),
-                ))
-            });
-            let &(index, binding) = derives.get(&cell)?;
+            let (index, binding) = self.derive_binding(cell, roots)?;
             return Some((binding, Row::Derive(index)));
         };
         Some((self.resources[index].binding, Row::Resource(index)))

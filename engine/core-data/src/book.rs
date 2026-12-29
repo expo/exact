@@ -732,6 +732,20 @@ book! {
         }
     }
 
+    /// Field updates and resource sweeps share the index of root derives.
+    fn derive_binding<'a>(
+        &self,
+        cell: usize,
+        roots: &dyn Fn(usize) -> Option<RootReads<'a>>,
+    ) -> Option<(usize, usize)> {
+        let derives = self.derive_cells.get_or_init(|| {
+            exact_core::small_map((0..).map_while(roots).enumerate().filter_map(
+                |(binding, root)| root.derive.map(|(cell, index)| (cell, (index, binding))),
+            ))
+        });
+        derives.get(&cell).copied()
+    }
+
     fn failure_readers(&self) -> &[usize] {
         &self.failure_readers
     }
