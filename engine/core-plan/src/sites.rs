@@ -11,6 +11,8 @@ use exact_plan::{
 
 mod buttons;
 mod scroll;
+#[cfg(test)]
+mod tests;
 pub use buttons::*;
 pub use scroll::*;
 
@@ -674,12 +676,8 @@ pub fn follows_box_around(p: &Plan, b: &BindingsRow) -> bool {
     corners.into_iter().any(|corner| b.is_style(corner)) && can_say(p, b, follows)
 }
 
-/// Whether this style can read the display's corner radius.
-pub fn reads_display_corner(p: &Plan, b: &BindingsRow) -> bool {
-    display_corner_test(p)(b)
-}
-
-/// Share the search for the display radius across all styles in a plan.
+/// Whether a style can read the display's corner radius. Keep the test for all the bindings of a
+/// pass: it searches the plan's strings at most once.
 pub fn display_corner_test(p: &Plan) -> impl Fn(&BindingsRow) -> bool + '_ {
     // CSS allows a comment before the name, and its first `-` as an escape.
     let reads = word_test(p, |word| {
@@ -726,6 +724,7 @@ fn can_say(p: &Plan, b: &BindingsRow, such: impl Fn(&str) -> bool) -> bool {
     word_test(p, such)(b)
 }
 
+/// `can_say` for many bindings, with one search of the plan's strings for all of them.
 fn word_test<'a>(
     p: &'a Plan,
     such: impl Fn(&str) -> bool + 'a,
@@ -739,33 +738,6 @@ fn word_test<'a>(
         });
         known || closed.is_none() && *in_pool.get_or_init(|| p.strings.iter().any(&such))
     }
-}
-
-#[test]
-fn open_styles_scan_the_string_pool_once() {
-    let plan = contract::compile(
-        r#"component App:
-  state space = 1
-  view:
-    text "Probe" padding=(space+1)
-"#,
-    )
-    .unwrap();
-    let visits = core::cell::Cell::new(0);
-    let test = word_test(&plan, |word| {
-        if word == "Probe" {
-            visits.set(visits.get() + 1);
-        }
-        false
-    });
-    for b in plan
-        .bindings
-        .iter()
-        .filter(|b| b.kind == BindingKind::Style)
-    {
-        assert!(!test(&b));
-    }
-    assert_eq!(visits.get(), 1);
 }
 
 pub(super) fn literal_prop(p: &Plan, node: &NodesRow, prop: PropId) -> Option<StrId> {
