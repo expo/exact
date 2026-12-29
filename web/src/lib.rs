@@ -96,6 +96,7 @@ mod orientation_lock;
 mod outbound;
 pub(crate) mod output;
 mod output_measure;
+pub use output_measure::CheckJobs;
 mod page_data;
 pub use output_measure::{report_largest_page, Measure};
 mod offline;

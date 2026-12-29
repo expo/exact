@@ -22,14 +22,14 @@ pub fn check_source(entry: &Path, source: &str) -> Vec<Diagnostic> {
 /// Run web admission against the editor's entry and imported buffers. The development page keeps
 /// parts that a release leaves out, so it can refuse an app that a release accepts.
 pub fn check_session(entry: &Path, session: &mut contract::CompileSession) -> Vec<Diagnostic> {
-    check_session_with_jobs(entry, session, None)
+    check_session_with_jobs(entry, session, &Default::default())
 }
 
 /// Limit concurrent work for both checks, counting the caller.
 pub fn check_session_with_jobs(
     entry: &Path,
     session: &mut contract::CompileSession,
-    jobs: Option<std::num::NonZeroUsize>,
+    jobs: &crate::CheckJobs,
 ) -> Vec<Diagnostic> {
     let refused = |finding: &Diagnostic| finding.severity == exact_diag::Severity::Error;
     let mut findings = check_build(entry, session, false, jobs);
@@ -47,7 +47,7 @@ fn check_build(
     entry: &Path,
     session: &mut contract::CompileSession,
     development: bool,
-    jobs: Option<std::num::NonZeroUsize>,
+    jobs: &crate::CheckJobs,
 ) -> Vec<Diagnostic> {
     let app = entry.parent().unwrap_or(Path::new("."));
     // The publisher uses a canonical root. The overlay itself may not exist on disk.
@@ -71,7 +71,7 @@ fn check_build(
     };
     let mut census = crate::census::Census::default();
     census.check_only = true;
-    census.jobs = jobs;
+    census.jobs = jobs.clone();
     let mut findings = match crate::prepare_checked(&options, &mut census, Some(&compiled)) {
         Err(errors) => errors,
         Ok(prepared) => prepared

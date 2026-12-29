@@ -152,7 +152,7 @@ pub(crate) struct Census {
     pub edit_only: bool,
     /// The build only checks the app, so the release decides which routes load separately.
     pub check_only: bool,
-    pub jobs: Option<std::num::NonZeroUsize>,
+    pub jobs: crate::CheckJobs,
     /// The page around an embedded module owns the fit, also while the excluded arms are checked.
     pub outer_fit: bool,
     pub keep_omitted_style_reader: bool,

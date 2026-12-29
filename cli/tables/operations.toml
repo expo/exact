@@ -2445,7 +2445,7 @@ args = [
   { name = "sdk", type = "string", required = false, help = "iOS SDK for dataActor." },
   { name = "profile", type = "string", required = false, help = "Distribution profile for dataActor." },
   { name = "host-pack", type = "string", required = false, help = "Required host pack." },
-  { name = "jobs", type = "integer", required = false, min = 1, max = 9223372036854775807, help = "Web thread limit including caller (default up to 8)." },
+  { name = "jobs", type = "integer", required = false, min = 1, max = 9223372036854775807, help = "Web thread limit including the active caller (max 8)." },
   { name = "stdin-as", type = "string", required = false, help = "Virtual path for relative imports." },
 ]
 side_effects = []

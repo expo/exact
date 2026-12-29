@@ -456,6 +456,21 @@ pub(super) fn check_source(
     checked
 }
 
+fn check_web(
+    request: &Request,
+    path: &Path,
+    session: &mut contract::CompileSession,
+    mut jobs: exact_static_web::CheckJobs,
+) -> Vec<Diagnostic> {
+    jobs.limit = request
+        .args
+        .get("jobs")
+        .and_then(|_| request.integer("jobs"))
+        .and_then(|n| usize::try_from(n).ok())
+        .and_then(std::num::NonZeroUsize::new);
+    exact_static_web::check_session_with_jobs(path, session, &jobs)
+}
+
 fn check_report(
     request: &Request,
     target: &str,
@@ -532,13 +547,7 @@ fn check_report(
         // Admission needs the same entry the editor checked, even before the first save.
         session.set_contract_overlay(&path, report.files[&report.file].as_str());
         if host == "web" {
-            let jobs = request
-                .args
-                .get("jobs")
-                .and_then(|_| request.integer("jobs"))
-                .and_then(|n| usize::try_from(n).ok())
-                .and_then(std::num::NonZeroUsize::new);
-            target_findings = exact_static_web::check_session_with_jobs(&path, session, jobs);
+            target_findings = check_web(request, &path, session, Default::default());
             let manifest = (path.parent()).and_then(|app| contract::Manifest::read(app).ok());
             target_findings.extend(manifest.and_then(|m| widgets_elsewhere(host, &m.json)));
             // The web refuses what the compile for no host only warns about.

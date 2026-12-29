@@ -1440,7 +1440,7 @@ Arguments:
   --sdk <string>  optional. iOS SDK for dataActor.
   --profile <string>  optional. Distribution profile for dataActor.
   --host-pack <string>  optional. Required host pack.
-  --jobs <integer>  optional. Web thread limit including caller (default up to 8).
+  --jobs <integer>  optional. Web thread limit including the active caller (max 8).
   --stdin-as <string>  optional. Virtual path for relative imports.
 Flags:
   --release             Check release providers, streams and packaging. Compile app.ts for release.

@@ -277,7 +277,10 @@ fn one_job_runs_on_the_caller_in_input_order() {
     let sizes = [1, 3, 2];
     let results = crate::output_measure::in_parallel(
         &sizes,
-        std::num::NonZeroUsize::new(1),
+        &crate::CheckJobs {
+            limit: std::num::NonZeroUsize::new(1),
+            ..Default::default()
+        },
         |&size| size,
         |&size| {
             assert_eq!(std::thread::current().id(), caller);
