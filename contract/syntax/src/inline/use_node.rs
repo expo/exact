@@ -220,7 +220,13 @@ pub(super) fn inline_use(
     let Node::Use { name, .. } = node else {
         unreachable!("inline_use only receives uses")
     };
-    let Some(prepared) = prepare_use(node, subst, ctx) else {
+    // A detached route borrows the provider's bindings. Only the provider's
+    // own view mounts its tasks, inside all the guards around that view.
+    let task_owner = group
+        .as_ref()
+        .and_then(|(conditions, _)| conditions.last())
+        .map(|&(tag, _)| Owner::Arm { tag, arm: 0 });
+    let Some(prepared) = prepare_use(node, subst, task_owner, ctx) else {
         return Ok(Vec::new());
     };
     let outer_fill = std::mem::replace(&mut ctx.fill, prepared.fill);
@@ -380,6 +386,7 @@ fn split_slot_children(children: &[Node]) -> (Vec<Node>, BTreeMap<String, Vec<No
 fn prepare_use<'a>(
     node: &Node,
     subst: &mut Subst<'_, Expr>,
+    task_owner: Option<Owner>,
     ctx: &mut Ctx<'a>,
 ) -> Option<Prepared<'a>> {
     let Node::Use {
@@ -1057,8 +1064,11 @@ fn prepare_use<'a>(
             }
         }
         if visit_task {
-            ctx.visit_tasks
-                .push((owner, instance, start..ctx.framed_tasks.len()));
+            ctx.visit_tasks.push((
+                task_owner.unwrap_or(owner),
+                instance,
+                start..ctx.framed_tasks.len(),
+            ));
         }
     }
     ctx.extra_actions

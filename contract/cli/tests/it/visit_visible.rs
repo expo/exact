@@ -186,9 +186,7 @@ fn a_role_in_a_timed_component_is_named() {
     contract::compile(&around).unwrap();
 }
 
-#[test]
-fn a_route_can_run_a_task_in_its_visit_but_a_child_needs_state() {
-    let reader = r#"routes nav:
+const SCREEN: &str = r#"routes nav:
   reader "/" Reader
 component App:
   view:
@@ -203,6 +201,16 @@ component Reader:
   view:
     text `${beats}`
 "#;
+
+#[test]
+fn a_route_can_run_a_task_in_its_visit_but_a_child_needs_state() {
+    let reader = SCREEN;
+    let path = std::env::temp_dir().join(format!("reader-{}.contract", std::process::id()));
+    std::fs::write(&path, reader).unwrap();
+    let (_, map) = contract::compile_path_for_verification(&path).unwrap();
+    std::fs::remove_file(path).unwrap();
+    assert_eq!(map.caller_record_count(), 0);
+
     let (screen, timer) = reader.split_once("  task clock").unwrap();
     let timer = timer.replace("text `${beats}`", "text \"tick\"");
     let child = format!("{screen}  view:\n    column:\n      Timer(beat=beat)\ncomponent Timer(beat: action):\n  task clock{timer}");
@@ -221,5 +229,28 @@ component Reader:
         assert!(errors
             .iter()
             .any(|e| e.2.contains("a task in a component on a page")));
+    }
+}
+
+#[test]
+fn screen_task_remedies_name_the_missing_state_or_option() {
+    let empty = SCREEN
+        .replace("  state beats = 0\n", "")
+        .replace("    beats = beats + 1", "    nav = push(nav, \"/\")")
+        .replace("text `${beats}`", "text \"Reader\"");
+    for (source, remedy) in [
+        (empty, "declare a `state` in `Reader`"),
+        (
+            SCREEN.replace("1000, beat", "1000, beat, wait=idle"),
+            "`wait=`",
+        ),
+        (
+            SCREEN.replace("1000, beat", "1000, beat, tolerance=50"),
+            "`tolerance=`",
+        ),
+    ] {
+        let error = contract::compile(&source).unwrap_err();
+        assert_eq!(error.id, "syntax-child-request-place");
+        assert!(error.message.contains(remedy), "{error}");
     }
 }

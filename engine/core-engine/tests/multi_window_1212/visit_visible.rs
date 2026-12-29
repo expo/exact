@@ -532,3 +532,87 @@ component Reader(book: number):
     send(&mut engine, Event::Back);
     assert!(engine.armed_deadline().is_none());
 }
+
+#[test]
+fn unread_timer_inputs_take_effect_on_the_press() {
+    for (task, expected) in [
+        ("when input == 2:\n    after(1000, tick)", 1100.),
+        ("when true key=input:\n    after(1000, tick)", 1100.),
+        ("when true key=input:\n    after(input * 1000, tick)", 2100.),
+    ] {
+        for child in [
+            "  view:\n    column:\n      Timer()\ncomponent Timer:\n",
+            "",
+        ] {
+            let source = format!(
+                r#"
+routes nav:
+  reader "/" Reader
+component App:
+  view:
+    main navigationKey=`${{top(nav).id}}`:
+      outlet
+component Reader:
+{child}  state input = 1
+  state ticks = 0
+  action update:
+    input = 2
+  action tick:
+    ticks = ticks + 1
+  task clock {task}
+  view:
+    column:
+      text `${{ticks}}`
+      button "Update" press=update testId="update"
+"#
+            );
+            let mut engine = open(&source, "/", 500.);
+            send(&mut engine, Event::Clock { by_ms: Some(100.) });
+            press(&mut engine, "update");
+            assert_eq!(
+                engine.armed_deadline().map(|d| d.time.at_ms),
+                Some(expected),
+                "{task} in {source}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_detached_child_does_not_start_its_providers_clock() {
+    let source = r#"
+routes nav:
+  home "/" Home
+  reader "/reader" Reader:
+    note "/note" Note
+component App:
+  view:
+    main navigationKey=`${top(nav).id}`:
+      outlet
+component Home:
+  view:
+    text "Home"
+component Reader:
+  state seconds = 0
+  action skip:
+    nav = replace(nav, "/note")
+  provide:
+    elapsed = seconds
+  action tick:
+    seconds = seconds + 1
+  task clock mount:
+    every(1000, tick)
+  view:
+    button `${seconds}` press=skip testId="skip"
+component Note:
+  inject:
+    elapsed: number
+  view:
+    text `${elapsed}` testId="note"
+"#;
+    let mut engine = open(source, "/reader", 500.);
+    assert!(engine.armed_deadline().is_some());
+    press(&mut engine, "skip");
+    find_node(&mut engine, "note");
+    assert!(engine.armed_deadline().is_none());
+}

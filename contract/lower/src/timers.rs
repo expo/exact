@@ -79,7 +79,9 @@ impl Lowerer<'_> {
             );
             if let Some(sites) = &mut self.sites {
                 sites.region(0, call.call, Some(*instance));
-                sites.component_uses.push((call.call, site));
+                if sites.capture_uses {
+                    sites.component_uses.push((call.call, site));
+                }
             }
             self.sharing.arm = Some(visit);
             self.sharing.instance = *instance;

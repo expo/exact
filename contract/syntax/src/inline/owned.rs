@@ -751,7 +751,16 @@ pub(super) fn lift_tasks(
                 .any(|g| matches!(g, Gate::Row | Gate::Local)),
         };
         let frame = if screen {
-            " Or, outside the web, move the task and its state to a component that this screen shows.".into()
+            let mut remedy = String::new();
+            if c.states.is_empty() {
+                remedy.push_str(&format!(" Or, outside the web, declare a `state` in `{name}` to run tasks on this screen."));
+            }
+            if let Some((option, _, _)) = c.tasks.iter().flat_map(|t| &t.options).next() {
+                remedy.push_str(&format!(
+                    " To keep the task on this screen outside the web, remove `{option}=`."
+                ));
+            }
+            remedy
         } else if !framed || !c.states.is_empty() {
             String::new()
         } else {
