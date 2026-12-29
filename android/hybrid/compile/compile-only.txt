@@ -70,6 +70,7 @@ KeyboardMotionStubKt.class
 KeyframesStubKt.class
 LaunchQueueStubKt.class
 LaunchingApplicationStubKt.class
+LayerPlacesStubKt.class
 LayoutPanStubKt.class
 LineRoomStubKt.class
 LinkRoleStubKt.class

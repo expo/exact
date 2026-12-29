@@ -1161,7 +1161,7 @@ An option cannot hold another option directly (`syntax-nested-optional`, `type-o
 
 `book with { rating: 5 }` copies a record and changes the fields you name. The braces need at least one field (`syntax-record-empty-update`), and each uses `:` (`syntax-record-field-colon`).
 
-On iOS, macOS, Android and Linux, call `showPicker("docs")` from a button to open the file picker for the input with `id="docs"`. For file inputs, a press, key down or menu choice lets you open one picker within five seconds. Other pickers require a call in the press handler. A disabled or inert input opens nothing. See [Controls on each host](controls.md) for an Import button with a hidden file input.
+On iOS, macOS, Android and Linux, call `showPicker("docs")` from a button to open the file picker for the input with `id="docs"`. For file inputs, a press, key down or menu choice lets you open one picker within five seconds. On Linux, a `keydown` action does not count, so use a press or a menu choice. Other pickers require a call in the press handler. A disabled or inert input opens nothing. See [Controls on each host](controls.md) for an Import button with a hidden file input.
 
 On a file input, `accept=".zip"` or `accept="application/zip"` filters that picker without registering the app to open ZIP files. Separate extensions, MIME types and the wildcards `image/*`, `audio/*` and `video/*` with commas. Omit `accept`, leave it empty or write `*/*` for any file. The compiler checks a literal list. iOS and macOS skip types they cannot resolve and list them once in the development log. If none resolve, the picker offers every file. When Android knows no MIME type for an extension, its picker offers every file, and choosing one that `accept` does not take is a failed import. Check the contents before importing.
 
@@ -1928,9 +1928,9 @@ Windows refuses all four focus events.
 | `keyup` | The same | `key: string` | `KeyboardEvent` | All but Windows |
 | `keycapture` | The same | `key: string` | `KeyboardEvent` | All but Windows |
 
-Android sends them only from a focused text field, `canvas` or `view` with `tabindex`, and [needs an action on that element or a `keycapture` around the field](interactions.md#keyboard). Linux sends only `keydown`, and only [in an app with a `canvas` drawer](interactions.md#keyboard). On Windows, a text field [keeps the keys that it uses](interactions.md#keyboard).
+Android sends them only from a focused text field, `canvas` or `view` with `tabindex`, and [needs an action on that element or a `keycapture` around the field](interactions.md#keyboard). Linux sends only `keydown`, [from the focused element out to the page or the open dialog](interactions.md#keyboard). In a Linux app with a `canvas` drawer, only a focused field sends it. `exact check linux` refuses `keydown` in an app with `worlds`. On Windows, a text field [keeps the keys that it uses](interactions.md#keyboard).
 
-`keydown` goes from the focused element out to the root. `keycapture` goes the other way, before it. Linux accepts these events on fields and on `main`, not on a `view` with `tabindex`.
+`keydown` goes from the focused element out to the root. `keycapture` goes the other way, before it. On Linux, a literal `tabindex=0` lets a `view` without `press` take the focus, as in `column tabindex=0 keydown=key`. `exact check linux` refuses any other `tabindex` value.
 
 ### Pointer
 
@@ -2471,7 +2471,7 @@ Three records have more fields. An app that reads none of them sends no more tha
 
 `e.getModifierState("CapsLock")` and `e.getModifierState("NumLock")` tell whether a lock key is on. They work on `KeyboardEvent` and `MouseEvent` on the web, macOS, iOS, Android and Linux, and on `PointerEvent` on the web, macOS and Linux. On macOS and iOS, `NumLock` is always false. A key on the numeric keypad does not turn a lock on. Write the name of the key as a literal. `"Shift"`, `"Control"`, `"Alt"` and `"Meta"` read `shiftKey`, `ctrlKey`, `altKey` and `metaKey` on every host.
 
-`exact check` refuses a field on a host that does not send it, and names what works there. On Linux, a `contextmenu` action gets no `PointerEvent`. Not every element sends keys. On Android, the focused element must be a `canvas` or `view` with both `tabindex` and `keydown`, and an ordinary Linux window sends no `keydown`. [Keyboard](interactions.md#keyboard) describes each host.
+`exact check` refuses a field on a host that does not send it, and names what works there. On Linux, a `contextmenu` action gets no `PointerEvent`. Not every element sends keys. On Android, a keyboard sends keys only to a focused text field, `canvas` or `view`. A `canvas` or `view` needs `tabindex` and its own `keydown` or `keyup`, and a field needs its own `keydown`, `keyup` or `keycapture`, or a `keycapture` around it. On Linux, a literal `tabindex=0` lets a `view` without `press` take the focus. [Keyboard](interactions.md#keyboard) describes each host.
 
 On the web, Escape closes this popup unless an action inside it used the key:
 
@@ -2655,7 +2655,7 @@ The field’s `maxlength` limits the person, not this text. An insertion leaves 
 | Command | Does | Hosts |
 | --- | --- | --- |
 | `preventDefault()` | Prevents the event's default action where the host supports it. | All five on `press`, `keydown`, `keyup`, `keycapture`, `contextmenu` and a dialog's `cancel`. On Windows it has an effect on `press`, `keydown` and a dialog's `cancel`. On iOS it also keeps the query in the `cancel` handler of a [route's `header`](navigation.md#put-controls-beside-the-search-field) search field. Web and macOS also accept it on pointer events and `wheel`. On macOS, call it before any branch in a `wheel` handler and in the `contextmenu` handler of selectable `text`. The web also accepts it on `beforeinput`, `beforeunload`, `copy`, `cut` and `paste`, and Linux on `beforeunload`. |
-| `stopPropagation()` | Keeps the event from the elements around this one. | Web, iOS, macOS and Android on `keydown`, `keyup` and `keycapture`. Linux on `keydown`. Web also on `press`, `contextmenu` and pointer events, and on `focusin` and `focusout`, where it matters when an element around this one [reads `within`](#focus). |
+| `stopPropagation()` | Keeps the event from the elements around this one. | Web, iOS, macOS and Android on `keydown`, `keyup` and `keycapture`. Linux and Windows on `keydown`. Web and Windows also on `press`. Web also on `contextmenu` and pointer events, and on `focusin` and `focusout`, where it matters when an element around this one [reads `within`](#focus). |
 
 ### Scrolling
 

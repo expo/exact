@@ -417,6 +417,10 @@ impl Backend for Device {
         Ok(())
     }
 
+    fn show_layers(&mut self, layers: Vec<exact_core_engine::ShownLayer>) {
+        self.session.engine.0.engine_mut().show_layers(layers);
+    }
+
     fn stale(&self) -> bool {
         self.view.dirty
     }
