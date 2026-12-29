@@ -1206,3 +1206,52 @@ fn notebook_signed_in_keeps_each_account_apart_on_the_simulator() {
     stage("done");
     assert_eq!(laws(&journey), Vec::<&str>::new());
 }
+
+#[test]
+#[ignore = "builds and opens both collection apps on a fresh simulator"]
+fn collections_open_in_the_second_preferred_language() {
+    use std::fs;
+    let driver = Driver::build_in(build::product_directory("collection-languages-xctest"));
+    let mut device = simulator::Simulator::fresh_named("x-collection-languages-rest").unwrap();
+    for (fixture, ready, name) in [
+        ("release", "Sign in", "account-languages"),
+        ("fixtures/local", "Add note", "local-languages"),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let notes = root().join("apps/notes").join(fixture);
+        let source = dir.path().join("app.contract");
+        fs::copy(notes.join("app.json"), dir.path().join("app.json")).unwrap();
+        let text = fs::read_to_string(notes.join("app.contract")).unwrap();
+        fs::write(
+            &source,
+            text.replacen(
+                "    column gap=8:",
+                "    column gap=8:\n      text t(\"greeting\")",
+                1,
+            ),
+        )
+        .unwrap();
+        let strings = dir.path().join("strings");
+        fs::create_dir(&strings).unwrap();
+        fs::write(strings.join("en.json"), r#"{"greeting":"Hello"}"#).unwrap();
+        fs::write(strings.join("de.json"), r#"{"greeting":"Hallo"}"#).unwrap();
+        let app = build::build_app_from(OPTIONS, name, &source).unwrap();
+        device.install(&app).unwrap();
+        let pid = device
+            .start(
+                &app,
+                &["-AppleLanguages", "(ja, de-AT)", "-AppleLocale", "en_US"],
+            )
+            .unwrap();
+        let seen = driver.drive(
+            &device,
+            &app.identifier,
+            &["activate", &format!("wait {ready}"), "see launch"],
+        );
+        device.stop(pid).unwrap();
+        assert!(
+            seen["launch"][0].iter().any(|label| label == "Hallo"),
+            "{fixture}: {seen:?}"
+        );
+    }
+}

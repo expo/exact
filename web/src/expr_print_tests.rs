@@ -101,7 +101,7 @@ for (const [s0, first, rest, count, label, picked] of [
 }
 
 #[test]
-fn an_actions_arguments_are_bound_in_one_call() {
+fn an_actions_arguments_are_bound_in_one_declaration() {
     let html = crate::expr_tests::build(
         r#"source save() -> string:
   url "https://expr.example/save"
@@ -126,8 +126,12 @@ component App:
 "#,
     )
     .unwrap();
-    let (_, call) = html.split_once("((p0,p1)=>{").expect("one call");
-    let (_, values) = call.split_once("})(").unwrap();
-    let values = values.split(");").next().unwrap();
+    let values = html
+        .split("const p0=")
+        .skip(1)
+        .filter_map(|rest| rest.split_once(';'))
+        .map(|(values, _)| values)
+        .find(|values| values.contains(",p1="))
+        .expect("both arguments in one declaration");
     assert!(!values.contains("=>"), "{values}");
 }
