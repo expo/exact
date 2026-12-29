@@ -469,6 +469,11 @@ impl Tiles {
         self.renderer.reuse(frame);
     }
 
+    /// Lets go of the memory kept for the next frame, as [`Renderer::trim`] does.
+    pub fn trim(&mut self) {
+        self.renderer.trim();
+    }
+
     /// Says that the GPU has done the frame of this number, and those before it.
     pub fn done(&mut self, frame: u64) {
         self.done = self.done.max(frame);
