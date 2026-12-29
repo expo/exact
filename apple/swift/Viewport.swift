@@ -49,15 +49,26 @@ import UIKit
       clearBar(settle: false)
     }
 
+    private func fittedReader(_ host: SessionView) -> Bool {
+      guard usesFittedSheets(host), let id = UInt32(exactly: tag),
+        let route = host.scrollInsets.routes[id] ?? nil, superview?.tag == Int(route),
+        contentSize.width <= bounds.width
+      else { return false }
+      return fittedAxis(host, route, id) == 2
+    }
+
     fileprivate func clearBar(settle: Bool = true) {
-      guard let host = insetOwner, host.scrollInsets.cover || clearsBar else { return }
+      guard let host = insetOwner else { return }
+      let fitted = fittedReader(host)
+      guard host.scrollInsets.cover || clearsBar || fitted else { return }
       // Leave a strip that the bar mostly covers. A row of cards and a pager with one page
       // are as tall as their port, so leave an exact fit too.
       let clears =
-        host.scrollInsets.cover && contentInsetAdjustmentBehavior == .automatic
-        && !usesScrollTerms(host) && safeAreaInsets.top > 0
-        && safeAreaInsets.top < bounds.height / 2 && contentSize.width <= bounds.width
-        && abs(contentSize.height - bounds.height) > halfPixel
+        fitted
+        || host.scrollInsets.cover && contentInsetAdjustmentBehavior == .automatic
+          && !usesScrollTerms(host) && safeAreaInsets.top > 0
+          && safeAreaInsets.top < bounds.height / 2 && contentSize.width <= bounds.width
+          && abs(contentSize.height - bounds.height) > halfPixel
       guard clears != clearsBar else { return }
       // UIKit clamps a page that fits its port but not the space below the bar.
       let atTop = contentOffset.y <= -adjustedContentInset.top
@@ -553,6 +564,7 @@ import UIKit
     {
       let owner = scrollOwner(scroll.superview, detached: registered)
       if owner.route != registered { locateScrollInset(id, scroll, owner.route) }
+      if usesFittedSheets(self) { (scroll as? ViewportScroll)?.clearBar() }
       return owner
     }
     #if NAV_CHROME
@@ -1282,6 +1294,8 @@ private func sendViewportSample<T: UIView>(
 }
 
 @inline(__always) func refreshScrollTerms<T: UIView>(_: T, within: UIView? = nil) {}
+private func usesFittedSheets(_: some UIView) -> Bool { false }
+private func fittedAxis(_: some UIView, _: UInt32, _: UInt32) -> UInt32? { nil }
 private func usesScrollTerms(_: some UIView) -> Bool { false }
 private func usesSnap(_: some UIView) -> Bool { false }
 private func snapPagesFill(_: some UIView, _: UInt32) -> Bool { false }

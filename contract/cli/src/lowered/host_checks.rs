@@ -210,12 +210,134 @@ pub(super) fn alternates(file: &File) -> Result<(), contract_lower::LowerError> 
     Ok(())
 }
 
+fn compact_tabs(file: &File, host: Option<&str>) -> Result<(), contract_lower::LowerError> {
+    use contract_syntax::Node;
+    fn attrs(node: &Node) -> Option<&[contract_syntax::Attr]> {
+        match node {
+            Node::Element { attrs, .. } => Some(attrs.as_slice()),
+            _ => None,
+        }
+    }
+    fn role(attrs: &[contract_syntax::Attr], name: &str) -> bool {
+        word(attrs, "role").is_some_and(|r| {
+            r.split_ascii_whitespace()
+                .any(|t| t.eq_ignore_ascii_case(name))
+        })
+    }
+    // Regions splice their children directly into the bar. Elements start a new level.
+    fn tabs(nodes: &[Node]) -> Vec<&[contract_syntax::Attr]> {
+        let mut pending: Vec<_> = nodes.iter().collect();
+        let mut result = Vec::new();
+        while let Some(node) = pending.pop() {
+            if let Some(a) = attrs(node) {
+                result.push(a);
+            } else {
+                pending.extend(node.children());
+            }
+        }
+        result
+    }
+    let tabbed = file
+        .routes
+        .as_ref()
+        .is_some_and(|r| r.rows.iter().filter(|r| r.tab).nth(1).is_some());
+    for component in &file.components {
+        let mut lists = vec![(component.view.as_slice(), None, tabbed)];
+        while let Some((siblings, bar, root)) = lists.pop() {
+            for node in siblings {
+                let Some(a) = attrs(node) else {
+                    lists.extend(node.child_lists().map(|kids| (kids, bar, root)));
+                    continue;
+                };
+                let outside_route = root
+                    && !role(a, "tabpanel")
+                    && (!a.iter().any(|a| a.name == "navigationKey")
+                        || component
+                            .view
+                            .first()
+                            .is_some_and(|first| std::ptr::eq(first, node)));
+                let list = role(a, "tablist");
+                let native = outside_route
+                    && list
+                    && word(a, "appearance") != Some("none")
+                    && !["aria-orientation", "accessibilityOrientation"]
+                        .iter()
+                        .any(|key| {
+                            word(a, key).is_some_and(|s| s.eq_ignore_ascii_case("vertical"))
+                        });
+                lists.extend(
+                    node.child_lists()
+                        .map(|kids| (kids, native.then_some(kids), outside_route && !list)),
+                );
+                let Some(placement) = a.iter().rev().find(|a| a.name == "toolbarPlacement") else {
+                    continue;
+                };
+                use contract_syntax::{Expr, TemplatePart};
+                if !placement.value.walk().any(|expr| match expr {
+                    Expr::Str(s, _) => s.contains("compact-in"),
+                    Expr::Template(parts, _) => parts
+                        .iter()
+                        .any(|p| matches!(p, TemplatePart::Text(s) if s.contains("compact-in"))),
+                    _ => false,
+                }) {
+                    continue;
+                }
+                let Expr::Str(value, _) = &placement.value else {
+                    return Err(contract_lower::LowerError {
+                        id: "lower-attr-value",
+                        message: r#"Write compact-in as a literal toolbarPlacement="compact-in(id)" on an iOS root tab."#.into(),
+                        span: node.span(),
+                    });
+                };
+                let fail = |fix: &str| contract_lower::LowerError {
+                    id: "lower-attr-value",
+                    message: format!(r#"toolbarPlacement="{value}" {fix}"#),
+                    span: node.span(),
+                };
+                if !matches!(host, None | Some("ios")) {
+                    return Err(fail(
+                        "requires iOS 18 or later. Remove compact-in to show all tabs here.",
+                    ));
+                }
+                let Some(parent) = exact_core_plan::compact_parent(value) else {
+                    return Err(fail(
+                        "must be compact-in(id) alone. Name a visible root tab.",
+                    ));
+                };
+                let siblings = tabs(bar.unwrap_or_default());
+                let unique = |id: &str| {
+                    let mut matches = siblings
+                        .iter()
+                        .copied()
+                        .filter(|a| word(a, "id") == Some(id));
+                    matches.next().filter(|_| matches.next().is_none())
+                };
+                if !role(a, "tab")
+                    || word(a, "id")
+                        .filter(|id| !id.is_empty())
+                        .and_then(unique)
+                        .is_none()
+                    || !unique(parent).is_some_and(|p| {
+                        role(p, "tab")
+                            && word(p, "display") != Some("none")
+                            && !p.iter().any(|a| a.name == "toolbarPlacement")
+                    })
+                {
+                    return Err(fail("needs two root tabs with unique literal ids in the same horizontal native tablist outside route content. Name a visible sibling without compact-in."));
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 /// A host without a native sidebar refuses the literal placement. A value that follows
 /// `page.platform` can name it for another host.
 pub(super) fn sidebar_tabs(
     file: &File,
     host: Option<&str>,
 ) -> Result<(), contract_lower::LowerError> {
+    compact_tabs(file, host)?;
     use contract_syntax::Node;
     for node in (file.components.iter()).flat_map(|c| Node::walk(&c.view)) {
         let Node::Element { tag, attrs, .. } = node else {
