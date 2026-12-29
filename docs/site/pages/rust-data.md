@@ -404,6 +404,7 @@ impl DataSource for Reader {
 `set` keeps a value and `forget` removes it. The host keeps the changes when `answer` returns a value. If it returns an error, or the app no longer waits for this query because an argument changed or the window closed, nothing changes.
 
 - **Write the grants as one string,** quoted or raw, because the build reads them without running your code. A name outside them fails the query with `secret reader.token is not granted`.
+- **Exact reads the secrets before each query of the source.** While the device refuses them, every query of the source fails, also one that uses no secret.
 - **iOS and macOS** use the Keychain, under the `app.id` in `app.json`. For a Mac app, [sign it as for `exact:secrets`](platforms/macos.md#keep-a-secret-on-the-mac).
 - **Linux** uses the desktop keyring. Install the presenter with the `query-secrets` feature, which needs `libsecret`: add it after `query-clock` in the command under [Live queries](#live-queries). A query fails while the keyring is locked or does not run. An app with live activities, a [canvas drawn in Rust](#draw-a-canvas-with-the-same-crate) or signed updates cannot keep a secret in Rust.
 - **`exact test`** starts each test with an empty store. Set a value with [`stored secret`](testing.md#steps), or make the next read fail with `fail secret`.

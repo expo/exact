@@ -581,25 +581,6 @@ impl WorkerCore {
             wake.call();
         }
     }
-
-    /// Tell main which queries the engine stopped waiting for. The loader reports only the
-    /// requests of its own.
-    #[cfg(all(exact_mac_calls, exact_live_queries))]
-    pub(super) fn retire_queries(&mut self) {
-        let engine = &self.loaded.engine;
-        let mut meta = self.meta.0.lock().unwrap();
-        let app = &mut meta.appkit;
-        app.calls.retain(|c| engine.accepts_reply(&c.capability));
-        let ended = app.asked.extract_if(.., |cap| !engine.accepts_reply(cap));
-        let ended: Vec<_> = ended.map(|cap| cap.ticket()).collect();
-        return_if!(ended.is_empty() => ());
-        app.retired.extend(ended);
-        let wake = meta.wake.clone();
-        drop(meta);
-        if let Some(wake) = wake {
-            wake.call();
-        }
-    }
 }
 
 worker_ffi! {
@@ -1032,6 +1013,25 @@ impl WorkerCore {
         let _old_reveals = meta.appkit.stage_reveals(ack, wire);
         let _old_frame = meta.appkit.pending.replace(next);
         drop(meta);
+    }
+
+    /// Tell main which queries the engine stopped waiting for. The loader reports only the
+    /// requests of its own.
+    #[cfg(all(exact_mac_calls, exact_live_queries))]
+    pub(super) fn retire_queries(&mut self) {
+        let engine = &self.loaded.engine;
+        let mut meta = self.meta.0.lock().unwrap();
+        let app = &mut meta.appkit;
+        app.calls.retain(|c| engine.accepts_reply(&c.capability));
+        let ended = app.asked.extract_if(.., |cap| !engine.accepts_reply(cap));
+        let ended: Vec<_> = ended.map(|cap| cap.ticket()).collect();
+        return_if!(ended.is_empty() => ());
+        app.retired.extend(ended);
+        let wake = meta.wake.clone();
+        drop(meta);
+        if let Some(wake) = wake {
+            wake.call();
+        }
     }
 
     #[cfg(all(exact_mac_calls, not(exact_mac_modules)))]

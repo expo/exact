@@ -265,7 +265,7 @@ impl Worker {
         let (wake, woken) = (Arc::new(wake), Arc::new(AtomicBool::new(false)));
         #[cfg(exact_live_queries)]
         let reread: QueryWake = {
-            // A thread of the source can outlive the worker, and must not keep its owner alive.
+            // A thread of the source can outlive the worker, so it must not keep the callback.
             let (wake, woken) = (Arc::downgrade(&wake), woken.clone());
             Box::new(move || {
                 woken.store(true, Ordering::Release);
