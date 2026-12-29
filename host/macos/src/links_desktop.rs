@@ -1016,6 +1016,7 @@ extension SessionView { @inline(__always) func finishSelectPicks(refused: Bool =
             ];
             selected.archive_plan.file_picker => [
                 include_str!("../swift/FilePicker.swift"),
+                if selected.archive_plan.file_photos { include_str!("../../../apple/scene/FilePhotos.swift") } else { "" },
                 "extension MacFilePicker: MacFormControl {}\n"
             ];
             selected.date_time_picker => [include_str!("../swift/MacDateTimePicker.swift")];

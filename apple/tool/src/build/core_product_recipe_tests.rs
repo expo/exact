@@ -603,6 +603,9 @@ fn file_picker_links_only_its_own_listeners_or_reload() {
         "cancel=reset",
         "error=failed",
         "cancel=reset error=failed",
+        r#"accept="image/*""#,
+        r#"accept=(count == 0 ? "image/*" : ".zip")"#,
+        r#"accept=(count == 0 ? ".zip" : ".csv")"#,
     ] {
         let app = contract::compile(&format!(
             r#"component App:
@@ -638,6 +641,8 @@ fn file_picker_links_only_its_own_listeners_or_reload() {
             own.config.select_controls(&hooks);
             let plan = own.ios_plan(false, ("rust-native", "aarch64-apple-ios", "session"), true);
             let args = core_archive_recipe("out", &plan, Some("links.rs")).unwrap();
+            let photos = reload || listener.contains(r#"? "image/*""#);
+            assert_eq!(args.iter().any(|a| a.contains("exact_file_photos")), photos);
             for event in ["Cancel", "Error"] {
                 let name = event.to_lowercase();
                 let expected = reload || listener.contains(&name);

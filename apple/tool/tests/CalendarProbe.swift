@@ -1,3 +1,4 @@
+import PhotosUI
 import UIKit
 
 func report(_ message: String) -> Never {
@@ -742,6 +743,33 @@ final class RecordingSelection: UICalendarSelectionSingleDate {
     scene.authority = NSObject()
     await wait { self.host.fileAuthority == nil }
     if !host.events.isEmpty { report("Took two files from a picker for one") }
+    await wait { sheet.presentedViewController == nil }
+    scene.limits = .init(flags: 1024 | 64, min: 0, max: 0)
+    scene.day = "image/*"
+    file.apply(host, 8)
+    host.fileAuthority = scene.authority
+    file.sendActions(for: .primaryActionTriggered)
+    await wait { sheet.presentedViewController?.isBeingPresented == false }
+    let photos = sheet.presentedViewController as! PHPickerViewController
+    let image = root.appendingPathComponent("image.png")
+    try bytes.write(to: image)
+    let provider = NSItemProvider(contentsOf: image)!
+    let album = try await PickedFiles.photos(
+      [provider, provider], as: .image, to: PickedFiles.directory(under: root))
+    let copy = try Data(contentsOf: album.directory.appendingPathComponent("1"))
+    precondition(copy == bytes && album.paths.count == 2)
+    try manager.removeItem(at: album.directory)
+    try manager.removeItem(at: image)
+    file.picker(photos, didFinishPicking: [])
+    await wait { sheet.presentedViewController == nil }
+    precondition(host.events == ["filecancel"])
+    host.events.removeAll()
+    scene.day = ".zip"
+    let zip = await openFile(from: sheet)
+    file.documentPickerWasCancelled(zip)
+    zip.dismiss(animated: false)
+    await wait { sheet.presentedViewController == nil }
+    precondition(host.events == ["filecancel"])
     sheet.dismiss(animated: false)
   }
   func run() async {

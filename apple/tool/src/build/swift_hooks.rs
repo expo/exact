@@ -530,6 +530,7 @@ pub(super) struct SwiftHooks {
     pub switch_control: bool,
     pub control_label: bool,
     pub file_picker: bool,
+    pub file_photos: bool,
     pub picked_files: bool,
     pub file_cancel: bool,
     pub file_error: bool,

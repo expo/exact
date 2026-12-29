@@ -10,7 +10,7 @@ const IOS_AND_WEB: Hosts = (&["ios", "web"], "an iOS or web");
 const APPLE: Hosts = (&["ios", "macos"], "an iOS or macOS");
 const APPLE_AND_WEB: Hosts = (&["ios", "macos", "web"], "an iOS, macOS or web");
 
-const SPOKEN_LISTS: Hosts = (
+const APPLE_WEB_LINUX: Hosts = (
     &["ios", "macos", "web", "linux"],
     "an iOS, macOS, Linux or web",
 );
@@ -67,10 +67,10 @@ pub(crate) const APPLE_ONLY: &[AppleOnly] = &[
         message: "cannot choose a folder in a file input. On Android, iOS and macOS, replace `webkitdirectory` with `multiple` so that a person can choose the files",
     },
     AppleOnly {
-        hosts: WEB_AND_LINUX,
+        hosts: APPLE_WEB_LINUX,
         used: exact_core_plan::computed_accept,
         site: |sites| sites.computed_accept,
-        message: "cannot read a computed `accept` in a file input. On Android, iOS and macOS, write one list, or put a file input with its own list in each branch of an `if`",
+        message: "cannot read a computed `accept` in a file input. On Android, write one list, or put a file input with its own list in each branch of an `if`",
     },
     AppleOnly {
         hosts: IOS,
@@ -258,7 +258,7 @@ pub(crate) const APPLE_ONLY: &[AppleOnly] = &[
         message: "moves a window by its title bar alone. Remove `app-region`",
     },
     AppleOnly {
-        hosts: SPOKEN_LISTS,
+        hosts: APPLE_WEB_LINUX,
         used: exact_core_plan::access_details,
         site: |sites| sites.access_details,
         message: "cannot offer a list as the details of an element. Remove `aria-details`, and keep the list where a screen reader reaches it",

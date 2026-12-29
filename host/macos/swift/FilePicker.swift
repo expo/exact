@@ -13,7 +13,8 @@ final class MacFilePicker: NSButton {
   private var purpose: NSUserInterfaceItemIdentifier?
   private var flags: UInt32 = 0
   /// The open panel, or the last one while its files are copied.
-  private(set) var panel: NSOpenPanel?
+  private(set) var sheet: NSWindow?
+  var panel: NSOpenPanel? { sheet as? NSOpenPanel }
 
   override var canBecomeKeyView: Bool { isMacTabStop || super.canBecomeKeyView }
 
@@ -62,41 +63,50 @@ final class MacFilePicker: NSButton {
   }
 
   private func close() {
-    let open = panel
-    panel = nil
-    if open?.sheetParent != nil { open?.cancel(nil) }
+    let open = sheet
+    sheet = nil
+    if let open, let parent = open.sheetParent { parent.endSheet(open, returnCode: .cancel) }
   }
 
   @objc private func choose() { open(MacPickerFocus()) }
 
   func open(_ focus: MacPickerFocus) {
-    guard panel == nil, let window, window.attachedSheet == nil, owner != nil else { return }
+    guard sheet == nil, let window, window.attachedSheet == nil, owner != nil else { return }
+    if let photos = photoPanel(self, types, flags) {
+      sheet = photos
+      window.beginSheet(photos) { [weak self] _ in focus.restore(self?.host) }
+      return
+    }
     let panel = NSOpenPanel()
     panel.identifier = purpose
     panel.allowedContentTypes = types
     panel.allowsMultipleSelection = flags & 32 != 0
-    self.panel = panel
+    self.sheet = panel
     panel.beginSheetModal(for: window) { [weak self] response in
-      guard let self, self.panel === panel else { return }
+      guard let self, self.sheet === panel else { return }
       focus.restore(host)
-      finish(panel, response == .OK ? panel.urls : [])
+      let urls = response == .OK ? panel.urls : []
+      finish(panel, cancelled: urls.isEmpty) { try await $0.copy(urls) }
     }
   }
 
-  private func finish(_ panel: NSOpenPanel, _ urls: [URL]) {
-    guard self.panel === panel else { return }
-    guard !urls.isEmpty else {
-      self.panel = nil
+  func finish(
+    _ panel: NSWindow, cancelled: Bool,
+    copy: @escaping @MainActor (MacImportedFiles) async throws -> PickedFiles
+  ) {
+    guard self.sheet === panel else { return }
+    guard !cancelled else {
+      self.sheet = nil
       if flags & 64 != 0 { post([.filecancel], "") }
       return
     }
     guard let imports = host?.importedFiles else {
-      self.panel = nil
+      self.sheet = nil
       return
     }
     Task { [weak self] in
       do {
-        let files = try await imports.copy(urls)
+        let files = try await copy(imports)
         // The panel limits the choice by the `multiple` it opened with, which can have changed
         // since. The input can leave during the copy.
         guard let input = self?.take(back: panel), let host = input.owner?.0
@@ -117,9 +127,9 @@ final class MacFilePicker: NSButton {
   }
 
   /// Makes room for another panel. Returns nil if the input was closed or reused since.
-  private func take(back panel: NSOpenPanel) -> MacFilePicker? {
-    guard self.panel === panel else { return nil }
-    self.panel = nil
+  private func take(back panel: NSWindow) -> MacFilePicker? {
+    guard self.sheet === panel else { return nil }
+    self.sheet = nil
     return self
   }
 
@@ -145,3 +155,5 @@ final class MacFilePicker: NSButton {
     return !taken.isEmpty
   }
 }
+
+@MainActor private func photoPanel<T>(_: T, _: [UTType], _: UInt32) -> NSWindow? { nil }

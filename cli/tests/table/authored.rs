@@ -89,8 +89,12 @@ fn a_host_without_folders_or_a_computed_accept_names_what_works() {
         assert_eq!(out.exit_code, 0, "{:?}", out.findings);
         for host in ["ios", "macos", "android", "windows"] {
             let out = check(host, attribute);
+            if attribute == "accept=kinds" && matches!(host, "ios" | "macos") {
+                assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
+                continue;
+            }
             // Windows has no file input to fall back to.
-            let message = format!("{message} in a file input. On Android, iOS and macOS, ");
+            let message = format!("{message} in a file input. On Android");
             assert!(
                 out.findings.iter().any(|f| f.message.contains(&message)),
                 "{host}: {:?}",

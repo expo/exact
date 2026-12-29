@@ -1,3 +1,4 @@
+import PhotosUI
 import UniformTypeIdentifiers
 
 extension NSOpenPanel {
@@ -80,6 +81,15 @@ extension ExactMacAppDelegate {
     }
 
     let attach = input("attach")
+    let photos = input("photos")
+    photos.performClick(nil)
+    settle("no photo picker") {
+      window.attachedSheet?.contentViewController is PHPickerViewController
+    }
+    let picker = window.attachedSheet!.contentViewController as! PHPickerViewController
+    photos.picker(picker, didFinishPicking: [])
+    settle("photos stayed open") { window.attachedSheet == nil && photos.sheet == nil }
+
     check(attach.title == "Attach" && attach.isEnabled)
     check(attach.cell?.accessibilityRole() == .button)
     check(attach.cell?.accessibilityLabel() == "Attach")
@@ -164,6 +174,7 @@ extension ExactMacAppDelegate {
     logs("[b.png,été 50%.txt image/png 4 text/plain 3]")
     check(input("attach").panel == nil && copies() == 3)
     let one = open("attach")
+    check(one.allowedContentTypes == [.zip] && one.identifier?.rawValue == "attachments")
     check(!one.allowsMultipleSelection)
     press("several")
     settle("still single") { row().flags & 32 != 0 }

@@ -320,6 +320,7 @@ fn empty_day_is_unselected_until_chosen() {
             ])
             .arg(dir.path().join("PickerValue.swift"))
             .arg(apple.join("scene/PickedFiles.swift"))
+            .arg(apple.join("scene/FilePhotos.swift"))
             .arg(apple.join("scene/Suggestions.swift"))
             .arg(apple.join("swift/PickerButton.swift"))
             .args(sources.map(|(name, ..)| dir.path().join(name)))

@@ -55,7 +55,8 @@ precondition(retry.paths.count == 2 && retry.directory != selection.directory)
 let previous = try Data(contentsOf: selection.directory.appendingPathComponent("0"))
 precondition(previous == data)
 
-final class UIDocumentPickerViewController {}
+class UIViewController {}
+final class UIDocumentPickerViewController: UIViewController {}
 struct NativeTarget {}
 
 // The presenter can dismiss and release a picker without a delegate callback.

@@ -79,6 +79,16 @@ fn only_an_app_with_a_file_input_links_the_mac_file_picker() {
     let dir = tempfile::tempdir().unwrap();
     let config = MacosAppConfig::defaults_for("Files");
     let picker = r#"input type="file" change=picked aria-label="Attach""#;
+    for (accept, photos) in [
+        (r#""image/*""#, false),
+        ("log", false),
+        (r#"(log == "video/*" ? ".csv" : ".zip")"#, false),
+        (r#"(log == "" ? ".csv" : "VIDEO/*")"#, true),
+    ] {
+        let plan = app(&format!("{picker} accept={accept}"));
+        let (_, swift) = emit_links(&select_for_plan(&plan, &config, true));
+        assert_eq!(swift.contains("PHPickerViewController"), photos, "{accept}");
+    }
     let cancel = format!("{picker} cancel=cancelled");
     let failure = format!("{picker} error=failed");
     let (mac, copies) = ("class MacFilePicker", "class MacImportedFiles");

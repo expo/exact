@@ -31,8 +31,9 @@ component App:
   view:
     column gap=8 padding=20:
       if shown:
-        input type="file" accept=".txt,image/png" id="attachments" multiple=many input=preview change=picked cancel=cancelled error=failed aria-label="Attach" testId="attach"
+        input type="file" accept=(many ? ".txt,image/png" : ".zip") id="attachments" multiple=many input=preview change=picked cancel=cancelled error=failed aria-label="Attach" testId="attach"
       input type="file" aria-label="Unheard" testId="unheard"
+      input type="file" accept=(many ? "image/*" : ".zip") aria-label="Photos" testId="photos"
       input type="file" id="docs" display="none" accept=".txt" multiple input=preview change=picked cancel=cancelled aria-label="Documents" testId="docs"
       button "Import" press=choose testId="import"
       button "More" popovertarget="more" testId="more"
