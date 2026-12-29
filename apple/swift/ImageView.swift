@@ -82,14 +82,28 @@ final class SceneImageView: UIImageView {
         scale: max(1, traitCollection.displayScale))
     }
   #endif
-  private weak var loader: ImageLoader?
-  private var interest: (URL, UUID)?
-  private var assetInterest: (NSString, UUID)?
+  private weak var loader: ImageLoader? {
+    didSet {
+      guard waits, loader !== oldValue else { return }
+      oldValue?.waiting.remove(self)
+      loader?.waiting.add(self)
+    }
+  }
+  private var interest: (URL, UUID)? { didSet { noteWait() } }
+  private var assetInterest: (NSString, UUID)? { didSet { noteWait() } }
   var hasActiveImageInterest: Bool {
     interest != nil || (cacheOnlyImage(kind) && assetInterest != nil)
   }
   var hasDeferredLazyLoad: Bool { deferredLazySize != nil }
-  private var deferredLazySize: CGSize?
+  private var deferredLazySize: CGSize? { didSet { noteWait() } }
+  private var waits = false
+  /// Keeps this view in the loader's list while it waits, so that a scroll need not look for it.
+  private func noteWait() {
+    let now = interest != nil || assetInterest != nil || deferredLazySize != nil
+    guard now != waits else { return }
+    waits = now
+    if now { loader?.waiting.add(self) } else { loader?.waiting.remove(self) }
+  }
   private var lazyLoading = false
   private var identity = UUID()
   private var source = "", label: String?, kind: UInt32 = 0, fit: UInt32 = 0
