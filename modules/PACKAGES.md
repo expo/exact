@@ -27,9 +27,9 @@ a host that cannot link these providers.
   apps without an account collection, can read the clipboard's text with
   [`readText`](#exactclipboard) and copy HTML with `writeHtml`. The same iOS,
   macOS and Linux apps can copy addresses with `writeUrl` and report changes
-  with `clipboardKinds`. The same Android and Linux apps can copy a picture
-  with `writeImage`. Android can also mark a copy as sensitive, and iOS
-  can let one expire.
+  with `clipboardKinds`. The same Android and Linux apps, and Windows
+  apps, can copy a picture with `writeImage`. Android can also mark a copy
+  as sensitive, and iOS can let one expire.
 - Standalone iOS and Android apps without collections can read the device's
   position with [`@exact/location`](#exactlocation).
 - Standalone iOS and Android apps without collections can let a person
@@ -882,9 +882,11 @@ link and names it in a warning. It stops if Contract names the picture. A Window
 of pictures used only for copying. A picture shown on the page must also
 meet the display limits. On Windows, leaving the window or copying something
 else while a picture loads cancels the copy.
-`writeImage` has no reply in Contract. From `app.ts`, `await` it to learn
-whether the copy failed. The clipboard then keeps what it had. On Android
-and the web, the error's `code` is one of these:
+
+`writeImage` has no reply in Contract. On Windows, call it only from a
+Contract action. On Android and the web, `await` it in `app.ts` to learn
+whether the copy failed. A failed copy leaves the clipboard unchanged
+and reports one of these values in the error's `code`.
 
 | Code | Reason |
 |---|---|
