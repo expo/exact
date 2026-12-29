@@ -2,7 +2,7 @@
 
 # Standard packages
 
-Exact includes 30 standard packages, named `@exact/<name>`. Their
+Exact includes 31 standard packages, named `@exact/<name>`. Their
 declarations ship with the toolchain. Check which operations your hosts can run
 before adding a package to
 [`packages` in `app.json`](../contract/reference/APP-JSON.md#packages-and-modules).
@@ -24,17 +24,18 @@ a host that cannot link these providers.
   and [Android](#record-video-on-android), these apps can also record
   video with sound.
 - Standalone iOS, macOS and Android apps without collections, and Linux
-  apps without an account collection, can read the clipboard's text with
+  apps, can read the clipboard's text with
   [`readText`](#exactclipboard) and copy HTML with `writeHtml`. The same iOS,
   macOS and Linux apps can copy addresses with `writeUrl` and report changes
-  with `clipboardKinds`. The same Android and Linux apps can copy a picture
-  with `writeImage`. Android can also mark a copy as sensitive, and iOS
-  can let one expire.
+  with `clipboardKinds`. The same Android and Linux apps, and Windows
+  apps, can copy a picture with `writeImage`. Android can also mark a copy
+  as sensitive, and iOS can let one expire.
 - Standalone iOS and Android apps without collections can read the device's
   position with [`@exact/location`](#exactlocation).
 - Standalone iOS and Android apps without collections can let a person
-  choose contacts with [`@exact/contacts`](#exactcontacts) and photos or videos
-  with [`pickMedia`](#exactphotos).
+  choose contacts with [`@exact/contacts`](#exactcontacts).
+- Standalone iOS, macOS and Android apps without collections can let a person
+  choose photos or videos with [`pickMedia`](#exactphotos).
 - Standalone iOS, macOS and Android apps without collections can read the
   device's details and follow its network with [`@exact/device`](#exactdevice).
   The Android apps can also read [how the app ended before](#read-how-the-app-ended-before)
@@ -84,7 +85,8 @@ draws the [map](#exactmaps). Set `config["@exact/maps"].styleUrl` in
 `app.json` on both hosts. On the web, also install the `maplibre-gl` npm
 package.
 
-On **Windows**, Contract cannot call any standard package.
+On **Windows**, the only standard package operation that Contract can call is
+`writeImage`, which [copies a picture](#copy-a-picture-by-its-address).
 
 For other device features, check the [built-ins](BUILTINS.md) or supply
 an [app-owned module](AUTHORING.md) for each target. The built-ins table
@@ -130,7 +132,7 @@ Check each package's entry for browser requirements.
 | [`@exact/pencil`](#exactpencil) | Handle Apple Pencil double taps and squeezes on iPad | Refused |
 | [`@exact/photos`](#exactphotos) | Pick photos and videos, or find photos in the library by capture time | `pickMedia`, `queryLibrary`, `openPhoto` |
 | [`@exact/sensors`](#exactsensors) | Follow the hinge angle and status | Refused |
-| [`@exact/shader`](#exactshader) | Draw a WGSL fragment shader in a canvas | The `shader` surface, with WebGPU or Vulkan |
+| [`@exact/shader`](#exactshader) | Draw a WGSL fragment shader in a canvas | The `shader` surface, with WebGPU |
 | [`@exact/sign-in`](#exactsign-in) | Sign in with Apple or Google | `signInWithApple` and `signInWithGoogle` with the provider's SDK, plus `getAppleCredentialState` |
 | [`@exact/translation`](#exacttranslation) | Check and prepare language pairs and translate offline | Refused |
 | [`@exact/webview`](#exactwebview) | Private browser tabs and web view storage partitions | Refused |
@@ -139,15 +141,16 @@ Contract imports operations, result shapes, sets of names such as
 `BarcodeFormat`, the `Map` view from `@exact/maps`, the iOS, Android and web
 `Viewfinder` from `@exact/media`, the iOS, macOS, Android and web `barcode-scanner`
 view from `@exact/barcode-scanner`, the iOS `pencil-interaction` view from
-`@exact/pencil`, the web
-`shader` surface from `@exact/shader`, the macOS `Browser` view from `@exact/webview`, the
-`audioLevel` and `playbackLevel` streams from `@exact/media`, the `networkChanges`
-stream from `@exact/device`, the `hingeChanges` stream from
-`@exact/sensors`, the `state`, `scan` and `notifications` streams from
-`@exact/bluetooth`, the `clipboardKinds` stream from
-`@exact/clipboard`, the `nearbyServices` stream from
-`@exact/local-network` and, on Android and the web, the `pushEvents`
-stream from `@exact/notifications`.
+`@exact/pencil`, the web and Android `shader` surface from `@exact/shader`, the
+macOS `Browser` view from `@exact/webview`, the `audioLevel` and
+`playbackLevel` streams from `@exact/media`, the `networkChanges` stream from
+`@exact/device`, the `hingeChanges` stream from `@exact/sensors`, the `state`,
+`scan` and `notifications` streams from `@exact/bluetooth`, the iOS
+`callEvents` stream from `@exact/calls`, the `clipboardKinds` stream from
+`@exact/clipboard`, the `nearbyServices` stream from `@exact/local-network`,
+the iOS, macOS and Android `promptStreaming` stream from
+`@exact/language-model` and, on Android and the web, the `pushEvents` stream
+from `@exact/notifications`.
 For other standard streams and views, such as `transferProgress`, `exact check` reports
 `contract-module-stream-unsupported` or
 `contract-module-view-unsupported`.
@@ -488,6 +491,11 @@ still shows the shot. Each viewfinder keeps its own shot. These session
 pictures need no file grant. Changing the folders that Vision may read
 requires a new binary.
 
+| Operation | Options | Result |
+|---|---|---|
+| `detectBarcodes` | `image: string`, optional `formats: string[]` | `DetectedBarcodes` |
+| `detectText` | `image: string` | `DetectedText` |
+
 ```contract
 use detectBarcodes, DetectedBarcodes, detectText, DetectedText from "@exact/vision"
 
@@ -811,7 +819,7 @@ To copy a mounted element on iOS or macOS, use the built-in
 [`copyImage("#chart")`](BUILTINS.md#copy-a-picture) with `clipboard.write`.
 The host takes the picture and writes the PNG.
 
-To copy a picture by its address on Android, Linux or the web, use
+To copy a picture by its address on Android, Linux, Windows or the web, use
 [`writeImage`](#copy-a-picture-by-its-address).
 
 All six targets refuse a Contract import of `writePng` with
@@ -880,9 +888,11 @@ link and names it in a warning. It stops if Contract names the picture. A Window
 of pictures used only for copying. A picture shown on the page must also
 meet the display limits. On Windows, leaving the window or copying something
 else while a picture loads cancels the copy.
-`writeImage` has no reply in Contract. From `app.ts`, `await` it to learn
-whether the copy failed. The clipboard then keeps what it had. On Android
-and the web, the error's `code` is one of these:
+
+`writeImage` has no reply in Contract. On Windows, call it only from a
+Contract action. On Android and the web, `await` it in `app.ts` to learn
+whether the copy failed. A failed copy leaves the clipboard unchanged
+and reports one of these values in the error's `code`.
 
 | Code | Reason |
 |---|---|
@@ -1064,14 +1074,17 @@ by asking to read it. In a test, answer it with
   `readText`, `writeItems`, `writeHtml`, `writePng`, `writeUrl` and `clipboardKinds` when built
   [from an Exact checkout](../docs/site/pages/platforms/ios.md#link-the-whole-app-from-a-checkout).
 - On macOS, omit collections.
-- On Linux, omit account collections. With `app.ts` or a device-local
-  collection, omit network requests and remote images. With a collection,
+- On Linux, omit network requests and remote images beside `app.ts` or a
+  device-local collection. An app with an
+  [account collection](../docs/site/pages/sign-in.md) sends only the requests
+  of its sign-in and its profile. With either collection,
   use a press to read text or call `copyText` or `writeText`. The only other
-  package the app can use is `@exact/notifications`.
-- A Linux app with [reminders](#exactnotifications) can use `readText`,
-  `writeHtml`, `writeUrl`, `writeImage` and `clipboardKinds`, even with a device-local
-  collection or `app.ts`. It cannot use `writeText` or `copyText`. The
-  [limits on copying text](BUILTINS.md#copy-text) apply to both calls.
+  package the app can use is `@exact/notifications`, and only without an
+  account.
+- A Linux app with [reminders](#exactnotifications) can use each of these
+  calls, even with a device-local collection or `app.ts`. The
+  [limits on copying text](BUILTINS.md#copy-text) apply to `writeText` and
+  `copyText`.
 
 #### Test clipboard calls
 
@@ -1533,9 +1546,10 @@ Web only. Removes focus from a text field in the app. Contract's
 ### `@exact/language-model`
 
 Add `"packages": ["@exact/language-model"]` to `app.json` in a standalone
-iOS, macOS or Android app without collections. The package sends prompts only to
-the on-device model. Each prompt starts a new conversation. Neither a status
-read nor a prompt starts a download or falls back to a network model.
+iOS, macOS or Android app without collections. On iOS, also omit Canvas drawers
+in `data/`. The package sends prompts only to the on-device model. Each prompt
+starts a new conversation. Neither a status read nor a prompt starts a download
+or falls back to a network model.
 
 | Operation | Arguments | Result | Grant |
 |---|---|---|---|
@@ -2584,9 +2598,9 @@ apps without collections support `scheduleLocal` and `cancelLocal`, and Android
 collections and an optional `app.ts` worker. Omit `app.ibc`, `rust.module.package`,
 `host.linux.updates`, `host.linux.drawing`, kept secrets and live activity
 calls such as `startActivity`. Linux reminder windows also exclude command
-controls such as checkboxes and shortcuts, `copyText`, `writeText`, `exactPage`,
-network requests, remote images and other native modules or views. They can
-use the other [clipboard calls](#exactclipboard).
+controls such as checkboxes and shortcuts, `exactPage`, network requests, remote
+images and other native modules or views. They can use the
+[clipboard](#exactclipboard).
 Standalone iOS apps without
 collections or Canvas drawers in `data/` support `scheduleLocal`, `cancelLocal`,
 `notificationSettings` and registration with Apple Push Notification service (APNs).
@@ -2868,7 +2882,13 @@ On iOS and macOS, import `notificationclick` and [`NotificationEvent`](#notifica
 alongside `scheduleLocal`. Write `column notificationclick=receive` on the
 root component's outermost node. The [clicks example](packages/notifications/tests/clicks/app.contract)
 reads all six fields in `action receive(e: NotificationEvent)`.
-A reminder with `tapUrl` opens that destination instead.
+A reminder with `tapUrl` opens that destination instead, and a tap on a push
+does not run the action.
+
+The app must call `scheduleLocal` and have the `notifications.deliver` grant.
+The prebuilt iOS hosts cannot run the action. `exact check` refuses
+`notificationclick` on the web, Android, Linux and Windows. On Android and
+Linux, use `tapUrl` to open a page instead.
 
 #### Hear that a reminder appeared
 
@@ -4106,6 +4126,56 @@ including spaces, line breaks and ruby readings. In
 `start=5` and `end=8`. Copy can collapse spaces, so the length of `text`
 alone cannot tell you where the selection ends. Replacing the chapter
 invalidates an open menu action.
+
+On macOS, a reader with `sandbox=""` can ask a Swift provider for the pictures
+of a chapter, for example from an archive. Declare an `async` operation in the
+`module.contract` of
+[a module in the app](AUTHORING.md#implement-the-same-member-on-each-host),
+here `modules/library/module.contract`. Its last argument is a required
+string, and its answer has exactly these two fields:
+
+```text
+type Illustration = { type: string, body: bytes }
+
+module:
+  async illustration(volume: string, entry: string) -> Illustration
+```
+
+Import the operation and pass it to `fetch=` without the last argument:
+
+```text
+use illustration from "local/library"
+
+component App:
+  state book = "a"
+  state chapter = "data:text/html;charset=utf-8,%3Cimg%20src=%22images/map.png%22%3E"
+  view:
+    iframe src=chapter sandbox="" fetch=illustration(book) height=600 title="Chapter"
+```
+
+For `<img src="images/map.png">`, the provider gets `images/map.png` as
+`entry`. URL escapes stay, so `my map.png` arrives as `my%20map.png`. In Swift,
+mark the method `nonisolated`. The build refuses one on the main actor:
+
+```swift
+nonisolated func illustration(context: CallContext, args: LocalLibrary_IllustrationArgs)
+  async throws -> Illustration
+```
+
+- `type` is `image/png`, `image/jpeg`, `image/gif`, `image/webp`,
+  `image/avif` or `image/heic`.
+- A picture can take up to 32 MiB. The reader asks for up to six at once.
+- A picture that fails, is larger or has another type does not show.
+- The reader asks for pictures when the chapter opens. In a frame with a
+  height, add `loading="lazy"` to an `<img>` further down to ask for it when
+  the person scrolls near it.
+- A picture embedded as a `data:` address does not show in the macOS reader.
+  Serve it through the provider too.
+
+iOS, Android, Linux, Windows and the web refuse `fetch=` on an `iframe`. In an
+app that also runs there, put this `iframe` under
+[`if page.platform == "macos"`](#call-a-package-on-some-platforms-only). On
+Linux and Windows, put the pictures into the chapter as `data:` addresses.
 
 A standalone macOS app can mount a separate browser for each tab. Give each
 mount an ID and keep it mounted to preserve its page and history. The

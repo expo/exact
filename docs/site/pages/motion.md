@@ -95,11 +95,14 @@ The web, Android, iOS and macOS run it. For the other hosts `exact check` refuse
 
 ### Run an action when a motion ends
 
-`motion("card", then=advance)` in an action runs `advance` once the element with `id="card"` has finished the motion that the action starts. Here the next card takes the focus after the graded one has slid away:
+`motion("card", then=advance)` in an action runs `advance` once the element with `id="card"` has finished the motion that the action starts. Here the field for the next card takes focus after the graded card slides away.
 
 ```contract
 component Deck:
   state graded = false
+  state draft = ""
+  action edit(next: string):
+    draft = next
   action advance:
     focus("next")
   action grade:
@@ -115,10 +118,10 @@ component Deck:
         transition="opacity 200ms ease, translate -exact-spring(200, 20, 1)"
       button "Good" press=grade
       button "Undo" press=undo
-      button "Next card" id="next" press=grade
+      input id="next" value=draft input=edit aria-label="Next card" placeholder="Next card" height=44
 ```
 
-The web, Linux and standalone iOS and macOS apps run it. `exact check` refuses it on Android and Windows, in an iOS or macOS app with a `collection`, and in an iOS app with a `canvas` drawer. There, call the action directly if it can run before the motion ends.
+The web, Android, Linux and standalone iOS and macOS apps run it. `exact check` refuses it on Windows, in an iOS or macOS app with a `collection`, and in an iOS app with a `canvas` drawer. There, call the action directly if it can run before the motion ends.
 
 - It waits for every `transition`, finite `animation`, layout change and exit animation that the action starts or redirects on that element, and for a spring until it rests.
 - It does not wait for an animation without an end, for a motion that was already under way, or for another element.
@@ -921,7 +924,11 @@ The web runs gestures in a WebAssembly runtime, `motion.wasm`. A release can sup
 
 On iOS, gestures run in an app from `exact build ios`. For `exact dev ios`, an app that uses a Swift or Rust provider can run gestures through the module SDK. This includes providers from standard packages. Without a provider, use a CLI built from an Exact checkout to [link the whole app](platforms/ios.md#link-the-whole-app-from-a-checkout). An installed toolchain stops with `dev.refused` in that case.
 
-Android runs every clause with the system's touch slop. macOS runs a mouse drag with `swipe(...)` or `pan(...)` and calls `swipeleft`, `swiperight` or `panrelease`. It sends [`dblclick`](interactions.md#gestures-and-pointer-events) on the second click and needs no `gesture` for it. If the element has a `gesture`, such as a `swipe(...)`, add `tap(taps=2)` to it. macOS refuses a `dblclick` action that takes a `TapEvent`. To read where the click was, take a `MouseEvent` in `press`. Its `detail` is 2 on the second click.
+Android runs every clause with the system's touch slop.
+
+On macOS, a mouse drag with `swipe(...)` or `pan(...)` calls `swipeleft`, `swiperight` or `panrelease`. Holding the mouse button down with `gesture="long-press"` calls `longpress` after the system hold time. Set `duration` in seconds to choose the delay.
+
+macOS sends [`dblclick`](interactions.md#gestures-and-pointer-events) on the second click and needs no `gesture` for it. If the element has a `gesture`, such as a `swipe(...)`, add `tap(taps=2)` to it. macOS refuses a `dblclick` action that takes a `TapEvent`. To read where the click was, take a `MouseEvent` in `press`. Its `detail` is 2 on the second click.
 
 Linux accepts six literal shapes on a container, and refuses others with "Linux needs a supported literal gesture on each target": `photo-transform(...); tap(taps=2); simultaneous(0, 1)`, `long-press(...); pan; sequence(0, 1)`, a single `swipe(...)`, `height-drag(...)` with block scrolling, `detents(translate, ..., scroll=handoff)`, and one `pan(x)` with one `pan(y)`, alone or beside one `photo-transform(...)`, one `pinch(...)` and one `tap(taps=2)`. In the last shape every clause keeps its default `scroll`, and a pan starts with one or two fingers.
 
@@ -996,7 +1003,7 @@ component App:
 - One finger still scrolls the grid. On Android, a second finger ends that scroll and can pinch at once. In a browser, lift the first finger before you pinch.
 - **Mouse and keyboard:** these have no two fingers. Put buttons beside the grid that make the same change, as above, for everyone who cannot pinch.
 - **Trackpads:** in a browser, a pinch on a trackpad and Control with the wheel run the same actions. A wheel has no lift, so `pinchrelease` runs a quarter of a second after it stops. The page's own zoom stays off over the element.
-- On Android, a pinch inside a sheet whose `detents(...)` has `scroll=handoff` runs neither action if it starts on the sheet's `scroll`.
+- On Android, a pinch also works on the `scroll` of a sheet whose `detents(...)` has `scroll=handoff`. A second finger stops the scroll, and the sheet stays where it is. While a finger moves the sheet, a second one does nothing.
 
 To zoom a single photo, use [`-exact-max-zoom`](interactions.md#zoom-a-photo) instead. The `scroll` then zooms around the fingers and moves over the enlarged photo by itself, and a double tap works too.
 
@@ -1058,7 +1065,7 @@ For the release alone, put `gesture="photo-transform(...)"` on the moving elemen
 
 - **Web:** prints every CSS value. On an element with `gesture`, the page replaces your value with the one that the gesture needs. A `heightDragFor` or `transformDragFor` handle has a default value, and yours takes its place.
 - **iOS:** takes literal `auto`, `none`, `pan-x` and `pan-y`, which choose the pans an enclosing scroll view can take. It refuses computed values and every other value, such as `manipulation`, `pinch-zoom` and `pan-left`, with `host.ios.node.N.style.touch_action`.
-- **Android:** takes every literal CSS value. `none` and the `pan-` words narrow what an enclosing scroll view can take from a finger, but not from a mouse wheel. `pinch-zoom` and `manipulation` do not narrow a scroll, except on a `canvas`, as said below.
+- **Android:** takes every literal CSS value. `none` and the `pan-` words narrow what an enclosing scroll view can take from a finger, but not from a mouse wheel. `manipulation` leaves every scroll, and `pinch-zoom` alone leaves none. A [`scroll` that zooms](interactions.md#zoom-a-photo) keeps its pinch with either value, on the `scroll` or inside it, and an enlarged photo still moves under one finger. As in browsers, the value counts up to the nearest scroller around the finger. A `list` with `refresh` inside the element can be pulled whatever the element's value is, also when the list is too short to scroll.
 - **macOS:** uses `none`, `pan-x` and `pan-y` to pick the axis of a `pan=` mouse drag. On an element with `pan` and on a `canvas` it refuses a value that names one direction or adds `pinch-zoom` to one axis, and on a `canvas` also `pan-x pan-y`, with `host.macos.touch-action`.
 - **Linux:** takes only `none`, and only on a `heightDragFor` or `reorderFor` handle. The canvases below take more.
 - **Windows:** refuses it.
@@ -1082,9 +1089,8 @@ On iOS, Android, macOS, Linux and the web, a `canvas` declared under [`surfaces`
 - `touch-action="pan-y"` leaves scrolls up and down.
 - `touch-action="pan-x"` leaves scrolls to the sides.
 - `touch-action="auto"` leaves both.
+- On Android, macOS and the web, `touch-action="manipulation"` leaves both and `touch-action="pinch-zoom"` leaves none.
 - On Android and the web, the values with one direction leave the scrolls that they name.
-
-On Android, a `canvas` with `pinch-zoom` or `manipulation` keeps every scroll.
 
 ## Haptic patterns on iOS
 
@@ -1121,10 +1127,12 @@ A pattern is `Version` 1.0 with at least one event. Event types are `HapticTrans
 | `host.ios.drag-timeline-self`, `host.macos.drag-timeline-self` | iOS, macOS | An element's animation follows its own drag. Put the animation on an element inside it, or outside it with `timeline-scope`. |
 | `value.style.transition` | iOS, macOS | A transition property or easing the host does not animate. |
 | `command.motion` | Linux and Windows | `motion(transition="none")`. |
-| `command.motion.then` | Android, iOS and macOS apps with a `collection`, and iOS apps with a `canvas` drawer | `motion("card", then=advance)`. |
+| `command.motion.then` | Windows, iOS and macOS apps with a `collection`, and iOS apps with a `canvas` drawer | `motion("card", then=advance)`. |
 | `value.style.layout_transition` | Android | A layout transition on a `scroll`, a box whose `overflow` scrolls, a field, a video, a native view, a `dialog`, a popover or a `button` with children. |
 | `host.android.animation` | Android | An animation needs a literal or a choice between complete literal strings. |
 | `host.android.transition.<property>` | Android | A transition names `opacity`, `rotate`, `scale` or `translate` but cannot play. |
+| `handlers.gesture.dblclick` | Android, Linux | The element with `dblclick` has no `gesture`. On Android add `gesture="tap(taps=2)"`. On Linux add a [shape that it accepts](#gestures), such as `photo-transform; tap(taps=2); simultaneous(0, 1)`. |
+| `handlers.gesture.longpress`, `handlers.gesture.swipeleft`, `handlers.gesture.swiperight` | macOS, Android, Linux | The element with the handler has no `gesture`. Add `swipe(left)`, `swipe(right)` or, on macOS and Android, `long-press`. For `longpress` on Linux, add `long-press(duration=0.35); pan; sequence(0, 1)` to a container. |
 | `prop.gesture.haptic` | Linux | Omit `haptic` or use `haptic=none`. |
 | `value.style.press_haptic` | Android, Linux | `-exact-press-haptic`. |
 | `style-binding.computed` | iOS, macOS, Android, Linux | A computed `animation` value on iOS, or a computed `touch-action` on macOS, Android or Linux. |

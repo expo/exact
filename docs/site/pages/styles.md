@@ -612,7 +612,7 @@ component App:
 
 Each row restyles its own dot, and so does each use of a component. The child can be any depth inside the element, in an `if` too, but it is written in the same component and not in a `for` of its own. A name that isn't there is refused, with the names that are (`syntax-state`).
 
-A child takes the rows of `:hover`, `:focus-visible` and `:active` from the table above, as literals. `:disabled`, `:destructive` and `:checked` are states your app knows, so choose the child's value there, as the dot's colour does here. If the child has the same state block itself, its own rows win on the web. On Android and Linux such a child takes only the rows of its own block. A native control's states restyle no child, a list's row takes `:active` only, and a named child can't be a native control, a run inside a paragraph or a shape in an `svg` (`lower-state-target`). Put one of those in a `view` with the name.
+A child takes the rows of `:hover`, `:focus-visible` and `:active` from the table above, as literals. `:disabled`, `:destructive` and `:checked` are states your app knows, so choose the child's value there, as the dot's colour does here. If the child has the same state block itself, its own rows win on the web. On Android and Linux such a child takes only the rows of its own block. A native control's states restyle no child, a list's row restyles a child in `:active` only, and a named child can't be a native control, a run inside a paragraph or a shape in an `svg` (`lower-state-target`). Put one of those in a `view` with the name.
 
 A component that you use more than once needs a name that nothing else refers to: an `id` that `aria-labelledby` or a link points at has to be the only one on the page.
 
@@ -621,6 +621,28 @@ The child's `opacity` and `scale` replace the ones it rests at, so a dot with `s
 A press eases `opacity` and `scale` in and out over 120 ms, or changes them at once with reduced motion. On the web, a `transition` on the element replaces that timing. On Linux, only a `transition` eases a press.
 
 "Not yet" means that `exact check` accepts the look and the host shows the resting style. A native button, one without its own background, border or corner radius, keeps the platform's states: it takes `:active` only, and other states on it are refused with `lower-state-target`. So is `:checked` on `input type="checkbox"`. The [controls reference](controls.md) says when a button is native.
+
+### Colour a selected row like the system
+
+Use `SelectedItem` for the fill of a selected row and `SelectedItemText` for the text on it:
+
+```contract
+component App:
+  state active = "Inbox"
+  action pick(name: string):
+    active = name
+  view:
+    column:
+      for name in ["Inbox", "Sent"] key=name:
+        button press=pick(name) aria-pressed=(active == name) background-color=(active == name ? "SelectedItem" : "transparent"):
+          text name color=(active == name ? "SelectedItemText" : "CanvasText")
+```
+
+- On macOS, the row has the system's emphasized selection colours in the window that takes the keys, and the quieter ones in every other window. Moving the focus inside the window changes neither.
+- On the web, the browser chooses the two colours.
+- iOS, Android, Linux and Windows show a blue fill, with white text in light mode and black text on a lighter blue in dark mode.
+
+In a Windows contrast theme, the selected row takes the theme's window and text colours, like the rows around it. Mark it in another way too, such as with a symbol.
 
 ## Parts
 
@@ -1213,6 +1235,11 @@ Declare the hatch and the data key in `app.json`:
 - `css` keeps the app's own layout.
 
 To adapt the transcript to its position, read `exactGeometry("transcript")`. When UIKit arranges the panes, `arrangement.inFront` tells you whether the transcript overlaps the player from above. In a split, `arrangement.axis` is `"horizontal"` or `"vertical"`. In an overlay the axis is `none`. Without a mounted arrangement, `arrangement` is `none`.
+
+To follow a pane's size class on iOS, add `horizontalSizeClass: string?` or `verticalSizeClass: string?` to the shape of its `exactGeometry` reading. Each is `"compact"` or `"regular"`, and is absent before the pane is mounted or when UIKit leaves it unspecified. For example, after `resource pane = exactGeometry("transcript") as shape Pane`, show action labels when `(pane.horizontalSizeClass ?? "compact") == "regular"`.
+
+- An iOS app with a `canvas` that its `data/` crate draws refuses both fields.
+- The web, Android, macOS and Linux refuse both fields, and Windows refuses `exactGeometry`. To support these hosts, put the labels in a component and [give iOS its own file](#give-a-platform-its-own-styles) with the reading. In the shared file, branch on the window's `width` from `exactViewport()`.
 
 Read `exactGeometry("page")` on the route’s root. On iOS 27.1 and later, `chrome.verticalBarEdge` gives UIKit’s [preferred edge](https://developer.apple.com/documentation/uikit/uitraitcollection/verticalbaredge), even when the bar is hidden. Resolve it in the controller view’s effective layout direction.
 

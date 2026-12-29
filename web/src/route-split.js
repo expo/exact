@@ -192,7 +192,10 @@ function routeSplitInert(pane,next){
   if(pane.inert===next)return;
   if(next){
     const active=/*split-embed{*/r.getRootNode()/*}else{*/document/*}split-embed*/.activeElement;
-    if(active&&pane.contains(active))active.blur?.();
+    if(active&&pane.contains(active))/*split-control{*/{
+      if(active.type==='range'&&active._offer)controlEnd(active);
+      active.blur?.();
+    }/*}else{*/active.blur?.();/*}split-control*/
   }
   pane.inert=next;
   routeSettleInput(pane);

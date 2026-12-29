@@ -217,6 +217,8 @@ component App:
 
 `use A, B from "./file.contract"` is the same import without braces. Import every name the file uses: a file that builds a `Station` without importing it is refused (`contract-use-missing`). `target/debug/contract fmt --uses app.contract` (on the `contract` binary) writes the missing names into the `use` line.
 
+To call several functions of one file, give the file an alias: after `use * as fares from "./fares.contract"`, write `fares.total(trip)`. This covers functions, record constructors such as `fares.Trip(zone=2)`, and the operations of a package, such as `clip.writeText(text="Hello")` after `use * as clip from "@exact/clipboard"`. Import components, styles and type names by name.
+
 Declare each [`source`](#resources-and-mutations) and `api` in `app.contract`. Every file calls them by name, as in `send done = shop.order(id)`, without a `use` line. A file cannot import from a file that imports it (`contract-use-cycle`), so put a type that `app.contract` and a component both use in a third file.
 
 ### Use another file on one platform
@@ -1889,7 +1891,8 @@ The visit goes on while the page is covered. Its state, scroll position and the 
 - If a child component owns the task, put a place-dependent `role` such as `timer` or `status` on an element around the call.
 - `visitVisible()` does not tell whether the window is on screen. To pause when the window is minimized too, read [`exactPage()`](../../@main/modules/BUILTINS.md) in the root, `provide` it, and write `when visitVisible() && page.visibilityState == "visible"`.
 - Each window decides for its own pages.
-- Android refuses it in an app with a `split` (`route-split-target`). On iOS such an app needs [the standalone `core` build](platforms/ios.md#build-the-app).
+- Android refuses it in an app with a `split` (`route-split-target`). Move the task or request to the root component and compare `top(nav).name` in its `when`. That follows only the page on top, so a list beside an open detail pauses too.
+- On iOS, the prebuilt host of `exact dev ios` and stamped apps runs it beside a `split`, unless the app also draws a `canvas`. If an older host pack lacks the split presenter, the build stops with `build.stamp-refused`. [Update the pack](platforms/ios.md#build-the-app).
 - On the web, keep the timer and its state in the root and compare the route, as in `task clock when top(nav).name == "reader"`.
 
 ### The date

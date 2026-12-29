@@ -104,36 +104,7 @@ pub(super) fn write_check_code(w: &mut String, opcodes: &[Opcode]) {
                 return Err(CodeError::BadJump { pc: pc as usize, target });
             }
         }
-"#,
-    );
-    // @ref LLP 1017.003 D5: a `Map`/`Filter` callback body runs from its
-    // opcode to its end once per item. No jump leaves a body, none lands
-    // inside one from outside (its end is fine: a branch around it), and
-    // bodies nest, so each run ends at its end.
-    w.push_str(
-        r#"        // Bodies and jumps are in instruction order. Keep earlier jumps
-        // only while they can still land in this or a later body. Compact
-        // in source order so the first error stays the same. The write
-        // cursor never passes the read cursor.
-        let mut kept = 0;
-        let mut from = 0;
-        for &next in bodies.iter() {
-            let (start, end) = jumps[next - 1];
-            let mut n = 0;
-            for i in (0..kept).chain(from..next) {
-                let (pc, target) = jumps[i];
-                if target <= start { continue; }
-                if target < end { return Err(CodeError::BadJump { pc: pc as usize, target }); }
-                jumps[n] = (pc, target);
-                n += 1;
-            }
-            kept = n;
-            from = next;
-            for &(pc, target) in &jumps[next..] {
-                if pc >= end { break; }
-                if target > end { return Err(CodeError::BadJump { pc: pc as usize, target }); }
-            }
-        }
+        check_callbacks(jumps, bodies)?;
         validated[slot] = key;
         Ok(())
     }

@@ -526,7 +526,7 @@ final class MacImageLoader {
       guard let image = NSImage(data: data), image.isValid else {
         throw CocoaError(.fileReadCorruptFile)
       }
-      let natural = image.size
+      let natural = macSVGSize(data, image.size)
       guard natural.width > 0, natural.height > 0, max(natural.width, natural.height).isFinite
       else { throw CocoaError(.fileReadCorruptFile) }
       let size = vectorSize(natural, pixels: pixels, fit: fit)
@@ -1251,6 +1251,8 @@ final class SceneImageView: SceneIdentifiedView, MacBorderSurface {
 
 @MainActor @inline(__always)
 func mountImageEdges<T: NSView>(_: T, _: UInt32) -> (NSView, NSView)? { nil }
+
+@inline(__always) private func macSVGSize<T>(_: T, _ measured: CGSize) -> CGSize { measured }
 
 private func variableSymbol<T>(_: String, _: T, _: String?) -> NSImage? { nil }
 

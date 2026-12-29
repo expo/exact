@@ -162,7 +162,7 @@ pub(crate) fn inputs(plan: &Plan, code: Code, scope: &Scope) -> Result<Vec<Strin
 #[derive(PartialEq)]
 pub(crate) struct BindingInputs {
     pub values: Vec<String>,
-    pub forwarded: bool,
+    pub separate_frame: bool,
 }
 
 pub(crate) fn binding_inputs(
@@ -177,7 +177,6 @@ pub(crate) fn binding_inputs(
     // Keep instruction adjacency while traversing conditional derives. Pulling
     // one here could evaluate an untaken branch and change its refusal boundary.
     let mut lexical = false;
-    let mut forwarded = false;
     let mut pending = vec![(code, 0)];
     let mut seen = BTreeSet::new();
     while let Some((code, offset)) = pending.pop() {
@@ -240,8 +239,6 @@ pub(crate) fn binding_inputs(
                         pending.push((body, offset));
                         continue;
                     }
-                    forwarded |=
-                        plan.derives[id as usize].owner.is_some() && needs_frames(plan, body);
                     call(plan, id, scope)?
                 }
                 op => match request_input(plan, op, id) {
@@ -263,8 +260,7 @@ pub(crate) fn binding_inputs(
     }
     Ok(BindingInputs {
         values: inputs.into_iter().collect(),
-        forwarded: forwarded
-            && !lexical
+        separate_frame: !lexical
             && scope.flat
             && !scope.root_text
             && scope.uses_route_frames(plan)
@@ -443,11 +439,34 @@ pub(crate) fn call(plan: &Plan, mut id: u32, scope: &Scope) -> Result<String, St
         }
     }
     let frames = d.owner.is_some() && needs_frames(plan, d.body);
-    let local = d.owner.is_some() && (frames || effects(plan, d.body).local_slot);
+    let local = d.owner.is_some() && (frames || effects(plan, d.body).instance);
+    let mut key = if local { "k" } else { "''" };
     let args = if !frames {
         String::new()
     } else if crate::routes::joined(plan) {
         let offset = owner.frame_offset(plan, 0);
+        // After dropping one row, all its siblings read the same inputs.
+        // Use the enclosing key so removal retires the right cache entry.
+        if scope.shift() == 0
+            && owner.shift() == 1
+            && scope.qualified_keys
+            && scope.uses_route_frames(plan)
+            && !plan.facts.development
+            && !plan.facts.test_hooks
+            && matches!(
+                plan.type_(d.ty).kind,
+                exact_plan::TypeKind::List | exact_plan::TypeKind::Record
+            )
+            && !effects(plan, d.body).instance
+        {
+            if let Some(row) = scope
+                .frame_region(0)
+                .filter(|&r| plan.region(r).kind == exact_plan::RegionKind::Each)
+            {
+                plan.facts.parent_keys.borrow_mut().insert(row);
+                key = "items.parentKey??k";
+            }
+        }
         if owner.shift() != 0 && plan.facts.flat_view.get() {
             owner.record_inherited_rows(plan, d.body);
         }
@@ -481,7 +500,7 @@ pub(crate) fn call(plan: &Plan, mut id: u32, scope: &Scope) -> Result<String, St
     }
     Ok(format!(
         "d{id}({}{}{args})",
-        if local { "k" } else { "''" },
+        key,
         if args.is_empty() { "" } else { "," }
     ))
 }
@@ -576,6 +595,20 @@ fn define(plan: &Plan, root: u32) -> Result<(), String> {
         let comma = if params.is_empty() { "" } else { "," };
         let mut definition = format!("function d{id}(k{comma}{params}){{");
         definition.push_if(joined && frames, "const v=items[0];");
+        // A row projection and its negation each depend on just one value.
+        let mut ops = instructions(plan.code(d.body)).map(Result::unwrap);
+        let direct = joined
+            && !trivial_tx
+            && !thunk
+            && ops.next().is_some_and(|op| match op.op {
+                Opcode::LoadItem | Opcode::LoadIndex => true,
+                Opcode::LoadDerive => {
+                    page_derive(plan, op.args[0] as usize).is_none()
+                        && !lazy_input(plan, op.args[0] as u32)
+                }
+                _ => false,
+            })
+            && ops.all(|op| matches!(op.op, Opcode::Field | Opcode::Not | Opcode::Return));
         let scalar = joined
             && !thunk
             && !trivial_tx
@@ -585,26 +618,13 @@ fn define(plan: &Plan, root: u32) -> Result<(), String> {
                 plan.type_(d.ty).kind,
                 TypeKind::Bool | TypeKind::String | TypeKind::Number
             )
-            && row_scalar(plan, d.body, &mut 64);
+            && (direct || row_scalar(plan, d.body, &mut 64));
         if trivial_tx || scalar {
             if scalar {
                 finite_writes::finish_derive(plan, id, &mut body, true);
             }
             definition.push_str(&format!("return {body};"));
         } else {
-            // A row projection and its negation each depend on just one value.
-            let mut ops = instructions(plan.code(d.body)).map(Result::unwrap);
-            let direct = joined
-                && !thunk
-                && ops.next().is_some_and(|op| match op.op {
-                    Opcode::LoadItem | Opcode::LoadIndex => true,
-                    Opcode::LoadDerive => {
-                        page_derive(plan, op.args[0] as usize).is_none()
-                            && !lazy_input(plan, op.args[0] as u32)
-                    }
-                    _ => false,
-                })
-                && ops.all(|op| matches!(op.op, Opcode::Field | Opcode::Not | Opcode::Return));
             let deps = if direct {
                 definition.push_str(&format!("const $input={body};"));
                 body = "$input".into();
@@ -891,7 +911,7 @@ fn candidate(plan: &Plan, id: u32) -> bool {
 #[derive(Default, Copy, Clone)]
 pub(crate) struct Effects {
     frames: bool,
-    local_slot: bool,
+    instance: bool,
     pub nonliteral: bool,
     pub arithmetic: bool,
     pub resource: bool,
@@ -916,15 +936,18 @@ fn summarize(plan: &Plan, code: Code) -> Effects {
         e.nonliteral = true;
         match i.op {
             _ if arithmetic(&i) => e.arithmetic = true,
-            Opcode::LoadItem
-            | Opcode::LoadIndex
-            | Opcode::LoadBound
-            | Opcode::LoadParam
-            | Opcode::NativeProps => e.frames = true,
-            Opcode::LoadSlot => e.local_slot |= plan.slots[i.args[0] as usize].owner.is_some(),
+            Opcode::LoadItem | Opcode::LoadIndex | Opcode::LoadBound => e.frames = true,
+            Opcode::LoadParam | Opcode::NativeProps => {
+                e.frames = true;
+                e.instance = true;
+            }
+            Opcode::LoadSlot => e.instance |= plan.slots[i.args[0] as usize].owner.is_some(),
             Opcode::Concat => e.concat = true,
             Opcode::Call => match Stdlib::from_wire(i.args[0] as u8) {
-                Some(Stdlib::PerformanceNow) => e.frames = true,
+                Some(Stdlib::PerformanceNow) => {
+                    e.frames = true;
+                    e.instance = true;
+                }
                 Some(Stdlib::Range) => e.range = true,
                 Some(Stdlib::ToFixed) => e.to_fixed = true,
                 Some(f) => e.lengthens |= stdlib_checks_string_extent(f),
