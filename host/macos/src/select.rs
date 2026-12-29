@@ -227,9 +227,10 @@ macro_rules! selection_flags {
 selection_flags! {
     core {
         development: true from !release,
-        images: true derived(base.vectors || selection::native(plan, "Image")
+        images: true derived(base.vectors || base.video_poster || selection::native(plan, "Image")
             || exact_core_plan::atom_faces(plan)),
         worlds: false,
+        canvas_capture: false [input, shown, standard_library] from exact_core_plan::uses_canvas_capture(plan),
         tier2: false derived(base.tier2),
         uniform: false from config.uniform,
         gestures: false,
@@ -591,7 +592,7 @@ selection_flags! {
             || !config.viewers.is_empty()
             || embeds_routes(plan),
         named_windows: true => "macosHasNamedWindows" from exact_core_plan::native_tables::plan_uses_named_windows(plan),
-        host_commands: true [hint, standard_library] derived(base.reveal || base.share || base.open_url
+        host_commands: true [hint, standard_library] derived(base.archive_plan.canvas_capture || base.reveal || base.share || base.open_url
             || base.archive_plan.show_picker || base.archive_plan.mac_text_export || base.archive_plan.document_commands || base.video_seeks || base.video_picture || exact_core_link::plan_closes_window(plan) || exact_core_link::plan_uses_host_commands(plan)),
         share: true from exact_core_plan::share_required(plan),
         open_url: true from exact_core_plan::open_url_required(plan),
@@ -718,6 +719,7 @@ selection_flags! {
         video_controls: false derived(base.video && exact_core_link::plan_uses_video_controls(plan)),
         video_seeks: false from (exact_core_link::plan_uses_video(plan) || exact_core_plan::native_tables::uses_audio(plan))
             && exact_core_plan::any_command(plan, |name, _| name == "fastSeek"),
+        video_poster: false [shown] from exact_core_plan::native_tables::video_poster(plan),
         video_part: false [shown] from exact_core_plan::native_tables::video_parts(plan).next().is_some(),
         video_picture: false [shown] from exact_core_link::plan_uses_video(plan)
             && (exact_core_plan::native_tables::drives_picture(plan)
@@ -1210,6 +1212,7 @@ pub(crate) fn select_with_modules(
         playback: exact_apple_tool::admit::Playback {
             audio_level: exact_apple_tool::admit::reads_audio_level(plan).unwrap_or(false),
             video_seek: s.video && s.video_seeks,
+            poster: s.video_poster,
             part: s.video_part,
             picture: s.video_picture,
             video_reports: s.video_reports,

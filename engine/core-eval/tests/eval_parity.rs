@@ -580,6 +580,34 @@ fn selection_count_uses_includes_equality_and_charges_each_visited_item_once() {
 }
 
 #[test]
+fn short_circuit_reads_only_the_needed_slots_without_binding_a_local() {
+    let plan = contract::compile(
+        r#"component App:
+  state a = false
+  state b = false
+  derive both = a && b
+  derive either = a || b
+  view:
+    text "Ready"
+"#,
+    )
+    .unwrap();
+    for (index, decisive) in [(0, false), (1, true)] {
+        let code = plan.code(plan.derives[index].body);
+        assert!(
+            exact_plan::bytecode::instructions(code).all(|op| op.unwrap().op != Opcode::BindLocal)
+        );
+        let steps = lower(code).unwrap();
+        let check = |slots| run(&steps, &plan, &mut TestScope::new(slots));
+        use Value::Bool;
+        assert_eq!(check(vec![Bool(decisive)]), Ok(Bool(decisive)));
+        for b in [false, true] {
+            assert_eq!(check(vec![Bool(!decisive), Bool(b)]), Ok(Bool(b)));
+        }
+    }
+}
+
+#[test]
 fn map_measures_a_shared_row_once_and_charges_every_copy() {
     let (plan, ids, data) = test_plan();
     let mut wire = Asm::new();

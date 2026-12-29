@@ -743,8 +743,7 @@ component App:
                 for item, i in group.rows key=item:
                   button "Choose" press=change(i)
 "#;
-    // The position of the group that the rows leave out of their inputs.
-    let omitted = |input: &str| {
+    let emit = |input: &str| {
         let compiled = contract::compile(input).unwrap();
         let plan = Plan::new(&compiled);
         plan.facts.flat_view.set(true);
@@ -752,7 +751,11 @@ component App:
         plan.facts.derive_cache.set(true);
         let mut census = Default::default();
         crate::resource::view(&plan, None, None, &mut census, true).unwrap();
-        let js = census.view_functions.take();
+        census.view_functions.take()
+    };
+    // The position of a group that the rows omit entirely.
+    let omitted = |input: &str| {
+        let js = emit(input);
         let (_, rest) = js.split_once("items.map((v,i)=>i===")?;
         rest.split_once("?undefined:v)")?.0.parse::<usize>().ok()
     };
@@ -772,6 +775,19 @@ component App:
         .replace("group.id + 1", "group.rows")
         .replace("change(i)", "change(item)");
     assert_eq!(omitted(&alias), Some(0));
+    let projected = "v.map((x,j)=>j===0?x:undefined)";
+    assert!(emit(&source.replace("change(i)", "change(group.id)")).contains(projected));
+    assert!(emit(&between.replace("key=item", "key=(item + group.id)")).contains(projected));
+    let pair = source
+        .replace("rows: number[]", "rows: number[], size: number")
+        .replace("rows=range(n)", "rows=range(n), size=n")
+        .replace("change(i)", "change(group.size)")
+        .replace("\"Choose\"", "`${group.id}`");
+    assert!(emit(&pair).contains("v.map((x,j)=>j===0||j===2?x:undefined)"));
+    for read in ["group.rows.length", "group.id + group.rows.length", "label"] {
+        let js = emit(&source.replace("change(i)", &format!("change({read})")));
+        assert!(!js.contains("items.map((v,i)=>i==="), "{read}");
+    }
     for (from, to) in [
         ("change(i)", "change(group.id)"),
         ("change(i)", "change(label)"),

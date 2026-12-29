@@ -224,6 +224,9 @@ func deliverySessionRefusal(_ plan: Data) -> String? {
         header.push_str("#include \"exact_world.h\"\n");
         swift_sources!(header; selected.archive_plan.development => ["#include \"exact_world_snapshot.h\"\n"]);
         swift_sources!(header; selected.surfaces => ["#include \"exact_world_surface.h\"\n"]);
+        if selected.archive_plan.canvas_capture {
+            header.push_str(exact_apple_tool::build::CAPTURE_HEADER);
+        }
         if let Some(captured) = selected.captured {
             captured.emit_worlds(selected.surfaces, &mut header, &mut swift);
         } else {

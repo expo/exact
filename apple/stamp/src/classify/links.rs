@@ -113,6 +113,13 @@ pub fn unlinked_video_events(plan: &Plan) -> Option<(&'static str, &'static str)
     ))
 }
 
+pub fn unlinked_video_poster(plan: &Plan) -> Option<(&'static str, &'static str)> {
+    exact_core_plan::native_tables::video_poster(plan).then_some((
+        "video.poster",
+        "Remove `poster` from the video or build a standalone iOS app.",
+    ))
+}
+
 /// A shared host plays whole files.
 pub fn unlinked_video_part(plan: &Plan) -> Option<(&'static str, &'static str)> {
     let (_, key) = exact_core_plan::native_tables::video_parts(plan).next()?;
