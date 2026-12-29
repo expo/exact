@@ -88,7 +88,7 @@ pub(super) struct Dialogs {
     pub refuse_rebuild: bool,
     roots: BTreeMap<u32, DialogRoot>,
     ids: BTreeMap<u32, String>,
-    pub(super) targets: NamedNodes,
+    targets: NamedNodes,
     parts: BTreeMap<u32, (Properties, bool)>,
     /// The elements that offer a list as their details, by the id of the list.
     #[cfg(exact_invokers)]
@@ -215,16 +215,6 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
 }
 
 impl<const SELECT: u32> super::publication::Sites<SELECT> {
-    /// The dialog projection records all element IDs when a command can name any
-    /// element. A plan that records only popovers cannot use it for other commands.
-    pub(super) fn indexes_ids(&self) -> bool {
-        #[cfg(exact_invokers)]
-        if self.invokers {
-            return self.dialogs;
-        }
-        self.dialogs && self.native.is_some_and(|links| links.dialog_part.is_some())
-    }
-
     pub(super) fn dialog_entry(
         &self,
         core: &exact_core_plan::paint::Reader<'_>,
@@ -243,6 +233,10 @@ impl<const SELECT: u32> super::publication::Sites<SELECT> {
         let dialog = props
             .string(StringProperty::SemanticTag)
             .is_some_and(|s| s == "dialog");
+        #[cfg(exact_invokers)]
+        let invokers = self.invokers;
+        #[cfg(not(exact_invokers))]
+        let invokers = false;
         let mut entry = DialogEntry {
             root: None,
             id: None,
@@ -301,7 +295,11 @@ impl<const SELECT: u32> super::publication::Sites<SELECT> {
                 popover: has_popover,
             });
         }
-        if self.indexes_ids() || has_popover || prop(PropId::ContextPopover).is_some() {
+        if links.is_some_and(|l| l.dialog_part.is_some())
+            || invokers
+            || has_popover
+            || prop(PropId::ContextPopover).is_some()
+        {
             entry.id = props
                 .owned(StringProperty::Id)
                 .map_err(|e| format!("{e:?}"))?;
