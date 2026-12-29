@@ -96,24 +96,35 @@ fn intrudes(plan: &Plan) -> bool {
     let codes = bodies(plan, actions.collect());
     plan.any_instruction(codes, |i| match i.op {
         Opcode::Send => !fetched(plan, StrId(i.args[1] as u32)),
-        Opcode::Command => !matches!(
-            plan.str(StrId(i.args[0] as u32)),
-            "focus"
-                | "blur"
-                | "selectText"
-                | "scrollIntoView"
-                | "scrollBy"
-                | "copyText"
-                | "haptic"
-                | "preventDefault"
-                | "stopPropagation"
-        ),
+        Opcode::Command => !harmless(plan.str(StrId(i.args[0] as u32))),
         _ => false,
     })
 }
 
+/// Whether this command closes no button and changes no field. What it does change, such as the
+/// language, holds back only the presses that read it (`stays`).
+fn harmless(command: &str) -> bool {
+    matches!(
+        command,
+        "focus"
+            | "blur"
+            | "selectText"
+            | "removeAllRanges"
+            | "scrollIntoView"
+            | "scrollBy"
+            | "copyText"
+            | "haptic"
+            | "motion"
+            | "setScheme"
+            | "setLocale"
+            | "setRootFontSize"
+            | "preventDefault"
+            | "stopPropagation"
+    ) || exact_plan::SOUND_COMMANDS.contains(&command)
+}
+
 /// Whether only a later act of a person sends this event. A press and a submit are kept in turn.
-/// The command of an event that is not listed, such as a swipe, holds back every button.
+/// The command of an event that is not listed, such as a scroll, holds back every button.
 fn later(event: EventKind) -> bool {
     use EventKind::*;
     matches!(
@@ -126,6 +137,17 @@ fn later(event: EventKind) -> bool {
             | Dblclick
             | Contextmenu
             | Longpress
+            | Swipeleft
+            | Swiperight
+            | Pinch
+            | Pinchrelease
+            | Pan
+            | Panrelease
+            | Pancancel
+            | Transformrelease
+            | Detentrelease
+            | Heightrelease
+            | Reorderdrop
             | Hover
             | Pointerdown
             | Pointermove
@@ -894,6 +916,61 @@ component App:
             let report = &built.result["control_needs"]["index.html"]["early_presses"];
             assert_eq!(report["kept"], kept);
             assert_eq!(html["index.html"].contains("function drain("), kept);
+        }
+    }
+
+    #[test]
+    fn only_a_command_that_can_run_before_a_press_and_close_a_button_holds_it_back() {
+        // The handler, the command that its action runs, and whether the page keeps presses.
+        for (handler, command, kept) in [
+            ("focusin=other", "setScheme(\"dark\")", true),
+            ("focusin=other", "setRootFontSize(18)", true),
+            ("focusin=other", "removeAllRanges()", true),
+            ("focusin=other", "motion(transition=\"none\")", true),
+            ("focusin=other", "showModal(\"ask\")", false),
+            ("focusin=other", "close(\"ask\")", false),
+            ("scroll=other", "showModal(\"ask\")", false),
+            (
+                "gesture=\"swipe(left)\" swipeleft=other",
+                "showModal(\"ask\")",
+                true,
+            ),
+            (
+                "gesture=\"swipe(right)\" swiperight=other",
+                "showModal(\"ask\")",
+                true,
+            ),
+            (
+                "gesture=\"pinch(min-delta=0.05)\" pinchrelease=other",
+                "showModal(\"ask\")",
+                true,
+            ),
+        ] {
+            let values = match handler {
+                _ if handler.contains("pinchrelease") => "(scale: number, x: number, y: number)",
+                _ if handler.contains("scroll") => "(x: number, y: number)",
+                _ => "",
+            };
+            let source = format!(
+                r#"component App:
+  state n = 0
+  action add:
+    n = n + 1
+  action other{values}:
+    {command}
+  view:
+    column:
+      dialog id="ask" aria-label="Ask":
+        text "Sure?"
+      column {handler} width=300 height=64:
+        text "Card"
+      button `Add ${{n}}` press=add
+"#
+            );
+            let compiled = contract::compile_inline(&source).expect(handler);
+            let plan = crate::plan::Plan::new(&compiled);
+            let presses = super::presses(&plan);
+            assert_eq!(!presses.kept.is_empty(), kept, "{handler} {command}");
         }
     }
 

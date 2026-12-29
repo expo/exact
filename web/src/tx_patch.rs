@@ -102,8 +102,9 @@ impl First {
     }
 
     /// Print what precedes the first turn. Its first patch adopts the elements by position. Where
-    /// the page does not trust them, a second patch then compares every value of the same rows.
-    pub fn begin(&self, js: &mut String, moved: &str) -> bool {
+    /// the page does not trust them, a second patch then compares every value of the same rows. Each
+    /// patch lists the fields that wait for their early text, and only the last list counts.
+    pub fn begin(&self, js: &mut String, moved: &str, controls: &crate::control::Hooks) -> bool {
         let Some(reopen) = &self.reopen else {
             return false;
         };
@@ -117,7 +118,11 @@ impl First {
             pick(self.guards, ")"),
             ";",
         ]);
-        js.push_str("if(reopened){const both=patch;patch=(...at)=>{patch=both;patch(...at);coldPatch=false;patch(...at);reopened=false;};}");
+        js.push_str("if(reopened){const both=patch;patch=(...at)=>{patch=both;patch(...at);coldPatch=false;");
+        // The recorder of a page with `picks` delivers each text once by itself.
+        let listed = controls.ordinary && controls.activates_early() && !controls.picks;
+        js.push_if(listed, "controlEarly.length=0;");
+        js.push_str("patch(...at);reopened=false;};}");
         js.extend(["coldPatch=", cold, ";try{"]);
         true
     }

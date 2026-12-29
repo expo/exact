@@ -845,7 +845,7 @@ pub(crate) fn startup_activation(
     restore_controls: bool,
     cold_press: bool,
     forget: &str,
-    shared_media: bool,
+    data_module: bool,
     guards: &str,
     first: Option<&First>,
     replay_locals: bool,
@@ -889,8 +889,8 @@ pub(crate) fn startup_activation(
     js.push_str("function activate(){");
     // Run adoption and replay together, even when startup waits for a navigation.
     js.push_if(
-        shared_media,
-        "/*media.log{*/if(r._boot?.start)return r._boot.start(activate);/*}media.log*/",
+        data_module,
+        "/*split-start{*/if(r._boot?.start)return r._boot.start(activate);/*}split-start*/",
     );
     js.push_str("try{if(routeOpen())return;");
     js.push_str(guards);
@@ -917,7 +917,7 @@ pub(crate) fn startup_activation(
     js.push_str("cold=startupBoundary();");
     js.push_str(before);
     if let Some(first) = first {
-        if !first.begin(js, "routeAddress()!==shown||") {
+        if !first.begin(js, "routeAddress()!==shown||", controls) {
             let (_, cold) = crate::tx_opt::cold_values(first.guards);
             if let Some(adopt) = first.apart(js) {
                 let _ = write!(js, "{adopt}}}else coldPatch={cold};try{{");

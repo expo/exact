@@ -349,6 +349,8 @@ const asking = source => source.replace('component App:', `source load() -> stri
 
 component App:
   resource note = load() as shape string else empty()`) + nodes(1250);
+// The request belongs to the route, so the pages share modules.
+const split = asking(shell.replaceAll(tabs, ' render=build')).replace('load() as', 'load() when top(nav).name == "home" as');
 // A press moves to another visit. The image, whose action scrolls, and the menu, whose action opens
 // a dialog, run no command before the presses.
 const trips = `routes nav:
@@ -401,6 +403,54 @@ component App:
 const guarded = trips.replaceAll(' render=build', '').replace('  home "/"\n', '  home "/"\n    when open else redirect other\n')
   .replace('  state n = 0\n', '  state n = 0\n  state open = true persist\n  action lock:\n    open = false\n')
   .replace('      button "Go" press=go', '      button "Lock" press=lock testId="lock"\n      button "Go" press=go');
+// The commands of the moves of the focus, the edits and the image change the look and the language
+// of the page and close no button.
+const quiet = `component App:
+  state n = 0
+  state draft = ""
+  state log = ""
+  action add:
+    n = n + 1
+    log = log + "add,"
+  action german:
+    setLocale("de")
+  action night:
+    setScheme("dark")
+  action edit(value: string):
+    draft = value
+    log = log + "draft " + value + ","
+    setRootFontSize(18)
+  view:
+    column focusin=german:
+      image "/none.png" alt="" load=night width=10 height=10
+      button \`Add \${n}\` press=add testId="add"
+      input value=draft input=edit testId="draft" aria-label="Draft"
+      text t("hello") testId="hello"
+      text log testId="log"
+`;
+// Only a finger on the live page can open this dialog.
+const swiped = `component App:
+  state n = 0
+  state draft = ""
+  state log = ""
+  action add:
+    n = n + 1
+    log = log + "add,"
+  action ask:
+    showModal("question")
+  action edit(value: string):
+    draft = value
+    log = log + "draft " + value + ","
+  view:
+    column:
+      dialog id="question" aria-label="Question":
+        text "Sure?"
+      column width=300 height=64 gesture="swipe(both, knee=64, commit=110)" swipeleft=ask swiperight=ask testId="card":
+        text "Card"
+      button \`Add \${n}\` press=add testId="add"
+      input value=draft input=edit testId="draft" aria-label="Draft"
+      text log testId="log"
+`;
 // Each move of these pages slides. The first page draws every visit, and the second only the top one.
 const moves = `routes nav:
   home "/":
@@ -500,12 +550,17 @@ beforeAll(async () => {
     deferred, escaped, choices: choices + filler, chosen: choices + rows, moved: moved + filler,
     range: rangeOnly + filler, kinds: kinds + filler, asleep: kinds + rows, styled: styled + filler,
     form: form + filler, 'routed form': shell.replaceAll(tabs, ' render=build') + filler, shared,
-    asking: asking(form) + filler, trips: trips + filler, guarded: guarded + filler, commits: commits + filler, both: commits.replace('change=commit', 'input=edit change=commit') + filler,
+    asking: asking(form) + filler, trips: trips + filler, guarded: guarded + filler, quiet: quiet + filler, swiped: swiped + filler,
+    split, commits: commits + filler, both: commits.replace('change=commit', 'input=edit change=commit') + filler,
   })]) {
     const app = join(work, 'app-' + name);
     mkdirSync(app);
     writeFileSync(join(app, 'app.json'), JSON.stringify({name: 'Presses', app: {name: 'Presses', id: 'dev.exact.presses'}, ...manifest}));
     writeFileSync(join(app, 'app.contract'), source);
+    if (name === 'quiet') {
+      mkdirSync(join(app, 'strings'));
+      for (const [tag, hello] of [['en', 'Hello'], ['de', 'Hallo']]) writeFileSync(join(app, `strings/${tag}.json`), JSON.stringify({hello}));
+    }
     publish(name, app);
   }
   publish('turn', join(root, 'apps/web-fixture/turn'));
@@ -570,8 +625,8 @@ async function visit(engine, html, early, late, read, {refused = [], before, cho
       }
       else await page.getByTestId(id).first().click();
     }
-    // A deferred script runs once the page has been parsed.
-    expect(whole ? ['loading', 'interactive'] : ['loading'], 'the script is still missing').toContain(await page.evaluate(() => document.readyState));
+    // A deferred script runs once the page has been parsed, and a module can come after the load.
+    expect(whole ? ['loading', 'interactive', ...site === 'split' ? ['complete'] : []] : ['loading'], 'the script is still missing').toContain(await page.evaluate(() => document.readyState));
     if (stops) await page.evaluate(() => stop());
     rest.resolve();
     // A visit that is stopped gets no load event.
@@ -972,6 +1027,25 @@ for (const engine of engines) test(`${engine}: early edits and presses run in th
   }
   // Enter presses the button, and the field has no focus then either.
   expect((await visit(engine, pages.form, [type('one'), keys('save', 'Enter')], [], written))[0]).toEqual(['draft one,save one,', '']);
+}, 60000);
+
+for (const engine of engines) test(`${engine}: commands that open nothing before the presses hold none back`, async () => {
+  const early = ['add', type('one'), 'add'], kept = ['add,draft one,add,', 'one'];
+  for (const name of ['quiet', 'swiped']) {
+    expect(await visit(engine, pages[name], early, ['add'], written), name)
+      .toEqual([kept, ['add,draft one,add,add,', 'one']]);
+  }
+}, 60000);
+
+for (const engine of engines) test(`${engine}: a page in modules runs early presses once its planned start has come`, async () => {
+  const html = pages.split;
+  expect(html.includes('<script type="importmap">')).toBe(true);
+  const started = `document.querySelector('[data-testid=add]').onclick && ${written}`;
+  const run = (early, options) => visit(engine, html, early, ['add'], started, {site: 'split', whole: true, ...options});
+  expect(await run(['add', 'add'])).toEqual([['add,add,', ''], ['add,add,add,', '']]);
+  const form = [['draft one,save one,', ''], ['draft one,save one,add,', '']];
+  expect(await run([type('one'), 'save'])).toEqual(form);
+  expect(await run([type('one'), 'save'], {before: ['add'], back: true}), 'a return').toEqual(form);
 }, 60000);
 
 for (const engine of engines) test(`${engine}: a new draft leaves an earlier change in place`, async () => {
