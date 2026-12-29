@@ -419,12 +419,12 @@ pub(super) fn lower_ops(
                     let d = &plan.derives[id as usize];
                     let option = is_option(d.ty);
                     let mut read = crate::derive::call(plan, id, scope)?;
-                    // The root cannot change during a derive. Wait for the
-                    // first taken read so empty lists and short circuits
-                    // retain their refusal boundary.
+                    // A callback changes its arguments but keeps the enclosing
+                    // row. Read lazily so an empty list or skipped branch cannot
+                    // refuse. Development charges each read of a row's list steps.
                     if scope.pending_derives.is_some()
                         && !callbacks.is_empty()
-                        && d.owner.is_none()
+                        && (d.owner.is_none() || !plan.facts.development)
                         && !option
                     {
                         let name = format!("$d{id}");
