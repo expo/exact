@@ -7288,6 +7288,28 @@ component App:
 8:3 warning [lower-first-page-only] only the first page is loaded of `terms`, and nothing reads `next` there. When there are more rows, they are not shown and nothing says so. In a list sorted from old to new, the newest rows are the missing ones. Load them with `pages`, or show that there are more when `terms.next != none`. If an answer can hold only a few rows, give its list a maximum below 50, as in `Row[10]`
 ```
 
+### `lower-fixed-text`
+
+```contract
+component App:
+  view:
+    column gap=8:
+      text "Opening times" font-size=22
+      text "Mon" font-size=16
+      text "Tue" font-size=16
+      text "Wed" font-size=16
+      text "Thu" font-size=16
+      text "Fri" font-size=16
+      text "Sat" font-size=16
+      text "Sun" font-size=16
+      text "Closed on public holidays" font-size=13
+      text "Call ahead" font-size=13
+```
+
+```text
+4:38 warning [lower-fixed-text] 10 of this app's 10 text sizes are plain numbers, first `font-size=22` here, and such text keeps its size when a reader sets larger text in the system or the browser. Write `font-size="max(22px, 1.375rem)"` instead: it grows with that setting and is never smaller than 22. Where text must keep its size, `font-size="22px"` says so
+```
+
 ### `lower-flex-basis`
 
 ```text

@@ -71,6 +71,7 @@ pub(crate) mod exact_runner;
 mod external_exact;
 mod first;
 mod first_page;
+mod fixed_text;
 mod fixed_beside;
 mod flex_on_block;
 mod fmt;

@@ -30,7 +30,7 @@ component App:
       column class=Raised padding=24:
         text "A raised card with its own padding"
       text "New" style=[Card, Badge(true)]
-      with style(color="-exact-secondary-label", font-size=13):
+      with style(color="-exact-secondary-label", font-size="max(13px, 0.8125rem)"):
         text "Updated today"
 ```
 
@@ -761,7 +761,9 @@ On iOS, macOS and Linux, `exact check` refuses any other image there, and a marg
 
 ## Font sizes
 
-A plain number, such as `font-size=14`, is the same size on every host and ignores the reader's text size. A size in `rem` follows it, where the host has one. `1rem` is the platform's body size: 16 on the web and Android, 17 on iOS and 13 on macOS, before the reader changes it. The same `rem` text is therefore smaller on a Mac, like the text of other Mac apps. To set a floor, write `font-size="max(14px, 0.875rem)"`.
+A plain number, such as `font-size=14`, is the same size on every host and ignores the reader's text size. A size in `rem` follows it, where the host has one. `1rem` is the platform's body size: 16 on the web and Android, 17 on iOS and 13 on macOS, before the reader changes it. The same `rem` text is therefore smaller on a Mac, like the text of other Mac apps. To set a floor, write `font-size="max(14px, 0.875rem)"`. That is never smaller than 14 and grows with the reader's text size. On iOS it starts at 14.9.
+
+`exact check` for the web, iOS or Android warns once when most of an app's text sizes, and at least 10, are plain numbers (`lower-fixed-text`). It names the first one. A size that has to stay, as in a badge of a fixed width, can say so with `font-size="14px"`.
 
 To scale a word with its split column, write `text "東京駅" font-size="clamp(28px, 15cqw, 96px)"`. At 400 points wide the column gives the word a size of 60 points. At 600 it gives 90. Use `vw` when the window should set the size. Without a fixed pane width, `cqw` falls back to the viewport.
 
@@ -806,7 +808,7 @@ A `font` declaration, outside any component, bundles a font file with the app. N
 font "Inter" = "assets/fonts/InterVariable.ttf"
 
 style Body:
-  font-family="Inter, system-ui"  font-size=16
+  font-family="Inter, system-ui"  font-size="max(16px, 1rem)"
 
 component App:
   view:

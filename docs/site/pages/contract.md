@@ -165,8 +165,8 @@ component App:
 
 An element is a tag, its content and its attributes. Contract accepts two spellings, and the formatter keeps the one you write:
 
-- With parentheses: `text("Hello", font-size=20)`. Inside the parentheses, a comma separates the items.
-- With spaces: `text "Hello" font-size=20`.
+- With parentheses: `text("Hello", font-weight=600)`. Inside the parentheses, a comma separates the items.
+- With spaces: `text "Hello" font-weight=600`.
 
 The first item without a name is the element's content: the text of a `text` or a `button`, or the source of an `image`. The other items are attributes, written `name=value`. A value can be any expression, such as `12`, `name`, `pending(items)` or `(dense ? 4 : 12)`. The parentheses are optional, but they show where a longer value ends.
 
