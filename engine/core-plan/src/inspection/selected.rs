@@ -178,6 +178,10 @@ pub(super) fn style_refusal<const SELECT: u32, const VECTOR_CLIPS: bool>(
         } else {
             // The host moves the box, and checks the lists.
             host == crate::AdmissionHost::Gtk
+                || matches!(
+                    host,
+                    crate::AdmissionHost::UIKit | crate::AdmissionHost::AppKit
+                ) && n.node_type != NodeType::Svg as u8
         };
         if !drawn {
             return Some("value.style.transform");

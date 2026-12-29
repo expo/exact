@@ -33,7 +33,7 @@ impl Resident {
         !super::has_shader(plan)
             && !publication::supports_multiple_scenes(plan)
             && !bundle.join("canvas-drawers.json").exists()
-            && !bundle.join("app.ibc").exists()
+            && (!bundle.join("app.ibc").exists() || bundle.join(app_code::IOS_BUNDLED).exists())
     }
 
     pub fn app_sources(bytes: &[u8]) -> Result<Vec<String>> {
@@ -90,8 +90,8 @@ impl Resident {
             super::check_secret_owner(&manifest).map_err(Failure::check)?;
         }
         let (manifest, plan, map) = Self::source_plan(app, manifest, name)?;
-        let app_code = name.is_none() || exact_core_plan::has_app_sources(&plan);
-        let host = match Self::prebuilt_host(app, &manifest, &plan, &map, app_code) {
+        let uses_app_code = name.is_none() || exact_core_plan::has_app_sources(&plan);
+        let host = match Self::prebuilt_host(app, &manifest, &plan, &map, uses_app_code) {
             Err(error)
                 if name.is_none() && links_whole_apps() && runs_standalone(&plan, &map, app) =>
             {
@@ -112,18 +112,24 @@ impl Resident {
         manifest: &contract::Manifest,
         plan: &exact_plan::Plan,
         map: &contract::SourceMap,
-        app_code: bool,
+        uses_app_code: bool,
     ) -> Result<InteractiveHost> {
         check_manifest(manifest)?;
+        if uses_app_code {
+            app_code::check_ios(app, manifest, false, false).map_err(Failure::check)?;
+        }
         reject_if!(links_whole_apps() && manifest.watch()?.is_some_and(|entry| entry.syncs()) =>
             Failure::check("watch.sync needs the phone app’s WatchConnectivity delegate. Run exact dev ios from an Exact checkout on a Mac."));
         reject_if!(exact_core_plan::has_app_sources(plan) && queries::package(app, manifest).is_some() =>
             Failure::check("Live queries from rust.module.package need the app’s Rust crate. Run from an Exact checkout on a Mac."));
-        let host = match check_swift(app, manifest, plan, map, app_code) {
+        let host = match check_swift(app, manifest, plan, map, uses_app_code) {
             Ok(()) => {
                 let (draws, admission) = Self::admission(app, manifest, plan, map, true)?;
                 admission.finish()?;
                 if draws {
+                    if uses_app_code {
+                        app_code::check_ios(app, manifest, false, true).map_err(Failure::check)?;
+                    }
                     check_canvas(plan)?;
                 }
                 InteractiveHost::Resident
@@ -465,10 +471,10 @@ pub(super) fn check_swift(
     manifest: &contract::Manifest,
     plan: &exact_plan::Plan,
     map: &contract::SourceMap,
-    app_code: bool,
+    uses_app_code: bool,
 ) -> Result<()> {
     use exact_apple_stamp::plist::{bundle_id_override, sanitize_bundle_stem};
-    if app_code {
+    if uses_app_code {
         check_kept_secrets(app)?;
     }
     exact_apple_stamp::clipboard_writer(plan, &manifest.json).map_err(Failure::check)?;

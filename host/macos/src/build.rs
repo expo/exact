@@ -329,6 +329,7 @@ fn write_host_headers(
         (plan.interest, "EXACT_INTEREST"),
         (plan.apple_backdrop, "EXACT_APPLE_BACKDROP"),
         (plan.popover_side, "EXACT_POPOVER_SIDE"),
+        (plan.box_transforms, "EXACT_BOX_TRANSFORMS"),
         (plan.background_layers, "EXACT_BACKGROUND_LAYERS"),
         (plan.geometry_observers, "EXACT_GEOMETRY_OBSERVERS"),
         (selected.native_hints, "NATIVE_HINTS"),
@@ -1029,7 +1030,7 @@ fn build_compiled(
     swift_args.extend(path_args([clock_o, archive]));
     let code = code_of(app_dir, &config, &manifest.json, &local_work)?;
     if let Some(code) = code.as_ref().filter(|_| options.release) {
-        swift_args.extend(path_args(code.objects()?));
+        swift_args.extend(path_args(code.objects(true)?));
     }
     let archives = update_archive.into_iter().chain(world_archive);
     swift_args.extend(path_args(archives.chain(uniform_archive)));
@@ -1179,6 +1180,7 @@ pub fn dev_host_cache_key(minimum_os: &str, swift_dir: &Path) -> Result<String, 
         "native-views/HttpUpload.swift",
         "native-views/HttpDownload.swift",
         "video/AudioPlayer.swift",
+        "video/VideoResolution.swift",
         "sound/SoundPlayer.swift",
         "sound/SoundCommands.swift",
         "clipboard/ClipboardCommands.swift",

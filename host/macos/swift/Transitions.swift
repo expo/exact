@@ -41,6 +41,8 @@
   }
 }
 
+@inline(__always) private func stopLabel<T>(_: T) {}
+
 /// Keep the old model only through the current commit. AppKit owns the
 /// destination and Core Animation owns any intermediate value.
 @MainActor struct MacTransitions {
@@ -203,7 +205,7 @@
   ]
   private static let allResetKeys = layoutKeys.union(scaleKeys).union([
     "exact.transform.translation.x", "exact.transform.translation.y", "exact.opacity",
-    "exact.label", "exact.label.front", MacPose.key,
+    MacPose.key,
   ])
 
   /// A change of one factor animates only its own axis. A held scale can
@@ -274,7 +276,9 @@
 
   static func reset(_ view: NSView) {
     MacHeights.drop(view)
-    guard let layer = view.layer, let keys = layer.animationKeys() else { return }
+    guard let layer = view.layer else { return }
+    stopLabel(layer)
+    guard let keys = layer.animationKeys() else { return }
     for key in keys where allResetKeys.contains(key) || isPoseClock(key) {
       layer.removeAnimation(forKey: key)
     }

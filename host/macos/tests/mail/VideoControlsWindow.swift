@@ -1,5 +1,10 @@
 import AVKit
 
+private final class VideoWindow: NSWindow {
+  var scale: CGFloat = 2
+  override var backingScaleFactor: CGFloat { scale }
+}
+
 extension ExactMacAppDelegate {
   @MainActor func exerciseWindow() {
     applicationDidFinishLaunching(Notification(name: NSApplication.didFinishLaunchingNotification))
@@ -44,6 +49,32 @@ extension ExactMacAppDelegate {
 
     // `controls=false` keeps the picture on the view's own layer and passes clicks through.
     let plain = ready("plain")
+    precondition(plain.player?.currentItem?.preferredMaximumResolution == .zero)
+    let id = find("playlist")!
+    let stream = SceneVideoView(nodeId: id)
+    let initial = queuedResolution {
+      precondition(configureMacVideoView(stream, host, id, host.snapshot!, nil, false, false))
+    }
+    let scale = window.backingScaleFactor
+    precondition(initial == CGSize(width: 96 * scale, height: 54 * scale), "queued \(initial)")
+    window.contentView!.addSubview(stream)
+    precondition(stream.player!.currentItem!.preferredMaximumResolution == initial)
+    stream.frame.size = CGSize(width: 96, height: 54)
+    stream.updateResolution()
+    let item = stream.player!.currentItem!
+    let detached = NSScreen.main?.backingScaleFactor ?? 2
+    precondition(
+      item.preferredMaximumResolution == CGSize(width: 96 * detached, height: 54 * detached))
+    let other = VideoWindow(
+      contentRect: stream.bounds, styleMask: .borderless, backing: .buffered, defer: false)
+    other.contentView!.addSubview(stream)
+    precondition(item.preferredMaximumResolution == CGSize(width: 192, height: 108))
+    other.scale = 1
+    stream.viewDidChangeBackingProperties()
+    precondition(item.preferredMaximumResolution == CGSize(width: 96, height: 54))
+    window.contentView!.addSubview(stream)
+    checkPlaylist(stream, scale: window.backingScaleFactor)
+    stream.stopPlayback()
     guard transport(plain) == nil, plain.controls == nil, hit(plain) == nil,
       plain.playerLayer.superlayer === plain.layer, plain.playerLayer.player === plain.player
     else { fatalError("a video without controls shows a transport") }

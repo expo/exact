@@ -1196,9 +1196,9 @@ Usage: exact dev [host] [--port <integer>] [--preview <string>] [--sim <string>]
 Reload on save. Keys open web (w), iOS (i), the Simulator picker (Shift+I)
 or macOS (m). Press r to rebuild, l for logs or q to quit. Web uses loopback.
 While ios runs, show, inspect, style, requests, lookup and wait read that app.
-Press a to let press, type, scroll and back act in it.
-On Mac, w starts the server. Linux and Windows restart on valid edits with
-separate development data.
+Press a to let press, type, scroll and back act.
+On Mac, w starts the server. Linux and Windows restart on valid edits,
+with their own data.
 
 Hosts: web, ios, macos, linux, windows; optional (with none, serves the app interactively).
 Target: none.
@@ -1207,10 +1207,10 @@ Arguments:
   --preview <string>  optional. Open a named Contract preview on macOS or the iOS Simulator.
   --sim <string>  optional. iOS Simulator UDID, exact name, or unambiguous iOS substring.
 Flags:
-  --pick            Choose an iOS Simulator before launch.
+  --pick            Choose a Simulator before launch.
   --no-interactive  Disable TTY single-key controls and interactive pickers.
   --once            Build for the selected host (default web) and exit without launching.
-  --agent-input     Start ios with agent input on, as key a does.
+  --agent-input     Start ios with agent input on (key a).
   --lan             Share the web preview on a trusted private IPv4 network.
 Global flags: --json, --strict, --help.
 Side effects: writes-files, network, spawns, device.

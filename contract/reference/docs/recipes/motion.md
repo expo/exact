@@ -53,10 +53,13 @@ component App:
 - On the web, use `transition="filter 200ms ease"` to animate a change from
   `blur(2px)` to `blur(6px)`. For a list, keep the functions in the same order
   at both ends. Native hosts do not animate filters.
-- On the web and Linux, `transform` animates a list of 2D functions, such as a shear:
-  `transform="skewX(-3deg) scaleY(1.06)"` in `keyframes`, or
-  `transition="transform 300ms ease"`. Each stop names the same functions in the
-  same order, or `none`. Other hosts refuse it; use `translate`, `rotate` and `scale`.
+- The web, iOS, macOS and Linux draw a 2D list such as
+  `transform="skewX(-3deg) scaleY(1.06)"` at rest and in `keyframes`. Give each
+  stop the same functions in the same order, or `none`. On iOS and macOS, animate
+  a separate `translate`, `rotate` or `scale` on a surrounding `box`. On macOS,
+  put the list on a `box` around a field, image, label or scroll view.
+  The web and Linux also play `transition="transform 300ms ease"`.
+  On other hosts, transition `translate`, `rotate` and `scale` by name.
 - **Spring:** `-exact-spring(stiffness, damping, mass)` is transition timing without
   duration; `animation` refuses it.
 - **Hover/focus scale:** `:hover` and `:focus-visible` accept `scale=1.08`. Set
@@ -69,9 +72,9 @@ component App:
   Give the style to each neighbour that moves too.
 - Give the small and large versions of a photo the same `sharedElement` name. Include the row id
   so each name occurs only once per screen. On iOS the photo moves with the page during a push,
-  a pop or a Back swipe. Android also moves it between two arms of an `if` on one screen.
-  On Android a picture fades in when its thumbnail is scrolled away or cut.
-  On macOS and within one iOS screen the picture changes place at once and `exact check` warns.
+  a pop or a Back swipe. On one screen on iOS, macOS or Android, put
+  `sharedElement=photo.id -exact-layout-transition="300ms ease"` on the `image` in each arm
+  of an `if`. The picture fades in when its thumbnail is scrolled away or cut.
   To move a label between two layouts on iOS, macOS or Android, give both `text` elements
   the same `sharedElement` name and an `-exact-layout-transition`. Only the position moves.
   On the web it moves while pages slide, with `"web_routes": {"client_shell": true, "transition":

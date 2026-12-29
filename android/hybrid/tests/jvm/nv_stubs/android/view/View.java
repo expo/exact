@@ -243,9 +243,17 @@ public class View {
     public static class MeasureSpec {
         public static final int UNSPECIFIED = 0;
         public static final int EXACTLY = 1 << 30;
+        public static final int AT_MOST = 2 << 30;
         public static int makeMeasureSpec(int size, int mode) { return size | mode; }
         public static int getMode(int spec) { return spec & (3 << 30); }
         public static int getSize(int spec) { return spec & ~(3 << 30); }
+    }
+    public static int resolveSize(int size, int spec) {
+        return switch (MeasureSpec.getMode(spec)) {
+            case MeasureSpec.EXACTLY -> MeasureSpec.getSize(spec);
+            case MeasureSpec.AT_MOST -> Math.min(size, MeasureSpec.getSize(spec));
+            default -> size;
+        };
     }
     private int measuredWidth, measuredHeight;
     public final void measure(int widthSpec, int heightSpec) { onMeasure(widthSpec, heightSpec); }
@@ -310,7 +318,11 @@ public class View {
         return true;
     }
     public boolean isAttachedToWindow() { return attachedToWindow; }
-    public void setAttachedToWindowForTest(boolean a) { attachedToWindow = a; }
+    public void setAttachedToWindowForTest(boolean a) {
+        attachedToWindow = a;
+        if (a) onAttachedToWindow();
+    }
+    protected void onAttachedToWindow() {}
     public boolean isShown() { return visibility == VISIBLE; }
     public int getWindowVisibility() { return windowVisibility; }
     protected void onWindowVisibilityChanged(int visibility) {}
