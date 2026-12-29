@@ -502,6 +502,7 @@ fn shared_hints(plan: &Plan, list_placement: bool) -> bool {
         || exact_core_plan::snap_changes(plan)
         || classify::system_bars(plan)
         || authored_native_hints(plan)
+        || exact_core_plan::presentation::has_section_disclosures(plan)
         // The placement table is native (LLP 1172.002.001).
         || list_placement && exact_core_plan::lists::places(plan)
         || exact_core_plan::lists::has_scroll_from_end(plan)
@@ -570,7 +571,7 @@ fn paint_style(style: StyleId) -> bool {
 }
 
 pub(crate) use exact_core_link::plan_uses_background_layers as background_layers;
-pub use exact_core_plan::native_tables::popover_anchor as mac_popover_anchor;
+pub use exact_core_plan::native_tables::{popover_anchor as mac_popover_anchor, popover_rect};
 pub(crate) fn popover_anchor(plan: &Plan) -> bool {
     exact_core_plan::native_tables::uikit_popover_anchor(plan)
         || exact_apple_stamp::popovers::page_menu_anchor(plan, crate::admit::inactive_site)

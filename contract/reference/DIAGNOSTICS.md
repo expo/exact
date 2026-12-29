@@ -3732,7 +3732,7 @@ component App:
 ```
 
 ```text
-4:5 [type-popover-command] popover commands take an element id string; showPopover and togglePopover also take source= followed by an element id string
+4:5 [type-popover-command] Use showPopover("definition"), togglePopover("definition") or hidePopover("definition"). To point at part of a source, use showPopover("definition", source="page", sourceRect=DOMRect(x=20, y=32, width=64, height=18)). Both showPopover and togglePopover accept source= alone or with sourceRect=.
 ```
 
 ### `type-post-message`
@@ -5601,6 +5601,12 @@ component ErrPage:
 4:7 [route-guard-target-params] guard on route `secret` cannot redirect to `errPage` because target routes may not require path or query parameters
 ```
 
+### `route-handoff-target`
+
+```text
+Remove handoff=true on … or build for iOS.
+```
+
 ### `route-no-match`
 
 ```contract
@@ -6919,11 +6925,16 @@ component Card:
 11:18 [lower-component-style] `color` reads `tone`, which stays in the component that writes it. A call with `key=` keeps a component frame, so this `with style` cannot reach the `text` on its other side. Write `color` in the component that draws the `text`, from its own state or a prop.
 ```
 
+### `lower-confirm-leave`
+
+```text
+Move `-exact-confirm-leave` to the content root of a component named by a route.
+```
+
 ### `lower-count`
 
 ```text
 Put `Count` directly in a `link` that is a row of a `list` with a grouped `listStyle`, after the title. Only `image "symbol:forward-chevron"` can follow it. Elsewhere write a `text`.
-`Count` works on the web, Android, iOS and macOS. For this host write the number as a `text` in the `link`, inside `if unread > 0:`, and `image "symbol:forward-chevron" alt=""` after it.
 ```
 
 ### `lower-count-plural`
@@ -8016,12 +8027,6 @@ List `bind` requires `virtualized=true` and one keyed loop.
 `reach-margin` sets how far ahead of an edge a virtualized list's `reachstart` and `reachend` fire; it goes on `list virtualized=true`
 `…` is a virtualized list's estimate; add `virtualized=true` (the windowed list without it is deleted)
 `…` is a virtualized list's; it goes on `list virtualized=true` (a chat's transcript: `contract vocab chat-thread`)
-```
-
-### `lower-live-held`
-
-```text
-`…` and `…` are `live` at the same time. If their server holds live requests, an iOS, Android or macOS app has it hold only two of them. It asks for the others about once a second, so their changes show later. Keep `live` on the two that must be quick, or read them all from one source (docs/site/pages/contract.md, "Hold a live request")
 ```
 
 ### `lower-live-page`
@@ -10190,7 +10195,7 @@ notification action names must be nonempty, contain neither `,` nor `=`, and be 
 ### `contract-module-kind`
 
 ```text
-Use `…` from `…` as a Contract resource. TypeScript can call only `async` and `present` operations.
+Use `…` from `…` as a Contract resource. TypeScript can call only `async` operations.
 `…` is a send of `…`: a mutation sends it, `send m = …(…)`
 `…` is a source of `…`: a resource reads it, `resource r = …(…) as shape …`
 `…` is a stream. Use a `read` for `pages` or `for`, or subscribe once without either clause.
@@ -10926,6 +10931,7 @@ Read the full message for this ID in the compiler output for your program.
 /dataActor: `…` needs a foreground session. Use a separate background handler.
 Call subscribePush() from @exact/notifications or remove quiet_push_when_shown from app.json.
 Only the Mac, iOS and Android hosts draw with the uniform renderer yet. Remove `renderer` from app.json.
+Use an ordinary iOS window host or remove handoff=true from the route.
 ```
 
 ### `grant-missing`
@@ -12639,6 +12645,7 @@ app.json's watch.component is `…`, which is not the first component of …; ma
 ### `watch-image`
 
 ```text
+Use a literal system symbol on the watch, such as `image "symbol:heart.fill" alt="Heart" width=20 height=20`.
 the watch draws an image from the app: an `app:/` path, a bundle-relative path, or a `symbol:` source
 ```
 
@@ -12702,6 +12709,7 @@ nothing answers `…` on the watch. Keep the value in a `state` and name it in `
 ### `watch-undrawn`
 
 ```text
+Give watch progress a value, such as `progress value=1 max=2`.
 the watch app does not draw `…`; …
 the watch app draws a button's label alone; give this `button` one `text`, alone or in an `if`
 the watch app draws only the platform's button: …. Remove that, or put the layout on a `column` around the button; a label always has words

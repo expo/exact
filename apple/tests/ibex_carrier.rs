@@ -243,6 +243,7 @@ void exact_mac_calls_close(void *);\n",
         concat!(
             "import Foundation\n\
 func installIbexHTTP(_ worker: UnsafeMutableRawPointer) -> UnsafeMutableRawPointer? { worker }\n\
+func installIbexSockets(_ worker: UnsafeMutableRawPointer) {}\n\
 final class SessionView: NSObject {\n\
   func transferIbexImports(_: UnsafeMutableRawPointer?) -> Bool { false }\n\
   func dispatchIbexImports() {}\n\

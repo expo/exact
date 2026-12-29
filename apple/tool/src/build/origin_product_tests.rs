@@ -140,6 +140,7 @@ fn local_origin_separates_development_and_optional_controls() -> Result<()> {
             (false, true, false),
             (false, true, true),
         ] {
+            archive.widget_values = gestures;
             let hooks = swift_hooks::SwiftHooks {
                 gestures,
                 select_control,
@@ -156,6 +157,7 @@ fn local_origin_separates_development_and_optional_controls() -> Result<()> {
             let name = Path::new(directory).file_name().unwrap().to_str().unwrap();
             for (enabled, suffix, cfg) in [
                 (development, "-development", "exact_ios_development"),
+                (archive.widget_values, "-widgets", "exact_widget_values"),
                 (gestures, "-gestures", "exact-apple-session/gestures"),
                 (select_control, "-select", "exact_select_control"),
                 (live_options, "-live-options", "exact_live_options"),
@@ -195,11 +197,13 @@ fn origin_archive_matches_the_swift_readers() {
             apple_backdrop,
             popover_side: popover,
             popover_anchor: popover,
+            popover_rect: popover,
             ..Default::default()
         };
         let mut swift = String::new();
         hooks.emit(&mut swift);
         let mut selected = crate::selection::OriginArchive {
+            widget_values: false,
             collection: OriginCollection::Flat,
             markdown_runs: false,
             list_pins: false,
@@ -291,6 +295,7 @@ fn origin_archive_matches_the_swift_readers() {
             ("exact_popover_side", popover),
             ("-popover-side", popover),
             ("exact_popover_anchor", popover),
+            ("exact_popover_rect", popover),
             ("-popover-anchor", popover),
             ("exact_native", native),
             ("exact_typography", native),

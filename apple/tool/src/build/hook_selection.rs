@@ -70,6 +70,7 @@ impl SwiftHooks {
         let reloadable = self.resident || dynamic_core;
         let sheets = navigation && selection::route_sheets(plan);
         self.window_host = navigation;
+        self.handoff = plan.publishes_handoff();
         self.restoration_lookup = navigation
             && !self.account_view
             && exact_core_plan::native_tables::restoration_resources(plan)
@@ -132,7 +133,8 @@ impl SwiftHooks {
         self.sheet_stops = self.live_routes()
             || sheets && exact_core_plan::native_tables::limits_sheet_stops(plan);
         self.route_sheet_sizes = plan.sheet_sizes().collect();
-        self.window_split_acceptance = navigation && development && self.route_split;
+        self.window_split_acceptance =
+            navigation && development && self.route_split && !self.account_view;
         self.menu_interactions |= dynamic_core;
     }
 
@@ -224,6 +226,8 @@ impl SwiftHooks {
     ) {
         self.select_chrome_extras(chrome, plan, reloadable, sources);
         config.header_default = self.header_default;
+        config.bar_priority = self.bar_priority;
+        config.bar_placement = self.bar_placement;
         config.bar_axis = self.bar_axis;
         config.back_display = self.back_display;
         let menus = config.uikit.bar_menus && self.alerts;
@@ -408,6 +412,7 @@ impl SwiftHooks {
                 | "tab-hints"
                 | "editor-hints"
                 | "disclosure-access"
+                | "sidebar-disclosure"
                 | "collection-items"
                 | "system-actions"
                 | "a-rotor"

@@ -31,6 +31,11 @@ pub fn uses_motion_transaction(plan: &Plan) -> bool {
     any_command(plan, |name, _| name == "motion")
 }
 
+/// Whether an action awaits the motion of a named element.
+pub fn uses_motion_results(plan: &Plan) -> bool {
+    any_command(plan, |name, _| name.starts_with(exact_plan::MOTION_THEN))
+}
+
 /// Whether an Android host links the key route and the elements that take keys.
 pub fn routes_keys(p: &Plan) -> bool {
     use EventKind::{Key, Keycapture, Keyup};
@@ -247,8 +252,12 @@ pub fn direct_dialog_commands_required(plan: &Plan) -> bool {
     {
         return true;
     }
-    let candidate =
-        |name: &str| matches!(name, "showModal" | "showPopover" | "hidePopover" | "close");
+    let candidate = |name: &str| {
+        matches!(
+            name,
+            "showModal" | "showPopover" | "togglePopover" | "hidePopover" | "close"
+        )
+    };
     plan.strings.iter().any(candidate)
         && any_command(plan, |name, argc| {
             candidate(name) && (name != "close" || argc != 0)

@@ -702,3 +702,40 @@ fn a_column_that_wraps_keeps_its_first_width_in_a_late_row() {
         assert_boxes(page, &boxes);
     }
 }
+
+/// Its lines are as wide as before too: a grid in an item leaves out its percentage `min-height`
+/// in both. The boxes are Chromium's.
+#[test]
+fn the_items_of_a_column_that_wraps_keep_their_first_width_in_a_late_row() {
+    let full = LengthValue::Percent(1.);
+    for given in [LengthValue::Auto, px(100.)] {
+        let height = if given.is_auto() { 40. } else { 100. };
+        let mut grid = style(Display::Grid);
+        grid.size[1] = given;
+        grid.justify_content = JustifyContent::FlexStart;
+        let mut column = style(Display::Flex);
+        column.flex_direction = FlexDirection::Column;
+        column.flex_wrap = FlexWrap::Wrap;
+        let mut inner = style(Display::Grid);
+        inner.min_size[1] = full;
+        let mut picture = style(Display::Block);
+        picture.size[1] = full;
+        let mut low = style(Display::Block);
+        low.size[1] = px(20.);
+        let item = node(
+            style(Display::Block),
+            vec![node(inner, vec![image(picture)]), node(low, vec![])],
+        );
+        assert_boxes(
+            node(grid, vec![node(column, vec![item])]),
+            &[
+                [0., 0., 320., height],
+                [0., 0., 40., height],
+                [0., 0., 40., 40.],
+                [0., 0., 40., 40.],
+                [0., 0., 80., 40.],
+                [0., 40., 40., 20.],
+            ],
+        );
+    }
+}

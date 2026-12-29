@@ -170,7 +170,7 @@ does not align blocks with `justify-self`, and where it differs from both the li
 - A grid item keeps the width that it had before its row was sized, without its percentage `min-height`, also
   where it has a height and a ratio. In Chromium one tree of 400,000 differs: a grid 80px high at 1:2 with
   `min-height: 100%` and `repeat(auto-fit, minmax(30px, 1fr))` columns is 60px wide there, and 40px here and
-  in Firefox.
+  in Firefox. With `min-height: 80px`, the same size, it is 40px wide in Chromium too.
 - `align-content` in a flex container can differ by up to 0.25px, from another order of rounding.
 - An image keeps its natural size where no limit changes it (CSS 2.2 §§10.3.2, 10.6.2), also when that
   is a fraction of a pixel, as in some SVG files. Chromium takes the width back from the rounded height,
@@ -214,20 +214,20 @@ flex container:
 ```
 
 With an image of 40 by 20px the grid is 40px wide in both browsers and 200px here. Of 9,000 random pages made for
-such heights 9 differ through this. A cure was built and not kept:
+such heights 12 differ from both browsers, all through this. A cure was built and not kept:
 
 - The question for an item's layout must say that the height came late, in the general solver, and the fast path
   must leave such an item to it. If any item with a percentage height and an image or a ratio counts, pages leave
   the fast path, `chat-mac` of the benchmark trees among them. A count of the grids in question in `SubtreeHints`
   prevents that: none of 204 pages leaves it.
-- With that count a resize costs 0.4 to 0.64% more on 5 of the 204 pages.
+- With that count a resize costs 0.4 to 0.7% more on 5 of the 204 pages.
 - The fast path must decline items of rows too, not only of columns. A row of `min-height: 60px` around a flex
   container of `width: 120px` stayed on it and came out too wide.
 - No test was found that fails if an edit does not tell the boxes above that such a grid came or went.
 
-Wrapping columns around a grid with a percentage `min-height` can have another width than in both browsers
-too: 5 of the same 9,000 pages. A column of `height: 60px` around a block and in it a grid, both with `min-height: 100%`, around a square,
-beside a box 50px high, gives the block 160px in both browsers and 190px here.
+A wrapping column with a height of its own is another gap. A column of `height: 60px` holds a box 50px high and
+a block with `min-height: 100%`, and in the block is a grid with `min-height: 100%` around a square. The block
+is 160px wide in both browsers and 190px here. None of the 9,000 pages has this shape.
 
 Not settled, since all three differ and the specification leaves it open, one tree each unless it says
 otherwise:
@@ -293,6 +293,24 @@ Two readers use the list:
   on a host that is not told of the outer runs. There a paragraph has one `white-space`, so the second gap
   does not arise. The first stays until each host adds the outer run's line height both where it measures and
   where it draws.
+
+## A text that is itself a flex row or a grid
+
+This is a gap and not a choice. It shows where such a text is narrower than its longest word.
+
+- `abcdefghijkl abc abc abc` with `display: flex`, 60px wide, in a font whose letters are all as wide as each
+  other: Chromium and Firefox make it 20px high, and Exact 40px. With `display: grid` it is the same. A
+  flex column and a block have the same height in all three.
+- In the browsers the text is an item inside the box (CSS Flexbox 1 §4). An item does not become narrower than
+  its longest word, so it sticks out of the box and breaks its lines at that word's width. Exact takes the box
+  and its text as one leaf (`LeafSizing::BlockText` in `engine/core-layout/src/convert.rs`), whose lines break
+  at the box's width.
+- The Linux host draws the lines at the box's width too (`content_width` in `host/linux/src/paint.rs`). A cure
+  in layout alone would draw four lines in a box two lines high. So either layout tells every host the width
+  at which it broke the text, or such a text gets a box of its own inside the container. The other hosts have
+  not been checked.
+- It is rare: of about 17,000 texts on 204 pages, 9 are a flex row or a grid, and 3 of those are narrower than
+  their longest word. Each of the 3 is a single word, whose height is right.
 
 ## Vertical text
 

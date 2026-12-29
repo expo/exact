@@ -312,6 +312,16 @@ impl<C: crate::Calls, H: Http> Backend for Host<C, H> {
     fn input(&mut self, action: Action) -> Result<(), String> {
         match action {
             Action::RequestClose => self.request_desktop_close(),
+            Action::Key(_, focus, key, answer) => {
+                let node = focus.map(|(node, _)| node);
+                let secure = node
+                    .and_then(|id| self.companion().node(id))
+                    .is_some_and(|m| m.secure);
+                let prevented = !secure
+                    && self.dispatch_key(node, &key.name, key.held, key.repeat, key.locks)?;
+                let _ = answer.send(prevented);
+                Ok(())
+            }
             #[cfg(feature = "activities")]
             Action::Activity(event) => {
                 if let Some(service) = self.activities.as_mut() {
@@ -423,6 +433,19 @@ impl<C: crate::Calls, H: Http> Backend for Host<C, H> {
                 self.press_with(t.node, release.press(t.node))
             }
             Action::Press(t) | Action::Menu(t, _, None) => self.press(t.node),
+            #[cfg(feature = "commands")]
+            Action::Check(t, release) => {
+                // Settle once so the display never sees the edit without its press.
+                self.engine
+                    .edit_control(t.node, exact_core_engine::forms::ControlEdit::Toggle)?;
+                if self.live_generation(t.node) != Some(t.generation) {
+                    return self.settle();
+                }
+                match release {
+                    Some(r) => self.press_with(t.node, r.press(t.node)),
+                    None => self.press(t.node),
+                }
+            }
             #[cfg(feature = "commands")]
             Action::Control(t, edit) => {
                 self.engine.edit_control(t.node, edit)?;

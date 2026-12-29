@@ -620,35 +620,35 @@ impl Replaced {
         text: fn(&V) -> &str,
     ) -> Result<Vec<SlotId>, CoreFault> {
         let current = turn.collection(parent).ok_or(CoreFault::InvalidPlan)?;
-        let mut standing = (REFRESHES && !refreshed.is_empty()).then(|| (0, current.iter()));
+        let mut order = current.iter();
+        let total = order.len();
         let (mut before, mut after) = (0usize, 0usize);
         let mut dropped = Vec::new();
         let mut positions = Vec::with_capacity(nodes.len());
         let mut at = self.fields.len();
         for part in spans(parts) {
+            let consumed = total - order.len();
+            let skip = before - consumed;
             if !part.reuse {
                 let first = dropped.len();
-                for at in before..before + part.old_rows {
-                    dropped.push(current.order().select_logical(at as u32)?);
-                }
+                dropped.extend(order.by_ref().skip(skip).take(part.old_rows));
                 if part.below().is_empty() && previous.has_fields() {
                     self.fields.extend_from_slice(&dropped[first..]);
                 }
                 for at in after..after + part.rows {
                     positions.push(u32::try_from(at).map_err(|_| CoreFault::IntegerOverflow)?);
                 }
-            } else if let Some((at, rows)) = &mut standing {
+            } else if REFRESHES {
                 let list = refreshed.iter().find(|(p, _)| Rc::ptr_eq(p, &part.path));
                 if let Some((_, list)) = list {
-                    let passed = before - core::mem::replace(at, before + part.rows);
-                    let slots = rows.skip(passed).take(part.rows).collect();
+                    let slots = order.by_ref().skip(skip).take(part.rows).collect();
                     _ = list.slots.set(slots);
                 }
             }
             before += part.old_rows;
             after += part.rows;
         }
-        if before != current.order().len() as usize || positions.len() != nodes.len() {
+        if before != total || positions.len() != nodes.len() {
             return Err(CoreFault::InvalidPlan);
         }
         while at < self.fields.len() {
@@ -657,16 +657,17 @@ impl Replaced {
             }
             at += 1;
         }
-        let rows = nodes
-            .iter_mut()
-            .map(|node| take_fields(node, text))
-            .collect();
-        turn.replace_sites(parent, rows, Some((&dropped, &positions)))?;
+        // A matching prefix kept its slots. Look up only the new tail.
+        if replace_nodes(turn, parent, nodes, Some((&dropped, &positions)), text)? {
+            dropped.truncate(positions.len());
+        } else {
+            dropped.clear();
+        }
         let placed = turn.collection(parent).ok_or(CoreFault::InvalidPlan)?;
-        positions
-            .into_iter()
-            .map(|at| placed.order().select_logical(at))
-            .collect()
+        for &at in &positions[dropped.len()..] {
+            dropped.push(placed.order().select_logical(at)?);
+        }
+        Ok(dropped)
     }
 }
 

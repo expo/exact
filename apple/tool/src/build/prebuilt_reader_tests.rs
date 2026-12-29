@@ -338,6 +338,34 @@ fn a_press_can_read_elapsed_time_without_a_wake() {
     }
 }
 
+/// @ref LLP 1016.004 D8
+#[test]
+fn an_app_that_signs_in_reads_a_replys_protocol_only_for_a_live_read() {
+    let release = root().join("apps/notes/release");
+    let app = tempfile::tempdir().unwrap();
+    let source = app.path().join("app.contract");
+    fs::copy(release.join("app.json"), app.path().join("app.json")).unwrap();
+    let page = fs::read_to_string(release.join("app.contract")).unwrap();
+    let token = "  header \"Authorization\" \"Bearer {secret:auth.access_token}\"\n";
+    assert_eq!(page.matches(token).count(), 1);
+    for live in ["", "  live\n"] {
+        fs::write(&source, page.replace(token, &format!("{token}{live}"))).unwrap();
+        let linked = Linked::of(
+            BuildAction::Link,
+            Options::release(true),
+            &source,
+            &Included::new(),
+        )
+        .unwrap();
+        for file in [
+            "apple/account-origin/swift/AccountOriginProtocol.swift",
+            "apple/transport/ReplyProtocol.swift",
+        ] {
+            assert_eq!(linked.names.contains(file), !live.is_empty(), "{file}");
+        }
+    }
+}
+
 #[test]
 fn each_control_alone_links_the_input_that_it_sends() {
     let app = tempfile::tempdir().unwrap();
@@ -457,6 +485,22 @@ component App:
                 );
             }
         }
+    }
+}
+
+#[test]
+fn only_an_editable_title_links_rename() {
+    for (app, editor) in [
+        ("apple-navigation", false),
+        ("apple-navigation/title-editor", true),
+    ] {
+        let source = root().join("apps").join(app).join("app.contract");
+        let build = BuildAction::LinkOwn(Own::Core);
+        let linked = Linked::of(build, Options::release(false), &source, &Included::new()).unwrap();
+        assert_eq!(
+            linked.names.contains("apple/title/TitleEditor.swift"),
+            editor
+        );
     }
 }
 

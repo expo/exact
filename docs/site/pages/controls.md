@@ -352,6 +352,43 @@ component App:
 
 For text that has line breaks of its own, use a `textarea`.
 
+### Format a Markdown draft with a toolbar
+
+On the web and Linux, a Markdown editor's `select` event tells a toolbar which formats are active and which commands cannot run. The parent keeps the draft and both lists. The toolbar receives the lists and sends back the command that a person chooses, so any editor can use it.
+
+```contract
+component App:
+  state body = "> A quoted passage\n\nSelect some words here."
+  state formats = ""
+  state unavailable = ""
+
+  action remember(selection: MarkdownSelection):
+    formats = selection.formats
+    unavailable = selection.unavailable
+
+  action apply(command: string):
+    format("body", command)
+
+  view:
+    column gap=8:
+      MarkdownToolbar(formats=formats, unavailable=unavailable, apply=apply)
+      textarea id="body" bind=body markup="markdown" select=remember aria-label="Draft" height=180
+
+component MarkdownToolbar(formats: string, unavailable: string):
+  event apply(command: string)
+  view:
+    row gap=6:
+      button "Bold" press=apply("bold") retainFocus=true aria-pressed=hasWord(formats, "bold") disabled=hasWord(unavailable, "bold")
+      button "Italic" press=apply("italic") retainFocus=true aria-pressed=hasWord(formats, "italic") disabled=hasWord(unavailable, "italic")
+      button "Quote" press=apply("quote") retainFocus=true aria-pressed=hasWord(formats, "quote") disabled=hasWord(unavailable, "quote")
+
+fn hasWord(words: string, word: string) -> bool = ` ${words} `.includes(` ${word} `)
+```
+
+`retainFocus=true` keeps the focus and the selection in the editor when a person presses a button. `aria-pressed` marks an active format. `disabled` turns off a command that cannot run at the selection, such as Bold inside a fenced code block. The draft stays Markdown source. On Linux, block markers such as `>` stay visible while editing.
+
+See [Events](contract-grammar.md#events) for the names in `formats` and the other fields of `MarkdownSelection`. `exact check` refuses `select` on a Markdown editor for iOS, macOS, Android and Windows.
+
 ### Choose the keyboard type
 
 Set `inputmode` on an `input` to choose the on-screen keyboard: `"numeric"` for a number pad, `"decimal"` for a number pad with a decimal separator, `"tel"`, `"email"`, `"url"` or `"search"`. A string binding keeps the text as typed. `type="email"`, `type="tel"` and `type="url"` choose their keyboard themselves. See the [number field recipe](../../@main/contract/reference/docs/recipes/number-field.md) for a number pad with a **Done** button.
@@ -1099,7 +1136,7 @@ Wrap an optional value in `some`, as in `tint=some("AccentColor")`. The last col
 | Part | Props | Passes `exact check` on |
 | --- | --- | --- |
 | `Badge` | `label: string`, `tint: string?`, `ink: string? = none` | All six |
-| `Count` | `value: number` | Web, Android, iOS, macOS; [only in a `link` of a grouped list](interactions.md#show-a-count-on-a-link) |
+| `Count` | `value: number` | All six; [only in a `link` of a grouped list](interactions.md#show-a-count-on-a-link) |
 | `RowText` | `title: string`, `detail: string`, `value: string?` | Web, Android, macOS, Linux, Windows |
 | `StatBar` | `label: string`, `value: string`, `fraction: number`, `tint: string?` | Web, Android, macOS |
 | `AnswerTile` | `label: string`, `status: string`, `press: action`, `testId: string` | Web, iOS, Android, macOS, Windows |

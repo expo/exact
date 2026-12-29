@@ -643,6 +643,14 @@ A visible window asks the system to defer a timer by at most 500 ms. Keep a
 shorter tolerance from the engine. A covered window can use the full tolerance.
 When visibility changes, update the timer even if its deadline stays the same.
 
+#### Vertical paragraphs
+
+For `writing-mode="vertical-rl"`, AppKit uses the same Core Text lines for measurement and drawing. The column length is the physical height. Each line turns clockwise with its origin at the column centre. The first baseline sits half a line height from the right edge. Use the paragraph font's normal height when the author omits `line-height`. The ink bounds of a line vary with its mixture of scripts and cannot set the distance to the next column.
+
+Use the first scalar of each grapheme cluster to look up [Unicode vertical orientation](https://www.unicode.org/reports/tr50/). Request vertical forms for U, Tu and Tr. Centre R runs by lowering the baseline by half the difference between ascent and descent. At 20 points on 24 with a height of 130, the mixed sample in `apple/tests/swift/VerticalLines.swift` measures four columns or 96 points. Keep one text view and its accessibility role for the whole paragraph.
+
+With `user-select="text"` on the block, set the reader’s layout orientation to vertical and its text container width to the physical height. When Core Text halves the advance of a bracket opening a column, request the font’s vertical half metrics for that character so the ink stays in place. Use the Core Text column and the distance down it for `characterRange`. Hit testing assumes that TextKit and Core Text agree on column breaks and glyph advances. AppKit rotates the bounds. Convert each selection segment through the view into the window. Keep the same reader when the orientation changes so the UTF-16 selection survives. Restore the container to the content rectangle when returning to horizontal text, even if the frame stays the same. In `vertical_preview_remeasures_its_columns`, selecting the UTF-16 range `[1, 7)` of 「今日は、ABCを読む。」 copies 今日は、AB and reports two rectangles, the second to the left of the first.
+
 #### Selectable paragraphs
 
 For shaped glyphs, a double click selects the word under the pointer and a triple click selects the paragraph. AppKit's `doubleClick(at:)` finds the word, so a shaped label and a read-only paragraph select the same one. Use the hit cluster even when the pointer is on its far half. Drag by the same unit in either direction and scroll at the clip edge. Shift-click extends from the fixed end of the current label's selection. A press in another label in the session takes that anchor.

@@ -181,8 +181,8 @@ pub use queries::{
     route_sheets, routes_keys, secret_header_names, share_html_required, share_preview_required,
     share_required, share_results_required, shares_stream, shares_streams, show_file_required,
     shows_time, sounds_required, surface_resource_reads, uses_activities, uses_canvas_capture,
-    uses_media_seek, uses_motion_transaction, uses_range_frame, uses_scroll_metrics,
-    uses_show_picker, FRAME_EVENTS,
+    uses_media_seek, uses_motion_results, uses_motion_transaction, uses_range_frame,
+    uses_scroll_metrics, uses_show_picker, FRAME_EVENTS,
 };
 mod button_subtitles;
 pub use button_subtitles::button_subtitles;
@@ -197,21 +197,21 @@ mod state;
 pub use exact_core::layout_seam::{measured_button_size, read_border};
 pub use exact_core::style_ir::named::NAMED_STYLES;
 pub use exact_core_regions::mounted::EventError;
-pub use kinds::kinds;
+pub use kinds::{kinds, native_controls, plan_uses_inline_controls, plan_uses_text_control};
 pub use mounts::{ancestor_nodes, leaf_test, ComponentCache, Mounts};
 pub use runs::{any_run, inline_pills, pads_runs, run_binds, run_images, symbol_runs};
 pub use sites::{
     alert_checkboxes, alert_icon, bound_overflow, bound_overflows, button_box, canvas_keyboard,
-    clock_minutes, cuts_middle, disclosures, enclosing_row, file_drop_filter, file_input,
-    file_inputs, follows_box_around, gaps_lines, handles, hosts_spinbutton, is_own_spinbutton,
-    key_surfaces, keyboard_dismissal, load_sizes, markdown_field, mount_parents, names_shortcut,
-    needs_clips, needs_date_picker, needs_slider_text, needs_switch, needs_time_picker,
-    needs_toggle, node_bindings, own_spinbutton, permanent_title, pinches, plain_line,
-    pointer_events, pressed_look, pressed_row, pressed_rows, range_input, range_inputs,
-    reads_display_corner, reads_orientation, reads_pointers, relative_paths, scroll_drags,
-    selection_events, shrinking_titles, shrinks_one_line, sizing_titles, snap_changes,
-    takes_load_size, text_fields, unkept_date_step, uses_display_corner, vertical_input,
-    BindingKey, Site, DATE_STEP_REASON, DATE_STEP_REPAIR,
+    clock_minutes, cuts_middle, disclosures, display_corner_test, enclosing_row, file_drop_filter,
+    file_input, file_inputs, follows_box_around, gaps_lines, handles, hosts_spinbutton,
+    is_own_spinbutton, key_surfaces, keyboard_dismissal, load_sizes, markdown_field, mount_parents,
+    names_shortcut, needs_clips, needs_date_picker, needs_slider_text, needs_switch,
+    needs_time_picker, needs_toggle, node_bindings, own_spinbutton, permanent_title, pinches,
+    plain_line, pointer_events, pressed_look, pressed_row, pressed_rows, range_input, range_inputs,
+    reads_orientation, reads_pointers, relative_paths, scroll_drags, selection_events,
+    shrinking_titles, shrinks_one_line, sizing_titles, snap_changes, takes_load_size, text_fields,
+    unkept_date_step, uses_display_corner, vertical_input, BindingKey, Site, DATE_STEP_REASON,
+    DATE_STEP_REPAIR,
 };
 pub use sites::{
     button, button_metrics_eligible_nodes, button_size, button_size_binding, button_sizes,
@@ -300,7 +300,7 @@ pub fn unmounted_geometry(
     geometry::checked(plan, row, Some(geometry::project))
 }
 
-pub use state::geometry::{visible_keys_mismatch, visible_rows};
+pub use state::geometry::{geometry_scroll, visible_keys_mismatch, visible_rows};
 
 /// Maximum number of due items a single clock advance may fire.
 pub const TIMER_FIRE_LIMIT: usize = 4096;
@@ -606,6 +606,28 @@ pub fn has_accessibility_action(plan: &Plan, action: exact_schema::Accessibility
 /// Whether an element names keys that press it.
 pub fn key_shortcuts(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::AccessibilityKeyShortcuts)
+}
+
+/// Whether a route offers inline title editing.
+pub fn title_editor(plan: &Plan) -> bool {
+    plan.nodes.iter().any(|node| {
+        literal_text(plan, &node, crate::vocab::PropId::ToolbarPlacement) == Some("title")
+    })
+}
+
+/// Whether a header reserves commands for the trailing edge or overflow.
+pub fn bar_placement(plan: &Plan) -> bool {
+    plan.nodes.iter().any(|node| {
+        matches!(
+            literal_text(plan, &node, crate::vocab::PropId::ToolbarPlacement),
+            Some("pinned-trailing" | "overflow")
+        )
+    })
+}
+
+/// Whether any bar button has an overflow priority.
+pub fn visibility_priority(plan: &Plan) -> bool {
+    binds_property(plan, crate::vocab::PropId::VisibilityPriority)
 }
 
 /// Whether any bar button requests an axis.
@@ -1171,7 +1193,7 @@ impl Links {
                 .or_else(|| metadata((apple || host == AdmissionHost::AndroidCanvas) && matches!(key, "handlers.event.compositionstart" | "handlers.event.compositionend")))
                 .or_else(|| metadata(uikit && matches!(key, support::TAB_ACCESSORY | support::SIZE_CLASSES | support::SCROLL_PHASE)))
                 // A test has no layout and reads `none`.
-                .or_else(|| metadata((host == AdmissionHost::AndroidCanvas || authored && !cfg!(exact_native)) && key == support::VISIBLE_KEYS))
+                .or_else(|| metadata(key == support::VISIBLE_KEYS))
                 .or_else(|| metadata(PASTES && apple && key == "handlers.event.paste"))
                 .or_else(|| metadata(SCROLL_METRICS && (apple || matches!(host, AdmissionHost::Gtk | AdmissionHost::AndroidCanvas)) && key == "stdlib.scrollMetrics"))
                 .or_else(|| metadata(POINT_READS && matches!(host, AdmissionHost::Gtk | AdmissionHost::AndroidCanvas) && support::POINT_KEYS.contains(&key)))
@@ -1203,7 +1225,7 @@ impl Links {
                     "command.captureScreenshot" => support::CAPTURE_ROWS && host == AdmissionHost::AndroidCanvas,
                     "command.showFile" => support::SHOW_ROWS && host == AdmissionHost::AndroidCanvas,
                     "command.motion" => support::MOTION_ROWS && (apple || host == AdmissionHost::AndroidCanvas),
-                    "command.motion.then" => support::MOTION_RESULTS,
+                    "command.motion.then" => support::motion_results(apple),
                     "command.requestPictureInPicture" | "command.exitPictureInPicture" => (apple || host == AdmissionHost::AndroidCanvas) && VIDEO_PICTURE,
                     "command.share" => matches!(host, AdmissionHost::UIKit | AdmissionHost::AppKit) || (support::SHARE_ROWS && host == AdmissionHost::AndroidCanvas),
                     "command.scrollIntoView.then" => (apple || host == AdmissionHost::AndroidCanvas) && REVEAL_RESULTS,
@@ -1421,6 +1443,9 @@ pub use state::{
     delivered_interval, delivered_regions, delivered_rows, delivered_tabs, delivering, delivers,
     rows_beside, DeliveredRegion, DELIVERED,
 };
-pub use tabs::{tab_panels, tab_regions_with, tab_regions_without_windows, TAB_REGIONS};
+pub use tabs::{
+    compact_parent, compact_tabs, customizable_tabs, tab_panels, tab_regions_with,
+    tab_regions_without_windows, TAB_REGIONS,
+};
 #[cfg(test)]
 use tests::{admit, boot, DYNAMIC};

@@ -438,7 +438,7 @@ pub(super) fn name_node(widget: &Widget, target: Target) {
 
 /// The node of the widget with the window's focus, or of the nearest one around it, with its
 /// generation.
-fn focused_node(window: &Window) -> Option<(u32, u32)> {
+pub(in crate::desktop) fn focused_node(window: &Window) -> Option<(u32, u32)> {
     std::iter::successors(
         gtk4::prelude::GtkWindowExt::focus(window),
         WidgetExt::parent,

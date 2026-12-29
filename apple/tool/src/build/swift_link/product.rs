@@ -250,6 +250,7 @@ pub(super) fn link_and_finalize(
         hooks.app_http && !hooks.background_tasks.is_empty(), "background_tasks and `exact:http`", "WakeHTTP.swift" => ["WakeHTTP", "exact_wake_http_install", "exact_wake_http_cancel", "exact_wake_http_free"];
         hooks.app_upload, "an uploaded app file", "HttpUpload.swift" => ["HttpUpload"];
         hooks.app_download, "a reply saved to an app file", "HttpDownload.swift" => ["exact_http_download_install"];
+        hooks.app_socket, "a WebSocket in `dataActor`", "ActorSocket.swift" => ["ActorSocket", "exact_actor_socket_install"];
         hooks.reader.is_some(), "an iframe", "ExactWebView.swift and ReaderHost.swift" => ["ExactWebViewReader", "syncReaderFace"];
         hooks.native_views, "native views", "NativeViewHost.swift" => ["NativeViewHost", "SceneNativeViewContainer"];
         hooks.material, "glass/materials", "GlassHost.swift" => ["GlassHost"];
@@ -295,6 +296,8 @@ pub(super) fn link_and_finalize(
         ctx.hooks.app_fonts.clone(),
         ctx.manifest,
     )?
+    .with_handoff(ctx.manifest, ctx.hooks.handoff)
+    .map_err(|error| Failure::check(error.message))?
     .with_languages(ctx.app_dir, ctx.manifest)
     .map_err(|error| Failure::check(error.message))?;
     names.apply(&mut opts);

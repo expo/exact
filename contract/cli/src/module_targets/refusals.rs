@@ -1,7 +1,7 @@
 //! What a target does not do, and what to write instead.
 
 use super::*;
-use exact_core_plan::SuggestionKind;
+use exact_core_plan::{BindingKey, SuggestionKind};
 
 /// The targets that have a feature, and their names in a message.
 type Hosts = (&'static [&'static str], &'static str);
@@ -28,6 +28,13 @@ pub(crate) struct AppleOnly {
 }
 
 pub(crate) const APPLE_ONLY: &[AppleOnly] = &[
+    AppleOnly {
+        // Enable APPLE when the issuing window can answer a pending departure.
+        hosts: (&[], ""),
+        used: |plan| exact_core_plan::binds_column(plan, PropId::ConfirmLeave as u16),
+        site: |sites| sites.confirm_leave,
+        message: "cannot present `-exact-confirm-leave`. Keep the pending move in root state and apply it on Discard",
+    },
     AppleOnly {
         hosts: IOS,
         used: exact_core_plan::list_rotors,
@@ -59,6 +66,35 @@ pub(crate) const APPLE_ONLY: &[AppleOnly] = &[
         used: exact_core_plan::computed_accept,
         site: |sites| sites.computed_accept,
         message: "cannot read a computed `accept` in a file input. On Android, iOS and macOS, write one list, or put a file input with its own list in each branch of an `if`",
+    },
+    AppleOnly {
+        hosts: IOS,
+        used: exact_core_plan::title_editor,
+        site: |sites| sites.title_editor,
+        message: r#"cannot use toolbarPlacement="title". Remove toolbarPlacement and put the input in the page below the header"#,
+    },
+    AppleOnly {
+        hosts: IOS,
+        used: exact_core_plan::bar_placement,
+        site: |sites| sites.bar_placement,
+        message: r#"cannot use toolbarPlacement="pinned-trailing" or toolbarPlacement="overflow". On macOS prefer -exact-visibility-priority="high" for a pin. For overflow use a button that opens a menu"#,
+    },
+    AppleOnly {
+        hosts: IOS,
+        used: |plan| plan.nodes.iter().any(|node| {
+            exact_core_plan::node_bindings(plan, &node).any(|b| b.is_prop(PropId::VisibilityPriority))
+            && node.parent.is_some_and(|parent| exact_core_plan::literal_text(
+                plan, &plan.node(parent), PropId::ToolbarPlacement
+            ) == Some("bottom"))
+        }),
+        site: |sites| sites.bottom_priority,
+        message: "cannot prioritize bottom toolbar buttons. Remove `-exact-visibility-priority` and use an explicit menu for less frequent commands",
+    },
+    AppleOnly {
+        hosts: APPLE,
+        used: exact_core_plan::visibility_priority,
+        site: |sites| sites.visibility_priority,
+        message: "cannot prioritize toolbar buttons. Remove `-exact-visibility-priority` and use an explicit menu for less frequent commands",
     },
     AppleOnly {
         hosts: IOS,
@@ -229,7 +265,11 @@ impl AppleOnly {
     pub(crate) fn refusal(&self, target: &str, span: Span) -> Option<CompileError> {
         let (targets, entries) = self.hosts;
         (!targets.contains(&target)).then(|| {
-            let message = format!("`{target}` {}, or use it in {entries} entry.", self.message);
+            let message = if targets.is_empty() {
+                format!("`{target}` {}.", self.message)
+            } else {
+                format!("`{target}` {}, or use it in {entries} entry.", self.message)
+            };
             contract_lower::LowerError {
                 id: "lower-attr-tag",
                 span,

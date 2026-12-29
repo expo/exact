@@ -4,6 +4,13 @@ use exact_plan::Plan;
 use std::fmt::Write;
 use std::path::Path;
 
+/// AppKit may exit as soon as the last session closes. All hooks share one deadline.
+pub const FINISH_MAC_STREAMS: &str = r#"@MainActor func finishMacStreams() {
+  NotificationCenter.default.post(
+    name: Notification.Name("ExactMacClosingStreams"), object: DispatchTime.now() + 1)
+}
+"#;
+
 pub const WORKER: &str = "\
 bool exact_mac_calls_transfer(void *, void *);\n\
 void *exact_ibex_local_bridge_create(void);\n\
@@ -322,13 +329,119 @@ pub(super) fn swift_errors(text: String, lock: &Path) -> String {
     errors.join("\n")
 }
 
+/// Read provider declarations without mistaking examples in comments or strings for code.
+/// Keep line breaks so a diagnostic still points to the original declaration.
+fn swift_code(text: &str) -> String {
+    enum Skip<'a> {
+        Comment,
+        Quoted { end: String, hashes: &'a str },
+        Parenthesis,
+    }
+    use Skip::*;
+    let mut stack = Vec::new();
+    let mut code = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(ch) = rest.chars().next() {
+        let tail = &rest[ch.len_utf8()..];
+        if ch == '\n' {
+            code.push(ch);
+        }
+        match stack.last() {
+            Some(Quoted { end, hashes }) => {
+                if let Some(after) = rest.strip_prefix(end) {
+                    stack.pop();
+                    rest = after;
+                    continue;
+                }
+                if ch == '\\' {
+                    if let Some(escaped) = tail.strip_prefix(hashes) {
+                        let mut chars = escaped.chars();
+                        match chars.next() {
+                            Some('(') => stack.push(Parenthesis),
+                            Some('\n') => code.push('\n'),
+                            _ => {}
+                        }
+                        rest = chars.as_str();
+                        continue;
+                    }
+                }
+            }
+            Some(Comment) if rest.starts_with("*/") => {
+                stack.pop();
+                rest = &rest[2..];
+                continue;
+            }
+            _ if rest.starts_with("/*") => {
+                stack.push(Comment);
+                rest = &rest[2..];
+                code.push(' ');
+                continue;
+            }
+            Some(Comment) => {}
+            _ if rest.starts_with("//") => {
+                rest = rest.trim_start_matches(|c| c != '\n');
+                continue;
+            }
+            _ if ch == '"' || ch == '#' && rest.trim_start_matches('#').starts_with('"') => {
+                let quoted = rest.trim_start_matches('#');
+                let hashes = &rest[..rest.len() - quoted.len()];
+                let quotes = if quoted.starts_with("\"\"\"") { 3 } else { 1 };
+                let end = format!("{}{hashes}", &quoted[..quotes]);
+                stack.push(Quoted { end, hashes });
+                rest = &quoted[quotes..];
+                code.push(' ');
+                continue;
+            }
+            Some(Parenthesis) if ch == '(' => stack.push(Parenthesis),
+            Some(Parenthesis) if ch == ')' => {
+                stack.pop();
+            }
+            Some(Parenthesis) => {}
+            None if ch != '\n' => code.push(ch),
+            None => {}
+        }
+        rest = tail;
+    }
+    code
+}
+
+pub(super) fn declares_controller(text: &str) -> bool {
+    if !text.contains("viewController") {
+        return false;
+    }
+    let mut scopes = Vec::new();
+    let code = swift_code(text);
+    for section in code.split_inclusive(['{', '}']) {
+        let mut class = false;
+        let mut variable = false;
+        let words = section.split(|ch: char| !ch.is_alphanumeric() && ch != '_');
+        for word in words.filter(|w| !w.is_empty()) {
+            if variable && word == "viewController" && scopes.last() == Some(&true) {
+                return true;
+            }
+            if word == "class" {
+                class = true;
+            } else if matches!(word, "func" | "var" | "let") {
+                class = false;
+            }
+            variable = word == "var";
+        }
+        if section.ends_with('{') {
+            scopes.push(class);
+        } else {
+            scopes.pop();
+        }
+    }
+    false
+}
+
 /// An error in the generated calls comes from a method that the module's class lacks. Move it to
 /// that class, with the declaration that the calls need.
 pub(super) fn at_class(error: String, provider: &super::local::Provider) -> String {
     let class = provider.sources.iter().find_map(|path| {
         let text = std::fs::read_to_string(path).ok()?;
         let is_class = |line: &str| line.contains("class ") && line.contains(": ExactModule");
-        let at = text.lines().position(is_class)?;
+        let at = swift_code(&text).lines().position(is_class)?;
         Some(format!("{}:{}:1", path.display(), at + 1))
     });
     let generated = format!("{}Bindings.swift:", provider.module);

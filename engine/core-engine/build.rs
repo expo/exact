@@ -22,9 +22,14 @@ fn enabled(name: &str) -> bool {
 fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_destructive_button)");
     println!("cargo:rustc-check-cfg=cfg(exact_header_default)");
+    println!("cargo:rustc-check-cfg=cfg(exact_bar_priority)");
+    println!("cargo:rustc-check-cfg=cfg(exact_bar_placement)");
     println!("cargo:rustc-check-cfg=cfg(exact_bar_axis)");
     println!("cargo:rustc-check-cfg=cfg(exact_back_display)");
     println!("cargo:rustc-check-cfg=cfg(exact_tab_placement)");
+    println!("cargo:rustc-check-cfg=cfg(exact_tab_customization)");
+    println!("cargo:rustc-check-cfg=cfg(exact_compact_tabs)");
+    println!("cargo:rustc-check-cfg=cfg(exact_title_editor)");
     println!("cargo:rustc-check-cfg=cfg(exact_title_segments)");
     println!("cargo:rustc-check-cfg=cfg(exact_sheet_stops)");
     println!("cargo:rustc-check-cfg=cfg(exact_modal_blur)");
@@ -40,6 +45,7 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_popover_side)");
     println!("cargo:rustc-check-cfg=cfg(exact_font_smoothing)");
     println!("cargo:rustc-check-cfg=cfg(exact_popover_anchor)");
+    println!("cargo:rustc-check-cfg=cfg(exact_popover_rect)");
     println!("cargo:rustc-check-cfg=cfg(exact_dialog_backdrop)");
     println!("cargo:rustc-check-cfg=cfg(exact_full_size_sheets)");
     println!("cargo:rustc-check-cfg=cfg(exact_page_keyframes)");
@@ -140,8 +146,10 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_dynamic_host)");
     println!("cargo:rustc-check-cfg=cfg(exact_engine_development)");
     product::selected("../../plan");
+    product::marked("exact_confirm_leave", product::code_links::CONFIRM_LEAVE);
     product::fixed_boxes();
     product::marked("exact_numerals", product::code_links::NUMERALS);
+    product::marked("exact_vertical_text", ".with_vertical_text()");
     product::marked("exact_accent_roles", product::code_links::ACCENT_ROLES);
     println!("cargo:rustc-check-cfg=cfg(exact_family_headings)");
     if family_headings() {

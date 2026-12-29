@@ -1,6 +1,8 @@
 import AppKit
 import Foundation
 
+@inline(__always) private func refreshSelectionColours<T>(_: T) {}
+
 @inline(__always) func refreshNavigationInsets<T: NSView>(_: T, route: UInt32? = nil) {}
 
 func macSchemeAppearance(_ scheme: UInt32) -> NSAppearance? {
@@ -114,7 +116,10 @@ final class SessionView: SessionViewBase {
         }
       }
       if isWindowKey && !oldValue { prepareMacShortcutEditor(self) }
-      if oldValue != isWindowKey { publishWindowPage(self) }
+      if oldValue != isWindowKey {
+        refreshSelectionColours(self)
+        publishWindowPage(self)
+      }
       defaultFocus.offer(self)
     }
   }
@@ -515,6 +520,11 @@ final class SessionView: SessionViewBase {
       }
       return
     }
+    // A timer may publish even when the following input refuses. Acknowledging clears the error.
+    if macTimedInputs {
+      let error = sessionError()
+      if !error.isEmpty { presentRefusal(error) }
+    }
     // Capture calls published between the first pump and this mailbox drain
     // while the previous scene still owns its views.
     captureMacViewCommands(self)
@@ -647,6 +657,7 @@ final class SessionView: SessionViewBase {
       }
       applyWindowScheme(UInt32(scheme))
     case 10...15, 53, 83, 105, 110, 111: sharing.apply(self, kind, arg)
+    case 112, 113: motionCommand(self, kind, arg)
     case 106: flashIndicators(self, arg)
     case 16...52, 54...56, 100...101, Float.leastNormalMagnitude.bitPattern...:
       reveal.apply(self, arg, kind)
@@ -777,9 +788,7 @@ final class SessionView: SessionViewBase {
       macFocusEvents && macOrderedKeys
       ? shortcutInput.postFocus(session, target, snapshot, wire, related)
       : postAppNativeEvent(session, target, wire, related, snapshot)
-    if posted {
-      take()
-    }
+    if posted || !macCoreOffMain { take() }
   }
 
   private func ownsMacFocus(_ nodeId: UInt32) -> Bool {
@@ -1076,7 +1085,7 @@ final class SessionView: SessionViewBase {
 
   // A worker can accept a post and later drop the edit. Check the displayed target first.
   func postScriptText(_ nodeId: UInt32, _ value: String) -> Bool {
-    guard let session, let snapshot, let node = snapshot.node(nodeId),
+    guard let snapshot, let node = snapshot.node(nodeId),
       let kind = SceneKind(rawValue: node.kind),
       [.field, .date, .time, .datetimelocal].contains(kind),
       macFieldAllowsEditing(node.flags), macFieldHasReader(node.flags),
@@ -1085,7 +1094,7 @@ final class SessionView: SessionViewBase {
     else { return false }
     let target = ExactSceneTarget(
       revision: snapshot.header.revision, node: nodeId, generation: node.generation)
-    guard postAppText(session, target, value, snapshot) else { return false }
+    guard postAppText(self, target, value, snapshot) else { return false }
     take()
     return true
   }
@@ -1430,3 +1439,5 @@ final class SessionView: SessionViewBase {
     executeNext()
   }
 }
+
+@inline(__always) private func motionCommand(_: some NSView, _: UInt32, _: UInt32) {}

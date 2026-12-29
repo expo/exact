@@ -17,9 +17,9 @@ extension CALayer {
   /// Resizes a layer that fills `face` on the clocks that resize the face. Core Animation moves
   /// a sublayer with its parent but does not resize it.
   func followSize(of face: CALayer) {
-    for (size, place, origin) in [
-      ("bounds.size.width", "position.x", position.x - bounds.width / 2),
-      ("bounds.size.height", "position.y", position.y - bounds.height / 2),
+    for (size, place, length, anchor) in [
+      ("bounds.size.width", "position.x", bounds.width, anchorPoint.x),
+      ("bounds.size.height", "position.y", bounds.height, anchorPoint.y),
     ] {
       let names = ["exact." + size, "exact." + place]
       guard let track = face.animation(forKey: names[0]) as? CABasicAnimation,
@@ -29,12 +29,18 @@ extension CALayer {
         for name in names { removeAnimation(forKey: name) }
         continue
       }
-      (move.keyPath, move.fromValue, move.toValue) = (place, origin + from / 2, origin + to / 2)
+      // A scroll can move the visible origin between frames. Add only the part
+      // of the position that changes with the animated size.
+      let start = (from - length) * anchor
+      let end = (to - length) * anchor
       if let running = animation(forKey: names[1]) as? CABasicAnimation,
-        running.beginTime == move.beginTime, running.toValue as? CGFloat == origin + to / 2
+        running.beginTime == move.beginTime, running.fromValue as? CGFloat == start,
+        running.toValue as? CGFloat == end
       {
         continue
       }
+      move.isAdditive = true
+      (move.keyPath, move.fromValue, move.toValue) = (place, start, end)
       add(track, forKey: names[0])
       add(move, forKey: names[1])
     }
@@ -575,8 +581,10 @@ extension SessionView {
     mask.path =
       inner.map { roundedBoxPath(rect.minX, rect.minY, rect.width, rect.height, $0, inset: true) }
       ?? CGPath(rect: rect, transform: nil)
+    // A continuous face replaces the path fill. Other sublayers belong to glass presses.
+    let previousFace = mask.fillColor == nil ? mask.sublayers?.first : nil
     if let continuous, continuous.radius > 0 {
-      let face = mask.sublayers?.first ?? CALayer()
+      let face = previousFace ?? CALayer()
       suppressLayerActions(face)
       face.frame = rect
       face.backgroundColor = UIColor.black.cgColor
@@ -584,9 +592,9 @@ extension SessionView {
       face.cornerRadius = continuous.radius
       face.maskedCorners = continuous.corners
       mask.fillColor = nil
-      if face.superlayer == nil { mask.addSublayer(face) }
+      if face.superlayer == nil { mask.insertSublayer(face, at: 0) }
     } else {
-      mask.sublayers?.first?.removeFromSuperlayer()
+      previousFace?.removeFromSuperlayer()
       mask.fillColor = UIColor.black.cgColor
     }
     if layer.cornerRadius != 0 { layer.cornerRadius = 0 }

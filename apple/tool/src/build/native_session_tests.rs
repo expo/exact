@@ -761,6 +761,42 @@ fn seeded_an_alert_host_links_the_updates_of_an_open_alert() {
 }
 
 #[test]
+fn embedded_popovers_link_the_rectangle_reader_only_for_a_source_rect() {
+    for rect in ["", ", sourceRect=DOMRect(x=20, y=32, width=64, height=18)"] {
+        let plan = contract::compile(&format!(
+            r#"component App:
+  action open:
+    showPopover("panel", source="page"{rect})
+  view:
+    column:
+      button "Define" id="page" press=open
+      column popover="manual" id="panel":
+        text "Word"
+"#
+        ))
+        .unwrap();
+        let bindings = host_without("").emit(&plan).unwrap();
+        let needed = !rect.is_empty();
+        for cfg in ["exact_popover_side", "exact_popover_rect"] {
+            assert_eq!(bindings.required_cfgs.contains(&cfg), needed, "{cfg}");
+        }
+        assert_eq!(
+            bindings
+                .required_flags
+                .contains(&"-DEXACT_POPOVER_SIDE".to_owned()),
+            needed
+        );
+        for file in ["PopoverSide.swift", "PopoverRect.swift"] {
+            assert_eq!(
+                bindings.required_sources.iter().any(|p| p.ends_with(file)),
+                needed,
+                "{file}"
+            );
+        }
+    }
+}
+
+#[test]
 fn a_format_command_needs_the_markdown_editor_of_the_product_builder() {
     let plan = contract::compile(
         r#"component App:
@@ -778,6 +814,27 @@ fn a_format_command_needs_the_markdown_editor_of_the_product_builder() {
     assert!(refused
         .to_string()
         .contains("command.format requires the product builder"));
+}
+
+#[test]
+fn a_motion_end_requires_the_product_builder() {
+    let plan = contract::compile(
+        r#"component App:
+  state moved = false
+  action done:
+    moved = false
+  action go:
+    moved = true
+    motion("card", then=done)
+  view:
+    button "Go" id="card" press=go
+"#,
+    )
+    .unwrap();
+    let refused = host_without("").emit(&plan).err().unwrap();
+    assert!(refused
+        .to_string()
+        .contains("command.motion.then requires the iOS product builder"));
 }
 
 #[test]
@@ -1349,4 +1406,18 @@ fn embedded_drawings_link_motion_without_window_colour_scopes() {
         .required_sources
         .iter()
         .any(|p| p.ends_with("WindowAccent.swift")));
+}
+
+#[test]
+fn only_section_disclosures_link_the_list_accessory() {
+    let button = r#"button "Favorites" aria-expanded=open press=go"#;
+    let section = format!("list listStyle=\"inset-grouped\":\n      section:\n        header:\n          {button}\n        if open:\n          text \"Birds\"");
+    for (view, linked) in [(button, false), (section.as_str(), true)] {
+        let bindings = host_without("").emit(&plan(view)).unwrap();
+        if linked {
+            assert!(crate::selection::uikit_native_hints(&plan(view), false));
+        }
+        let path = crate::root().join("apple/panes/SectionDisclosure.swift");
+        assert_eq!(bindings.required_sources.contains(&path), linked, "{view}");
+    }
 }

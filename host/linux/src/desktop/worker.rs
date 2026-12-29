@@ -143,6 +143,7 @@ pub(super) struct Frame {
     pub expedite: bool,
     /// The first frame asks GTK to track input even before a focus style mounts.
     pub watch_focus: bool,
+    pub watch_keys: Option<bool>,
     /// The app asks when an element comes into view, or what is under a point.
     pub observed: bool,
     #[cfg(feature = "providers")]
@@ -729,6 +730,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     expedite: receipt.id == 1 || activation,
                     watch_focus: shown.is_none()
                         && exact_core_plan::focus_looks(surface.engine.plan()),
+                    watch_keys: shown.is_none().then(|| api::keydown(plan)),
                     observed: observed || surface.engine.reads_points(),
                     #[cfg(feature = "commands")]
                     epoch,
@@ -1117,6 +1119,20 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     if matches!(shown(*t), Some(Kind::Button | Kind::Pressable))
                         && layers::Command::read(&surface, t.node).as_ref() == Some(binding) => {}
                 Action::Back(v) if active == *v => {}
+                Action::Key(visit, focus, ..)
+                    if *visit == active
+                        && focus.is_none_or(|(node, generation)| {
+                            live(Target {
+                                visit: *visit,
+                                node,
+                                generation,
+                            }) && crate::host::displayed(surface.view.snapshot, node)
+                                && surface
+                                    .view
+                                    .snapshot
+                                    .item(node)
+                                    .is_some_and(|i| i.node.flags & flag::DISABLED == 0)
+                        }) => {}
                 #[cfg(all(feature = "commands", feature = "origin"))]
                 Action::Link(t, _)
                     if surface.collection_modal.is_some()
@@ -1130,6 +1146,16 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     if matches!(shown(*t), Some(Kind::Button | Kind::Pressable)) =>
                 {
                     if input::intercept_press(&surface, *t, host, &open_web) {
+                        continue;
+                    }
+                }
+                #[cfg(feature = "commands")]
+                Action::Check(t, _) if shown(*t) == Some(Kind::Checkbox) => {
+                    changed = true;
+                    let meta = surface.view.companion.nodes.get(&t.node);
+                    if !meta.is_some_and(|m| m.has_press) {
+                        use exact_core_engine::forms::ControlEdit;
+                        host.input(Action::Control(*t, ControlEdit::Toggle))?;
                         continue;
                     }
                 }

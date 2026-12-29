@@ -277,6 +277,7 @@ selection_flags! {
         text_popover: true from selection::text_popover(plan),
         modal_panels: true from selection::modal_panels(plan),
         popover_anchor: true from selection::mac_popover_anchor(plan),
+        popover_rect: true from selection::popover_rect(plan),
         background_layers: true from exact_core_link::plan_uses_background_layers(plan),
         mac_split_resize: false,
         pane_choice: true from plan.pane_slots().next().is_some(),
@@ -298,6 +299,7 @@ selection_flags! {
         app_http: true,
         app_upload: true,
         app_download: true,
+        app_socket: false,
         app_secrets: false,
         app_modules: false from app_modules,
         mac_view_commands: false,
@@ -315,7 +317,9 @@ selection_flags! {
         clipboard_writer: true from exact_core_plan::clipboard_writer_required(plan),
         clipboard_html: true from local::writes_clipboard_html(plan),
         header_default: true [hint] from selection::header_default(plan),
+        bar_priority: true [hint] from exact_core_plan::visibility_priority(plan),
         bar_axis: false,
+        bar_placement: false,
         back_display: false,
         title_segments: true from selection::headers::controls(plan).segments,
         destructive_button: true from exact_core_link::plan_uses_destructive_button(plan),
@@ -352,6 +356,7 @@ selection_flags! {
         localized: false from selection::reads_region(plan),
         wall_clock: true from plan.locale.is_some() || selection::reads_wall_clock(plan),
         bundle_version: true from exact_core_plan::host_facts::reads_bundle_version(plan),
+        motion_results: true [input, standard_library] from exact_core_plan::uses_motion_results(plan),
         motion_transaction: true [standard_library] from exact_core_plan::uses_motion_transaction(plan),
         reveal_results: true [input] from !plan.result_actions().is_empty(),
         text_ranges: true [input] from plan.uses_text_ranges(),
@@ -368,10 +373,12 @@ selection_flags! {
     swift(plan, config, release, local_views, app_modules) deriving_from base {
         worker_engine: false,
         typography: true => "macosHasTypography" from selection::typography(plan)
+            || has_style(plan, StyleId::WritingMode)
             || exact_core_link::plan_uses_font_typography(plan),
         middle_ellipsis: true => "macosHasMiddleEllipsis" from selection::middle_ellipsis(plan),
         line_room: true from selection::line_room(plan),
         numerals: true from selection::numerals(plan),
+        vertical_text: true from has_style(plan, StyleId::WritingMode),
         text_box: true from has_style(plan, StyleId::TextBoxTrim),
         text_labels: true from node_has(plan, NodeType::Text, PropId::AccessibilityLabel),
         custom_fonts: true [standard_library] from exact_core_link::plan_uses_custom_fonts(plan),
@@ -446,6 +453,7 @@ selection_flags! {
         automatic_activation: true from config.automatic_activation,
         image_data: true,
         source_pictures: true from plan.has_pictures(),
+        live_reads: true from plan.has_live_sources(),
         image_cache_only: true from contract::cache_only_image(plan).is_some(),
         image_edges: true from selection::image_edges(plan),
         symbol_paint: true from has_style(plan, StyleId::SymbolRendering),
@@ -487,12 +495,14 @@ selection_flags! {
             AccessibilityChecked, AccessibilityPressed, AccessibilitySelected,
         ]),
         button_spinner: true from exact_core_plan::button_spinner(plan),
+        section_disclosures: true from presentation::has_section_disclosures(plan),
         disclosures: true from selection::native_property(plan, &[AccessibilityExpanded]),
         vectors: true from selection::native(plan, "Svg"),
         template_icons: true from exact_apple_stamp::vectors::has_templates(plan),
         vector_metrics: true derived(base.vectors && exact_core_plan::native_tables::bound_vector_metrics(plan)),
+        selection_colours: true from !config.uniform && exact_core_link::appkit_selection_colours(plan),
         system_backgrounds: true from !config.uniform && !exact_core_link::appkit_system_colours(plan,false).is_empty(),
-        vector_colours: true derived(base.vectors && (!exact_vector::appkit_system_colors(plan).is_empty() || !exact_core_link::appkit_system_colours(plan,true).is_empty())),
+        vector_colours: true derived(base.vectors && (base.selection_colours || !exact_vector::appkit_system_colors(plan).is_empty() || !exact_core_link::appkit_system_colours(plan,true).is_empty())),
         vector_dashes: true derived(base.vectors && exact_vector::has_live_dashes(plan, exact_vector::Catalogue::Appkit)),
         vector_loops: true derived(base.vectors && exact_vector::has_loops(plan, exact_vector::Catalogue::Appkit)),
         transport: true from !plan.fetches.is_empty(),
@@ -600,6 +610,7 @@ selection_flags! {
             .any(|b| b.is_prop(PropId::DropAccept) && b.direct_text(plan).is_some_and(exact_core_plan::file_drop_filter)),
         local_drops: true derived(base.file_drops || selection::local_drops(plan)),
         module_launch: false,
+        rust_streams: false,
         picked_files: false,
         spring_links: true from selection::native_property(plan, &[PropId::Springload]),
         material: true [hint] => "macosHasMaterial" from exact_core_link::plan_uses_material(plan)
@@ -1162,7 +1173,8 @@ pub(crate) fn select_with_modules(
         piece: piece.to_owned(),
         gestures: s.reorder || s.swipes,
         selection_events: selection_input,
-        host_requires_std: selection_input
+        host_requires_std: s.vertical_text
+            || selection_input
             || needs.standard_library
             || !s.route_dividers.is_empty(),
         mac_store: config.store.then(|| "store.rs".into()),

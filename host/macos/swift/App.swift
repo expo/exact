@@ -195,9 +195,14 @@ final class ExactMacAppDelegate: NSObject, NSApplicationDelegate {
   func applicationWillFinishLaunching(_ notification: Notification) {
     let info = Bundle.main.infoDictionary ?? [:]
     let waits = ["CFBundleURLTypes", "CFBundleDocumentTypes", "UTExportedTypeDeclarations"]
-    if !waitsForSpotlight(self), waits.allSatisfy({ info[$0] == nil }) { startIfNeeded() }
+    if !waitsForLoginItem(self), !waitsForSpotlight(self), waits.allSatisfy({ info[$0] == nil }) {
+      startIfNeeded()
+    }
   }
-  func applicationDidFinishLaunching(_ notification: Notification) { startIfNeeded() }
+  func applicationDidFinishLaunching(_ notification: Notification) {
+    captureLoginItemLaunch(self)
+    startIfNeeded()
+  }
 
   @MainActor func startIfNeeded(at incoming: String? = nil) {
     guard !started else { return }
@@ -314,6 +319,7 @@ final class ExactMacAppDelegate: NSObject, NSApplicationDelegate {
       appHandle = nil
     }
     launchParts.stop()
+    finishMacStreams()
   }
 
   /// Intercept `SIGTERM` cleanly via `DispatchSource` so teardown finishes instead of leaving
@@ -392,6 +398,9 @@ final class ExactMacAppDelegate: NSObject, NSApplicationDelegate {
   if macAutomatic { (NSApp.delegate as? ExactMacAppDelegate)?.updateMacActivation() }
   if #available(macOS 14, *) { NSApp.activate() } else { NSApp.activate(ignoringOtherApps: true) }
 }
+
+@inline(__always) private func waitsForLoginItem(_: some NSObject) -> Bool { false }
+@inline(__always) private func captureLoginItemLaunch(_: some NSObject) {}
 
 @inline(__always) private func waitsForSpotlight(_: some NSObject) -> Bool { false }
 

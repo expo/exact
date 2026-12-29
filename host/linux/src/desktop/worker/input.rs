@@ -101,6 +101,10 @@ pub(in crate::desktop) struct Jump {
 
 impl Action {
     pub(super) fn activates(&self) -> bool {
+        #[cfg(feature = "commands")]
+        if matches!(self, Action::Check(..)) {
+            return true;
+        }
         #[cfg(feature = "context-menus")]
         if matches!(self, Action::Context(..)) {
             return true;
@@ -121,7 +125,10 @@ impl Action {
     /// Whether the person pressed something whose action can use the clipboard.
     pub(in crate::desktop) fn presses(&self) -> bool {
         #[cfg(feature = "commands")]
-        if matches!(self, Action::Link(..) | Action::Choose(..)) {
+        if matches!(
+            self,
+            Action::Link(..) | Action::Choose(..) | Action::Check(..)
+        ) {
             return true;
         }
         #[cfg(feature = "tray")]
@@ -177,6 +184,12 @@ pub(in crate::desktop) enum Action {
     #[cfg(all(feature = "canvas-trial", exact_canvas_draw))]
     CanvasSize(canvas::WindowSample),
     Back(u64),
+    Key(
+        u64,
+        Option<(u32, u32)>,
+        keydown::Stroke,
+        futures_channel::oneshot::Sender<bool>,
+    ),
     Scroll(Target, exact_engine_api::ScrollPosition),
     Window(Target, [exact_engine_api::ScrollPosition; 2]),
     Press(Target),
@@ -206,6 +219,8 @@ pub(in crate::desktop) enum Action {
     Pick(Target, Arc<Picker>, String),
     #[cfg(feature = "commands")]
     Choose(Target, u64, Box<exact_core_engine::forms::Choice>),
+    #[cfg(feature = "commands")]
+    Check(Target, Option<exact_engine_api::MouseRelease>),
     #[cfg(feature = "commands")]
     Control(Target, exact_core_engine::forms::ControlEdit),
     #[cfg(feature = "commands")]
