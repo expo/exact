@@ -591,6 +591,7 @@ fn inspect(
         classify::unlinked_list_selection(plan),
         classify::unlinked_geometry(plan),
         classify::unlinked_wakelock(plan),
+        classify::unlinked_brightness(plan),
         classify::unlinked_scene_capture(plan),
         // Only the host that a person runs links the player.
         classify::unlinked_sounds(plan).filter(|_| !live_core),

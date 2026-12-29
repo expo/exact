@@ -309,6 +309,10 @@ impl Selected {
             reject_if!(!per_app => message.into());
             self.config.uikit.scene_capture = true;
         }
+        if let Some((_, message)) = exact_apple_stamp::classify::unlinked_brightness(plan) {
+            reject_if!(!per_app => message.into());
+            self.config.uikit.brightness = true;
+        }
         if let Some((_, message)) = exact_apple_stamp::classify::unlinked_sounds(plan) {
             reject_if!(!per_app => message.into());
             self.config.sounds = true;
@@ -342,7 +346,7 @@ impl Selected {
         self.config.uikit.hatches = hatches;
         reject_if!(hatches && !per_app =>
             "UIKit element hatches require a per-app standalone UIKit archive".into());
-        let screen = self.config.wakelock || self.config.uikit.orientationlock;
+        let screen = self.config.screen_requests();
         if (!standalone || self.config.queries.is_none())
             && !self.config.uikit.remote_tab_icons
             && !self.config.playback.needs_own_app()

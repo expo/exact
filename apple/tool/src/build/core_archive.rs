@@ -298,6 +298,7 @@ fn rustflags(plan: &CoreArchivePlan, linked: bool) -> Vec<&'static str> {
             ),
             (plan.playback.now_playing(), "exact_now_playing"),
             (plan.wakelock, "exact_wakelock"),
+            (plan.uikit.brightness, "exact_window_requests"),
             (plan.sounds, "exact_sounds"),
             (plan.uses_no_std(), NO_STD),
         ]));
@@ -518,6 +519,7 @@ pub struct UIKitFeatures {
     pub(super) keyboard_accessory: bool,
     pub(super) number_field: bool,
     pub(super) orientationlock: bool,
+    pub(super) brightness: bool,
     pub(super) scene_capture: bool,
     pub(super) bar_menus: bool,
     pub(super) title_editor: bool,
@@ -800,6 +802,10 @@ pub(super) fn keyed_translation(plan: &exact_plan::Plan) -> bool {
 }
 
 impl CoreArchivePlan {
+    pub(super) fn screen_requests(&self) -> bool {
+        self.wakelock || self.uikit.orientationlock || self.uikit.brightness
+    }
+
     /// The literal session can decode only the tables of a single fixed label.
     pub fn fixed_text_root(plan: &exact_plan::Plan) -> bool {
         exact_core_plan::plain_text_root(plan)
@@ -924,9 +930,9 @@ pub fn core_archive_recipe(
     links_path: Option<&str>,
 ) -> Result<Vec<String>> {
     admit(plan.development, &plan.catalogue, &plan.piece)?;
-    let screen = plan.wakelock || plan.uikit.orientationlock;
+    let screen = plan.screen_requests() || plan.uikit.scene_capture;
     reject_if!(links_path.is_none() && !plan.mac_dynamic(links_path.is_some()) && (plan.playback.needs_own_app() || plan.uikit.hatches || screen || plan.sounds || plan.reader || plan.uikit.shortcut_rows || plan.field_decorations || plan.inline_atoms) =>
-        "Generate per-app links for media playback, hatches, shortcuts, field decorations, atom faces, an iframe, sounds, wakelock or orientationlock.".into());
+        "Generate per-app links for media playback, hatches, shortcuts, field decorations, atom faces, an iframe, sounds or screen requests.".into());
     let mut args = recipe_for_plan(directory, plan, links_path);
     if plan.debug_info {
         args.extend(strings(&[

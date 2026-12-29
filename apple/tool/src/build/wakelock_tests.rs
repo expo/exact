@@ -114,6 +114,13 @@ fn the_check_refuses_wakelock_where_the_build_links_no_reader() {
     };
     let world = r#"{"app":{"id":"dev.exact.wake","name":"Wake"},"worlds":{"world":"exact-game-vector-swarm"}}"#;
     assert!(keys(PLAIN, false, SCREEN).is_empty());
+    assert!(keys(PLAIN, false, "screenbrightness=1").is_empty());
+    for (manifest, origin) in [(world, false), (PLAIN, true)] {
+        assert_eq!(
+            keys(manifest, origin, "screenbrightness=1"),
+            ["prop.screenbrightness"]
+        );
+    }
     assert_eq!(keys(world, false, SCREEN), ["prop.wakelock"]);
     assert_eq!(keys(PLAIN, true, SCREEN), ["prop.wakelock"]);
     assert_eq!(
@@ -144,5 +151,54 @@ fn only_a_scene_capture_reader_links_the_trait() {
         assert_eq!(registry.contains("sceneCaptureState"), linked);
         assert_eq!(header.contains("exact_session_screen_captured"), linked);
         assert_eq!(select(&plan, BuildAction::Link, false).is_err(), linked);
+    }
+}
+
+#[test]
+fn brightness_selects_the_session_reader_and_window_lifecycle_together() {
+    for (prop, linked) in [
+        ("", false),
+        (SCREEN, false),
+        ("screenbrightness=0", true),
+        ("screenbrightness=1 wakelock=\"screen\"", true),
+    ] {
+        let plan = contract::compile(&source(prop)).unwrap();
+        let product = select(&plan, BuildAction::Link, true).unwrap();
+        let (mut header, mut registry, mut sources) = Default::default();
+        product
+            .link_screen_requests(
+                "exact_clock_shown_",
+                &mut header,
+                &mut registry,
+                &mut sources,
+            )
+            .unwrap();
+        assert_eq!(
+            sources.iter().any(|p| p.ends_with("Brightness.swift")),
+            linked
+        );
+        assert_eq!(
+            header.contains("exact_clock_shown_screen_brightness"),
+            linked
+        );
+        assert_eq!(
+            registry.matches("syncBrightness(view)").count(),
+            if linked { 2 } else { 0 }
+        );
+        assert_eq!(registry.contains("closeBrightness(view)"), linked);
+        assert!(
+            sources
+                .iter()
+                .filter(|p| p.ends_with("WindowVisibility.swift"))
+                .count()
+                <= 1
+        );
+        assert_eq!(
+            product
+                .config
+                .product_rustflags()
+                .contains(&"exact_window_requests"),
+            linked
+        );
     }
 }

@@ -164,6 +164,13 @@ pub fn unlinked_scene_capture(plan: &Plan) -> Option<(&'static str, &'static str
         ))
 }
 
+pub fn unlinked_brightness(plan: &Plan) -> Option<(&'static str, &'static str)> {
+    exact_core_plan::binds_column(plan, exact_schema::PropId::Screenbrightness as u16).then_some((
+        "prop.screenbrightness",
+        "Omit `screenbrightness` or build a standalone UIKit app to set and restore screen brightness.",
+    ))
+}
+
 /// A shared host has no session wake reader (LLP 1172.008.001 D2).
 pub fn unlinked_wakelock(plan: &Plan) -> Option<(&'static str, &'static str)> {
     exact_core_plan::wakelock_required(plan).then_some((

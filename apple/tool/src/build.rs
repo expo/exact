@@ -796,10 +796,9 @@ fn build_at(
             && !canvas
             && !companion
             && !own.packages.selected()
-            && !own.config.wakelock
+            && !own.config.screen_requests()
             && !own.config.uikit.scene_capture
             && own.config.event_streams.is_empty()
-            && !own.config.uikit.orientationlock
             && !commands.requires_direct_session()
             && (!hooks.material || own.config.uikit.button_metrics)
             && !selection::native_hints(&plan)

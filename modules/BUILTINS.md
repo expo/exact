@@ -31,7 +31,7 @@ nothing.
 | `haptic` | Yes | Yes | Yes | Yes | Accepted | No |
 | `wakelock` attribute | No | Yes | Yes | Yes | No | No |
 | [`screencapture`](#keep-a-screen-out-of-screenshots) attribute | No | No | Yes | No | No | No |
-| [`screenbrightness`](#set-the-brightness-of-the-screen) attribute | No | No | Yes | No | No | No |
+| [`screenbrightness`](#set-the-brightness-of-the-screen) attribute | No | Yes | Yes | No | No | No |
 | `orientationlock` attribute | [In full screen](#lock-the-orientation-of-a-web-page) | Yes | Yes | No | No | No |
 | `video` element | Yes | Yes | Yes | Yes | No | No |
 | `audio` element | Yes | Standalone only | Yes | Standalone only | No | No |
@@ -1054,10 +1054,10 @@ component App:
 
 ## Set the brightness of the screen
 
-On Android, set `screenbrightness` on an element to show the window at that
-brightness while the element is displayed on a visible route. Use it for a
-barcode or a ticket that a scanner reads. `0` is the dimmest and `1` the
-brightest.
+On Android and in a standalone iOS app, set `screenbrightness` on an
+element to request a brightness while it is displayed on a visible route.
+Use it for a barcode or a ticket that a scanner reads. `0` is the dimmest
+and `1` the brightest.
 
 ```contract
 type Page = { platform: string }
@@ -1069,6 +1069,8 @@ component App:
       text "TICKET 4821"
       if page.platform == "android":
         column screenbrightness=1
+      if page.platform == "ios":
+        column screenbrightness=1
 ```
 
 If several displayed elements ask, the brightest wins. Android sets the
@@ -1078,8 +1080,13 @@ and leaves the person's own setting alone. The screen returns to that
 setting when the last such element leaves or is hidden, or when another app
 is in front. No permission is needed.
 
-The web, iOS, macOS, Linux and Windows refuse the attribute, so an app for
-them too keeps it under `if page.platform == "android":`, as here.
+On iOS the setting changes the device’s main display. Exact restores the
+previous brightness when the last request ends, when the app enters the
+background or when it quits normally. If the person moved the brightness
+slider, their choice stays. Returning to the ticket asks again.
+
+The web, macOS, Linux and Windows refuse the attribute. Keep it inside
+the platform checks above when building for them too.
 
 ## Lock the screen orientation
 

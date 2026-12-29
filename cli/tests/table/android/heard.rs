@@ -155,7 +155,7 @@ component App:
 }
 
 #[test]
-fn only_android_answers_what_an_element_asks_of_the_window() {
+fn each_host_answers_what_an_element_asks_of_the_window() {
     let app = |inside: &str| {
         format!(
             r#"type Page = {{ platform: string }}
@@ -189,7 +189,7 @@ component App:
                     .iter()
                     .any(|d| d.message.contains("exactPage().screenCaptured")));
             }
-            let refused = host != "android";
+            let refused = !(host == "android" || (host == "ios" && name == "`screenbrightness`"));
             assert_eq!(report.exit_code, i32::from(refused), "{host} {report:?}");
             let named = report.findings.iter().any(|d| {
                 d.message.contains(name)
