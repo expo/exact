@@ -585,6 +585,26 @@ impl App for Careless {
                     .await;
                     number(5)
                 }
+                "read range" => {
+                    let (base, sub, sub_bytes) = tables[0].read(|whole| {
+                        let base = whole.as_ptr() as usize;
+                        tables[0].read_range(10..26, |slice| {
+                            (base, slice.as_ptr() as usize, slice.to_vec())
+                        })
+                    });
+                    assert_eq!(sub, base + 10, "Table::read_range must slice in place");
+                    let kept = tables[0].keep().await?;
+                    let kept_base = kept.as_ptr() as usize;
+                    let (kept_sub, kept_bytes) =
+                        kept.read_range(10..26, |slice| (slice.as_ptr() as usize, slice.to_vec()));
+                    assert_eq!(
+                        kept_sub,
+                        kept_base + 10,
+                        "Kept::read_range must slice in place"
+                    );
+                    assert_eq!(sub_bytes, kept_bytes);
+                    number(sub_bytes.iter().map(|b| usize::from(*b)).sum())
+                }
                 _ => {
                     self.table.set(Some(tables[0]));
                     number(0)
@@ -607,6 +627,16 @@ fn careless() -> Session {
     let exports = Value::list(vec![]).to_bytes().leak();
     let library = Box::leak(Box::new(exact_app::library::<Careless>(exports, &[])));
     Session::new(unsafe { Library::new(library) }.unwrap())
+}
+
+#[test]
+fn read_range_slices_in_place_on_native() {
+    let session = careless();
+    let data: Vec<u8> = (0u8..64).collect();
+    let expected: usize = data[10..26].iter().map(|b| usize::from(*b)).sum();
+    let (_, sum) = session.ask_with("read range", vec![], vec![Table::new(&data)]);
+    assert_eq!(value(&sum), Ok(Value::Number(expected as f64)));
+    session.carrier.close();
 }
 
 #[test]
