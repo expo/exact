@@ -67,6 +67,48 @@ fn numbered_settings(selected: &super::SelectedPlan) -> String {
     out
 }
 
+/// A release links only its own product kinds. A fixed evaluator also requires
+/// each step body, including its operands. Repeated uses need one entry.
+fn evaluator_features(
+    selected: &super::SelectedPlan,
+    plan: &exact_plan::Plan,
+) -> Result<Vec<String>, String> {
+    use sha2::{Digest, Sha256};
+
+    let (links, host) = contract::target_links("macos", plan);
+    let used = links.admit_on(host, plan, |_, _| {})?.used;
+    let mut names: Vec<_> = exact_core_plan::kinds(plan, &used)
+        .into_iter()
+        .map(|kind| format!("kind.{kind}"))
+        .collect();
+    if selected.archive_plan.any_expression {
+        names.extend(exact_core_link::Reach::instructions(plan));
+    } else if exact_core_plan::needs_session(plan, &used, links.opcodes) {
+        let mut bodies = std::collections::BTreeSet::new();
+        plan.each_step_body(&mut |row| {
+            if row.len != 0 {
+                bodies.insert(plan.code_at(row));
+            }
+        });
+        // Keep the body list below half the 32 KiB bootstrap budget. A large
+        // evaluator must keep its whole set, including bodies it stops using.
+        if bodies.len() > 128 {
+            let mut set = Sha256::new();
+            for body in bodies {
+                set.update(Sha256::digest(body));
+            }
+            names.push(format!("expressions#{:x}", set.finalize()));
+        } else {
+            names.extend(
+                bodies
+                    .into_iter()
+                    .map(|body| format!("expression#{:x}", Sha256::digest(body))),
+            );
+        }
+    }
+    Ok(names)
+}
+
 /// Adds the final selection to the bundled `delivery.json`.
 pub(crate) fn record_host(
     bootstrap: Option<Vec<u8>>,
@@ -75,12 +117,15 @@ pub(crate) fn record_host(
     (plan, bytes): (&exact_plan::Plan, &[u8]),
     vectors: &[u8],
 ) -> Result<Option<Vec<u8>>, String> {
-    let linked = host_features(selected, plan);
+    let Some(json) = bootstrap else {
+        return Ok(None);
+    };
+    let mut linked = host_features(selected, plan);
+    linked.extend(evaluator_features(selected, plan)?);
     let names = linked.iter().map(String::as_str);
-    let record =
-        |json: Vec<u8>| delivery::record_mac_host(&json, names, bundle, (plan, bytes), vectors);
-    let recorded = bootstrap.map(record).transpose();
-    recorded.map_err(|e| format!("record Mac host features: {e:?}"))
+    delivery::record_mac_host(&json, names, bundle, (plan, bytes), vectors)
+        .map(Some)
+        .map_err(|e| format!("record Mac host features: {e:?}"))
 }
 
 /// Reads the drawings of the plan that runs: the release's, or the bundled ones of the embedded
@@ -212,8 +257,14 @@ type Names = std::collections::BTreeSet<String>;
 /// What a build of `source` lists in its `delivery.json`.
 #[cfg(test)]
 fn recorded(source: &str, worlds: bool) -> Names {
+    recorded_with_evaluator(source, worlds, false)
+}
+
+#[cfg(test)]
+fn recorded_with_evaluator(source: &str, worlds: bool, any: bool) -> Names {
     let plan = contract::compile(source).unwrap();
-    let config = crate::MacosAppConfig::defaults_for("mail");
+    let mut config = crate::MacosAppConfig::defaults_for("mail");
+    config.any_expression = any;
     let mut selected = crate::select::select_for_plan(&plan, &config, true);
     selected.worlds = worlds;
     let mut fixture = signed::Fixture::new();
@@ -263,20 +314,23 @@ component Home:
   view:
     text "Home"
 "#;
+    // Adding a route can renumber string operands. Let the evaluator
+    // take those changes so this test isolates the numbered settings.
+    let build = |s: &str| recorded_with_evaluator(s, false, true);
     let reason = "route settings, which only a new binary can change";
     for (source, setting) in [
         (sheets, "width=640"),
         (sheets, "fit-content"),
         (split, "maxPane=300"),
     ] {
-        let installed = recorded(source, false);
+        let installed = build(source);
         let changed = setting.replace("640", "650").replace("300", "310");
         let changed = changed.replace("fit-content", "50%");
         let edited = source.replacen(setting, &changed, 1);
         let above = source.replacen("  home", "  first \"/first\"\n  home", 1);
         let plain = "component App:\n  view:\n    text \"Hello\"\n";
         for after in [&edited, &above, plain] {
-            let refused = stage(&installed, recorded(after, false));
+            let refused = stage(&installed, build(after));
             assert!(refused.contains(reason), "{refused}: {after}");
         }
         let below = source.replacen("component App:", "  last \"/last\"\ncomponent App:", 1);
@@ -284,7 +338,7 @@ component Home:
         let text = text.replacen("text \"Open\"", "text \"New\"", 1);
         for after in [below, text] {
             assert_ne!(source, after);
-            assert_eq!(stage(&installed, recorded(&after, false)), "staged");
+            assert_eq!(stage(&installed, build(&after)), "staged");
         }
     }
 }
@@ -333,4 +387,46 @@ fn a_mac_update_needs_swipe_reporting_beside_popover_reporting() {
     let reason = stage(&before, next.clone());
     assert!(reason.contains("swipe_toggles"), "{reason}");
     assert_eq!(stage(&next, next.clone()), "staged");
+}
+
+#[test]
+fn a_mac_update_needs_the_linked_expression_and_product_kinds() {
+    let source = r#"component App:
+  state count = 0
+  action add:
+    count = count + 1
+  view:
+    button "Add" press=add
+"#;
+    for any in [false, true] {
+        let build = |s: &str| recorded_with_evaluator(s, false, any);
+        let installed = build(source);
+        let edit = |from, to| stage(&installed, build(&source.replace(from, to)));
+        assert_eq!(edit("Add", "Plus"), "staged");
+        let changed = edit("+ 1", "+ 2");
+        if any {
+            assert_eq!(changed, "staged");
+        } else {
+            assert!(changed.contains("expression"), "{changed}");
+        }
+        let changed = edit("press=add", "press=add title=\"Add\"");
+        assert!(changed.contains("prop.title"), "{changed}");
+    }
+}
+
+#[test]
+fn a_large_fixed_evaluator_records_one_digest_for_the_set() {
+    use std::fmt::Write;
+    let mut source = "component App:\n  state n = 1\n  view:\n    column:\n".to_owned();
+    for i in 1..=350 {
+        writeln!(source, "      text (n + {i})").unwrap();
+    }
+    let installed = recorded(&source, false);
+    let prefix = "host.macos.v1.expressions#";
+    assert_eq!(
+        installed.iter().filter(|s| s.starts_with(prefix)).count(),
+        1
+    );
+    let changed = source.replace("n + 350", "n + 351");
+    assert!(stage(&installed, recorded(&changed, false)).contains(prefix));
 }

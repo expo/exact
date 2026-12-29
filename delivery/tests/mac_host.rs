@@ -321,3 +321,36 @@ fn an_apple_update_brings_the_drawings_of_its_plan() {
         }
     }
 }
+
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+#[test]
+fn publishing_names_the_missing_expression_without_listing_body_digests() {
+    use exact_delivery::prepare::{mac_manifest, MAC_TARGET};
+    let mut fixture = Fixture::new();
+    fixture.root.expires_at = u64::from(u32::MAX);
+    let root = String::from_utf8(fixture.bootstrap().root_bytes).unwrap();
+    let installed: DeliveryBootstrap = serde_json::from_value(serde_json::json!({
+        "domain": fixture.root.domain, "channel": fixture.root.channel,
+        "origin": "https://example.com", "root_version": 1, "root_text": root,
+        "target": MAC_TARGET, "runtime_abi": 1, "plan_format": 7, "schema_version": 1,
+        "linked_capabilities": [MAC_HOST, "host.macos.v1.kind.node.Text"]
+    }))
+    .unwrap();
+    let mut candidate = installed.clone();
+    let digest = encode_hex(blob(PLAN).sha256);
+    candidate
+        .linked_capabilities
+        .insert(format!("{MAC_HOST}.expression#{digest}"));
+    let dir = fixture.dir.path();
+    std::fs::write(
+        dir.join("delivery.json"),
+        serde_json::to_vec(&candidate).unwrap(),
+    )
+    .unwrap();
+    std::fs::write(dir.join("delivery-assets.json"), "{}").unwrap();
+    let why = mac_manifest(&installed, dir).unwrap_err().to_string();
+    assert!(
+        why.contains("expression") && !why.contains(&digest),
+        "{why}"
+    );
+}
