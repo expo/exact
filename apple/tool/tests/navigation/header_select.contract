@@ -7,8 +7,12 @@ component App:
   state mode = "system"
   state last = "ready"
   state locked = false
+  state tools = true
+  action toggle:
+    tools = !tools
   action pick(value: string):
-    mode = value
+    if value != "stay":
+      mode = value
     last = value
   action edit(value: string):
     last = value
@@ -35,15 +39,18 @@ component App:
                         option "System" value="system"
                         option "Light" value="light" disabled=true
                         option "Dark" value="dark"
+                        option "Keep" value="stay"
                       button "Reset" press=reset
                   scroll flex=1 min-height=0:
                     text `Last: ${last}`
-                  row role="toolbar" toolbarPlacement="bottom":
-                    button "Reshape" press=edit("reshape")
-                    view flex=1
-                    button "Animate" press=edit("animate")
-                    view flex=1
-                    button "Widget" press=edit("widget")
+                    button "Toggle toolbar" press=toggle min-height=60
+                  if tools:
+                    row role="toolbar" toolbarPlacement="bottom":
+                      button "Reshape" press=edit("reshape")
+                      view flex=1
+                      button "Animate" press=edit("animate")
+                      view flex=1
+                      button "Widget" press=edit("widget")
               else:
                 column navigationKey=`${e.id}` position="absolute" inset=0:
                   header:

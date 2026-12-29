@@ -772,11 +772,36 @@ fn a_header_places_a_select_but_keeps_groups_in_the_page() {
         "option ",
         "optgroup label=\"Modes\":\n                  option ",
     );
-    let warnings = check(&grouped);
-    assert_eq!(warnings.len(), 1);
-    assert!(warnings[0].message.contains("optgroup") && warnings[0].message.contains("page"));
     let required =
         |s: &str| contract::compile(&s.replace("header:", r#"header requires="navigation-bar":"#));
     required(&src).unwrap();
-    assert!(required(&grouped).unwrap_err().message.contains("optgroup"));
+    let group = r#"row role="group":"#;
+    let matched = src.replace(
+        r#"row role="group":
+              select value="system" aria-label="Appearance":
+                option "System" value="system""#,
+        r#"match some(e.name):
+              none:
+                text "Other"
+              some(name):
+                select value="system" aria-label=name:
+                  optgroup label="Modes":
+                    option "System" value="system""#,
+    );
+    for app in [
+        grouped.replace(group, r#"if e.name == "home":"#),
+        grouped.replace(group, "for i in range(2) key=i:"),
+        matched,
+        grouped,
+    ] {
+        let warnings = check(&app);
+        assert_eq!(warnings.len(), 1, "{app}");
+        assert_eq!(warnings[0].id, "lower-header-no-bar");
+        assert!(warnings[0].message.contains("optgroup") && warnings[0].message.contains("page"));
+        assert!(required(&app).unwrap_err().message.contains("optgroup"));
+    }
+    let invalid = src.replace("select value", "select multiple=false value");
+    let (result, warnings) = contract::compile_warned(&invalid);
+    assert_eq!(result.unwrap_err().id, "lower-attr-value");
+    assert!(!warnings.iter().any(|w| w.id == "lower-header-no-bar"));
 }

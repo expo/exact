@@ -1356,8 +1356,12 @@ fn header_select_in_the_window_toolbar() {
 component App:
   state mode = "system"
   state locked = false
+  state empty = false
+  action clear:
+    empty = !empty
   action pick(value: string):
-    mode = value
+    if value != "stay":
+      mode = value
   action reset:
     if mode == "system":
       locked = true
@@ -1367,13 +1371,16 @@ component App:
       for e in stack(nav) key=e.id:
         column navigationKey=`${e.id}` position="absolute" inset=0:
           header:
-            select value=mode change=pick disabled=locked aria-label="Appearance":
-              option "System" value="system"
-              option "Light" value="light" disabled=true
-              option "Dark" value="dark"
+            select value=mode change=pick disabled=locked aria-label=(mode == "dark" ? "Theme" : "Appearance"):
+              if !empty:
+                option "System" value="system"
+                option "Light" value="light" disabled=true
+                option "Dark" value="dark"
+                option "Keep" value="stay"
             h2 "Style"
           text mode testId="mode"
           button "Reset" press=reset testId="reset"
+          button "Clear" press=clear testId="clear"
           list virtualized=true listStyle="none" width=240 height=200 estimated-item-height=40:
             for i in range(20) key=i:
               row height=40:

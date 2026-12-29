@@ -95,6 +95,7 @@ component Tab(add: action()):
     let titles = page("for i in range(2) key=i:\n  button press=go:\n    h1 \"A\"");
     let hidden = |page: &str| page.replace("  header:", "  header display=\"none\":");
     for header in [
+        "h1 \"A\"\nselect value=q change=find aria-label=\"Scope\":\n  optgroup label=\"Modes\":\n    option \"All\" value=\"\"",
         "h1 \"A\"\ntext \"b\"",
         "h1 \"A\"\ntext \"b\" role=\"status\"",
         "button press=go:\n  h1 \"A\"",

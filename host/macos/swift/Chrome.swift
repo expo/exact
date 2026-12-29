@@ -1,8 +1,10 @@
 import AppKit
 import Foundation
 
-@inline(__always) @MainActor private func toolbarSelect<T>(_: T, _: UInt32) -> NSPopUpButton? {
-  nil
+@inline(__always) @MainActor private func toolbarSelect<T>(_: T, _: NSToolbarItem, _: UInt32)
+  -> Bool
+{
+  false
 }
 
 /// Native macOS window chrome, toolbar projection, workspace installation, drag regions,
@@ -185,13 +187,7 @@ final class MacToolbarHost: NSObject, NSToolbarDelegate, NSToolbarItemValidation
       item.view = macToolbarScopes(host, spec.nodeId, spec.enabled)
       return item
     }
-    if let popup = toolbarSelect(self, spec.nodeId) {
-      item.view = popup
-      item.label = popup.accessibilityLabel() ?? spec.title
-      item.toolTip = spec.toolTip ?? item.label
-      popup.isEnabled = spec.enabled
-      return item
-    }
+    if toolbarSelect(self, item, spec.nodeId) { return item }
     configureAction(item, spec)
     return item
   }

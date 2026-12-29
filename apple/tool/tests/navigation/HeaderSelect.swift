@@ -18,6 +18,13 @@ final class Observe: XCTestCase {
     add(screen)
     let tabs = app.tabBars.firstMatch
     XCTAssertTrue(tabs.buttons["Controls"].isHittable)
+    let toggle = app.buttons["Toggle toolbar"]
+    toggle.tap()
+    XCTAssertFalse(app.buttons["Animate"].exists)
+    toggle.tap()
+    let edge = app.coordinate(withNormalizedOffset: CGVector(dx: 0.005, dy: 0.5))
+    let short = app.coordinate(withNormalizedOffset: CGVector(dx: 0.13, dy: 0.5))
+    edge.press(forDuration: 0.05, thenDragTo: short, withVelocity: .slow, thenHoldForDuration: 0.3)
     for (title, value) in [("Reshape", "reshape"), ("Animate", "animate"), ("Widget", "widget")] {
       let item = app.buttons[title]
       XCTAssertLessThanOrEqual(item.frame.maxY, tabs.frame.minY, title)
@@ -33,6 +40,11 @@ final class Observe: XCTestCase {
     XCTAssertFalse(app.buttons["Light"].isEnabled)
     app.buttons["Dark"].tap()
     expect("dark")
+    XCTAssertEqual(choice.value as? String, "Dark")
+    XCTAssertLessThan(choice.frame.width, systemWidth)
+    choice.tap()
+    app.buttons["Keep"].tap()
+    expect("stay")
     XCTAssertEqual(choice.value as? String, "Dark")
     XCTAssertLessThan(choice.frame.width, systemWidth)
     bar.buttons["Reset"].tap()

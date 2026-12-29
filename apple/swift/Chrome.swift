@@ -7,6 +7,7 @@ let chromeSegmentFlag: UInt32 = 1 << 17
 /// A tap opens the item's menu, so the item has no action of its own.
 let barMenuTap: UInt32 = 1 << 30
 
+@MainActor private func layoutTabBarHostHook(_: UIView) {}
 @MainActor private func makeBarSelect(_: some UIView, _: UInt32, _: Snapshot) -> ProjectedBarButton?
 { nil }
 @MainActor private func refreshBarSelects(
@@ -603,7 +604,9 @@ extension SessionView {
   private func showToolbar(_ nav: UINavigationController, _ page: UIViewController, animated: Bool)
   {
     let hidden = page.toolbarItems?.isEmpty != false
-    if nav.isToolbarHidden != hidden { nav.setToolbarHidden(hidden, animated: animated) }
+    guard nav.isToolbarHidden != hidden else { return }
+    nav.setToolbarHidden(hidden, animated: animated)
+    layoutTabBarHostHook(self)
   }
 
   func preparePopChrome(

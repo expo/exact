@@ -435,6 +435,12 @@ fn bar_identifiers() -> (Probe, Probe) {
         &[
             Mutation {
                 file: "Chrome.swift",
+                anchor: "layoutTabBarHostHook(self)",
+                replacement: "if !$active { layoutTabBarHostHook(self) }",
+                failure: "Back left the toolbar under the tabs",
+            },
+            Mutation {
+                file: "Chrome.swift",
                 anchor: "if buttons[item.id] == item { continue }",
                 replacement: "if buttons[item.id] == item && (!$active || itemsByNode[item.id]?.accessibilityIdentifier == nil) { continue }",
                 failure: "the first edit after identifier delivery interrupted the pending Done press",

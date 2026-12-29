@@ -345,21 +345,31 @@ pub(super) const OR_NO_BAR: &str = "; or, for a site's header, say `appearance=\
 
 /// A select that the bar cannot present keeps the whole header in the page.
 pub(super) fn page_select(nodes: &[Node], styles: &[StyleDecl]) -> Option<Span> {
-    fn grouped(node: &Node) -> bool {
-        matches!(node, Node::Element { tag, .. } if tag == "optgroup")
-            || node.child_lists().any(|list| list.iter().any(grouped))
-    }
-    nodes.iter().find_map(|node| match part(node, styles) {
-        Part::Box => page_select(kids(node), styles),
-        Part::Item
-            if matches!(node, Node::Element { tag, attrs, .. }
-            if tag == "select" && literal(attrs, "toolbarPlacement") != Some("search")
-                && (has(attrs, "multiple") || grouped(node))) =>
-        {
-            Some(node.span())
-        }
-        _ => None,
-    })
+    nodes
+        .iter()
+        .find_map(|node| match (part(node, styles), node) {
+            (Part::Box, _)
+            | (Part::Doubt, Node::When { .. } | Node::Match { .. } | Node::Each { .. }) => node
+                .child_lists()
+                .find_map(|list| page_select(list, styles)),
+            (
+                Part::Item,
+                Node::Element {
+                    tag,
+                    attrs,
+                    children,
+                    ..
+                },
+            ) if tag == "select" && literal(attrs, "toolbarPlacement") != Some("search") => {
+                let multiple = attrs
+                    .iter()
+                    .any(|a| a.name == "multiple" && matches!(a.value, Expr::Bool(true, _)));
+                let grouped = Node::walk(children)
+                    .any(|n| matches!(n, Node::Element { tag, .. } if tag == "optgroup"));
+                (multiple || grouped).then(|| node.span())
+            }
+            _ => None,
+        })
 }
 
 /// `lower-header-unplaced`: a node in a route's first `header` that the
@@ -399,7 +409,7 @@ pub(super) fn route_header<'a>(
     if let Some(span) = page_select(kids(header), styles) {
         out.push(LowerError {
             id: "lower-header-no-bar",
-            message: "A `select` with `optgroup` or `multiple` keeps this header in the page on iOS and macOS. Move the select below the `header` or use a single choice with ungrouped options to get a native bar.".into(),
+            message: "When a `select` with `optgroup` or `multiple` appears, iOS and macOS keep this header in the page. Move the select below the `header` or use a single choice with ungrouped options to get a native bar.".into(),
             span,
         });
         return;
