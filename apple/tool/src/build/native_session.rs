@@ -543,6 +543,10 @@ impl Host {
         }
         let disclosures = selection::disclosures(plan);
         files.disclosure(disclosures, hooks.field || key_surface);
+        files.swift(
+            disclosures && exact_core_plan::presentation::has_section_disclosures(plan),
+            "panes/SectionDisclosure",
+        );
         let keys = selection::window_keys(plan) || separator;
         let receiver = hooks.gesture_commits || hooks.layout_pan.is_some();
         let receivers = [flags.field_policy, submit, keys, hooks.hover, receiver];

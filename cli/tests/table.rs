@@ -467,10 +467,8 @@ test "mismatch"
 test "on device" on ios
   expect text "greeting" == "Hello"
 "#;
-    let (out, _) = run(
-        "exact test --json",
-        &[("app.contract", app), ("app.test.contract", suite)],
-    );
+    let files: Files = &[("app.contract", app), ("app.test.contract", suite)];
+    let (out, _) = run("exact test --json", files);
     assert_eq!(out.exit_code, 1, "{:?}", out.findings);
     let tests = out.result["tests"].as_array().unwrap();
     assert_eq!(tests.len(), 3);
@@ -481,6 +479,16 @@ test "on device" on ios
     assert_eq!(tests[2]["inputs"], serde_json::json!([]));
     assert!(tests[2]["checkpoint"].is_null());
 
+    let (targeted, _) = run("exact test --target ios --json", files);
+    let row = &targeted.result["tests"][2];
+    assert_eq!(row["platform"], "ios");
+    assert_eq!(row["unknown"], tests[2]["unknown"]);
+    assert_eq!(row["inputs"], tests[2]["inputs"]);
+    assert!(row["checkpoint"].is_null());
+
+    let (help, _) = run("exact explain verify.incomplete", &[]);
+    let rule = help.result["entries"][0]["rule"].as_str().unwrap();
+    assert!(rule.contains("on ios") && rule.contains("exact test ios"));
     let (ops, _) = run("exact ops test --json", &[]);
     let op = &ops.result["operations"][0];
     let errors = validate(&op["output_schema"], &serde_json::to_value(&out).unwrap());
