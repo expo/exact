@@ -460,7 +460,8 @@ fn a_due_timer_can_retire_a_mac_field_or_button() {
     let body = scene.node(id("body"))!
     let target = ExactSceneTarget(
       revision: scene.header.revision, node: body.node, generation: body.generation)
-    let delivered = postAppNativeEvent(session, target, SceneNativeEvent.paste.rawValue, "body", scene)
+    let delivered = postAppNativeEvent(
+      session, target, SceneNativeEvent.paste.rawValue, PastedFile.payload([], "body"), scene)
     host.take()
     check(4, delivered)
     precondition(exact_session_live_clock(session, { macHostNowMs() + 600_000 }))
