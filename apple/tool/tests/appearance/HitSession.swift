@@ -878,6 +878,11 @@ final class SessionView: UIView {
         && opacity?.toValue as? Float == 0.4
     }
     check(pose(rBtn.layer), "hover did not replace resting scale")
+    s.hoverRow?.roles = 1
+    s.hoverRow?.bg_light = 0
+    updateHover(rBtn, s.node(11)!)
+    check(rBtn.layer.animation(forKey: key) == nil && pose(rBtn.layer), "role cleared the fill")
+    s.hoverRow = look
     rBtn.overrideUserInterfaceStyle = .dark
     style(11)
     let dark = rBtn.layer.animation(forKey: key) as? CABasicAnimation
@@ -904,6 +909,13 @@ final class SessionView: UIView {
         && paint.animation(forKey: "exact.hover.transform") == nil, "nested hover fill")
     style(11)
     check(paint.animation(forKey: key) == nil, "retired hover fill")
+    let shape = CAShapeLayer()
+    layers[11] = shape
+    updateHover(rBtn, s.node(11)!)
+    let shapeKey = "exact.hover.fillColor"
+    check(shape.animation(forKey: shapeKey) != nil, "missing hover on shape")
+    style(11)
+    check(shape.animation(forKey: shapeKey) == nil, "retired hover on shape")
     hoverPress(self, rBtn, 13)
     check(
       rBtn.layer.animation(forKey: "exact.hover.transform") == nil
@@ -925,6 +937,19 @@ final class SessionView: UIView {
     s.nodesMap[11]?.flags &= ~SceneFlag.nativeHover
     if fault != "keep-hover" { resetRecycledHover(rBtn) }
     check(rBtn.layer.animation(forKey: key) == nil, "recycled hover colour")
+    if #available(iOS 26, *), let box = views[16] {
+      look.node = 16
+      s.hoverRow = look
+      applyBoxEdges(box, 8)
+      let face = boxEdgeFace(box)
+      drawHover(self, box, true)
+      check(
+        face !== box && face.layer.animation(forKey: key) != nil
+          && box.layer.animation(forKey: key) == nil, "extended background")
+      drawHover(self, box, false)
+      check(face.layer.animation(forKey: key) == nil, "extended background on leave")
+      applyBoxEdges(box, 0)
+    }
     look.node = 15
     s.hoverRow = look
     s.nodesMap[15]?.flags &= ~SceneFlag.nativeHover

@@ -1,4 +1,18 @@
 //! Optional tables have different numbers in different products.
+use super::SwiftFiles;
+use exact_plan::{EventKind::Hover, Plan};
+use std::path::PathBuf;
+
+/// Link the recognizer and report whether it needs an engine receiver.
+pub(super) fn link_input(plan: &Plan, reloadable: bool, sources: &mut Vec<PathBuf>) -> bool {
+    sources.swift(true, "hover/Hover");
+    sources.swift(
+        reloadable || plan.takes_event_record(Hover, 1),
+        "hover/HoverBox",
+    );
+    reloadable || crate::selection::listens(plan, Hover)
+}
+
 pub(super) const ROW: &str = r#"
 typedef struct {
     uint32_t node, flags, up, ink_up;
@@ -22,5 +36,6 @@ func hoverLook(_ scene: Snapshot, _ id: UInt32) -> ExactSceneHoverFeedback? {{
 }}
 "#
     );
-    *swift += include_str!("../../../hover/HoverPaint.swift");
+    *swift +=
+        include_str!("../../../hover/HoverPaint.swift").trim_start_matches("import QuartzCore\n");
 }

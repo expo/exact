@@ -742,3 +742,55 @@ fn sparse_readers_link_independently() {
         );
     }
 }
+
+#[test]
+fn embedded_hover_with_a_shadow_links_the_presenter_once() {
+    use crate::build::{hover_look::link_input, native_session::Host};
+
+    let plan = contract::compile(
+        r##"component App:
+  view:
+    view width=40 height=40 box-shadow="0 2px 6px #000000":
+      :hover:
+        background-color="#9ac6ff"
+        opacity=0.5
+"##,
+    )
+    .unwrap();
+    let host = Host::default()
+        .appearance()
+        .native_hints()
+        .box_shadow()
+        .hover()
+        .visual_effects()
+        .emit(&plan)
+        .unwrap();
+    let presenters = host
+        .required_sources
+        .iter()
+        .filter(|file| file.ends_with("hover/HoverLook.swift"));
+    assert_eq!(presenters.count(), 1);
+    assert!(host.swift.starts_with("import UIKit\n"));
+    assert_eq!(host.swift.matches("func outerShadowLayers").count(), 1);
+    assert_eq!(host.swift.matches("import UIKit").count(), 1);
+    assert!(!host.swift.contains("import QuartzCore"));
+    assert!(!host.header.contains("install_hover_receiver"));
+
+    let mut sources = Vec::new();
+    assert!(!link_input(&plan, false, &mut sources));
+    assert!(sources
+        .iter()
+        .any(|file| file.ends_with("hover/Hover.swift")));
+
+    let handler = contract::compile(
+        r#"component App:
+  state on = false
+  action over(entered: bool):
+    on = entered
+  view:
+    view hover=over
+"#,
+    )
+    .unwrap();
+    assert!(link_input(&handler, false, &mut Vec::new()));
+}

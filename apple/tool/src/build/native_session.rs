@@ -559,7 +559,7 @@ impl Host {
         }
         if exact_core_plan::hover_looks(plan) {
             super::hover_look::emit(false, header, swift);
-            swift.push_str(include_str!("../../../hover/HoverLook.swift"));
+            files.swift(true, "hover/HoverLook");
         }
         if scroll_clip {
             super::scroll_clip::emit(false, header, swift);
@@ -584,7 +584,13 @@ impl Host {
         );
         let keys = selection::window_keys(plan) || separator;
         let receiver = hooks.gesture_commits || hooks.layout_pan.is_some();
-        let receivers = [flags.field_policy, submit, keys, hooks.hover, receiver];
+        let receivers = [
+            flags.field_policy,
+            submit,
+            keys,
+            selection::listens(plan, Hover),
+            receiver,
+        ];
         let elapsed = !hooks.clock && exact_engine_origin::reads_elapsed_clock(plan);
         captured_inputs::emit_session_installers(
             header,
@@ -652,6 +658,8 @@ impl Host {
         hooks.select_menus(swift, files, false, false, false);
         haptics::Patterns::default().link(None, hooks.gestures, header, swift, files);
 
+        // The file starts with UIKit. Presenters also import it when built alone.
+        *swift = swift.replace("\nimport UIKit\n", "\n");
         Ok(bindings)
     }
 }

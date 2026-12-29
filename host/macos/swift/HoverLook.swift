@@ -1,8 +1,3 @@
-func hasHoverLook(_ scene: Snapshot, _ id: UInt32) -> Bool {
-  guard let row = hoverLook(scene, id) else { return false }
-  return row.up == 0 && row.flags & 7 != 0
-}
-
 @MainActor func drawHover(_ host: SessionView, _ id: UInt32, _ inside: Bool) {
   let control = host.views[id] as? SceneControlView
   let press = host.snapshot.flatMap { snapshot in
@@ -28,8 +23,8 @@ func hasHoverLook(_ scene: Snapshot, _ id: UInt32) -> Bool {
     return row
   }
   let colour = row.map { packedCGColor(macViewIsDark(view) ? $0.bg_dark : $0.bg_light) }
-  let fill = (view as? SceneBoxView)?.fillLayer ?? layer
-  if fill !== layer { layer.removeAnimation(forKey: "exact.hover.backgroundColor") }
+  let box = view as? SceneBoxView
+  let fill = box?.fillLayer ?? box?.paintSurface.layer ?? layer
   paintHover(
     layer, fill: fill, row: row, colour: colour,
     rest: host.snapshot?.row(id, .transform),
@@ -46,6 +41,22 @@ func hasHoverLook(_ scene: Snapshot, _ id: UInt32) -> Bool {
 
 func hasHoverLook(_ scene: Snapshot, _ node: ExactSceneNode) -> Bool {
   hasHoverLook(scene, node.node)
+}
+
+@MainActor func resetHoverPaint(_ box: SceneBoxView) {
+  if let fill = box.fillLayer ?? box.paintSurface.layer, fill !== box.layer {
+    clearHoverPaint(fill)
+  }
+  guard let layer = box.layer else { return }
+  if layer.animation(forKey: "exact.hover.transform") != nil
+    || layer.animation(forKey: "exact.hover.opacity") != nil,
+    let host = box.enclosingSessionView()
+  {
+    for shadow in appOuterShadowCarriers(host, box.nodeId) {
+      if let carrier = shadow.layer { clearHoverPaint(carrier) }
+    }
+  }
+  clearHoverPaint(layer)
 }
 
 // AppKit can install a rounded fill after the revision has refreshed the hover look.

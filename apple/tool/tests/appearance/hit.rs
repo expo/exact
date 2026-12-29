@@ -365,6 +365,8 @@ typealias PlatformLabel = UILabel
         "-import-objc-header".into(),
         dir.join("HitProbe.h").display().to_string(),
         dir.join("Scene.swift").display().to_string(),
+        source("image-pipeline/EdgeBands.swift"),
+        source("image-pipeline/BoxEdges.swift"),
         source("tool/tests/appearance/Gradient.swift"),
         source("transform/MotionTransaction.swift"),
         source("motion/MotionResults.swift"),

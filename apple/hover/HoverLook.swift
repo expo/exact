@@ -1,10 +1,5 @@
 import UIKit
 
-func hasHoverLook(_ scene: Snapshot, _ id: UInt32) -> Bool {
-  guard let row = hoverLook(scene, id) else { return false }
-  return row.up == 0 && row.flags & 7 != 0
-}
-
 @MainActor func refreshEnteredHover(_ host: SessionView, _ id: UInt32) {
   guard let view = host.views[id],
     let sample = view.gestureRecognizers?.first(where: { $0 is SceneHover }) as? SceneHover,
@@ -14,9 +9,7 @@ func hasHoverLook(_ scene: Snapshot, _ id: UInt32) -> Bool {
 }
 
 @MainActor func retireHoverPaint(_: SessionView, _ layer: CALayer) {
-  layer.removeAnimation(forKey: "exact.hover.backgroundColor")
-  layer.removeAnimation(forKey: "exact.hover.opacity")
-  layer.removeAnimation(forKey: "exact.hover.transform")
+  clearHoverPaint(layer)
 }
 
 @MainActor func drawHover(_ host: SessionView, _ view: UIView, _ inside: Bool) {
@@ -32,15 +25,17 @@ func hasHoverLook(_ scene: Snapshot, _ id: UInt32) -> Bool {
     return host.packedColour($0.bg_light, $0.bg_dark, in: view.traitCollection).cgColor
   }
   let sample = view.gestureRecognizers?.first { $0 is SceneHover } as? SceneHover
-  let fill = host.layers[id] ?? view.layer
-  if fill !== view.layer { view.layer.removeAnimation(forKey: "exact.hover.backgroundColor") }
-  let nested = fill !== view.layer && host.independentPaint(id) == nil
+  let face = boxEdgeFace(view).layer
+  let fill = host.layers[id] ?? face
+  if face !== view.layer { view.layer.removeAnimation(forKey: "exact.hover.backgroundColor") }
+  if fill !== face { face.removeAnimation(forKey: "exact.hover.backgroundColor") }
+  let nested = fill !== face && host.independentPaint(id) == nil
   if nested {
     fill.removeAnimation(forKey: "exact.hover.opacity")
     fill.removeAnimation(forKey: "exact.hover.transform")
   }
   var siblings = outerShadowLayers(host, id)
-  if fill !== view.layer && !nested { siblings.append(fill) }
+  if fill !== face && !nested { siblings.append(fill) }
   paintHover(
     view.layer, fill: fill, row: row, colour: colour,
     rest: host.snapshot?.row(id, .transform), siblings: siblings,
@@ -55,3 +50,4 @@ func hasHoverLook(_ scene: Snapshot, _ id: UInt32) -> Bool {
 }
 
 private func outerShadowLayers<T: UIView>(_: T, _: UInt32) -> [CALayer] { [] }
+private func boxEdgeFace(_ view: some UIView) -> UIView { view }
