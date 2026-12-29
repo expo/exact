@@ -7,6 +7,76 @@ import UIKit
 struct TabStackProbeMain {
   private final class SpyDelegate: NSObject, UINavigationControllerDelegate {}
 
+  @available(iOS 18.0, *)
+  static func compact(_ check: (Bool, String) -> Void) {
+    for initial in [UIUserInterfaceSizeClass.regular, .compact] {
+      let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 834, height: 1194))
+      let owner = UIViewController()
+      owner.traitOverrides.horizontalSizeClass = initial
+      window.rootViewController = owner
+      window.isHidden = false
+      let session = SessionView(frame: window.bounds)
+      owner.view.addSubview(session)
+      session.owner = owner
+      let nav = session.makePrimaryNavigationController(outlet: 10)
+      let history = [UIViewController(), UIViewController()]
+      session.controllers = [1: history[0], 2: history[1]]
+      nav.setViewControllers(history, animated: false)
+      owner.addChild(nav)
+      session.addSubview(nav.view)
+      nav.didMove(toParent: owner)
+      session.navigation[10] = nav
+      let snap = Snapshot()
+      session.snapshot = snap
+      snap.all = [1, 10, 2, 3, 4, 5, 6]
+      snap.parents = [1: -1, 10: 1, 2: 1, 3: 2, 4: 2, 5: 2, 6: 2]
+      snap.kids = [1: [10, 2], 2: [3, 4, 5, 6]]
+      for (index, title) in ["Library", "Review", "Stats", "History"].enumerated() {
+        let node = UInt32(index + 3)
+        snap.sideTexts.texts[UInt64(node)] = "\(title.utf8.count):\(title)4:star0:"
+        snap.itemRows[node] = ExactSceneTabBarItem(
+          node: node, bar: 2, ordinal: UInt32(index), flags: index == 3 ? 1 << 16 | 1 : 0)
+      }
+      snap.tabBarRow = ExactSceneTabBar(
+        node: 2, outlet: 10, selected_index: 3, hidden: 0, accessory: 0, item_count: 4)
+      session.syncTabBarHost()
+      let host = TabBarHost.attached(to: session)!
+      let bar = host.tabController!
+      let slot = host.slotControllers[3]
+      for width in [initial, .compact, .regular, .compact] {
+        owner.traitOverrides.horizontalSizeClass = width
+        window.layoutIfNeeded()
+        let count = width == .compact ? 3 : 4
+        check(
+          bar.tabBar.items?.map(\.title) == bar.tabs.prefix(count).map(\.title), "wrong compact set"
+        )
+        let shown = bar.tabs[width == .compact ? 0 : 3]
+        check(bar.selectedTab === shown, "wrong highlight at \(width.rawValue)")
+        check(slot.parent === shown.viewController && nav.parent === slot, "wrong History owner")
+        check(nav.viewControllers == history && session.navigation[10] === nav, "History changed")
+        check(session.pressedNodes.isEmpty, "resize sent a press")
+      }
+      _ = host.tabBarController(bar, shouldSelectTab: bar.tabs[0])
+      check(session.pressedNodes == [3], "Library tap did not target Library")
+      snap.tabBarRow?.selected_index = 0
+      snap.itemRows[6]?.flags = 1 << 16
+      snap.itemRows[3]?.flags = 1
+      prepareTabStack(
+        session, 10,
+        [ExactSceneEntry(visit: 3, node: 30, outlet: 10, presented_stack: 1, column: 0)])
+      let library = UIViewController()
+      session.controllers[3] = library
+      let libraryNav = session.navigation[10]!
+      check(libraryNav !== nav, "Library took the History stack")
+      libraryNav.setViewControllers([library], animated: false)
+      session.syncTabBarHost()
+      check(
+        libraryNav.parent?.parent === bar.tabs[0].viewController && nav.viewControllers == history,
+        "Library did not reclaim its page")
+      session.detachTabBarHost()
+    }
+  }
+
   static func main() {
     guard #available(iOS 18.0, *) else {
       print("TAB_STACK_SKIPPED: UITab needs iOS 18")
@@ -17,6 +87,20 @@ struct TabStackProbeMain {
       if !ok { failures.append(msg) }
     }
 
+    #if COMPACT
+      compact(check)
+      let name = "COMPACT"
+    #else
+      stacks(check)
+      let name = "TAB_STACK"
+    #endif
+    for f in failures { fputs("FAIL: \(f)\n", stderr) }
+    if failures.isEmpty { print("\(name)_PASSED") }
+    exit(failures.isEmpty ? 0 : 2)
+  }
+
+  @available(iOS 18.0, *)
+  static func stacks(_ check: (Bool, String) -> Void) {
     let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
     let owner = UIViewController()
     window.rootViewController = owner
@@ -403,11 +487,5 @@ struct TabStackProbeMain {
     }
 
     withExtendedLifetime(spy) {}
-    if failures.isEmpty {
-      print("TAB_STACK_PASSED")
-      exit(0)
-    }
-    for f in failures { fputs("FAIL: \(f)\n", stderr) }
-    exit(2)
   }
 }

@@ -605,9 +605,43 @@ fn a_docked_keyboard_covers_the_tab_bar_and_shortens_its_pages() {
     }
 }
 
+#[test]
+fn compact_tabs_move_one_retained_stack() {
+    let probe = concat!(
+        include_str!("../../../tabs/TabPages.swift"),
+        include_str!("../../../tabs/CompactTabs.swift"),
+        include_str!("TabStackProbe.swift"),
+    );
+    check_seeded(
+        probe,
+        "COMPACT",
+        &[
+            (
+                "all",
+                "tabs.compactTabIdentifiers = filter",
+                "_ = filter",
+                "wrong compact set",
+            ),
+            (
+                "logical",
+                "destination = roots[parent]",
+                "destination = root",
+                "wrong highlight",
+            ),
+            (
+                "orphan",
+                "mountSlot(host.slotControllers[index], in: page)",
+                "_ = page",
+                "wrong History owner",
+            ),
+        ],
+    );
+}
+
 const SIDEBAR_PROBE_SWIFT: &str = concat!(
     include_str!("../../../tabs/SidebarTabs.swift"),
     include_str!("../../../tabs/InertTabs.swift"),
+    include_str!("../../../tabs/TabPages.swift"),
     include_str!("../../../tabs/SidebarSections.swift"),
     include_str!("SidebarProbe.swift"),
 );
@@ -619,6 +653,9 @@ fn check_seeded(probe: &str, word: &str, seeds: &[(&str, &str, &str, &str)]) {
     let tmp = tempfile::tempdir().unwrap();
     let compile = |tabs: &str, probe: &str, name: &str| {
         let mut defines = vec!["NAVIGATION", "NATIVE_HINTS"];
+        if word == "COMPACT" {
+            defines.push("COMPACT");
+        }
         if word == "SIDEBAR" {
             defines.push("TEST_IDENTIFIERS");
         }

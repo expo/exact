@@ -39,6 +39,19 @@ import UIKit
   _: some NSObject, _ page: UIViewController?
 ) -> UIViewController? { page }
 
+@available(iOS 18.0, *)
+@MainActor @inline(__always) private func showTabPage(_: some NSObject, _: UITab, _: Int) {}
+
+@available(iOS 18.0, *)
+@MainActor @inline(__always) private func observeCompactTabs(
+  _: some NSObject, _: UITabBarController
+) {}
+
+@available(iOS 18.0, *)
+@MainActor @inline(__always) private func compactDestination(
+  _: some NSObject, _: UITabBarController, _ root: UITab
+) -> UITab { root }
+
 @MainActor @inline(__always) private func keepsTabs(_: some Any) -> Bool { false }
 
 @inline(__always) private func withTabHints(
@@ -284,6 +297,7 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
       tbc = PageTabController()
       appliedMinimize = 0
       tbc.delegate = self
+      if #available(iOS 18.0, *) { observeCompactTabs(self, tbc) }
       // UIKit copies tab identifiers to its buttons when the controller first appears.
       syncTabs(
         tbc: tbc, items: items, structureChanged: structureChanged, keeps: false, on: session)
@@ -1077,7 +1091,9 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
     let select: () -> Void
     if #available(iOS 18.0, *) {
       guard tbc.tabs.indices.contains(index) else { return }
-      let tab = sidebarDestination(self, tbc, tbc.tabs[index])
+      let root = compactDestination(self, tbc, tbc.tabs[index])
+      let tab = sidebarDestination(self, tbc, root)
+      showTabPage(self, tab, index)
       guard tbc.selectedTab !== tab else { return }
       select = { tbc.selectedTab = tab }
     } else {

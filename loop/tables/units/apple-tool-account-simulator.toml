@@ -15,6 +15,7 @@ paths = [
   "apps/apple-list/a-rotor.contract",
   "apps/apple-vectors/activity",
   "apps/apple-vectors/app.contract",
+  "apps/duo-lab/compact.contract",
   "apps/duo-lab/favorites.contract",
   "apps/notes/release",
   "apps/frame",

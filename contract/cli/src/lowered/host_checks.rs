@@ -210,12 +210,76 @@ pub(super) fn alternates(file: &File) -> Result<(), contract_lower::LowerError> 
     Ok(())
 }
 
+fn compact_tabs(file: &File, host: Option<&str>) -> Result<(), contract_lower::LowerError> {
+    use contract_syntax::Node;
+    fn attrs(node: &Node) -> Option<&[contract_syntax::Attr]> {
+        match node {
+            Node::Element { attrs, .. } => Some(attrs.as_slice()),
+            _ => None,
+        }
+    }
+    for component in &file.components {
+        let mut lists = vec![(component.view.as_slice(), false)];
+        while let Some((siblings, tablist)) = lists.pop() {
+            for node in siblings {
+                let list = attrs(node).is_some_and(|a| {
+                    word(a, "role") == Some("tablist") && word(a, "appearance") != Some("none")
+                });
+                lists.extend(node.child_lists().map(|kids| (kids, list)));
+                let Some(a) = attrs(node) else { continue };
+                let Some(value) = word(a, "toolbarPlacement").filter(|s| s.contains("compact-in"))
+                else {
+                    continue;
+                };
+                let fail = |fix: &str| contract_lower::LowerError {
+                    id: "lower-attr-value",
+                    message: format!(r#"toolbarPlacement="{value}" {fix}"#),
+                    span: node.span(),
+                };
+                if !matches!(host, None | Some("ios")) {
+                    return Err(fail(
+                        "requires iOS 18 or later. Remove compact-in to show all tabs here.",
+                    ));
+                }
+                let Some(parent) = exact_core_plan::compact_parent(value) else {
+                    return Err(fail(
+                        "must be compact-in(id) alone. Name a visible root tab.",
+                    ));
+                };
+                let unique = |id: &str| {
+                    let mut matches = siblings
+                        .iter()
+                        .filter_map(attrs)
+                        .filter(|a| word(a, "id") == Some(id));
+                    matches.next().filter(|_| matches.next().is_none())
+                };
+                if !tablist
+                    || word(a, "role") != Some("tab")
+                    || word(a, "id")
+                        .filter(|id| !id.is_empty())
+                        .and_then(unique)
+                        .is_none()
+                    || !unique(parent).is_some_and(|p| {
+                        word(p, "role") == Some("tab")
+                            && word(p, "display") != Some("none")
+                            && !p.iter().any(|a| a.name == "toolbarPlacement")
+                    })
+                {
+                    return Err(fail("needs two root tabs with unique literal ids in the same tablist. Name a visible sibling without compact-in."));
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 /// A host without a native sidebar refuses the literal placement. A value that follows
 /// `page.platform` can name it for another host.
 pub(super) fn sidebar_tabs(
     file: &File,
     host: Option<&str>,
 ) -> Result<(), contract_lower::LowerError> {
+    compact_tabs(file, host)?;
     use contract_syntax::Node;
     for node in (file.components.iter()).flat_map(|c| Node::walk(&c.view)) {
         let Node::Element { tag, attrs, .. } = node else {
