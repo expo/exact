@@ -1,5 +1,5 @@
 //! The kept secrets of an app's live Rust queries.
-use exact_engine_carrier::{Given, Need, SourceHost};
+use exact_engine_carrier::{Given, Need, Nothing, SourceHost};
 use exact_secrets::{CredentialLease, LeasedBackend, SecretError};
 
 /// Serves the secrets that `grants` names from the store that `open` gives.
@@ -44,6 +44,7 @@ impl<S: LeasedBackend> Kept<S> {
                 }
                 Given::Kept
             }
+            Need::Storage(_) => Nothing.give(need),
         })
     }
 }

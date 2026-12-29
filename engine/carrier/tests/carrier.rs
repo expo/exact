@@ -194,6 +194,7 @@ impl SourceHost for Keeper {
                 }
                 Given::Kept
             }
+            Need::Storage(_) => panic!("this source asks only for a secret"),
         }
     }
 }

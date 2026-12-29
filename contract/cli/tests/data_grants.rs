@@ -22,6 +22,9 @@ fn a_data_crate_names_its_grants_in_one_literal_of_any_file() {
         grants(&[("lib.rs", "mod account;"), ("account.rs", &written)]),
         (Ok("secret.keep token".into()), vec!["token".into()])
     );
+    let files = source("\"fs.write app:/data/notes\\nfs.read app:/cache\\nsecret.keep token\"");
+    let served = "secret.keep token\nfs.write app:/data/notes\nfs.read app:/cache";
+    assert_eq!(grants(&[("lib.rs", &files)]).0, Ok(served.into()));
     assert_eq!(grants(&[("lib.rs", "")]), (Ok(String::new()), vec![]));
     for refused in [
         vec![("lib.rs", source("GRANTS"))],
@@ -32,5 +35,9 @@ fn a_data_crate_names_its_grants_in_one_literal_of_any_file() {
         let files: Vec<_> = refused.iter().map(|(n, t)| (*n, t.as_str())).collect();
         let (read, names) = grants(&files);
         assert!(read.is_err() && names.is_empty(), "{files:?}: {read:?}");
+    }
+    for outside in ["fs.read /etc", "fs.write app:/other", "fs.read home:/notes"] {
+        let read = grants(&[("lib.rs", &source(&format!("\"{outside}\"")))]).0;
+        assert!(read.unwrap_err().contains(outside));
     }
 }

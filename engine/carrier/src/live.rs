@@ -29,6 +29,10 @@ impl Selection {
             .lines()
             .any(|line| line.starts_with("secret.keep "))
     }
+
+    pub fn keeps_files(&self) -> bool {
+        self.grants.lines().any(|line| line.starts_with("fs."))
+    }
 }
 
 fn path(root: &Path, name: &str) -> Result<PathBuf, String> {

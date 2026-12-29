@@ -7,7 +7,7 @@ use exact_core_plan::clipboard_identity;
 use exact_engine_api::{
     CallFailure, CallFailureKind, CapabilityInfo, FailureKind, Reply, Ticket, Work,
 };
-use exact_engine_carrier::{Given, Need};
+use exact_engine_carrier::{Files, Folders, Given, Need, Nothing};
 use exact_js_value::Shape;
 use exact_session_api::ReplySelector;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -583,6 +583,8 @@ pub(crate) struct Table {
     accounts: HashMap<String, Reply>,
     signed_in: Option<Reply>,
     pub secrets: crate::test_driver::secrets::Secrets,
+    /// The folder for the files of a Rust data source, once it asks.
+    files: Option<tempfile::TempDir>,
     /// Each armed `fail secret` by name, and its line.
     secret_faults: BTreeMap<String, Span>,
     pub secret_headers: BTreeMap<Ticket, String>,
@@ -1204,6 +1206,28 @@ impl exact_js_ibex::capsec_secrets::SecretStore for KeptSecrets {
     }
 }
 
+/// What the Rust data source of `app` may ask for in a hostless test: its secrets, and files in a
+/// folder that ends with the test. The verifier's walk has a folder of its own.
+pub(crate) fn served(app: &Path, faults: Option<&Faults>) -> Files {
+    let secrets = KeptSecrets(faults.cloned());
+    let (app, faults, mut own) = (app.to_owned(), faults.cloned(), None);
+    Files::new(Box::new(secrets), move || {
+        let mut table = faults.as_ref().map(Faults::lock);
+        let kept = table.as_mut().map_or(&mut own, |table| &mut table.files);
+        let folder = match kept {
+            Some(folder) => folder,
+            none => none.insert(tempfile::tempdir().map_err(|e| e.to_string())?),
+        };
+        let below = |name| folder.path().join(name);
+        Ok(Folders {
+            grants: contract::data_grants(&app)?,
+            data: below("data"),
+            cache: below("cache"),
+            tmp: below("tmp"),
+        })
+    })
+}
+
 impl exact_engine_carrier::SourceHost for KeptSecrets {
     fn give(&mut self, need: Need) -> Given {
         use exact_js_ibex::capsec_secrets::SecretStore;
@@ -1217,6 +1241,7 @@ impl exact_engine_carrier::SourceHost for KeptSecrets {
                 .iter()
                 .try_for_each(|(name, value)| self.write(name, None, value.as_deref()).map(drop))
                 .map(|()| Given::Kept),
+            Need::Storage(_) => return Nothing.give(need),
         };
         given.unwrap_or_else(Given::Refused)
     }

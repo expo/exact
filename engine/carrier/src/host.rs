@@ -1,5 +1,6 @@
-//! What a data source asks of its host while it answers a query: kept secrets.
-use exact_data_seam::{grants, Answer, DataError, DataSource, Store, StoreWrite, Value};
+//! What a data source asks of its host while it answers a query: kept secrets and storage.
+use exact_data_seam::{grants, Answer, DataError, DataSource, Outcome, Store, Value};
+use exact_data_seam::{FailureKind, StoreWrite};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -11,10 +12,13 @@ pub enum Need {
     Read(Vec<String>),
     /// Keep each value in order, or forget the secret for `None`.
     Keep(Vec<(String, Option<String>)>),
+    /// One operation of [`exact_data_seam::storage::request`].
+    Storage(String),
 }
 
 impl Need {
-    /// Whether `grants`, a line for each thing the host may serve, covers this need.
+    /// Whether `grants`, a line for each thing the host may serve, covers the secrets of this
+    /// need. The host that runs a storage operation checks its paths.
     pub fn within(&self, grants: &str) -> Result<(), String> {
         let granted = |name: &str| {
             let mut lines = grants.lines().map(str::split_whitespace);
@@ -23,6 +27,7 @@ impl Need {
         let mut names: Box<dyn Iterator<Item = &String>> = match self {
             Self::Read(names) => Box::new(names.iter()),
             Self::Keep(writes) => Box::new(writes.iter().map(|(name, _)| name)),
+            Self::Storage(_) => return Ok(()),
         };
         match names.find(|name| !granted(name)) {
             Some(name) => Err(not_granted(name)),
@@ -41,6 +46,8 @@ fn not_granted(name: &str) -> String {
 pub enum Given {
     Secrets(BTreeMap<String, String>),
     Kept,
+    /// The result of the operation, for [`exact_data_seam::storage::response`].
+    Stored(String),
     /// Nobody waits for the query any more. The source hears nothing and keeps nothing.
     Dropped,
     Refused(String),
@@ -64,18 +71,23 @@ impl SourceHost for While<'_> {
     }
 }
 
-/// A host that keeps no secrets.
+/// A host with neither secrets nor storage.
 pub struct Nothing;
 
 impl SourceHost for Nothing {
-    fn give(&mut self, _: Need) -> Given {
-        Given::Refused(
-            "this host keeps no secrets for a Rust data source; use `exact test`, or a Linux, iOS or macOS build of the app".into(),
-        )
+    fn give(&mut self, need: Need) -> Given {
+        let what = match need {
+            Need::Read(_) | Need::Keep(_) => "keeps no secrets",
+            Need::Storage(_) => "has no storage",
+        };
+        Given::Refused(format!(
+            "this host {what} for a Rust data source; use `exact test`, or a Linux, iOS or macOS build of the app"
+        ))
     }
 }
 
-const NO_REQUEST: &str = "a live query answers now; declare an HTTP resource to send this request";
+const NO_REQUEST: &str =
+    "a live query can ask its host only for storage; declare an HTTP resource to send this request";
 
 fn refused(why: impl Into<String>) -> DataError {
     DataError::Unavailable(why.into())
@@ -89,12 +101,29 @@ pub(crate) fn answer(
     host: &mut dyn SourceHost,
 ) -> Result<Value, DataError> {
     let mut store = opened(data.grants(), host)?;
-    let answer = data.answer(&mut store, source, args);
-    if let Some(name) = store.take_ungranted_read() {
-        return Err(refused(not_granted(&name)));
-    }
-    let Answer::Now(value) = answer? else {
-        return Err(refused(NO_REQUEST));
+    let mut answer = data.answer(&mut store, source, args);
+    let value = loop {
+        if let Some(name) = store.take_ungranted_read() {
+            return Err(refused(not_granted(&name)));
+        }
+        let request = match answer? {
+            Answer::Now(value) => break value,
+            Answer::Later(request) => request,
+        };
+        let request = request
+            .storage
+            .filter(|_| request.grants.is_none())
+            .and_then(|request| String::from_utf8(request).ok())
+            .ok_or_else(|| refused(NO_REQUEST))?;
+        let outcome = match host.give(Need::Storage(request)) {
+            Given::Stored(result) => Outcome::Storage(result.into_bytes()),
+            Given::Refused(message) => Outcome::Failed {
+                kind: FailureKind::Refused,
+                message,
+            },
+            other => return Err(ended(other)),
+        };
+        answer = data.parse(&mut store, source, args, outcome);
     };
     let kept: Vec<_> = store.take_writes().into_iter().map(written).collect();
     if !kept.is_empty() {

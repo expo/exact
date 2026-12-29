@@ -411,9 +411,60 @@ impl DataSource for Reader {
 
 A policy after the name, such as `user-presence`, works only in `app.ts`.
 
+### Read and write files
+
+A source can keep files in the folders of its app. Name the paths with `fs.read` and `fs.write` lines in `grants`. Then answer with a request, and finish in `parse`, which gets the result:
+
+```rust
+use exact_data_seam::{storage, Answer, DataError, DataSource, Outcome, Store, Value};
+
+pub struct Notes;
+
+impl DataSource for Notes {
+    fn grants(&self) -> &str {
+        "fs.read app:/data"
+    }
+
+    fn query(&mut self, source: &str, _: &[Value]) -> Result<Value, DataError> {
+        Err(DataError::UnknownSource(source.into()))
+    }
+
+    fn answer(&mut self, _: &mut Store, source: &str, _: &[Value]) -> Result<Answer, DataError> {
+        match source {
+            "note" => Ok(Answer::Later(storage::request("fs.readFile", &[("path", "app:/data/note.txt")]))),
+            other => Err(DataError::UnknownSource(other.into())),
+        }
+    }
+
+    fn parse(&mut self, _: &mut Store, _: &str, _: &[Value], outcome: Outcome) -> Result<Answer, DataError> {
+        // Nothing if there is no such file.
+        let note = storage::file(outcome)?.unwrap_or_default();
+        Ok(Value::str(&String::from_utf8_lossy(&note)).into())
+    }
+}
+```
+
+`parse` can return another `Answer::Later`, for example to write after it reads. `storage::file` gives the bytes of a file, and `storage::response` gives the result of any other operation as JSON.
+
+| Operation | Arguments beside `path` | Result |
+| --- | --- | --- |
+| `fs.readFile` | | The bytes |
+| `fs.writeFile`, `fs.atomicWriteFile`, `fs.appendFile` | `text`, or `base64` for bytes | `null` |
+| `fs.mkdir`, `fs.rm` | | `null` |
+| `fs.rename`, `fs.copyFile` | `destination` | `null` |
+| `fs.stat` | | `size`, `isFile`, `isDirectory`, `modifiedMs` |
+| `fs.readdir` | | The names |
+
+- **A path starts with `app:/data/`, `app:/cache/` or `app:/tmp/`.** Make a folder with `fs.mkdir` before you write in it. An `image` can show a picture that you save under `app:/data/`.
+- **A query that the app no longer waits for stops at its next operation,** and `parse` does not run. An operation that has started finishes, so replace an important file with `fs.atomicWriteFile`.
+- **A path outside the grants** reaches `parse` as an error, such as `fs.read app:/data/note.txt is not granted`. Write the grants as one string, as for a secret.
+- **iOS and macOS** serve these requests in a standalone build. **Linux** needs a presenter with the `query-files` feature: add it after `query-clock` in the command under [Live queries](#live-queries). An app with live activities or signed updates cannot use them there.
+- **`exact test`** gives each test empty folders.
+- **`exact open`, Android and Apple Watch** refuse the grant or the request by name.
+
 ## What a query can do
 
-- **Exact calls `answer`, which calls `query` unless you implement it,** `grants` for [secrets](#keep-a-secret), and `native` once for [wakes](#show-values-as-they-arrive). The `DataSource` trait has other methods, and Exact calls none of them for a live query. `answer` returns a value, so `Answer::Later` fails the query.
+- **Exact calls `answer`, which calls `query` unless you implement it,** `grants` for [secrets](#keep-a-secret), and `native` once for [wakes](#show-values-as-they-arrive). The `DataSource` trait has other methods, and Exact calls only `parse` among them, after a [storage request](#read-and-write-files). Any other request in `Answer::Later` fails the query.
 - **A query returns when it is done.** There is no `async` form. A slow one delays the queries after it, and the screen stays responsive.
 - **An error becomes the resource's `Failed` case.** Return `DataError::BadArguments` for a wrong argument. Avoid panics in a query.
 

@@ -9,6 +9,8 @@
 #![forbid(unsafe_code)]
 #[cfg(feature = "build")]
 mod build;
+#[cfg(feature = "files")]
+mod files;
 mod host;
 #[cfg(feature = "build")]
 pub mod live;
@@ -28,6 +30,8 @@ pub use build::{
     built_queries, construct, contents, drawing_module, environment, named_source, others_of,
     query_inputs, Generated, Inputs, Supply,
 };
+#[cfg(feature = "files")]
+pub use files::{Files, Folders};
 pub use host::{Given, Need, Nothing, SourceHost, While};
 pub use process::{Carrier, Heard};
 pub use wake::Waking;

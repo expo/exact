@@ -9,11 +9,12 @@ mod literals;
 use super::CompileError;
 use contract_syntax::{File, Span};
 use contract_types::strings::Strings;
+use exact_grants::Grant;
 use std::path::Path;
 
 /// Read authority for the Apple share sheet comes only from app.json.
 pub(crate) fn share(manifest: &crate::Manifest) -> exact_grants::GrantSet {
-    use exact_grants::{Grant, GrantSet};
+    use exact_grants::GrantSet;
     let mut reads = GrantSet::none();
     let lines = manifest.json["grants"].as_array().into_iter().flatten();
     for line in lines.filter_map(|g| g.as_str()) {
@@ -27,17 +28,18 @@ pub(crate) fn share(manifest: &crate::Manifest) -> exact_grants::GrantSet {
             let Grant::FsRead(prefix) = grant else {
                 continue;
             };
-            let parts = prefix.components();
-            if parts[0] == "app:"
-                && parts
-                    .get(1)
-                    .is_none_or(|root| matches!(root.as_str(), "data" | "cache" | "tmp"))
-            {
+            if in_app_folders(prefix) {
                 reads = reads.with(grant.clone());
             }
         }
     }
     reads
+}
+
+fn in_app_folders(prefix: &exact_grants::PathPrefix) -> bool {
+    let parts = prefix.components();
+    let root = parts.get(1).map(String::as_str);
+    parts[0] == "app:" && matches!(root, None | Some("data" | "cache" | "tmp"))
 }
 
 pub(crate) fn share_permitted(grants: &exact_grants::GrantSet, path: &str) -> bool {
@@ -179,7 +181,7 @@ fn rust_grants(root: &Path) -> Result<String, String> {
 }
 
 /// The lines of the grants of the app's Rust data crate that its host serves: the secrets it
-/// keeps. Or why the host cannot serve them.
+/// keeps and the files of its app's folders. Or why the host cannot serve them.
 pub fn data_grants(root: &Path) -> Result<String, String> {
     let text = rust_grants(root)?;
     let grants = exact_data_seam::grants::parse(&text)
@@ -187,11 +189,22 @@ pub fn data_grants(root: &Path) -> Result<String, String> {
     if let Some((name, _)) = grants.presence().next() {
         return Err(format!("data: a Rust data source cannot lock secret {name} behind the person's presence. Write `secret.keep {name}` alone."));
     }
-    let names: Vec<_> = grants
-        .secrets()
-        .map(|name| format!("secret.keep {name}"))
-        .collect();
-    Ok(names.join("\n"))
+    let secrets = grants.secrets().map(|name| format!("secret.keep {name}"));
+    let mut served: Vec<_> = secrets.collect();
+    for line in text.lines().map(str::trim) {
+        let set = match line.split_whitespace().next() {
+            Some("fs.read" | "fs.write") => exact_grants::GrantSet::parse(line)?,
+            _ => continue,
+        };
+        if !set.iter().all(|grant| match grant {
+            Grant::FsRead(prefix) | Grant::FsWrite(prefix) => in_app_folders(prefix),
+            _ => false,
+        }) {
+            return Err(format!("data: a Rust data source cannot have `{line}`. Name a path below app:/data, app:/cache or app:/tmp."));
+        }
+        served.push(line.to_owned());
+    }
+    Ok(served.join("\n"))
 }
 
 /// Kept secret names declared as literal data-module grants.

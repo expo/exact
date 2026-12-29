@@ -226,6 +226,8 @@ queries = ["facts", "dep:exact-engine-carrier", "exact-linux-api/queries"]
 query-needs = ["queries", "dep:exact-secrets"]
 # The same over the desktop keyring.
 query-secrets = ["query-needs", "exact-secrets/linux-service"]
+# The files of the app for the live queries.
+query-files = ["queries", "exact-engine-carrier/files"]
 wall-clock = ["desktop", "facts", "dep:exact-origin-state", "dep:getrandom", "exact-linux-api/wall-clock"]
 query-clock = ["wall-clock", "queries", "exact-linux-api/query-clock"]
 commands = ["context-menus", "dep:exact-stdlib", "exact-linux-api/commands", "exact-linux-api/local-photos", "dep:tempfile", "dep:exact-markdown", "exact-core-engine/contact-input", "exact-core-engine/color-wells", "exact-core-engine/show-picker"]

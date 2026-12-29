@@ -21,8 +21,6 @@ pub use lease::{
 };
 #[cfg(feature = "live-queries")]
 pub use queries::KeptQueries;
-#[cfg(all(target_vendor = "apple", feature = "live-queries"))]
-pub use security::bundle_identifier;
 #[cfg(target_vendor = "apple")]
 pub use security::Security;
 pub use unlocks::Unlocks;

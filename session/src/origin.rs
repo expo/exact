@@ -411,7 +411,12 @@ fn collection<D: Door + 'static>(
             Some(inline) => Some(inline),
             None => {
                 let starts = (carriers.process)(app)?;
-                Some(carried::for_process(Ok(starts), faults, begun.compile_mode))
+                Some(carried::for_process(
+                    app,
+                    Ok(starts),
+                    faults,
+                    begun.compile_mode,
+                ))
             }
         }
     };

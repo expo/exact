@@ -61,15 +61,20 @@ pub(crate) fn drawing_module(
     }
 }
 
-/// The crates that serve what the source may ask for.
-pub(super) fn hosts<'a>(selected: Option<&Selection>) -> Option<(&'a str, &'a str, &'a [&'a str])> {
-    let secrets = selected.is_some_and(Selection::keeps_secrets);
-    let keychain = (
-        "exact-apple-keychain",
-        "apple/keychain",
-        &["live-queries"][..],
-    );
-    secrets.then_some(keychain)
+/// A crate of the generated package: its name, its folder and its features.
+pub(super) type Linked<'a> = (&'a str, &'a str, &'a [&'a str]);
+
+/// The carrier, and the crates that serve what the source may ask for.
+pub(super) fn hosts<'a>(selected: Option<&Selection>) -> Vec<Linked<'a>> {
+    let files: &[_] = match selected.is_some_and(Selection::keeps_files) {
+        true => &["files"],
+        false => &[],
+    };
+    let mut hosts = vec![("exact-engine-carrier", "engine/carrier", files)];
+    if selected.is_some_and(Selection::keeps_secrets) {
+        hosts.push(("exact-apple-keychain", "apple/keychain", &["live-queries"]));
+    }
+    hosts
 }
 
 pub(super) const LIBRARY: &str = "exact_query_product";
@@ -77,13 +82,16 @@ pub(super) const LIBRARY: &str = "exact_query_product";
 /// The entry of a generated crate that opens the data source on a session's worker.
 pub(super) fn open(selected: &Selection) -> String {
     let make = exact_engine_carrier::construct(&selected.constructor);
-    let host = match selected.keeps_secrets() {
-        true => format!(
-            "exact_apple_keychain::KeptQueries::of_app({:?})",
-            selected.grants
-        ),
+    let grants = &selected.grants;
+    let app = "exact_apple_session::app_bundle::bundle_identifier()";
+    let mut host = match selected.keeps_secrets() {
+        true => format!("exact_apple_keychain::KeptQueries::of_app({grants:?}, {app})"),
         false => "exact_engine_carrier::Nothing".into(),
     };
+    if selected.keeps_files() {
+        let folders = format!("exact_engine_carrier::Folders::of_bundle({grants:?}, {app})");
+        host = format!("exact_engine_carrier::Files::new(Box::new({host}), || {folders})");
+    }
     format!(
         r#"#[no_mangle]
 pub fn exact_open_queries(
@@ -123,10 +131,7 @@ pub(super) fn command(
     let dir = out.join("query-link");
     fs::create_dir_all(&dir)?;
     let folder = format!("apple/{piece}");
-    let mut crates: Vec<(&str, &str, &[&str])> = vec![
-        ("exact-apple-session", "apple", &[]),
-        ("exact-engine-carrier", "engine/carrier", &[]),
-    ];
+    let mut crates: Vec<Linked> = vec![("exact-apple-session", "apple", &[])];
     if piece != "session" {
         crates.push((package, &folder, &[]));
     }
@@ -193,11 +198,24 @@ mod tests {
             select(&app, "keeps-logic", &plan, false)
         };
         let keeps = select("\"secret.keep token\"").unwrap();
-        assert!(open(&keeps).contains("KeptQueries::of_app(\"secret.keep token\")"));
-        assert_eq!(hosts(Some(&keeps)).unwrap().0, "exact-apple-keychain");
+        assert!(open(&keeps).contains("KeptQueries::of_app(\"secret.keep token\", "));
+        let linked = |selected: &Selection| -> Vec<_> {
+            let hosts = hosts(Some(selected)).into_iter();
+            hosts.map(|(name, _, features)| (name, features)).collect()
+        };
+        let carrier = "exact-engine-carrier";
+        let keychain = ("exact-apple-keychain", &["live-queries"][..]);
+        assert_eq!(linked(&keeps), [(carrier, &[][..]), keychain]);
+        let both = select("\"secret.keep token\\nfs.write app:/data\"").unwrap();
+        let entry = open(&both);
+        assert!(
+            entry.contains("Files::new(Box::new(exact_apple_keychain::KeptQueries"),
+            "{entry}"
+        );
+        assert_eq!(linked(&both), [(carrier, &["files"][..]), keychain]);
         let plain = select("\"\"").unwrap();
         assert!(open(&plain).contains("exact_engine_carrier::Nothing"));
-        assert!(hosts(Some(&plain)).is_none() && hosts(None).is_none());
+        assert_eq!(linked(&plain), [(carrier, &[][..])]);
         let refusal = select("GRANTS").unwrap_err();
         assert!(refusal.contains("one string"), "{refusal}");
     }

@@ -72,20 +72,33 @@ pub fn run_queries(provider: api::Provider) -> Result<(), String> {
 /// What the live queries of `app` may ask for.
 #[cfg(feature = "queries")]
 fn query_needs(app: &api::App) -> Result<crate::live::Needs, String> {
+    let secrets = query_secrets(app)?;
+    if !api::live::keeps_files(app) {
+        return Ok(secrets);
+    }
+    #[cfg(feature = "query-files")]
+    {
+        query_files(app, secrets)
+    }
+    #[cfg(not(feature = "query-files"))]
+    Err(api::live::FILES_REPAIR.into())
+}
+
+#[cfg(feature = "queries")]
+fn query_secrets(app: &api::App) -> Result<crate::live::Needs, String> {
+    if !api::live::keeps_secrets(app) {
+        return Ok(Box::new(exact_engine_carrier::Nothing));
+    }
     #[cfg(feature = "query-secrets")]
-    if api::live::keeps_secrets(app) {
+    {
         let space = if app.dev { "dev" } else { "apps" };
         let (root, id) = (data_root()?.join("secrets").join(space), app.id.clone());
         let open = move || exact_secrets::LinuxStore::open_service(&root, &id);
-        return Ok(Box::new(crate::live::Kept::new(
-            api::live::grants(app),
-            open,
-        )));
+        let kept = crate::live::Kept::new(api::live::grants(app), open);
+        Ok(Box::new(kept))
     }
-    if api::live::keeps_secrets(app) {
-        return Err(api::live::SECRETS_REPAIR.into());
-    }
-    Ok(Box::new(exact_engine_carrier::Nothing))
+    #[cfg(not(feature = "query-secrets"))]
+    Err(api::live::SECRETS_REPAIR.into())
 }
 
 #[cfg(feature = "providers")]

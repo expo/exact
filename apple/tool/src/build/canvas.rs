@@ -349,7 +349,6 @@ impl Shim {
             ("exact-apple-session", "apple", session_features),
             support,
             ("exact-engine-api", "engine/api", &[]),
-            ("exact-engine-carrier", "engine/carrier", &[]),
         ];
         crates.extend(queries::hosts(queries));
         let generated = Generated {

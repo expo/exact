@@ -99,6 +99,11 @@ core-foundation = "0.10.1"
 core-foundation-sys = "0.8.7"
 exact-apple-keychain = { path = "keychain" }
 
+# A Rust data source keeps its secrets and files under the identifier of the bundle.
+[target.'cfg(all(target_vendor = "apple", exact_live_queries))'.dependencies]
+core-foundation = "0.10.1"
+core-foundation-sys = "0.8.7"
+
 [dev-dependencies]
 exact-js-api = { path = "../js/api" }
 exact-js-ibex = { path = "../js/ibex", features = ["reply-files"] }

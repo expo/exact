@@ -20,6 +20,15 @@ pub fn keeps_secrets(app: &App) -> bool {
         .any(|line| line.starts_with("secret.keep "))
 }
 
+/// Ends the protocol of a presenter that keeps files for live queries.
+pub const FILES: &str = "+files";
+
+pub const FILES_REPAIR: &str = "This presenter was built without files for Rust queries. Install it again with the `query-files` Cargo feature.";
+
+pub fn keeps_files(app: &App) -> bool {
+    grants(app).lines().any(|line| line.starts_with("fs."))
+}
+
 pub fn receipt(app: &App) -> Option<&Receipt> {
     match &app.payload {
         Some(Payload::Queries(r)) => Some(r),

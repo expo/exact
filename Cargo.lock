@@ -2624,6 +2624,8 @@ dependencies = [
  "exact-data-seam",
  "exact-engine-api",
  "exact-engine-carrier",
+ "exact-fs",
+ "exact-grants",
  "exact-logic-abi",
  "exact-module-schema",
  "exact-plan",

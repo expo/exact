@@ -915,15 +915,16 @@ fn keeps_secrets(faults: Option<&Faults>, mode: CompileMode) -> bool {
     faults.is_some() || mode.is_verification()
 }
 
-/// The carrier of an app's data crate. Without a test, its queries get no secrets.
+/// The carrier of an app's data crate. Without a test, its queries get no secrets or files.
 pub(crate) fn for_process(
+    app: &Path,
     starts: Result<Starts, String>,
     faults: Option<&Faults>,
     mode: CompileMode,
 ) -> Hostless {
     let carried = Hostless::new(starts, CarrierStarts::default());
     match keeps_secrets(faults, mode) {
-        true => carried.serving(crate::test_faults::KeptSecrets(faults.cloned())),
+        true => carried.serving(crate::test_faults::served(app, faults)),
         false => carried,
     }
 }

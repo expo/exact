@@ -206,12 +206,17 @@ fn protocol(provider: api::Provider) -> String {
     let secrets = Some(api::live::SECRETS);
     #[cfg(not(feature = "query-secrets"))]
     let secrets = None::<&str>;
+    #[cfg(feature = "query-files")]
+    let files = Some(api::live::FILES);
+    #[cfg(not(feature = "query-files"))]
+    let files = None::<&str>;
     let parts = tray.into_iter().chain(reader).chain(surface).chain(context);
     let linked: String = parts
         .chain(streams)
         .chain(sockets)
         .chain(clock)
         .chain(secrets)
+        .chain(files)
         .collect();
     format!("{}{linked}", provider.protocol())
 }

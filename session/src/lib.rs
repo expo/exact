@@ -909,12 +909,13 @@ fn target_of(host: &str) -> Option<&'static str> {
 }
 
 fn carry(
+    app: &Path,
     starts: Result<Starts, String>,
     tell: mpsc::Sender<Msg>,
     faults: Option<&test_faults::Faults>,
     mode: CompileMode,
 ) -> carried::Hostless {
-    let carrier = carried::for_process(starts, faults, mode);
+    let carrier = carried::for_process(app, starts, faults, mode);
     carried::arm_session(&carrier, tell);
     carrier
 }

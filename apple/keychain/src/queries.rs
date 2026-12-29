@@ -1,6 +1,6 @@
 //! The kept secrets of a Rust data source that answers live queries (LLP 1172.005 E20).
 use crate::{KeptStore, SecOps};
-use exact_engine_carrier::{Given, Need, SourceHost};
+use exact_engine_carrier::{Given, Need, Nothing, SourceHost};
 
 /// Serves the secrets that `grants` names from `store`, or says why there is none.
 pub struct KeptQueries<S> {
@@ -32,16 +32,17 @@ impl<S: SecOps> KeptQueries<S> {
                 }
                 Given::Kept
             }
+            Need::Storage(_) => Nothing.give(need),
         })
     }
 }
 
 #[cfg(target_vendor = "apple")]
 impl KeptQueries<crate::Security> {
-    /// The secrets of the app that this process runs, in its Keychain.
-    pub fn of_app(grants: &'static str) -> Self {
-        let app = crate::bundle_identifier()
-            .ok_or_else(|| "the app has no bundle identifier to keep secrets for".to_owned());
+    /// The secrets that the Keychain holds for the bundle identifier `app`.
+    pub fn of_app(grants: &'static str, app: Option<String>) -> Self {
+        let app =
+            app.ok_or_else(|| "the app has no bundle identifier to keep secrets for".to_owned());
         let store = app.and_then(|app| KeptStore::for_app(crate::Security, &app));
         Self::new(grants, store)
     }
