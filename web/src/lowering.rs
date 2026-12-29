@@ -727,12 +727,15 @@ fn lower_at(
     let mut choices = Vec::<Choice>::new();
     let mut joins = Vec::<(usize, Rc<Expr>, Frame, (usize, usize))>::new();
     let mut writes = Vec::new();
-    let ops = crate::plan::decode(plan, code).map_err(|e| format!("{e:?}"))?;
+    let mut ops = exact_plan::bytecode::instructions(plan.code(code)).peekable();
+    let mut shares = false;
     let routed = plan.router.is_some();
     let checked = args.is_some() && !routed;
     let mut skip_to = 0;
     let mut skip_none = Vec::new();
-    for (index, i) in ops.iter().enumerate() {
+    while let Some(step) = ops.next() {
+        let i = &step.map_err(|e| format!("{e:?}"))?;
+        shares |= matches!(i.op, Opcode::LoadDerive | Opcode::LoadLocal);
         if i.pc < skip_to {
             continue;
         }
@@ -740,11 +743,16 @@ fn lower_at(
             let (_, test, yes, prefix) = joins.pop().unwrap();
             frame.merge(&test, yes, prefix, i.pc, &mut ctx.used)?;
         }
+        let next = ops
+            .peek()
+            .map(Result::as_ref)
+            .transpose()
+            .map_err(|e| format!("{e:?}"))?;
         // The scalar writer can consume a singleton list directly through length.
         let list_length = checked
             && i.op == Opcode::List
             && i.args[0] == 1
-            && ops.get(index + 1).is_some_and(|next| {
+            && next.is_some_and(|next| {
                 next.op == Opcode::Call && next.args[0] == Stdlib::Length as u64
             });
         if !list_length {
@@ -845,16 +853,14 @@ fn lower_at(
             Opcode::Jump => {
                 if skip_none
                     .last()
-                    .is_some_and(|pc| ops.get(index + 1).is_some_and(|i| i.pc == *pc))
+                    .is_some_and(|pc| next.is_some_and(|i| i.pc == *pc))
                 {
                     skip_none.pop();
                     skip_to = id as usize;
                     continue;
                 }
                 let choice = choices.pop().ok_or("Jump lowering (no conditional)")?;
-                if ops.get(index + 1).map(|next| next.pc) != Some(choice.other)
-                    || id as usize <= choice.other
-                {
+                if next.map(|next| next.pc) != Some(choice.other) || id as usize <= choice.other {
                     return Err("Jump lowering (conditional arms must join forward)".into());
                 }
                 let yes = std::mem::replace(&mut frame, choice.start);
@@ -892,7 +898,7 @@ fn lower_at(
                 writes.push((id, (*pop(&mut frame.stack)?).clone()));
                 continue;
             }
-            Opcode::Return if index + 1 == ops.len() => break,
+            Opcode::Return if next.is_none() => break,
             Opcode::CountScalars => {
                 let arg = pop(&mut frame.stack)?;
                 match arg.text() {
@@ -942,8 +948,7 @@ fn lower_at(
         staging: frame.staging,
         temporaries: !ctx.used.is_empty(),
     };
-    let shares = |i: &Instruction| matches!(i.op, Opcode::LoadDerive | Opcode::LoadLocal);
-    reject_if(ops.iter().any(shares) && body.repeats(), REPEATS)?;
+    reject_if(shares && body.repeats(), REPEATS)?;
     Ok(body)
 }
 
