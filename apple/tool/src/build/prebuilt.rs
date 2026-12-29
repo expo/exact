@@ -634,7 +634,15 @@ fn step(name: &str, status: BuildStatus, reason: impl Into<String>, started: Ins
 pub(super) fn stamp(session: &str, out: &Path, source: &Path) -> Result<Publication> {
     let data_app = source.parent().ok_or("app source needs a directory")?;
     let claim = || Output::claim(out);
-    stamp_with(session, claim, source, data_app, false, |_| Ok(()), None)
+    stamp_with(
+        session,
+        claim,
+        source,
+        data_app,
+        Mode::Session,
+        |_| Ok(()),
+        None,
+    )
 }
 
 pub(super) struct Edit<'a> {
@@ -643,12 +651,17 @@ pub(super) struct Edit<'a> {
     pub input: Option<BuildInput>,
 }
 
+pub(super) enum Mode<'a> {
+    Session,
+    Live(Option<&'a str>),
+}
+
 pub(super) fn stamp_with<'a>(
     session: &str,
     output: impl FnOnce() -> Result<Output<'a>>,
     source: &Path,
     data_app: &Path,
-    interactive: bool,
+    mode: Mode<'_>,
     mut stage: impl FnMut(&str) -> Result<()>,
     edit: Option<Edit<'_>>,
 ) -> Result<Publication> {
@@ -678,7 +691,11 @@ pub(super) fn stamp_with<'a>(
             .map(|e| crate::failure::check_failed(e.to_string(), &["exact", "build", "ios"]));
         Failure::Admission(checks.collect())
     };
-    let target = origin::Target::Resident;
+    let interactive = matches!(mode, Mode::Live(_));
+    let target = match mode {
+        Mode::Live(Some(name)) => origin::Target::Preview(name),
+        _ => origin::Target::Resident,
+    };
     let ((plan, map), _) =
         origin::compile_for_build(compile_session, source, target, false, failure)?;
     if previous.is_some() {

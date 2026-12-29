@@ -858,7 +858,7 @@ fn ios_refuses_audio_controls_as_the_check_does() {
 
 #[cfg(target_os = "macos")]
 #[test]
-fn dev_preview_requires_a_mac_and_an_exact_name() {
+fn dev_preview_requires_a_native_host_and_an_exact_name() {
     let app = tempfile::tempdir().unwrap();
     fs::write(
         app.path().join("app.contract"),
@@ -871,7 +871,7 @@ fn dev_preview_requires_a_mac_and_an_exact_name() {
     )
     .unwrap();
     for (host, name, reason) in [
-        (Some("ios"), "Long", "dev macos"),
+        (Some("ios"), "Long", "Long title"),
         (None, "Long", "dev macos"),
         (Some("macos"), "Long", "Long title"),
         (Some("macos"), "", "Long title"),
@@ -945,6 +945,73 @@ preview "{name}":
     edit("Long", "Corrected value");
     runner.reload(&mut inputs).unwrap();
     assert!(plan(&runner).contains("Corrected value"));
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "opens a preview on the Simulator named by EXACT_SIM"]
+fn ios_preview_stamps_only_the_selected_import() {
+    let app = tempfile::tempdir().unwrap();
+    let write = |name: &str, text: &str| fs::write(app.path().join(name), text).unwrap();
+    write(
+        "app.json",
+        r#"{"app":{"id":"org.example.rows","name":"Rows"}}"#,
+    );
+    write(
+        "app.contract",
+        r#"use Row from "./row.contract"
+
+component App:
+  view:
+    text "Ordinary root"
+"#,
+    );
+    write(
+        "row.contract",
+        r#"component Row(title: string, tap: action()):
+  view:
+    button title press=tap
+
+preview "Short":
+  Row(title="First value")
+
+preview "Long":
+  Row(title="Another sample")
+"#,
+    );
+    let mut runner = IosRunner::new(app.path().to_owned());
+    let sim = std::env::var("EXACT_SIM").unwrap();
+    runner.preview = Some("Long".into());
+    let host = runner.choose(Some(&sim), false, None).unwrap();
+    runner.stamp_and_launch(host).unwrap();
+    let plan = |built: &Publication| {
+        String::from_utf8_lossy(&fs::read(built.bundle.join("hello.plan")).unwrap()).into_owned()
+    };
+    let sample = plan(runner.current.as_ref().unwrap());
+    assert!(sample.contains("Another sample"));
+    assert!(!sample.contains("First value") && !sample.contains("Ordinary root"));
+    let pid = runner.launched_pid.unwrap();
+    let rows = fs::read_to_string(app.path().join("row.contract")).unwrap();
+    write("row.contract", &rows.replace("Long", "Missing"));
+    assert!(runner.reload().is_err());
+    assert!(pid_alive(pid));
+    write(
+        "row.contract",
+        &rows.replace("Another sample", "Edited sample"),
+    );
+    runner.reload().unwrap();
+    assert_eq!(runner.launched_pid, Some(pid));
+    write(
+        "row.contract",
+        &rows.replace("  button title press=tap", "  text title"),
+    );
+    runner.reload().unwrap();
+    assert!(plan(runner.current.as_ref().unwrap()).contains("Another sample"));
+    runner.preview = None;
+    let out = tempfile::tempdir().unwrap();
+    let ordinary = plan(&runner.build_resident(out.path()).unwrap());
+    assert!(ordinary.contains("Ordinary root"));
+    assert!(!ordinary.contains("First value") && !ordinary.contains("Another sample"));
 }
 
 #[test]
@@ -1115,12 +1182,12 @@ fn ios_follows_the_drawers_current_path_dependencies() {
     fs::write(data.join("src/lib.rs"), "pub use palette::COLOR;").unwrap();
     let mut watch = InputWatch::new(&app);
     watch.opens(Some("ios"));
-    watch.rebuild(true, |inputs| observe_ios(inputs, &app));
+    watch.rebuild(true, |inputs| observe_ios(inputs, &app, None));
     let mut poll = || {
         let mut builds = 0;
         watch.rebuild(false, |inputs| {
             builds += 1;
-            observe_ios(inputs, &app);
+            observe_ios(inputs, &app, None);
         });
         builds
     };
@@ -1149,7 +1216,7 @@ fn a_web_refresh_keeps_the_missing_ios_override_under_observation() {
     fs::write(app.join(".parts/label.contract"), caption).unwrap();
     let mut inputs = InputWatch::new(&app);
     let refresh = |inputs: &mut InputWatch| {
-        observe_ios(inputs, &app);
+        observe_ios(inputs, &app, None);
         inputs.observe(SourceTarget::Web, vec![], true);
     };
     inputs.rebuild(true, refresh);

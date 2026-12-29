@@ -53,9 +53,9 @@ pub fn run(request: &Request) -> Outcome {
         Err(why) => return Outcome::refused(vec![refused(why, None)]),
     };
     let preview = request.string("preview");
-    if preview.is_some() && host != Some("macos") {
+    if preview.is_some() && !matches!(host, Some("ios" | "macos")) {
         return Outcome::refused(vec![refused(
-            "To open a named preview, use exact dev macos --preview <name>.",
+            "To open a named preview, use exact dev macos --preview <name> or exact dev ios --preview <name>.",
             None,
         )]);
     }
@@ -94,6 +94,7 @@ pub fn run(request: &Request) -> Outcome {
     ios.sharing = Some(sharing);
     let mut ios_host = None;
     if host == Some("ios") {
+        ios.preview = preview.map(str::to_owned);
         match ios.choose(sim_arg, pick, can_tty.then_some(&mut None)) {
             Ok(chosen) => ios_host = chosen,
             Err(err) => return Outcome::refused(ios_refusals(request, err)),
@@ -146,13 +147,15 @@ pub fn run(request: &Request) -> Outcome {
     let interactive = term.is_some();
 
     let mut macos = MacosRunner::new(app.clone());
-    macos.preview = preview.map(str::to_owned);
+    if host == Some("macos") {
+        macos.preview = preview.map(str::to_owned);
+    }
     if let (Some("web"), Some(s)) = (host, server.as_ref()) {
         open_browser(s.url());
     }
     let launch = match host {
         Some("ios") => {
-            observe_ios(&mut inputs, &app);
+            observe_ios(&mut inputs, &app, ios.preview.as_deref());
             ios.stamp_and_launch(ios_host)
                 .map_err(|err| ios_refusals(request, err))
         }
@@ -205,7 +208,7 @@ pub fn run(request: &Request) -> Outcome {
                         inputs.opens(Some("ios"));
                         let chosen = ios.choose(sim_arg, key == b'I', Some(&mut term));
                         if ios.active_sim.is_some() {
-                            observe_ios(&mut inputs, &app);
+                            observe_ios(&mut inputs, &app, ios.preview.as_deref());
                         }
                         if let Err(err) = chosen.and_then(|host| ios.stamp_and_launch(host)) {
                             report_ios_error(request, err);
@@ -248,7 +251,7 @@ pub fn run(request: &Request) -> Outcome {
                     report_build(inputs, built);
                 }
                 if ios.active_sim.is_some() {
-                    observe_ios(inputs, &app);
+                    observe_ios(inputs, &app, ios.preview.as_deref());
                 }
                 if manual {
                     (ios.running, macos.running) = (None, None);
@@ -365,6 +368,7 @@ fn run_once(request: &Request) -> Outcome {
     let sim_arg = request.string("sim");
     if host == Some("ios") {
         let mut runner = IosRunner::new(app.to_owned());
+        runner.preview = request.string("preview").map(str::to_owned);
         let host = match runner.preflight(io::stderr()) {
             Ok(host) => host,
             Err(error) => return Outcome::refused(ios_refusals(request, error)),
@@ -378,7 +382,7 @@ fn run_once(request: &Request) -> Outcome {
         eprintln!("exact dev (iOS): building for {}...", simulator_label(&sim));
         return stamp_ios_once(request, &sim, remember, |out| {
             if matches!(host, InteractiveHost::Resident) {
-                return Resident::launch_live(DEV_SESSION, out, app).map(|_| None);
+                return runner.build_resident(out).map(|_| None);
             }
             let (bundle, _) = runner.modules.build(&host, app, out)?;
             Ok(Some(bundle).filter(|bundle| !bundle.starts_with(out)))
@@ -440,8 +444,12 @@ fn stamp_ios_once(
         text += &format!("App: {}\n", bundle.display());
     }
     let mut out = dev_result(Some("ios"), None, 1, Some(sim), false, text);
+    let mut argv = ["exact", "dev", "ios"].map(String::from).to_vec();
+    if let Some(name) = request.string("preview") {
+        argv.extend(["--preview".to_owned(), name.to_owned()]);
+    }
     out.next.push(Next {
-        argv: ["exact", "dev", "ios"].map(String::from).to_vec(),
+        argv,
         why: "Build, install and open the app".into(),
         applicability: exact_diag::Applicability::None,
     });
@@ -488,6 +496,7 @@ fn listener_socket(dir: &Option<tempfile::TempDir>) -> Option<PathBuf> {
 }
 
 struct IosRunner {
+    preview: Option<String>,
     app: PathBuf,
     run_root: PathBuf,
     generation: u64,
@@ -518,6 +527,7 @@ impl IosRunner {
         Self {
             app,
             run_root,
+            preview: None,
             generation: 0,
             current: None,
             listener: None,
@@ -536,6 +546,10 @@ impl IosRunner {
         }
     }
 
+    fn build_resident(&self, out: &Path) -> exact_apple_tool::Result<Publication> {
+        Resident::launch_selection(DEV_SESSION, out, &self.app, self.preview.as_deref())
+    }
+
     fn warn_split(&mut self, omitted: bool, mut warnings: impl Write) -> io::Result<()> {
         if omitted && !self.warned_split {
             let message = super::release::split_warning(exact_apple_stamp::SdkTarget::Simulator);
@@ -546,7 +560,8 @@ impl IosRunner {
     }
 
     fn preflight(&mut self, mut warnings: impl Write) -> exact_apple_tool::Result<InteractiveHost> {
-        let mut preview = Resident::preflight_interactive(DEV_SESSION, &self.app)?;
+        let mut preview =
+            Resident::preflight_selection(DEV_SESSION, &self.app, self.preview.as_deref())?;
         let omitted = if preview.uses_split && std::env::var_os("EXACT_TOOLCHAIN_ROOT").is_some() {
             // Only a checkout can compile the resident host from source.
             preview.host = InteractiveHost::Modules;
@@ -559,6 +574,9 @@ impl IosRunner {
             return Err(
                 format!("splitCollapsed needs a host with the split presenter. {remedy}").into(),
             );
+        }
+        if self.preview.is_some() && !matches!(preview.host, InteractiveHost::Resident) {
+            return Err("A named preview needs the prebuilt iOS host. Use sample props or run exact dev ios without --preview to link the app.".into());
         }
         self.warn_split(omitted, &mut warnings)?;
         let whole = match &preview.host {
@@ -624,7 +642,7 @@ impl IosRunner {
         );
         let (bundle, identifier, publication) = match host {
             InteractiveHost::Resident => {
-                let publication = Resident::launch_live(DEV_SESSION, &gen_dir, &self.app)?;
+                let publication = self.build_resident(&gen_dir)?;
                 let (bundle, id) = (publication.bundle.clone(), publication.identifier.clone());
                 (bundle, id, Some(publication))
             }
@@ -653,20 +671,28 @@ impl IosRunner {
                     ios::bundle(current),
                     publication.as_ref().and_then(ios::bundle),
                     &mut self.running,
-                    built,
+                    built.clone(),
                 );
-                if let Err(why) = result {
-                    drop(publication);
-                    let _ = fs::remove_dir_all(gen_dir);
-                    return Err(
-                        format!("{why} Press r or restart `exact dev ios` to rebuild.").into(),
-                    );
+                match result {
+                    Ok(()) => {
+                        self.follow_watch(&sim, &bundle);
+                        drop(publication);
+                        let _ = fs::remove_dir_all(gen_dir);
+                        eprintln!("exact dev (iOS): applied the save in place [pid {pid}]");
+                        return Ok(());
+                    }
+                    Err(why) if self.preview.is_some() => {
+                        eprintln!("exact dev (iOS): {why} Reopening the selected preview.");
+                    }
+                    Err(why) => {
+                        drop(publication);
+                        let _ = fs::remove_dir_all(gen_dir);
+                        return Err(format!(
+                            "{why} Press r or restart `exact dev ios` to rebuild."
+                        )
+                        .into());
+                    }
                 }
-                self.follow_watch(&sim, &bundle);
-                drop(publication);
-                let _ = fs::remove_dir_all(gen_dir);
-                eprintln!("exact dev (iOS): applied the save in place [pid {pid}]");
-                return Ok(());
             }
         }
         let (url, accepts_edits) = interactive::launch_details(&self.app, &bundle)?;
@@ -970,6 +996,12 @@ fn ios_refusals(request: &Request, error: exact_apple_tool::Failure) -> Vec<Diag
     use exact_apple_tool::Failure::{DevelopmentHost, Environment, ResidentSwift, Usage};
     if matches!(error, Environment(_) | ResidentSwift { .. } | Usage(..)) {
         return vec![launch_refusal(app, error)];
+    }
+    if request.string("preview").is_some() {
+        return match error {
+            exact_apple_tool::Failure::Admission(findings) | DevelopmentHost(findings) => findings,
+            error => vec![launch_refusal(app, error)],
+        };
     }
     let argv = ["check", "ios"].map(String::from);
     let mut found = crate::parse::parse(&crate::grammar(), &argv, app)
@@ -1275,10 +1307,13 @@ fn open_browser(url: &str) {
         .spawn();
 }
 
-fn observe_ios(inputs: &mut InputWatch, app: &Path) {
+fn observe_ios(inputs: &mut InputWatch, app: &Path, preview: Option<&str>) {
     let entry = app.join("app.contract");
-    let (built, paths) = contract::CompileSession::new()
-        .observe_source_paths(|session| session.compile_path_ported_for_target(&entry, "ios"));
+    let (built, paths) =
+        contract::CompileSession::new().observe_source_paths(|session| match preview {
+            Some(name) => session.compile_dev_preview(&entry, "ios", name),
+            None => session.compile_path_ported_for_target(&entry, "ios"),
+        });
     if let Ok(product) = &built {
         let plan = match product {
             contract::PortCompiled::Ordinary(plan, _) => plan,

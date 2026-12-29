@@ -1204,7 +1204,7 @@ Hosts: web, ios, macos, linux, windows; optional (with none, serves the app inte
 Target: none.
 Arguments:
   --port <integer>  optional. HTTP port (0 for ephemeral, default scans 8765–8864).
-  --preview <string>  optional. Open a named Contract preview using the Mac window’s settings.
+  --preview <string>  optional. Open a named Contract preview on macOS or the iOS Simulator.
   --sim <string>  optional. iOS Simulator UDID, exact name, or unambiguous iOS substring.
 Flags:
   --pick            Choose an iOS Simulator before launch.

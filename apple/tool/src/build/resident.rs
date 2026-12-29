@@ -41,7 +41,7 @@ impl Resident {
     }
     pub fn check(session: &str, app: &Path) -> Result<()> {
         Self::validate(session, app)?;
-        let (manifest, plan, map) = Self::source_plan(app, admit_manifest(app)?)?;
+        let (manifest, plan, map) = Self::source_plan(app, admit_manifest(app)?, None)?;
         check_swift(app, &manifest, &plan, &map)
     }
     pub(super) fn validate(session: &str, app: &Path) -> Result<()> {
@@ -55,7 +55,7 @@ impl Resident {
     }
     pub fn preflight(session: &str, app: &Path) -> Result<Option<PathBuf>> {
         Self::validate(session, app)?;
-        let (manifest, plan, map) = Self::source_plan(app, admit_manifest(app)?)?;
+        let (manifest, plan, map) = Self::source_plan(app, admit_manifest(app)?, None)?;
         check_swift(app, &manifest, &plan, &map)?;
         let (_, mut admission) = Self::admission(app, &manifest, &plan, &map, false)?;
         let names = exact_core_plan::app_sources(&plan);
@@ -76,14 +76,24 @@ impl Resident {
         Ok(worker.ok())
     }
     pub fn preflight_interactive(session: &str, app: &Path) -> Result<InteractivePreview> {
+        Self::preflight_selection(session, app, None)
+    }
+
+    pub fn preflight_selection(
+        session: &str,
+        app: &Path,
+        name: Option<&str>,
+    ) -> Result<InteractivePreview> {
         Self::validate(session, app)?;
         let manifest = read_manifest(app)?;
         if super::keeps_secrets(app) {
             super::check_secret_owner(&manifest).map_err(Failure::check)?;
         }
-        let (manifest, plan, map) = Self::source_plan(app, manifest)?;
+        let (manifest, plan, map) = Self::source_plan(app, manifest, name)?;
         let host = match Self::prebuilt_host(app, &manifest, &plan, &map) {
-            Err(error) if links_whole_apps() && runs_standalone(&plan, &map, app) => {
+            Err(error)
+                if name.is_none() && links_whole_apps() && runs_standalone(&plan, &map, app) =>
+            {
                 InteractiveHost::Standalone(error.to_string())
             }
             host => host?,
@@ -129,6 +139,7 @@ impl Resident {
     fn source_plan(
         app: &Path,
         manifest: contract::Manifest,
+        name: Option<&str>,
     ) -> Result<(contract::Manifest, exact_plan::Plan, contract::SourceMap)> {
         let id = &manifest.id;
         reject_if!(!id.split('.').all(|label| {
@@ -139,7 +150,8 @@ impl Resident {
         }) =>
             "open ios: invalid app.id; repair ASCII labels in app.json".into());
         let entry = app.join("app.contract");
-        let (plan, map) = origin::compile(&entry, origin::Target::Resident, |errors| {
+        let target = name.map_or(origin::Target::Resident, origin::Target::Preview);
+        let (plan, map) = origin::compile(&entry, target, |errors| {
             let findings = errors
                 .into_iter()
                 .map(|error| {
@@ -193,6 +205,30 @@ impl Resident {
         interactive: bool,
         stage: impl FnMut(&str) -> Result<()>,
     ) -> Result<Publication> {
+        let mode = if interactive {
+            prebuilt::Mode::Live(None)
+        } else {
+            prebuilt::Mode::Session
+        };
+        Self::stamp_selection(session, out, app, mode, stage)
+    }
+
+    pub fn launch_selection(
+        session: &str,
+        out: &Path,
+        app: &Path,
+        name: Option<&str>,
+    ) -> Result<Publication> {
+        Self::stamp_selection(session, out, app, prebuilt::Mode::Live(name), |_| Ok(()))
+    }
+
+    fn stamp_selection(
+        session: &str,
+        out: &Path,
+        app: &Path,
+        mode: prebuilt::Mode<'_>,
+        stage: impl FnMut(&str) -> Result<()>,
+    ) -> Result<Publication> {
         Self::validate(session, app)?;
         let output = Output::claim(out)?;
         let source = out.join("source/app.contract");
@@ -200,15 +236,7 @@ impl Resident {
             fs::remove_dir_all(source.parent().unwrap())?;
         }
         copy(app, source.parent().unwrap())?;
-        prebuilt::stamp_with(
-            session,
-            || Ok(output),
-            &source,
-            app,
-            interactive,
-            stage,
-            None,
-        )
+        prebuilt::stamp_with(session, || Ok(output), &source, app, mode, stage, None)
     }
 }
 /// Whether the app runs when the checkout links it whole. A collection needs its server, and no

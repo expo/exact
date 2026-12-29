@@ -60,7 +60,7 @@ fn resident_preflight_admits_canvas_with_explicit_no_material_and_refuses_active
             || Err("captured Canvas reached publication".into()),
             &snapshot.join("app.contract"),
             &dir,
-            false,
+            prebuilt::Mode::Session,
             |_| Ok(()),
             None,
         );
