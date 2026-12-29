@@ -22,11 +22,7 @@ fn first_layout_matches_native_fields_labels_and_switches() -> exact_apple_tool:
     fs::create_dir_all(app.join("modules/apple")).unwrap();
     fs::write(app.join("app.json"), r#"{"name":"Field","app":{"id":"dev.exact.field","name":"Field"},"host":{"ios":{"minimumOS":"17.0"}},"modules":["field-panel"]}"#).unwrap();
     let source = app.join("app.contract");
-    fs::write(
-        &source,
-        include_str!("../../../../apps/apple-fields/native.contract"),
-    )
-    .unwrap();
+    fs::write(&source, include_str!("fields.contract")).unwrap();
     fs::write(app.join("modules/apple/FieldPanel.swift"), r#"import UIKit
 let exactModule: ExactModule.Type = FieldModule.self
 final class FieldModule: ExactModule {

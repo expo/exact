@@ -314,7 +314,7 @@ class ImageStore(
         val url = key.url
         val isHttp = url.startsWith("http://") || url.startsWith("https://")
         val appFile = url.startsWith("app:/")
-        val assetPath = if (isHttp || appFile) null else bundledAssetPath(url)
+        val assetPath: String?
         val flight: Flight
         while (true) {
             if (shutdown.get()) return false
@@ -332,8 +332,9 @@ class ImageStore(
             }
             val hit = if (appFile) null else cache.get(key)
             if (IMAGE_SIZES && hit != null) sizes?.decoded(key, hit)
+            val path = if (hit != null || isHttp || appFile) null else bundledAssetPath(url)
             val failed = !appFile && hit == null &&
-                ((!isHttp && assetPath == null && (!IMAGE_DATA || imageDataHeader(url) == null)) ||
+                ((!isHttp && path == null && (!IMAGE_DATA || imageDataHeader(url) == null)) ||
                     failures.suppressed(key, SystemClock.uptimeMillis()))
             if (hit != null || failed) {
                 if (IMAGE_EVENTS && reportCached(spec, hit != null)) scheduleBatch()
@@ -347,6 +348,7 @@ class ImageStore(
             val candidate = Flight(url)
             candidate.addDemand(key, priority, spec)
             if (flights.putIfAbsent(url, candidate) == null) {
+                assetPath = path
                 flight = candidate
                 break
             }

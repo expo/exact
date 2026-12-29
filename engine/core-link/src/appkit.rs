@@ -115,18 +115,8 @@ fn vertical_conflicts(plan: &Plan, style: StyleId) -> BTreeSet<AdmissionSite> {
     for (i, node) in plan.nodes.iter().enumerate() {
         let id = NodesId(i as u32);
         if let Some(key) = mode(id) {
-            let boundary = |at, _, _| {
-                style == StyleId::UserSelect
-                    && plan
-                        .node(at)
-                        .bindings
-                        .iter()
-                        .any(|k| plan.binding(k).is_style(style))
-            };
-            if mounts
-                .ancestors_until(Some(id), None, None, boundary)
-                .into_iter()
-                .any(applies)
+            if (style != StyleId::UserSelect && applies(id))
+                || mounts.ancestors(&node).into_iter().any(applies)
             {
                 sites.insert(AdmissionSite::Binding(key));
             }
@@ -175,18 +165,18 @@ pub fn appkit_presenter_refusals(plan: &Plan, is_origin: bool) -> (Vec<Presenter
         "selectionchange needs a text field or a selectable paragraph on macOS",
         "Set user-select to text on a passive paragraph.",
     );
-    for (style, name) in [
-        (StyleId::UserSelect, "user-select"),
-        (StyleId::TextDecorationLine, "text-decoration"),
-    ] {
-        let sites = vertical_conflicts(plan, style);
-        report(
-            sites,
-            &format!("style.{}", style.name()),
-            &format!("macOS cannot apply `{name}` to vertical text"),
-            &format!("Remove `{name}` or omit `writing-mode` for horizontal text."),
-        );
-    }
+    report(
+        vertical_conflicts(plan, StyleId::UserSelect),
+        &format!("style.{}", StyleId::UserSelect.name()),
+        "macOS requires `user-select` on the vertical paragraph itself",
+        "Move `user-select` from the ancestor or run to the `text` with `writing-mode`.",
+    );
+    report(
+        vertical_conflicts(plan, StyleId::TextDecorationLine),
+        &format!("style.{}", StyleId::TextDecorationLine.name()),
+        "macOS cannot apply `text-decoration` to vertical text",
+        "Remove `text-decoration` or omit `writing-mode` for horizontal text.",
+    );
     let pasted = exact_core_plan::native_tables::listeners(plan, EventKind::Paste);
     let (message, guidance) = if is_origin {
         (

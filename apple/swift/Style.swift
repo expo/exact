@@ -130,7 +130,7 @@ final class SceneScroll: SceneScrollBase {
     while let id = pending.popLast() {
       content.formUnion(outerShadowLayers(host, id))
       if let backing = host.layers[id], !groupedPaint(host, id) { content.insert(backing) }
-      if let view = host.views[id] {
+      if let view = host.views[id] ?? rasterRow(host, id).view {
         content.insert(view.layer)
       } else {
         pending += snapshot.children(id)
@@ -581,8 +581,10 @@ extension SessionView {
     mask.path =
       inner.map { roundedBoxPath(rect.minX, rect.minY, rect.width, rect.height, $0, inset: true) }
       ?? CGPath(rect: rect, transform: nil)
+    // A continuous face replaces the path fill. Other sublayers belong to glass presses.
+    let previousFace = mask.fillColor == nil ? mask.sublayers?.first : nil
     if let continuous, continuous.radius > 0 {
-      let face = mask.sublayers?.first ?? CALayer()
+      let face = previousFace ?? CALayer()
       suppressLayerActions(face)
       face.frame = rect
       face.backgroundColor = UIColor.black.cgColor
@@ -590,9 +592,9 @@ extension SessionView {
       face.cornerRadius = continuous.radius
       face.maskedCorners = continuous.corners
       mask.fillColor = nil
-      if face.superlayer == nil { mask.addSublayer(face) }
+      if face.superlayer == nil { mask.insertSublayer(face, at: 0) }
     } else {
-      mask.sublayers?.first?.removeFromSuperlayer()
+      previousFace?.removeFromSuperlayer()
       mask.fillColor = UIColor.black.cgColor
     }
     if layer.cornerRadius != 0 { layer.cornerRadius = 0 }
@@ -624,7 +626,9 @@ extension SessionView {
     }
     for id in paintOrderNodes {
       var at = snapshot.parent(id)
-      while at >= 0 && views[UInt32(at)] == nil { at = snapshot.parent(UInt32(at)) }
+      while at >= 0 && views[UInt32(at)] == nil && !rasterRow(self, UInt32(at)).boundary {
+        at = snapshot.parent(UInt32(at))
+      }
       if let changed, !changed.contains(at) { continue }
       stacked.insert(at >= 0 ? at : -1)
       if #available(iOS 26.0, *), at >= 0, let scroll = views[UInt32(at)] as? SceneScroll {
@@ -1214,3 +1218,7 @@ private func sheetMaterial(_: some UIView, _: UInt32) -> Bool { false }
 ) -> Bool { false }
 
 @inline(__always) private func inScrollMargin(_: some UIView, _: CGPoint) -> Bool { false }
+
+private func rasterRow(_: some UIView, _: UInt32) -> (boundary: Bool, view: UIView?) {
+  (false, nil)
+}
