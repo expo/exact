@@ -66,6 +66,15 @@ impl<'a> Reader<'a> {
         self.remaining() == 0
     }
 
+    /// Commit the cursor once, including bytes consumed before an error.
+    #[inline]
+    pub(crate) fn consume<T>(&mut self, read: impl FnOnce(&mut &[u8]) -> T) -> T {
+        let mut rest = &self.bytes[self.pos..];
+        let value = read(&mut rest);
+        self.pos = self.bytes.len() - rest.len();
+        value
+    }
+
     /// Take `n` bytes.
     #[inline(always)]
     pub fn bytes(&mut self, n: usize) -> Result<&'a [u8], PlanError> {
