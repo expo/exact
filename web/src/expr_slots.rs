@@ -11,7 +11,7 @@ pub(super) struct Slots {
     /// Each open branch, outermost first: the length of its shared prefix and
     /// the slots after it, last slot first. Those slots are the branch's input
     /// during the first arm and the first arm's result during the second.
-    branches: Vec<(usize, Vec<Entry>)>,
+    pub(super) branches: Vec<(usize, Vec<Entry>)>,
 }
 
 impl std::ops::Deref for Slots {

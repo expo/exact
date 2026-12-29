@@ -103,8 +103,14 @@ pub(crate) fn runtime(
         source.push_str(&edge_pins(selection)?);
     }
     // Searches copies of unmounted rows, including stubs inside another list.
-    source.push_if(selection.fragments, include_str!("../list-window-fragment.js"));
-    source.push_if(selection.estimated, include_str!("../list-window-measured.js"));
+    source.push_if(
+        selection.fragments,
+        include_str!("../list-window-fragment.js"),
+    );
+    source.push_if(
+        selection.estimated,
+        include_str!("../list-window-measured.js"),
+    );
     for (hook, body) in [
         ("/*list.scroll-to*/", SCROLL_TO),
         ("/*list.preview*/", PREVIEW),

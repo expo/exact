@@ -9,9 +9,10 @@ pub(crate) fn runtime(plan: &Plan, census: &crate::census::Census) -> String {
     let m = &plan.facts.modules;
     // A popup must open in the press handler, even before the module host downloads.
     let mut init = optional(m.browser, || {
-        let source = include_str!("../../../modules/packages/in-app-browser/web/in-app-browser.mjs")
-            .strip_prefix("export ")
-            .unwrap();
+        let source =
+            include_str!("../../../modules/packages/in-app-browser/web/in-app-browser.mjs")
+                .strip_prefix("export ")
+                .unwrap();
         let adapter = crate::sanitize::escape_inline_script(&crate::events::compact_script(source));
         format!("const $browser=({adapter})({{root:r}});")
     });
