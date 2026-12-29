@@ -625,6 +625,7 @@ impl Sheet {
                     // A split template or a shared row can live outside the view's declarations.
                     _ if plan.facts.release_single_session
                         && !plan.facts.tx_split
+                        && !census.data_regions
                         && plan.facts.shapes.get().is_none_or(|s| s.site(id).is_none()) =>
                     {
                         let css = crate::resource::quote(&normalized);
