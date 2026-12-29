@@ -210,7 +210,6 @@ type UseContexts<'a> = BTreeMap<&'a str, Vec<(Span, Option<ContextKey>, Option<&
 /// nearest element is a [`PLAIN`] container or a paragraph with no tainting ancestor and the
 /// caller supplies suitable SVG tints and action bindings.
 fn use_contexts<'a>(
-    file: &contract_syntax::File,
     (caller, types): (&'a Component, &contract_types::ComponentTypes),
     task_frames: &BTreeMap<String, Span>,
     styles: &BTreeMap<&str, &[Attr]>,
@@ -260,7 +259,7 @@ fn use_contexts<'a>(
                 span,
             } => {
                 let tint_ok =
-                    crate::components_svg_tint::use_tint_proved(file, name, args, svg_tint_props);
+                    crate::components_svg_tint::use_tint_proved(name, args, svg_tint_props);
                 let reads_place = at.dialog && around.reads_dialog(name, children)
                     || at.scroller && around.scrollers.contains(name.as_str());
                 let (context, bad_kind) = if !fully_bound(name, args) {
@@ -1050,7 +1049,6 @@ pub(crate) fn prepare_with_expanded_tier(
         };
         // Collect use contexts from the expanded root AND from kept component bodies (for nested DAG uses).
         let mut contexts = use_contexts(
-            file,
             (&ex.root, &types.components[0]),
             &expanded.task_frames,
             &style_map,
@@ -1079,7 +1077,6 @@ pub(crate) fn prepare_with_expanded_tier(
                 let c = caller.0;
                 if keep.contains(&c.name) {
                     let body_ctxs = use_contexts(
-                        file,
                         caller,
                         &expanded.task_frames,
                         &style_map,

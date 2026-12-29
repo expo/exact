@@ -897,7 +897,9 @@ pub(crate) fn prune_nested_dag(
                     has_children_slot(c)
                         || !inlineable_pure_child(target)
                         || by_name.get(target.as_str()).is_some_and(|child| {
-                            crate::components_svg_tint::has_inline_unproved_svg_tint(child, args)
+                            crate::components_svg_tint::has_inline_unproved_svg_tint(
+                                file, child, args,
+                            )
                         })
                 }
                 _ => false,

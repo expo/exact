@@ -697,51 +697,40 @@ fn with_style_reaches_a_component_used_under_it() {
     }
 }
 
+/// `Icon` reads its size from a record, so it has no shared body of its own. `Card` holds a copy.
 #[test]
-fn svg_tint_uses_declared_default_and_rejects_multi_value_or_negative_literals() {
-    let positive = r##"component App:
+fn a_shared_body_copies_an_svg_that_omits_its_defaulted_tint() {
+    let omitted = r##"type Box = { w: number }
+component App:
   view:
     column:
-      Icon()
-      Icon(tint="#112233")
-      Icon()
-component Icon(tint: string = "currentColor"):
+      Card(box=Box(w=24))
+      Card(box=Box(w=16))
+component Card(box: Box):
   view:
-    svg viewBox="0 0 24 24" width=24 height=24 color=tint aria-hidden=true:
+    row:
+      Icon(box=box)
+      text "card"
+component Icon(box: Box, tint: string = "currentColor"):
+  view:
+    svg viewBox="0 0 24 24" width=box.w height=24 color=tint aria-hidden=true:
       path d="M0 0 L24 24" stroke="currentColor" fill="none"
 "##;
-    let (framed, inline) = lower_frames_and_inline(positive, None);
-    let (framed, inline) = (
-        framed.expect("positive framed"),
-        inline.expect("positive inline"),
-    );
-    assert_eq!(
-        framed.component_uses.len(),
-        3,
-        "omitted tint prop with valid default should frame"
-    );
+    let (framed, inline) = lower_frames_and_inline(omitted, None);
+    let (framed, inline) = (framed.unwrap(), inline.unwrap());
+    assert_eq!(framed.component_uses.len(), 2);
     assert_eq!(
         snap_tree(&boot(framed.redecode().unwrap()).unwrap()),
         snap_tree(&boot(inline.redecode().unwrap()).unwrap()),
     );
+    let supplied = omitted.replace("Icon(box=box)", r#"Icon(box=box, tint="currentColor")"#);
+    let (supplied, _) = lower_frames_and_inline(&supplied, None);
+    assert_eq!(framed.encode(), supplied.unwrap().encode());
 
-    // Negative: multi-value tint literal keeps that caller inline while valid callers share.
-    let multi = positive.replace("Icon(tint=\"#112233\")", "Icon(tint=\"#111 #222\")");
-    let (fm, im) = lower_frames_and_inline(&multi, None);
-    assert_eq!(
-        fm.as_ref().err(),
-        im.as_ref().err(),
-        "multi-value tint matches inline refusal"
-    );
-    if let (Ok(fp), Ok(ip)) = (fm, im) {
-        assert_eq!(
-            fp.component_uses.len(),
-            2,
-            "multi-value caller stays inline while valid defaults share"
-        );
-        assert_eq!(
-            snap_tree(&boot(fp.redecode().unwrap()).unwrap()),
-            snap_tree(&boot(ip.redecode().unwrap()).unwrap()),
-        );
+    // A default that is not one color is refused where the expanded page refuses it.
+    for bad in ["#111 #222", "-#111"] {
+        let src = omitted.replace(r#"= "currentColor""#, &format!("= \"{bad}\""));
+        let (framed, inline) = lower_frames_and_inline(&src, None);
+        assert_eq!(framed.expect_err(bad), inline.expect_err(bad));
     }
 }
