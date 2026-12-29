@@ -142,6 +142,20 @@ import UIKit
           return self.text("more") == answer
         })
     }
+    for (button, offset) in [
+      ("missing", 200), ("grow", 200), ("start", 0), ("down", 120), ("end", 300),
+    ] {
+      let height = button == "missing" ? 300 : 400
+      let expected = "0 \(offset) 240 \(height) 240 100"
+      act(
+        button, { self.press(button) },
+        until: {
+          self.press("check")
+          return self.text("box") == expected
+            && (button == "grow" || self.text("event") == expected)
+            && (self.view("s") as? UIScrollView)?.contentOffset.y == CGFloat(offset)
+        })
+    }
     steps.append(
       (
         "number keyboards",

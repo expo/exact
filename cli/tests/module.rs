@@ -159,6 +159,34 @@ test "two":
     let said = run();
     assert!(said[0].contains("TS2322"), "{}", said[0]);
     assert!(!said[0].contains("browser run"), "{}", said[0]);
+
+    // Plain app.ts cannot read location or construct a function at run time.
+    words(r#""""#);
+    write(
+        "app.json",
+        r#"{"app":{"id":"dev.exact.near","name":"Near"}}"#,
+    );
+    let plain = run();
+    assert!(plain[0].contains("new Function"), "{plain:?}");
+    assert!(!plain[0].contains("browser run"), "{plain:?}");
+
+    // The hint must use the Contract that produced the refusal, even after an edit.
+    write(
+        "app.ts",
+        r#"export function readSaid(): { words: string } { return { words: "hi" } }"#,
+    );
+    let (plan, map) = contract::compile_path_mapped(&tmp.path().join("app.contract")).unwrap();
+    write(
+        "app.contract",
+        "component App:\n  view:\n    nonexistent_widget said.words\n",
+    );
+    let refused = run();
+    assert!(!refused.is_empty());
+    assert!(
+        refused.iter().all(|m| !m.contains("browser run")),
+        "{refused:?}"
+    );
+    assert!((exact_cli::APP_BUILDER.web)(tmp.path(), &plan, &map));
 }
 
 /// The web and every other host take an import that ends in `.ts`.

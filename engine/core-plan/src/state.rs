@@ -1061,7 +1061,7 @@ impl<'a, const DATA: bool, const SELECT: u32> Image<'a, DATA, SELECT> {
             .graph
             .read(cell, self.changes, &mut self.reads)
             .cloned()
-            .ok_or(Trap::Malformed { pc })
+            .ok_or_else(|| Trap::Malformed { pc })
     }
 }
 impl<const DATA: bool, const SELECT: u32> Scope for Image<'_, DATA, SELECT> {
@@ -1320,7 +1320,7 @@ impl<const DATA: bool, const SELECT: u32> Scope for Image<'_, DATA, SELECT> {
         }
         let value = self.read_cell(index, pc)?;
         #[cfg(not(exact_core_no_std))]
-        if !self.changes.contains_key(&index) {
+        if !self.state.pending_direct_slots.is_empty() && !self.changes.contains_key(&index) {
             if let Some((_, direct)) = self
                 .state
                 .pending_direct_slots
@@ -1349,12 +1349,9 @@ impl<const DATA: bool, const SELECT: u32> Scope for Image<'_, DATA, SELECT> {
         region.is_none().then_some(&mut self.shared)
     }
     fn derive(&mut self, i: u32, pc: usize) -> Result<Value, Trap> {
-        let derived = self
-            .state
-            .derives
-            .get(i as usize)
-            .and_then(Option::as_ref)
-            .ok_or(Trap::Malformed { pc })?;
+        let Some(Some(derived)) = self.state.derives.get(i as usize) else {
+            return Err(Trap::Malformed { pc });
+        };
         if i > self.deriving && derived.alias.is_some() {
             // The graph reserves a source per derive. An alias uses its original
             // slot, leaving the last reserved source free to record this wait.

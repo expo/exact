@@ -568,6 +568,18 @@ fn shared_swift_sources_bind_both_apple_receipts_and_neither_other_host() {
 }
 
 #[test]
+fn another_source_file_for_a_host_leaves_the_declaration_as_it_is() {
+    let app = App::new();
+    let id = "local/scanner";
+    app.file("modules/scanner/macos/Scanner.swift", "struct Scanner {}");
+    let before = declaration(&app.0, id).unwrap();
+    app.file("modules/scanner/macos/Table.swift", "struct Table {}");
+    assert_eq!(declaration(&app.0, id).unwrap(), before);
+    app.file("modules/scanner/android/Scan.kt", "// Android");
+    assert_ne!(declaration(&app.0, id).unwrap(), before);
+}
+
+#[test]
 fn seeded_a_refused_operation_says_what_would_work() {
     let app = App::new();
     app.file("app.json", r#"{"packages":["local/board"]}"#);

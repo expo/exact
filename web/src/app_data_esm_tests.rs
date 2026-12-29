@@ -322,7 +322,7 @@ fn seeded_grants_take_the_same_expressions_as_every_other_host() {
         "component App:\n  resource at = now() as shape number\n  view:\n    text \"Demo\"\n",
     );
     let plan = contract::compile_path(&root.join("app.contract")).unwrap();
-    let mut admit = |constants: &str| {
+    let admit = |constants: &str| {
         let source =
             format!("{constants}\nexport function now(): number {{ return Date.now(); }}\n");
         write("app.ts", &source);
