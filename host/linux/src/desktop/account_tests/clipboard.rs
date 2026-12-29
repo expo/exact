@@ -2,6 +2,7 @@
 use super::*;
 use crate::desktop::origin::tests::clipboard::{share, Sent};
 use crate::providers::{tests::clipboard_provider, Package, Services};
+use exact_engine_api::{Answered, Event, Question, Verdict};
 use exact_module_schema::local::clipboard::{CHANGES, READ_TEXT, WRITE_HTML};
 use serde_json::json;
 
@@ -18,7 +19,8 @@ macro_rules! declared {
 /// Notes, whose window copies a message, pastes, and follows what the clipboard holds.
 fn source(copy: &str) -> String {
     let calls = format!(
-        r#"  resource kinds = clipboardKinds() as shape ClipboardKinds
+        r#"  state follows = true
+  resource kinds = clipboardKinds() when follows as shape ClipboardKinds
   mutation copied as shape string
   mutation pasted as shape ClipboardText
   action message:
@@ -26,13 +28,17 @@ fn source(copy: &str) -> String {
     send copied = {copy}
   action paste:
     send pasted = readText()
+  action follow:
+    follows = !follows
   action typeDraft(v: string):
     writeText(text="without a press")
     send pasted = readText()"#
     );
     let shown = r#"    column gap=8:
-      button "Copy a message" press=message
-      button "Paste" press=paste
+      button "Copy a message" press=message testId="copy"
+      button "Paste" press=paste testId="paste"
+      button `Follows ${follows}` press=follow testId="follow"
+      button `Draft ${draft}`
       button (kinds.text ? "Holds text" : "Holds nothing")
       button (match copied { case some(html) => html, case none => "" })
       button (match pasted { case some(held) => held.text ?? "No text", case none => "" })
@@ -50,12 +56,8 @@ fn source(copy: &str) -> String {
     format!("{calls}\n{notes}")
 }
 
-/// Opens the app as `exact build linux` packs it, and signs in to north, then to south.
-fn opened(
-    source: &str,
-    app_ts: Option<(String, String)>,
-    check: impl FnOnce(&Sender<Action>, &mut Pages, &Sent),
-) {
+/// The app as `exact build linux` packs it.
+fn packed(source: &str, app_ts: Option<(String, String)>) -> (fixture::Notebook, Answers, Sent) {
     let mut manifest: serde_json::Value =
         serde_json::from_str(include_str!("../../../../../apps/notes/release/app.json")).unwrap();
     let clipboard: serde_json::Value = serde_json::from_str(declared!("app.json")).unwrap();
@@ -94,12 +96,24 @@ fn opened(
         script: account.module.clone().map(|module| (plan, module)),
         services: Some(services),
     };
+    (fixture, answers, sent)
+}
+
+/// Opens the app, which signs in to north, then to south.
+fn opened(
+    source: &str,
+    app_ts: Option<(String, String)>,
+    streams: &'static str,
+    check: impl FnOnce(&Sender<Action>, &mut Pages, &Sent, &SharedStore<OAuthMemoryStore>),
+) {
+    let (fixture, answers, sent) = packed(source, app_ts);
     let accounts = Mutex::new(vec!["south", "north"]);
     let authorize: Authorize =
         Arc::new(move |step, _| granted(step, accounts.lock().unwrap().pop().unwrap()));
     let store = Arc::new(SharedStore::new(OAuthMemoryStore::new()));
-    let (input, mut pages, ended) = answering(&fixture, &store, authorize, false, |_| {}, answers);
-    check(&input, &mut pages, &sent);
+    let prepare = |channels: &mut worker::Channels| channels.streams = streams.into();
+    let (input, mut pages, ended) = answering(&fixture, &store, authorize, false, prepare, answers);
+    check(&input, &mut pages, &sent, &store);
     input.send(Action::End).unwrap();
     ended().unwrap();
 }
@@ -129,8 +143,7 @@ fn first(input: &Sender<Action>, pages: &mut Pages) -> Frame {
 
 #[test]
 fn an_account_uses_the_clipboard_and_a_read_ends_with_its_login() {
-    let call = r#"writeHtml(html="<b>Tea</b>", text="*Tea*")"#;
-    opened(&source(call), None, |input, pages, sent| {
+    opened(&source(MESSAGE), None, "", |input, pages, sent, _| {
         let holds = |text| json!({"text": text, "url": false, "html": false, "image": false});
         let mut shown = first(input, pages);
         let outside = sent.call(CHANGES);
@@ -180,7 +193,8 @@ fn app_ts_copies_for_each_login() {
     opened(
         &source(r#"share("Tea")"#),
         Some(share()),
-        |input, pages, sent| {
+        "",
+        |input, pages, sent, _| {
             let mut shown = first(input, pages);
             for account in ["Profile north", "Profile south"] {
                 press(input, pages, &mut shown, "Sign in", account);
@@ -199,4 +213,92 @@ fn app_ts_copies_for_each_login() {
             }
         },
     );
+}
+
+const MESSAGE: &str = r#"writeHtml(html="<b>Tea</b>", text="*Tea*")"#;
+
+#[test]
+fn a_press_reads_the_clipboard_once_the_store_is_free() {
+    opened(&source(MESSAGE), None, "", |input, pages, sent, store| {
+        let mut shown = first(input, pages);
+        press(input, pages, &mut shown, "Sign in", "Profile north");
+        sent.call(CHANGES);
+        sent.call(CHANGES);
+        let paste = target(&shown, "Paste").unwrap();
+        let held = store.lease().unwrap();
+        input.send(Action::Press(paste)).unwrap();
+        press(input, pages, &mut shown, "Follows true", "Follows false");
+        drop(held);
+        sent.call(READ_TEXT).finish(Ok(json!({"text": "Milk"})));
+        show(input, pages, &mut shown, "Milk");
+    });
+}
+
+/// The door withholds the calls while another process holds the store, so they leave with those of
+/// a later press.
+#[test]
+fn the_door_withholds_a_read_that_no_press_made_and_a_cancelled_call() {
+    let (fixture, answers, sent) = packed(&source(MESSAGE), None);
+    let store = SharedStore::new(OAuthMemoryStore::new());
+    let window = WindowState {
+        size: (540, 480),
+        facts: WindowFacts::default(),
+    };
+    let opener = opener(
+        crate::desktop::screen::tests::facts::font(),
+        Rc::new(Cell::new(window)),
+        #[cfg(feature = "event-streams")]
+        String::new(),
+    );
+    let mut door = AccountDoor::open(fixture.config, &store, opener, Arc::new(|| {})).unwrap();
+    let (input, _events) = mpsc::channel();
+    let mut linked = linked::Linked::new(answers.services.unwrap(), input);
+    let ask = |door: &mut AccountDoor<_>, button: &str| {
+        let engine = door.engine().unwrap();
+        let from = engine.engine().next_ticket();
+        let test_id = button.into();
+        let Ok(Answered::Node(Some(node))) = engine.sync(Question::Find { test_id }) else {
+            panic!("no button {button}")
+        };
+        engine.post(Event::Press { node });
+        while engine.run() != Verdict::Idle {}
+        from..engine.engine().next_ticket()
+    };
+    let mut release = |door: &mut AccountDoor<_>, copied: Option<std::ops::Range<Ticket>>| {
+        let press = copied.is_some();
+        if let Some(copied) = copied {
+            linked.press(door.generation(), copied);
+        }
+        let calls = door.take_outbound().calls;
+        let cancelled = door.engine().unwrap().take_cancelled();
+        linked.dispatch(door, calls, cancelled, press);
+    };
+    let held = store.lease().unwrap();
+    // It ends the kinds that the page has asked for.
+    ask(&mut door, "follow");
+    ask(&mut door, "paste");
+    release(&mut door, None);
+    assert!(sent.none());
+    drop(held);
+    let copied = ask(&mut door, "copy");
+    release(&mut door, Some(copied));
+    assert_eq!(sent.text(), "replaced by the HTML");
+    sent.call(WRITE_HTML);
+    assert!(sent.none());
+}
+
+/// The streams of an account learn of ended calls too.
+#[cfg(feature = "event-streams")]
+#[test]
+fn an_account_with_an_event_stream_ends_the_calls_that_its_page_left() {
+    let rows = "profile home - - 60000 0 0";
+    opened(&source(MESSAGE), None, rows, |input, pages, sent, _| {
+        let mut shown = first(input, pages);
+        let follows = sent.call(CHANGES);
+        press(input, pages, &mut shown, "Follows true", "Follows false");
+        // The window answers this press after it has ended the calls of the last one.
+        press(input, pages, &mut shown, "Follows false", "Follows true");
+        sent.call(CHANGES);
+        assert!(!follows.live());
+    });
 }

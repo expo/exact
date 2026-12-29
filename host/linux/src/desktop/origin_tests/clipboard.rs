@@ -131,6 +131,7 @@ impl Sent {
         Self(notices)
     }
 
+    #[track_caller]
     pub fn text(&self) -> String {
         let Notice::Write(_, text) = self.0.recv_timeout(LIMIT).unwrap() else {
             panic!("expected a text")
@@ -142,6 +143,7 @@ impl Sent {
         self.0.try_recv().is_err()
     }
 
+    #[track_caller]
     pub fn call(&self, operation: &str) -> Presentation {
         let Notice::Read(request) = self.0.recv_timeout(LIMIT).unwrap() else {
             panic!("expected {operation}")

@@ -193,17 +193,18 @@ impl<C: Clone> CollectionCalls<C> {
     }
 
     /// Only a call that `kind` says is a mutation's can send requests, and only one that a press
-    /// has `activated` can read the clipboard.
+    /// has `activated` can use the clipboard.
     pub(super) fn dispatch(
         &mut self,
         calls: Vec<exact_engine_api::Call<C>>,
-        activated: bool,
+        activated: impl Fn(&C) -> bool,
         kind: impl Fn(&C) -> Option<exact_engine_api::Kind>,
     ) {
         for call in calls {
             let id = self.next;
             self.next = id.checked_add(1).expect("application call id exhausted");
             let kind = kind(&call.capability);
+            let activated = activated(&call.capability);
             self.pending.insert(id, call.capability);
             let answer = Answer::to(id, self.replies.clone());
             #[cfg(feature = "script-worker")]
@@ -249,7 +250,7 @@ impl<C: Clone> CollectionCalls<C> {
     }
 
     /// Send the calls that `engine` released, with the texts that its actions copy between them.
-    /// Only a `press` reads the clipboard or copies a text.
+    /// Only a `press` copies a text, and only `activated` calls can use the clipboard.
     #[cfg(feature = "providers")]
     #[cfg_attr(
         not(all(feature = "clipboard", feature = "clipboard-read")),
@@ -260,11 +261,12 @@ impl<C: Clone> CollectionCalls<C> {
         engine: &mut exact_engine_origin::Collecting,
         mut sent: Vec<exact_engine_api::Call<C>>,
         press: bool,
+        activated: impl Fn(&C) -> bool + Copy,
         kind: impl Fn(&C) -> Option<exact_engine_api::Kind> + Copy,
     ) {
         #[cfg(all(feature = "clipboard", feature = "clipboard-read"))]
         for (earlier, text) in engine.take_ordered_clipboard_writes(&mut sent) {
-            self.dispatch(earlier, press, kind);
+            self.dispatch(earlier, activated, kind);
             if press {
                 self.write_text(&text);
             }
@@ -275,7 +277,7 @@ impl<C: Clone> CollectionCalls<C> {
                 self.write_text(text);
             }
         });
-        self.dispatch(sent, press, kind);
+        self.dispatch(sent, activated, kind);
     }
 
     #[cfg(feature = "clipboard")]

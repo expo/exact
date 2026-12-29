@@ -201,6 +201,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         }
         self.map_calls(|_, call, _, _| call)
     }
+    /// The ticket of the next request. Tickets count up.
+    pub fn next_ticket(&self) -> Ticket {
+        self.session.as_ref().map_or(0, |s| s.next_ticket())
+    }
     pub fn cancelled_work(&mut self) -> Vec<Ticket> {
         if !DATA {
             return Vec::new();

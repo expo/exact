@@ -24,7 +24,7 @@ use exact_auth_door::{
     SharedStore, SignInStep, SignInTicket,
 };
 use exact_auth_oauth::{AuthError, ServiceTransport};
-use exact_engine_api::{Engine, Reply};
+use exact_engine_api::{Engine, Reply, Ticket};
 use exact_origin_state::time::{launching_with, Launch, WallPoll};
 use exact_secrets::LeasedBackend;
 use gtk4::gio::{prelude::CancellableExt, Cancellable};
@@ -175,6 +175,7 @@ impl<B: LeasedBackend + 'static> Session<'_, B> {
     fn dispatch_calls(
         &mut self,
         #[allow(unused_mut)] mut work: Vec<exact_engine_api::Call<DoorCapability>>,
+        #[cfg_attr(not(feature = "providers"), allow(unused_variables))] cancelled: Vec<Ticket>,
         #[cfg_attr(not(feature = "providers"), allow(unused_variables))] press: bool,
     ) -> Result<(), String> {
         #[cfg(any(feature = "script", feature = "providers"))]
@@ -187,7 +188,7 @@ impl<B: LeasedBackend + 'static> Session<'_, B> {
             #[cfg(feature = "script")]
             Calls::Script(calls) => calls.dispatch(self.door.generation(), work, &self.input),
             #[cfg(feature = "providers")]
-            Calls::Linked(calls) => calls.dispatch(&mut self.door, work, press),
+            Calls::Linked(calls) => calls.dispatch(&mut self.door, work, cancelled, press),
             Calls::None if !work.is_empty() => return Err("Unsupported account source".into()),
             Calls::None => {}
         }
@@ -222,7 +223,7 @@ impl<B: LeasedBackend + 'static> Session<'_, B> {
         self.release(false)
     }
 
-    /// Send what the shown engine asks for. The calls of a `press` can use the clipboard.
+    /// Send what the shown engine asks for. Only a `press` copies the texts of its actions.
     fn release(&mut self, press: bool) -> Result<(), String> {
         let outbound = self.door.take_outbound();
         let attempt = self.door.attempt();
@@ -243,8 +244,11 @@ impl<B: LeasedBackend + 'static> Session<'_, B> {
             // represent a partition that failed to open.
             self.born = None;
             self.view = origin::Display::default();
-            return self.dispatch_calls(Vec::new(), false);
+            return self.dispatch_calls(Vec::new(), Vec::new(), false);
         }
+        // The engine tells once which calls ended, and stops their streams as it does.
+        let engine = self.door.engine();
+        let cancelled = engine.map_or_else(Vec::new, |engine| engine.take_cancelled());
         #[cfg(feature = "event-streams")]
         if let Some(streams) = &mut self.streams {
             streams.run(&mut self.door, &self.input);
@@ -303,7 +307,7 @@ impl<B: LeasedBackend + 'static> Session<'_, B> {
         if again {
             let _ = self.input.send(Action::Wake);
         }
-        self.dispatch_calls(outbound.calls, press)?;
+        self.dispatch_calls(outbound.calls, cancelled, press)?;
         if self.door.failure().is_some() {
             return Err("Cannot open the account view".into());
         }
@@ -476,6 +480,10 @@ impl<B: LeasedBackend + 'static> Backend for Session<'_, B> {
         let mut window = self.window.get();
         #[cfg(feature = "providers")]
         let press = matches!(self.calls, Calls::Linked(_)) && action.presses();
+        #[cfg(feature = "providers")]
+        let next = |engine: &exact_engine_origin::Collecting| engine.engine().next_ticket();
+        #[cfg(feature = "providers")]
+        let from = self.door.engine_ref().map_or(0, next);
         if let Some(engine) = self.door.engine() {
             self.view.input(engine, &mut window.size, action)?;
         } else if let Action::Size(w, h) = action {
@@ -484,9 +492,13 @@ impl<B: LeasedBackend + 'static> Backend for Session<'_, B> {
         self.window.set(window);
         #[cfg(feature = "providers")]
         if press {
-            // The replies that `settle` delivers can release calls that are not of this press.
+            // The replies that `settle` delivers can make calls that are not of this press.
+            let generation = self.door.generation();
             if let Some(engine) = self.door.engine() {
                 while engine.run() != exact_engine_api::Verdict::Idle {}
+                if let Calls::Linked(calls) = &mut self.calls {
+                    calls.press(generation, from..next(engine));
+                }
             }
             launching_with(launch(&self.wall), || self.release(true))?;
         }
