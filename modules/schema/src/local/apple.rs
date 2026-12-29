@@ -1095,6 +1095,8 @@ pub fn apple_provider(
         .map_err(|e| e.to_string())?;
         implementations.insert(package.clone(), crate::digest::sha256_hex(&fixed));
         // A binary that links both providers can still take an Apple-only update.
+        // Apple hosts sign in with the iOS client alone. Their compiled code also refuses
+        // an iOS client equal to the server's, so an update must keep both.
         if package == SIGN_IN && schema.slice("google").is_some() {
             let manifest = release::read_manifest(app)?;
             let clients =

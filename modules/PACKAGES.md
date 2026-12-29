@@ -4003,8 +4003,8 @@ When the system gives no specific reason, the call reports `SignInFailed`.
 On iOS and macOS, use a standalone app without collections. Keep
 `google.serverClientId` and add `google.iosClientId` for an **iOS** OAuth
 client registered to the signed app's bundle ID in the same Google Cloud
-project. The system opens Google sign-in over the calling window. The app
-exchanges the code using [PKCE](https://developers.google.com/identity/protocols/oauth2/native-app)
+project. The system opens Google sign-in and the app exchanges the code using
+[PKCE](https://developers.google.com/identity/protocols/oauth2/native-app)
 and returns the ID token. Your server needs no browser callback. Verify
 the iOS client ID as the token audience for this flow. Changing either
 Google client ID requires a new build. A sandboxed Mac App Store build

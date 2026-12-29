@@ -54,25 +54,24 @@ class GoogleSignInModule: ExactModule {
     }
   }
 
-  // Programmatic cancellation dismisses the web session without promising
-  // a login callback. Wait for any remaining window transition independently.
+  // Cancelling a web session reports no end of its dismissal, so read what the
+  // window shows. A sheet that stays loses its hold on the window after the limit.
   private static func waitForDismissal(of presenter: ExactPresenter) async {
-    await Task { @MainActor in
-      #if os(macOS)
-        guard presenter.attachedSheet != nil else { return }
-        let ended = NotificationCenter.default.notifications(
-          named: NSWindow.didEndSheetNotification, object: presenter)
-        for await _ in ended { return }
-      #else
-        guard
-          let transition = presenter.transitionCoordinator
-            ?? presenter.presentedViewController?.transitionCoordinator
-        else { return }
-        let (ended, signal) = AsyncStream.makeStream(of: Void.self)
-        if transition.animate(alongsideTransition: nil, completion: { _ in signal.finish() }) {
-          for await _ in ended {}
-        }
-      #endif
+    // A sleep in the cancelled task would return at once.
+    await Task {
+      let limit = ContinuousClock.now + .seconds(3)
+      while showsSheet(presenter), .now < limit {
+        try? await Task.sleep(for: .milliseconds(50))
+      }
     }.value
+  }
+
+  private static func showsSheet(_ presenter: ExactPresenter) -> Bool {
+    #if os(macOS)
+      // A closed window keeps its attached sheet.
+      presenter.isVisible && presenter.attachedSheet != nil
+    #else
+      presenter.presentedViewController != nil
+    #endif
   }
 }

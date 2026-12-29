@@ -127,26 +127,100 @@ fn sign_in_updates_must_keep_both_compiled_google_clients() {
     }
 }
 
-#[test]
-#[ignore = "runs the Swift provider in an AppKit window"]
-fn google_sign_in_holds_the_window_until_dismissal() {
+/// Builds the sign-in module with a stand-in web session and `fault` in its provider.
+fn google_probe(
+    host: &str,
+    fault: Option<(&str, &str)>,
+) -> (tempfile::TempDir, std::process::Command) {
     let (dir, google) = google_app();
     let app = dir.path();
     fs::write(app.join("app.contract"), both_providers(&google)).unwrap();
-    let mut pkg = packages_for(app, "macos");
+    let mut pkg = packages_for(app, host);
     let sources = &mut pkg.providers[0].sources;
-    let bridge = sources
-        .iter_mut()
-        .find(|p| p.ends_with("ExactSignInGoogle.swift"))
-        .unwrap();
-    let source = fs::read_to_string(&bridge).unwrap();
-    let mock = source.replace(
-        "let webSession = ASWebAuthenticationSession(",
-        "let webSession = WebSheet(",
+    let mut change = |file: &str, changes: &[(&str, &str)]| {
+        let path = sources.iter_mut().find(|p| p.ends_with(file)).unwrap();
+        let mut source = fs::read_to_string(&path).unwrap();
+        for (from, to) in changes {
+            assert_eq!(source.matches(from).count(), 1, "{from}");
+            source = source.replace(from, to);
+        }
+        *path = app.join(file);
+        fs::write(path, source).unwrap();
+    };
+    change(
+        "ExactSignInGoogle.swift",
+        &[(
+            "let webSession = ASWebAuthenticationSession(",
+            "let webSession = WebSheet(",
+        )],
     );
-    assert_ne!(source, mock);
-    *bridge = app.join("ExactSignInGoogle.swift");
-    fs::write(bridge, mock).unwrap();
+    let mut changes = Vec::from_iter(fault);
+    changes.push((".seconds(3)", "dismissalLimit"));
+    change("GoogleProvider.swift", &changes);
     sources.push(root().join("modules/packages/sign-in/tests/GoogleSignIn.swift"));
-    assert!(build_view(app, &pkg, None).status().unwrap().success());
+    let simulator = (host == "ios").then_some("arm64-apple-ios17.0-simulator");
+    let probe = build_view_for(app, &pkg, None, simulator);
+    (dir, probe)
+}
+
+const UNBOUNDED: (&str, &str) = (", .now < limit", "");
+
+#[test]
+#[ignore = "runs the Swift provider in an AppKit window"]
+fn google_sign_in_holds_the_window_until_dismissal() {
+    let (_dir, mut probe) = google_probe("macos", None);
+    assert!(probe.status().unwrap().success());
+}
+
+#[test]
+#[ignore = "runs the Swift provider in an AppKit window"]
+fn seeded_faults_of_the_google_dismissal_are_noticed() {
+    let sheet = "presenter.attachedSheet != nil";
+    let faults = [
+        ((sheet, "false"), "Precondition failed"),
+        ((sheet, "true"), "still pending, sheetGone"),
+        (
+            ("presenter.isVisible && ", ""),
+            "still pending, windowClosed",
+        ),
+        (UNBOUNDED, "still pending, sheetStays"),
+    ];
+    std::thread::scope(|scope| {
+        for (fault, notice) in faults {
+            scope.spawn(move || {
+                let (_dir, mut probe) = google_probe("macos", Some(fault));
+                let result = probe.output().unwrap();
+                let output = [result.stdout, result.stderr].concat();
+                let output = String::from_utf8_lossy(&output);
+                assert!(
+                    !result.status.success() && output.contains(notice),
+                    "{fault:?}: {output}"
+                );
+            });
+        }
+    });
+}
+
+#[test]
+#[ignore = "runs the Swift provider on a simulator"]
+fn google_sign_in_holds_the_ios_window_until_dismissal() -> crate::Result<()> {
+    let sheet = "presenter.presentedViewController != nil";
+    let runs = [
+        (None, "passed"),
+        (Some((sheet, "false")), "Precondition failed"),
+        (Some((sheet, "true")), "still pending, sheetGone"),
+        (Some(UNBOUNDED), "still pending, sheetStays"),
+    ];
+    let mut device = crate::simulator::Simulator::named("google-sign-in")?;
+    for (fault, notice) in runs {
+        let (_dir, probe) = google_probe("ios", fault);
+        let result = device.run_probe(Path::new(probe.get_program()))?;
+        let output = [result.stdout, result.stderr].concat();
+        let output = String::from_utf8_lossy(&output);
+        assert!(
+            result.status.success() == fault.is_none() && output.contains(notice),
+            "{fault:?}: {output}"
+        );
+    }
+    device.delete()
 }
