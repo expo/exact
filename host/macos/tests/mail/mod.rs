@@ -1349,7 +1349,7 @@ fn motion_results() {
 fn restart_worker_window() {
     exercise_list_fixture(
         true,
-        "Restart",
+        "WorkerRestart",
         r#"routes nav:
   home "/"
   login "/login"
