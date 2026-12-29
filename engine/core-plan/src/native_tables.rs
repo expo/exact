@@ -16,7 +16,7 @@ pub fn restoration_resources(plan: &Plan) -> impl Iterator<Item = usize> + '_ {
 /// Inspect the whole plan, including inactive branches (LLP 1263.003).
 pub fn plan_uses_transfers(p: &Plan) -> bool {
     use EventKind::*;
-    p.bindings.iter().any(|b| {
+    p.bindings.unique_iter().any(|b| {
         b.kind == BindingKind::Prop && PropId::from_wire(b.id).is_some_and(transfer_property)
     }) || p.handlers.iter().any(|h| {
         matches!(
@@ -159,7 +159,7 @@ pub fn appkit_window_name(target: &str) -> bool {
 }
 
 pub fn plan_uses_return_default(plan: &Plan) -> bool {
-    plan.bindings.iter().any(|binding| {
+    plan.bindings.unique_iter().any(|binding| {
         binding.is_prop(PropId::ReturnPresses)
             && literal_string(plan, binding.expr) == Some("default")
     })
@@ -222,7 +222,7 @@ fn window_links(plan: &Plan, appkit: bool, opens: impl Fn(&str) -> bool) -> bool
 }
 
 pub fn plan_uses_menu_placement(plan: &Plan, token: &str) -> bool {
-    let mut bindings = plan.bindings.iter();
+    let mut bindings = plan.bindings.unique_iter();
     bindings.any(|binding| binding_uses_menu_placement(plan, &binding, token))
 }
 
@@ -312,7 +312,7 @@ pub(crate) fn tracks_dimension(p: &Plan, b: &BindingsRow, at: crate::Mounted<'_>
 fn has_datasets(p: &Plan) -> bool {
     #[cfg(test)]
     DATASET_SCANS.with(|n| n.set(n.get() + 1));
-    p.bindings.iter().any(|b| b.is_prop(PropId::Dataset))
+    p.bindings.unique_iter().any(|b| b.is_prop(PropId::Dataset))
 }
 
 #[cfg(test)]
@@ -322,7 +322,7 @@ std::thread_local! {
 
 pub fn bound_vector_metrics(plan: &Plan) -> bool {
     use crate::paint_field::{field, PaintField};
-    plan.bindings.iter().any(|b| {
+    plan.bindings.unique_iter().any(|b| {
         b.kind == BindingKind::Style
             && exact_schema::StyleId::from_bit(b.id.into()).is_some_and(|id| {
                 matches!(field::<true>(id.name()), Some(PaintField::VectorMetric(_)))
@@ -375,7 +375,7 @@ pub fn invocation_scope(
 
 #[cfg(exact_invokers)]
 pub fn uses_invokers(plan: &Plan) -> bool {
-    plan.bindings.iter().any(|b| {
+    plan.bindings.unique_iter().any(|b| {
         b.is_prop(PropId::Commandfor)
             || b.is_prop(PropId::Popovertarget)
             || b.is_prop(PropId::AccessibilityActions)
@@ -524,7 +524,8 @@ pub fn selection(plan: &Plan) -> u8 {
 /// with `exact_native` (and optionally `exact_scene_admission` when `scene_admission == true`),
 /// independent of whether the build tool itself was compiled with `--cfg exact_native`.
 pub fn selection_for_native(plan: &Plan, scene_admission: bool) -> u8 {
-    plan.bindings.iter().fold(handlers(plan, true), |mask, b| {
+    let bindings = plan.bindings.unique_iter();
+    bindings.fold(handlers(plan, true), |mask, b| {
         mask | binding_for(&b, |id| {
             crate::support::native_reader_for(id, scene_admission)
         })
