@@ -1230,8 +1230,7 @@ impl Native {
             }
         } else if c.kind == Kind::Text {
             if let Some(text) = inline::label(w) {
-                text.set_text(&c.title);
-                text::apply(text, c);
+                text::show(text, c);
             }
             if let Some(paragraph) = w.downcast_ref::<inline::Paragraph>() {
                 paragraph.update(c);

@@ -1004,7 +1004,35 @@ pub(super) fn measure_points<const SELECT: u32>(
         let hyphens = paragraph_hyphens(r.typography.hyphens);
         let single_run;
         let multi_runs;
-        let runs: &[TextRun<'_>] = if r.runs.is_empty() {
+        #[cfg(all(target_os = "linux", not(exact_no_markdown)))]
+        let styled: Vec<_> = if SELECT & exact_core_plan::CARRIED != 0
+            && r.markdown
+            && r.runs.is_empty()
+            && platform.styles_markdown()
+        {
+            let base = (r.size, r.weight, r.face.family, r.face.slant);
+            let run = |piece: exact_markdown::Piece| {
+                let (font_size, font_weight, font_family, slant) =
+                    crate::carried::piece_face(&piece, base);
+                let style = TextStyle {
+                    font_size,
+                    font_weight,
+                    font_family,
+                    font_style: FontStyle::from_wire(slant).unwrap_or_default(),
+                    ..style
+                };
+                TextRun::new(hyphens.shown(piece.text.into()), style)
+            };
+            let pieces = crate::carried::markdown_pieces(r.text, r.transform);
+            pieces.into_iter().map(run).collect()
+        } else {
+            Vec::new()
+        };
+        #[cfg(not(all(target_os = "linux", not(exact_no_markdown))))]
+        let styled: [TextRun<'_>; 0] = [];
+        let runs: &[TextRun<'_>] = if !styled.is_empty() {
+            &styled
+        } else if r.runs.is_empty() {
             #[cfg(exact_no_markdown)]
             let displayed = alloc::borrow::Cow::Borrowed(r.text);
             #[cfg(not(exact_no_markdown))]

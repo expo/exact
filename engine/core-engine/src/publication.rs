@@ -1344,7 +1344,8 @@ impl<const SELECT: u32> Sites<SELECT> {
                         edge: t.text_box_edge().into(),
                         overflow: t.overflow.into(),
                         spacing: f32::from_bits(t.spacing),
-                        decoration: extended.map_or(0, |r| r.decoration.into()),
+                        decoration: extended.map_or(0, |r| u32::from(r.decoration))
+                            | crate::vertical_text_bit(t.writing_mode()),
                         slant: text.face.slant.into(),
                         numeric: {
                             let bits = u32::from(text.face.numeric);

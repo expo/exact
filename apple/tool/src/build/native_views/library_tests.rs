@@ -200,7 +200,7 @@ module:
     .unwrap();
     let mut declaration = declaration.to_owned();
     if streams {
-        declaration.push_str("  stream samples(mode: string): number lossless(2)\n  stream newest: number latest-value\n  stream recent: number loss-tolerant(2)\n");
+        declaration.push_str("  stream samples(mode: string): number lossless(2)\n  stream live(path: string): number latest-value\n  stream newest: number latest-value\n  stream recent: number loss-tolerant(2)\n");
     }
     fs::write(dir.join("module.contract"), declaration).unwrap();
     fs::write(dir.join("rust/lib.rs"), provider).unwrap();
@@ -276,8 +276,9 @@ impl Operations for Provider {
 
 #[cfg(target_os = "macos")]
 fn streaming_provider() -> String {
-    PROVIDER.replace("impl Operations for Provider {", r#"
-use super::api::{Sender, SamplesArgs, NewestArgs, RecentArgs};
+    PROVIDER.replace("pub struct Provider;", "pub struct Provider { active: Option<Sender<f64>> }")
+        .replace("impl Operations for Provider {", r#"
+use super::api::{Sender, SamplesArgs, LiveArgs, NewestArgs, RecentArgs};
 impl Operations for Provider {
     fn samples(&mut self, _: &Context, args: SamplesArgs, sender: Sender<f64>) -> Result<(), String> {
         match args.mode.as_str() {
@@ -319,6 +320,16 @@ impl Operations for Provider {
                 });
             }
         }
+        Ok(())
+    }
+
+    fn live(&mut self, _: &Context, args: LiveArgs, sender: Sender<f64>) -> Result<(), String> {
+        sender.on_close(move || {
+            std::fs::File::create(&args.path).unwrap().sync_all().unwrap();
+            std::fs::write(args.path, "closed").unwrap();
+        });
+        sender.send(1.)?;
+        self.active = Some(sender);
         Ok(())
     }
 
@@ -714,9 +725,10 @@ extension ExactSDKHost: ModuleServiceLifetime {}
     precondition(published.suffix(2) == [Data("9".utf8), last] && recent == last)
     let final = try await invoke(113, "samples", ["mode": "panic"])
     precondition(final == Data("7".utf8))
-    for (mode, error) in [("empty", "empty stream"), ("fail", "offline")] {
+    // Cancellation can reach the worker after the next stream opens.
+    for (id, mode, error) in [(114, "empty", "empty stream"), (115, "fail", "offline")] {
       do {
-        _ = try await invoke(114, "samples", ["mode": mode])
+        _ = try await invoke(UInt64(id), "samples", ["mode": mode])
         fatalError("missing stream refusal")
       } catch ModuleCallError.declaredRefusal(let reason) { precondition(reason == error) }
     }
@@ -734,6 +746,7 @@ extension ExactSDKHost: ModuleServiceLifetime {}
     AppModuleHost.detach(from: owner)
     precondition(instance == nil)
     host = AppModuleHost.owned(by: owner)
+    var stalled = [(URL, Task<Data, Error>)]()
     for id: UInt64 in 120...121 {
       let path = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
       var received = false
@@ -748,15 +761,46 @@ extension ExactSDKHost: ModuleServiceLifetime {}
       precondition(reply == "NAME: open")
       if id == 120 { subscription.cancel() }
       else { AppModuleHost.detach(from: owner) }
-      // Only this task can release the hook, after cancel or detach returns.
-      for marker in [path.appendingPathExtension("waiting"), path] {
-        while !FileManager.default.fileExists(atPath: marker.path) {
-          try await Task.sleep(for: .milliseconds(50))
-        }
-        try FileManager.default.removeItem(at: marker)
+      stalled.append((path, subscription))
+    }
+    // Only this task can release either hook.
+    for (path, _) in stalled {
+      while !FileManager.default.fileExists(atPath: path.appendingPathExtension("waiting").path) {
+        try await Task.sleep(for: .milliseconds(50))
       }
+    }
+    #if os(macOS)
+      let start = ContinuousClock.now
+      finishMacStreams()
+      let elapsed = start.duration(to: .now)
+      precondition(elapsed >= .milliseconds(950) && elapsed < .milliseconds(1900), "Quit took \(elapsed)")
+    #endif
+    for (path, subscription) in stalled {
+      try FileManager.default.removeItem(at: path.appendingPathExtension("waiting"))
+      while !FileManager.default.fileExists(atPath: path.path) {
+        try await Task.sleep(for: .milliseconds(50))
+      }
+      try FileManager.default.removeItem(at: path)
       _ = await subscription.result
     }
+    #if os(macOS)
+      host = AppModuleHost.owned(by: owner)
+      let path = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+      defer { try? FileManager.default.removeItem(at: path) }
+      var ready = false
+      let live = Task {
+        try await invoke(123, "live", ["path": path.path]) { _ in
+          ready = true
+          return true
+        }
+      }
+      while !ready { await Task.yield() }
+      AppModuleHost.detach(from: owner)
+      finishMacStreams()
+      let saved = try? String(contentsOf: path, encoding: .utf8)
+      precondition(saved == "closed", "Quit returned before the Rust stream finished closing")
+      _ = await live.result
+    #endif
     print("retired")
   }
 }
@@ -845,7 +889,11 @@ component App:
     }
     let probe = public.join("Probe");
     let main = public.join("Host.swift");
-    fs::write(&main, SWIFT_HOST).unwrap();
+    let mut source = SWIFT_HOST.to_owned();
+    if mac && packages.rust_streams() {
+        source.push_str(super::super::calls::FINISH_MAC_STREAMS);
+    }
+    fs::write(&main, source).unwrap();
     let mut cmd = strings(&[
         "--sdk",
         sdk_name,
