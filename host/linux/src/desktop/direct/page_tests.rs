@@ -886,6 +886,54 @@ fn scroll_by_ends_only_the_fling_of_its_own_scroller() {
 }
 
 #[test]
+fn a_keyed_reveal_moves_the_list_to_its_row() {
+    let source = r##"component App
+  action start
+    scrollIntoView("rows", 30, block="start", offset=7)
+  action near
+    scrollIntoView("rows", 10, block="nearest")
+  action enter
+    scrollIntoView("rows", 20, block="start", offset=7)
+    focus("row-20")
+  action past
+    scrollIntoView("rows", 40, block="start")
+    scrollBy("rows", 0, 5)
+  view
+    column width="100%" height="100%"
+      button appearance="none" press=start width="100%" height=40 background-color="#0000aa"
+        text "Start"
+      button appearance="none" press=near width="100%" height=40 background-color="#0000aa"
+        text "Near"
+      button appearance="none" press=enter width="100%" height=40 background-color="#0000aa"
+        text "Enter"
+      button appearance="none" press=past width="100%" height=40 background-color="#0000aa"
+        text "Past"
+      list id="rows" virtualized=true listStyle="none" width="100%" height=60 estimated-item-height=30
+        for n in range(60) key=n
+          button appearance="none" id=`row-${n}` press=start width="100%" height=30
+            text `Row ${n}`
+"##;
+    let mut window = Window::open(source, 1);
+    let top = |window: &Window| {
+        let mut controls = window.host.frame.controls.iter();
+        let list = controls.find(|c| c.port.is_some()).unwrap();
+        window.host.top(list.target)
+    };
+    assert_eq!(top(&window), 0);
+    window.click(10., 20.);
+    assert_eq!(top(&window), 30 * 30 + 7);
+    window.click(10., 60.);
+    assert_eq!(top(&window), 10 * 30);
+    // The asked place wins over the smaller move that shows the focused button whole.
+    window.click(10., 100.);
+    assert_eq!(top(&window), 20 * 30 + 7);
+    assert!(window.host.focused.is_some());
+    // A later command of the same action moves on from the row.
+    window.click(10., 140.);
+    assert_eq!(top(&window), 40 * 30 + 5);
+}
+
+#[test]
 fn group_recovery_on_wayland() {
     let mut window = Window::open(recovery::EXAMPLE, 1);
     window.host.window_focus(true);

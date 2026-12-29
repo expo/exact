@@ -2112,7 +2112,7 @@ Use a standalone Apple app without a Rust world or surface. Windows needs a pres
 and a granted file under `app:/data/`. It can open PDF, plain text, raster pictures,
 audio and video. The limit on iOS and Windows is 16 MiB.
 
-## share: share text, a link or a picture of an element
+## share: share text, a link, a file or a picture of an element
 names: share-sheet, sharesheet, UIActivityViewController, NSSharingServicePicker, navigator.share, Share.share, Sharing.shareAsync, shareAsync, share-card, share-image, share-png
 
 `share(title=, text=, html=, url=, files=, preview=)` opens the system share sheet. Pass
@@ -2156,10 +2156,12 @@ of `exactPage()` is true, and a `copyText` button elsewhere. When a host
 refuses a share, nothing opens and its log says why. Closing the sheet is
 not an error.
 
-On iOS, macOS and Android, `exactPage().canShareFiles` is false even with
-an `fs.read` grant. The host check rejects a literal `app:/` path in
-`files=` outside `if page.canShareFiles`. If a computed entry is a path,
-all three refuse the whole request at run time.
+In standalone iOS and macOS apps, `share(files=["app:/data/words.csv"])` sends a copy named
+`words.csv`. Grant `fs.read app:/data/words.csv` in app.json and write the file
+before sharing. You can share up to 20 regular files under `app:/data/`,
+`app:/cache/` or `app:/tmp/`, up to 16 MiB in all. A missing or ungranted file
+keeps the sheet closed. Android shares pictures only in `files=`. Use
+`if page.canShareFiles` to offer text elsewhere.
 
 ## use: an app in several `.contract` files
 names: import, imports, export, exports, require, include, multiple files, several files, split, by platform, platform-specific file
