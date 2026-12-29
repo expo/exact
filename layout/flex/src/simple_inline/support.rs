@@ -296,6 +296,8 @@ pub(super) struct SimpleLine {
     pub(super) reads_height: bool,
     /// Whether the height of the growing item's content was read from the layout that it keeps.
     pub(super) settled: bool,
+    /// Whether that content has the height of what is in an item of its own.
+    pub(super) reads_inside: bool,
     pub(super) auto_main_margins: usize,
     pub(super) cross: U,
     /// Where the items that share a baseline have it.
