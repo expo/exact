@@ -35,7 +35,11 @@ struct App {
 
 impl App {
     fn open(style: &str) -> Self {
-        let plan = contract::compile(&DECK.replace("STYLE", style)).unwrap();
+        Self::open_source(&DECK.replace("STYLE", style))
+    }
+
+    fn open_source(source: &str) -> Self {
+        let plan = contract::compile(source).unwrap();
         exact_core_link::emit(&plan).unwrap();
         let viewport = Viewport {
             width: 412.,
@@ -182,4 +186,50 @@ fn a_ticket_without_a_revision_reaches_the_recovered_canvas_once() {
     assert!(app.show().is_empty());
     assert!(app.answer(ticket, "finished", app.scene.revision));
     assert_eq!(app.log(), "graded, ");
+}
+
+/// The canvas plays the exit of a row in the item that a list has around it.
+#[test]
+fn the_ticket_of_a_list_row_names_the_element_that_plays_its_exit() {
+    let mut app = App::open_source(
+        r#"keyframes leave
+  to opacity=0
+
+component App
+  state graded = false
+  state log = ""
+  action advance
+    log = "gone"
+  action grade
+    graded = true
+    motion("card-1", then=advance)
+  view
+    column
+      button "Grade" testId="grade" press=grade
+      text log testId="log"
+      list height=100 virtualized=true estimated-item-height=40
+        for n in [1, 2].filter(n => !graded || n != 1) key=n
+          row id=`card-${n}` testId=`row-${n}` height=40 -exact-exit-animation="leave 200ms"
+"#,
+    );
+    let row = app.scene.by_test_id("row-1").unwrap();
+    let item = app.scene.nodes[&row].parent;
+    app.press("grade");
+    let [(ticket, node)] = app.show()[..] else {
+        panic!("one ticket");
+    };
+    assert_eq!(app.scene.leaving.len(), 1);
+    assert_eq!(node, item);
+    let shown = app.scene.revision;
+    assert!(app.answer(ticket, "finished", shown));
+    assert_eq!(app.log(), "gone");
+}
+
+/// Without its rule R8 can drop a parameter that every caller gives the same value.
+#[test]
+fn a_release_build_keeps_the_signature_of_the_track_reader() {
+    let rules = include_str!("../app/proguard-rules.pro");
+    let rule =
+        "-keep class exact.android.MotionResultsNative {\n    public static native <methods>;\n}\n";
+    assert!(rules.contains(rule));
 }

@@ -13,6 +13,9 @@ private const val MOTION_END = 61
 
 private const val EXIT = "exit"
 
+/** After a track that has come to its end. */
+private const val ENDED = " ended"
+
 open class MotionResultsOwner : ShortcutOwner() {
     internal var motionResults: MotionResults? = null
 }
@@ -73,9 +76,9 @@ internal class MotionResults(
         for (motion in awaited) if (motion.outcome == null) {
             val playing = tracks(motion.id)
             val left = motion.left
-            // The engine already forgets an exit that a later update ends.
-            if (left != null && left.any { it != EXIT && it !in playing }) motion.end("cancelled", shown)
-            else if (left == null) motion.left = playing - motion.before
+            if (left == null) motion.left = playing.filterNotTo(HashSet()) { it.endsWith(ENDED) || it in motion.before }
+            // The engine already forgets an exit that a later update ends. A track can also end during this update.
+            else if (left.any { it != EXIT && it !in playing && it + ENDED !in playing }) motion.end("cancelled", shown)
         }
         look()
         schedule(page)
@@ -109,12 +112,14 @@ internal class MotionResults(
         }
     }
 
+    /** What the element plays, and with [ENDED] what it has played to the end. */
     private fun tracks(id: Int): Set<String> {
         val node = scene.nodes[id]
         val tracks = if (node == null) mutableSetOf() else (sheet(node) ?: page).gestures.motionTracks(id).toMutableSet()
         // Only the layout player advances the clock and applies its sample.
-        if (node != null && node.animatingLayout) {
-            tracks.add("layout ${node.x} ${node.y} ${node.width} ${node.height}")
+        if (LAYOUT_MOTION && node != null) {
+            val box = "layout ${node.x} ${node.y} ${node.width} ${node.height}"
+            tracks.add(if (node.animatingLayout) box else box + ENDED)
         }
         if (EXIT_MOTION && scene.exits.plays(id)) tracks.add(EXIT)
         return tracks

@@ -38,7 +38,7 @@ pub struct Session {
     pub(crate) delta_buf: Vec<u8>,
     /// The elements that the next delta removes and that play keyframes on their way out.
     #[cfg(all(exact_native, any(exact_exit_motion, not(target_os = "android"))))]
-    leaving: Vec<(u32, String)>,
+    leaving: Vec<crate::exit_motion::Leaving>,
     dark: bool,
     /// The bits of the screen's position that the next resize carries.
     #[cfg(any(test, exact_screen_turn))]

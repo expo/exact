@@ -170,6 +170,18 @@ final class MotionResultsTest {
         trial.quiet();
     }
 
+    /** The clock goes on between the reading of an update and the last of its changes. */
+    private static void aTrackThatEndsDuringAnotherUpdateIsNotCancelled() {
+        var trial = new MotionResultsTest();
+        trial.update(() -> plays(FADE, SLIDE), 7, CARD);
+        trial.update(() -> plays(FADE + " ended", SLIDE));
+        same(List.of(), trial.frame(), "the slide plays on");
+        plays(FADE + " ended", SLIDE + " ended");
+        trial.frame();
+        same(List.of("7 finished at 3"), trial.frame(), "after the slide");
+        trial.quiet();
+    }
+
     /** An undo can arrive before the answer. The engine then has to know that the answer is older. */
     private static void anAnswerNamesTheRevisionThatTheMotionEndedIn() {
         for (boolean seen : new boolean[]{true, false}) {
@@ -203,12 +215,15 @@ final class MotionResultsTest {
         same(List.of("8 finished at 4"), trial.frame(), "without system animations");
     }
 
+    private static ByteBuffer timing() {
+        return ByteBuffer.allocate(24).order(ByteOrder.LITTLE_ENDIAN).putInt(0).putFloat(1).putFloat(0)
+                .putFloat(0).putFloat(0).putFloat(0).flip();
+    }
+
     private static void joinsTheLayoutTransition() {
         var trial = new MotionResultsTest();
         var layout = trial.scene.getLayoutMotion$main();
-        var timing = ByteBuffer.allocate(24).order(ByteOrder.LITTLE_ENDIAN).putInt(0).putFloat(1).putFloat(0)
-                .putFloat(0).putFloat(0).putFloat(0);
-        layout.read(trial.card, timing.flip(), true);
+        layout.read(trial.card, timing(), true);
         layout.commit(false);
         trial.update(() -> {
             trial.card.setWidth(300);
@@ -225,6 +240,30 @@ final class MotionResultsTest {
         layout.doFrame(System.nanoTime());
         same(List.of(), trial.frame(), "the final pose has just been applied");
         same(List.of("7 finished at 2"), trial.frame(), "the box has grown");
+        LayoutNative.part = 0;
+    }
+
+    /** An update that changes the timing of the box also takes its clock to the end. */
+    private static void aLayoutTransitionThatEndsDuringAnotherUpdateIsNotCancelled() {
+        var trial = new MotionResultsTest();
+        var layout = trial.scene.getLayoutMotion$main();
+        layout.read(trial.card, timing(), true);
+        layout.commit(false);
+        trial.update(() -> {
+            trial.card.setWidth(300);
+            layout.geometry(trial.card, trial.card.getGeneration(), 1, 0, 0, 200, 80);
+            layout.commit(false);
+            plays(SLIDE);
+        }, 7, CARD);
+        trial.update(() -> {
+            LayoutNative.part = 1;
+            layout.read(trial.card, timing(), true);
+            layout.commit(false);
+        });
+        same(List.of(), trial.frame(), "the slide plays on");
+        plays(SLIDE + " ended");
+        trial.frame();
+        same(List.of("7 finished at 3"), trial.frame(), "after the slide");
         LayoutNative.part = 0;
     }
 
@@ -331,6 +370,8 @@ final class MotionResultsTest {
         waitsForTheWindowToReturn();
         answersOnTheNextFrameIfNothingPlays();
         anUpdateThatTakesATrackOverCancels();
+        aTrackThatEndsDuringAnotherUpdateIsNotCancelled();
+        aLayoutTransitionThatEndsDuringAnotherUpdateIsNotCancelled();
         anAnswerNamesTheRevisionThatTheMotionEndedIn();
         waitsForKeyframesThatNobodyHasSeen();
         joinsTheLayoutTransition();

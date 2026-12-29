@@ -8,7 +8,7 @@ private object MotionResultsNative {
 private fun playerTracks(handle: Long, key: Long, now: Double, starting: String?): List<String> =
     MotionResultsNative.tracks(handle, key, now, starting).lines().filter { it.isNotEmpty() }
 
-/** The motions of a box that end by themselves, whether its own styles or a gesture's play them. */
+/** The motions of a box that end by themselves or have ended, whether its own styles or a gesture's play them. */
 internal fun GestureController.motionTracks(id: Int): List<String> {
     val h = handle
     if (h == 0L) return emptyList()

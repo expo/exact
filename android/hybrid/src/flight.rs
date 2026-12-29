@@ -548,7 +548,13 @@ impl Session {
             other
         });
         #[cfg(exact_motion_results)]
-        self.awaited.extend(self.engine.scene_motions(ack));
+        for (ticket, node) in self.engine.scene_motions(ack) {
+            #[cfg(all(exact_native, any(exact_exit_motion, not(target_os = "android"))))]
+            let node = (self.leaving.iter())
+                .find(|exit| exit.own == node)
+                .map_or(node, |exit| exit.shown);
+            self.awaited.push((ticket, node));
+        }
         let renewed = self.engine_mut().take_renewed_views();
         #[cfg(all(exact_native, exact_dialogs))]
         {
