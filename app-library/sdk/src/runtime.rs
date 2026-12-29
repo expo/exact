@@ -603,13 +603,14 @@ impl<A: App> Open<A> {
         }
         let mut state = runtime.shared.state();
         state.turning = false;
-        more |= !state.ready.is_empty() || !state.free.is_empty();
+        let ready = !state.ready.is_empty() || !state.free.is_empty();
         drop(state);
-        if more || runtime.reopen.get() {
-            let last = if more {
-                abi::work::AGAIN
-            } else {
-                abi::work::REOPEN
+        // A library that closes waits for its answers, and not for calls that go on.
+        let reopen = !more && runtime.reopen.get();
+        if more || ready || reopen {
+            let last = match reopen {
+                true => abi::work::REOPEN,
+                false => abi::work::AGAIN,
             };
             record(last, None, &mut out.records);
             count += 1;

@@ -523,6 +523,10 @@ impl App for Careless {
                     drop(http::get("https://notes.test/").send().await);
                     number(two.iter().map(|byte| usize::from(*byte)).sum())
                 }
+                "sign out" => {
+                    exact_app::reopen();
+                    number(0)
+                }
                 "bomb" => {
                     let _bomb = Bomb;
                     std::future::pending().await
@@ -634,6 +638,9 @@ fn a_kept_table_stays_when_one_of_two_futures_is_dropped() {
 #[test]
 fn a_call_that_always_has_more_to_do_holds_no_other() {
     let session = careless();
+    let spins = session.ask("spin", vec![]);
+    assert_eq!(session.get("sign out", vec![]), Ok(Value::Number(0.0)));
+    assert!(matches!(value(&spins), Err(Failure::Unavailable(_))));
     let (spin, _spins) = session.ask_with("spin", vec![], vec![]);
     let table = vec![Table::new(&[1])];
     let (_, held) = session.ask_with("hold", vec![], table);
