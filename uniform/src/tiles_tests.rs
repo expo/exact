@@ -387,6 +387,29 @@ fn a_steady_scroll_draws_one_tile_at_a_time_before_it_shows() {
 }
 
 #[test]
+fn a_packed_renderer_writes_the_places_of_all_tiles_before_the_first_pass() {
+    let page = rows(100, &[]);
+    let mut window = Window::new(&page);
+    let renderer = Renderer::new(ShaderKey([0; 32]), Format::Rgba8Unorm, 1);
+    window.tiles = Tiles::new(renderer.packed());
+    window.tiles.show(&page).unwrap();
+    let (drawn, frame) = window.plan(0);
+    let commands = frame.expect("a frame").commands;
+    let is_pass = |command: &Command| matches!(command, Command::BeginRenderPass(_));
+    let passes = commands
+        .split_at(commands.iter().position(is_pass).unwrap())
+        .1;
+    let writes = |command: &Command| matches!(command, Command::WriteBuffer { .. });
+    assert!(!passes.iter().any(writes));
+    let places = passes.iter().filter_map(|command| match command {
+        Command::SetBindGroupOffsets(0, _, from) => Some(from[0]),
+        _ => None,
+    });
+    assert!(drawn.len() > 2);
+    assert_eq!(places.collect::<HashSet<_>>().len(), drawn.len());
+}
+
+#[test]
 fn a_page_shown_again_draws_the_tiles_that_differ() {
     let mut page = rows(100, &[]);
     let mut window = Window::new(&page);

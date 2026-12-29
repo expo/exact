@@ -628,10 +628,7 @@ impl Tiles {
         if !passes.is_empty() {
             self.renderer.prepare(frame);
             self.renderer.upload(frame);
-        }
-        for (view, sides, within, pass) in passes {
-            let sides = sides.map(|side| side as f32);
-            self.renderer.encode(frame, view, sides, &within, pass);
+            self.renderer.encode_all(frame, passes);
         }
         // A picture is in the tiles that show it from here on.
         self.renderer.forget(frame, &needs, spare);
@@ -1142,17 +1139,29 @@ impl Tiles {
             let pixels = pixels(left.look.edges);
             away.push((left.near, [x, y], Err(*hash), pixels, left.changed));
         }
-        away.sort_unstable_by_key(|(near, at, ..)| (std::cmp::Reverse(*near), *at));
+        let mut needs = [0; 2];
+        for (.., pixels, changed) in &away {
+            needs[usize::from(*changed)] += pixels;
+        }
+        // In most frames of a scroll there is room for all.
+        let fits = needs[0] <= room[0] && needs[1] <= room[1];
         let mut spare = QuickSet::default();
-        for (.., which, pixels, changed) in away {
-            let room = &mut room[usize::from(changed)];
-            *room -= pixels;
-            if *room >= 0 {
-                spare.insert(which);
+        if !fits {
+            away.sort_unstable_by_key(|(near, at, ..)| (std::cmp::Reverse(*near), *at));
+            for (.., which, pixels, changed) in away {
+                let room = &mut room[usize::from(changed)];
+                *room -= pixels;
+                if *room >= 0 {
+                    spare.insert(which);
+                }
             }
         }
         self.kept.retain(|key, kept| {
-            let stays = kept.near == near || spare.contains(&Ok(*key));
+            let is_spare = match fits {
+                true => M::TAKEN && kept.settled().is_some(),
+                false => spare.contains(&Ok(*key)),
+            };
+            let stays = kept.near == near || is_spare;
             if !stays {
                 if let Some((_, Shows::Drawn(view))) = kept.shown {
                     self.free.push(view);
@@ -1170,7 +1179,7 @@ impl Tiles {
             stays
         });
         self.left.retain(|hash, left| {
-            let stays = spare.contains(&Err(*hash));
+            let stays = fits || spare.contains(&Err(*hash));
             if !stays {
                 self.free.push(left.view);
             } else if self.aside.insert(left.view.index) {
@@ -1189,16 +1198,22 @@ impl Tiles {
         }
     }
 
+    /// The indices of the chunks in the blocks that reach a tile.
+    fn near(&self, cell: &Cell) -> impl Iterator<Item = usize> {
+        let plane = &self.planes[cell.plane];
+        let [left, top, right, bottom] = floats(cell.edges);
+        let end = plane.chunks.end;
+        let blocks = plane.chunks.clone().step_by(BLOCK).zip(&plane.blocks);
+        blocks
+            .filter(move |(_, b)| b[0] < right && b[1] < bottom && b[2] > left && b[3] > top)
+            .flat_map(move |(from, _)| from..end.min(from + BLOCK))
+    }
+
     /// The chunks that show in a tile.
     fn chunks(&self, cell: &Cell) -> impl Iterator<Item = &Chunk> {
-        let plane = &self.planes[cell.plane];
         let tile = floats(cell.edges);
-        let [left, top, right, bottom] = tile;
-        self.renderer.chunks[plane.chunks.clone()]
-            .chunks(BLOCK)
-            .zip(&plane.blocks)
-            .filter(move |(_, b)| b[0] < right && b[1] < bottom && b[2] > left && b[3] > top)
-            .flat_map(|(chunks, _)| chunks)
+        self.near(cell)
+            .map(|nth| &self.renderer.chunks[nth])
             .filter(move |chunk| !is_empty(shown(chunk.bounds, self.placed[chunk.group], tile)))
     }
 
@@ -1261,6 +1276,7 @@ impl Tiles {
             sides.map(|side| side as f32),
             &within,
             plane.instances.clone(),
+            self.near(cell),
             behind,
         );
         (sides, within, pass)
