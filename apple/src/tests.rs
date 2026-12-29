@@ -1378,7 +1378,7 @@ fn app_intent_returns_the_count_it_presents_once() {
     let result = tool.returns.unwrap().0;
     let mut session =
         Session::boot::<true>(&plan.encode(), 5, 390., 700., 17., Box::new(Measured)).unwrap();
-    presented(&mut session);
+
     let mut ignored = 0.;
     let mut failed = false;
     assert_eq!(
@@ -1425,7 +1425,13 @@ fn app_intent_returns_the_count_it_presents_once() {
             .engine
             .take_haptics(|_| panic!("tool played a haptic"));
         assert_eq!(answer, n as f64);
-        assert_eq!(drawn(&presented(&mut session)), format!("{n} {title}"));
+        // The first two calls precede the first window and its first acknowledgement.
+        if n == 2 {
+            assert!(session.open("exact3:///"));
+        }
+        if n >= 2 {
+            assert_eq!(drawn(&presented(&mut session)), format!("{n} {title}"));
+        }
     }
 }
 

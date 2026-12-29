@@ -328,10 +328,13 @@ class ScreenController: WindowScreen {
     let appDelegate = UIApplication.shared.delegate as? AppDelegate
     let sharedApp = appDelegate?.sharedExactApp()
     for i in indices {
-      let sessionId = appDelegate?.allocateSessionId() ?? UInt64(i + 1)
-      let session = SessionView(
-        frame: frame(i), identity: sessionId, openAtCreation: false,
-        exactApp: sharedApp, isPrimary: isPrimaryScene && i == 0, rooted: rootedLaunch)
+      let area = frame(i)
+      let session =
+        adoptPendingSession(appDelegate, area)
+        ?? SessionView(
+          frame: area, identity: appDelegate?.allocateSessionId() ?? UInt64(i + 1),
+          openAtCreation: false,
+          exactApp: sharedApp, isPrimary: isPrimaryScene && i == 0, rooted: rootedLaunch)
       recordSession(&sessions, i, session)
       #if ACCEPTANCE
         session.prepareAcceptanceTraitsOnMount()
@@ -585,6 +588,9 @@ class ScreenController: WindowScreen {
     #endif
   }
 #endif
+
+@inline(__always)
+private func adoptPendingSession<T: UIResponder>(_: T?, _: CGRect) -> SessionView? { nil }
 
 @inline(__always)
 private func recordSession<T>(_ sessions: inout [T], _: Int, _ session: T) {
