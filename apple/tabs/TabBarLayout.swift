@@ -91,10 +91,15 @@ final class PageTabController: UITabBarController {
 
 /// Fit the outlet through the clips shared by the list and its pages. A scroll view moves its
 /// children itself, so measure its viewport at rest even after a scroll or a new revision.
-@MainActor func tabFrame(_ rect: CGRect, from target: UIView, in holder: UIView) -> CGRect {
-  guard holder !== target, let parent = holder.superview else { return rect }
-  let outer = tabFrame(rect, from: target, in: parent)
-  var frame = holder.convert(outer, from: parent)
+@MainActor func tabFrame(
+  _ rect: CGRect, from target: UIView, in holder: UIView, keyboard: CGFloat = 0
+)
+  -> (frame: CGRect, covered: CGFloat)
+{
+  guard holder !== target, let parent = holder.superview else { return (rect, keyboard) }
+  let outer = tabFrame(rect, from: target, in: parent, keyboard: keyboard)
+  var frame = holder.convert(outer.frame, from: parent)
+  let keyboardTop = frame.maxY - outer.covered
   if holder.clipsToBounds || holder is UIScrollView {
     frame = frame.intersection(holder.bounds)
   }
@@ -102,10 +107,17 @@ final class PageTabController: UITabBarController {
     let shape = (mask as? CAShapeLayer)?.path?.boundingBoxOfPath ?? mask.bounds
     frame = frame.intersection(holder.layer.convert(shape, from: mask))
   }
+  guard !frame.isNull else { return (.zero, 0) }
+  // A clip that follows the keyboard has already shortened the page. Keep the bar behind it.
+  // A fixed clip can leave only part of the controller under the keyboard.
+  if outer.covered > 0, abs(frame.maxY - keyboardTop) < 1 {
+    frame.size.height += outer.covered
+  }
+  let covered = min(frame.height, max(0, frame.maxY - keyboardTop))
   if let scroll = holder as? UIScrollView {
     frame = frame.offsetBy(dx: -scroll.contentOffset.x, dy: -scroll.contentOffset.y)
   }
-  return frame.isNull ? .zero : frame
+  return (frame, covered)
 }
 
 extension SessionView {

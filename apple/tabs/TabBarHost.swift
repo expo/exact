@@ -417,7 +417,8 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
     underKeyboard = target === session ? keyboardCover(session) : 0
     targetBounds.size.height += underKeyboard
     if let holder = tbc.view.superview, holder !== target {
-      targetBounds = tabFrame(targetBounds, from: target, in: holder)
+      (targetBounds, underKeyboard) = tabFrame(
+        targetBounds, from: target, in: holder, keyboard: underKeyboard)
     }
     if tbc.view.frame != targetBounds {
       tbc.view.frame = targetBounds

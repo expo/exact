@@ -33,7 +33,7 @@ import UIKit
   if view.superview === parent, layers.dropFirst(index + 1).first === view.layer { return true }
   let owner = tbc.parent == nil ? session.hostViewController() : nil
   owner?.addChild(tbc)
-  view.frame = tabFrame(target.bounds, from: target, in: parent)
+  view.frame = tabFrame(target.bounds, from: target, in: parent).frame
   let below = parent.subviews.last { sibling in
     sibling !== view && layers.firstIndex(of: sibling.layer).map { $0 <= index } == true
   }

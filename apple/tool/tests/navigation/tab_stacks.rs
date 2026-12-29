@@ -504,6 +504,18 @@ fn a_docked_keyboard_covers_the_tab_bar_and_shortens_its_pages() {
             "inside a painted root the tabs end at",
         ),
         (
+            "clips-keyboard",
+            "if outer.covered > 0,",
+            "if false,",
+            "inside a keyboard clip the tabs end at",
+        ),
+        (
+            "counts-full-keyboard",
+            "return (frame, covered)",
+            "return (frame, outer.covered)",
+            "at a fixed clip the page ends at",
+        ),
+        (
             "lifts-bar",
             "guard let root = session.superview, let top",
             "guard false, let root = session.superview, let top",
@@ -931,7 +943,7 @@ fn later_and_higher_siblings_cover_the_pages_of_tabs() {
         ),
         (
             "reduced",
-            "targetBounds = tabFrame(targetBounds, from: target, in: holder)",
+            "(targetBounds, underKeyboard) = tabFrame(\n        targetBounds, from: target, in: holder, keyboard: underKeyboard)",
             "targetBounds = holder.bounds",
             "short: the tabs fill",
         ),
