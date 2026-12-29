@@ -6,6 +6,33 @@ use exact_macos::{
 use std::path::Path;
 
 #[test]
+fn only_window_commands_select_customization_even_without_a_router() {
+    let config = MacosAppConfig::defaults_for("toolbar");
+    let source = r#"component App:
+  state count = 0
+  action archive:
+    count = count + 1
+  view:
+    main:
+      row role="toolbar" toolbarPlacement="window" id="mail":
+        button "Archive" id="archive" press=archive
+"#;
+    for window in [false, true] {
+        let placement = if window {
+            " toolbarPlacement=\"window\""
+        } else {
+            ""
+        };
+        let plan =
+            contract::compile(&source.replace(" toolbarPlacement=\"window\"", placement)).unwrap();
+        let selected = select_for_plan(&plan, &config, true);
+        let (_, swift) = emit_links(&selected);
+        assert_eq!(selected.archive_plan.bar_placement, window);
+        assert_eq!(swift.contains("bar.autosavesConfiguration = true"), window);
+    }
+}
+
+#[test]
 fn bar_priority_selects_chrome_without_uikit_placement() {
     let config = MacosAppConfig::defaults_for("toolbar");
     for priority in [false, true] {

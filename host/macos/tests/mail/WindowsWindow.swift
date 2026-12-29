@@ -53,6 +53,39 @@ extension ExactMacAppDelegate {
     }
 
     until("inbox") { find("open-0", in: host) != nil }
+    guard let bar = window.toolbar, bar.allowsUserCustomization, bar.autosavesConfiguration else {
+      fatalError("missing customizable window toolbar")
+    }
+    let archive = NSToolbarItem.Identifier("exact.command.archive")
+    func checkLayout(_ window: NSWindow) {
+      window.layoutIfNeeded()
+      let toolbar = window.accessibilityChildren()?.compactMap { $0 as? NSAccessibilityProtocol }
+        .first { $0.accessibilityRole() == .toolbar }
+      let names = toolbar?.accessibilityChildren()?.compactMap {
+        ($0 as? NSAccessibilityProtocol)?.accessibilityLabel()
+      }
+      guard let bar = window.toolbar, bar.displayMode == .iconAndLabel,
+        bar.items.filter({ $0.itemIdentifier.rawValue.hasPrefix("exact.command.") }).map(\.label)
+          == ["Refresh", "Archive"],
+        let item = bar.items.first(where: { $0.itemIdentifier == archive }),
+        item.paletteLabel == "Archive", item.image?.accessibilityDescription == "Archive",
+        item.menuFormRepresentation?.title == "Archive", names?.contains("Archive") == true
+      else { fatalError("lost window commands or display mode") }
+    }
+    if CommandLine.arguments.contains("--restored") {
+      checkLayout(window)
+      return
+    }
+    guard bar.items.map(\.label) == ["Archive", "Share", "Refresh"] else {
+      fatalError("unexpected default items")
+    }
+    bar.removeItem(at: 1)
+    bar.removeItem(at: 0)
+    bar.insertItem(withItemIdentifier: archive, at: 1)
+    bar.displayMode = .iconOnly
+    precondition(bar.displayMode == .iconOnly)
+    bar.displayMode = .iconAndLabel
+    checkLayout(window)
     let rows = find("rows", in: host)!
     guard let list = host.views[rows] as? SceneScrollView, scriptAppScroll(host, rows, 1200),
       scriptAppScrollSettle(host, rows)
@@ -64,6 +97,7 @@ extension ExactMacAppDelegate {
     guard findAppWindowByTarget(appHandle, target) == 2 else { fatalError("unregistered note") }
     press("star", in: detail)
     until("local edit") { label("title", in: detail) == "Starred" }
+    checkLayout(detail.window!)
     let inboxSize = host.frame.size
     press("again", in: host)
     until("reuse request") { label("requests", in: host) == "Reuse 1" }
@@ -197,7 +231,17 @@ extension ExactMacAppDelegate {
       fatalError("reusing a window that left the destination")
     }
     press("again", in: host)
+    checkLayout(detail.window!)
+    checkLayout(window)
+    let active = detail.window!.toolbar!
+    guard let command = active.items.first(where: { $0.itemIdentifier == archive }),
+      let action = command.action, command.isEnabled,
+      NSApp.sendAction(action, to: command.target, from: command)
+    else { fatalError("Archive unavailable after leaving the message") }
+    until("archive selection") { label("deliveries", in: detail) == "0 opens saved star" }
+    precondition(label("deliveries", in: host) == "0 opens empty")
     let replacement = message(4)
+    checkLayout(replacement.window!)
     guard label("window-name", in: host) == "Window main.",
       label("window-name", in: replacement) == "Window ."
     else { fatalError("wrong primary or unnamed window identity") }

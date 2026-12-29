@@ -163,6 +163,20 @@ selects the toolbar too. A page at the root of the app has no outlet, and its ro
 node, so the toolbar takes the page from the rows of its own buttons.
 `header_buttons_show_without_navigation_chrome` presses such buttons in a window and its
 sheet.
+
+A window can declare one `row role="toolbar" toolbarPlacement="window" id="mail"`
+directly under its root. Give each button a distinct literal `id` and a `press`
+handler. AppKit saves the order, visible commands and display mode under the
+row ID. The button ID follows the command when its title or position changes.
+Windows share that arrangement. Each window supplies its own targets and enabled
+state. The delegate receives the complete command set before AppKit restores it.
+
+AppKit mirrors item removals by index across toolbars with the same identifier.
+When a page adds Back, search or header items, a separate toolbar presents them
+alongside the commands. Only edits to the commands and display mode reach the
+shared toolbar. `list_windows_on_main` checks the arrangement after a change of
+page, a new window and a fresh launch.
+
 Both Apple hosts share the Origin session bindings and select the clock and
 identifier entries only when needed. Origin windows omit the text-scale entry
 that requires a Core or worker session.

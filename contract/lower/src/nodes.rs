@@ -787,6 +787,27 @@ impl Lowerer<'_> {
         for (prop, value) in t.fixed_props {
             bindings.push(prop_row(*prop, self.fixed(false, value), IMPLIED));
         }
+        // A window without routes still needs a native bar owner.
+        if parent.is_none()
+            && !expanded
+                .iter()
+                .any(|a| matches!(a.name.as_str(), "navigationBar" | "navigationKey"))
+            && children.iter().any(|n| {
+                let Node::Element { attrs, .. } = n else {
+                    return false;
+                };
+                attrs.iter().any(|a| {
+                    a.name == "toolbarPlacement"
+                        && matches!(&a.value, Expr::Str(s, _) if s == "window")
+                })
+            })
+        {
+            bindings.push(prop_row(
+                exact_kernel_style::PropId::NavigationBar,
+                self.fixed(false, "auto"),
+                IMPLIED,
+            ));
+        }
         if tag == "text" && parent_tag == Some("button") {
             if let Some(titles) = self.sizing_titles(scope, locals)? {
                 bindings.push(prop_row(

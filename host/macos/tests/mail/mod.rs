@@ -319,12 +319,13 @@ fn list_windows_on_appkit() {
 #[test]
 #[ignore = "checks list windows with the worker disabled"]
 fn list_windows_on_main() {
-    exercise_list_fixture(
+    let home = exercise_list_fixture(
         false,
         "Windows",
         include_str!("windows.contract"),
         include_str!("WindowsWindow.swift"),
     );
+    run_window(&home, "ListWindows", ["--exact-background", "--restored"]);
 }
 
 #[test]

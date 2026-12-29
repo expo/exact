@@ -471,6 +471,67 @@ fn compact_tabs(file: &File, host: Option<&str>) -> Result<(), contract_lower::L
     Ok(())
 }
 
+fn window_toolbar(file: &File, host: Option<&str>) -> Result<(), contract_lower::LowerError> {
+    use contract_syntax::{Expr, Node};
+    let app = file.names.vnext().and_then(|v| v.app.as_ref());
+    let root = file
+        .components
+        .iter()
+        .find(|c| app.is_none_or(|a| c.name == a.root))
+        .and_then(|c| c.view.first());
+    let mut found = false;
+    for node in file.components.iter().flat_map(|c| Node::walk(&c.view)) {
+        let Node::Element {
+            tag,
+            attrs,
+            children,
+            ..
+        } = node
+        else {
+            continue;
+        };
+        let Some(attr) = attrs.iter().find(|a| {
+            a.name == "toolbarPlacement"
+                && a.value
+                    .walk()
+                    .any(|e| matches!(e, Expr::Str(s, _) if s == "window"))
+        }) else {
+            continue;
+        };
+        let mut ids = std::collections::BTreeSet::new();
+        let direct =
+            root.is_some_and(|root| root.child_lists().flatten().any(|n| std::ptr::eq(n, node)));
+        let fix = if !matches!(host, None | Some("macos")) {
+            "requires macOS. Put these buttons in a route header on this host."
+        } else if found
+            || !direct
+            || tag != "row"
+            || word(attrs, "role") != Some("toolbar")
+            || word(attrs, "toolbarPlacement") != Some("window")
+            || word(attrs, "id").is_none_or(|s| s.trim().is_empty())
+        {
+            "needs one row with role=\"toolbar\" and a literal id directly under the window root."
+        } else if children.is_empty()
+            || !children.iter().all(|child| {
+                matches!(child, Node::Element {tag, attrs, ..} if tag == "button"
+                && attrs.iter().any(|a| a.name == "press")
+                && word(attrs, "id").is_some_and(|s| !s.trim().is_empty() && ids.insert(s)))
+            })
+        {
+            "needs direct button children with press handlers and distinct literal ids."
+        } else {
+            found = true;
+            continue;
+        };
+        return Err(contract_lower::LowerError {
+            id: "lower-attr-value",
+            message: format!(r#"toolbarPlacement="window" {fix}"#),
+            span: attr.span,
+        });
+    }
+    Ok(())
+}
+
 /// A host without a native sidebar refuses the literal placement. A value that follows
 /// `page.platform` can name it for another host.
 pub(super) fn sidebar_tabs(
@@ -478,6 +539,7 @@ pub(super) fn sidebar_tabs(
     host: Option<&str>,
 ) -> Result<(), contract_lower::LowerError> {
     compact_tabs(file, host)?;
+    window_toolbar(file, host)?;
     use contract_syntax::Node;
     let mut editable = std::collections::BTreeSet::new();
     for node in (file.components.iter()).flat_map(|c| Node::walk(&c.view)) {

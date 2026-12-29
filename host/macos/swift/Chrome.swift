@@ -4,6 +4,11 @@ import Foundation
 /// Native macOS window chrome, toolbar projection, workspace installation, drag regions,
 /// and translucent/Liquid Glass material surfaces (`Trap 24`) (`LLP 1115.002`, `LLP 1252` Slice 2).
 
+// Only apps with a window command set link the concrete overloads.
+@inline(__always) private func macReconcileCommands<T, U>(_: T, _: U) -> Bool { false }
+@inline(__always) private func macCommandDefaults<T>(_: T) -> [NSToolbarItem.Identifier]? { nil }
+@inline(__always) private func macCommandItem<T, U>(_: T, _: U) -> NSToolbarItem? { nil }
+
 /// Native macOS toolbar delegate minting fresh `NSToolbarItem` instances per toolbar so multi-window
 /// apps never collide on shared toolbar items (`Exact2 Trap 29`).
 final class MacToolbarHost: NSObject, NSToolbarDelegate, NSToolbarItemValidation {
@@ -31,11 +36,11 @@ final class MacToolbarHost: NSObject, NSToolbarDelegate, NSToolbarItemValidation
   var primaryScrolls: [UInt32: UInt32] = [:]
   var actions = MacProjectionIndex<Action>()
   weak var host: SessionView?
-  private(set) var toolbar: NSToolbar
-  private var items: [ItemSpec] = []
+  var toolbar: NSToolbar
+  private(set) var items: [ItemSpec] = []
   private(set) var searchItem: NSToolbarItem?
   private(set) var segments: [NSToolbarItem] = []
-  private var showBackButton = false
+  private(set) var showBackButton = false
   var confirmingField: (id: UInt32, generation: UInt32)?
   var back: (id: UInt32, enabled: Bool)? {
     didSet { if back == nil { backLabel = nil } }
@@ -100,10 +105,12 @@ final class MacToolbarHost: NSObject, NSToolbarDelegate, NSToolbarItemValidation
       newItems != items || showBack != showBackButton || search !== searchItem
         || !newSegments.elementsEqual(segments, by: ===)
     else { return }
+    let previous = items
     items = newItems
     showBackButton = showBack
     searchItem = search
     segments = newSegments
+    if macReconcileCommands(self, previous) { return }
     // Leave the sidebar's items, Back, the segments and the live field with its shared editor.
     let lead = macSidebarItems(self)?.count ?? 0
     for (index, item) in toolbar.items.enumerated().dropFirst(lead).reversed()
@@ -117,7 +124,7 @@ final class MacToolbarHost: NSObject, NSToolbarDelegate, NSToolbarItemValidation
     toolbar.centeredItemIdentifiers = Set(segments.map(\.itemIdentifier))
   }
 
-  private var identifiers: [NSToolbarItem.Identifier] {
+  var identifiers: [NSToolbarItem.Identifier] {
     func names(_ leading: Bool) -> [NSToolbarItem.Identifier] {
       items.filter { $0.leading == leading }.map { NSToolbarItem.Identifier($0.identifier) }
     }
@@ -125,18 +132,18 @@ final class MacToolbarHost: NSObject, NSToolbarDelegate, NSToolbarItemValidation
       + (searchItem.map { [$0.itemIdentifier] } ?? [])
   }
 
-  private static let backId = NSToolbarItem.Identifier("exact.nav.back")
+  static let backId = NSToolbarItem.Identifier("exact.nav.back")
 
   private func afterSidebar(_ own: [NSToolbarItem.Identifier]) -> [NSToolbarItem.Identifier] {
     macSidebarItems(self).map { $0 + own } ?? own
   }
 
   func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-    afterSidebar([Self.backId] + identifiers)
+    macCommandDefaults(self) ?? afterSidebar([Self.backId] + identifiers)
   }
 
   func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-    afterSidebar((showBackButton ? [Self.backId] : []) + identifiers)
+    macCommandDefaults(self) ?? afterSidebar((showBackButton ? [Self.backId] : []) + identifiers)
   }
 
   func toolbar(
@@ -156,6 +163,7 @@ final class MacToolbarHost: NSObject, NSToolbarDelegate, NSToolbarItemValidation
     }
     guard let spec = items.first(where: { $0.identifier == itemIdentifier.rawValue })
     else { return macSidebarDivider(self, itemIdentifier) }
+    if let command = macCommandItem(self, spec) { return command }
     // Always mint a fresh `NSToolbarItem` per toolbar (`Exact2 Trap 29`).
     let item = NSToolbarItem(itemIdentifier: itemIdentifier)
     macApplyPriority(item, spec.flags)
@@ -220,7 +228,7 @@ final class MacToolbarHost: NSObject, NSToolbarDelegate, NSToolbarItemValidation
     _ = host.performNavigationBack()
   }
 
-  @objc private func handleItem(_ sender: AnyObject?) {
+  @objc func handleItem(_ sender: AnyObject?) {
     guard
       let tag = (sender as? NSToolbarItem)?.tag ?? (sender as? NSControl)?.tag
         ?? (sender as? NSMenuItem)?.tag,

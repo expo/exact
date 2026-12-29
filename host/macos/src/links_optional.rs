@@ -940,6 +940,7 @@ fn emit_chrome_material_and_scope_links(selected: &SelectedPlan, swift: &mut Str
     ]);
     swift_sources!(swift; selected.nav_chrome && selected.native_hints => [
         include_str!("../swift/NavigationCover.swift"),
+        optional(selected.archive_plan.bar_placement, include_str!("../swift/WindowToolbar.swift")),
         optional(!search, "@inline(__always) func macToolbarSearch(_: SessionView, _: Snapshot, _: NSWindow, _: MacToolbarHost, _: Set<UInt32>, _: [MacToolbarHost.Action]) -> NSToolbarItem? { nil }\n"),
         if selected.navigation_scroll && !selected.origin {
             r#"private func syncNavigationScroll(_ host: SessionView, _ snapshot: Snapshot, _ revision: Revision, _ th: MacToolbarHost, whole: Bool) {
@@ -1021,7 +1022,23 @@ func refreshNavigationInsets(_ host: SessionView, route: UInt32? = nil) {
     }
     if isMacSearchCommand(snapshot, id) { return nil }
     let (title, symbol, label) = decodeLenPrefixed3(snapshot.sideText(id, .chromeitem))
-    let scopes = row.flags & 1024 != 0
+"#,
+        optional(selected.archive_plan.bar_placement, r#"
+    if row.flags & 64 != 0 {
+      let (name, group, command) = decodeLenPrefixed3(label)
+      let identifier = "exact.window.\(group)"
+      if th.savedToolbar.identifier != identifier {
+        th.toolbar = NSToolbar(identifier: identifier)
+      }
+      let item = MacToolbarHost.ItemSpec(identifier: "exact.command.\(command)",
+        title: name.isEmpty ? title : name, toolTip: macAdvisoryTitle(snapshot, id),
+        symbolName: symbol.isEmpty ? nil : symbol, nodeId: id,
+        enabled: snapshot.acceptsTarget(id, generation: node.generation) && row.flags & 2 == 0,
+        leading: false, flags: row.flags & macPriorityMask)
+      return MacToolbarHost.Action(route: 0, ordinal: row.ordinal, item: item)
+    }
+"#),
+        r#"    let scopes = row.flags & 1024 != 0
     let fallback = scopes ? "Search" : macHeaderRoleTitle(row.flags) ?? "Action"
     let display = scopes || title.isEmpty ? (label.isEmpty ? fallback : label) : title
     // The native action replaces its covered header. Scene admission excludes
@@ -1060,7 +1077,10 @@ func refreshNavigationInsets(_ host: SessionView, route: UInt32? = nil) {
   _ showBack: Bool, _ backRoute: UInt32?) {
     let showBack = showBack && !macHidesBack(host, snapshot, backRoute)
     var actions = source.actions.values
-    if macModalDialog(host) != nil {
+"#,
+        optional(selected.archive_plan.bar_placement, r#"    if th !== source { actions.removeAll { $0.item.isCommand } }
+"#),
+        r#"    if macModalDialog(host) != nil {
       for index in actions.indices { actions[index].item.enabled = false }
     }
     let activeRoutes = source.routes(activeRoutes, in: snapshot)
@@ -1089,7 +1109,9 @@ func refreshNavigationInsets(_ host: SessionView, route: UInt32? = nil) {
     let toolbar: NSToolbar? = items.isEmpty && segments.isEmpty && !showBack && search == nil && macSidebarItems(th) == nil ? nil : th.toolbar
     th.sync(items: items, showBack: showBack, search: search, segments: segments)
     showMacToolbar(win, th.toolbar, toolbar != nil)
-    installHeaderDefault(win, toolbar, snapshot)
+"#,
+        optional(selected.archive_plan.bar_placement, "    th.projectPage(win)\n"),
+        r#"    installHeaderDefault(win, toolbar == nil ? nil : th.toolbar, snapshot)
 }
 "#,
         if selected.hidden_bars {

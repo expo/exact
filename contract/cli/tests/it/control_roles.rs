@@ -1436,3 +1436,46 @@ fn compact_tabs_need_visible_sibling_ids_on_ios() {
         refused("ios");
     }
 }
+
+#[test]
+fn window_commands_require_stable_ids_and_appkit() {
+    let view = r#"component App:
+  state selected = false
+  action archive:
+    selected = true
+  view:
+    main:
+      row role="toolbar" toolbarPlacement="window" id="mail":
+        button "Archive" id="archive" press=archive
+        button "Share" id="share" press=archive
+"#;
+    let path = app("window-commands", "", "", view);
+    let check = |host| contract::compile_path_ported_for_target(&path, host);
+    check("macos").unwrap();
+    for host in ["ios", "windows", "linux", "android", "web"] {
+        let errors = check(host).err().expect("window toolbar outside macOS");
+        assert!(
+            errors
+                .iter()
+                .any(|e| e.message.contains("route header") && e.message.contains("window")),
+            "{errors:?}"
+        );
+    }
+    for invalid in [
+        view.replace(" id=\"mail\"", ""),
+        view.replace(" id=\"archive\"", ""),
+        view.replace("id=\"share\"", "id=\"archive\""),
+        view.replace("    main:", "    main:\n      column:")
+            .replace("      row", "        row")
+            .replace("        button", "          button"),
+    ] {
+        std::fs::write(&path, invalid).unwrap();
+        let errors = check("macos").err().expect("unstable window toolbar");
+        assert!(
+            errors
+                .iter()
+                .any(|e| e.message.contains("toolbarPlacement")),
+            "{errors:?}"
+        );
+    }
+}

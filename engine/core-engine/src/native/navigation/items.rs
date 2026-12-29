@@ -78,6 +78,35 @@ impl Navigation {
         }
     }
 
+    #[cfg(all(exact_host_appkit, exact_bar_placement))]
+    pub(super) fn publish_window_commands(
+        &self,
+        reader: &ReaderProjection,
+        numbers: &NodeNumbers,
+        sides: &mut Sides,
+        route: u32,
+    ) {
+        use exact_core::scene_delta::columns::Value;
+        let Some(&bar) = self.nodes[&route].children.iter().find(|&&id| {
+            let Some(row) = numbers.resolve(reader, id).and_then(|slot| reader.get(slot)) else {return false};
+            row.properties.carried().is_some_and(|c| matches!(c.get(exact_schema::PropId::ToolbarPlacement as u16), Some(Value::Str(word)) if *word == "window"))
+        }) else { return };
+        let row = &self.nodes[&bar];
+        let Some(name) = &row.props.name else { return };
+        side(sides, exact_scene::Covered::new(bar, 1));
+        for (ordinal, &id) in row.children.iter().enumerate() {
+            let node = &self.nodes[&id];
+            let Some(command) = &node.props.name else {
+                continue;
+            };
+            let (title, symbol, label) = self.chrome_item_spec(id, sides);
+            let flags = TOOL | 1 | (u32::from(node.props.disabled) << 1) | node.props.bar_flags;
+            let item = ChromeItem::new(id, route, bar, ordinal as u32, flags, 0);
+            let identity = encode_chrome_spec(&label, name, command);
+            insert(sides, item, encode_chrome_spec(&title, &symbol, &identity));
+        }
+    }
+
     /// `search` says that the page's navigation item has room for a search controller.
     pub(super) fn publish_toolbar(
         &self,
