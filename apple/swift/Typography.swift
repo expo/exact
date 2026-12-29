@@ -424,7 +424,7 @@ extension SessionView {
       spacing: Double(spacing).bitPattern, packed: packed)
     let next = (ObjectIdentifier(cache), key, white)
     if let (key, old) = cached?.applied, key == next, old.utf8.elementsEqual(text.utf8),
-      keepsLanguage(self, id, label)
+      keepsLineInk(self, id, label), keepsLanguage(self, id, label)
     {
       return
     }
@@ -455,6 +455,7 @@ extension SessionView {
       if cache.attrs.count == 128 { cache.attrs.removeAll(keepingCapacity: true) }
       cache.attrs[key] = attributes
     }
+    markLineInk(&attributes, self, id)
     markLanguage(&attributes, self, id)
     var content = NSAttributedString(string: text, attributes: attributes)
     if line == nil { content = strutted(content, label.font) }
@@ -550,3 +551,6 @@ func typographyFont(_ base: UIFont, _ slant: UInt32, _ numeric: UInt32) -> UIFon
 }
 
 private func presentNumber(_: some UIView, _: UInt32) {}
+
+@inline(__always) private func markLineInk<T, U>(_: inout T, _: U, _: UInt32) {}
+@inline(__always) private func keepsLineInk<T>(_: T, _: UInt32, _: UILabel) -> Bool { true }

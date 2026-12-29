@@ -226,6 +226,7 @@ fn only_gesture_products_with_commit_handlers_dispatch_to_native_input() {
 fn only_reorder_and_reloadable_gestures_link_the_grip_host() {
     for (view, gesture, reorder) in [
         ("view", false, false),
+        (r#"view gesture="pinch" pinch=zoom"#, true, false),
         (r#"view gesture="long-press""#, true, false),
         (r#"view heightDragFor="sheet""#, true, false),
         (r#"view reorderFor="cards""#, true, true),
@@ -257,6 +258,8 @@ fn only_reorder_and_reloadable_gestures_link_the_grip_host() {
   state cards = ["a", "b"]
   state chosen: string[] = []
   state last = ""
+  action zoom(scale: number, x: number, y: number):
+    last = `${{scale}}`
   action moved(item: string, before: string?):
     last = item
   action grouped(keys: string[], before: string?):
@@ -282,6 +285,9 @@ fn only_reorder_and_reloadable_gestures_link_the_grip_host() {
             );
             let linked = |file: &str| sources.iter().any(|path| path.ends_with(file));
             assert_eq!(linked("GestureBridge.swift"), gesture);
+            let pinch = gesture && (reloadable || view.contains("pinch=zoom"));
+            assert_eq!(linked("PinchFrames.swift"), pinch);
+            assert_eq!(linked("NoPinchFrames.swift"), gesture && !pinch);
             let grips = gesture && (reloadable || reorder);
             assert_eq!(linked("GestureEvents.swift"), gesture);
             assert_eq!(linked("AppleReorder.swift"), grips);

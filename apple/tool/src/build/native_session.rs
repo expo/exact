@@ -412,6 +412,7 @@ impl Host {
         hooks.inset_clip = exact_core_plan::inset::inset_clip(plan);
         hooks.accessibility_actions = exact_core_plan::accessibility_actions(plan);
         hooks.text_size_limit = exact_core_plan::text_size_limit(plan);
+        hooks.text_line_ink = exact_core_plan::decoration_ink(plan);
         hooks.symbol_variants = selection::symbol_variants(plan);
         hooks.symbol_value = hooks.images && selection::symbol_value(plan);
         hooks.symbol_replace = hooks.images && selection::symbol_replace(plan);
@@ -473,11 +474,13 @@ impl Host {
                 (hooks.accessibility_actions, "exact_accessibility_actions"),
                 (selection::access_disabled(plan), "exact_access_disabled"),
                 (hooks.text_size_limit, "exact_text_size_limit"),
+                (hooks.text_line_ink, "exact_text_line_ink"),
                 (hooks.vertical_input, "exact_vertical_input"),
                 (hooks.list_rotors, "exact_list_rotors"),
                 (hooks.keyboard_context, "exact_keyboard_context"),
                 (hooks.focus_pairs, "exact_focus_pairs"),
                 (number, "exact_number_field"),
+                (exact_core_plan::pinches(plan), "exact_pinch"),
                 (
                     exact_core_plan::presentation::conditional_pan(plan),
                     "exact_layout_pan",
@@ -550,6 +553,7 @@ impl Host {
         files.swift(hooks.inset_clip && hooks.button, "clip/ButtonClip");
         files.swift(hooks.text_size_limit, "text-size/TextSizeCategory");
         files.swift(hooks.text_size_limit, "text-size/TextSizeLimit");
+        files.swift(hooks.text_line_ink, "fonts/TextLineInk");
         files.swift(hooks.key_releases, "keyboard/KeyRelease");
         if let Some(pan) = hooks.layout_pan {
             pan.companions(files);

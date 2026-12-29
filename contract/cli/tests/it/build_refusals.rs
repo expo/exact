@@ -523,7 +523,7 @@ echo '{"Err":{"code":"contract-ts-admission","message":"'$why'"}}'
         );
     };
     let actor = r#","dataActor":{"scope":"session-reset","sources":["countLetters"]}"#;
-    let run = |map: &[&str]| {
+    let build = |map: &[&str]| {
         std::process::Command::new(env!("CARGO_BIN_EXE_contract"))
             .args(["build", "app.contract", "--json", "-o", "out.plan"])
             .args(["--target", "ios"])
@@ -533,6 +533,14 @@ echo '{"Err":{"code":"contract-ts-admission","message":"'$why'"}}'
             .output()
             .unwrap()
     };
+    manifest(actor);
+    let errors = diagnostics(&build(&[]), 1);
+    assert!(
+        errors[0]["message"].as_str().unwrap().contains("dataActor"),
+        "{errors:?}"
+    );
+    assert!(!app.0.join("app.ibc").exists());
+    let run = |flags: &[&str]| build(&[&["--dev"][..], flags].concat());
     for (field, plain, mapped) in [(actor, "confined", "actor"), ("", "shared", "shared")] {
         manifest(field);
         for (map, expected) in [(&[][..], plain), (&["--map"], mapped)] {

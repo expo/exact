@@ -962,7 +962,14 @@ pub(crate) fn try_answer_cold_grid(
             && (geom.has_maximum_height()
                 || overflows && (solvers.admits_tiles || geom.basis[1].is_none())
                 || solvers.admits_tiles && items.iter().any(wider));
-        if reads_rows || geom.shrinks_rows(inner_y, content, false) {
+        let holds_picture = || {
+            let mut nodes = items.iter().map(|it| it.node);
+            nodes.any(|item| always_uses_row(tree, item, true))
+        };
+        if reads_rows
+            || overflows && geom.has_maximum_height() && holds_picture()
+            || geom.shrinks_rows(inner_y, content, false)
+        {
             return None;
         }
     }

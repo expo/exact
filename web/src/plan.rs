@@ -1216,6 +1216,14 @@ impl<'p> Plan<'p> {
         })[id]
     }
 
+    // In a wide session, materializing read() for each new local copies hundreds
+    // of unrelated values. Only inline defaults where the session owns the slots.
+    pub(crate) fn direct_local_defaults(&self) -> bool {
+        self.facts.release_single_session
+            && !self.facts.tx_split
+            && crate::resource::slots(self).len() >= 512
+    }
+
     /// Reached slots in declaration order, with their runtime index and plan id.
     pub(crate) fn local_slots(&self, owner: exact_plan::ArmsId) -> &[(usize, u32)] {
         let by_arm = self.facts.local_slots.get_or_init(|| {

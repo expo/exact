@@ -9,7 +9,11 @@ func markdownText(
   guard let snapshot = host.snapshot else { return nil }
   var content: NSMutableAttributedString?
   let valid = readMarkdownRuns(snapshot, id, text, host.refuse) { range, span in
-    if content == nil { content = NSMutableAttributedString(string: text, attributes: attributes) }
+    if content == nil {
+      var base = attributes
+      markLineInk(&base, host, id)
+      content = NSMutableAttributedString(string: text, attributes: base)
+    }
     var style = ExactSceneResolvedStyle()
     style.size = span.size
     style.weight = span.weight
@@ -30,3 +34,4 @@ func markdownText(
 
 // A text with inline atoms links the concrete overload.
 @inline(__always) private func placeAtoms<T>(_: some UIView, _: UInt32, _: T, _: UIView) {}
+@inline(__always) private func markLineInk<T, U>(_: inout T, _: U, _: UInt32) {}

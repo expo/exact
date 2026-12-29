@@ -99,6 +99,22 @@ fn known_gesture(p: &Plan, node: &NodesRow) -> Option<exact_motion::gesture::Ges
     exact_motion::gesture::parse_gesture_dsl(&spec?).ok()
 }
 
+/// The share of the initial distance a trackpad pinch must cross before it reports.
+pub fn pinch_threshold(spec: &str) -> Option<f64> {
+    use exact_motion::gesture::{parse_gesture_dsl, GestureClause, GestureSpec};
+    parse_gesture_dsl(spec)
+        .ok()?
+        .clauses
+        .into_iter()
+        .find_map(|clause| match clause {
+            GestureClause::Recognizer {
+                spec: GestureSpec::Pinch { min_scale_delta },
+                ..
+            } => Some(min_scale_delta),
+            _ => None,
+        })
+}
+
 /// The clauses AppKit tracks with the primary button, in order of swipe, pan and long press.
 pub fn appkit_clauses(spec: &str) -> (bool, bool, bool) {
     exact_motion::gesture::parse_gesture_dsl(spec)
