@@ -735,21 +735,31 @@ pub(super) fn lift_tasks(
     child: &mut Subst<'_, Expr>,
     span: crate::Span,
     routed: bool,
+    screen: bool,
     ctx: &mut Ctx<'_>,
 ) -> Option<Vec<Action>> {
     let shown = placement(ctx, span).filter(|_| !routed);
     let Some(shown) = shown else {
         let name = c.declared_name();
         let task = &c.tasks[0].name;
-        let in_row = !routed
-            && ctx
+        let page = ctx.route_entry.is_some();
+        let framed = match page {
+            true => framed_row(ctx),
+            false => ctx
                 .gates
                 .iter()
-                .any(|g| matches!(g, Gate::Row | Gate::Visit | Gate::Local));
-        let frame = match in_row && c.states.is_empty() {
-            true => format!(" Or declare a `state` in `{name}`, even one that nothing reads: each row then keeps its own tasks."),
-            false if routed => " Or, outside the web, move the task and its state to a component that this screen shows.".into(),
-            false => String::new(),
+                .any(|g| matches!(g, Gate::Row | Gate::Local)),
+        };
+        let frame = if screen {
+            " Or, outside the web, move the task and its state to a component that this screen shows.".into()
+        } else if !framed || !c.states.is_empty() {
+            String::new()
+        } else {
+            let (hosts, each) = match page {
+                true => (", outside the web,", "place"),
+                false => ("", "row"),
+            };
+            format!(" Or{hosts} declare a `state` in `{name}`, even one that nothing reads: each {each} then keeps its own tasks.")
         };
         ctx.refuse(
             "syntax-child-request-place",

@@ -185,3 +185,42 @@ fn a_role_in_a_timed_component_is_named() {
     );
     contract::compile(&around).unwrap();
 }
+
+#[test]
+fn a_task_that_needs_a_state_on_a_page_is_told_so() {
+    let page = "component Reader:\n  state beats = 0\n  action beat:\n    beats = beats + 1\n";
+    let source = format!(
+        r#"routes nav:
+  reader "/" Reader
+component App:
+  view:
+    main navigationKey=`${{top(nav).id}}`:
+      outlet
+{page}TASK  view:
+    column:
+      text `${{beats}}`USE
+component Timer(beat: action):
+  task clock when visitVisible():
+    every(1000, beat)
+  view:
+    text "x"
+"#
+    );
+    let refused = |task: &str, timer: &str| {
+        let source = source.replace("TASK", task).replace("USE", timer);
+        contract::compile(&source).unwrap_err()
+    };
+    let small = refused("", "\n      Timer(beat=beat)");
+    let own = refused(
+        "  task clock when visitVisible():\n    every(1000, beat)\n",
+        "",
+    );
+    for (error, name, hint) in [
+        (small, "`Timer`", "declare a `state` in `Timer`"),
+        (own, "`Reader`", "to a component that this screen shows"),
+    ] {
+        assert_eq!(error.id, "syntax-child-request-place");
+        assert!(error.message.starts_with(name), "{error}");
+        assert!(error.message.contains(hint), "{error}");
+    }
+}

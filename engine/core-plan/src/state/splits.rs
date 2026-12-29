@@ -295,6 +295,9 @@ pub(super) struct PaneStyleState {
     width: WidthClass,
     /// The pages that then stand in the flow. When one unmounts, the page below it is on top.
     tops: Vec<SlotId>,
+    /// Where the outlet of a split was last laid out, and its width.
+    #[cfg(exact_visit_visible)]
+    outlet: Option<(u32, u32)>,
 }
 
 /// Whether a binding of `navigationSplit` can ask for the width of a column.
@@ -357,8 +360,13 @@ fn hide_panes<'v>(
 }
 
 impl State {
-    fn pane_requests(&self) -> Option<&PaneRequests> {
+    pub(super) fn pane_requests(&self) -> Option<&PaneRequests> {
         self.split_saved_styles.requests.as_ref()?.panes.as_ref()
+    }
+
+    #[cfg(exact_visit_visible)]
+    pub(super) fn outlet(&self) -> Option<(u32, u32)> {
+        self.split_saved_styles.outlet
     }
 
     /// The declared splits, with the widths that mounted visits ask for.
@@ -1106,6 +1114,10 @@ pub(super) fn route_columns(
                     outlet_w = w;
                 }
             }
+        }
+        #[cfg(exact_visit_visible)]
+        {
+            state.split_saved_styles.outlet = Some((outlet_x, outlet_w));
         }
         let rtl = turn.is_rtl(primary_outlet);
         let active = active_split_layout(

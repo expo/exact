@@ -1654,7 +1654,7 @@ A component in a tab panel can own a task when all of these are true:
 
 Its timers and requests do not wait for its tab to be selected, and they continue while another tab is selected.
 
-A route's screen and an optional `match` arm cannot own a task (`syntax-child-request-place`). A component that the screen shows can own one if it declares a `state`: see [Pause while a page is covered](#pause-while-a-page-is-covered). The web refuses that task.
+A route's screen cannot own a task, and neither can a component in an optional `match` arm of the root (`syntax-child-request-place`). A component that the screen shows can own one if it declares a `state`: see [Pause while a page is covered](#pause-while-a-page-is-covered). The web refuses that task.
 
 When a component cannot own the task, declare the task and the state that it uses in the root. Pass them to a component in a panel or an arm as props, and to a screen with [`provide` and `inject`](#provide-and-inject). Here the root saves a note half a second after the last edit on its screen:
 

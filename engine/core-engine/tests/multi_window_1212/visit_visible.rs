@@ -369,3 +369,114 @@ fn only_an_app_that_asks_links_the_code() {
         );
     }
 }
+
+/// Only the mounted page tells that it fills the screen, or that it hides its own pane.
+#[test]
+fn a_page_that_a_mounted_page_covers_at_launch_does_not_ask() {
+    let full = READER.replace(
+        "component Note:\n  view:\n    text \"Note\"",
+        "component Note:\n  view:\n    column navigationPresentation=\"fullscreen\":\n      text \"Note\"",
+    );
+    let hidden = READER.replacen(
+        "  view:\n    column:\n      input",
+        "  view:\n    column navigationSplit=(draft == \"\" ? \"collapsed\" : \"\"):\n      input",
+        1,
+    );
+    let item = "https://notes.example/item";
+    for (source, width) in [(full, 500.), (hidden, 900.)] {
+        assert_ne!(source, READER);
+        let mut engine = open(&source, "/note", width);
+        assert_eq!(asked(&mut engine), ["https://notes.example/feed"]);
+        assert!(engine.cancelled_work().is_empty());
+        assert_eq!(after(&mut engine, 2), [0, 2]);
+        send(&mut engine, Event::Back);
+        assert_eq!(asked(&mut engine), [item]);
+        assert_eq!(after(&mut engine, 2), [2, 4]);
+        press(&mut engine, "open");
+        assert_eq!(after(&mut engine, 2), [2, 6]);
+    }
+}
+
+/// The page below keeps its request and the time that its timer has waited.
+#[test]
+fn a_page_that_opens_as_a_sheet_leaves_the_page_below_alone() {
+    let source = READER.replace(
+        "component Note:\n  view:\n    text \"Note\"",
+        "component Note:\n  view:\n    column navigationPresentation=\"modal\":\n      text \"Note\"",
+    );
+    assert_ne!(source, READER);
+    let mut engine = open(&source, "/reader", 500.);
+    assert_eq!(asked(&mut engine).len(), 2);
+    send(&mut engine, Event::Clock { by_ms: Some(600.) });
+    press(&mut engine, "open");
+    assert_eq!(asked(&mut engine), [""; 0]);
+    assert!(engine.cancelled_work().is_empty());
+    send(&mut engine, Event::Clock { by_ms: Some(400.) });
+    assert_eq!(after(&mut engine, 0), [1, 1]);
+}
+
+/// A hinge folds the first of three columns away only where it divides the outlet.
+#[test]
+fn a_hinge_beside_the_outlet_hides_no_column() {
+    let page = "text \"Page\"";
+    let source = format!(
+        r#"
+routes nav:
+  library "/" split width=200 minWidth=700 Library:
+    book "/book" split width=200 minWidth=700 Book:
+      page "/page" Page
+component App:
+  view:
+    main navigationKey=`${{top(nav).id}}` navigationBack="back" position="relative" margin-left=LEFT width=480 height="100%":
+      outlet
+component Library:
+  view:
+    column:
+      Timer()
+component Book:
+  view:
+    {page}
+component Page:
+  view:
+    {page}
+component Timer:
+  state beats = 0
+  action beat:
+    beats = beats + 1
+  task clock when visitVisible():
+    every(1000, beat)
+  view:
+    text `${{beats}}` testId="seen"
+"#
+    );
+    for (left, beats) in [("260", "0"), ("520", "2")] {
+        let mut engine = open(&source.replace("LEFT", left), "/page", 1000.);
+        engine.set_fold_geometry(true, 490, 20);
+        let shown = engine.column_rects()[0].visible;
+        assert_eq!(shown, beats == "2", "{left}");
+        send(&mut engine, Event::Clock { by_ms: Some(2000.) });
+        let node = find_node(&mut engine, "seen");
+        let Ok(Answered::Texts(text)) = engine.sync(Question::Text { node }) else {
+            panic!("no timer")
+        };
+        assert_eq!(text.concat(), beats, "{left}");
+    }
+}
+
+#[test]
+fn a_timer_in_an_option_arm_of_a_page_runs() {
+    let source = READER
+        .replace(
+            "  state draft = \"\"\n",
+            "  state draft = \"\"\n  state pick: option<string> = some(\"a\")\n",
+        )
+        .replace(
+            "      Timer(name=\"seen\", visible=true)\n",
+            "      match pick:\n        some(x):\n          Timer(name=\"seen\", visible=true)\n        none:\n          text \"none\"\n",
+        );
+    assert_ne!(source, READER);
+    let mut engine = open(&source, "/reader", 500.);
+    assert_eq!(after(&mut engine, 2), [2, 2]);
+    press(&mut engine, "open");
+    assert_eq!(after(&mut engine, 2), [2, 4]);
+}

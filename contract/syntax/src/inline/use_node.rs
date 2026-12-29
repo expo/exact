@@ -1025,7 +1025,8 @@ fn prepare_use<'a>(
         .with_value_only(&value_names)
         .with_resources(&lifted_resources);
     if lift_tasks {
-        let Some(wrappers) = super::owned::lift_tasks(c, n, &mut child, *span, routed, ctx) else {
+        let Some(wrappers) = super::owned::lift_tasks(c, n, &mut child, *span, routed, screen, ctx)
+        else {
             // The actions that these mutations call are not lifted either.
             ctx.extra_mutations.truncate(mutations);
             return None;
