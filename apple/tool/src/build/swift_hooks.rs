@@ -535,6 +535,7 @@ pub(super) struct SwiftHooks {
     pub suggestions: bool,
     pub date_suggestions: bool,
     pub switch_control: bool,
+    pub checkbox: bool,
     pub control_label: bool,
     pub file_picker: bool,
     pub file_folders: bool,
