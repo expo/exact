@@ -444,7 +444,7 @@ fn a_frame_takes_the_height_of_its_document_and_keeps_its_cap() {
     assert_eq!(height(&session, plain), 150.);
 }
 
-#[cfg(all(exact_native, exact_android_frames))]
+#[cfg(all(exact_native, exact_android_frames, exact_dialogs))]
 #[test]
 fn an_inline_reader_sends_its_veto_before_the_first_link() {
     let plan = contract::compile(
@@ -453,10 +453,21 @@ fn an_inline_reader_sends_its_veto_before_the_first_link() {
   action went(e: FrameNavigation)
     last = e.destination
     preventDefault()
+  action tapped(e: MouseEvent)
+    last = e.defaultPrevented ? "stale" : "fresh"
+    showModal("ask")
+  action dismiss
+    last = "dismissed"
   view
     column
-      iframe src="data:text/html,Hello" sandbox="" navigate=went height=200
+      Reader(onLink=went)
       text last
+      button "Ask" press=tapped
+      dialog id="ask" closedby="any" cancel=dismiss
+        text "Close?"
+component Reader(onLink: action(FrameNavigation))
+  view
+    iframe src="data:text/html,Hello" sandbox="" navigate=onLink height=200
 "#,
     )
     .unwrap();
@@ -478,4 +489,20 @@ fn an_inline_reader_sends_its_veto_before_the_first_link() {
         .texts
         .values()
         .any(|(_, text)| text == "https://example.com/"));
+    press(&mut session, 2);
+    session.take_and_acknowledge_delta();
+    let fresh = session
+        .snapshot()
+        .tables()
+        .sides
+        .texts
+        .values()
+        .any(|(_, text)| text == "fresh");
+    let (dialog, _) = session.dialogs.open[0];
+    assert!(session.request_close_dialog(dialog, None, false, 3));
+    session.take_and_acknowledge_delta();
+    assert_eq!((fresh, session.dialogs.open.is_empty()), (true, true));
+    let rev = session.snapshot().header.revision;
+    assert!(session.native_event(rev, id, generation, event, report.into(), 4));
+    assert!(!session.engine.take_prevented());
 }

@@ -186,9 +186,8 @@ internal class ExactFrameHost(
                 allowFileAccess = false
                 allowContentAccess = false
                 setGeolocationEnabled(false)
-                // Unless the app opens them, a tab follows a link to a new window itself. Another
-                // frame opens nothing.
-                setSupportMultipleWindows(page.partition.isEmpty() || page.opens)
+                // Route new-window links through the reader's main-frame veto.
+                setSupportMultipleWindows(!page.veto && (page.partition.isEmpty() || page.opens))
                 domStorageEnabled = page.partition.isNotEmpty()
                 javaScriptEnabled = page.scripts
             }
@@ -444,7 +443,7 @@ private class FrameClient(
         return try {
             // WebView skips shouldOverrideUrlLoading for POST. Stop forms before submission.
             val headers = if (page.veto) {
-                mapOf("Content-Security-Policy" to "sandbox; form-action 'none'; frame-src 'none'; object-src 'none'")
+                mapOf("Content-Security-Policy" to "sandbox allow-popups; form-action 'none'; frame-src 'none'; object-src 'none'")
             } else emptyMap()
             WebResourceResponse("text/html", "UTF-8", 200, "OK", headers, page.inlineHtml().inputStream())
         } catch (_: IllegalArgumentException) {
@@ -456,7 +455,7 @@ private class FrameClient(
         if (FrameDocument.link(request.url.scheme)) {
             if (!request.isForMainFrame) return false
             val destination = request.url.toString()
-            if (page.veto && destination.startsWith("$url#")) return false
+            if (page.veto && destination.startsWith(url)) return !destination.startsWith("$url#")
             if (request.hasGesture() && !request.isRedirect) {
                 send(FrameDocument.NAVIGATE, "", "", destination)
             }

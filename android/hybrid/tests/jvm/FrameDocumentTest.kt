@@ -13,7 +13,7 @@ internal object FrameDocumentTest {
         fun show(declared: String, veto: Boolean = false) {
             val source = declared.toByteArray()
             val frame = java.nio.ByteBuffer.allocate(22 + source.size).order(java.nio.ByteOrder.LITTLE_ENDIAN)
-            frame.putInt(0x46575845).putInt(3).put(if (veto) 68 else 63).putInt(source.size).put(source)
+            frame.putInt(0x46575845).putInt(3).put(if (veto) 100 else 63).putInt(source.size).put(source)
             if (veto) frame.putInt(0).putInt(0).put(2)
             frame.flip()
             host(frame)
@@ -170,9 +170,15 @@ internal object FrameDocumentTest {
         check(!gate.shouldOverrideUrlLoading(reader, request("$address#note")))
         check(taken().isEmpty())
         val response = gate.shouldInterceptRequest(reader, request(address))!!
-        check(response.responseHeaders["Content-Security-Policy"]!!.startsWith("sandbox; form-action 'none'"))
+        check(response.responseHeaders["Content-Security-Policy"]!!.startsWith("sandbox allow-popups; form-action 'none'"))
         command(1, url = next)
         check(reader.url == address)
+        check(taken().single().second.split('\n')[5] == "NotSupportedError")
+        for (path in listOf("", "page", "foo", "?q")) {
+            check(gate.shouldOverrideUrlLoading(reader, request(address + path)))
+        }
+        check(taken().isEmpty())
+        check(!reader.settings.supportMultipleWindows())
         scene.nodes.remove(node.id)
         host.sync()
         check(canvas.previewConflictCheck()?.invoke(1) != true)
