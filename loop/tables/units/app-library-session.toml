@@ -1,5 +1,5 @@
 check = "cargo test -p exact-library-session"
-measured_ms = 196
+measured_ms = 210
 budget_ms = 500
 readings_ms = [169, 210, 198, 196, 189]
 gate = true
