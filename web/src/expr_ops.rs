@@ -83,6 +83,40 @@ impl Slots {
     }
 }
 
+/// A check at the end of an arm can initialize the result directly. When the
+/// arm uses the check in a calculation, declare its name outside the choice
+/// and keep both the assignment and the calculation on the selected path.
+fn checked_arm(
+    statements: &mut String,
+    result: &mut String,
+    prefix: usize,
+    check: std::ops::Range<usize>,
+    names: &mut String,
+) {
+    if prefix + statements.len() != check.end || check.start < prefix || check.is_empty() {
+        return;
+    }
+    let start = check.start - prefix;
+    let declaration = &statements[start..];
+    let Some((name, value)) = declaration
+        .strip_prefix("var ")
+        .and_then(|s| s.strip_suffix(';'))
+        .and_then(|s| s.split_once('='))
+    else {
+        return;
+    };
+    if name == result {
+        *result = value.to_owned();
+    } else if start == 0 {
+        names.push_str(name);
+        names.push(',');
+        *result = format!("({name}={value},{result})");
+    } else {
+        return;
+    }
+    statements.truncate(start);
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn lower_ops(
     plan: &Plan,
@@ -108,12 +142,16 @@ pub(super) fn lower_ops(
     struct Join {
         end: usize,
         callbacks: usize,
+        check: std::ops::Range<usize>,
         test: Entry,
         value: Option<Entry>,
         statements: String,
         prefix: usize,
         base: usize,
     }
+    // Positions refer to the enclosing statement buffer. Each arm takes its
+    // own final check at the split, before the next arm can reuse that space.
+    let check = std::cell::Cell::new(0..0);
     let mut joins: Vec<Join> = vec![];
     // Open callbacks remember the caller's stack and the start of their statements.
     let mut callbacks: Vec<(usize, Slots, String, usize, bool)> = vec![];
@@ -145,6 +183,13 @@ pub(super) fn lower_ops(
         out.push_str(&format!("var {name}={};", value.js));
         value.js = name;
     };
+    let checked = |name: String, value: &mut Entry, out: &mut String| {
+        let start = out.len();
+        materialize(name, value, out);
+        if !scope.page && scope.budget.is_none() {
+            check.set(start..out.len());
+        }
+    };
     let prove_id_text = scope.proof_kind == Some(analysis::ProofKind::IdText)
         || ops.iter().any(|i| crate::commands::dialog_command(plan, i));
     // Keep branch, opcode and result temporaries off the stack while
@@ -162,6 +207,7 @@ pub(super) fn lower_ops(
                     let base = join.base;
                     let test = join.test;
                     let condition = test.condition();
+                    let no_check = check.take();
                     let mut no_statements = statements.split_off(join.prefix);
                     let mut yes_statements = join.statements;
                     let pure = yes_statements.is_empty() && no_statements.is_empty();
@@ -177,7 +223,7 @@ pub(super) fn lower_ops(
                             staged.then(|| (&mut yes_statements, &mut no_statements, name()));
                         merge_entries(values, saved, start, &condition, arms, scope)?;
                     }
-                    let statement_branch = join.value.is_none();
+                    let mut emit_branch = staged || join.value.is_none();
                     match join.value {
                         Some(mut yes) => {
                             reject_if(stack.len() != base + 1, "resource branch result shape")?;
@@ -188,8 +234,27 @@ pub(super) fn lower_ops(
                             scope.spend(arms + yes.js.len() + no.js.len())?;
                             let js = if staged {
                                 let name = format!("b{}", i.pc);
-                                materialize(name.clone(), &mut yes, &mut yes_statements);
-                                materialize(name.clone(), &mut no, &mut no_statements);
+                                let mut names = String::new();
+                                if condition.subject.is_none() {
+                                    for (out, result, tail) in [
+                                        (&mut yes_statements, &mut yes.js, join.check),
+                                        (&mut no_statements, &mut no.js, no_check),
+                                    ] {
+                                        checked_arm(out, result, join.prefix, tail, &mut names);
+                                    }
+                                }
+                                if yes_statements.is_empty() && no_statements.is_empty() {
+                                    let value = condition.select(&yes.js, &no.js);
+                                    statements.push_str(&format!("var {names}{name}={value};"));
+                                    emit_branch = false;
+                                } else {
+                                    if !names.is_empty() {
+                                        names.pop();
+                                        statements.push_str(&format!("var {names};"));
+                                    }
+                                    materialize(name.clone(), &mut yes, &mut yes_statements);
+                                    materialize(name.clone(), &mut no, &mut no_statements);
+                                }
                                 name
                             } else if pure {
                                 condition.select(&yes.js, &no.js)
@@ -232,10 +297,11 @@ pub(super) fn lower_ops(
                         None if stack.len() == base => (),
                         None => return Err("resource statement branch leaves a value".into()),
                     }
-                    if staged || statement_branch {
+                    if emit_branch {
                         statements.push_str(&condition.branch(&yes_statements, &no_statements));
                     }
                 } else if callbacks.last().is_some_and(|c| c.0 == i.pc) {
+                    check.take(); // A callback owns its own checks.
                     let (_, caller, call, start, filter) = callbacks.pop().unwrap();
                     let body = pop(&mut stack)?;
                     let at = locals.len() - 2;
@@ -400,6 +466,7 @@ pub(super) fn lower_ops(
                     locals.switch()?;
                     stack.switch()?;
                     joins.push(Join {
+                        check: check.take(),
                         end: id as usize,
                         callbacks: callbacks.len(),
                         test: condition,
@@ -850,7 +917,7 @@ pub(super) fn lower_ops(
                                 .get(at + 1)
                                 .is_some_and(|next| next.op == Opcode::StoreSlot)
                             {
-                                materialize(format!("c{}", i.pc), &mut value, &mut statements);
+                                checked(format!("c{}", i.pc), &mut value, &mut statements);
                             }
                         }
                     } else if matches!(
@@ -862,7 +929,7 @@ pub(super) fn lower_ops(
                     } else {
                         value.scalar_text = args.iter().all(|a| a.scalar_text);
                         if ordered && matches!(op, Opcode::Div | Opcode::Rem) {
-                            materialize(format!("$v{}", i.pc), &mut value, &mut statements);
+                            checked(format!("$v{}", i.pc), &mut value, &mut statements);
                         }
                     }
                     Some(value)
@@ -891,7 +958,7 @@ pub(super) fn lower_ops(
                     let mut value = entry(arithmetic_call(&form, args), true);
                     value.scalar_text = scalar_text;
                     if ordered {
-                        materialize(format!("$v{}", i.pc), &mut value, &mut statements);
+                        checked(format!("$v{}", i.pc), &mut value, &mut statements);
                     }
                     Some(value)
                 }
@@ -993,7 +1060,7 @@ pub(super) fn lower_ops(
                         && printer::can_refuse(plan, i)
                         && printed.value.is_none()
                     {
-                        materialize(format!("$v{}", i.pc), &mut printed, &mut statements);
+                        checked(format!("$v{}", i.pc), &mut printed, &mut statements);
                     }
                     Some(if let Some(known) = known {
                         alternatives::attach(printed, known)
@@ -1276,7 +1343,7 @@ pub(super) fn lower_ops(
                     && !matches!(ops, [_, ret] if ret.op == Opcode::Return)
                     && crate::derive::read_may_refuse(plan, id)
                 {
-                    materialize(format!("$v{}", i.pc), &mut next, &mut statements);
+                    checked(format!("$v{}", i.pc), &mut next, &mut statements);
                 }
                 stack.push(next);
             } else if matches!(i.op, Opcode::Str | Opcode::Number | Opcode::Bool) {

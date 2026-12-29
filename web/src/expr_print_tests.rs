@@ -128,3 +128,33 @@ component App:
     let values = values.split(");").next().unwrap();
     assert!(!values.contains("=>"), "{values}");
 }
+
+#[test]
+fn a_checked_choice_runs_only_the_selected_initializer_before_writing() {
+    let compiled = contract::compile(
+        r#"component App:
+  state name = "item"
+  state first = true
+  action pick:
+    name = first ? name + "!" : (name + "?").trim()
+  view:
+    button press=pick:
+      text name
+"#,
+    )
+    .unwrap();
+    let plan = Plan::new(&compiled);
+    let mut scope = Scope::default();
+    scope.turns = true;
+    let pick = crate::expr::lower(&plan, plan.actions[0].body, &scope).unwrap();
+    assert_eq!(pick.matches("var ").count(), 1, "{pick}");
+    crate::tests::run_js(&format!(
+        r#"for (const s1 of [true, false]) {{
+    const s0 = " item", trace = [];
+    const $concat = (a,b) => {{ trace.push(b); return a+b; }};
+    const write = (id, value) => trace.push(value);
+    {pick}
+    if (trace.join() !== (s1 ? "!, item!" : "?,item?")) throw Error(trace);
+}}"#
+    ));
+}
