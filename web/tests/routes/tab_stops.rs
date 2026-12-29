@@ -68,6 +68,18 @@ fn tab_stop_publications() {
   tab offers "/offers"
   tab saved "/saved"
   notfound"#,
+            )
+            .replace(
+                "  view:",
+                r#"  action cancel(key: string):
+    if key == "ArrowUp":
+      preventDefault()
+  view:"#,
+            )
+            .replace(
+                r#"      button "Sort" press="#,
+                r#"      row keydown=edit:
+        button "Sort" keydown=cancel press="#,
             ),
         ),
         ("routed-menu", menu),
@@ -374,9 +386,19 @@ const MENUS: &str = r#"component App:
     seen = seen + 1
   view:
     main:
-      Tool(name="outside")
+      column keydown=remember:
+        Tool(name="outside")
       row role="toolbar" aria-label="Tools" keyup=remember:
         Tool(name="inside")
+      column role="grid" keydown=remember:
+        row role="row":
+          button "Grid" role="gridcell" popovertarget="shared" testId="grid"
+      column role="toolbar" aria-orientation="vertical" keydown=remember:
+        Tool(name="vertical")
+      row role="tablist":
+        column keydown=remember:
+          button "Sort" role="tab" popovertarget="shared" testId="opener"
+        button "Next" role="tab" testId="next-tab"
       column role="menu" id="shared" popover="auto":
         Item(name="First")
         Item(name="Last")
@@ -411,33 +433,20 @@ const MENUS: &str = r#"component App:
       column id="own" popover="auto" role="menu" position="absolute" keyup=remember:
         button "Held" testId="held"
       button "After" testId="after"
-component Tool:
-  props:
-    name: string
+component Tool(name: string):
   view:
     button name popovertarget="shared" testId=name
-component Item:
-  props:
-    name: string
+component Item(name: string):
   view:
     button name testId=name
-component Custom:
-  props:
-    name: string
-    hears: action(value: string)
+component Custom(name: string, hears: action(value: string)):
   view:
     button name keyup=hears popovertarget="find" testId=name
-component Keyed:
-  props:
-    name: string
-    hears: action(value: string)
+component Keyed(name: string, hears: action(value: string)):
   view:
     column:
       KeyedTab(name=name, hears=hears)
-component KeyedTab:
-  props:
-    name: string
-    hears: action(value: string)
+component KeyedTab(name: string, hears: action(value: string)):
   view:
     button name role="tab" keyup=hears testId=name
 "#;
@@ -584,10 +593,8 @@ component App
     nav = go(nav, url)
   view
     main navigationKey=`${{top(nav).id}}` navigate=follow
-      link href="/" testId="home-link"
-        text "Home"
-      link href="/other" testId="other-link"
-        text "Other"
+      link "Home" href="/" testId="home-link"
+      link "Other" href="/other" testId="other-link"
       if top(nav).name == "home"
         column
           button "Menu" popovertarget="menu" testId="menu-button"
@@ -600,10 +607,8 @@ component App
       if top(nav).name == "other"
         column
           row role="radiogroup" aria-label="Size"
-            button role="radio" aria-checked=(!large) testId="small"
-              text "Small"
-            button role="radio" aria-checked=large press=grow testId="large"
-              text "Large"
+            button "Small" role="radio" aria-checked=(!large) testId="small"
+            button "Large" role="radio" aria-checked=large press=grow testId="large"
 {filler}
 "#
     )
@@ -622,25 +627,19 @@ fn authored(mixed: bool) -> String {
   view
     main
       row role="tablist" testId="tabs"
-        button role="tab" keyup=remember testId="one"
-          text "One"
-        button role="tab" testId="two"
-          text "Two"
+        button "One" role="tab" keyup=remember testId="one"
+        button "Two" role="tab" testId="two"
       row role="tablist" keydown=rememberList
-        button role="tab" testId="list-one"
-          text "List one"
-        button role="tab" testId="list-two"
-          text "List two"
+        button "List one" role="tab" testId="list-one"
+        button "List two" role="tab" testId="list-two"
       text seen testId="seen"
 "#,
     );
     if mixed {
         source.push_str(
             r#"      row role="tablist"
-        button role="tab" testId="free-one"
-          text "Free one"
-        button role="tab" focus=focused testId="free-two"
-          text "Free two"
+        button "Free one" role="tab" testId="free-one"
+        button "Free two" role="tab" focus=focused testId="free-two"
 "#,
         );
     }

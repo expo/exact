@@ -10,6 +10,29 @@ use exact_kernel_style::{
 use exact_plan::{BindingsRow, NodesId, NodesRow, Opcode, Plan, Value};
 use std::collections::BTreeMap;
 
+/// The vector catalogue owns the transforms of SVG shapes.
+pub(crate) fn box_lists(p: &Plan) -> impl Iterator<Item = usize> + '_ {
+    p.nodes
+        .iter()
+        .filter(|n| NodeType::from_wire(n.node_type).is_some_and(|ty| ty.svg_tag().is_none()))
+        .flat_map(|n| n.bindings.iter())
+        .filter(|id| p.binding(*id).is_style(StyleId::Transform))
+        .map(|id| id.0 as usize)
+}
+
+pub(crate) fn animates_list(p: &Plan) -> bool {
+    p.keyframes.iter().any(|rule| {
+        let css = p.str(rule.css);
+        css.contains("transform")
+            && exact_motion::Keyframes::parse(css)
+                .is_ok_and(|frames| frames.transforms().next().is_some())
+    })
+}
+
+pub fn plan_uses_box_lists(p: &Plan) -> bool {
+    box_lists(p).next().is_some() || animates_list(p)
+}
+
 /// Whether `p` declares any `Image` node (`LLP 1224.000` D2).
 pub fn plan_uses_images(p: &Plan) -> bool {
     p.nodes.iter().any(|n| n.node_type == NodeType::Image as u8)

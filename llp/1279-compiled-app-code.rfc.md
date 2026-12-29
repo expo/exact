@@ -143,6 +143,8 @@ In Chrome, a source in Rust or C answered in 3.2 to 3.6 µs and a direct functio
 - **On macOS the new process runs the same program file.** The system checks a program that it has not run yet for about half a second, and a library of this size for much less.
   So the development host contains no app code. It loads `AppCode.dylib` from its bundle as it starts, and an edit to `app.rs` replaces only that file. A release links the code and loads nothing.
 - **An edit on a Mac takes 0.8 s,** from the save of `app.rs` to a request from the new process, through `exact dev` (20 edits: 0.80 s at the median, 0.83 s at the 95th percentile). With a new program file for each edit it was 1.9 and 2.1 s.
+- **On the iOS Simulator an edit takes 1.0 s,** by the same measure and in the same way: the installed app gets a new `AppCode.dylib` and starts again at its page (20 edits on iOS 26.5: 0.99 s at the median, 1.13 s at the 95th percentile).
+  The Simulator of iOS 27.0 needed 1.9 s before the app ran its first line, so an edit took 2.7 and 3.0 s there. The first edit of `app.rs` after an edit of a screen installs the whole app and takes about 4 s.
 - **On Android** the new file is marked read-only before it is loaded, which
   [Android 17 requires](https://developer.android.com/about/versions/17/behavior-changes-17). Kotlin and Java are loaded as DEX files, which have had the same rule
   [since Android 14](https://developer.android.com/about/versions/14/behavior-changes-14).

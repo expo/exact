@@ -60,8 +60,8 @@ final class TextMeasurementResources {
       {
         return section.metrics
       }
-      // The lines of an editor all have the height that the font gives.
-      let own = p.field != 0
+      // A single-line input keeps the height of its font.
+      let own = p.field == 1
       height = normalLineHeight(
         resolveFont(run.style), own ? nil : measurementText(run, bytes))
     }
@@ -153,7 +153,8 @@ final class TextMeasurementResources {
         (height, baseline) = (line, 0)
         paragraph = buildParagraph()
       } else {
-        paragraph = strutted(paragraph, resolveFont(p.strut))
+        paragraph = strutted(
+          paragraph, resolveFont(p.strut), p.whitespace, editorWidth: p.field >= 2 ? width : nil)
       }
     }
     let prewrap = p.whitespace == SceneKernelWhiteSpace.prewrap.rawValue

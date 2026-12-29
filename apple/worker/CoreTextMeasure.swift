@@ -14,7 +14,7 @@ final class WorkerCoreTextMeasurer {
     let textHash: Int, font: FontKey
     let lineHeight: UInt32?
     let clamp, spacing, whitespace, alignment, direction, wrap: UInt32
-    let field: Bool
+    let field: UInt32
     var width: UInt32?
   }
   private struct Entry {
@@ -203,12 +203,7 @@ final class WorkerCoreTextMeasurer {
     let nowrap = paragraph.whitespace == Self.whiteSpaceNoWrap
     let preserveNoWrap = paragraph.whitespace == Self.whiteSpacePre
     let clamp = nowrap ? 1 : Int(paragraph.clamp)
-    #if os(macOS)
-      let oneLine = nowrap
-    #else
-      // One line that ends in an ellipsis takes the height of all its text, as in its label.
-      let oneLine = nowrap || (clamp == 1 && paragraph.overflow != 0)
-    #endif
+    let oneLine = nowrap
     // A definite zero is unbounded. An offer that stays zero asks for the narrowest width, and
     // labels cache under the offer, so that answer keeps an entry of its own.
     let unbounded = offer == 0 && (offer.sign == .plus || nowrap || preserveNoWrap)
@@ -246,7 +241,7 @@ final class WorkerCoreTextMeasurer {
             clamp: oneLine ? .max : UInt32(clamp), spacing: run.style.spacing.bitPattern,
             whitespace: paragraph.whitespace,
             alignment: paragraph.alignment, direction: paragraph.direction,
-            wrap: offer == 0 ? paragraph.wrap : 0, field: paragraph.field != 0)
+            wrap: offer == 0 ? paragraph.wrap : 0, field: paragraph.field)
           if short, let entry = labels[key], let advance = entry.advance, entry.matches(normalized)
           {
             let offer = entry.host ? labelOffer : offer
@@ -296,7 +291,10 @@ final class WorkerCoreTextMeasurer {
         }
         var content = inLanguage(attributed(text, ctFont, run.style.spacing), run, bytes)
         let fixedLH =
-          fixedLH ?? workerNormalLine(self, &content, ctFont, field: paragraph.field != 0)
+          fixedLH
+          ?? workerNormalLine(
+            self, &content, ctFont, field: paragraph.field == 1,
+            editorWidth: paragraph.field >= 2 ? offer : nil)
         let label = workerParagraph(self, content, paragraph.whitespace)
         width = fittingWidth(offer, label, paragraph.wrap, &breaks)
         let labelWidth = offer == 0 ? width : labelOffer
@@ -580,7 +578,8 @@ func measureWorkerCoreText(
   _: T, _: CFAttributedString, _: CGFloat?, _: () -> CTLine?
 ) -> CGFloat? { nil }
 @inline(__always) private func workerNormalLine<T: AnyObject>(
-  _: T, _: inout CFAttributedString, _: @autoclosure () -> CTFont, field: Bool
+  _: T, _: inout CFAttributedString, _: @autoclosure () -> CTFont, field: Bool,
+  editorWidth: Float? = nil
 ) -> CGFloat? { nil }
 @inline(__always) private func workerHasStrut<T: AnyObject>(_: T, _: CFAttributedString) -> Bool {
   false

@@ -153,6 +153,16 @@ Protected system windows can still cover the panel. The `route_panels`
 check sends a key press and release with the main window hidden, samples
 the capsule and its corners, then dismisses a second panel on a timer.
 
+The [panel example](../host/macos/tests/package/modules/desktop-window/README.md)
+keeps placement in the provider. An edge centers the outer frame on that
+side of the display’s visible frame. A corner applies the inset to both
+sides. Start on the owning window’s screen when available. A change in
+size, chrome or work area reapplies the anchor by display ID. If that
+display disappears, track the primary display from then on. A drag
+releases placement until the request changes so route updates preserve
+the drop position. `route_panels` checks a 12-point right inset as the
+width changes from 200 to 300 points and back.
+
 The macOS CLI checks the SDK in `DEVELOPER_DIR`, then the selected developer directory
 when no override is set. An explicit selection takes precedence over the default Xcode bundle.
 The iOS readiness check and the Mac development snapshot follow the same rule.
@@ -712,7 +722,18 @@ Paint a linear background (LLP 1263.001 D2) on the box's native fill during `upd
 
 #### Scale, rotation and translation
 
-Core resolves the pivot against the layout box and includes the correction
+For a box with a 2D `transform` list, keep the layout frame and apply
+the complete matrix to the layer. Restore the matrix when AppKit
+resets it on attachment or a frame change. Stop observing the layer
+when the box loses its list.
+Controls inside the box move with it. Put the list on a box or button
+so its hit test can invert the matrix for presses and pointer offsets.
+A singular matrix takes no press. Keyframes use the
+engine’s samples (LLP 1172.012). A change to either scale factor
+rebuilds the layer track at its current time. Check both factors, a
+half drag and stepped playback with `awning_lists_follow_the_box_and_its_clock`.
+
+For individual properties, core resolves the pivot against the layout box and includes the correction
 in the scene translation. AppKit places the view in its parent using the
 scaled frame and keeps the original layout size in its bounds. The same
 coordinate conversion then applies to descendants, drawing and hit testing.

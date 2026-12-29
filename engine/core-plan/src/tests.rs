@@ -683,7 +683,7 @@ component App:
             let drawn = matches!(lookup("style.transform"), Some(Lower::Paint(_)));
             assert_eq!(
                 drawn,
-                host == AdmissionHost::Gtk && cfg!(not(exact_core_product))
+                (host == AdmissionHost::Gtk || apple) && cfg!(not(exact_core_product))
             );
         } else {
             expected.remove("style.transform");
@@ -897,7 +897,7 @@ component App:
         }
         assert!(expected.insert("table.restoration_state".into()));
         assert!(expected.insert("table.dials".into()));
-        if host == AdmissionHost::AndroidCanvas {
+        if apple || host == AdmissionHost::AndroidCanvas {
             assert!(expected.insert("table.surface_colors".into()));
         }
         if host == AdmissionHost::Portable {

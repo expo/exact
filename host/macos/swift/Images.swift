@@ -97,13 +97,14 @@ final class MacLoadedImage {
   let natural: CGSize
   let decodedOnMain = Thread.isMainThread
   let vector: Bool
-  init(cgImage: CGImage, natural: CGSize, vector: Bool = false) {
+  /// What it keeps in memory: its pixels, or the file of one that is not decoded.
+  let bytes: Int
+  init(cgImage: CGImage, natural: CGSize, vector: Bool = false, bytes: Int? = nil) {
     self.vector = vector
     self.cgImage = cgImage
     self.natural = natural
+    self.bytes = bytes ?? cgImage.bytesPerRow * cgImage.height
   }
-
-  var bytes: Int { cgImage.bytesPerRow * cgImage.height }
 }
 
 final class MacImageLoader {
@@ -487,6 +488,9 @@ final class MacImageLoader {
     -> MacLoadedImage
   {
     try autoreleasepool {
+      if pixels == ImagePixels.whole, let file = ImagePixels.undecoded(source) {
+        return MacLoadedImage(cgImage: file.image, natural: file.size, bytes: file.bytes)
+      }
       let (cg, natural) = try ImagePixels.decode(
         source, pixels: pixels, fit: fit, allowFullImage: true)
       return MacLoadedImage(cgImage: cg, natural: natural)
@@ -728,7 +732,8 @@ final class MacImageLoader {
             let image = try Self.decodeCGImage(ImagePixels.source(data), pixels: pixels, fit: fit)
             let (width, height) = (image.natural.width / scale, image.natural.height / scale)
             return MacLoadedImage(
-              cgImage: image.cgImage, natural: CGSize(width: width, height: height))
+              cgImage: image.cgImage, natural: CGSize(width: width, height: height),
+              bytes: image.bytes)
           }
           source =
             try imageDataURL(relPath, limit: ImagePixels.encodedLimit)
@@ -752,6 +757,8 @@ final class MacImageLoader {
   }
 }
 
+@inline(__always) private func updateBorrowedPicture<T>(_: T) {}
+
 /// Native macOS layer-backed image view supporting remote HTTP(S), bundled `Resources/assets/`,
 /// SF Symbols (`symbol:sf/<name>`), all 5 `object-fit` modes, tinting, and `RowRecycle`.
 final class SceneImageView: SceneIdentifiedView, MacBorderSurface {
@@ -768,7 +775,8 @@ final class SceneImageView: SceneIdentifiedView, MacBorderSurface {
   private var loadingRaster = false, needsMeasurement = false
   private var source = "", axLabel = ""
   private var kind: UInt32 = 0, fit: UInt32 = 0, imageGeneration: UInt32 = 0
-  private var natural = CGSize.zero
+  private(set) var natural = CGSize.zero
+  var waitsForPicture: Bool { loadingRaster }
   var photoSource: String { source }
   var loadedKind: UInt32 { kind }
   var photoSize: CGSize {
@@ -878,6 +886,7 @@ final class SceneImageView: SceneIdentifiedView, MacBorderSurface {
     (interest, rasterTarget, symbolDrawing, currentImage) = (nil, nil, nil, nil)
     (loadingRaster, needsMeasurement, vectorFit) = (false, false, nil)
     (natural, imageLayer.contents) = (.zero, nil)
+    updateBorrowedPicture(self)
   }
 
   func resetForRecycle(newId: UInt32, bundledSource: @autoclosure () -> String? = nil) {
@@ -994,6 +1003,7 @@ final class SceneImageView: SceneIdentifiedView, MacBorderSurface {
     let finish: (Result<MacLoadedImage, Error>) -> Void = { [weak self] result in
       guard let self, self.incarnation == expected else { return }
       (self.interest, self.loadingRaster) = (nil, false)
+      updateBorrowedPicture(self)
       switch result {
       case .success(let loaded):
         pictureArrived(self)
@@ -1172,6 +1182,7 @@ final class SceneImageView: SceneIdentifiedView, MacBorderSurface {
     }
     if rasterTarget != nil && bounds.width > 0 && bounds.height > 0 { sizeRaster(bounds.size) }
     applyImageLayer()
+    updateBorrowedPicture(self)
   }
 
   func applyBoxChrome(_ paint: ExactScenePaint?, dark: Bool) {

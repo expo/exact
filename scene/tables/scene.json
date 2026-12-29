@@ -3603,6 +3603,12 @@
     },
     {
       "name": "Transform",
+      "list_fields": [
+        ["has_list", "u32"],
+        ["matrix", "f32", {"repeat": 6}],
+        ["pivot_x", "f32"],
+        ["pivot_y", "f32"]
+      ],
       "rows": "transforms",
       "exclusive_arena": "positions",
       "feature": "native",
@@ -7087,6 +7093,7 @@
     "box_shadow": "shadows",
     "text_shadow": "shadows",
     "background_image": "gradients",
+    "transform": "transforms",
     "translate": "transforms",
     "translate_percent": "transforms",
     "translate_z": "transforms",

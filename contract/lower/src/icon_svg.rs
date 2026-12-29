@@ -19,6 +19,7 @@ pub(crate) struct Svg {
     /// Its paths are filled even-odd (every one: [`read`] refuses a mix),
     /// else nonzero.
     pub even_odd: bool,
+    pub current_color: bool,
     /// Why it is no one-colour shape, when it is not.
     pub not_template: Option<String>,
     /// What to change in the file so that it is one, beside `not_template`.
@@ -413,6 +414,10 @@ pub(crate) fn read(text: &str) -> Result<Svg, String> {
             )
         });
     }
+    const MAX_SVG: usize = 64 * 1024;
+    if why.is_empty() && text.len() > MAX_SVG {
+        return Err(format!("it is over {} KiB", MAX_SVG / 1024));
+    }
     let mut fixes: Vec<&str> = Vec::new();
     for (_, fix) in &why {
         if !fixes.contains(fix) {
@@ -426,6 +431,7 @@ pub(crate) fn read(text: &str) -> Result<Svg, String> {
             .collect::<Vec<_>>()
             .join(" "),
         path: paths.join(";"),
+        current_color: fill.as_deref() == Some("currentcolor"),
         even_odd,
         fix: fixes.join("; "),
         not_template: (!why.is_empty()).then(|| {

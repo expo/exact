@@ -1,5 +1,6 @@
 import UIKit
 
+@inline(__always) private func resizeEditorLines<T>(_: @autoclosure () -> T) {}
 @inline(__always) private func needsDismissalPan(_: some UITextView) -> Bool { false }
 
 class GrowingTextArea: SceneTextArea {
@@ -29,6 +30,11 @@ class GrowingTextArea: SceneTextArea {
         return Line(
           font: font, height: height, spacing: CGFloat(r.spacing), alignment: textAlignment)
       }
+      let normal = row.map { $0.line_height_set == 0 || fixedLine(CGFloat($0.line_height)) == nil }
+      editorFallback(
+        textLayoutManager,
+        hints?.content_sizing == 1 && hints?.markdown == 0 && normal == true
+          && normalLineHeight(font) != nil)
       if line != next {
         line = next
         applyEditorLineMetrics(self, font, next?.height, next?.spacing ?? 0)
@@ -77,6 +83,7 @@ class GrowingTextArea: SceneTextArea {
 
   override func layoutSubviews() {
     super.layoutSubviews()
+    resizeEditorLines(textLayoutManager)
     let hints: ExactSceneFieldHints? = textInputHost?.snapshot?.row(
       UInt32(clamping: tag), .fieldhints)
     // A non-scrolling UITextView can retain its old contentSize after an assignment.
