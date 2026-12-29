@@ -93,36 +93,7 @@ pub const APP_BUILDER: exact_session::cli::AppBuilder = exact_session::cli::AppB
         )
     },
     rust: rust_answers,
-    // Check only whether the already-compiled app's TypeScript sources bundle for web,
-    // avoiding duplicate Contract compilation and full release+dev route publication just for a hint.
-    web: |app, plan, map| {
-        let Ok(tools) = exact_js_ts_build::Tools::resolve() else {
-            return false;
-        };
-        let Ok(Some(declarations)) = map.publication_declarations(plan, true, false) else {
-            return false;
-        };
-        let Ok(settings) = map.app_settings() else {
-            return false;
-        };
-        let sources =
-            exact_core_plan::app_sources(declarations.widget_sources.as_ref().unwrap_or(plan));
-        exact_js_ts_build::bundle_app_sources(
-            &tools,
-            app,
-            &plan.app_id,
-            &settings,
-            map.api_bases(),
-            &declarations.text,
-            &sources,
-            &[],
-            false,
-            None,
-            None,
-            |_| {},
-        )
-        .is_ok()
-    },
+    web: exact_static_web::test_sources_build,
 };
 
 #[cfg(any(unix, windows))]

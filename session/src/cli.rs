@@ -118,7 +118,7 @@ pub struct ReservedSecrets {
 pub struct AppBuilder {
     pub typescript: fn(TypeScriptInput<'_>) -> Result<Vec<u8>, String>,
     pub rust: fn(&Path, &exact_plan::Plan) -> Result<Option<RustAnswers>, String>,
-    /// Whether the app's web TypeScript sources build without errors (used to decide the `exact test web` hint).
+    /// Whether the browser can build the app sources for `exact test web`.
     pub web: fn(&Path, &exact_plan::Plan, &contract::SourceMap) -> bool,
 }
 
