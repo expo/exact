@@ -1,4 +1,4 @@
-check = "env RUSTFLAGS='--cfg exact_app_library --cfg exact_app_http' cargo test -p exact-android --test app_library && env RUSTFLAGS='--cfg exact_app_library --cfg exact_app_http --cfg exact_local_calls --cfg exact_native' cargo test -p exact-android --features ibex-carrier --test app_library"
+check = "env RUSTFLAGS='--cfg exact_app_library --cfg exact_app_http' cargo test -p exact-android --test all app_library:: && env RUSTFLAGS='--cfg exact_app_library --cfg exact_app_http --cfg exact_local_calls --cfg exact_native' cargo test -p exact-android --features ibex-carrier --test all app_library::"
 builds = "The flags link the app's compiled code, which the ordinary library tests leave out. The second step links `app.ts` beside it."
 exclusive = ["build-directory"]
 gate = false
