@@ -519,6 +519,7 @@ pub(super) fn extension_info(
     name: &str,
     suffix: &str,
     extension: serde_json::Value,
+    simulator: bool,
 ) -> serde_json::Value {
     let mut info = serde_json::json!({
         "CFBundleIdentifier": format!("{}.{suffix}", opts.bundle_id),
@@ -532,6 +533,9 @@ pub(super) fn extension_info(
         "UIDeviceFamily": opts.device_family,
         "NSExtension": extension
     });
+    if !simulator {
+        info["UIRequiredDeviceCapabilities"] = serde_json::json!(["arm64"]);
+    }
     declare_languages(&mut info, opts);
     info
 }
