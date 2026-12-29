@@ -23,5 +23,8 @@ paths = [
     "android/hybrid/tests/material.rs",
     "engine/core-link/src/predicates.rs",
     "engine/core-plan/src/code.rs",
+    "engine/core-engine/tests/fixtures/button-core-hierarchy.contract",
+    "engine/core-engine/tests/fixtures/button_core.rs",
+    "engine/core-engine/tests/fixtures/button_hierarchy.rs",
 ]
 reason = "Exercises the shipping Android hybrid configuration with --cfg exact_dynamic_colours and without --cfg exact_scene_admission, including fail-closed colour-scope refusal (P13, W1)."

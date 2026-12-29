@@ -1,7 +1,6 @@
 enum ButtonSize = "xs" | "sm" | "md" | "lg" | "xl"
 enum LoadingSize = "sm" | "md" | "lg"
 fn buttonHeight(s: ButtonSize) -> number = s == "xs" ? 32 : s == "sm" ? 40 : s == "md" ? 56 : s == "lg" ? 96 : 136
-fn iconGlyphSize(s: ButtonSize) -> number = s == "xs" ? 20 : s == "sm" || s == "md" ? 24 : s == "lg" ? 32 : 40
 fn loadingBox(s: LoadingSize) -> number = s == "sm" ? 24 : s == "lg" ? 48 : 38
 fn buttonLoadingSize(h: number) -> LoadingSize = h >= 96 ? "lg" : h <= 36 ? "sm" : "md"
 
@@ -83,13 +82,13 @@ component ButtonCore:
       aria-label=label
       aria-busy=loading
       disabled=loading
-      height=buttonHeight(size)
+      height=40
       press=onPress
       // POINTER_HANDLERS
       focus=onFocus
       blur=onBlur
       row opacity=(loading ? 0 : 1):
-        text `${down ? "D" : "U"}:${focused ? "F" : "B"}` font-size=iconGlyphSize(size) testId=`${testId}-state`
+        text `${down ? "D" : "U"}:${focused ? "F" : "B"}` font-size=20 testId=`${testId}-state`
         children
       if loading:
         LoadingIndicatorCore(size=buttonLoadingSize(buttonHeight(size)), clock=frameClock, testId=`${testId}-loader`)
@@ -100,5 +99,5 @@ component LoadingIndicatorCore:
     clock: number
     testId: string
   view:
-    view role="progressbar" aria-label="Loading" width=loadingBox(size) height=loadingBox(size) testId=testId:
+    view role="progressbar" aria-label="Loading" width=24 height=24 testId=testId:
       text `L:${loadingBox(size)}:${clock}` font-size=12

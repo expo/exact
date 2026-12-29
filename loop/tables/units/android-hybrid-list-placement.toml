@@ -11,5 +11,8 @@ paths = [
     "engine/core-plan/src/state/list",
     "engine/list-index",
     "engine/scroll-placement",
+    "engine/core-engine/tests/fixtures/button-core-hierarchy.contract",
+    "engine/core-engine/tests/fixtures/button_core.rs",
+    "engine/core-engine/tests/fixtures/button_hierarchy.rs",
 ]
 reason = "The default Android tests link the plain host. This selection also checks measured windows, scroll observations, size reports, acknowledgements and a record added above the rows in view in the windowed product."

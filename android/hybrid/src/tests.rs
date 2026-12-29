@@ -1329,86 +1329,39 @@ component App:
     }
 }
 
+#[path = "../../../engine/core-engine/tests/fixtures/button_hierarchy.rs"]
+mod button_hierarchy;
+
 #[test]
 fn button_core_loading_indicator_hierarchy_parity_on_android() {
-    let base = include_str!("../../../engine/core-engine/tests/fixtures/button-core-hierarchy.contract");
-    let src = if cfg!(all(exact_native, exact_field_commands, exact_focus_pairs)) {
-        base.replace(
-            "  // FIELD_CMDS",
-            "  action focusA:\n    focus(\"btn-a\")\n  action blurA:\n    blur(\"btn-a\")",
+    button_hierarchy::check(&["android"], |plan| {
+        let mut session = Session::boot(
+            &plan.encode(),
+            1,
+            exact_engine_api::DEFAULT_VIEWPORT,
+            SafeAreaInsets::default(),
+            FixedMeasure,
         )
-        .replace(
-            "      // CMD_BUTTONS",
-            "      button \"FocusA\" testId=\"cmd-focus-a\" press=focusA\n      button \"BlurA\" testId=\"cmd-blur-a\" press=blurA",
-        )
-    } else {
-        base.to_owned()
-    };
-    let framed = contract::compile(&src).expect("framed compile");
-    let inline = contract::compile_inline(&src).expect("inline compile");
-    let defs: Vec<_> = framed.component_defs.iter().map(|d| framed.str(d.name)).collect();
-    assert!(defs.contains(&"ButtonCore") && defs.contains(&"LoadingIndicatorCore"), "{defs:?}");
-    assert!(contract::check_plan_target(&framed, "android", None, std::path::Path::new("app.contract")).is_ok());
-    assert_eq!(contract::unheeded_uses(&framed, "android").len(), contract::unheeded_uses(&inline, "android").len());
-    let run = |plan: &exact_plan::Plan| {
-        let bytes = plan.encode();
-        let vp = Viewport { width: 390.0, height: 844.0, font: 16.0 };
-        let mut sess = Session::boot(&bytes, 1, vp, SafeAreaInsets::default(), FixedMeasure).unwrap();
-        let id_of = |sess: &Session, tid: &str| {
-            sess.test_ids.iter().find_map(|(&id, n)| (n == tid).then_some(id)).unwrap_or_else(|| panic!("no {tid}"))
+        .unwrap();
+        let present = |session: &mut Session| {
+            session.take_and_acknowledge_delta().expect("scene delta");
+            button_hierarchy::frame(session.snapshot())
         };
-        let press_id = |sess: &mut Session, tid: &str, ts: u64| {
-            let id = id_of(sess, tid);
-            let gen = sess.snapshot().item(id).unwrap().node.generation;
-            sess.press(sess.snapshot().header.revision, id, gen, ts)
-        };
-        let snap = |sess: &mut Session| {
-            let has_delta = sess.take_and_acknowledge_delta().is_some();
-            let s = sess.snapshot();
-            let mut texts: Vec<String> = s.rows::<exact_scene::Text>().values().map(|(_, t)| t.clone()).collect();
-            texts.sort();
-            let mut labels: Vec<String> = s.rows::<exact_scene::Label>().values().map(|(_, t)| t.clone()).collect();
-            labels.sort();
-            let mut roles: Vec<u32> = s.rows::<exact_scene::Authored>().values().map(|(r, _)| r.role).collect();
-            roles.sort();
-            (texts, labels, roles, s.node_count(), has_delta)
-        };
-        let mut trace = vec![snap(&mut sess)];
-        let mut ts = 10u64;
-        for tid in ["btn-a", "btn-a", "btn-c", "toggle-load-a", "btn-b", "toggle-show-b", "toggle-show-b", "toggle-load-a"] {
-            assert!(press_id(&mut sess, tid, ts), "{tid}");
-            ts += 10;
-            trace.push(snap(&mut sess));
-        }
-        #[cfg(all(exact_native, exact_field_commands, exact_focus_pairs))]
-        {
-            for tid in ["cmd-focus-a", "cmd-blur-a"] {
-                assert!(press_id(&mut sess, tid, ts), "{tid}");
-                ts += 10;
-                trace.push(snap(&mut sess));
-            }
-            let send = |sess: &mut Session, tid: &str, kind: exact_scene::NativeEvent, ts: u64| {
-                let id = id_of(sess, tid);
-                let gen = sess.snapshot().item(id).unwrap().node.generation;
-                sess.native_event(sess.snapshot().header.revision, id, gen, kind as u32, String::new(), ts)
-            };
-            assert!(send(&mut sess, "btn-a", exact_scene::NativeEvent::Focus, ts));
-            trace.push(snap(&mut sess));
-            assert!(send(&mut sess, "btn-a", exact_scene::NativeEvent::Blur, ts + 2));
-            assert!(send(&mut sess, "btn-b", exact_scene::NativeEvent::Focus, ts + 4));
-            trace.push(snap(&mut sess));
-            assert!(press_id(&mut sess, "toggle-load-a", ts + 6));
-            let _ = press_id(&mut sess, "btn-a", ts + 8);
-            assert!(press_id(&mut sess, "btn-b", ts + 10));
-            trace.push(snap(&mut sess));
+        let mut trace = vec![present(&mut session)];
+        for (i, name) in button_hierarchy::PRESSES.into_iter().enumerate() {
+            let id = session
+                .test_ids
+                .iter()
+                .find_map(|(&id, n)| (n == name).then_some(id))
+                .unwrap_or_else(|| panic!("no {name}"));
+            let scene = session.snapshot();
+            let generation = scene.item(id).unwrap().node.generation;
+            assert!(
+                session.press(scene.header.revision, id, generation, (i as u64 + 1) * 10),
+                "{name}"
+            );
+            trace.push(present(&mut session));
         }
         trace
-    };
-    let f = run(&framed);
-    assert_eq!(f, run(&inline), "Android framed vs inline trace diverged");
-    assert!(f[0].0.iter().any(|t| t == "SlotA") && f[0].0.iter().any(|t| t == "SlotB"));
-    assert!(f[1].0.iter().any(|t| t.starts_with("A:1 B:0")) && f[1].0.iter().any(|t| t == "D:B"));
-    assert!(f[4].0.iter().any(|t| t == "L:24:100"));
-    assert!(f[5].0.iter().any(|t| t.starts_with("A:3 B:1")));
-    assert!(!f[6].0.iter().any(|t| t == "SlotB") && f[7].0.iter().any(|t| t == "SlotB") && !f[8].0.iter().any(|t| t == "L:24:100"));
+    });
 }

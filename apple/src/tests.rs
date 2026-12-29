@@ -1474,44 +1474,26 @@ fn inset_clip_reaches_the_snapshot_reader() {
     );
 }
 
+#[path = "../../engine/core-engine/tests/fixtures/button_hierarchy.rs"]
+mod button_hierarchy;
+
 #[test]
 fn button_core_loading_indicator_hierarchy_parity_on_apple() {
-    let src = include_str!("../../engine/core-engine/tests/fixtures/button-core-hierarchy.contract");
-    let framed = contract::compile(src).expect("framed compile");
-    let inline = contract::compile_inline(src).expect("inline compile");
-    let defs: Vec<_> = framed.component_defs.iter().map(|d| framed.str(d.name)).collect();
-    assert!(defs.contains(&"ButtonCore") && defs.contains(&"LoadingIndicatorCore"), "{defs:?}");
-    for host in ["ios", "macos"] {
-        assert!(contract::check_plan_target(&framed, host, None, std::path::Path::new("app.contract")).is_ok(), "{host}");
-    }
-    let run = |plan: &exact_plan::Plan| {
-        let bytes = plan.encode();
-        let mut sess = Session::boot::<true>(&bytes, 1, 390., 700., 17., Box::new(Measured)).unwrap();
+    button_hierarchy::check(&["ios", "macos"], |plan| {
+        let mut session =
+            Session::boot::<true>(&plan.encode(), 1, 390., 700., 17., Box::new(Measured)).unwrap();
         let mut held = snapshot::Held::default();
-        let snap = |sess: &mut Session, held: &mut snapshot::Held| {
-            let rev = presented(sess);
-            assert!(unsafe { exact_snapshot_apply((held as *mut snapshot::Held).cast(), (&rev as *const Revision).cast()) });
-            let mut labels: Vec<String> = rev.labels.iter().map(|l| {
-                let s = l.label_offset as usize;
-                String::from_utf8_lossy(&rev.utf8[s..s + l.label_count as usize]).into_owned()
-            }).collect();
-            labels.sort();
-            let mut roles: Vec<u32> = rev.roles.iter().map(|r| r.role).collect();
-            roles.sort();
-            (drawn(&rev), labels, roles, rev.nodes.len())
+        let mut present = |session: &mut Session| {
+            let rev = presented(session);
+            let raw = (&mut held as *mut snapshot::Held).cast();
+            assert!(unsafe { exact_snapshot_apply(raw, (&rev as *const Revision).cast()) });
+            button_hierarchy::frame(&held.scene)
         };
-        let mut trace = vec![snap(&mut sess, &mut held)];
-        for tid in ["btn-a", "btn-a", "btn-c", "toggle-load-a", "btn-b", "toggle-show-b", "toggle-show-b", "toggle-load-a"] {
-            assert_eq!(pressed(&mut sess, tid), Verdict::Accepted, "{tid}");
-            trace.push(snap(&mut sess, &mut held));
+        let mut trace = vec![present(&mut session)];
+        for name in button_hierarchy::PRESSES {
+            assert_eq!(pressed(&mut session, name), Verdict::Accepted, "{name}");
+            trace.push(present(&mut session));
         }
         trace
-    };
-    let f = run(&framed);
-    assert_eq!(f, run(&inline), "Apple framed vs inline trace diverged");
-    assert!(f[0].0.contains("SlotA") && f[0].0.contains("SlotB"));
-    assert!(f[1].0.contains("A:1 B:0") && f[1].0.contains("D:B"));
-    assert!(f[4].0.contains("L:24:100"));
-    assert!(f[5].0.contains("A:3 B:1"));
-    assert!(!f[6].0.contains("SlotB") && f[7].0.contains("SlotB") && !f[8].0.contains("L:24:100"));
+    });
 }
