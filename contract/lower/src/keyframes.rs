@@ -67,7 +67,7 @@ pub(crate) fn computed_string<'a>(
     }
 }
 
-/// Fold a constant numeric expression through `fns` with short-circuit booleans and bounded work.
+/// The finite number that `e` is, when it is known at build.
 pub(crate) fn constant_number(e: &Expr, fns: &[FnDecl]) -> Option<f64> {
     let lookup = |name: &str| fns.iter().find(|f| f.name == name).map(|f| (f, &f.body));
     match fold::<true>(e, &lookup, &mut Vec::new(), 0, &mut Budget::new())? {

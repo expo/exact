@@ -249,8 +249,7 @@ pub(crate) fn shared_inputs<'a>(
     let mut sources = derives.clone();
     sources.extend(c.states.iter().map(|s| (s.name.as_str(), &s.expr)));
     let scope = std::cell::OnceCell::new();
-    let cx = std::cell::OnceCell::new();
-    let resolved_derives = std::cell::OnceCell::new();
+    let numbers = std::cell::OnceCell::new();
 
     for node in Node::walk(&c.view) {
         // The rows of `with style` land on elements, so they pass the same check.
@@ -368,6 +367,7 @@ pub(crate) fn shared_inputs<'a>(
                     contract_types::infer(&a.value, scope, &all.shapes) == Ok(Ty::Number)
                 };
                 let number_props = read.as_ref().is_some_and(|read| {
+                    // A number that reads no input is constant, and can be one its row refuses.
                     (!read.is_empty() || !is_number())
                         && read
                             .iter()
@@ -376,30 +376,11 @@ pub(crate) fn shared_inputs<'a>(
                 });
                 if !number_props {
                     if is_number() {
-                        let proved = matches!(&target, AttrTarget::Styles(rows) if provably_valid_numeric_style(
-                            cx.get_or_init(crate::cx::LowerCx::default),
-                            a,
-                            name,
-                            rows,
-                            &props,
-                            &c.states
-                                .iter()
-                                .zip(&types.slots)
-                                .map(|(s, ty)| (s.name.as_str(), ty))
-                                .collect(),
-                            resolved_derives.get_or_init(|| {
-                                contract_syntax::inline::resolved_derives(c)
-                                    .unwrap_or_default()
-                                    .into_iter()
-                                    .map(|(d, value)| (d.name.clone(), value))
-                                    .collect()
-                            }),
-                            file,
-                            &all.shapes,
-                        ));
-                        if !proved {
-                            inputs.number_within = true;
-                        }
+                        let valid = matches!(&target, AttrTarget::Styles(rows)
+                            if numbers
+                                .get_or_init(|| BoundedNumbers::of(c, types, &props))
+                                .are_valid(a, name, rows, file, &all.shapes));
+                        inputs.number_within |= !valid;
                     } else if !strict && read.is_some() && !drawing(tag) {
                         // Each call checks the strings that it supplies.
                         continue;
@@ -452,111 +433,104 @@ pub(crate) fn shared_inputs<'a>(
     Some(inputs)
 }
 
-/// Whether every value `a.value` can produce over `c`'s finite-domain props (`bool` and `enum`,
-/// cartesian product <= 64) folds via [`crate::keyframes::constant_number`] to a finite number
-/// accepted by [`crate::values::check_style_value`]. Any unbounded prop, non-pure expression,
-/// budget overflow, or out-of-bounds arm returns `false`.
-#[allow(clippy::too_many_arguments)]
-fn provably_valid_numeric_style(
-    cx: &crate::cx::LowerCx,
-    a: &Attr,
-    attr_name: &str,
-    rows: &[exact_kernel_style::StyleId],
-    props: &BTreeMap<&str, &contract_types::Ty>,
-    state_map: &BTreeMap<&str, &contract_types::Ty>,
-    resolved_derives: &BTreeMap<String, Expr>,
-    file: &contract_syntax::File,
-    shapes: &contract_types::Shapes,
-) -> bool {
-    const MAX_COMBINATIONS: usize = 64;
-    let expanded = contract_syntax::inline::subst_values(&a.value, resolved_derives);
-    let empty_scope = contract_types::Scope::default();
-    let check_num = |n: f64| {
-        let probe = Attr {
-            name: attr_name.to_owned(),
-            value: Expr::Number(n, a.span),
-            span: a.span,
-            written: a.written,
-        };
-        crate::values::check_style_value(
-            cx,
-            &probe,
-            rows,
-            &contract_types::Ty::Number,
-            &[],
-            &empty_scope,
-            shapes,
-        )
-        .is_ok()
-    };
-    let mut leaves = crate::components_frames::style_results(&expanded).peekable();
-    if leaves.peek().is_some()
-        && leaves
-            .all(|leaf| crate::keyframes::constant_number(leaf, &file.fns).is_some_and(&check_num))
-    {
-        return true;
-    }
-    let mut read_names: BTreeSet<&str> = BTreeSet::new();
-    for operand in expanded.walk() {
-        if let Expr::Ident(name, _) = operand {
-            if props.contains_key(name.as_str()) || state_map.contains_key(name.as_str()) {
-                read_names.insert(name.as_str());
+/// The most combinations of input values that one style's check tries.
+const MAX_COMBINATIONS: usize = 64;
+
+/// What the numeric styles of a component can read and still have a known set of values.
+struct BoundedNumbers<'a> {
+    cx: crate::cx::LowerCx,
+    /// Each prop and state by its type.
+    inputs: BTreeMap<&'a str, &'a contract_types::Ty>,
+    /// Each derive in terms of `inputs`.
+    derives: BTreeMap<String, Expr>,
+}
+
+impl<'a> BoundedNumbers<'a> {
+    fn of(
+        c: &'a Component,
+        types: &'a contract_types::ComponentTypes,
+        props: &BTreeMap<&'a str, &'a contract_types::Ty>,
+    ) -> Self {
+        let states = c.states.iter().map(|s| s.name.as_str()).zip(&types.slots);
+        let mut inputs = props.clone();
+        inputs.extend(states);
+        let derives = contract_syntax::inline::resolved_derives(c).unwrap_or_default();
+        let mut derives: BTreeMap<_, _> = derives
+            .into_iter()
+            .map(|(d, value)| (d.name.clone(), value))
+            .collect();
+        // Below a view binder, its name is another value.
+        for (_, bound) in Node::walk(&c.view).flat_map(Node::scoped_child_lists) {
+            for name in bound.iter() {
+                inputs.remove(name);
+                derives.remove(name);
             }
         }
-    }
-    let mut domains: Vec<(String, Vec<Expr>)> = Vec::with_capacity(read_names.len());
-    let mut total: usize = 1;
-    for name in read_names {
-        let Some(&ty) = props.get(name).or_else(|| state_map.get(name)) else {
-            return false;
-        };
-        let vals = match ty {
-            contract_types::Ty::Bool => {
-                vec![
-                    Expr::Bool(false, Span::default()),
-                    Expr::Bool(true, Span::default()),
-                ]
-            }
-            contract_types::Ty::Enum(members) if !members.is_empty() => members
-                .iter()
-                .map(|m| Expr::Str(m.clone(), Span::default()))
-                .collect(),
-            _ => return false,
-        };
-        total = total.checked_mul(vals.len()).unwrap_or(usize::MAX);
-        if total > MAX_COMBINATIONS {
-            return false;
+        Self {
+            cx: crate::cx::LowerCx::default(),
+            inputs,
+            derives,
         }
-        domains.push((name.to_owned(), vals));
     }
-    let mut subst = BTreeMap::new();
-    fn check_all(
-        idx: usize,
-        domains: &[(String, Vec<Expr>)],
-        subst: &mut BTreeMap<String, Expr>,
-        check_one: &impl Fn(&BTreeMap<String, Expr>) -> bool,
+
+    /// Whether `a` is a number that `rows` accept for every value of the inputs it reads.
+    /// Its results are constant, or its inputs are `bool`s and enums with few combinations.
+    fn are_valid(
+        &self,
+        a: &Attr,
+        name: &str,
+        rows: &[exact_kernel_style::StyleId],
+        file: &contract_syntax::File,
+        shapes: &contract_types::Shapes,
     ) -> bool {
-        if idx == domains.len() {
-            return check_one(subst);
-        }
-        let (name, vals) = &domains[idx];
-        for v in vals {
-            subst.insert(name.clone(), v.clone());
-            let ok = check_all(idx + 1, domains, subst, check_one);
-            subst.remove(name);
-            if !ok {
-                return false;
-            }
-        }
-        true
-    }
-    check_all(0, &domains, &mut subst, &|env| {
-        let concrete = contract_syntax::inline::subst_values(&expanded, env);
-        let Some(n) = crate::keyframes::constant_number(&concrete, &file.fns) else {
-            return false;
+        use contract_syntax::inline::subst_values;
+        use contract_types::Ty;
+        let scope = contract_types::Scope::default();
+        let valid = |value: &Expr| {
+            crate::keyframes::constant_number(value, &file.fns).is_some_and(|n| {
+                let literal = Attr {
+                    name: name.to_owned(),
+                    value: Expr::Number(n, a.span),
+                    ..a.clone()
+                };
+                let (cx, ty) = (&self.cx, &Ty::Number);
+                crate::values::check_style_value(cx, &literal, rows, ty, &[], &scope, shapes)
+                    .is_ok()
+            })
         };
-        check_num(n)
-    })
+        let value = subst_values(&a.value, &self.derives);
+        if style_results(&value).all(valid) {
+            return true;
+        }
+        let mut domains = BTreeMap::new();
+        for e in value.walk() {
+            let Expr::Ident(name, span) = e else {
+                continue;
+            };
+            let domain: Vec<_> = match self.inputs.get(name.as_str()) {
+                Some(Ty::Bool) => [false, true].map(|b| Expr::Bool(b, *span)).into(),
+                Some(Ty::Enum(words)) if !words.is_empty() => {
+                    let words = words.iter();
+                    words.map(|w| Expr::Str(w.clone(), *span)).collect()
+                }
+                Some(_) => return false,
+                // A name that the value itself binds; any other does not fold.
+                None => continue,
+            };
+            domains.insert(name, domain);
+        }
+        let sizes = domains.values().map(Vec::len);
+        let combinations = sizes.fold(1, usize::saturating_mul);
+        combinations <= MAX_COMBINATIONS
+            && (0..combinations).all(|mut nth| {
+                let inputs = domains.iter().map(|(name, domain)| {
+                    let value = domain[nth % domain.len()].clone();
+                    nth /= domain.len();
+                    ((*name).clone(), value)
+                });
+                valid(&subst_values(&value, &inputs.collect()))
+            })
+    }
 }
 
 /// Keep literals and bare names out of the expression cache.

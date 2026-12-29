@@ -697,93 +697,91 @@ fn with_style_reaches_a_component_used_under_it() {
     }
 }
 
+/// A shared page refuses a bad size as it starts, and an expanded page can ignore it. A body
+/// is shared when each value of the `bool`s and enums that its number reads is a good one.
 #[test]
-fn enum_and_bool_numeric_style_proof_admits_valid_and_rejects_out_of_bounds() {
-    let valid_enum = r#"enum ButtonSize = "xs" | "sm" | "md" | "lg" | "xl"
-fn iconGlyphSize(size: ButtonSize) -> number = size == "xs" ? 20 : size == "sm" || size == "md" ? 24 : size == "lg" ? 32 : 40
+fn a_number_chosen_by_a_bounded_input_shares_a_body_when_every_choice_is_valid() {
+    let sizes = [r#"size="ok""#, r#"size="odd""#];
+    let all = |value: &str| {
+        let flags: Vec<_> = "abcdef".chars().map(|c| format!("{c}={value}")).collect();
+        flags.join(", ")
+    };
+    let (on, off) = (all("true"), all("false"));
+    let flags = "a: bool, b: bool, c: bool, d: bool, e: bool, f: bool";
+    let sum: Vec<_> = "abcdef".chars().map(|c| format!("({c} ? 1 : 2)")).collect();
+    let sum = sum.join(" + ");
+    let text = |value: &str| format!("  view:\n    text \"a\" font-size={value}\n");
+    let derive = |value: &str| format!("  derive px = {value}\n{}", text("px"));
+    // The inputs, what two calls pass, the body, and how many calls share it.
+    for (inputs, calls, body, shared) in [
+        ("size: Size", sizes, text("good(size)"), 2),
+        ("size: Size", sizes, derive("good(size)"), 2),
+        ("size: Size", sizes, text("bad(size)"), 0),
+        ("size: Size", sizes, derive("bad(size)"), 0),
+        // No call passes the word whose number is refused.
+        ("size: Size", [sizes[0]; 2], text("bad(size)"), 0),
+        (
+            "size: Size",
+            sizes,
+            "  view:\n    text \"a\" z-index=(good(size) / 32)\n".into(),
+            0,
+        ),
+        ("large: bool", ["large=true", "large=false"], derive("large ? 24 : 16"), 2),
+        ("n: number", ["n=1", "n=5"], derive("n > 3 ? 24 : 16"), 2),
+        // A constant that the row refuses.
+        ("n: number", ["n=1", "n=5"], derive("4 - 8"), 0),
+        // A style's argument is a typed local.
+        (
+            "size: Size",
+            sizes,
+            "  view:\n    text \"a\" style=[Sized(size)]\n".into(),
+            2,
+        ),
+        // The state multiplies the choices of the prop.
+        (
+            "size: Size",
+            sizes,
+            "  state on = false\n  action go:\n    on = !on\n  view:\n    button \"a\" press=go font-size=(good(size) + (on ? 1 : 0))\n".into(),
+            2,
+        ),
+        // The item `px` hides the derive.
+        (
+            "size: Size",
+            sizes,
+            "  derive px = good(size)\n  view:\n    column:\n      for px in [16, -4] key=px:\n        text \"a\" font-size=px\n".into(),
+            0,
+        ),
+        // Sixty-four combinations are checked, and more are not.
+        (flags, [&on, &off], text(&format!("({sum})")), 2),
+        (
+            &format!("{flags}, size: Size"),
+            [&format!("{on}, {}", sizes[0]), &format!("{off}, {}", sizes[1])],
+            text(&format!("({sum} + good(size))")),
+            0,
+        ),
+    ] {
+        let src = format!(
+            r#"enum Size = "ok" | "odd"
+fn good(size: Size) -> number = size == "ok" ? 16 : 24
+fn bad(size: Size) -> number = size == "ok" ? 16 : -4
+style Sized(size: Size):
+  font-size=good(size)
 component App:
   view:
     column:
-      Glyph(size="xs")
-      Glyph(size="lg")
-component Glyph(size: ButtonSize):
-  view:
-    text "a" font-size=iconGlyphSize(size)
-"#;
-    let (framed, inline) = lower_frames_and_inline(valid_enum, None);
-    let (framed, inline) = (
-        framed.expect("valid enum framed"),
-        inline.expect("valid enum inline"),
-    );
-    assert_eq!(
-        framed.component_uses.len(),
-        2,
-        "finite enum fn should frame"
-    );
-    assert_eq!(
-        snap_tree(&boot(framed.redecode().unwrap()).unwrap()),
-        snap_tree(&boot(inline.redecode().unwrap()).unwrap()),
-    );
-
-    let valid_bool = r#"component App:
-  view:
-    column:
-      Pill(large=true)
-      Pill(large=false)
-component Pill(large: bool):
-  derive px = large ? 24 : 16
-  view:
-    text "hi" font-size=px
-"#;
-    let (framed, inline) = lower_frames_and_inline(valid_bool, None);
-    let (framed, inline) = (
-        framed.expect("valid bool framed"),
-        inline.expect("valid bool inline"),
-    );
-    assert_eq!(
-        framed.component_uses.len(),
-        2,
-        "bool-derived font-size should frame"
-    );
-    assert_eq!(
-        snap_tree(&boot(framed.redecode().unwrap()).unwrap()),
-        snap_tree(&boot(inline.redecode().unwrap()).unwrap()),
-    );
-
-    // Negative: out-of-bounds enum arm (negative font-size) refuses identically to inline.
-    let bad_enum = r#"enum Sz = "ok" | "bad"
-fn badSize(s: Sz) -> number = s == "ok" ? 16 : -4
-component App:
-  view:
-    column:
-      Glyph(size="ok")
-      Glyph(size="bad")
-component Glyph(size: Sz):
-  view:
-    text "a" font-size=badSize(size)
-"#;
-    let (f_bad, i_bad) = lower_frames_and_inline(bad_enum, None);
-    assert_eq!(f_bad.as_ref().err(), i_bad.as_ref().err());
-
-    // Negative: fractional z-index fails integer check and stays inline.
-    let bad_z = r#"enum Layer = "base" | "top"
-fn layerZ(l: Layer) -> number = l == "base" ? 2 : 1.5
-component App:
-  view:
-    column:
-      Box(layer="base")
-      Box(layer="base")
-component Box(layer: Layer):
-  view:
-    view z-index=layerZ(layer):
-      text "z"
-"#;
-    let (fz, iz) = lower_frames_and_inline(bad_z, None);
-    assert_eq!(fz.as_ref().err(), iz.as_ref().err());
-    if let Ok(fp) = fz {
-        assert!(
-            fp.component_defs.is_empty(),
-            "out-of-bounds z-index arm stays unframed"
+      Glyph({})
+      Glyph({})
+component Glyph({inputs}):
+{body}"#,
+            calls[0], calls[1]
         );
+        let (framed, inline) = lower_frames_and_inline(&src, None);
+        let (framed, inline) = (framed.expect(&src), inline.expect(&src));
+        assert_eq!(framed.component_uses.len(), shared, "{src}");
+        let [framed, inline] = [framed, inline].map(|plan| {
+            let page = boot(plan.redecode().unwrap());
+            page.map(|page| snap_tree(&page)).ok()
+        });
+        assert_eq!(framed, inline, "{src}");
     }
 }
