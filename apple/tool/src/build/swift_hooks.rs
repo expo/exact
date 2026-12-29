@@ -399,6 +399,7 @@ pub(super) struct SwiftHooks {
     pub apple_backdrop: bool,
     pub popover_side: bool,
     pub popover_anchor: bool,
+    pub popover_rect: bool,
     pub background_layers: bool,
     pub pane_choice: bool,
     pub menu_commands: bool,
@@ -477,6 +478,7 @@ pub(super) struct SwiftHooks {
     pub video: bool,
     pub playback: crate::admit::Playback,
     pub native_views: bool,
+    pub native_controllers: bool,
     pub hatches: bool,
     pub app_modules: bool,
     pub background_calls: bool,
@@ -622,6 +624,7 @@ pub(super) struct SwiftHooks {
     pub app_http: bool,
     pub app_upload: bool,
     pub app_download: bool,
+    pub app_socket: bool,
     pub delivery: DeliveryHooks,
     /// The sign-in hooks of an app whose manifest signs in, for its callback (`auth.rs`).
     pub auth: Option<String>,

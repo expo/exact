@@ -1,6 +1,6 @@
 use super::*;
 use crate::local::rust::{
-    inputs, left_out, lock_folder, named, repairs, selected, staged_manifest,
+    inputs, left_out, lock_folder, named, repairs, selected, staged_manifest, web,
 };
 
 const ID: &str = "local/barcode";
@@ -127,6 +127,30 @@ fn a_host_builds_rust_when_its_own_folder_has_no_provider() {
     );
     assert!(rust(Target::Ios) && rust(Target::Android));
     assert!(rust(Target::Linux) && rust(Target::Macos) && rust(Target::Windows));
+    // The web asks for it by an import, because a page gives it no files and no clock.
+    let module = app.join("modules/barcode");
+    let error = refusal(Target::Web);
+    assert!(
+        error.contains(r#"write `export * from "exact:rust"`"#),
+        "{error}"
+    );
+    repository.file("apps/shop/modules/barcode/web/index.ts", "export {}");
+    let record = || {
+        release_for(&app, Target::Web, "shop", &[ID])
+            .unwrap()
+            .implementations
+    };
+    let own = record();
+    assert!(!rust(Target::Web) && !web::imported(&module).unwrap());
+    repository.file(
+        "apps/shop/modules/barcode/web/index.ts",
+        "export * from 'exact:rust'",
+    );
+    assert!(web::imported(&module).unwrap());
+    let shared = record();
+    assert_ne!(own, shared);
+    repository.file("apps/shop/modules/barcode/rust/digits.rs", "// changed");
+    assert_ne!(shared, record());
     repository.file("apps/shop/modules/barcode/ios/Barcode.swift", "");
     assert!(!rust(Target::Ios) && rust(Target::Android) && rust(Target::Macos));
     repository.file("apps/shop/modules/barcode/macos/Barcode.swift", "");
@@ -432,7 +456,7 @@ fn a_rust_provider_answers_calls_and_streams() {
             let error = generate(declaration, target).unwrap_err();
             assert!(error.contains(expected), "{error}");
         }
-        for target in [Target::Ios, Target::Macos, Target::Android] {
+        for target in [Target::Ios, Target::Macos, Target::Android, Target::Web] {
             let api = generate(declaration, target).unwrap();
             assert!(api.contains(field), "{api}");
         }
@@ -459,7 +483,9 @@ fn a_rust_provider_answers_calls_and_streams() {
         }
     }
     let lists = "  async decode(texts: string[], at: number?) -> string\n";
-    for target in [Target::Linux, Target::Windows] {
+    let error = generate(codes, Target::Web).unwrap_err();
+    assert!(error.contains("web refuses `stream codes`"), "{error}");
+    for target in [Target::Linux, Target::Windows, Target::Macos, Target::Web] {
         let api = generate(lists, target).unwrap();
         assert!(api.contains("pub texts: Vec<String>,") && api.contains("pub at: Option<f64>,"));
     }

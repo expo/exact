@@ -4,7 +4,7 @@
 //! is therefore refused until a change adds it here with its behaviour.
 use crate::App;
 use exact_core_plan::{
-    native_tables::plan_uses_menu_placement, result_literals, AdmissionSite, BindingKey,
+    native_tables::plan_uses_menu_placement, result_literals, AdmissionSite, BindingKey, Mounts,
     StyleColumn,
 };
 use exact_kernel_style::{style::theme::typeface, StyleValue};
@@ -130,6 +130,9 @@ const ANY: &[StyleId] = {
         ScrollSnapAlign,
         BackgroundColor,
         Opacity,
+        Scale,
+        // Each change shows at once, which `none` asks for.
+        Transition,
         BorderWidthTop,
         BorderWidthRight,
         BorderWidthBottom,
@@ -228,6 +231,7 @@ const VALUES: &[(StyleId, &[&str])] = {
         (OverflowWrap, &["break-word", "anywhere"]),
         // A grouped list asks for the platform's corners, which are round here.
         (CornerShape, &["round", "squircle"]),
+        (Transition, &["none"]),
     ]
 };
 
@@ -463,6 +467,7 @@ const STANDARD: &[&str] = &[
     "search tabs",
     "a client header to loopback",
     "a page that asks with POST",
+    "what a scaled box holds",
 ];
 
 /// The engine compares the plan's own schema digest when it admits the plan.
@@ -481,6 +486,8 @@ struct Report<'a> {
     /// The page has a control that the plain program does not draw.
     controls: bool,
     head: bool,
+    /// Some box has a `scale`.
+    scales: bool,
     /// The menus that buttons in the notification area open.
     menus: BTreeSet<&'a str>,
     /// The ids that `interestfor` names, and the elements that have them.
@@ -576,6 +583,38 @@ impl Report<'_> {
         around.iter().any(presses).then_some(INNER_FOCUS)
     }
 
+    /// Whether an element that Windows cannot scale has a `scale` or stands in a box with one.
+    fn misplaced(&self, id: NodesId, kind: NodeType, node: &NodesRow) -> bool {
+        let dialog =
+            |node: &NodesRow| literal(self.plan, node, PropId::SemanticTag) == Some("dialog");
+        let leaves = |b: BindingsRow| {
+            let flows = |v: &Value| matches!(v.as_str(), Some("static" | "relative" | "absolute"));
+            let values = exact_core_plan::literal_values(self.plan, &b);
+            b.is_style(StyleId::PositionType) && !values.is_some_and(|all| all.iter().all(flows))
+        };
+        let unscaled = match kind {
+            // Windows places an editor, a web view or a surface over the frame.
+            NodeType::TextInput | NodeType::WebView | NodeType::Canvas => true,
+            NodeType::ScrollView | NodeType::List => true,
+            NodeType::Control => literal(self.plan, node, PropId::Type) == Some("range"),
+            _ => dialog(node) || exact_core_plan::node_bindings(self.plan, node).any(leaves),
+        };
+        if !unscaled {
+            return false;
+        }
+        // A dialog cuts off its own path. Other calls can still be in a scaled box.
+        let mut cache = Default::default();
+        let mounts: Mounts = Mounts::new(self.plan, &mut cache);
+        let stop = |id, _, _| dialog(&self.plan.node(id));
+        mounts
+            .ancestors_until(Some(id), None, None, stop)
+            .into_iter()
+            .any(|id| {
+                exact_core_plan::node_bindings(self.plan, &self.plan.node(id))
+                    .any(|b| b.is_style(StyleId::Scale))
+            })
+    }
+
     /// Whether a key can come to an element: it, or one inside it, can have the focus.
     fn hears_keys(&self, kind: NodeType, node: &NodesRow) -> bool {
         let mut bindings = node.bindings.iter().map(|id| self.plan.binding(id));
@@ -666,6 +705,9 @@ impl Report<'_> {
             if around.iter().any(|id| self.tips.contains(id)) {
                 self.refuse(HINT.into(), Some(site));
             }
+        }
+        if self.scales && self.misplaced(id, kind, node) {
+            self.refuse(SCALED.into(), Some(site));
         }
         let tip = self.tips.contains(&id);
         for index in node.bindings.iter() {
@@ -961,6 +1003,9 @@ const FONT: &str =
 const FIT: &str =
     "Put `text-fit` on a `text` that has a literal `white-space=\"nowrap\"` and no elements inside it. To shrink the title of a `button`, put that `text` in a `button appearance=\"none\"`. Windows keeps the font size of any other text. To cut a long line off, use `white-space=\"nowrap\" overflow=\"hidden\" text-overflow=\"ellipsis\"`.";
 
+const SCALED: &str =
+    "Windows does not scale a text field, a slider, a `scroll`, a list, an `iframe`, a `canvas` or a sticky or fixed box. Move `scale` to a box without these elements. A `dialog` cannot have `scale` and ignores it on an outer box.";
+
 const HEAD: &str =
     "Windows shows the title of one `head`, directly under the root view and outside any `if`.";
 
@@ -1026,6 +1071,7 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
         refusals: Vec::new(),
         controls: false,
         head: false,
+        scales: plan.bindings.iter().any(|b| b.is_style(StyleId::Scale)),
         menus: plan
             .nodes
             .iter()
@@ -1337,7 +1383,8 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
         || art
         || controls
         || frames
-        || fonts;
+        || fonts
+        || report.scales;
     #[cfg(feature = "modules")]
     let page = page || !plan.modules.is_empty();
     let translated = plan.locales.len() > 1 && (!plan.texts.is_empty() || plan.format.is_some());

@@ -548,6 +548,7 @@ component App:
   state count = 0
   action show:
     showPopover("options", source="anchor")
+    togglePopover("options", source="anchor", sourceRect=DOMRect(x=count, y=32, width=64, height=18))
   action hide:
     hidePopover("options")
   action changed:
@@ -587,6 +588,7 @@ component App:
     assert!(toggles(list).contains_key("handlers.toggle-target"));
     let apple_keys = [
         "command.showPopover",
+        "command.togglePopover",
         "command.hidePopover",
         "handlers.event.toggle",
         "handlers.event.resize",

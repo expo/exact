@@ -1120,9 +1120,16 @@ fn seeded_a_release_that_links_any_expression_takes_a_new_condition() {
     let mut lacking = release_record(&installed, &bootstrap, true);
     let names = &mut lacking.links.any_expression.as_mut().unwrap().instructions;
     names.retain(|name| name != "opcode.Lt");
+    let mut legacy = build_record(&installed, &bootstrap);
+    legacy.links.kinds = None;
     let insets = "\"env(safe-area-inset-top)\"";
     let added = "      text \"New\"\n";
     for (record, next, refusal) in [
+        (
+            legacy,
+            compile("count > 0 && count < 3", insets, added),
+            Some("iOS plan kinds not checked"),
+        ),
         (
             build_record(&installed, &bootstrap),
             compile("count > 0 && count < 3", "24", added),
@@ -1165,7 +1172,15 @@ fn seeded_a_release_that_links_any_expression_takes_a_new_condition() {
         let (out, _) = super::run(&format!("{CHECK} {}", selected_build(&raw)), &files);
         let expressions = &out.result["ios_expressions"];
         match refusal {
-            Some(reason) => assert!(out.findings[0].message.contains(reason), "{out:?}"),
+            Some(reason) => {
+                assert!(out.findings[0].message.contains(reason), "{out:?}");
+                if record.links.kinds.is_none() && record.links.any_expression.is_none() {
+                    assert_eq!(
+                        out.result["ios_kinds"],
+                        serde_json::json!({"status": "not checked"})
+                    );
+                }
+            }
             None => {
                 assert_eq!(out.verdict, Verdict::Pass, "{out:?}");
                 assert_eq!(expressions["status"], "checked");
@@ -1442,3 +1457,6 @@ fn check_drawings(
         }
     }
 }
+
+#[path = "ios_updates.rs"]
+mod ios_updates;
