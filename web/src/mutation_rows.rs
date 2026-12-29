@@ -140,6 +140,10 @@ pub(super) fn hooks(
             inert.push_str("if(row.sheet)routeSheetMount(node,row);");
         }
     }
+    // Restoring touch-action rewrites the entire attribute in the browser's spelling.
+    if census.motion.surface && !development && !census.sdui_document {
+        row_hooks.attrs.push_str("if(name==='style'&&node.$touchStyle&&!node.$live&&node.$touchStyle[0]===value&&node.$touchStyle[1]===node.getAttribute('style'))continue;");
+    }
     if split {
         // A pane's inline style also holds its measured widths. Skip the write only while both
         // the authored style and that result are unchanged.

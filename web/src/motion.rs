@@ -184,7 +184,7 @@ pub(crate) struct Motion {
     /// The published module that loads the program engine.
     module: String,
     /// An element that a finger can drag, other than a row being reordered.
-    surface: bool,
+    pub(crate) surface: bool,
     reorder: bool,
     tap_position: bool,
     pinch: bool,

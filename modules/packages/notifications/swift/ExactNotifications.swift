@@ -414,7 +414,9 @@ public final class ExactNotificationsCenterRouter: NSObject, UNUserNotificationC
     withCompletionHandler completionHandler: @escaping @Sendable () -> Void
   ) {
     let request = response.notification.request
-    if remoteRequest(request) || response.exactReminderPath != nil,
+    if remoteRequest(request) || response.exactReminderPath != nil
+      || (request.identifier.hasPrefix(exactReminderPrefix)
+        && route(for: request.identifier) == nil),
       let reminderDelegate,
       reminderDelegate.responds(
         to: #selector(Self.userNotificationCenter(_:didReceive:withCompletionHandler:)))
