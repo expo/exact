@@ -499,6 +499,51 @@ fn a_filter_copies_the_kept_prefix_only_at_the_first_rejection() {
 }
 
 #[test]
+fn field_callbacks_share_the_native_loop_and_preserve_traps() {
+    let plan = contract::compile(
+        r#"type Zone = { enabled: bool }
+type Station = { zone: Zone, nearby: Zone[] }
+component App:
+  state rows: Station[] = []
+  derive active = rows.filter(r => r.zone.enabled)
+  derive zones = rows.map(r => r.zone)
+  derive captured = rows.map(r => r.nearby.map(n => r.zone))
+  view:
+    text (active.length + zones.length + captured.length).toString()
+"#,
+    )
+    .unwrap();
+    let zone = |enabled| Value::record(vec![Value::Bool(enabled)]);
+    let row = Value::record(vec![zone(true), Value::list(vec![zone(false)])]);
+    for derive in plan.derives.iter() {
+        let code = plan.code_at(derive.body);
+        let steps = lower(&code).unwrap();
+        let plain = exact_core_eval::lower_linked(&code, |op, call| match call {
+            Some(f) => exact_core_eval::calls::handler(f),
+            None => exact_core_eval::handler(op),
+        })
+        .unwrap();
+        let mut scope = TestScope::new(vec![Value::list(vec![row.clone(); 16])]);
+        let mut scratch = Scratch::default();
+        scratch.run(&steps, &plan, &mut scope).unwrap();
+        let (answer, count, _, _) =
+            allocations::measure(|| scratch.run(&steps, &plan, &mut scope).unwrap());
+        assert_eq!(answer, run(&plain, &plan, &mut scope).unwrap());
+        // An all-kept filter returns the input. A map allocates its buffer and result.
+        // A captured row leaves its list to the ordinary callback.
+        let limit = match plan.str(derive.name) {
+            "active" => 0,
+            "zones" => 2,
+            _ => usize::MAX,
+        };
+        assert!(count <= limit, "{count} allocations");
+        scope.slots[0] = Value::list(vec![row.clone(), Value::record(vec![])]);
+        let expected = run(&plain, &plan, &mut scope).unwrap_err();
+        assert_eq!(run(&steps, &plan, &mut scope), Err(expected));
+    }
+}
+
+#[test]
 fn selection_count_uses_includes_equality_and_charges_each_visited_item_once() {
     let source = r#"component App:
   state visible: number[] = []
@@ -532,46 +577,4 @@ fn selection_count_uses_includes_equality_and_charges_each_visited_item_once() {
         count(vec![Number(0.); 3], first()),
         Err(Trap::IterationLimit { .. })
     ));
-}
-
-#[test]
-fn field_callbacks_share_the_native_loop_and_preserve_traps() {
-    let plan = contract::compile(
-        r#"type Zone = { enabled: bool }
-type Station = { zone: Zone }
-component App:
-  state rows: Station[] = []
-  derive active = rows.filter(r => r.zone.enabled)
-  derive zones = rows.map(r => r.zone)
-  view:
-    text (active.length + zones.length).toString()
-"#,
-    )
-    .unwrap();
-    let row = Value::record(vec![Value::record(vec![Value::Bool(true)])]);
-    for derive in plan.derives.iter() {
-        let code = plan.code_at(derive.body);
-        let steps = lower(&code).unwrap();
-        let plain = exact_core_eval::lower_linked(&code, |op, call| match call {
-            Some(f) => exact_core_eval::calls::handler(f),
-            None => exact_core_eval::handler(op),
-        })
-        .unwrap();
-        let mut scope = TestScope::new(vec![Value::list(vec![row.clone(); 16])]);
-        let mut scratch = Scratch::default();
-        scratch.run(&steps, &plan, &mut scope).unwrap();
-        let (answer, count, _, _) =
-            allocations::measure(|| scratch.run(&steps, &plan, &mut scope).unwrap());
-        assert_eq!(answer, run(&plain, &plan, &mut scope).unwrap());
-        // An all-kept filter returns the input. A map allocates its buffer and result.
-        let limit = if plan.str(derive.name) == "active" {
-            0
-        } else {
-            2
-        };
-        assert!(count <= limit, "{count} allocations");
-        scope.slots[0] = Value::list(vec![row.clone(), Value::record(vec![])]);
-        let expected = run(&plain, &plan, &mut scope).unwrap_err();
-        assert_eq!(run(&steps, &plan, &mut scope), Err(expected));
-    }
 }
