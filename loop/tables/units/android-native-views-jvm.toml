@@ -14,6 +14,7 @@ cargo test -p exact-android-tool --lib -- --ignored --nocapture --exact native_v
 cargo test -p exact-android-tool --lib -- --ignored --nocapture --exact native_views_tests::hinge_changes_through_generated_calls native_views_tests::bluetooth_virtual_sensor
 cargo test -p exact-android-tool --lib -- --ignored --nocapture --exact native_views_tests::reminders_through_generated_calls
 cargo test -p exact-android-tool --lib -- --ignored --nocapture --exact native_views_tests::passkeys_through_generated_calls
+cargo test -p exact-android-tool --lib -- --ignored --nocapture --exact native_views_tests::the_account_of_an_app_with_restore_states_compiles
 cargo test -p exact-android-tool --lib -- --ignored --nocapture --exact native_views_tests::sign_in::google_through_generated_calls
 cargo test -p exact-android-tool --lib -- --ignored --nocapture --exact native_views_tests::rust_through_generated_calls
 cargo test -p exact-android-tool --lib -- --ignored --nocapture --exact native_views_tests::supabase_through_generated_calls

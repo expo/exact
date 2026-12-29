@@ -52,6 +52,15 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         !names.is_empty() && self.refresh_terminal_sources(&names) == Ok(true)
     }
 
+    /// Ask again who is signed in, on a host whose engine stays open when the login changes.
+    #[cfg(not(any(exact_core_product, exact_core_no_std)))]
+    pub fn refresh_account(&mut self) -> bool {
+        if let Some(session) = self.session.as_mut() {
+            session.forget_account_answer();
+        }
+        self.refresh_terminal_sources(&["exactAccount"]) == Ok(true)
+    }
+
     /// Stage a fresh terminal `CoreEngine` for `new_plan` with session id `next_id`,
     /// carrying runtime-mutated root slots (checking `types_compatible` and `boot_inits`),
     /// route URL (falling back to `"/"` if removed), open modals, synchronous surface sample,

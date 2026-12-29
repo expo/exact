@@ -150,8 +150,16 @@ pub fn event_record(attr: &str) -> Option<&'static str> {
 /// Whether `attr` can hand its action a `record` ([`event_record`]). A field's selection can
 /// come as a `TextRange`, which `commitTextRange` takes back (LLP 1258.001 D3.2).
 pub fn event_hands(attr: &str, record: &str) -> bool {
-    event_record(attr) == Some(record)
-        || record == exact_plan::TEXT_RANGE && matches!(attr, "fieldselection" | "selectionpress")
+    event_record(attr) == Some(record) || alternate_event_record(attr) == Some(record)
+}
+
+/// A second record that an action can request by type.
+pub fn alternate_event_record(attr: &str) -> Option<&'static str> {
+    match attr {
+        "hover" => Some("PointerEvent"),
+        "fieldselection" | "selectionpress" => Some(exact_plan::TEXT_RANGE),
+        _ => None,
+    }
 }
 
 pub(super) fn declare(file: &File, shapes: &mut Shapes) {

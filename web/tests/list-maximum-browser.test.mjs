@@ -666,7 +666,7 @@ templateImageTests(build, visit, suiteBrowser);
 test('a function selects declared SVG artwork on startup and after a press', () => functionIcons(build, visit));
 test('file and symbol alternatives follow state through an empty label', () => imageAlternatives(publish, visit));
 
-controlAppearance(publish,visit);
+controlAppearance(publish,visit,build);
 numericStyles(build, publish, visit);
 
 test('backgrounds resolve finite theme names and validate hex colors in keyed rows', async () => {

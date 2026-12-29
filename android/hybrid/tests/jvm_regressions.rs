@@ -37,6 +37,8 @@ use std::process::Command;
 #[path = "jvm/links.rs"]
 mod links;
 
+#[path = "jvm/account.rs"]
+mod account;
 #[path = "jvm/app_files.rs"]
 mod app_files;
 #[path = "jvm/app_http.rs"]
@@ -160,8 +162,9 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
             && !p.ends_with("world/ExactSurfaceHost.kt")
             && !p.ends_with("world/SurfaceNative.kt")
     });
-    // An app without inline atoms has the first of these two files.
-    full_kt.retain(|p| !p.ends_with("atoms/MarkdownLabels.kt"));
+    // A release has no AppCodeDev.kt, an app without inline atoms no MarkdownLabels.kt.
+    let left_out = ["appcode/AppCodeDev.kt", "atoms/MarkdownLabels.kt"];
+    full_kt.retain(|p| !left_out.iter().any(|name| p.ends_with(name)));
     full_kt.push(root.join("android/hybrid/app/src/main/java/exact/android/RustSourcesStub.kt"));
     full_kt.push(root.join("android/hybrid/app/src/main/java/exact/android/DeliveryStub.kt"));
     full_kt.push(root.join("android/hybrid/app/src/main/java/exact/android/ExactProtocolStub.kt"));
