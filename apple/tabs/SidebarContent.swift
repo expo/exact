@@ -86,7 +86,7 @@ private final class SidebarContent {
   var shown: Bool {
     guard #available(iOS 18.0, *), let tabs, tabs.mode == .tabSidebar,
       tabs.traitCollection.horizontalSizeClass == .regular, !tabs.sidebar.isHidden,
-      tabs.viewIfLoaded?.window != nil
+      let view = tabs.viewIfLoaded, view.window != nil, !view.isHidden
     else { return false }
     return true
   }
@@ -152,6 +152,9 @@ private final class SidebarContent {
   else { return false }
   var node: UInt32? = id
   while let current = node {
+    #if ALERTS
+      if host.dialogues.row(current) != nil { return false }
+    #endif
     if content.unavailable.contains(current) {
       host.views[id]?.removeFromSuperview()
       #if APPEARANCE
@@ -160,7 +163,6 @@ private final class SidebarContent {
       return true
     }
     node = UInt32(exactly: scene.parent(current))
-    if let node, host.views[node] != nil { break }
   }
   return false
 }
@@ -236,14 +238,15 @@ private final class SidebarContent {
   {
     var views: [ObjectIdentifier: UIView] = [:]
     var layers: [ObjectIdentifier: CALayer] = [:]
-    func mount(_ id: UInt32) {
+    func mount(_ id: UInt32, subtree: Bool = false) {
       host.mount(
         id, ordering: true, tail: false, framing: true, lastView: &views, lastLayer: &layers)
-      if host.views[id] == nil {
-        for child in host.paintChildren(id, in: scene) { mount(child) }
+      if subtree || host.views[id] == nil {
+        for child in host.paintChildren(id, in: scene) { mount(child, subtree: subtree) }
       }
     }
-    for id in moved where scene.node(id) != nil { mount(id) }
+    // An unavailable subtree can have detached descendants below a view-backed root.
+    for id in moved where scene.node(id) != nil { mount(id, subtree: !unavailable.contains(id)) }
     for pane in added + previous.values where scene.node(pane.root)?.generation == pane.generation {
       mount(pane.root)
     }

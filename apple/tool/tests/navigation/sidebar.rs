@@ -65,7 +65,7 @@ fn observe_on(name: &str, source: &Path, swift: &str, kinds: &[&str]) -> Result<
 }
 
 #[test]
-#[ignore = "scrolls the sidebar at large text size on an owned iPad"]
+#[ignore = "checks sidebar content on owned phone and tablet simulators"]
 fn account_stays_below_the_scrolling_decks() -> Result<()> {
     let source = tempfile::tempdir().unwrap();
     std::fs::write(
@@ -81,18 +81,20 @@ fn account_stays_below_the_scrolling_decks() -> Result<()> {
     .unwrap();
     let product = build::build_simulator_app("favorites", &path)?;
     let out = build::product_directory("ui-tests").join("favorites");
-    let device = Device(simctl(&["create", "b-pinned", "iPad Pro 11-inch (M5)"])?);
-    simctl(&["bootstatus", &device.0, "-b"])?;
-    simctl(&["ui", &device.0, "content_size", "accessibility-large"])?;
-    observer::install(&device.0, &product.bundle)?;
-    let log = observer::observe(
-        &device.0,
-        &out,
-        include_str!("sidebar/Account.swift"),
-        "Test Case",
-    )?;
-    assert!(log
-        .lines()
-        .any(|line| line.contains("testAccount") && line.contains("passed")));
+    for kind in ["iPhone 17 Pro", "iPad Pro 11-inch (M5)"] {
+        let device = Device(simctl(&["create", "exact3-favorites", kind])?);
+        simctl(&["bootstatus", &device.0, "-b"])?;
+        simctl(&["ui", &device.0, "content_size", "accessibility-large"])?;
+        observer::install(&device.0, &product.bundle)?;
+        let log = observer::observe(
+            &device.0,
+            &out,
+            include_str!("sidebar/Account.swift"),
+            "Test Case",
+        )?;
+        assert!(log
+            .lines()
+            .any(|line| line.contains("testAccount") && line.contains("passed")));
+    }
     Ok(())
 }

@@ -784,6 +784,24 @@ fn check_seeded(probe: &str, word: &str, seeds: &[(&str, &str, &str, &str)]) {
 fn sidebar_tabs_keep_their_stacks_when_other_tabs_change() {
     let seeds = [
         (
+            "painted-box",
+            "node = UInt32(exactly: scene.parent(current))",
+            "node = UInt32(exactly: scene.parent(current))\n    if let node, host.views[node] != nil { break }",
+            "mounted through painted box",
+        ),
+        (
+            "hidden-controller",
+            "view.window != nil, !view.isHidden",
+            "view.window != nil",
+            "hidden controller accepts sidebar input",
+        ),
+        (
+            "sidebar-visibility",
+            "func tabBarController(\n    _ tabs: UITabBarController, sidebarVisibilityWillChange",
+            "func ignored(\n    _ tabs: UITabBarController, sidebarVisibilityWillChange",
+            "closed sidebar kept the toolbar",
+        ),
+        (
             "wrapper",
             "return child\n}",
             "return page\n}",

@@ -8,6 +8,17 @@ final class Observe: XCTestCase {
     app.launch()
     let account = app.buttons["Account"]
     let profile = app.staticTexts["Profile"]
+    if UIDevice.current.userInterfaceIdiom == .phone {
+      XCTAssertTrue(app.tabBars.buttons["Library"].waitForExistence(timeout: 5))
+      XCTAssertFalse(account.exists || profile.exists || app.textFields["Name"].exists)
+      app.typeKey("j", modifierFlags: .command)
+      app.buttons["Refresh"].tap()
+      let shortcut = app.descendants(matching: .any)["Bird calls"]
+      XCTAssertTrue(shortcut.waitForExistence(timeout: 5), app.debugDescription)
+      XCTAssertTrue(app.staticTexts["Opened 0"].exists)
+      XCTAssertFalse(account.exists || profile.exists || app.staticTexts["Synced"].exists)
+      return checkDialog(app)
+    }
     let library = app.cells["Library"]
     if !library.exists { app.buttons["ToggleSideBar"].tap() }
     XCTAssertTrue(library.waitForExistence(timeout: 5))
@@ -22,6 +33,7 @@ final class Observe: XCTestCase {
     app.buttons["ToggleSidebar"].tap()
     XCTAssertTrue(app.staticTexts["Idle"].waitForExistence(timeout: 5))
     XCTAssertFalse(name.exists)
+    checkDialog(app)
     app.buttons["ToggleSideBar"].tap()
     XCTAssertTrue(account.waitForExistence(timeout: 5))
     let pinned = account.frame
@@ -61,5 +73,13 @@ final class Observe: XCTestCase {
     }
     XCTAssertTrue(synced.isHittable)
     XCTAssertLessThanOrEqual(synced.frame.maxY, account.frame.minY)
+  }
+
+  @MainActor private func checkDialog(_ app: XCUIApplication) {
+    app.buttons["Details"].tap()
+    let done = app.buttons["Done"]
+    XCTAssertTrue(done.waitForExistence(timeout: 5), app.debugDescription)
+    app.typeKey("k", modifierFlags: .command)
+    XCTAssertTrue(done.waitForNonExistence(timeout: 5))
   }
 }

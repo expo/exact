@@ -47,6 +47,7 @@ component App:
                 text `Opened ${accounts}`
                 text (editing ? "Editing" : "Idle")
                 button "Refresh" press=rename
+                button "Details" command="show-modal" commandfor="details"
                 if e.name == "library":
                   text (bars.tabBarPlacement ?? "none") id="library" testId="placement"
                   if !(bars.isTabBarShowingSections ?? false):
@@ -61,6 +62,8 @@ component App:
       column toolbarPlacement="sidebar":
         header testId="profile":
           text "Profile"
+          dialog id="details" aria-label="Details" width=300 height=180:
+            button "Done" aria-keyshortcuts="Mod+K" command="close" commandfor="details"
           input aria-label="Name" placeholder="Name" focus=begin blur=endEdit height=44
         section id="favorites" aria-label="Favorites" toolbarPlacement="sidebar-collapsed":
           for d in decks key=d.id:
@@ -70,7 +73,8 @@ component App:
           for i in range(40) key=i:
             link `Deck ${i}` href=path("deck", `${i}`)
         footer testId="sync":
-          text (renamed ? "Synced" : "Last sync today")
+          column background-color="-exact-secondary-background":
+            text (renamed ? "Synced" : "Last sync today")
         row role="toolbar" toolbarPlacement="bottom" testId="pinned" padding-bottom=(accounts == 1 ? 40 : 0):
           button "Account" aria-keyshortcuts="Mod+J" press=account
       row role="tablist" toolbarPlacement="sidebar-adaptable":

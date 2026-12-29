@@ -400,6 +400,21 @@ struct SidebarProbe {
     bar.sidebar.isHidden = false
     supplement(true)
     check(sidebarParent(session, 15)?.isHidden == false, "missing pinned toolbar")
+    bar.sidebar.isHidden = true
+    window.layoutIfNeeded()
+    check(sidebarParent(session, 15)?.isHidden == true, "closed sidebar kept the toolbar")
+    bar.sidebar.isHidden = false
+    snap.tabBarRow?.hidden = 1
+    supplement(true)
+    check(sidebarParent(session, 15)?.isHidden == false, "hiding the bar hid the open sidebar")
+    let nav = session.navigation.removeValue(forKey: 10)
+    supplement(true)
+    check(
+      bar.view.isHidden && sidebarParent(session, 15)?.isHidden == true
+        && hiddenSidebarRoots(session) == [15], "hidden controller accepts sidebar input")
+    session.navigation[10] = nav
+    snap.tabBarRow?.hidden = 0
+    supplement(true)
     owner.traitOverrides.horizontalSizeClass = .compact
     window.layoutIfNeeded()
     check(sidebarParent(session, 15)?.isHidden == true, "compact toolbar stays visible")
@@ -419,6 +434,13 @@ struct SidebarProbe {
       "phone mounted a toolbar")
     check(
       skipSidebarMount(session, 15) && hiddenSidebarRoots(session) == [15], "phone exposed Account")
+    snap.parents[16] = 15
+    snap.parents[17] = 16
+    session.views[16] = UIView()
+    let child = UIScrollView()
+    session.views[17] = child
+    session.views[16]?.addSubview(child)
+    check(skipSidebarMount(session, 17) && child.superview == nil, "mounted through painted box")
     bar.traitOverrides.userInterfaceIdiom = .pad
     window.layoutIfNeeded()
     supplement(true)
