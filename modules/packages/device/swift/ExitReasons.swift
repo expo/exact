@@ -1,3 +1,4 @@
+import CryptoKit
 import ExactModules
 import Foundation
 import MetricKit
@@ -7,7 +8,12 @@ extension ExactDeviceModule {
   func exitReasons(context _: CallContext) -> AsyncStream<[ExitReason]> {
     let pair = AsyncStream<[ExitReason]>.makeStream(bufferingPolicy: .bufferingNewest(1))
     let reader = ExitReader(pair.continuation)
-    pair.continuation.onTermination = { _ in MXMetricManager.shared.remove(reader) }
+    let key = UUID()
+    readers[key] = { [continuation = pair.continuation] in continuation.finish() }
+    pair.continuation.onTermination = { [weak self] _ in
+      MXMetricManager.shared.remove(reader)
+      Task { @MainActor in self?.readers[key] = nil }
+    }
     MXMetricManager.shared.add(reader)
     reader.didReceive(MXMetricManager.shared.pastDiagnosticPayloads)
     return pair.stream
@@ -16,27 +22,37 @@ extension ExactDeviceModule {
 
 final class ExitReader: NSObject, MXMetricManagerSubscriber, Sendable {
   let output: AsyncStream<[ExitReason]>.Continuation
-  private let history = OSAllocatedUnfairLock<[ExitReason]?>(initialState: nil)
+  private struct Entry: Equatable {
+    let report: SHA256.Digest
+    let value: ExitReason
+  }
+
+  private let history = OSAllocatedUnfairLock<[Entry]?>(initialState: nil)
 
   init(_ output: AsyncStream<[ExitReason]>.Continuation) {
     self.output = output
   }
 
   func didReceive(_ payloads: [MXDiagnosticPayload]) {
-    let reports = payloads.map(records)
+    // Keep only the identity of the whole report alongside its public fields.
+    // Two reports can contain indistinguishable crashes, even at the same time.
+    let reports = payloads.map { payload in
+      let data =
+        (try? JSONSerialization.data(
+          withJSONObject: payload.dictionaryRepresentation(), options: .sortedKeys))
+        ?? payload.jsonRepresentation()
+      return (SHA256.hash(data: data), records(payload))
+    }
     history.withLock { history in
       var next = history ?? []
-      for incoming in reports {
-        // Several diagnostics can share a report time and even the same signal.
-        // Match each occurrence once when past and live deliveries overlap.
-        for entry in incoming {
-          if let index = next.firstIndex(of: entry) { next.remove(at: index) }
-        }
-        next = Array((next + incoming).sorted { $0.at > $1.at }.prefix(16))
+      var seen = Set(next.map(\.report))
+      for (id, values) in reports where seen.insert(id).inserted {
+        next += values.map { Entry(report: id, value: $0) }
       }
+      next = Array(next.sorted { $0.value.at > $1.value.at }.prefix(16))
       if next != history {
         history = next
-        output.yield(next)
+        output.yield(next.map(\.value))
       }
     }
   }
@@ -44,12 +60,13 @@ final class ExitReader: NSObject, MXMetricManagerSubscriber, Sendable {
 
 private func records(_ payload: MXDiagnosticPayload) -> [ExitReason] {
   // MetricKit dates the reporting interval. A diagnostic has no individual timestamp.
-  let at = Int64((payload.timeStampEnd.timeIntervalSince1970 * 1000).rounded())
+  let at = max(0, Int64((payload.timeStampEnd.timeIntervalSince1970 * 1000).rounded()))
   var result: [ExitReason] = []
   for crash in payload.crashDiagnostics ?? [] {
-    let code =
+    var code =
       crash.signal.map { signalName($0.int32Value) }
       ?? crash.exceptionType.map { "EXC_\($0)" } ?? "MXCrashDiagnostic"
+    while code.utf8.count > 64 { code.removeLast() }
     result.append(
       ExitReason(
         at: at, reason: "native-crash", foreground: nil,
