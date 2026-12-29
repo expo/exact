@@ -10,11 +10,13 @@ import UIKit
 
 /// The text of an edit has no selection of its own. Post it first, for the `input` event.
 @MainActor func postEditSelection(_ input: TextInputView) {
-  guard let host = input.textInputHost, let range = input.textInputSelection,
-    let target = host.snapshot?.nativeTarget(UInt32(clamping: input.tag))
+  let node = UInt32(clamping: input.tag)
+  guard let host = input.textInputHost, let scene = host.snapshot,
+    let hints: ExactSceneFieldHints = scene.row(node, .fieldhints), hints.editor_events & 1 != 0,
+    let range = input.textInputSelection, let target = scene.nativeTarget(node)
   else { return }
   let value = "\(range.location) \(NSMaxRange(range))"
-  _ = host.postNativeInput(target, .selectionchange, value: value, reportError: false)
+  host.nativeInput(target, .selectionchange, value: value, reportError: false)
 }
 
 extension SessionView {

@@ -1,5 +1,5 @@
 //! Host selection for session verbs (LLP 1172.025 A2a) and other verbs with optional hosts.
-mod support;
+use crate::support;
 
 use exact_cli::parse::{parse, Grammar};
 use exact_cli::spec::{Cancellation, OpSpec, Progress, TargetSpec};
@@ -93,7 +93,8 @@ fn session_rows_take_the_hosts_they_list() {
         let hosts: &[&str] = match op.verb {
             "record" => &["ios"],
             "select" | "deselect" | "undo" => &["web"],
-            "press" => &["web", "ios", "android"],
+            "press" => &["web", "ios", "android", "macos"],
+            "type" | "show" | "requests" | "inspect" | "close" => &["web", "ios", "macos"],
             _ => &["web", "ios"],
         };
         assert_eq!(op.hosts, hosts, "{}", op.verb);

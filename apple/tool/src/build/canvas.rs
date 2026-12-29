@@ -33,6 +33,7 @@ pub(super) struct Configuration {
     pub(super) app_secrets: bool,
     pub(super) button_subtitles: bool,
     pub(super) button_hints: bool,
+    pub(super) pointer_titles: bool,
     pub(super) access_options: bool,
     pub(super) list_rotors: bool,
     pub(super) route_motion: bool,
@@ -42,11 +43,13 @@ pub(super) struct Configuration {
     pub(super) access_disabled: bool,
     pub(super) press_detail: bool,
     pub(super) layout_pan: bool,
+    pub(super) pinch: bool,
     pub(super) apple_backdrop: bool,
     pub(super) modal_panels: bool,
     pub(super) popover_side: bool,
     pub(super) popover_anchor: bool,
     pub(super) popover_rect: bool,
+    pub(super) box_transforms: bool,
     pub(super) background_layers: bool,
     pub(super) text_language: bool,
     pub(super) box_edges: bool,
@@ -56,6 +59,7 @@ pub(super) struct Configuration {
     pub(super) image_fade: bool,
     pub(super) inset_clip: bool,
     pub(super) text_size_limit: bool,
+    pub(super) text_line_ink: bool,
     pub(super) keyboard_context: bool,
     pub(super) field_events: bool,
     pub(super) secure_field: bool,
@@ -135,12 +139,14 @@ impl Configuration {
         Self {
             images: crate::selection::native(plan, "Image"),
             press_detail,
+            pinch: resident || exact_core_plan::pinches(plan),
             layout_pan: resident || exact_core_plan::presentation::conditional_pan(plan),
             apple_backdrop: scene_headers::holds_backdrops(plan, resident),
             modal_panels: resident || crate::selection::modal_panels(plan),
             popover_side: resident || crate::selection::popover_side(plan),
             popover_anchor: resident || crate::selection::popover_anchor(plan),
             popover_rect: resident || crate::selection::popover_rect(plan),
+            box_transforms: resident || exact_core_link::plan_uses_box_lists(plan),
             background_layers: resident || crate::selection::background_layers(plan),
             text_language: resident || exact_core_plan::text_language(plan),
             box_edges: resident || crate::selection::box_edges(plan),
@@ -150,6 +156,7 @@ impl Configuration {
             image_fade: resident || exact_core_plan::image_fade(plan),
             inset_clip: resident || exact_core_plan::inset::inset_clip(plan),
             text_size_limit: resident || exact_core_plan::text_size_limit(plan),
+            text_line_ink: resident || exact_core_plan::decoration_ink(plan),
             keyboard_context: resident || crate::selection::keyboard_context(plan),
             field_events,
             secure_field: crate::selection::secure_field_text(plan),
@@ -181,6 +188,7 @@ impl Configuration {
             live_queries: false,
             button_subtitles: resident || exact_core_plan::button_subtitles(plan),
             button_hints: crate::selection::control_hints(plan),
+            pointer_titles: crate::selection::pointer_titles(plan),
             access_options: exact_core_plan::access_options(plan),
             list_rotors: exact_core_plan::list_rotors(plan),
             route_motion: exact_core_plan::page_motion::has_page_motion(plan),
@@ -220,6 +228,7 @@ impl Configuration {
         if matches!(host, Host::Resident(_)) {
             self.markdown = true;
             self.button_hints = true;
+            self.pointer_titles = true;
             self.access_options = true;
             self.list_rotors = true;
             self.route_motion = true;

@@ -369,6 +369,20 @@ impl AxisSizing {
     /// of known size, one of them flexible (CSS Grid 2 §6.6), and none of the flexible ones,
     /// which alone it adds to, asks for its content.
     pub fn shares_flexible(&self, span: &Range<usize>) -> bool {
+        self.adds_to_flexible(span, |min| {
+            !matches!(min, Breadth::MinContent | Breadth::MaxContent)
+        })
+    }
+
+    /// Whether an item in several tracks adds nothing to them, since the flexible ones, which alone
+    /// it adds to (CSS Grid 2 §12.5), all start at a length.
+    pub fn adds_to_none(&self, span: &Range<usize>) -> bool {
+        self.adds_to_flexible(span, |min| matches!(min, Breadth::Fixed(_)))
+    }
+
+    /// Whether `span` has several tracks of an axis of known size, some of them flexible, and
+    /// these all start so.
+    fn adds_to_flexible(&self, span: &Range<usize>, start: impl Fn(Breadth) -> bool) -> bool {
         let tracks = self.tracks[span.clone()].iter();
         let mut flexible = tracks
             .filter(|t| matches!(t.max, Breadth::Flex(_)))
@@ -376,7 +390,7 @@ impl AxisSizing {
         self.fit.basis.is_some()
             && span.len() > 1
             && flexible.peek().is_some()
-            && flexible.all(|t| !matches!(t.min, Breadth::MinContent | Breadth::MaxContent))
+            && flexible.all(|t| start(t.min))
     }
 
     pub fn prepared_for(&self, basis: Option<LayoutUnit>) -> bool {
@@ -702,6 +716,62 @@ impl AxisSizing {
                 }
                 self.phase = Phase::BaselineContributions;
             }
+            _ => {
+                return self.step_sizes(
+                    #[cfg(debug_assertions)]
+                    budget,
+                )
+            }
+        }
+        Progress::Continue
+    }
+
+    /// Raises `tracks`, automatic ones and lengths that have their items over one track, for
+    /// `items` over several (CSS Grid 2 §12.5), and empties the list. Each has a least and a content
+    /// size, with margins.
+    pub fn raise_for_spans(
+        tracks: &mut [Track],
+        gap: LayoutUnit,
+        items: &mut Vec<(Range<usize>, [LayoutUnit; 2])>,
+        #[cfg(debug_assertions)] budget: &mut Budget,
+    ) {
+        if items.is_empty() {
+            return;
+        }
+        let mut sizing = Self {
+            count: tracks.len(),
+            tracks: tracks.to_vec(),
+            // These tell flexible tracks and capped minimums, of which there are none.
+            counts: vec![TrackPrefix::default(); tracks.len() + 1],
+            track_flags: FLAG_MIN_AUTO | FLAG_MAX_AUTO_FIT_MAX,
+            phase: Phase::BeginGroup,
+            ..Default::default()
+        };
+        sizing.fit.gap = gap;
+        for (span, [minimum, content]) in items.drain(..) {
+            let contribution = Contribution {
+                minimum,
+                min_content: content,
+                max_content: content,
+                ..Default::default()
+            };
+            sizing.contribution(span, contribution);
+        }
+        while !matches!(sizing.phase, Phase::Fit) {
+            sizing.step_sizes(
+                #[cfg(debug_assertions)]
+                budget,
+            );
+        }
+        tracks.copy_from_slice(&sizing.tracks);
+    }
+
+    /// The steps after the items are collected. Inlined for `step`, which the general solver calls
+    /// for each of them.
+    #[inline(always)]
+    fn step_sizes(&mut self, #[cfg(debug_assertions)] budget: &mut Budget) -> Progress {
+        match self.phase {
+            Phase::Initialize | Phase::Collect => unreachable!(),
             Phase::BaselineContributions => {
                 if let Some((span, mut item)) = self.baselines.pop() {
                     // CSS Grid 2 §12.5 applies the baseline adjustment before

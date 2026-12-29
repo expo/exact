@@ -696,3 +696,269 @@ fn with_style_reaches_a_component_used_under_it() {
         assert_eq!(framed, inline, "{src}");
     }
 }
+
+#[test]
+fn aria_bools_and_literal_choices_share_a_body() {
+    // Each element and whether its component's calls can share a body.
+    for (element, shared) in [
+        (r#"button "x" aria-pressed=(on ? "true" : "mixed")"#, true),
+        (r#"button "x" aria-current=(on ? "page" : "")"#, true),
+        (r#"button "x" aria-sort=(on ? "ascending" : "none")"#, true),
+        (
+            r#"button "x" aria-pressed=(on ? "mixed" : spoken(on))"#,
+            true,
+        ),
+        (r#"button "x" aria-hidden=(count > 1)"#, true),
+        (r#"button "x" aria-expanded=opened"#, true),
+        (
+            r#"button "x" aria-expanded=(match open { case some(v) => v, case none => false })"#,
+            true,
+        ),
+        (
+            r#"button "x" aria-pressed=(match kind { case On => "true", case Off => "false" })"#,
+            true,
+        ),
+        (r#"button "x" aria-live=(on ? "polite" : "off")"#, true),
+        (r#"button "x" aria-live=word"#, false),
+        (r#"button "x" tabindex=(on ? 0 : -1)"#, true),
+        (
+            r##"view background-color=(match kind { case On => "#112233", case Off => "#445566" })"##,
+            true,
+        ),
+        (
+            r#"button "x" backgroundMaterial=(on ? "glass" : "none")"#,
+            true,
+        ),
+        (
+            r#"image "/a.png" alt="" decoding=(on ? "SYNC" : "async")"#,
+            true,
+        ),
+        (
+            r#"image "/a.png" alt="" loading=(on ? "lazy" : "eager")"#,
+            true,
+        ),
+        (r#"button "x" outline-style=(on ? "none" : "unset")"#, false),
+    ] {
+        let src = format!(
+            r#"enum Kind = On | Off
+fn spoken(on: bool) -> string:
+  on ? "true" : "false"
+component App:
+  view:
+    column:
+      Item(on=true, open=some(true), word="polite", count=1, kind=Kind.On)
+      Item(on=false, open=none, word="off", count=2, kind=Kind.Off)
+component Item(on: bool, open: bool?, word: string, count: number, kind: Kind):
+  state opened = false
+  view:
+    column:
+      {element}
+"#
+        );
+        let (framed, inline) = lower_frames_and_inline(&src, None);
+        let (framed, inline) = (framed.expect(element), inline.expect(element));
+        assert_eq!(!framed.component_defs.is_empty(), shared, "{element}");
+        let tree = |plan: Plan| snap_tree(&boot(plan.redecode().unwrap()).unwrap());
+        assert_eq!(tree(framed), tree(inline), "{element}");
+    }
+}
+
+/// An authored test runs without a presenter and does not read the outline.
+#[test]
+fn a_computed_outline_style_starts_in_an_authored_test() {
+    use exact_core_plan::{native_tables::NativeTables, StyleColumn};
+    let src = r#"component App:
+  view:
+    column:
+      Item(on=true)
+      Item(on=false)
+component Item(on: bool):
+  view:
+    column:
+      button "x" outline-style=(on ? "none" : "unset")
+"#;
+    let (framed, inline) = lower_frames_and_inline(src, None);
+    for plan in [framed.unwrap(), inline.unwrap()] {
+        let plan = plan.redecode().unwrap();
+        let links = exact_core_link::development(&plan, StyleColumn::Ios, false);
+        let mut links = exact_core_link::lenient(links);
+        links.native = Some(&NativeTables::UNPAINTED);
+        exact_core_plan::boot_selected(plan, 1, Default::default(), "/", 0., links).unwrap();
+    }
+}
+
+#[test]
+fn a_word_from_the_caller_keeps_the_inline_refusal() {
+    for element in [
+        "image \"/a.png\" alt=\"\" loading=word",
+        "button \"x\" aria-pressed=word",
+        "button \"x\" aria-live=word",
+        "button \"x\" backgroundMaterial=word",
+    ] {
+        let src = format!(
+            r#"component App:
+  view:
+    column:
+      Item(on=true, word="bogus")
+      Item(on=false, word="bogus")
+component Item(on: bool, word: string):
+  view:
+    {element}
+"#
+        );
+        let (framed, inline) = lower_frames_and_inline(&src, None);
+        let refusal = inline.expect_err(element);
+        assert_eq!(refusal.id, "lower-attr-value", "{element}");
+        assert_eq!(framed.expect_err(element), refusal, "{element}");
+    }
+}
+
+#[test]
+fn a_view_binding_does_not_read_as_the_bool_prop_it_hides() {
+    let src = r#"component App:
+  view:
+    column:
+      Row(flag=true, label=some("true"))
+      Row(flag=false, label=some("mixed"))
+component Row(flag: bool, label: string?):
+  view:
+    column:
+      match label:
+        case some(flag):
+          button "x" aria-pressed=flag
+        case none:
+          text "none"
+"#;
+    let (framed, inline) = lower_frames_and_inline(src, None);
+    let (framed, inline) = (framed.unwrap(), inline.unwrap());
+    assert!(framed.component_defs.is_empty());
+    let tree = |plan: Plan| snap_tree(&boot(plan.redecode().unwrap()).unwrap());
+    assert_eq!(tree(framed), tree(inline));
+}
+
+/// A shared page refuses a bad size as it starts, and an expanded page can ignore it. A body
+/// is shared when each value of the `bool`s and enums that its number reads is a good one.
+#[test]
+fn a_number_chosen_by_a_bounded_input_shares_a_body_when_every_choice_is_valid() {
+    let sizes = [r#"size="ok""#, r#"size="odd""#];
+    let all = |value: &str| {
+        let flags: Vec<_> = "abcdef".chars().map(|c| format!("{c}={value}")).collect();
+        flags.join(", ")
+    };
+    let (on, off) = (all("true"), all("false"));
+    let flags = "a: bool, b: bool, c: bool, d: bool, e: bool, f: bool";
+    let sum: Vec<_> = "abcdef".chars().map(|c| format!("({c} ? 1 : 2)")).collect();
+    let sum = sum.join(" + ");
+    let text = |value: &str| format!("  view:\n    text \"a\" font-size={value}\n");
+    let derive = |value: &str| format!("  derive px = {value}\n{}", text("px"));
+    // The inputs, what two calls pass, the body, and how many calls share it.
+    for (inputs, calls, body, shared) in [
+        ("size: Size", sizes, text("good(size)"), 2),
+        ("size: Size", sizes, derive("good(size)"), 2),
+        ("size: Size", sizes, text("bad(size)"), 0),
+        ("size: Size", sizes, derive("bad(size)"), 0),
+        // No call passes the word whose number is refused.
+        ("size: Size", [sizes[0]; 2], text("bad(size)"), 0),
+        (
+            "size: Size",
+            sizes,
+            "  view:\n    text \"a\" z-index=(good(size) / 32)\n".into(),
+            0,
+        ),
+        ("large: bool", ["large=true", "large=false"], derive("large ? 24 : 16"), 2),
+        ("n: number", ["n=1", "n=5"], derive("n > 3 ? 24 : 16"), 2),
+        // A constant that the row refuses.
+        ("n: number", ["n=1", "n=5"], derive("4 - 8"), 0),
+        // A style's argument is a typed local.
+        (
+            "size: Size",
+            sizes,
+            "  view:\n    text \"a\" style=[Sized(size)]\n".into(),
+            2,
+        ),
+        // The state multiplies the choices of the prop.
+        (
+            "size: Size",
+            sizes,
+            "  state on = false\n  action go:\n    on = !on\n  view:\n    button \"a\" press=go font-size=(good(size) + (on ? 1 : 0))\n".into(),
+            2,
+        ),
+        // The item `px` hides the derive.
+        (
+            "size: Size",
+            sizes,
+            "  derive px = good(size)\n  view:\n    column:\n      for px in [16, -4] key=px:\n        text \"a\" font-size=px\n".into(),
+            0,
+        ),
+        // Sixty-four combinations are checked, and more are not.
+        (flags, [&on, &off], text(&format!("({sum})")), 2),
+        (
+            &format!("{flags}, size: Size"),
+            [&format!("{on}, {}", sizes[0]), &format!("{off}, {}", sizes[1])],
+            text(&format!("({sum} + good(size))")),
+            0,
+        ),
+    ] {
+        let src = format!(
+            r#"enum Size = "ok" | "odd"
+fn good(size: Size) -> number = size == "ok" ? 16 : 24
+fn bad(size: Size) -> number = size == "ok" ? 16 : -4
+style Sized(size: Size):
+  font-size=good(size)
+component App:
+  view:
+    column:
+      Glyph({})
+      Glyph({})
+component Glyph({inputs}):
+{body}"#,
+            calls[0], calls[1]
+        );
+        let (framed, inline) = lower_frames_and_inline(&src, None);
+        let (framed, inline) = (framed.expect(&src), inline.expect(&src));
+        assert_eq!(framed.component_uses.len(), shared, "{src}");
+        let [framed, inline] = [framed, inline].map(|plan| {
+            let page = boot(plan.redecode().unwrap());
+            page.map(|page| snap_tree(&page)).ok()
+        });
+        assert_eq!(framed, inline, "{src}");
+    }
+}
+
+/// `Icon` reads its size from a record, so it has no shared body of its own. `Card` holds a copy.
+#[test]
+fn a_shared_body_copies_an_svg_that_omits_its_defaulted_tint() {
+    let omitted = r##"type Box = { w: number }
+component App:
+  view:
+    column:
+      Card(box=Box(w=24))
+      Card(box=Box(w=16))
+component Card(box: Box):
+  view:
+    row:
+      Icon(box=box)
+      text "card"
+component Icon(box: Box, tint: string = "currentColor"):
+  view:
+    svg viewBox="0 0 24 24" width=box.w height=24 color=tint aria-hidden=true:
+      path d="M0 0 L24 24" stroke="currentColor" fill="none"
+"##;
+    let (framed, inline) = lower_frames_and_inline(omitted, None);
+    let (framed, inline) = (framed.unwrap(), inline.unwrap());
+    assert_eq!(framed.component_uses.len(), 2);
+    assert_eq!(
+        snap_tree(&boot(framed.redecode().unwrap()).unwrap()),
+        snap_tree(&boot(inline.redecode().unwrap()).unwrap()),
+    );
+    let supplied = omitted.replace("Icon(box=box)", r#"Icon(box=box, tint="currentColor")"#);
+    let (supplied, _) = lower_frames_and_inline(&supplied, None);
+    assert_eq!(framed.encode(), supplied.unwrap().encode());
+
+    // A default that is not one color is refused where the expanded page refuses it.
+    for bad in ["#111 #222", "-#111"] {
+        let src = omitted.replace(r#"= "currentColor""#, &format!("= \"{bad}\""));
+        let (framed, inline) = lower_frames_and_inline(&src, None);
+        assert_eq!(framed.expect_err(bad), inline.expect_err(bad));
+    }
+}

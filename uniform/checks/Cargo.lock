@@ -225,6 +225,7 @@ dependencies = [
  "exact-layout-block",
  "exact-layout-flex",
  "exact-layout-grid",
+ "exact-library-build",
  "exact-module-schema",
  "exact-motion",
  "exact-num",
@@ -834,6 +835,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "exact-library-build"
+version = "0.1.0"
+dependencies = [
+ "exact-grants",
+ "serde_json",
+ "toml",
+]
+
+[[package]]
 name = "exact-list-index"
 version = "0.1.0"
 
@@ -1091,7 +1101,6 @@ dependencies = [
  "objc2-core-foundation",
  "objc2-core-graphics",
  "objc2-core-text",
- "objc2-foundation",
  "objc2-quartz-core",
 ]
 

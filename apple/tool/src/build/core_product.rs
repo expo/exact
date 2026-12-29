@@ -267,8 +267,9 @@ impl Selected {
         self.config.timer_delays = crate::selection::timer_delays(plan, self.config.any_expression);
         self.config.destructive_button = exact_core_link::plan_uses_destructive_button(plan);
         self.config.button_hints = selection::control_hints(plan);
+        self.config.uikit.pointer_titles = selection::pointer_titles(plan);
         self.config.access_options = exact_core_plan::access_options(plan);
-        self.config.uikit.list_rotors = exact_core_plan::list_rotors(plan);
+        self.config.list_rotors = exact_core_plan::list_rotors(plan);
         self.config.accessibility_actions = exact_core_plan::accessibility_actions(plan);
         self.config.uikit.access_focus = selection::accessibility_focus(plan);
         self.config.focus_pairs = plan.reads_focus_pairs();
@@ -283,17 +284,18 @@ impl Selected {
         self.config.uikit.route_motion = exact_core_plan::page_motion::has_page_motion(plan);
         let per_app = standalone && !matches!(self.own, Some(Own::Seed | Own::DynamicCore));
         self.config.uikit.date_metrics = per_app && exact_apple_stamp::kinds::date_button(plan);
-        self.config.uikit.button_metrics =
-            self.config.uikit.date_metrics || per_app && super::button_metrics::sized(plan);
+        self.config.uikit.checkbox = exact_core_plan::needs_checkbox(plan);
+        self.config.uikit.button_metrics = per_app
+            && (self.config.uikit.date_metrics
+                || self.config.uikit.checkbox
+                || exact_core_plan::needs_popup(plan)
+                || super::button_metrics::sized(plan));
         self.config.uikit.remote_tab_icons =
             per_app && exact_core_link::native_tabs(plan, true).remote_icons;
         self.config.playback =
             crate::admit::playback(plan, manifest, per_app).map_err(|(_, message)| message)?;
         self.config.clipboard_writer = super::clipboard::select(plan, manifest, standalone)?;
-        use exact_module_schema::local::{clipboard, sanitizes_clipboard};
-        self.config.clipboard_html = [clipboard::WRITE_HTML, clipboard::WRITE_PNG]
-            .into_iter()
-            .any(|call| sanitizes_clipboard(plan, call));
+        self.config.clipboard_html = native_views::local::needs_clipboard_sanitizer(plan);
         let tasks = manifest["background_tasks"].as_array();
         self.background_tasks =
             self.activity_presses || tasks.is_some_and(|entries| !entries.is_empty());
@@ -305,6 +307,14 @@ impl Selected {
             reject_if!(!standalone => message.into());
             self.config.wakelock = true;
         }
+        if let Some((_, message)) = exact_apple_stamp::classify::unlinked_scene_capture(plan) {
+            reject_if!(!per_app => message.into());
+            self.config.uikit.scene_capture = true;
+        }
+        if let Some((_, message)) = exact_apple_stamp::classify::unlinked_brightness(plan) {
+            reject_if!(!per_app => message.into());
+            self.config.uikit.brightness = true;
+        }
         if let Some((_, message)) = exact_apple_stamp::classify::unlinked_sounds(plan) {
             reject_if!(!per_app => message.into());
             self.config.sounds = true;
@@ -312,6 +322,7 @@ impl Selected {
         if let Some((_, message)) = exact_apple_stamp::classify::unlinked_reader(plan) {
             reject_if!(!per_app => message.into());
             self.config.reader = true;
+            self.config.reader_edges = exact_core_link::reader::covered(plan);
             self.config.reader_selection = exact_core_link::reader::selection(plan);
             self.config.reader_links = !reader::listeners(plan, EventKind::Navigate).is_empty();
             self.config.reader_place = !reader::listeners(plan, EventKind::Scroll).is_empty()
@@ -338,7 +349,7 @@ impl Selected {
         self.config.uikit.hatches = hatches;
         reject_if!(hatches && !per_app =>
             "UIKit element hatches require a per-app standalone UIKit archive".into());
-        let screen = self.config.wakelock || self.config.uikit.orientationlock;
+        let screen = self.config.screen_requests();
         if (!standalone || self.config.queries.is_none())
             && !self.config.uikit.remote_tab_icons
             && !self.config.playback.needs_own_app()
@@ -356,6 +367,7 @@ impl Selected {
                     || self.config.list_pins
                     || self.config.uikit.list_strip))
             && !screen
+            && !self.config.uikit.scene_capture
             && !self.background_tasks
             && !self.config.sounds
             && !self.config.reader
@@ -365,6 +377,7 @@ impl Selected {
             && !(per_app && exact_core_plan::text_language(plan))
             && !(per_app && exact_core_plan::inset::inset_clip(plan))
             && !(per_app && exact_core_plan::text_size_limit(plan))
+            && !(per_app && exact_core_plan::decoration_ink(plan))
         {
             return Ok(());
         }
@@ -416,6 +429,8 @@ impl Selected {
         self.config.load_sizes =
             self.links_every_reader(resident) || exact_core_plan::load_sizes(plan);
         self.config.box_edges = resident || self.is_dynamic_core() || selection::box_edges(plan);
+        self.config.box_transforms = !has_canvas
+            && (resident || self.is_dynamic_core() || exact_core_link::plan_uses_box_lists(plan));
         self.config.image_fade =
             resident || self.is_dynamic_core() || exact_core_plan::image_fade(plan);
         self.config.background_layers =
@@ -491,9 +506,14 @@ impl Selected {
         development_app: Option<&Path>,
     ) -> (bool, Option<SessionArchive>) {
         let dedicated = self.is_some() || dedicated_base;
-        let archive = plan
-            .filter(|_| !dedicated)
-            .and_then(|plan| SessionArchive::for_plan(plan, ibex_carrier, development_app));
+        let archive = plan.filter(|_| !dedicated).and_then(|plan| {
+            SessionArchive::for_plan_with_code(
+                plan,
+                ibex_carrier,
+                self.config.app_code,
+                development_app,
+            )
+        });
         (dedicated, archive)
     }
 
@@ -687,6 +707,7 @@ impl Selected {
         self.config.snap_changes = exact_core_plan::snap_changes(plan);
         self.config.swipe_toggles = exact_core_plan::presentation::has_swipe_toggles(plan);
         self.config.uikit.grouped_rows = exact_core_plan::presentation::has_grouped_rows(plan);
+        self.config.uikit.grouped_labels = crate::selection::grouped_labels(plan);
         self.config.uikit.tile_reorder = exact_core_plan::lists::uses_tile_reorder(plan);
         self.config.uikit.section_reorder = exact_core_plan::lists::uses_section_reorder(plan);
         self.config.uikit.section_rows = exact_core_plan::lists::windows_sections(plan);

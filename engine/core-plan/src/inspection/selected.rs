@@ -130,8 +130,8 @@ pub(super) fn needs_node_check<const SELECT: u32>(
         Some(Fill | Stroke | Cx | Cy | R | StopColor | StopOpacity) => rule.is_some() && !computed,
         Some(
             ControlSize | ClipRule | ScrollBehavior | FieldSizing | Resize | BackgroundImage
-            | TransformOrigin | SymbolRendering | SymbolPalette | SymbolEffect | SymbolValue
-            | Rotate | RotateAxis | LayoutTransition,
+            | TransformOrigin | SymbolRendering | SymbolPalette | SymbolEffect | SymbolScale
+            | SymbolValue | Rotate | RotateAxis | LayoutTransition,
         ) => true,
         #[cfg(not(exact_core_product))]
         Some(BorderStyleTop | BorderStyleRight | BorderStyleBottom | BorderStyleLeft) => true,
@@ -178,6 +178,10 @@ pub(super) fn style_refusal<const SELECT: u32, const VECTOR_CLIPS: bool>(
         } else {
             // The host moves the box, and checks the lists.
             host == crate::AdmissionHost::Gtk
+                || matches!(
+                    host,
+                    crate::AdmissionHost::UIKit | crate::AdmissionHost::AppKit
+                ) && n.node_type != NodeType::Svg as u8
         };
         if !drawn {
             return Some("value.style.transform");

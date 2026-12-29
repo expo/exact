@@ -71,7 +71,7 @@ impl<const SELECT: u32> Sites<SELECT> {
                     crate::native::Navigation::extract(node, &host.row, site.1, &self.plan, None)?;
                 nav.apply(node, update);
             }
-            if SELECT & exact_core_plan::PROPERTY_WORDS != 0 && self.dialogs {
+            if self.has_dialogs() {
                 next.dialogs
                     .apply(node, self.dialog_entry(core, &host, site.1)?);
             }
@@ -179,7 +179,7 @@ impl<const SELECT: u32> Sites<SELECT> {
                 let site = self.row_site(core, &host)?;
                 #[cfg(exact_native)]
                 let dialog = self
-                    .dialogs
+                    .has_dialogs()
                     .then(|| self.dialog_entry(core, &host, site.1))
                     .transpose()?;
                 let built = self.row_with_site(core, host, site, &mut fresh)?;

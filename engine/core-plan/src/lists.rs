@@ -1087,13 +1087,13 @@ fn repairs() -> impl Iterator<Item = (&'static str, &'static str)> {
         #[cfg(not(exact_core_product))]
         ("command.flashScrollIndicators", "Only iOS and macOS flash scroll indicators. Omit `flashScrollIndicators` on this host"),
         #[cfg(not(exact_core_product))]
-        ("command.scrollBy.page", "The web, iOS, macOS, Android and Linux run `scrollBy(x, y)`. Here, use `scrollIntoView(id)` with the element to show"),
+        ("command.scrollBy.page", "The web, iOS, macOS, Android, Linux and Windows run `scrollBy(x, y)`. Here, use `scrollIntoView(id)` with the element to show"),
         #[cfg(not(exact_core_product))]
-        ("command.scrollBy", "The web, iOS, macOS, Android and Linux run `scrollBy`. Here, use `scrollIntoView(id)` with the element to show"),
+        ("command.scrollBy", "The web, iOS, macOS, Android, Linux and Windows run `scrollBy`. Here, use `scrollIntoView(id)` with the element to show"),
         #[cfg(not(exact_core_product))]
         ("command.showPicker", "The web, iOS, macOS, Android and Linux run `showPicker` for files. Here, show an input that this host supports. A press on it opens its picker"),
         #[cfg(not(exact_core_product))]
-        ("stdlib.scrollMetrics", "The web, iOS, macOS, Android and Linux answer `scrollMetrics`. Here, use `reachend` on a virtualized list to act near its end"),
+        ("stdlib.scrollMetrics", "The web, iOS, macOS, Android, Linux and Windows answer `scrollMetrics`. Here, use `reachend` on a virtualized list to act near its end"),
         #[cfg(not(exact_core_product))]
         ("resources.viewport-orientation", "The web, Android, iOS and macOS answer `orientationType` and `orientationAngle` so far. Remove both from the type that this entry reads. `width > height` tells landscape from portrait"),
         #[cfg(not(exact_core_product))]
@@ -1115,9 +1115,9 @@ fn repairs() -> impl Iterator<Item = (&'static str, &'static str)> {
         #[cfg(not(exact_core_product))]
         ("prop.keyboardAccessory", "Only iOS presents `-exact-keyboard-accessory`. Omit it and put a Done button beside the editor."),
         #[cfg(not(exact_core_product))]
-        ("prop.screencapture", "Only Android keeps a window out of screenshots and recordings so far. Put the element with `screencapture` under `if page.platform == \"android\":`, and on this host show the private value only after a press."),
+        ("prop.screencapture", "Only Android keeps a window out of screenshots and recordings. On iOS, read `exactPage().screenCaptured` to hide content during recording or mirroring. A screenshot gives no warning. Put the element with `screencapture` under `if page.platform == \"android\":`, and on this host show the private value only after a press."),
         #[cfg(not(exact_core_product))]
-        ("prop.screenbrightness", "Only Android sets the brightness of its window so far. Put the element with `screenbrightness` under `if page.platform == \"android\":`, and on this host show the code large, dark on white."),
+        ("prop.screenbrightness", "Only Android and standalone iOS apps set brightness. Put `screenbrightness` under `if page.platform == \"android\":` or `if page.platform == \"ios\":`. On this host show the code large, dark on white."),
         #[cfg(not(exact_core_product))]
         ("prop.textAxis", "Only Android, iOS and macOS wrap the text of an `input` so far. Omit `-exact-text-axis` and `field-sizing` from this entry. To show the whole value, put a `text` with the same value, `width=\"100%\"` and `overflow-wrap=\"break-word\"` below the input."),
         #[cfg(not(exact_core_product))]

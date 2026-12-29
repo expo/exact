@@ -110,6 +110,7 @@ impl MetalDevice {
                 return Ok((
                     TextureData {
                         layer_backed: false,
+                        written: false,
                         raw,
                         desc,
                         levels: 1,
@@ -122,6 +123,7 @@ impl MetalDevice {
             let clear = ffi::atlas_clear(&self.raw, &self.zeros, desc.size, desc.format, init)?;
             let t = TextureData {
                 layer_backed: false,
+                written: false,
                 raw,
                 desc,
                 levels: 1,

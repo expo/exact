@@ -554,16 +554,22 @@ fn set(
     if matches!(id, K::Animation | K::ExitAnimation) {
         return paint_values::parse_keyframe_anim(plan, id, value);
     }
-    #[cfg(not(exact_core_product))]
+    #[cfg(any(not(exact_core_product), exact_box_transforms))]
     if id == K::Transform {
         use exact_kernel_style::svg::TransformList;
         // An `svg` part has its own grammar, and the vector catalogue reads it.
-        let list = value
-            .as_str()
-            .filter(|text| TransformList::parse(text).is_some());
-        return Some(list.map_or(Declaration::Clear, |text| {
-            Declaration::TransformList(text.into())
-        }));
+        let text = value.as_str().unwrap_or("none");
+        return Some(
+            TransformList::parse(text).map_or(Declaration::Clear, |list| {
+                Declaration::TransformList(
+                    exact_core_plan::paint::BoxList {
+                        text: text.to_owned().into(),
+                        matrix: list.matrix().map(f32::to_bits),
+                    }
+                    .into(),
+                )
+            }),
+        );
     }
     if let Some(field) = super::paint::field(id.name()) {
         if matches!(value, Value::Option(None)) || unsets(binding.id, value) {

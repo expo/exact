@@ -4,7 +4,7 @@
   "severity": "error",
   "message": "value of type 'String' has no member 'missingMethod'",
   "range": {
-    "file": "modules/reader/ios/Reader.swift",
+    "file": "modules/reader/apple/Reader.swift",
     "start": 216,
     "end": 216,
     "line": 7,
@@ -17,7 +17,7 @@
   "host_fact": null,
   "fixes": [
     {
-      "title": "Correct the code at modules/reader/ios/Reader.swift:7 and try again",
+      "title": "Correct the code at modules/reader/apple/Reader.swift:7 and try again",
       "applicability": "none",
       "action": {
         "kind": "command",

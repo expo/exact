@@ -32,16 +32,12 @@ pub type Asked = (Request, Option<PathBuf>);
 
 pub fn request(mut args: impl Iterator<Item = OsString>) -> Result<Asked, String> {
     let (first, package) = (args.next(), args.next().map(PathBuf::from));
-    let request = match first.as_ref().map(|a| a.to_string_lossy()).as_deref() {
+    let request = match first.as_deref() {
         None => Request::Open,
-        Some("--protocol") => Request::Protocol,
-        Some("--verify") => Request::Verify,
-        Some("--dev") => Request::Dev,
-        Some(other) => {
-            return Err(format!(
-                "unknown argument {other:?}. Use --protocol, --verify or --dev."
-            ))
-        }
+        Some(arg) if arg == "--protocol" => Request::Protocol,
+        Some(arg) if arg == "--verify" => Request::Verify,
+        Some(arg) if arg == "--dev" => Request::Dev,
+        Some(_) => return Err("unknown argument. Use --protocol, --verify or --dev.".into()),
     };
     let extra = package.is_some() && !matches!(request, Request::Verify | Request::Dev);
     if extra || args.next().is_some() {

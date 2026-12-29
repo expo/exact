@@ -594,6 +594,13 @@ fn window_toolbar(file: &File, host: Option<&str>) -> Result<(), contract_lower:
     Ok(())
 }
 
+fn sidebar_sections_only(nodes: &[contract_syntax::Node]) -> bool {
+    nodes.iter().all(|node| match node {
+        contract_syntax::Node::Element { tag, .. } => tag == "section",
+        _ => node.child_lists().all(sidebar_sections_only),
+    })
+}
+
 /// A host without a native sidebar refuses the literal placement. A value that follows
 /// `page.platform` can name it for another host.
 pub(super) fn sidebar_tabs(
@@ -605,7 +612,13 @@ pub(super) fn sidebar_tabs(
     use contract_syntax::Node;
     let mut editable = std::collections::BTreeSet::new();
     for node in (file.components.iter()).flat_map(|c| Node::walk(&c.view)) {
-        let Node::Element { tag, attrs, .. } = node else {
+        let Node::Element {
+            tag,
+            attrs,
+            children,
+            ..
+        } = node
+        else {
             continue;
         };
         let Some(placement) = word(attrs, "toolbarPlacement") else {
@@ -655,8 +668,13 @@ pub(super) fn sidebar_tabs(
         ) {
             continue;
         } else if placement != "sidebar-adaptable" {
-            if !matches!(host, None | Some("ios")) {
-                "requires iOS 18 or later. Remove the placement and show ordinary links on this host."
+            if !matches!(host, None | Some("ios" | "macos")) {
+                "requires iOS 18 or later or macOS. Remove the placement and show ordinary links on this host."
+            } else if host == Some("macos")
+                && placement == "sidebar"
+                && !sidebar_sections_only(children)
+            {
+                "on macOS supports sections only. Move the header, footer or bottom toolbar into the page."
             } else if !matches!(
                 (tag.as_str(), placement),
                 ("column", "sidebar") | ("section", "sidebar-collapsed")
@@ -695,7 +713,9 @@ pub(super) fn multiple_selects(
     let mut nodes = (file.components.iter()).flat_map(|c| Node::walk(&c.view));
     let word = nodes.find_map(|node| match node {
         Node::Element { tag, attrs, .. } if tag == "select" => {
-            if host == Some("ios") && word(attrs, "toolbarPlacement") == Some("search") {
+            if matches!(host, Some("ios" | "macos"))
+                && word(attrs, "toolbarPlacement") == Some("search")
+            {
                 return None;
             }
             attrs.iter().find(|a| a.name == "multiple")
@@ -705,8 +725,8 @@ pub(super) fn multiple_selects(
     word.map_or(Ok(()), |a| {
         Err(contract_lower::LowerError {
             id: "lower-attr-tag",
-            message: if host == Some("ios") {
-                r#"`select multiple` on iOS needs `toolbarPlacement="search"` and `aria-controls` naming the search field beside it. For a list, write an `input type="checkbox" switch` for each choice"#
+            message: if matches!(host, Some("ios" | "macos")) {
+                r#"`select multiple` on iOS and macOS needs `toolbarPlacement="search"` and `aria-controls` naming the search field beside it. For a list, write an `input type="checkbox" switch` for each choice"#
             } else {
                 r#"`select multiple` as a list works only on the web. On this host, write an `input type="checkbox" switch` for each choice, with `checked=` and `change=`, or a `select` of one value"#
             }.into(),

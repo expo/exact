@@ -5924,6 +5924,9 @@ component D:
 ### `route-split-empty`
 
 ```text
+`default=` component `…` on split route `…` must be a pure view with no required props, resources, or mutations
+`default=` on split route `…` must name a component
+`default=` on split route `…` names unknown component `…`
 `empty=` component `…` on split route `…` must be a pure view with no required props, resources, or mutations
 `empty=` on split route `…` must name a component
 `empty=` on split route `…` names unknown component `…`
@@ -6988,7 +6991,7 @@ component Card:
 ```
 
 ```text
-11:18 [lower-component-style] `color` reads `tone`, which stays in the component that writes it. A call with `key=` keeps a component frame, so this `with style` cannot reach the `text` on its other side. Write `color` in the component that draws the `text`, from its own state or a prop.
+11:18 [lower-component-style] `color` reads `tone`, which stays in the component that writes it. A call with `key=` keeps a component frame, so this inherited style cannot reach the `text` on its other side. Write `color` in the component that draws the `text`, from its own state or a prop.
 ```
 
 ### `lower-confirm-leave`
@@ -7127,7 +7130,7 @@ An `input` has one font, so it cannot draw the `…` of `decoration …`. Use a 
 ```text
 `decoration …`'s `…` takes a literal value
 `decoration …`'s line takes no colour of its own. Write `…` without the colour, and the line is drawn in the decoration's `color`
-`…` cannot draw the `…` of `decoration …` in a field. Remove …, or target web.
+`…` cannot draw the `…` of `decoration …` in a field. Remove `decorations` to keep the plain field, or target web, iOS, macOS or Android.
 `…` cannot style a decoration. Use `color`, `background-color`, `text-decoration`, `text-decoration-line`, `font-style` or `font-weight`
 ```
 
@@ -7631,7 +7634,6 @@ A `ListActionEvent` in a menu needs string keys. Use a string key and bind the l
 A `ListActionEvent` in the menu of a list takes its keys when the menu opens. Remove `contextmenu`, and write `contextPopover` on the list alone.
 A `ListActionEvent` needs string keys. Use a string key or pass the row key to a button action explicitly.
 Omit `scrollLeft` on a swipe row with a `ListActionEvent`. Its action closes the row when it finishes.
-On `…`, a menu cannot take the selection of a list. Put the `ListActionEvent` button into the keyed row, or pass the row key explicitly.
 Two lists name this menu in `contextPopover`. Give each list with `bind` its own menu for a `ListActionEvent`.
 Use a `ListActionEvent` on a button in a keyed list row, or in the `role="menu"` that a `list` with `bind` names in `contextPopover`. Elsewhere, pass the key explicitly to an action taking a string.
 `reorderdrop` supplies string and option<string>, then optionally a `ReorderEvent`. To move all the rows that the list's `bind` selects, take their keys as `string[]` in place of the string
@@ -7927,7 +7929,7 @@ component A:
 ```
 
 ```text
-2:8 [lower-keyframe-property] `width` cannot animate: keyframes take opacity, translate, scale, rotate, transform, stroke-dashoffset, r, cx, cy, x, y, rx, ry, color, background-color, border-color and its sides, -exact-tint-color, box-shadow, fill, stroke, font-weight, font-stretch, font-variation-settings and animation-timing-function
+2:8 [lower-keyframe-property] `width` cannot animate: keyframes take opacity, visibility, translate, scale, rotate, transform, stroke-dashoffset, r, cx, cy, x, y, rx, ry, color, background-color, border-color and its sides, -exact-tint-color, box-shadow, fill, stroke, font-weight, font-stretch, font-variation-settings and animation-timing-function
 ```
 
 ### `lower-keyframes`
@@ -10136,6 +10138,10 @@ component A:
 `…` beside a computed value is the animation's name or a keyword depending on the value when it runs, and `…` here is keyframes another file's `…` renamed; quote the name (`'…'`) or name the keyframes otherwise
 ```
 
+### `contract-app-code`
+
+Read the full message for this ID in the compiler output for your program.
+
 ### `contract-build-entry`
 
 ```text
@@ -10370,7 +10376,7 @@ Use … with scheduleLocal in the same app.
 `Browser` from `@exact/webview` is unavailable on `…`. Remove the view and its commands or build a standalone macOS app.
 `audioLevel` is unavailable on `…`. Remove `…` and its imports for this target or use iOS, macOS, Android or the web.
 `shader` of `@exact/shader` is not supported on `…`: a shader canvas draws on the web, Android, iOS and macOS. Use an image or a gradient here.
-`…` cannot place children in the `slot` of `…`. Use a column around the view and its children on this target or build for iOS or macOS.
+`…` cannot place children in the `slot` of `…`. Use a column around the view and its children on this target or build for Android, iOS or macOS.
 `…` does not support the `…` slice on `…`. ……
 `…` slice `…` is not supported on `…`: …
 iOS cannot run the `…` launch module or read `moduleConfig.…`. Move `…` from `launch` to `host.macos.launch` in app.json, which iOS does not read.
@@ -10885,7 +10891,7 @@ component A:
 ```
 
 ```text
-5:3 [bake-page-field] exactPage() has no field `focused`. Choose from platform, visibilityState, frozen, onLine, canShare, canShareFiles, canSharePictures, canOpenFiles, pictureInPictureEnabled, hasFocus, navigationType, persisted, restores, iframePartition, name.
+5:3 [bake-page-field] exactPage() has no field `focused`. Choose from platform, visibilityState, frozen, onLine, canShare, canShareFiles, canSharePictures, canOpenFiles, pictureInPictureEnabled, screenCaptured, hasFocus, navigationType, persisted, restores, iframePartition, name.
 ```
 
 ### `bake-picker-id`
@@ -11032,6 +11038,7 @@ Read the full message for this ID in the compiler output for your program.
 
 ```text
 /dataActor: Declare `…` as an app source in Contract and export it from app.ts.
+/dataActor: Remove dataActor from app.json, or move its sources to app.ts; a data actor cannot use app.rs.
 /dataActor: Remove dataActor or use runtime rendering. A session actor cannot run during render=build.
 /dataActor: `…` needs a foreground session. Use a separate background handler.
 Call subscribePush() from @exact/notifications or remove quiet_push_when_shown from app.json.
@@ -11430,7 +11437,7 @@ This plan is for another platform. Rebuild it for ….
 
 ```text
 `…=color("…")` names a token that follows a mode or a dial, which a surface does not get yet. Name a token with one value, or with one for each scheme
-`…=color(…)` passes a colour to a surface, which … does not do yet. The web and Android do. For …, keep the colours in the surface and pass a number or a boolean that says which to draw
+`…=color(…)` passes a colour to a surface, which … does not do yet. The web, Android, iOS and macOS do. For …, keep the colours in the surface and pass a number or a boolean that says which to draw
 ```
 
 ### `surface-declaration-stale`

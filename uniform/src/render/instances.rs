@@ -1,0 +1,264 @@
+//! What the GPU draws of a page, an instance for each item.
+use super::{CHUNK, Chunk, Cover, DRAWN, Drawn, Mark, NO_MASK, PICTURE, STRIDE, Shows, clipping};
+use crate::{
+    Corners, Group, Item, Page, Quad, Shape,
+    atlas::{Atlas, Held, MaskKey, Place},
+    lower::UNCLIPPED,
+    parts::Needs,
+    quick::Quick,
+};
+use exact_uniform_text::Mask;
+
+/// The box around both.
+fn around(a: [f32; 4], b: [f32; 4]) -> [f32; 4] {
+    std::array::from_fn(|i| match i {
+        0 | 1 => a[i].min(b[i]),
+        _ => a[i].max(b[i]),
+    })
+}
+
+/// The box of a mask.
+fn masked(origin: [i32; 2], group: u32, colour: [u8; 4], place: Place) -> Quad {
+    let [x, y] = [0, 1].map(|i| (origin[i] + place.from[i]) as f32);
+    let [width, height] = place.size.map(|side| side as f32);
+    Quad {
+        outer: Shape {
+            edges: [x, y, x + width, y + height],
+            ..Shape::default()
+        },
+        hole: Shape::default(),
+        group,
+        colour,
+    }
+}
+
+/// A page's instances while they are made.
+pub(super) struct Instances<'a> {
+    page: &'a Page,
+    /// Where each group is in `slots`.
+    slot: Vec<Option<u32>>,
+    pub(super) slots: Vec<usize>,
+    pub(super) data: Vec<u8>,
+    pub(super) chunks: Vec<Chunk>,
+    pub(super) covers: Vec<Cover>,
+    pub(super) marks: Vec<Mark>,
+    pub(super) fades: Vec<Drawn>,
+    /// The fades around the next item, the outermost first: which, its first instance, and the
+    /// box around what is in it.
+    open: Vec<(usize, u32, Option<[f32; 4]>)>,
+    /// How many of [`Page::apart`] are before the next item.
+    over: usize,
+}
+
+impl<'a> Instances<'a> {
+    fn new(page: &'a Page) -> Self {
+        Self {
+            page,
+            slot: vec![None; page.groups.len()],
+            slots: vec![],
+            data: Vec::with_capacity((page.items.len() + page.fades.len()) * STRIDE as usize),
+            chunks: vec![],
+            covers: vec![],
+            marks: Vec::with_capacity(page.items.len() + page.fades.len()),
+            fades: vec![],
+            open: vec![],
+            over: 0,
+        }
+    }
+
+    /// None when `atlas` is full. `masks` gets those that are new there.
+    pub(super) fn of(
+        page: &'a Page,
+        atlas: &mut Atlas,
+        masks: &mut Vec<(Place, Mask)>,
+    ) -> Option<Self> {
+        let mut made = Self::new(page);
+        let mut fades = page.fades.iter().enumerate().peekable();
+        let mut apart = page.apart.iter().peekable();
+        for (nth, item) in page.items.iter().enumerate() {
+            while apart.next_if(|part| part.over <= nth).is_some() {
+                made.over += 1;
+            }
+            while let Some((fade, _)) = fades.next_if(|(_, fade)| fade.items.start <= nth) {
+                made.open(fade);
+            }
+            let held = match MaskKey::of(item) {
+                Some(key) => Some(atlas.hold(key, masks)?),
+                None => None,
+            };
+            made.item(item, held);
+            while made.ends(nth + 1) {
+                made.close();
+            }
+        }
+        Some(made)
+    }
+
+    fn next(&self) -> u32 {
+        self.data.len() as u32 / STRIDE
+    }
+
+    fn open(&mut self, fade: usize) {
+        self.fades.push(Drawn {
+            within: self.open.last().map(|(fade, ..)| *fade),
+            chunk: None,
+        });
+        self.open.push((fade, self.next(), None));
+    }
+
+    /// Whether the innermost open fade ends before this item.
+    fn ends(&self, item: usize) -> bool {
+        let last = self.open.last();
+        last.is_some_and(|(fade, ..)| self.page.fades[*fade].items.end <= item)
+    }
+
+    /// Ends the innermost open fade: what was drawn of it is laid on what is around it.
+    fn close(&mut self) {
+        let Some((nth, first, bounds)) = self.open.pop() else {
+            return;
+        };
+        let Some(edges) = bounds else {
+            return;
+        };
+        let fade = &self.page.fades[nth];
+        let quad = Quad {
+            outer: Shape {
+                edges,
+                ..Shape::default()
+            },
+            hole: Shape::default(),
+            group: fade.group,
+            colour: [255, 255, 255, fade.opacity],
+        };
+        let name = Quick::of(self.next() - first);
+        self.fades[nth].chunk = Some(self.chunks.len());
+        self.add(quad, DRAWN, name, Shows::Fade(nth));
+    }
+
+    /// `held` is the mask of an item that has one.
+    fn item(&mut self, item: &Item, held: Option<Held>) {
+        let (place, name) = match held {
+            Some(Held { place: None, .. }) => return,
+            Some(Held { place, name }) => (place, name),
+            None => (None, 0),
+        };
+        let mask = place.map_or(NO_MASK, |place| place.at[0] | place.at[1] << 16);
+        let place = || place.expect("it has a mask");
+        let quad = match item {
+            // Clear until a state gives it a colour.
+            Item::Quad(quad) if quad.colour[3] == 0 => return,
+            Item::Quad(quad) => return self.add(*quad, NO_MASK, name, Shows::None),
+            Item::Image(image) => {
+                let shows = Shows::Picture(image.key);
+                return self.add(image.quad(), PICTURE, Quick::of(image.key), shows);
+            }
+            // Most items are letters. This call of its own is compiled for a box without corners.
+            Item::Glyph(it) => {
+                let quad = masked(it.origin, it.group, it.colour, place());
+                return self.add(quad, mask, name, Shows::Atlas);
+            }
+            Item::Outlined(it) => masked(it.origin, it.group, it.colour, place()),
+            Item::Gradient(gradient) => gradient.quad(),
+            Item::Shadow(shadow) => shadow.quad(),
+        };
+        self.add(quad, mask, name, Shows::Atlas);
+    }
+
+    /// `name` is that of the mask, the picture or the fade that the quad shows.
+    #[inline(always)]
+    fn add(&mut self, mut quad: Quad, mask: u32, name: u64, shows: Shows) {
+        let at = self.next();
+        let edges = quad.outer.edges;
+        let groups = &self.page.groups;
+        let fade = self.open.last_mut().map(|(fade, _, bounds)| {
+            let here = reach(
+                groups,
+                quad.group as usize,
+                self.page.fades[*fade].group,
+                edges,
+            );
+            *bounds = Some(bounds.map_or(here, |bounds| around(bounds, here)));
+            *fade
+        });
+        let group = clipping(groups, quad.group as usize, edges);
+        quad.group = *self.slot[group].get_or_insert_with(|| {
+            self.slots.push(group);
+            self.slots.len() as u32 - 1
+        });
+        let bytes = quad.bytes(mask);
+        self.data.extend_from_slice(&bytes);
+        let plain = quad.outer.corners == Corners::default() && quad.hole == Shape::default();
+        // Where the mask is in the atlas and which group this is can change while it looks the same.
+        let hash = match plain {
+            true => {
+                let [from, to] = [[0, 1], [2, 3]].map(|at| {
+                    let [x, y] = at.map(|i: usize| u64::from(edges[i].to_bits()));
+                    x | y << 32
+                });
+                Quick::of((name, from, to, u32::from_ne_bytes(quad.colour)))
+            }
+            false => Quick::of((name, bytes.split_at(STRIDE as usize - 8).0)),
+        };
+        self.marks.push(Mark { edges, hash });
+        if let (NO_MASK, None, [red, green, blue, 255]) = (mask, fade, quad.colour)
+            && plain
+        {
+            self.covers.push(Cover {
+                end: at + 1,
+                group,
+                edges,
+                colour: [red, green, blue],
+            });
+        }
+        let needs = Needs::of(&quad, mask);
+        let joins = |last: &Chunk| {
+            (last.group, last.fade, last.over) == (group, fade, self.over)
+                && last.needs == needs
+                && needs != Needs::Edges
+                && last.instances.len() < CHUNK as usize
+                && matches!(
+                    (last.shows, shows),
+                    (Shows::None, Shows::None) | (Shows::Atlas, Shows::Atlas)
+                )
+        };
+        match self.chunks.last_mut() {
+            Some(last) if joins(last) => {
+                last.instances.end = at + 1;
+                last.around = None;
+                last.bounds = around(last.bounds, edges);
+            }
+            _ => self.chunks.push(Chunk {
+                needs,
+                around: match needs {
+                    // A glyph has edges only where a clip cuts it, and the shader of a box's draws none.
+                    Needs::None if mask != NO_MASK && mask != PICTURE => None,
+                    Needs::None | Needs::Edges => Some(quad.outer),
+                    Needs::Box | Needs::All => Some(quad.hole).filter(|hole| !hole.is_empty()),
+                },
+                instances: at..at + 1,
+                group,
+                mover: match self.open.first() {
+                    Some((fade, ..)) => self.page.fades[*fade].group as usize,
+                    None => group,
+                },
+                bounds: edges,
+                shows,
+                fade,
+                over: self.over,
+            }),
+        }
+    }
+}
+
+/// What a box in `group` can reach, as the group `from` around it places it: its own edges, or
+/// the clip that it moves in.
+fn reach(groups: &[Group], mut group: usize, from: u32, mut edges: [f32; 4]) -> [f32; 4] {
+    while group != from as usize {
+        if group == 0 {
+            return UNCLIPPED;
+        }
+        edges = groups[group].clip;
+        group = groups[group].within;
+    }
+    edges
+}

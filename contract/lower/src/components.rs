@@ -309,7 +309,7 @@ impl<'a> Lowerer<'a> {
             .collect();
         let grouped =
             crate::components_frames::grouped_calls(self.root, &comp_by_name, self.cx.native_scene);
-        let styled = self.styled_defs(&comp_by_name, defs, owners);
+        let styled = self.styled_defs(&comp_by_name, defs, owners)?;
         let defs = styled.as_ref().unwrap_or(defs);
         let mut roots = BTreeMap::new();
         for (name, context) in defs.keys() {
@@ -873,7 +873,7 @@ impl<'a> Lowerer<'a> {
             // The element around `children` in the body lays the fill out, not the caller's.
             let outer_flex = self.parent_horizontal_flex.take();
             self.fills.push((fill_arm, (parent, arm)));
-            let rows = self.rows_of_children(name, args);
+            let rows = self.rows_of_children(name, args)?;
             self.inherited_styles.push(rows);
             self.nodes_ordered(
                 children,

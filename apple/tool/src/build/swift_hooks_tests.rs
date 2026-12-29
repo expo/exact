@@ -209,8 +209,71 @@ fn rust_queries_and_module_views_share_one_pump() {
         let linked = format!("{hooks}{queries}");
         assert_eq!(linked.matches("func pumpIbexCarrier(").count(), 1);
         assert_eq!(linked.contains("view.pumpAppModules()"), app_modules);
-        assert!(hooks.contains("return pumpQueries(view)"));
+        // An answer that leads to a module's call needs the second pass.
+        assert_eq!(hooks.contains("for _ in 0..<2 {"), app_modules);
+        assert!(hooks.contains("pumpQueries(view)"));
     }
+}
+
+#[test]
+fn app_code_alone_uses_queries_worker_without_javascript_and_mixed_uses_ibex_carrier() {
+    let plan = contract::compile("component App:\n  view:\n    text \"Hello\"\n").unwrap();
+    let dir = tempfile::tempdir().unwrap();
+
+    // Plain app without app.rs emits no app-code hook or worker bridge.
+    let mut plain_hooks = SwiftHooks::default();
+    let (mut plain_header, mut plain_sources, mut plain_swift) =
+        (String::new(), Vec::new(), String::new());
+    plain_hooks.attach_optional_bridges(
+        dir.path(),
+        true,
+        &plan,
+        false,
+        &mut plain_header,
+        &mut plain_sources,
+    );
+    plain_hooks.emit(&mut plain_swift);
+    assert!(!plain_header.contains("exact_app_libraries"));
+    assert!(!plain_swift.contains("installAppCode"));
+    assert!(!plain_sources
+        .iter()
+        .any(|p| p.ends_with("AppWorker.swift") || p.ends_with("IbexCarrier.swift")));
+
+    // Standalone app.rs release links statically through Queries.swift with zero IbexCarrier.
+    let mut rust_only = SwiftHooks {
+        app_code: true,
+        app_code_loaded: false,
+        ..SwiftHooks::default()
+    };
+    let (mut header, mut sources, mut swift) = (String::new(), Vec::new(), String::new());
+    rust_only.attach_optional_bridges(dir.path(), false, &plan, false, &mut header, &mut sources);
+    rust_only.emit(&mut swift);
+    assert!(header.contains("exact_app_libraries_install"));
+    assert!(header.contains("exact_mac_calls_start"));
+    assert!(!header.contains("exact_ibex_carrier_create"));
+    assert!(sources.iter().any(|p| p.ends_with("AppWorker.swift")));
+    assert!(sources.iter().any(|p| p.ends_with("Queries.swift")));
+    assert!(!sources.iter().any(|p| p.ends_with("IbexCarrier.swift")));
+    assert!(swift.contains("exact_app_libraries_install(worker, exact_app_libraries())"));
+    assert!(swift.contains("{ pumpQueries(view) }"));
+    assert!(!swift.contains("IbexCarrierHost"));
+    assert!(!swift.contains("dlopen("));
+
+    // Simulator dev with app.rs + app.ts loads AppCode.dylib dynamically beside IbexCarrier.
+    let mut mixed_dev = SwiftHooks {
+        app_code: true,
+        app_code_loaded: true,
+        ibex_carrier: true,
+        ..SwiftHooks::default()
+    };
+    let (mut header, mut sources, mut swift) = (String::new(), Vec::new(), String::new());
+    mixed_dev.attach_optional_bridges(dir.path(), true, &plan, false, &mut header, &mut sources);
+    mixed_dev.emit(&mut swift);
+    assert!(sources.iter().any(|p| p.ends_with("AppWorker.swift")));
+    assert!(sources.iter().any(|p| p.ends_with("IbexCarrier.swift")));
+    assert!(!sources.iter().any(|p| p.ends_with("Queries.swift")));
+    assert!(swift.contains("dlopen(appCode, RTLD_NOW)"));
+    assert!(swift.contains("IbexCarrierHost.loadBundled(plan: $0)"));
 }
 
 #[test]
@@ -962,6 +1025,7 @@ fn images_select_native_extension_and_symbol_colors_independently() {
         "",
         " decoding=\"sync\"",
         " -exact-symbol-rendering=\"multicolor\"",
+        " -exact-symbol-scale=\"large\"",
         " -exact-safe-area-extend=\"top start end\"",
     ] {
         let plan = contract::compile(&format!(
@@ -997,6 +1061,10 @@ fn images_select_native_extension_and_symbol_colors_independently() {
         assert_eq!(
             links.contains("nativeSymbolInk"),
             attr.contains("symbol-rendering")
+        );
+        assert_eq!(
+            links.contains("func symbolScale("),
+            attr.contains("symbol-scale")
         );
     }
 }

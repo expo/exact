@@ -1,4 +1,4 @@
-use crate::{Bytes, Letter, LetterKey, Shape};
+use crate::{Bytes, Corners, Letter, LetterKey, Shape};
 use std::{borrow::Cow, collections::HashMap, ops::Range};
 
 /// A decoded picture: rows of red, green, blue and alpha, not premultiplied.
@@ -98,6 +98,50 @@ pub(crate) enum Fit {
     ScaleDown,
 }
 
+/// The shader enlarges a picture when what a box shows of it has at least so many pixels and so many
+/// times those of the picture, which then takes less memory than the box's own.
+const LARGE: i64 = 1 << 14;
+const TIMES: i64 = 2;
+/// The bits after the point of a place in a picture, and those of them that a pixel's part has. The
+/// places of a picture with sides under [`WIDEST`] have 32 bits, and so has a mean of four pixels.
+const PLACE: u32 = 20;
+const PART: u32 = 11;
+const WIDEST: u32 = 1 << (32 - PLACE);
+
+/// Where a box shows the pixels of a picture that the shader enlarges, right and down. Each pixel of
+/// the box is a mean of the two nearest on each axis, as [`RasterKey::resample`] weighs them.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Enlarged {
+    /// How far the middle of the first pixel that the box touches is from that of the pixel before
+    /// the picture's first.
+    from: [u32; 2],
+    /// How far it is from there to the middle of the next.
+    step: [u32; 2],
+    size: [u32; 2],
+}
+
+impl Enlarged {
+    /// For a pixel of the box on one axis: the two of the picture, and the part of the second in 2048.
+    pub fn at(&self, axis: usize, pixel: u32) -> ([u32; 2], u32) {
+        let place = self.from[axis] + pixel * self.step[axis];
+        let second = place >> PLACE;
+        let pixels = [second.max(1) - 1, second.min(self.size[axis] - 1)];
+        (pixels, place >> (PLACE - PART) & ((1 << PART) - 1))
+    }
+
+    /// The same in the numbers of a quad, which have 24 bits.
+    pub(crate) fn corners(&self) -> Corners {
+        let part = (1 << PLACE) - 1;
+        let [x, y] = self.from;
+        let [right, down] = self.step;
+        let [width, height] = self.size;
+        Corners {
+            x: [x >> PLACE, y >> PLACE, x & part, y & part].map(|part| part as f32),
+            y: [right, down, width, height].map(|part| part as f32),
+        }
+    }
+}
+
 /// A picture as one box shows it, resampled once to the device pixels that the box touches.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct RasterKey {
@@ -159,6 +203,37 @@ impl RasterKey {
         }
     }
 
+    /// The key of the picture of `natural` size as it is, and how the shader enlarges it to this
+    /// raster. None where the raster is as good: it is small, or not much larger than the picture, or
+    /// the picture does not fill the box.
+    pub(crate) fn enlarged(&self, natural: [u32; 2]) -> Option<(Self, Enlarged)> {
+        let [shape, whole] = [self.shape, self.whole].map(|edges| edges.map(f32::from_bits));
+        let [width, height] = natural.map(|side| (side as f32).to_bits());
+        let edges = [0, 0, width, height];
+        let own = Self {
+            picture: self.picture,
+            size: natural,
+            shape: edges,
+            whole: edges,
+        };
+        let one = f64::from(1 << PLACE);
+        let step = [0, 1].map(|axis| {
+            let long = f64::from(whole[axis + 2]) - f64::from(whole[axis]);
+            f64::from(natural[axis]) / long * one
+        });
+        let from = [0, 1].map(|axis| (0.5 - f64::from(whole[axis])) * step[axis] + one / 2.);
+        let fills = (0..2).all(|i| whole[i] <= shape[i] && whole[i + 2] >= shape[i + 2]);
+        (fills
+            && self.pixels() >= LARGE.max(own.pixels() * TIMES)
+            && step.iter().all(|step| *step <= one)
+            && natural.iter().all(|side| *side < WIDEST))
+        .then(|| {
+            let [from, step] = [from, step].map(|places| places.map(|it| it.round() as u32));
+            let size = natural;
+            (own, Enlarged { from, step, size })
+        })
+    }
+
     /// Rows of red, green, blue and alpha, premultiplied, clear where the picture does not
     /// reach. Each pixel is a mean of the picture, weighted by a triangle that reaches one
     /// pixel of the picture or of the raster to each side, whichever is wider. The weights are
@@ -167,45 +242,71 @@ impl RasterKey {
     /// # Panics
     /// When `picture` does not have four bytes for each pixel.
     pub fn resample(&self, picture: &Picture) -> Bytes {
+        if self.is_as_it_is(picture) {
+            return picture.pixels.clone();
+        }
+        let mut out = Bytes::zeros(self.pixels() as usize * 4);
+        self.resample_into(picture, &mut out, self.size[0] as usize * 4);
+        out
+    }
+
+    /// Whether the raster has the pixels of the picture.
+    fn is_as_it_is(&self, picture: &Picture) -> bool {
+        let [width, height] = self.size.map(|side| (side as f32).to_bits());
+        let edges = [0, 0, width, height];
+        self.size == picture.size
+            && [self.whole, self.shape] == [edges; 2]
+            && is_opaque(picture.pixels.as_chunks::<4>().0)
+    }
+
+    /// The same into `out`, whose rows have `pitch` bytes. Gives whether every pixel is opaque.
+    ///
+    /// # Panics
+    /// When `picture` does not have four bytes for each pixel, or `out` too few.
+    pub fn resample_into(&self, picture: &Picture, out: &mut [u8], pitch: usize) -> bool {
         let area = picture.size.map(|side| side as usize);
         assert_eq!(picture.pixels.len(), area[0] * area[1] * 4);
         let pixels = picture.pixels.as_chunks::<4>().0;
-        let is_opaque = is_opaque(pixels);
-        let [width, height] = self.size.map(|side| (side as f32).to_bits());
-        let edges = [0, 0, width, height];
-        if is_opaque && self.size == picture.size && [self.whole, self.shape] == [edges; 2] {
-            return picture.pixels.clone();
+        if self.is_as_it_is(picture) {
+            let row = area[0] * 4;
+            for (to, from) in out.chunks_mut(pitch).zip(picture.pixels.chunks(row)) {
+                to[..row].copy_from_slice(from);
+            }
+            return true;
         }
         let [across, down] = [0, 1].map(|axis| {
             let side = |edges: &[u32; 4]| [axis, axis + 2].map(|i| f32::from_bits(edges[i]));
             let sides = (side(&self.shape), side(&self.whole));
             weights(self.size[axis], sides, picture.size[axis])
         });
-        if is_opaque {
+        if is_opaque(pixels) {
             let lines = |lines: Range<usize>| {
                 let bytes = lines.start * area[0] * 4..lines.end * area[0] * 4;
                 Cow::Borrowed(&picture.pixels[bytes])
             };
-            return mean::<_, { SHIFT - 8 }>(lines, area[0], &across, &down);
+            mean::<_, { SHIFT - 8 }>(lines, area[0], &across, &down, out, pitch);
+        } else {
+            let multiplied = |lines: Range<usize>| -> Cow<[u16]> {
+                let lines = &pixels[lines.start * area[0]..lines.end * area[0]];
+                let mut parts = vec![0u16; lines.len() * 4];
+                for (to, &[red, green, blue, alpha]) in
+                    parts.as_chunks_mut::<4>().0.iter_mut().zip(lines)
+                {
+                    let alpha = u16::from(alpha);
+                    let part = |c: u8| {
+                        let whole = u16::from(c) * alpha;
+                        // The nearest to a 255th of it, without a division.
+                        let near = whole + 128;
+                        whole + ((near + (near >> 8)) >> 8)
+                    };
+                    *to = [part(red), part(green), part(blue), alpha << 8];
+                }
+                parts.into()
+            };
+            mean::<_, SHIFT>(multiplied, area[0], &across, &down, out, pitch);
         }
-        let multiplied = |lines: Range<usize>| -> Cow<[u16]> {
-            let lines = &pixels[lines.start * area[0]..lines.end * area[0]];
-            let mut parts = vec![0u16; lines.len() * 4];
-            for (to, &[red, green, blue, alpha]) in
-                parts.as_chunks_mut::<4>().0.iter_mut().zip(lines)
-            {
-                let alpha = u16::from(alpha);
-                let part = |c: u8| {
-                    let whole = u16::from(c) * alpha;
-                    // The nearest to a 255th of it, without a division.
-                    let near = whole + 128;
-                    whole + ((near + (near >> 8)) >> 8)
-                };
-                *to = [part(red), part(green), part(blue), alpha << 8];
-            }
-            parts.into()
-        };
-        mean::<_, SHIFT>(multiplied, area[0], &across, &down)
+        let mut rows = out.chunks(pitch).take(down.len());
+        rows.all(|pixels| is_opaque(pixels[..across.len() * 4].as_chunks::<4>().0))
     }
 }
 
@@ -223,8 +324,9 @@ fn mean<'a, T: Copy + Into<u32> + 'a, const BY: u32>(
     width: usize,
     across: &[Weights],
     down: &[Weights],
-) -> Bytes
-where
+    out: &mut [u8],
+    pitch: usize,
+) where
     [T]: ToOwned<Owned = Vec<T>>,
 {
     let shown = across.iter().filter(|column| !column.parts.is_empty());
@@ -235,12 +337,7 @@ where
     let mut sums = vec![0u32; taken];
     let mut row = vec![0u16; taken];
     let mut weighed = vec![[[0u16; 4]; ROWS]; end - first];
-    let mut out = Bytes::zeros(across.len() * down.len() * 4);
-    let pixels = out.as_chunks_mut::<4>().0;
-    for (rows, out) in down
-        .chunks(ROWS)
-        .zip(pixels.chunks_mut(across.len() * ROWS))
-    {
+    for (rows, out) in down.chunks(ROWS).zip(out.chunks_mut(pitch * ROWS)) {
         let used = rows.iter().filter(|row| !row.parts.is_empty());
         let top = used.clone().map(|row| row.first).min().unwrap_or(0);
         let bottom = used.map(|row| row.first + row.parts.len()).max();
@@ -287,12 +384,12 @@ where
                     row[x] = *pixel;
                 }
             }
-            for (row, pixels) in out.chunks_exact_mut(across.len()).zip(&square) {
-                row[x * ROWS..][..columns.len()].copy_from_slice(&pixels[..columns.len()]);
+            for (row, pixels) in out.chunks_mut(pitch).zip(&square).take(rows.len()) {
+                let row = &mut row[x * ROWS * 4..][..columns.len() * 4];
+                row.copy_from_slice(pixels[..columns.len()].as_flattened());
             }
         }
     }
-    out
 }
 
 /// Adds the weighted values of `lines` to `from`, and gives `out` what `end` makes of each sum. It takes four

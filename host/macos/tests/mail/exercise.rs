@@ -27,6 +27,25 @@ pub(in super::super) fn exercise_list_fixture(
         )
         .unwrap();
     }
+    if case == "SharedPhoto" {
+        fs::create_dir(dir.join("assets")).unwrap();
+        fs::write(
+            dir.join("assets/photo.png"),
+            include_bytes!("assets/photo.png"),
+        )
+        .unwrap();
+    }
+    if case == "Comment" {
+        fs::create_dir(dir.join("assets")).unwrap();
+        for face in ["Regular", "Italic", "BoldItalic"] {
+            let file = format!("Exeter-{face}.ttf");
+            fs::copy(
+                workspace_root().join("fonts/exeter").join(&file),
+                dir.join("assets").join(file),
+            )
+            .unwrap();
+        }
+    }
     if case == "Audio" {
         // A 500 Hz tone, sampled at 8 kHz. The player is muted.
         let size = 30 * 16_000_u32;

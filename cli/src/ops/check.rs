@@ -547,6 +547,14 @@ fn check_report(
         // Admission needs the same entry the editor checked, even before the first save.
         session.set_contract_overlay(&path, report.files[&report.file].as_str());
         if host == "web" {
+            let pack = (request.args.get("host-pack")).and_then(|_| request.string("host-pack"));
+            if pack.is_some() {
+                target_findings = vec![Diagnostic::new(
+                    ids::CHECK_FINDING,
+                    "Web builds do not use a host pack; omit --host-pack.",
+                )];
+                return None;
+            }
             target_findings = check_web(request, &path, session, Default::default());
             let manifest = (path.parent()).and_then(|app| contract::Manifest::read(app).ok());
             target_findings.extend(manifest.and_then(|m| widgets_elsewhere(host, &m.json)));
@@ -586,7 +594,14 @@ fn check_report(
                     "linux" => super::linux::check_collection(&coll.map, coll.envelope, &coll.plan),
                     "macos" => exact_macos::admit::admit_collection(&coll).map_err(Into::into),
                     "windows" => Err(super::windows::COLLECTION.into()),
-                    "android" => contract::check_android_collection(&coll.plan).map_err(Into::into),
+                    "android" => exact_android_tool::app_code::check_android(
+                        coll.map.compiled_app_root(),
+                        coll.plan.plan(),
+                        true,
+                        false,
+                    )
+                    .and_then(|()| contract::check_android_collection(&coll.plan))
+                    .map_err(Into::into),
                     _ => Ok(()),
                 };
                 match admission {
@@ -1170,6 +1185,21 @@ fn check_report(
                 );
             }
             let pack = request.args.get("host-pack").is_some_and(Option::is_some);
+            let has_app_code = exact_android_tool::app_code::present(app_dir);
+            if has_app_code {
+                let has_pack = pack
+                    || request.flags.get("export-host-pack") == Some(&true)
+                    || std::env::var_os("EXACT_TOOLCHAIN_ROOT").is_some()
+                    || (cfg!(windows) && request.verb == "build");
+                if let Err(message) = exact_android_tool::app_code::check_android(
+                    app_dir,
+                    &plan,
+                    map.collection_source().is_some(),
+                    has_pack,
+                ) {
+                    refuse(message, Some("app.rs".into()), None, Default::default());
+                }
+            }
             let queries = admit::android_queries(&ctx, request, pack, is_origin);
             let streams = (map.admitted_manifest())
                 .map_or(Ok(String::new()), |(m, _)| m.android_streams(&plan, !pack));
@@ -1187,7 +1217,7 @@ fn check_report(
                         Default::default(),
                     );
                 };
-                if queries.is_ok() && exact_core_plan::has_app_sources(&plan) {
+                if !has_app_code && queries.is_ok() && exact_core_plan::has_app_sources(&plan) {
                     unsupported("app sources");
                 }
                 if exact_core_link::plan_uses_native_views(&plan) {
@@ -1319,7 +1349,9 @@ fn check_report(
             refuse(r.message, r.key, r.guidance, sites);
         }
         findings.append(&mut in_app_module);
-        if release && !findings.iter().any(is_error) {
+        if (release || host == "ios" && exact_apple_tool::build::app_code::file(app_dir).is_some())
+            && !findings.iter().any(is_error)
+        {
             findings.extend(admit::release_inputs(&ctx, is_origin, android_queries));
         }
         if let Some(Err(why)) = map.admitted_manifest().map(|(m, _)| {

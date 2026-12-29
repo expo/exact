@@ -10,7 +10,7 @@ use crate::geometry::*;
 #[cfg(exact_core_no_std)]
 #[allow(unused_imports)]
 use crate::no_std_prelude::*;
-use crate::sizing::finalize_simple_tracks;
+use crate::sizing::{finalize_simple_tracks, AxisSizing};
 use crate::style::ContentAlign;
 use crate::tracks::{unit, Breadth, SmallBuf, Track, ONE_FR};
 use exact_layout::*;
@@ -77,6 +77,23 @@ impl BoxGeometry {
         only_flexible_row(style, row).then_some(row)
     }
 
+    /// A row as the style has it, and whether it is a percentage of a height that depends on it.
+    fn written_row(&self, style: &BoxStyle, row: usize, calc: &CalcTable) -> Option<(Track, bool)> {
+        let explicit = (style.grid.rows.len(), style.grid.rows.get(row));
+        let implicit = &style.grid_container.auto_tracks[1];
+        Track::new(row as i64, explicit, implicit, self.basis[1], calc).ok()
+    }
+
+    /// Whether a row can be lower than the content of the items in it. `row_track` does not say so.
+    fn has_automatic_minimum(
+        &self,
+        style: &BoxStyle,
+        row: usize,
+        calc: &CalcTable,
+    ) -> Option<bool> {
+        Some(self.written_row(style, row, calc)?.0.min == Breadth::Auto)
+    }
+
     /// `limited`: the rows may share a height, or a limit of it.
     fn row_track(
         &self,
@@ -86,14 +103,7 @@ impl BoxGeometry {
         calc: &CalcTable,
     ) -> Option<Track> {
         use Breadth::{Auto, Fixed, Flex, MaxContent, MinContent};
-        let (mut track, cyclic) = Track::new(
-            row as i64,
-            (style.grid.rows.len(), style.grid.rows.get(row)),
-            &style.grid_container.auto_tracks[1],
-            self.basis[1],
-            calc,
-        )
-        .ok()?;
+        let (mut track, cyclic) = self.written_row(style, row, calc)?;
         // Rows stretch and share space only in a grid with a height or a limit of it (CSS Grid 2
         // §12.7.1, §12.8). Elsewhere every row that is as high as its content is an `auto` row.
         if self.basis[1].is_none() && !limited {
@@ -119,9 +129,7 @@ impl BoxGeometry {
     #[cold]
     fn flexible_row(&self, style: &BoxStyle, row: usize, calc: &CalcTable) -> Option<Track> {
         self.basis[1]?;
-        let explicit = (style.grid.rows.len(), style.grid.rows.get(row));
-        let implicit = &style.grid_container.auto_tracks[1];
-        let (track, _) = Track::new(row as i64, explicit, implicit, self.basis[1], calc).ok()?;
+        let (track, _) = self.written_row(style, row, calc)?;
         (matches!(track.min, Breadth::Auto | Breadth::Fixed(_))
             && matches!(track.max, Breadth::Flex(_)))
         .then_some(track)
@@ -134,6 +142,14 @@ impl BoxGeometry {
             || item.automatic_content_minimum(1)
             || matches!(resolve_length(item.size[1], None, calc), Ok(Some(_)))
     }
+}
+
+/// Whether an item over several rows adds its content to automatic ones: none is flexible.
+fn shares_rows(rows: &[Track], item: &PlacedGridItem) -> bool {
+    let over = &rows[usize::from(item.row)..=item.last_row()];
+    let flexible = |t: &Track| matches!(t.max, Breadth::Flex(_));
+    let automatic = |t: &Track| [t.min, t.max].contains(&Breadth::Auto);
+    !over.iter().any(flexible) && over.iter().any(automatic)
 }
 
 fn is_flexible(track: &GridTrackSize) -> bool {
@@ -789,39 +805,63 @@ pub(crate) fn try_answer_cold_grid(
         None if tall => s.grid.rows.iter().position(is_flexible),
         _ => None,
     };
-    // Such an item is measured after those in one row.
+    // What an item over several rows adds depends on the exact minimums of its rows.
+    let exact_minimums = grows.is_some()
+        || tall
+            && items
+                .iter()
+                .any(|it| it.more_rows > 0 && shares_rows(rows, it));
+    let mut shares = Vec::new();
+    // An item over the flexible row is measured after the others.
     for at in 0..item_len << usize::from(grows.is_some()) {
         let after = at >= item_len;
         let idx = if after { at - item_len } else { at };
         let it = &mut items[idx];
         let (mut row, mut others) = (usize::from(it.row), [LayoutUnit::ZERO; 2]);
+        let mut shared = false;
+        if after {
+            AxisSizing::raise_for_spans(
+                rows,
+                row_gap,
+                &mut shares,
+                #[cfg(debug_assertions)]
+                budget,
+            );
+        }
         if tall && it.more_rows > 0 {
             let over = row..=it.last_row();
-            let Some(grows) = grows.filter(|row| over.contains(row)) else {
-                let spanned = &rows[over];
-                let flexible = |t: &Track| matches!(t.max, Breadth::Flex(_));
-                let fixed = |t: &Track| ![t.min, t.max].contains(&Breadth::Auto);
-                if !spanned.iter().any(flexible) && !spanned.iter().all(fixed) {
-                    cold.note_misfit(node);
-                    return None;
+            match grows.filter(|row| over.contains(row)) {
+                Some(grows) if after => {
+                    let gaps = i64::from(row_gap.raw()) * i64::from(it.more_rows);
+                    let taken = |height: fn(&Track) -> LayoutUnit| {
+                        let heights = over.clone().filter(|&row| row != grows);
+                        let heights = heights.map(|row| i64::from(height(&rows[row]).raw()));
+                        unit(heights.sum::<i64>() + gaps)
+                    };
+                    // Its own sizes add to the row while the others are at their minimums (§12.5).
+                    (row, others) = (grows, [taken(|row| row.base), taken(Track::limit)]);
                 }
-                continue;
-            };
-            if !after {
-                continue;
+                None if !after && shares_rows(rows, it) => {
+                    // A row whose minimum is its content takes more than its share of the rest.
+                    let simple = |row: usize| match (rows[row].min, rows[row].max) {
+                        (Breadth::Auto, Breadth::Auto) => {
+                            geom.has_automatic_minimum(s, row, calc) == Some(true)
+                        }
+                        (min, max) => min != Breadth::Auto && max != Breadth::Auto,
+                    };
+                    if !over.clone().all(simple) || is_square_tile(tree.style(it.node)) {
+                        cold.note_misfit(node);
+                        return None;
+                    }
+                    shared = true;
+                }
+                _ => continue,
             }
-            let gaps = i64::from(row_gap.raw()) * i64::from(it.more_rows);
-            let taken = |height: fn(&Track) -> LayoutUnit| {
-                let heights = over.clone().filter(|&row| row != grows);
-                let heights = heights.map(|row| i64::from(height(&rows[row]).raw()));
-                unit(heights.sum::<i64>() + gaps)
-            };
-            // Its own sizes add to the row while the others are at their minimums (§12.5).
-            (row, others) = (grows, [taken(|row| row.base), taken(Track::limit)]);
         } else if after {
             continue;
         }
-        let row_track = &mut rows[row];
+        let mut content = Track::simple(Breadth::Auto, Breadth::Auto);
+        let row_track = if shared { &mut content } else { &mut rows[row] };
         if row_track.min != Breadth::Auto && row_track.max != Breadth::Auto {
             continue;
         }
@@ -833,6 +873,8 @@ pub(crate) fn try_answer_cold_grid(
         }
         let (c0, c1) = (usize::from(it.col_start), usize::from(it.col_end));
         let (area_x, col_w) = col_span_area_x(cols, geom.start[0], c0, c1);
+        // Items over several rows, one of them flexible, have an automatic minimum of 0 (§6.6).
+        let exact = after || exact_minimums && !cs.automatic_content_minimum(1);
         let empty = !it.has_kids && !it.is_leaf;
         if solvers.admits_tiles && nat_suffices && empty && is_square_tile(cs) {
             it.nat_size = [col_w; 2];
@@ -843,7 +885,9 @@ pub(crate) fn try_answer_cold_grid(
                 fixed_x: None,
                 fitted: false,
             };
-            row_track.base = row_track.base.max(col_w);
+            if !exact {
+                row_track.base = row_track.base.max(col_w);
+            }
             row_track.limit = row_track.limit.max(Some(col_w));
             continue;
         }
@@ -898,14 +942,13 @@ pub(crate) fn try_answer_cold_grid(
             };
         }
         let mb = mgeo.margin[1][0].unwrap_or_default() + mgeo.margin[1][1].unwrap_or_default();
-        let contrib_h = it.nat_size[1] + mb - others[1];
+        let content_h = it.nat_size[1] + mb;
+        let contrib_h = content_h - others[1];
         if row_track.min == Breadth::Auto {
-            // Items over several rows, one of them flexible, have an automatic minimum of 0 (§6.6).
-            // What they add depends on the exact minimums of the other rows.
-            let min_h = if after || grows.is_some() && !cs.automatic_content_minimum(1) {
+            let min_h = if exact && (shared || geom.has_automatic_minimum(s, row, calc)?) {
                 least_height(cs, col_w, calc)? - others[0]
             } else if nat_suffices {
-                contrib_h
+                content_h - others[0]
             } else {
                 let edges_y = box_edges(cs, Some(col_w), calc).ok()?[1];
                 let min_b = resolve_minimum(cs.min_size[1], None, calc)
@@ -915,10 +958,22 @@ pub(crate) fn try_answer_cold_grid(
             };
             row_track.base = row_track.base.max(min_h);
         }
-        if row_track.max == Breadth::Auto && contrib_h > row_track.limit.unwrap_or(row_track.base) {
-            row_track.limit = Some(contrib_h);
+        if row_track.max == Breadth::Auto {
+            // A row left without a limit would take all that an item over it and others needs.
+            row_track.limit = Some(row_track.limit().max(contrib_h));
+        }
+        if shared {
+            let over = usize::from(it.row)..it.last_row() + 1;
+            shares.push((over, [content.base, content.limit()]));
         }
     }
+    AxisSizing::raise_for_spans(
+        rows,
+        row_gap,
+        &mut shares,
+        #[cfg(debug_assertions)]
+        budget,
+    );
 
     if tall && geom.basis[1].is_some() {
         for it in items.iter().filter(|it| it.more_rows > 0) {
@@ -938,7 +993,7 @@ pub(crate) fn try_answer_cold_grid(
         let [least, most] = geom.limits[1].map(|limit| i64::from(limit.raw()));
         let height = i64::from(rows[row].limit().raw()) + content.clamp(least, most) - content;
         if content > most {
-            if rows[row].min == Breadth::Auto {
+            if geom.has_automatic_minimum(s, row, calc)? {
                 rows[row].base = least_row_height(tree, items, row, (cols, geom.start[0]))?;
             }
             if height < i64::from(rows[row].base.raw()) {
@@ -962,7 +1017,14 @@ pub(crate) fn try_answer_cold_grid(
             && (geom.has_maximum_height()
                 || overflows && (solvers.admits_tiles || geom.basis[1].is_none())
                 || solvers.admits_tiles && items.iter().any(wider));
-        if reads_rows || geom.shrinks_rows(inner_y, content, false) {
+        let holds_picture = || {
+            let mut nodes = items.iter().map(|it| it.node);
+            nodes.any(|item| always_uses_row(tree, item, true))
+        };
+        if reads_rows
+            || overflows && geom.has_maximum_height() && holds_picture()
+            || geom.shrinks_rows(inner_y, content, false)
+        {
             return None;
         }
     }

@@ -96,8 +96,8 @@ enum SceneKernelWhiteSpace: UInt32 { case normal = 0, pre = 1, nowrap = 2, prewr
 enum SceneKernelTextOverflow: UInt32 { case clip = 0, ellipsis = 1 }
 enum SceneKernelFontStyle: UInt32 { case normal = 0, italic = 1 }
 enum SceneKernelFontVariantNumeric: UInt32 { case normal = 0, tabularnums = 1 }
-enum SceneKind: UInt32 { case box = 1, text = 2, button = 3, field = 4, select = 5 }
-enum SceneTable: UInt32 { case textcolour = 1, slop = 2, href = 3, textstyle = 4, fieldinsets = 5 }
+enum SceneKind: UInt32 { case box = 1, text = 2, button = 3, field = 4, select = 5, image = 6 }
+enum SceneTable: UInt32 { case textcolour = 1, slop = 2, href = 3, textstyle = 4, fieldinsets = 5, label = 6 }
 enum SceneFlag {
   static let disabled: UInt32 = 1 << 1
   static let layoutRtl: UInt32 = 1 << 6
@@ -108,6 +108,7 @@ func sceneButtonFace(_ session: Snapshot, _ id: UInt32) -> ButtonFaceOverride? {
 struct ExactSceneFieldInsets { let top, right, bottom, left: Float }
 
 struct ExactSceneTextStyle {
+  var size: Float = 14
   var hyphens: UInt32 = 1
   var weight: UInt32 = 0
   var alignment: UInt32 = 0
@@ -151,6 +152,7 @@ final class Revision {
 
 final class Snapshot {
   var colours: [UInt32: ExactSceneTextColour] = [:]
+  var lines: [UInt32: (underline: ExactSceneTextColour, strike: ExactSceneTextColour)] = [:]
   var texts: [UInt32: String] = [:]
   var faces: [UInt32: ButtonFaceOverride] = [:]
   var slops: [UInt32: ExactSceneSlop] = [:]
@@ -161,7 +163,7 @@ final class Snapshot {
   var nodesMap: [UInt32: ExactSceneNode] = [:]
   func node(_ id: UInt32) -> ExactSceneNode? { nodesMap[id] }
   func node(_ id: Int64) -> ExactSceneNode? { id >= 0 ? nodesMap[UInt32(id)] : nil }
-  func children(_ id: UInt32) -> [UInt32] { [] }
+  func children(_ id: UInt32) -> [UInt32] { subtrees[id] ?? [] }
   func parent(_ id: UInt32) -> Int64 { parents[id] ?? -1 }
   func parent(_ id: Int64) -> Int64 { id >= 0 ? (parents[UInt32(id)] ?? -1) : -1 }
   func text(_ id: UInt32) -> String { texts[id] ?? "" }
@@ -189,7 +191,10 @@ func textAlignment(_ raw: UInt32) -> NSTextAlignment {
 }
 
 func textDecoration(_ dec: UInt32) -> [NSAttributedString.Key: Any] {
-  dec != 0 ? [.underlineStyle: NSUnderlineStyle.single.rawValue] : [:]
+  var attributes: [NSAttributedString.Key: Any] = [:]
+  if dec & 1 != 0 { attributes[.underlineStyle] = NSUnderlineStyle.single.rawValue }
+  if dec & 2 != 0 { attributes[.strikethroughStyle] = NSUnderlineStyle.single.rawValue }
+  return attributes
 }
 
 func drawsItsOwnText(_ view: UIView) -> Bool { view is UIButton }
@@ -203,6 +208,7 @@ final class SessionView: UIView {
   var snapshot: Snapshot?
   var views: [UInt32: UIView] = [:]
   var containerAccess: Set<ObjectIdentifier> = []
+  var accessCustom: Set<UInt32> = []
 
   func platformFont(_ id: UInt32) -> UIFont { UIFont.systemFont(ofSize: 14) }
   func packedControlColour(_ light: UInt32, _ dark: UInt32) -> UIColor { .label }
@@ -1123,4 +1129,40 @@ fn title_surface_measures_before_placement() {
             && String::from_utf8_lossy(&output.stdout).contains("Failed short title"),
         "{output:?}"
     );
+}
+
+#[test]
+#[ignore = "draws a label on an iOS simulator"]
+fn a_cached_label_tracks_its_line_colour() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    let root = repo_root().join("apple");
+    let (button, control) = control_sources();
+    fs::write(dir.join("Button.swift"), button).unwrap();
+    fs::write(dir.join("TextControl.swift"), control).unwrap();
+    let (support, _) = RECYCLED_LABEL_HARNESS
+        .split_once("@MainActor func paragraphOwner")
+        .unwrap();
+    let options = include_str!("../../../fonts/FaceOptionsStub.swift");
+    fs::write(dir.join("Support.swift"), format!("{support}\n{options}")).unwrap();
+    let bin = dir.join("LineInk");
+    compile_swift(
+        &[
+            &dir.join("Button.swift"),
+            &dir.join("TextControl.swift"),
+            &dir.join("Support.swift"),
+            &root.join("swift/RowRecycle.swift"),
+            &root.join("swift/TextStyle.swift"),
+            &root.join("swift/Typography.swift"),
+            &root.join("swift/InlineParagraph.swift"),
+            &root.join("fonts/MarkdownText.swift"),
+            &root.join("fonts/TextLineInk.swift"),
+            &root.join("tool/tests/typography/LineInkProbe.swift"),
+        ],
+        &DEFINES,
+        &bin,
+    );
+    let sim = Simulator::named("line-ink").unwrap();
+    let output = sim.run_probe(&bin).unwrap();
+    assert!(output.status.success(), "{output:?}");
 }

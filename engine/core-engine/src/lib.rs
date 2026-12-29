@@ -874,6 +874,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         }
         #[cfg(exact_core_no_std)]
         {
+            exact_engine_api::retire_waiting_edit(&mut self.queue, &event, |held| &held.event);
             if self.queue.len() == QUEUE_BOUND {
                 return Verdict::QueueFull;
             }

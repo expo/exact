@@ -67,6 +67,8 @@ macro_rules! launch_jni {
 mod activities;
 #[cfg(exact_app_http)]
 mod app_http;
+#[cfg(exact_app_library)]
+mod app_library;
 #[cfg(all(target_os = "android", feature = "clipboard-writer"))]
 mod clipboard;
 #[cfg(exact_dynamic_colours)]
@@ -882,6 +884,23 @@ session_jni!(Java_exact_android_NativeMeasurement_report(
             .set_native_intrinsic(target, (width, height), baseline)
             == exact_engine_api::Verdict::Accepted,
     )
+});
+
+/// 1 where the child is laid out again, 0 where nothing changes and -1 for a refusal.
+#[cfg(all(exact_native, exact_native_views, exact_native_slots))]
+session_jni!(Java_exact_android_SlotNative_offer(
+    _env, session: &mut Session,
+    node: JInt,
+    generation: JInt,
+    width: JFloat,
+) -> JInt, fallback(-1) {
+    use exact_engine_api::Verdict;
+    let width = (width >= 0.).then_some(width);
+    match session.offer_slot(node as u32, generation as u32, width) {
+        Verdict::Accepted => 1,
+        Verdict::Idle => 0,
+        _ => -1,
+    }
 });
 
 #[cfg(all(exact_native, exact_composition))]
