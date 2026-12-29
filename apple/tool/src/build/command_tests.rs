@@ -981,6 +981,7 @@ fn only_a_share_template_links_detached_views() {
             sources.iter().any(|p| p.ends_with("share/Template.swift")),
             scale != 0
         );
+        assert_eq!(crate::selection::native_hints(&plan), scale != 0);
         let mask = native_tables::selection_for_native(&plan, true);
         assert_eq!(mask & native_tables::PRESENTATION != 0, scale != 0);
         let rows = presentation::resolve_for(&plan, None, AdmissionHost::UIKit);

@@ -173,11 +173,7 @@ pub(super) fn select(
         copy_image: captured || exact_core_plan::copy_image_required(plan),
         share_results: captured || exact_core_plan::share_results_required(plan),
         share_html: captured || share_html_required(plan),
-        templates: captured
-            || plan
-                .nodes
-                .iter()
-                .any(|n| exact_core_plan::presentation::template_scale(plan, &n).is_some()),
+        templates: captured || crate::selection::share_templates(plan),
         share_preview: captured || exact_core_plan::share_preview_required(plan),
         reveal_results: captured || reveal_results,
         restart: captured || restart,
