@@ -1104,3 +1104,121 @@ console.log('HEADERS_OK');
     let output = crate::tests::run_js(&script);
     assert_eq!(String::from_utf8_lossy(&output).trim(), "HEADERS_OK");
 }
+
+#[test]
+fn flat_record_list_matches_golden_bytes_and_calls_app_rs_table_view() {
+    let layout = exact_slab::RowLayout::new(&[
+        ("price", exact_slab::ColKind::F64, false),
+        ("active", exact_slab::ColKind::Bool, false),
+        ("name", exact_slab::ColKind::Str, false),
+    ])
+    .unwrap();
+    let golden_js = format!(
+        "const $e=new TextEncoder();\n{IBSL_JS}\n\
+         const got=$ibsl([{{price:12.5,active:true,name:'hi'}},{{price:4.0,active:false,name:'ok'}}],\
+         {},{},{},{},[['price',1,0,{}],['active',4,0,{}],['name',5,0,{}]]);\n\
+         console.log(Buffer.from(got).toString('hex'));",
+        layout.schema_id as u32,
+        (layout.schema_id >> 32) as u32,
+        layout.stride,
+        u8::from(layout.has_null_mask),
+        layout.cols[0].offset,
+        layout.cols[1].offset,
+        layout.cols[2].offset,
+    );
+    let hex = String::from_utf8_lossy(&crate::tests::run_js(&golden_js))
+        .trim()
+        .to_owned();
+    let expected: String = exact_slab::GOLDEN_ORDER_BYTES
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    assert_eq!(hex, expected, "web JS $ibsl must match GOLDEN_ORDER_BYTES");
+
+    let temp = tempfile::tempdir().unwrap();
+    let app = temp.path().join("screen-list");
+    let contract = r#"type Order = { price: number, quantity: number, active: bool, name: string }
+component App:
+  state cart: Order[] = [
+    Order(price=12.5, quantity=2, active=true, name="coffee"),
+    Order(price=4.0, quantity=5, active=true, name="tea"),
+    Order(price=30.0, quantity=1, active=false, name="kettle"),
+    Order(price=18.0, quantity=3, active=true, name="beans"),
+  ]
+  resource total = sumScreen(cart, 10) as shape number
+  view:
+    text `Total: ${total}`
+"#;
+    let app_rs = r#"use exact_app::{Answering, App, Error, Table, Value};
+use exact_types::Order;
+use std::rc::Rc;
+
+struct Orders;
+exact_app::export!(Orders: sumScreen);
+
+impl App for Orders {
+    fn open(_: bool) -> Self { Orders }
+    fn call(self: Rc<Self>, source: &str, args: Vec<Value>, tables: Vec<Table>) -> Answering {
+        let source = source.to_owned();
+        Box::pin(async move {
+            match (source.as_str(), &args[..]) {
+                ("sumScreen", [Value::Number(min_price)]) => {
+                    let table = tables.first().ok_or_else(|| Error::code("E_TABLE", "missing"))?;
+                    let sum = table.rows::<Order, _>(|rows| {
+                        rows.iter()
+                            .filter(|r| r.active() && r.price() >= *min_price)
+                            .map(|r| r.price() * r.quantity())
+                            .sum::<f64>()
+                    })?;
+                    Ok(Value::Number(sum))
+                }
+                _ => Err(Error::code("E_ARGUMENTS", source)),
+            }
+        })
+    }
+}
+"#;
+    write_app(&app, SIMPLE_MANIFEST, contract, Some(app_rs), None);
+    let out = temp.path().join("out");
+    let built = crate::build(&Build {
+        app,
+        out: out.clone(),
+        development: true,
+        fragment: None,
+    });
+    assert_eq!(built.verdict, Verdict::Pass, "{built:?}");
+    let assets = out.join("assets");
+    let entry = fs::read_dir(&assets)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .find(|p| {
+            let n = p.file_name().unwrap().to_str().unwrap();
+            n.starts_with("app.") && n.ends_with(".mjs")
+        })
+        .unwrap();
+    let wasm = fs::read_dir(&assets)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .find(|p| p.extension().is_some_and(|e| e == "wasm"))
+        .unwrap();
+    let call_js = format!(
+        r#"
+import {{ readFileSync }} from 'node:fs';
+import {{ pathToFileURL }} from 'node:url';
+const wasmBytes = readFileSync({wasm_path});
+globalThis.fetch = async () => new Response(wasmBytes, {{ status: 200, headers: {{ 'Content-Type': 'application/wasm' }} }});
+const mod = await import(pathToFileURL({entry_path}).href);
+const total = await mod.sumScreen([
+  {{ price: 12.5, quantity: 2, active: true, name: 'coffee' }},
+  {{ price: 4.0, quantity: 5, active: true, name: 'tea' }},
+  {{ price: 30.0, quantity: 1, active: false, name: 'kettle' }},
+  {{ price: 18.0, quantity: 3, active: true, name: 'beans' }},
+], 10);
+console.log(String(total));
+"#,
+        wasm_path = serde_json::to_string(&wasm.to_string_lossy().as_ref()).unwrap(),
+        entry_path = serde_json::to_string(&entry.to_string_lossy().as_ref()).unwrap(),
+    );
+    let got = crate::tests::run_js(&call_js);
+    assert_eq!(String::from_utf8_lossy(&got).trim(), "79");
+}

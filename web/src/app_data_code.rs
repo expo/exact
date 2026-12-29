@@ -43,6 +43,8 @@ pub(crate) struct Cache {
 struct Compiled {
     app: PathBuf,
     release: bool,
+    /// Digest of flat Contract record schemas and direct function signatures.
+    direct_digest: Option<[u8; 32]>,
     /// Every file it was compiled from. One that changed while Cargo ran has no digest.
     files: Vec<(PathBuf, Option<[u8; 32]>)>,
     wasm: Vec<u8>,
@@ -334,6 +336,16 @@ fn digest(file: &Path) -> Option<[u8; 32]> {
     Some(Sha256::digest(fs::read(file).ok()?).into())
 }
 
+fn direct_digest(app: &Path) -> Option<[u8; 32]> {
+    let surface = exact_library_build::direct::inspect(app).ok()?;
+    let bytes = exact_js_api::direct::DirectTrailer {
+        tables: surface.tables,
+        functions: surface.functions,
+    }
+    .encode();
+    Some(Sha256::digest(&bytes).into())
+}
+
 /// Compiles `app.rs` to WebAssembly, unless `cache` holds the result for the same files. Shows each
 /// of those files to `resolve`, so that development watches it.
 pub(crate) fn compile_wasm(
@@ -342,8 +354,11 @@ pub(crate) fn compile_wasm(
     cache: Option<&mut Cache>,
     resolve: &mut crate::ResolveInput,
 ) -> Result<Vec<u8>, String> {
+    let current_direct = direct_digest(app);
     let last = cache.as_deref().and_then(|cache| cache.last.as_ref());
-    if let Some(last) = last.filter(|last| last.app == app && last.release == release) {
+    if let Some(last) = last.filter(|last| {
+        last.app == app && last.release == release && last.direct_digest == current_direct
+    }) {
         // Also when this build fails, because the error can be in one of them.
         for (file, _) in &last.files {
             let _ = resolve(file);
@@ -353,11 +368,12 @@ pub(crate) fn compile_wasm(
             return Ok(last.wasm.clone());
         }
     }
+    let work = work_dir(app);
     let began = SystemTime::now();
     let built = Package {
         app,
         root: &exact_root(),
-        work: &work_dir(app),
+        work: &work,
         target: TARGET,
         crate_type: CrateType::Cdylib,
         env: &[],
@@ -371,13 +387,16 @@ pub(crate) fn compile_wasm(
     check_wasm(&wasm)?;
     if let Some(cache) = cache {
         let files = built.files.into_iter().map(|file| {
+            let generated = file.starts_with(&work);
             let changed = fs::metadata(&file).and_then(|file| file.modified());
-            let of = digest(&file).filter(|_| changed.is_ok_and(|changed| changed < began));
+            let of =
+                digest(&file).filter(|_| generated || changed.is_ok_and(|changed| changed < began));
             (file, of)
         });
         cache.last = Some(Compiled {
             app: app.to_owned(),
             release,
+            direct_digest: current_direct,
             files: files.collect(),
             wasm: wasm.clone(),
         });
@@ -669,13 +688,23 @@ fn generate_esm(
     let mut rows = Vec::with_capacity(rust_sources.len());
     let mut needs_writer = false;
     let mut needs_empty_args = false;
+    let mut needs_ibsl = false;
     for name in rust_sources {
         let row = plan
             .sources
             .iter()
             .find(|s| plan.str(s.name) == name)
             .ok_or_else(|| format!("Contract declares no source `{name}`."))?;
-        if row.params.is_empty() {
+        let mut scalar_count = 0usize;
+        for pid in row.params.iter() {
+            let ty = plan.source_params[pid.0 as usize].ty;
+            if flat_list_layout(plan, ty).is_some() {
+                needs_ibsl = true;
+            } else {
+                scalar_count += 1;
+            }
+        }
+        if scalar_count == 0 {
             needs_empty_args = true;
         } else {
             needs_writer = true;
@@ -699,8 +728,14 @@ fn generate_esm(
     if needs_empty_args {
         writeln!(js, "const $A0=new Uint8Array([6,0,0,0,0]);").unwrap();
     }
+    if needs_writer || needs_ibsl {
+        js.push_str("const $e=new TextEncoder();\n");
+    }
     if needs_writer {
         js.push_str(WRITER_JS);
+    }
+    if needs_ibsl {
+        js.push_str(IBSL_JS);
     }
     js.push_str(READER_JS);
     if grants.rules.is_empty() {
@@ -715,22 +750,42 @@ fn generate_esm(
     let mut body = String::new();
     for (i, (name, row)) in rows.iter().enumerate() {
         let params: Vec<String> = (0..row.params.len).map(|j| format!("$a{j}")).collect();
+        let mut scalar_params = Vec::new();
+        let mut table_exprs = Vec::new();
+        for (j, pid) in row.params.iter().enumerate() {
+            let ty = plan.source_params[pid.0 as usize].ty;
+            if let Some(layout) = flat_list_layout(plan, ty) {
+                let spec = ibsl_spec_js(plan, ty, &layout)?;
+                table_exprs.push(format!("$ibsl($a{j},{spec})"));
+            } else {
+                scalar_params.push((j, ty));
+            }
+        }
         let mut encode = String::new();
-        let args_expr = if row.params.is_empty() {
+        let args_expr = if scalar_params.is_empty() {
             "$A0"
         } else {
-            writeln!(encode, "const $w=new $Wr();$w.c(6,{});", row.params.len).unwrap();
-            for (j, pid) in row.params.iter().enumerate() {
-                let ty = plan.source_params[pid.0 as usize].ty;
+            writeln!(
+                encode,
+                "const $w=new $Wr();$w.c(6,{});",
+                scalar_params.len()
+            )
+            .unwrap();
+            for (j, ty) in scalar_params {
                 let expr = encode_value(plan, ty, &format!("$a{j}"), 0)?;
                 writeln!(encode, "{expr};").unwrap();
             }
             "$w.out()"
         };
+        let tables_arg = if table_exprs.is_empty() {
+            String::new()
+        } else {
+            format!(",[{}]", table_exprs.join(","))
+        };
         let decode = decode_value(plan, row.ty, 0)?;
         writeln!(
             body,
-            "async function $f{i}({}){{{encode}const $r=new $Rd(await $ask({},{args_expr})),$v={decode};$r.end();return $v;}}",
+            "async function $f{i}({}){{{encode}const $r=new $Rd(await $ask({},{args_expr}{tables_arg})),$v={decode};$r.end();return $v;}}",
             params.join(","),
             quote(name),
         )
@@ -878,6 +933,76 @@ fn decode_value(plan: &Plan, ty: TypesId, depth: usize) -> Result<String, String
     })
 }
 
+fn scalar_of(plan: &Plan, ty: TypesId) -> Option<(exact_slab::ColKind, bool)> {
+    let row = plan.types.get(ty.0 as usize)?;
+    match row.kind {
+        TypeKind::Number => Some((exact_slab::ColKind::F64, false)),
+        TypeKind::Bool => Some((exact_slab::ColKind::Bool, false)),
+        TypeKind::String => Some((exact_slab::ColKind::Str, false)),
+        TypeKind::Unit => Some((exact_slab::ColKind::Unit, false)),
+        TypeKind::Option => {
+            let (kind, nested) = scalar_of(plan, row.elem?)?;
+            (!nested).then_some((kind, true))
+        }
+        TypeKind::List | TypeKind::Record => None,
+    }
+}
+
+fn flat_list_layout(plan: &Plan, ty: TypesId) -> Option<exact_slab::RowLayout> {
+    let list = plan.types.get(ty.0 as usize)?;
+    let elem = (list.kind == TypeKind::List).then(|| plan.types.get(list.elem?.0 as usize))??;
+    if elem.kind != TypeKind::Record
+        || elem.fields.is_empty()
+        || elem.fields.len as usize > exact_slab::MAX_FIELDS
+    {
+        return None;
+    }
+    let cols: Vec<_> = elem
+        .fields
+        .iter()
+        .map(|fid| {
+            let field = plan.field(fid);
+            let (kind, nullable) = scalar_of(plan, field.ty)?;
+            Some((plan.str(field.name), kind, nullable))
+        })
+        .collect::<Option<_>>()?;
+    exact_slab::RowLayout::new(&cols)
+}
+
+/// Formats the static IBSL layout arguments for `$ibsl` from a flat-record list type.
+fn ibsl_spec_js(
+    plan: &Plan,
+    list_ty: TypesId,
+    layout: &exact_slab::RowLayout,
+) -> Result<String, String> {
+    let elem = plan
+        .type_(list_ty)
+        .elem
+        .ok_or("flat list missing element type")?;
+    let fields = plan.type_(elem).fields;
+    let cols: Vec<String> = fields
+        .iter()
+        .zip(&layout.cols)
+        .map(|(fid, col)| {
+            let name = quote(plan.str(plan.field(fid).name));
+            format!(
+                "[{name},{},{},{}]",
+                col.kind as u8,
+                u8::from(col.nullable),
+                col.offset
+            )
+        })
+        .collect();
+    Ok(format!(
+        "{},{},{},{},[{}]",
+        layout.schema_id as u32,
+        (layout.schema_id >> 32) as u32,
+        layout.stride,
+        u8::from(layout.has_null_mask),
+        cols.join(",")
+    ))
+}
+
 fn verify_esm(js: &str) -> Result<(), String> {
     let alloc = Allocator::default();
     let parsed = OxcParser::new(&alloc, js, SourceType::mjs()).parse();
@@ -897,11 +1022,10 @@ let $car=null,$g=0;\n\
 const $gone=()=>Error('the session closed');\n\
 function $close(){$g++;const c=$car;$car=null;c?.close();}\n\
 globalThis.addEventListener?.('pagehide',e=>{if(!e.persisted)$close();});\n\
-async function $ask(s,a){const g=$g,m=await $load();if(g!==$g)throw $gone();\
-try{return await ($car??=$open(m)).ask(s,a);}catch(e){if(e?.unknown)e.code='E_UNKNOWN';throw e;}}\n";
+async function $ask(s,a,t){const g=$g,m=await $load();if(g!==$g)throw $gone();\
+try{return await ($car??=$open(m)).ask(s,a,t);}catch(e){if(e?.unknown)e.code='E_UNKNOWN';throw e;}}\n";
 
 const WRITER_JS: &str = "\
-const $e=new TextEncoder();\n\
 class $Wr{\n\
 constructor(){this.b=new Uint8Array(64);this.v=new DataView(this.b.buffer);this.n=0;}\n\
 g(x){let m=this.n+x;if(m<=this.b.length)return;let c=this.b.length;while(c<m)c*=2;const b=new Uint8Array(c);b.set(this.b.subarray(0,this.n));this.b=b;this.v=new DataView(b.buffer);}\n\
@@ -913,6 +1037,56 @@ q(x,f){if(x==null){this.g(1);this.b[this.n++]=4;}else{this.g(1);this.b[this.n++]
 c(t,k){this.g(5);this.b[this.n++]=t;this.v.setUint32(this.n,k,true);this.n+=4;}\n\
 l(a,f){this.c(6,a.length);for(const x of a)f(x);}\n\
 out(){return this.b.subarray(0,this.n);}\n\
+}\n";
+
+const IBSL_JS: &str = "\
+function $ibsl(rows,sLo,sHi,stride,hasNull,cols){\n\
+if(!Array.isArray(rows))throw TypeError('expected an array of rows');\n\
+const n=rows.length,cLen=cols.length;\n\
+let poolLen=0,ascii=1,enc=null,hasStr=false;\n\
+for(let c=0;c<cLen;c++)if(cols[c][1]===5){hasStr=true;break;}\n\
+if(hasStr){\n\
+for(let r=0;r<n;r++){\n\
+const row=rows[r];if(row==null||typeof row!=='object')throw TypeError('expected record row');\n\
+for(let c=0;c<cLen;c++){\n\
+const col=cols[c];if(col[1]!==5)continue;\n\
+const v=row[col[0]];\n\
+if(v==null){if(!col[2])throw TypeError('missing required field '+col[0]);continue;}\n\
+if(typeof v!=='string')throw TypeError('expected string for '+col[0]);\n\
+let a=true;for(let k=0;k<v.length;k++)if(v.charCodeAt(k)>=128){a=false;break;}\n\
+if(a){poolLen+=v.length;}else{ascii=0;const u=$e.encode(v);(enc??=new Map()).set(r*cLen+c,u);poolLen+=u.byteLength;}\n\
+}\n\
+}\n\
+}\n\
+const rowsOff=64+n*24,poolOff=rowsOff+n*stride,total=Math.ceil((poolOff+poolLen)/8)*8;\n\
+if(!Number.isFinite(total)||total>16777216)throw RangeError('table exceeds 16 MiB limit');\n\
+const out=new Uint8Array(total),dv=new DataView(out.buffer);\n\
+dv.setUint32(0,0x4c534249,true);dv.setUint32(4,1,true);\n\
+dv.setUint32(8,sLo,true);dv.setUint32(12,sHi,true);\n\
+dv.setUint32(16,1,true);dv.setUint32(24,n,true);dv.setUint32(28,stride,true);\n\
+dv.setUint32(32,ascii|(hasNull?4:0),true);dv.setUint32(36,64,true);\n\
+dv.setUint32(40,rowsOff,true);dv.setUint32(44,poolOff,true);\n\
+dv.setUint32(48,poolLen,true);dv.setUint32(56,total,true);\n\
+let pAt=0;\n\
+for(let r=0;r<n;r++){\n\
+dv.setUint32(64+r*24+8,1,true);\n\
+const row=rows[r];if(row==null||typeof row!=='object')throw TypeError('expected record row');\n\
+const base=rowsOff+r*stride;let nLo=0,nHi=0;\n\
+for(let c=0;c<cLen;c++){\n\
+const [name,kind,nullable,off]=cols[c],v=row[name];\n\
+if(kind===6){if(nullable&&v===null){if(c<32)nLo|=1<<c;else nHi|=1<<(c-32);}continue;}\n\
+if(v==null){if(!nullable)throw TypeError('missing required field '+name);if(c<32)nLo|=1<<c;else nHi|=1<<(c-32);continue;}\n\
+if(kind===1){if(typeof v!=='number'||!Number.isFinite(v))throw TypeError('expected finite number for '+name);dv.setFloat64(base+off,v,true);}\n\
+else if(kind===4){if(typeof v!=='boolean')throw TypeError('expected bool for '+name);dv.setUint32(base+off,v?1:0,true);}\n\
+else if(kind===5){\n\
+const u=enc?.get(r*cLen+c);\n\
+if(u!==undefined){const len=u.byteLength;dv.setUint32(base+off,pAt,true);dv.setUint32(base+off+4,len,true);out.set(u,poolOff+pAt);pAt+=len;}\n\
+else{const len=v.length;dv.setUint32(base+off,pAt,true);dv.setUint32(base+off+4,len,true);const dst=poolOff+pAt;for(let k=0;k<len;k++)out[dst+k]=v.charCodeAt(k);pAt+=len;}\n\
+}\n\
+}\n\
+if(hasNull){dv.setUint32(base,nLo>>>0,true);dv.setUint32(base+4,nHi>>>0,true);}\n\
+}\n\
+return out;\n\
 }\n";
 
 const READER_JS: &str = "\

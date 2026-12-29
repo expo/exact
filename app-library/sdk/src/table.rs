@@ -185,11 +185,13 @@ fn read_imported<T>(handle: u64, start: usize, end: usize, read: impl FnOnce(&[u
     if length == 0 {
         return read(&[]);
     }
-    let mut buf = vec![0u8; length];
-    // SAFETY: `buf` holds `length` writable bytes.
-    let status = unsafe { abi::wasm::read(handle, start, length, buf.as_mut_ptr()) };
+    let mut words = vec![0u64; length.div_ceil(8)];
+    // SAFETY: `words` holds at least `length` writable, 8-byte-aligned bytes.
+    let status = unsafe { abi::wasm::read(handle, start, length, words.as_mut_ptr().cast()) };
     assert_eq!(status, 0, "Exact refused to read table handle {handle}");
-    read(&buf)
+    // SAFETY: `words` was initialized to zero and written by `abi::wasm::read` for `length` bytes.
+    let bytes = unsafe { std::slice::from_raw_parts(words.as_ptr().cast::<u8>(), length) };
+    read(bytes)
 }
 
 pub(crate) unsafe fn bytes(bytes: &abi::Bytes) -> &[u8] {
