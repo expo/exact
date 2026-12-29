@@ -4,66 +4,7 @@ use contract_syntax::Span;
 use exact_kernel_style::StyleId;
 use std::collections::HashMap;
 
-pub(super) struct SiteDesign {
-    pub folded: exact_forma::Folding,
-    // The app starts at zero. Each package occupies its own band (LLP 1121 D11).
-    bands: Vec<(u32, usize)>,
-}
-
-impl SiteDesign {
-    pub(super) fn location(&self, line: u32) -> Result<(usize, u32), String> {
-        let &(base, source) = self
-            .bands
-            .iter()
-            .rev()
-            .find(|(base, _)| *base <= line)
-            .ok_or("missing design source")?;
-        Ok((source, line - base))
-    }
-}
-
 impl SourceMap {
-    pub(super) fn site_design(&self, trace: bool) -> Result<Option<SiteDesign>, String> {
-        let mut app = None;
-        let mut packages = vec![];
-        let mut bands = vec![];
-        for (source, (path, text)) in self.compiled_sources().enumerate() {
-            if Some(source) == self.sources.app_design_source {
-                app = Some(exact_forma::parse(text).map_err(|e| format!("{e:?}"))?);
-                bands.insert(0, (0, source));
-                continue;
-            }
-            let Some(home) = self.sources.home(source).filter(|p| p.ends_with(".forma")) else {
-                continue;
-            };
-            let crate::resolve::Origin::Package { name, root, .. } = &self.sources.origins[source]
-            else {
-                continue;
-            };
-            bands.push((contract_lower::package_band_line(packages.len(), 0), source));
-            packages.push(contract_syntax::DesignSource {
-                path: path.display().to_string(),
-                home: home.into(),
-                text: text.to_string(),
-                source_id: source as u32,
-                package: Some(name.clone()),
-                root: Some(root.display().to_string()),
-                bindable: false,
-            });
-        }
-        let Some(design) = contract_lower::with_package_designs(app, &packages) else {
-            return Ok(None);
-        };
-        let check = || exact_forma::check_design(design, &contract_lower::forma_vocab());
-        let folded = if trace {
-            exact_forma::traced(check)
-        } else {
-            check()
-        }
-        .map_err(|e| format!("{e:?}"))?;
-        Ok(Some(SiteDesign { folded, bands }))
-    }
-
     /// The authored attribute and its range, before shorthand expansion.
     pub(crate) fn binding_location(
         &self,
@@ -113,11 +54,7 @@ impl SourceMap {
     }
 
     /// Kinds 3/4/5 are authored/shared/default bindings. Kind 6 holds token links.
-    pub(super) fn style_sites(
-        &self,
-        bytes: &[u8],
-        design: Option<&SiteDesign>,
-    ) -> Result<Vec<(u8, u64, Span, Span)>, String> {
+    pub(super) fn style_sites(&self, bytes: &[u8]) -> Result<Vec<(u8, u64, Span, Span)>, String> {
         let mut rows = vec![];
         for (node, site) in self.sites.nodes.iter().enumerate() {
             for (row, origin) in &site.rows {
@@ -137,7 +74,7 @@ impl SourceMap {
             }
         }
         let plan = exact_plan::Plan::decode(bytes).map_err(|e| e.to_string())?;
-        let Some(design) = design else {
+        let Some(design) = &self.sites.design else {
             return Ok(rows);
         };
         let folded = &design.folded;
@@ -148,22 +85,24 @@ impl SourceMap {
             self.declaration_span(source, line, name.col, &mut lines)
         };
         for (token, checked) in folded.design.tokens.iter().zip(&folded.tokens) {
-            let reads = checked
+            if !design.authored(token.name.line) {
+                continue;
+            }
+            let reads: Vec<_> = checked
                 .names
                 .iter()
                 .chain(&checked.reads)
                 .map(String::as_str)
                 .collect();
-            declarations.insert(checked.name.as_str(), (span(&token.name)?, reads));
+            let declaration = (span(&token.name)?, reads);
+            // The plan keeps the authored spelling. References use canonical role names.
+            if checked.name != token.name.value {
+                declarations.insert(checked.name.as_str(), declaration.clone());
+            }
+            declarations.insert(token.name.value.as_str(), declaration);
         }
-        for name in folded
-            .design
-            .params
-            .iter()
-            .map(|t| &t.name)
-            .chain(folded.design.dials.iter().map(|d| &d.name))
-        {
-            declarations.insert(name.value.as_str(), (span(name)?, vec![]));
+        for dial in &folded.design.dials {
+            declarations.insert(dial.name.value.as_str(), (span(&dial.name)?, vec![]));
         }
         for (index, token) in plan.theme.iter().enumerate() {
             let mut links = vec![];

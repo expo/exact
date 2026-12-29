@@ -92,21 +92,15 @@ impl SourceMap {
 
     /// Encode the ordinary development sites, optionally including the component call sites.
     pub fn development_table_with_uses(&self, plan: &[u8], uses: bool) -> Result<Vec<u8>, String> {
-        self.encode_sites(plan, uses, true, self.site_design(false)?.as_ref())
+        self.encode_sites(plan, uses, true)
     }
 
     /// Encode declaration provenance for verification without caller or revision records.
     pub fn verification_table(&self, plan: &[u8]) -> Result<Vec<u8>, String> {
-        self.encode_sites(plan, false, false, self.site_design(false)?.as_ref())
+        self.encode_sites(plan, false, false)
     }
 
-    pub(super) fn encode_sites(
-        &self,
-        plan: &[u8],
-        uses: bool,
-        revision: bool,
-        design: Option<&super::style_sites::SiteDesign>,
-    ) -> Result<Vec<u8>, String> {
+    fn encode_sites(&self, plan: &[u8], uses: bool, revision: bool) -> Result<Vec<u8>, String> {
         let mut out = b"XST\x01".to_vec();
         out.extend_from_slice(&Sha256::digest(plan));
         let nodes = self
@@ -132,7 +126,7 @@ impl SourceMap {
             .flatten()
             .enumerate()
             .map(|(id, &(span, _))| (COMPONENT_USE_SITE, id as u64, span, self.end(span)));
-        let styles = self.style_sites(plan, design)?;
+        let styles = self.style_sites(plan)?;
         let mut keys = std::collections::HashSet::new();
         let mut line_starts = std::collections::HashMap::new();
         for (kind, id, span, end) in nodes

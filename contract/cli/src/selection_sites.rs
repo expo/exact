@@ -1,5 +1,5 @@
 //! Declaration choices recorded in the development envelope.
-use super::{style_sites::SiteDesign, SourceMap};
+use super::SourceMap;
 use contract_lower::{AttributeArms, CaptureSites, Profile};
 use contract_syntax::Span;
 use serde_json::{json, Value};
@@ -80,11 +80,11 @@ impl SourceMap {
             json!({"file":path,"start":start,"end":stop,"line":span.line,"col":span.col,"end_line":end.line,"end_col":end.end_col}),
         )
     }
-    fn selection_sites(&self, bytes: &[u8], design: Option<&SiteDesign>) -> Result<Value, String> {
+    fn selection_sites(&self, bytes: &[u8]) -> Result<Value, String> {
         let plan = exact_plan::Plan::decode(bytes).map_err(|e| e.to_string())?;
         let mut lines = LineStarts::new();
-        let tokens = self.token_selections(&plan, &mut lines, design)?;
-        let omitted = self.omitted_sites(&mut lines, design)?;
+        let tokens = self.token_selections(&plan, &mut lines)?;
+        let omitted = self.omitted_sites(&mut lines)?;
         let mut rows = serde_json::Map::new();
         for s in &self.sites.selections {
             let candidates = s
@@ -216,11 +216,13 @@ impl SourceMap {
         &self,
         plan: &exact_plan::Plan,
         lines: &mut LineStarts,
-        design: Option<&SiteDesign>,
     ) -> Result<Value, String> {
         let mut tokens = serde_json::Map::new();
-        if let Some(design) =
-            design.filter(|d| d.folded.design.tokens.iter().any(|t| !t.whens.is_empty()))
+        if let Some(design) = self
+            .sites
+            .design
+            .as_ref()
+            .filter(|d| d.folded.design.tokens.iter().any(|t| !t.whens.is_empty()))
         {
             let folded = &design.folded;
             let mut range = |line, col| {
@@ -229,7 +231,12 @@ impl SourceMap {
             };
             for (id, p) in plan.theme.iter().enumerate() {
                 let name = plan.str(p.name);
-                let Some(index) = folded.tokens.iter().position(|t| t.name == name) else {
+                let Some(index) = folded
+                    .design
+                    .tokens
+                    .iter()
+                    .position(|t| t.name.value == name && design.authored(t.name.line))
+                else {
                     continue;
                 };
                 let token = &folded.design.tokens[index];
@@ -260,14 +267,38 @@ impl SourceMap {
                             let checked = &folded.tokens[index];
                             let t = &folded.design.tokens[index];
                             let trace = &checked.by_tuple;
-                            let (line, col) = match trace.selected[tuple][side] {
-                                Some(i) => (t.whens[i].line, t.whens[i].col),
-                                None => (t.name.line, t.name.col),
+                            let (line, col, value) = match trace.selected[tuple][side] {
+                                Some(i) => {
+                                    let w = &t.whens[i];
+                                    (w.line, w.col, &w.value.value)
+                                }
+                                None => (t.name.line, t.name.col, &t.value.value),
                             };
                             links.push(range(line, col)?);
+                            // The tuple records both schemes. Follow only names in this side's winner.
+                            let names = |name: &str| {
+                                value
+                                    .split(|c: char| !c.is_alphanumeric() && !"._-".contains(c))
+                                    .any(|word| word == name)
+                            };
                             if let Some(&at) = trace.at.get(tuple) {
                                 for &i in &trace.reads[at as usize].0 {
-                                    walk(i as usize, tuple, side, folded, range, seen, links)?
+                                    let i = i as usize;
+                                    if trace.selected[tuple][0] == trace.selected[tuple][1]
+                                        || names(&folded.tokens[i].name)
+                                        || names(&folded.design.tokens[i].name.value)
+                                    {
+                                        walk(i, tuple, side, folded, range, seen, links)?
+                                    }
+                                }
+                            }
+                            for dial in &folded.design.dials {
+                                let name = &dial.name;
+                                if checked.reads.contains(&name.value) && names(&name.value) {
+                                    let link = range(name.line, name.col)?;
+                                    if !links.contains(&link) {
+                                        links.push(link);
+                                    }
                                 }
                             }
                             Ok(())
@@ -302,11 +333,10 @@ impl SourceMap {
     }
 
     /// Extended development records are selected only by readers of declaration choices.
-    pub fn selection_table(&self, plan: &[u8], _app: &std::path::Path) -> Result<Vec<u8>, String> {
+    pub fn selection_table(&self, plan: &[u8], app: &std::path::Path) -> Result<Vec<u8>, String> {
         use sha2::{Digest, Sha256};
-        let design = self.site_design(true)?;
-        let mut out = self.encode_sites(plan, true, true, design.as_ref())?;
-        let selections = self.selection_sites(plan, design.as_ref())?;
+        let mut out = self.development_table(plan, app)?;
+        let selections = self.selection_sites(plan)?;
         if selections != Value::Null {
             out.truncate(out.len() - 32);
             let locations = out.split_off(36);

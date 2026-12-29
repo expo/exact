@@ -8,11 +8,7 @@ impl SourceMap {
         self.sites.nodes.iter().map(|site| site.omitted.len()).sum()
     }
 
-    pub(super) fn omitted_sites(
-        &self,
-        lines: &mut LineStarts,
-        design: Option<&super::style_sites::SiteDesign>,
-    ) -> Result<Value, String> {
+    pub(super) fn omitted_sites(&self, lines: &mut LineStarts) -> Result<Value, String> {
         let mut records = serde_json::Map::new();
         for (node, site) in self.sites.nodes.iter().enumerate() {
             for (row, applying, name) in &site.omitted {
@@ -21,13 +17,12 @@ impl SourceMap {
                 if site.rows.iter().any(|(r, _)| r == row) {
                     continue;
                 }
-                let winner = design.and_then(|d| {
+                let winner = self.sites.design.as_ref().and_then(|d| {
                     let design = &d.folded.design;
-                    let source = self.sources.app_design_source?;
                     let token = design.tokens.iter().find(|t| t.name.value == *name)?;
-                    Some((source, design, token))
+                    Some((d, design, token))
                 });
-                let record = if let Some((source, design, token)) = winner {
+                let record = if let Some((d, design, token)) = winner {
                     let dial = design
                         .dials
                         .iter()
@@ -40,8 +35,10 @@ impl SourceMap {
                             continue;
                         }
                         let applying = self.selection_range(*applying, lines)?;
-                        let mut range =
-                            |line, col| self.declaration_range(source, line, col, lines);
+                        let mut range = |line, col| {
+                            let (source, line) = d.location(line)?;
+                            self.declaration_range(source, line, col, lines)
+                        };
                         json!({"token":name,"applying":applying,
                             "alias":range(token.name.line,token.name.col)?,"dial":dial.name.value,
                             "declaration":range(dial.name.line,dial.name.col)?,"kind":dial.kind.name(),"value":"inherit"})

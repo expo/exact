@@ -625,3 +625,102 @@ fn literal_colours_do_not_link_to_app_names() {
         assert!(table.get(6, id + count).is_none(), "{name}");
     }
 }
+
+#[test]
+fn development_sites_include_a_dial_read_only_by_a_component_param() {
+    let dir = Dir::new("param-dial");
+    dir.write(
+        "app/app.forma",
+        "forma app\n\ndials\n  accent: color = #123456\n",
+    );
+    let root = dir.write("app/app.contract", "component App\n  params\n    ink: color = \"accent\"\n  view\n    column background-color=\"param.ink\"\n");
+    let (plan, map) = contract::compile_path_mapped(&root).unwrap();
+    map.development_table(&plan.encode(), root.parent().unwrap())
+        .unwrap();
+}
+
+#[test]
+fn development_sites_accept_profile_colours() {
+    let dir = Dir::new("profile");
+    dir.write(
+        "app/app.forma",
+        "forma app\n\ntheme\n  ink = color(--press 0.1 0.8 0.2 0.05)\n",
+    );
+    let root = dir.write("app/app.contract", "color-profile --press src=\"assets/press.icc\"\ncomponent App\n  view\n    column background-color=\"ink\"\n");
+    let (plan, map) = contract::compile_path_mapped(&root).unwrap();
+    map.development_table(&plan.encode(), root.parent().unwrap())
+        .unwrap();
+}
+
+#[test]
+fn development_links_keep_bare_roles_and_distinguish_params_from_tokens() {
+    let dir = Dir::new("role-links");
+    dir.write("app/app.ts", "export {};\n");
+    dir.write("app/app.forma", "forma app\n\ntheme\n  secondary-label = #123456\n  Card.ink = #abcdef\n\nparams\n  Card.ink = #998877\n");
+    let root = dir.write("app/app.contract", "component Card\n  params\n    ink: color = \"#112233\"\n  view\n    column background-color=\"param.ink\"\ncomponent App\n  view\n    column background-color=\"Card.ink\"\n      text \"Label\" color=\"secondary-label\"\n      Card()\n");
+    let (plan, map) = contract::compile_path_mapped(&root).unwrap();
+    let bytes = plan.encode();
+    let data = map
+        .development_table(&bytes, root.parent().unwrap())
+        .unwrap();
+    let table = contract::SourceMap::read_development_table(&data, &bytes).unwrap();
+    let line = |name: &str| {
+        let i = plan
+            .theme
+            .iter()
+            .position(|t| plan.str(t.name) == name)
+            .unwrap_or_else(|| panic!("missing {name}"));
+        table.get(6, (i as u64) << 32).map(|r| r.position[0])
+    };
+    assert_eq!(
+        [line("secondary-label"), line("Card.ink")],
+        [Some(4), Some(5)]
+    );
+}
+
+#[test]
+fn selection_links_follow_each_schemes_alias_and_dial() {
+    let dir = Dir::new("scheme-links");
+    dir.write("app/app.forma", "forma app\n\naxes\n  shade = black | dim  under scheme=dark\n\ndials\n  accent: color = #123456\n\ntheme\n  day = accent\n  night = #111111\n  ink = day\n    when shade=dim: night\n");
+    let root = dir.write(
+        "app/app.contract",
+        "component App\n  view\n    column background-color=\"ink\"\n",
+    );
+    let (plan, map) = contract::compile_path_mapped(&root).unwrap();
+    let data = map
+        .selection_table(&plan.encode(), root.parent().unwrap())
+        .unwrap();
+    let start = 40 + u32::from_le_bytes(data[36..40].try_into().unwrap()) as usize;
+    let json: serde_json::Value = serde_json::from_slice(&data[start..data.len() - 32]).unwrap();
+    let id = plan
+        .theme
+        .iter()
+        .position(|t| plan.str(t.name) == "ink")
+        .unwrap();
+    let sides = &json["tokens"][id.to_string()]["tuples"][1];
+    let lines = |side: usize| {
+        sides[side]["links"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|l| l["line"].as_u64().unwrap())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!([lines(0), lines(1)], [vec![12, 10, 7], vec![13, 11]]);
+}
+
+#[test]
+fn package_links_use_the_manifest_design_path() {
+    let dir = Dir::new("custom-path");
+    package(&dir, "reading", None);
+    dir.write("app/node_modules/@acme/reading/package.json",r#"{"name":"@acme/reading","version":"1.0.0","exports":{".":"./index.contract"},"forma":"look.design"}"#);
+    dir.write("app/node_modules/@acme/reading/look.design", READING);
+    let root = app(&dir, &["reading"], None);
+    let (plan, map) = contract::compile_path_mapped(&root).unwrap();
+    let bytes = plan.encode();
+    let data = map
+        .development_table(&bytes, root.parent().unwrap())
+        .unwrap();
+    let table = contract::SourceMap::read_development_table(&data, &bytes).unwrap();
+    assert!(table.get(6, 0).unwrap().path.ends_with("look.design"));
+}
