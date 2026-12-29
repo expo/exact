@@ -258,7 +258,7 @@ The action runs once when the text mounts and then each time the answer changes,
 - Use `line-clamp` for a paragraph. For a line that does not wrap, use `white-space="nowrap"` or `"pre"` with `overflow="hidden"` and `text-overflow="ellipsis"`. A line that can overflow visibly reports `false`.
 - With `text-fit`, the answer is that of the text at its smaller size.
 - Put the event on the whole paragraph. An inline run cannot report it.
-- With `-exact-allows-tightening`, iOS and macOS can squeeze a line that is slightly too wide until it fits, and the answer is still `true`.
+- On iOS and macOS, a single line that fits with `-exact-allows-tightening` reports `false`, even when the letters move closer together. It reports `true` when an ellipsis replaces letters.
 - Keep the button from changing the width of the text. If the button makes the text narrower, the two can turn each other on and off.
 - Linux and Windows do not report it, and `exact check` refuses it there. Offer the full text always, or in a component for those hosts.
 
@@ -318,7 +318,7 @@ The inner radius is 16, the radius of the card less the 8 points between the two
 
 ### Follow the corners of the display
 
-A card near the edge of the screen looks right when its corners run parallel to those of the display. On Android 12 and later, `env(-exact-display-corner-radius)` is the largest corner radius of the display, in the same points as every length.
+A card near the edge of the screen looks right when its corners run parallel to those of the display. On iOS 26 and later and Android 12 and later, `env(-exact-display-corner-radius)` is the largest corner radius of the display, in the same points as every length.
 
 ```contract
 component App:
@@ -331,8 +331,8 @@ On a display with corners of 48 points, the card's radius is 40: the display's r
 
 - It is one number for all four corners. It changes when the window moves away from a corner, as in split screen.
 - In a corner, use it alone, in `calc()` with numbers and pixels, or in `max()` with them. A percentage is a fallback only for the name alone. `width`, `padding` and the other lengths take it too.
-- Android 11 and earlier, macOS, Windows, Linux and the web do not report a radius, so the fallback applies. Without a fallback the corner is square.
-- `exact check` refuses the name on iOS. Write a length there, such as `border-radius=44`.
+- On iOS 26 and later a square window reports zero, even with a nonzero fallback.
+- Versions before iOS 26 or Android 12, macOS, Windows, Linux and the web do not report a radius, so the fallback applies. Without a fallback the corner is square.
 
 ### Cast a shadow from text or artwork
 

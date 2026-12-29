@@ -126,13 +126,10 @@ fn middle_ellipsis_refusals(
 
 /// The values that a target has no way to draw. The engine gives a corner that follows the box
 /// around its radius, but a browser has no such value, and a terminal draws no arc. The room between
-/// the lines of a font is the paragraph's own setting on Apple's platforms and Android. A host that
-/// has not learned to report the display's corners is refused instead of showing a fallback for a
-/// value that its platform has.
+/// the lines of a font is the paragraph's own setting on Apple's platforms and Android.
 fn value_refusals(plan: &Plan, target: &str, map: Option<&SourceMap>) -> Vec<CompileError> {
     use exact_core_plan::{gaps_lines, node_bindings, BindingKey};
     let follows_box = exact_core_plan::follows_box_test(plan);
-    let reads_display_corner = exact_core_plan::display_corner_test(plan);
     let intervals = matches!(target, "ios" | "macos" | "android");
     let corners = matches!(target, "web" | "terminal");
     let lines = !matches!(target, "ios" | "macos" | "android" | "windows" | "terminal");
@@ -143,9 +140,6 @@ fn value_refusals(plan: &Plan, target: &str, map: Option<&SourceMap>) -> Vec<Com
             }
             if corners && follows_box(&b) {
                 return Some((b, crate::terminal::no_concentric_corner(target)));
-            }
-            if target == "ios" && reads_display_corner(&b) {
-                return Some((b, crate::terminal::no_display_corner(target)));
             }
             (lines && gaps_lines(plan, &b)).then(|| (b, crate::terminal::no_line_gap(target)))
         })?;
@@ -521,6 +515,25 @@ fn check_node_features(
     map: Option<&SourceMap>,
     errors: &mut Vec<CompileError>,
 ) {
+    if !matches!(target, "ios" | "macos") && exact_core_plan::native_tables::popover_range(plan) {
+        let site = map.and_then(|map| {
+            let actions = (0..plan.actions.len() as u32).map(ActionsId);
+            map.call_sites(plan, actions, |op, id| {
+                op.op == Opcode::Command && op.args[1] == 4 && plan.str(id) == "showPopover"
+            })
+            .into_iter()
+            .next()
+        });
+        let mut error = CompileError::from(contract_lower::LowerError {
+            id: "type-popover-command",
+            span: site.map_or(Span::default(), |(_, span)| span),
+            message: format!(
+                r#"`showPopover` cannot use selectionStart and selectionEnd on {target}. Use `popovertarget="reading"` on a button or, on the web, `showPopover("reading", source="sentence")`."#
+            ),
+        });
+        error.file = site.map(|(file, _)| file.into());
+        errors.push(error);
+    }
     errors.extend(value_refusals(plan, target, map));
     errors.extend(group_drop_refusals(plan, target, map));
     errors.extend(status_place_refusals(plan, target, map));
@@ -1169,10 +1182,12 @@ impl SourceMap {
             }
         }
         let within = sites.event_fields.get("FocusEvent.within");
-        if let Some(read) = within.filter(|_| !matches!(target, "android" | "linux")) {
+        if let Some(read) =
+            within.filter(|_| !matches!(target, "ios" | "macos" | "android" | "linux"))
+        {
             errors.push(refusal(
                 "focus-within-target", read.first,
-                format!("`{target}` does not say whether the other element of a focus move is inside the listener. Comparing whole events also reads `FocusEvent.within`. Target web, Android or Linux. On macOS you can compare the `relatedTarget` of `blur` or `focusout`, and on every host the `target` of `focus`."),
+                format!("`{target}` does not say whether the other element of a focus move is inside the listener. Comparing whole events also reads `FocusEvent.within`. Omit `within` or target web, iOS, macOS, Android or Linux."),
             ));
         }
         if let Some(span) = sites.section_reorder {

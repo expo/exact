@@ -270,6 +270,7 @@ impl Selected {
         self.config.uikit.list_rotors = exact_core_plan::list_rotors(plan);
         self.config.accessibility_actions = exact_core_plan::accessibility_actions(plan);
         self.config.uikit.access_focus = selection::accessibility_focus(plan);
+        self.config.focus_pairs = plan.reads_focus_pairs();
         self.config.uikit.access_disabled = selection::access_disabled(plan);
         self.config.show_picker = super::sharing::uses_show_picker(plan);
         self.config.uikit.url_results = exact_apple_stamp::classify::url_results(plan);

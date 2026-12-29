@@ -327,8 +327,13 @@ fn build_at(
         owner.snap_changes |= reloadable && !canvas && origin.is_none();
         owner.scroll_drag_start |= owner.scroll_drag_end;
         owner.element_scroll = (owner.element_scroll || reloadable) && !canvas && origin.is_none();
-        hooks.viewport =
-            is_resident || selection::viewport(&plan) || fold_env || owner.scroll_geometry;
+        let display_corner = enabled(exact_core_plan::uses_display_corner);
+        sources.swift(display_corner, "display-corner/DisplayCorner");
+        hooks.viewport = is_resident
+            || display_corner
+            || selection::viewport(&plan)
+            || fold_env
+            || owner.scroll_geometry;
         let search = enabled(selection::uikit_search);
         own.config.uikit.bar_menus |= reloadable;
         own.config.uikit.arrangement = owner.arrangement || owner.route_bar;
@@ -480,6 +485,10 @@ fn build_at(
         own.config.uikit.press_detail = hooks.press_detail;
         hooks.surfaces = has_drawer(&app_worlds);
         hooks.surface_events = hooks.surfaces && (reloadable || hears_surfaces(&plan));
+        sources.swift(
+            hooks.focus_pairs && hooks.field && origin.is_none(),
+            "focus/FocusPairs",
+        );
         let native_input = captured_inputs::add_event_sources(
             &mut sources,
             &plan,
@@ -1196,6 +1205,7 @@ fn build_at(
             &mut registry,
             &mut sources,
         );
+        push_answers::link(&manifest, &identifier, &mut registry, &mut sources)?;
         sources.applier_sources(&hooks, app == "notes");
         if hooks.checks_script() {
             header += "bool exact_ibex_update_loads(const uint8_t *, size_t, uint8_t *, size_t);\n";

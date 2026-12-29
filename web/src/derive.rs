@@ -16,10 +16,51 @@ pub(crate) fn equality() -> &'static str {
     crate::expr::Helper::Equal.source()
 }
 
+// When a map rebuilds a record, every row that captures it would otherwise
+// compare its entire nested list again, even if only a label changed.
+fn mapped_groups(plan: &Plan, d: &exact_plan::DerivesRow) -> bool {
+    use exact_plan::TypeKind::{List, Record};
+    let ty = plan.type_(d.ty);
+    d.owner.is_none()
+        && ty.kind == List
+        && ty.elem.is_some_and(|id| {
+            let record = plan.type_(id);
+            record.kind == Record
+                && record
+                    .fields
+                    .iter()
+                    .any(|f| plan.type_(plan.field(f).ty).kind == List)
+        })
+        && instructions(plan.code(d.body)).any(|op| op.unwrap().op == Opcode::Map)
+}
+
+fn group_lists(plan: &Plan) -> bool {
+    let eligible = |id: usize| mapped_groups(plan, &plan.derives[id]);
+    if plan.facts.tx_split {
+        (0..plan.derives.len()).any(eligible)
+    } else {
+        plan.facts
+            .derive_functions
+            .borrow()
+            .keys()
+            .any(|&id| eligible(id as usize))
+    }
+}
+
+#[cfg(test)]
 pub(crate) fn runtime(scoped: bool, journal: bool, root_only: bool) -> String {
+    cache_runtime(scoped, journal, root_only, false)
+}
+
+pub(crate) fn for_page(plan: &Plan, scoped: bool, journal: bool, root_only: bool) -> String {
+    cache_runtime(scoped, journal, root_only, group_lists(plan))
+}
+
+fn cache_runtime(scoped: bool, journal: bool, root_only: bool, groups: bool) -> String {
     select(
         include_str!("derive.js"),
         &[
+            ("groups", groups),
             // The unscoped range runtime has no owner path or retirement journal.
             ("root", root_only),
             ("journal", journal && !root_only),
@@ -118,13 +159,14 @@ pub(crate) fn inputs(plan: &Plan, code: Code, scope: &Scope) -> Result<Vec<Strin
     let mut inputs = BTreeSet::new();
     let conditional = instructions(plan.code(code))
         .any(|i| i.is_ok_and(|i| matches!(i.op, Opcode::JumpIfFalse | Opcode::JumpIfNone)));
+    let rows = scope.pending_derives.is_some() && scope.frame_region(0).is_some();
     // Keep instruction adjacency while traversing conditional derives. Pulling
     // one here could evaluate an untaken branch and change its refusal boundary.
     let mut lexical = false;
-    let mut pending = vec![code];
+    let mut pending = vec![(code, 0)];
     let mut seen = BTreeSet::new();
-    while let Some(code) = pending.pop() {
-        if !seen.insert((code.offset, code.len)) {
+    while let Some((code, offset)) = pending.pop() {
+        if !seen.insert((code.offset, code.len, offset)) {
             continue;
         }
         let ops = instructions(plan.code(code))
@@ -136,7 +178,12 @@ pub(crate) fn inputs(plan: &Plan, code: Code, scope: &Scope) -> Result<Vec<Strin
             .any(|i| matches!(i.op, Opcode::Map | Opcode::Filter));
         for (at, i) in ops.iter().enumerate() {
             let id = i.args[0] as u32;
+            let depth = || i.args[0] + u64::from(offset);
             let value = match i.op {
+                Opcode::LoadIndex if rows => scope.index(plan, depth()).ok_or("derive index")?,
+                Opcode::LoadItem | Opcode::LoadBound if rows => {
+                    scope.item(plan, depth()).ok_or("derive item")?
+                }
                 Opcode::LoadItem | Opcode::LoadIndex | Opcode::LoadBound => {
                     lexical = true;
                     continue;
@@ -167,7 +214,15 @@ pub(crate) fn inputs(plan: &Plan, code: Code, scope: &Scope) -> Result<Vec<Strin
                         || lazy_input(plan, id)
                         || scope.component_def.is_some()
                     {
-                        pending.push(body);
+                        // A branch reads a dependency in its declaring scope. An arm
+                        // with no bound value contributes depth but no array entry.
+                        let owner = plan.derives[id as usize].owner;
+                        let offset = if rows && owner.is_some() {
+                            scope.owner_offset(plan, owner)?
+                        } else {
+                            0
+                        };
+                        pending.push((body, offset));
                         continue;
                     }
                     call(plan, id, scope)?
@@ -181,8 +236,7 @@ pub(crate) fn inputs(plan: &Plan, code: Code, scope: &Scope) -> Result<Vec<Strin
             inputs.insert(projected(&ops[at + 1..], value, collection));
         }
     }
-    // A forwarded value is already an input. Only a body that reads a frame
-    // itself, including through a branch we cannot pull, needs the frame too.
+    // A direct reader outside a cached derive needs the whole frame.
     if lexical && !scope.flat {
         inputs.extend(scope.values(plan));
     }
@@ -287,13 +341,13 @@ fn projected(ops: &[Instruction], mut value: String, collection: bool) -> String
     value
 }
 
-// A component argument that only reads root state has one value across
-// rows. Keep each reader in the scope graph under the same empty key.
-fn share_across_rows(plan: &Plan, body: Code) -> bool {
-    !plan.facts.development
-        && !plan.facts.test_hooks
-        && crate::routes::joined(plan)
-        && !effects(plan, body).instance
+// An instance slot needs only the key to find its value. Row reads
+// need the surrounding arrays on a joined release page.
+fn needs_frames(plan: &Plan, body: Code) -> bool {
+    plan.facts.development
+        || plan.facts.test_hooks
+        || !crate::routes::joined(plan)
+        || effects(plan, body).frames
 }
 
 pub(crate) fn call(plan: &Plan, mut id: u32, scope: &Scope) -> Result<String, String> {
@@ -349,17 +403,17 @@ pub(crate) fn call(plan: &Plan, mut id: u32, scope: &Scope) -> Result<String, St
             return Ok(format!("d{id}()"));
         }
     }
-    let local = d.owner.is_some() && !share_across_rows(plan, d.body);
-    let args = if !local {
+    let frames = d.owner.is_some() && needs_frames(plan, d.body);
+    let local = d.owner.is_some() && (frames || effects(plan, d.body).local_slot);
+    let args = if !frames {
         String::new()
     } else if crate::routes::joined(plan) {
-        let offset = owner.route_depth(0);
-        let slice = optional(offset != 0, || format!(".slice({offset})"));
-        if crate::expr::indexed(plan) {
-            format!("items{slice},indices{slice}")
-        } else {
-            format!("items{slice}")
+        let offset = owner.frame_offset(plan, 0);
+        if owner.shift() != 0 && plan.facts.flat_view.get() {
+            owner.record_inherited_rows(plan);
         }
+        let slice = optional(offset != 0, || format!(".slice({offset})"));
+        format!("items{slice}")
     } else {
         owner.values(plan).join(",")
     };
@@ -448,15 +502,15 @@ fn define(plan: &Plan, root: u32) -> Result<(), String> {
                     literal_op(i.op) && !matches!(i.op, List | Record)
                         || matches!(i.op, LoadItem | LoadIndex | Field)
                 });
-        let local = d.owner.is_some() && !share_across_rows(plan, d.body);
-        let params = optional(local, || {
+        let frames = d.owner.is_some() && needs_frames(plan, d.body);
+        let params = optional(frames, || {
             crate::shapes::environment(plan, &declared).join(",")
         });
         let comma = if params.is_empty() { "" } else { "," };
         let mut definition = format!("function d{id}(k{comma}{params}){{");
-        definition.push_if(joined && local, "const v=items[0];");
+        definition.push_if(joined && frames, "const v=items[0];");
         let predicate = joined
-            && local
+            && frames
             && !trivial_tx
             && !plan.facts.development
             && !plan.facts.test_hooks
@@ -468,7 +522,7 @@ fn define(plan: &Plan, root: u32) -> Result<(), String> {
             }
             definition.push_str(&format!("return {body};"));
         } else {
-            // A plain row projection reads one value, even in a deeply nested scope.
+            // A row projection and its negation each depend on just one value.
             let mut ops = instructions(plan.code(d.body)).map(Result::unwrap);
             let direct = joined
                 && !thunk
@@ -480,7 +534,7 @@ fn define(plan: &Plan, root: u32) -> Result<(), String> {
                     }
                     _ => false,
                 })
-                && ops.all(|op| matches!(op.op, Opcode::Field | Opcode::Return));
+                && ops.all(|op| matches!(op.op, Opcode::Field | Opcode::Not | Opcode::Return));
             let deps = if direct {
                 definition.push_str(&format!("const $input={body};"));
                 body = "$input".into();
@@ -498,14 +552,19 @@ fn define(plan: &Plan, root: u32) -> Result<(), String> {
                 crate::shapes::inputs(plan, &declared, inputs(plan, d.body, &declared)?)
             };
             finite_writes::finish_derive(plan, id, &mut body, true);
+            let nested = if mapped_groups(plan, d) { ",1" } else { "" };
             // Without the counter, neither this derive nor one it reads takes a list step.
-            if crate::expr::Helper::ListSteps.needed(plan) {
+            let close = if crate::expr::Helper::ListSteps.needed(plan) {
                 definition.push_str(&format!("return $derive('{id}|'+k,{},$run=>", d.unsettled));
-                body = format!("$run(()=>{body}))");
+                body = format!("$run(()=>{body})");
+                ")"
             } else {
                 definition.push_str("return ");
-            }
-            definition.push_str(&format!("derived({id},k,{deps},()=>{body});"));
+                ""
+            };
+            definition.push_str(&format!(
+                "derived({id},k,{deps},()=>{body}{nested}){close};"
+            ));
         }
         definition.push('}');
         entry.insert(definition);
@@ -761,7 +820,8 @@ fn candidate(plan: &Plan, id: u32) -> bool {
 /// Reachable reads and refusal triggers. Route decisions stay with the caller.
 #[derive(Default, Copy, Clone)]
 pub(crate) struct Effects {
-    instance: bool,
+    frames: bool,
+    local_slot: bool,
     pub nonliteral: bool,
     pub arithmetic: bool,
     pub resource: bool,
@@ -790,11 +850,11 @@ fn summarize(plan: &Plan, code: Code) -> Effects {
             | Opcode::LoadIndex
             | Opcode::LoadBound
             | Opcode::LoadParam
-            | Opcode::NativeProps => e.instance = true,
-            Opcode::LoadSlot => e.instance |= plan.slots[i.args[0] as usize].owner.is_some(),
+            | Opcode::NativeProps => e.frames = true,
+            Opcode::LoadSlot => e.local_slot |= plan.slots[i.args[0] as usize].owner.is_some(),
             Opcode::Concat => e.concat = true,
             Opcode::Call => match Stdlib::from_wire(i.args[0] as u8) {
-                Some(Stdlib::PerformanceNow) => e.instance = true,
+                Some(Stdlib::PerformanceNow) => e.frames = true,
                 Some(Stdlib::Range) => e.range = true,
                 Some(Stdlib::ToFixed) => e.to_fixed = true,
                 Some(f) => e.lengthens |= stdlib_checks_string_extent(f),

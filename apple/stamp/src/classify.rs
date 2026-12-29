@@ -487,6 +487,12 @@ pub(crate) fn classify_and_compile(
         if local::subscribes_to_push(&plan) {
             standalone("push_unsupported", "support for `subscribePush`");
         }
+        if local::notification_clicks(&plan) {
+            standalone(
+                "reminder_path_unsupported",
+                "support for `notificationclick`",
+            );
+        }
         if local::routed_reminders(&plan) {
             standalone(
                 "reminder_path_unsupported",
@@ -1025,6 +1031,17 @@ fn classify_plan(
             reasons,
             "show_picker_unlinked",
             "For showPicker, update the iOS host pack or build the app from source.",
+        );
+    }
+    if plan
+        .nodes
+        .iter()
+        .any(|node| scrolling_material(plan, &node))
+    {
+        contract_reason(
+            reasons,
+            "scrolling_material_unsupported",
+            format!("{SCROLLING_MATERIAL} {MATERIAL_HINT}"),
         );
     }
     if let Some(message) = crate::popovers::inspect(plan, |_, _| false).message() {

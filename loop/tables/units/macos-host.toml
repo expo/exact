@@ -133,6 +133,7 @@ paths = [
     "apple/tool/tests/fields/composition-start.contract",
     "apple/tool/tests/fields/decorations.contract",
     "apple/tool/tests/fields/fitting.contract",
+    "apple/tool/tests/fields/focus-pairs.contract",
     "apple/tool/tests/fields/languages.contract",
     "apple/tool/tests/fields/selection-answers.contract",
     "apple/tool/tests/fields/selection-menu.contract",
@@ -230,6 +231,8 @@ paths = [
     "apple/tool/src/build/captured_inputs.rs",
     "apple/tool/tests/alerts/backdrop.contract",
     "apple/tool/tests/list/shelf.contract",
+    "game/fixtures/easel/assets/art/sign.png",
+    "game/fixtures/easel/assets/art/tiles.png",
 ]
 
 reason = "The gate checks host selection, scene and wire formats, Swift ownership rules, packaging and isolated Fieldbook windows. The skipped tests start swiftc, tsc or esbuild; macos-host-full runs them hourly."
