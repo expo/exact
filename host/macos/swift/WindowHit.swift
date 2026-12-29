@@ -1,5 +1,13 @@
 import AppKit
 
+extension NSPoint {
+  func startsDrag(from origin: NSPoint) -> Bool {
+    let dx = x - origin.x
+    let dy = y - origin.y
+    return dx * dx + dy * dy > 16
+  }
+}
+
 extension NSEvent {
   // Offscreen windows can receive events with only a window number.
   func belongs(to receiver: NSWindow) -> Bool {

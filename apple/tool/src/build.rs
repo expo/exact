@@ -591,6 +591,8 @@ fn build_at(
             own.config.app_secrets || origin.as_ref().is_some_and(|app| app.account_secrets),
         )?;
         own.config.uikit.delivery_check = delivery_json.is_some();
+        own.config.uikit.update_refusals =
+            exact_core_plan::host_facts::reads_delivery_refusal(&plan);
         if let Some(archive) = &mut session_archive {
             archive.update_script = ibex_carrier && delivery_json.is_some();
         }
@@ -857,6 +859,10 @@ fn build_at(
             scroll_zoom::emit(companion, &mut header, &mut registry);
             sources.swift(true, "scroll/ScrollZoom");
         }
+        if own.config.hover_look {
+            hover_look::emit(companion, &mut header, &mut registry);
+            sources.swift(true, "hover/HoverLook");
+        }
         if own.config.scroll_clip {
             scroll_clip::emit(companion, &mut header, &mut registry);
             sources.swift(true, "clip/ScrollPaint");
@@ -1053,7 +1059,7 @@ fn build_at(
                 flags.field_policy && origin.is_none(),
                 field_submit,
                 keys,
-                hooks.hover,
+                hooks.hover && hover_look::link_input(&plan, reloadable, &mut sources),
                 hooks.gesture_commits && origin.is_none(),
             ],
             elapsed_only.then_some(swift(worker_engine, "worker", "session")),
@@ -1071,9 +1077,6 @@ fn build_at(
         }
         sources.swift(key_canvas, "keyboard/KeyCanvas");
         sources.focus(key_surface);
-        sources.swift(hooks.hover, "hover/Hover");
-        let hover_event = reloadable || plan.takes_event_record(exact_plan::EventKind::Hover, 1);
-        sources.swift(hooks.hover && hover_event, "hover/HoverBox");
         let character = reloadable || plan.names_character();
         swift_link::context_sources(&mut sources, &hooks, character, own.is_tier2());
         hooks.add_field_checks(&mut sources, commands.selection_results, native_input);
@@ -1223,7 +1226,9 @@ fn build_at(
                 };
                 registry += &format!("private let deliveryCanvasKinds = {kinds:?}\n");
             }
-            delivery::link_checks(prefix, &mut header, &mut registry);
+            own.config
+                .uikit
+                .link_checks(prefix, &mut header, &mut registry);
         }
         hooks.select_foreground_blur(&plan, reloadable, &mut registry, &mut sources);
         if own.config.clipboard_writer {

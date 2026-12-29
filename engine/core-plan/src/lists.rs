@@ -355,13 +355,12 @@ fn orders_rows(p: &Plan, id: NodesId) -> bool {
 /// windows refuses the axis alone, since the rest of such a list depends on it.
 fn window_gap(
     p: &Plan,
-    id: NodesId,
+    across: bool,
     b: &BindingsRow,
     links: &crate::Links,
     host: AdmissionHost,
     end: bool,
 ) -> Option<&'static str> {
-    let across = runs_across(p, id);
     if across && !windows_across(links) {
         return b.is_style(StyleId::Display).then_some("list.window-axis");
     }
@@ -473,7 +472,8 @@ pub(crate) fn fallback_eager(p: &Plan, id: NodesId, links: &crate::Links) -> boo
     let hostless = links.regions.is_some_and(|r| r.hostless_lists());
     let host = links.admission_host();
     let end = hostless || places_end(host);
-    bindings(p, id).any(|b| window_gap(p, id, &b, links, host, end).is_some())
+    let across = runs_across(p, id);
+    bindings(p, id).any(|b| window_gap(p, across, &b, links, host, end).is_some())
 }
 
 pub const SECTION_REORDER: bool = cfg!(any(not(exact_core_product), exact_section_reorder));
@@ -502,7 +502,7 @@ pub fn uses_tile_reorder(plan: &Plan) -> bool {
 pub fn is_grouped(plan: &Plan, node: &exact_plan::NodesRow) -> bool {
     matches!(
         crate::sites::literal_text(plan, node, PropId::ListStyle),
-        Some("grouped" | "inset-grouped")
+        Some("grouped" | "inset-grouped" | "sidebar")
     )
 }
 
@@ -536,7 +536,7 @@ pub fn section_footer_margin(p: &Plan, node: &exact_plan::NodesRow) -> Option<Bi
 pub(crate) fn has_style(p: &Plan, list: NodesId) -> bool {
     matches!(
         crate::sites::literal_text(p, &p.node(list), PropId::ListStyle),
-        Some("plain" | "grouped" | "inset-grouped")
+        Some("plain" | "grouped" | "inset-grouped" | "sidebar")
     )
 }
 
@@ -706,11 +706,13 @@ impl Options {
         let mut opt = Self {
             estimate: 32.0,
             horizontal,
-            percentage_height: single_row_template(p, id)
-                .ok()
-                .and_then(|(_, row)| unique_style_binding(p, row, size))
-                .and_then(|b| unthemed_literal(p, &b))
-                .is_some_and(|v| v.as_str().is_some_and(|s| s.ends_with('%'))),
+            // Only a mounted window sizes its rows. Admission checks the template separately.
+            percentage_height: matches!(follow, Follow::Mount(_))
+                && single_row_template(p, id)
+                    .ok()
+                    .and_then(|(_, row)| unique_style_binding(p, row, size))
+                    .and_then(|b| unthemed_literal(p, &b))
+                    .is_some_and(|v| v.as_str().is_some_and(|s| s.ends_with('%'))),
             initial: 0,
             margin: Margin::default(),
             follow_end: false,
@@ -988,8 +990,9 @@ pub(super) fn inspect<const SELECT: u32>(
         count("list.nested-window".into(), AdmissionSite::Node(id));
     }
     if !crate::theme::contextual(links) {
+        let across = runs_across(p, id);
         for (site, b) in binding_sites(p, id) {
-            if let Some(r) = window_gap(p, id, &b, &links, host, places_end(host)) {
+            if let Some(r) = window_gap(p, across, &b, &links, host, places_end(host)) {
                 count(r.into(), site);
             }
         }
@@ -1048,7 +1051,7 @@ fn repairs() -> impl Iterator<Item = (&'static str, &'static str)> {
         #[cfg(not(exact_core_product))]
         ("resources.repeated-stream", "Only the web can open a module stream for each row, or for each visit to a screen in an `outlet`. Declare this resource in the root component, without `pages`. `provide` its value there and `inject` it in the screen, or pass it to the row as a prop"),
         #[cfg(not(exact_core_product))]
-        ("command.showFile", "Only the web and Android run `showFile`. On iOS and macOS, a module of the app can open the file in Quick Look. On Linux and Windows, show a `link` to the web address of the file"),
+        ("command.showFile", "Use `showFile` on the web, Android or macOS. On iOS, a module of the app can open the file in Quick Look. On Linux and Windows, show a `link` to the web address of the file"),
         #[cfg(not(exact_core_product))]
         ("command.flashScrollIndicators", "Only iOS and macOS flash scroll indicators. Omit `flashScrollIndicators` on this host"),
         #[cfg(not(exact_core_product))]

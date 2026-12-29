@@ -764,6 +764,8 @@ pub fn has_grouped_counts(plan: &Plan) -> bool {
     plan.bindings.iter().any(|b| grouped_count(&b))
 }
 
+pub use crate::translate::grouped_margin;
+
 pub fn has_grouped_rows(plan: &Plan) -> bool {
     plan.bindings.iter().any(|b| grouped_row(&b))
 }
@@ -888,6 +890,13 @@ pub fn resolve_for(plan: &Plan, parse: Option<StyleLink>, host: AdmissionHost) -
             row.grouped_edges = 8;
         }
         for b in node_bindings(plan, &node) {
+            if uikit
+                && b.is_prop(PropId::ListStyle)
+                && (b.direct_text(plan) == Some("sidebar")
+                    || !plan.route_inspectors.is_empty() && !plan.route_splits.is_empty())
+            {
+                row.grouped_edges |= 1 << 13;
+            }
             if uikit && readable(plan, &b) {
                 // The scroll owns the line. Its cell can be inside a wrapper or disclosure.
                 let cell = NodesId(i as u32);

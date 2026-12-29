@@ -1041,10 +1041,13 @@ impl Loader<'_, '_> {
             if roots.contains(&(unit, index)) && !events.is_empty() {
                 first(
                     &mut calls,
-                    crate::module_events::outer_event_names(component)
-                        .map(|attr| scoped(imports, unit, super::Kind::Call, attr))
-                        .filter(|name| events.contains(*name))
-                        .map(|name| (name.to_owned(), Span::default())),
+                    crate::module_events::outer_attributes(component)
+                        .map(|attr| {
+                            let name = scoped(imports, unit, super::Kind::Call, &attr.name);
+                            (name, attr.span)
+                        })
+                        .filter(|(name, _)| events.contains(*name))
+                        .map(|(name, span)| (name.to_owned(), span)),
                 );
             }
             let members: Vec<_> = loaded

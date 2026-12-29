@@ -368,3 +368,18 @@ fn seeded_publication_hooks_require_every_anchor() {
         });
     }
 }
+
+#[test]
+fn viewport_collects_stale_unkeyed_rows_for_removal() {
+    let check = r#"
+const kept={dataset:{k:'row'}},stale={localName:'div',dataset:{}},other={localName:'span',dataset:{}};
+const assets=['script','style','link','template'].map(localName=>({localName,dataset:{}}));
+const rail={dataset:{routeSplitRail:''}},handle={dataset:{},_blockHandle:true};
+const old=viewportOld({children:[rail,stale,kept,...assets,handle,other]});
+if(old.get('row')!==kept)throw Error('lost row');
+old.delete('row');
+const removed=Array.from(old.values());
+if(removed.length!==2||removed[0]!==stale||removed[1]!==other)throw Error('wrong removals');
+"#;
+    check_script(&format!("{RUNTIME}{check}"), "");
+}
