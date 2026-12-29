@@ -10,6 +10,10 @@ component App:
   view:
     main navigationKey=`${top(nav).id}` width="100%" height="100%":
       outlet
+      button "Options" popovertarget="options" testId="options"
+      column id="options" popover="auto" padding=16:
+        button "Replay" id="replay" press=listen
+        button "Back" popovertarget="options" popovertargetaction="hide" aria-actions="replay" testId="back"
       button "Present" commandfor="panel" command="show-modal" testId="present"
       dialog id="panel" aria-label="Voice" height=300:
         text "Behind"

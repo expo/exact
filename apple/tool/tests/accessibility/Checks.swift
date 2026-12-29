@@ -372,13 +372,23 @@ final class AccessibilityChecks {
       gesture(true, from: info)
     case 12:
       guard root.presentedViewController == nil else { return poll() }
-      tap("present")
+      tap("options")
     case 13:
+      guard let panel = root.presentedViewController, !panel.isBeingPresented,
+        panel.transitionCoordinator == nil, button("back")?.window === window
+      else { return poll() }
+      _ = panel.view.accessibilityElements
+      expect(button("back"), ["Replay"])
+      tap("back")
+    case 14:
+      guard root.presentedViewController == nil else { return poll() }
+      tap("present")
+    case 15:
       guard let sheet = root.presentedViewController, !sheet.isBeingPresented,
         sheet.transitionCoordinator == nil, button("show")?.window === window
       else { return poll() }
       tap("show")
-    case 14:
+    case 16:
       guard let listen = button("listen"), listen.window === window else { return poll() }
       let tree = root.presentedViewController?.view.accessibilityElements ?? []
       let modal = tree.first as? NSObject
