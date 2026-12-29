@@ -99,13 +99,11 @@ func macHasPointerTarget(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
       let p = event.locationInWindow
       guard canDrag else { return }
       if !dragged {
-        let dx = abs(p.x - delivered.x)
-        let dy = abs(p.y - delivered.y)
         guard p.startsDrag(from: delivered) else { return }
         dragged = true
         guard event.type == .leftMouseDragged, touch & 4 != 0 else { return }
-        let axis = touch & 3
-        panning = axis < 2 || (axis == 2 ? dy > dx : dx > dy)
+        let delta = CGPoint(x: p.x - delivered.x, y: delivered.y - p.y)
+        panning = touch.panPolicy == 0 || touch.blocksScroll(delta)
       }
       guard panning else { return }
       let q = last.locationInWindow
@@ -139,7 +137,7 @@ func macHasPointerTarget(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
   fileprivate func startsPan(_ box: SceneBoxView, _ event: NSEvent) -> Bool {
     let policy = box.pointerTarget.touch
     guard policy & 4 != 0 else { return false }
-    guard policy >> 8 != 0 else { return true }
+    guard policy.panStartLength > 0 else { return true }
     let p = event.locationInWindow
     let b = box.convert(box.bounds, to: nil)
     guard p.x >= b.minX, p.x <= b.maxX, p.y >= b.minY, p.y <= b.maxY else { return false }
@@ -150,7 +148,7 @@ func macHasPointerTarget(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
     case 2: distance = b.maxY - p.y
     default: distance = p.y - b.minY
     }
-    return distance <= CGFloat(Float(bitPattern: (policy >> 8) << 7))
+    return distance <= policy.panStartLength
   }
 
   private func listeners(_ host: SessionView, _ hit: NSView?, up: Bool = false) -> [Listener] {
@@ -252,7 +250,9 @@ func macHasPointerTarget(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
   private func pan(
     _ host: SessionView, _ c: Contact, ending: Bool = false, interrupted: Bool = false
   ) {
-    guard c.panning, (live(c, host)?.pointerTarget.touch ?? 0) & 63 == c.touch & 63 else { return }
+    guard c.panning, live(c, host)?.pointerTarget.touch.panContact == c.touch.panContact else {
+      return
+    }
     let p = c.last.locationInWindow
     let scale = host.pointerRoot === host ? host.pageZoom.factor : 1
     if p != c.delivered {
@@ -260,7 +260,8 @@ func macHasPointerTarget(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
       c.delivered = p
       send(host, c.target, .pan, "\((p.x - previous.x) / scale),\((previous.y - p.y) / scale)")
     }
-    guard ending, held === c, (live(c, host)?.pointerTarget.touch ?? 0) & 63 == c.touch & 63 else {
+    guard ending, held === c, live(c, host)?.pointerTarget.touch.panContact == c.touch.panContact
+    else {
       return
     }
     finishPan(

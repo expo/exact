@@ -318,6 +318,19 @@ fn touch_action_says_which_scrolls_a_canvas_leaves_to_the_page() {
         let node = node(&mut engine, test_id);
         let generation = engine.node_generation(node).unwrap();
         assert_eq!(engine.surface_pans(node, generation), pans, "{test_id}");
+        let directions = match test_id {
+            "auto" | "tap" => Some(15),
+            "across" => Some(3),
+            "down" => Some(12),
+            "right" => Some(13),
+            "up" => Some(4),
+            _ => None,
+        };
+        assert_eq!(
+            engine.surface_pan_directions(node, generation),
+            directions,
+            "{test_id}"
+        );
     }
 }
 

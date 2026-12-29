@@ -1112,9 +1112,11 @@ fn build_at(
             hooks.image_accessibility_acceptance,
             "tool/tests/images/MixedChecks",
         );
-        sources.swift(
-            hooks.gestures || hooks.layout_pan.is_some() || flags.back_guards || hooks.snap,
-            "swift/GestureScroll",
+        hooks.scroll_policy(
+            &plan,
+            flags.back_guards || hooks.snap,
+            &mut sources,
+            &mut registry,
         );
         if app_http {
             registry += http_reader_link(!own.config.data_actor.is_empty());

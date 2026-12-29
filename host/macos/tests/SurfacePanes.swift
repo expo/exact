@@ -112,6 +112,12 @@ final class SessionView: NSView {
   guard record?.contains("lost") == true else { return false }
   heard.reads = 0
   let (first, second, log) = (add(1), add(2), add(3, "log"))
+  let directions = [
+    CGPoint(x: -2, y: 1), CGPoint(x: 2, y: 1), CGPoint(x: 0, y: -2), CGPoint(x: 0, y: 2),
+  ]
+  guard directions.map(first.leaves) == [true, false, true, true],
+    directions.map(second.leaves) == [false, true, false, false]
+  else { return false }
   guard heard.reads == 3, first.input.listening, !shader.input.listening,
     !shader.acceptsFirstResponder,
     shader.hitTest(shader.convert(NSPoint(x: 130, y: 60), to: shader.superview)) == nil

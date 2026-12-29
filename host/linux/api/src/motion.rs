@@ -197,8 +197,13 @@ fn never_moves(p: &Plan, n: &exact_plan::NodesRow) -> Option<&'static str> {
     {
         return Some("An svg or a shape inside one");
     }
-    let around = exact_core_plan::enclosing_row(p, n).map(|id| p.node(id));
-    if kind(n) == Some(NodeType::Text) && around.as_ref().and_then(kind) == Some(NodeType::Text) {
+    // The root of a shared component has a parent at each call.
+    let mut index = Default::default();
+    let mounts: exact_core_plan::Mounts<'_> = exact_core_plan::Mounts::new(p, &mut index);
+    let around = mounts.ancestors_until(n.parent, n.arm, None, |_, _, _| true);
+    let mut around = around.into_iter().map(|id| p.node(id));
+    let text = |n: exact_plan::NodesRow| kind(&n) == Some(NodeType::Text);
+    if text(*n) && around.clone().any(text) {
         return Some("Text inside a paragraph");
     }
     let sticky = n.bindings.iter().map(|id| p.binding(id)).any(|b| {
@@ -209,7 +214,7 @@ fn never_moves(p: &Plan, n: &exact_plan::NodesRow) -> Option<&'static str> {
             .is_none()
     });
     let drops = exact_plan::EventKind::Reorderdrop;
-    let row = around.is_some_and(|list| {
+    let row = around.any(|list| {
         own(p, &list, PropId::ReorderGroup).is_some() || exact_core_plan::handles(p, &list, drops)
     });
     if sticky {

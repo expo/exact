@@ -655,6 +655,7 @@ extension SessionView {
         } else {
             "struct MacMovement { var previous: NSPoint? { get { nil } set {} } }\n"
         },
+        include_str!("../../../apple/transform/PanDirections.swift"),
         &include_str!("../swift/Pointer.swift").replace("/* $final */", optional(!gestures, "final"))
     ]
         else r#"struct MacPointerTarget {

@@ -1200,9 +1200,11 @@ On macOS, `scrolldragend` runs once on release or when a wheel without phases co
 
 The web, Linux and Windows send neither drag event.
 
-- `exact check web` warns at each drag handler. The web build leaves both handlers out of the page, so you can share the view with native apps.
+- `exact check web` warns at each drag handler, and fails only with `--strict`. The web build leaves both handlers out of the page, so you can share the view with native apps.
 - `exact check linux` refuses both attributes. Use `scroll` to follow movement.
 - `exact check windows` refuses both attributes, and also `scroll` and `scrollend`. To load more rows, use `reachend` on a virtualized `list`.
+
+In an app that also runs on Linux or Windows, put the list with these handlers under `if page.platform == "ios" || page.platform == "android" || page.platform == "macos":` and a list without them under `else:`. Get `page` from [`exactPage()`](../../@main/modules/BUILTINS.md).
 
 ### Follow until a person scrolls
 

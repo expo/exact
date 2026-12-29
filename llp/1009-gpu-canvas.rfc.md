@@ -150,7 +150,10 @@ hiding clears. The web combines document visibility with viewport intersection. 
 combine window visibility with app suspension.
 
 A gesture that starts on the canvas is the surface's, also inside a page that scrolls.
-`touch-action` leaves a direction to the page: `pan-y` the scrolls up and down, `auto` all of them.
+`touch-action` leaves directions to the page. For example, `pan-y` leaves up and down to the page,
+and `auto` leaves all four. On macOS, a trackpad can start at rest. The first movement decides
+who receives the start, the rest of the scroll and its momentum. A wheel step decides for itself.
+Check `a_surface_hears_the_mouse_the_wheel_and_a_pinch`.
 
 On Android, a mounted canvas receives points through the same projection as a local tap.
 The topmost canvas under the mouse receives `Hover`. Moving onto another element or out of
