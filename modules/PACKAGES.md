@@ -2874,35 +2874,17 @@ and on an ordinary tap.
 
 #### Hear a reminder tap
 
-On iOS and macOS, a tap on a local reminder without `tapUrl` can run an
-action. Import `notificationclick` and [`NotificationEvent`](#notificationevent)
-alongside `scheduleLocal`. Put the handler on the root component's outermost
-element. The app must call `scheduleLocal` and have the `notifications.deliver`
-grant.
+On iOS and macOS, import `notificationclick` and [`NotificationEvent`](#notificationevent)
+alongside `scheduleLocal`. Write `column notificationclick=receive` on the
+root component's outermost node. The [clicks example](packages/notifications/tests/clicks/app.contract)
+reads all six fields in `action receive(e: NotificationEvent)`.
+A reminder with `tapUrl` opens that destination instead, and a tap on a push
+does not run the action.
 
-```contract
-use scheduleLocal, notificationclick, NotificationEvent from "@exact/notifications"
-component App:
-  state opened = ""
-  action receive(e: NotificationEvent):
-    opened = e.id
-  action post:
-    scheduleLocal(id="gate", title="Visitor", requestPermission=true)
-  view:
-    column notificationclick=receive:
-      text opened
-      button "Post" press=post
-```
-
-`e.id` identifies the reminder. The [clicks example](packages/notifications/tests/clicks/app.contract)
-reads all six fields. A tap on a reminder with `tapUrl` opens its page
-instead. Tapping a push notification skips this handler too.
-
-The prebuilt iOS hosts cannot run the action. As for `tapUrl`,
-[link the whole app](../docs/site/pages/platforms/ios.md#link-the-whole-app-from-a-checkout)
-or [build it from source](../docs/site/pages/platforms/ios.md#build-the-app).
-The web, Android, Linux and Windows refuse `notificationclick`. On Android
-and Linux, use `tapUrl` to open a page instead.
+The app must call `scheduleLocal` and have the `notifications.deliver` grant.
+The prebuilt iOS hosts cannot run the action. `exact check` refuses
+`notificationclick` on the web, Android, Linux and Windows. On Android and
+Linux, use `tapUrl` to open a page instead.
 
 #### Hear that a reminder appeared
 
