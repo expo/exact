@@ -550,6 +550,18 @@ pub fn write_transport_security(xml: &mut String, local: bool, arbitrary: bool) 
     );
 }
 
+/// Whether a UIKit host can open a second scene of `plan`: a route declares a `window=`
+/// policy, an action calls `openWindow`, or a link asks for a new window. Gates
+/// `UIApplicationSupportsMultipleScenes` (`LLP 1212.003` D2, `P9`).
+pub fn supports_multiple_scenes(plan: &Plan) -> bool {
+    // Without a router there is no other URL to root a second scene at. A product links no
+    // window host then; a development host does, so the plist holds it to the same answer.
+    plan.router.is_some()
+        && (!plan.route_windows.is_empty()
+            || exact_core_link::plan_uses_open_window(plan)
+            || exact_core_plan::native_tables::plan_uses_scene_links(plan))
+}
+
 pub fn render_info_plist(opts: &PlistOptions) -> String {
     let mut w = XmlPlist(String::new());
     w.str_line("CFBundleIdentifier", &opts.bundle_id);

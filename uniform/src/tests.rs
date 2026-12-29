@@ -426,6 +426,7 @@ fn page(items: Vec<Item>) -> Page {
         groups,
         fades,
         apart: vec![],
+        lacks: vec![],
     }
 }
 

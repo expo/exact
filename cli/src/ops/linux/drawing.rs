@@ -83,6 +83,7 @@ impl Setting {
         release: Option<api::delivery::Release<'_>>,
     ) -> Result<api::App, api::Refusals> {
         let selected = live::selection(root, name)?;
+        live::refuse_grants(root)?;
         if !selected.drawing {
             return Err(
                 "Add a matching exact_logic_abi::export_draw! to the Linux query module.".into(),
