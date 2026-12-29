@@ -826,7 +826,9 @@ final class MotionHost: NSObject {
     unhook(old.control)
     if old.isPressed { SharedPress.refresh(self, on: session, animated: false) }
     #if UNIFORM
-      if departing && old.isPressed { UniformPages.of(session)?.state(.held, id, false, scales: false) }
+      if departing && old.isPressed {
+        UniformPages.of(session)?.state(.held, id, false, scales: false)
+      }
     #endif
     if departing { return }
     clearPress(id, session.views[id]?.layer, paintLayerFor(id, on: session), on: session)

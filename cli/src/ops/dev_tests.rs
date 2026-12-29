@@ -861,3 +861,138 @@ fn ios_app_code_check_and_build_plans_admit_valid_apps_and_refuse_unsupported_on
         assert_eq!(mixed.verdict, Verdict::Pass, "{}", messages(&mixed));
     }
 }
+
+#[test]
+fn data_dir_refuses_a_file_and_a_launch_that_cannot_use_it() {
+    let app = tempfile::tempdir().unwrap();
+    fs::write(app.path().join("app.contract"), "broken").unwrap();
+    let refused = |args: &[&str], expected: &str| {
+        let argv = args.iter().map(|arg| arg.to_string()).collect::<Vec<_>>();
+        let out = crate::run(&argv, app.path());
+        assert_eq!(out.findings[0].id, "dev.refused");
+        let why = &out.findings[0].message;
+        assert!(
+            why.contains("--data-dir") && why.contains(expected),
+            "{why}"
+        );
+    };
+    for path in ["app.contract", "missing", ""] {
+        refused(
+            &["dev", "macos", "--data-dir", path],
+            if path.is_empty() { "folder" } else { path },
+        );
+    }
+    refused(&["dev", "macos", "--once", "--data-dir", "."], "--once");
+    for host in ["web", "linux", "windows"] {
+        refused(&["dev", host, "--data-dir", "."], "macos");
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let folder = app.path().join("read only");
+        fs::create_dir(&folder).unwrap();
+        fs::set_permissions(&folder, fs::Permissions::from_mode(0o555)).unwrap();
+        // A privileged process can still write to this directory.
+        if tempfile::tempfile_in(&folder).is_err() {
+            refused(&["dev", "macos", "--data-dir", "read only"], "read only");
+        }
+    }
+}
+
+#[test]
+fn data_dir_writes_do_not_rebuild_the_app() {
+    let app = tempfile::tempdir().unwrap();
+    let root = app.path();
+    let folder = root.join("data copy");
+    fs::create_dir(&folder).unwrap();
+    let folder = checked_directory(&folder).unwrap();
+    let db = folder.join("words.sqlite");
+    fs::write(&db, "original").unwrap();
+    let mut inputs = InputWatch::excluding(root, Some(&folder));
+    checked_directory(&folder).unwrap();
+    inputs.rebuild(false, |_| panic!("directory probe triggered a build"));
+    fs::write(&db, "migrated copy").unwrap();
+    fs::write(folder.join("words.sqlite-wal"), "row").unwrap();
+    inputs.rebuild(false, |watch| panic!("data change {:?}", watch.changed()));
+    fs::write(root.join("app.contract"), SAMPLE_APP).unwrap();
+    let mut builds = 0;
+    inputs.rebuild(false, |_| builds += 1);
+    assert_eq!(builds, 1);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "builds and opens two generations of a Mac app with its own provider"]
+fn data_dir_reopens_the_copy_after_relaunch() {
+    let app = tempfile::tempdir().unwrap();
+    let root = app.path();
+    let write = |name: &str, text: &str| fs::write(root.join(name), text).unwrap();
+    fs::create_dir_all(root.join("modules/meter/macos")).unwrap();
+    write(
+        "app.json",
+        r#"{"app":{"name":"Meter","id":"org.example.meter"},"packages":["local/meter"]}"#,
+    );
+    write(
+        "app.contract",
+        r#"use read from "local/meter"
+component App:
+  resource value = read() as shape string
+  view:
+    text value
+"#,
+    );
+    write(
+        "modules/meter/module.contract",
+        "module:\n  read read() -> string\n",
+    );
+    write(
+        "modules/meter/macos/Meter.swift",
+        r#"import ExactAppModules
+import struct ExactModules.CallContext
+import Foundation
+
+final class MeterModule: ExactModule {
+  func read(context: CallContext, args: LocalMeter_ReadArgs) async throws -> String {
+    let folder = self.context.developmentDataDirectory ?? URL(fileURLWithPath: "INSTALLED")
+    let file = folder.appendingPathComponent("version")
+    let previous = try String(contentsOf: file, encoding: .utf8)
+    try (previous + "+").write(to: file, atomically: true, encoding: .utf8)
+    return previous
+  }
+}
+"#
+        .replace("INSTALLED", root.to_str().unwrap())
+        .as_str(),
+    );
+    write("version", "1");
+    fs::create_dir(root.join("data copy")).unwrap();
+    write("data copy/version", "1");
+    let folder = checked_directory(&root.join("data copy")).unwrap();
+    let mut inputs = InputWatch::excluding(root, Some(&folder));
+    for expected in ["1+", "1++"] {
+        let mut mac = MacosRunner::new(root.to_owned());
+        mac.data_dir = Some(folder.clone());
+        mac.launch(&mut inputs).unwrap();
+        let start = Instant::now();
+        while fs::read_to_string(root.join("data copy/version")).unwrap() != expected {
+            assert_eq!(fs::read_to_string(root.join("version")).unwrap(), "1");
+            assert!(mac.child.as_mut().unwrap().try_wait().unwrap().is_none());
+            assert!(start.elapsed() < Duration::from_secs(30), "{expected}");
+            thread::sleep(Duration::from_millis(50));
+        }
+        if expected == "1++" {
+            fs::rename(&folder, root.join("moved")).unwrap();
+            let source = fs::read_to_string(root.join("app.contract")).unwrap();
+            write(
+                "app.contract",
+                &source.replace("text value", "text \"Updated\""),
+            );
+            let err = mac.reload(&mut inputs).unwrap_err();
+            assert!(err.to_string().contains("--data-dir"), "{err}");
+            assert!(mac.is_running());
+            assert!(!mac.cache_dir.join("app-gen-2").exists());
+            assert!(!mac.cache_dir.join("ExactDevHost.app.gen-2").exists());
+        }
+    }
+    assert_eq!(fs::read_to_string(root.join("version")).unwrap(), "1");
+}

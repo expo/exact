@@ -42,9 +42,7 @@ impl CoreLayoutDriver {
             StyleValue::Auto => LengthValue::Auto,
             StyleValue::Length(n) => LengthValue::Px(n as f32 / 64.),
             StyleValue::Points(bits) => LengthValue::Px(f32::from_bits(bits)),
-            StyleValue::Percent(bp) => {
-                LengthValue::AuthoredPercent(AuthoredPercentage::from_basis_points(bp))
-            }
+            StyleValue::Percent(bp) => LengthValue::from_basis_points(bp),
             StyleValue::Calc(c) => LengthValue::Calc(self.job.intern_calc(CalcExpression {
                 px: f64::from(c.length) / 64.,
                 fraction: 0.,
