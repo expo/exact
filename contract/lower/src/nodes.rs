@@ -357,7 +357,16 @@ impl Lowerer<'_> {
         self.check_dialog_bind(tag, &mut expanded, arm)?;
         let bindings = self.resolve_properties(tag, &mut expanded, scope)?;
         let scope = bindings.as_deref().unwrap_or(scope);
-        let actions = swipe_rows::actions(tag, &mut expanded, children)?;
+        let actions = swipe_rows::actions(
+            tag,
+            &mut expanded,
+            children,
+            self.list_actions
+                .swipe_items
+                .get(&(*span, *instance))
+                .map(Vec::as_slice)
+                .unwrap_or_default(),
+        )?;
         let mut class_len = class_len;
         let control_size =
             self.apply_control_size(tag, native_button, &mut expanded, &mut class_len)?;

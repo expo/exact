@@ -1595,24 +1595,33 @@ On iOS and macOS, a context menu can act on the selected rows too. Name the menu
 ```contract
 component App:
   state selected: string[] = ["C", "A", "B"]
+  state locked = false
+  action toggleLock():
+    locked = !locked
   state saved = "-"
   action archive(e: ListActionEvent):
     saved = e.keys.slice(0, 4).join(",")
   view:
     column padding=24:
       text `Archived [${saved}]`
+      button "Lock" press=toggleLock
       column id="actions" role="menu" popover="auto":
-        button "Archive" press=archive popovertarget="actions" popovertargetaction="hide"
+        button id="archive" disabled=locked press=archive -exact-menu="edit" popovertarget="actions" popovertargetaction="hide":
+          image "symbol:sf/archivebox" alt=""
+          text "Archive"
       list virtualized=true bind=selected contextPopover="actions" height=240 estimated-item-height=56:
         for card in ["A", "B", "C", "D"] key=card:
-          row height=56:
-            text card
+          scroll width="100%" height=56 swipeContent="body" swipeTrailing=SwipeActions(ids=["archive"]):
+            row id="body" width="100%" height=56 flex-shrink=0 scroll-snap-align="start" testId=card:
+              text card
 ```
 
 - Opening the menu on a selected row captures the selected keys in list order. Opening it on another row captures only that key and leaves the selection intact.
 - Use string keys and give each list its own menu. Leave out `contextmenu` on the list and its rows. Write `contextPopover` on the list alone.
-- On iOS, the button names the menu it closes with `popovertarget` and `popovertargetaction="hide"`. A long press opens the menu on a row. This declaration adds no swipe button or VoiceOver custom action.
-- On macOS, add `-exact-menu="edit"` to put Archive in the Edit menu too. It acts on the selection of the focused list and is disabled there while the list has no focus or no selected row.
+- On iOS, the button names the menu it closes with `popovertarget` and `popovertargetaction="hide"`. A long press opens the menu on a row.
+- On iOS and macOS, swipe B to reveal Archive, then tap it to see `B`. A swipe always acts on one row. Set `allowsFullSwipe=true` in `SwipeActions` to run Archive on a full swipe. Lock disables both the menu item and the swipe button.
+- Put the `scroll` directly inside the list’s `for`. Each name in `SwipeActions` looks first for a button beside the content, then for a button directly inside the list’s menu. Give the menu button a literal ID, a title, an optional symbol and a `ListActionEvent` handler. Keep it outside groups and conditions. The web, Android, Linux and Windows do not support this bound list.
+- On macOS, `-exact-menu="edit"` puts Archive in the Edit menu too. It acts on the selection of the focused list and is disabled there while the list has no focus or no selected row.
 
 To select one row at a time, such as the destination of a move, bind an optional key instead of a list. A click, a tap or an arrow key replaces the key, and `none` clears it. A key that names no row selects nothing. A removed row clears the state. The rows have no circles on iOS, and a tap on the selected row keeps it. Show the selection in the row's own style:
 

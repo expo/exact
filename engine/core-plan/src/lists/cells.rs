@@ -69,30 +69,33 @@ fn host_inset(host: &crate::Links) -> Option<f64> {
     crate::vocab::list_row_inset(col).map(f64::from)
 }
 
-// The generated scroll takes the cell's place. Its first child takes the
-// inset so the content fills the closed viewport and Delete lies outside it.
+// Keep the default insets inside the content's width so the buttons sit
+// outside the closed viewport. Leading actions precede the content.
 fn cell(
     p: &Plan,
+    id: NodesId,
     node: &exact_plan::NodesRow,
     parent: impl Fn(&exact_plan::NodesRow) -> Option<NodesId>,
 ) -> Option<(NodesId, u8)> {
     let owner = parent(node)?;
     let row = p.node(owner);
-    let swipe = |n: &exact_plan::NodesRow| {
-        n.node_type == NodeType::ScrollView as u8 && crate::swipes::is_delete_row(p, n)
+    let swipe = |id, n: &exact_plan::NodesRow| {
+        n.node_type == NodeType::ScrollView as u8 && crate::swipes::offers_buttons(p, id)
     };
     if row.node_type == NodeType::List as u8 {
-        Some((owner, if swipe(node) { !PHYSICAL } else { u8::MAX }))
-    } else if node.order == 0 && swipe(&row) {
+        Some((owner, if swipe(id, node) { !PHYSICAL } else { u8::MAX }))
+    } else if swipe(owner, &row)
+        && crate::swipes::swipe_content(p, owner) == Some(node.order as usize)
+    {
         let list = parent(&row)?;
-        (p.node(list).node_type == NodeType::List as u8).then_some((list, PHYSICAL))
+        (p.node(list).node_type == NodeType::List as u8).then_some((list, MASK_PAD_ALL))
     } else {
         None
     }
 }
 
 pub(crate) fn rules(p: &Plan, id: NodesId, host: &crate::Links, out: &mut Vec<StyleRule>) {
-    let Some((list, keep)) = cell(p, &p.node(id), |node| p.layout_parent(node)) else {
+    let Some((list, keep)) = cell(p, id, &p.node(id), |node| p.layout_parent(node)) else {
         return;
     };
     let inset = host_inset(host);
@@ -338,7 +341,7 @@ pub(crate) fn select(
     let mut roots = Vec::new();
     let mut footers = Vec::new();
     for (i, node) in p.nodes.iter().enumerate().filter(|(_, n)| n.arm.is_some()) {
-        let Some((list, keep)) = cell(p, &node, &parent) else {
+        let Some((list, keep)) = cell(p, NodesId(i as u32), &node, &parent) else {
             if let Some(section) = node.parent.filter(|_| grouped) {
                 if let Some(bottom) = section_footer_margin(p, &node) {
                     footers.push((section, bottom));
@@ -406,6 +409,40 @@ pub(crate) fn select(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cell_insets_belong_inside_the_swipe_content() {
+        let plan = contract::compile(
+            r#"component App:
+  state selected: string[] = []
+  action archive(e: ListActionEvent):
+    selected = e.keys
+  view:
+    column:
+      column id="menu" role="menu" popover="auto":
+        button "Archive" id="archive" press=archive
+      list virtualized=true bind=selected contextPopover="menu" height=120:
+        for item in ["A", "B"] key=item:
+          scroll swipeContent="body" swipeLeading=SwipeActions(ids=["archive"]):
+            row id="body" width="100%" flex-shrink=0:
+              text item
+"#,
+        )
+        .unwrap();
+        let mut host = crate::tests::DYNAMIC;
+        host.style_column = Some(StyleColumn::Ios);
+        let mut padded = Vec::new();
+        for (i, node) in plan.nodes.iter().enumerate() {
+            let mut out = Vec::new();
+            rules(&plan, NodesId(i as u32), &host, &mut out);
+            if out.iter().any(|rule| rule.property == P::PAD_LEFT) {
+                assert!(out.iter().any(|rule| rule.property == P::PAD_RIGHT));
+                assert!(out.iter().any(|rule| rule.property == P::BOX_SIZING));
+                padded.push((node.node_type, node.order));
+            }
+        }
+        assert_eq!(padded, [(NodeType::View as u8, 1)]);
+    }
 
     /// The fields that a section's place in its list makes a render visit, and their values.
     fn placed(space: SectionSpace, index: usize) -> (usize, Vec<f64>) {

@@ -1103,3 +1103,59 @@ fn a_bound_dialog_lasts_for_one_opening() {
         );
     }
 }
+
+#[test]
+fn a_swipe_uses_its_lists_menu_button_with_the_row_key() {
+    let source = LIST_MENU
+        .replace(
+            "button \"Archive\"",
+            "button \"Archive\" id=\"archive\" disabled=on",
+        )
+        .replace(
+            "row height=40:",
+            r#"scroll height=40 swipeContent="body" swipeTrailing=SwipeActions(ids=["archive"]):
+            row id="body" width="100%" flex-shrink=0 height=40:"#,
+        )
+        // The menu reads the boolean state even when the row key has the same name.
+        .replace("for key in", "for on in")
+        .replace("key=key", "key=on")
+        .replace("            text key", "              text on");
+    for full in [false, true] {
+        let app = source.replace("])", &format!("], allowsFullSwipe={full})"));
+        let plan = contract::compile(&app).unwrap();
+        let groups: Vec<_> = plan
+            .bindings
+            .iter()
+            .filter_map(|b| exact_core_plan::swipes::swipe_group(&plan, &b))
+            .map(exact_core_plan::swipes::presses_at_full_swipe)
+            .collect();
+        assert_eq!(groups, [full]);
+        let presses: Vec<_> = plan
+            .nodes
+            .iter()
+            .filter(|node| {
+                node.handlers.iter().any(|h| {
+                    let handler = plan.handler(h);
+                    plan.str(plan.action(handler.action).name) == "archive"
+                })
+            })
+            .collect();
+        assert_eq!(presses.len(), 2);
+        assert_eq!(
+            presses
+                .iter()
+                .filter(|n| exact_core_plan::lists::takes_menu_keys(&plan, n))
+                .count(),
+            1
+        );
+    }
+    for bad in [
+        source.replace("ids=[\"archive\"]", "ids=[\"other\"]"),
+        source.replace("ids=[\"archive\"]", "ids=[\"archive\", \"archive\"]"),
+        source.replace("button \"Archive\"", "if on:\n          button \"Archive\""),
+        source.replace("disabled=on", "disabled=on width=44"),
+    ] {
+        let error = contract::compile(&bad).unwrap_err();
+        assert!(error.message.contains("SwipeActions"), "{bad}\n{error}");
+    }
+}

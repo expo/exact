@@ -71,6 +71,7 @@ pub(super) fn actions(
     tag: &str,
     attrs: &mut Cow<'_, [Attr]>,
     children: &[Node],
+    menu: &[Node],
 ) -> Result<Option<Vec<Node>>, LowerError> {
     let Some(at) = attrs
         .iter()
@@ -116,9 +117,7 @@ pub(super) fn actions(
             order.extend(ids.into_iter().rev());
         }
     }
-    if order.len() != children.len() {
-        return Err(invalid());
-    }
+
     let mut by_id = std::collections::BTreeMap::new();
     for child in children {
         let Node::Element { tag, attrs, .. } = child else {
@@ -130,13 +129,90 @@ pub(super) fn actions(
         if id != content && (tag != "button" || last(attrs, "press").is_none()) {
             return Err(invalid());
         }
-        by_id.insert(id, child);
+        if by_id.insert(id, child.clone()).is_some() {
+            return Err(invalid());
+        }
     }
-    let result = order
+    if !menu.is_empty() {
+        for id in &order {
+            if id != &content && !by_id.contains_key(id) {
+                by_id.insert(id.clone(), menu_action(menu, id, at)?);
+            }
+        }
+    }
+    if by_id.len() != order.len() {
+        return Err(invalid());
+    }
+    order
         .iter()
-        .map(|id| by_id.remove(id).cloned().ok_or_else(invalid))
-        .collect::<Result<_, _>>()?;
-    Ok(Some(result))
+        .map(|id| by_id.remove(id).ok_or_else(invalid))
+        .collect::<Result<_, _>>()
+        .map(Some)
+}
+
+fn menu_action(menu: &[Node], id: &str, at: Span) -> Result<Node, LowerError> {
+    let mut matches = menu.iter().filter(|item| {
+        matches!(item, Node::Element { attrs, .. }
+            if crate::menus::literal(attrs, "id") == Some(id))
+    });
+    let invalid = || LowerError {
+        id: "lower-attr-value",
+        message: format!(
+            "SwipeActions needs one button with id `{id}`. Put it beside the content or \
+             directly in this list's contextPopover menu with a ListActionEvent press, \
+             a title and an optional symbol."
+        ),
+        span: at,
+    };
+    let Some(Node::Element {
+        attrs,
+        positional,
+        children,
+        instance,
+        ..
+    }) = matches.next()
+    else {
+        return Err(invalid());
+    };
+    if matches.next().is_some() {
+        return Err(invalid());
+    }
+    let mut rows = vec![
+        n("flex-shrink", 0., at),
+        s("align-items", "center", at),
+        s("justify-content", "center", at),
+        s("display", "flex", at),
+        s("min-width", "5rem", at),
+        s("background-color", "-exact-secondary-background", at),
+    ];
+    for a in attrs {
+        match a.name.as_str() {
+            // A swipe dispatches at the row site. The original press site
+            // takes its keys from the menu snapshot.
+            "press" => rows.push(implied("press", a.value.clone(), at)),
+            "id" | "disabled" | "destructive" | "aria-label" => rows.push(a.clone()),
+            "popovertarget" | "popovertargetaction" | "-exact-menu" | "accesskey" | "aria-keyshortcuts" | "testId" => (),
+            _ => return crate::err(
+                "lower-attr-value",
+                format!("SwipeActions cannot share `{}` on `{id}`. Omit it or put a separate button beside the swipe content.", a.name),
+                a.span,
+            ),
+        }
+    }
+    if !children.iter().all(|child| {
+        matches!(child, Node::Element { tag, children, .. }
+            if matches!(tag.as_str(), "text" | "image") && children.is_empty())
+    }) {
+        return Err(invalid());
+    }
+    Ok(Node::Element {
+        tag: "button".into(),
+        attrs: rows,
+        positional: positional.clone(),
+        children: children.clone(),
+        span: at,
+        instance: *instance,
+    })
 }
 
 /// A card's `swipeTrailing`: a group of one that a full swipe presses. Its own policy word tells

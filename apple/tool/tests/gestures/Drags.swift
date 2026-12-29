@@ -1075,15 +1075,41 @@ final class Observe: XCTestCase {
     let app = XCUIApplication(bundleIdentifier: "PRODUCT_IDENTIFIER")
     app.launch()
     defer { app.terminate() }
+    continueAfterFailure = false
+    let archive = app.buttons["Archive"].firstMatch
+    let b = app.staticTexts["B"]
+    XCTAssertTrue(b.waitForExistence(timeout: 5))
+    let closed = b.frame.minX
+    func swipe(_ target: XCUIElement) -> XCUICoordinate {
+      let start = app.coordinate(withNormalizedOffset: .zero).withOffset(
+        CGVector(dx: app.frame.width - 62, dy: target.frame.midY))
+      start.press(
+        forDuration: 0, thenDragTo: start.withOffset(CGVector(dx: -272, dy: 0)),
+        withVelocity: 860, thenHoldForDuration: 0)
+      return start
+    }
+    let tap = swipe(b)
+    XCTAssertTrue(app.staticTexts["Archived [-]"].exists)
+    XCTAssertLessThan(b.frame.minX, closed - 60)
+    tap.tap()
+    XCTAssertTrue(
+      app.staticTexts["Archived [B]"].waitForExistence(timeout: 4), app.debugDescription)
     for (row, keys) in [("D", "D"), ("B", "A,B,C")] {
       let target = app.descendants(matching: .any)[row].firstMatch
       XCTAssertTrue(target.waitForExistence(timeout: 5))
       target.press(forDuration: 1)
-      let archive = app.buttons["Archive"]
-      XCTAssertTrue(archive.waitForExistence(timeout: 4))
+      XCTAssertTrue(
+        archive.wait(for: \.isHittable, toEqual: true, timeout: 4), app.debugDescription)
       archive.tap()
       XCTAssertTrue(app.staticTexts["Archived [\(keys)]"].waitForExistence(timeout: 4))
     }
+    app.buttons["Lock"].tap()
+    let d = app.staticTexts["D"]
+    _ = swipe(d)
+    XCTAssertEqual(d.frame.minX, closed, accuracy: 1)
+    d.press(forDuration: 1)
+    XCTAssertTrue(archive.waitForExistence(timeout: 4))
+    XCTAssertFalse(archive.isEnabled)
   }
 
   func testOneKey() {

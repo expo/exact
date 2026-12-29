@@ -442,8 +442,17 @@ fn only_a_back_title_links_its_reader() {
 
 #[test]
 fn list_menu_links_row_interactions() {
+    use exact_core_plan::BindingKey;
     let source = include_str!("../../tests/gestures/list-menu/app.contract");
     let plan = contract::compile(source).unwrap();
+    for value in ["Archive", "symbol:sf/archivebox"] {
+        let copies = plan
+            .bindings
+            .iter()
+            .filter(|b| b.direct_text(&plan) == Some(value))
+            .count();
+        assert_eq!(copies, 2, "{value} in the menu and swipe");
+    }
     let dir = root().join("apple/tool/tests/gestures/list-menu");
     crate::admit::admit_ios_plan(&plan, &dir, false).unwrap();
     let mut config = CoreArchivePlan::default();

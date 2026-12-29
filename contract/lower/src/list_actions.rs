@@ -17,6 +17,7 @@ pub(super) const PENDING: &str = "@listPending";
 pub(super) struct ListActions {
     /// Two copies of a component share their spans, so an element's copy is part of its key.
     pub captures: BTreeMap<(Span, u32), ActionsId>,
+    pub swipe_items: BTreeMap<(Span, u32), Vec<Node>>,
     pub buttons: BTreeMap<(Span, u32), SlotsId>,
     /// The copy of the element that is being lowered.
     pub instance: u32,
@@ -404,6 +405,15 @@ impl Lowerer<'_> {
                 || row.iter().any(|a| a.name == "contextPopover")
             {
                 return err("lower-handler-type","A `ListActionEvent` in the menu of a list takes its keys when the menu opens. Remove `contextmenu`, and write `contextPopover` on the list alone.",span);
+            }
+            if row.iter().any(|a| a.name == "swipeContent") {
+                let items = menu.iter().filter(|item| {
+                    matches!(item, Node::Element { tag, attrs, .. }
+                        if tag == "button" && self.invocation(attrs).is_some())
+                });
+                self.list_actions
+                    .swipe_items
+                    .insert((*row_span, *row_instance), items.cloned().collect());
             }
             let event = self.ty_ids["ListActionEvent"];
             let number = self.ty_id(&Ty::Number)?;
