@@ -249,7 +249,11 @@ pub(crate) fn binding_inputs(
                     None => continue,
                 },
             };
-            let collection = direct && matches!(i.op, Opcode::LoadSlot | Opcode::LoadDerive);
+            let collection = direct
+                && matches!(
+                    i.op,
+                    Opcode::LoadSlot | Opcode::LoadDerive | Opcode::LoadItem | Opcode::LoadBound
+                );
             inputs.insert(projected(&ops[at + 1..], value, collection));
         }
     }

@@ -851,3 +851,47 @@ try {{
         runtime(false, false, false)
     ));
 }
+
+#[test]
+fn a_row_tracks_the_count_and_first_item_separately() {
+    let compiled = contract::compile(
+        r#"type Order = { id: number, prices: number[] }
+component App:
+  state orders = [Order(id=1, prices=[2, 3])]
+  view:
+    column:
+      for order in orders key=order.id:
+        let count = order.prices.length
+        text count.toString()
+      match first(orders):
+        some(order):
+          let price = first(order.prices) ?? 0
+          text price.toString()
+        none:
+          text "Empty"
+"#,
+    )
+    .unwrap();
+    let mut plan = Plan::new(&compiled);
+    plan.facts.development = true;
+    plan.facts.joined.set(true).unwrap();
+    plan.facts.derive_cache.set(true);
+    define(&plan, 0).unwrap();
+    define(&plan, 1).unwrap();
+    crate::tests::run_js(&format!(
+        r#"{}{}
+const $work={{derives:{{}}}};
+function check(prices,count,price){{
+    const items=[[1,prices]];
+    if(d0('row',items)!==count||d1('arm',items)!==price)throw Error(prices);
+}}
+check([2,3],2,2);
+check([2,4],2,2);
+check([5,4],2,5);
+check([],0,0);
+if($work.derives[0]!==2||$work.derives[1]!==3)throw Error(JSON.stringify($work));
+"#,
+        prelude(&plan),
+        runtime(false, false, false)
+    ));
+}

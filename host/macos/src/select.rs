@@ -378,6 +378,7 @@ selection_flags! {
         share_results: true [input] from exact_core_plan::share_results_required(plan),
         share_html: true from selection::share_html_required(plan),
         share_preview: true from exact_core_plan::share_preview_required(plan),
+        forget: true from exact_core_plan::calls_command(plan, exact_plan::FORGET),
         root_settings: true from plan.root_settings_required(),
         restoration_state: true from plan.has_restoration_state(),
         // The scene's entry is for iOS; this host publishes its window itself.

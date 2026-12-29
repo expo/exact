@@ -189,6 +189,12 @@ struct State {
     settings: Option<alloc::sync::Arc<dyn hooks::RootSettings>>,
     #[cfg(not(exact_core_no_std))]
     pending_direct_slots: Vec<(SlotsId, Value)>,
+    #[cfg(all(
+        exact_restoration_state,
+        not(exact_core_no_std),
+        any(not(exact_core_product), exact_forget)
+    ))]
+    window_choices: Option<Box<BTreeSet<u32>>>,
     #[cfg(not(exact_core_no_std))]
     /// Held only once an action can measure: a page that measures nothing keeps a word.
     action_geometry: Option<Box<hooks::Geometry>>,
@@ -885,7 +891,7 @@ struct ActionIntents {
     locale_choice: Option<locale::Choice>,
     writes: Vec<(SlotsId, Value)>,
     /// The kept values that `forget` removes, with the initial value it stored for each.
-    #[cfg(not(any(exact_core_no_std, exact_core_product)))]
+    #[cfg(all(not(exact_core_no_std), any(not(exact_core_product), exact_forget)))]
     forgotten: Vec<(SlotsId, Value)>,
     journal: Vec<String>,
     demands: BTreeMap<usize, Demand>,
@@ -1222,7 +1228,7 @@ impl<const DATA: bool, const SELECT: u32> Scope for Image<'_, DATA, SELECT> {
                 Some(device.command(plan, &args, pc, &mut self.turn.writes)?);
             return Ok(());
         }
-        #[cfg(not(any(exact_core_no_std, exact_core_product)))]
+        #[cfg(all(not(exact_core_no_std), any(not(exact_core_product), exact_forget)))]
         if plan.str(name) == exact_plan::FORGET {
             let kept = args.first().and_then(Value::as_str);
             let written = self.turn.writes.iter().rev().find(|(id, _)| {

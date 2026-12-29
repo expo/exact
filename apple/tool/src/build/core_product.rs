@@ -350,7 +350,10 @@ impl Selected {
             && !(standalone && self.config.clipboard_writer)
             && !(per_app && (self.config.show_picker || self.config.uikit.url_results))
             && !(standalone && self.config.geometry_observers)
-            && !(standalone && (self.config.list_selection || self.config.list_pins))
+            && !(standalone
+                && (self.config.list_selection
+                    || self.config.list_pins
+                    || self.config.uikit.list_strip))
             && !screen
             && !self.background_tasks
             && !self.config.sounds
@@ -426,6 +429,13 @@ impl Selected {
         reject_if!(!app_host && self.uses_local_provider(plan) =>
             "Local Swift providers require a standalone UIKit app".into());
         let standalone = app_host && !self.config.worlds;
+        self.config.uikit.list_strip = exact_core_plan::lists::uses_strip(plan);
+        if !app_host {
+            list_placement::check_unlinked(plan)?;
+        } else {
+            reject_if!(self.config.uikit.list_strip && (!standalone || matches!(self.own, Some(Own::Seed | Own::DynamicCore))) =>
+                exact_apple_stamp::classify::STRIP_REMEDY.into());
+        }
         if let Some((_, message)) = exact_apple_stamp::classify::unlinked_list_pins(plan) {
             reject_if!(!(standalone || origin) || matches!(self.own, Some(Own::Seed | Own::DynamicCore)) => message.into());
             self.config.list_pins = true;
@@ -691,6 +701,7 @@ impl Selected {
             self.config.wall_clock = crate::selection::reads_wall_clock(plan);
             self.config.uikit.page = exact_core_plan::host_facts::reads_window_visibility(plan);
             self.config.uikit.activities = exact_core_plan::uses_activities(plan);
+            self.config.forget = exact_core_plan::calls_command(plan, exact_plan::FORGET);
             self.config.root_settings = plan.root_settings_required();
             self.config.shared_settings =
                 self.config.root_settings && publication::supports_multiple_scenes(plan);

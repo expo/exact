@@ -54,6 +54,8 @@ a host that cannot link these providers.
 - Standalone iOS, macOS and Android apps without collections, and web apps, can scan
   codes with the camera through
   [`@exact/barcode-scanner`](#exactbarcode-scanner).
+- Standalone iOS and macOS apps without collections can read labels in still
+  pictures with [`@exact/vision`](#exactvision).
 - Standalone iOS and Android apps without collections, and web apps, can read
   the [level of a playing sound](#show-the-level-of-a-playing-sound).
   On iOS, the player requires an app without Canvas drawers, `surfaces`
@@ -104,6 +106,7 @@ Check each package's entry for browser requirements.
 | [`@exact/app-icon`](#exactapp-icon) | Let a person choose the app's icon on standalone iOS or Android | Refused |
 | [`@exact/auth-session`](#exactauth-session) | Sign in through the system browser | `openAuthSession` |
 | [`@exact/background`](#exactbackground) | Recurring and one-shot background sync on iOS | Refused |
+| [`@exact/vision`](#exactvision) | Read barcodes and text in a picture | Refused |
 | [`@exact/barcode-scanner`](#exactbarcode-scanner) | Show the camera and report barcodes and QR codes | `barcode-scanner`, `getSupportedFormats` |
 | [`@exact/bluetooth`](#exactbluetooth) | Find nearby Bluetooth LE devices and exchange packets | Refused |
 | [`@exact/calls`](#exactcalls) | Ring a stopped iPhone app for an incoming call | Refused |
@@ -474,6 +477,47 @@ Android and the web exclude `enqueueTransfer` with
 `contract-module-target-unsupported`. On iOS, macOS, Linux and Windows
 the check reports `manifest-grant-scope-owed` because the manifest cannot
 scope a standard package grant to an origin.
+
+### `@exact/vision`
+
+On iOS and macOS, add `"packages": ["@exact/vision"]` to `app.json`.
+For a file, grant read access to its folder, for example
+`"grants": ["fs.read app:/data"]`. You can also pass a photo ID from
+`pickMedia` or, on iOS, the string from `takePhoto` while the viewfinder
+still shows the shot. Each viewfinder keeps its own shot. These session
+pictures need no file grant. Changing the folders that Vision may read
+requires a new binary.
+
+```contract
+use detectBarcodes, DetectedBarcodes, detectText, DetectedText from "@exact/vision"
+
+component App:
+  state photo = "app:/data/label.png"
+  mutation codes as shape DetectedBarcodes
+  mutation words as shape DetectedText
+
+  action scan:
+    send codes = detectBarcodes(image=photo, formats=["qr_code", "ean_13"])
+    send words = detectText(image=photo)
+
+  view:
+    button "Scan" press=scan()
+```
+
+Each call returns `width` and `height` after turning the picture upright and
+reducing its longer side to at most 4096 pixels. Each item in `barcodes` or
+`lines` has `rawValue` and a `boundingBox` with `x`, `y`, `width` and `height`
+in those pixels, measured from the top left. No matches means an empty list.
+Check recognized text before saving it.
+
+A barcode also has a `format`. Omit `formats` or pass an empty list to read all
+formats. To narrow the search, choose from `aztec`, `codabar`, `code_39`,
+`code_93`, `code_128`, `data_matrix`, `ean_8`, `ean_13`, `itf`, `pdf417`, `qr_code` and `upc_e`.
+Vision reads UPC-A as EAN-13 with a leading zero. An unknown format gives `NotSupportedError`.
+
+A missing or expired picture gives `NotFoundError`. A file over 50 MiB or
+one that cannot be decoded gives `InvalidStateError`. A path outside the
+granted folders gives `NotAllowedError`.
 
 ### `@exact/barcode-scanner`
 
