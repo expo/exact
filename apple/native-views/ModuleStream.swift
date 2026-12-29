@@ -54,13 +54,22 @@ private final class RustStream: @unchecked Sendable {
       exact_module_moduleName_stop(pointer)
       #if os(macOS)
         finished.leave()
+        removeQuitObserver()
       #endif
     }
   }
 
+  #if os(macOS)
+    private func removeQuitObserver() {
+      guard let quitObserver else { return }
+      NotificationCenter.default.removeObserver(quitObserver)
+      self.quitObserver = nil
+    }
+  #endif
+
   deinit {
     #if os(macOS)
-      if let quitObserver { NotificationCenter.default.removeObserver(quitObserver) }
+      removeQuitObserver()
     #endif
     exact_module_moduleName_free(pointer)
   }

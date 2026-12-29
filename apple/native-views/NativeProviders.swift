@@ -130,15 +130,6 @@ final class AppModuleHost {
     for module in modules.values where !closed { visit(module) }
   }
 
-  #if os(macOS)
-    // After the last session closes, AppKit can exit immediately. Give all outstanding
-    // hooks one shared deadline so a stalled provider cannot hold up Quit indefinitely.
-    static func finishClosingStreams(until deadline: DispatchTime = .now() + 1) {
-      NotificationCenter.default.post(
-        name: Notification.Name("ExactMacClosingStreams"), object: deadline)
-    }
-  #endif
-
   private func close() {
     guard !closed else { return }
     closed = true

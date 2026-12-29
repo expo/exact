@@ -818,6 +818,12 @@ impl Packages {
         packages.any(|name| name == local::sensors::PACKAGE_ID)
     }
 
+    pub fn rust_streams(&self) -> bool {
+        self.providers
+            .iter()
+            .any(|provider| provider.library.as_ref().is_some_and(Library::has_streams))
+    }
+
     pub fn local_views(&self) -> bool {
         self.installed_abi || !self.bindings.is_empty()
     }
