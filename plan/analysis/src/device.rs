@@ -535,6 +535,12 @@ pub const DEVICES: &[Device] = &[
         tvos: false,
         ..ROW
     },
+    Device {
+        name: "global-pointer",
+        purpose: false,
+        tvos: false,
+        ..ROW
+    },
     // App Attest and Play Integrity (LLP 1133.028 D6): nothing is shown or
     // asked. The entitlement's value, `development` or `production`, is the
     // build's to choose (`host/apple/build.mjs`); a Mac takes it only with a
@@ -975,8 +981,10 @@ mod tests {
         assert!(errors[2].contains("not a literal"));
         assert!(errors[4].contains("two purposes"));
         // A row nothing asks about names no purpose (LLP 1133.017 D14).
-        let quiet =
-            device_grants("device.background-sync\ndevice.periodic-background-sync").unwrap();
+        let quiet = device_grants(
+            "device.background-sync\ndevice.periodic-background-sync\ndevice.global-pointer",
+        )
+        .unwrap();
         assert!(quiet.iter().all(|g| g.purpose.is_empty()));
         let errors = device_grants("device.background-fetch purpose.x").unwrap_err();
         assert!(errors[0].contains("names no purpose"), "{errors:?}");

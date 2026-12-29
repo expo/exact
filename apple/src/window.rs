@@ -910,8 +910,7 @@ macro_rules! window_entries {
         }
 
         /// The arguments that a shown canvas passes its surface, readable until the next call.
-        /// `pans` gets the scrolls that stay with the page: 1 for left and right, plus 2 for up
-        /// and down.
+        /// `pans` gives the page one bit each for left, right, up and down.
         ///
         /// # Safety
         /// The session is exclusive. Non-null output pointers are writable.
@@ -930,7 +929,7 @@ macro_rules! window_entries {
                 let engine = &loaded.engine;
                 (
                     engine.surface_args(node, generation),
-                    engine.surface_pans(node, generation),
+                    engine.surface_pan_directions(node, generation),
                 )
             });
             #[cfg(not(exact_core_product))]
