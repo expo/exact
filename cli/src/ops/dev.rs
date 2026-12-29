@@ -48,7 +48,7 @@ pub fn run(request: &Request) -> Outcome {
     }
 
     let host = request.host;
-    let sharing = match Sharing::new(request) {
+    let (ios_share, mac_share) = match Sharing::pair(request) {
         Ok(sharing) => sharing,
         Err(why) => return Outcome::refused(vec![refused(why, None)]),
     };
@@ -146,11 +146,9 @@ pub fn run(request: &Request) -> Outcome {
     let interactive = term.is_some();
 
     let mut macos = MacosRunner::new(app.clone());
-    if host == Some("macos") {
-        macos.sharing = Some(sharing);
-    } else {
-        ios.sharing = Some(sharing);
-    }
+    macos.sharing = Some(mac_share);
+    ios.sharing = Some(ios_share);
+    let mut last_mac = host == Some("macos");
     macos.preview = preview.map(str::to_owned);
     if let (Some("web"), Some(s)) = (host, server.as_ref()) {
         open_browser(s.url());
@@ -204,6 +202,8 @@ pub fn run(request: &Request) -> Outcome {
                         inputs.opens(Some("macos"));
                         if let Err(err) = macos.launch(&mut inputs) {
                             report_macos_error(request, err);
+                        } else {
+                            last_mac = true;
                         }
                     }
                     key @ (b'i' | b'I') => {
@@ -214,14 +214,17 @@ pub fn run(request: &Request) -> Outcome {
                         }
                         if let Err(err) = chosen.and_then(|host| ios.stamp_and_launch(host)) {
                             report_ios_error(request, err);
+                        } else {
+                            last_mac = false;
                         }
                     }
                     b'a' => {
-                        let sharing = macos
-                            .sharing
-                            .as_mut()
-                            .or(ios.sharing.as_mut())
-                            .expect("set above");
+                        let sharing = if last_mac {
+                            &mut macos.sharing
+                        } else {
+                            &mut ios.sharing
+                        };
+                        let sharing = sharing.as_mut().expect("set above");
                         if let Err(err) = sharing.toggle_input() {
                             eprintln!("exact dev (agent input): {err}");
                         }
@@ -1351,7 +1354,7 @@ fn report_build(inputs: &mut InputWatch, outcome: server::BuildOutcome) {
 }
 
 fn print_keybar() {
-    eprintln!("keys: w web · i iOS · I pick sim · m macOS · r reload · a agent input · l logs · ? keys · q quit");
+    eprintln!("keys: w web · i iOS · I pick sim · m macOS · r reload · a agent input for last app · l logs · ? keys · q quit");
 }
 
 fn simulator_json(sim: &HumanSimulator) -> Value {

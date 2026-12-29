@@ -478,10 +478,13 @@ extension MacControlServer {
       }
       editor.insertText(
         text, replacementRange: NSRange(location: 0, length: editor.string.utf16.count))
-      guard editor.string == text else {
-        return Self.failure("The field did not accept the whole value.")
+      let field = control as? NSTextField
+      let retained = field?.currentEditor()?.string ?? field?.stringValue ?? editor.string
+      guard retained == text else {
+        let count = retained.count
+        return Self.failure("The field holds \(count) character\(count == 1 ? "" : "s").")
       }
-    } else if !control.accessibilityPerformPress() {
+    } else if !view.performAccessiblePress(id) {
       return Self.failure("AppKit could not press \(name).")
     }
     return answer(["input": ["verdict": "Accepted", "through": "platform"]])

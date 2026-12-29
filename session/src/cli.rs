@@ -652,6 +652,12 @@ pub(crate) fn started(out: impl std::io::Read) -> Result<(), String> {
 
 pub fn press(request: &Request) -> Outcome {
     run(request, |r, client| match (r.host, r.string("action")) {
+        (Some("macos"), Some(name)) => Err(explained(
+            ids::SESSION_REFUSED,
+            format!(
+                "macOS cannot press the named action `{name}`. Omit --action for a default press."
+            ),
+        )),
         (Some(host), None) => step(client, host, Record::Press(target(r).into())),
         (Some(host), Some(name)) => {
             let (test_id, name) = (target(r).into(), name.into());

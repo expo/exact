@@ -663,7 +663,7 @@ output = '''
 [[operation]]
 verb = "press"
 summary = "Press by test id."
-description = "Reports released and cancelled work. An action keeps focus."
+description = "Actions keep focus. macOS refuses --action."
 handler = "crate::ops::press"
 hosts = ["web", "ios", "android", "macos"]
 engine = true
@@ -1179,7 +1179,7 @@ summary = "Inspect a node's source, styles and layout."
 description = """
 Show the declaring component, inlined calls (inner first), shared use site,
 style tokens, and the value and origin of text_color and row_gap.
-Without an id, use the held selection; iOS needs an id."""
+Use the held selection or give an id (required on iOS and macOS)."""
 handler = "exact_session::cli::inspect"
 hosts = ["web", "ios", "macos"]
 engine = true
@@ -1660,7 +1660,8 @@ output = '''
 verb = "close"
 summary = "End the session, or close one of its hosts."
 description = """
-A named host restarts on next use. Omit it to close all hosts and remove the
+Shared apps stay open (i or m to reconnect). Other hosts restart on use.
+Omit the host to close all and remove the
 session socket and directory. Origin collections wait up to 10 s for writes.
 Each refused, unconfirmed or unanswered edit yields a finding. An unanswered
 edit may still have been saved."""
@@ -2331,9 +2332,9 @@ description = """
 Save to reload. Keys: w web (loopback), i iOS, I pick Simulator, m Mac,
 r rebuild, l logs, q quit. Linux and Windows restart on valid edits with
 separate development data.
-On ios and macos, show, inspect and requests read the open app. Press a
-to allow or revoke press and type. On ios this also controls scroll and
-back. Style, lookup and wait read the iOS app too."""
+For show, inspect, requests, press and type, name ios or macos (required
+when both are shared). Press a to toggle input for the last Apple app
+opened. iOS also supports scroll, back, style, lookup and wait."""
 handler = "crate::ops::dev::run"
 hosts = ["web", "ios", "macos", "linux", "windows"]
 without_host = "serves the app interactively"

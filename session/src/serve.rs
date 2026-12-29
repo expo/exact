@@ -69,6 +69,14 @@ pub(super) fn serve(mut begun: Begun, mut local: Option<Live>, demand: Option<&D
                 let _ = tell.send(reply(engine_checkpoint(&local), *seq, answer));
                 continue;
             }
+            if hosts.needs_host(op) {
+                let error = Refused::new(
+                    Code::Busy,
+                    "Two apps are shared. Give a host, ios or macos.",
+                );
+                let _ = tell.send(reply(engine_checkpoint(&local), *seq, Err(error)));
+                continue;
+            }
             let platform = match op {
                 Op::RunAs(name) => {
                     let known = crate::platform(name);

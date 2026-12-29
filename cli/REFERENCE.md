@@ -1196,9 +1196,9 @@ Usage: exact dev [host] [--port <integer>] [--preview <string>] [--sim <string>]
 Save to reload. Keys: w web (loopback), i iOS, I pick Simulator, m Mac,
 r rebuild, l logs, q quit. Linux and Windows restart on valid edits with
 separate development data.
-On ios and macos, show, inspect and requests read the open app. Press a
-to allow or revoke press and type. On ios this also controls scroll and
-back. Style, lookup and wait read the iOS app too.
+For show, inspect, requests, press and type, name ios or macos (required
+when both are shared). Press a to toggle input for the last Apple app
+opened. iOS also supports scroll, back, style, lookup and wait.
 
 Hosts: web, ios, macos, linux, windows; optional (with none, serves the app interactively).
 Target: none.
@@ -1879,7 +1879,7 @@ exact press: Press by test id.
 
 Usage: exact press [host] <test-id> [--action <string>]
 
-Reports released and cancelled work. An action keeps focus.
+Actions keep focus. macOS refuses --action.
 
 Hosts: web, ios, android, macos; or none, for the session's engine.
 Target: <test-id>, required. The first match.
@@ -2761,7 +2761,8 @@ exact close: End the session, or close one of its hosts.
 
 Usage: exact close [host] [device]
 
-A named host restarts on next use. Omit it to close all hosts and remove the
+Shared apps stay open (i or m to reconnect). Other hosts restart on use.
+Omit the host to close all and remove the
 session socket and directory. Origin collections wait up to 10 s for writes.
 Each refused, unconfirmed or unanswered edit yields a finding. An unanswered
 edit may still have been saved.
@@ -3183,7 +3184,7 @@ Usage: exact inspect [host] [test-id] [--text-lines]
 
 Show the declaring component, inlined calls (inner first), shared use site,
 style tokens, and the value and origin of text_color and row_gap.
-Without an id, use the held selection; iOS needs an id.
+Use the held selection or give an id (required on iOS and macOS).
 
 Hosts: web, ios, macos; or none, for the session's engine.
 Target: <test-id>, optional. The node's test id.

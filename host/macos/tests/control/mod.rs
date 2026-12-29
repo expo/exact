@@ -602,9 +602,19 @@ fn attached_mac_window() {
         r#"{"app":{"id":"org.example.attached","name":"Attached"}}"#,
     )
     .unwrap();
+    let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = server.local_addr().unwrap().port().to_string();
     let cache = app.join(".exact/dev-macos");
     for label in ["First", "Edited"] {
-        let source = r#"component App:
+        let source = r#"type Photo = {
+  id: number,
+}
+source photos() -> Photo[]:
+  url "http://127.0.0.1:PORT/rows"
+component App:
+  resource rows = photos() as shape Photo[] else empty()
+  state on = false
+  state notes = ""
   state name = "Initial"
   state count = 0
   action add:
@@ -612,12 +622,22 @@ fn attached_mac_window() {
   view:
     column:
       text("LABEL", testId="caption")
-      input(bind=name, testId="name", aria-label="Name")
+      input(maxlength=7, bind=name, testId="name", aria-label="Name")
       text(name, testId="echo")
       button("Add", press=add, testId="add")
       text(count, testId="count")
+      input type="checkbox" bind=on aria-label="Check" testId="box"
+      input type="checkbox" switch bind=on aria-label="Switch" testId="toggle"
+      text(on ? "yes" : "no", testId="status")
+      textarea bind=notes aria-label="Notes" testId="notes"
+      text(notes, testId="copy")
+      text(rows.length, testId="total")
 "#;
-        std::fs::write(app.join("app.contract"), source.replace("LABEL", label)).unwrap();
+        std::fs::write(
+            app.join("app.contract"),
+            source.replace("LABEL", label).replace("PORT", &port),
+        )
+        .unwrap();
         let host = exact_macos::build::build_or_stamp_dev_host(app, &cache).unwrap();
         let window = Control::launch(&host.executable, &[], "--host-socket");
         let show = window.send(r#"{"texts":""}"#);
@@ -637,7 +657,24 @@ fn attached_mac_window() {
             ask(r#"{"inspect":"caption"}"#)["inspected"]["file"],
             "app.contract"
         );
-        assert_eq!(ask(r#""requests""#)["requests"], json!([]));
+        let requests = ask(r#""requests""#)["requests"].clone();
+        let work: Vec<exact_engine_api::Work<exact_engine_api::CapabilityInfo>> =
+            serde_json::from_value(requests.clone()).unwrap();
+        assert_eq!(work.len(), 1);
+        assert_eq!(work[0].url, format!("http://127.0.0.1:{port}/rows"));
+        assert_eq!(ask(r#""requests""#)["requests"], requests);
+        for (id, state) in [("box", "yes"), ("toggle", "no")] {
+            assert_eq!(
+                ask(&json!({"press": id}).to_string())["input"]["through"],
+                "platform"
+            );
+            assert_eq!(ask(r#"{"texts":"status"}"#)["texts"], json!([state]));
+        }
+        ask(r#"{"type":{"test_id":"notes","text":"two\nlines"}}"#);
+        assert_eq!(ask(r#"{"texts":"copy"}"#)["texts"], json!(["two\nlines"]));
+        let refused = window.send(r#"{"type":{"test_id":"name","text":"sensitive"}}"#);
+        assert_eq!(refused["error"], "The field holds 7 characters.");
+        assert!(!refused.to_string().contains("sensiti"));
         assert_eq!(ask(r#"{"press":"add"}"#)["input"]["through"], "platform");
         assert_eq!(ask(r#"{"texts":"count"}"#)["texts"], json!(["1"]));
         ask(r#"{"type":{"test_id":"name","text":"Changed"}}"#);

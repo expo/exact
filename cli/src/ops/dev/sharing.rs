@@ -18,22 +18,19 @@ pub(super) struct Sharing {
 }
 
 impl Sharing {
-    pub fn new(request: &exact_op::Request) -> Result<Self, &'static str> {
+    pub fn pair(request: &exact_op::Request) -> Result<(Self, Self), &'static str> {
         let input = request.flag("agent-input");
         if input && (!matches!(request.host, Some("ios" | "macos")) || request.flag("once")) {
             return Err("`--agent-input` lets commands act in the app that `exact dev` opens. Use it with host `ios` or `macos` and without `--once`.");
         }
-        Ok(Self {
-            host: if request.host == Some("macos") {
-                "macos"
-            } else {
-                "ios"
-            },
+        let sharing = |host| Self {
+            host,
             app: request.cwd.clone(),
             session: None,
             open: None,
-            input,
-        })
+            input: input && request.host == Some(host),
+        };
+        Ok((sharing("ios"), sharing("macos")))
     }
 
     /// The launch key offers the open app again after `exact close`.
