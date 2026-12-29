@@ -1,0 +1,13 @@
+component App:
+  state page = 1
+  action nextPage:
+    page = page + 1
+  view:
+    column padding=24:
+      article user-select="text" aria-hidden=(page == 3) position="absolute" left=(page == 3 ? -600 : 24) top=40 width=300:
+        text `Page ${page}`
+        text `Last line of page ${page}`
+        button "Next page" press=nextPage -exact-accessibility-action="page-next"
+      article user-select="text" aria-hidden=(page < 3) position="absolute" left=(page < 3 ? 600 : 24) top=40 width=300:
+        text "Page 3"
+        text "Last line of page 3"

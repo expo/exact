@@ -1,0 +1,10 @@
+component App:
+  state page = 1
+  action nextPage:
+    page = page + 1
+  view:
+    article:
+      text `Page ${page}` user-select="text"
+      text `Last line of page ${page}` user-select="text"
+      if page < 3:
+        button "Next page" press=nextPage -exact-accessibility-action="page-next"
