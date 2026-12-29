@@ -14,6 +14,14 @@ impl SwiftHooks {
         self.press_caps = reads("MouseEvent", caps);
     }
 
+    pub(in crate::build) fn checks_script(&self) -> bool {
+        match self.delivery {
+            DeliveryHooks::None => false,
+            DeliveryHooks::Account { script } => script,
+            DeliveryHooks::View | DeliveryHooks::Origin => self.ibex_carrier,
+        }
+    }
+
     pub(super) fn emit_host_hooks(&self, out: &mut String) {
         gesture_hooks::emit_host_hooks(out, self);
         if self.press_detail {
@@ -49,7 +57,8 @@ impl SwiftHooks {
             self.recycled_glass_groups => [include_str!("../../../glass/GroupMounts.swift")];
             self.press_detail => [include_str!("../../../press/PressDetail.swift")]
                 else "extension SessionView { @objc func press(_ control: UIControl) { controlPress(control, value: \"\") } }\n";
-            self.shortcuts || self.accessibility_actions => [include_str!("../../../keyboard/CommandTarget.swift")];
+            self.shortcuts || self.accessibility_actions || self.paragraph_selection => [include_str!("../../../keyboard/CommandTarget.swift")];
+            self.list_rotors && self.scene_content => [include_str!("../../../accessibility/PageRotors.swift")];
             self.accessibility_actions => [
                 include_str!("../../../accessibility/SystemActions.swift"),
                 swift(self.scene_content, include_str!("../../../accessibility/PageActions.swift"), ""),
@@ -249,7 +258,7 @@ impl SwiftHooks {
                  @MainActor @inline(__always) func applyTransformDeltaHook(_ view: SessionView, _ revision: SceneRevision) { view.applyTransformDelta(revision) }\n\
                  @MainActor @inline(__always) func cornerCurveHook(_ view: SessionView, _ id: UInt32) -> CALayerCornerCurve { view.cornerCurve(id) }\n\
                  @MainActor @inline(__always) func syncTransformHook(_ view: SessionView, _ id: UInt32) { view.syncTransform(id) }\n\
-                 @MainActor @inline(__always) func retireTransformHook(_ view: SessionView, _ id: UInt32) { view.retireTransform(id) }\n\
+                 @MainActor @inline(__always) func retireTransformHook(_ view: SessionView, _ id: UInt32, keepingDisplay: Bool) { view.retireTransform(id, keepingDisplay: keepingDisplay) }\n\
                  @MainActor @inline(__always) func resetRecycledTransform(_ view: SessionView, _ id: UInt32, _ child: UIView) { view.resetRecycledTransformView(id, child) }\n\
                  @MainActor @inline(__always) func closeTransformHost(_ view: SessionView) { view.detachTransformHost() }\n",
             );
@@ -341,9 +350,11 @@ func withTabHints(_ host: SessionView, _ scene: Snapshot, _ update: ((UInt32) ->
         swift_sources! { out;
             delivery_view && !self.canvas && !self.resident && !self.worker_engine =>
                 [include_str!("../../../delivery/swift/SessionCheck.swift")];
+            self.checks_script() =>
+                [include_str!("../../../delivery/swift/ScriptCheck.swift")];
             self.delivery != DeliveryHooks::None && !shared_delivery => [DELIVERY_HOOKS];
             self.delivery == DeliveryHooks::Origin => [ORIGIN_DELIVERY_HOOKS];
-            self.delivery == DeliveryHooks::Account => [account_delivery_hooks()];
+            matches!(self.delivery, DeliveryHooks::Account { .. }) => [account_delivery_hooks()];
             self.delivery != DeliveryHooks::None && self.vectors => [PLAN_FILE_HOOKS];
         }
         if let Some(hooks) = &self.auth {
@@ -395,7 +406,7 @@ func withTabHints(_ host: SessionView, _ scene: Snapshot, _ update: ((UInt32) ->
                 out.push_str("  func prepareIbexCarrier() -> AnyObject? { WindowDelivery.current()?.makeCarrier() }\n");
             } else if self.delivery != DeliveryHooks::None {
                 let plan_name = match self.delivery {
-                    DeliveryHooks::Origin | DeliveryHooks::Account => "origin.plan",
+                    DeliveryHooks::Origin | DeliveryHooks::Account { .. } => "origin.plan",
                     DeliveryHooks::View | DeliveryHooks::None => "hello.plan",
                 };
                 let _ = writeln!(
@@ -461,6 +472,7 @@ func withTabHints(_ host: SessionView, _ scene: Snapshot, _ update: ((UInt32) ->
             &self.background_tasks,
             &self.activity_presses,
             self.background_calls,
+            self.app_http,
         );
         if self.has_acceptance() {
             out.push_str("extension SceneDelegate {\n");

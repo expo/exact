@@ -515,10 +515,11 @@ fn origin_startup_declares_main_actor_isolation() {
 #[test]
 fn cover_saves_scroll_attachment_before_resize_without_inset_padding() {
     let applier = include_str!("../swift/ApplierApply.swift");
-    let (_, resize) = applier
-        .split_once("guard scroll.contentSize != size else { return }")
-        .unwrap();
-    let (before, _) = resize.split_once("scroll.contentSize = size").unwrap();
+    let before = part(
+        applier,
+        "guard scroll.contentSize != size",
+        "scroll.contentSize = size",
+    );
     let guard = concat!(
         "if positions[id] == nil, scrollInsets.cover || usesScrollPadding(self) { ",
         "positions[id] = .init(scroll, sameChildren: oldChildren[id] == nil) }"
@@ -952,14 +953,10 @@ struct WindowHost {
   func check() {
     let activity = NSUserActivity(activityType: NSUserActivityTypeBrowsingWeb)
     precondition(activityLocation(activity) == nil)
-    for (suffix, expected) in [
-      ("/workflows/r#job-j", "/workflows/r#job-j"),
-      ("/a%20b/%3F%23/%2F/?q=a%2Bb%20c#part%202", "/a%20b/%3F%23/%2F/?q=a%2Bb%20c#part%202"),
-      ("?x=1&x=2#top", "/?x=1&x=2#top"),
-      ("", "/"),
-    ] {
-      activity.webpageURL = URL(string: "https://example.org" + suffix)
-      precondition(activityLocation(activity) == expected, "expected \(expected)")
+    for suffix in ["/a%20b/%3F%23/%2F/?q=a%2Bb%20c#part%202", "?x=1&x=2#top", ""] {
+      let address = "https://example.org" + suffix
+      activity.webpageURL = URL(string: address)
+      precondition(activityLocation(activity) == address, "expected \(address)")
     }
     activity.userInfo = ["exactUrl": "/window?x=2#state"]
     precondition(activityLocation(activity) == "/window?x=2#state")
@@ -989,7 +986,7 @@ struct WindowHost {
     connect { roundTrip($0, rooted: false) }
     connect([], activity, at: "/window?x=2#state", restore: false) { roundTrip($0, rooted: true) }
     activity.userInfo = nil
-    connect([], activity, at: "/", restore: false)
+    connect([], activity, at: "https://example.org", restore: false)
     connect(row: "/review", at: "/review", restore: false)
     connect(["callback:///done"])
     connect(["exact3:///a", "exact3:///b"])

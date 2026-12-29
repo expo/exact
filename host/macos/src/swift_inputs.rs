@@ -74,6 +74,10 @@ pub(super) fn host_sources(s: &SelectedPlan, work: &Path, calls: bool) -> Vec<Pa
         (s.worlds, "WorldView"),
         (s.field, "Field"),
         (s.field && s.recipient_fields, "Recipients"),
+        (
+            s.field && s.recipient_fields && s.archive_plan.field_length,
+            "RecipientLength",
+        ),
         (s.tier2, "GlyphText"),
         (s.uniform, "Uniform"),
         (s.uniform, "DrawnTexts"),
@@ -95,6 +99,7 @@ pub(super) fn host_sources(s: &SelectedPlan, work: &Path, calls: bool) -> Vec<Pa
     if let Some(account) = &s.account {
         account.appkit_sources(&mut sources);
     }
+    let live = |selected: bool| s.live_reads && selected;
     for (enabled, path) in [
         (s.native_views, "apple/native-views/NativeViewHost.swift"),
         (s.worker_engine, "apple/worker/CoreTextMeasure.swift"),
@@ -138,6 +143,12 @@ pub(super) fn host_sources(s: &SelectedPlan, work: &Path, calls: bool) -> Vec<Pa
         (s.vector_dashes, "apple/vectors/swift/VectorDashes.swift"),
         (s.vector_loops, "apple/vectors/swift/VectorLoops.swift"),
         (s.transport, "apple/transport/Carrier.swift"),
+        (s.live_reads, "apple/transport/ReplyProtocol.swift"),
+        (live(s.transport), "apple/transport/CarrierProtocol.swift"),
+        (
+            live(s.account.is_some()),
+            "apple/account-origin/swift/AccountOriginProtocol.swift",
+        ),
         (
             !s.archive_plan.event_streams.is_empty(),
             exact_apple_tool::build::streams::SOURCE,

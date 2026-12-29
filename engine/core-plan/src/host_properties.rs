@@ -128,6 +128,11 @@ pub fn access_options(plan: &Plan) -> bool {
     input_labels(plan) || activation_point(plan) || button_value(plan)
 }
 
+/// Whether a keyed list offers a named subset to VoiceOver.
+pub fn list_rotors(plan: &Plan) -> bool {
+    binds_property(plan, crate::vocab::PropId::ListRotor)
+}
+
 /// Whether a button has other names for Voice Control.
 pub fn input_labels(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::AccessibilityInputLabels)
@@ -141,6 +146,10 @@ pub fn button_value(plan: &Plan) -> bool {
 /// Whether an element says where VoiceOver's touch starts.
 pub fn activation_point(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::AccessibilityActivationPoint)
+}
+
+pub fn scroller_style(plan: &Plan) -> bool {
+    binds_property(plan, crate::vocab::PropId::ScrollerStyle)
 }
 
 /// Whether a `scroll` draws its content past the edges beside its axis.

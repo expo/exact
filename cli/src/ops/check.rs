@@ -23,7 +23,7 @@ use widgets::{android_activities, android_widgets, widgets, widgets_elsewhere};
 const CANVAS_ROTATION: &str =
     "Rotate a view, image, button or text without styled parts around the z axis. What is inside a view turns with it, except a text field, a control such as a select or a checkbox, or a scroller: take those out of the box. Supply a finite number of degrees as in rotate=(distance * 5), choose between literal angles or omit rotate.";
 const ANDROID_DETENT: &str =
-    "Remove `navigationDetent` from this element. Android applies it only to `dialog` sheets. A modal route declares its heights as `detents=\"medium large\"`.";
+    "Remove `navigationDetent` from this element, or declare the heights on its modal route as `detents=\"medium large\"`. The route's page can then choose among them with `navigationDetent`. Elsewhere Android applies it only to `dialog` sheets.";
 
 fn profile(request: &Request) -> Option<&str> {
     request
@@ -557,11 +557,11 @@ fn check_report(
             }
             Ok(Collection(coll)) => {
                 account = coll.plan.account_partition().is_some();
-                let admission = match host {
+                let admission: Result<(), exact_linux_api::Refusals> = match host {
                     "linux" => super::linux::check_collection(&coll.map, coll.envelope, &coll.plan),
-                    "macos" => exact_macos::admit::admit_collection(&coll),
+                    "macos" => exact_macos::admit::admit_collection(&coll).map_err(Into::into),
                     "windows" => Err(super::windows::COLLECTION.into()),
-                    "android" => contract::check_android_collection(&coll.plan),
+                    "android" => contract::check_android_collection(&coll.plan).map_err(Into::into),
                     _ => Ok(()),
                 };
                 match admission {
@@ -578,12 +578,14 @@ fn check_report(
                             if (host == "linux"
                                 && admit::linux_findings(&ctx, &message, &mut findings))
                                 || (host == "macos"
-                                    && calculations(&ctx, &mut findings).as_ref() == Some(&message))
+                                    && calculations(&ctx, &mut findings).as_deref()
+                                        == Some(&*message))
                             {
                                 return None;
                             }
                         }
-                        let mut finding = Diagnostic::new(ids::CHECK_FINDING, message);
+                        let mut finding =
+                            Diagnostic::new(ids::CHECK_FINDING, String::from(message));
                         finding.range =
                             exact_apple_tool::build::collection_declaration_range(&coll.map);
                         target_findings.push(finding);
@@ -625,10 +627,6 @@ fn check_report(
         Some((host, plan, map, is_origin, account))
     });
     session.add_target_warnings(&path, report);
-    // An app can choose that a live read is slower than two others.
-    if request.flag("strict") {
-        (report.diagnostics).retain(|d| d.error.id != "lower-live-held");
-    }
     let mut holes = Vec::new();
     let mut unmapped = Vec::new();
     let mut activities = None;
@@ -986,8 +984,11 @@ fn check_report(
                         }
                     }
                 }
-                Ok(omitted) if from_source => {
-                    for key in omitted {
+                Ok(advice) if from_source => {
+                    findings.extend(advice.short.into_iter().map(|(field, message)| {
+                        Diagnostic::new(ids::CHECK_WARNING, message).actual(field)
+                    }));
+                    for key in advice.unused {
                         if watch.as_ref().is_some_and(|w| w.uses_purpose(&key)) {
                             continue;
                         }
@@ -1066,6 +1067,7 @@ fn check_report(
                     }
                     Err(message) => {
                         if !admit::linux_findings(&ctx, &message, &mut findings) {
+                            let message = String::from(message);
                             findings.push(Diagnostic::new(ids::CHECK_FINDING, message));
                         }
                     }

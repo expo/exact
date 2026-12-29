@@ -111,7 +111,7 @@ extension SessionView {
     }
   }
   func presentationTier(_ n: ExactSceneNode, _ snapshot: Snapshot) -> SceneTier {
-    if boxEdges(snapshot, n.node) != 0 { return .view }
+    if boxEdges(snapshot, n.node) != 0 || zoomChild(snapshot, n.node) { return .view }
     if pointerView(snapshot, n.node) { return .view }
     if contextView(self, n) || keySurfaceView(self, n) || sharesElement(self, n) { return .view }
     #if APPEARANCE && HOVER
@@ -353,6 +353,7 @@ extension SessionView {
     let key = ObjectIdentifier(target)
     var moved = false
     let view = views[id]
+    if framing { rememberPlacement(self, id, target.layer) }
     // Styling can precede placement on a new or recycled view.
     defer { if framing, let view { refreshGradient(view) } }
     if let object = view {
@@ -516,6 +517,7 @@ func refreshGradient(_: some UIView) {}
 private func makeControlView(_: some UIView, _: UIView.Type) -> UIView? { nil }
 private func bindPressFeedback(_: some UIView, _: UInt32) {}
 private func sharesElement(_: some UIView, _: ExactSceneNode) -> Bool { false }
+private func rememberPlacement(_: some UIView, _: UInt32, _: CALayer) {}
 private func syncTransformHook(_: some UIView, _: UInt32) {}
 private func retireScrollEdgeHook(_: some UIView, _: UInt32, _: UIView?, _: Bool) {}
 private func retireRefreshHook(_: some UIView, _: UInt32, _: UIView, _: Bool) {}
@@ -564,3 +566,5 @@ private func scrollBorder<T>(_: T?) -> CGFloat { 0 }
 @inline(__always) private func mountLeafClip(_: some UIView, _: UInt32) {}
 @inline(__always) private func registerStatusBarPort(_: some UIView, _: UIView) {}
 @inline(__always) private func retireStatusBarPort(_: some UIView, _: UIView) {}
+
+private func zoomChild<T>(_: T, _: UInt32) -> Bool { false }

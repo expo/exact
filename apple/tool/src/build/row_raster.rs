@@ -252,6 +252,10 @@ impl SwiftHooks {
         sources.swift(true, "motion/GestureEvents");
         if reloadable || exact_apple_stamp::gesture::needs_reorder(plan) {
             sources.group("motion", &["AppleReorder", "ReorderGesture"]);
+            sources.swift(
+                reloadable || exact_core_plan::lists::uses_tile_reorder(plan),
+                "motion/ReorderTiles",
+            );
             let group = reloadable || exact_core_plan::lists::lifts_selections(plan);
             sources.swift(group, "motion/ReorderSelection");
         } else {
@@ -282,6 +286,9 @@ impl SwiftHooks {
         );
         sources.swift(self.rust_queries, "queries/Queries");
         sources.swift(self.ibex_carrier, "swift/IbexCarrier");
+        header.when(self.secret_unlocks, "const void *exact_secret_begin(const void *, const uint8_t *, size_t, const void **);\n\
+            bool exact_secret_set(const void *, const uint8_t *, size_t, const void *, void (*)(const void *), const void **);\n");
+        sources.swift(self.secret_unlocks, "native-views/SecretUnlocks");
         header.when(self.app_http, super::super::APP_HTTP_HEADER);
         sources.swift(self.app_http, "native-views/HttpSender");
         header.when(self.app_upload, super::super::APP_UPLOAD_HEADER);

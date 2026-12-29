@@ -1,5 +1,14 @@
 use super::*;
 
+/// What a passed check says about `apple.permissions`.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct PurposeAdvice {
+    /// The keys that no selected provider writes to `Info.plist`.
+    pub unused: Vec<String>,
+    /// The fields that [`local::Packages::short_purposes`] names, with its messages.
+    pub short: Vec<(String, String)>,
+}
+
 /// Only a checked account partition has a door to fill stream headers.
 pub fn check_ios_product(
     plan: &Plan,
@@ -8,7 +17,7 @@ pub fn check_ios_product(
     account: bool,
     check_links: bool,
     release: bool,
-) -> Result<Vec<String>, Vec<IosAdmissionRefusal>> {
+) -> Result<PurposeAdvice, Vec<IosAdmissionRefusal>> {
     let app_error = |key, message, guidance| IosAdmissionRefusal {
         key,
         message,
@@ -106,8 +115,12 @@ pub fn check_ios_product(
         check(selection::unlinked_file_drops(plan));
         check(classify::unlinked_list_placement(plan));
     }
+    if canvas {
+        for refusal in selection::canvas_traits(plan) {
+            check(Some(refusal));
+        }
+    }
     if canvas || has_world {
-        check(selection::canvas_size_classes(plan).filter(|_| canvas));
         check(classify::unlinked_list_pins(plan));
         check(classify::unlinked_list_selection(plan));
         check(classify::unlinked_geometry(plan));
@@ -234,10 +247,13 @@ pub fn check_ios_product(
             ..Default::default()
         });
     }
-    let mut omitted = manifest.json["apple"]["permissions"]
-        .as_object()
-        .map(|entries| entries.keys().cloned().collect::<Vec<_>>())
-        .unwrap_or_default();
+    let mut advice = PurposeAdvice {
+        unused: manifest.json["apple"]["permissions"]
+            .as_object()
+            .map(|entries| entries.keys().cloned().collect())
+            .unwrap_or_default(),
+        short: Vec::new(),
+    };
     let mut requests = local::legacy_requests(plan, exact_module_schema::Target::Ios);
     if is_origin {
         requests.uses.clear();
@@ -319,7 +335,10 @@ pub fn check_ios_product(
                 if let Err(message) = packages.select_share_claim(plan, &manifest.json, is_origin) {
                     refusals.push(app_error(Some("share_target.claim".into()), message, None));
                 }
-                omitted.retain(|key| !packages.purposes.contains_key(key));
+                advice
+                    .unused
+                    .retain(|key| !packages.purposes.contains_key(key));
+                advice.short = packages.short_purposes();
                 if packages.has_hatches() && !standalone {
                     refusals.push(app_error(
                         Some("host.ios.hatches.standalone".into()),
@@ -349,7 +368,7 @@ pub fn check_ios_product(
             refusals.push(app_error(Some("prop.atomFaces".into()), message, None));
         }
     }
-    return_if!(is_origin || !check_links => refusals.is_empty().then_some(omitted).ok_or(refusals));
+    return_if!(is_origin || !check_links => refusals.is_empty().then_some(advice).ok_or(refusals));
     let images = build::images::uses_images(plan) || selection::native(plan, "Svg");
     let scene_admission = selection::native(plan, "Head")
         || selection::landmarks(plan)
@@ -381,5 +400,5 @@ pub fn check_ios_product(
         refusals.push(app_error(key, message, guidance));
     }
 
-    refusals.is_empty().then_some(omitted).ok_or(refusals)
+    refusals.is_empty().then_some(advice).ok_or(refusals)
 }

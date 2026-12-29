@@ -7,6 +7,7 @@ fn measurement(([edges, frame, content], phase): ([[f32; 4]; 3], u8)) -> ScrollM
     let rect = |[x, y, w, h]: [f32; 4]| SegmentRect::new(x, y, w, h);
     ScrollMeasurement {
         phase,
+        gutters: [0; 2],
         adjusted: insets(edges),
         frame: rect(frame),
         content: rect(content),
@@ -22,7 +23,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     /// bit one selects the readable content guide. Bits two through five
     /// restrict regions to the requested families when nonzero. Bit six selects
     /// the arrangement of the pane around the view and bit seven the bar's guide.
-    /// Bit eight selects the local horizontal and vertical size classes.
+    /// Bit eight selects local size classes and bit nine the tab accessory environment.
     pub fn next_view_geometry(&self, cursor: &mut usize) -> Option<(ContentOwnerId, u16)> {
         if self.view.status.in_flight() || self.view.status.recovering() {
             return None;
@@ -54,7 +55,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         placement: u16,
     ) -> Verdict {
         let [arrangement, classes] = placement.to_le_bytes();
-        if classes & 15 > 2 || classes >> 4 > 2 {
+        if classes & 15 > 2 || (classes >> 4) & 3 > 2 || classes >> 6 > 2 {
             return Verdict::AppRefused;
         }
         let bands = regions.units();
@@ -211,11 +212,28 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         } else {
             None
         };
-        self.report_geometry(
+        #[cfg(target_os = "macos")]
+        let mut refused = false;
+        let verdict = self.report_geometry(
             revision,
             owner,
             exact_scene::flag::SCROLLS,
             |view, session, slot| {
+                #[cfg(not(target_os = "macos"))]
+                let resized = false;
+                #[cfg(target_os = "macos")]
+                let resized = {
+                    let gutters = sample.map_or([0; 2], |s| s.gutters);
+                    if session.scroll_gutters(slot) != gutters {
+                        if session.set_scroll_gutters(slot, gutters).is_err() {
+                            refused = true;
+                            return false;
+                        }
+                        true
+                    } else {
+                        false
+                    }
+                };
                 #[cfg(any(exact_scroll_metrics, not(exact_core_product)))]
                 {
                     // A scroller that left its window has no bars around it.
@@ -234,9 +252,14 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 }
                 #[cfg(all(exact_core_product, not(exact_scroll_metrics)))]
                 let _ = view;
-                DATA && session.set_scroll_geometry(slot, owner.generation, values)
+                (DATA && session.set_scroll_geometry(slot, owner.generation, values)) || resized
             },
-        )
+        );
+        #[cfg(target_os = "macos")]
+        if refused {
+            return Verdict::AppRefused;
+        }
+        verdict
     }
 
     fn report_geometry(

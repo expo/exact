@@ -110,8 +110,8 @@ pub fn format_refusal_guidance(raw: &str) -> (Option<String>, Option<String>) {
         ("handlers.scrolldragend-target", "attach `scrolldragend=` to a `scroll` or `list`"),
         ("handlers.scrolldragstart-target", "attach `scrolldragstart=` to a `scroll` or `list`"),
         ("handlers.drop-target", "Add `dropAccept` with one type of your app, such as `x-exact/card`. A bare `drop` takes files on the web and local items on iOS. On standalone iOS and macOS views, use `dropAccept=\"x-exact/file\"` for any file or a filter such as `text/csv,.csv`."),
-        ("handlers.dragend-event", "Take no `DragEvent` in this action. On Linux it carries `dropEffect`. Here, let the `drop` action record what happened."),
-        ("value.prop.dataTransfer", "Only Linux keeps a dragged item inside the app. Add `text` to `DataTransfer` and remove `effectAllowed` for a copy that other apps can also take, or offer a Move button here."),
+        ("handlers.dragend-event", "Take no `DragEvent` in this action. On iOS, macOS and Linux it carries `dropEffect`. Here, let the `drop` action record what happened."),
+        ("value.prop.dataTransfer", "Only iOS, macOS and Linux keep a dragged item inside the app. Add `text` to `DataTransfer` and remove `effectAllowed` for a copy that other apps can also take, or offer a Move button here."),
         ("value.prop.dropAccept", "Use one type of your app here, such as `x-exact/card`. A bare `drop` takes files on the web and local items on iOS. On standalone iOS and macOS views, use `dropAccept=\"x-exact/file\"` for any file or a list such as `text/csv,.csv`. Only the web takes dragged text and links."),
         ("handlers.seeked-target", "Put `seeked` on a `video` in a standalone iOS or macOS app."),
         ("handlers.ratechange-target", "Put `ratechange` on a `video`. The speed of an `audio` changes only when the app binds another `playbackRate`."),
@@ -123,7 +123,7 @@ pub fn format_refusal_guidance(raw: &str) -> (Option<String>, Option<String>) {
         ("value.prop.navigationDetent", "use ascending space-separated sheet heights such as `medium large`, `45% large`, `300 large` or `fit-content large` in every branch"),
         ("value.prop.navigationGrabber", "choose `visible`, `hidden` or `auto` in every branch"),
         ("navigationDetent.page-height", "A modal page with `navigationDetent=\"fit-content\"` measures its children. Remove the page's `height` or full-height `min-height`, or choose `navigationDetent=\"large\"`. If the route declares `detents`, those apply and the page needs no `navigationDetent`."),
-        ("prop.navigationDetent", "declare the heights of a sheet route on its line, as in `modal detents=\"120 medium large\"`. On iOS its page can then choose among them with `navigationDetent`. Otherwise set a literal `navigationDetent` on a keyed iOS page with `navigationPresentation=\"modal\"`, a dialog sheet or named panel. For an adaptive iOS panel use `auto` or explicit heights without fit-content"),
+        ("prop.navigationDetent", "declare the heights of a sheet route on its line, as in `modal detents=\"120 medium large\"`. On iOS, Android and the web its page can then choose among them with `navigationDetent`. Otherwise set a literal `navigationDetent` on a keyed iOS page with `navigationPresentation=\"modal\"`, a dialog sheet or named panel. For an adaptive iOS panel use `auto` or explicit heights without fit-content"),
         ("prop.navigationGrabber", "set `navigationGrabber` on a dialog sheet, an adaptive panel with explicit heights or a keyed sheet route"),
         ("prop.refreshing-target", "attach `refreshing=` only on `<scroll>` or `<list>` nodes"),
     ] {
@@ -300,14 +300,26 @@ pub struct UnkeptStep {
     pub repair: &'static str,
 }
 
-/// The pickers offer every day, and count minutes from the hour.
+/// macOS offers every day. Both platforms count minutes from the hour.
 pub fn unkept_step(plan: &Plan, node: &NodesRow) -> Option<UnkeptStep> {
+    picker_step(plan, node, false)
+}
+
+fn picker_step(plan: &Plan, node: &NodesRow, ios: bool) -> Option<UnkeptStep> {
     let ids = node.bindings.iter();
     let binding = ids
         .filter(|&id| plan.binding(id).is_prop(PropId::Step))
         .last()?;
     let step = single_constant_word(plan, &plan.binding(binding)).and_then(|s| s.parse().ok());
     match exact_scene::kind_of_schema(NodeType::Control, selection::control_kind(plan, node))? {
+        // The scene carries whole days exactly through 2^24.
+        Kind::Date if ios => (!matches!(step, Some(1..=16_777_216))).then_some(UnkeptStep {
+            binding,
+            key: "date-step",
+            reason: "calendars need a fixed step in whole days",
+            repair:
+                "Set `step` to a whole number from 1 to 16777216, or omit it to offer every day.",
+        }),
         Kind::Date => unkept_date_step(plan, node).map(|binding| UnkeptStep {
             binding,
             key: "date-step",
@@ -382,7 +394,7 @@ pub(crate) fn canvas_hosts(plan: &Plan, resident: bool) -> impl Iterator<Item = 
     ]
     .into_iter()
     .filter_map(|(used, name)| used.then(|| canvas_conflict(name)))
-    .chain(selection::canvas_size_classes(plan).map(|(_, message)| message.to_owned()))
+    .chain(selection::canvas_traits(plan).map(|(_, message)| message.to_owned()))
 }
 
 /// Use the same provider rows as `Selected::select_app_providers`, including
@@ -626,13 +638,12 @@ pub fn select_scroll_views(plan: &mut Plan, map: &contract::SourceMap) {
 }
 
 /// Run UIKit presentation checks even when shared engine admission already refused the plan.
-/// Return the keys in `apple.permissions` that no selected provider writes to `Info.plist`.
 pub fn check_ios_plan(
     plan: &Plan,
     app_dir: &Path,
     is_origin: bool,
     check_links: bool,
-) -> Result<Vec<String>, Vec<IosAdmissionRefusal>> {
+) -> Result<PurposeAdvice, Vec<IosAdmissionRefusal>> {
     check_ios_product(plan, app_dir, is_origin, false, check_links, false)
 }
 
@@ -917,7 +928,7 @@ fn inspect_scene(plan: &Plan, canvas: bool, has_world: bool) -> SceneAdmission {
                     presented
                 })
             });
-            if let Some(step) = unkept_step(plan, &node).filter(|_| type_ok) {
+            if let Some(step) = picker_step(plan, &node, true).filter(|_| type_ok) {
                 if !inactive_site(plan, node_id) {
                     refusals.push(IosAdmissionRefusal {
                         key: Some(format!("host.ios.{}", step.key)),
@@ -1095,6 +1106,7 @@ pub(crate) fn check_product(
     }
     match ios_packages(plan, app_dir) {
         Ok(packages) if scene.refusals.is_empty() && other.is_empty() => {
+            packages.warn_short_purposes();
             return Ok((scene.bar_menus, packages));
         }
         Ok(_) => {}

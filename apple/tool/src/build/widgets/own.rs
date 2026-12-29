@@ -151,8 +151,7 @@ pub(super) fn package(
 ) -> Result<bool> {
     let_or_return!(Some(files) = files(ctx.app_dir, ctx.manifest)? => Ok(false));
     let extension = ctx.bundle.join(EXTENSION);
-    let point = json!({"NSExtensionPointIdentifier": "com.apple.widgetkit-extension"});
-    let info = publication::extension_info(opts, NAME, "widgets", point);
+    let info = extension_info(opts, ctx.options.simulator);
     publication::prepare_extension(&extension, &info)?;
     for path in &files.copied {
         let to = extension.join(path.file_name().ok_or("a resource without a name")?);

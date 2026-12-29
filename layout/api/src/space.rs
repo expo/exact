@@ -105,6 +105,8 @@ pub struct ConstraintSpace {
     /// Assigned by the job before interning the root layout question.
     pub layout_root: bool,
     pub new_formatting_context: bool,
+    /// Whether `fixed[1]` became known only after the first widths (`HeightKnown::Late`).
+    pub late_block: bool,
     /// A block measurement can stop when later children cannot change
     /// the leading margin. Its fragment cannot answer a full size query.
     pub leading_margin_only: bool,
@@ -208,6 +210,7 @@ impl ConstraintSpace {
             | (self.adjoining_floats != 0)
             | (self.auto_inline != AutoInline::Normal)
             | self.orthogonal_flow
+            | self.late_block
             | self.bfc_offset.is_some()
             | self.clearance_floor.is_some()
             | self.exclusions.is_some()
@@ -231,6 +234,7 @@ impl ConstraintSpace {
             && self.incoming_break == other.incoming_break
             && self.auto_inline == other.auto_inline
             && self.orthogonal_flow == other.orthogonal_flow
+            && self.late_block == other.late_block
             && self.stretch_fit == other.stretch_fit
     }
 
@@ -248,6 +252,7 @@ impl ConstraintSpace {
         self.incoming_break.hash(state);
         self.auto_inline.hash(state);
         self.orthogonal_flow.hash(state);
+        self.late_block.hash(state);
         self.stretch_fit.hash(state);
     }
 

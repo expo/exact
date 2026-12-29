@@ -18,7 +18,13 @@ Linux alpha supports static controls without tools, embedded surfaces or sounds
 
 Linux also refuses `input type="radio"`. For one choice among several, use a [`select`](../controls.md#switches-pickers-and-radio-buttons). An [`:active` look](../styles.md#states) can set `background-color`, `opacity` and `scale`. Linux refuses `color` and `cursor` there.
 
+- Linux draws solid borders. The style of a border can change between `solid` and `none`, also in a shorthand such as `border=(on ? "1px solid red" : "2px solid blue")`. Compute the width and the colour freely.
+- The mouse pointer is the desktop's own. `cursor` can be `auto`, `default` or `pointer`, and none of them changes it. A button keeps the arrow.
+- In an app without a split route, `navigationSplit` can only be `"none"`.
+
 The presenters below support text fields, buttons, progress bars, selects, checkboxes, switches, sliders and date, time, color and file inputs. See [forms and events](../interactions.md) for examples.
+
+In a `textarea` with `markup="markdown"`, the marks that begin a block, such as `#`, `>` and `- [ ]`, stay visible in gray, and so do code fences. The marks inside a line, such as `**`, show only while the caret or the selection is in that paragraph.
 
 ## Install the tools
 
@@ -217,6 +223,25 @@ sudo apparmor_parser -r /etc/apparmor.d/notes
 
 A new build is in a new folder. For the builds of a project in the folder `notes` of your home folder, write the path `@{HOME}/notes/target/exact-linux/*/*/app`. The profile restricts nothing, and other programs keep the rule of the system.
 
+## Name your app to a local service
+
+A service on the same computer can require a header, so that an ordinary web page cannot use it. Give the app's request the `X-Exact-Loopback-Client` header:
+
+```text
+source inbox() -> string:
+  url "http://127.0.0.1:4100/inbox"
+  header "X-Exact-Loopback-Client" "mail-reader"
+
+component App:
+  resource letters = inbox() as shape string
+  view:
+    text letters
+```
+
+Linux and Windows send it with `GET`, `POST` and `PATCH`, only to `http://127.0.0.1` or `http://[::1]`. The value is fixed text of up to 64 letters, digits, dots, hyphens and underscores. `exact check` refuses it at any other address, and refuses other headers except on an event stream.
+
+The service must refuse a request without the header, allow no other site to send it through CORS, and check that `Host` is its own address. The header is no password: any program on the computer can send it.
+
 ## Draw an app into your own program's picture
 
 A Rust program can draw an app's pictures into a frame of its own, for example to lay graphics over live video. The `frames` feature of the `exact-linux` crate gives it the pixels in memory, with a clear background. No window, display server or GPU is needed.
@@ -238,6 +263,27 @@ The CPU draws the picture. A program that composites on a GPU uploads it to a te
 Frames show boxes, text, images, buttons, boxes that scroll up and down, and dialogs, and animate `opacity`, `translate`, `scale`, `rotate` and `background-color`. A ticker moves smoothly between pixels. `Frames::open` refuses an app that needs more, and names what to remove. [The host's README](https://github.com/expo/exact/blob/main/host/linux/README.md#draw-an-app-into-your-own-frame) has a complete program and the rest of the interface: surroundings, presses, scrolling, keys, routes, actions, images and data.
 
 The round corners of a box blend into your picture. When someone presses a link to another site, `frames.take_links()` gives your program its address to open. A link to one of the app's routes goes there in the frame.
+
+## Open an app's window from your own program
+
+A Rust program can open an app in a window of its own process, for example beside the local service that the app reads. It chooses the first size of the window and the folder of the app's fonts.
+
+```rust
+use exact_linux::desktop::{present_providers, Embedded, LaunchUrl};
+
+present_providers(Embedded {
+    bundle: include_bytes!(concat!(env!("OUT_DIR"), "/app.exact")),
+    identity: *include_bytes!(concat!(env!("OUT_DIR"), "/app.sha256")),
+    release: include_bytes!(concat!(env!("OUT_DIR"), "/release.json")),
+    packages: vec![],
+    factories: &[],
+    entry: LaunchUrl::default(),
+    folder: "/usr/share/notes".as_ref(),
+    size: Some((900, 640)),
+})?;
+```
+
+The call returns when the window closes. The app must use `copyText`, `writeText` or a native module, and can have web sources. [The host's README](https://github.com/expo/exact/blob/main/host/linux/README.md#open-an-apps-window-from-your-own-program) has the build script that packs the app and the features to select.
 
 ## Show large photos
 

@@ -436,6 +436,7 @@ So the example has a native tab bar on iOS and a drawn row on the Mac. Without t
 - iOS 26 sets the search tab apart from the others. iOS 27 keeps it among them. Write `tabPlacement="separate"` on the tab to set it apart there too. Before iOS 26 there is no such look. The other hosts refuse the word, and so does a tab without `rel="search"`.
 - `appearance="none"` on the `tablist` keeps your own drawing on iOS.
 - iOS does not show a row between the pages and its tab bar, such as "No connection" or a player. The bar covers the row, and its space stays empty. Write `navigationTabAccessory=true` on the row, and iOS 26 and later show it in a capsule above the tabs. For an earlier iOS, put the row inside each page.
+- To adapt a player in a standalone UIKit app without Canvas, give the accessory row `id="player"` and declare `type Bars = { tabAccessoryEnvironment: string? }`. Inside the component, read `resource bars = exactGeometry("player") as shape Bars`. Keep Play in the row and hide secondary text when `(bars.tabAccessoryEnvironment ?? "regular") == "inline"`. UIKit reports `"regular"` when the accessory has its own row. Before iOS 26 or outside an active accessory, the value is `none`. To test both placements, override the accessory trait on the mounted UIKit strip. In the iOS 27 simulator probe, programmatic scrolling kept the strip regular at both text sizes. Explicit trait overrides changed the reading to inline and back while Play kept focus.
 - `toolbarPlacement="sidebar-adaptable"` on the `tablist` asks for a sidebar. On iOS 18 and later a person can turn the tab bar of a wide iPad window into one and back. iPadOS picks the one that shows first. The selected tab and the screens in it stay, also if other tabs come, go or change their names. A narrow window and an iPhone keep the ordinary bar.
 - A long press or a secondary click on a tab opens the menu that its [`contextPopover`](interactions.md#open-a-menu-from-a-tab) names, and a tab with `dropAccept` [takes what is dragged](interactions.md#drop-on-a-tab), in the bar and in the sidebar.
 - To hide a tab, set `display="none"` on it. An `if` around it changes which tabs exist.
@@ -497,7 +498,7 @@ column navigationKey=`${e.id}` navigationSplit=pane:
 
 The columns move at once, and the URL stays the same. Each visit to the list has its own value. `splitCollapsed` does not change when a page hides its column.
 
-`navigationSplit="split"` on the first pane of a hand-written stack means the same as the route line. Without a split route, `navigationSplit=320`, with a number, splits only the published web page, from 900 pixels. iOS, macOS and Android ignore it, and Linux and Windows refuse it.
+`navigationSplit="split"` on the first pane of a hand-written stack means the same as the route line. Without a split route, `navigationSplit=320`, with a number, splits only the published web page, from 900 pixels. iOS, macOS and Android ignore it, and Linux and Windows refuse it. Linux takes `"none"` there.
 
 ### Hide the list
 
@@ -548,7 +549,7 @@ For a solid sheet on every version, write `background-color="-exact-background"`
 
 The bar and the toolbar of a pushed screen follow the `color-scheme` of its outer element too. If such a screen has no `background-color` and its title could not be read on the app's background, the screen gets the background of the system.
 
-In a browser narrower than 840 pixels, `medium` opens halfway up the window. `large` leaves a gap at the top. `fit-content` fits the contents up to that same limit. With two stops, press Resize or drag the handle to switch heights. From 840 pixels on, the sheet is a centered card.
+In a browser narrower than 840 pixels, `medium` opens halfway up the window. `large` leaves a gap at the top. `120` is 120 pixels high and `45%` is a share of the window’s height. `fit-content` fits the contents. No sheet passes the limit of `large`. With two stops, press Resize or drag the handle to switch heights. From 840 pixels on, the sheet is a centered card.
 
 The browser names the dialog after its heading and moves focus inside. Escape and a press on the dimmed page use the sheet's Back control, if present. Going back in a browser returns focus to the opener, unless the action also calls `focus` or `selectText`:
 
@@ -573,7 +574,7 @@ In a stack that you write with `for e in stack(nav)`, a sheet can change its hei
 column navigationKey=`${e.id}` navigationSelectedDetent=(editing ? "large" : "medium") navigationGrabber="hidden":
 ```
 
-On iOS, a page can also change which heights its sheet offers while it is open. List every height on the route line, then bind `navigationDetent` on the page's outer element to the ones available now. This sheet has no 120-point stop while its text is being edited:
+On iOS, Android and the web, a page can also change which heights its sheet offers while it is open. List every height on the route line, then bind `navigationDetent` on the page's outer element to the ones available now. This sheet has no 120-point stop while its text is being edited:
 
 ```text
 lookup "/lookup" modal detents="120 medium large" undimmed="120"
@@ -586,10 +587,12 @@ column navigationKey=`${e.id}` navigationDetent=(editing ? "medium large" : "120
 - Name heights from the route's `detents`, spelled the same way and each once. Every possible value must be written out in the app, and none can be empty. In a conditional, either branch can list the heights in any order. The route sets their order.
 - In a tab, put the same binding on the keyed page inside `for e in t.stack key=e.id:` under `for t in nav.tabs key=t.name:`. If a page serves several sheet routes, each needs `detents` for a computed list. Use a test such as `if e.name == "lookup" || e.name == "notes":` to limit the binding to those routes.
 - For a single literal, write the heights from shortest to tallest, as in `navigationDetent="medium large"`. In that literal, keep point heights separate from `medium` and percentages.
-- If the current height is no longer offered, the sheet moves to the next taller one, or to the tallest that is left. When the height is offered again, the sheet stays where it is. To move it back, also bind `navigationSelectedDetent`.
-- While the `undimmed` height is not offered, the page behind is dimmed and takes no touches.
+- If the current height is no longer offered, the sheet moves to the next taller one, or to the tallest that is left. When the height is offered again, the sheet stays where it is. To move it back on iOS and Android, also bind `navigationSelectedDetent`.
+- On iOS, while the `undimmed` height is not offered, the page behind is dimmed and takes no touches. On Android and the web it never takes them.
 - A `navigationSelectedDetent` that is not offered is ignored.
 - The page stays open and keeps its text and scroll position.
+- In a browser at least 840 pixels wide the sheet is a centered card, and the list changes nothing.
+- In a browser, a page that computes `navigationPresentation`, or sets it on a `modal-on-compact` route, has no Resize handle. If its list starts with `medium` or `fit-content`, it has that height. Otherwise it is as tall as `large`.
 
 On Android a sheet ends at the status bar and the navigation bar, also with `viewport-fit="cover"`, so `var(--exact-safe-area-inset-top)` is 0 on its pages.
 
@@ -605,7 +608,7 @@ column navigationKey=`${e.id}` navigationFullSizeContent="true" background-color
 - The first page of the sheet decides for the pages pushed inside it. The value can be computed.
 - iOS, macOS and the web accept the attribute on a sheet, and it changes nothing there.
 
-On Android a modal route without `detents` covers the whole window, and so does one that shows a `video`. With `viewport-fit="cover"` such a page starts under the status bar. Add `padding-top="var(--exact-safe-area-inset-top)"` to its outer element. On macOS, Android, Linux and Windows a page cannot set `navigationDetent`.
+On Android a modal route without `detents` covers the whole window, and so does one that shows a `video`. With `viewport-fit="cover"` such a page starts under the status bar. Add `padding-top="var(--exact-safe-area-inset-top)"` to its outer element. On Android a page’s `navigationDetent` can only choose among the `detents` of its route. On macOS, Linux and Windows a page cannot set it.
 
 Three other route options change the presentation.
 

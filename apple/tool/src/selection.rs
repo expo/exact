@@ -495,6 +495,9 @@ fn shared_hints(plan: &Plan, list_placement: bool) -> bool {
             .iter()
             .any(|b| presentation::rotates(&b))
         || press_haptics(plan)
+        // The transform row carries the double-tap policy even on a scroll with no listeners.
+        || (exact_core_plan::max_zoom(plan)
+            && plan.bindings.iter().any(|b| b.is_style(StyleId::TouchAction)))
         || exact_core_plan::scroll_drags(plan)
         || exact_core_plan::snap_changes(plan)
         || classify::system_bars(plan)
@@ -1346,11 +1349,25 @@ pub(crate) fn size_classes(plan: &Plan) -> bool {
         .any(|row| exact_core_plan::geometry_size_classes(plan, row))
 }
 
-pub(crate) fn canvas_size_classes(plan: &Plan) -> Option<(&'static str, &'static str)> {
-    size_classes(plan).then_some((
-        "resource.exactGeometry.sizeClasses",
-        "The iOS Canvas host cannot read `horizontalSizeClass` or `verticalSizeClass`. Remove these fields from the `exactGeometry` shape or remove the canvas.",
-    ))
+pub(crate) fn accessory_environment(plan: &Plan) -> bool {
+    plan.resources
+        .iter()
+        .any(|row| exact_core_plan::geometry_tab_accessory(plan, row))
+}
+
+pub(crate) fn canvas_traits(plan: &Plan) -> impl Iterator<Item = (&'static str, &'static str)> {
+    [
+        accessory_environment(plan).then_some((
+            "resource.exactGeometry.tabAccessoryEnvironment",
+            "The iOS Canvas host cannot read `tabAccessoryEnvironment`. Omit this field and use an accessory layout that fits both placements.",
+        )),
+        size_classes(plan).then_some((
+            "resource.exactGeometry.sizeClasses",
+            "The iOS Canvas host cannot read `horizontalSizeClass` or `verticalSizeClass`. Remove these fields from the `exactGeometry` shape or remove the canvas.",
+        )),
+    ]
+    .into_iter()
+    .flatten()
 }
 
 pub(crate) fn unlinked_file_drops(plan: &Plan) -> Option<(&'static str, &'static str)> {
@@ -1379,8 +1396,23 @@ pub fn local_drops(plan: &Plan) -> bool {
                 .any(|h| matches!(h.event, Drop | Dragenter | Dragover | Dragleave)))
 }
 
+pub fn link_moves(plan: &Plan) -> bool {
+    native_property(plan, &[PropId::TransferEffect])
+}
+
+pub fn drag_results(plan: &Plan) -> bool {
+    plan.takes_event_record(EventKind::Dragend, 0)
+}
+
 pub fn drag_links(plan: &Plan) -> bool {
-    native_property(plan, &[PropId::TransferText, PropId::TransferFiles])
+    native_property(
+        plan,
+        &[
+            PropId::TransferText,
+            PropId::TransferType,
+            PropId::TransferFiles,
+        ],
+    )
 }
 pub use exact_apple_stamp::drag_files::drag_files;
 pub fn drag_assets(plan: &Plan) -> bool {

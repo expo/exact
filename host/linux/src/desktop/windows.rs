@@ -14,6 +14,9 @@ enum Event {
     Update(u64, u64, String, Vec<WindowIntent>),
     Reset(u64, u64),
     Retire(u64),
+    /// Ask the app of each window whether it can close.
+    #[cfg(feature = "tray")]
+    Quit,
     Stop,
 }
 
@@ -122,7 +125,8 @@ pub(super) struct Port {
     reported: u64,
     id: u64,
     url: String,
-    pub page: bool,
+    /// The app has a `beforeunload` handler.
+    asks: bool,
     pub workspace: Option<api::workspace::Workspace>,
     #[cfg(feature = "facts")]
     installed: Option<exact_core_plan::host_facts::DeliveryFacts>,
@@ -131,7 +135,7 @@ pub(super) struct Port {
 
 pub(super) fn start<'a>(
     port: Option<&'a Port>,
-    focused: bool,
+    focused: Option<bool>,
     entry: &'a str,
     input: &Sender<Action>,
 ) -> (
@@ -140,7 +144,6 @@ pub(super) fn start<'a>(
     impl FnOnce(&mut exact_core_engine::CoreEngine),
 ) {
     let (id, url) = port.map_or((1, entry), |p| (p.id, p.url.as_str()));
-    let page = port.is_some_and(|p| p.page);
     #[cfg(feature = "facts")]
     let installed = port.and_then(|p| p.installed.clone());
     let wake = port
@@ -153,7 +156,7 @@ pub(super) fn start<'a>(
             });
         }
         engine.set_rooted(id != 1);
-        if page {
+        if let Some(focused) = focused {
             engine.set_window_focus(focused);
         }
         #[cfg(feature = "facts")]
@@ -167,7 +170,6 @@ impl Port {
     /// Window `id` of `app` at `url`, which `updates` hears of.
     fn new(
         app: &api::App,
-        plan: &Plan,
         (id, url): (u64, String),
         ticket: Ticket,
         updates: UnboundedSender<Event>,
@@ -178,7 +180,7 @@ impl Port {
             ticket,
             id,
             url,
-            page: api::reads_page(plan),
+            asks: false,
             workspace: app.workspace.clone(),
             #[cfg(feature = "facts")]
             installed: api::delivery::installed(app).map(|v| v.facts()),
@@ -192,12 +194,12 @@ impl Port {
         self.id == 1
     }
 
-    /// Closes every window.
+    /// Closes every window that its app does not keep.
     #[cfg(feature = "tray")]
     pub fn quit(&self) -> impl Fn() {
-        let updates = self.updates.clone();
+        let (updates, asks) = (self.updates.clone(), self.asks);
         move || {
-            let _ = updates.unbounded_send(Event::Stop);
+            let _ = updates.unbounded_send(if asks { Event::Quit } else { Event::Stop });
         }
     }
 
@@ -223,6 +225,8 @@ pub(super) struct Member {
     pub events: mpsc::Receiver<Action>,
     pub port: Port,
     pub kept: Rc<Cell<bool>>,
+    /// Set once the window closes, so that no request reuses it.
+    pub closing: Arc<AtomicBool>,
 }
 
 struct Entry {
@@ -230,6 +234,8 @@ struct Entry {
     kept: Rc<Cell<bool>>,
     ticket: Ticket,
     closing: Arc<AtomicBool>,
+    /// Shared with the window's `Options::before_unload`.
+    asks: Rc<Cell<bool>>,
     window: Window,
     input: Sender<Action>,
     url: String,
@@ -240,17 +246,12 @@ impl Entry {
         let window = new_window(name);
         let (input, events) = mpsc::channel();
         let closing = Arc::new(AtomicBool::new(false));
-        let flag = closing.clone();
         let kept = Rc::new(Cell::new(false));
-        let hides = kept.clone();
-        window.connect_close_request(move |_| {
-            flag.store(!hides.get(), Ordering::Release);
-            glib::Propagation::Proceed
-        });
         let entry = Self {
             kept: kept.clone(),
             ticket: port.ticket.clone(),
-            closing,
+            closing: closing.clone(),
+            asks: Rc::new(Cell::new(port.asks)),
             window: window.clone(),
             input: input.clone(),
             url: port.url.clone(),
@@ -263,13 +264,23 @@ impl Entry {
                 events,
                 port,
                 kept,
+                closing,
             },
         )
     }
 
     fn close(&self) {
         self.kept.set(false);
+        self.asks.set(false);
         self.window.close();
+    }
+
+    /// Request a close as the title bar does, but never hide the window instead.
+    #[cfg(feature = "tray")]
+    fn quit(&self) {
+        let kept = self.kept.replace(false);
+        self.window.close();
+        self.kept.set(kept);
     }
 }
 
@@ -403,7 +414,8 @@ where
                     &app.name,
                     Port {
                         files: files.clone(),
-                        ..Port::new(&app, &plan, (id, url), ticket, updates.clone())
+                        asks: api::before_unload(&plan),
+                        ..Port::new(&app, (id, url), ticket, updates.clone())
                     },
                 );
                 let mut options = Options {
@@ -420,6 +432,7 @@ where
                     commands: Some(commands::Policy::read(&plan)),
                     slider: exact_core_plan::needs_slider(&plan),
                     dev: dev && id == 1,
+                    before_unload: entry.asks.clone(),
                     hint_delays: app.hint_delays,
                     ..Default::default()
                 };
@@ -501,6 +514,12 @@ where
                         if *issued_epoch == epoch && current(epoch) {
                             request(intent, id, &live, &mut launch, owns);
                         }
+                    }
+                }
+                #[cfg(feature = "tray")]
+                Some(Event::Quit) => {
+                    for entry in live.values() {
+                        entry.quit();
                     }
                 }
                 Some(Event::Stop) => {

@@ -18,7 +18,7 @@ use exact_core::{
     layout_seam::{
         font_size, Constraints, DriverStats, LayoutDelta, LayoutDriver, LayoutFlush,
         LayoutInterior, LayoutKind, LayoutRefusalKey, OwnedTextRun, Rect, ScrollBounds, TextSource,
-        BUTTON_SUBTITLES, SIZING_TITLES,
+        BASELINE_NOT_KNOWN, BUTTON_SUBTITLES, SIZING_TITLES,
     },
     style_ir::ComputedStyle,
     CoreFault, SlotId,
@@ -1020,6 +1020,29 @@ impl LayoutDriver for CoreLayoutDriver {
         Ok(())
     }
 
+    #[cfg(target_os = "macos")]
+    fn scroll_gutters(&self, id: SlotId) -> [u8; 2] {
+        let Some(key) = self.nodes.find(&slot_key(id)).and_then(|meta| meta.key) else {
+            return [0; 2];
+        };
+        let g = self.job.tree().style(key).scrollbar_gutter;
+        [g.right, g.bottom].map(|v| (v.raw() / 32) as u8)
+    }
+
+    #[cfg(target_os = "macos")]
+    fn set_scroll_gutters(&mut self, id: SlotId, gutters: [u8; 2]) -> Result<(), CoreFault> {
+        let key = self
+            .nodes
+            .find(&slot_key(id))
+            .and_then(|meta| meta.key)
+            .ok_or(CoreFault::StaleSlot)?;
+        let mut style = self.job.tree().style(key).clone();
+        [style.scrollbar_gutter.right, style.scrollbar_gutter.bottom] =
+            gutters.map(|v| LayoutUnit::from_raw(i32::from(v) * 32));
+        self.job.txn_set_shared_style(key, Rc::new(style));
+        Ok(())
+    }
+
     fn set_style(&mut self, id: SlotId, style: &ComputedStyle) -> Result<(), CoreFault> {
         self.set_and_retain_style(id, style).map(drop)
     }
@@ -1190,7 +1213,7 @@ impl LayoutDriver for CoreLayoutDriver {
         }
         let (_, box_style) = self.styled_for(id, kind, &style)?;
         self.update_button_registration(key, kind, &box_style);
-        self.job.txn_set_shared_style(key, box_style);
+        self.set_solver_style(key, box_style);
         self.clear_inline_on_kind(id, key, kind, &style);
         if self.uses_measured_leaf(kind, &style) {
             let leaf = self.make_leaf(id, kind, &style, &text, markdown);
@@ -1408,6 +1431,11 @@ impl LayoutDriver for CoreLayoutDriver {
     #[cfg(any(not(exact_core_product), exact_geometry_observers))]
     fn cuts_text(&self, id: SlotId) -> bool {
         self.text_is_cut(id)
+    }
+
+    #[cfg(any(not(exact_core_product), exact_geometry_observers))]
+    fn text_baseline(&self, id: SlotId) -> Option<i32> {
+        self.first_line_in_box(id)
     }
 
     fn set_env_revision(&mut self, rev: u64) {

@@ -223,7 +223,9 @@ pub(super) enum DeliveryHooks {
     View,
     Origin,
     /// An account product's start, whose scene is the account origin's.
-    Account,
+    Account {
+        script: bool,
+    },
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -407,11 +409,13 @@ pub(super) struct SwiftHooks {
     pub local_collection: bool,
     pub button_hints: bool,
     pub access_options: bool,
+    pub list_rotors: bool,
     pub accessibility_actions: bool,
     pub access_focus: bool,
     pub access_disabled: bool,
     pub textarea: bool,
     pub field_selection: bool,
+    pub paragraph_selection: bool,
     pub smart_typing: bool,
     pub writing_suggestions: bool,
     /// Buttons join the menu of selected text.
@@ -453,6 +457,8 @@ pub(super) struct SwiftHooks {
     /// An element flies between a page and the page beneath it.
     pub shared_elements: bool,
     pub drag_links: bool,
+    pub link_moves: bool,
+    pub drag_results: bool,
     pub drag_files: bool,
     pub local_drops: bool,
     pub file_drops: bool,
@@ -509,6 +515,7 @@ pub(super) struct SwiftHooks {
     pub transform: bool,
     pub uses_transform: bool,
     pub scroll_edge: bool,
+    pub scroll_zoom: bool,
     pub refresh: bool,
     pub motion: bool,
     pub shared_press: bool,
@@ -606,6 +613,7 @@ pub(super) struct SwiftHooks {
     pub nav_pop_acceptance: bool,
     pub native_callback_acceptance: bool,
     pub ibex_carrier: bool,
+    pub secret_unlocks: bool,
     pub rust_queries: bool,
     pub app_http: bool,
     pub app_upload: bool,
@@ -788,6 +796,16 @@ impl SwiftHooks {
             out.push_str(include_str!("../../../scroll/ChainScroll.swift"));
             scroll = "ChainScroll";
         }
+        if self.scroll_zoom {
+            let _ = writeln!(out, "typealias ZoomScrollBase = {scroll}");
+            scroll = "ZoomScroll";
+            if self.native_hints {
+                *out += super::scroll_zoom::DOUBLE_TAP;
+            }
+            if self.images {
+                *out += "@MainActor func zoomSource(_ view: UIView) -> String? { (view as? SceneImageView)?.symbolSource }\n";
+            }
+        }
         if self.scroll && self.viewport {
             let _ = writeln!(out, "typealias ViewportScrollBase = {scroll}");
             scroll = "ViewportScroll";
@@ -837,7 +855,7 @@ impl SwiftHooks {
                     "beginSnapDrag(self, scroll)",
                 );
                 *out += "}\n";
-            } else if self.scroll_timelines {
+            } else if self.scroll_timelines || self.scroll_zoom {
                 *out += "extension SessionView: UIScrollViewDelegate {}\n";
             }
         }
@@ -1034,7 +1052,11 @@ struct HistoryPop {
         }
         let transforms = super::motion::presents_transforms(self);
         let plain = "  @inline(__always) func frameView(_ v: UIView, _ f: CGRect) { if v.frame != f { v.frame = f } }\n";
-        out.push_str(swift(transforms, TRANSFORM_FRAME_VIEW_HOOK, plain));
+        out.push_str(swift(
+            transforms || self.scroll_zoom,
+            TRANSFORM_FRAME_VIEW_HOOK,
+            plain,
+        ));
         out.push_str(&frame_layer_hook(
             self.viewport || self.growing_textarea,
             transforms,
