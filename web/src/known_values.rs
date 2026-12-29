@@ -51,9 +51,9 @@ pub(crate) fn settle(plan: Plan, notes: &contract_lower::Expansions) -> Result<S
     let mut settled = HashMap::new();
     let mut places = HashMap::new();
     for code in codes {
-        let bytes = b.plan().code(code).to_vec();
-        let notes = notes.get(&bytes).map_or(&[][..], Vec::as_slice);
-        let body = Body::read(b.plan(), &bytes, notes, &mut derives);
+        let bytes = b.plan().code(code);
+        let notes = notes.get(bytes).map_or(&[][..], Vec::as_slice);
+        let body = Body::read(b.plan(), bytes, notes, &mut derives);
         if let Some(body) = body.filter(|body| body.changed) {
             let (asm, statements) = body.assemble(notes, &mut |text| b.str(text));
             settled.insert(code, b.code(asm));
@@ -68,11 +68,8 @@ pub(crate) fn settle(plan: Plan, notes: &contract_lower::Expansions) -> Result<S
     }
     let mut notes = notes.clone();
     notes.append(&mut b.expansions);
-    let mut plan = b.finish().map_err(|error| error.to_string())?;
-    plan.each_code_mut(&mut |code| *code = settled.get(code).copied().unwrap_or(*code));
-    crate::app_data::rekey_pages(&mut plan)?;
-    let regions = decided(&plan).collect();
-    let mut b = PlanBuilder::from_plan(plan);
+    b.rewrite_code(&mut |code| *code = settled.get(code).copied().unwrap_or(*code))?;
+    let regions = decided(b.plan()).collect();
     let guards = crate::baked_arms::guards(&mut b, regions);
     let mut plan = b.finish().map_err(|error| error.to_string())?;
     for (region, subject) in guards {
