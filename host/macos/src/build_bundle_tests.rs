@@ -575,37 +575,55 @@ fn mac_widgets_require_a_dedicated_development_app() {
 
 #[test]
 fn widget_plan_requires_a_separate_profile_for_a_provisioned_group() {
+    use exact_toolchain_api::DistributionProfile::{AppStore, Direct};
     let tmp = widget_app();
     let file = tmp.path().join("app.json");
     let mut manifest: serde_json::Value =
         serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
-    let options = crate::MacosBuildOptions {
+    manifest["categories"] = serde_json::json!(["productivity"]);
+    let mut options = crate::MacosBuildOptions {
         release: true,
         signing_identity: Some("A".repeat(64)),
         provisioning_profile: Some("Mac.provisionprofile".into()),
         ..Default::default()
     };
-    for group in ["ABC1234567.notes", "group.org.example.notes"] {
-        manifest["host"]["macos"]["appGroups"] = serde_json::json!([group]);
+    for group in [
+        None,
+        Some("ABC1234567.notes"),
+        Some("group.org.example.notes"),
+    ] {
+        if let Some(id) = group {
+            manifest["host"]["macos"]["appGroups"] = serde_json::json!([id]);
+        }
         fs::write(&file, manifest.to_string()).unwrap();
-        let mut blockers = Vec::new();
-        crate::build::record_signing_plan(
-            &mut serde_json::json!({}),
-            tmp.path(),
-            &options,
-            false,
-            &mut blockers,
-        )
-        .unwrap();
-        if group.starts_with("group.") {
+        let mut plan = |profile| {
+            options.profile = Some(profile);
+            let mut blockers = Vec::new();
+            crate::build::record_signing_plan(
+                &mut serde_json::json!({}),
+                tmp.path(),
+                &options,
+                false,
+                &mut blockers,
+            )
+            .unwrap();
+            blockers.join(" ")
+        };
+        let store = plan(AppStore);
+        assert!(
+            store.contains("host.macos.widgetBundle")
+                && store.contains("profile")
+                && !store.contains("--unsigned"),
+            "{store}"
+        );
+        let direct = plan(Direct);
+        if let Some(id) = group.filter(|id| id.starts_with("group.")) {
             assert!(
-                blockers
-                    .iter()
-                    .any(|b| b.contains("host.macos.widgetBundle") && b.contains(group)),
-                "{blockers:?}"
+                direct.contains("host.macos.widgetBundle") && direct.contains(id),
+                "{direct}"
             );
         } else {
-            assert!(blockers.is_empty(), "{blockers:?}");
+            assert!(direct.is_empty(), "{direct}");
         }
     }
 }

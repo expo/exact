@@ -2336,7 +2336,7 @@ For show, inspect, requests, press and type, name ios or macos (required
 when both are shared). Press a to toggle input for the last Apple app
 opened. iOS also supports scroll, back, style, lookup and wait."""
 handler = "crate::ops::dev::run"
-hosts = ["web", "ios", "macos", "linux", "windows"]
+hosts = ["web", "ios", "macos", "android", "linux", "windows"]
 without_host = "serves the app interactively"
 flags = [
   { name = "pick", help = "Pick an iOS Simulator." },
@@ -2361,7 +2361,7 @@ output = '''
   "required": ["url", "host", "rebuilds", "simulator", "interactive"],
   "properties": {
     "url": { "type": ["string", "null"], "description": "Web preview URL from `EXACT_DEV_PUBLIC_URL` or the loopback default. Null when no web server starts, including under `--once`." },
-    "host": { "enum": ["web", "ios", "macos", "linux", "windows", null], "description": "Requested immediate launch host, or null." },
+    "host": { "enum": ["web", "ios", "macos", "android", "linux", "windows", null], "description": "Requested immediate launch host, or null." },
     "product_path": { "type": ["string", "null"], "description": "Movable Linux or Windows executable under --once." },
     "rebuilds": { "type": "integer", "minimum": 0, "description": "Number of builds completed." },
     "simulator": {
@@ -2548,20 +2548,19 @@ output = '''
 verb = "build"
 summary = "Build an app."
 description = """
-For play or app-store use --release, --store-input, --expect and a fresh --out.
---plan runs offline and exits zero even if blocked.
-Linux builds a portable GTK 4 app, Windows an x64 folder. Releases add an unsigned x86-64 .deb
-(with --version) or zip. For IPA or APK sharing use --profile app-drop."""
+Mobile stores need --release, --store-input, --expect and a fresh --out.
+Linux builds a GTK 4 app, Windows an x64 folder. Releases add an unsigned
+.deb (with --version) or zip. Share IPAs and APKs with --profile app-drop."""
 handler = "crate::ops::release::build"
 hosts = ["web", "ios", "android", "macos", "windows", "linux"]
 without_host = "builds for the web"
 flags = [
   { name = "release", help = "Release build." },
-  { name = "plan", help = "List blockers." },
+  { name = "plan", help = "Offline blockers. Exits 0." },
   { name = "unsigned", help = "Unsigned .app." },
   { name = "link-resources", help = "Relink Android pack resources on Windows." },
   { name = "allow-unpinned-host-pack", help = "Allow other iOS commits. Check ABI and digest." },
-  { name = "export-host-pack", help = "Export the Mac Core archive and manifest." },
+  { name = "export-host-pack", help = "Export Mac Core and manifest." },
   { name = "dmg", help = "Mac release disk image." },
 ]
 args = [
@@ -2569,18 +2568,19 @@ args = [
   { name = "store-input", type = "string", required = false, help = "Play module or App Store archive." },
   { name = "expect", type = "string", required = false, help = "Approved input.json SHA-256." },
   { name = "profile", type = "string", required = false, help = "app-store, play, enterprise, app-drop or direct." },
-  { name = "sdk", type = "string", required = false, help = "iOS device or simulator (default for dataActor)." },
+  { name = "sdk", type = "string", required = false, help = "iOS device or simulator (dataActor default)." },
   { name = "out", type = "string", required = false, help = "Output directory." },
   { name = "host-pack", type = "string", required = false, help = "Trusted native host pack." },
   { name = "bundle-id", type = "string", required = false, help = "CFBundleIdentifier." },
   { name = "version", type = "string", required = false, help = "Debian version or CFBundleShortVersionString." },
   { name = "build-number", type = "string", required = false, help = "Linux number or CFBundleVersion." },
-  { name = "notary-key", type = "string", required = false, help = "App Store Connect .p8 (EXACT_NOTARY_KEY). Without Developer ID, Exact skips environment defaults and refuses notarization flags." },
+  { name = "notary-key", type = "string", required = false, help = "Developer ID only. App Store Connect .p8 (EXACT_NOTARY_KEY)." },
   { name = "notary-key-id", type = "string", required = false, help = "EXACT_NOTARY_KEY_ID." },
   { name = "notary-issuer", type = "string", required = false, help = "Team issuer UUID (EXACT_NOTARY_ISSUER)." },
   { name = "notary-profile", type = "string", required = false, help = "Mac Keychain profile." },
   { name = "sign-identity", type = "string", required = false, help = "Mac identity or iOS certificate fingerprint." },
-  { name = "provisioning-profile", type = "string", required = false, help = "iOS development or Mac release profile." },
+  { name = "installer-identity", type = "string", required = false, help = "Mac App Store package signer." },
+  { name = "provisioning-profile", type = "string", required = false, help = "iOS development or Mac release." },
   { name = "device", type = "string", required = false, help = "iPhone UDID." },
 ]
 side_effects = ["writes-files", "network", "spawns"]
@@ -2631,6 +2631,7 @@ output = '''
     "compiler_work": { "type": ["string", "null"] },
     "dmg": { "type": ["string", "null"] },
     "dmg_bytes": { "type": ["integer", "null"] },
+    "pkg": { "type": "string" },
     "notarized": { "type": "boolean" },
     "macos_host_pack": { "type": ["string", "null"] },
     "hardened_runtime": { "type": ["boolean", "null"] },

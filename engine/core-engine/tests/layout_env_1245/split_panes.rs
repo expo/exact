@@ -11,11 +11,14 @@ component App:
       outlet
 component Shortcuts:
   derive collapsed = splitCollapsed(nav, "home")
+  action open:
+    nav = push(nav, "/item")
   action present:
     nav = push(nav, "/cover")
   view:
     column position="absolute" inset=0 testId="master":
       text (collapsed ? "List" : "Shortcuts") testId="layout"
+      button "Open" press=open testId="open"
       button "Present" press=present testId="present"
 component Inbox:
   view:
@@ -46,6 +49,42 @@ fn check_split(engine: &mut CoreEngine, scene: &Snapshot, width: f32, collapsed:
         assert_eq!(node_text(engine, scene, "layout"), "Shortcuts");
         assert_eq!(node_frame(engine, scene, "master").2, 320.);
         assert_eq!(node_frame(engine, scene, "empty").2, width - 320.);
+    }
+}
+
+#[test]
+fn back_restores_the_list_width_after_a_detail_and_a_sheet() {
+    for (empty, alone) in [("", &[1024][..]), (" empty=Inbox", &[280, 744])] {
+        let source = SPLIT_READ
+            .replace("width=320 empty=Inbox", &format!("width=280{empty}"))
+            .replace("fullscreen Cover", "modal Cover");
+        let mut engine = split_reader(&compile(&source), sample_at(1024., 800.));
+        engine.open("/").unwrap();
+        let mut scene = Snapshot::default();
+        sync_snapshot(&mut engine, &mut scene);
+        let list = node_id(&mut engine, "master");
+        let widths = |engine: &CoreEngine, scene: &Snapshot| {
+            let columns: Vec<_> = engine.column_rects().iter().map(|c| c.width_px).collect();
+            assert_eq!(scene.item(list).unwrap().node.width, columns[0] as f32);
+            columns
+        };
+        let initial = widths(&engine, &scene);
+        for (button, url) in [
+            ("open", "/item"),
+            ("present", "/cover"),
+            ("dismiss", "/item"),
+        ] {
+            press(&mut engine, &mut scene, button);
+            assert_eq!(engine.url(), url);
+            assert_eq!(widths(&engine, &scene), [280, 744]);
+            assert_eq!(node_frame(&mut engine, &scene, "selected").2, 744.);
+        }
+        assert_eq!(engine.post(exact_engine_api::Event::Back), Verdict::Queued);
+        assert_eq!(engine.run(), Verdict::Accepted);
+        sync_snapshot(&mut engine, &mut scene);
+        assert_eq!(engine.url(), "/");
+        assert_eq!(widths(&engine, &scene), alone);
+        assert_eq!(initial, alone);
     }
 }
 
@@ -308,7 +347,7 @@ component App:
   action turn:
     closed = !closed
   action other:
-    nav = select(nav, "archive")
+    nav = push(select(nav, "archive"), "/item")
   view:
     main navigationKey=`${top(nav).id}` navigationBack="back" width="100%" height="100%":
       button "Turn" press=turn testId="turn"

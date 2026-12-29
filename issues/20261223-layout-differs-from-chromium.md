@@ -180,6 +180,10 @@ does not align blocks with `justify-self`, and where it differs from both the li
   - In a row directly in a block, the inner box is 60px high, as in Chromium. In Firefox it is 127.5px high.
   - In a row that is an item of a column, a row or a grid, it is 127.5px high, as in Firefox. In Chromium
     it is 60px high.
+  - A percentage `flex-basis` of an item in a column with a ratio does the same. A column 160px wide at 1:1 holds
+    a box of `flex: 0 0 100%` and 16px of text, and stands in a row that is an item of a column. The box is 176px
+    high, as in Firefox, and 160px in Chromium. In a row directly in a block, it is 160px, as in Chromium. Of 324
+    such pages, 116 differ from Chromium, and all have Firefox's boxes.
 - A box with a ratio, a width of its own and a flex basis widens its row by its automatic minimum, which
   follows the height of the row (CSS Flexbox 1 §4.5). In Chromium the row can be 0px wide around it: in a
   column that does not stretch, a row 87px high around `width: 20px; flex-basis: 0` at 3:1 is 20px wide

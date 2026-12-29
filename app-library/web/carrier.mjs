@@ -365,12 +365,12 @@ function decodeWork(records, views) {
         if (reader.u8() !== TAG_LIST) throw new Error('wrong headers list');
         const headerCount = reader.u32();
         if (headerCount > reader.left()) throw new Error('truncated headers');
-        const headers = new Array(headerCount);
+        const headers = [];
         for (let j = 0; j < headerCount; j++) {
           if (reader.u8() !== TAG_LIST || reader.u32() !== 2) {
             throw new Error('wrong header pair');
           }
-          headers[j] = [expectText(), expectText()];
+          headers.push([expectText(), expectText()]);
         }
         const optTag = reader.u8();
         let body = null;
