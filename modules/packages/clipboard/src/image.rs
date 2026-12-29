@@ -34,3 +34,54 @@ pub(super) fn write() -> OperationDecl {
         doc: "Copy a picture as a PNG without its metadata.".into(),
     }
 }
+
+pub(super) fn shape() -> ShapeDecl {
+    let string = TypeRef::String { max_bytes: None };
+    let pixels = TypeRef::Float {
+        min: None,
+        max: None,
+    };
+    ShapeDecl {
+        name: "ClipboardImage".into(),
+        fields: [
+            ("path", string.clone(), "Temporary app file."),
+            ("type", string, "MIME type of the file."),
+            ("width", pixels.clone(), "Width in pixels."),
+            ("height", pixels, "Height in pixels."),
+        ]
+        .into_iter()
+        .map(|(name, inner, doc)| FieldDecl {
+            name: name.into(),
+            ty: TypeRef::Option {
+                inner: Box::new(inner),
+            },
+            optional: false,
+            doc: doc.into(),
+        })
+        .collect(),
+        doc: "All fields are empty when the clipboard has no picture.".into(),
+    }
+}
+
+pub(super) fn read() -> OperationDecl {
+    OperationDecl {
+        name: READ_IMAGE.into(),
+        slice: PASTE.into(),
+        args: vec![],
+        result: TypeRef::Named {
+            name: "ClipboardImage".into(),
+        },
+        errors: vec![
+            "PermissionDenied".into(),
+            "INVALID_IMAGE".into(),
+            "PAYLOAD_TOO_LARGE".into(),
+            "SAVE_FAILED".into(),
+        ],
+        grants: vec![GrantSpec::Capability {
+            name: "clipboard.read".into(),
+        }],
+        requires_user_activation: true,
+        doc: "Paste a sanitized PNG into a temporary file.".into(),
+        ..write()
+    }
+}

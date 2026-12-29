@@ -541,7 +541,10 @@ fn split_tx(
                 .and(all_tabs.script)
                 .map(tab_keys::idempotent_inline_install)
                 .unwrap_or_default();
-            Ok(format!("(()=>{{{css_install}{rules}{tab_install}{login}{tables}{row_tables}{helpers}{fns}{derives}{val_install}{mut_install}{view_code}return ()=>({view_expr});}})()"))
+            // A route can encode a segment where no cold document does.
+            let encoder =
+                crate::routes::encoder(&selected_plan, common_bound.contains("urlEncode"));
+            Ok(format!("(()=>{{{encoder}{css_install}{rules}{tab_install}{login}{tables}{row_tables}{helpers}{fns}{derives}{val_install}{mut_install}{view_code}return ()=>({view_expr});}})()"))
         })();
         census.css_sheet = std::mem::take(&mut local.css_sheet);
         unshown.retain(|node| !regions::emitted_node(&selected_plan, node));
@@ -592,6 +595,7 @@ fn split_tx(
         "routeMove",
         "routePaint",
         "routeRevision",
+        "urlEncode",
     ];
     for (name, module_source) in &closed_modules {
         let missing = chunk_api::missing_session_helpers(module_source, SESSION_HELPERS)?;

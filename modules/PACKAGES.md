@@ -746,7 +746,7 @@ paste into a text field. To receive what a person pastes into a field, use its
 
 Every host except Windows supports `writeHtml`. iOS, macOS, Linux and the
 web support `writeUrl`, and iOS, macOS and Linux support `clipboardKinds`.
-All six hosts support `writeImage`.
+All six hosts support `writeImage`. iOS and macOS also support `readImage`.
 When a call is unavailable, `exact check` suggests an alternative. On iOS and Android, an app with collections can use
 only `writeText`. Omit the options on iOS. On Android, only `localOnly` may
 be present and it has no effect. For other restrictions, see
@@ -755,6 +755,7 @@ be present and it has no effect. For other restrictions, see
 | Operation | Options | Result | Grants |
 |---|---|---|---|
 | `readText` | none | `ClipboardText` | `clipboard.read` |
+| `readImage` | none | `ClipboardImage` | `clipboard.read` |
 | `hasProbableWebURL` | none | `bool` | `clipboard.read` |
 | `writeText` | `text: string` and the [options of a copy](#keep-a-copy-short-or-private) | none | `clipboard.write` |
 | `writeHtml` | `html: string`, `text: string?` and the [options of a copy](#keep-a-copy-short-or-private) | `string` | `clipboard.write` |
@@ -762,6 +763,14 @@ be present and it has no effect. For other restrictions, see
 | `writeUrl` | `url: string`, `title: string?` | none | `clipboard.write` |
 | `writeImage` | `source: string` | none | `clipboard.write` |
 | `writePng` | `png: bytes` | none | `clipboard.write` |
+
+On iOS and macOS, import `readImage` and `ClipboardImage` and declare
+`mutation pasted as shape ClipboardImage`. In a Paste button action, use
+`send pasted = readImage()`. The first picture becomes a temporary PNG
+under `app:/tmp/picked/`. Its `path` lasts until the session closes.
+The result gives its `type` (`image/png`), `width` and `height` in pixels
+after rotation. All four fields are absent when there is no picture.
+The same limits as for `writeImage` apply.
 
 On iOS and macOS, import `writeItems` and `ClipboardItem` from
 `"@exact/clipboard"` and declare `mutation copied as shape bool`. In a
@@ -1084,7 +1093,8 @@ by asking to read it. In a test, answer it with
   `writeHtml`. The page cannot read the clipboard or write a URL or picture.
 - On iOS, omit Canvas drawers in `data/`. An app with `surfaces` or `worlds`
   cannot use `writeText` or `copyText`. Without collections, it can use
-  `readText`, `writeItems`, `writeHtml`, `writeImage`, `writePng`, `writeUrl` and `clipboardKinds` when built
+  `readText`, `readImage`, `writeItems`, `writeHtml`, `writeImage`, `writePng`,
+  `writeUrl` and `clipboardKinds` when built
   [from an Exact checkout](../docs/site/pages/platforms/ios.md#link-the-whole-app-from-a-checkout).
 - On macOS, omit collections.
 - On Linux, omit network requests and remote images beside `app.ts` or a

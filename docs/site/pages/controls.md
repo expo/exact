@@ -110,10 +110,12 @@ On iOS and macOS, set `-exact-control-size` once on a row or column of native co
 If a size depends on a resource or local state that a child with `key=` cannot read, the compiler reports `lower-component-style`. Pass the choice as a prop, such as `Edit(compact=(host.platform == "ios")) key=1`, and set the size inside the child.
 
 ```contract
-row -exact-control-size="mini":
-  button "Edit" buttonStyle="bordered"
-  button "Save" -exact-control-size="small regular"
-  button "Done" -exact-control-size="regular"
+component App:
+  view:
+    row -exact-control-size="mini":
+      button "Edit" buttonStyle="bordered"
+      button "Save" -exact-control-size="small regular"
+      button "Done" -exact-control-size="regular"
 ```
 
 Choose `mini`, `small`, `regular` (also called `medium`), `large` or `extra-large`. A pair gives the smallest and largest sizes that fit. Here Save uses small. If the row changes to large, Save uses regular. A pair on a container limits the size it passes down. An explicit size inside still wins.
