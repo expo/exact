@@ -239,7 +239,7 @@ pub fn transitive_instructions<'a>(
     plan: &'a Plan,
     code: &'a [u8],
 ) -> impl Iterator<Item = Result<Instruction, DecodeError>> + 'a {
-    dependencies::<false>(plan, code, SmallSet::<u32, 8>::default())
+    dependencies::<false>(plan, code, first_visit())
 }
 
 /// Follow the calculations that supply an expression, including settled
@@ -248,12 +248,17 @@ pub fn input_instructions<'a>(
     plan: &'a Plan,
     code: &'a [u8],
 ) -> impl Iterator<Item = Result<Instruction, DecodeError>> + 'a {
-    dependencies::<true>(plan, code, SmallSet::<u32, 8>::default())
+    dependencies::<true>(plan, code, first_visit())
+}
+
+fn first_visit() -> impl FnMut(u32) -> bool {
+    let mut seen = SmallSet::<u32, 8>::default();
+    move |id| seen.insert(id)
 }
 
 /// Dependencies already checked for one plan and one predicate.
 #[derive(Default)]
-pub struct CheckedInputs(SmallSet<u32, 8>);
+pub struct CheckedInputs(alloc::vec::Vec<u64>);
 
 impl CheckedInputs {
     /// Follow every input of this body that earlier checks did not cover.
@@ -263,20 +268,36 @@ impl CheckedInputs {
         code: &[u8],
         mut allowed: impl FnMut(Instruction) -> bool,
     ) -> bool {
-        // A short walk can mark inputs it never visits. Keep only completed walks.
         let mut seen = core::mem::take(&mut self.0);
-        if !dependencies::<true>(plan, code, &mut seen).all(|step| step.is_ok_and(&mut allowed)) {
-            return false;
+        seen.resize((plan.derives.len() + plan.slots.len()).div_ceil(64), 0);
+        let mut added = SmallStack::<u32, 8>::default();
+        let first = |id: u32| {
+            let word = &mut seen[id as usize / 64];
+            let bit = 1 << (id % 64);
+            if *word & bit != 0 {
+                return false;
+            }
+            *word |= bit;
+            added.push(id);
+            true
+        };
+        let valid =
+            dependencies::<true>(plan, code, first).all(|step| step.is_ok_and(&mut allowed));
+        // A short walk can mark inputs it never visits. Undo only its own marks.
+        if !valid {
+            for &id in added.iter() {
+                seen[id as usize / 64] &= !(1 << (id % 64));
+            }
         }
         self.0 = seen;
-        true
+        valid
     }
 }
 
 fn dependencies<'a, const INPUTS: bool>(
     plan: &'a Plan,
     code: &'a [u8],
-    mut seen: impl core::borrow::BorrowMut<SmallSet<u32, 8>> + 'a,
+    mut first: impl FnMut(u32) -> bool + 'a,
 ) -> impl Iterator<Item = Result<Instruction, DecodeError>> + 'a {
     let mut bodies = SmallStack::<crate::Code, 8>::default();
     let mut current = instructions_of(crate::CodeSlice::borrowed(code));
@@ -288,16 +309,15 @@ fn dependencies<'a, const INPUTS: bool>(
         };
         let Ok(ins) = &next else { return Some(next) };
         let id = ins.args[0] as u32;
-        let seen = seen.borrow_mut();
         if INPUTS && ins.op == Opcode::LoadSlot {
             if let Some(slot) = plan.slots.get(id as usize) {
-                if slot.owner.is_some() && seen.insert(plan.derives.len() as u32 + id) {
+                if slot.owner.is_some() && first(plan.derives.len() as u32 + id) {
                     bodies.push(slot.init);
                 }
             }
         } else if ins.op == Opcode::LoadDerive {
             let row = plan.derives.get(id as usize);
-            if let Some(row) = row.filter(|r| (INPUTS || r.unsettled) && seen.insert(id)) {
+            if let Some(row) = row.filter(|r| (INPUTS || r.unsettled) && first(id)) {
                 let prop = (INPUTS && row.unsettled)
                     .then(|| plan.component_prop(id))
                     .flatten();

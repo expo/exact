@@ -73,11 +73,12 @@ fn readers(plan: &Plan) -> Vec<Option<bool>> {
 
 /// Whether a plan has a derive whose value readers can share.
 pub fn shares(plan: &Plan) -> bool {
+    let mut checked = CheckedInputs::default();
     plan.derives.iter().any(|d| d.unsettled)
         && readers(plan)
             .iter()
             .enumerate()
-            .any(|(i, v)| v.is_none() && candidate(plan, i as u32, &mut CheckedInputs::default()))
+            .any(|(i, v)| v.is_none() && candidate(plan, i as u32, &mut checked))
 }
 
 #[cfg(exact_shared_derives)]
