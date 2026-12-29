@@ -410,11 +410,16 @@ impl Parser<'_> {
             && next.col == span.col + field.chars().count() as u32;
         if let Expr::Ident(alias, _) = &e {
             if self.namespaces.contains_key(alias) {
-                if !called {
-                    return Err(self.not_a_call(alias, &field));
+                if called {
+                    let name = self.namespace_member(alias, field, span);
+                    return self.namespace_call(name, span);
                 }
-                let name = self.namespace_member(alias, field, span);
-                return self.namespace_call(name, span);
+                let error = self.not_a_call(alias, &field);
+                if let Some((_, uncalled)) = self.namespaces.get_mut(alias) {
+                    if !uncalled.contains(&error) {
+                        uncalled.push(error);
+                    }
+                }
             }
         }
         // `Enum.Variant(args…)` or `Enum.Variant` (LLP 1196 D2b).

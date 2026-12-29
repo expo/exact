@@ -69,7 +69,8 @@ pub(super) fn unknown(u: &UseDecl, n: &UseName, from: &Scope) -> CompileError {
         let mut names: Vec<_> = from
             .names
             .keys()
-            .filter(|(k, _)| *k == kind)
+            // A dotted name is reached through its owner and cannot be imported.
+            .filter(|(k, name)| *k == kind && !name.contains('.'))
             .map(|(_, name)| format!("`{name}`"))
             .collect();
         names.sort();

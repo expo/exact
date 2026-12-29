@@ -1,5 +1,6 @@
 //! The abstract syntax tree.
 pub use crate::colours::{ColorProfileDecl, DesignSource, ThemeDecl};
+use crate::parser::SyntaxError;
 pub use crate::tap::{DragOffer, TapForm};
 pub use crate::test_steps::{
     DragLeg, DuringOp, FetchAssertion, FetchCheck, LayoutBox, LayoutOperand, StateComparison, Step,
@@ -349,6 +350,9 @@ pub struct UseDecl {
     /// The alias of `use * as alias`. `names` then holds each member that this
     /// file calls as `alias.member(…)`, once and under that name.
     pub namespace: Option<String>,
+    /// Each `alias.member` of an expression that is not a call, refused by the
+    /// loader unless `alias` turns out to be another name of the file.
+    pub uncalled: Vec<SyntaxError>,
     /// The file, relative to this one.
     pub path: String,
     /// `by platform`: a target's own sibling of the file replaces it (LLP 1091).

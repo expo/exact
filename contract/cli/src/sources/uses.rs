@@ -770,6 +770,16 @@ impl Loader<'_, '_> {
             self.scope_of(index, &unique, &mut scopes, &mut by_local)
                 .map_err(|error| vec![error])?;
         }
+        // Every alias differs from its file's other names, so none of these is a field.
+        let uses = self.units.iter().flat_map(|unit| &unit.file.uses);
+        let uncalled: Vec<CompileError> = (uses.flat_map(|u| &u.uncalled))
+            .map(|error| error.clone().into())
+            .collect();
+        if self.keep_going {
+            self.edge_errors.extend(uncalled);
+        } else if !uncalled.is_empty() {
+            return Err(uncalled);
+        }
         Ok((
             unique,
             scopes
@@ -1063,6 +1073,7 @@ impl Loader<'_, '_> {
                 return Err(error);
             }
             self.edge_errors.push(error);
+            self.units[index].file.uses[line].uncalled.clear();
             refused.push(line);
         }
         Ok(refused)

@@ -214,8 +214,9 @@ struct Parser<'src> {
     cst: Option<blocks::CstSink>,
     /// When true, `binary()` stops before `===` so `assert lhs === rhs` can consume it.
     stop_before_strict_eq: bool,
-    /// The alias of each `use * as alias` line, with the members called through it.
-    namespaces: BTreeMap<String, Vec<UseName>>,
+    /// The alias of each `use * as alias` line, with the members called through it
+    /// and the refusals of those that are not called.
+    namespaces: BTreeMap<String, (Vec<UseName>, Vec<SyntaxError>)>,
 }
 
 type R<T> = Result<T, SyntaxError>;
@@ -441,7 +442,7 @@ impl Parser<'_> {
             {
                 let disabled = at > 0 && matches!(self.tokens[at - 1].kind, TokenKind::Punct("/-"));
                 if u == "use" && a == "as" && !disabled {
-                    self.namespaces.insert(alias.clone(), Vec::new());
+                    self.namespaces.insert(alias.clone(), Default::default());
                 }
             }
         }
@@ -456,10 +457,11 @@ impl Parser<'_> {
                 Ok(true) => {}
                 Ok(false) => {
                     for u in &mut file.uses {
-                        if let Some(called) =
+                        if let Some((called, uncalled)) =
                             (u.namespace.as_ref()).and_then(|alias| self.namespaces.get(alias))
                         {
                             u.names.clone_from(called);
+                            u.uncalled.clone_from(uncalled);
                         }
                     }
                     let declared = |name: &str| {
@@ -788,7 +790,7 @@ impl Parser<'_> {
     /// The name `alias.member` that a call through a `use * as alias` line has in this file.
     fn namespace_member(&mut self, alias: &str, member: String, span: Span) -> String {
         let local = format!("{alias}.{member}");
-        if let Some(called) = self.namespaces.get_mut(alias) {
+        if let Some((called, _)) = self.namespaces.get_mut(alias) {
             if !called.iter().any(|n| n.name == member) {
                 called.push(UseName {
                     name: member,
@@ -901,6 +903,7 @@ impl Parser<'_> {
         Ok(UseDecl {
             names,
             namespace,
+            uncalled: Vec::new(),
             path,
             by_platform,
             span,

@@ -252,7 +252,7 @@ structs! {
     SourceLine { key, words, span }
     ModuleDecl { name, declared, package, extension, kind, options, words, answers, args, raised, hold, budget, handler, live, local_read, request, sync, data_only, imported, view_only, command_view, substitute, span }
     PlatformWords { platform, package, words }
-    UseDecl { names, namespace, path, by_platform, span }
+    UseDecl { names, namespace, uncalled, path, by_platform, span }
     UseName { name, alias, span }
     StyleDecl { name, base, params, attrs, media, span }
     ShapeDecl { name, fields, span }

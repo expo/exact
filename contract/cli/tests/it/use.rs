@@ -689,6 +689,8 @@ fn a_namespace_use_refuses_a_missing_member_and_a_taken_alias() {
     for (view, state) in [
         ("lib.Card()", ""),
         ("text(lib.home)", ""),
+        ("text(`${lib.home}`)", ""),
+        ("column style=lib.chip:\n      text(\"a\")", ""),
         ("text(\"a\")", "  state p: lib.Place = lib.home()\n"),
     ] {
         let (id, _, _, message) = refused(&format!(
@@ -707,6 +709,30 @@ fn a_namespace_use_refuses_a_missing_member_and_a_taken_alias() {
         let (found, at, col, message) = refused(&format!("{line}{rest}"));
         assert_eq!((found.as_str(), at, col), (id, 1, 10), "{message}");
     }
+    // A name that `lib.contract` reaches through its own alias cannot be imported from it.
+    files.write("inner.contract", "fn deep() -> number = 1\n");
+    files.write("lib.contract", &format!("use * as inner from \"./inner.contract\"\nfn depth() -> number = inner.deep()\n{NAMESPACE_LIB}"));
+    let (id, _, _, message) = refused(&format!(
+        "{line}component App:\n  view:\n    text(lib.missing())\n"
+    ));
+    assert_eq!(id, "contract-use-unknown", "{message}");
+    assert!(
+        message.contains("`depth`") && !message.contains("inner"),
+        "{message}"
+    );
+    files.write("lib.contract", NAMESPACE_LIB);
+    // One run names every member that is not called.
+    let two = files.write("app.contract", &format!("{line}component App:\n  view:\n    column:\n      text(lib.home)\n      text(lib.label)\n"));
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_contract"))
+        .args(["check".as_ref(), two.as_os_str()])
+        .output()
+        .unwrap();
+    let printed = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(
+        printed.matches("[contract-use-namespace]").count(),
+        2,
+        "{printed}"
+    );
     // The other line's file has no `home`, which is no second mistake.
     files.write("other.contract", "fn other() -> number = 1\n");
     files.write("app.json", r#"{"app":{"id":"test.names","name":"Names"}}"#);
@@ -753,7 +779,11 @@ fn a_namespace_alias_differs_from_the_names_that_a_file_shares() {
         (format!("{line}type Item = {{\n  id: string,\n}}\ncollection lib: Item\n  key id\n{component}"), String::new()),
         (root.into(), part("App")),
         (child.into(), part("Card")),
-        (host, "members App:\n  state lib = \" a \"\n".into()),
+        (host.clone(), "members App:\n  state lib = \" a \"\n".into()),
+        // A name that is read, not called.
+        (host.replace(".trim()", ".length"), "members App:\n  state lib = \" a \"\n".into()),
+        (format!("{line}fn size(lib: string) -> number = lib.length\n{component}"), String::new()),
+        (format!("{line}routes lib:\n  home \"/\" App\n{}", component.replace("\"a\"", "lib.name")), String::new()),
     ] {
         files.write("part.contract", &part);
         let e = contract::compile_path(&files.write("app.contract", &app)).unwrap_err();
