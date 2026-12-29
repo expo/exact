@@ -32,8 +32,9 @@ impl<const SELECT: u32> Sites<SELECT> {
         publish(tabbed, reader, numbers, tables, !self.drawn_bars);
     }
 
-    /// Whether rows edited in place leave every native bar as `last` published it.
-    pub(super) fn keeps_bars(
+    /// A control outside native bars can change its disabled state without changing
+    /// a bar. Keep its updated properties for the next navigation.
+    pub(super) fn stage_bars(
         &self,
         core: &Reader<'_>,
         numbers: &NodeNumbers,
@@ -41,24 +42,35 @@ impl<const SELECT: u32> Sites<SELECT> {
         updates: &[TextNode],
         pushed: &BTreeSet<u64>,
         scene: &Snapshot,
-    ) -> bool {
+    ) -> Option<Vec<(u32, NavUpdate)>> {
+        let mut staged = Vec::new();
         if const { SELECT & exact_core_plan::NATIVE_BAR == 0 } {
-            return true;
+            return Some(staged);
         }
         let Some(nav) = &last.nav else {
-            return !self.navigation;
+            return (!self.navigation).then_some(staged);
         };
         if nav.last_pushed != *pushed {
-            return false;
+            return None;
         }
         let reads = BarReads::new(nav, &last.tables.sides, scene);
-        let away = |row: &TextNode| numbers.held(row.id).is_some_and(|n| !reads.touch(n));
-        let same = |row: &TextNode| {
-            let (node, (_, site)) = (numbers.held(row.id)?, self.site(core, row.id)?);
+        for row in updates {
+            let node = numbers.held(row.id)?;
+            if reads.touch(node) {
+                return None;
+            }
+            let (_, site) = self.site(core, row.id)?;
             let update = Navigation::extract(node, row, site, &self.plan, None).ok()?;
-            Some(nav.same_row(node, &update))
-        };
-        updates.iter().all(away) && updates.iter().all(|row| same(row) == Some(true))
+            if !nav.same_row(node, &update) {
+                let mut check = update.clone();
+                check.props.keep_disabled(&nav.nodes.get(&node)?.props);
+                if !nav.same_row(node, &check) {
+                    return None;
+                }
+                staged.push((node, update));
+            }
+        }
+        Some(staged)
     }
 }
 

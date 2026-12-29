@@ -1,3 +1,4 @@
+type Bars = { tabBarPlacement: string?, isTabBarShowingSections: bool? }
 type Deck = { id: string, name: string }
 
 routes nav:
@@ -7,17 +8,18 @@ routes nav:
   tab review "/review"
 
 component App:
+  resource bars = exactGeometry("library") as shape Bars
   state extra = false
   state renamed = false
   state accounts = 0
   state editing = false
+  state actions = 0
+  derive birds = Deck(id="42", name=(renamed ? "Bird calls" : "Birds"))
+  derive decks = extra ? [Deck(id="21", name="Trees"), birds] : [birds]
   action begin:
     editing = true
   action endEdit:
     editing = false
-  state actions = 0
-  derive birds = Deck(id="42", name=(renamed ? "Bird calls" : "Birds"))
-  derive decks = extra ? [Deck(id="21", name="Trees"), birds] : [birds]
   action account:
     accounts = accounts + 1
   action insert:
@@ -45,6 +47,11 @@ component App:
                 text `Opened ${accounts}`
                 text (editing ? "Editing" : "Idle")
                 button "Refresh" press=rename
+                if e.name == "library":
+                  text (bars.tabBarPlacement ?? "none") id="library" testId="placement"
+                  if !(bars.isTabBarShowingSections ?? false):
+                    for deck in decks key=deck.id:
+                      link deck.name href=path("deck", deck.id) testId=`shortcut-${deck.id}`
                 if e.name == "create":
                   text `New Deck ${actions}` testId="count"
                   button "Cancel" press=cancel testId="cancel"

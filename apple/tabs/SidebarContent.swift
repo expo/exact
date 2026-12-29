@@ -255,15 +255,6 @@ private final class SidebarContent {
   content.visibility()
 }
 
-@available(iOS 18.0, *)
-extension SessionView {
-  func tabBarController(
-    _ tabs: UITabBarController, sidebarVisibilityWillChange sidebar: UITabBarController.Sidebar,
-    animator: UITabBarController.Sidebar.Animating
-  ) {
-    SidebarContent.installed(self)?.visibility()
-    animator.addCompletion { [weak self] in
-      if let self { SidebarContent.installed(self)?.visibility() }
-    }
-  }
+@MainActor func syncSidebarVisibility(_ host: SessionView) {
+  SidebarContent.installed(host)?.visibility()
 }

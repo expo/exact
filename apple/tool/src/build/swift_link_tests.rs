@@ -1155,6 +1155,10 @@ component App:
         let sections = dynamic_core || sidebar_content.is_some();
         let compact = dynamic_core || source.contains("compact-in(");
         let separate = dynamic_core || source.contains("tabPlacement");
+        assert_eq!(
+            linked("tabs/TabPresentation.swift"),
+            dynamic_core || source.contains("tabBarPlacement")
+        );
         assert_eq!(linked("tabs/SidebarSections.swift"), sections);
         let supplements = dynamic_core || sidebar_content == Some(true);
         if supplements && !dynamic_core {

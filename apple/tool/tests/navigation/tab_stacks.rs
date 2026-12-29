@@ -5,6 +5,48 @@ use super::{acquire_simulator, compile_tab_bar_host, repo_root, run_on_sim, tab_
 const TAB_STACK_PROBE_SWIFT: &str = include_str!("TabStackProbe.swift");
 
 #[test]
+fn each_ipad_window_reads_its_visible_tab_presentation() {
+    let tmp = tempfile::tempdir().unwrap();
+    let compile = |src: &str, name: &str| {
+        compile_tab_bar_host(
+            tmp.path(),
+            src,
+            super::TAB_SWITCH_PROBE_SWIFT,
+            name,
+            &["NAVIGATION", "VIEWPORT"],
+        )
+    };
+    let source = super::tab_switch_source();
+    let bin = compile(&source, "sidebars");
+    let Some(pad) = super::own_simulator::create(std::path::Path::new("xcrun"), "iPad") else {
+        eprintln!("no iPad simulator runtime; verified compilation only");
+        return;
+    };
+    let result = run_on_sim(&pad, &bin);
+    let output = String::from_utf8_lossy(&result.stdout);
+    if output.contains("TAB_SWITCH_SKIPPED") {
+        eprintln!("{output}");
+        return;
+    }
+    assert!(
+        result.status.success() && output.contains("SIDEBARS_PASSED"),
+        "{result:?}"
+    );
+    let availability = source.replace(
+        "!tabs.sidebar.isHidden",
+        "({ if #available(iOS 27, *) { return tabs.sidebar.isAvailable }; return true })()",
+    );
+    let seed = compile(&availability, "available_sidebar");
+    let result = run_on_sim(&pad, &seed);
+    assert!(
+        !result.status.success()
+            && String::from_utf8_lossy(&result.stderr)
+                .contains("hidden sidebar still shows groups"),
+        "{result:?}"
+    );
+}
+
+#[test]
 fn realized_tab_stacks_stay_attached_and_lazy_tabs_defer_selection() {
     let tab_src = tab_bar_source();
     let tmp = tempfile::tempdir().unwrap();

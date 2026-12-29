@@ -154,6 +154,16 @@ pub(in crate::build) fn adapter(
     provider_type: &str,
     out: &mut String,
 ) {
+    adapter_for(schema, module, provider_type, &[], out)
+}
+
+pub(super) fn adapter_for(
+    schema: &ModuleSchema,
+    module: &str,
+    provider_type: &str,
+    images: &[String],
+    out: &mut String,
+) {
     let slices: Vec<_> = schema.slices.iter().map(|s| s.name.as_str()).collect();
     let types = codegen::reachable_types(schema, &slices);
     for shape in types.shapes {
@@ -212,10 +222,40 @@ pub(in crate::build) fn adapter(
         } else {
             ""
         };
+        writeln!(out, "  case {name:?}:").unwrap();
+        if images
+            .iter()
+            .any(|key| *key == format!("{}.{name}", schema.package_id))
+        {
+            // A reader consumes bytes directly. Avoid an array of JSON numbers on the main actor.
+            // Swift can silently erase @MainActor from an async function type. Resolve the
+            // overload before calling it so an isolated method gets a build diagnostic.
+            writeln!(out, r#"    if context.origin == .internal {{
+      @concurrent func image() async throws -> Data {{
+        struct _MainActorRead {{
+          @available(*, unavailable, message: "Declare `nonisolated func {method}` to read pictures off the main thread.")
+          func callAsFunction(_ context: CallContext, _ args: {arg}) async throws -> {result} {{ throw CancellationError() }}
+        }}
+        typealias _Read = (CallContext, {arg}) async throws -> {result}
+        func background(_ read: @escaping _Read) -> _Read {{ read }}
+        func background(_ read: @MainActor (CallContext, {arg}) async throws -> {result}) -> _MainActorRead {{ _MainActorRead() }}
+        let read = background(provider.{method}(context:args:))
+        let args = {decode}
+        try args.validate()
+        let value = try await read(context, args)
+        try Swift.Task.checkCancellation()
+        guard value.body.count <= 32 * 1024 * 1024, !value.type.utf8.contains(0) else {{ throw URLError(.cannotDecodeContentData) }}
+        var reply = Data(value.type.utf8)
+        reply.append(0)
+        reply.append(contentsOf: value.body)
+        return reply
+      }}
+      return try await image()
+    }}"#).unwrap();
+        }
         writeln!(
             out,
-            r#"  case {name:?}:
-{guard}    let args = {decode}
+            r#"{guard}    let args = {decode}
     try args.validate()
     let call: (CallContext, {arg}) async throws -> {result} = provider.{method}(context:args:)"#
         )
@@ -454,7 +494,12 @@ pub(super) fn at_class(error: String, provider: &super::local::Provider) -> Stri
             .and_then(|(args, rest)| Some((args, rest.split_once(" = provider.")?)))
             .map(|(args, (result, method))| {
                 let name = method.split('(').next().unwrap_or(method);
-                format!(". Declare `func {name}(context: CallContext, args: {args}) async throws -> {result}`")
+                let isolation = if provider.bindings.contains(&format!("background(provider.{method})")) {
+                    "nonisolated "
+                } else {
+                    ""
+                };
+                format!(". Declare `{isolation}func {name}(context: CallContext, args: {args}) async throws -> {result}`")
             });
         let class = class.as_ref()?;
         Some(format!(
