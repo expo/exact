@@ -178,6 +178,8 @@ struct Entry {
     binding: Option<(String, usize)>,
     projection: Option<(String, u32)>,
     slot: Option<u32>,
+    /// The literal list that `at` took this item from.
+    among: Option<Value>,
     carried: bool,
     forwards: bool,
     // Static UTF-8 byte upper bound for strings and scalar number/bool proof for short path segments.

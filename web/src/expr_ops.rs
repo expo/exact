@@ -191,6 +191,16 @@ pub(super) fn lower_ops(
                     let staged = ordered && !pure;
                     let (local_start, prior_locals) = locals.join()?;
                     let (stack_start, prior_stack) = stack.join()?;
+                    // A branch with no result and no changed outer slots owns all its
+                    // temporaries. A function lets the browser compile it on first use.
+                    let isolated = join.value.is_none() && base == 0 && prior_locals.is_empty();
+                    if action && staged && isolated {
+                        for arm in [&mut yes_statements, &mut no_statements] {
+                            if arm.len() >= 16 * 1024 && !arm.contains("const $arm=") {
+                                *arm = format!("const $arm=function(){{{arm}}};$arm();");
+                            }
+                        }
+                    }
                     for (prefix, values, saved, start) in [
                         ("l", &mut locals.values[..], prior_locals, local_start),
                         ("b", &mut stack.values[..base], prior_stack, stack_start),
@@ -1021,10 +1031,15 @@ pub(super) fn lower_ops(
                         .is_some()
                         .then(|| alternatives::call(plan, id, &stack))
                         .flatten();
+                    let list = stack.iter().nth_back(1);
+                    let among = list
+                        .filter(|_| function == Stdlib::At)
+                        .and_then(|list| list.value.clone());
                     let short_encode = id == Stdlib::EncodeRouteSegment as u32
                         && stack.last().is_some_and(|a| a.number_text || a.bool_text);
                     let mut printed = Entry {
                         forwards,
+                        among,
                         ..call(
                             plan,
                             stack.arguments(function.arity()),

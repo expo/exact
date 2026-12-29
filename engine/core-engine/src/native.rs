@@ -191,7 +191,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         popover_default_closedby(props.get(PropId::Popover as u16))
     }
 
-    /// The area of a popover with a `position-anchor`, as [`anchors::area`] writes it.
+    /// The area of a popover with a `position-area` or a `position-anchor`, as [`anchors::area`]
+    /// writes it.
     #[cfg(all(exact_android_canvas, exact_popover_anchor))]
     pub fn popover_area(&self, popover: u32) -> Option<u32> {
         use exact_core_plan::{node_bindings, BindingKey as _};
@@ -199,17 +200,19 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let (core, reader) = (session.core(), session.reader());
         let slot = self.view.numbers.resolve(&reader, popover)?;
         let columns = reader.get(slot)?.properties.carried()?;
-        columns.get(PropId::PositionAnchor as u16)?;
         let (_, site) = self.view.sites.site(core, slot)?;
         let declaration = self.plan.node(exact_plan::NodesId(site.declaration));
         let area = node_bindings(&self.plan, &declaration)
             .find(|b| b.is_style(exact_schema::StyleId::PositionArea));
         let area = area.and_then(|b| b.direct_text(&self.plan));
+        let area = area.filter(|&words| words != "none");
+        if area.is_none() {
+            columns.get(PropId::PositionAnchor as u16)?;
+        }
         let root = core::iter::successors(Some(slot), |&s| core.layout_output(s)?.parent).last()?;
         let rtl = core
             .computed_style(root)
             .is_some_and(|s| s.direction == exact_core_plan::Direction::Rtl);
-        let area = area.filter(|&words| words != "none");
         Some(anchors::area(
             area.unwrap_or("block-end span-inline-end"),
             rtl,

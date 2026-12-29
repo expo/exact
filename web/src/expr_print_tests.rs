@@ -98,6 +98,53 @@ for (const [s0, first, rest, count, label, picked] of [
 }
 
 #[test]
+fn large_statement_arms_keep_the_turn_and_the_join() {
+    let text = "x".repeat(16 * 1024);
+    let compiled = contract::compile(&format!(
+        r#"component App:
+  state take = false
+  state label = ""
+  state end = ""
+  state count = 0
+  action pick:
+    let first = label
+    count = count + 1
+    if take:
+      if take:
+        label = first + "{text}"
+    else:
+      label = "skip"
+    end = take ? "yes" : first + "{text}"
+  view:
+    button press=pick:
+      text `${{label}}${{end}}${{count}}`
+"#
+    ))
+    .unwrap();
+    let plan = Plan::new(&compiled);
+    let mut scope = Scope::default();
+    scope.turns = true;
+    let action = crate::expr::lower(&plan, plan.actions[0].body, &scope).unwrap();
+    assert_eq!(action.matches("const $arm=").count(), 1);
+    crate::tests::run_js(&format!(
+        r#"const finite = n => n, s1 = "first", s3 = 4, text = s1 + "x".repeat(16384);
+for (const s0 of [false, true]) {{
+    const writes = [], write = (slot, value) => writes.push([slot, value]);
+    const run = $concat => {{ {action} }};
+    try {{
+        run(() => {{ throw Error("refused"); }});
+        throw Error("missing refusal");
+    }} catch (e) {{
+        if (e.message !== "refused" || writes.length) throw e;
+    }}
+    run((a, b) => a + b);
+    const expected = [[3, 5], [1, s0 ? text : "skip"], [2, s0 ? "yes" : text]];
+    if (JSON.stringify(writes) !== JSON.stringify(expected)) throw Error("wrong writes");
+}}"#
+    ));
+}
+
+#[test]
 fn an_actions_arguments_are_bound_in_one_declaration() {
     let html = crate::expr_tests::build(
         r#"source save() -> string:

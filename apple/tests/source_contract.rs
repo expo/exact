@@ -46,6 +46,7 @@ const OPTIONAL_HOSTS: &[&str] = &[
     "press",
     "quick-actions",
     "reader",
+    "restart",
     "restoration",
     "reveal",
     "scroll",
