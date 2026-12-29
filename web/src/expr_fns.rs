@@ -553,7 +553,8 @@ fn constant_list(plan: &Plan, ops: &[Instruction], at: usize) -> Option<Constant
             Number | Bool | Str | Opcode::None => 0,
             Present => 1,
             Record => plan.type_(TypesId(i.args[0] as u32)).fields.len as usize,
-            List => i.args[0] as usize,
+            // A checked inner list can become a local variable in the reader.
+            List if start == at || !super::printer::can_refuse(plan, i) => i.args[0] as usize,
             _ => return None,
         };
         missing -= 1;
