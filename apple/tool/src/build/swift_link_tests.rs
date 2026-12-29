@@ -1156,6 +1156,9 @@ component App:
         let compact = dynamic_core || source.contains("compact-in(");
         let separate = dynamic_core || source.contains("tabPlacement");
         assert_eq!(linked("tabs/SidebarSections.swift"), sections);
+        let supplements = dynamic_core || sections && source.contains("footer");
+        assert_eq!(linked("tabs/SidebarContent.swift"), supplements);
+        assert_eq!(enabled("exact_sidebar_content"), supplements);
         assert_eq!(linked("tabs/TabPages.swift"), sections || compact);
         assert_eq!(linked("tabs/CompactTabs.swift"), compact);
         assert_eq!(enabled("exact_compact_tabs"), compact);
@@ -1164,15 +1167,11 @@ component App:
         let custom = dynamic_core || source.contains("sidebar-adaptable customizable");
         assert_eq!(linked("tabs/CustomizableTabs.swift"), custom);
         assert_eq!(enabled("exact_tab_customization"), custom);
+        let routed = plan.router.is_some() || dynamic_core;
         (
             linked("tabs/TabBarHost.swift"),
             linked("tabs/InertTabs.swift"),
-            hooks.native_tab_bar
-                && crate::selection::tab_fade(
-                    &plan,
-                    plan.router.is_some() || dynamic_core,
-                    dynamic_core,
-                ),
+            hooks.native_tab_bar && crate::selection::tab_fade(&plan, routed, dynamic_core),
         )
     };
     let editable = include_str!("../../../../apps/apple-tabs/custom-v1.contract");
@@ -1181,6 +1180,11 @@ component App:
     assert!(selects(compact, false).0);
     let favorites = include_str!("../../../../apps/duo-lab/favorites.contract");
     assert!(selects(favorites, false).0);
+    let groups = favorites
+        .replace("header testId", "column testId")
+        .replace("footer testId", "column testId")
+        .replace(r#"toolbarPlacement="bottom""#, "");
+    assert!(selects(&groups, false).0);
     assert_eq!(selects(&page(""), false), (true, false, false));
     assert_eq!(selects(&page(""), true), (true, true, true));
     let plain = page("");

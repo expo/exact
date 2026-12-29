@@ -295,11 +295,17 @@ extension SessionView {
       if parent == nil { entryPlacement(id) }
       if parent == nil { besidePage(id) }
     #endif
+    if parent == nil, let pane = sidebarParent(self, id) {
+      parent = pane
+      frame.origin = .zero
+    }
     var anchor: Int64 = -1
     while !fixedTextRoot(self) && parent == nil && at >= 0 {
       if let view = views[UInt32(at)] {
         parent = view
         anchor = at
+      } else if let pane = sidebarParent(self, UInt32(at)) {
+        parent = pane
       } else {
         if let node = snapshot.node(at) {
           frame.origin = CGPoint(
@@ -547,6 +553,7 @@ private func setSceneTraits<T: UIView>(_: T, _ view: UIView, _ traits: UIAccessi
 private func scrollBacking(_: some UIView, _ frame: CGRect) -> CGRect { frame }
 private func stripBacking(_: some UIView, _ frame: CGRect) -> CGRect { frame }
 private func arrangedParent(_: some UIView, _: UInt32) -> UIView? { nil }
+@inline(__always) private func sidebarParent(_: some UIView, _: UInt32) -> UIView? { nil }
 private func applyViewMargins(_: some UIView, _: UIView, _: UInt32) {}
 private func hideWithoutBox(_: some UIView, _: UIView, _: UInt32) {}
 @MainActor @inline(__always)

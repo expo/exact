@@ -729,6 +729,13 @@ fn sidebar_favorites_keep_the_deck_visit() {
         assert!(h.scene.row::<TabBarItem>(new).is_none());
         return;
     }
+    for (name, flag) in [("profile", 1024), ("sync", 2048), ("pinned", 4096)] {
+        let node = h.node(name);
+        let item = h.scene.row::<TabBarItem>(node).unwrap().0;
+        assert_eq!(item.flags, flag);
+        assert_eq!(item.bar, h.scene.row::<TabBarItem>(link).unwrap().0.bar);
+        assert!(!h.scene.inert(node));
+    }
     let visit = |h: &Host| {
         h.scene
             .entries()
@@ -738,6 +745,27 @@ fn sidebar_favorites_keep_the_deck_visit() {
             .max()
             .unwrap()
     };
+    let pinned = h.node("pinned");
+    let owner = exact_engine_api::ContentOwnerId {
+        node: pinned,
+        generation: h.scene.item(pinned).unwrap().node.generation,
+    };
+    let sample = exact_engine_api::OwnerSample {
+        width: 234.,
+        height: 456.,
+        safe_area: Default::default(),
+        cover: 0,
+    };
+    assert_eq!(
+        h.engine.update_owner(owner, Some(sample)),
+        Verdict::Accepted
+    );
+    h.apply(&Op::Take);
+    h.apply(&Op::Present);
+    let frame = &h.scene.item(pinned).unwrap().node;
+    assert_eq!((frame.x, frame.y, frame.width), (0., 0., 234.));
+    assert!(frame.height > 0. && frame.height < 456.);
+    assert_eq!(h.engine.update_owner(owner, Some(sample)), Verdict::Idle);
     assert!(h.scene.inert(link));
     assert!(h.scene.native_chrome_control_exposed(link));
     use exact_engine_api::{Event, Verdict};

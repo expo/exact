@@ -822,12 +822,14 @@ import UIKit
 
 @MainActor
 func coveredControllerRoots(_ host: SessionView) -> Set<UInt32>? {
-  let covered = coveredSearchRoots(host)
+  var covered = coveredSearchRoots(host)
+  if let hidden = hiddenSidebarRoots(host) { covered = covered?.union(hidden) ?? hidden }
   guard let panes = coveredArrangementRoots(host) else { return covered }
   return covered?.union(panes) ?? panes
 }
 
 private func coveredArrangementRoots(_: some UIView) -> Set<UInt32>? { nil }
+@inline(__always) private func hiddenSidebarRoots(_: some UIView) -> Set<UInt32>? { nil }
 @inline(__always) func coveredSearchRoots<T: UIView>(_: T) -> Set<UInt32>? { nil }
 private func syncSeparatorHook(_: some UIView, _: UIView, _: UInt32, _: Bool) {}
 private func syncExpanded(_: some NSObject, _: UInt32) {}

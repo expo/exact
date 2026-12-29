@@ -1,6 +1,7 @@
 import UIKit
 
 private func coveredArrangementRoots(_: some UIView) -> Set<UInt32>? { nil }
+@inline(__always) private func hiddenSidebarRoots(_: some UIView) -> Set<UInt32>? { nil }
 
 extension Snapshot {
   @MainActor func inCommandPresentation(_ host: SessionView?, _ id: UInt32) -> Bool {
@@ -13,7 +14,9 @@ extension Snapshot {
       let dialog: UInt32? = nil
     #endif
     // UIKit shows a dialog or banner outside the pane that declares it.
-    guard let host, let covered = coveredArrangementRoots(host) else { return true }
+    guard let host else { return true }
+    if let hidden = hiddenSidebarRoots(host), path.contains(where: hidden.contains) { return false }
+    guard let covered = coveredArrangementRoots(host) else { return true }
     return !path.prefix { $0 != dialog }.contains(where: covered.contains)
   }
 

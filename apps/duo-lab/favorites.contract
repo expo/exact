@@ -9,9 +9,12 @@ routes nav:
 component App:
   state extra = false
   state renamed = false
+  state accounts = 0
   state actions = 0
   derive birds = Deck(id="42", name=(renamed ? "Bird calls" : "Birds"))
   derive decks = extra ? [Deck(id="21", name="Trees"), birds] : [birds]
+  action account:
+    accounts = accounts + 1
   action insert:
     extra = true
   action rename:
@@ -34,6 +37,8 @@ component App:
             for e in t.stack key=e.id:
               column navigationKey=`${e.id}` position="absolute" inset=0:
                 text e.url
+                text `Opened ${accounts}`
+                button "Refresh" press=rename
                 if e.name == "create":
                   text `New Deck ${actions}` testId="count"
                   button "Cancel" press=cancel testId="cancel"
@@ -41,10 +46,19 @@ component App:
                   button "Insert" press=insert testId="insert"
                   button "Rename" press=rename testId="rename"
       column toolbarPlacement="sidebar":
+        header testId="profile":
+          text "Profile"
         section id="favorites" aria-label="Favorites" toolbarPlacement="sidebar-collapsed":
           for d in decks key=d.id:
             link d.name href=path("deck", d.id) testId=`deck-${d.id}`
           button "New Deck" press=newDeck testId="new"
+        section id="decks" aria-label="Decks":
+          for i in range(40) key=i:
+            link `Deck ${i}` href=path("deck", `${i}`)
+        footer testId="sync":
+          text (renamed ? "Synced" : "Last sync today")
+        row role="toolbar" toolbarPlacement="bottom" testId="pinned":
+          button "Account" aria-keyshortcuts="Mod+J" press=account
       row role="tablist" toolbarPlacement="sidebar-adaptable":
         button role="tab" aria-controls="panel-library" aria-selected=(nav.tab == "library") press=pick("library"):
           image "symbol:book"
