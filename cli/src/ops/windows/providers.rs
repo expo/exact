@@ -182,6 +182,13 @@ fn module_builds(
     Ok((modules, None))
 }
 
+fn digest(path: &Path) -> Result<[u8; 32], String> {
+    let mut library = std::fs::File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let mut hash = Sha256::new();
+    std::io::copy(&mut library, &mut hash).map_err(|e| e.to_string())?;
+    Ok(hash.finalize().into())
+}
+
 /// Compile the staged providers into `output`, with their libraries beside it.
 pub(super) fn link(
     root: &Path,
@@ -195,9 +202,13 @@ pub(super) fn link(
     let local = std::env::var_os("LOCALAPPDATA").map(PathBuf::from);
     let (builds, _lease) = module_builds(root, local.as_deref())
         .map_err(|e| format!("Windows module build directory: {e}"))?;
+    let mut libraries = Vec::new();
     for library in &stage.libraries {
         let cache = builds.join("rust");
         library.build(root, &cache, exact_toolchain_api::TARGET, folder)?;
+        let file = library.file();
+        let hash = digest(&folder.join(&file))?;
+        libraries.push((file, hash));
     }
     if !stage.libraries.is_empty() {
         // Cargo read the app's own files.
@@ -224,8 +235,7 @@ pub(super) fn link(
         let out = root.join("target/exact-windows/surface");
         let file = folder.join("surface.dll");
         let read = library.write(&source, root, &out, &file)?;
-        let digest: [u8; 32] =
-            Sha256::digest(std::fs::read(file).map_err(|e| e.to_string())?).into();
+        let digest = digest(&file)?;
         built_surface = super::SurfaceBuild {
             read,
             digest: Some(digest),
@@ -251,7 +261,7 @@ pub(super) fn link(
 {modules}
 fn main() {{
     use exact_windows_app::modules::{{main, Runner}};
-    main(Runner::{variant}, {identity:?}, || Ok(vec![{packages}]){digest_arg});
+    main(Runner::{variant}, {identity:?}, || Ok(vec![{packages}]), &{libraries:?}{digest_arg});
 }}
 "
     );

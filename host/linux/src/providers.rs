@@ -718,7 +718,7 @@ impl Gate {
         job.context.output = line.clone().map(|line| {
             Arc::new(Output {
                 line,
-                mailbox: answer.mailbox(),
+                mailbox: answer.mailbox().clone(),
                 session: self.shared.clone(),
                 key,
             })

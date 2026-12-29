@@ -306,6 +306,13 @@ pub(crate) fn check_target(
             Span::default(),
         )]);
     }
+    if !can_read_split(target) && plan.visits_follow_split() {
+        return Err(vec![name_error(
+            "route-split-target",
+            Plan::VISIT_SPLIT_REMEDY.into(),
+            Span::default(),
+        )]);
+    }
     check_target_with(plan, target, sources, input, |pkg, digest| {
         declaration(pkg, digest, sources, input)
     })

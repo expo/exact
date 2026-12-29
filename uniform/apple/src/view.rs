@@ -314,6 +314,14 @@ impl View {
         surfaces.fold(false, |waits, surface| surface.host.tidy() || waits)
     }
 
+    /// Lets the system have the memory of what the parts show, while none is on a screen. The next
+    /// refresh of each draws again what the system took.
+    pub fn hide(&mut self) {
+        for surface in self.surfaces.values_mut() {
+            surface.host.hide(&mut surface.tiles);
+        }
+    }
+
     /// Shows a part of the page as it is now, over `ground` or over what is behind its layer, in
     /// a window with the colours of `display`.
     pub fn refresh(

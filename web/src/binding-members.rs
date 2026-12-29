@@ -209,14 +209,10 @@ pub(super) fn tree(
         let value = match region.kind {
             // Keep the subject for refusals and local ownership.
             _ if empty => format!("({subject},[])"),
-            RegionKind::When => format!(
-                "({subject}?{}:{})",
-                frame(a, "undefined", "undefined"),
-                frame(b, "undefined", "undefined")
-            ),
+            RegionKind::When => format!("({subject}?{}:{})", a.unwrap_or("[]"), b.unwrap_or("[]")),
             RegionKind::Match => format!(
                 "(({v})=>{v}===null?{}:{})({subject})",
-                frame(b, "undefined", "undefined"),
+                b.unwrap_or("[]"),
                 frame(a, &v, "undefined")
             ),
             RegionKind::Each => {

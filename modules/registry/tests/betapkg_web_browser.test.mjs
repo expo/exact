@@ -1263,8 +1263,12 @@ test("the icon of an installed web app shows and clears its number", async () =>
       await refused.getByText("Twelve", {exact: true}).click();
       await refused.getByText("PermissionDenied").waitFor();
       const missing = await open(() => { delete Navigator.prototype.setAppBadge; });
+      const logged = [];
+      missing.on("console", message => logged.push(message.text()));
+      await missing.getByText("Three", {exact: true}).click();
       await missing.getByText("Twelve", {exact: true}).click();
       await missing.getByText("Unavailable").waitFor();
+      expect(logged).toEqual([]);
     });
   } finally {
     await browser.close();
