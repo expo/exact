@@ -314,6 +314,7 @@ fn macos_refuses_one_direction_of_touch_action_where_it_would_ignore_it() {
       canvas surface=meter() touch-action="pan-x pan-y" width=20 height=20
       canvas surface=meter() touch-action="pan-y" width=20 height=20
       canvas surface=meter() touch-action="pinch-zoom" width=20 height=20
+      canvas surface=meter() touch-action="manipulation" width=20 height=20
 "#;
     let (out, _) = run("exact check macos", &[("app.contract", app)]);
     assert_eq!(
@@ -945,7 +946,7 @@ fn a_host_that_cannot_report_the_end_of_a_motion_names_what_works_there() {
         ("web", None),
         ("ios", None),
         ("macos", None),
-        ("android", Some("call the action directly")),
+        ("android", None),
         ("linux", None),
         ("windows", Some("do what `next` does in this action")),
     ] {

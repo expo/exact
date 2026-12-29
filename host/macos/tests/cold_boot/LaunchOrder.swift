@@ -35,6 +35,7 @@ let macosHasMultiWindow = false
 let macOpensStore = false
 let readsWindowContent = false
 let readsScreen = false
+let readsOrientation = false
 let readsNativeChain = false
 let readsFullscreen = false
 let readsScreenReader = false

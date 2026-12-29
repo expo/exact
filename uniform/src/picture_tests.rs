@@ -65,6 +65,45 @@ fn raster(photo: &Picture, start: [f32; 2], size: [f32; 2], fit: u32) -> Vec<[u8
 }
 
 #[test]
+fn only_the_edges_of_a_box_show_under_an_opaque_picture() {
+    let mut card = image((4., 4., 56., 56.), 1);
+    let round = Paint {
+        top_left_x: 8.,
+        top_left_y: 8.,
+        ..filled()
+    };
+    card.paint = Some(round);
+    let draws = |alpha: u8| {
+        let photo = photo([4, 2], [255, 0, 0, alpha].repeat(8));
+        let known = having(&photo);
+        let page = lower(
+            std::slice::from_ref(&card),
+            &[],
+            &known,
+            &Vectors::default(),
+            Scheme::Light,
+            1.,
+        );
+        let mut host = Host::new();
+        host.show(&page.unwrap(), 0);
+        let size = Size {
+            width: 64,
+            height: 64,
+        };
+        for key in host.renderer.wanted(size, |_| [0; 2]) {
+            host.renderer.give(key, key.resample(&photo));
+        }
+        let drawn = drawn(&host.draw(0)).into_iter();
+        drawn
+            .flat_map(|(start, end)| start..end)
+            .collect::<Vec<_>>()
+    };
+    // The inside and the edges of the box, then those of the picture.
+    assert_eq!(draws(128), [0, 1, 0, 1]);
+    assert_eq!(draws(255), [1, 0, 1]);
+}
+
+#[test]
 fn a_picture_at_its_own_size_keeps_its_pixels() {
     let pixels: Vec<u8> = (0..6 * 5)
         .flat_map(|at| [at * 7, 255 - at, at * 3 + 9, 255])
@@ -193,7 +232,7 @@ fn album(count: usize) -> Page {
 }
 
 /// Gives the pictures wanted at this position, and says how wide each is.
-fn give(host: &mut Host, scrolled: i32) -> Vec<u32> {
+pub fn give(host: &mut Host, scrolled: i32) -> Vec<u32> {
     let size = Size {
         width: 64,
         height: 64,

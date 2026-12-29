@@ -24,6 +24,11 @@ pub(super) const SCROLL_DRAG_END_REFUSAL: &str =
 pub(super) const SNAP_CHANGE_REFUSAL: &str =
     "scrollsnapchange requires a standalone UIKit app. Use scroll and scrollend to track the final offset.";
 
+pub(crate) const SHOW_FILE: Refusal = (
+    "command.showFile",
+    "Use a standalone UIKit app for `showFile`, or offer a web link.",
+);
+
 type Refusal = (&'static str, &'static str);
 
 /// The build, iOS check and resident preflight share the limits of each session.
@@ -65,6 +70,8 @@ pub(super) fn select(
         "command.setSelectionRange.direction",
         "UIKit cannot set the selection direction. Call setSelectionRange(id, start, end).",
     ));
+    let show_file = captured || exact_core_plan::show_file_required(plan);
+    reject_if!(limited && show_file => SHOW_FILE);
     let restart = exact_core_link::plan_restarts_session(plan);
     reject_if!(limited && restart => (
         "command.restartSession",
@@ -169,6 +176,7 @@ pub(super) fn select(
         modal_blur: !limited && field_drain && (reloadable || modal_blur(plan)),
         editor_sources,
         share,
+        show_file,
         copy_image: captured || exact_core_plan::copy_image_required(plan),
         share_results: captured || exact_core_plan::share_results_required(plan),
         share_html: captured || share_html_required(plan),
@@ -258,6 +266,7 @@ pub(super) struct Commands {
     pub field: bool,
     pub editor_sources: Vec<&'static str>,
     pub share: bool,
+    pub show_file: bool,
     pub copy_image: bool,
     pub share_results: bool,
     pub share_html: bool,
@@ -285,6 +294,7 @@ impl Commands {
     pub(super) fn configure_archive(&self, config: &mut super::CoreArchivePlan) {
         config.copy_image = self.copy_image;
         config.share_results = self.share_results;
+        config.uikit.show_file = self.show_file;
         config.uikit.url_results = self.url_results;
         config.share_html = self.share_html;
         config.share_preview = self.share_preview;
@@ -298,7 +308,12 @@ impl Commands {
     }
 
     pub(super) fn requires_direct_session(&self) -> bool {
-        self.share || self.open_url || self.flash || self.show_picker || self.restart
+        self.share
+            || self.show_file
+            || self.open_url
+            || self.flash
+            || self.show_picker
+            || self.restart
     }
 
     pub fn link_modal_blur(&self, dialogs: bool, sources: &mut Vec<PathBuf>) -> bool {
@@ -325,6 +340,7 @@ pub(super) fn emit(
         emit_with_prefix(prefix, prefix, sources, header, swift);
     } else if !commands.field_drain
         && (commands.share
+            || commands.show_file
             || commands.reveal
             || commands.restart
             || commands.motion_results
@@ -362,6 +378,9 @@ pub(super) fn emit(
         commands.share || commands.copy_image,
         "clipboard/MountedPicture",
     );
+    sources.swift(commands.show_file, "share-files/ShareCopies");
+    sources.swift(commands.show_file, "share-files/ShownFile");
+    sources.swift(commands.show_file, "share-files/ShowFile");
     if commands.share {
         sources.push(crate::root().join("apple/swift/ShareRequest.swift"));
         sources.push(crate::root().join("apple/swift/Share.swift"));

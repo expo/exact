@@ -43,6 +43,11 @@ pub(super) fn emit_media_and_vector_links(
         swift,
     );
     let events = selected.image_events;
+    if events.any() {
+        let sizes = selected.archive_plan.load_sizes;
+        swift.push_str(exact_apple_tool::build::images::load_size_swift(sizes));
+        swift_sources!(swift; sizes => [include_str!("../../swift/ImageLoadSVG.swift")]);
+    }
     swift_sources!(swift; events.any() => [IMAGE_LOAD, include_str!("../../swift/ImageEvents.swift")]
         else r#"enum MacImageResults {
   @inline(__always) static func begin(_ host: SessionView) {}
@@ -106,7 +111,7 @@ pub(super) fn emit_media_and_vector_links(
         ] {
             if enabled {
                 outcome += &format!(
-                    "if {condition}, let host, let imgView, let row {{ MacImageResults.notify(host, id: id, generation: gen, kind: row.kind, source: source, view: imgView, event: .{event}) }}\n"
+                    "if {condition}, let host, let imgView, let row {{ MacImageResults.notify(host, id: id, generation: gen, kind: row.kind, source: source, view: imgView, result: ImageLoadResult(.{event}, size)) }}\n"
                 );
             }
         }

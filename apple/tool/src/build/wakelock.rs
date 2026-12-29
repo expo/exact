@@ -13,6 +13,12 @@ pub fn visibility_sources() -> [PathBuf; 2] {
     ]
 }
 
+pub(super) fn reject_unlinked_orientation(plan: &exact_plan::Plan) -> Result<(), String> {
+    reject_if!(crate::selection::screen_turn(plan) =>
+        "On iOS and macOS, `orientationType` and `orientationAngle` require a standalone app without collections. Remove them from the `exactViewport()` type. Use `width > height` to tell whether the window is wide.");
+    Ok(())
+}
+
 impl Selected {
     pub(super) fn link_screen_requests(
         &self,
@@ -21,6 +27,19 @@ impl Selected {
         registry: &mut String,
         sources: &mut Vec<PathBuf>,
     ) -> Result<(), String> {
+        if self.config.screen_turn || self.config.uikit.orientationlock {
+            let dir = crate::root().join("apple/screen-turn");
+            sources.push(dir.join("SceneGeometry.swift"));
+            registry.push_str("@MainActor func resampleScreen(_ view: SessionView) {\n");
+            if self.config.screen_turn {
+                sources.push(dir.join("ScreenOrientation.swift"));
+                registry.push_str("  view.scheduleViewportUpdate()\n");
+            }
+            if self.config.uikit.orientationlock {
+                registry.push_str("  syncOrientationLock(view)\n");
+            }
+            registry.push_str("}\n");
+        }
         return_if!(!self.config.wakelock && !self.config.uikit.orientationlock => Ok(()));
         reject_if!(prefix == "exact_worker_" =>
             "Screen requests need a main-thread UIKit session. Set apple.workerEngine to false in app.json.");

@@ -145,6 +145,25 @@ impl Terminal {
         }
     }
 
+    /// A hardware key edits the line as the software keyboard does.
+    fn key(&mut self, key: Key<'_>) {
+        let edit = match (key.text(), key.key) {
+            (Some(text), _) => Edit::Commit(text.into()),
+            (None, "Enter") if key.down => Edit::Commit("\n".into()),
+            (None, "Backspace") if key.down => Edit::Delete {
+                before: 1,
+                after: 0,
+                code_points: true,
+            },
+            _ => return,
+        };
+        self.edit(&edit);
+    }
+
+    fn zoom(&mut self, scale: f32) {
+        self.grid.size = (self.grid.size * scale).clamp(6.0, 40.0);
+    }
+
     /// Changes every cell, and says after a minute how many of the display's updates had no
     /// frame. Answers whether the measurement goes on.
     fn measure(&mut self, now: Duration) -> bool {
@@ -226,10 +245,12 @@ impl Surface for Terminal {
 
     fn input(&mut self, input: Input<'_>, _cx: &mut Cx) {
         match input {
-            Input::Wheel(wheel) => self.scroll(wheel.delta[1]),
-            Input::Pinch(pinch) => {
-                self.grid.size = (self.grid.size * pinch.scale).clamp(6.0, 40.0);
+            Input::Wheel(wheel) if wheel.modifiers.control => {
+                self.zoom((-wheel.delta[1] / 400.0).exp())
             }
+            Input::Wheel(wheel) => self.scroll(wheel.delta[1]),
+            Input::Pinch(pinch) => self.zoom(pinch.scale),
+            Input::Key(key) => self.key(key),
             Input::Pointer(finger) if finger.contact == 0 => {
                 let at = finger.at[1];
                 if let (Phase::Move, Some(last)) = (finger.phase, self.held) {
@@ -305,6 +326,7 @@ mod tests {
             precise: true,
             phase: None,
             momentum: false,
+            modifiers: Modifiers::default(),
         }));
         stage.run(SECOND).unwrap();
     }
@@ -368,6 +390,47 @@ mod tests {
             stage.surface().source.log.lock().unwrap().line(0),
             Some("$ aé")
         );
+    }
+
+    #[test]
+    fn a_hardware_keyboard_edits_the_same_line() {
+        let mut stage = stage("rest");
+        let mut press = |name: &str, key: &str| {
+            for down in [true, false] {
+                stage.input(Input::Key(Key {
+                    key,
+                    ..Key::new(name, down)
+                }));
+            }
+        };
+        press("KeyA", "a");
+        press("Quote", "Dead");
+        press("KeyE", "é");
+        press("KeyX", "x");
+        press("Backspace", "Backspace");
+        press("Enter", "Enter");
+        assert_eq!(
+            stage.surface().source.log.lock().unwrap().line(0),
+            Some("$ aé")
+        );
+    }
+
+    #[test]
+    fn a_wheel_with_control_zooms() {
+        let mut stage = stage("rest");
+        let size = stage.surface().grid.size;
+        stage.input(Input::Wheel(Wheel {
+            at: [1.0; 2],
+            delta: [0.0, -40.0],
+            precise: false,
+            phase: None,
+            momentum: false,
+            modifiers: Modifiers {
+                control: true,
+                ..Modifiers::default()
+            },
+        }));
+        assert!(stage.surface().grid.size > size);
     }
 
     #[test]

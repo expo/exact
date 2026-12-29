@@ -159,7 +159,7 @@ struct ExactScenePaint { let radius: CGFloat }
     _: SessionView, _: UInt32, _: UInt32, _: UInt32, _: String
   ) {}
   @MainActor func notifyImageLoadedHook(
-    _ s: SessionView, _: UInt32, _: UInt32, _: UInt32, _: String, _: UIView?
+    _ s: SessionView, _: UInt32, _: UInt32, _: UInt32, _: String, _: UIView?, _: CGSize
   ) { s.results.append(true) }
   @MainActor func notifyImageFailedHook(
     _ s: SessionView, _: UInt32, _: UInt32, _: UInt32, _: String, _: UIView?
@@ -167,6 +167,7 @@ struct ExactScenePaint { let radius: CGFloat }
   final class TabImageLoader {
     struct Picture {
       let image: UIImage
+      var natural: CGSize { image.size }
     }
     struct Load {
       let url: URL
