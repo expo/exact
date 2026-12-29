@@ -300,6 +300,14 @@ component App:
     let expected = engine(source, &ids);
     assert_eq!(expected["r1"], "person.crop.circle");
     assert!(expected["group"].starts_with("North"));
+    let unchecked = source
+        .replace(
+            "  mutation saved as shape string\n  action submit:\n    send saved = save()\n",
+            "",
+        )
+        .replace("      button \"Save\" press=submit\n", "");
+    let plain = build(&unchecked).unwrap();
+    assert_eq!(plain.matches("North entrance").count(), 1);
     let [shown] = pages(&[html], &ids).try_into().unwrap();
     assert_eq!(shown, expected);
 }
