@@ -283,10 +283,12 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     return true;
                 }
             }
-            if carried_int(row, PropId::TabIndex) != prev.tab_index
-                || carried_bool(row, PropId::RetainFocus) != prev.retain_focus
-                || carried_str(row, PropId::Dataset) != prev.dataset
-                || menu_action(row).as_ref().map(|(t, h)| (t, *h))
+            let columns = row.properties.carried();
+            let columns = columns.as_deref();
+            if carried_int(columns, PropId::TabIndex) != prev.tab_index
+                || carried_bool(columns, PropId::RetainFocus) != prev.retain_focus
+                || text(columns, PropId::Dataset) != prev.dataset
+                || menu_action(columns).as_ref().map(|(t, h)| (t, *h))
                     != prev.popover.as_deref().map(|p| (&p.target, p.hide))
                 || string(row, StringProperty::Id) != prev.id
             {
@@ -307,28 +309,28 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             }
             let control = self.view.sites.control(site);
             let colour = paint.as_ref().and_then(|p| p.placeholder);
-            if preferences(row, control, colour) != prev.preferences
-                || carried::markdown_in(row.properties.carried().as_deref()) != prev.markup_markdown
+            if preferences(columns, control, colour) != prev.preferences
+                || carried::markdown_in(columns) != prev.markup_markdown
                 || navigation(row) != prev.navigation
-                || widget(row) != prev.widget
-                || carried_str(row, PropId::HeadTitle) != prev.head_title
-                || carried_str(row, PropId::AccessibilityKeyShortcuts) != prev.aria_keyshortcuts
+                || widget(columns) != prev.widget
+                || text(columns, PropId::HeadTitle) != prev.head_title
+                || text(columns, PropId::AccessibilityKeyShortcuts) != prev.aria_keyshortcuts
                 // Advisory titles are read on demand by command presenters.
-                || carried_str(row, PropId::Title).is_some()
-                || carried_str(row, PropId::AccessibilityLive) != prev.live
-                || carried_str(row, PropId::AccessibilityControls) != prev.controls
+                || text(columns, PropId::Title).is_some()
+                || text(columns, PropId::AccessibilityLive) != prev.live
+                || text(columns, PropId::AccessibilityControls) != prev.controls
                 || href(row) != prev.href
                 || string(row, StringProperty::ImageSource)
                     != prev.image_source
                 || paint.as_ref().map_or(0, |p| p.object_fit) != prev.object_fit
-                || carried_str(row, PropId::BackgroundMaterial) != prev.background_material
+                || text(columns, PropId::BackgroundMaterial) != prev.background_material
                 || paint.as_ref().and_then(|p| p.glass_tint) != prev.glass_tint
                 || tint(row, paint.as_ref(), prev.image_source.as_deref())
                     != (prev.tint, prev.tint_role)
                 || paint.as_ref().and_then(|p| p.colour_scope()) != previous.colour_scope(node_num)
                 || reader.reader_extended(row.id).and_then(|e| e.content_insets()) != previous.insets.get(&node_num).copied()
-                || carried_bool(row, PropId::Destructive) != prev.destructive
-                || button_style(row) != prev.button_style
+                || carried_bool(columns, PropId::Destructive) != prev.destructive
+                || button_style(columns) != prev.button_style
             {
                 return true;
             }
@@ -1243,10 +1245,16 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 meta.test_id = session.role(slot_id).and_then(|r| r.1).map(str::to_owned);
             }
             meta.href = href(row);
-            let carried = carried_metadata(row, &mut meta);
+            let columns = row.properties.carried();
+            let columns = columns.as_deref();
+            let carried = carried_metadata(
+                #[cfg(feature = "shortcut-menu")]
+                row,
+                columns,
+                &mut meta,
+            );
             if carried {
-                let columns = row.properties.carried();
-                let names = columns.and_then(|c| crate::anchors::names(c.as_ref()));
+                let names = columns.and_then(crate::anchors::names);
                 meta.anchor_name = names.as_ref().is_some_and(|[name, _]| name.is_some());
                 named.extend(names.map(|names| (node_num, slot_id, names)));
             }
@@ -1277,7 +1285,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 if site.declaration != exact_core_plan::lists::VIEW {
                     let declaration = self.plan.node(exact_plan::NodesId(site.declaration));
                     if carried {
-                        if let Some((target, hide)) = menu_action(row) {
+                        if let Some((target, hide)) = menu_action(columns) {
                             meta.popover = Some(Box::new(terminal_menus::Popover {
                                 site: site.declaration,
                                 target,
@@ -1402,7 +1410,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             let colour = paint.as_ref().and_then(|p| p.placeholder);
             if carried || colour.is_some() {
                 let control = site_info.and_then(|(_, site)| self.view.sites.control(site));
-                meta.preferences = preferences(row, control, colour);
+                meta.preferences = preferences(columns, control, colour);
             }
             if let Some(opacity) = paint.as_ref().and_then(|p| p.opacity) {
                 meta.opacity = opacity;

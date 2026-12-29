@@ -995,7 +995,7 @@ In a right-to-left layout, a sideways `scroll` starts at its right edge and cont
 
 A browser scrolls a page that is taller than its window. On iOS, Android and macOS the page stays still, so put one that can grow in `scroll width="100%" height="100%":`. `exact check ios`, `android` or `macos` warns when a `for` can make a page taller than its window and nothing around it scrolls. Ignore the warning if the rows always fit the smallest window. A list that ends in `.slice(0, 5)`, or fewer, has no warning.
 
-A `scroll` element scrolls its content. Its `scroll` event calls an action with the horizontal and vertical offsets, and `scrollend` fires when scrolling stops. `scrollIntoView("id")` scrolls an element into view.
+A `scroll` element scrolls its content. Its `scroll` event calls an action with the horizontal and vertical offsets, and `scrollend` fires when scrolling stops, except on Linux and Windows. `scrollIntoView("id")` scrolls an element into view.
 
 ```contract
 component Chapters:
@@ -1016,13 +1016,14 @@ component Chapters:
           text "The end" id="end"
 ```
 
-- Every host except Windows sends `scroll` and `scrollend`. Windows refuses both. To load more rows there, use `reachend` on a [virtualized list](#long-and-grouped-lists).
+- Every host except Windows sends `scroll`. The web, iOS, macOS and Android send `scrollend` when scrolling stops. On Linux, `scrollend` runs after each scroll step rather than at the end (and does not run in an app with a native module view). Windows refuses both. To load more rows there, use `reachend` on a [virtualized list](#long-and-grouped-lists).
 - `scroll` runs each time the position changes, whatever moved it: a finger, `scrollIntoView`, content that became too short, or rows that changed height above the visible ones in a virtualized list. A page that comes back at the position it had sends nothing. To react to a person alone, see [Follow until a person scrolls](#follow-until-a-person-scrolls).
 - Use `scrollIntoView("end")` for the last element in this example. For a virtualized row, use `scrollIntoView("list-id", key)`. Windows refuses the keyed form. The Android presenter handles both.
 - When two screens that stay mounted use the same `id`, `scrollIntoView` takes the one on the open screen.
 - A `testId` does not replace the `id`, except on Linux and Windows. `exact check` warns when `scrollIntoView`, `focus` or `showModal` names an `id` that nothing in the app has.
 - If no element on the screen has the `id`, nothing moves. A development build says so on the web in the browser console, on macOS in the terminal and on iOS in the device log.
 - Only standalone iOS and macOS apps support `flashScrollIndicators`. Call `flashScrollIndicators("details")` in the action that expands the content of `scroll id="details"`. After layout, the system decides how to show the indicators. The command leaves the offset unchanged and sends no `scrollend`. It does nothing if the content fits or the relevant indicators are hidden.
+- On iPhone, in an app without a `canvas` drawer, tapping the status bar scrolls one `scroll`, `list` or `textarea` of the page to the top. To choose it, set [`navigationScroll`](navigation.md#what-a-header-becomes) on the route's outer element to the `id` of a `scroll` or `list`. If the route names none, or the named one is hidden or its content fits, the tap goes to the visible one with the tallest box whose content overflows vertically. A `textarea` moves only if no visible `scroll` or `list` can scroll vertically.
 - `scrollBy("id", x, y)` moves one scroller by a distance and stops at its ends. A person's fling on it stops, and the scrollers inside it stay where they are. It works on the web, iOS, Android, macOS and Linux.
 - On iOS, Android, macOS and Linux, `scrollBy(x, y)` without an `id` moves the `scroll document` of the open screen. A screen without one moves nothing, and the host logs why in development builds and in all Linux builds. A scroller that is `inert` or under another screen stays where it is, also when `scrollBy` names it. On the web, `scrollBy(x, y)` without an `id` moves the page itself and leaves the scrollers inside it alone. An app that another page embeds names a scroller of its own, unless it is built with `--history document`.
 - On iOS and macOS, `exact check` refuses `scrollBy(x, y)` in apps with a local or account collection. These hosts cannot deliver page scroll commands. The same limit applies to Canvas on iOS.

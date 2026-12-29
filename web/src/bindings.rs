@@ -460,14 +460,19 @@ impl ValueBinding {
             return self.js;
         };
         let id = format!("\"binding:{}\"", runtime_id(plan, id));
-        // A derive has already read the frame to supply its input. If the
-        // expression makes no other row read, only a miss needs the frame.
-        if inputs.forwarded {
+        // The inputs already include any forwarded values. Only a miss can
+        // need the enclosing rows, and only if the callback refers to them.
+        if inputs.separate_frame {
             let deps = inputs.values.join(",");
+            let (params, frame) = if self.js.contains("items") {
+                ("items,k", ",items")
+            } else {
+                ("_,k", "")
+            };
             let compute = census
                 .view_functions
-                .declare("items,k", &format!("return {}", self.js));
-            return format!("kept({id},k,[{deps}],{compute},items)");
+                .declare(params, &format!("return {}", self.js));
+            return format!("kept({id},k,[{deps}],{compute}{frame})");
         }
         keep(plan, scope, &id, inputs.values, &self.js, census)
     }

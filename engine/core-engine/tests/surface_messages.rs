@@ -298,6 +298,7 @@ fn touch_action_says_which_scrolls_a_canvas_leaves_to_the_page() {
       canvas surface=meter() width=20 height=20 touch-action="pan-left pan-y" testId="right"
       canvas surface=meter() width=20 height=20 touch-action="pan-up" testId="up"
       canvas surface=meter() width=20 height=20 touch-action="pinch-zoom" testId="zoom"
+      canvas surface=meter() width=20 height=20 touch-action="manipulation" testId="tap"
 "#;
     let mut engine = boot_plan(contract::compile(source).unwrap());
     for (test_id, pans) in [
@@ -309,6 +310,7 @@ fn touch_action_says_which_scrolls_a_canvas_leaves_to_the_page() {
         ("right", cfg!(exact_android_canvas).then_some(3)),
         ("up", cfg!(exact_android_canvas).then_some(2)),
         ("zoom", None),
+        ("tap", Some(3)),
     ] {
         let node = node(&mut engine, test_id);
         let generation = engine.node_generation(node).unwrap();

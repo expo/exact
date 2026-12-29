@@ -3,7 +3,8 @@ use crate::{
     Shadow, Shape,
     atlas::{Atlas, Held, MaskKey, Place},
     lower::{Placed, UNCLIPPED, placed},
-    parts::{Cross, Making, Needs, Part, splits_pixels},
+    parts::{Cross, Making, Needs, Part, parts_of, splits_pixels},
+    picture::is_opaque,
     quick::Quick,
 };
 use exact_gpu_device::*;
@@ -167,6 +168,7 @@ impl Shadow {
 /// The texture that an instance shows a part of.
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) enum Shows {
+    None,
     Atlas,
     Picture(RasterKey),
     /// What was drawn of a fade, by its index in the page.
@@ -215,9 +217,11 @@ pub(crate) struct Mark {
     pub hash: u64,
 }
 
-/// The texture that a range of instances shows a part of: by its handle, or by its sheet's index.
+/// The texture that a range of instances shows a part of: a picture by its handle, or a sheet by its
+/// index. `Any` is for those that show none, which draw with whatever texture is bound.
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) enum Texels {
+    Any,
     Atlas,
     Picture(u32),
     Sheet(usize),
@@ -270,6 +274,8 @@ struct Kept {
     new: Option<(Bytes, u32)>,
     /// At which call of [`Renderer::forget`] it was needed last.
     needed: u64,
+    /// Whether nothing under it shows.
+    opaque: bool,
 }
 
 /// Keeps a page and draws it into a texture view of one format, scrolled or not. It owns the
@@ -281,6 +287,8 @@ pub struct Renderer {
     first_handle: u32,
     /// The first handle of the pipelines that it draws with and of what they need.
     kit: u32,
+    /// Whether the device draws from an instance other than the first.
+    base_instance: bool,
     /// The instance buffer's handle and how many quads it holds. A larger list takes a new
     /// buffer, because a destroyed handle cannot be used again.
     buffer: Option<(u32, u32)>,
@@ -517,7 +525,7 @@ impl<'a> Instances<'a> {
         let mask = place.map_or(NO_MASK, |place| place.at[0] | place.at[1] << 16);
         let place = || place.expect("it has a mask");
         let quad = match item {
-            Item::Quad(quad) => *quad,
+            Item::Quad(quad) => return self.add(*quad, NO_MASK, name, Shows::None),
             Item::Image(image) => {
                 let shows = Shows::Picture(image.key);
                 return self.add(image.quad(), PICTURE, Quick::of(image.key), shows);
@@ -573,7 +581,10 @@ impl<'a> Instances<'a> {
                 && last.needs == needs
                 && needs != Needs::Edges
                 && last.instances.len() < CHUNK as usize
-                && (last.shows, shows) == (Shows::Atlas, Shows::Atlas)
+                && matches!(
+                    (last.shows, shows),
+                    (Shows::None, Shows::None) | (Shows::Atlas, Shows::Atlas)
+                )
         };
         match self.chunks.last_mut() {
             Some(last) if joins(last) => {
@@ -625,6 +636,7 @@ impl Renderer {
             format,
             first_handle,
             kit: first_handle,
+            base_instance: false,
             buffer: None,
             ready: false,
             atlas: Atlas::new(SIDES[0]),
@@ -652,6 +664,12 @@ impl Renderer {
     /// Has it draw with what [`Self::make`] made, not with its own.
     pub fn with(mut self, kit: u32) -> Self {
         self.kit = kit;
+        self
+    }
+
+    /// Has it draw on a device that was opened with these capabilities.
+    pub fn on(mut self, has: Capabilities) -> Self {
+        self.base_instance = has.contains(Capabilities::BASE_INSTANCE);
         self
     }
 
@@ -739,6 +757,7 @@ impl Renderer {
         if !self.pictures.contains_key(&key) {
             let kept = Kept {
                 texture: self.next_texture,
+                opaque: is_opaque(pixels.as_chunks::<4>().0),
                 new: Some((pixels, 0)),
                 needed: self.forgets,
             };
@@ -962,41 +981,48 @@ impl Renderer {
 
     /// Adds draws to a pass, and the textures that they read.
     pub(crate) fn add(&self, draws: Draws, commands: &mut Vec<Command>, reads: &mut Vec<u32>) {
-        let Some((buffer, _)) = self.buffer else {
+        let Some((buffer, holds)) = self.buffer else {
             return;
         };
-        let (mut bound, mut with) = (None, None);
+        let (mut bound, mut with, mut has_buffer) = (None, None, false);
+        let buffer = Handle::new(buffer, 1);
+        let atlas = self.texture.map_or(0, |(index, _)| index);
         for (texels, part, Range { start, end }) in draws {
             let texture = match texels {
-                Texels::Atlas => self.texture.map_or(0, |(index, _)| index),
+                Texels::Any => bound.unwrap_or(atlas),
+                Texels::Atlas => atlas,
                 Texels::Picture(index) => index,
                 Texels::Sheet(sheet) => self.sheets[sheet].0,
             };
             reads.push(texture);
             let (pipeline, vertices) = part.drawn();
             if with.replace(pipeline) != Some(pipeline) {
-                let pipeline = Handle::new(self.kit + pipeline, 1);
-                commands.push(Command::SetPipeline(pipeline));
+                commands.push(Command::SetPipeline(Handle::new(self.kit + pipeline, 1)));
             }
             if bound.replace(texture) != Some(texture) {
                 commands.push(Command::SetBindGroup(0, Handle::new(texture, 1)));
             }
-            // Each range starts the buffer, because not every device draws from an instance other
-            // than the first.
-            let [offset, bytes] = [start, end - start].map(|count| u64::from(count * STRIDE));
-            commands.extend([
-                Command::SetVertexBuffer(0, Handle::new(buffer, 1), offset, bytes),
-                Command::Draw(
-                    Span {
-                        start: 0,
-                        end: vertices,
-                    },
-                    Span {
-                        start: 0,
-                        end: end - start,
-                    },
-                ),
-            ]);
+            let instances = if self.base_instance {
+                if !std::mem::replace(&mut has_buffer, true) {
+                    let bytes = u64::from(holds * STRIDE);
+                    commands.push(Command::SetVertexBuffer(0, buffer, 0, bytes));
+                }
+                Span { start, end }
+            } else {
+                let [offset, bytes] = [start, end - start].map(|count| u64::from(count * STRIDE));
+                commands.push(Command::SetVertexBuffer(0, buffer, offset, bytes));
+                Span {
+                    start: 0,
+                    end: end - start,
+                }
+            };
+            commands.push(Command::Draw(
+                Span {
+                    start: 0,
+                    end: vertices,
+                },
+                instances,
+            ));
         }
     }
 
@@ -1115,7 +1141,7 @@ impl Renderer {
         }
         let mut out: Vec<((usize, bool), Making)> = vec![];
         let mut sheets: Vec<_> = taken.iter().map(|_| Making::default()).collect();
-        for chunk in &self.chunks {
+        for (nth, chunk) in self.chunks.iter().enumerate() {
             let instances =
                 chunk.instances.start.max(among.start)..chunk.instances.end.min(among.end);
             let shown = chunk.shown(screen, placed);
@@ -1124,6 +1150,7 @@ impl Renderer {
                 continue;
             };
             let texels = match chunk.shows {
+                Shows::None => Some(Texels::Any),
                 Shows::Atlas => Some(Texels::Atlas),
                 Shows::Picture(key) => {
                     let known = self.pictures.get(&key);
@@ -1144,15 +1171,17 @@ impl Renderer {
             let (Some(texels), Some(into)) = (texels, into) else {
                 continue;
             };
+            // A picture of the same shape comes right over it.
+            let covered = self.chunks.get(nth + 1).is_some_and(|next| {
+                let kept = next.picture().and_then(|key| self.pictures.get(&key));
+                kept.is_some_and(|kept| kept.opaque)
+                    && chunk.around.is_some()
+                    && next.around == chunk.around
+                    && (next.group, next.fade, next.over) == (chunk.group, chunk.fade, chunk.over)
+                    && next.instances.start < among.end
+            });
             let cut = || splits_pixels(&self.groups, placed, chunk.group, chunk.bounds);
-            let parts = match (chunk.needs, &chunk.around) {
-                (Needs::All, _) => &[Part::Mixed][..],
-                (Needs::Box, _) => &[Part::Edge],
-                (Needs::Edges, _) => &[Part::Core, Part::Edge],
-                (Needs::None, _) if !cut() => &[Part::Whole],
-                (Needs::None, Some(_)) => &[Part::Core, Part::Edge],
-                (Needs::None, None) => &[Part::All],
-            };
+            let parts = parts_of(chunk.needs, chunk.around.is_some(), covered, cut);
             let cross = match &chunk.around {
                 Some(around) if parts != [Part::Whole] => {
                     Cross::of(around, (&self.groups, placed, chunk.group), shown)

@@ -113,11 +113,14 @@ impl Surface {
             found.map(|it| it.key).ok_or("the build has no shader")
         };
         let (page, display) = (has("fs_main")?, has("fs_display")?);
-        let mut device = MetalDevice::new(Capabilities::default())?;
+        let has = MetalDevice::supported_capabilities()?;
+        // Some simulators do not have it.
+        let asked = Capabilities(has.0 & Capabilities::BASE_INSTANCE.0);
+        let mut device = MetalDevice::new(asked)?;
         device.register_shaders(shaders)?;
         Ok(Self {
             read: None,
-            tiles: Tiles::new(Renderer::new(page, Format::Bgra8Unorm, FIRST)),
+            tiles: Tiles::new(Renderer::new(page, Format::Bgra8Unorm, FIRST).on(asked)),
             host: Host::new(device, root),
             display,
             corner: None,

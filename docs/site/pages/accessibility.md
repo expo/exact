@@ -469,7 +469,14 @@ Only a single visible, enabled button in the front screen or dialog can
 handle each action. If no button qualifies or two compete, the system
 keeps handling the gesture. A confirmation gets the first scrub. Once
 it closes, the next scrub cancels selection and the one after can go Back.
-For a macOS build, omit the `magic-tap` attribute.
+
+macOS refuses `magic-tap`. The web, Android, Linux and Windows refuse both
+`magic-tap` and `escape`. Where a host refuses the action, leave out the
+attribute and keep the visible button. In an app that also runs on iOS, write
+the playback button twice: with `magic-tap` under `if page.platform == "ios":`,
+and without it in the `else:`. For `escape`, use
+`if page.platform == "ios" || page.platform == "macos":`. Here `page` comes from
+[`exactPage()`](../../@main/modules/BUILTINS.md).
 
 - **Reorder.** A row that can be dragged by a handle also gets "Move up" and "Move down" on iOS, macOS and Android. iOS and Android add "Move to" for each other list that takes the row. The host announces the move.
 - **Swipe to delete.** Give the row or [card](interactions.md#let-people-swipe-a-card-to-delete-it) a visible delete button too. The web, Linux and Windows refuse `delete` on either.

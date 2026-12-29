@@ -94,6 +94,14 @@ Use one window and a local action with one or more required arguments. The inten
 
 The action cannot navigate, show or hide a pane, send a mutation, refresh a resource or run an external command. Leave out recording controls, custom widget bundles, signed plan updates (`delivery.json`) and the `destroys` and `available when` clauses. Run `exact check ios` before building.
 
+If the tool's `fails when` condition is true after the action, the intent reports an error even if the tool has no `returns` clause.
+
+These settings in the tool's `intents.tools` entry are optional:
+
+- `parameters.<name>.prompt` is the question Siri asks when the value is missing.
+- `"openOnFailure": true` under `apple` offers to open the app when the `fails when` condition is true after the action. The tool must declare `fails when`.
+- `systemImage` under `apple` names the SF Symbol of the App Shortcut. It needs at least one phrase in `phrases`.
+
 `exact check` refuses tools for macOS, Android, Linux and Windows (`table.tools`). In an app for those hosts, leave out the `tool` lines with their clauses and the `intents` entry in `app.json`.
 
 ```contract
