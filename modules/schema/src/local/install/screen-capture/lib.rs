@@ -17,7 +17,7 @@ use super::api::windows_sys::{
         UI::{HiDpi::*, Shell::*, WindowsAndMessaging::*},
     },
 };
-use super::api::{CaptureScreensArgs, Context, Operations, Snapshot, Still};
+use super::api::{CaptureScreensArgs, Context, Operations, ReleaseScreensArgs, Snapshot, Still};
 use std::{
     fs::{self, File, OpenOptions},
     io::Write,
@@ -32,8 +32,7 @@ const PNG: GUID = GUID::from_u128(0x557cf406_1a04_11d3_9a73_0000f81ef32e);
 /// `PixelFormat32bppRGB`: blue, green, red and one unused byte.
 const BGRX: i32 = 0x22009;
 
-/// The files of the last call. Windows deletes each one when its handle closes, so at the next
-/// call and however the program ends.
+/// Windows deletes each still when its last handle closes.
 #[derive(Default)]
 pub struct Provider {
     files: Vec<File>,
@@ -41,6 +40,12 @@ pub struct Provider {
 }
 
 impl Operations for Provider {
+    fn release_screens(&mut self, _: &Context, _: ReleaseScreensArgs) -> Result<bool, String> {
+        let held = !self.files.is_empty();
+        self.files.clear();
+        Ok(held)
+    }
+
     fn capture_screens(
         &mut self,
         context: &Context,
