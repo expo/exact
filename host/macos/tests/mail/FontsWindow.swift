@@ -64,6 +64,15 @@ extension ExactMacAppDelegate {
     let width = ceil(CTLineGetTypographicBounds(line, nil, nil, nil) * scale) / scale
     let measured = host.snapshot!.node(headline)!.width
     precondition(Float(width) == measured, "h4 measured \(measured), drew \(width)")
+    let bold = find("bold")!
+    let heading: ExactSceneHeading? = host.snapshot!.row(bold, .heading)
+    let style: ExactSceneTextStyle? = host.snapshot!.row(bold, .textstyle)
+    let face = (host.views[bold] as! SceneTextView).label!.font
+    let variation = CTFontCopyVariation(face) as? [NSNumber: NSNumber]
+    precondition(
+      heading?.weight == 700 && style?.weight == 700 && variation?[0x7767_6874] == 700,
+      "bundled heading drew \(face), heading \(String(describing: heading)), style \(String(describing: style))"
+    )
     let fixed = host.snapshot!.node(find("fixed")!)!
     let computed = host.snapshot!.node(find("computed")!)!
     precondition(

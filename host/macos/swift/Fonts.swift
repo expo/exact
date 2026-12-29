@@ -24,7 +24,7 @@ final class MacCustomFontRegistry {
   fileprivate let bundledURLs: Set<URL>
   private let stacks: [UInt32: [Member]]
 
-  init() {
+  private init() {
     var urls = Set<URL>()
     var parsedFaces: [String: [FaceSpec]] = [:]
     var parsedStacks: [UInt32: [Member]] = [:]
@@ -36,13 +36,14 @@ final class MacCustomFontRegistry {
       for (fam, list) in obj["faces"] as? [String: [[String: Any]]] ?? [:] {
         let specs: [FaceSpec] = list.compactMap { item in
           guard let src = item["source"] as? String else { return nil }
-          let url = resDir.appendingPathComponent(src)
+          // Core Text reports the resolved file URL on the font.
+          let url = resDir.appendingPathComponent(src).resolvingSymlinksInPath()
           guard
             let ds = CTFontManagerCreateFontDescriptorsFromURL(url as CFURL) as? [CTFontDescriptor],
             let d = ds.first,
             let ps = CTFontDescriptorCopyAttribute(d, kCTFontNameAttribute) as? String, !ps.isEmpty
           else { return nil }
-          urls.insert(url.absoluteURL)
+          urls.insert(url)
           CTFontManagerRegisterFontsForURL(url as CFURL, .process, nil)
           let w = (item["weight"] as? NSNumber)?.intValue ?? 400
           return FaceSpec(

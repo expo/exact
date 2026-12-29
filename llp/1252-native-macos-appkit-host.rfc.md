@@ -3017,6 +3017,8 @@ previous bindings for unchanged rows. AppKit borrows a font from the
 displayed frame until it takes another frame or closes the window.
 The shaper and mutable catalogue stay on the worker.
 
+The worker and the window share one immutable font registry. Resolve
+symbolic links at registration so the paths match Core Text’s font URLs.
 For a bundled face, clamp the requested weight to its declared range
 and set the Core Text `wght` axis on a fresh descriptor. The PostScript
 name alone can select the lightest instance. The list font checks read

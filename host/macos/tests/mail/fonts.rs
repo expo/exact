@@ -57,6 +57,7 @@ component App
           text "Weight" font-family="Inter" font-weight=w testId=`weight-${w}`
       row
         h4 "Conversations" testId="headline"
+        h4 "Title" font-family="Inter" font-weight=700 testId="bold"
       row align-items="start"
         text "Title" role="heading" testId="fixed"
         text "Title" role=(active ? "heading" : "none") testId="computed"
@@ -98,11 +99,17 @@ component App
         "target/macos-list-fonts-direct"
     };
     let fixture = include_str!("FontsWindow.swift");
-    let _home = exercise_window(
+    let home = build_window_fixture(
         dir,
         &ws.join(out),
         "ListFonts",
         &format!("private let expectsWorker = {worker}\n{fixture}"),
-        false,
+        WindowMode::Offscreen,
     );
+    if worker {
+        let assets = home.path().join("ListFonts.app/Contents/Resources/assets");
+        fs::rename(assets.join("fonts"), assets.join("faces")).unwrap();
+        std::os::unix::fs::symlink("faces", assets.join("fonts")).unwrap();
+    }
+    run_window(&home, "ListFonts", Some("--exact-background"));
 }
