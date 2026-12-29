@@ -125,14 +125,21 @@ impl super::Manifest {
             || !Self::declared_android_minimum(config).is_ok_and(|sdk| sdk >= 31)
     }
 
-    /// Locate the authored JSON token even if the same text occurs elsewhere in the manifest.
-    pub fn android_minimum_span(bytes: &[u8]) -> Option<contract_syntax::Span> {
+    /// The authored JSON token at `pointer`, also where the same text occurs elsewhere in the
+    /// manifest.
+    pub fn span_of(bytes: &[u8], pointer: &str) -> Option<contract_syntax::Span> {
         use serde_json::value::RawValue;
         let text = std::str::from_utf8(bytes).ok()?;
         let mut value = text;
-        for key in Self::ANDROID_MINIMUM.split('/').skip(1) {
-            let object: BTreeMap<String, &RawValue> = serde_json::from_str(value).ok()?;
-            value = object.get(key)?.get();
+        for key in pointer.split('/').skip(1) {
+            let key = key.replace("~1", "/").replace("~0", "~");
+            value = if value.trim_start().starts_with('[') {
+                let list: Vec<&RawValue> = serde_json::from_str(value).ok()?;
+                list.get(key.parse::<usize>().ok()?)?.get()
+            } else {
+                let object: BTreeMap<String, &RawValue> = serde_json::from_str(value).ok()?;
+                object.get(&key)?.get()
+            };
         }
         let start = value.as_ptr() as usize - text.as_ptr() as usize;
         let prefix = &text[..start];
@@ -141,10 +148,16 @@ impl super::Manifest {
         Some(contract_syntax::Span::at(
             line,
             col,
-            col + value.len() as u32,
+            col + value.lines().next()?.len() as u32,
             0,
         ))
     }
+}
+
+/// Whether XML 1.0 (section 2.2) excludes a character from a property list and from the
+/// resources of an APK.
+fn outside_xml(c: &char) -> bool {
+    matches!(c, '\0'..='\u{8}' | '\u{B}' | '\u{C}' | '\u{E}'..='\u{1F}' | '\u{FFFE}' | '\u{FFFF}')
 }
 
 pub(super) fn check(value: &Value, issues: &mut Issues<'_>) {
@@ -185,11 +198,23 @@ pub(super) fn check(value: &Value, issues: &mut Issues<'_>) {
             "Remove U+FEFF. This byte order mark is invisible, and iOS refuses the signature of an app whose name starts with it.",
         );
     }
+    for at in ["/app/name", "/name", "/short_name"] {
+        let name = value.pointer(at).and_then(Value::as_str);
+        if let Some(c) = name.and_then(|name| name.chars().find(outside_xml)) {
+            issues.add(
+                "manifest-value",
+                at,
+                format!(
+                    "Remove U+{:04X}. The name of an app cannot contain this character.",
+                    u32::from(c)
+                ),
+            );
+        }
+    }
     let domains = "/host/ios/associatedDomains";
     let entries = value.pointer(domains).and_then(Value::as_array);
     for (i, entry) in entries.into_iter().flatten().enumerate() {
-        // XML 1.0 (section 2.2) also excludes the last two characters from a property list.
-        let refused = |c: &char| c.is_control() || matches!(c, '\u{FFFE}' | '\u{FFFF}');
+        let refused = |c: &char| c.is_control() || outside_xml(c);
         let text = entry.as_str().unwrap_or_default();
         if let Some(c) = text.chars().find(refused) {
             issues.add(
