@@ -127,7 +127,7 @@ pub(crate) fn frame(plan: &Plan, code: Code, scope: &Scope) -> Option<u64> {
     enabled(plan).then_some(())?;
     let depth = entry_depth(plan, code)?;
     entries(plan, scope.frame_region(depth)?, true)?;
-    Some(depth + u64::from(scope.shift()))
+    Some(scope.route_depth(depth) as u64)
 }
 
 pub(crate) fn entry_depth(plan: &Plan, code: Code) -> Option<u64> {
@@ -399,31 +399,21 @@ pub(crate) fn capture_nodes(
 }
 
 fn shared_paths(plan: &Plan, (places, shown): (&[Place], usize)) -> bool {
-    let repeated = |id| {
-        plan.region(id).kind == RegionKind::Each
-            && !router_tabs(plan, id)
-            && entry_tabs(plan, id).is_none()
-    };
+    let ordinary = |id| !router_tabs(plan, id) && entry_tabs(plan, id).is_none();
     if places.iter().any(|&(_, arm)| plan.in_keyed_fill(arm)) {
         return true;
     }
     if shown == 1 {
-        let mut regions = places.iter().flat_map(|&(_, arm)| plan.arm_path(arm));
-        return regions.any(|(_, id)| repeated(id));
+        let mut regions = places.iter().flat_map(|&(_, arm)| plan.repeat_regions(arm));
+        return regions.any(ordinary);
     }
     // With several paths, also check repeated siblings under any shared parent.
-    let mut parents = std::collections::HashSet::new();
-    for &(at, _) in places {
-        let path = crate::mode::ancestry(plan, at);
-        for parent in path.map(Some).chain([None]) {
-            if !parents.insert(parent) {
-                break;
-            }
-        }
-    }
+    let path = |&(at, _): &Place| crate::mode::ancestry(plan, at).map(Some).chain([None]);
+    let parents: std::collections::HashSet<_> = places.iter().flat_map(path).collect();
     !parents.is_empty()
         && plan.regions.iter().enumerate().any(|(i, row)| {
-            repeated(RegionsId(i as u32))
+            row.kind == RegionKind::Each
+                && ordinary(RegionsId(i as u32))
                 && parents.contains(&dom_parent(plan, row.parent, row.arm))
         })
 }

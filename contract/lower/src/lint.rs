@@ -756,6 +756,7 @@ fn lint_components(
                         // `delete=` is lowering's, a list row's swipe (`swipe_rows.rs`).
                         for a in attrs.iter().filter(|a| {
                             a.name != "class"
+                                && !(tag == "iframe" && a.name == "fetch")
                                 && a.name != "delete"
                                 && !(tag == "dialog" && a.name == "bind")
                                 && a.name != "slot"

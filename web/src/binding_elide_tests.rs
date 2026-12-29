@@ -190,3 +190,34 @@ fn a_fixed_button_holds_its_literal_caption_in_its_own_entry() {
         }
     }
 }
+
+#[test]
+fn a_choice_of_literals_keeps_only_the_derived_condition() {
+    let compiled = contract::compile(
+        r#"component App:
+  state count = 1
+  state label = "Ready"
+  derive available = count > 0
+  view:
+    column:
+      text (available ? "Open" : "Closed")
+      text (available ? label : "Closed")
+"#,
+    )
+    .unwrap();
+    let plan = Plan::new(&compiled);
+    let mut scope = Scope::default();
+    scope.flat = true;
+    let elides = |scope: &Scope, development| {
+        plan.bindings
+            .iter()
+            .filter(|b| b.kind == exact_plan::BindingKind::Prop)
+            .map(|b| elide_value_binding(&plan, b.expr, scope, development).unwrap())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(elides(&scope, false), [false, false]);
+    plan.facts.derive_cache.set(true);
+    assert_eq!(elides(&Scope::default(), false), [false, false]);
+    assert_eq!(elides(&scope, true), [false, false]);
+    assert_eq!(elides(&scope, false), [true, false]);
+}

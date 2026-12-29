@@ -436,6 +436,25 @@ fn stateful<const DATA: bool, const SELECT: u32, const CARRY: bool>(
             .source(core, value)
             .map_err(|e| format!("{e:?}"))?;
     }
+    if p.router.is_some()
+        && (used.contains_key("prop.navigationPresentation")
+            || !p.route_splits.is_empty()
+                && used.contains_key("prop.navigationSplit")
+                && splits::asks_width(p))
+    {
+        state.split_saved_styles.requests = Some(Box::new(splits::Requests {
+            panes: Some(Default::default()),
+            ..Default::default()
+        }));
+    }
+    #[cfg(exact_visit_visible)]
+    let cover = |state: &mut State| {
+        if let Some((slot, value)) = state.covered(p, visible::At::Launch) {
+            state.graph.slots[slot.0 as usize].value = value;
+        }
+    };
+    #[cfg(exact_visit_visible)]
+    cover(&mut state);
     if DATA {
         data::sources::<SELECT>(&mut state, core, pages, mutations)?;
     }
@@ -631,6 +650,8 @@ fn stateful<const DATA: bool, const SELECT: u32, const CARRY: bool>(
                 .ok_or("missing guard slot")?
                 .value = value;
         }
+        #[cfg(exact_visit_visible)]
+        cover(&mut state);
         // Phase 3: evaluate remaining router-dependent derives and lifted `each` resources.
         for index in deferred_order {
             if DATA && index >= p.derives.len() {
@@ -1024,17 +1045,6 @@ fn stateful<const DATA: bool, const SELECT: u32, const CARRY: bool>(
         if let Some(columns) = links.selected_columns::<SELECT>() {
             (columns.store.lines)(turn, &mut journal);
         }
-        if p.router.is_some()
-            && (used.contains_key("prop.navigationPresentation")
-                || !p.route_splits.is_empty()
-                    && used.contains_key("prop.navigationSplit")
-                    && splits::asks_width(p))
-        {
-            state.split_saved_styles.requests = Some(Box::new(splits::Requests {
-                panes: Some(Default::default()),
-                ..Default::default()
-            }));
-        }
         #[cfg(exact_confirm_leave)]
         if p.router.is_some() && used.contains_key("prop.confirmLeave") {
             let requests = state
@@ -1135,6 +1145,8 @@ fn stateful<const DATA: bool, const SELECT: u32, const CARRY: bool>(
             .settle_intents(intents)
             .map_err(|e| format!("{e:?}"))?;
     }
+    #[cfg(exact_visit_visible)]
+    session.cover_visits();
     Ok(session)
 }
 

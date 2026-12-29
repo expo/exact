@@ -21,6 +21,7 @@ use crate::{
     plan::Plan,
     projection::styles::{css_name, disposition, Disposition, Printer},
     resource::quote,
+    routes::InstanceSlots,
     visit_writes::finite_writes,
 };
 use exact_core_engine::style_snapshot::SsrOccurrence;
@@ -132,6 +133,12 @@ fn svg_tint_style(
     })
 }
 
+/// Whether the page keeps the reached slot `index` with its visit, and not with its instance.
+fn kept_apart(plan: &Plan, index: usize) -> Result<bool, String> {
+    let slots = InstanceSlots::select(plan, plan.facts.development, true)?;
+    Ok(slots.kept_depth(index).is_some())
+}
+
 /// Each render of an instance registers its def's timers with the page clock
 /// (`component_def_timers`, `clock-instances.js`): the clock reads each gate, key and
 /// delay before the turn commits and arms the instance's row as it arms the root's.
@@ -149,6 +156,10 @@ fn def_timers(
         .local_slots(plan.component_def(def).arm)
         .first()
         .ok_or("a def's timers need its local state")?;
+    // The clock looks for an instance's row in its frame, and kept state is outside of it.
+    if kept_apart(plan, owner)? {
+        return Err("a component on a page cannot run its own task in a browser".into());
+    }
     let mut out = String::new();
     let mut places = String::new();
     for index in row.timers.start..row.timers.start + row.timers.len {
@@ -402,19 +413,18 @@ pub(crate) fn emit_use_call(
             .view_functions
             .declare_named(&factory, &params, &body);
     }
+    let id = use_id.0;
     let key_expr = if !scope.qualified_keys {
-        format!("k+':u{}'", use_id.0)
+        format!("k+':u{id}'")
     } else if !census.development
         && plan.router.is_none()
         && plan.caller_arm(u).is_none()
         && plan.keyed_fills().is_empty()
     {
-        format!(r#"'[["u",{}]]'"#, use_id.0)
+        format!(r#"'[["u",{id}]]'"#)
     } else {
-        format!(
-            "JSON.stringify([...JSON.parse(k||'[]'),['u',{}]])",
-            use_id.0
-        )
+        // Qualified keys are JSON arrays. Only the first step omits the comma.
+        format!(r#"(k?.length>2?k.slice(0,-1)+',':'[')+'["u",{id}]]'"#)
     };
     let mut call_args = vec![key_expr];
     if has_props {

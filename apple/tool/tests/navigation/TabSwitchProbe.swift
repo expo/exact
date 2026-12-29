@@ -1,7 +1,7 @@
 import ObjectiveC
 import UIKit
 
-// Request only the accessory trait for Play and capture the session report.
+// Capture the tab presentation on iPad and the accessory trait for Play on iPhone.
 struct ExactContentOwnerId {
   var node: UInt32 = 21
   var generation: UInt32 = 1
@@ -34,11 +34,11 @@ extension SessionView {
   }
 }
 
-func exact_session_next_view_geometry(
+@MainActor func exact_session_next_view_geometry(
   _: SessionView, _ cursor: inout Int, _: inout ExactContentOwnerId
 ) -> UInt16 {
   defer { cursor += 1 }
-  return cursor == 0 ? 512 : 0
+  return cursor == 0 ? (UIDevice.current.userInterfaceIdiom == .pad ? 1024 : 512) : 0
 }
 
 @MainActor func exact_session_update_view_geometry(
@@ -131,9 +131,73 @@ private final class PlayButton: UIButton {
 @main
 @MainActor
 struct TabSwitchMain {
+  @available(iOS 18, *)
+  static func checkSidebars() {
+    func make() -> (UIWindow, UITabBarController, SessionView) {
+      let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 1100, height: 820))
+      let tabs = UITabBarController()
+      tabs.mode = .tabSidebar
+      let page = UIViewController()
+      let root = UITab(title: "Library", image: nil, identifier: "library") { _ in page }
+      let group = UITabGroup(
+        title: "Decks", image: nil, identifier: "decks", children: [],
+        viewControllerProvider: { _ in UIViewController() })
+      group.sidebarAppearance = .rootSection
+      group.preferredPlacement = .sidebarOnly
+      tabs.tabs = [root, group]
+      window.rootViewController = tabs
+      window.isHidden = false
+      window.layoutIfNeeded()
+      let host = SessionView(frame: window.bounds)
+      host.snapshot = Snapshot()
+      host.views[21] = page.view
+      return (window, tabs, host)
+    }
+    let (first, a, host) = make()
+    let (second, b, other) = make()
+    UIView.setAnimationsEnabled(false)
+    a.sidebar.isHidden = false
+    b.sidebar.isHidden = true
+    first.layoutIfNeeded()
+    second.layoutIfNeeded()
+    precondition(first.bounds == second.bounds)
+    precondition(host.samplePlacement() == 0xd0, "missing sidebar groups")
+    precondition(other.samplePlacement() == 0x10, "hidden sidebar still shows groups")
+
+    // Hiding the bar leaves an open sidebar in the content layout.
+    a.setTabBarHidden(true, animated: false)
+    first.layoutIfNeeded()
+    precondition(a.isTabBarHidden && !a.sidebar.isHidden)
+    precondition(host.samplePlacement() == 0xd0, "hiding the bar lost the visible sidebar")
+    a.setTabBarHidden(false, animated: false)
+    first.layoutIfNeeded()
+    let requests = host.viewportRequests
+    a.sidebar.isHidden = true
+    first.layoutIfNeeded()
+    precondition(host.viewportRequests > requests)
+    precondition(host.samplePlacement() == 0x10)
+
+    a.sidebar.isHidden = false
+    first.layoutIfNeeded()
+    precondition(host.samplePlacement() == 0xd0)
+    first.frame.size.width = 390
+    first.layoutIfNeeded()
+    precondition(a.traitCollection.horizontalSizeClass == .compact && a.sidebar.isHidden)
+    precondition(a.tabBar.window === first && !a.tabBar.isHidden)
+    precondition(host.samplePlacement() == 0x20, "compact bar should be at the bottom")
+    first.rootViewController = nil
+    precondition(host.samplePlacement() == 0)
+    precondition(other.samplePlacement() == 0x10)
+  }
+
   static func main() {
     guard #available(iOS 18.0, *) else {
       print("TAB_SWITCH_SKIPPED: UITab needs iOS 18")
+      exit(0)
+    }
+    if UIDevice.current.userInterfaceIdiom == .pad {
+      checkSidebars()
+      print("SIDEBARS_PASSED")
       exit(0)
     }
     UITabBarController.record()

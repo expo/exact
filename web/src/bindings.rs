@@ -449,8 +449,45 @@ pub(crate) fn value(
     value: String,
     census: &mut crate::census::Census,
 ) -> Result<String, String> {
+    let value = prepare_value(plan, code, scope, id, value, census)?;
+    Ok(value.emit(plan, scope, census))
+}
+
+pub(crate) struct ValueBinding {
+    js: String,
+    cache: Option<(BindingsId, Vec<String>)>,
+}
+
+impl ValueBinding {
+    fn plain(js: String) -> Self {
+        Self { js, cache: None }
+    }
+
+    fn emit(self, plan: &Plan, scope: &Scope, census: &mut crate::census::Census) -> String {
+        let Some((id, inputs)) = self.cache else {
+            return self.js;
+        };
+        keep(
+            plan,
+            scope,
+            &format!("\"binding:{}\"", runtime_id(plan, id)),
+            inputs,
+            &self.js,
+            census,
+        )
+    }
+}
+
+fn prepare_value(
+    plan: &Plan,
+    code: Code,
+    scope: &Scope,
+    id: BindingsId,
+    value: String,
+    census: &mut crate::census::Census,
+) -> Result<ValueBinding, String> {
     if scope.direct_rows || !is_dynamic(plan, code) || scope.component_def.is_some() {
-        return Ok(value);
+        return Ok(ValueBinding::plain(value));
     }
     let value = if census.development {
         format!("($work.bindings++,{value})")
@@ -458,20 +495,16 @@ pub(crate) fn value(
         value
     };
     if !plan.facts.binding_graph.get() {
-        return Ok(value);
+        return Ok(ValueBinding::plain(value));
     }
     if crate::binding_elide::elide_value_binding(plan, code, scope, census.development)? {
-        return Ok(value);
+        return Ok(ValueBinding::plain(value));
     }
     let inputs = crate::derive::inputs(plan, code, scope)?;
-    Ok(keep(
-        plan,
-        scope,
-        &format!("\"binding:{}\"", runtime_id(plan, id)),
-        inputs,
-        &value,
-        census,
-    ))
+    Ok(ValueBinding {
+        js: value,
+        cache: Some((id, inputs)),
+    })
 }
 
 pub(crate) fn inputs(plan: &Plan, codes: Vec<Code>, scope: &Scope) -> Result<Vec<String>, String> {

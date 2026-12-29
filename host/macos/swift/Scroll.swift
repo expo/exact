@@ -151,6 +151,9 @@ extension NSClipView {
 
 /// Clamp only subpixel drift at either native limit, preserving elastic overscroll.
 final class RangeClipView: MacGeometryClip {
+  /// Whether it is moving what it holds.
+  fileprivate(set) var moving = false
+
   override func scroll(to newOrigin: NSPoint) {
     guard documentView != nil else { return super.scroll(to: newOrigin) }
     let eps = scrollPixel
@@ -164,6 +167,8 @@ final class RangeClipView: MacGeometryClip {
       p.y = closing ? (range.minY / eps).rounded(.up) * eps : range.minY
     }
     if p.y > range.maxY && p.y < range.maxY + eps { p.y = range.maxY }
+    moving = true
+    defer { moving = false }
     super.scroll(to: p)
   }
 }
@@ -703,9 +708,33 @@ final class SceneScrollView: NSScrollView, MacAccessibilityLeaf {
     fitRoundedClip()
   }
 
+  /// AppKit asks a scroll view for layout whenever one around it moves it, and then walks every view
+  /// between them. Only what `laidOut` has changes the layout of one that reads no inset.
+  override var needsLayout: Bool {
+    get { super.needsLayout }
+    set {
+      if newValue, !primary, laidOut == layoutInput, isMoving { return }
+      super.needsLayout = newValue
+    }
+  }
+  /// Whether its own content or something around it is being scrolled.
+  private var isMoving: Bool {
+    let around = sequence(first: contentView as NSView, next: \.superview)
+    return around.contains { ($0 as? RangeClipView)?.moving == true }
+  }
+  private struct LayoutInput: Equatable {
+    let size: CGSize
+    let document: CGRect
+  }
+  private var layoutInput: LayoutInput { LayoutInput(size: frame.size, document: flippedDoc.frame) }
+  private var laidOut: LayoutInput?
+
   override func layout() {
     geometryDepth += 1
-    defer { geometryDepth -= 1 }
+    defer {
+      geometryDepth -= 1
+      laidOut = layoutInput
+    }
     let automatic = primary && automaticallyAdjustsContentInsets
     let fixed = automatic && pendingPolicy == .none && scrollPolicy?.automaticIndicators == false
     let safe = fixed ? scrollClearance : nil
