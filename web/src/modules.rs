@@ -1227,7 +1227,7 @@ pub(crate) fn native_view_tag<'a>(plan: &'a exact_plan::Plan, node: &NodesRow) -
         .find_map(|b| crate::plan::literal_string(plan, b.expr))
 }
 
-fn app_web_entry(app: &Path) -> Option<&'static str> {
+pub(crate) fn app_web_entry(app: &Path) -> Option<&'static str> {
     let dir = app.join("modules/web");
     ["index.mjs", "index.js"]
         .into_iter()

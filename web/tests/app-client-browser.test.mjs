@@ -18,8 +18,9 @@ const CONTRACT = `routes nav:
 
 component App:
   state ratio = 0
+  state asked = 0
   resource items = list() as shape string else empty()
-  resource other = plain() as shape string else empty()
+  resource other = plain(asked) as shape string else empty()
   mutation saved as shape string refreshes items
   mutation held as shape string
   action follow(url: string):
@@ -31,6 +32,8 @@ component App:
   action leave:
     nav = reset(nav, path("home"))
     send saved = add("after")
+  action ask:
+    asked = asked + 1
   action refuse:
     nav = reset(nav, path("home"))
     send saved = add("refused")
@@ -53,6 +56,7 @@ component App:
       button "Elsewhere" press=save("elsewhere")
       button "Leave" press=leave
       button "Refuse" press=refuse
+      button "Ask" press=ask
       outlet
 
 component Home:
@@ -96,9 +100,9 @@ export function list(): string { return store.map((row) => row.text).join(",") }
 export function hold(): Promise<string> { return new Promise(() => {}) }
 
 let calls = 0
-export function plain(): string {
+export function plain(asked: number): string {
   calls++
-  try { setTimeout(() => {}, 0); return "a timer" } catch (error) { return calls + " " + (error as Error).name }
+  try { setTimeout(() => {}, 0); return "a timer" } catch (error) { return asked + " " + calls + " " + (error as Error).name }
 }
 `;
 
@@ -192,7 +196,10 @@ for (const trusted of [false, true]) for (const development of [false, true]) {
       await press('Save');
       await until('both rows', async () => await items() === 'milk,milk');
       // A source that `dataActor` does not name has neither this state nor the timers.
-      expect(await page.getByTestId('other').textContent()).toBe('1 ReferenceError');
+      expect(await page.getByTestId('other').textContent()).toBe('0 1 ReferenceError');
+      // With app-sources those share one instance. Without it each call has its own.
+      await press('Ask');
+      await page.getByTestId('other').getByText(`1 ${trusted ? 2 : 1} ReferenceError`).waitFor();
 
       await page.getByRole('link', { name: 'Open' }).click();
       await page.getByTestId('detail').waitFor();
@@ -335,10 +342,12 @@ test('a client stays within the limits of timers, sockets and messages', async (
     column:
       text (match got { case some(s) => s, case none => "" }) testId="got"
       button "Timers" press=ask("timers")
+      button "Refused" press=ask("refused")
       button "Sockets" press=ask("sockets")
       button "Sends" press=ask("sends")
       button "Wide" press=ask("wide")
       button "Buffer" press=ask("buffer")
+      button "Full" press=ask("full")
       button "Receives" press=ask("receives")
 `,
     'app.ts': `export const grants = "net.websocket ws://127.0.0.1:${server.port}"
@@ -351,9 +360,11 @@ function count(call: () => void): string {
 }
 export async function tried(what: string): Promise<string> { return what + ": " + await attempt(what) }
 function attempt(what: string): Promise<string> {
-  if (what === "timers") {
-    const ids: ReturnType<typeof setTimeout>[] = []
-    const answer = count(() => { ids.push(setTimeout(() => {}, 60000)) })
+  if (what === "timers" || what === "refused") {
+    const ids: ReturnType<typeof setTimeout>[] = [], set = () => { ids.push(setTimeout(() => {}, 60000)) }
+    let answer = count(set)
+    // Its failure takes a turn when no timer is left.
+    if (what === "refused") { new WebSocket("ws://localhost:1/"); answer = count(set) }
     ids.forEach((id) => clearTimeout(id))
     return Promise.resolve(answer)
   }
@@ -372,6 +383,10 @@ function attempt(what: string): Promise<string> {
     socket.onopen = () => {
       if (what === "sends") done(count(() => { socket.send("a".repeat(MIB)); socket.send("a".repeat(MIB + 1)) }))
       else if (what === "wide") done(count(() => { socket.send("\u20ac".repeat(MIB / 2)) }))
+      else if (what === "full") {
+        for (let i = 0; i < 31; i++) socket.send(new Uint8Array(MIB / 2))
+        done(count(() => { socket.send("\u20ac".repeat(MIB / 3)) }))
+      }
       else if (what === "buffer") done(count(() => { socket.send(new Uint8Array(MIB)) }))
       else socket.send("exact")
     }
@@ -382,10 +397,12 @@ function attempt(what: string): Promise<string> {
   await open(async ({ page, press }) => {
     for (const [name, answer] of [
       ['Timers', '256 dataActor has 256 timers waiting'],
+      ['Refused', '0 dataActor has 256 timers waiting'],
       ['Sockets', '8 dataActor has 8 sockets open'],
       ['Sends', '0 A WebSocket message takes at most 1 MiB'],
       ['Wide', '0 A WebSocket message takes at most 1 MiB'],
       ['Buffer', '16 16 MiB wait to leave this WebSocket'],
+      ['Full', '0 16 MiB wait to leave this WebSocket'],
       ['Receives', '1048576,A WebSocket message exceeds 1 MiB 1006'],
     ]) {
       await press(name);
@@ -405,6 +422,9 @@ test('a grant for subdomains or for a scheme admits those addresses alone', asyn
       button "Below" press=ask("ws://a.b.localhost:${port}/feed")
       button "Itself" press=ask("ws://b.localhost:${port}/feed")
       button "Suffix" press=ask("ws://ab.localhost:${port}/feed")
+      button "Unnamed" press=ask("ws://.b.localhost:${port}/feed")
+      button "Unnamed twice" press=ask("ws://..b.localhost:${port}/feed")
+      button "Gap" press=ask("ws://a..b.localhost:${port}/feed")
       button "Port" press=ask("ws://a.b.localhost:1/feed")
       button "Scheme" press=ask("wss://a.b.localhost:${port}/feed")
 `;
@@ -422,8 +442,8 @@ export function dial(url: string): Promise<string> {
   });
   const actor = { dataActor: { scope: 'session-reset', sources: ['dial'] } };
   for (const [name, grant, admitted, refused] of [
-    ['below', `ws://*.b.localhost:${port}`, ['Below'], ['Itself', 'Suffix', 'Port', 'Scheme']],
-    ['scheme', 'ws:', ['Below', 'Itself', 'Suffix'], ['Scheme']],
+    ['below', `ws://*.b.localhost:${port}`, ['Below'], ['Itself', 'Suffix', 'Unnamed', 'Unnamed twice', 'Gap', 'Port', 'Scheme']],
+    ['scheme', 'ws:', ['Below', 'Itself', 'Suffix'], ['Unnamed', 'Unnamed twice', 'Gap', 'Scheme']],
   ]) {
     site = published(app('grant-' + name, actor, answers(grant)));
     await open(async ({ page, press }) => {
@@ -444,17 +464,28 @@ const LEAVING = `routes nav:
   home "/" Home
 
 component App:
+  state report = ""
   mutation got as shape string
   action start:
     send got = dial()
+  action receive(files: Picked[]):
+    match first(files)
+      case some(file)
+        report = file.path
+      case none
+  action send:
+    share(title="Report", files=[report])
   action leave:
     nav = reset(nav, path("home"))
   action save:
-    saveFile("report", "app:/data/7", "Tea.pdf")
+    saveFile("report", report, "Tea.pdf")
   view:
     main:
       button "Start" press=start
       button "Leave" press=leave
+      input aria-label="Files" type="file" change=receive
+      text report testId="report"
+      button "Share" press=send
       button "Download" press=save
       outlet
 
@@ -463,33 +494,66 @@ component Home:
     text "Home"
 `;
 
-test('app-sources saves a file beside a client, and an error that ends the client is its last event', async () => {
+test('app-sources keeps files beside a client, and an error that ends the client is its last event', async () => {
   const text = `// ${'A longer app.ts than a page without app-sources takes. '.repeat(6000)}
 export const grants = "net.websocket ws://127.0.0.1:${server.port}"
+const held = new Map<string, File>()
 export function dial(): string {
-  const socket = new WebSocket("ws://127.0.0.1:${server.port}/feed", "v1"), heard: string[] = []
+  const heard: string[] = []
   Object.assign(window, { heard })
-  socket.onopen = () => { heard.push("open") }
-  socket.onerror = () => {
-    heard.push("error")
-    Array.from(document.querySelectorAll("button")).find((button) => button.textContent === "Leave")?.click()
+  for (let i = 0; i < 2; i++) {
+    const socket = new WebSocket("ws://127.0.0.1:${server.port}/feed", "v1")
+    socket.onopen = () => { heard.push("open") }
+    socket.onerror = () => {
+      heard.push("error")
+      Array.from(document.querySelectorAll("button")).find((button) => button.textContent === "Leave")?.click()
+    }
+    socket.onclose = () => { heard.push("close") }
   }
-  socket.onclose = () => { heard.push("close") }
   return "dialled"
 }
-export function saveFile(path: string, name: string) { Object.assign(window, { saved: [path, name] }) }
+export function pickFiles(files: File[]) {
+  return files.map((file) => {
+    const path = "app:/data/" + (held.size + 1)
+    held.set(path, file)
+    return { path, name: file.name, type: file.type, size: file.size }
+  })
+}
+export function shareFiles(paths: string[]) { return paths.map((path) => held.get(path)) }
+export function saveFile(path: string, name: string) { Object.assign(window, { saved: [held.get(path)?.size, name] }) }
 `;
   site = published(app('saves', { modules: ['app-sources'], dataActor: { scope: 'session-reset', sources: ['dial'] } }, { 'app.contract': LEAVING, 'app.ts': text }));
   await open(async ({ page, press }) => {
+    // No headless browser has a share sheet.
+    await page.evaluate(() => {
+      navigator.canShare = () => true;
+      navigator.share = async ({ files }) => { window.shared = files.map(file => file.name); };
+    });
+    await page.getByLabel('Files').setInputFiles({ name: 'Report.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-') });
+    await page.getByTestId('report').getByText('app:/data/1').waitFor();
+    await press('Share');
+    await page.waitForFunction(() => window.shared);
+    expect(await page.evaluate(() => window.shared)).toEqual(['Report.pdf']);
     await press('Download');
     await page.waitForFunction(() => window.saved);
-    expect(await page.evaluate(() => window.saved)).toEqual(['app:/data/7', 'Tea.pdf']);
+    expect(await page.evaluate(() => window.saved)).toEqual([5, 'Tea.pdf']);
+
+    const opened = () => page.waitForFunction(() => window.heard?.length === 2);
     await press('Start');
-    await page.waitForFunction(() => window.heard?.includes('open'));
+    await opened();
     sockets[0].terminate();
     await page.waitForFunction(() => window.heard.includes('error'));
     // The close event follows the error in the same task.
-    expect(await page.evaluate(() => window.heard)).toEqual(['open', 'error']);
+    expect(await page.evaluate(() => window.heard)).toEqual(['open', 'open', 'error']);
+
+    await page.evaluate(() => { window.heard = null; });
+    await press('Start');
+    await opened();
+    await page.evaluate(() => {
+      for (const type of ['pagehide', 'pageshow']) dispatchEvent(new PageTransitionEvent(type, { persisted: true }));
+    });
+    // The first loss ends the client, so the other socket reports nothing.
+    expect(await page.evaluate(() => window.heard)).toEqual(['open', 'open', 'error']);
   });
 }, 15000);
 
@@ -506,7 +570,10 @@ test('the build refuses what a client on the web cannot do', () => {
   refused('crate-in-page', 'or remove rust', { ...crate, ...trusted });
   mkdirSync(join(root, 'module/modules/web'), { recursive: true });
   refused('module', 'modules/web/index.mjs takes precedence', trusted, { 'modules/web/index.mjs': 'export const implementation = () => ({})' });
+  mkdirSync(join(root, 'module-js/modules/web'), { recursive: true });
+  refused('module-js', 'modules/web/index.js takes precedence', trusted, { 'modules/web/index.js': 'export const implementation = () => ({})' });
   refused('baked', 'A session actor cannot run during render=build', {}, { 'app.contract': CONTRACT.replace('"/detail/:id" Detail', '"/detail/:id" Detail\n  notfound render=build') });
   refused('network', 'local network', {}, { 'app.ts': words });
+  refused('empty-label', 'empty DNS label', {}, { 'app.ts': words.replace('local-network', 'wss://*..a.example') });
   refused('undeclared', 'WebSocket', { dataActor: undefined }, { 'app.ts': words.replace('net.websocket local-network', 'clock').replace("return ''", "return new WebSocket('wss://a.example').url") });
 }, 15000);

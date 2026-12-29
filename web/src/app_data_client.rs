@@ -41,10 +41,11 @@ impl Client {
                 )));
             }
         }
-        if crate::modules::app_sources(manifest) && app.join("modules/web/index.mjs").is_file() {
-            return Err(refused(
-                "app.ts holds its sources, but modules/web/index.mjs takes precedence. Move the exports of modules/web to app.ts".into(),
-            ));
+        let entry = crate::modules::app_web_entry(app);
+        if let Some(entry) = entry.filter(|_| crate::modules::app_sources(manifest)) {
+            return Err(refused(format!(
+                "app.ts holds its sources, but modules/web/{entry} takes precedence. Move the exports of modules/web to app.ts"
+            )));
         }
         let source = std::fs::read_to_string(app.join(super::MODULE))
             .map_err(|e| refused(format!("cannot read app.ts: {e}")))?;

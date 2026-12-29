@@ -7,7 +7,8 @@ function $clientOpen(){
   const end=new AbortController(),{signal}=end,calls=new Set(),timers=new Map(),sockets=new Map(),limit=1<<20;
   let last=0,run;
   const still=()=>{if(signal.aborted)throw Error('[js:retired]');};
-  const bytes=data=>data.byteLength??(data.length*3>limit?new Blob([data]).size:data.length);
+  // The length in UTF-8, or at least the number of characters when the data fits into `room` anyway.
+  const bytes=(data,room)=>data.byteLength??(data.length*3>room?new Blob([data]).size:data.length);
   const timer=(delay,repeats)=>{
     const id=++last,due=()=>{if(!repeats)timers.delete(id);run(id);};
     timers.set(id,(repeats?setInterval:setTimeout)(due,delay));
@@ -19,7 +20,7 @@ function $clientOpen(){
     switch(name){
       case '@actor.set':
         run=args[2];
-        if(timers.size===256)throw RangeError('dataActor has 256 timers waiting. Clear one before setting another');
+        if(timers.size>=256)throw RangeError('dataActor has 256 timers waiting. Clear one before setting another');
         return timer(id,args[1]);
       // The turn of a socket without a grant, which fails also when no timer is left.
       case '@actor.fail':return timer(0);
@@ -28,9 +29,9 @@ function $clientOpen(){
       case '@actor.buffered':return row?.socket.bufferedAmount??0;
       case '@actor.close':row?.socket.close(args[1],args[2]);return 0;
       case '@actor.send':{
-        const size=bytes(args[1]);
+        const room=16*limit-(row?.socket.bufferedAmount??0),size=bytes(args[1],Math.min(limit,room));
         if(size>limit)throw RangeError('A WebSocket message takes at most 1 MiB');
-        if(row?.socket.bufferedAmount+size>16*limit)throw RangeError('16 MiB wait to leave this WebSocket. Read bufferedAmount before you send');
+        if(size>room)throw RangeError('16 MiB wait to leave this WebSocket. Read bufferedAmount before you send');
         row?.socket.send(args[1]);
         return 0;
       }
@@ -38,7 +39,8 @@ function $clientOpen(){
   };
   function open(url,protocols){
     const {protocol,host}=new URL(url),at=protocol+'//';
-    if(!$clientSockets.some(g=>g===protocol||g===at+host||g.startsWith(at+'*.')&&host.endsWith(g.slice(at.length+1))))return false;
+    // As host_strictly_under in grants/src/subsumes.rs: no label of the name is empty.
+    if(/^\.|\.\./.test(host)||!$clientSockets.some(g=>g===protocol||g===at+host||g.startsWith(at+'*.')&&host.endsWith(g.slice(at.length+1))))return false;
     if(sockets.size===8)throw RangeError('dataActor has 8 sockets open. Close one before opening another');
     const id=++last,socket=new WebSocket(url,protocols?protocols.split(','):[]);
     // A connection that ended without a closing handshake has the code 1006 (RFC 6455, 7.1.5).
@@ -46,7 +48,7 @@ function $clientOpen(){
     sockets.set(id,{socket,lose});
     socket.binaryType='arraybuffer';
     socket.onopen=()=>run(id,socket.protocol,'open');
-    socket.onmessage=({data})=>bytes(data)>limit?lose('A WebSocket message exceeds 1 MiB'):run(id,data,'message');
+    socket.onmessage=({data})=>bytes(data,limit)>limit?lose('A WebSocket message exceeds 1 MiB'):run(id,data,'message');
     socket.onclose=({code,reason})=>{
       if(code===1006)return lose('The WebSocket connection failed');
       sockets.delete(id);
@@ -60,7 +62,8 @@ function $clientOpen(){
   }
   // The browser keeps no page with an open socket for a return, or closes the socket itself.
   const hide=()=>{for(const {socket} of sockets.values())drop(socket);};
-  const show=()=>{for(const {socket,lose} of [...sockets.values()])if(!socket.onclose)lose('The page was suspended');};
+  // Each loss is a turn of its own, because the first one can end the client.
+  const show=()=>{for(const {socket,lose} of sockets.values())if(!socket.onclose)queueMicrotask(()=>signal.aborted||lose('The page was suspended'));};
   addEventListener('pagehide',hide,{signal});
   addEventListener('pageshow',show,{signal});
   const ready=$clientCode().then(app=>{still();return app.create({signal,host});});
