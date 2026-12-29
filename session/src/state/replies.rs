@@ -432,6 +432,20 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
             })
     }
 
+    /// Whether the session still waits for a call. The carrier does not finish one that it no
+    /// longer waits for, so a reopen of a checkpoint that waits for it asks it again.
+    pub fn awaits(&mut self, epoch: u64, ticket: Ticket) -> bool {
+        let held = self.books.held.get(&ticket);
+        if held.is_none_or(|(_, seen)| seen.capability.generation != epoch) {
+            return false;
+        }
+        let live = self.books.outstanding.contains(&ticket);
+        if !live {
+            self.dispatched_calls.remove(&ticket);
+        }
+        live
+    }
+
     /// Deliver only to the verified release the carrier was asked for.
     pub fn called(&mut self, epoch: u64, ticket: Ticket, reply: Reply) -> bool {
         let Some((capability, seen)) = self.books.held.get(&ticket) else {

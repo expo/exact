@@ -255,20 +255,24 @@ impl<C> Carried<C> {
         }
     }
 
-    fn heard(&mut self, heard: Heard) -> Vec<Delivery<C>> {
-        let Some(running) = self.running.as_mut() else {
+    /// `awaits` says whether the session still waits for the call that asks its host for something.
+    fn heard(&mut self, heard: Heard, awaits: impl FnOnce(&C) -> bool) -> Vec<Delivery<C>> {
+        if self.running.is_none() {
             return vec![];
-        };
+        }
         match heard {
             Heard::Answered(a) => self
                 .remove(a.key)
                 .map_or_else(Vec::new, |(capability, _)| vec![(capability, a.reply)]),
             Heard::Needs(key, need) => {
-                let given = match self.sent.contains_key(&key) {
+                let given = match self.sent.get(&key).is_some_and(|(call, _)| awaits(call)) {
                     true => self.host.give(need),
-                    false => Given::Dropped,
+                    false => {
+                        self.cancel(key);
+                        Given::Dropped
+                    }
                 };
-                if let Running::Process(process) = running {
+                if let Some(Running::Process(process)) = &mut self.running {
                     drop(process.give(given));
                 }
                 vec![]
@@ -276,7 +280,7 @@ impl<C> Carried<C> {
             Heard::Woke => vec![],
             Heard::WriteFailed(why) => {
                 self.write_failure = Some(why);
-                if let Running::Process(process) = running {
+                if let Some(Running::Process(process)) = &mut self.running {
                     process.interrupt();
                 }
                 vec![]
@@ -377,13 +381,17 @@ impl<C> Carried<C> {
         wake.slots.is_empty() && std::mem::take(&mut wake.woken)
     }
 
-    pub fn receive(&mut self, within: Duration) -> Vec<Delivery<C>> {
+    pub fn receive(
+        &mut self,
+        within: Duration,
+        mut awaits: impl FnMut(&C) -> bool,
+    ) -> Vec<Delivery<C>> {
         let started = (!within.is_zero()).then(Instant::now);
         while let Some(notice) = self
             .inbox
             .next(started.map_or(Duration::ZERO, |t| within.saturating_sub(t.elapsed())))
         {
-            let replies = self.heard(notice);
+            let replies = self.heard(notice, &mut awaits);
             if !replies.is_empty() || started.is_none_or(|t| t.elapsed() >= within) {
                 return replies;
             }
@@ -614,7 +622,8 @@ impl CarrierChannel {
     /// Wait up to `within` for typed replies or the process's failures. Each notice
     /// examines only its own ticket, except process loss, which fails each pending ticket once.
     pub fn receive(&mut self, within: Duration) -> Vec<(CapabilityInfo, Reply)> {
-        self.carried.receive(within)
+        // The owner cancels each ticket that it stops waiting for.
+        self.carried.receive(within, |_| true)
     }
 
     /// Retire the carrier and discard pending work. The next start advances the generation.

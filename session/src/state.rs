@@ -166,7 +166,9 @@ pub(super) struct MountKey {
 }
 
 fn step_between(count: &mut u64, digest: &mut u64, (at_turn, record): &(usize, Between)) {
-    if let Some(op) = record.call() {
+    if matches!(record, Between::Reread) {
+        *digest = crate::digest_fmt(*digest, format_args!("{at_turn} reread"));
+    } else if let Some(op) = record.call() {
         *count += u64::from(matches!(op, Op::Studio { .. }));
         *digest = crate::digest_fmt(*digest, format_args!("{:?}", (at_turn, op)));
     }

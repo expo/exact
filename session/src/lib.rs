@@ -653,7 +653,8 @@ impl<E: Carries + Resolved + Provenance> SessionEngine for Local<E> {
             self.state.collected();
         } else if let Some(carried) = self.carried.as_mut() {
             carried.begin_pump(true);
-            for ((epoch, ticket), reply) in carried.receive(Duration::ZERO) {
+            let awaits = |&(epoch, ticket): &_| self.state.awaits(epoch, ticket);
+            for ((epoch, ticket), reply) in carried.receive(Duration::ZERO, awaits) {
                 self.state.called(epoch, ticket, reply);
             }
             if carried.take_woken() {
