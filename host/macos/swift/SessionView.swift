@@ -740,9 +740,15 @@ final class SessionView: SessionViewBase {
       fieldFocus?.ending = true
       flushPendingFocusOut()
     }
-    guard let next, let node = snapshot?.node(next), node.kind != SceneKind.field.rawValue,
-      node.flags & (SceneFlag.fieldFocus | SceneFlag.fieldBlur) != 0, ownsMacFocus(next)
-    else { return }
+    guard let next, let node = snapshot?.node(next), node.kind != SceneKind.field.rawValue else {
+      return
+    }
+    // A button without a listener still ends the move, even if another field takes focus now.
+    if node.flags & (SceneFlag.fieldFocus | SceneFlag.fieldBlur) == 0 {
+      if macFocusPairs { flushPendingFocusOut(to: next) }
+      return
+    }
+    guard ownsMacFocus(next) else { return }
     // A covered route keeps its logical visit. Resume tracking its eventual exit.
     if routeRoots.restores(node) {
       fieldFocus = (next, node.generation, false)

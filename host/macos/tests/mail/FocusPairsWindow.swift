@@ -40,9 +40,8 @@ extension ExactMacAppDelegate {
     move("first")
     hear(" +first<outside", "a move in")
     move("end")
-    hear(" -first>end", "a move to a button")
     move("second")
-    hear(" +second<end", "a move from a button")
+    hear(" -first>end +second<end", "two moves through a button in one turn")
     move("pad")
     hear(" -second>pad", "a move to a box")
     move("first")
@@ -72,7 +71,7 @@ extension ExactMacAppDelegate {
     let button = host.views[find("from")!]!
     let sheet = button.window!
     precondition((sheet is NSPanel) == expectsWorker)
-    precondition(sheet.makeFirstResponder(button))
+    precondition(sheet.makeFirstResponder(button) && sheet.firstResponder === button)
     precondition(sheet.makeFirstResponder(host.views[find("to")!]))
     until("a move from a button in a sheet") { text("log").hasSuffix(" +to<from") }
   }
