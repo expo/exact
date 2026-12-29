@@ -1326,6 +1326,11 @@ fn build_at(
                 || own.config.sounds
                 || !hooks.app_fonts.is_empty()
                 || images::declared(&manifest)
+                || plan.modules.iter().any(|m| {
+                    use exact_module_schema::local::{clipboard, provider_interface};
+                    provider_interface(plan.str(m.package)) == clipboard::PACKAGE_ID
+                        && plan.str(m.declared) == clipboard::WRITE_IMAGE
+                })
                 || selection::drag_assets(&plan)
                 || exact_module_schema::local::maps::has_layers(&plan),
         )?;

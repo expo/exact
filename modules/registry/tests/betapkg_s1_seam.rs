@@ -719,3 +719,24 @@ fn ordered_clipboard_items() {
         ],
     );
 }
+
+#[test]
+#[ignore = "needs Xcode and a named macOS pasteboard"]
+fn clipboard_picture_by_address() {
+    let package = modules_root().join("packages/clipboard");
+    mac_probe(
+        "clipboard-picture",
+        &exact_pkg_clipboard::schema(),
+        &[
+            "-I".into(),
+            package.join("swift/include"),
+            rust_static_library(),
+            modules_root().join("../apple/image-pipeline/ExactAppFiles.swift"),
+            package.join("swift/Module.swift"),
+            package.join("swift/Write.swift"),
+            package.join("swift/Sanitizer.swift"),
+            package.join("swift/WriteImage.swift"),
+            package.join("tests/Picture.swift"),
+        ],
+    );
+}

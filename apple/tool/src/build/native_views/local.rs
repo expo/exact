@@ -144,9 +144,10 @@ pub fn shows_definitions(plan: &Plan) -> bool {
         .any(|m| plan.str(m.package) == PROVIDER && plan.str(m.declared) == LOOK_UP)
 }
 
-/// Whether a linked provider calls the HTML sanitizer of the engine archive.
-pub fn writes_clipboard_html(plan: &Plan) -> bool {
-    local::sanitizes_clipboard(plan, local::clipboard::WRITE_HTML)
+pub fn needs_clipboard_sanitizer(plan: &Plan) -> bool {
+    [local::clipboard::WRITE_HTML, local::clipboard::WRITE_PNG]
+        .into_iter()
+        .any(|call| local::sanitizes_clipboard(plan, call))
 }
 
 /// The engine of a collection has no entry for the commands of a browser tab.

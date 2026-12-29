@@ -833,7 +833,7 @@ component App:
 
 ## Copy a picture
 
-To copy an image file on Android, Linux, Windows or the web, use
+To copy an image file on any of the six hosts, use
 [`writeImage`](PACKAGES.md#copy-a-picture-by-its-address).
 
 On iOS and macOS, `copyImage("#chart")` copies the same picture as
