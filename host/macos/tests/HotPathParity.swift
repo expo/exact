@@ -37,6 +37,7 @@ let macosHasSceneAdmission = false
 let macosHasVisualEffects = false
 func sampleMacScrollTimeline(_: NSView?) {}
 func macTimelineCreditChange(_: NSView, _: NSEdgeInsets) -> (() -> Void)? { nil }
+let macosHasListStrip = true
 let macosHasSnap = false
 let macCoreOffMain = false
 func macEditsSettled(_ host: SessionView, includingModules: Bool = true) -> Bool { true }

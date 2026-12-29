@@ -1,15 +1,26 @@
 type Account = { subject: string, state: string }
 type Outcome = { ok: bool, code: string }
+type Profile = { name: string }
+source profile() -> Profile:
+  url "https://example.org/me"
+  header "Authorization" "Bearer {secret:auth.access_token}"
+
 component App:
   resource account = exactAccount() as shape Account
-  mutation attempt as shape Outcome
+  resource me = profile() when account.state == "signed-in" as shape Profile else empty(name="")
+  mutation attempt as shape Outcome then fetchProfile
+  mutation fetched as shape Profile
+  mutation ended as shape Outcome
+  action fetchProfile:
+    send fetched = profile()
   action login:
     send attempt = exactSignIn()
   action logout:
-    send attempt = exactSignOut()
+    send ended = exactSignOut()
   view:
     column:
       text account.state testId="state"
       text account.subject testId="subject"
+      text me.name
       button "Sign in" press=login testId="login"
       button "Sign out" press=logout testId="logout"

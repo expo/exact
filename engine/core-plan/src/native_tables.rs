@@ -1050,7 +1050,7 @@ fn supports_sheets(host: crate::AdmissionHost) -> bool {
 fn adaptive_panel(plan: &Plan, node: &NodesRow) -> bool {
     use crate::sites::{dialog_block, literal_text};
     let prop = |key| literal_text(plan, node, key);
-    node.node_type == NodeType::View as u8
+    uikit_panel_box(node)
         && !dialog_block(plan, node)
         && prop(PropId::Id).is_some_and(|s| !s.is_empty())
         && prop(PropId::Popover).is_some_and(uikit_panel_mode)
@@ -1313,6 +1313,15 @@ mod rows;
 mod workspace;
 #[cfg(any(not(exact_core_product), exact_core_dynamic, exact_mac_table))]
 pub use workspace::*;
+
+/// The scroller's direction determines the start edge (CSS Scroll Snap 1 §6.1).
+#[cfg(exact_native)]
+pub(crate) fn physical_snap_align(align: u32, rtl: bool) -> u32 {
+    match align {
+        1 | 2 if rtl => 3 - align,
+        _ => align,
+    }
+}
 
 /// Resolve scroll spacing for both reveal and snap, in 1/64 points.
 /// Percentages use the settled scrollport, before native insets.

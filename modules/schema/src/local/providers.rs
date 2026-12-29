@@ -246,15 +246,19 @@ pub fn sign_in_provider(
     schema: ModuleSchema,
     target: Target,
 ) -> Result<ModuleSchema, String> {
-    let calls: (&str, &[&str]) = match target {
-        Target::Android => ("google", &["signInWithGoogle"]),
-        _ => ("apple", &["signInWithApple", "getAppleCredentialState"]),
-    };
+    let calls: &[(&str, &[&str])] = &[
+        ("google", &["signInWithGoogle"]),
+        ("apple", &["signInWithApple", "getAppleCredentialState"]),
+    ];
     linked_slice(
         plan,
         id,
         schema,
-        &[calls],
+        if target == Target::Android {
+            &calls[..1]
+        } else {
+            calls
+        },
         include_bytes!("../../../registry/declarations/sign-in.json"),
     )
 }
@@ -358,7 +362,7 @@ pub fn recording_schema(
     let mut allowed: Vec<(&str, &[&str])> =
         vec![(media::AUDIO, &[media::START, media::STOP, media::LEVEL])];
     match target {
-        Target::Ios => allowed.push((media::VIDEO, media::VIDEO_CALLS)),
+        Target::Ios | Target::Macos => allowed.push((media::VIDEO, media::VIDEO_CALLS)),
         Target::Android => {
             allowed.push((media::VIDEO, &[media::START_VIDEO, media::STOP_VIDEO]));
             allowed.push((media::STILL, &[media::STILL_PHOTO]));

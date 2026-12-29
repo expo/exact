@@ -363,8 +363,13 @@ pub fn check_ios_product(
                 || local::has_calls(plan)
                 || local::has_views(plan)))
     {
-        match local::check_with_requests(plan, app_dir, exact_module_schema::Target::Ios, requests)
-        {
+        match local::check_with_requests(
+            plan,
+            app_dir,
+            exact_module_schema::Target::Ios,
+            requests,
+            None,
+        ) {
             Ok(mut packages) => {
                 if let Err(message) = build::widgets::check_shortcuts(
                     &build::activities::for_plan(&manifest, plan, is_origin),

@@ -141,7 +141,7 @@ pub struct CallReleases<C> {
     pub cancelled: BTreeSet<u64>,
     pub cancelled_at_release: BTreeSet<u64>,
     pub held: BTreeSet<u64>,
-    /// Calls that wait for HTTP.
+    /// Calls that wait for HTTP or for native code.
     withheld: BTreeSet<u64>,
     pub earlier: BTreeMap<u64, u64>,
     last_by_target: BTreeMap<String, u64>,
@@ -311,8 +311,7 @@ impl World {
                                     work.calls.answered += 1;
                                 }
                             }
-                            Ok(None) => drop(work.calls.withheld.insert(ticket)),
-                            Err(_) => {}
+                            Ok(None) | Err(_) => drop(work.calls.withheld.insert(ticket)),
                         }
                     }
                 }

@@ -109,6 +109,18 @@ pub fn check_session_with_jobs(
     findings
 }
 
+/// The findings of a build with these options, without its output. The steps that a check skips,
+/// such as whether each route in `web_routes.separate` loads alone, are left to the build.
+pub fn check_options(options: &crate::Build) -> Vec<Diagnostic> {
+    let mut census = crate::census::Census::default();
+    census.check_only = true;
+    census.offline = true;
+    match crate::prepare_checked(options, &mut census, None) {
+        Ok(prepared) => prepared.warnings,
+        Err(errors) => errors,
+    }
+}
+
 fn check_build(
     entry: &Path,
     session: &mut contract::CompileSession,

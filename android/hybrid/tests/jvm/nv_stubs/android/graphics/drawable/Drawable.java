@@ -5,6 +5,9 @@ import android.graphics.Rect;
 
 public class Drawable {
     private final Rect bounds = new Rect();
+    private int alpha = 255;
+    public int getAlpha() { return alpha; }
+    public void setAlpha(int alpha) { this.alpha = alpha; }
     public int getIntrinsicWidth() { return 40; }
     public int getIntrinsicHeight() { return 40; }
     public void setBounds(int l, int t, int r, int b) { bounds.set(l, t, r, b); }

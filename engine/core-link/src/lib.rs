@@ -164,6 +164,7 @@ pub fn archive_code(plan: &Plan) -> exact_plan::code_links::Archive {
             exact_core_plan::vocab::PropId::ConfirmLeave as u16,
         ),
         visit_visible: plan.covered_slot().is_some(),
+        swipe_groups: authored_swipes(plan),
         dials: plan.has_dials(),
     }
 }
@@ -248,6 +249,12 @@ fn selected(enabled: bool, link: &str) -> &str {
     } else {
         "None"
     }
+}
+
+fn authored_swipes(plan: &Plan) -> bool {
+    plan.bindings
+        .iter()
+        .any(|b| exact_core_plan::swipes::authored_swipe_group(plan, &b))
 }
 
 /// Whether any code calls `formatNumber` with `"file"`: its style, no code and a format locale.
@@ -499,6 +506,9 @@ fn link_product<const EMIT: bool>(
     if any || p.chooses_locale() {
         out.push_str(exact_plan::code_links::LOCALE_CHOICE);
     }
+    if any || authored_swipes(p) {
+        out.push_str(exact_plan::code_links::SWIPE_GROUPS);
+    }
     if any || plan_uses_family_headings(p) {
         out.push_str(exact_plan::code_links::FAMILY_HEADINGS);
     }
@@ -674,6 +684,9 @@ fn link_product<const EMIT: bool>(
         let mut selectors = String::new();
         if public_account {
             selectors.push_str(".with_public_account()");
+            if !exact_core_plan::secret_header_names(p).is_empty() {
+                selectors.push_str(".with_accounts()");
+            }
         }
         let mut families = p.resources.iter().filter(|r| r.each.len != 0);
         if families.any(|r| p.fetch_named(p.str(r.source)).is_none()) {
