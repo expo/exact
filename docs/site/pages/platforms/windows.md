@@ -421,7 +421,9 @@ A field's Enter key, input method and undo work as in other Windows programs. Li
 
 A `progress` bar reports its percentage to screen readers. Without a value, it shows a still ring and reports no percentage.
 
-If a picture needs a token, [save the reply to an app file](../typescript.md#save-a-reply-to-an-app-file) from a mutation in `app.ts`. Set a unique `app.id` in `app.json` so the files belong to this app. Give the function a grant for the server and one for the folder.
+If a picture needs a token, [declare a source that answers `Image`](../contract.md#show-a-picture-that-needs-a-header). The picture stays in memory while its resource holds it.
+
+To keep the picture on the disk instead, [save the reply to an app file](../typescript.md#save-a-reply-to-an-app-file) from a mutation in `app.ts`. Set a unique `app.id` in `app.json` so the files belong to this app. Give the function a grant for the server and one for the folder.
 
 ```ts
 import { fetch } from "exact:http";
@@ -717,6 +719,8 @@ The module numbers its files, because the page does not notice a change under th
 The [`heic-rs`](https://crates.io/crates/heic-rs) crate is written in Rust and has the MIT or the Apache-2.0 license. Exact does not include it. Read the license of every crate that you ship.
 
 `exact build windows` puts the provider in a DLL beside the app's program. Share the whole folder, or the zip file that `--release` writes.
+
+An installer can check a copy before it replaces an older version. Run the app's program with `--verify`. It opens no window and calls no provider. If a provider's DLL or `app.exact` is missing, or a DLL is not the one from the build, it prints the reason to standard error and ends with exit code 1. A complete copy gives 0. Signing a DLL after the build changes the file, so `--verify` then refuses it.
 
 ### Open a dialog over the app's window
 

@@ -467,8 +467,8 @@ fn seeded_literal_concat_folding_stops_when_short_limit_is_exceeded() {
         "short literal concatenations up to 256 bytes should still fold: {body}"
     );
     assert!(
-        body.contains("var l"),
-        "once folding stops, reused bindings should stay as compact locals: {body}"
+        body.contains("var l0=") && body.contains("(l0+l0)"),
+        "number reused bindings from the first one that survives folding: {body}"
     );
     // Verify the folded + runtime action still produces 2^20.
     let probe = format!(
@@ -481,6 +481,35 @@ if (s0 !== 1048576) throw Error('expected 2^20, got ' + s0);
 "#
     );
     crate::tests::run_js(&probe);
+}
+
+#[test]
+fn a_later_binding_keeps_the_name_an_earlier_operand_reads() {
+    let compiled = contract::compile(
+        r#"fn past(x: number) -> number = x > 2 ? x : 0
+component App:
+  state n = 2
+  action go:
+    n = past(n * 3) * 100 + past(n * 5) / 2
+  view:
+    button press=go:
+      text `${n}`
+"#,
+    )
+    .unwrap();
+    let plan = Plan::new(&compiled);
+    let mut scope = Scope::default();
+    scope.turns = true;
+    let body = crate::expr::lower(&plan, plan.actions[0].body, &scope).unwrap();
+    crate::tests::run_js(&format!(
+        r#"
+let s0 = 2;
+const write = (_slot, v) => (s0 = v);
+const finite = v => v;
+{body}
+if (s0 !== 605) throw Error('expected 605, got ' + s0);
+"#
+    ));
 }
 
 #[test]
@@ -519,8 +548,7 @@ fn seeded_unused_runtime_names_are_absent_where_unused_and_present_where_used() 
         "a button whose press only names `/items/` in an address should omit `const items=env.at(`"
     );
 
-    // 2. When `indices` IS referenced in a joined view function, `const indices=env.at(` is
-    // present there and absent from sibling view functions that do not reference `indices`.
+    // 2. A joined row and its index travel in the same frame.
     let indexed_src = routes_src.replace(
         "for i in range(32) key=i\n            text `Item ${top(nav).params.id}, row ${i}`",
         "for i, idx in range(32) key=i\n            text `Item ${top(nav).params.id}, row ${i} (${idx})`",
@@ -529,8 +557,12 @@ fn seeded_unused_runtime_names_are_absent_where_unused_and_present_where_used() 
     let label = indexed_src.replace("text \"Open\"", "text \"Show items and indices\"");
     let indexed_page = crate::expr_tests::build(&label).unwrap();
     assert!(
-        indexed_page.contains("const indices=env.at("),
-        "joined view function that references `indices` must emit it"
+        indexed_page.contains("String(items[1])") && !indexed_page.contains("const indices="),
+        "the index follows the item in the captured frame"
+    );
+    assert!(
+        !indexed_page.contains("[undefined,...items]"),
+        "a condition binds no item and can reuse the enclosing row"
     );
     assert!(
         indexed_page.contains(&button("Show items and indices")),

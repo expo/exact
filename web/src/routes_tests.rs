@@ -743,7 +743,8 @@ component App:
                 for item, i in group.rows key=item:
                   button "Choose" press=change(i)
 "#;
-    let omits_group = |input: &str| {
+    // The position of the group that the rows leave out of their inputs.
+    let omitted = |input: &str| {
         let compiled = contract::compile(input).unwrap();
         let plan = Plan::new(&compiled);
         plan.facts.flat_view.set(true);
@@ -751,23 +752,44 @@ component App:
         plan.facts.derive_cache.set(true);
         let mut census = Default::default();
         crate::resource::view(&plan, None, None, &mut census, true).unwrap();
-        census
-            .view_functions
-            .take()
-            .contains("items.map((v,i)=>i===1?undefined:v)")
+        let js = census.view_functions.take();
+        let (_, rest) = js.split_once("items.map((v,i)=>i===")?;
+        rest.split_once("?undefined:v)")?.0.parse::<usize>().ok()
     };
-    assert!(omits_group(source));
+    assert_eq!(omitted(source), Some(0));
+    // A loop between them moves the group by one item and its index.
+    let between = source.replace(
+        "              if group.id > 0:",
+        "              for part in range(2) key=part:",
+    );
+    assert_eq!(omitted(&between), Some(2));
+    assert_eq!(
+        omitted(&between.replace("change(i)", "change(item)")),
+        Some(1)
+    );
     let alias = source
         .replace("group.rows", "label")
         .replace("group.id + 1", "group.rows")
         .replace("change(i)", "change(item)");
-    assert!(omits_group(&alias));
+    assert_eq!(omitted(&alias), Some(0));
     for (from, to) in [
         ("change(i)", "change(group.id)"),
         ("change(i)", "change(label)"),
         ("key=item", "key=(item + group.id)"),
         ("\"Choose\"", "`${group.id}`"),
+        (
+            "key=item:\n",
+            "key=item:\n                  let sum = item + group.id\n                  text `${sum}`\n",
+        ),
+        (
+            "key=item:\n",
+            "key=item:\n                  for part in range(item) key=part:\n                    text `${part + group.id}`\n",
+        ),
+        (
+            "key=item:\n",
+            "key=item:\n                  if group.id > item:\n                    text \"Early\"\n",
+        ),
     ] {
-        assert!(!omits_group(&source.replace(from, to)), "{to}");
+        assert_eq!(omitted(&source.replace(from, to)), None, "{to}");
     }
 }

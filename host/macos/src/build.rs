@@ -328,7 +328,11 @@ fn swift_job_flags(work: &Path, release: bool, help: &str) -> Vec<String> {
     } else {
         development_flags()
     };
-    flags.push("-whole-module-optimization".into());
+    flags.extend(strings(&[
+        "-whole-module-optimization",
+        "-module-name",
+        exact_apple_stamp::plist::APP_MODULE,
+    ]));
     // Swift keys the job on the precompiled header path. Give it a stable
     // directory under the build lock, outside the disposable generation.
     flags.extend(reuse::swift_cache_options(work, help));
@@ -903,7 +907,6 @@ fn build_compiled(
     swift_args.extend(swift_job_flags(work_dir, options.release, &help));
     swift_args.extend(swift_defines(&selected));
     if reuse_host {
-        swift_args.extend(strings(&["-module-name", "ExactHost"]));
         let object = apple_tool!("compile macOS Swift development host" =>
             reuse::host_object(work_dir, &swift_args, &swift_sources));
         if layers.is_some() {
@@ -972,6 +975,7 @@ fn build_compiled(
         &resources_dir,
         (plan, &compiled.plan_bytes),
         &vectors,
+        matches!(product, Product::Update),
     )?;
     apple_tool!("write Mac update manifest" =>
         delivery::record(&resources_dir, delivery_json.as_deref(), "plan.bin",
