@@ -14,6 +14,7 @@ fn canvases_of_one_name_are_apart_and_a_fifth_is_refused() {
     let mut plan = SelectedPlan::default();
     (plan.worlds, plan.surfaces, plan.shaders) = (true, true, true);
     plan.surface_colours = true;
+    plan.scene_admission = true;
     let links = emit_links(&plan).1;
     let (_, members) = links
         .split_once("typealias SurfaceBase = MacWorldView")
@@ -43,7 +44,10 @@ fn canvases_of_one_name_are_apart_and_a_fifth_is_refused() {
         ),
     ]
     .concat();
+    let start = links.find("extension SurfaceView {").unwrap();
+    let appearance_hook = &links[start..][..links[start..].find("\n}\n").unwrap() + 3];
     let source = [
+        appearance_hook,
         include_str!("../../../apple/surface/swift/SurfaceView.swift"),
         include_str!("../../../apple/surface/swift/MouseReader.swift"),
         &hooks.map(|name| hook(&links, name)).concat(),
@@ -58,15 +62,16 @@ fn canvases_of_one_name_are_apart_and_a_fifth_is_refused() {
     // Each is the source with one fault, under names of its own.
     let variants = [
         ("Whole", "", ""),
+        ("NoAppearance", appearance_hook, ""),
         (
             "LightOnly",
-            "let dark = macViewIsDark(view)",
+            "let dark = macAppearanceIsDark(drawing)",
             "let dark = false",
         ),
         (
             "NoAccent",
-            "case .rgba: return UInt64(dark ? scope.dark : scope.light)",
-            "case .rgba: return .max",
+            "return UInt64(dark ? row.dark : row.light)",
+            "return nil",
         ),
         (
             "Once",
@@ -179,4 +184,80 @@ fn canvas_png_keeps_alpha_and_answers_in_command_order() {
         .status()
         .unwrap()
         .success());
+}
+
+#[test]
+#[ignore = "links four standalone Apple apps with Xcode"]
+fn surface_colour_without_scopes() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    fs::write(
+        app.join("app.json"),
+        r#"{
+      "app":{"id":"org.example.board","name":"Board"},
+      "host":{"ios":{},"macos":{}},
+      "surfaces":{"board":"board_view::Board"}
+    }"#,
+    )
+    .unwrap();
+    fs::write(
+        app.join("app.contract"),
+        r##"component BoardApp:
+  view:
+    canvas surface=board(background=color("#123456")) width=48 height=48
+"##,
+    )
+    .unwrap();
+    let surface = exact_apple_tool::root().join("gpu/surface");
+    fs::write(
+        app.join("Cargo.toml"),
+        format!(
+            r#"[workspace]
+[package]
+name = "board-view"
+version = "0.1.0"
+edition = "2024"
+[dependencies]
+exact-gpu-surface = {{ path = {surface:?} }}
+"#
+        ),
+    )
+    .unwrap();
+    fs::create_dir(app.join("src")).unwrap();
+    fs::write(
+        app.join("src/lib.rs"),
+        r#"use exact_gpu_surface::*;
+pub struct Board([f32; 4]);
+impl Surface for Board {
+    const ARGS: &'static [Arg] = &[Arg::color("background")];
+    const PIPELINES: &'static [Pipeline] = &[];
+    fn new(_: &mut Cx) -> Result<Self, Refusal> { Ok(Self([0.; 4])) }
+    fn device(&mut self, _: &mut Gpu<'_>) -> Result<(), Refusal> { Ok(()) }
+    fn args(&mut self, args: &Args, _: &mut Cx) -> Result<(), Refusal> {
+        self.0 = args.color("background")?.map(|v| f32::from(v) / 255.);
+        Ok(())
+    }
+    fn draw(&mut self, _: &View, gpu: &mut Gpu<'_>) -> Result<Next, Refusal> {
+        gpu.pass(self.0, |_| {})?;
+        Ok(Next::Rest)
+    }
+}
+"#,
+    )
+    .unwrap();
+    for release in [false, true] {
+        let mac = exact_macos::MacosBuildOptions {
+            release,
+            unsigned: true,
+            ..Default::default()
+        };
+        exact_macos::build::build_app(app, &mac).unwrap();
+        let ios = exact_apple_tool::build::Options {
+            simulator: true,
+            development: !release,
+            reference: false,
+        };
+        exact_apple_tool::build::build_app_from(ios, "surface-colour", &app.join("app.contract"))
+            .unwrap();
+    }
 }

@@ -13,16 +13,20 @@ struct Heard {
 nonisolated(unsafe) var heard = Heard()
 nonisolated(unsafe) private var given: [UInt8] = []
 
-/// Node zero gets the shader arguments. Each other canvas gets its node number.
+/// Node zero gets shader arguments and the first canvas also gets its accent.
 func exact_session_surface_args(
   _ session: OpaquePointer, _ node: UInt32, _ generation: UInt32,
   _ length: UnsafeMutablePointer<Int>, _ pans: UnsafeMutablePointer<UInt32>,
   _ context: UnsafeMutableRawPointer, _ colour: (UnsafeMutableRawPointer?, UInt32) -> UInt64
 ) -> UnsafePointer<UInt8>? {
   heard.reads += 1
-  heard.scheme = colour(context, 0)
-  heard.accent = colour(context, .max)
-  given = node == 0 ? heard.shaderArgs : Array("\(node)".utf8)
+  if node == 1 {
+    heard.scheme = colour(context, 0)
+    heard.accent = colour(context, .max)
+    given = Array("1-\(String(heard.accent, radix: 16))".utf8)
+  } else {
+    given = node == 0 ? heard.shaderArgs : Array("\(node)".utf8)
+  }
   length.pointee = given.count
   pans.pointee = node == 1 ? 13 : 2
   return given.withUnsafeBufferPointer { $0.baseAddress }
@@ -69,9 +73,11 @@ func exact_session_take_surface_message(
   return true
 }
 
+enum SceneScopeScheme: UInt32 { case inherit, light, dark }
 enum SceneScopeAccent: UInt32 { case inherit, auto, rgba }
 enum PaneTable { case colourscope }
 struct ExactSceneColourScope {
+  var scheme: UInt32 = 0
   let accent = SceneScopeAccent.rgba.rawValue
   let light: UInt32 = 0x1234_56ff
   let dark: UInt32 = 0xabcd_ef80

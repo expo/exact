@@ -215,6 +215,7 @@ pub(super) fn emit_view_hooks(out: &mut String, selection: &super::swift_hooks::
             selection.shaders,
             selection.surface_events,
             selection.surface_colours,
+            selection.colour_scopes,
             "acknowledgement == nil && !publication.unapplied && !applyingRevision",
             r#"
     guard let target = snapshot?.nativeTarget(id) else { return }

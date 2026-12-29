@@ -870,6 +870,7 @@ extension SurfaceView {
         selected.shaders,
         selected.surface_events,
         selected.surface_colours,
+        selected.scene_admission,
         "!retired && snapshot != nil",
         r#"
     flushPendingFocusOut()

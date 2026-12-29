@@ -42,11 +42,12 @@ class MacWorldView: NSView {
 final class SessionView: NSView {
   typealias SurfaceBase = MacWorldView
   struct Node { let generation: UInt32 = 1 }
-  struct Snapshot {
+  final class Snapshot {
+    var scope = ExactSceneColourScope()
     func node(_ id: UInt32) -> Node? { Node() }
     func parent(_ id: UInt32) -> Int { id == 1 ? 10 : -1 }
     func row(_ id: UInt32, _ table: PaneTable) -> ExactSceneColourScope? {
-      id == 10 ? ExactSceneColourScope() : nil
+      id == 10 ? scope : nil
     }
   }
   let session = OpaquePointer(bitPattern: 1)
@@ -128,9 +129,20 @@ final class SessionView: NSView {
   scope.addSubview(first)
   first.turned()
   guard heard.scheme == 0, heard.accent == 0x1234_56ff else { return false }
-  scope.appearance = NSAppearance(named: .darkAqua)
+  host.snapshot?.scope.scheme = SceneScopeScheme.dark.rawValue | 4
   first.turned()
   guard heard.scheme == 1, heard.accent == 0xabcd_ef80 else { return false }
+  host.snapshot?.scope.scheme = 0
+  first.turned()
+  guard heard.scheme == 0 else { return false }
+  scope.appearance = NSAppearance(named: .darkAqua)
+  first.viewDidChangeEffectiveAppearance()
+  let deadline = Date(timeIntervalSinceNow: 1)
+  while heard.scheme == 0 && Date() < deadline {
+    RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.01))
+  }
+  guard heard.scheme == 1, heard.accent == 0xabcd_ef80 else { return false }
+  guard heard.args[first.handle!] == "1-abcdef80" else { return false }
   scope.appearance = nil
   window.appearance = NSAppearance(named: .darkAqua)
   first.turned()
@@ -171,7 +183,7 @@ final class SessionView: NSView {
   // The one that ended holds no place, and a new one gets that of the one that left.
   host.views[1] = nil
   let sixth = add(6)
-  return given == ["1", "2", "3"]
+  return given == ["1-abcdef80", "2", "3"]
     && [first, second, log].map(\.commands) == [["newest"], ["newest"], []]
     && [first, second, log].map(\.keys) == [1, 0, 0]
     && [second, log, fourth, sixth].allSatisfy { $0.handle != nil && $0.failure == nil }
