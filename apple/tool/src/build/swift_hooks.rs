@@ -776,6 +776,24 @@ pub(super) fn launch_hooks(
 }
 
 impl SwiftHooks {
+    /// The hooks of a host that has no plan of its own. A resident host opens every app, so it
+    /// keeps each feature that an app can turn on.
+    pub(super) fn without_a_plan(typography: bool, native_hints: bool, resident: bool) -> Self {
+        Self {
+            typography,
+            native_hints,
+            document_head: resident,
+            colour_scopes: resident,
+            alerts: resident,
+            visual_effects: resident,
+            snap: resident,
+            scrolls_left: resident,
+            hrefs: resident,
+            viewport: resident,
+            ..Self::default()
+        }
+    }
+
     fn acceptance_suites(&self) -> impl Iterator<Item = &'static str> {
         macro_rules! suites {
             ($($flag:ident, $name:literal, $class:literal;)+) => {
