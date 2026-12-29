@@ -48,7 +48,10 @@ impl Packages {
             code.push_str(MAC);
             if self.mac_viewers {
                 code.push_str(
-                    "    if urls.contains(where: \\.isFileURL) { openFinderFiles(urls); return }\n",
+                    r#"    let files = urls.filter(\.isFileURL)
+    if !files.isEmpty { openFinderFiles(files) }
+    let urls = urls.filter { !$0.isFileURL }
+"#,
                 );
             }
             code.push_str(MAC_PROTOCOL);

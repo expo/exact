@@ -15,7 +15,7 @@ struct MacKeptWindow {
 
 @MainActor func hideMacWindowIfKept(_ window: ExactWindow) -> Bool {
   guard let host = window.sessionView, host.isPrimaryWindow, !host.retired,
-    let delegate = NSApp.delegate as? ExactMacAppDelegate,
+    let delegate = NSApp.delegate as? ExactMacAppDelegate, !primaryOpensFile(delegate),
     let options = Bundle.main.object(forInfoDictionaryKey: "ExactWindow") as? [String: Any],
     (!macAccessory && options["keepRunning"] as? Bool == true) || hasMacStatusItems(host)
   else { return false }
@@ -37,7 +37,9 @@ struct MacKeptWindow {
     let app = NSApp.delegate as? ExactMacAppDelegate,
     host.firstFrameTime == nil || app.keptWindow.active
   else { return }
-  if !hasMacStatusItems(host) {
+  if primaryOpensFile(app) {
+    showMacWindow(window)
+  } else if !hasMacStatusItems(host) {
     fputs("exact-macos: no status item can reach the app, showing its window\n", stderr)
     showMacWindow(window)
   } else if host.firstFrameTime == nil {

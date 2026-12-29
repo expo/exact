@@ -709,7 +709,7 @@ private let macSendSplitWidth = ";
             .arg(host.join("VideoView.swift"))
             .args(["-framework", "AVFoundation"]);
     }
-    if !config.url_schemes.is_empty() {
+    if selected.mac_file_open || !config.url_schemes.is_empty() {
         compile.arg(work.join("ProtocolRoutes.swift"));
     }
     if matches!(name, "Presenter" | "Size" | "Frames") {
@@ -742,7 +742,10 @@ private let macSendSplitWidth = ";
             .arg(&work)
             .args([provider, "-lExactAppModules", "-lExactModules"]);
     }
-    if matches!(name, "Library" | "Forms" | "Meter" | "Goal" | "Slots") {
+    if matches!(
+        name,
+        "Library" | "Forms" | "Meter" | "Goal" | "Slots" | "TrayBooks"
+    ) {
         if name == "Slots" {
             compile.arg(ws.join("apple/native-views/NativeSlots.swift"));
         }
@@ -758,6 +761,7 @@ private let macSendSplitWidth = ";
             .arg(&work)
             .args(match name {
                 "Forms" => &["-lLocalDeckPopup", "-lLocalImportBar"][..],
+                "TrayBooks" => &["-lLocalImportBar"],
                 "Meter" => &["-lLocalDesktopWindow"],
                 "Goal" => &["-lLocalGoalGauge"],
                 "Slots" => &["-lLocalCard"],

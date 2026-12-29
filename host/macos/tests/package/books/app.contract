@@ -2,7 +2,7 @@ use readBook from "local/book"
 
 routes nav:
   home "/" Library
-  read "/read" ?source: string = "" Reader
+  read "/read" ?source: string = "" Reader window=new
 
 component App:
   view:

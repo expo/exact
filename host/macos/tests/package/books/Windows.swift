@@ -1,3 +1,14 @@
+final class OtherDocuments: NSDocumentController {
+  var opened: [URL] = []
+  override func openDocument(
+    withContentsOf url: URL, display: Bool,
+    completionHandler: @escaping (NSDocument?, Bool, Error?) -> Void
+  ) {
+    if display { opened.append(url) }
+    completionHandler(nil, false, nil)
+  }
+}
+
 extension ExactMacAppDelegate {
   @MainActor func exerciseWindow() {
     let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -31,13 +42,17 @@ extension ExactMacAppDelegate {
       until("book contents") { result() != nil && result() != "Reader" }
       return result()!
     }
+    let documents = OtherDocuments()
+    precondition(NSDocumentController.shared === documents)
+    let note = book("notes.txt")
     let first = book("one.epub")
     let second = book("two.EPUB")
     applicationWillFinishLaunching(
       Notification(name: NSApplication.willFinishLaunchingNotification))
-    application(NSApp, open: [first, second])
+    application(NSApp, open: [first, note, second])
     applicationDidFinishLaunching(Notification(name: NSApplication.didFinishLaunchingNotification))
     until("two books on launch") { windows().count == 2 }
+    precondition(documents.opened == [note], "AppKit did not receive the text file")
     let pair = windows()
     precondition(pair[0].frame.origin != pair[1].frame.origin, "Books overlap exactly")
     let closed = inspect(pair[0])
@@ -48,10 +63,35 @@ extension ExactMacAppDelegate {
     until("two more books") { windows().count == 3 }
     let others = windows().filter { $0 !== pair[1] }
     precondition(Set(others.map(inspect)) == ["three.epub", "four.epub"])
+    let readers = Set(windows())
+    let link = URL(string: "books-demo://library")!
+    application(NSApp, open: [book("five.epub"), link])
+    until("book and protocol link") { windows().count == readers.count + 2 }
+    let new = windows().filter { !readers.contains($0) }
+    let address = new.first {
+      $0.sessionView?.startURL == "/read?source=books-demo%3A%2F%2Flibrary"
+    }
+    precondition(address != nil && inspect(address!) == "Library")
+    precondition(inspect(new.first { $0 !== address }!) == "five.epub")
+
     let live = Set(windows())
     application(NSApp, open: [root.appendingPathComponent("missing.epub")])
     until("file error") { live.contains { $0.attachedSheet != nil } }
-    precondition(Set(windows()) == live)
+    application(NSApp, open: [root.appendingPathComponent("another.epub")])
+    until("second error on a free window") { live.filter { $0.attachedSheet != nil }.count == 2 }
+    for window in live where window.attachedSheet == nil {
+      window.beginSheet(NSWindow(), completionHandler: nil)
+    }
+    var standalone = false
+    RunLoop.main.perform(inModes: [.modalPanel]) {
+      MainActor.assumeIsolated {
+        standalone = NSApp.modalWindow?.isSheet == false
+        NSApp.abortModal()
+      }
+    }
+    application(NSApp, open: [root.appendingPathComponent("busy.epub")])
+    until("standalone error") { !waitsForFinder(self) }
+    precondition(standalone && Set(windows()) == live)
     for window in live {
       if let sheet = window.attachedSheet { window.endSheet(sheet) }
     }

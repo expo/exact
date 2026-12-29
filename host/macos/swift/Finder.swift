@@ -4,7 +4,12 @@ import AppKit
   (app.windowRegistryStorage as? MacWindowRegistry)?.files.pending ?? 0 > 0
 }
 
+@MainActor func primaryOpensFile(_ app: ExactMacAppDelegate) -> Bool {
+  (app.windowRegistryStorage as? MacWindowRegistry)?.files.primary ?? false
+}
+
 struct MacFileOpens {
+  var primary = false
   var pending = 0
   var nextOrigin = NSPoint.zero
 }
@@ -19,7 +24,7 @@ extension ExactMacAppDelegate {
     registry.files.pending += 1
     Task {
       var failed: [String] = []
-      for url in urls where url.isFileURL {
+      for url in urls {
         let ext = url.pathExtension.lowercased()
         guard
           let action = types.first(where: { $0["ExactFileExtension"] as? String == ext })?[
@@ -39,6 +44,7 @@ extension ExactMacAppDelegate {
             attach(view)
           }
           if !started {
+            registry.files.primary = true
             startIfNeeded(at: action, prepare: prepare)
           } else if let appHandle {
             _ = registry.openAuxiliaryWindow(
@@ -57,7 +63,9 @@ extension ExactMacAppDelegate {
         let alert = NSAlert()
         alert.messageText = "Could not open " + failed.joined(separator: ", ")
         alert.informativeText = "Check that you can read the files and try again."
-        if let window = NSApp.orderedWindows.first(where: { $0 is ExactWindow }) {
+        if let window = NSApp.orderedWindows.first(where: {
+          $0 is ExactWindow && $0.isVisible && !$0.isMiniaturized && $0.attachedSheet == nil
+        }) {
           alert.beginSheetModal(for: window, completionHandler: nil)
         } else {
           alert.runModal()

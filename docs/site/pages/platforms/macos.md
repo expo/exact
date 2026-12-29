@@ -218,7 +218,7 @@ For an app that lives in the menu bar, put `-exact-menu="status"` on a button an
 - `automatic` starts the app as an accessory. It becomes a regular app while an ordinary window is open, and an accessory again when no such window is left.
 - An app whose collection has [`partition account`](../sign-in.md#keep-records-per-account) takes only `regular`. `exact check macos` refuses the other two.
 
-With `accessory` or `automatic`, the main window starts hidden if the first page has an enabled status button. Call `focus()` in an action to show it. Without such a button, the window opens at launch.
+With `accessory` or `automatic`, the main window starts hidden if the first page has an enabled status button. Call `focus()` in an action to show it. Without such a button, the window opens at launch. With `automatic`, a file opened from Finder always gets a visible reader window. Closing it ends that reader’s session.
 
 With `automatic`, minimized windows, tabs and document windows count as open. Panels, popovers, sheets and a main window that is hidden behind its status item do not.
 

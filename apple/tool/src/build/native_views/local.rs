@@ -31,9 +31,9 @@ pub(in crate::build) use editor::publish as publish_commands;
 #[path = "provider_inputs.rs"]
 mod provider_inputs;
 
-#[path = "local_widgets.rs"]
-mod widgets;
-pub use widgets::MacWidgets;
+#[path = "local_mac.rs"]
+mod mac;
+pub use mac::{macos, macos_mapped, MacWidgets};
 
 #[derive(Debug, Default)]
 pub struct Packages {
@@ -225,22 +225,6 @@ pub fn ios(plan: &Plan, app: &Path) -> Result<Packages, String> {
     resolve(plan, app, Target::Ios)
 }
 
-pub fn macos(plan: &Plan, app: &Path) -> Result<Packages, String> {
-    macos_mapped(plan, app, None)
-}
-
-pub fn macos_mapped(
-    plan: &Plan,
-    app: &Path,
-    map: Option<&contract::SourceMap>,
-) -> Result<Packages, String> {
-    let mut packages = check_macos(plan, app, map).map_err(messages)?;
-    packages.documents = contract::Manifest::read(app)?
-        .host("macos")
-        .contains_key("document");
-    Ok(packages)
-}
-
 pub fn inspect(app: &Path, plan: &Plan, target: Target) -> Result<local::Release, String> {
     match resolve(plan, app, target)?.receipt {
         Some(bytes) => serde_json::from_slice(&bytes).map_err(|e| e.to_string()),
@@ -339,16 +323,9 @@ pub(crate) fn check_with_requests(
         ..Packages::default()
     };
     if target == Target::Macos {
-        let json = fs::read(app.join("app.json"))
-            .ok()
-            .and_then(|bytes| serde_json::from_slice(&bytes).ok());
-        if let Some(json) = json {
-            result.mac_viewers = local::permits_launch_file(&json);
-            result.mac_widgets = widgets::package(app, plan, map, &json).map_err(general)?;
-            result
-                .check_widget_scheme("protocol_handlers", result.routes.keys())
-                .map_err(general)?;
-        }
+        result
+            .select_mac_handlers(app, plan, map)
+            .map_err(general)?;
     }
     if !uses.is_empty() || !reachable_hatches.is_empty() {
         let legacy = super::discover_swift_sources(app).map_err(general)?;
