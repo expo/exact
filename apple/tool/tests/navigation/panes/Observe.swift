@@ -8,6 +8,7 @@ final class Observe: XCTestCase {
     row.tap()
     let toggle = app.buttons.matching(NSPredicate(format: "label ENDSWITH 'Sidebar'")).firstMatch
     // The third column can be projected before its first page opens.
+    XCTAssertTrue(row.isHittable && app.buttons["Notes"].isHittable)
     toggle.tap()
     XCTAssertFalse(row.exists && row.isHittable)
     toggle.tap()

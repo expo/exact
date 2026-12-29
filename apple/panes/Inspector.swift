@@ -55,8 +55,15 @@ class DetailSplit: UISplitViewController, UISplitViewControllerDelegate {
     let retained = sidebar === primary
     defer { settlePane(self, frames, placed: retained) }
     let resize = view.frame != frame
-    let width = primaryWidth(primary, width: frames[0].width, placing: resize || !retained)
+    // The first two columns can occupy only part of the outlet, even before the third opens.
+    // During a drag their combined width changes with every measurement UIKit sends back.
+    let middle = frame.width < host.bounds.width && frames[0].intersects(host.bounds)
+    let width = primaryWidth(
+      primary, width: frames[0].width, placing: !retained || (resize && !middle))
     tilePane(self, frames)
+    if preferredSplitBehavior == .tile {
+      minimumSecondaryColumnWidth = middle ? min(240, frames[1].width) : 240
+    }
     if retained, !resize, preferredPrimaryColumnWidth == width { return true }
     func apply() {
       if resize { view.frame = frame }

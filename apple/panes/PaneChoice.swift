@@ -35,11 +35,9 @@ import UIKit
 @MainActor func tilePane(_ split: DetailSplit, _ frames: [CGRect]) {
   // With just the middle column left, UIKit can only reopen the sidebar as an overlay.
   // Once the engine restores its width the columns fit side by side again.
-  let minimum: CGFloat = 240
   let hidden = split.host.map { !frames[0].intersects($0.bounds) } ?? false
   split.preferredSplitBehavior =
-    hidden && frames[1].width < frames[0].width + minimum ? .overlay : .tile
-  split.minimumSecondaryColumnWidth = minimum
+    hidden && frames[1].width < frames[0].width + 240 ? .overlay : .tile
 }
 
 @available(iOS 26.0, *)

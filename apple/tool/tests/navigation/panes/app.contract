@@ -3,7 +3,7 @@
 routes nav:
   library "/" split width=320 minWidth=600:
     article "/article"
-    journal "/journal" split width=320 minWidth=960:
+    journal "/journal" split width=180 minWidth=960:
       notes "/journal/notes"
 
 component App:
