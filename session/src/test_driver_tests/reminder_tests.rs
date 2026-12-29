@@ -29,7 +29,8 @@ component App:
       button "Drop" press=drop testId="drop"
 "#;
 
-fn run(script: &str) {
+/// The app, and its tests with the permission granted.
+fn written(script: &str) -> (Dir, String) {
     let dir = Dir::fresh().unwrap();
     let app = &dir.0;
     let manifest = r#"{"app":{"id":"dev.exact.shows","name":"Shows"},
@@ -37,14 +38,20 @@ fn run(script: &str) {
     std::fs::write(app.join("app.json"), manifest).unwrap();
     std::fs::write(app.join("app.contract"), APP).unwrap();
     let script = format!("prefer permission.notifications granted\n{script}");
-    std::fs::write(app.join("app.test.contract"), script).unwrap();
-    let out = exact_test(app, "app.test.contract");
+    std::fs::write(app.join("app.test.contract"), &script).unwrap();
+    (dir, script)
+}
+
+fn passes(script: &str) {
+    let (dir, _) = written(script);
+    let out = exact_test(&dir.0, "app.test.contract");
     assert!(out.text.contains(", 0 failed"), "{:?}", out.findings);
 }
 
 #[test]
 fn a_visible_page_hears_a_reminder_when_the_clock_reaches_it() {
-    run(r#"test "reached":
+    passes(
+        r#"test "reached":
   epoch 1000
   tap "remind"
   clock +4999
@@ -61,12 +68,14 @@ test "without a time":
   epoch 1000
   tap "soon"
   expect text "heard" == "now, Now, "
-"#);
+"#,
+    );
 }
 
 #[test]
 fn a_hidden_page_hears_no_reminder() {
-    run(r#"test "hidden":
+    passes(
+        r#"test "hidden":
   epoch 1000
   tap "remind"
   prefer visibility-state hidden
@@ -75,12 +84,14 @@ fn a_hidden_page_hears_no_reminder() {
   prefer visibility-state visible
   clock +5000
   expect text "heard" == "none"
-"#);
+"#,
+    );
 }
 
 #[test]
 fn a_page_hears_only_the_reminders_that_were_shown() {
-    run(r#"test "replaced":
+    passes(
+        r#"test "replaced":
   epoch 1000
   tap "remind"
   tap "again"
@@ -108,5 +119,37 @@ test "denied":
   tap "remind"
   clock +5000
   expect text "heard" == "none"
-"#);
+"#,
+    );
+}
+
+#[test]
+fn a_replayed_session_hears_the_reminder_again() {
+    let (dir, script) = written(
+        r#"test "reached":
+  epoch 1000
+  tap "remind"
+  clock +5000
+  expect text "heard" == "r, Read, Chapter 3"
+"#,
+    );
+    let mode = CompileMode::Development;
+    let tests = parse(&dir.0, &script, mode).unwrap();
+    let carrier = crate::built_carrier();
+    crate::test_driver::run(&dir.0, carrier, &tests[0], mode, |client, result| {
+        assert!(result.failures.is_empty(), "{result:?}");
+        let last = |client: &Client| match call(client, Op::Record(Range::Since(None))) {
+            Ok(Answer::Record(mut entries)) => entries.pop().expect("a turn"),
+            _ => panic!("no journal"),
+        };
+        let (before, checkpoint) = (last(client), client.checkpoint());
+        assert!(before.input.to_string().contains("notificationshow"));
+        call(client, Op::Reopen(checkpoint.clone()))?;
+        assert_eq!(client.checkpoint(), checkpoint);
+        let after = last(client);
+        assert_eq!(before.input.to_string(), after.input.to_string());
+        assert_eq!(before.commit, after.commit);
+        Ok(())
+    })
+    .unwrap();
 }
