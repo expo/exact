@@ -115,12 +115,36 @@ fn waits(answered: &Receiver<Answer>) -> bool {
     )
 }
 
-fn ok(status: u16, body: &str) -> Reply {
-    Ok((status, Table::new(body.as_bytes())))
+fn ok(status: u16, body: &str) -> Result<Reply, String> {
+    ok_with(status, &[], body)
+}
+
+fn ok_with(status: u16, headers: &[(&str, &str)], body: &str) -> Result<Reply, String> {
+    Ok(Reply {
+        status,
+        headers: headers
+            .iter()
+            .map(|(name, value)| ((*name).into(), (*value).into()))
+            .collect(),
+        body: Table::new(body.as_bytes()),
+    })
 }
 
 fn note(status: u16, body: &str) -> Value {
     Value::record(vec![Value::Number(f64::from(status)), Value::str(body)])
+}
+
+fn put_reply(status: u16, body: &str, etag: &str, headers: &[(&str, &str)]) -> Value {
+    let headers = headers
+        .iter()
+        .map(|(name, value)| Value::list(vec![Value::str(name), Value::str(value)]))
+        .collect();
+    Value::record(vec![
+        Value::Number(f64::from(status)),
+        Value::str(body),
+        Value::str(etag),
+        Value::list(headers),
+    ])
 }
 
 fn count(count: u32, after_failure: bool) -> Value {
@@ -218,6 +242,11 @@ fn a_write_waits_for_its_reply_and_delays_no_other_call() {
         let added = session.ask("addNote", vec![Value::str("Milk")]);
         let (token, request) = session.sent();
         assert_eq!(request.method, "POST");
+        assert_eq!(
+            request.headers,
+            vec![("Content-Type".into(), "text/plain".into())],
+            "{language}"
+        );
         assert_eq!(request.body.unwrap().bytes(), b"Milk");
 
         assert_eq!(
@@ -226,7 +255,9 @@ fn a_write_waits_for_its_reply_and_delays_no_other_call() {
             "{language}"
         );
         let read = session.ask("readNotes", vec![]);
-        let (second, _) = session.sent();
+        let (second, read_req) = session.sent();
+        assert_eq!(read_req.method, "GET");
+        assert!(read_req.headers.is_empty(), "{language}");
         session.replies.give(second, ok(200, "[]"));
         assert_eq!(value(&read), Ok(note(200, "[]")));
         assert!(waits(&added));
@@ -248,6 +279,68 @@ fn a_write_waits_for_its_reply_and_delays_no_other_call() {
         assert_eq!(value(&refused), Err(failed));
         let empty = session.get("addNote", vec![Value::str("")]);
         assert!(matches!(empty, Err(Failure::App { code, .. }) if code == "E_EMPTY"));
+        session.carrier.close();
+    });
+}
+
+#[test]
+fn a_request_carries_headers_and_method_and_reads_reply_headers() {
+    each(|language, library| {
+        let session = Session::new(library);
+        let put = session.ask(
+            "putNote",
+            vec![Value::str("Milk"), Value::str("Bearer tok")],
+        );
+        let (token, request) = session.sent();
+        assert_eq!(request.method, "PUT", "{language}");
+        assert_eq!(request.url, "https://notes.test/notes", "{language}");
+        assert_eq!(
+            request.headers,
+            vec![
+                ("Authorization".into(), "Bearer tok".into()),
+                ("X-Tag".into(), "a".into()),
+                ("X-Tag".into(), "b".into()),
+            ],
+            "{language}"
+        );
+        assert_eq!(request.body.unwrap().bytes(), b"Milk", "{language}");
+
+        let reply_headers = [
+            ("Content-Type", "text/plain"),
+            ("ETag", "\"v1\""),
+            ("etag", "\"v2\""),
+            ("Set-Cookie", "a=1"),
+            ("Set-Cookie", "b=2"),
+        ];
+        session
+            .replies
+            .give(token, ok_with(200, &reply_headers, "saved"));
+        assert_eq!(
+            value(&put),
+            Ok(put_reply(200, "saved", "\"v1\"", &reply_headers)),
+            "{language}"
+        );
+
+        let absent = session.ask("putNote", vec![Value::str("Plain"), Value::str("Bearer 2")]);
+        let (token, _) = session.sent();
+        session.replies.give(token, ok(204, ""));
+        assert_eq!(
+            value(&absent),
+            Ok(put_reply(204, "", "", &[])),
+            "{language}"
+        );
+
+        // PUT is a write: crashing while it waits reports an unknown outcome.
+        let writing = session.ask("putNote", vec![Value::str("Eggs"), Value::str("Bearer 3")]);
+        let _ = session.sent();
+        assert!(matches!(
+            session.get("crash", vec![]),
+            Err(Failure::Unavailable(_))
+        ));
+        assert!(
+            matches!(value(&writing), Err(Failure::Unknown(_))),
+            "{language}"
+        );
         session.carrier.close();
     });
 }

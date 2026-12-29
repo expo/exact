@@ -491,7 +491,7 @@ fn many_calls_at_once_can_each_send_several_requests() {
 #[test]
 fn work_that_is_not_allowed_ends_the_library_before_any_of_it_happens() {
     let c = unsafe { Library::new(exact_library_notes_c(&abi::Platform::NONE)) }.unwrap();
-    for how in 0..=7 {
+    for how in 0..=14 {
         let session = Session::new(c.clone());
         let failed = session.get("misbehave", vec![Value::Number(f64::from(how))]);
         assert!(
