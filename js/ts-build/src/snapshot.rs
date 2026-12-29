@@ -19,23 +19,70 @@ use std::path::{Component, Path, PathBuf};
 
 const MAX_STAGE_CACHE_ENTRIES: usize = 2_048;
 
-/// Content-addressed per-session cache of scanned JS/TS modules, keyed by
-/// `(canonical_path, sha256(raw_source_bytes))`. Avoids re-parsing unchanged
-/// modules on warm edits without trusting mtime or length alone.
+/// Keep the latest scan per file. A symlink can change the parser language
+/// without changing the canonical path or the source bytes.
 #[derive(Default)]
 pub(super) struct StageCache {
-    modules: HashMap<(PathBuf, [u8; 32]), CachedModule>,
+    modules: HashMap<PathBuf, CachedModule>,
     #[cfg(test)]
     hits: usize,
     #[cfg(test)]
     misses: usize,
 }
 
-#[derive(Clone)]
 struct CachedModule {
-    cleaned: String,
-    cleaned_sha256: [u8; 32],
+    ty: SourceType,
+    raw: [u8; 32],
+    cleaned: [u8; 32],
     refs: ModuleRefs,
+}
+
+impl StageCache {
+    fn scan(
+        &mut self,
+        arena: &mut Allocator,
+        path: PathBuf,
+        text: &mut String,
+        ty: SourceType,
+    ) -> Result<([u8; 32], ModuleRefs), BuildError> {
+        let raw: [u8; 32] = Sha256::digest(text.as_bytes()).into();
+        if let Some(hit) = self
+            .modules
+            .get(&path)
+            .filter(|m| m.ty == ty && m.raw == raw)
+        {
+            #[cfg(test)]
+            {
+                self.hits += 1;
+            }
+            hit.refs.strip_maps(text);
+            return Ok((hit.cleaned, hit.refs.clone()));
+        }
+        #[cfg(test)]
+        {
+            self.misses += 1;
+        }
+        arena.reset();
+        let refs = scan_module(arena, text, ty)?;
+        let cleaned = if refs.map_markers.is_empty() {
+            raw
+        } else {
+            Sha256::digest(text.as_bytes()).into()
+        };
+        if self.modules.len() >= MAX_STAGE_CACHE_ENTRIES && !self.modules.contains_key(&path) {
+            self.modules.clear();
+        }
+        self.modules.insert(
+            path,
+            CachedModule {
+                ty,
+                raw,
+                cleaned,
+                refs: refs.clone(),
+            },
+        );
+        Ok((cleaned, refs))
+    }
 }
 
 #[cfg(test)]
@@ -293,10 +340,13 @@ fn stage_inner(
             paths
                 .extend(exact_module_schema::local::inputs(&stager.app, id).map_err(bundle_error)?);
         }
-        let written = crate::local::stage(&stager.app, &stager.stage, id, *runtime)?;
-        if let Some(digests) = &mut stager.digests {
-            digests.extend(written);
-        }
+        crate::local::stage(
+            &stager.app,
+            &stager.stage,
+            id,
+            *runtime,
+            stager.digests.as_mut(),
+        )?;
     }
     Ok(Snapshot {
         dir: stage,
@@ -467,51 +517,18 @@ impl Stager<'_> {
             fs::create_dir_all(parent)?;
         }
         if let Ok(source_type) = SourceType::from_path(&dest) {
-            let text = fs::read_to_string(&canonical)?;
-            let (cleaned, cleaned_sha, refs) = if let Some(cache) = self.cache.as_deref_mut() {
-                let raw_sha: [u8; 32] = Sha256::digest(text.as_bytes()).into();
-                if let Some(hit) = cache.modules.get(&(canonical.clone(), raw_sha)).cloned() {
-                    #[cfg(test)]
-                    {
-                        cache.hits += 1;
-                    }
-                    (hit.cleaned, Some(hit.cleaned_sha256), hit.refs)
-                } else {
-                    #[cfg(test)]
-                    {
-                        cache.misses += 1;
-                    }
-                    let had_map = text.contains("sourceMappingURL");
-                    self.arena.reset();
-                    let (cleaned, refs) = scan_module(&self.arena, text, source_type)?;
-                    let clean_sha = if had_map {
-                        Sha256::digest(cleaned.as_bytes()).into()
-                    } else {
-                        raw_sha
-                    };
-                    if cache.modules.len() >= MAX_STAGE_CACHE_ENTRIES {
-                        cache.modules.clear();
-                    }
-                    cache.modules.insert(
-                        (canonical, raw_sha),
-                        CachedModule {
-                            cleaned: cleaned.clone(),
-                            cleaned_sha256: clean_sha,
-                            refs: refs.clone(),
-                        },
-                    );
-                    (cleaned, Some(clean_sha), refs)
-                }
+            let mut text = fs::read_to_string(&canonical)?;
+            let refs = if let (Some(cache), Some(digests)) = (&mut self.cache, &mut self.digests) {
+                let (hash, refs) =
+                    cache.scan(&mut self.arena, canonical, &mut text, source_type)?;
+                digests.insert(rel.to_path_buf(), hash);
+                refs
             } else {
                 self.arena.reset();
-                let (cleaned, refs) = scan_module(&self.arena, text, source_type)?;
-                (cleaned, None, refs)
+                scan_module(&self.arena, &mut text, source_type)?
             };
-            fs::write(&dest, &cleaned)?;
-            if let (Some(digests), Some(hash)) = (&mut self.digests, cleaned_sha) {
-                digests.insert(rel.to_path_buf(), hash);
-            }
-            self.work.account(cleaned.len());
+            fs::write(&dest, &text)?;
+            self.work.account(text.len());
             self.work.expands_types |= refs.expands_types;
             Ok(Some(refs))
         } else if let Some(digests) = &mut self.digests {
@@ -1131,6 +1148,7 @@ fn collect_types_versions_targets(types_versions: &Value, subpath: Option<&str>)
 
 #[derive(Clone, Default)]
 struct ModuleRefs {
+    map_markers: Vec<usize>,
     expands_types: bool,
     env_reads: BTreeSet<String>,
     storage: bool,
@@ -1255,33 +1273,34 @@ impl<'a> Visit<'a> for ModuleRefs {
 }
 
 pub(super) fn strip_map_directives(text: &str) -> Result<String, BuildError> {
-    scan_module(&Allocator::default(), text.to_owned(), SourceType::mjs()).map(|(clean, _)| clean)
+    let mut text = text.to_owned();
+    scan_module(&Allocator::default(), &mut text, SourceType::mjs())?;
+    Ok(text)
 }
 
 fn scan_module(
     arena: &Allocator,
-    mut text: String,
+    text: &mut String,
     ty: SourceType,
-) -> Result<(String, ModuleRefs), BuildError> {
-    let parsed = Parser::new(arena, &text, ty).parse();
+) -> Result<ModuleRefs, BuildError> {
+    let parsed = Parser::new(arena, text, ty).parse();
     let strip_map = text.contains("sourceMappingURL");
     if strip_map && !parsed.diagnostics.is_empty() {
         return Err(bundle_error(
             "cannot identify source map comments in invalid module syntax",
         ));
     }
-    let mut markers = Vec::new();
     let mut refs = ModuleRefs::default();
     refs.visit_program(&parsed.program);
     for comment in &parsed.program.comments {
         let span = comment.content_span();
-        let content = span.source_text(&text).trim_start();
+        let content = span.source_text(text).trim_start();
         if strip_map
             && content
                 .strip_prefix(['#', '@'])
                 .is_some_and(|s| s.trim_start().starts_with("sourceMappingURL"))
         {
-            markers.push(span.end as usize - content.len());
+            refs.map_markers.push(span.end as usize - content.len());
         }
         let Some(rest) = content.strip_prefix('/') else {
             continue;
@@ -1297,11 +1316,17 @@ fn scan_module(
             refs.reference_types.push(types.to_owned());
         }
     }
-    // Erasing one comment marker preserves offsets and all other references.
-    for at in markers {
-        text.replace_range(at..at + 1, " ");
+    refs.strip_maps(text);
+    Ok(refs)
+}
+
+impl ModuleRefs {
+    fn strip_maps(&self, text: &mut String) {
+        // Erasing one comment marker preserves offsets and all other references.
+        for &at in &self.map_markers {
+            text.replace_range(at..at + 1, " ");
+        }
     }
-    Ok((text, refs))
 }
 
 fn extract_xml_attr<'a>(tag: &'a str, attr: &str) -> Option<&'a str> {

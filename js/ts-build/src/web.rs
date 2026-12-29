@@ -73,8 +73,6 @@ pub struct RustModule {
 /// Builds the module that answers the named sources.
 pub type RustBuild<'a> = &'a mut dyn FnMut(&[String]) -> Result<RustModule, BuildError>;
 
-
-
 /// A page that must be able to start app.ts again gets a function in place of the module.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Factory {

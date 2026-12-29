@@ -867,7 +867,6 @@ fn a_type_only_import_keeps_no_secret() {
     }
 }
 
-
 #[test]
 fn stage_cache_reuses_unchanged_modules_and_digests_match_disk() {
     use sha2::{Digest, Sha256};
@@ -894,7 +893,7 @@ fn stage_cache_reuses_unchanged_modules_and_digests_match_disk() {
     fs::write(app.join("package.json"), r#"{"name":"stage-cache-test"}"#).unwrap();
     fs::write(
         app.join("app.ts"),
-        "import { add } from './math';\nimport data from './data.json';\nexport const run = () => add(data.a, 2);\n",
+        "import '@exact/clipboard';\nimport { add } from './math';\nimport data from './data.json';\nexport const run = () => add(data.a, 2);\n",
     )
     .unwrap();
     fs::write(
@@ -907,18 +906,25 @@ fn stage_cache_reuses_unchanged_modules_and_digests_match_disk() {
     let mut cache = snapshot::StageCache::default();
     let first = snapshot::stage_cached(app, "app.ts", None, None, Some(&mut cache)).unwrap();
     assert_eq!(cache.stats(), (0, 2));
+    assert!(crate::local::enabled(first.path()));
     assert_eq!(first.digests, hash_tree(first.path()));
 
     // Editing only app.ts hits the scan cache for unchanged math.ts and updates app.ts digest.
     fs::write(
         app.join("app.ts"),
-        "import { add } from './math';\nimport data from './data.json';\nexport const run = () => add(data.a, 3);\n",
+        "import '@exact/clipboard';\nimport { add } from './math';\nimport data from './data.json';\nexport const run = () => add(data.a, 3);\n",
     )
     .unwrap();
     let second = snapshot::stage_cached(app, "app.ts", None, None, Some(&mut cache)).unwrap();
     assert_eq!(cache.stats(), (1, 3));
-    assert_ne!(first.digests[Path::new("app.ts")], second.digests[Path::new("app.ts")]);
-    assert_eq!(first.digests[Path::new("math.ts")], second.digests[Path::new("math.ts")]);
+    assert_ne!(
+        first.digests[Path::new("app.ts")],
+        second.digests[Path::new("app.ts")]
+    );
+    assert_eq!(
+        first.digests[Path::new("math.ts")],
+        second.digests[Path::new("math.ts")]
+    );
     assert_eq!(second.digests, hash_tree(second.path()));
 
     // Same-length edit on math.ts must invalidate the content-addressed cache entry.
@@ -929,7 +935,31 @@ fn stage_cache_reuses_unchanged_modules_and_digests_match_disk() {
     .unwrap();
     let third = snapshot::stage_cached(app, "app.ts", None, None, Some(&mut cache)).unwrap();
     assert_eq!(cache.stats(), (2, 4));
-    assert_eq!(second.digests[Path::new("app.ts")], third.digests[Path::new("app.ts")]);
-    assert_ne!(second.digests[Path::new("math.ts")], third.digests[Path::new("math.ts")]);
+    assert_eq!(
+        second.digests[Path::new("app.ts")],
+        third.digests[Path::new("app.ts")]
+    );
+    assert_ne!(
+        second.digests[Path::new("math.ts")],
+        third.digests[Path::new("math.ts")]
+    );
     assert_eq!(third.digests, hash_tree(third.path()));
+}
+
+#[cfg(unix)]
+#[test]
+fn stage_cache_respects_the_language_of_a_symlink() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    fs::write(
+        app.join("source.ts"),
+        "export const n: number = 1;\n//# sourceMappingURL=source.map\n",
+    )
+    .unwrap();
+    std::os::unix::fs::symlink("source.ts", app.join("alias.js")).unwrap();
+    let mut cache = snapshot::StageCache::default();
+    snapshot::stage_cached(app, "source.ts", None, None, Some(&mut cache)).unwrap();
+    let cold = snapshot::stage(app, "alias.js", None, None, None).unwrap_err();
+    let warm = snapshot::stage_cached(app, "alias.js", None, None, Some(&mut cache)).unwrap_err();
+    assert_eq!(warm.to_string(), cold.to_string());
 }
