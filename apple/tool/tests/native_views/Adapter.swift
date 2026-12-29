@@ -3,12 +3,15 @@ import ExactModules
 import Foundation
 import Lexicon
 
-#if os(iOS)
-  extension LeftResult: LeftResult.Fields {}
-#else
-  extension LeftResult { enum Fields {} }
+@MainActor private let token = /[^"]+/
+
+#if os(macOS)
+  extension LeftResult {
+    protocol Fields { var items: [WordReply] { get } }
+  }
 #endif
 
+extension LeftResult: LeftResult.Fields {}
 extension Lexicon.WordSummary: WordReply.Fields {}
 
 final class WordsModule: ExactModule {

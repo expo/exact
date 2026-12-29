@@ -4084,7 +4084,9 @@ type LeftResult = { items: WordReply[] }
 In the Swift provider, declare that the package row supplies the fields
 of the reply. List `WordReply.Fields` directly on the row or its extension.
 On iOS and macOS, Exact generates the protocol and initializer under
-the same `#if` conditions as the conformance.
+the same `#if` conditions as the conformance. If your provider already
+declares a type named `Fields` in an extension of `WordReply`, Exact
+leaves that type and your initializer in place.
 
 ```swift
 extension Lexicon.WordSummary: WordReply.Fields {}

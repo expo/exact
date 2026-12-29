@@ -199,6 +199,46 @@ fn ios_encodes_every_field_of_records_with_options() {
 }
 
 #[test]
+fn swift_record_protocols_survive_literals_and_prior_declarations() {
+    let select = |sources: &[&str]| {
+        let mut protocols = super::super::calls::RecordProtocols::default();
+        for text in sources {
+            protocols.read("LocalWords", Path::new("Words.swift"), text);
+        }
+        protocols.selected()
+    };
+    let row = "extension Lexicon.WordSummary: WordReply.Fields {}";
+    for prefix in [
+        r#"@MainActor let token = /[^"]+/"#,
+        r##"@MainActor let token = #/[^"/]+/#"##,
+        r##"@MainActor let token = #/
+            [^"]+
+            /#"##,
+        "import struct Foundation.Date\ntypealias Keys<T> = [T] where T: Hashable",
+        r#"let unfinished = /[^"]+"#,
+    ] {
+        let records = select(&[&format!("{prefix}\n{row}")]);
+        assert!(records.contains_key("WordReply"), "{prefix}");
+    }
+    let division = format!("let quotient = 48/2; {row}");
+    assert!(select(&[&division]).contains_key("WordReply"));
+    let attributed = "extension Row: @MainActor LocalWords.WordReply.Fields {}";
+    assert!(select(&[attributed]).contains_key("WordReply"));
+    let own = "extension WordReply { protocol Fields { var id: Int64 { get } } }";
+    assert!(select(&[row, own]).is_empty());
+    assert!(select(&[own, row]).is_empty());
+    assert!(select(&[row, "extension WordReply { typealias Fields = RowFields }"]).is_empty());
+    let conditional = format!("#if os(iOS)\n{own}\n#endif");
+    assert_eq!(select(&[&conditional, row])["WordReply"], "!((os(iOS)))");
+    assert!(select(&[
+        r##"let pattern = #/extension Row: WordReply.Fields {}/#"##,
+        "extension Row: Other.WordReply.Fields {}",
+        "import struct Foundation.Date\nvar key: WordReply.Fields { .x }",
+    ])
+    .is_empty());
+}
+
+#[test]
 fn swift_record_protocols_follow_the_provider_sources_on_each_host() {
     let app = tempfile::tempdir().unwrap();
     let root = app.path();
@@ -252,7 +292,7 @@ extension Row: OtherFields.Fields, Page.FieldsExtra {}
     assert_eq!(ios.matches("public protocol Fields").count(), 1);
     assert!(ios.contains("var `default`: String { get }"));
     fs::write(
-        shared,
+        &shared,
         "#if os(iOS)
 extension Batch: Page.Fields {}
 #elseif os(macOS)
@@ -266,6 +306,13 @@ extension Batch: Sendable,
     assert!(mac.contains("typealias _ExactFields = Fields"));
     assert!(mac.contains("var words: [_ExactFields] { get }"));
     assert!(mac.contains("var Fields: String { get }"));
+
+    fs::write(
+        &shared,
+        "extension Fields { protocol Fields { var `default`: String { get } } }",
+    )
+    .unwrap();
+    assert!(!bindings(Target::Ios).contains("protocol Fields"));
 }
 
 #[test]

@@ -5,14 +5,16 @@ pub(super) fn swift_bindings(
     sources: &[PathBuf],
     bindings: &mut String,
 ) -> Result<(), String> {
-    let mut records = BTreeMap::new();
+    let mut protocols = super::super::calls::RecordProtocols::default();
     if local::app_owned(&schema.package_id) && !schema.shapes.is_empty() {
+        let module = codegen::pascal_slug(&schema.package_id);
         for path in sources {
             let source =
                 fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
-            super::super::calls::record_protocols(&source, &mut records);
+            protocols.read(&module, path, &source);
         }
     }
+    let records = protocols.selected();
     let slices: Vec<_> = schema.slices.iter().map(|s| s.name.as_str()).collect();
     for file in codegen::generate_swift6_provider(schema, &slices, "ExactModules", &records)? {
         bindings.push_str(&file.content);
