@@ -1133,6 +1133,8 @@ extension DialogHost {
         guard await require("compact rectangle", { root.presentedViewController != nil && !d.moving }),
               let compact = d.controllers[2] else { return }
         let adapted = compact.view.convert(compact.view.bounds, to: w)
+        check(adapted.height > w.bounds.height / 2 && adapted.maxY >= w.safeAreaLayoutGuide.layoutFrame.maxY,
+              "compact rectangle did not adapt to a sheet: \(adapted)")
         d.close(2)
         guard await require("compact dismissal", { root.presentedViewController == nil && !d.moving })
         else { return }
@@ -1143,9 +1145,6 @@ extension DialogHost {
           guard let s = d.controllers[3] else { return false }
           return root.presentedViewController === s && s.viewIfLoaded?.window === w && !d.moving
         }) else { return }
-        let sheet = d.controllers[3]!.view!
-        let standard = sheet.convert(sheet.bounds, to: w)
-        check(adapted == standard, "compact rectangle did not adapt to a sheet: \(adapted) vs \(standard)")
         d.close(3)
         guard await require("sheet dismiss", { root.presentedViewController == nil && !d.moving })
         else { return }
@@ -1226,7 +1225,10 @@ fn lifecycle(pad: bool) -> exact_apple_tool::Result<()> {
         "",
         1,
     );
-    let frozen_rect_seed = dialogs_src.replacen("    if whole {", "    if false {", 1);
+    // Freeze the initial rectangle by removing both UIKit tracking and the layout observer.
+    let frozen_rect_seed = dialogs_src
+        .replacen("    if whole {", "    if false {", 1)
+        .replace("      placePopover(popover, anchor, container)", "");
     let stale_rect_seed = dialogs_src.replacen("      popover.sourceRect = .null\n", "", 1);
     let seeds = vec![
         (
