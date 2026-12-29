@@ -49,21 +49,33 @@ class SnapScroll: SnapScrollBase {
   }
   view.snapSettle = nil
   view.snapDragOrigin = origin
-  let id = UInt32(clamping: scroll.tag)
-  let inset = scroll.adjustedContentInset
-  var pages = false
-  if let scene = host.snapshot, let port: ExactSceneSnapPort = scene.row(id, .snapport),
-    inset.left == 0, inset.right == 0, scroll.maximumZoomScale == 1,
-    scroll.contentSize.height + inset.top + inset.bottom <= scroll.bounds.height + 0.5
-  {
-    let credit = reorderCredit(host, id)
-    pages =
-      credit.left == 0 && credit.right == 0
-      && scene.snapAreas.pagesByWidth(
-        id, port, origin: scrollBorder(scroll), width: scroll.bounds.width,
-        content: scroll.contentSize.width)
-  }
+  let pages = canPage(host, scroll)
   if pages != scroll.isPagingEnabled { scroll.isPagingEnabled = pages }
+}
+
+@MainActor private func canPage(_ host: SessionView, _ scroll: UIScrollView) -> Bool {
+  let id = UInt32(clamping: scroll.tag)
+  guard scroll.maximumZoomScale == 1, let scene = host.snapshot,
+    let port: ExactSceneSnapPort = scene.row(id, .snapport)
+  else { return false }
+  let size = scroll.bounds.size
+  let content = scroll.contentSize
+  let inset = scroll.adjustedContentInset
+  let credit = reorderCredit(host, id)
+  switch port.axes {
+  case 1:
+    guard inset.left == 0, inset.right == 0, credit.left == 0, credit.right == 0,
+      content.height + inset.top + inset.bottom <= size.height + 0.5
+    else { return false }
+  case 2:
+    guard inset.top == 0, inset.bottom == 0, credit.top == 0, credit.bottom == 0,
+      content.width + inset.left + inset.right <= size.width + 0.5
+    else { return false }
+  default: return false
+  }
+  return scene.snapAreas.pages(
+    id, port, origin: scrollBorder(scroll), length: port.axes == 2 ? size.height : size.width,
+    content: port.axes == 2 ? content.height : content.width)
 }
 
 func usesSnap(_: SessionView) -> Bool { true }
@@ -110,7 +122,12 @@ func usesSnap(_: SessionView) -> Bool { true }
   let followsRow = turn != nil && snapshot.snapAreas.hasRows(id)
   if followsRow {
     // Placement translates the end of the list into gesture coordinates.
-    range.size.height += listSnapTranslation(snapshot, id)
+    let port: ExactSceneSnapPort? = snapshot.row(id, .snapport)
+    if port?.axes == 1 {
+      range.size.width += listSnapTranslation(snapshot, id)
+    } else {
+      range.size.height += listSnapTranslation(snapshot, id)
+    }
   }
   return SnapRest(
     at: turn ?? scroll.contentOffset, range: range, visible: box.visible,
@@ -144,8 +161,14 @@ func usesSnap(_: SessionView) -> Bool { true }
     snapshot.snapAreas.hasRows(UInt32(clamping: scroll.tag))
   else { return }
   view.snapSettle = nil
-  let y = turn.target.y - translation
-  if abs(scroll.contentOffset.y - y) > 0.5 { scroll.contentOffset.y = y }
+  let port: ExactSceneSnapPort? = snapshot.row(UInt32(clamping: scroll.tag), .snapport)
+  if port?.axes == 1 {
+    let x = turn.target.x - translation
+    if abs(scroll.contentOffset.x - x) > 0.5 { scroll.contentOffset.x = x }
+  } else {
+    let y = turn.target.y - translation
+    if abs(scroll.contentOffset.y - y) > 0.5 { scroll.contentOffset.y = y }
+  }
 }
 
 extension SessionView {

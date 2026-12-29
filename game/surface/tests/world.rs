@@ -6,8 +6,8 @@ use exact_game_host::{
 use exact_game_surface::{make, HostEvent};
 use exact_gpu_device::{NoticeWake, Refusal as Refused, Reply, ReplyBody, SubmissionId, SurfaceId};
 use exact_gpu_surface::{
-    self as surface, Arg, Args, Boxes, Cx, Gpu, Link, Phase, Pipeline, Pointer, Refusal, Surface,
-    View,
+    self as surface, Arg, Args, Boxes, Cx, Gpu, Key, Link, Phase, Pipeline, Pointer, Refusal,
+    Surface, View,
 };
 use std::sync::Arc;
 
@@ -50,6 +50,7 @@ impl<const ARGUED: bool> Surface for Counter<ARGUED> {
     fn input(&mut self, input: surface::Input<'_>, cx: &mut Cx) {
         match input {
             surface::Input::Edit(edit) => cx.send(format!("{edit:?}")).unwrap(),
+            surface::Input::Key(key) => cx.send(format!("{} {}", key.code, key.down)).unwrap(),
             surface::Input::Visibility(visible) => cx.send(visible.to_string()).unwrap(),
             surface::Input::Message("sizes") => cx
                 .publish(format!("{{\"sizes\":{:?}}}", self.sizes))
@@ -326,21 +327,6 @@ fn arguments_that_a_surface_refuses_end_it() {
     assert_eq!(why.why.0, "no room");
 }
 
-#[cfg(feature = "device")]
-#[test]
-fn physical_keys_keep_their_code_and_direction() {
-    for down in [true, false] {
-        let key = exact_game_session::DeviceEvent::Key("ArrowUp".into(), down);
-        assert_eq!(
-            key.input(),
-            Some(surface::Input::Key(surface::Key {
-                code: "ArrowUp",
-                down
-            }))
-        );
-    }
-}
-
 #[cfg(feature = "edits")]
 #[test]
 fn a_busy_frame_keeps_edits_in_order_and_room_to_cancel() {
@@ -370,7 +356,7 @@ fn a_busy_frame_keeps_edits_in_order_and_room_to_cancel() {
     assert_eq!(link.take_message(), None);
     assert!(link.edit(Edit::Commit("x".repeat(MAX_MESSAGE_BYTES))));
     assert!(!link.edit(Edit::Commit("y".into())));
-    link.take_edits();
+    link.take_typed(false);
     for _ in 1..MAX_MESSAGES {
         assert!(link.edit(Edit::Compose {
             text: "a".into(),
@@ -379,5 +365,101 @@ fn a_busy_frame_keeps_edits_in_order_and_room_to_cancel() {
     }
     assert!(!link.edit(Edit::Commit("z".into())));
     assert!(link.edit(Edit::Commit(String::new())));
-    assert_eq!(link.take_edits().len(), MAX_MESSAGES);
+    assert!(link.edit(Edit::Commit(String::new())));
+    assert_eq!(link.take_typed(false).len(), MAX_MESSAGES);
+}
+
+#[test]
+fn a_key_waits_for_the_focus_and_the_window_before_it() {
+    let mut host = Host::new();
+    let link = host.link.clone();
+    let types = |code| [true, false].map(|down| assert!(link.key(Key::new(code, down))));
+    let heard = || std::iter::from_fn(|| link.take_message()).collect::<Vec<_>>();
+    let at = HostTime(0);
+    let focus = |focused| Input::Focus { at, focused };
+
+    types("KeyA");
+    host.world.admit(focus(false)).unwrap();
+    assert_eq!(heard(), ["KeyA true", "KeyA false"]);
+    types("KeyB");
+    host.post("sizes");
+    host.world.admit(focus(true)).unwrap();
+    assert_eq!(heard(), [""; 0]);
+    host.world.admit(focus(false)).unwrap();
+    assert_eq!(heard(), ["KeyB true", "KeyB false"]);
+    host.world.admit(focus(true)).unwrap();
+
+    host.world.state(Event::Hide, WallTime(0)).unwrap();
+    types("KeyC");
+    host.post("sizes");
+    host.world.state(Event::Show, WallTime(0)).unwrap();
+    host.frame();
+    assert_eq!(heard(), ["false", "true", "KeyC true", "KeyC false"]);
+
+    // What comes before the surface goes away never waits for its return.
+    types("KeyD");
+    host.world.state(Event::Hide, WallTime(0)).unwrap();
+    assert_eq!(heard(), ["KeyD true", "KeyD false", "false"]);
+    types("KeyE");
+    host.world.admit(focus(false)).unwrap();
+    host.world.state(Event::Show, WallTime(0)).unwrap();
+    host.world.admit(focus(true)).unwrap();
+    host.frame();
+    assert_eq!(heard(), ["true"]);
+}
+
+#[cfg(feature = "capture")]
+#[test]
+fn a_silent_display_releases_its_capture_before_parking() {
+    use exact_game_mount::{channel_on, Forecast, Launch, Mount, Turn};
+    use exact_gpu_device::Recorder;
+    use std::{cell::Cell, rc::Rc, sync::mpsc, time::Duration};
+
+    let wake = NoticeWake::default();
+    let (handle, notices) = channel_on(wake.clone());
+    let handle = std::cell::RefCell::new(handle);
+    let link = Link::new(Arc::new(|| {}));
+    let (send, answer) = mpsc::channel();
+    let now = Rc::new(Cell::new(0));
+    let clock = now.clone();
+    let host = Forecast::with_clock(
+        1.try_into().unwrap(),
+        WallTime(0),
+        move || clock.get(),
+        move |delay| match delay {
+            Some(d) => now.set(now.get() + d.as_nanos() as u64),
+            None => {
+                assert_eq!(answer.try_recv(), Err(mpsc::TryRecvError::Disconnected));
+                handle.borrow_mut().unmount(WallTime(1), false).unwrap();
+            }
+        },
+    );
+    let launch = Launch {
+        make: |_: &str, _: Option<&[u8]>, _: WallTime| {
+            make::<Counter, Tap>("counter", None, wake.clone(), link.clone(), || {
+                Box::new(Boxes)
+            })
+        },
+        args: "{}",
+        kept: None,
+        at: WallTime(0),
+        window: (),
+        facts: ViewFacts {
+            points: [8.0; 2],
+            scale: 1.0,
+            safe: [0.0; 4],
+        },
+    };
+    let mut mount = Mount::open(host, Recorder::new(1, Default::default()), notices, launch)
+        .unwrap()
+        .unwrap();
+    assert!(matches!(
+        mount.turn(Duration::from_secs(1)).unwrap(),
+        Turn::Frame(_)
+    ));
+    link.capture(Box::new(move |_, _, _| send.send(()).unwrap()));
+    wake.request_draw();
+    mount
+        .run_with_draw_cancellation(Duration::ZERO, || drop(link.take_captures()))
+        .unwrap();
 }

@@ -113,11 +113,14 @@ impl Surface {
             found.map(|it| it.key).ok_or("the build has no shader")
         };
         let (page, display) = (has("fs_main")?, has("fs_display")?);
-        let mut device = MetalDevice::new(Capabilities::default())?;
+        let has = MetalDevice::supported_capabilities()?;
+        // Some simulators do not have it.
+        let asked = Capabilities(has.0 & Capabilities::BASE_INSTANCE.0);
+        let mut device = MetalDevice::new(asked)?;
         device.register_shaders(shaders)?;
         Ok(Self {
             read: None,
-            tiles: Tiles::new(Renderer::new(page, Format::Bgra8Unorm, FIRST)),
+            tiles: Tiles::new(Renderer::new(page, Format::Bgra8Unorm, FIRST).on(asked)),
             host: Host::new(device, root),
             display,
             corner: None,
@@ -275,8 +278,9 @@ impl View {
     }
 
     pub fn picture(&mut self, source: &str, picture: Encoded) {
-        // A part lowers its page again for one that it lacks.
-        if self.pictures.size(source).is_some() {
+        if let Some(before) = self.pictures.remove(source) {
+            self.workers.remove(before);
+            // A part lowers its page again for one that it lacks.
             self.again();
         }
         let number = self.pictures.insert(source, picture.size());
@@ -327,6 +331,7 @@ impl View {
         for surface in self.surfaces.values_mut() {
             surface.host.hide(&mut surface.tiles);
         }
+        exact_uniform::forget_letters();
     }
 
     /// Shows a part of the page as it is now, over `ground` or over what is behind its layer, in
@@ -369,32 +374,24 @@ impl View {
             || surface.tiles.lacks(size, [0; 2], &self.pictures, scrolled)
         {
             let read = surface.read.as_ref();
-            let (page, refused) =
-                read.map_or((None, vec![]), |read| self.page(read, shift, scheme, scale));
-            let shown = page.map(|page| {
+            if let Some((page, refused)) = read.map(|read| self.page(read, shift, scheme, scale)) {
                 surface.apart = page.apart.iter().map(|part| part.node).collect();
-                surface.tiles.show(&page)
-            });
-            refused.into_iter().for_each(|why| self.say(why));
-            if let Some(Err(why)) = shown {
-                self.say(why);
+                let shown = surface.tiles.show(&page);
+                refused.into_iter().for_each(|why| self.say(why));
+                if let Err(why) = shown {
+                    self.say(why);
+                }
             }
             surface.lowered = Some((scheme, scale));
         }
         self.surfaces.insert(top, surface);
         let surfaces = &mut self.surfaces;
         self.workers.give(GIVEN, |key, pixels| {
-            let mut asked: Vec<_> = surfaces
-                .values_mut()
-                .filter_map(|surface| surface.asked.remove(&key).then_some(surface))
-                .collect();
-            let last = asked.pop();
-            for surface in asked {
-                surface.tiles.give(key, pixels.clone());
-            }
-            if let Some(surface) = last {
-                surface.tiles.give(key, pixels);
-            }
+            let asked = surfaces.values_mut();
+            let mut asked = asked.filter_map(|it| it.asked.remove(&key).then_some(&mut it.tiles));
+            let Some(first) = asked.next() else { return };
+            asked.for_each(|tiles| tiles.give(key, pixels.clone()));
+            first.give(key, pixels);
         });
         let (scrollers, scene) = (&self.scrollers, &self.scene);
         let scrolled = |node: u32| match scrollers.get(&node) {
@@ -435,13 +432,7 @@ impl View {
     }
 
     /// The page without what this renderer does not draw, and why.
-    fn page(
-        &self,
-        read: &Read,
-        by: [f32; 2],
-        scheme: Scheme,
-        scale: f32,
-    ) -> (Option<Page>, Vec<String>) {
+    fn page(&self, read: &Read, by: [f32; 2], scheme: Scheme, scale: f32) -> (Page, Vec<String>) {
         let (pictures, vectors) = (&self.pictures, &self.vectors);
         let mut clippers = read.clippers.clone();
         for clipper in &mut clippers {

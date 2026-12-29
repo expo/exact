@@ -8,7 +8,6 @@
 use crate::grid::Grid;
 use crate::host::{CallHandler, Host, HttpHandler, Mode};
 use crate::inline::Inline;
-use exact_core_engine::CoreEngine;
 
 const SCROLLBACK: usize = usize::MAX;
 

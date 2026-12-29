@@ -1,0 +1,252 @@
+{
+  "enums": {},
+  "kind": "module-schema",
+  "name": "@exact/vision",
+  "operations": [
+    {
+      "answers": "DetectedBarcodes",
+      "grants": [],
+      "name": "detectBarcodes",
+      "options": {
+        "formats": {
+          "optional": false,
+          "type": "option<string[]>",
+          "wire": {
+            "inner": {
+              "item": {
+                "kind": "string",
+                "max_bytes": null
+              },
+              "kind": "list",
+              "max_len": null
+            },
+            "kind": "option"
+          }
+        },
+        "image": {
+          "optional": false,
+          "type": "string",
+          "wire": {
+            "kind": "string",
+            "max_bytes": null
+          }
+        }
+      },
+      "result": {
+        "kind": "named",
+        "name": "DetectedBarcodes"
+      },
+      "slice": "barcodes"
+    },
+    {
+      "answers": "DetectedText",
+      "grants": [],
+      "name": "detectText",
+      "options": {
+        "image": {
+          "optional": false,
+          "type": "string",
+          "wire": {
+            "kind": "string",
+            "max_bytes": null
+          }
+        }
+      },
+      "result": {
+        "kind": "named",
+        "name": "DetectedText"
+      },
+      "slice": "text"
+    }
+  ],
+  "publishedValues": {},
+  "schemaVersion": 1,
+  "shapes": {
+    "DetectedBarcode": {
+      "boundingBox": {
+        "optional": false,
+        "type": "VisionBox",
+        "wire": {
+          "kind": "named",
+          "name": "VisionBox"
+        }
+      },
+      "format": {
+        "optional": false,
+        "type": "string",
+        "wire": {
+          "kind": "string",
+          "max_bytes": null
+        }
+      },
+      "rawValue": {
+        "optional": false,
+        "type": "string",
+        "wire": {
+          "kind": "string",
+          "max_bytes": null
+        }
+      }
+    },
+    "DetectedBarcodes": {
+      "barcodes": {
+        "optional": false,
+        "type": "DetectedBarcode[]",
+        "wire": {
+          "item": {
+            "kind": "named",
+            "name": "DetectedBarcode"
+          },
+          "kind": "list",
+          "max_len": null
+        }
+      },
+      "height": {
+        "optional": false,
+        "type": "number",
+        "wire": {
+          "kind": "float",
+          "max": null,
+          "min": null
+        }
+      },
+      "width": {
+        "optional": false,
+        "type": "number",
+        "wire": {
+          "kind": "float",
+          "max": null,
+          "min": null
+        }
+      }
+    },
+    "DetectedText": {
+      "height": {
+        "optional": false,
+        "type": "number",
+        "wire": {
+          "kind": "float",
+          "max": null,
+          "min": null
+        }
+      },
+      "lines": {
+        "optional": false,
+        "type": "TextLine[]",
+        "wire": {
+          "item": {
+            "kind": "named",
+            "name": "TextLine"
+          },
+          "kind": "list",
+          "max_len": null
+        }
+      },
+      "width": {
+        "optional": false,
+        "type": "number",
+        "wire": {
+          "kind": "float",
+          "max": null,
+          "min": null
+        }
+      }
+    },
+    "TextLine": {
+      "boundingBox": {
+        "optional": false,
+        "type": "VisionBox",
+        "wire": {
+          "kind": "named",
+          "name": "VisionBox"
+        }
+      },
+      "rawValue": {
+        "optional": false,
+        "type": "string",
+        "wire": {
+          "kind": "string",
+          "max_bytes": null
+        }
+      }
+    },
+    "VisionBox": {
+      "height": {
+        "optional": false,
+        "type": "number",
+        "wire": {
+          "kind": "float",
+          "max": null,
+          "min": null
+        }
+      },
+      "width": {
+        "optional": false,
+        "type": "number",
+        "wire": {
+          "kind": "float",
+          "max": null,
+          "min": null
+        }
+      },
+      "x": {
+        "optional": false,
+        "type": "number",
+        "wire": {
+          "kind": "float",
+          "max": null,
+          "min": null
+        }
+      },
+      "y": {
+        "optional": false,
+        "type": "number",
+        "wire": {
+          "kind": "float",
+          "max": null,
+          "min": null
+        }
+      }
+    }
+  },
+  "slices": {
+    "barcodes": {
+      "adapterSources": {
+        "ios": [
+          "swift/Picture.swift",
+          "swift/Barcodes.swift"
+        ],
+        "macos": [
+          "swift/Picture.swift",
+          "swift/Barcodes.swift"
+        ]
+      },
+      "grants": [],
+      "linkUnit": "exact_pkg_vision_barcodes"
+    },
+    "text": {
+      "adapterSources": {
+        "ios": [
+          "swift/Picture.swift",
+          "swift/Text.swift"
+        ],
+        "macos": [
+          "swift/Picture.swift",
+          "swift/Text.swift"
+        ]
+      },
+      "grants": [],
+      "linkUnit": "exact_pkg_vision_text"
+    }
+  },
+  "streams": {},
+  "targetRefusals": {
+    "android": "Use @exact/vision on iOS or macOS. On other hosts, offer manual entry.",
+    "linux": "Use @exact/vision on iOS or macOS. On other hosts, offer manual entry.",
+    "tvos": "Use @exact/vision on iOS or macOS. On other hosts, offer manual entry.",
+    "web": "Use @exact/vision on iOS or macOS. On other hosts, offer manual entry.",
+    "windows": "Use @exact/vision on iOS or macOS. On other hosts, offer manual entry."
+  },
+  "version": "0.1.0",
+  "views": {}
+}

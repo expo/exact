@@ -18,6 +18,8 @@
 | `1009/wheel-as-one` | Wheel and pinch steps that come before a frame arrive as one of each phase, and take no place from a key (D14). | `cargo test --manifest-path game/Cargo.toml -p exact-apple-world --test surface_link` | holds |
 | `1009/contacts-end` | Every contact that a surface heard go down ends with `Up` or `Cancel` (D14). | `cargo test --manifest-path gpu/Cargo.toml -p exact-gpu-surface --test input` | holds |
 | `1009/android-edits` | A tap on an Android canvas with `inputmode="text"` starts an editor for that mount. It sends drafts, commits and deletions only while the mount owns the focus (D14). | `cargo test -p exact-android --test jvm_regressions app_surface:: -- --include-ignored` | holds |
+| `1009/keys-in-order` | A held key repeats its press and has one release, which finds room in a busy frame. Wheel steps with other modifiers stay apart (D14). | `cargo test --manifest-path gpu/Cargo.toml -p exact-gpu-surface --test input` | holds |
+| `1009/android-keys` | On Android a surface with the focus hears each hardware key with its layout text and modifiers. Back, the volume keys and chords with Meta stay with Android, and Control+Tab leaves the canvas (D14). | `cargo test -p exact-android --test jvm_regressions app_surface:: -- --include-ignored` | holds |
 | `1009/loss-redraws` | After a device loss `device` runs again and the picture is the same (D3). | `cargo test --manifest-path game/Cargo.toml -p exact-apple-world --test metal_surface` | holds |
 | `1009/canvases-apart` | Canvases of one name each get their own arguments and send their own messages, removing one leaves the others, and a fifth is refused by name (D18, D19). | `cargo test -p exact-macos --test surface_panes` | holds |
 | `1009/cells-upload-changes` | A grid uploads its changed rows and no others (D12). | `cargo test --manifest-path gpu/Cargo.toml -p exact-gpu-cells --test grid` | holds |
@@ -77,6 +79,16 @@ never meets arguments older than the turn that posted it. A surface with `ARGS` 
 it has them. A Contract edited since the build can pass others; the surface then keeps the ones it
 has, and the log gets the refusal.
 
+On iOS and macOS, `captureScreenshot` reads the mounted surface's texture at display scale,
+including its alpha channel (LLP 1020.002 D7). The host sends the turn's arguments before it
+requests the picture. The frame thread takes requests before arguments and reads after the
+draw. A surface at rest keeps its last texture. A hidden or suspended surface cancels pending
+reads and refuses new ones. If the display supplies no frame for a requested draw, the
+mount cancels the reads waiting for that draw so later requests on other surfaces can finish.
+A serial writer saves PNGs off the main thread in command order, even when the surfaces
+answer out of order. Each `capture` event names the requested path. Only an app that issues
+the command links the reader and writer.
+
 The `canvas` of a game in `worlds` takes no arguments, and the check of each host with games refuses
 them by name. A game changes only by recorded inputs, so a value goes in as a message. On the web, a
 built game of `web_worlds` takes literal arguments as its start options.
@@ -124,7 +136,8 @@ mounted while its `canvas` node survives.
 
 **D14. A device that moves without pause cannot fill the queue.** Hover, wheel and pinch steps wait
 beside the mount's queue, one of each phase: deltas add up, scales multiply, and the newest hover
-stands. A scroll and the momentum after it stay apart. A third gesture that starts before the surface
+stands. Wheel steps add up only with those of the same modifiers, because one with Control zooms
+where a plain one scrolls. A scroll and the momentum after it stay apart. A third gesture that starts before the surface
 heard the second one end goes on with it, so a busy surface finds a few steps.
 
 The moves of a contact keep their places in the queue, since a drawing needs each, and leave the last
@@ -145,6 +158,16 @@ watches the touch, and no element around the canvas is pressed. Back, a hidden w
 dialog or sheet over the canvas cancel the contacts too. During a predictive back the surface takes
 no new touch. When the surface loses the focus, its held keys are released once. The frame thread
 takes up to 256 queued contact samples, reserving the last 16 slots for releases.
+
+A key has the `code` and the `key` of a `KeyboardEvent`. Only Android fills `key` and the
+modifiers. `repeat` comes from the keys that the surface already holds, on every host. On Android
+the keys wait beside the mount's queue in one order with the edits, so a character from a
+hardware keyboard and one from the software keyboard keep their places. A press takes one of 63
+places, and the release of a press that was taken always has room. A press that arrives before the
+surface hears of its focus or its window waits for them, but not past the next loss of focus.
+When Alt chose the character, as AltGr does, the key has no `alt`. An accent joins the next
+character that the surface takes, and never a chord. The surface hears Tab, and Control+Tab
+moves the focus.
 
 On Android, a tap on a surface with `inputmode="text"` opens the software keyboard. The page
 makes room as it does for a field. While the keyboard moves, the page scales the last buffer
@@ -257,7 +280,7 @@ no gap between them.
 | iOS, macOS | Built. A view in the canvas's node, arguments, fingers, mouse, wheel, pinch, keys, focus, `postMessage`, `message=`, `error=`, `exactSurface`, the described text and glyphs. iOS gives no momentum after a scroll with a trackpad. |
 | Linux | Built for the GTK window (D16). As iOS and macOS, except that glyphs come from installed fonts alone. |
 | Web | Built. A worker for each canvas, with all of the above. The browser gives no phase and no momentum of a scroll, and no pinch of a trackpad in Safari. |
-| Android | Built from API 30, the level that a game needs. Vulkan presents to a `TextureView`. The main page draws it at the displayed canvas size, in paint order and inside the same clips as stacked video. Android refuses a surface in a dialog or sheet. An empty canvas keeps its state. A dimension above the device texture limit or 8192 pixels ends the surface and raises `error=` once. Only a new mount can restart it. It has arguments, `postMessage`, `message=`, `error=`, `exactSurface`, contacts, pinch, wheel, mouse hover and physical keys after a press. The canvas is a polite live region with its label and newest description. It draws glyphs (D11). A tap with `inputmode="text"` opens the software keyboard for text and composition (D14). An app has `surfaces` or `worlds`, not both. |
+| Android | Built from API 30, the level that a game needs. Vulkan presents to a `TextureView`. The main page draws it at the displayed canvas size, in paint order and inside the same clips as stacked video. Android refuses a surface in a dialog or sheet. An empty canvas keeps its state. A dimension above the device texture limit or 8192 pixels ends the surface and raises `error=` once. Only a new mount can restart it. It has arguments, `postMessage`, `message=`, `error=`, `exactSurface`, contacts, pinch, wheel, mouse hover and, after a press, physical keys with their layout text and modifiers. The canvas is a polite live region with its label and newest description. It draws glyphs (D11). A tap with `inputmode="text"` opens the software keyboard for text and composition (D14). An app has `surfaces` or `worlds`, not both. |
 | Windows | The packaged window uses the Vulkan library of D16. It sends arguments, mouse input, wheel steps, physical keys, focus and messages. It delivers records and failures. DirectWrite selects glyphs from installed fonts. The accessibility tree uses the canvas label. |
 
 On Windows the build writes `surface.dll` beside the app and links its digest into the app's

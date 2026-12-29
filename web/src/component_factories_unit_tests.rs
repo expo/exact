@@ -110,6 +110,7 @@ fn web_component_factories_obey_w10_linear_js_and_hoisting_ratchets() {
         1,
         "component factory must be emitted exactly once"
     );
+    assert!(!js50.contains("$uk"), "unqualified keys need no helper");
     let delta = js400.len().saturating_sub(js50.len());
     let per_use = delta as f64 / 350.0;
     eprintln!(

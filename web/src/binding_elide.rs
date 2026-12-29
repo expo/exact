@@ -27,9 +27,6 @@ pub(crate) fn elide_value_binding(
     if development {
         return Ok(false);
     }
-    if !plan.facts.tx_split && !plan.facts.release_single_session && !plan.resources.is_empty() {
-        return Ok(false);
-    }
     if let Some(enclosing) = scope.enclosing_kept.as_deref() {
         // A row can compare the entire viewport while this binding reads only its width.
         let norm = if crate::resource::sources::platforms(plan) {

@@ -10,7 +10,7 @@ use super::{
 };
 use crate::{
     document::Node,
-    property::{Border, Extent, Length, Property as P, Size},
+    property::{Extent, Length, Property as P, Size},
 };
 use exact_layout::Direction;
 

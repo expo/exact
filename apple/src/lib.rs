@@ -73,6 +73,8 @@ pub use settings::account_settings;
 pub use settings::store as root_settings;
 #[cfg(exact_box_edges)]
 mod box_edges;
+#[cfg(exact_hover_look)]
+mod hover_look;
 #[cfg(exact_inset_clip)]
 mod inset_clip;
 #[cfg(all(exact_native, exact_keyboard_context))]
@@ -83,6 +85,8 @@ mod list_rotors;
 mod meter;
 #[cfg(exact_motion_transaction)]
 mod motion_transaction;
+#[cfg(all(exact_native, exact_route_motion))]
+mod route_motion;
 #[cfg(exact_scroll_clip)]
 mod scroll_clip;
 #[cfg(exact_scroll_zoom)]
@@ -780,12 +784,14 @@ pub unsafe extern "C" fn exact_session_take_delivery_check(raw: *mut Session) ->
         .is_some_and(|s| s.engine.take_delivery_check())
 }
 
+pub use exact_core_plan::host_facts::DeliveryStatus;
+
 /// # Safety
 /// The session is live and exclusive for this call.
 #[cfg_attr(any(not(feature = "captured-archive"), exact_apple_canvas), no_mangle)]
 pub unsafe extern "C" fn exact_session_delivery_checked(
     raw: *mut Session,
-    status: u8,
+    status: DeliveryStatus,
     seq: u64,
     staged: bool,
 ) -> bool {

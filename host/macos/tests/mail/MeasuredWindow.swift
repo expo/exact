@@ -100,5 +100,20 @@ extension ExactMacAppDelegate {
     scroller("60 100 300 true")
     scroll.contentView.scroll(to: NSPoint(x: 0, y: 200))
     scroller("200 100 300 false")
+    for (button, offset) in [
+      ("missing", 200), ("grow", 200), ("start", 0), ("down", 120), ("end", 300),
+    ] {
+      require(host.performAccessiblePress(find(button)!), button)
+      // A no-op has no new offset to wait for. Finish its turn before adding the document.
+      if button == "missing" { until(button) { macEditsSettled(host) } }
+      let height = button == "missing" ? 300 : 400
+      let width = Int(scroll.contentView.bounds.width)
+      let expected = "0 \(offset) \(width) \(height) \(width) 100"
+      until(expected) {
+        host.performAccessiblePress(find("check")!) && text("box") == expected
+          && (button == "missing" || button == "grow" || text("event") == expected)
+          && scroll.contentView.bounds.minY == CGFloat(offset)
+      }
+    }
   }
 }

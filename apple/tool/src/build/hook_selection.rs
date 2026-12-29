@@ -11,7 +11,7 @@ use std::{
 impl SwiftHooks {
     pub(super) fn sidebar_lists(&self) -> bool {
         self.grouped_rows
-            && self.owner.inspector
+            && (self.owner.inspector || self.owner.split_sidebar)
             && self.window_host
             && self.route_split
             && self.chrome_badges
@@ -83,6 +83,12 @@ impl SwiftHooks {
         self.route_zoom = navigation
             && (reloadable || selection::native_property(plan, &[PropId::NavigationSource]));
         self.shared_elements = navigation && (reloadable || exact_core_plan::shared_elements(plan));
+        self.route_motion = navigation
+            && super::super::prebuilt::route_motion(
+                self.canvas,
+                reloadable,
+                exact_core_plan::page_motion::has_page_motion(plan),
+            );
         self.moving_mounts = reloadable
             || navigation
             || selection::moving_mounts(plan)
@@ -380,7 +386,9 @@ impl SwiftHooks {
         self.keyboard_geometry = shared || selection::keyboard_geometry(plan);
         self.field_keys = shared || selection::window_keys(plan);
         self.key_releases = shared || selection::listens(plan, exact_plan::EventKind::Keyup);
-        self.hover = shared || selection::listens(plan, exact_plan::EventKind::Hover);
+        self.hover = shared
+            || exact_core_plan::hover_looks(plan)
+            || selection::listens(plan, exact_plan::EventKind::Hover);
         self.pointer_events = shared || exact_core_plan::pointer_events(plan);
         self.pointer_samples = shared || plan.names_samples();
         self.context_events = shared || selection::context_events(plan);

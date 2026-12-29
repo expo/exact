@@ -344,7 +344,19 @@ impl Model {
         if let Some(Hit::Control(t)) = self.focused.filter(|_| self.focused != focused) {
             self.reveal(t);
         }
+        self.tell_page();
         self.follow_handlers();
+    }
+    /// Tell an app that reads places how far its page has scrolled, when that changes.
+    fn tell_page(&mut self) {
+        let root = self.frame.controls.first();
+        let Some(root) = root.filter(|c| self.frame.observed && c.kind != Kind::Scroll) else {
+            return;
+        };
+        let top = self.top(root.target);
+        if std::mem::replace(&mut self.told_top, top) != top {
+            let _ = self.input.send(Action::Page([0., top as f32]));
+        }
     }
     /// A page taller than its window scrolls as a whole.
     fn hold_page(&mut self) {
@@ -939,6 +951,7 @@ impl Model {
                 let _ = self.input.send(Action::Scroll(t, pos));
             }
         }
+        self.tell_page();
         self.moved = true;
         self.show_bar(t);
     }

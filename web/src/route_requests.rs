@@ -62,7 +62,7 @@ pub(crate) fn join_constant_launch(
         page.request_head.html.strip_suffix("</script>"),
         page.activation.strip_prefix("<script>"),
     ) {
-        page.activation = format!("{launch}{turn}");
+        page.activation = format!("{launch}{turn}").into();
         page.request_head.html.clear();
     }
 }
@@ -427,6 +427,15 @@ fn js_for_kind(t: &Term, kind: TypeKind) -> String {
     match kind {
         TypeKind::Number if !matches!(t, Term::Literal(Value::Number(_))) => {
             format!("Number({})", js(t))
+        }
+        // Each arm of a choice is a boolean literal or a parameter's text.
+        TypeKind::Bool if let Term::If(c, a, b) = t => {
+            format!(
+                "({}?{}:{})",
+                js(c),
+                js_for_kind(a, kind),
+                js_for_kind(b, kind)
+            )
         }
         TypeKind::Bool
             if !matches!(

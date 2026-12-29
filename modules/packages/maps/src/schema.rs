@@ -269,6 +269,7 @@ pub fn projected(level: Level) -> ModuleSchema {
         published_values: vec![],
         streams: vec![],
         views: vec![ViewDecl {
+            slot: false,
             name: "Map".into(),
             slice: "core".into(),
             props: vec![

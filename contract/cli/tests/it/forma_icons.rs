@@ -52,7 +52,17 @@ fn a_literal_icon_is_written_as_its_source_form() {
         "literal",
         "\"ios\": {}, \"web\": {}",
         "  icon.reply = icon(sf \"bubble.left\", svg \"icons/reply.svg\")\n  icon.unused = icon(sf \"star\", svg \"icons/reply.svg\")\n",
-        &view("symbol:icon.reply"),
+        r#"component App:
+  view:
+    column:
+      image "symbol:icon.reply"
+      Photo(src="/a.png")
+      Photo(src="/b.png")
+component Photo(src: string):
+  view:
+    row:
+      image src
+"#,
     );
     let plan = contract::compile_path(&path).unwrap_or_else(|e| panic!("{e:?}"));
     let form = "symbol:icon|bubble.left|0 -960 960 960|M760-200v-160H200Z|icons/reply.svg";

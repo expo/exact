@@ -279,6 +279,7 @@ impl Selected {
         reject_if!(standalone && self.own == Some(Own::Seed) && self.config.show_picker =>
             "showPicker requires a per-app UIKit archive. Build with core instead of core-seed.".into());
         self.config.uikit.shared_elements = exact_core_plan::shared_elements(plan);
+        self.config.uikit.route_motion = exact_core_plan::page_motion::has_page_motion(plan);
         let per_app = standalone && !matches!(self.own, Some(Own::Seed | Own::DynamicCore));
         self.config.uikit.date_metrics = per_app && exact_apple_stamp::kinds::date_button(plan);
         self.config.uikit.button_metrics =
@@ -349,7 +350,10 @@ impl Selected {
             && !(standalone && self.config.clipboard_writer)
             && !(per_app && (self.config.show_picker || self.config.uikit.url_results))
             && !(standalone && self.config.geometry_observers)
-            && !(standalone && (self.config.list_selection || self.config.list_pins))
+            && !(standalone
+                && (self.config.list_selection
+                    || self.config.list_pins
+                    || self.config.uikit.list_strip))
             && !screen
             && !self.background_tasks
             && !self.config.sounds
@@ -402,16 +406,21 @@ impl Selected {
             resident || self.is_dynamic_core() || selection::popover_rect(plan);
         self.config.shared_labels =
             resident || self.is_dynamic_core() || selection::shared_labels(plan);
+        self.config.hover_look =
+            resident || self.is_dynamic_core() || exact_core_plan::hover_looks(plan);
         self.config.scroll_zoom =
             resident || self.is_dynamic_core() || exact_core_plan::max_zoom(plan);
         self.config.scroll_clip =
             resident || self.is_dynamic_core() || exact_core_plan::scroll_clip_margin(plan);
+        self.config.load_sizes =
+            self.links_every_reader(resident) || exact_core_plan::load_sizes(plan);
         self.config.box_edges = resident || self.is_dynamic_core() || selection::box_edges(plan);
         self.config.background_layers =
             resident || self.is_dynamic_core() || selection::background_layers(plan);
         let choice = exact_apple_stamp::classify::unlinked_pane_choice(plan);
         self.config.pane_choice = resident || self.is_dynamic_core() || choice.is_some();
         self.config.uikit.positions = !has_canvas && !resident && keyed_translation(plan);
+        self.config.screen_turn = self.links_every_reader(resident) || selection::screen_turn(plan);
         self.config.uikit.resource_usage =
             self.links_every_reader(resident) || selection::resource_usage(plan);
         if has_canvas || origin {
@@ -423,6 +432,13 @@ impl Selected {
         reject_if!(!app_host && self.uses_local_provider(plan) =>
             "Local Swift providers require a standalone UIKit app".into());
         let standalone = app_host && !self.config.worlds;
+        self.config.uikit.list_strip = exact_core_plan::lists::uses_strip(plan);
+        if !app_host {
+            list_placement::check_unlinked(plan)?;
+        } else {
+            reject_if!(self.config.uikit.list_strip && (!standalone || matches!(self.own, Some(Own::Seed | Own::DynamicCore))) =>
+                exact_apple_stamp::classify::STRIP_REMEDY.into());
+        }
         if let Some((_, message)) = exact_apple_stamp::classify::unlinked_list_pins(plan) {
             reject_if!(!(standalone || origin) || matches!(self.own, Some(Own::Seed | Own::DynamicCore)) => message.into());
             self.config.list_pins = true;
@@ -435,7 +451,9 @@ impl Selected {
             reject_if!(!(standalone || origin) || matches!(self.own, Some(Own::Seed | Own::DynamicCore)) => message.into());
             self.config.geometry_observers = true;
         }
-        if let Some((_, message)) = choice {
+        if let Some((_, message)) =
+            choice.or_else(|| exact_apple_stamp::classify::unlinked_sidebar(plan))
+        {
             reject_if!(!standalone => message.into());
         }
         self.select_app_providers(plan, manifest, standalone)
@@ -527,6 +545,9 @@ impl Selected {
     pub(super) fn link_frameworks(&self, canvas: bool, has_engine: bool, args: &mut Vec<String>) {
         if self.is_tier2() {
             args.extend(swift_args("-framework", ["CoreText", "CoreFoundation"]));
+        }
+        if self.config.uikit.show_file {
+            args.extend(swift_args("-framework", ["QuickLook"]));
         }
         if has_engine && (canvas || self.config.worlds) {
             args.extend(swift_args(
@@ -686,6 +707,7 @@ impl Selected {
             self.config.wall_clock = crate::selection::reads_wall_clock(plan);
             self.config.uikit.page = exact_core_plan::host_facts::reads_window_visibility(plan);
             self.config.uikit.activities = exact_core_plan::uses_activities(plan);
+            self.config.forget = exact_core_plan::calls_command(plan, exact_plan::FORGET);
             self.config.root_settings = plan.root_settings_required();
             self.config.shared_settings =
                 self.config.root_settings && publication::supports_multiple_scenes(plan);

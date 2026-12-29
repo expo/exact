@@ -93,6 +93,7 @@ fn session_rows_take_the_hosts_they_list() {
         let hosts: &[&str] = match op.verb {
             "record" => &["ios"],
             "select" | "deselect" | "undo" => &["web"],
+            "press" => &["web", "ios", "android"],
             _ => &["web", "ios"],
         };
         assert_eq!(op.hosts, hosts, "{}", op.verb);

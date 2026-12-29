@@ -368,6 +368,7 @@ pub(super) fn switch_hooks(colour_scopes: bool) -> String {
 impl swift_hooks::SwiftHooks {
     pub(super) fn needs_shown_input(&self, dialogs: bool) -> bool {
         dialogs
+            || self.canvas_capture
             || self.file_drops
             || self.native_views
             || self.reader.is_some()
@@ -453,6 +454,12 @@ pub(super) fn select_opt_in_hosts(
     sources.swift(own.config.playback.video_seek, "video/VideoSeek");
     sources.swift(own.config.playback.video_reports, "video/VideoReports");
     sources.swift(own.config.playback.video_reports, "video/VideoReportsUIKit");
+    sources.swift(own.config.playback.poster, "video/VideoPoster");
+    sources.swift(
+        own.config.playback.poster && controls,
+        "video/VideoPosterControls",
+    );
+    sources.swift(own.config.playback.poster, "video/VideoPosterUIKit");
     sources.swift(own.config.playback.part, "video/VideoPart");
     sources.swift(own.config.playback.picture, "video/VideoPicture");
     sources.swift(own.config.playback.picture, "video/VideoPictureUIKit");
@@ -573,9 +580,7 @@ pub(super) fn select_opt_in_hosts(
     hooks.progressive_blur = host(progressive, "progressive-blur")?;
     sources.swift(hooks.progressive_blur, "glass/ProgressiveBlur");
     swift_hooks::window_hooks::attach_effect_hosts(&mut hooks, plan, canvas, reloadable, sources);
-    let animations = link::plan_uses_animations(plan);
-    let motion = animations || link::plan_uses_press_feedback(plan);
-    reject_if!(canvas && motion => "UIKit motion is unavailable for Canvas plans");
+    let (animations, motion) = crate::admit::uikit_motion(plan, canvas)?;
     hooks.motion = !canvas && (reloadable || motion);
     if hooks.motion {
         let tracks = ["KeyframeTracks", "MotionHost", "MotionKeyframes"];
@@ -1009,6 +1014,9 @@ pub(super) fn compile_and_link(
         &mut bridge,
         &mut sources,
     );
+    if hooks.canvas_capture {
+        bridge += surface::CAPTURE_HEADER;
+    }
     sdui::attach(&root(), hooks.sdui, &mut bridge, &mut sources);
     let packages = &ctx.own.packages;
     let names = ctx
@@ -1168,6 +1176,9 @@ pub(super) fn compile_and_link(
             linker.push(archive.display().to_string());
         }
         args.extend(["-I".into(), ctx.out.display().to_string()]);
+    }
+    if ctx.own.config.uikit.update_refusals && ctx.delivery_json.is_some() {
+        args.extend(strings(&["-D", "EXACT_UPDATE_REFUSALS"]));
     }
     if ctx.flags.field_change && per_app {
         args.extend(strings(&["-D", "FIELD_CHANGE"]));
@@ -1333,7 +1344,7 @@ mod progressive_blur_tests;
 #[path = "swift_link_tests.rs"]
 mod tests;
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "macos"))]
 #[path = "release_flags_tests.rs"]
 mod release_flags_tests;
 
