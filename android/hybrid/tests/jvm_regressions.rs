@@ -1392,34 +1392,7 @@ object PlainStubParityTest {
     // Compile and run VideoCanvasTest against a plain-video stub variant (real ExactVideoHost.kt +
     // ExactNativeViewHostStub.kt, EXACT_NATIVE_VIEWS_ENABLED = false) with ExactNativeViewHostStubKt.class
     // deleted to prove plain video apps keep full parity and zero native-view runtime dependencies.
-    let mut stub_video_kt: Vec<PathBuf> = stub_kt
-        .iter()
-        .filter(|p| {
-            !p.ends_with("ExactVideoHostStub.kt")
-                && !p.ends_with("GestureControllerStub.kt")
-                && !p.ends_with("ExactTransformsStub.kt")
-                && !p.ends_with("MaterialBackdropStub.kt")
-        })
-        .cloned()
-        .collect();
-    stub_video_kt.push(
-        root.join("android/hybrid/app/src/main/java/exact/android/video/ExactVideoControlsStub.kt"),
-    );
-    stub_video_kt
-        .push(root.join("android/hybrid/app/src/main/java/exact/android/video/VideoGeometry.kt"));
-    stub_video_kt
-        .push(root.join("android/hybrid/app/src/main/java/exact/android/video/VideoPositions.kt"));
-    stub_video_kt
-        .push(root.join("android/hybrid/app/src/main/java/exact/android/video/ExactVideoHost.kt"));
-    stub_video_kt.push(java.join("media/PlaybackServiceStub.kt"));
-    stub_video_kt.push(java.join("media/MediaSource.kt"));
-    stub_video_kt.push(java.join("images/AppFiles.kt"));
-    stub_video_kt.push(java.join("GestureController.kt"));
-    stub_video_kt.push(java.join("GestureStyles.kt"));
-    stub_video_kt.push(java.join("transforms/ExactTransforms.kt"));
-    stub_video_kt.push(java.join("glass/MaterialBackdrop.kt"));
-    stub_video_kt.push(root.join("android/hybrid/tests/jvm/VideoCanvasTest.kt"));
-    stub_video_kt.sort();
+    let stub_video_kt = plain_video::sources(&java, &stub_kt);
     run_checked(
         kotlinc()
             .args(["-jvm-target", "17", "-no-stdlib", "-no-reflect", "-cp"])

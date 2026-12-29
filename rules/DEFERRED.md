@@ -417,10 +417,14 @@ than the beta still needs that reason answered.
   2026-12-23 releases the installable `shortcut-holds` provider for Fn and
   Control+Fn, including optional Escape cancellation during the hold.
 
-- **Focused text on macOS** (LLP 1172.008.003 D1). The owner waiver of
+- **Desktop accessibility on macOS** (LLP 1172.008.003 D1). The owner waiver of
   2026-12-23 for requested improvements admits the installable
   `desktop-accessibility` provider for dictation. A shortcut press can
   read up to 32 UTF-16 units before the selection in a verified field.
+  The same waiver releases two separate shortcuts. One reads a bounded
+  menu and permits one confirmed command. The other authorizes one
+  recording to replace selected text or send a separately confirmed
+  chord in the original editor.
 
 - **App-owned native modules** (owner waiver 2026-12-14, LLP 1172.008.003).
   Shop item lookup may use app-local packages on web, iOS and Android.
@@ -474,9 +478,8 @@ than the beta still needs that reason answered.
   reusable style, so a scheme change preserves the open draft.
 
 - **Native dialog backdrops** (LLP 1172.011 E6). The owner waiver of 2026-12-23
-  releases `::backdrop` with blur on painted iOS panels, macOS panel previews
-  and Android, and the color on Linux. The standing waiver for requested
-  improvements covers the color on Windows too.
+  releases `::backdrop` with blur on painted iOS panels, macOS panel previews,
+  Android and Windows, and the color on Linux.
 
 - **Sites sharing a web origin** (LLP 1172.011 E6). The panel granted a beta
   waiver on 2026-12-19 and extended it on 2026-12-20 pending owner
