@@ -560,9 +560,13 @@ pub(super) fn list_uses<'a>(plan: &'a Plan) -> &'a ListUses {
     plan.facts.list_uses.get_or_init(|| {
         let mut uses = ListUses::default();
         for action in plan.actions.iter() {
-            let mut counted = false;
-            for op in exact_plan::bytecode::instructions(plan.code(action.body)).flatten() {
-                counted |= list_work(std::slice::from_ref(&op));
+            let ops = || exact_plan::bytecode::instructions(plan.code(action.body)).flatten();
+            // Other actions count no steps and call none of these helpers.
+            if !ops().any(|op| joins_lists(&op)) {
+                continue;
+            }
+            uses.actions = uses.actions.saturating_add(1);
+            for op in ops() {
                 if op.op == Opcode::Call {
                     let n = match Stdlib::from_wire(op.args[0] as u8) {
                         Some(Stdlib::Concat) => &mut uses.concat,
@@ -573,7 +577,6 @@ pub(super) fn list_uses<'a>(plan: &'a Plan) -> &'a ListUses {
                     *n = n.saturating_add(1);
                 }
             }
-            uses.actions = uses.actions.saturating_add(u8::from(counted));
         }
         uses
     })

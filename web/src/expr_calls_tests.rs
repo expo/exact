@@ -199,12 +199,21 @@ component App
       count = 2
     seen = was
     nav = push(nav, path("item", `${next}`))
+  action short
+    let was = count
+    count = was + 1
+    if was == 0
+      marked = true
+    seen = was
+    nav = push(nav, path("item", `${was}`))
   view
     main
       button press=step
         text `${count}:${seen}`
       button press=sameSlot
         text "Same"
+      button press=short
+        text "Short"
       button press=branch
         text `Branch ${marked}`
 "#;
@@ -222,6 +231,12 @@ component App
     assert!(
         branch.contains("$stores.push(2,true)") && !branch.contains("var $s"),
         "queued writes must carry their inputs directly: {branch}"
+    );
+    let short = crate::expr::lower(&plan, plan.actions[3].body, &scope).unwrap();
+    assert!(
+        short.contains("for(const $store of $stores)$store();")
+            && !short.contains("$stores.push(2,true)"),
+        "a short branch keeps its closures: {short}"
     );
     let probe = format!(
         r#"
@@ -842,6 +857,8 @@ fn counted_actions_share_one_list_loop_and_keep_their_own_budgets() {
     let page = crate::expr_tests::build(source).unwrap();
     assert_eq!(page.matches("function $map(").count(), 1);
     assert_eq!(page.matches("$map($step,").count(), 4);
+    assert_eq!(page.matches("function $budget(").count(), 1);
+    assert_eq!(page.matches("const $step=$budget(").count(), 2);
 
     let compiled = contract::compile(source).unwrap();
     let plan = Plan::new(&compiled);
@@ -875,6 +892,37 @@ expect(double, '', [[0, Array(32768).fill(2)]]);
 s0.push(1);
 expect(double, 'IterationLimit', []);"#
     ));
+}
+
+#[test]
+fn one_counted_action_keeps_its_list_calls_inline() {
+    let source = r#"component App:
+  state items: number[] = [1, 2, 3, 4]
+  state top: number[] = []
+  state found = false
+  action add:
+    let next = items.concat([5]).slice(1)
+    items = next
+    found = next.includes(5)
+  action first:
+    top = items.slice(0, 2).map(x => x + 1)
+  action last:
+    let next = items.slice(2).filter(x => x > 1)
+    top = next
+    found = next.includes(3)
+  view:
+    column:
+      button "Add" press=add
+      button "First" press=first
+      button "Last" press=last
+      text `${items.length}:${top.length}:${found}`
+"#;
+    let page = crate::expr_tests::build(source).unwrap();
+    // Only `add` can lengthen a stored list, so only it counts its steps.
+    assert_eq!(page.matches("const $step=").count(), 1);
+    for helper in ["$budget", "$countConcat", "$countSlice", "$countIncludes"] {
+        assert!(!page.contains(helper), "{helper} has a single caller");
+    }
 }
 
 #[test]
