@@ -295,14 +295,15 @@ impl ColdContext<'_> {
         (fragment, run, in_slot): (FragmentId, u64, bool),
         size: LayoutSize,
     ) -> PlacedChild {
-        if self.recording_obs() && !(parent.run.1 && in_slot) {
+        if self.recording_obs() {
+            let stands = parent.run.1 && in_slot;
             let parent = (parent.node, parent.solver, parent.run.0);
             // As wide as its room, a box has content that only allows that. Otherwise one of the
             // two widths is its own.
             let room = child.room[0];
             let allows = |w: &MinMaxSizes| w.min_content <= room && room < w.max_content;
             let allows = child.widths.as_ref().is_some_and(allows);
-            self.record_obs(ColdObs {
+            let obs = ColdObs {
                 ineligible: child.shrinks && child.widths.is_none(),
                 intrinsic_sizes: match allows {
                     true => Some(MinMaxSizes::fixed(room)),
@@ -311,7 +312,11 @@ impl ColdContext<'_> {
                 max_content_only: child.widths.is_some_and(|w| w.max_content <= room),
                 allows,
                 ..ColdObs::layout(parent, (node, solver, run), fragment)
-            });
+            };
+            // In a narrower place, the same layout can come from the longest word too.
+            if !stands || !self.observed(&obs) {
+                self.record_obs(obs);
+            }
         }
         PlacedChild {
             offset: parent.offset(child, size),

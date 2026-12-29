@@ -242,6 +242,8 @@ fn rustflags(plan: &CoreArchivePlan, linked: bool) -> Vec<&'static str> {
             (plan.uikit.bar_menus, "exact_bar_menus"),
             (plan.uikit.leading_titles, "exact_leading_titles"),
             (plan.header_default, "exact_header_default"),
+            (plan.bar_priority, "exact_bar_priority"),
+            (plan.bar_placement, "exact_bar_placement"),
             (plan.bar_axis, "exact_bar_axis"),
             (plan.back_display, "exact_back_display"),
             (plan.uikit.tab_placement, "exact_tab_placement"),
@@ -316,6 +318,8 @@ pub(super) fn ios_dynamic_recipe(
         (true, "exact_bar_menus"),
         (true, "exact_leading_titles"),
         (true, "exact_header_default"),
+        (true, "exact_bar_priority"),
+        (true, "exact_bar_placement"),
         (true, "exact_bar_axis"),
         (true, "exact_back_display"),
         (true, "exact_tab_placement"),
@@ -361,6 +365,7 @@ pub(super) fn ios_dynamic_recipe(
         (true, "exact_share_preview"),
         (true, "exact_show_picker"),
         (true, "exact_reveal_results"),
+        (true, "exact_motion_results"),
         (true, "exact_motion_transaction"),
         (true, "exact_apple_motion"),
         (true, "exact_text_ranges"),
@@ -644,6 +649,8 @@ pub struct CoreArchivePlan {
     pub atom_press: bool,
     pub playback: crate::admit::Playback,
     pub header_default: bool,
+    pub bar_priority: bool,
+    pub bar_placement: bool,
     pub bar_axis: bool,
     pub back_display: bool,
     pub title_segments: bool,
@@ -686,6 +693,7 @@ pub struct CoreArchivePlan {
     /// A reveal with `then=`.
     pub reveal_results: bool,
     pub motion_transaction: bool,
+    pub motion_results: bool,
     pub text_ranges: bool,
     pub range_frames: bool,
     pub scroll_metrics: bool,
@@ -818,6 +826,7 @@ impl CoreArchivePlan {
     pub fn uses_no_std(&self) -> bool {
         !self.development
             && !self.motion_transaction
+            && !self.motion_results
             && !self.host_requires_std
             && !self.paint_order
             && !self.bundle_version
@@ -957,6 +966,7 @@ fn host_cfgs(plan: &CoreArchivePlan, linked: bool) -> impl Iterator<Item = &'sta
         (plan.share_preview, "exact_share_preview"),
         (plan.show_picker, "exact_show_picker"),
         (plan.reveal_results, "exact_reveal_results"),
+        (plan.motion_results, "exact_motion_results"),
         (plan.motion_transaction, "exact_motion_transaction"),
         (plan.motion_transaction, "exact_apple_motion"),
         (plan.text_ranges, "exact_text_ranges"),

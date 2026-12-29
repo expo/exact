@@ -143,6 +143,44 @@ impl Lowerer<'_> {
         }
         search::check_results(tag, parent_tag, expanded)?;
         search::check_placement(tag, self.in_header, expanded)?;
+        if let Some(attr) = expanded.iter().find(|a| a.name == "toolbarPlacement") {
+            let mut words = Vec::new();
+            crate::values::string_leaves(&attr.value, &mut words);
+            if words
+                .iter()
+                .any(|(word, _)| matches!(*word, "pinned-trailing" | "overflow"))
+            {
+                if !self.in_header || tag != "button" || !matches!(attr.value, Expr::Str(..)) {
+                    return Err(LowerError {
+                        id: "lower-attr-tag",
+                        message: r#"Write toolbarPlacement="pinned-trailing" or toolbarPlacement="overflow" as a literal on an action button in the route's first native header. Elsewhere use a button that opens a menu."#.into(),
+                        span: attr.span,
+                    });
+                }
+                if let Some(sites) = &mut self.sites {
+                    sites.bar_placement.get_or_insert(attr.span);
+                }
+            }
+        }
+        if let Some(priority) = expanded
+            .iter()
+            .find(|a| a.name == "-exact-visibility-priority")
+        {
+            if let Some(sites) = &mut self.sites {
+                if self.in_bottom_toolbar {
+                    sites.bottom_priority.get_or_insert(priority.span);
+                } else {
+                    sites.visibility_priority.get_or_insert(priority.span);
+                }
+            }
+            if !(self.in_header || self.in_bottom_toolbar) || tag != "button" {
+                return Err(LowerError {
+                    id: "lower-attr-tag",
+                    message: "Use `-exact-visibility-priority` on a header button or an iOS bottom toolbar button.".into(),
+                    span: priority.span,
+                });
+            }
+        }
         if let Some(axis) = expanded.iter().find(|a| a.name == "-exact-bar-axis") {
             if let Some(sites) = &mut self.sites {
                 sites.bar_axis.get_or_insert(axis.span);

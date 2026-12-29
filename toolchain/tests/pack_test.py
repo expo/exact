@@ -172,6 +172,7 @@ class PackHost(unittest.TestCase):
                          "modules/packages/webview/swift/BrowserProvider.swift",
                          "apple/include/Session.h", "apple/swift/Clock.c",
                          "apple/swift/FittingWidth.swift", "apple/scene/SceneReads.swift",
+                         "modules/packages/app-icon/swift/AppIcon.swift",
                          "modules/packages/barcode-scanner/swift/Camera.swift",
                          "modules/packages/clipboard/swift/Module.swift",
                          "modules/packages/clipboard/swift/ReadText.swift",

@@ -431,7 +431,8 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
     underKeyboard = target === session ? keyboardCover(session) : 0
     targetBounds.size.height += underKeyboard
     if let holder = tbc.view.superview, holder !== target {
-      targetBounds = holder.convert(targetBounds, from: target)
+      (targetBounds, underKeyboard) = tabFrame(
+        targetBounds, from: target, in: holder, keyboard: underKeyboard)
     }
     if tbc.view.frame != targetBounds {
       tbc.view.frame = targetBounds
@@ -839,7 +840,7 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
           if let ancestor = session.views[UInt32(at)] {
             if barParent.isDescendant(of: ancestor) { break }
             if let parent = ancestor.superview, barParent.isDescendant(of: parent) {
-              if canPlaceTabs(in: parent, over: outletParent) {
+              if parent.isDescendant(of: outletParent) {
                 routeSibling = ancestor
               }
               break

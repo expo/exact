@@ -176,6 +176,16 @@ pub(super) const SEEDS: &[(&str, &str, &str)] = &[
             "missing confirmation prominence",
         ),
         (
+            "applyBarPriority(barButton, item.flags)",
+            "",
+            "stale bar priority",
+        ),
+        (
+            "installBarPlacements(bar, placed(1), placed(2))",
+            "",
+            "lost reserved navigation commands",
+        ),
+        (
             "applyBarAxis(barButton, item.flags)",
             "",
             "stale bar axis",
@@ -184,6 +194,16 @@ pub(super) const SEEDS: &[(&str, &str, &str)] = &[
             "a.flags, a.search)\n      == (b.group, b.id, b.generation, b.flags, b.search)",
             "a.flags & ~(3 << 18), a.search)\n      == (b.group, b.id, b.generation, b.flags & ~(3 << 18), b.search)",
             "stale bar axis",
+        ),
+        (
+            "a.flags, a.search)\n      == (b.group, b.id, b.generation, b.flags, b.search)",
+            "a.flags & ~(3 << 21), a.search)\n      == (b.group, b.id, b.generation, b.flags & ~(3 << 21), b.search)",
+            "stale bar priority",
+        ),
+        (
+            "a.flags, a.search)\n      == (b.group, b.id, b.generation, b.flags, b.search)",
+            "a.flags & ~(3 << 23), a.search)\n      == (b.group, b.id, b.generation, b.flags & ~(3 << 23), b.search)",
+            "retired commands still occupy the navigation bar",
         ),
         (
             "applyBarProminence(self, scene, id)",

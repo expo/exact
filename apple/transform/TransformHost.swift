@@ -526,7 +526,9 @@ private final class PresentationPolicy {
       layers = next
     }
     if !transformsOnly, let background, let target = layers.last {
-      background.painted(target, reduced: UIAccessibility.isReduceMotionEnabled, still: still)
+      background.painted(target, reduced: UIAccessibility.isReduceMotionEnabled, still: still) {
+        watchMotion(host, row.node, $0)
+      }
     }
     if row.transitions == 64 { return }
     // Outer shadows are siblings of the face and play copies of its tracks. A new one joins them.
@@ -583,8 +585,9 @@ private final class PresentationPolicy {
         if timing.delay == 0 && !followsHeight && (transformsOnly || key == "opacity") {
           animation.beginTime = 0
         }
-        layer.add(animation, forKey: name)
         for shadow in mirrors { shadow.add(animation, forKey: name) }
+        watchMotion(host, row.node, animation)
+        layer.add(animation, forKey: name)
       }
       if transformsOnly {
         let scale = CGPoint(x: CGFloat(row.scale), y: CGFloat(row.scale_y))
@@ -684,3 +687,5 @@ private func cancelFoldAnimations<T: UIView>(_: T, _: CALayer, verticalOnly: Boo
 @_transparent private func faceLayer(_ layers: some BidirectionalCollection<CALayer>)
   -> CALayer?
 { layers.last }
+
+@inline(__always) private func watchMotion(_: some UIView, _: UInt32, _: CAAnimation) {}
