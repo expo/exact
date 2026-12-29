@@ -55,11 +55,14 @@ const FORBIDDEN_GLOBALS: &[&str] = &[
 pub(crate) struct AppModule {
     /// Emitted asset path (e.g. `"assets/app.<hash12>.mjs"`) when an ESM carrier is active.
     pub(crate) asset_path: String,
-    /// Local names backed by app.ts or a typed package operation.
+    /// Local names backed by app.ts, app.rs or a typed package operation.
     pub(crate) exports: BTreeSet<String>,
-    assets: BTreeMap<String, Vec<u8>>,
+    pub(super) assets: BTreeMap<String, Vec<u8>>,
     pub(crate) local_imports: bool,
     pub(crate) client: Option<Client>,
+    pub(crate) wasm_path: Option<String>,
+    pub(crate) extra_modules: Vec<String>,
+    pub(crate) fetch_origins: Vec<String>,
 }
 
 const APP_SOURCES: &str = "exact-app-modules/index.mjs";
@@ -72,6 +75,10 @@ impl AppModule {
             client,
             ..Self::default()
         }
+    }
+
+    pub(crate) fn links_wasm(&self) -> bool {
+        self.wasm_path.is_some()
     }
 
     pub(crate) fn has_owned_sources(&self) -> bool {
@@ -374,6 +381,7 @@ pub(crate) fn prepare(
                 .enumerate()
                 .map(|(i, (js, _))| (path(i), js.into_bytes()))
                 .collect(),
+            ..AppModule::default()
         },
     ))
 }
@@ -1200,14 +1208,16 @@ pub(crate) fn runtime(plan: &Plan) -> String {
         crate::resource::sources::keyed(plan),
         "familyRows(resources[row.family]);",
     );
-    let (stream, retire_stream, start) = if owned {
+    let (stream, retire_stream, start) = if owned || module.client.is_some() {
+        let stream =
+            crate::routes::select_template(include_str!("source-stream.js"), "owned", owned);
         (
-            include_str!("source-stream.js"),
+            crate::routes::select_template(&stream, "client", module.client.is_some()),
             "$retireSources();",
             "$sourceResult(i,seq,v,settle)",
         )
     } else {
-        ("", "", "settle(true,v)")
+        (String::new(), "", "settle(true,v)")
     };
     let call = choose(owned, "$sourceCall(fn,args)", "fn(...args)");
     let live = "{read:seq,live:()=>resources[i]?.seq===seq&&resources[i].pending}";
@@ -1272,7 +1282,7 @@ pub(crate) fn runtime(plan: &Plan) -> String {
                 format!("function {loader}(){{return $appMod?Promise.resolve($appMod):($appModP??={load}.then(m=>($appMod=m)).catch(e=>{{$appModP=null;throw e;}}));}}")
             },
             "",
-            String::new(),
+            pick(module.client.is_some(), ",true").to_owned(),
         )
     };
     let keeps_records = plan.facts.keeps_records.get()

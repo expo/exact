@@ -58,6 +58,7 @@ printf '%s' "$rustflags""#
         "--has-text-groups",
         "--has-resize",
         "--has-load-sizes",
+        "--has-list-strip",
         "",
     ]
     .map(build);
@@ -89,6 +90,7 @@ printf '%s' "$rustflags""#
             "--cfg exact_android_groups ",
             "--cfg exact_geometry_observers ",
             "--cfg exact_load_sizes ",
+            "--cfg exact_list_strip ",
             ""
         ]
     );

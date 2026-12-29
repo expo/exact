@@ -346,6 +346,9 @@ pub struct Labels {
     frame: u64,
     software: Option<Software>,
     pub(super) pending: Vec<Ink>,
+    /// Draws the page instead, but for its controls.
+    #[cfg(all(windows, feature = "uniform"))]
+    pub(super) uniform: Option<crate::uniform::Uniform>,
     /// The CPU draws this frame, so the walk can record throughout.
     pub(super) records: bool,
     /// Where the text of each scrolled field starts.
@@ -371,6 +374,8 @@ impl Labels {
                 frame: 0,
                 software: None,
                 pending: Vec::new(),
+                #[cfg(all(windows, feature = "uniform"))]
+                uniform: None,
                 records: false,
                 #[cfg(feature = "forms")]
                 tops: HashMap::new(),
@@ -1022,6 +1027,30 @@ impl Native for Labels {
         self.grid = grid;
     }
 
+    #[cfg(all(windows, feature = "uniform"))]
+    fn composes(&self) -> bool {
+        self.uniform.is_some()
+    }
+
+    #[cfg(all(windows, feature = "uniform"))]
+    fn delegate_scoped(&mut self, id: u32, kind: Kind, _: Rect, palette: Palette) -> bool {
+        let uniform = self.uniform.as_mut();
+        uniform.is_some_and(|uniform| uniform.draws(id, kind, palette))
+    }
+
+    #[cfg(all(windows, feature = "uniform"))]
+    fn lift(&mut self, frame: &mut Frame, boxes: &[(u32, (f32, f32))]) {
+        if let Some(uniform) = &mut self.uniform {
+            uniform.lift(frame, boxes);
+        }
+    }
+
+    #[cfg(all(windows, feature = "uniform"))]
+    fn waits(&self, area: Rect) -> bool {
+        let mut inks = self.pending.iter();
+        inks.any(|ink| !ink.bounds.intersect(area).is_empty())
+    }
+
     fn label(
         &mut self,
         view: &View<'_>,
@@ -1029,6 +1058,12 @@ impl Native for Labels {
         label: Label<'_>,
         batch: &mut Option<&mut Vec<Quad>>,
     ) -> bool {
+        #[cfg(all(windows, feature = "uniform"))]
+        if let Some(uniform) = &mut self.uniform {
+            if uniform.text(view, label) {
+                return true;
+            }
+        }
         if label.button {
             if let Err(e) = self.button(view, frame, label, batch) {
                 self.measure.failure.set(Some(e.code()));

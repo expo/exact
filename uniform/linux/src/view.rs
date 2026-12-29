@@ -1,11 +1,12 @@
 //! What a window shows, as tiles.
 use crate::{
-    Memory, Sheet,
+    Memory,
     gpu::{Gpu, Targets},
-    reader::Kept,
 };
 use exact_gpu_device::{Handle, Size, TextureView};
-use exact_uniform::{Encoded, Layer, QuickMap, QuickSet, RasterKey, Tiles, Workers, uncover};
+use exact_uniform::{
+    Encoded, Kept, Layer, QuickMap, QuickSet, RasterKey, Sheet, Tiles, Workers, uncover,
+};
 use std::{collections::VecDeque, mem, path::PathBuf};
 
 /// How many textures a surface keeps to draw other tiles into, as many as a fast scroll needs.

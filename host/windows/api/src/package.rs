@@ -112,6 +112,9 @@ pub struct App {
     /// How long the pointer and the focus rest on a button before its hint opens.
     #[serde(default, skip_serializing_if = "unset")]
     pub hints: exact_linux_api::hints::Delays,
+    /// The uniform renderer draws the page (LLP 1172.023.007 D19).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub uniform: bool,
     /// The app has functions in app.ts.
     #[serde(default)]
     pub script: bool,
@@ -243,6 +246,7 @@ pub fn describe(root: &Path, dev: bool) -> Result<App, String> {
         window,
         hints: exact_linux_api::hints::declared(&json)?,
         dev,
+        uniform: json["renderer"] == "uniform",
         script: root.join("app.ts").is_file(),
         module: Vec::new(),
         streams: String::new(),

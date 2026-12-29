@@ -60,6 +60,12 @@ impl Artwork {
         })
     }
 
+    /// The drawing of each `svg` by its place in the plan.
+    #[cfg(all(windows, feature = "uniform"))]
+    pub(crate) fn vectors(&self) -> &BTreeMap<u32, Drawing> {
+        &self.vectors
+    }
+
     /// Whether a plan shows a picture or a drawing.
     pub fn needed(plan: &Plan) -> bool {
         let shows = [NodeType::Image as u8, NodeType::Svg as u8];
@@ -121,6 +127,15 @@ pub(crate) fn remote(plan: &Plan) -> bool {
     sources(plan).into_iter().any(|names| names.is_none_or(web))
 }
 
+/// The file of a picture in the package.
+struct Packed(Arc<Artwork>, String);
+
+impl AsRef<[u8]> for Packed {
+    fn as_ref(&self) -> &[u8] {
+        &self.0.pictures[&self.1]
+    }
+}
+
 /// The package's own pictures, each decoded when an image first shows it.
 type Sizes = Arc<Mutex<HashMap<String, Result<(f32, f32), Arc<str>>>>>;
 
@@ -163,19 +178,19 @@ pub(crate) fn pictures(
             if matches!(sizes.lock().unwrap().get(source), Some(Err(_))) {
                 return None;
             }
+            // The uniform renderer decodes on threads of its own.
+            let small = cfg!(feature = "uniform") || !exact_linux_api::large_jpeg(bytes);
+            let (packed, detail_of) = (artwork.clone(), detail.clone());
+            let decode = move |source: &str| {
+                let codec = packed.codec.clone();
+                let bytes = Arc::new(Packed(packed, source.to_owned()));
+                crate::picture::shown(bytes, File::Named, &codec, detail_of.cover(source))
+            };
             let shown = match large.take(source) {
                 Some(Some(shown)) => shown,
                 Some(None) => return None,
-                None if !exact_linux_api::large_jpeg(bytes) => {
-                    crate::picture::still(bytes, File::Named, &artwork.codec, detail.cover(source))
-                }
+                None if small => decode(source),
                 None => {
-                    let (artwork, detail) = (artwork.clone(), detail.clone());
-                    let decode = move |source: &str| {
-                        let bytes = &artwork.pictures[source];
-                        let cover = detail.cover(source);
-                        crate::picture::still(bytes, File::Named, &artwork.codec, cover)
-                    };
                     let wake = wake.clone();
                     let done = move || {
                         if let Some(wake) = wake.upgrade() {
@@ -195,7 +210,7 @@ pub(crate) fn pictures(
             };
             sizes.lock().unwrap().insert(source.to_owned(), size);
             let shown = shown.ok()?;
-            detail.holds(source, shown.held);
+            detail.gives(source, &shown);
             return Some(shown.picture);
         }
         #[cfg(feature = "own-pictures")]
