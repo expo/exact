@@ -269,7 +269,12 @@ pub(super) fn tree(
                         }
                     }
                 };
-                format!("each({subject},{row}=>{key},({row},key)=>{emit})")
+                let read = if indexed {
+                    format!("({row})=>{key}")
+                } else {
+                    format!("{row}=>{key}")
+                };
+                format!("each({subject},{read},({row},key)=>{emit})")
             }
         };
         rows.push(format!("...{value}"));
