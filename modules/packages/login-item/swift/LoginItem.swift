@@ -5,41 +5,46 @@ import ServiceManagement
 
 protocol LoginService {
   var status: SMAppService.Status { get }
+  func openSettings()
   func register() throws
   func unregister() throws
 }
 
-extension SMAppService: LoginService {}
+extension SMAppService: LoginService {
+  func openSettings() { SMAppService.openSystemSettingsLoginItems() }
+}
+
+@MainActor public func recordLoginItemLaunch(_ app: NSApplication, _ event: NSAppleEventDescriptor?)
+{
+  if ExactLoginItemModule.atLogin(event) {
+    objc_setAssociatedObject(
+      app, ExactLoginItemModule.key, true, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+  }
+}
 
 final class ExactLoginItemModule: ExactModule {
   var service: LoginService = SMAppService.mainApp
   private var readers: [UUID: AsyncStream<LoginItem>.Continuation] = [:]
-  private var launchedAtLogin = false
+  // All windows share the opening event, including windows created after launch.
+  private static let token = NSObject()
+  fileprivate static let key = UnsafeRawPointer(Unmanaged.passUnretained(token).toOpaque())
+
+  private var launchedAtLogin: Bool {
+    guard let app = NSApp else { return false }
+    return objc_getAssociatedObject(app, Self.key) != nil
+  }
 
   required init(context: ExactModuleContext) {
     super.init(context: context)
-    // A session can start before AppKit delivers the opening event.
-    NotificationCenter.default.addObserver(
-      self, selector: #selector(launch), name: NSApplication.didFinishLaunchingNotification,
-      object: nil)
     NotificationCenter.default.addObserver(
       self, selector: #selector(refresh), name: NSApplication.didBecomeActiveNotification,
       object: nil)
-    launch()
   }
 
   static func atLogin(_ event: NSAppleEventDescriptor?) -> Bool {
     guard let event, event.eventID == AEEventID(kAEOpenApplication) else { return false }
-    let key = AEKeyword(keyAELaunchedAsLogInItem)
-    return event.paramDescriptor(forKeyword: key) != nil
-      || event.paramDescriptor(forKeyword: AEKeyword(keyAEPropData))?.enumCodeValue == key
-  }
-
-  @objc private func launch() {
-    if Self.atLogin(NSAppleEventManager.shared().currentAppleEvent) {
-      launchedAtLogin = true
-      refresh()
-    }
+    return event.paramDescriptor(forKeyword: AEKeyword(keyAEPropData))?.enumCodeValue
+      == AEKeyword(keyAELaunchedAsLogInItem)
   }
 
   private func snapshot() -> LoginItem {
@@ -95,7 +100,7 @@ final class ExactLoginItemModule: ExactModule {
   func openLoginItemSettings(
     context _: CallContext, args _: ExactLoginItem_OpenLoginItemSettingsArgs
   ) async throws -> Bool {
-    SMAppService.openSystemSettingsLoginItems()
+    service.openSettings()
     return true
   }
 

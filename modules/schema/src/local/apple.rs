@@ -1005,6 +1005,25 @@ pub fn apple_provider(
         .iter()
         .flat_map(|s| s.grants.iter().cloned())
         .collect();
+    if target == Target::Macos {
+        let version = |s: &str| {
+            let mut parts = s.split('.').map(|n| n.parse::<u32>().unwrap_or_default());
+            [(); 3].map(|_| parts.next().unwrap_or_default())
+        };
+        for support in schema.providers.iter().flat_map(|p| &p.targets) {
+            if support.target != target || !support.supported {
+                continue;
+            }
+            if let Some(required) = &support.min_os {
+                let manifest = release::read_manifest(app)?;
+                if let Some(os) = manifest["host"]["macos"]["minimumOS"].as_str() {
+                    if version(os) < version(required) {
+                        return Err(format!("{} requires macOS {required} or later. Raise host.macos.minimumOS from {os} to {required} or remove the import.", schema.package_id).into());
+                    }
+                }
+            }
+        }
+    }
     let access = apple_access(app, &schema.package_id, target, &grants)?;
     let mut implementations = BTreeMap::new();
     if !app_owned(id) && id != MAPS_PROVIDER {
