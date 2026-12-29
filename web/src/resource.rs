@@ -157,7 +157,8 @@ fn transactional_fact(plan: &Plan) -> bool {
         || plan
             .slots
             .iter()
-            .any(|s| s.owner.is_some() && sources::delayed(plan, s))
+            .enumerate()
+            .any(|(id, s)| s.owner.is_some() && plan.delayed_slot(id))
         || plan.view_handlers().any(|h| {
             use exact_plan::EventKind::{Navigate, Reachend};
             matches!(h.event, Reachend | Navigate)
@@ -1246,12 +1247,7 @@ fn finish(
         .join(",");
     let initializers = if let Some(owner) = arm.filter(|_| parent.is_none()) {
         view_arms::initializers(plan, owner, census, scope)
-    } else if root
-        && plan
-            .slots
-            .iter()
-            .any(|s| s.owner.is_none() && sources::delayed(plan, s))
-    {
+    } else if root && sources::delayed_roots(plan).next().is_some() {
         vec!["initialize()".into()]
     } else {
         Vec::new()

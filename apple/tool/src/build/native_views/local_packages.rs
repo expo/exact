@@ -297,6 +297,11 @@ pub(super) fn resolve_packages(
         exact_apple_stamp::classify::check_call_audio(plan, &manifest.json)?;
     }
     if let Some(record) = local::release_record(app, plan, target, calls)? {
+        if record.remote_notification {
+            result
+                .background_modes
+                .insert(local::REMOTE_NOTIFICATION.into());
+        }
         if record.background_audio {
             result.background_modes.insert("audio".into());
         }
