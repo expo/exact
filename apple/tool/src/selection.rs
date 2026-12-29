@@ -953,6 +953,7 @@ pub(crate) fn style_refusals_for_product(
     let leaf = exact_core_plan::leaf_test(plan);
     let hidden = mounts.hidden_content(&leaf);
     let anchored = exact_apple_stamp::popovers::anchored(mounts, crate::admit::inactive_site);
+    let gaps_lines = &exact_core_plan::gaps_lines(plan);
     classify::uikit_style_nodes(plan, vectors)
         .flat_map(|(i, n, styles)| {
             let gesture = exact_apple_stamp::gesture::has_gesture(plan, &n);
@@ -978,7 +979,7 @@ pub(crate) fn style_refusals_for_product(
                     let conflicts = (id == StyleId::Hyphens as u32
                         || id == StyleId::ContentTransition as u32
                         || id == StyleId::TextBoxTrim as u32
-                        || exact_core_plan::gaps_lines(plan, &b))
+                        || gaps_lines(b))
                         && !promoted.is_empty()
                         && *promoted_here;
                     let (name, carried) = style(&b, conflicts);
@@ -1231,9 +1232,7 @@ pub fn symbol_variants(plan: &Plan) -> bool {
 
 /// Whether a text can keep both ends of a line that is too long for its box.
 pub fn middle_ellipsis(plan: &Plan) -> bool {
-    plan.bindings
-        .iter()
-        .any(|b| exact_core_plan::cuts_middle(plan, &b))
+    plan.bindings.iter().any(exact_core_plan::cuts_middle(plan))
 }
 
 pub use exact_core_plan::line_room;

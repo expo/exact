@@ -503,6 +503,8 @@ impl WindowState {
                     joins = true;
                 }
             }
+            let motion = self.motion.as_ref().filter(|_| c.motion.is_some());
+            native.unseen = motion.is_some_and(|m| m.hides(target, &native.widget));
             native.apply(&c, frame.edit, &mut self.sources);
             // GTK exposes buttons, including pickers, when they acquire a parent.
             if attach_button {

@@ -12,7 +12,15 @@ impl Selected {
         header: &mut String,
         registry: &mut String,
     ) {
-        return_if!(!selected && !self.config.uikit.page && !self.is_dynamic_core());
+        let visibility = selected || self.config.uikit.page || self.is_dynamic_core();
+        if self.config.uikit.scene_capture {
+            header.push_str("int32_t exact_session_screen_captured(void *, bool);\n");
+            registry.push_str(include_str!("../../../page/ScreenCapture.swift"));
+            if !visibility {
+                registry.push_str("@MainActor func followPage(_: UIViewController, _ view: SessionView) { followScreenCapture(view) }\n");
+            }
+        }
+        return_if!(!visibility);
         if account {
             registry.push_str(include_str!("../../../page/AccountPage.swift"));
         }

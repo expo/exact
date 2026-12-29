@@ -70,7 +70,7 @@ The end state, in thirteen properties:
 - **E1.** One length type, `LayoutUnit` (signed 32-bit count of 1/64 px), stored and carried throughout every solver, with deterministic distribution.
 - **E2.** Layout maps an interned, normalized `ConstraintSpace` to an immutable `Fragment` with parent-relative integer offsets, reused by (node, space, subtree epoch), carrying its height proof.
 - **E3.** Layout is a resumable job over type-erased state machines, with checkpoints inside every loop whose length the input sets, cancelled by a layout write, under a work budget, with no process-wide state.
-- **E4.** Block and inline are the core link unit; every other formatting context and feature is a separate link unit reached only from the generated registry.
+- **E4.** Block and inline are the core link unit; every other formatting context and feature is a separate link unit reached only from the generated registry. The block and flex solvers share one choice for out-of-flow placement. A position binding, a menu placement, navigation or a top layer can select it. A product that accepts another plan keeps it.
 - **E5.** Inline formatting is the engine's own: CSS white-space processing, inline boxes and atomics, line boxes, `vertical-align`, tabs, soft hyphens.
 - **E6.** One UAX #14 breaker at the current Unicode version, with East_Asian_Width and CSS's `line-break`, `word-break` and `overflow-wrap`.
 - **E7.** One UAX #9 resolver and one Script_Extensions itemizer per paragraph, resumable from checkpoints.
