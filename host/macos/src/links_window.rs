@@ -643,6 +643,8 @@ func macMouseGesture(_: Snapshot, _: UInt32) -> Bool { true }
     if selected.archive_plan.focus_look {
         header.push_str("uint32_t exact_snapshot_focus_look(const void *, uint32_t, ExactSceneHoverFeedback *);\n");
         swift.push_str(include_str!("../swift/FocusLook.swift"));
+    } else if selected.archive_plan.hover_look || selected.archive_plan.mac_key_groups {
+        swift.push_str("@inline(__always) func macKeyLookID(_: SessionView) -> UInt32? { nil }\n");
     }
     swift_sources!(swift; selected.hover => [
         include_str!("../swift/Hover.swift"),

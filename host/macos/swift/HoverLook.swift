@@ -82,5 +82,4 @@ func hasHoverLook(_ scene: Snapshot, _ node: ExactSceneNode) -> Bool {
 
 @MainActor private func heldPress<T>(_: T, _: Bool, _: Snapshot) -> ExactScenePressFeedback? { nil }
 
-@MainActor private func macKeyLookID<T>(_: T) -> UInt32? { nil }
 @MainActor private func applyFocusLook<T>(_: T, _: NSView, _: inout ExactSceneHoverFeedback?) {}

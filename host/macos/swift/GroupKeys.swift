@@ -205,13 +205,13 @@ private struct MacGroupStop: Hashable {
   }
 
   private static func focus(
-    _ stop: MacGroupStop, _ host: SessionView, reveal: Bool = true
+    _ stop: MacGroupStop, _ host: SessionView, keyboard: Bool = true, reveal: Bool = true
   ) -> Bool {
     guard let scene = host.snapshot, scene.node(stop.id)?.generation == stop.generation,
       let owner = macInputWindow(host),
       let view = host.keyView(stop.id, in: scene, owner: owner), owner.makeFirstResponder(view)
     else { return false }
-    macKeyboardLook(host, view)
+    if keyboard { macKeyboardLook(host, view) }
     if reveal { revealMacKeyView(host) }
     return true
   }
@@ -259,6 +259,7 @@ private struct MacGroupStop: Hashable {
     weak var view: NSView?
     /// A virtualized grid also removes the rows that scroll away. Their focus must not scroll back.
     let shown: Bool
+    let keyboard: Bool
   }
 
   static func hold(_ host: SessionView) -> Held? {
@@ -271,7 +272,9 @@ private struct MacGroupStop: Hashable {
     let view = macInputWindow(host)?.firstResponder as? NSView
     // The visible part of a view that does not clip can lie outside its bounds.
     let shown = view.map { $0.visibleRect.intersects($0.bounds) } ?? false
-    return Held(stop: stop, near: group.near(stop), view: view, shown: shown)
+    return Held(
+      stop: stop, near: group.near(stop), view: view, shown: shown,
+      keyboard: macKeyLookID(host) == id)
   }
 
   /// Gives the focus to the nearest control that is left, unless something else took it.
@@ -284,7 +287,9 @@ private struct MacGroupStop: Hashable {
       responder === owner || responder === host || responder === owner.contentView
         || responder === held.view
     else { return }
-    _ = held.near.first { $0 != held.stop && focus($0, host, reveal: held.shown) }
+    _ = held.near.first {
+      $0 != held.stop && focus($0, host, keyboard: held.keyboard, reveal: held.shown)
+    }
   }
 }
 
