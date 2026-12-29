@@ -537,22 +537,31 @@ impl Dialogs {
         };
         #[cfg(exact_invokers)]
         let find = {
-            // The empty key keeps the first match in tree order across all rows.
-            let mut targets = BTreeMap::new();
-            for (&node, name) in &self.ids {
-                let Some(slot) = numbers.id(node) else {
-                    continue;
-                };
-                let candidate = (rows.index(slot), node);
-                let named = targets.entry(name.as_str()).or_insert_with(BTreeMap::new);
-                for key in [Vec::new(), invocation_scope(_core, slot)] {
-                    let first = named.entry(key).or_insert(candidate);
-                    *first = candidate.min(*first);
-                }
-            }
+            let scopes = std::cell::RefCell::new(BTreeMap::new());
             move |node, id: &str| {
-                let named = targets.get(id)?;
-                let path = invocation_scope(_core, numbers.id(node)?);
+                let slot = numbers.id(node)?;
+                let (name, nodes) = self.targets.get_key_value(id)?;
+                if nodes.len() == 1 {
+                    let target = *nodes.first()?;
+                    return numbers.id(target).map(|_| target);
+                }
+                // Only a repeated id needs the first match in each list scope.
+                let mut scopes = scopes.borrow_mut();
+                let named = scopes.entry(name).or_insert_with(|| {
+                    let mut matches = BTreeMap::new();
+                    for &node in nodes {
+                        let Some(slot) = numbers.id(node) else {
+                            continue;
+                        };
+                        let candidate = (rows.index(slot), node);
+                        for key in [Vec::new(), invocation_scope(_core, slot)] {
+                            let first = matches.entry(key).or_insert(candidate);
+                            *first = candidate.min(*first);
+                        }
+                    }
+                    matches
+                });
+                let path = invocation_scope(_core, slot);
                 let (_, target) = (0..=path.len()).rev().find_map(|i| named.get(&path[..i]))?;
                 Some(*target)
             }
