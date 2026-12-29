@@ -71,6 +71,8 @@ fn plant_lifes_table_mounts_its_declared_world_and_links_only_its_package() {
 
 #[test]
 fn a_shader_links_its_generated_drawer_and_leaves_only_the_baked_picture_in_the_app() {
+    use exact_module_schema::local::shader::PACKAGE_ID;
+
     let dir = tempfile::tempdir().unwrap();
     let app = dir.path();
     let entry = app.join("app.contract");
@@ -78,18 +80,20 @@ fn a_shader_links_its_generated_drawer_and_leaves_only_the_baked_picture_in_the_
     let wgsl = "@fragment fn fog() -> @location(0) vec4f { return vec4f(1); }";
     fs::create_dir(app.join("assets")).unwrap();
     fs::write(app.join(file), wgsl).unwrap();
-    fs::write(
-        app.join("app.json"),
-        r#"{"app":{"id":"org.example.fog","name":"Fog"},"packages":["@exact/shader"]}"#,
-    )
-    .unwrap();
+    let manifest = serde_json::json!({
+        "app": {"id": "org.example.fog", "name": "Fog"},
+        "packages": [PACKAGE_ID],
+    });
+    fs::write(app.join("app.json"), manifest.to_string()).unwrap();
     fs::write(
         &entry,
-        r#"use shader from "@exact/shader"
+        format!(
+            r#"use shader from "{PACKAGE_ID}"
 component App:
   view:
     canvas id="fog" surface=shader(src="assets/fog.wgsl") width=80 height=40 aria-hidden=true
-"#,
+"#
+        ),
     )
     .unwrap();
     let contract::PortCompiled::Ordinary(plan, map) =
@@ -100,13 +104,15 @@ component App:
     let mut given = given_to_surfaces(&plan, &map);
     given.read_shaders(&plan, app, true).unwrap();
     let rows = world_target::world_rows(app, &given).unwrap();
-    let name = "@exact/shader:fog";
-    assert_eq!(rows[name], "exact_app_shaders::Shader0");
+    let name = format!("{PACKAGE_ID}:fog");
+    assert_eq!(rows[&name], "exact_app_shaders::Shader0");
     let (manifest, dirs) = table_crate_with_dirs(&root(), app, &rows, &given.shaders, app).unwrap();
     let (deps, table) = written(&manifest);
     let drawer = &deps["exact-app-shaders"];
-    assert_eq!(drawer, &dirs[name].canonicalize().unwrap());
-    assert!(table.contains(r#""@exact/shader:fog" => exact_app_shaders::Shader0 => include_bytes!("surface-0.shaders")"#), "{table}");
+    assert_eq!(drawer, &dirs[&name].canonicalize().unwrap());
+    let row =
+        format!(r#""{name}" => exact_app_shaders::Shader0 => include_bytes!("surface-0.shaders")"#);
+    assert!(table.contains(&row), "{table}");
     let code = fs::read_to_string(drawer.join("src/lib.rs")).unwrap();
     assert!(
         code.contains(r#"pipeline(wgsl!("0/assets/fog.wgsl"), "fog", false)"#),

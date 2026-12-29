@@ -205,6 +205,8 @@ fn a_macos_collection_app_binds_the_scroll_entries_of_its_own_view() {
 
 #[test]
 fn a_macos_account_collection_refuses_shader_canvases() {
+    use exact_module_schema::local::shader::PACKAGE_ID;
+
     let app = tempfile::tempdir().unwrap();
     let path = editor_control(
         app.path(),
@@ -214,14 +216,10 @@ fn a_macos_account_collection_refuses_shader_canvases() {
     let file = app.path().join("app.json");
     let mut manifest: serde_json::Value =
         serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
-    manifest["packages"] = serde_json::json!(["@exact/shader"]);
+    manifest["packages"] = serde_json::json!([PACKAGE_ID]);
     fs::write(file, manifest.to_string()).unwrap();
     let source = fs::read_to_string(&path).unwrap();
-    fs::write(
-        &path,
-        format!("use shader from \"@exact/shader\"\n{source}"),
-    )
-    .unwrap();
+    fs::write(&path, format!("use shader from \"{PACKAGE_ID}\"\n{source}")).unwrap();
     let compiled = contract::compile_path_collection_mapped(&path).unwrap();
     let why = crate::admit::admit_collection(&compiled).unwrap_err();
     assert!(why.contains("shader canvases"), "{why}");
