@@ -32,7 +32,7 @@ pub(super) fn admit_helpers(
 }
 
 pub(super) fn account_signing() -> String {
-    format!("{ACCOUNT_SIGNING_REMEDY} Use --unsigned instead of --sign-identity, then embed the profile and sign the bundle.")
+    format!("{ACCOUNT_SIGNING_REMEDY} Supply --provisioning-profile for a signed release or use --unsigned and sign externally.")
 }
 
 /// The settings of signed updates, if this kind of product can have them. A host pack is one Core
@@ -43,6 +43,7 @@ pub(super) fn admit_updates(
     packages: &local::Packages,
     origin: bool,
     use_pack: bool,
+    gpu: bool,
 ) -> Result<Option<Vec<u8>>, String> {
     reject_if!(use_pack && packages.mac_widgets.is_some() =>
         "host.macos.widgetBundle needs a dedicated build. Omit the host pack options.".into());
@@ -50,8 +51,8 @@ pub(super) fn admit_updates(
         .map_err(|e| format!("configure Mac updates: {e}"))?;
     reject_if!(updates.is_some() && origin =>
         "macOS signed updates require an ordinary plan. Remove delivery.json from this Origin build.".into());
-    reject_if!(use_pack && (origin || updates.is_some() || app_has_worlds(app_dir)?) =>
-        "macOS host packs need a single Core archive. Omit host-pack flags for Origin, delivery or Metal world builds.".into());
+    reject_if!(use_pack && (origin || updates.is_some() || gpu) =>
+        "macOS host packs need a single Core archive. Omit host-pack flags for Origin, delivery, worlds, surfaces or shader canvases.".into());
     Ok(updates)
 }
 
@@ -109,17 +110,29 @@ pub fn record_signing_plan(
             exact_apple_tool::build::queries::MAC_STANDALONE.into(),
         ));
     }
+    if use_pack && config.app_code {
+        let refusal = exact_apple_tool::build::app_code::STANDALONE;
+        return Err(BuildError::Admission(refusal.into()));
+    }
     if use_pack && config.store {
         crate::calls::store_package(app_dir, &config, use_pack).map_err(BuildError::Admission)?;
     }
     let packages = local::macos(&plan, app_dir).map_err(BuildError::Admission)?;
     let unused = (&mut String::new(), &mut Vec::new());
-    admit_updates(app_dir, unused, &packages, origin, use_pack).map_err(BuildError::Admission)?;
+    admit_updates(
+        app_dir,
+        unused,
+        &packages,
+        origin,
+        use_pack,
+        draws_with_gpu(&manifest, &plan),
+    )
+    .map_err(BuildError::Admission)?;
     local::check_apple_client(&plan, &manifest.json, &config.bundle_id)
         .map_err(BuildError::Admission)?;
     let groups = app_groups(&manifest);
     if let Err(error) = check_signing(options, packages.needs_profile(), account.is_some())
-        .and_then(|_| check_groups(&groups, options, packages.needs_profile()))
+        .and_then(|_| check_groups(&groups, options, &packages))
     {
         blockers.push(error.to_string());
     }
@@ -146,6 +159,20 @@ pub(super) fn check_signing(
     account: bool,
 ) -> Result<(), BuildError> {
     let identity = options.signing_identity.is_some();
+    if options.provisioning_profile.is_some() {
+        if !options.release
+            || !permits_helper(options)
+            || matches!(
+                package::identity(options.signing_identity.as_deref()),
+                None | Some("-")
+            )
+        {
+            return Err(BuildError::Admission(
+                "Use --provisioning-profile with a signed direct Mac release.".into(),
+            ));
+        }
+        return Ok(());
+    }
     if profile && (!options.unsigned || identity) {
         return Err(BuildError::ExternalSigning);
     }
@@ -171,7 +198,7 @@ pub(super) fn provisioned(groups: &[&str]) -> bool {
 pub(super) fn check_groups(
     groups: &[&str],
     options: &MacosBuildOptions,
-    needs_profile: bool,
+    packages: &local::Packages,
 ) -> Result<(), BuildError> {
     let Some(first) = groups.first() else {
         return Ok(());
@@ -189,10 +216,17 @@ pub(super) fn check_groups(
     }
     let identity = package::identity(options.signing_identity.as_deref());
     if let Some(group) = groups.iter().find(|id| id.starts_with("group.")) {
-        if !options.unsigned || identity.is_some() {
-            return Err(BuildError::GroupProfile(format!("App Group {group} requires external signing. Run exact build macos --release --unsigned, embed a provisioning profile authorizing the app's entitlements and sign with the emitted plist.")));
+        if options.provisioning_profile.is_some() && packages.mac_widgets.is_some() {
+            return Err(BuildError::GroupProfile(format!(
+                "host.macos.widgetBundle needs its own provisioning profile for App Group {group}. Build with --unsigned and sign the widget and app externally."
+            )));
         }
-    } else if !needs_profile && (options.unsigned || matches!(identity, None | Some("-"))) {
+        if options.provisioning_profile.is_none() && (!options.unsigned || identity.is_some()) {
+            return Err(BuildError::GroupProfile(format!("App Group {group} requires --provisioning-profile or external signing. Run exact build macos --release --unsigned, embed a provisioning profile authorizing the app's entitlements and sign with the emitted plist.")));
+        }
+    } else if !packages.needs_profile()
+        && (options.unsigned || matches!(identity, None | Some("-")))
+    {
         return Err(identity_required(first));
     }
     Ok(())

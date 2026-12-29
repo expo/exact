@@ -184,6 +184,11 @@ fn style_hittest_respects_layer_zposition_and_refuses_unsorted_seed() {
         sort,
         "depths.indices.sorted { depth($0) < depth($1) }",
     );
+    let shader = seed(
+        "style_shader_hit",
+        "if isShaderCanvas(view) { return nil }",
+        "",
+    );
     let short_sort = seed(
         "style_short_depth_sort",
         sort,
@@ -236,6 +241,7 @@ fn style_hittest_respects_layer_zposition_and_refuses_unsorted_seed() {
     expect_failure(&unmasked, "offset mask lost its tap");
     expect_failure(&flat_mask, "flattened mask lost its tap");
     expect_failure(&repeated, "unexpected depth reads for 8 rows");
+    expect_failure(&shader, "shader took the hit");
     expect_failure(&short_sort, "later of two raised rows must win");
     expect_failure(&clipped_layout, "clipped list layout lost its tap");
     expect_failure(&overriding, "an overriding hit test lost its tap");

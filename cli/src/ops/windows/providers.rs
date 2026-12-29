@@ -72,7 +72,11 @@ pub(super) fn collect(
     let mut stage = Stage::default();
     if !plan.modules.is_empty() || !plan.views.is_empty() {
         for id in local::provider_ids(plan) {
-            if local::provider_interface(id) == local::clipboard::PACKAGE_ID {
+            if local::provider_interface(id) == local::app_icon::PACKAGE_ID {
+                let schema = local::app_icon::desktop_provider(plan, id)?;
+                schema.validate().map_err(|errors| errors[0].to_string())?;
+                stage.app_icon(&schema, "exact_windows_app::modules")?;
+            } else if local::provider_interface(id) == local::clipboard::PACKAGE_ID {
                 let schema = local::clipboard_provider(
                     plan,
                     id,
@@ -306,6 +310,7 @@ fn program(
         )
         .replace("HOSTPATH", &quoted(&source.join("host/windows/app"))?);
     let (mut modules, mut packages) = (String::new(), String::new());
+    stage.link_icon(&mut modules, &mut packages);
     for name in &stage.packages {
         modules.push_str(&format!("mod {name};\n"));
         packages.push_str(&format!("{name}::package()?, "));

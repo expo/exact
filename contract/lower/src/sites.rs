@@ -143,6 +143,8 @@ impl Backdrop {
 /// Where every row the map describes came from, in plan order.
 #[derive(Default, Debug, Clone)]
 pub struct Sites {
+    /// The compiler's checked design for source links, shared by copies of the map.
+    pub design: Option<std::sync::Arc<SiteDesign>>,
     pub(crate) capture_omissions: bool,
     pub(crate) capture_uses: bool,
     /// Checked argument types keyed by the plan's surface row index.
@@ -878,3 +880,28 @@ pub(crate) fn style_rows(bindings: &[BindingsRow], origins: &[Origin]) -> Vec<(S
 #[cfg(test)]
 #[path = "sites/region_tests.rs"]
 mod region_tests;
+
+/// The app and package design that produced this plan's theme.
+#[derive(Debug)]
+pub struct SiteDesign {
+    /// Values and references from the fold that supplied the plan.
+    pub folded: exact_forma::Folding,
+    pub(crate) app: Option<u32>,
+    pub(crate) packages: Vec<u32>,
+}
+
+impl SiteDesign {
+    /// Translate a merged declaration line back to its design file.
+    pub fn location(&self, line: u32) -> Result<(usize, u32), String> {
+        if let Some(span) = crate::theme::packages::span(&self.packages, line, 1) {
+            return Ok((span.source_id as usize, span.line));
+        }
+        let source = self.app.ok_or("missing design source")?;
+        Ok((source as usize, line))
+    }
+
+    /// Inline entries, component defaults and synthetic expressions have no design line.
+    pub fn authored(&self, line: u32) -> bool {
+        line < crate::params::LINE && (self.app.is_some() || crate::package_line(line).is_some())
+    }
+}
