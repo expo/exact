@@ -637,7 +637,7 @@ A function declared as a `stream` reports values at any time, for example `strea
 
 The stream ends when the last sender is dropped, and the resource keeps the last value. The [shortcut module](#hear-a-shortcut-in-any-program) is a complete example.
 
-`exact check windows` reads the declaration on any computer. `exact build windows` and `exact dev windows` compile the file, so they need the build tools under [Install the tools](#install-the-tools): Rust, the C++ build tools and, if the app also has an `app.ts`, an `iframe`, a declared stream or a WebSocket, `clang-cl` with `CC_x86_64_pc_windows_msvc=clang-cl` set. The build names what is missing. The first build compiles the Windows host and takes several minutes.
+`exact check windows` reads the declaration on any computer. `exact build windows` and `exact dev windows` compile the file, so they need Rust, the C++ build tools and, for some apps, `clang-cl`, as [Install the tools](#install-the-tools) explains. The build names what is missing. The first build compiles the Windows host and takes several minutes.
 
 ## Use a Rust crate
 
