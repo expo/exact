@@ -109,6 +109,8 @@ impl AppCalls {
                      target,
                      source,
                      args,
+                     #[cfg(exact_app_library)]
+                     raw_args,
                  }| {
                     let info = CallEngine::info(&capability);
                     self.held.insert(
@@ -126,6 +128,8 @@ impl AppCalls {
                         target,
                         source,
                         args,
+                        #[cfg(exact_app_library)]
+                        raw_args,
                     }
                 },
             )

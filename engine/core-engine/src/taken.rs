@@ -185,6 +185,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     target: issued.call.target,
                     source: issued.call.source,
                     args: issued.call.args,
+                    #[cfg(exact_app_library)]
+                    raw_args: issued.call.raw_args.map(exact_engine_api::RawCallArgs),
                 };
                 project(self, call, issued.call.forced, issued.call.refresh)
             })

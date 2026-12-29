@@ -18,5 +18,7 @@ fn wrap_call<C, D>(mut wrap: impl FnMut(C, &str) -> D) -> impl FnMut(Call<C>) ->
         target: call.target,
         source: call.source,
         args: call.args,
+        #[cfg(exact_app_library)]
+        raw_args: call.raw_args,
     }
 }

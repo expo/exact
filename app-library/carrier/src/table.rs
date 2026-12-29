@@ -9,14 +9,23 @@ pub struct Table {
 
 impl Table {
     pub fn new(bytes: &[u8]) -> Self {
-        let words = bytes.chunks(8).map(|chunk| {
-            let mut word = [0; 8];
-            word[..chunk.len()].copy_from_slice(chunk);
-            u64::from_ne_bytes(word)
-        });
+        Self::from_aligned(bytes.len(), |out| out.copy_from_slice(bytes))
+    }
+
+    /// Allocates one 8-byte-aligned buffer and lets `fill` write the table directly into it so
+    /// rows cross memory once without an intermediate copy.
+    pub fn from_aligned(length: usize, fill: impl FnOnce(&mut [u8])) -> Self {
+        let word_count = length.div_ceil(8);
+        let mut words: Box<[u64]> = vec![0u64; word_count].into_boxed_slice();
+        if length > 0 {
+            // SAFETY: `words` is `word_count * 8 >= length` initialized bytes and uniquely owned.
+            let slice =
+                unsafe { std::slice::from_raw_parts_mut(words.as_mut_ptr().cast::<u8>(), length) };
+            fill(slice);
+        }
         Self {
-            words: words.collect(),
-            length: bytes.len(),
+            words: Arc::from(words),
+            length,
         }
     }
 

@@ -12,6 +12,7 @@ use std::{
 
 #[cfg(feature = "http")]
 pub mod network;
+pub mod tables;
 
 /// What the build links or packs for an app: each library's entry and `grants` from `app.json`.
 #[repr(C)]
@@ -136,6 +137,11 @@ impl<Cap> Libraries<Cap> {
         self.open.is_empty()
     }
 
+    /// Clones of the currently open libraries (for sharing direct functions with `IbexAppCarrier`).
+    pub fn libraries(&self) -> Vec<Library> {
+        self.open.iter().map(|(lib, _)| lib.clone()).collect()
+    }
+
     pub fn owner(&self, source: &str) -> Option<usize> {
         let offers = |(library, _): &(Library, _)| library.sources().any(|name| name == source);
         self.open.iter().position(offers)
@@ -144,17 +150,44 @@ impl<Cap> Libraries<Cap> {
     /// Asks the owning library for `source` and returns `true`, or leaves it untouched and returns
     /// `false` when no library offers it.
     pub fn ask(&mut self, ticket: u64, cap: Cap, source: &str, args: Vec<u8>) -> bool {
+        self.ask_with_tables(ticket, cap, source, args, Vec::new())
+    }
+
+    /// As [`Self::ask`], also handing `tables` as `EXACT_CALL` views.
+    pub fn ask_with_tables(
+        &mut self,
+        ticket: u64,
+        cap: Cap,
+        source: &str,
+        args: Vec<u8>,
+        tables: Vec<Table>,
+    ) -> bool {
         let Some(owner) = self.owner(source) else {
             return false;
         };
         let answered = self.answered.clone();
-        let id = self.open[owner]
-            .1
-            .ask(source, args, Vec::new(), move |answer| {
-                answered.give(ticket, answer);
-            });
+        let id = self.open[owner].1.ask(source, args, tables, move |answer| {
+            answered.give(ticket, answer);
+        });
         self.asked.insert(ticket, (owner, id, cap));
         true
+    }
+
+    /// Encodes `values` once — flat-record lists straight into IBSL v1 `Table` views and other
+    /// arguments into plan bytes — and sends the call to the owning library.
+    pub fn ask_values(
+        &mut self,
+        plan: &exact_plan::Plan,
+        ticket: u64,
+        cap: Cap,
+        source: &str,
+        values: &[exact_plan::Value],
+    ) -> Result<bool, String> {
+        if self.owner(source).is_none() {
+            return Ok(false);
+        }
+        let (args, tables) = tables::encode_call_values(plan, source, values)?;
+        Ok(self.ask_with_tables(ticket, cap, source, args, tables))
     }
 
     /// Asks the libraries for the calls that are theirs, and leaves the others in `calls`.
@@ -169,6 +202,58 @@ impl<Cap> Libraries<Cap> {
             }
             let ticket = ticket_of(&call.capability);
             self.ask(ticket, call.capability, &call.source, call.args);
+        }
+    }
+
+    /// Routes calls using `plan` so flat-record list arguments for `app.rs` sources cross memory
+    /// once straight into `EXACT_CALL` table views, while `app.ts` sources receive plan bytes.
+    #[cfg(exact_app_library)]
+    pub fn take_with_plan(
+        &mut self,
+        plan: Option<&exact_plan::Plan>,
+        calls: &mut Vec<Call<Cap>>,
+        ticket_of: impl Fn(&Cap) -> u64,
+    ) {
+        for mut call in std::mem::take(calls) {
+            if self.owner(&call.source).is_none() {
+                if let Some(raw) = call.raw_args.take() {
+                    call.args = exact_plan::Value::list(raw.0).to_bytes();
+                }
+                calls.push(call);
+                continue;
+            }
+            let ticket = ticket_of(&call.capability);
+            match (plan, call.raw_args.take()) {
+                (Some(plan), Some(raw)) => {
+                    match tables::encode_call_values(plan, &call.source, &raw.0) {
+                        Ok((args, views)) => {
+                            self.ask_with_tables(
+                                ticket,
+                                call.capability,
+                                &call.source,
+                                args,
+                                views,
+                            );
+                        }
+                        Err(why) => {
+                            let owner = self.owner(&call.source).unwrap_or(0);
+                            self.asked.insert(ticket, (owner, 0, call.capability));
+                            self.answered.give(ticket, Err(Failure::Unavailable(why)));
+                        }
+                    }
+                }
+                (_, Some(raw)) => {
+                    self.ask(
+                        ticket,
+                        call.capability,
+                        &call.source,
+                        exact_plan::Value::list(raw.0).to_bytes(),
+                    );
+                }
+                (_, None) => {
+                    self.ask(ticket, call.capability, &call.source, call.args);
+                }
+            }
         }
     }
 

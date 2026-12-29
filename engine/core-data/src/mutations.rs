@@ -84,13 +84,28 @@ fn reaches_server(target: Option<Target>) -> bool {
 
 /// Only the host-send root includes the call encoder in a product.
 #[inline(never)]
-fn host_call(target: &str, source: &str, args: Vec<Value>) -> Work {
+fn host_call(
+    #[cfg(exact_app_library)] plan: &Plan,
+    target: &str,
+    source: &str,
+    args: Vec<Value>,
+) -> Work {
+    #[cfg(exact_app_library)]
+    let (encoded, raw_args) = if super::source_has_table_param(plan, source) {
+        (Vec::new(), Some(args))
+    } else {
+        (encode_list(&args), None)
+    };
+    #[cfg(not(exact_app_library))]
+    let encoded = encode_list(&args);
     Work::Call(Call {
         forced: false,
         refresh: false,
         target: target.into(),
         source: source.into(),
-        args: encode_list(&args),
+        args: encoded,
+        #[cfg(exact_app_library)]
+        raw_args,
     })
 }
 
@@ -610,7 +625,13 @@ impl<
                         })
                     })
             } else if CALLS {
-                Ok(host_call(plan.str(row.name), plan.str(source), args))
+                Ok(host_call(
+                    #[cfg(exact_app_library)]
+                    plan,
+                    plan.str(row.name),
+                    plan.str(source),
+                    args,
+                ))
             } else {
                 return Err(CoreFault::InvalidPlan);
             };

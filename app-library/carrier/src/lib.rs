@@ -77,6 +77,11 @@ impl Library {
         sources.map(|export| export.name.as_str())
     }
 
+    /// All exports declared by this library (sources and direct functions, with type digests).
+    pub fn exports(&self) -> &[Export] {
+        &self.exports
+    }
+
     /// Refuses a library that does not offer each of `taken` with the same types.
     pub fn offers(&self, taken: &[Export]) -> Result<(), String> {
         match taken.iter().find(|export| !self.exports.contains(export)) {
