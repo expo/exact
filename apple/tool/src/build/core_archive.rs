@@ -164,6 +164,7 @@ fn rustflags(plan: &CoreArchivePlan, linked: bool) -> Vec<&'static str> {
             "exact_update_script",
         ),
         (plan.app_http, "exact_app_http"),
+        (plan.module_emissions, "exact_module_emissions"),
         (plan.app_upload, "exact_app_upload"),
         (plan.app_download, "exact_app_download"),
         (plan.app_socket, "exact_app_socket"),
@@ -669,6 +670,7 @@ pub struct CoreArchivePlan {
     /// The rows of `event_streams`, from `Manifest::native_streams`.
     pub event_streams: String,
     pub app_modules: bool,
+    pub module_emissions: bool,
     pub mac_view_commands: bool,
     /// Resources that read one live stream share its provider call (LLP 1172.008.003 D4).
     pub shared_streams: bool,

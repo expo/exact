@@ -555,6 +555,7 @@ pub unsafe extern "C" fn exact_app_module_activation(
 
 /// # Safety
 /// The caller owns the session and supplies valid names and bytes as for exact_app_module_activation.
+#[cfg(any(not(exact_core_product), exact_module_emissions))]
 #[no_mangle]
 pub unsafe extern "C" fn exact_app_module_emit(
     raw: *mut c_void,

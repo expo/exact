@@ -952,6 +952,13 @@ fn reminder_show_alone_links_window_visibility() {
         let selected = exact_macos::select::select_for_plan(&plan, &config, true);
         let (header, _) = exact_macos::links::emit_links(&selected);
         assert_eq!(header.contains("exact_mac_window_page("), expected);
+        assert_eq!(
+            selected
+                .archive_plan
+                .product_rustflags()
+                .contains(&"exact_module_emissions"),
+            expected
+        );
         plan.module_events.clear();
     }
 }

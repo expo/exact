@@ -263,6 +263,7 @@ impl Selected {
         standalone: bool,
     ) -> std::result::Result<(), String> {
         self.select_vector_features(plan);
+        self.config.module_emissions = exact_core_plan::host_facts::foreground_events(plan);
         self.config.timer_delays = crate::selection::timer_delays(plan, self.config.any_expression);
         self.config.destructive_button = exact_core_link::plan_uses_destructive_button(plan);
         self.config.button_hints = selection::control_hints(plan);
