@@ -271,7 +271,7 @@ internal inline fun ExactTransforms.unmap(
     if (list == null) {
         receive(x, y)
     } else {
-        val point = list.local(x, y, node.shownWidth, height)
+        val point = list.inversePoint(x, y, node.shownWidth, height)
         receive(point[0], point[1])
     }
     return true

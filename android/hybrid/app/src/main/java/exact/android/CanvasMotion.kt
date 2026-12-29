@@ -29,7 +29,7 @@ internal class BoxAffine(val values: FloatArray) {
         canvas.translate(-px, -py)
     }
 
-    fun local(u: Float, v: Float, width: Float, height: Float): FloatArray {
+    fun inversePoint(u: Float, v: Float, width: Float, height: Float): FloatArray {
         val px = width * 0.5f + x
         val py = height * 0.5f + y
         point[0] = u - px

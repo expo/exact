@@ -786,7 +786,7 @@ class ExactCanvasView(
             val save = canvas.save()
             if (gt != null && gt.hasNonIdentity()) {
                 canvas.translate(xPx + gt.tx * density, yPx + gt.ty * density)
-                canvas.applyBox(gt, list, wPx, hPx)
+                applyBox(canvas, gt, list, wPx, hPx)
                 if (gt.opacity < 0.999f) {
                     primitives.saveLayer(canvas, scene, node, wPx, hPx, gt.opacity)
                 }
@@ -844,7 +844,7 @@ class ExactCanvasView(
         val save = canvas.save()
         if (gt != null && gt.hasNonIdentity()) {
             canvas.translate(xPx + gt.tx * density, yPx + gt.ty * density)
-            canvas.applyBox(gt, list, wPx, hPx)
+            applyBox(canvas, gt, list, wPx, hPx)
             if (colClipWPx > 0f) {
                 canvas.clipRect(0f, 0f, colClipWPx, hPx.coerceAtLeast(height.toFloat()))
             }
@@ -871,13 +871,12 @@ class ExactCanvasView(
         canvas.restoreToCount(save)
     }
 
-    private fun Canvas.applyBox(gt: GestureTransform, list: BoxAffine?, w: Float, h: Float) {
-        val density = this@ExactCanvasView.density
+    private fun applyBox(canvas: Canvas, gt: GestureTransform, list: BoxAffine?, w: Float, h: Float) {
         val x = w * 0.5f + (list?.x ?: 0f) * density
         val y = h * 0.5f + (list?.y ?: 0f) * density
-        if (gt.rotateDeg != 0f) rotate(gt.rotateDeg, x, y)
-        if (gt.scaled) scale(gt.scale, gt.scaleY, x, y)
-        list?.draw(this, density, w, h)
+        if (gt.rotateDeg != 0f) canvas.rotate(gt.rotateDeg, x, y)
+        if (gt.scaled) canvas.scale(gt.scale, gt.scaleY, x, y)
+        list?.draw(canvas, density, w, h)
     }
 
     internal fun drawChildren(
