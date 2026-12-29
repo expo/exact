@@ -18,7 +18,7 @@ sdkmanager 'platform-tools' 'platforms;android-36' 'build-tools;37.0.0' 'ndk;27.
 rustup target add aarch64-linux-android
 ```
 
-Run `exact setup --check` to check the SDK platform, build tools, NDK, JDK, Kotlin, Python and `zip`. For a build from the clone, it also checks Cargo and the Android target for the pinned Rust version. If a tool is missing, setup tells you how to install or select it.
+Run `exact setup --check` to check the SDK platform, build tools, NDK, JDK, Kotlin, Python and `zip`. For a build from the clone, it also checks Cargo and the Android target for the pinned Rust version. In an app's folder, it also checks what that app's Android build needs, such as `spirv-val` for its `surfaces`. If a tool is missing, setup tells you how to install or select it.
 
 An app with an `app.ts` also needs the [TypeScript tools](../start.md#typescript-tools), including `exact-ts-build`. `exact build android` names a missing one before it compiles anything.
 

@@ -799,6 +799,7 @@ struct MacPointerInput {
 }
 "#] else "@inline(__always) func holdWorkerEdits(_ session: UnsafeMutableRawPointer, _ edits: MacTextReplacement) -> (() -> Void)? { nil }\n";
             true => [include_str!("../swift/WorkerWindowUpdates.swift")];
+            selected.archive_plan.restart_session => [include_str!("../swift/WorkerRestart.swift")];
             !selected.dialogs => ["@inline(__always) func applyWorkerDialog(_ host: SessionView, _ update: AppWindowUpdates.Update) {}\n"];
             true => ["@MainActor func applyWorkerHostCommand(_ host: SessionView, _ update: AppWindowUpdates.Update, _ reveal: inout MacReveal) {\n"];
             selected.ordered_keys => ["  if update.kind == 9 { return host.shortcutInput.finish(host, update.request, prevented: update.arg != 0) }\n"];

@@ -26,7 +26,7 @@ use crate::{
 };
 use exact_core_engine::style_snapshot::SsrOccurrence;
 use exact_kernel_style::StyleId;
-use exact_plan::{BindingsRow, Code, ComponentUsesId, DerivesId, Opcode, TypeKind};
+use exact_plan::{BindingsRow, ComponentUsesId, DerivesId, Opcode, TypeKind};
 
 /// Format a numeric or tint binding that reads a component prop.
 pub(crate) fn dynamic_style(
@@ -248,28 +248,12 @@ fn emit_action_prop_arg(
         .map(|frame| exact_plan::ActionsId(frame.action_props.start + index as u32));
     let stops = acts.is_none() && prop.and_then(event).is_some();
     let event = acts.clone().or_else(|| stops.then(|| "e".to_owned()));
-    let mut curried_vals = Vec::with_capacity(curried_count);
-    // The caller evaluates every argument before it checks one.
-    let mut checks = String::new();
-    for (ci, arg_id) in ua.curried.iter().enumerate() {
-        let expr: Code = plan.arg(arg_id).expr;
-        let arg_site = format!("{site}:c{ci}");
-        let mut expr_scope = scope.clone();
-        expr_scope.ordered = true;
-        let mut val = census.expression(plan, expr, &expr_scope, &arg_site);
-        if let Some(param) = target.params.iter().nth(ci) {
-            let place = finite_writes::Site::Argument(expr);
-            if let Some(check) = finite_writes::argument_check(plan, ua.target, param, place) {
-                let name = quote(plan.str(plan.param(param).name));
-                if curried_count == 1 {
-                    val = format!("{check}({val},{name})");
-                } else {
-                    checks.push_str(&format!("{check}(p{ci},{name});"));
-                }
-            }
-        }
-        curried_vals.push(val);
-    }
+    let mut action_scope = scope.clone();
+    action_scope.ordered = true;
+    let (bindings, mut checks, end) =
+        expr::action_arguments(plan, ua.target, ua.curried, |ci, code| {
+            census.expression(plan, code, &action_scope, &format!("{site}:c{ci}"))
+        });
     let call_body =
         if let Some((_caller_def, caller_action_idx)) = plan.component_action_prop(ua.target) {
             let mut passed = Vec::with_capacity(curried_count + remaining);
@@ -279,8 +263,6 @@ fn emit_action_prop_arg(
             passed.extend(rem_params.iter().cloned().chain(acts));
             format!("$f[{caller_action_idx}]({});", passed.join(","))
         } else {
-            let mut action_scope = scope.clone();
-            action_scope.ordered = true;
             action_scope.callback_event = acts.is_some();
             census.action_expression(plan, ua.target, &action_scope, &site)
         };
@@ -312,11 +294,8 @@ fn emit_action_prop_arg(
         };
         inner.insert_str(0, stop);
     }
-    for (ci, val) in curried_vals.into_iter().enumerate().rev() {
-        inner = format!("((p{ci})=>{{{inner}}})({val});");
-    }
     let params = crate::resource::comma(rem_params.into_iter().chain(event));
-    let callback = format!("({params})=>{{{inner}}}");
+    let callback = format!("({params})=>{{{bindings}{inner}{end}}}");
     if let Some(test) = plan.event_field_read(ua.target, crate::events::WITHIN) {
         format!("Object.assign({callback},{{within:{test}}})")
     } else if scope.flat

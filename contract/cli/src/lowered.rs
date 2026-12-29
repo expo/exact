@@ -1158,7 +1158,7 @@ fn compile_file_lowered_with_holes<'a>(
             done => Ok(done),
         }
     };
-    or_keyed(file, compile)?
+    or_keyed(file, compile).map_err(|all| crate::design_faults::first(file, all))?
 }
 
 fn has_keyed_call(file: &File) -> bool {

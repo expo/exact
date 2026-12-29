@@ -61,6 +61,7 @@ extension SessionView {
   )
     -> Bool
   {
+    if restartWindow(self, commands) { return true }
     var sharing = shareCommands(self)
     var explicit = false
     var start = commands.startIndex
@@ -111,3 +112,5 @@ private struct NoShareCommands {
 @inline(__always) private func shareCommands<T: UIView>(_: T) -> NoShareCommands { .init() }
 
 @inline(__always) private func motionCommand(_: some UIView, _: UInt32, _: UInt32) {}
+
+@inline(__always) private func restartWindow<T>(_: some UIView, _: T) -> Bool { false }
