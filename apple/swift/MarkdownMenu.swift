@@ -65,6 +65,9 @@ final class MarkdownTextArea: MarkdownTextAreaBase, MarkdownTaskEditor, NSTextCo
   required init?(coder: NSCoder) { nil }
 
   private var face: (font: UIFont, color: UIColor, paragraph: NSParagraphStyle)?
+  private var pendingStyle: (UIFont, Bool, UIColor, NSTextAlignment?)?
+  private var generation = 0
+  private var ruleLayout: (CGSize, UIEdgeInsets, CGFloat)?
   private var paragraph: NSRange?
   private var rules: [NSRange] = []
   private var dividers: [UIView] = []
@@ -82,20 +85,23 @@ final class MarkdownTextArea: MarkdownTextAreaBase, MarkdownTaskEditor, NSTextCo
   override func textInputApplyStyle(
     font: UIFont, adjustsFont: Bool, color: UIColor, alignment: NSTextAlignment?
   ) {
-    guard markedTextRange == nil else { return }
+    let marked = markedTextRange != nil
+    pendingStyle = marked ? (font, adjustsFont, color, alignment) : nil
     let enabled = (fieldHints?.markdown ?? 0) != 0
-    if !enabled && stylesMarkdown { clearMarkdown() }
+    if !marked && !enabled && stylesMarkdown { clearMarkdown() }
     super.textInputApplyStyle(
       font: font, adjustsFont: adjustsFont, color: color, alignment: alignment)
-    guard enabled else { return }
+    guard enabled, !marked else { return }
     let style = typingAttributes[.paragraphStyle] as? NSParagraphStyle ?? .default
-    guard face?.font != font || face?.color != color || face?.paragraph.alignment != style.alignment
+    guard face?.font != font || face?.color != color || face?.paragraph != style
     else { return }
     face = (font, color, style)
+    placeholderLabel.font = font
     refresh()
   }
 
   override func textInputResetRecycled() {
+    pendingStyle = nil
     if stylesMarkdown { clearMarkdown() }
     undoManager?.removeAllActions(withTarget: self)
     super.textInputResetRecycled()
@@ -106,8 +112,17 @@ final class MarkdownTextArea: MarkdownTextAreaBase, MarkdownTaskEditor, NSTextCo
       let base: [NSAttributedString.Key: Any] = [
         .font: face.font, .foregroundColor: face.color, .paragraphStyle: face.paragraph,
       ]
-      textStorage.setAttributes(base, range: NSRange(0..<textStorage.length))
-      typingAttributes = base
+      let whole = NSRange(0..<textStorage.length)
+      var typing = typingAttributes
+      textStorage.beginEditing()
+      for key: NSAttributedString.Key in [.link, .strikethroughStyle, .markdownRule, .markdownCode]
+      {
+        textStorage.removeAttribute(key, range: whole)
+        typing[key] = nil
+      }
+      textStorage.addAttributes(base, range: whole)
+      textStorage.endEditing()
+      typingAttributes = typing.merging(base) { _, value in value }
     }
     face = nil
     paragraph = nil
@@ -150,11 +165,11 @@ final class MarkdownTextArea: MarkdownTextAreaBase, MarkdownTaskEditor, NSTextCo
     let before = candidateRange ?? self.selectedRange
     let length = textStorage.length
     super.setMarkedText(markedText, selectedRange: selectedRange)
-    guard !tasks.isEmpty, let mark = candidateRange, mark.location == before.location else {
-      return
-    }
+    let mark = candidateRange
+    if mark == nil { finishComposition() }
+    guard !tasks.isEmpty, mark == nil || mark?.location == before.location else { return }
     let delta = textStorage.length - length
-    guard before.length + delta == mark.length else { return }
+    guard before.length + delta == (mark?.length ?? 0) else { return }
     taskSyntax.remove(integersIn: before.location..<NSMaxRange(before))
     taskSyntax.shift(startingAt: NSMaxRange(before), by: delta)
     let text = textStorage.string as NSString
@@ -177,6 +192,14 @@ final class MarkdownTextArea: MarkdownTextAreaBase, MarkdownTaskEditor, NSTextCo
 
   override func unmarkText() {
     super.unmarkText()
+    finishComposition()
+  }
+
+  private func finishComposition() {
+    guard !composing else { return }
+    if let (font, adjusts, color, alignment) = pendingStyle {
+      textInputApplyStyle(font: font, adjustsFont: adjusts, color: color, alignment: alignment)
+    }
     refresh()
   }
 
@@ -187,6 +210,7 @@ final class MarkdownTextArea: MarkdownTextAreaBase, MarkdownTaskEditor, NSTextCo
     if resized, adjustsFontForContentSizeCategory, var face {
       face.font = .preferredFont(forTextStyle: .body, compatibleWith: traitCollection)
       self.face = face
+      placeholderLabel.font = face.font
     }
     if resized || traitCollection.hasDifferentColorAppearance(comparedTo: previous) {
       refresh()
@@ -196,12 +220,14 @@ final class MarkdownTextArea: MarkdownTextAreaBase, MarkdownTaskEditor, NSTextCo
   private var composing: Bool { markedTextRange != nil }
 
   private func refresh() {
+    generation &+= 1
     guard stylesMarkdown, !reading else { return }
     reading = true
     Task { @MainActor [weak self] in
       guard let self else { return }
       defer { reading = false }
       while stylesMarkdown && !composing {
+        let revision = generation
         let source = textStorage.string
         let reveal = selection
         let requested = activeParagraph
@@ -209,6 +235,7 @@ final class MarkdownTextArea: MarkdownTextAreaBase, MarkdownTaskEditor, NSTextCo
         let result = await Task.detached(priority: .userInitiated) {
           MarkdownStyle(source, reveal)
         }.value
+        guard revision == generation else { continue }
         guard stylesMarkdown, let style = result else { return }
         guard source.utf8.elementsEqual(textStorage.string.utf8), requested == activeParagraph
         else { continue }
@@ -227,6 +254,7 @@ final class MarkdownTextArea: MarkdownTextAreaBase, MarkdownTaskEditor, NSTextCo
         typing[.kern] = typingAttributes[.kern]
         typingAttributes = typing
         rules = style.rules
+        ruleLayout = nil
         setNeedsLayout()
         return
       }
@@ -234,6 +262,13 @@ final class MarkdownTextArea: MarkdownTextAreaBase, MarkdownTaskEditor, NSTextCo
   }
 
   private func layoutRules() {
+    guard !rules.isEmpty || !dividers.isEmpty else { return }
+    let padding = textContainer.lineFragmentPadding
+    let size = textContainer.size
+    let inset = textContainerInset
+    if let cached = ruleLayout, cached == (size, inset, padding) { return }
+    guard let layout = textLayoutManager, let content = layout.textContentManager else { return }
+    ruleLayout = (size, inset, padding)
     while dividers.count > rules.count { dividers.removeLast().removeFromSuperview() }
     for (index, rule) in rules.enumerated() {
       if index == dividers.count {
@@ -244,15 +279,24 @@ final class MarkdownTextArea: MarkdownTextAreaBase, MarkdownTaskEditor, NSTextCo
         dividers.append(line)
       }
       let line = dividers[index]
-      guard rule.location < textStorage.length,
-        let start = position(from: beginningOfDocument, offset: rule.location)
-      else {
-        line.isHidden = true
-        continue
+      line.isHidden = true
+      guard NSMaxRange(rule) <= textStorage.length,
+        let start = content.location(content.documentRange.location, offsetBy: rule.location),
+        let end = content.location(start, offsetBy: rule.length),
+        let range = NSTextRange(location: start, end: end)
+      else { continue }
+      var first: CGRect?
+      layout.enumerateTextSegments(in: range, type: .standard, options: [.rangeNotRequired]) {
+        _, rect, _, _ in
+        first = rect
+        return false
       }
-      let y = caretRect(for: start).midY
+      guard let rect = first, !rect.isEmpty, !rect.isInfinite, rect.midY.isFinite,
+        size.width.isFinite, size.width > 2 * padding
+      else { continue }
       line.frame = CGRect(
-        x: textContainerInset.left, y: y, width: textContainer.size.width, height: 1)
+        x: inset.left + padding, y: inset.top + rect.midY - 0.5,
+        width: size.width - 2 * padding, height: 1)
       line.isHidden = false
     }
   }

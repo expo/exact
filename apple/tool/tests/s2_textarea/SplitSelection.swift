@@ -9,6 +9,9 @@ func exact_mac_markdown(
   _ command: String, _: String
 ) -> UnsafeMutablePointer<CChar>? {
   let offsets = Array(UnsafeBufferPointer(start: ranges, count: 2 * count))
+  if command.isEmpty, String(cString: source) == "A\n- [ ] task" {
+    return strdup(#"{"p":[[2,12,4,0,0,0]],"content":[8],"s":[],"h":[],"r":[]}"#)
+  }
   if command.isEmpty, String(cString: source).hasPrefix("## Title") {
     let heading = offsets.first.map { $0 <= 8 } ?? false
     let body = offsets.first.map { 10...40 ~= $0 } ?? false
@@ -108,5 +111,138 @@ extension TextAreaProbeMain {
       check(editor.selectedRanges == after, "Redo selected \(editor.selectedRanges)")
     }
     editor.undoManager?.removeAllActions()
+  }
+}
+
+extension TextAreaProbeMain {
+  static func checkMarkdownStyle(_ area: MarkdownTextArea) {
+    let source = "## Title\n\n**bold** [label](https://e.co)\n\n---"
+    area.textInputHost?.snapshot?.texts[4] = source
+    area.textInputHost?.fieldFace(4)
+    area.textInputApplyStyle(
+      font: .systemFont(ofSize: 20), adjustsFont: false, color: .label, alignment: nil)
+    func attribute(_ key: NSAttributedString.Key, _ offset: Int) -> Any? {
+      check(
+        area.textStorage.length > offset,
+        "missing Markdown source at \(offset) in \(area.text.debugDescription)")
+      return area.textStorage.attribute(key, at: offset, effectiveRange: nil)
+    }
+    func color(_ offset: Int) -> UIColor? { attribute(.foregroundColor, offset) as? UIColor }
+    func waitForColor(_ offset: Int, _ expected: UIColor) {
+      let deadline = Date().addingTimeInterval(3)
+      while color(offset) != expected && Date() < deadline {
+        RunLoop.main.run(mode: .default, before: deadline)
+      }
+      check(color(offset) == expected, "wrong Markdown marker at \(offset)")
+    }
+    func waitForStyle() {
+      let deadline = Date().addingTimeInterval(3)
+      while area.reading && Date() < deadline {
+        RunLoop.main.run(mode: .default, before: deadline)
+      }
+      check(!area.reading, "Markdown styling did not finish")
+    }
+    waitForColor(0, .clear)
+    check(color(10) == .clear, "blurred bold exposed its marks")
+    check((attribute(.font, 3) as? UIFont)?.pointSize == 28, "heading ignored the field size")
+    check(
+      (attribute(.font, 12) as? UIFont)?.fontDescriptor.symbolicTraits.contains(.traitBold) == true,
+      "bold lost its weight")
+    check((attribute(.link, 20) as? URL)?.absoluteString == "https://e.co", "missing Markdown link")
+    area.layoutIfNeeded()
+    let line = area.subviews.first { $0.backgroundColor == .separator && $0.frame.height == 1 }
+    check(attribute(.markdownRule, 42) != nil && (line?.frame.width ?? 0) > 0, "missing divider")
+    area.textContainer.lineFragmentPadding = 7
+    area.setNeedsLayout()
+    area.layoutIfNeeded()
+    check(line?.frame.minX == area.textContainerInset.left + 7, "divider ignored padding")
+    let size = CGSize(width: 500, height: CGFloat.greatestFiniteMagnitude)
+    let height = area.sizeThatFits(size).height
+    area.textInputApplyStyle(
+      font: .systemFont(ofSize: 24), adjustsFont: false, color: .label, alignment: nil)
+    waitForStyle()
+    check(area.sizeThatFits(size).height > height, "growing field ignored the new type size")
+    check((attribute(.font, 3) as? UIFont)?.pointSize ?? 0 > 33, "heading did not scale")
+    check(area.placeholderLabel.font.pointSize == 24, "placeholder kept the old font")
+    let spaced = NSMutableParagraphStyle()
+    spaced.lineSpacing = 9
+    area.typingAttributes[.paragraphStyle] = spaced
+    area.textInputApplyStyle(
+      font: .systemFont(ofSize: 24), adjustsFont: false, color: .label, alignment: nil)
+    area.textStorage.addAttribute(.foregroundColor, value: UIColor.red, range: NSRange(0..<1))
+    waitForStyle()
+    check(
+      (attribute(.paragraphStyle, 3) as? NSParagraphStyle)?.lineSpacing == 9,
+      "line spacing change lost")
+    check(area.becomeFirstResponder(), "Markdown focus")
+    area.selectedRange = NSRange(4..<4)
+    waitForColor(0, .secondaryLabel)
+    area.selectedRange = NSRange(13..<13)
+    waitForColor(10, .secondaryLabel)
+    check(
+      color(0) == .clear && area.selectedRange == NSRange(13..<13),
+      "reveal moved the caret or kept the heading open")
+    check(area.resignFirstResponder(), "Markdown blur")
+    waitForColor(10, .clear)
+    check(area.becomeFirstResponder(), "Markdown refocus")
+    area.selectedRange = NSRange(13..<13)
+    waitForColor(10, .secondaryLabel)
+    area.undoManager?.removeAllActions()
+    area.insertText("x")
+    waitForStyle()
+    area.undoManager?.undo()
+    waitForStyle()
+    check(area.text == source, "repaint changed undo")
+    area.selectedRange = NSRange(45..<45)
+    area.textStorage.addAttribute(.foregroundColor, value: UIColor.red, range: NSRange(0..<1))
+    area.setMarkedText("に", selectedRange: NSRange(1..<1))
+    waitForStyle()
+    check(
+      area.markedTextRange != nil && color(0) == .red,
+      "Markdown repaint interrupted composition")
+    let inset = area.textContainerInset
+    area.textContainerInset.top += 10
+    area.textInputHost?.snapshot?.hints[4]?.markdown = 0
+    area.textInputApplyStyle(
+      font: .systemFont(ofSize: 24), adjustsFont: false, color: .label, alignment: nil)
+    check(area.textContainerInset == inset, "composition skipped padding")
+    check(area.markedTextRange != nil && attribute(.link, 20) != nil, "cleared a marked field")
+    area.unmarkText()
+    waitForStyle()
+    check(
+      color(0) != .clear && attribute(.link, 20) == nil && line?.superview == nil,
+      "plain mode retained Markdown attributes")
+    let pill = NSAttributedString.Key("ExactFieldAtom")
+    area.textStorage.addAttributes([pill: "pill", .kern: 2], range: NSRange(12..<16))
+    area.typingAttributes[.kern] = 2
+    area.textInputHost?.snapshot?.hints[4]?.markdown = 1
+    area.textInputApplyStyle(
+      font: .systemFont(ofSize: 20), adjustsFont: false, color: .label, alignment: nil)
+    waitForStyle()
+    area.textInputHost?.snapshot?.hints[4]?.markdown = 0
+    area.textInputApplyStyle(
+      font: .systemFont(ofSize: 20), adjustsFont: false, color: .label, alignment: nil)
+    check(
+      attribute(pill, 12) != nil && attribute(.kern, 12) as? Int == 2,
+      "plain mode stripped a pill or its spacing")
+    check(area.typingAttributes[.kern] as? Int == 2, "plain mode lost typing spacing")
+    area.textInputHost?.snapshot?.hints[4]?.markdown = 1
+    area.text = "A\n- [ ] task"
+    area.textInputApplyStyle(
+      font: .systemFont(ofSize: 20), adjustsFont: false, color: .label, alignment: nil)
+    waitForStyle()
+    area.selectedRange = NSRange(0..<0)
+    area.setMarkedText("に", selectedRange: NSRange(1..<1))
+    area.layoutIfNeeded()
+    func hasTask() -> Bool { area.subviews.contains { $0.accessibilityLabel == "task" } }
+    check(hasTask(), "candidate displaced the task")
+    area.setMarkedText("", selectedRange: NSRange(0..<0))
+    area.layoutIfNeeded()
+    let content = area.textLayoutManager!.textContentManager as! NSTextContentStorage
+    let task = area.textContentStorage(content, textParagraphWith: NSRange(2..<12))
+    check(hasTask() && task != nil, "empty candidate displaced the task")
+    area.unmarkText()
+    check(area.resignFirstResponder(), "Markdown blur after composition")
+    waitForStyle()
   }
 }
