@@ -328,3 +328,170 @@ fn seeded_button_that_unsets_its_visibility_comes_back() {
         stage.panel(shown, [5., 45.]);
     }
 }
+
+/// GTK takes the state away from a widget that it maps, also when the window comes back.
+#[gtk4::test]
+#[ignore = "requires a GTK display"]
+fn seeded_aria_hidden_holds_from_the_first_frame() {
+    for (element, moves) in [
+        (r#"button "Save" press=toggle"#, false),
+        (r#"button "Save" press=toggle"#, true),
+        (r#"input value="" aria-label="Name""#, false),
+        (r#"textarea value="" aria-label="Note""#, false),
+        (r#"text "Plain""#, false),
+    ] {
+        let motion = if moves {
+            " transition=\"opacity 1s\""
+        } else {
+            ""
+        };
+        let source = format!(
+            "component App:\n  state open = true\n  action toggle:\n    open = !open\n  view:\n    column width=400 height=300:\n      {element} testId=\"panel\" aria-hidden=true width=200 height=60{motion}\n"
+        );
+        let stage = Stage::open(&source, "panel", 0, true);
+        let widget = stage.widget();
+        let read = native::spoken(&widget);
+        assert!(widget.is_mapped());
+        assert!(hidden_from_assistive_technology(&read), "{element}{motion}");
+        stage.state.window.set_visible(false);
+        stage.state.window.present();
+        stage.wait();
+        assert!(widget.is_mapped());
+        assert!(hidden_from_assistive_technology(&read), "{element}{motion}");
+    }
+}
+
+/// The window opens with a dialog over the page.
+#[gtk4::test]
+#[ignore = "requires a GTK display"]
+fn seeded_page_behind_a_first_dialog_is_hidden_until_it_closes() {
+    let root = gtk4::Overlay::new();
+    let page = gtk4::ScrolledWindow::new();
+    root.set_child(Some(&page));
+    let window = Window::builder().child(&root).build();
+    let dialog = native::DialogSlot::new(&root);
+    dialog.display(&page, true).unwrap();
+    window.present();
+    composition::wait_for_editor_frame(&window);
+    assert!(page.is_mapped());
+    assert!(hidden_from_assistive_technology(page.upcast_ref()));
+    dialog.display(&page, false);
+    window.set_visible(false);
+    window.present();
+    composition::wait_for_editor_frame(&window);
+    assert!(!hidden_from_assistive_technology(page.upcast_ref()));
+    window.destroy();
+}
+
+#[gtk4::test]
+#[ignore = "requires a GTK display"]
+fn seeded_hidden_field_leaves_autofocus_to_the_next_one() {
+    let field = |id: &str, hides: &str| {
+        format!(
+            "input testId=\"{id}\" value=\"\" aria-label=\"{id}\" autofocus=true height=30{hides}"
+        )
+    };
+    let next = field("panel", "");
+    let hidden = " visibility=\"hidden\"";
+    for before in [
+        field("first", hidden),
+        format!("column{hidden}:\n        {}", field("first", "")),
+    ] {
+        let source = format!(
+            "component App:\n  view:\n    column width=400 height=300:\n      button \"Go\" height=40\n      {before}\n      {next}\n"
+        );
+        let stage = Stage::open(&source, "panel", 0, true);
+        let focus = gtk4::prelude::GtkWindowExt::focus(&stage.state.window);
+        assert!(
+            focus.is_some_and(|w| w == stage.widget() || w.is_ancestor(&stage.widget())),
+            "{before}"
+        );
+    }
+}
+
+#[cfg(feature = "commands")]
+#[gtk4::test]
+#[ignore = "requires a GTK display"]
+fn seeded_button_that_keyframes_hide_gives_up_its_shortcut() {
+    let source = r##"keyframes away:
+  from visibility="visible"
+  to visibility="hidden"
+
+component App:
+  state saved = 0
+  action save:
+    saved = saved + 1
+  view:
+    column width=400 height=300:
+      column testId="panel" animation="away 1s linear forwards":
+        button "Save" testId="save" press=save aria-keyshortcuts="Control+S" height=40
+"##;
+    let host = boot(source);
+    let [panel, save] = ["panel", "save"].map(|id| target(&host, id));
+    let policy = || commands::Policy::read(&contract::compile(source).unwrap());
+    let options = Options {
+        commands: Some(policy()),
+        ..Options::default()
+    };
+    let turns = [Action::Presented(1), Action::Size(400, 200), Action::End];
+    let frames = replies_with::<true>(host, turns, options);
+    assert_eq!(frames.len(), 2);
+    let mut stage = Stage::show(frames, panel, true);
+    let (input, pressed) = mpsc::channel();
+    let window = stage.state.window.clone();
+    let root = window.child().and_downcast::<gtk4::Overlay>().unwrap();
+    window.set_child(None::<&Widget>);
+    let editors = stage.state.editors.clone();
+    let menus = commands::Menus::attach(&window, &root, policy(), editors, input, None);
+    stage.state.commands = Some(menus);
+    stage.next();
+    stage.wait();
+    let strike = || {
+        let controllers = window.observe_controllers();
+        for at in 0..controllers.n_items() {
+            let keys = controllers
+                .item(at)
+                .and_downcast::<gtk4::EventControllerKey>();
+            if let Some(keys) = keys {
+                let (key, held) = (u32::from('s'), gdk::ModifierType::CONTROL_MASK);
+                keys.emit_by_name::<bool>("key-pressed", &[&key, &0_u32, &held]);
+            }
+        }
+        match pressed.try_recv() {
+            Ok(Action::Command(target, _)) => Some(target.node),
+            _ => None,
+        }
+    };
+    stage.at(10.);
+    assert_eq!(strike(), Some(save.node));
+    stage.at(11.);
+    assert!(!stage.widget().is_mapped());
+    assert_eq!(strike(), None);
+}
+
+#[gtk4::test]
+#[ignore = "requires a GTK display"]
+fn seeded_dialog_gives_its_focus_past_a_hidden_control() {
+    let source = r##"component App:
+  action ask:
+    showModal("ask")
+  view:
+    column width=400 height=300:
+      button "Ask" testId="go" press=ask height=40
+      dialog id="ask" aria-label="Ask" width=200:
+        button "Hidden" commandfor="ask" command="close" visibility="hidden" height=40
+        button "Close" testId="close" commandfor="ask" command="close" height=40
+"##;
+    let host = boot(source);
+    let go = target(&host, "go");
+    let close = host.find("close").unwrap();
+    let actions = [Action::Presented(1), Action::Press(go), Action::End];
+    let frames = replies_with::<true>(host, actions, Options::default());
+    assert_eq!(frames.len(), 2);
+    let mut stage = Stage::show(frames, go, true);
+    stage.next();
+    let focus = gtk4::prelude::GtkWindowExt::focus(&stage.state.window);
+    let mut widgets = stage.state.widgets.iter();
+    let (_, shown) = widgets.find(|(target, _)| target.node == close).unwrap();
+    assert_eq!(focus.as_ref(), Some(&shown.widget));
+}

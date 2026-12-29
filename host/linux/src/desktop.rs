@@ -611,6 +611,7 @@ impl WindowState {
                 && c.modal == frame.dialog.is_some()
                 && c.kind == Kind::Field
                 && c.meta.preferences.as_ref().is_some_and(|p| p.autofocus)
+                && !native::concealed(&native.widget)
             {
                 autofocus = Some(
                     native::editor(&native.widget)
@@ -634,6 +635,7 @@ impl WindowState {
                 && focus.is_none()
                 && c.modal
                 && native.widget.is_focusable()
+                && !native::concealed(&native.widget)
             {
                 focus = Some(native.widget.clone());
             }
