@@ -45,7 +45,7 @@ fn scalar(v: &Value) -> Size {
     }
 }
 
-/// Keep the largest shared container measured during one evaluation.
+/// Keep the largest shared container while another reader still holds it.
 /// Holding the allocation prevents a later value from reusing its address.
 #[derive(Default)]
 pub(super) struct Sizes {
@@ -121,11 +121,9 @@ impl Sizes {
                 // A repeated parent reuses its own size. An option can share
                 // its contents without increasing the child's reference count.
                 if out.nodes >= 64 && (through_option || Items::strong_count(xs) > 1) {
-                    if self
-                        .largest
-                        .as_ref()
-                        .is_none_or(|(_, old)| old.nodes < out.nodes)
-                    {
+                    if self.largest.as_ref().is_none_or(|(held, old)| {
+                        old.nodes < out.nodes || Items::strong_count(held) == 1
+                    }) {
                         self.largest = Some((xs.clone(), out));
                     }
                     if level != 0 {
