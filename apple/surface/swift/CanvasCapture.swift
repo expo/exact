@@ -178,15 +178,15 @@ private func canvasPixels(_ token: UInt, _ w: UInt32, _ h: UInt32, _ bytes: Unsa
     objc_setAssociatedObject(host, key, requests, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
   }
   switch kind {
-  case 114, 119:
+  case 122, 127:
     requests.node = arg
     requests.sides.removeAll()
     requests.bytes.removeAll()
-  case 115...118: requests.sides.append(CGFloat(Float(bitPattern: arg)))
-  case 120:
+  case 123...126: requests.sides.append(CGFloat(Float(bitPattern: arg)))
+  case 128:
     var word = arg.littleEndian
     withUnsafeBytes(of: &word) { requests.bytes.append(contentsOf: $0) }
-  case 121: requests.save(host, String(decoding: requests.bytes.prefix(Int(arg)), as: UTF8.self))
+  case 129: requests.save(host, String(decoding: requests.bytes.prefix(Int(arg)), as: UTF8.self))
   default: break
   }
 }

@@ -863,6 +863,9 @@ fn only_a_canvas_capture_links_the_png_writer() {
         ))
         .unwrap();
         let commands = select(&plan, false, false, false).unwrap();
+        let mut archive = crate::build::CoreArchivePlan::default();
+        commands.configure_archive(&mut archive);
+        assert_eq!(archive.canvas_capture, save);
         let hooks = crate::build::swift_hooks::SwiftHooks {
             canvas_capture: commands.canvas_capture,
             ..Default::default()

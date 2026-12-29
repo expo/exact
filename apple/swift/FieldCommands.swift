@@ -74,7 +74,7 @@ extension SessionView {
       let batch = commands[start...index]
       switch kind {
       case 112, 113: motionCommand(self, kind, argument)
-      case 114...121: canvasCommand(self, kind, argument)
+      case 122...129: canvasCommand(self, kind, argument)
       case 1: applyWindowScheme(argument)
       case 2, 3, 60:
         explicit = true

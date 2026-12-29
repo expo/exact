@@ -18,7 +18,7 @@ pub(super) fn swift_imports(work: &Path) -> Vec<String> {
 
 pub(super) fn frameworks(s: &SelectedPlan) -> Vec<String> {
     let mut names = vec!["AppKit", "CoreText", "QuartzCore", "Security"];
-    names.extend(s.archive_plan.images.then_some("ImageIO"));
+    names.extend((s.archive_plan.images || s.archive_plan.canvas_capture).then_some("ImageIO"));
     names.extend(s.webview.then_some("WebKit"));
     names.extend((s.audio || s.video || s.worlds).then_some("AVFoundation"));
     names.extend(s.archive_plan.sounds.then_some("AVFAudio"));

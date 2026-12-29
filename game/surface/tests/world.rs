@@ -381,3 +381,59 @@ fn a_busy_frame_keeps_edits_in_order_and_room_to_cancel() {
     assert!(link.edit(Edit::Commit(String::new())));
     assert_eq!(link.take_edits().len(), MAX_MESSAGES);
 }
+
+#[cfg(feature = "capture")]
+#[test]
+fn a_silent_display_releases_its_capture_before_parking() {
+    use exact_game_mount::{channel_on, Forecast, Launch, Mount, Turn};
+    use exact_gpu_device::Recorder;
+    use std::{cell::Cell, rc::Rc, sync::mpsc, time::Duration};
+
+    let wake = NoticeWake::default();
+    let (handle, notices) = channel_on(wake.clone());
+    let handle = std::cell::RefCell::new(handle);
+    let link = Link::new(Arc::new(|| {}));
+    let (send, answer) = mpsc::channel();
+    let now = Rc::new(Cell::new(0));
+    let clock = now.clone();
+    let host = Forecast::with_clock(
+        1.try_into().unwrap(),
+        WallTime(0),
+        move || clock.get(),
+        move |delay| match delay {
+            Some(d) => now.set(now.get() + d.as_nanos() as u64),
+            None => {
+                assert_eq!(answer.try_recv(), Err(mpsc::TryRecvError::Disconnected));
+                handle.borrow_mut().unmount(WallTime(1), false).unwrap();
+            }
+        },
+    );
+    let launch = Launch {
+        make: |_: &str, _: Option<&[u8]>, _: WallTime| {
+            make::<Counter, Tap>("counter", None, wake.clone(), link.clone(), || {
+                Box::new(Boxes)
+            })
+        },
+        args: "{}",
+        kept: None,
+        at: WallTime(0),
+        window: (),
+        facts: ViewFacts {
+            points: [8.0; 2],
+            scale: 1.0,
+            safe: [0.0; 4],
+        },
+    };
+    let mut mount = Mount::open(host, Recorder::new(1, Default::default()), notices, launch)
+        .unwrap()
+        .unwrap();
+    assert!(matches!(
+        mount.turn(Duration::from_secs(1)).unwrap(),
+        Turn::Frame(_)
+    ));
+    link.capture(Box::new(move |_, _, _| send.send(()).unwrap()));
+    wake.request_draw();
+    mount
+        .run_with_draw_cancellation(Duration::ZERO, || drop(link.take_captures()))
+        .unwrap();
+}

@@ -1203,6 +1203,10 @@ fn only_a_canvas_capture_links_the_png_writer() {
         .unwrap();
         for release in [false, true] {
             let selected = super::select_for_plan(&plan, &config, release);
+            assert_eq!(
+                super::frameworks(&selected).iter().any(|f| f == "ImageIO"),
+                save
+            );
             let sources = super::host_sources(&selected, dir.path(), false);
             assert_eq!(
                 sources.iter().any(|p| p.ends_with("CanvasCapture.swift")),

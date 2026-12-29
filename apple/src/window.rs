@@ -497,10 +497,10 @@ pub fn host_command_wire(command: HostCommand) -> impl Iterator<Item = (u32, u32
     let first = match command {
         #[cfg(exact_canvas_capture)]
         HostCommand::CaptureCanvas(node, capture) => {
-            text_words(&mut parts, 120..=121, &capture.path);
+            text_words(&mut parts, 128..=129, &capture.path);
             match capture.clip {
-                Some(clip) => fixed(114..=118, node, &clip),
-                None => (119, node),
+                Some(clip) => fixed(122..=126, node, &clip),
+                None => (127, node),
             }
         }
         #[cfg(any(not(exact_core_product), exact_share_results))]

@@ -81,7 +81,8 @@ On iOS and macOS, `captureScreenshot` reads the mounted surface's texture at dis
 including its alpha channel (LLP 1020.002 D7). The host sends the turn's arguments before it
 requests the picture. The frame thread takes requests before arguments and reads after the
 draw. A surface at rest keeps its last texture. A hidden or suspended surface cancels pending
-reads and refuses new ones so later requests on other surfaces can finish.
+reads and refuses new ones. If the display supplies no frame for a requested draw, the
+mount cancels the reads waiting for that draw so later requests on other surfaces can finish.
 A serial writer saves PNGs off the main thread in command order, even when the surfaces
 answer out of order. Each `capture` event names the requested path. Only an app that issues
 the command links the reader and writer.

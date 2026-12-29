@@ -379,6 +379,7 @@ fn run<D, H, M>(
     launch: Launch<'_, M, AppleWindow>,
     status: &Status,
     wake: &(dyn Fn() + Send + Sync),
+    cancel_draw: impl Fn(),
 ) where
     D: exact_gpu_device::Device,
     H: FrameHost<D, Window = AppleWindow>,
@@ -392,7 +393,7 @@ fn run<D, H, M>(
                 wake();
             }
             // A failed turn reaches the host as a refusal before the mount closes.
-            if let Err(failed) = mount.run(REST_BOUND) {
+            if let Err(failed) = mount.run_with_draw_cancellation(REST_BOUND, cancel_draw) {
                 status.report_terminal_fault(&failed.why.0);
             }
         }
@@ -619,6 +620,12 @@ impl WorldSession {
             };
             kept.open(&surface)
         };
+        #[cfg(feature = "capture")]
+        let pending = sides.link.clone();
+        let cancel_draw = move || {
+            #[cfg(feature = "capture")]
+            drop(pending.take_captures());
+        };
         const EMPTY_ARGS: &str = "{}";
         let body: Box<dyn FnOnce() + Send> = match window {
             #[cfg(any(feature = "fixture", not(target_vendor = "apple")))]
@@ -643,7 +650,15 @@ impl WorldSession {
                         window: AppleWindow::Headless,
                         facts,
                     };
-                    run(host, NullDevice::new(1), notices, launch, &shared, &*wake);
+                    run(
+                        host,
+                        NullDevice::new(1),
+                        notices,
+                        launch,
+                        &shared,
+                        &*wake,
+                        cancel_draw,
+                    );
                 })
             }
             #[cfg(not(any(feature = "fixture", not(target_vendor = "apple"))))]
@@ -704,7 +719,7 @@ impl WorldSession {
                         window,
                         facts,
                     };
-                    run(host, device, notices, launch, &shared, &*wake);
+                    run(host, device, notices, launch, &shared, &*wake, cancel_draw);
                 })
             }
         };

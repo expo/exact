@@ -278,6 +278,21 @@ pub(super) struct Commands {
 }
 
 impl Commands {
+    pub(super) fn configure_archive(&self, config: &mut super::CoreArchivePlan) {
+        config.copy_image = self.copy_image;
+        config.share_results = self.share_results;
+        config.uikit.url_results = self.url_results;
+        config.share_html = self.share_html;
+        config.share_preview = self.share_preview;
+        config.show_picker = self.show_picker;
+        config.restart_session = self.restart;
+        config.motion_results = self.motion_results;
+        config.canvas_capture = self.canvas_capture;
+        config.reveal_results =
+            self.reveal_results || self.selection_results || self.motion_results;
+        config.text_ranges = self.text_ranges;
+    }
+
     pub(super) fn requires_direct_session(&self) -> bool {
         self.share || self.open_url || self.flash || self.show_picker || self.restart
     }
