@@ -2,7 +2,7 @@
 use super::modes::{compile, Shown};
 use super::{find, host, present, VIEWPORT};
 use exact_core_engine::CoreEngine;
-use exact_engine_api::{Engine, Event, Verdict};
+use exact_engine_api::{Engine, Event, Verdict, Viewport};
 use exact_scene::{Snapshot, TextLineInk};
 
 const PAGE: &str = r##"theme
@@ -120,6 +120,50 @@ fn an_underline_has_the_distance_that_the_box_drawing_it_gives() {
             [offset(&mut app, "arm"), offset(&mut app, "open")],
             [arm, open]
         );
+    }
+}
+
+#[test]
+fn an_underline_distance_can_be_a_calculation() {
+    let plan = contract::compile(
+        r##"component App:
+  view:
+    column font-size=20 text-underline-offset="max(1px, 10%)":
+      text "width" testId="width" text-decoration="underline" text-underline-offset="1vw"
+      text "lift" testId="lift" text-decoration="underline" text-underline-offset="min(-4px, 1vw)"
+      text "cap" testId="cap" text-decoration="underline" text-underline-offset="clamp(1px, 1rem, 9px)"
+      text "third" testId="third" text-decoration="underline" text-underline-offset="calc(10% - 0.3px)"
+      text "share" testId="share" text-decoration="underline" font-size=30
+      text testId="outer" text-decoration="underline" text-underline-offset="2vw":
+        text "small" testId="small" font-size=10
+        text "inner" testId="inner" text-decoration="underline" text-underline-offset="6px"
+"##,
+    )
+    .unwrap();
+    let mut app = Shown::open(&plan);
+    for (width, font) in [(VIEWPORT.width, 16.), (200., 4.)] {
+        let next = Viewport {
+            width,
+            font,
+            ..VIEWPORT
+        };
+        assert_eq!(app.engine.resize(next), Verdict::Accepted);
+        app.take();
+        for (id, wanted) in [
+            ("width", width / 100.),
+            ("lift", -4.),
+            ("cap", font.min(9.)),
+            ("third", 1.7),
+            // A percentage in an inherited calculation is of each box's own size.
+            ("share", 3.),
+            ("outer", width / 50.),
+            ("small", width / 50.),
+            // A row holds one underline, that of the innermost box.
+            ("inner", 6.),
+        ] {
+            let at = offset(&mut app, id).unwrap();
+            assert!((at - wanted).abs() < 1e-5, "{id}: {at} for {wanted}");
+        }
     }
 }
 

@@ -227,7 +227,7 @@ impl StylePropId {
     }
 
     pub fn font_math(self) -> bool {
-        matches!(self, Self::FONT_SIZE | Self::LINE_HEIGHT)
+        matches!(self, Self::FONT_SIZE | Self::LINE_HEIGHT) || self.underline_offset()
     }
     pub fn scroll_spacing(self) -> bool {
         (Self::SCROLL_PADDING[0]..=Self::SCROLL_MARGIN[3]).contains(&self)
@@ -428,7 +428,10 @@ impl StylePropId {
             }
             #[cfg(exact_decoration_ink)]
             Self::TEXT_UNDERLINE_OFFSET => {
-                matches!(v, Auto | Length(_) | Percent(_) | Calc(_) | Rem(_))
+                matches!(
+                    v,
+                    Auto | Length(_) | Percent(_) | Calc(_) | Math(1..) | Rem(_)
+                )
             }
             #[cfg(exact_text_fit)]
             Self::TEXT_FIT => {

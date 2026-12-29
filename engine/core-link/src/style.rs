@@ -744,7 +744,12 @@ fn set(
     }
     if let Some(p) = box_property {
         return box_values::lower(p, id, &patch, value)
-            .filter(|v| !p.scroll_spacing() || !matches!(v, StyleValue::Math(_)))
+            .filter(|v| match v {
+                StyleValue::Math(id) if p.underline_offset() => math::font_length(*id),
+                StyleValue::Math(_) => !p.scroll_spacing(),
+                StyleValue::Inset(_) => !p.underline_offset(),
+                _ => true,
+            })
             .map(Declaration::Set);
     }
     let typed = match id {

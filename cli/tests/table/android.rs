@@ -1129,6 +1129,52 @@ fn an_underline_distance_is_admitted_or_refused_by_host() {
 }
 
 #[test]
+fn an_underline_distance_that_android_cannot_measure_is_refused() {
+    let check = |offset: &str| {
+        let source = format!(
+            r#"component App:
+  state on = false
+  state far = "1vw"
+  state n = 2
+  view:
+    column:
+      text "Sale" text-decoration="underline" text-underline-offset={offset}
+      Line(at="0")
+
+component Line(at: string):
+  view:
+    text "Sale" text-decoration="underline" text-underline-offset=at
+"#
+        );
+        run_app("exact check android", &source)
+    };
+    for offset in [
+        "\"0\"",
+        "\"1vw\"",
+        "\"min(4px, 10%)\"",
+        "\"max(0.2rem, 1vh)\"",
+        "\"clamp(1px, 1cqw, 9px)\"",
+        "\"calc(10% - 0.3px)\"",
+        "(on ? \"1vw\" : \"auto\")",
+        "far",
+    ] {
+        let out = check(offset);
+        assert_eq!(out.exit_code, 0, "{offset}: {:?}", out.findings);
+    }
+    for offset in [
+        "\"env(safe-area-inset-top)\"",
+        "\"max(4px, env(safe-area-inset-top))\"",
+        "\"min(4px, 0.2em)\"",
+        "`calc(${n}px + 1vw)`",
+        "`${n}vw`",
+        "(on ? \"env(safe-area-inset-top)\" : \"auto\")",
+    ] {
+        let out = check(offset);
+        assert_ne!(out.exit_code, 0, "{offset}");
+    }
+}
+
+#[test]
 fn a_filter_is_one_blur_on_a_picture() {
     let check = |command: &str, node: &str| {
         let source =

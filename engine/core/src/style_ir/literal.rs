@@ -128,6 +128,9 @@ fn underline_offset(value: Literal<'_>) -> Option<V> {
     if text.eq_ignore_ascii_case("auto") {
         return Some(V::Auto);
     }
+    if text_number(text) == Some(0.) {
+        return points(0.);
+    }
     // It takes the units of a letter spacing.
     match letter_spacing(text).filter(|_| !text.eq_ignore_ascii_case("normal"))? {
         V::Factor(px) => points(f32::from_bits(px).into()),

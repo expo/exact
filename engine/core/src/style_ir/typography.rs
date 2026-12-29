@@ -325,23 +325,42 @@ impl ComputedStyle {
 
     /// The offset that the box gives an underline of its own. A percentage is of its font size.
     #[cfg(exact_decoration_ink)]
-    fn own_offset(&self) -> Option<V> {
-        let share = |basis_points: i32| {
-            let size = f64::from(self.text.size(self.font_size));
-            (size * f64::from(basis_points) / 10_000.) as f32
+    fn own_offset(
+        &mut self,
+        resolve: impl Fn((u32, f64), f32) -> Option<crate::layout_seam::FontCalculation>,
+    ) -> Result<Option<V>, CoreFault> {
+        let size = self.text.size(self.font_size);
+        let share =
+            |basis_points: i32| (f64::from(size) * f64::from(basis_points) / 10_000.) as f32;
+        let points = match self.extension(P::TEXT_UNDERLINE_OFFSET) {
+            Some(V::Length(units)) => super::range::points(units, 0),
+            Some(V::Points(bits)) => f32::from_bits(bits),
+            Some(V::Percent(share_of_font)) => share(share_of_font),
+            Some(V::Calc(sum)) => super::range::points(sum.length, 0) + share(sum.basis_points),
+            Some(value) if let Some(calculation) = value.math_input() => {
+                let used = resolve(calculation, size).ok_or(super::MalformedStyle)?;
+                let read = match self.extension(super::INSETS_READ) {
+                    Some(V::Keyword(read)) => read,
+                    _ => 0,
+                };
+                let read = read | u16::from(used.readers());
+                if read != 0 {
+                    self.set_extension(super::INSETS_READ, V::Keyword(read))?;
+                }
+                used.points
+            }
+            _ => return Ok(None),
         };
-        let points = match self.extension(P::TEXT_UNDERLINE_OFFSET)? {
-            V::Length(units) => super::range::points(units, 0),
-            V::Points(bits) => f32::from_bits(bits),
-            V::Percent(share_of_font) => share(share_of_font),
-            V::Calc(sum) => super::range::points(sum.length, 0) + share(sum.basis_points),
-            _ => return None,
-        };
-        Some(V::Points(points.to_bits()))
+        Ok(Some(V::Points(points.to_bits())))
     }
 
+    /// The looks of the lines on this box, its own and those of the boxes around it.
     #[cfg(exact_decoration_ink)]
-    fn resolve_line_inks(&mut self, parent: Option<&Self>) -> Result<(), CoreFault> {
+    pub(super) fn resolve_line_inks(
+        &mut self,
+        parent: Option<&Self>,
+        resolve: impl Fn((u32, f64), f32) -> Option<crate::layout_seam::FontCalculation>,
+    ) -> Result<(), CoreFault> {
         let own = self.decoration();
         for (i, line) in LINE_INKS.into_iter().enumerate() {
             let ink = if own & (1 << i) != 0 {
@@ -354,7 +373,7 @@ impl ComputedStyle {
             }
         }
         let offset = if own & 1 != 0 {
-            self.own_offset()
+            self.own_offset(resolve)?
         } else {
             parent.and_then(|p| p.extension(LINE_OFFSET))
         };
@@ -418,8 +437,6 @@ impl ComputedStyle {
                 && P::LANGUAGE.0 >= P::LETTER_SPACING.0
         );
         self.inherit_typography(parent, kind)?;
-        #[cfg(exact_decoration_ink)]
-        self.resolve_line_inks(parent)?;
         #[cfg(exact_face_options)]
         {
             use crate::layout_seam::LayoutKind::Image;
