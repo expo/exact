@@ -403,3 +403,28 @@ fn only_live_hosts_need_bands_in_a_shared_archive() {
         }
     }
 }
+
+#[test]
+fn embedded_scroll_views_honor_directions_added_after_the_seed() {
+    for view in [
+        "view",
+        "column touch-action=\"pan-up\":\n      scroll height=80:\n        view height=240",
+    ] {
+        let plan = contract::compile(&format!("component App:\n  view:\n    {view}\n")).unwrap();
+        let bindings = crate::build::native_session::Host::default()
+            .transform()
+            .scroll()
+            .appearance()
+            .native_hints()
+            .emit(&plan)
+            .unwrap();
+        assert!(
+            bindings
+                .required_sources
+                .iter()
+                .any(|path| path.ends_with("GestureScroll.swift")),
+            "{view}"
+        );
+        assert!(!bindings.swift.contains("func hasInnerScroll"));
+    }
+}

@@ -64,6 +64,17 @@ private final class TestPan: LayoutPan {
   }
 }
 
+private final class SurfaceView: UIView {
+  var pans: UInt32 = 0
+  @objc func wheel(_ pan: UIPanGestureRecognizer) {}
+  // SurfaceView.leaves
+}
+
+private final class TestSurfacePan: SurfacePan {
+  var delta = CGPoint.zero
+  override func translation(in view: UIView?) -> CGPoint { delta }
+}
+
 @main struct PanProbe {
   @MainActor static func checkSelection() {
     let card = UIView()
@@ -258,11 +269,17 @@ private final class TestPan: LayoutPan {
     let policies: [UInt32] = [
       1, 257, 258, 2, 513, 769, 770, 514, 515, 771, 768, 512, 3, 259, 256, 0,
     ]
+    let canvas = SurfaceView()
+    let finger = TestSurfacePan(canvas)
     for (open, policy) in policies.enumerated() {
+      canvas.pans = UInt32(open)
       gate.policy = policy
       for (index, way) in ways.enumerated() {
         let blocked = open & (1 << index) == 0
         precondition(gate.accepts(way) == blocked, "policy \(policy) for \(way)")
+        finger.delta = way
+        precondition(
+          finger.gestureRecognizerShouldBegin(finger) == blocked, "canvas \(open) for \(way)")
         guard policy & 0x300 != 0 else { continue }
         pan.policy = policy | 4
         pan.touchDown(.zero, on: hit)

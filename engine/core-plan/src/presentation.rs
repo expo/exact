@@ -1499,9 +1499,8 @@ fn pan_start_leaves_room_for_the_directions_of_touch_action() {
             false,
         );
         assert_eq!(start & 0x3ff, 1 << 6, "{px}");
-        // Apple hosts read the length from bit 8 and Android from bit 10.
-        assert_eq!((start >> 8) << 7, (start >> 10) << 9);
-        let read = f32::from_bits((start >> 8) << 7);
+        let touch = start | pan_policy(open_pans("pan-left pan-up").unwrap());
+        let read = f32::from_bits((touch >> 10) << 9);
         assert!((read - px).abs() <= px / 32768., "{px} became {read}");
     }
 }

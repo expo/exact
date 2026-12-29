@@ -551,7 +551,9 @@ impl Host {
         hooks.gesture_companions(plan, false, files);
         files.element_actions();
         files.swift(hooks.list_rotors, "accessibility/ListRotors");
-        hooks.scroll_policy(plan, flags.back_guards, files, swift);
+        // A later plan can restrict scrolling above a nested scroll view.
+        let scroll = flags.back_guards || (hooks.transform && hooks.scroll);
+        hooks.scroll_policy(plan, scroll, files, swift);
         self.links.native = hooks.native_hints;
         carrier.emit(header, swift, self.links);
         if hooks.scroll_zoom {
