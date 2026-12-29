@@ -58,6 +58,14 @@ impl Pair {
         f.root.issued_at = now - 15;
         f.root.expires_at = now + 3600;
         f.envelope.target = target.into();
+        let mac_files = [("plan.bin", PLAN), ("vectors.bin", &b"drawings"[..])];
+        if target == "macos-arm64" {
+            let files = exact_delivery::FEATURE_HOSTS[0].plan_files(&f.manifest(&mac_files).assets);
+            f.envelope.linked_capabilities.extend(files);
+            f.envelope
+                .linked_capabilities
+                .insert(exact_delivery::MAC_HOST.into());
+        }
         let bootstrap = serde_json::to_vec(&serde_json::json!({
             "domain": f.root.domain,
             "channel": f.root.channel,
@@ -72,6 +80,14 @@ impl Pair {
             "linked_capabilities": f.envelope.linked_capabilities
         }))
         .unwrap();
+        if target == "macos-arm64" {
+            return Self::signed(
+                &f,
+                now,
+                bootstrap,
+                [(recovery_seq, &mac_files), (sequence, &mac_files)],
+            );
+        }
         let initial: &[u8] = if wrong_base {
             b"other plan"
         } else {
@@ -160,7 +176,7 @@ fn ios_check_accepts_a_forma_length_alias_to_the_base_scale() {
 #[test]
 fn the_staged_generation_opens_in_the_delivery_client() {
     assert!(exact_plan::Plan::decode(PLAN).is_err());
-    for target in ["ios-arm64", "android-arm64"] {
+    for target in ["ios-arm64", "android-arm64", "macos-arm64"] {
         let pair = Pair::at(now(), target, 1, 2, false, STATE);
         let (check, _) = super::run(CHECK, &pair.inputs());
         assert_eq!(check.verdict, Verdict::Pass, "{:?}", check.findings);
@@ -225,7 +241,12 @@ fn the_staged_generation_opens_in_the_delivery_client() {
         }
         host.activate(id, || Some(pair.now)).unwrap();
         drop(host);
-        assert_eq!(launch().open_asset("hello.plan").unwrap(), PLAN);
+        let name = if target == "macos-arm64" {
+            "plan.bin"
+        } else {
+            "hello.plan"
+        };
+        assert_eq!(launch().open_asset(name).unwrap(), PLAN);
         let argv = command
             .split_whitespace()
             .skip(1)

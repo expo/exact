@@ -933,7 +933,15 @@ macro_rules! window_entries {
         }
 
         /// # Safety
-        /// `raw` is a live exclusive `Session` pointer; `len` is writable.
+        /// `raw` is a live exclusive session.
+        #[cfg_attr($export, export_name = concat!($prefix, "allows_handoff"))]
+        pub unsafe extern "C" fn exact_session_allows_handoff(raw: *mut c_void) -> bool {
+            let s = &mut *raw.cast::<$session>();
+            s.engine().is_ok_and(|loaded| loaded.engine.allows_handoff())
+        }
+
+        /// # Safety
+        /// `raw` is a live exclusive session and `len` is writable.
         /// Returns the canonical `targetContentIdentifier` borrowed until the next session output,
         /// or null with `*len = 0` when the active route has no entity key.
         #[cfg_attr($export, export_name = concat!($prefix, "target_id"))]

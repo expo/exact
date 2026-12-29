@@ -94,13 +94,12 @@ fn middle_ellipsis_refusals(
     target: &str,
     map: Option<&SourceMap>,
 ) -> Vec<CompileError> {
-    use exact_core_plan::{leaf_test, node_bindings, plain_line};
-    let cuts_middle = exact_core_plan::cuts_middle_test(plan);
+    use exact_core_plan::{cuts_middle, leaf_test, node_bindings, plain_line};
     let draws = matches!(target, "ios" | "macos" | "android" | "linux");
     let leaf = leaf_test(plan);
     let mut errors = Vec::new();
     for (index, node) in plan.nodes.iter().enumerate() {
-        let asks = node_bindings(plan, &node).any(|b| cuts_middle(&b));
+        let asks = node_bindings(plan, &node).any(|b| cuts_middle(plan, &b));
         if !asks || draws && plain_line(plan, NodesId(index as u32), &leaf) {
             continue;
         }
@@ -131,10 +130,9 @@ fn middle_ellipsis_refusals(
 /// has not learned to report the display's corners is refused instead of showing a fallback for a
 /// value that its platform has.
 fn value_refusals(plan: &Plan, target: &str, map: Option<&SourceMap>) -> Vec<CompileError> {
-    use exact_core_plan::{node_bindings, BindingKey};
-    let follows_box_around = exact_core_plan::follows_box_around_test(plan);
-    let reads_display_corner = exact_core_plan::reads_display_corner_test(plan);
-    let gaps_lines = exact_core_plan::gaps_lines_test(plan);
+    use exact_core_plan::{gaps_lines, node_bindings, BindingKey};
+    let follows_box = exact_core_plan::follows_box_test(plan);
+    let reads_display_corner = exact_core_plan::display_corner_test(plan);
     let intervals = matches!(target, "ios" | "macos" | "android");
     let corners = matches!(target, "web" | "terminal");
     let lines = !matches!(target, "ios" | "macos" | "android" | "windows" | "terminal");
@@ -143,13 +141,13 @@ fn value_refusals(plan: &Plan, target: &str, map: Option<&SourceMap>) -> Vec<Com
             if !intervals && b.is_prop(PropId::Start) {
                 return Some((b, crate::terminal::no_interval_progress(target)));
             }
-            if corners && follows_box_around(&b) {
+            if corners && follows_box(&b) {
                 return Some((b, crate::terminal::no_concentric_corner(target)));
             }
             if target == "ios" && reads_display_corner(&b) {
                 return Some((b, crate::terminal::no_display_corner(target)));
             }
-            (lines && gaps_lines(&b)).then(|| (b, crate::terminal::no_line_gap(target)))
+            (lines && gaps_lines(plan, &b)).then(|| (b, crate::terminal::no_line_gap(target)))
         })?;
         let source = map.and_then(|m| {
             m.binding_source(index, value.kind, value.id)

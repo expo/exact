@@ -547,6 +547,19 @@ component App:
 }
 
 #[test]
+#[ignore = "reads the measured keys in a live AppKit window"]
+fn visible_keys_follow_the_clip_and_collection() {
+    for worker in [false, true] {
+        exercise_list_fixture(
+            worker,
+            "VisibleKeys",
+            include_str!("../../../../apps/apple-list/visible.contract"),
+            include_str!("VisibleKeys.swift"),
+        );
+    }
+}
+
+#[test]
 #[ignore = "compares zoomed list clearance with the AppKit window on both delivery paths"]
 fn zoomed_navigation_scroll() {
     for worker in [false, true] {

@@ -11,6 +11,8 @@ use exact_plan::{
 
 mod buttons;
 mod scroll;
+#[cfg(test)]
+mod tests;
 pub use buttons::*;
 pub use scroll::*;
 
@@ -652,23 +654,12 @@ fn plain_text(p: &Plan, id: NodesId, leaf: impl Fn(NodesId) -> bool) -> bool {
 
 /// Whether this binding can put the ellipsis in the middle of a line.
 pub fn cuts_middle(p: &Plan, b: &BindingsRow) -> bool {
-    cuts_middle_test(p)(b)
-}
-
-/// Check many bindings for middle ellipses in the same plan.
-pub fn cuts_middle_test(p: &Plan) -> impl Fn(&BindingsRow) -> bool + '_ {
     let middle = |word: &str| word.trim().eq_ignore_ascii_case("-exact-middle");
-    let asks = can_say(p, middle);
-    move |b| b.is_style(StyleId::TextOverflow) && asks(b)
+    b.is_style(StyleId::TextOverflow) && can_say(p, b, middle)
 }
 
-/// Whether the corner of this binding can follow the box around.
-pub fn follows_box_around(p: &Plan, b: &BindingsRow) -> bool {
-    follows_box_around_test(p)(b)
-}
-
-/// Check many bindings for concentric corners in the same plan.
-pub fn follows_box_around_test(p: &Plan) -> impl Fn(&BindingsRow) -> bool + '_ {
+/// Whether a corner can follow the box around it. Share the string search across all corners.
+pub fn follows_box_test(p: &Plan) -> impl Fn(&BindingsRow) -> bool + '_ {
     use StyleId::{
         BorderRadiusBottomLeft, BorderRadiusBottomRight, BorderRadiusTopLeft, BorderRadiusTopRight,
     };
@@ -678,35 +669,30 @@ pub fn follows_box_around_test(p: &Plan) -> impl Fn(&BindingsRow) -> bool + '_ {
         BorderRadiusBottomRight,
         BorderRadiusBottomLeft,
     ];
-    let follows = |word: &str| {
+    let follows = word_test(p, |word| {
         let mut parts = word.split(['(', ',', ')']);
         parts.any(|part| part.trim().eq_ignore_ascii_case("-exact-concentric"))
-    };
-    let asks = can_say(p, follows);
-    move |b| corners.into_iter().any(|corner| b.is_style(corner)) && asks(b)
+    });
+    move |b| corners.into_iter().any(|corner| b.is_style(corner)) && follows(b)
 }
 
-/// Whether this style can read the display's corner radius.
-pub fn reads_display_corner(p: &Plan, b: &BindingsRow) -> bool {
-    reads_display_corner_test(p)(b)
-}
-
-/// Check many bindings for display corners in the same plan.
-pub fn reads_display_corner_test(p: &Plan) -> impl Fn(&BindingsRow) -> bool + '_ {
+/// Whether a style can read the display's corner radius. Keep the test for all the bindings of a
+/// pass: it searches the plan's strings at most once.
+pub fn display_corner_test(p: &Plan) -> impl Fn(&BindingsRow) -> bool + '_ {
     // CSS allows a comment before the name, and its first `-` as an escape.
-    let reads = |word: &str| {
+    let reads = word_test(p, |word| {
         let word = word.to_ascii_lowercase();
         word.contains("env(") && word.contains("exact-display-corner-radius")
-    };
-    let asks = can_say(p, reads);
-    move |b| b.kind == BindingKind::Style && asks(b)
+    });
+    move |b| b.kind == BindingKind::Style && reads(b)
 }
 
 /// Whether the plan can read the display's corner radius.
 pub fn uses_display_corner(p: &Plan) -> bool {
-    let mut nodes = p.nodes.iter();
-    let reads = reads_display_corner_test(p);
-    nodes.any(|node| node_bindings(p, &node).any(|b| reads(&b)))
+    let reads = display_corner_test(p);
+    p.nodes
+        .iter()
+        .any(|node| node_bindings(p, &node).any(|b| reads(&b)))
 }
 
 /// Whether a resource reads how the screen is turned.
@@ -726,30 +712,31 @@ fn reads_viewport(p: &Plan, r: &exact_plan::ResourcesRow, fields: &[&str]) -> bo
 
 /// Whether this binding can put room between lines that keep their height.
 pub fn gaps_lines(p: &Plan, b: &BindingsRow) -> bool {
-    gaps_lines_test(p)(b)
-}
-
-/// Check many bindings for line gaps in the same plan.
-pub fn gaps_lines_test(p: &Plan) -> impl Fn(&BindingsRow) -> bool + '_ {
     let gap = |word: &str| {
         let name = word.trim_start().get(..11);
         name.is_some_and(|name| name.eq_ignore_ascii_case("-exact-gap("))
     };
-    let asks = can_say(p, gap);
-    move |b| b.is_style(StyleId::LineHeight) && asks(b)
+    b.is_style(StyleId::LineHeight) && can_say(p, b, gap)
 }
 
 /// Whether the binding can have such a word. An open value counts when the plan holds one.
-fn can_say(p: &Plan, such: fn(&str) -> bool) -> impl Fn(&BindingsRow) -> bool + '_ {
-    // Closed values depend on this binding. Only the fallback is the same for the whole plan.
+fn can_say(p: &Plan, b: &BindingsRow, such: impl Fn(&str) -> bool) -> bool {
+    word_test(p, such)(b)
+}
+
+/// `can_say` for many bindings, with one search of the plan's strings for all of them.
+fn word_test<'a>(
+    p: &'a Plan,
+    such: impl Fn(&str) -> bool + 'a,
+) -> impl Fn(&BindingsRow) -> bool + 'a {
     let in_pool = core::cell::OnceCell::new();
     move |b| {
         let mut known = false;
         let closed = crate::binding_closed_values(p, b, |value| {
-            known |= value.as_str().is_some_and(such);
+            known |= value.as_str().is_some_and(&such);
             Some(())
         });
-        known || closed.is_none() && *in_pool.get_or_init(|| p.strings.iter().any(such))
+        known || closed.is_none() && *in_pool.get_or_init(|| p.strings.iter().any(&such))
     }
 }
 
@@ -911,6 +898,15 @@ pub(super) fn form_control(p: &Plan, n: &NodesRow) -> Option<LayoutKind> {
         _ if role == Some("switch") => LayoutKind::Switch,
         _ => LayoutKind::Checkbox,
     })
+}
+
+/// The box of a control. Only a date input for one day shows the button that the host measures.
+pub(super) fn control_box(p: &Plan, n: &NodesRow) -> Option<LayoutKind> {
+    let kind = form_control(p, n)?;
+    let days = cfg!(exact_date_metrics)
+        && kind == LayoutKind::Date
+        && node_bindings(p, n).any(|b| b.is_prop(PropId::Multiple));
+    Some(if days { LayoutKind::Dates } else { kind })
 }
 
 fn color_input(p: &Plan, n: &NodesRow) -> bool {
@@ -1298,7 +1294,7 @@ pub(super) fn selected_layout_kind<const LISTS: bool, const ROWS: u32>(
         Some(NodeType::Control) => button(p, n)
             .then_some(LayoutKind::Button)
             .or_else(|| progress(p, n))
-            .or_else(|| form_control(p, n)),
+            .or_else(|| control_box(p, n)),
         Some(NodeType::Pressable) => button_box(p, n).then_some(LayoutKind::ButtonBox),
         Some(NodeType::View) => view_kind(p, n),
         Some(NodeType::TextInput) => form_control(p, n),
