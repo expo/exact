@@ -9,6 +9,13 @@ use gtk4::{
 };
 use std::{cell::LazyCell, sync::Arc};
 
+const LABEL_RELEASE: &str = "exact-checkbox-label-release";
+
+fn take_label_release(input: &Widget) -> Option<(gdk::Event, u32)> {
+    // SAFETY: Only label_click sets this key, to (Event, u32) on the GTK thread.
+    unsafe { input.steal_data(LABEL_RELEASE) }
+}
+
 pub(super) fn label_click(row: &Widget) {
     fn control(row: &Widget) -> Option<Widget> {
         let mut next = row.first_child();
@@ -43,7 +50,8 @@ pub(super) fn label_click(row: &Widget) {
     click.connect_pressed(move |click, _, x, y| {
         start.set(label_target(click, x, y).map(|w| w.downgrade()));
     });
-    click.connect_released(move |click, _, x, y| {
+    let taps = RefCell::<native::aim::Tapped>::default();
+    click.connect_released(move |click, n, x, y| {
         let Some(input) = pressed.take().and_then(|w| w.upgrade()) else {
             return;
         };
@@ -51,7 +59,16 @@ pub(super) fn label_click(row: &Widget) {
             return;
         }
         input.grab_focus();
-        if !input.is::<gtk4::Editable>() && !input.is::<gtk4::TextView>() {
+        if input.is::<gtk4::CheckButton>() {
+            if let Some(event) = click.current_event() {
+                let touch = event.event_type() == gdk::EventType::TouchEnd;
+                let detail = taps.borrow_mut().count(n, touch);
+                // SAFETY: See take_label_release. Activation emits toggled synchronously.
+                unsafe { input.set_data(LABEL_RELEASE, (event, detail)) }
+            }
+            input.activate();
+            take_label_release(&input);
+        } else if !input.is::<gtk4::Editable>() && !input.is::<gtk4::TextView>() {
             input.activate();
         }
     });
@@ -271,9 +288,16 @@ pub(super) fn input(
         Kind::Checkbox => {
             let button = gtk4::CheckButton::new();
             let release = native::aim::button_release(&button, c)?;
-            button.connect_toggled(move |_| {
+            button.connect_toggled(move |button| {
                 if !applying.get() {
-                    let _ = tx.send(Action::Check(target, release()));
+                    let sample = release.as_ref().and_then(|read| {
+                        read().or_else(|| {
+                            let input = button.upcast_ref();
+                            let (event, detail) = take_label_release(input)?;
+                            native::aim::place(input, &event, detail)
+                        })
+                    });
+                    let _ = tx.send(Action::Check(target, sample));
                 }
             });
             Ok(button.upcast())

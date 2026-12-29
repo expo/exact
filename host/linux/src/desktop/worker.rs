@@ -1134,23 +1134,14 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     }
                 }
                 #[cfg(feature = "commands")]
-                Action::Check(t, release) if shown(*t) == Some(Kind::Checkbox) => {
-                    use exact_core_engine::forms::ControlEdit;
-                    let meta = surface.view.companion.nodes.get(&t.node);
-                    if meta.is_some_and(|m| m.has_press) {
-                        // Recheck the target after input and change. Either can retire it.
-                        queued.push_front(
-                            release.map_or(Action::Press(*t), |r| Action::Click(*t, r)),
-                        );
-                    } else {
-                        changed = true;
-                    }
-                    host.input(Action::Control(*t, ControlEdit::Toggle))?;
-                    continue;
-                }
-                #[cfg(feature = "commands")]
-                Action::Press(t) | Action::Click(t, _) if shown(*t) == Some(Kind::Checkbox) => {
+                Action::Check(t, _) if shown(*t) == Some(Kind::Checkbox) => {
                     changed = true;
+                    let meta = surface.view.companion.nodes.get(&t.node);
+                    if !meta.is_some_and(|m| m.has_press) {
+                        use exact_core_engine::forms::ControlEdit;
+                        host.input(Action::Control(*t, ControlEdit::Toggle))?;
+                        continue;
+                    }
                 }
                 #[cfg(feature = "commands")]
                 Action::Control(t, edit)

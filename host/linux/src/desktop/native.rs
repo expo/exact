@@ -759,7 +759,7 @@ impl Native {
                 #[cfg(all(feature = "commands", feature = "origin"))]
                 let link = c.link.clone();
                 let click = move |_button: &Button| {
-                    let release = release();
+                    let release = release.as_ref().and_then(|read| read());
                     #[cfg(all(feature = "commands", feature = "origin"))]
                     if let Some(link) = &link {
                         return link.activate(_button, target, release, &tx);

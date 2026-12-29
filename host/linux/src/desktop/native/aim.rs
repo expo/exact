@@ -654,7 +654,7 @@ mod field {
 
 /// GTK counts taps and clicks on one button as one sequence. Holds its count at the last tap.
 #[derive(Default)]
-pub(super) struct Tapped(i32);
+pub(in super::super) struct Tapped(i32);
 
 impl Tapped {
     pub fn count(&mut self, n: i32, touch: bool) -> u32 {
@@ -679,13 +679,11 @@ pub(in super::super) fn click(button: &impl IsA<Widget>) -> Option<gtk4::Gesture
 pub(in super::super) fn button_release(
     button: &impl IsA<Widget>,
     c: &Control,
-) -> Result<impl Fn() -> Option<MouseRelease>, String> {
-    let reader = c
-        .meta
+) -> Result<Option<impl Fn() -> Option<MouseRelease>>, String> {
+    c.meta
         .mouse_press
         .then(|| release_reader(button.upcast_ref()))
-        .transpose()?;
-    Ok(move || reader.as_ref().and_then(|read| read()))
+        .transpose()
 }
 
 // Read the button's own gesture while it emits clicked or toggled. A keyboard or

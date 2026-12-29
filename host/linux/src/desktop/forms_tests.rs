@@ -47,6 +47,8 @@ const CHECKBOX: &str = r#"component App:
   state shifted = false
   state selected = false
   state locked = false
+  state stopped = false
+  state row = "First"
   state log = ""
   action mark(e: MouseEvent):
     checked = !checked
@@ -59,12 +61,25 @@ const CHECKBOX: &str = r#"component App:
     log = log + " change"
   action count:
     log = log + " press"
+  action stop(value: bool):
+    stopped = value
+  action replace(value: bool):
+    row = "Next"
   view:
     column:
-      input type="checkbox" aria-label="Mark" checked=checked press=mark
+      label width=240:
+        text "Mark row" width=130
+        input type="checkbox" aria-label="Mark" checked=checked press=mark width=30 height=30
       text (shifted ? "Shift-click" : "Ordinary click")
       input type="checkbox" aria-label="Select" checked=selected disabled=locked input=preview change=save press=count
       text `${checked} ${selected}${log}`
+      label width=240:
+        text (stopped ? "Stopped" : "Stop") width=130
+        input type="checkbox" checked=stopped disabled=stopped input=stop press=count width=30 height=30
+      for id in [row] key=id:
+        label width=240:
+          text id width=130
+          input type="checkbox" change=replace press=count width=30 height=30
 "#;
 
 async fn check_box() {
@@ -79,14 +94,47 @@ async fn check_box() {
     hand.shows("Ordinary click").await;
     assert!(!button.is_active());
     hand.key("Tab").await;
+    let states = Rc::new(RefCell::new(Vec::new()));
+    let seen = states.clone();
+    labelled(hand.0.upcast_ref(), "false false")
+        .and_downcast::<Label>()
+        .unwrap()
+        .connect_label_notify(move |l| seen.borrow_mut().push(l.text().to_string()));
     hand.key("space").await;
     hand.shows("false true input change press").await;
-    // Unchecking Select disables it in change. The next click must see no second press.
+    assert_eq!(&*states.borrow(), &["false true input change press"]);
     hand.key("space").await;
+    hand.shows("false false input change press input change")
+        .await;
+    let row = |title| {
+        labelled(hand.0.upcast_ref(), title)
+            .unwrap()
+            .parent()
+            .unwrap()
+    };
+    let check = |title| first::<gtk4::CheckButton>(&row(title)).unwrap();
+    let stop = check("Stop");
+    hand.click_in("1", stop.upcast_ref(), 0.5).await;
+    hand.shows("Stopped").await;
+    assert!(!stop.is_sensitive());
+    let old = check("First");
+    hand.click_in("1", old.upcast_ref(), 0.5).await;
+    hand.shows("Next").await;
+    assert!(!old.is_mapped());
+    // A later click must see no press from a disabled or replaced checkbox.
     hand.click_in("1", button.upcast_ref(), 0.5).await;
     hand.shows("true false input change press input change")
         .await;
     hand.shows("Ordinary click").await;
+    hand.run(&["keydown", "Shift_L"]).await;
+    // The gap in the label activates the checkbox through the label's gesture.
+    hand.click_in("1", &row("Mark row"), 0.85).await;
+    hand.run(&["keyup", "Shift_L"]).await;
+    hand.shows("Shift-click").await;
+    assert!(!button.is_active());
+    hand.key("space").await;
+    hand.shows("Ordinary click").await;
+    assert!(button.is_active());
     hand.0.close();
 }
 
