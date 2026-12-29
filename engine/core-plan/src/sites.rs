@@ -1200,12 +1200,20 @@ pub fn pinches(p: &Plan) -> bool {
 /// Whether an `aria-keyshortcuts` can hold a string that `names` accepts. A computed one can be
 /// any string of the plan.
 pub fn names_shortcut(p: &Plan, names: impl Fn(&str) -> bool) -> bool {
-    (p.bindings.iter())
+    for b in p
+        .bindings
+        .iter()
         .filter(|b| b.is_prop(PropId::AccessibilityKeyShortcuts))
-        .any(|b| match crate::native_tables::literal_string(p, b.expr) {
-            Some(keys) => names(keys),
-            None => p.strings.iter().any(&names),
-        })
+    {
+        let Some(keys) = crate::native_tables::literal_string(p, b.expr) else {
+            // The pool also contains every literal shortcut, so this search is final.
+            return p.strings.iter().any(names);
+        };
+        if names(keys) {
+            return true;
+        }
+    }
+    false
 }
 
 /// The canvases and boxes that take keys: each has `tabindex` and hears one of these events.

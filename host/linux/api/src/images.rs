@@ -12,6 +12,9 @@ pub use copied::{copied_png, copied_raster};
 
 const MIB: usize = 1024 * 1024;
 
+/// What the address of a picture that a source answered starts with (LLP 1162.003 D3).
+pub const SOURCE_PICTURE: &str = "picture:";
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Images {

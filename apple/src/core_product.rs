@@ -513,7 +513,7 @@ pub fn wall_clock(
 
 #[cfg(any(
     all(exact_wall_clock, target_vendor = "apple"),
-    all(target_os = "macos", not(exact_core_product)),
+    all(target_vendor = "apple", not(exact_core_product)),
     all(test, unix)
 ))]
 #[path = "clock_place.rs"]

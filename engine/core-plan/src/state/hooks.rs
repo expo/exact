@@ -887,6 +887,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                             &publish_row,
                         );
                         let mut image = Image::<DATA>::new(state, &changes);
+                        image.project_fields = state.project_fields;
                         let (change, _) = region
                             .render_whole::<DATA, SELECT>(
                                 p,
