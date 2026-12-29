@@ -45,7 +45,6 @@ pub(super) fn lower_ops(
             && !scope.alternatives
             && (scope.ordered || action)
             && ops.iter().any(|i| printer::ordered_instruction(plan, i));
-    let join_lists = ordered && ops.iter().any(printer::joins_strings);
     let counted = scope.page || action && ops.iter().any(printer::joins_lists);
     // One count covers every list step of the turn, so its functions print in place.
     let calls = if counted { &[] } else { calls };
@@ -503,7 +502,7 @@ pub(super) fn lower_ops(
                     } else if ordered
                         && i.op == Opcode::List
                         && values.len() > 1
-                        && (join_lists || values.iter().any(|item| item.value.is_none()))
+                        && !printer::bounded_list(&values)
                     {
                         printer::check_list(plan, &mut list);
                         materialize(format!("$v{}", i.pc), &mut list, &mut statements);

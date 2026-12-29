@@ -96,3 +96,29 @@ for (const [s0, first, rest, count, label, picked] of [
     );
     crate::tests::run_js(&probe);
 }
+
+#[test]
+fn joining_a_literal_list_checks_the_result_and_keeps_dynamic_list_checks() {
+    let compiled = contract::compile(
+        r#"component App:
+  state result = ""
+  action update(v: string):
+    let label = ["茶", "柿"].join(v)
+    result = [label, v].join("/")
+  view:
+    main:
+      input input=update aria-label="Separator"
+      text result
+"#,
+    )
+    .unwrap();
+    let plan = Plan::new(&compiled);
+    let scope = Scope {
+        turns: true,
+        ..Scope::default()
+    };
+    let js = crate::expr::lower(&plan, plan.actions[0].body, &scope).unwrap();
+    assert!(js.contains(r#"$checkedJoin(["茶","柿"],"#), "{js}");
+    assert_eq!(js.matches("$checkedJoin(").count(), 2, "{js}");
+    assert_eq!(js.matches("$checkedList(").count(), 1, "{js}");
+}
