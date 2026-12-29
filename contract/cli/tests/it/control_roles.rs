@@ -1289,10 +1289,64 @@ fn customizable_tabs_require_stable_keys_and_ipad() {
         "movable",
         "pinned",
         "optional hideable",
+        "optional\thideable",
+        "default  hideable",
         "sidebar-only hidden-by-default",
     ] {
         std::fs::write(&path, source.replace("optional", policy)).unwrap();
         check("ios").unwrap();
+    }
+    let (root, row) = source.split_once("      row role=").unwrap();
+    let nested = format!("{root}        row role={}", row.replace("\n", "\n  "));
+    let second = format!(
+        "{root}      row role={}      row role={row}",
+        row.replace("workspace", "first")
+    );
+    let tabs = row
+        .lines()
+        .map(|line| {
+            line.split_once(" aria-selected")
+                .map_or_else(|| line.to_owned(), |(start, _)| format!("{start}:"))
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+        .replace("\n  ", "\n");
+    let component = format!("Tabs()\ncomponent Tabs:\n  view:\n    row role={tabs}\n");
+    for good in [
+        format!("{root}      {component}"),
+        second.replacen("row role=", r#"row display="none" role="#, 1),
+    ] {
+        std::fs::write(&path, good).unwrap();
+        check("ios").unwrap();
+    }
+    for (case, bad) in [
+        ("route content", nested),
+        ("route component", format!("{root}        {component}")),
+        ("second bar", second),
+        (
+            "expression",
+            source
+                .replace(r#" toolbarPlacement="fixed""#, "")
+                .replace(r#" toolbarPlacement="optional""#, "")
+                .replace(
+                    r#""sidebar-adaptable customizable""#,
+                    r#"(nav.tab == "library" ? "sidebar-adaptable customizable" : "")"#,
+                ),
+        ),
+        (
+            "search id",
+            source.replace(r#"id="search""#, "id=(nav.tab)"),
+        ),
+        ("tab id", source.replace(r#"id="stats""#, "id=(nav.tab)")),
+    ] {
+        std::fs::write(&path, bad).unwrap();
+        let errors = check("ios").err().expect(case);
+        assert!(
+            errors
+                .iter()
+                .any(|e| e.message.contains("customizable") && e.message.contains("literal")),
+            "{case} {errors:?}"
+        );
     }
     for bad in [
         source.replace("id=\"workspace\"", ""),

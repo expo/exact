@@ -753,7 +753,9 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
     return nil
   }
 
-  func decodeTabBarItemSpec(_ raw: String, skipping: Int = 0) -> (String, String, String) {
+  func decodeTabBarItemSpec(_ raw: String, extra: ((String, String, String)) -> Void = { _ in })
+    -> (String, String, String)
+  {
     let bytes = Array(raw.utf8)
     var pos = 0
     func readField() -> String {
@@ -770,8 +772,9 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
       pos += len
       return String(decoding: slice, as: UTF8.self)
     }
-    for _ in 0..<skipping { _ = readField() }
-    return (readField(), readField(), readField())
+    let item = (readField(), readField(), readField())
+    if pos < bytes.count { extra((readField(), readField(), readField())) }
+    return item
   }
 
   private func collectItems(barNode: UInt32, in snapshot: Snapshot, session: SessionView)
@@ -785,7 +788,14 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
       let raw = stringBytes {
         exact_snapshot_side_text(snapshot.raw, SceneTable.tabbaritem.rawValue, UInt64(cid), $0)
       }
-      let (title, source, badge) = decodeTabBarItemSpec(raw)
+      #if CUSTOMIZABLE_TABS
+        var policy: TabPolicy?
+        let (title, source, badge) = decodeTabBarItemSpec(raw) { fields in
+          if !fields.0.isEmpty { policy = TabPolicy(fields) }
+        }
+      #else
+        let (title, source, badge) = decodeTabBarItemSpec(raw)
+      #endif
       let authored: ExactSceneLabel? = snapshot.row(cid, .label)
       let label = authored == nil ? "" : snapshot.name(cid)
       #if REMOTE_TAB_ICONS
@@ -814,10 +824,7 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
         identifier: tabTestIdentifier(session, cid))
       specs.append(spec)
       #if CUSTOMIZABLE_TABS
-        let fields = decodeTabBarItemSpec(raw, skipping: 3)
-        if !fields.0.isEmpty {
-          specs[specs.count - 1].policy = TabPolicy(fields)
-        }
+        specs[specs.count - 1].policy = policy
       #endif
     }
     specs.sort { $0.ordinal < $1.ordinal }
@@ -1037,6 +1044,9 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
         guard let index = former[idx], currentItems[index] != spec else { continue }
         let prev = currentItems[index]
         let tab = tbc.tabs[idx]
+        #if CUSTOMIZABLE_TABS
+          if !spec.isSearch && prev.policy != spec.policy { spec.policy?.apply(to: tab) }
+        #endif
         if prev.symbol != spec.symbol {
           tab.image = tabImage(spec.symbol)
         }

@@ -24,16 +24,25 @@ struct TabPolicy: Equatable {
   let tab = UITab(title: title, image: image, identifier: "exact.destination.\(policy.key)") { _ in
     page
   }
-  let words = policy.placement.split(separator: " ")
-  switch words.first {
-  case "fixed": tab.preferredPlacement = .fixed
-  case "optional": tab.preferredPlacement = .optional
-  case "movable": tab.preferredPlacement = .movable
-  case "pinned": tab.preferredPlacement = .pinned
-  case "sidebar-only": tab.preferredPlacement = .sidebarOnly
-  default: tab.preferredPlacement = .default
-  }
-  tab.isHiddenByDefault = words.contains("hidden-by-default")
-  tab.allowsHiding = tab.isHiddenByDefault || words.contains("hideable")
+  policy.apply(to: tab)
   return tab
+}
+
+extension TabPolicy {
+  @available(iOS 18.0, *)
+  @MainActor func apply(to tab: UITab) {
+    let words = placement.utf8.split { byte in
+      byte == 32 || byte == 9 || byte == 10 || byte == 12 || byte == 13
+    }.map { String(decoding: $0, as: UTF8.self) }
+    switch words.first {
+    case "fixed": tab.preferredPlacement = .fixed
+    case "optional": tab.preferredPlacement = .optional
+    case "movable": tab.preferredPlacement = .movable
+    case "pinned": tab.preferredPlacement = .pinned
+    case "sidebar-only": tab.preferredPlacement = .sidebarOnly
+    default: tab.preferredPlacement = .default
+    }
+    tab.isHiddenByDefault = words.contains("hidden-by-default")
+    tab.allowsHiding = tab.isHiddenByDefault || words.contains("hideable")
+  }
 }

@@ -249,10 +249,105 @@ fn editable_destinations(node: &contract_syntax::Node) -> bool {
         }
         match word(attrs, "id") {
             Some(id) => !id.trim().is_empty() && keys.insert(id),
-            None => system,
+            None => system && !attrs.iter().any(|a| a.name == "id"),
         }
     });
     valid && count >= 2
+}
+
+fn native_tab(node: &contract_syntax::Node) -> bool {
+    use contract_syntax::Node;
+    let Node::Element {
+        attrs, children, ..
+    } = node
+    else {
+        return false;
+    };
+    let has = |kind: &str| {
+        children
+            .iter()
+            .any(|n| matches!(n, Node::Element {tag, ..} if tag == kind))
+    };
+    word(attrs, "role") == Some("tab")
+        && has("image")
+        && (has("text") || attrs.iter().any(|a| a.name == "aria-label"))
+}
+
+/// As in tab_bar::publish, skip keyed route content and stop at each tablist.
+/// Only a bar known to be shown can shadow another at build time.
+fn root_tablist(file: &File, target: &contract_syntax::Node) -> bool {
+    use contract_syntax::Node;
+    let Some(routes) = &file.routes else {
+        return false;
+    };
+    if routes.rows.iter().filter(|r| r.tab).count() < 2 {
+        return false;
+    }
+    let app = file.names.vnext().and_then(|v| v.app.as_ref());
+    let Some(component) = file
+        .components
+        .iter()
+        .find(|c| app.is_none_or(|a| c.name == a.root))
+    else {
+        return false;
+    };
+    let mut seen = std::collections::BTreeSet::new();
+    let mut stack: Vec<_> = component
+        .view
+        .iter()
+        .rev()
+        .map(|n| (n, true, true))
+        .collect();
+    while let Some((node, root, mut shown)) = stack.pop() {
+        if let Node::Use { name, .. } = node {
+            if seen.insert((name, root, shown)) {
+                if let Some(c) = file.components.iter().find(|c| c.name == *name) {
+                    stack.extend(c.view.iter().rev().map(|n| (n, root, shown)));
+                }
+            }
+        }
+        if let Node::Element {
+            attrs, children, ..
+        } = node
+        {
+            if !root && attrs.iter().any(|a| a.name == "navigationKey") {
+                continue;
+            }
+            shown &= !attrs
+                .iter()
+                .any(|a| a.name == "display" && word(attrs, "display").is_none_or(|d| d == "none"));
+            if word(attrs, "role").is_some_and(|r| {
+                r.split_ascii_whitespace()
+                    .any(|t| t.eq_ignore_ascii_case("tablist"))
+            }) {
+                if std::ptr::eq(node, target) {
+                    return true;
+                }
+                let mut tabs = children.iter().filter(|child| match child {
+                    Node::Element { attrs, .. } => word(attrs, "display") != Some("none"),
+                    _ => true,
+                });
+                if shown
+                    && word(attrs, "appearance") != Some("none")
+                    && word(attrs, "aria-orientation") != Some("vertical")
+                    && tabs.clone().count() >= 2
+                    && tabs.all(native_tab)
+                {
+                    break;
+                }
+                continue;
+            }
+        } else {
+            shown = false;
+        }
+        stack.extend(
+            node.child_lists()
+                .rev()
+                .flat_map(|list| list.iter().rev())
+                .map(|n| (n, false, shown)),
+        );
+    }
+    false
 }
 
 /// A host without a native sidebar refuses the literal placement. A value that follows
@@ -268,6 +363,23 @@ pub(super) fn sidebar_tabs(
             continue;
         };
         let Some(placement) = word(attrs, "toolbarPlacement") else {
+            use contract_syntax::{Expr, TemplatePart};
+            if let Some(attr) = attrs.iter().find(|a| {
+                a.name == "toolbarPlacement"
+                    && a.value.walk().any(|e| match e {
+                        Expr::Str(s, _) => s.contains("customizable"),
+                        Expr::Template(parts, _) => parts.iter().any(
+                            |p| matches!(p, TemplatePart::Text(s) if s.contains("customizable")),
+                        ),
+                        _ => false,
+                    })
+            }) {
+                return Err(contract_lower::LowerError {
+                    id: "lower-attr-value",
+                    message: r#"Write the literal toolbarPlacement="sidebar-adaptable customizable" on the root tablist or remove customization."#.into(),
+                    span: attr.span,
+                });
+            }
             continue;
         };
         let fix = if placement == "sidebar-adaptable customizable" {
@@ -278,6 +390,8 @@ pub(super) fn sidebar_tabs(
                 || word(attrs, "id").is_none_or(|s| s.trim().is_empty())
             {
                 "needs a root tablist row with a stable literal id."
+            } else if !root_tablist(file, node) {
+                "needs the first native tablist outside route content. Move the row with its literal id outside the keyed screen and declare at least two tab routes."
             } else if !editable_destinations(node) {
                 "needs at least two direct tabs with distinct literal ids. Use default, optional, movable, fixed, pinned or sidebar-only. Only default, optional and sidebar-only allow hideable or hidden-by-default. One system search tab may omit its id and takes no placement."
             } else {
