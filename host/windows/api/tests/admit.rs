@@ -610,6 +610,8 @@ fn seeded_an_iframe_shows_a_web_page_that_the_app_names() {
         r#""https://example.com/a?b#c" sandbox="allow-scripts" load=hear("loaded")"#,
         r#""https://example.com" sandbox="" navigate=went currententrychange=went navigatesuccess=went navigateerror=went"#,
         r#"src=(first ? "https://example.com/a" : "https://example.com/b") sandbox="""#,
+        r#""data:text/html,A" sandbox="" navigate=went"#,
+        r#""data:text/html,A" sandbox="" navigate=stays"#,
     ] {
         packed(frame).unwrap_or_else(|e| panic!("{frame}: {e}"));
     }
@@ -644,8 +646,8 @@ fn seeded_an_iframe_shows_a_web_page_that_the_app_names() {
             "reports `navigateerror=` only of a web page",
         ),
         (
-            r#""data:text/html,A" sandbox="" navigate=went"#,
-            "reports `navigate=` only of a web page",
+            r#""data:text/html,A" sandbox="" currententrychange=went"#,
+            "reports `currententrychange=` only of a web page",
         ),
     ] {
         let found = packed(frame).unwrap_err();

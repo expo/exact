@@ -625,7 +625,7 @@ impl<'a> NodeContext<'a> {
                         let covered = format!("{key}!=={top}");
                         let report = plan.facts.worlds.reports_navigation();
                         let names_visit = crate::routes::slide::names_page(plan, node_site)
-                            || split::asks_over_loops(plan, node_site)
+                            || split::names_visit(plan, node_site)
                                 && (!split || plan.route_splits.is_empty());
                         if report || names_visit {
                             // The key can be another text than the visit's id, such as its URL.

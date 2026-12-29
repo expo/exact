@@ -394,6 +394,17 @@ This is a gap and not a choice. It shows where such a text is narrower than its 
 - It is rare: of about 17,000 texts on 204 pages, 9 are a flex row or a grid, and 3 of those are narrower than
   their longest word. Each of the 3 is a single word, whose height is right.
 
+## Grids at a maximum height in a column
+
+Here Exact follows Chromium and not the specification. This is not settled.
+
+- In a column of automatic height, a grid with `max-height: 20px` holds an item with `overflow: hidden` around a
+  box 40px high, and a second item 10px high. If the grid's own height is `auto`, a percentage or `max-content`,
+  Chromium and Exact keep the first item at 40px. Firefox makes it 10px.
+- CSS Grid 2 §12.6 supports Firefox: if the grid would be larger than its `max-height` allows, its rows are sized
+  again for that height. Chromium and Exact do so too if the grid also has a definite height, such as
+  `height: 120px`.
+
 ## Vertical text
 
 - Here Exact follows Chromium and not the specification. A grid with `max-height: 60px` holds an item with
