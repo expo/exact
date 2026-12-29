@@ -118,6 +118,13 @@ pub const fn apple_development(mac: bool, images: bool) -> Links {
         (false, true) => (PICTURES, &const { read::<false, IMAGE_ROWS>(PICTURES) }),
     };
     Links {
+        native: if mac {
+            Some(
+                &const { exact_core_plan::native_tables::NativeTables::DYNAMIC.with_vertical_text() },
+            )
+        } else {
+            base.native
+        },
         styles: Some(styles),
         ..base.in_column(apple_column(mac))
     }

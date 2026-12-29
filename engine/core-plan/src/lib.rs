@@ -181,8 +181,8 @@ pub use queries::{
     route_sheets, routes_keys, secret_header_names, share_html_required, share_preview_required,
     share_required, share_results_required, shares_stream, shares_streams, show_file_required,
     shows_time, sounds_required, surface_resource_reads, uses_activities, uses_canvas_capture,
-    uses_media_seek, uses_motion_transaction, uses_range_frame, uses_scroll_metrics,
-    uses_show_picker, FRAME_EVENTS,
+    uses_media_seek, uses_motion_results, uses_motion_transaction, uses_range_frame,
+    uses_scroll_metrics, uses_show_picker, FRAME_EVENTS,
 };
 mod button_subtitles;
 pub use button_subtitles::button_subtitles;
@@ -1203,7 +1203,7 @@ impl Links {
                     "command.captureScreenshot" => support::CAPTURE_ROWS && host == AdmissionHost::AndroidCanvas,
                     "command.showFile" => support::SHOW_ROWS && host == AdmissionHost::AndroidCanvas,
                     "command.motion" => support::MOTION_ROWS && (apple || host == AdmissionHost::AndroidCanvas),
-                    "command.motion.then" => support::MOTION_RESULTS,
+                    "command.motion.then" => support::motion_results(apple),
                     "command.requestPictureInPicture" | "command.exitPictureInPicture" => (apple || host == AdmissionHost::AndroidCanvas) && VIDEO_PICTURE,
                     "command.share" => matches!(host, AdmissionHost::UIKit | AdmissionHost::AppKit) || (support::SHARE_ROWS && host == AdmissionHost::AndroidCanvas),
                     "command.scrollIntoView.then" => (apple || host == AdmissionHost::AndroidCanvas) && REVEAL_RESULTS,
