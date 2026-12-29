@@ -75,6 +75,7 @@ paths = [
     "apple/native-views/HttpSender.swift",
     "apple/native-views/HttpUpload.swift",
     "apple/native-views/HttpDownload.swift",
+    "apple/native-views/NativeProviders.swift",
     "apple/native-views/NativeViewHost.swift",
     "apple/list-placement/AppliedPlacement.swift",
     "apple/list-placement/GroupedTitle.swift",

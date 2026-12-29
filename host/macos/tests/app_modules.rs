@@ -16,7 +16,7 @@ fn panel(app: &Path) -> exact_plan::Plan {
 }
 
 #[test]
-fn quit_drains_only_rust_streams_after_session_teardown() {
+fn macos_quit_drains_only_rust_streams_after_session_teardown() {
     let app = include_str!("../swift/App.swift");
     let quit = app
         .split_once("func applicationWillTerminate(")
