@@ -679,7 +679,7 @@ pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Resul
         all.materials.borrow_mut().extend(route.materials.take());
         all.part_rules.borrow_mut().extend(route.part_rules.take());
         page.route_href |= route.route_href.get();
-        let mut script = std::mem::take(&mut page.activation);
+        let mut script = std::sync::Arc::unwrap_or_clone(std::mem::take(&mut page.activation));
         if !census.refusals.is_empty() {
             page.shape_data.clear();
             return Ok(());
@@ -721,7 +721,7 @@ pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Resul
             page.boot.extend_tail(helpers.len());
             script = format!("{body}{helpers}{end}");
         }
-        page.activation = script;
+        page.activation = script.into();
         return Ok(());
     }
     let own = census.embed.as_ref().map(|embed| embed.history);
@@ -785,7 +785,8 @@ pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Resul
     js.push_str(";patch(r,view());");
     js.push_str(&follow);
     js.push_str("})();</script>");
-    page.activation = crate::expr::script(plan, js, false, prelude_encodes(plan), census, &[])?;
+    page.activation =
+        crate::expr::script(plan, js, false, prelude_encodes(plan), census, &[])?.into();
     Ok(())
 }
 // Match exact_location::search_param_url, including form encoding and first match.
