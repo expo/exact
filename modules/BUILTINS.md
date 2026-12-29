@@ -487,7 +487,7 @@ component App:
         button "Update" press=update
 ```
 
-On Android and Linux, read `refusedReason` and `refusedSeq` to say why
+On iOS, Android and Linux, read `refusedReason` and `refusedSeq` to say why
 the device did not take an update.
 
 ```contract
@@ -524,10 +524,10 @@ update is selected. A check that finds nothing new, or no metadata file
 (HTTP 404), leaves them unchanged. The path or address of a failure is
 only in the development log.
 
-On Android, an open window shows a refusal as soon as the check ends. On
+On iOS and Android, an open window shows a refusal as soon as the check ends. On
 Linux, it does so with live updates. With `"nextLaunch"`, the app reads
 the refusal the next time it starts. An app without installed updates
-reads `""` and 0. An installed Android app that does not read these
+reads `""` and 0. An installed iOS or Android app that does not read these
 fields refuses an update that does, because it does not contain them.
 
 See [stage a signed mobile update](../toolchain/guides/app.md) for how a
@@ -544,8 +544,8 @@ release reaches the app.
 | `checkStatus` | `string` | Progress of `deliveryCheck()` on iOS, `"idle"` on Linux. Built Android and macOS apps refuse it at launch even though `exact check` accepts it | Web, and iOS without `delivery.json` |
 | `staged` | `bool` | Whether another release is ready, on iOS and Linux. `false` on Android and macOS | Web |
 | `seq` | `number` | Sequence of the running update on iOS, Android and Linux. 0 for the embedded app and on macOS | Web |
-| `refusedReason` | `string` | Why the device last refused an update, on Android and Linux | Web, iOS, macOS |
-| `refusedSeq` | `number` | Sequence of the refused update, on Android and Linux. 0 if unknown | Web, iOS, macOS |
+| `refusedReason` | `string` | Why the device last refused an update, on iOS, Android and Linux | Web, macOS |
+| `refusedSeq` | `number` | Sequence of the refused update, on iOS, Android and Linux. 0 if unknown | Web, macOS |
 | `stream` | `string` | `"<channel>/<target>"` with Linux live updates. `"embedded"` otherwise | Web |
 | `embeddedSeq` | `number` | Always 0 | Web |
 | `sunset` | `string` | Always `""` | Web |

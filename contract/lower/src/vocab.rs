@@ -133,7 +133,7 @@ On a button directly in a route's `header`, "close", "cancel" or "confirm" on iO
             "On macOS, set this to false on a button in the window's content to let the first click activate the window without pressing the button. The default is true. A click in the active window still presses the button.",
         ),
         "app-region" => Some(
-            r#""drag" on a box lets a person move the macOS window by the empty space in it, as by the title bar. Controls, selectable text, scroll bars and boxes with a pointer handler inside it keep their own drag. "no-drag" on a box inside takes that box out. In a browser the CSS property works in an installed app that covers its title bar, and has no effect in a tab. iOS ignores it. Android, Linux and Windows refuse it."#,
+            r#""drag" on a box lets a person move the macOS window by the empty space in it, as by the title bar. Controls, selectable text, scroll bars and boxes with a pointer handler inside it keep their own drag. "no-drag" on a box inside takes that box out. In a browser the CSS property works in an installed app that covers its title bar, and has no effect in a tab. iOS and Android ignore it. Linux and Windows refuse it."#,
         ),
         "searchBarPlacement" => Some(
             r#""stacked" on the `input type="search"` of a route's `header`, on iOS. The field gets a row of its own below the title on every width. "automatic" (the default) lets UIKit choose, which puts it beside the title on iPad and in the bottom toolbar on iPhone."#,

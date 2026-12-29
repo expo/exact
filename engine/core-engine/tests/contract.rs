@@ -50,6 +50,8 @@ mod button_metrics;
 mod dials;
 #[path = "contract/direction.rs"]
 mod direction;
+// Apple hosts draw a line in the colour of its text and refuse another one.
+#[cfg(not(exact_host_appkit))]
 #[path = "contract/line_inks.rs"]
 mod line_inks;
 mod modes;

@@ -321,6 +321,10 @@ pub fn plan_uses_android_rounded_clips(plan: &Plan) -> bool {
     })
 }
 
+pub fn plan_uses_page_scroll(plan: &Plan) -> bool {
+    exact_core_plan::any_command(plan, |name, n| name == "scrollBy" && n == 2)
+}
+
 /// A list seek also needs the native scroll view to reveal the mounted row.
 pub fn plan_uses_element_scroll(p: &Plan) -> bool {
     exact_core_plan::any_command(p, |name, n| {

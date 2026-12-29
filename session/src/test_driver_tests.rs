@@ -89,6 +89,8 @@ mod back_guard_tests;
 mod reload_tests;
 #[path = "test_driver_tests/remember_layout_tests.rs"]
 mod remember_layout_tests;
+#[path = "test_driver_tests/reminder_tests.rs"]
+mod reminder_tests;
 
 #[path = "test_driver_tests/scrollend_tests.rs"]
 mod scrollend_tests;

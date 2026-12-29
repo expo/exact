@@ -45,6 +45,8 @@ struct Devices {
     epoch: u32,
     locked: bool,
     wheel: bool,
+    /// Whether the host recognizes a shake: so until [`Session::host_shake`] says not.
+    shake: bool,
     pending: bool,
     motion: [Sum; 2],
     scroll: Option<Box<WheelTravel>>,
@@ -69,6 +71,14 @@ impl Devices {
         self.wants_pointer = bindings.wants_pointer(Player(0));
         self.wants_wheel = self.wheel && bindings.wants_wheel(Player(0));
         self.wants_wheel_travel = self.wheel && bindings.wants_wheel_travel(Player(0));
+    }
+
+    /// Refuses bindings that name a shake where the host recognizes none.
+    fn admits(&self, bindings: &Bindings) -> Result<(), Refusal> {
+        match !self.shake && bindings.wants_shake(Player(0)) {
+            true => Err(shake_unavailable()),
+            false => Ok(()),
+        }
     }
 
     fn seeded(&self, seed: Seed) -> bool {
@@ -378,6 +388,7 @@ pub(crate) fn installed<const WHEEL: bool>(bindings: Bindings, sim: &Sim) -> Box
         epoch: 0,
         locked: false,
         wheel: WHEEL,
+        shake: true,
         pending: false,
         motion: Default::default(),
         scroll: None,
@@ -477,6 +488,7 @@ crate::refusal::refusals! { pub(crate),
 
 // What a page's rows of bindings are refused for (`exact_game_web::devices::rows`).
 crate::refusal::refusals! { pub,
+    shake_unavailable() = "E0528": "this host recognizes no shake; fix: leave `Shake` out of the bindings here, and bind another control to its action";
     wheel_unavailable() = "E0195": "the page has no wheel input; fix: bind a key or export pointer input with wheel support";
     binding_row(row: u32) = "E0193": "binding row {row} is neither a target and one control nor a target and four keys; fix: write an action and its control (`act KeyF`), or an axis and its keys up, down, left and right (`move KeyW KeyS KeyA KeyD`)";
 }
@@ -603,6 +615,8 @@ impl<V: crate::ViewStorage> Session<V> {
         match event {
             DeviceEvent::Motion(v) => self.travel::<false, false>(v, 1.0),
             DeviceEvent::Wheel(v) => self.travel::<true, false>(v, 1.0),
+            #[cfg(not(target_arch = "wasm32"))]
+            DeviceEvent::Shake => self.shake(),
             event => self.control(event),
         }
     }
@@ -671,6 +685,53 @@ impl<V: crate::ViewStorage> Session<V> {
         })
     }
 
+    /// Admits one shake: the action bound to it, pressed and released at the next
+    /// tick. A paused world and one a tape supplies take none. It reads no focus: a
+    /// page's own button may hold that while the game is in front, so the host
+    /// decides when it listens.
+    pub fn shake(&mut self) -> Result<(), Refusal> {
+        call!(self, |s| {
+            s.ready()?;
+            s.run_resume_before_input()?;
+            if s.supplied || s.sim_mut().is_paused() {
+                return Ok(());
+            }
+            if s.rules()?.due {
+                s.admit()?;
+            }
+            let (at, rules) = (s.stamp(), s.rules()?);
+            let from = rules.out.len();
+            rules
+                .hub
+                .shake(Player(0), at, &mut rules.out)
+                .map_err(hub_refused)?;
+            rules.arbitrate(from);
+            s.admit()
+        })
+    }
+
+    /// States whether this host recognizes a shake. One that does not refuses
+    /// bindings that name `Shake`, those there are and those a rebinding brings.
+    pub fn host_shake(&mut self, recognizes: bool) -> Result<(), Refusal> {
+        call!(self, |s| {
+            s.ready()?;
+            let rules = s.rules()?;
+            rules.shake = recognizes;
+            rules.admits(rules.hub.bindings())
+        })
+    }
+
+    /// Whether device rules are installed whose host recognizes a shake.
+    pub fn recognizes_shake(&self) -> bool {
+        self.rules_ref().is_some_and(|rules| rules.shake)
+    }
+
+    /// Whether the bindings name `Shake`: a host reads the device's motion only then.
+    pub fn wants_shake(&self) -> bool {
+        self.device_bindings()
+            .is_some_and(|b| b.wants_shake(Player(0)))
+    }
+
     fn control(&mut self, event: DeviceEvent) -> Result<(), Refusal> {
         call!(self, |s| {
             s.ready()?;
@@ -707,9 +768,9 @@ impl<V: crate::ViewStorage> Session<V> {
                     }
                     return Ok(());
                 }
-                DeviceEvent::Motion(_) | DeviceEvent::Wheel(_) => {
-                    unreachable!()
-                }
+                DeviceEvent::Motion(_) | DeviceEvent::Wheel(_) => unreachable!(),
+                #[cfg(not(target_arch = "wasm32"))]
+                DeviceEvent::Shake => unreachable!(),
                 DeviceEvent::Focus(focused) => {
                     s.rules()?.focused = focused;
                     if !focused {
@@ -802,6 +863,7 @@ impl<V: crate::ViewStorage> Session<V> {
             s.ready()?;
             s.run_resume_before_input()?;
             let (at, rules) = (s.stamp(), s.rules()?);
+            rules.admits(&bindings)?;
             #[cfg(not(target_arch = "wasm32"))]
             let unbound = (rules.hub.bindings() != &bindings).then(|| {
                 crate::settings::unbound_after(&rules.unbound, rules.hub.bindings(), &bindings)

@@ -156,10 +156,8 @@ impl Look {
     }
 }
 
-/// Give the rows, headers and footers of a list the inset that widens to the readable width. A
-/// row keeps its own width, so a press, a swipe and the highlight still reach across the list.
-/// Its line and its symbol start at its text, and follow it.
-pub(super) fn widen(nodes: &mut [Node]) {
+/// Align the labels of a full-width list. Keep the row itself wide for presses and swipes.
+pub(super) fn align(nodes: &mut [Node], inset: &str) {
     let insets = [
         "row-inset",
         "row-padding-end",
@@ -178,13 +176,13 @@ pub(super) fn widen(nodes: &mut [Node]) {
             for a in attrs.iter_mut().filter(|a| a.name.starts_with(super::MARK)) {
                 if let Expr::Str(value, _) = &mut a.value {
                     if insets.contains(value) {
-                        *value = exact_kernel_style::style::metrics::READABLE_ROW_INSET.into();
+                        *value = inset.into();
                     }
                 }
             }
         }
         for list in node.child_lists_mut() {
-            widen(list);
+            align(list, inset);
         }
     }
 }

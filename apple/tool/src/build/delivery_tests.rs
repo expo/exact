@@ -551,7 +551,7 @@ fn bundle_records_the_plan_digest_only_for_delivery_apps() {
     assert_eq!(assets["vectors.bin"], blob(b"shapes"));
 
     let mut args = vec!["libexact_apple_session.a".to_string()];
-    link(&mut args, false, true).unwrap();
+    link(&mut args, false, true, false).unwrap();
     assert_eq!(
         args,
         ["libexact_apple_session.a"],
@@ -983,6 +983,28 @@ fn stage(installed: &Names, after: &exact_plan::Plan, listed: Names) -> String {
     let signed = fixture.signed(1, &update);
     let staged = fixture.open().stage_update(signed.input(), signed::SCHEMA);
     staged.map_or_else(|error| error.to_string(), |_| "staged".into())
+}
+
+#[test]
+fn an_ios_update_needs_the_refusal_reader_in_the_binary() {
+    let after = contract::compile(
+        r#"type Release = { refusedSeq: number }
+component App:
+  resource release = exactDelivery() as shape Release
+  view:
+    text `Refused ${release.refusedSeq}`
+"#,
+    )
+    .unwrap();
+    let needs = ios_needs(&after);
+    let mut update = signed::Fixture::new().manifest(&[]);
+    update.linked_capabilities.clear();
+    let error = check_ios_update(None, &after, &update).unwrap_err();
+    assert!(error.contains("update refusal reader"), "{error}");
+    update.linked_capabilities = needs.clone();
+    check_ios_update(None, &after, &update).unwrap();
+    assert_ne!(stage(&Names::new(), &after, needs.clone()), "staged");
+    assert_eq!(stage(&needs, &after, needs.clone()), "staged");
 }
 
 #[test]
