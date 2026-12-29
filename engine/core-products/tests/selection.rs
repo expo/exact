@@ -24,6 +24,8 @@ mod line_clamp;
 mod line_height;
 #[path = "support/live_font.rs"]
 mod live_font;
+#[path = "support/saved_word.rs"]
+mod saved_word;
 #[cfg(exact_native)]
 #[path = "support/translate_math.rs"]
 mod translate_math;

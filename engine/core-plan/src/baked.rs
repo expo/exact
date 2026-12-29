@@ -29,7 +29,7 @@ pub(crate) struct Mounted {
     pub(crate) dynamic: Option<(
         &'static crate::StyleUnit,
         Option<exact_core::keyed::schedule::Interval<exact_plan::NodesId>>,
-        bool,
+        Option<&'static crate::Product>,
         Option<crate::StyleColumn>,
     )>,
 }
@@ -39,6 +39,9 @@ pub(crate) trait Operands {
     #[cfg(exact_dials)]
     fn paint_mut(&mut self) -> Option<&mut crate::paint::PaintRows>;
     fn values(&self) -> Option<&dyn Baked>;
+    /// Whether the product has the layout solver of a `display` word. A closed choice links
+    /// the solvers of its own words, and a store or a reply can hold another one.
+    fn lays_out(&self, display: &str) -> bool;
 }
 pub(crate) fn sheet_headers<const SELECT: u32>(
     styles: Option<&dyn Operands>,
@@ -71,6 +74,13 @@ impl Operands for Mounted {
             || self.paint.as_ref().is_some_and(|p| p.has_regional()))
         .then_some(self)
     }
+    fn lays_out(&self, display: &str) -> bool {
+        let product = self.dynamic.as_ref().and_then(|dynamic| dynamic.2);
+        product.is_none_or(|product| match display {
+            "grid" => product.grid,
+            word => product.flex || !crate::computed::flexes(word),
+        })
+    }
 }
 
 // The last binding wins. A literal removes an earlier dynamic entry.
@@ -100,7 +110,7 @@ impl Mounted {
         written: bool,
         value: Literal<'_>,
     ) -> Option<Declaration> {
-        let &(unit, span, check_product, column) = self.dynamic.as_ref()?;
+        let &(unit, span, product, column) = self.dynamic.as_ref()?;
         let row = self.plan.nodes.get(node? as usize)?;
         if !crate::computed::open_style_supported(prop)
             || !crate::regions::in_forest(&self.plan, span, row)
@@ -109,7 +119,7 @@ impl Mounted {
         }
         let (_, binding) = style_binding(&self.plan, row.bindings, prop, written)?;
         if crate::code::Scan::scalar(&self.plan.code_at(binding.expr)).is_some()
-            || (check_product
+            || (product.is_some()
                 && prop != StylePropId::LINE_HEIGHT
                 && unit
                     .prepare(&self.plan, &binding, false, None, column)
@@ -204,7 +214,7 @@ pub(crate) fn mount_operands(
     let dynamic = stateful
         .then(|| links.regions.and_then(|r| (r.interval)(p)))
         .filter(|span| !p.arms.is_empty() || span.is_some())
-        .map(|span| (unit, span, links.product.is_some(), links.style_column));
+        .map(|span| (unit, span, links.product, links.style_column));
     let sheet_headers = links.sheet_headers(p, links.admission_host());
     #[cfg(exact_fixed_boxes)]
     let fixed = links.measures_fixed(p);

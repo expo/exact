@@ -1075,6 +1075,7 @@ fn stateful<const DATA: bool, const SELECT: u32, const CARRY: bool>(
         if let Some(columns) = links.selected_columns::<SELECT>() {
             (columns.store.lines)(turn, &mut journal);
         }
+        refused_style.report(&mut journal);
         #[cfg(exact_confirm_leave)]
         if p.router.is_some() && used.contains_key("prop.confirmLeave") {
             let requests = state

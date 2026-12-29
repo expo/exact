@@ -1063,18 +1063,6 @@ impl<F: Fn(&Plan, &BindingsRow, &Value) -> Option<Declaration>> BoundStyle for D
                             .map(Declaration::Set)
                     })
                 })
-                .or_else(|| {
-                    #[cfg(exact_android_canvas)]
-                    if self.binding.is_style(crate::vocab::StyleId::TextColor)
-                        && value.as_str().is_some()
-                        && write.turn.read(write.site).is_none()
-                    {
-                        return Some(Declaration::Invalid(
-                            "invalid color value, using inherited ink".into(),
-                        ));
-                    }
-                    None
-                })
                 .ok_or(CoreFault::MalformedStyle)?
         };
         // A host links the room between lines for a plan that names it. A word that the plan
@@ -1133,7 +1121,7 @@ impl Alternatives {
             Value::Number(n) => self.numbers.get(&n.to_bits()),
             v => v.as_str().and_then(|s| self.strings.get(s)),
         }
-        .ok_or(CoreFault::InvalidPlan)
+        .ok_or(CoreFault::MalformedStyle)
     }
 }
 
@@ -1353,7 +1341,7 @@ pub fn flex_columns(p: &Plan) -> bool {
 }
 
 /// Whether a display keyword is laid out by the flex solver.
-fn flexes(word: &str) -> bool {
+pub(crate) fn flexes(word: &str) -> bool {
     !matches!(word, "grid" | "block" | "none")
 }
 

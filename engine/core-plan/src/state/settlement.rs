@@ -62,7 +62,8 @@ impl StyleTarget {
         if result == Err(CoreFault::MalformedStyle) || crate::field::unreadable(*field, result) {
             refused.set(Some(*binding));
         }
-        result
+        let source = || Some((*binding, *view));
+        refused.leave_unset(plan, turn, (*site, *field), source, result)
     }
 }
 
@@ -1095,6 +1096,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             if let Some(columns) = state.columns::<SELECT>() {
                 (columns.store.lines)(turn, &mut journal);
             }
+            refused_style.report(&mut journal);
             let live_times = if let Some(lt) = state.live_times.as_deref() {
                 let (next, _) = lt.stage(turn, &mut names, state.now_ms, &lt.context)?;
                 Some(Box::new(next))
