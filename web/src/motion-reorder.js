@@ -273,6 +273,8 @@ function bindReorder(w, root) {
     if (drag.pressed === undefined) {
       drag.pressed = grip.getAttribute('aria-pressed');
       grip.setAttribute('aria-pressed','true');
+      // A windowed list keeps the row that has focus, also when it scrolls away.
+      grip.focus({preventScroll:true});
     }
     /*tiles{*/if (drag.grid) drag.grid.draw(data);
     else {

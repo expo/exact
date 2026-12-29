@@ -60,6 +60,15 @@ export function registerTileReorder(build, visit, cli) {
         await scroll(60 * 40);
         await drag('row-57','row-59',38);
         await page.getByText('row-57/end',{exact:true}).waitFor();
+        // The drag outlives the window that its row was mounted in.
+        await scroll(0);
+        const list = await page.locator('#pins').boundingBox();
+        await page.getByTestId('row-1').hover();
+        await page.mouse.down();
+        await page.mouse.move(list.x+4,list.y+list.height-4,{steps:8});
+        await page.waitForFunction(() => document.getElementById('pins').scrollTop > 1200);
+        await page.mouse.up();
+        await page.getByText(/^row-1\/(row-(3[4-9]|[45][0-9])|end)$/).waitFor();
         // The list follows a row that the arrow keys move out of view.
         await scroll(0);
         const grip = page.getByTestId('row-2');
