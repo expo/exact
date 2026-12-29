@@ -213,6 +213,10 @@ pub struct Sites {
     pub dialog_bind: Option<Span>,
     /// First query of a split decision.
     pub split_read: Option<Span>,
+    /// First task or request that asks whether its page is on screen.
+    pub visit_visible: Option<Span>,
+    /// First use of a component on a page that owns a task.
+    pub page_task: Option<Span>,
     /// First use of the choice to hide a split's pane, and its spelling.
     pub pane_choice: Option<(String, Span)>,
     /// First preferred width requested by a form sheet.
@@ -723,6 +727,7 @@ impl Sites {
     pub(crate) fn declared(
         file: &contract_syntax::File,
         ex: &Expanded,
+        page_task: Option<Span>,
         capture: CaptureSites,
     ) -> Sites {
         let root = &ex.root;
@@ -779,6 +784,8 @@ impl Sites {
             extents: file.names.extents.clone(),
             instances: ex.instances.clone(),
             region_tags: ex.region_instances.clone(),
+            visit_visible: ex.visit_visible,
+            page_task,
             timers: root.tasks.iter().map(|task| task.span).collect(),
             sequences: root
                 .sequences

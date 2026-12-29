@@ -18,6 +18,9 @@ pub(crate) enum Mail {
     /// The stream that this call opened has values.
     #[cfg(any(test, feature = "services"))]
     Sent(u64, Arc<crate::providers::Line>),
+    /// The app's data source asks for its live queries to be read again.
+    #[cfg(feature = "queries")]
+    Reread,
     /// What was typed on the system's keyboard, or nothing if it was put away.
     Typed(Option<String>),
 }
@@ -144,9 +147,9 @@ impl Answer {
         self.call
     }
 
-    #[cfg(any(test, feature = "services"))]
-    pub(crate) fn mailbox(&self) -> Arc<Mailbox> {
-        self.mailbox.clone()
+    #[cfg(any(test, feature = "services", feature = "queries"))]
+    pub(crate) fn mailbox(&self) -> &Arc<Mailbox> {
+        &self.mailbox
     }
 
     #[cfg(any(test, feature = "services"))]

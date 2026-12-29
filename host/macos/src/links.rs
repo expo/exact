@@ -136,7 +136,7 @@ class MacMenuView: SceneSelectView {
 }
 "#] else "typealias MacMenuView = SceneSelectView\n");
     }
-    if selected.styled_measure && !selected.origin {
+    if selected.styled_measure && selected.account.is_none() {
         swift.push_str(
             r#"
 @_cdecl("exact_mac_control_metrics")
@@ -1321,6 +1321,10 @@ fn emit_uniform_links(selected: &SelectedPlan, swift: &mut String) {
     }
     hooks! { swift, selected.uniform && selected.archive_plan.images;
         @MainActor "offerMacPicture(_ view: NSView)" => "(view as? SceneImageView)?.givePicture()";
+    }
+    hooks! { swift, selected.uniform && selected.scroll;
+        @MainActor "uniformScroller(_ view: NSView) -> (NSView, NSView)?" =>
+            ["{ (view as? SceneScrollView).map { ($0.contentView, $0.flippedDoc) } }"], "nil";
     }
     hooks! { swift, selected.uniform && selected.dialogs;
         @MainActor "macUniformDialogs(_ host: SessionView) -> Set<UInt32>" =>

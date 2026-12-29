@@ -118,7 +118,7 @@ fn run_presenter<const MOTION: bool>(
     options.entry = entry;
     options.hint_delays = app.hint_delays;
     if MOTION {
-        options.motion = Some(motion::install);
+        options.play(plan.plan());
     }
     #[cfg(feature = "surfaces")]
     {
@@ -406,6 +406,9 @@ impl Backend for Device {
     }
     fn take_screen(&mut self) -> Option<bool> {
         self.view.fill.take()
+    }
+    fn take_motions(&mut self) -> Vec<(u32, u32)> {
+        self.session.engine.0.take_awaited_motions()
     }
     fn follow_window(&mut self, facts: WindowFacts) -> Result<(), String> {
         if facts.tell(&mut self.session.engine.0) {
@@ -996,6 +999,10 @@ impl Display {
             }
             #[cfg(feature = "surfaces")]
             Action::Drawn(event) => return event.apply(engine),
+            Action::Moved(ended) => {
+                engine.post(ended.event());
+                return Ok(());
+            }
             Action::Back(_) => {
                 let core = engine.engine();
                 let modal = self.companion.open_modals.last();

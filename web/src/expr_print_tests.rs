@@ -4,8 +4,8 @@ use super::*;
 fn short_circuit_chains_print_each_operand_once() {
     let mut js = "(start)".to_owned();
     for _ in 0..6 {
-        js = conditional(&format!("(!{js})"), "allow", &js);
         js = conditional(&js, "ready", &js);
+        js = conditional(&format!("(!{js})"), "allow", &js);
     }
     assert_eq!(js.matches("start").count(), 1);
     assert_eq!(js.matches("||").count(), 6);
@@ -121,4 +121,40 @@ fn joining_a_literal_list_checks_the_result_and_keeps_dynamic_list_checks() {
     assert!(js.contains(r#"$checkedJoin(["茶","柿"],"#), "{js}");
     assert_eq!(js.matches("$checkedJoin(").count(), 2, "{js}");
     assert_eq!(js.matches("$checkedList(").count(), 1, "{js}");
+}
+
+#[test]
+fn an_actions_arguments_are_bound_in_one_declaration() {
+    let html = crate::expr_tests::build(
+        r#"source save() -> string:
+  url "https://expr.example/save"
+  method "POST"
+component App:
+  state first = "a"
+  state seen = ""
+  derive joined = first + "!"
+  mutation saved as shape string
+  action edit(value: string):
+    first = value
+  action pick(left: string, right: string):
+    seen = left + right
+  action submit:
+    send saved = save()
+  view:
+    column:
+      input value=first input=edit aria-label="First"
+      button "Pick" press=pick(first, joined)
+      button "Save" press=submit
+      text seen
+"#,
+    )
+    .unwrap();
+    let values = html
+        .split("const p0=")
+        .skip(1)
+        .filter_map(|rest| rest.split_once(';'))
+        .map(|(values, _)| values)
+        .find(|values| values.contains(",p1="))
+        .expect("both arguments in one declaration");
+    assert!(!values.contains("=>"), "{values}");
 }
