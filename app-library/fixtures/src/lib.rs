@@ -1,13 +1,14 @@
 //! One small app library, written in Rust here and in C in `notes.c`. Both have the same sources.
-use exact_app::{abi, http, thread, Answering, App, Error, Function, Kept, Table, Value};
+#[cfg(not(target_arch = "wasm32"))]
+use exact_app::thread;
+use exact_app::{abi, http, Answering, App, Error, Function, Kept, Table, Value};
+use std::{cell::Cell, ffi::c_void, rc::Rc, sync::OnceLock};
+#[cfg(not(target_arch = "wasm32"))]
 use std::{
-    cell::Cell,
-    ffi::c_void,
     future::poll_fn,
-    rc::Rc,
     sync::{
         atomic::{AtomicBool, Ordering},
-        Arc, OnceLock,
+        Arc,
     },
     task::Poll,
 };
@@ -42,9 +43,13 @@ pub type BestFunction = unsafe extern "C" fn(*const abi::View, *mut Best) -> i32
 struct Notes {
     count: Cell<u32>,
     after_failure: bool,
+    #[cfg(not(target_arch = "wasm32"))]
     closing: Arc<AtomicBool>,
     /// Whether `sum` has read its table once.
+    #[cfg(not(target_arch = "wasm32"))]
     reading: Arc<AtomicBool>,
+    #[cfg(target_arch = "wasm32")]
+    reading: Cell<bool>,
 }
 
 impl App for Notes {
@@ -52,8 +57,12 @@ impl App for Notes {
         Self {
             count: Cell::new(0),
             after_failure,
+            #[cfg(not(target_arch = "wasm32"))]
             closing: Arc::default(),
+            #[cfg(not(target_arch = "wasm32"))]
             reading: Arc::default(),
+            #[cfg(target_arch = "wasm32")]
+            reading: Cell::new(false),
         }
     }
 
@@ -67,7 +76,13 @@ impl App for Notes {
                 ("sum", [Value::Number(rounds)], [table]) => {
                     self.sum(*rounds as u32, table.keep().await?).await
                 }
-                ("reading", [], []) => Ok(Value::Bool(self.reading.load(Ordering::Relaxed))),
+                ("reading", [], []) => {
+                    #[cfg(not(target_arch = "wasm32"))]
+                    let reading = self.reading.load(Ordering::Relaxed);
+                    #[cfg(target_arch = "wasm32")]
+                    let reading = self.reading.get();
+                    Ok(Value::Bool(reading))
+                }
                 ("crash", [], []) => panic!("the test asked for it"),
                 ("addThenCrash", [Value::Text(title)], []) => {
                     add(title).await?;
@@ -84,6 +99,7 @@ impl App for Notes {
 }
 
 /// Ends the thread of `sum`, which the library waits for before it closes.
+#[cfg(not(target_arch = "wasm32"))]
 impl Drop for Notes {
     fn drop(&mut self) {
         self.closing.store(true, Ordering::Relaxed);
@@ -111,6 +127,7 @@ impl Notes {
     }
 
     /// Reads the table on another thread `rounds` times, or until the library closes for 0.
+    #[cfg(not(target_arch = "wasm32"))]
     async fn sum(&self, rounds: u32, table: Kept) -> Result<Value, Error> {
         let (closing, reading) = (self.closing.clone(), self.reading.clone());
         let waker = poll_fn(|context| Poll::Ready(context.waker().clone())).await;
@@ -127,6 +144,14 @@ impl Notes {
             }
         });
         Ok(Value::Number(total.await?))
+    }
+
+    /// Reads the kept table in the turn on wasm32, where threads are native-only.
+    #[cfg(target_arch = "wasm32")]
+    async fn sum(&self, _rounds: u32, table: Kept) -> Result<Value, Error> {
+        let total = table.read(|bytes| best_of(bytes).total);
+        self.reading.set(true);
+        Ok(Value::Number(total))
     }
 }
 
@@ -168,9 +193,7 @@ unsafe extern "C" fn best(table: *const abi::View, out: *mut Best) -> i32 {
 
 static FUNCTIONS: [Function; 1] = [Function(best as BestFunction as *const c_void)];
 
-/// The library in Rust.
-#[no_mangle]
-pub extern "C" fn exact_library_notes_rust() -> *const abi::Library {
+fn notes_library() -> *const abi::Library {
     static LIBRARY: OnceLock<abi::Library> = OnceLock::new();
     LIBRARY.get_or_init(|| {
         let export = |kind: u8, name: &str| {
@@ -188,6 +211,25 @@ pub extern "C" fn exact_library_notes_rust() -> *const abi::Library {
     })
 }
 
+/// The library in Rust.
+#[cfg(not(target_arch = "wasm32"))]
+#[no_mangle]
+pub extern "C" fn exact_library_notes_rust() -> *const abi::Library {
+    notes_library()
+}
+
+#[cfg(target_arch = "wasm32")]
+exact_app::export_wasm!(Notes, notes_library);
+
+/// # Safety
+/// `table` and `out` must be valid pointers in linear memory for the duration of the call.
+#[cfg(target_arch = "wasm32")]
+#[no_mangle]
+pub unsafe extern "C" fn exact_function_best(table: *const abi::View, out: *mut Best) -> i32 {
+    unsafe { best(table, out) }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 extern "C" {
     /// The library in C. It also has the source `misbehave`.
     pub fn exact_library_notes_c() -> *const abi::Library;

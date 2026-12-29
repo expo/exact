@@ -1,11 +1,146 @@
 /* The library of lib.rs, in C. */
 #include "exact_library.h"
 
+#include <stdbool.h>
+#ifdef __wasm__
+/* Built without a C library for wasm32-unknown-unknown. */
+
+__attribute__((import_module("exact"), import_name("read")))
+extern int32_t exact_wasm_read(uint64_t handle, size_t from, size_t length, uint8_t *into);
+
+static _Noreturn void abort(void) { __builtin_trap(); }
+
+__attribute__((no_builtin("memcpy")))
+void *memcpy(void *dst, const void *src, size_t n) {
+    uint8_t *d = dst;
+    const uint8_t *s = src;
+    for (size_t i = 0; i < n; i++) d[i] = s[i];
+    return dst;
+}
+
+__attribute__((no_builtin("memset")))
+void *memset(void *dst, int c, size_t n) {
+    uint8_t *d = dst;
+    for (size_t i = 0; i < n; i++) d[i] = (uint8_t)c;
+    return dst;
+}
+
+__attribute__((no_builtin("memcmp")))
+static int memcmp(const void *a, const void *b, size_t n) {
+    const uint8_t *p = a, *q = b;
+    for (size_t i = 0; i < n; i++) {
+        if (p[i] != q[i]) return (int)p[i] - (int)q[i];
+    }
+    return 0;
+}
+
+static size_t strlen(const char *s) {
+    size_t n = 0;
+    while (s[n]) n++;
+    return n;
+}
+
+extern unsigned char __heap_base;
+
+typedef struct block {
+    size_t size;
+    struct block *next;
+    uint32_t free;
+    uint32_t pad;
+} block_t;
+
+static uintptr_t heap_brk;
+static block_t *free_list;
+
+static void *malloc(size_t n) {
+    if (n > (1u << 30)) return NULL;
+    size_t aligned = n ? ((n + 15u) & ~(size_t)15u) : 16u;
+    for (block_t **prev = &free_list; *prev; prev = &(*prev)->next) {
+        block_t *cur = *prev;
+        if (cur->size < aligned) continue;
+        if (cur->size >= aligned + sizeof(block_t) + 16u) {
+            block_t *rem = (block_t *)((uint8_t *)(cur + 1) + aligned);
+            rem->size = cur->size - aligned - sizeof(block_t);
+            rem->next = cur->next;
+            rem->free = 1;
+            rem->pad = 0;
+            *prev = rem;
+            cur->size = aligned;
+        } else {
+            *prev = cur->next;
+        }
+        cur->free = 0;
+        cur->next = NULL;
+        return cur + 1;
+    }
+    if (!heap_brk) heap_brk = ((uintptr_t)&__heap_base + 15u) & ~(uintptr_t)15u;
+    size_t total = sizeof(block_t) + aligned;
+    if (heap_brk > UINTPTR_MAX - total) return NULL;
+    uintptr_t next_brk = heap_brk + total;
+    size_t mem_bytes = __builtin_wasm_memory_size(0) * 65536u;
+    if (next_brk > mem_bytes) {
+        size_t need_pages = ((next_brk - mem_bytes) + 65535u) / 65536u;
+        if (__builtin_wasm_memory_grow(0, need_pages) == (size_t)-1) return NULL;
+    }
+    block_t *b = (block_t *)heap_brk;
+    heap_brk = next_brk;
+    b->size = aligned;
+    b->next = NULL;
+    b->free = 0;
+    b->pad = 0;
+    return b + 1;
+}
+
+static void free(void *p) {
+    if (!p) return;
+    block_t *b = ((block_t *)p) - 1;
+    b->free = 1;
+    block_t *prev = NULL, *cur = free_list;
+    while (cur && cur < b) {
+        prev = cur;
+        cur = cur->next;
+    }
+    b->next = cur;
+    if (prev) prev->next = b;
+    else free_list = b;
+    if (cur && (uint8_t *)(b + 1) + b->size == (uint8_t *)cur) {
+        b->size += sizeof(block_t) + cur->size;
+        b->next = cur->next;
+    }
+    if (prev && (uint8_t *)(prev + 1) + prev->size == (uint8_t *)b) {
+        prev->size += sizeof(block_t) + b->size;
+        prev->next = b->next;
+    }
+}
+
+static void *calloc(size_t count, size_t size) {
+    if (count && size > SIZE_MAX / count) return NULL;
+    size_t total = count * size;
+    void *p = malloc(total);
+    if (p) memset(p, 0, total);
+    return p;
+}
+
+static void *realloc(void *p, size_t size) {
+    if (!p) return malloc(size);
+    if (!size) {
+        free(p);
+        return NULL;
+    }
+    block_t *b = ((block_t *)p) - 1;
+    if (b->size >= size) return p;
+    void *q = malloc(size);
+    if (!q) return NULL;
+    memcpy(q, p, b->size);
+    free(p);
+    return q;
+}
+#else
 #include <pthread.h>
 #include <stdatomic.h>
-#include <stdbool.h>
 #include <stdlib.h>
 #include <string.h>
+#endif
 
 #define NOTES "https://notes.test/notes"
 #define TYPES "notes-1"
@@ -129,8 +264,10 @@ typedef struct waiting {
     exact_bytes table;
     uint32_t rounds;
     bool crash, started, dropped;
+#ifndef __wasm__
     pthread_t thread;
     atomic_bool done;
+#endif
     double total;
 } waiting_t;
 
@@ -140,8 +277,13 @@ struct app {
     double requests;
     uint32_t count;
     bool after_failure;
+#ifdef __wasm__
+    bool closing;
+    bool reading; /* whether `sum` has read its table once */
+#else
     atomic_bool closing;
     atomic_bool reading; /* whether `sum` has read its table once */
+#endif
     out_t records, body;
     uint32_t record_count;
     exact_view view;
@@ -241,6 +383,7 @@ static waiting_t *request(app_t *app, double call, const char *method, const exa
     return waiting;
 }
 
+#ifndef __wasm__
 static void *sum(void *argument) {
     waiting_t *waiting = argument;
     app_t *app = waiting->app;
@@ -254,6 +397,7 @@ static void *sum(void *argument) {
     app->host.wake(app->host.context, app->host.opening);
     return NULL;
 }
+#endif
 
 static void misbehave(app_t *app, double call, uint32_t how) {
     switch (how) {
@@ -329,7 +473,11 @@ static bool called(app_t *app, in_t *in, const exact_view *views, size_t view_co
         put_tag(answer(app, call), EXACT_UNIT);
         work(app, EXACT_REOPEN, 0);
     } else if (is(source, "reading")) {
+#ifdef __wasm__
+        put_bool(answer(app, call), app->reading);
+#else
         put_bool(answer(app, call), atomic_load(&app->reading));
+#endif
     } else if (is(source, "misbehave")) {
         misbehave(app, call, (uint32_t)number);
     } else {
@@ -353,7 +501,20 @@ static bool replied(app_t *app, in_t *in, const exact_view *views, size_t view_c
         out_t *out = answer(app, waiting->call);
         put_count(out, EXACT_RECORD, 2);
         put_number(out, status);
+#ifdef __wasm__
+        size_t len = views[place].bytes.length;
+        uint8_t *buf = len ? malloc(len) : NULL;
+        if (len && !buf) return false;
+        uint8_t empty = 0;
+        if (exact_wasm_read(views[place].handle, 0, len, buf ? buf : &empty) != 0) {
+            free(buf);
+            return false;
+        }
+        put_text(out, buf ? buf : &empty, len);
+        free(buf);
+#else
         put_text(out, views[place].bytes.data, views[place].bytes.length);
+#endif
     } else {
         out_t *out = work(app, EXACT_FAIL, 3);
         put_number(out, waiting->call);
@@ -374,8 +535,25 @@ static bool kept(app_t *app, in_t *in) {
         if (!waiting->dropped) fail(app, waiting->call, "E_MEMORY", "Exact cannot keep another table");
         forget(app, waiting);
     } else {
+#ifdef __wasm__
+        size_t len = waiting->table.length;
+        uint8_t *buf = len ? malloc(len) : NULL;
+        if (len && !buf) return false;
+        uint8_t empty = 0;
+        if (exact_wasm_read(waiting->handle, 0, len, buf ? buf : &empty) != 0) {
+            free(buf);
+            return false;
+        }
+        double total = best_of(buf ? buf : &empty).total;
+        free(buf);
+        app->reading = true;
+        put_number(work(app, EXACT_RELEASE, 1), (double)waiting->handle);
+        if (!waiting->dropped) put_number(answer(app, waiting->call), total);
+        forget(app, waiting);
+#else
         if (pthread_create(&waiting->thread, NULL, sum, waiting) != 0) return false;
         waiting->started = true;
+#endif
     }
     return true;
 }
@@ -428,6 +606,7 @@ static int32_t app_turn(void *open, const exact_batch *events, exact_batch *out)
     for (uint32_t i = 0; i < count; i++) {
         if (!hear(app, &in, events)) return 3;
     }
+#ifndef __wasm__
     for (waiting_t *waiting = app->waiting, *next; waiting; waiting = next) {
         next = waiting->next;
         if (!waiting->started || !atomic_load(&waiting->done)) continue;
@@ -436,6 +615,7 @@ static int32_t app_turn(void *open, const exact_batch *events, exact_batch *out)
         if (!waiting->dropped) put_number(answer(app, waiting->call), waiting->total);
         forget(app, waiting);
     }
+#endif
 
     memcpy(app->records.data + 1, &app->record_count, 4);
     out->records = (exact_bytes){app->records.data, app->records.length};
@@ -448,11 +628,16 @@ static void app_release(void *app) { (void)app; }
 
 static void app_close(void *open) {
     app_t *app = open;
+#ifdef __wasm__
+    app->closing = true;
+    while (app->waiting) forget(app, app->waiting);
+#else
     atomic_store(&app->closing, true);
     while (app->waiting) {
         if (app->waiting->started) pthread_join(app->waiting->thread, NULL);
         forget(app, app->waiting);
     }
+#endif
     free(app->records.data);
     free(app->body.data);
     free(app);
@@ -484,6 +669,53 @@ static void write_exports(void) {
     free(out.data);
 }
 
+#ifdef __wasm__
+static uint8_t *reserve_buf;
+static size_t reserve_cap;
+
+__attribute__((export_name("exact_library")))
+const exact_library *exact_wasm_library(void) {
+    if (!library.exports.length) write_exports();
+    return &library;
+}
+
+__attribute__((export_name("exact_reserve")))
+void *exact_wasm_reserve(size_t length) {
+    size_t need = length ? length : 16u;
+    if (need > reserve_cap) {
+        uint8_t *grown = realloc(reserve_buf, need);
+        if (!grown) return NULL;
+        reserve_buf = grown;
+        reserve_cap = need;
+    }
+    return reserve_buf;
+}
+
+__attribute__((export_name("exact_open")))
+void *exact_wasm_open(const exact_host *host) {
+    return app_open(host);
+}
+
+__attribute__((export_name("exact_turn")))
+int32_t exact_wasm_turn(void *open, const exact_batch *events, exact_batch *out) {
+    return app_turn(open, events, out);
+}
+
+__attribute__((export_name("exact_release")))
+void exact_wasm_release(void *app) {
+    app_release(app);
+}
+
+__attribute__((export_name("exact_close")))
+void exact_wasm_close(void *open) {
+    app_close(open);
+}
+
+__attribute__((export_name("exact_function_best")))
+int32_t exact_wasm_best(const exact_view *table, best_t *out) {
+    return best(table, out);
+}
+#else
 const exact_library *exact_library_notes_c(void) {
     static pthread_once_t once = PTHREAD_ONCE_INIT;
     pthread_once(&once, write_exports);
@@ -516,3 +748,4 @@ size_t notes_layout(size_t *out) {
     memcpy(out, layout, sizeof layout);
     return sizeof layout / sizeof *layout;
 }
+#endif
