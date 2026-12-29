@@ -107,3 +107,49 @@ fn a_linked_module_stays_in_the_workspace() {
         refused(&scan, LINK);
     }
 }
+
+#[test]
+fn swift_library_link_tracks_sources_and_resources_in_the_workspace() {
+    let (files, scan) = workspace(r#"{"workspaces":["apps/*"]}"#);
+    files.file(
+        "work/apps/scan/modules/meter/module.contract",
+        "module:\n  read level() -> number\n",
+    );
+    files.file(
+        "work/apps/scan/modules/meter/apple/Meter.swift",
+        "import TypingCore",
+    );
+    let sdk = scan.join("modules/meter/apple/SDK");
+    fs::create_dir(&sdk).unwrap();
+    let write = |name: &str, value| files.file(&format!("work/Packages/TypingCore/{name}"), value);
+    write("Package.swift", "// swift-tools-version: 6.0");
+    let source = "Sources/TypingCore/Kana.swift";
+    let resource = "Sources/TypingCore/Rules.txt";
+    write(source, "let rule = 1");
+    write(resource, "kana");
+    let product = sdk.join("TypingCore");
+    symlink("../../../../../../Packages/TypingCore", &product).unwrap();
+    let receipt = |target| release_for(&scan, target, "scan", &["local/meter"]).unwrap();
+    let ios = receipt(Target::Ios);
+    let mac = receipt(Target::Macos);
+    let inputs = inputs(&scan, "local/meter").unwrap();
+    for name in [source, resource] {
+        assert!(inputs.contains(&product.join(name)));
+    }
+    write(".build/output", "ignored");
+    ios.check(&receipt(Target::Ios)).unwrap();
+    write(source, "let rule = 2");
+    assert!(ios.check(&receipt(Target::Ios)).is_err());
+    assert!(mac.check(&receipt(Target::Macos)).is_err());
+    write(source, "let rule = 1");
+    ios.check(&receipt(Target::Ios)).unwrap();
+    write(resource, "updated");
+    assert!(ios.check(&receipt(Target::Ios)).is_err());
+    assert!(mac.check(&receipt(Target::Macos)).is_err());
+    assert!(load(&scan, "local/meter", Target::Ios).is_ok());
+    let bounded = inputs_within(&scan, "local/meter", Some(&scan)).unwrap();
+    assert!(!bounded.contains(&product.join(source)));
+    files.file("work/package.json", "{}");
+    let error = load(&scan, "local/meter", Target::Ios).unwrap_err();
+    assert!(error.contains("workspace"), "{error}");
+}
