@@ -1039,8 +1039,10 @@ component App:
   view:
     column:
       for station in stations key=station.id:
-        let active = station.id == picked
+        let active = picked == station.id
         let upcoming = station.id == next || station.id == another
+        let later = next != station.id
+        text (later ? "Later" : "")
         text (upcoming ? "Next" : "")
         button press=selectStation(station.id) aria-pressed=active:
           text (active ? "Playing" : "Listen")
@@ -1068,4 +1070,42 @@ component App:
     assert_eq!(inputs_for(all.clone()), expected);
     all.reverse();
     assert_eq!(inputs_for(all), expected);
+}
+
+#[test]
+fn a_local_selection_keeps_other_tracks_and_players() {
+    use crate::component_factories::component_dom;
+    let page = crate::expr_tests::build(
+        r#"type Track = { id: number }
+component App:
+  view:
+    column:
+      for n in [0, 2] key=n:
+        Player(start=n)
+
+component Player(start: number):
+  state picked = start
+  action play(id: number):
+    picked = id
+  view:
+    column:
+      for track in [Track(id=0), Track(id=1), Track(id=2)] key=track.id:
+        let idle = picked != track.id
+        button press=play(track.id):
+          text (idle ? "Play" : "Playing")
+"#,
+    )
+    .unwrap();
+    component_dom::run(
+        &component_dom::extract_scripts(&page),
+        r#"
+const assert = require('node:assert/strict');
+const tracks = buttons(root);
+const before = tracks.map(n => n._row);
+assert.ok(before.every(Boolean));
+tracks[1].onclick(ev());
+assert.deepEqual(walk(root), ['Play', 'Playing', 'Play', 'Play', 'Play', 'Playing']);
+assert.deepEqual(buttons(root).map((n,i) => n._row === before[i]), [false,false,true,true,true,true]);
+"#,
+    );
 }
