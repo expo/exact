@@ -316,6 +316,14 @@ fn local_origin_refuses_what_its_archive_lacks_at_the_collection() {
             "images or vector drawings",
         ),
         (
+            "frames",
+            child("text `${frames.late}`").replace(
+                "component App:",
+                "type Frames = { late: number }\ncomponent App:\n  resource frames = exactFrames() as shape Frames",
+            ),
+            "`exactFrames()`",
+        ),
+        (
             "page",
             ORIGIN
                 .replace(

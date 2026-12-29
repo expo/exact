@@ -1052,6 +1052,25 @@ component App:
             out.findings
         );
     }
+    make_host_pack(&dir.join("pack"), SdkTarget::Simulator);
+    let check = mobile(dir, "check ios --host-pack pack --sdk simulator", false);
+    assert_eq!(check["exit_code"], 1, "{check}");
+    let findings = check["findings"].as_array().unwrap();
+    let error = findings.iter().find(|f| f["severity"] == "error").unwrap();
+    assert_eq!(
+        error["message"],
+        "`exactFrames()` needs a window counter. Build from source without a host pack."
+    );
+    let plan = mobile(
+        dir,
+        "build ios --plan --host-pack pack --sdk simulator",
+        false,
+    );
+    assert_eq!(plan["result"]["stampable"], false, "{plan}");
+    assert_eq!(
+        plan["result"]["native_reasons"][0]["detail"],
+        "Build from source to link the window counter for `exactFrames()`."
+    );
     let source = fs::read_to_string(dir.join("app.contract")).unwrap();
     let remote = source.replace(
         "component App:",

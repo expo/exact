@@ -145,7 +145,7 @@ impl Default for DeliveryFacts {
 pub(crate) const LINKS_FRAMES: bool = cfg!(any(
     not(exact_core_product),
     exact_frame_counts,
-    exact_host_appkit
+    exact_zero_frames
 ));
 
 /// Whether the app reads `exactFrames()`.
@@ -321,7 +321,7 @@ pub fn project(plan: &Plan, row: &ResourcesRow, facts: &HostFacts) -> Option<Val
         "exactActivities" if row.args.len == 0 => project_activities(plan, row.ty, facts),
         #[cfg(any(not(exact_core_product), exact_frame_counts))]
         exact_plan::FRAMES if row.args.len == 0 => facts.frames.project(plan, row.ty),
-        #[cfg(all(exact_core_product, exact_host_appkit, not(exact_frame_counts)))]
+        #[cfg(all(exact_core_product, exact_zero_frames, not(exact_frame_counts)))]
         exact_plan::FRAMES if row.args.len == 0 => zero(plan, row.ty),
         "exactSurface" => {
             let name = surface_name(plan, row)?;

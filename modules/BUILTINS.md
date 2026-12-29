@@ -403,7 +403,8 @@ Each platform sets its own deadline. Keep the two sets of counts separate.
 - On iOS, [UIUpdateLink](https://developer.apple.com/documentation/uikit/uiupdatelink)
   reports each update. An update is late if its last commit finishes after
   UIKit’s completion deadline. Build the app from source so Exact can link
-  the counter. An update can read the counts if the installed binary already
+  the counter. The local collection host cannot supply `exactFrames()`.
+  A signed update can read the counts if the installed binary already
   links the counter. The [four-finger report](../contract/reference/APP-JSON.md#count-late-ui-updates-on-ios)
   is a separate development option. Clearing it leaves the app’s counts intact.
 - On Android, an update is late when its
