@@ -1244,7 +1244,7 @@ pub unsafe extern "C" fn exact_mac_mouse_gesture(bytes: *const u8, len: usize) -
 
 /// # Safety
 /// The caller supplies one record per cell and space for one index per control.
-#[cfg(exact_host_appkit)]
+#[cfg(all(exact_host_appkit, any(not(exact_core_product), exact_mac_key_groups)))]
 #[no_mangle]
 pub unsafe extern "C" fn exact_mac_recovery_order(
     cells: *const exact_core_engine::recovery::FocusCell,

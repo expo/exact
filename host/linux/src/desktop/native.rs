@@ -636,6 +636,10 @@ pub(super) use rows::{plain as plain_row, Mounts};
 pub(super) mod history;
 
 impl Native {
+    pub(super) fn hidden(&self) -> bool {
+        self.unseen || self.unread.as_ref().is_some_and(|flag| flag.get())
+    }
+
     pub fn container(&self) -> &Fixed {
         self.scroll
             .as_ref()

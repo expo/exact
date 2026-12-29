@@ -3,12 +3,6 @@
 #include <stdbool.h>
 #include "Scene.h"
 
-typedef struct {
-    uint32_t row, count;
-    double left, right;
-} ExactFocusCell;
-size_t exact_mac_recovery_order(const ExactFocusCell *, size_t, size_t, size_t *);
-
 typedef void (*ExactMeasure)(const uint8_t *, size_t, float, float, ExactSceneMetrics *);
 void *exact_links_create_deferred(void);
 void *exact_session_create(const uint8_t *, size_t, uint64_t, float, float, float, ExactMeasure, void *);

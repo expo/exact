@@ -888,20 +888,38 @@ fn scroll_by_ends_only_the_fling_of_its_own_scroller() {
 #[test]
 fn group_recovery_on_wayland() {
     let mut window = Window::open(recovery::EXAMPLE, 1);
-    let button = |host: &Model, title: &str| {
-        let c = host
-            .frame
+    window.host.window_focus(true);
+    let target = |host: &Model, title: &str| {
+        host.frame
             .controls
             .iter()
             .find(|c| c.meta.test_id.as_deref() == Some(title))
-            .unwrap();
-        Hit::Control(c.target)
+            .unwrap()
+            .target
     };
     for (from, to) in recovery::MOVES {
-        let hit = button(&window.host, from);
+        if from == "File 6" {
+            let files = target(&window.host, "files");
+            window.host.scroll_to(files, 1000.);
+            window.paint();
+            assert!(window.host.top(files) > 0);
+        }
+        let hit = Hit::Control(target(&window.host, from));
         window.host.focus(Some(hit));
         window.host.activate(hit);
         window.next();
-        assert_eq!(window.host.focused, Some(button(&window.host, to)));
+        assert_eq!(
+            window.host.focused,
+            Some(Hit::Control(target(&window.host, to))),
+            "{from}"
+        );
     }
+    assert_eq!(window.host.top(target(&window.host, "tools")), 0);
+
+    let bold = Hit::Control(target(&window.host, "bold"));
+    window.host.focus(Some(bold));
+    window.host.activate(bold);
+    window.host.window_focus(false);
+    window.next();
+    assert_eq!(window.host.focused, None);
 }
