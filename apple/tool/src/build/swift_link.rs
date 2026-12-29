@@ -759,6 +759,13 @@ pub(super) fn host_defines(
         (hooks.heading, "HEADING"),
         (hooks.button, "BUTTON"),
         (hooks.reader.is_some(), "DOCUMENT_READER"),
+        (
+            hooks
+                .reader
+                .as_ref()
+                .is_some_and(|r| !r.illustrations.is_empty()),
+            "READER_ILLUSTRATIONS",
+        ),
         (hooks.reader_edges, "READER_EDGES"),
         (hooks.select_control, "SELECT_CONTROL"),
         (hooks.field, "FIELD"),

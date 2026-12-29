@@ -96,7 +96,9 @@ final class Snapshot {
   func parent(_ id: UInt32) -> Int64 { wrappers[id] == nil ? -1 : Int64(parents[id] ?? 7) }
   func row(_ id: UInt32, _ table: Table) -> ExactSceneScrollPlacement? { row }
 }
+@MainActor func scrollsLeft(_ view: SessionView, _: UInt32) -> Bool { view.leftward }
 @MainActor final class SessionView {
+  var leftward = false
   let session = UnsafeMutableRawPointer(bitPattern: 1)
   var snapshot: Snapshot? = Snapshot()
   var views: [UInt32: UIView] = [7: UIScrollView(7)]
@@ -600,5 +602,11 @@ shorten()
   noteListPlacementsHook(view, Revision())
   applyListPlacementsHook(view)
   check(scroll.contentOffset == CGPoint(x: 350, y: 7), "strip lost the visible card")
+  view.leftward = true
+  scroll.adjustedContentInset.left = 10
+  snapshot.row = ExactSceneScrollPlacement(sequence: 3, kind: 0, input_epoch: 0, run: 0)
+  noteListPlacementsHook(view, Revision())
+  applyListPlacementsHook(view)
+  check(scroll.contentOffset == CGPoint(x: -10, y: 7), "the last clip is at the left edge")
 }
 placeStrip()
