@@ -628,6 +628,44 @@ for(const [n,name] of [[0,"ratio"],[2,"inverse"]]){{
 }
 
 #[test]
+fn repeated_labels_share_a_reader_only_without_a_row() {
+    let source = r#"routes nav:
+  tab home "/"
+  tab items "/items"
+  notfound
+component App:
+  state active = false
+  action flip:
+    active = !active
+  view:
+    column:
+      button "Switch" press=flip
+      for row in ["A", "B"] key=row:
+        let first = active ? "On" : "Off"
+        let second = active ? "On" : "Off"
+        let third = active ? "On" : "Muted"
+        let left = row
+        let right = row
+        text (first + second + third + left + right)
+"#;
+    let compiled = contract::compile(source).unwrap();
+    for dev in [true, false] {
+        let mut plan = Plan::new(&compiled);
+        plan.facts.development = dev;
+        plan.facts.derive_cache.set(true);
+        let reads = (0..5)
+            .map(|id| {
+                let scope = Scope::at_arm(&plan, plan.derives[id].owner);
+                call(&plan, id as u32, &scope).unwrap()
+            })
+            .collect::<Vec<_>>();
+        assert_ne!(reads[3], reads[4]);
+        assert_ne!(reads[0], reads[2]);
+        assert_eq!(reads[0] == reads[1], !dev, "{reads:?}");
+    }
+}
+
+#[test]
 fn a_nested_row_reads_its_negated_flag_once() {
     let compiled = contract::compile(
         r#"component App:
@@ -665,16 +703,20 @@ if (reads !== 3) throw Error("source reads " + reads);
 }
 
 #[test]
-fn a_row_predicate_reads_current_fields_without_comparing_the_list() {
+fn row_scalars_read_current_fields_without_comparing_the_list() {
     let compiled = contract::compile(
         r#"type Product = { id: number, count: number, hidden: bool, label: string, code: string }
+type Display = { enabled: bool, fallback: string }
 component App:
+  state display = Display(enabled=true, fallback="Offline")
   state products = [Product(id=1, count=2, hidden=false, label="Apple", code="P")]
   view:
     column:
       for p in products key=p.id:
         let available = !p.hidden && p.count > 0
         let first = p.label < p.code
+        let title = p.hidden ? "Hidden" : (display.enabled ? p.label : display.fallback)
+        text title
         text (available ? "Available" : "Sold out")
         text (first ? p.label : p.code)
 "#,
@@ -687,14 +729,19 @@ component App:
         plan.facts.derive_cache.set(true);
         define(&plan, 0).unwrap();
         define(&plan, 1).unwrap();
+        define(&plan, 2).unwrap();
         let script = format!(
             r#"{}{}
 const $work={{derives:{{}}}};
+let s0=[true,"Offline"];
 const item=(count,hidden)=>[[1,count,hidden,"Apple","P"]];
 const read=(count,hidden)=>d0('p',item(count,hidden));
 if(!read(1,false)||read(0,false)||read(1,true)) process.exit(1);
 if(deriveCache.size!=={expected}) process.exit(2);
 if(!d1('p',item(1,false))||deriveCache.size!=={expected}+1) process.exit(3);
+if(d2('p',item(1,false))!=="Apple"||d2('p',item(1,true))!=="Hidden") process.exit(4);
+s0=[false,"Closed"];
+if(d2('p',item(1,false))!=="Closed"||deriveCache.size!==2*{expected}+1) process.exit(5);
 "#,
             prelude(&plan),
             runtime(false, false, false),
@@ -844,39 +891,45 @@ try {{
 }
 
 #[test]
-fn repeated_labels_share_a_reader_only_without_a_row() {
-    let source = r#"routes nav:
-  tab home "/"
-  tab items "/items"
-  notfound
+fn a_row_tracks_the_count_and_first_item_separately() {
+    let compiled = contract::compile(
+        r#"type Order = { id: number, prices: number[] }
 component App:
-  state active = false
-  action flip:
-    active = !active
+  state orders = [Order(id=1, prices=[2, 3])]
   view:
     column:
-      button "Switch" press=flip
-      for row in ["A", "B"] key=row:
-        let first = active ? "On" : "Off"
-        let second = active ? "On" : "Off"
-        let third = active ? "On" : "Muted"
-        let left = row
-        let right = row
-        text (first + second + third + left + right)
-"#;
-    let compiled = contract::compile(source).unwrap();
-    for dev in [true, false] {
-        let mut plan = Plan::new(&compiled);
-        plan.facts.development = dev;
-        plan.facts.derive_cache.set(true);
-        let reads = (0..5)
-            .map(|id| {
-                let scope = Scope::at_arm(&plan, plan.derives[id].owner);
-                call(&plan, id as u32, &scope).unwrap()
-            })
-            .collect::<Vec<_>>();
-        assert_ne!(reads[3], reads[4]);
-        assert_ne!(reads[0], reads[2]);
-        assert_eq!(reads[0] == reads[1], !dev, "{reads:?}");
-    }
+      for order in orders key=order.id:
+        let count = order.prices.length
+        text count.toString()
+      match first(orders):
+        some(order):
+          let price = first(order.prices) ?? 0
+          text price.toString()
+        none:
+          text "Empty"
+"#,
+    )
+    .unwrap();
+    let mut plan = Plan::new(&compiled);
+    plan.facts.development = true;
+    plan.facts.joined.set(true).unwrap();
+    plan.facts.derive_cache.set(true);
+    define(&plan, 0).unwrap();
+    define(&plan, 1).unwrap();
+    crate::tests::run_js(&format!(
+        r#"{}{}
+const $work={{derives:{{}}}};
+function check(prices,count,price){{
+    const items=[[1,prices]];
+    if(d0('row',items)!==count||d1('arm',items)!==price)throw Error(prices);
+}}
+check([2,3],2,2);
+check([2,4],2,2);
+check([5,4],2,5);
+check([],0,0);
+if($work.derives[0]!==2||$work.derives[1]!==3)throw Error(JSON.stringify($work));
+"#,
+        prelude(&plan),
+        runtime(false, false, false)
+    ));
 }

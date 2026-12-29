@@ -67,7 +67,9 @@ pub fn inset_readers(plan: &exact_plan::Plan) -> InsetReaders {
             region || reads_local_safe_area(text) || text.contains("--exact-keyboard-inset-bottom");
         result.regions |= region;
         result.controller |= local
-            || result.routed && (grouped_section_top(text) || text == "-exact-grouped-card-inset");
+            || result.routed
+                && (grouped_section_top(text)
+                    || exact_core_plan::presentation::grouped_margin(text));
         if local || reads_window_safe_area(text) {
             result.padding = true;
             if StyleId::from_bit(id.into()).is_some_and(is_padding) {

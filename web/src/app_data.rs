@@ -5,6 +5,8 @@ use exact_diag::Diagnostic;
 use exact_plan::{asm::Asm, builder::PlanBuilder, DerivesId, Opcode, TypeKind, TypesId, Value};
 use std::path::Path;
 
+#[path = "app_data_client.rs"]
+pub(crate) mod client;
 #[path = "app_data_esm.rs"]
 pub(crate) mod esm;
 #[path = "app_data_rust.rs"]
@@ -102,6 +104,7 @@ pub(crate) fn specialize(
     let Some(name) = names.first().map(String::as_str) else {
         return Ok(None);
     };
+    let client = client::Client::read(manifest, app)?;
     // Trusted sources run the crate in the page, beside app.ts. Without app.ts it runs once, here.
     let in_page = crate::modules::app_sources(manifest) && app.join(MODULE).is_file();
     if let Some(package) = manifest["rust"]["module"]["package"]
@@ -160,7 +163,7 @@ pub(crate) fn specialize(
             }
         }
         esm::admit_resources(compiled, &names).map_err(|reason| carrier(&reason))?;
-        return Ok(Some(Input::Owned(esm::AppModule::owned(names))));
+        return Ok(Some(Input::Owned(esm::AppModule::owned(names, client))));
     }
     let path = resolve(&app.join(MODULE))
         .map_err(|_| carrier("no specialisable app.ts for this resource"))?;
@@ -170,6 +173,7 @@ pub(crate) fn specialize(
     let bytes = esm::read_module(&path, MODULE).map_err(|reason| ineligible(&reason))?;
     // A runner can replace even a call whose arguments are fixed at publication.
     let try_count_bake = !test_hooks
+        && client.is_none()
         && names.len() == 1
         && compiled.mutations.is_empty()
         && bytes.len() as u64 <= MODULE_BYTES;
@@ -219,8 +223,10 @@ pub(crate) fn specialize(
         }
     }
     esm::admit_resources(compiled, &names).map_err(|reason| carrier(&reason))?;
-    let (inputs, module) = esm::prepare(app, &path, bytes, &names, compiled, resolve, private)
-        .map_err(|refused| refused.report(|reason| ineligible(&reason)))?;
+    let (inputs, module) = esm::prepare(
+        app, &path, bytes, &names, client, compiled, resolve, private,
+    )
+    .map_err(|refused| refused.report(|reason| ineligible(&reason)))?;
     Ok(Some(Input::TypeScript(inputs, module)))
 }
 /// Check the first frame over its keyed answers, then finish folding in the same builder.

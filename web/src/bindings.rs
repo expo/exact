@@ -119,18 +119,9 @@ pub(crate) fn constant_condition(plan: &Plan, region: &exact_plan::RegionsRow) -
 /// The arm that an `if` or a `match` always takes, when its subject never changes.
 pub(crate) fn constant_arm(plan: &Plan, region: &exact_plan::RegionsRow) -> Option<usize> {
     use exact_plan::{RegionKind, Value};
-    // In a shared component an input has only an empty placeholder for its value.
-    fn reads_input(plan: &Plan, code: Code) -> bool {
-        exact_plan::bytecode::instructions(plan.code(code)).any(|read| {
-            read.is_ok_and(|read| {
-                let id = read.args[0] as u32;
-                read.op == Opcode::LoadDerive
-                    && (plan.component_prop(id).is_some()
-                        || reads_input(plan, plan.derives[id as usize].body))
-            })
-        })
-    }
-    if region.kind == RegionKind::Each || reads_input(plan, region.subject) {
+    // A shared input belongs to the component's arm. The evaluator already
+    // rejects owned derives, including those reached through another derive.
+    if region.kind == RegionKind::Each {
         return None;
     }
     match (region.kind, constants::evaluate(plan, region.subject)?) {
@@ -490,7 +481,11 @@ fn prepare_value(
     value: String,
     census: &mut crate::census::Census,
 ) -> Result<ValueBinding, String> {
-    if scope.direct_rows || !is_dynamic(plan, code) || scope.component_def.is_some() {
+    if value.is_empty()
+        || scope.direct_rows
+        || !is_dynamic(plan, code)
+        || scope.component_def.is_some()
+    {
         return Ok(ValueBinding::plain(value));
     }
     let value = if census.development {
@@ -688,7 +683,7 @@ fn version_inputs(
                         .binary_search(&id)
                         .map_err(|_| missing::why(plan, id, code))?;
                     if plan.instance_value(id) {
-                        format!("bindingVersions[{index}]")
+                        format!("$bv[{index}]")
                     } else {
                         // Keep one input per slot. A whole read or two different fields
                         // require the record. Repeated reads of one field depend only on it.
@@ -1224,11 +1219,11 @@ const SCOPE_COMMIT_HOOKS: &[(&str, &str)] = &[
     ),
     (
         "instances:structuredClone(routeLocals)",
-        "instances:structuredClone(routeLocals),bindingVersions:bindingVersions.slice()",
+        "instances:structuredClone(routeLocals),bv:$bv.slice()",
     ),
     (
         "routeLocals=saved.instances;",
-        "routeLocals=saved.instances;bindingVersions=saved.bindingVersions;",
+        "routeLocals=saved.instances;$bv=saved.bv;",
     ),
 ];
 pub(crate) fn hooks(source: &str, rows: &[(&str, &str)]) -> Result<String, String> {
@@ -1271,7 +1266,7 @@ pub(crate) fn scope_runtime(plan: &Plan, instances: &str, slots: Option<usize>) 
         ],
     );
     match slots {
-        Some(slots) => format!("{scopes}let bindingVersions=Array({slots}).fill(0);{instances}"),
+        Some(slots) => format!("{scopes}let $bv=Array({slots}).fill(0);{instances}"),
         None => format!("{scopes}let routeSeen=scopeNew(),acceptedScope=null;"),
     }
 }

@@ -58,3 +58,95 @@ fn a_button_opener_cannot_mask_an_invalid_popover_command() {
         );
     }
 }
+
+#[test]
+fn interestfor_keeps_only_panels_with_an_explicit_opener() {
+    let source = r#"component App:
+  action open:
+    showPopover("action")
+  view:
+    column:
+      link "Help" href="/help" interestfor="help" aria-describedby="help"
+      text "Read more" id="help" role="tooltip" popover="manual"
+      button "Save" interestfor="save" popovertarget="save" aria-describedby="save"
+      box id="save" role="tooltip" popover="hint":
+        text "Save the draft"
+      button "Show" interestfor="action" press=open
+      column id="action" role="tooltip" popover="manual":
+        text "Details"
+      button "Share" interestfor="share" commandfor="share" command="show-popover"
+      box id="share" role="tooltip" popover="manual":
+        text "Share this page"
+      Toolbar()
+
+component Toolbar:
+  view:
+    row:
+      button "Save" interestfor="save" aria-describedby="save"
+      text "Save a copy" id="save" role="tooltip" popover="manual"
+"#;
+    let (dir, plan) = compile_ios_plan(source);
+    admit_ios_plan(&plan, dir.path(), false).unwrap();
+    let count = |key| {
+        plan.nodes
+            .iter()
+            .filter(|node| last_prop(&plan, node, key).is_some())
+            .count()
+    };
+    assert_eq!(count(PropId::Popover), 3);
+    assert_eq!(count(PropId::AccessibilityHint), 3);
+    assert_eq!(count(PropId::Interestfor), 0);
+}
+
+#[test]
+fn interestfor_keeps_an_action_target_separate_from_another_components_hint() {
+    let source = r#"component App:
+  action open:
+    showPopover("tip")
+  view:
+    column:
+      button "Show" interestfor="tip" press=open
+      text "Show the draft" id="tip" popover="hint"
+      Help()
+component Help:
+  view:
+    row:
+      button "Save" interestfor="tip" aria-describedby="tip"
+      text "Save a copy" id="tip" popover="hint"
+"#;
+    let (dir, plan) = compile_ios_plan(source);
+    admit_ios_plan(&plan, dir.path(), false).unwrap();
+    assert_eq!(
+        plan.nodes
+            .iter()
+            .filter(|n| last_prop(&plan, n, PropId::Popover).is_some())
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn interestfor_retains_only_the_copy_named_by_the_opener() {
+    let source = r#"component App:
+  view:
+    column:
+      Tool(open="tip")
+      Tool(open="other")
+      text "Other" id="other" popover="auto"
+component Tool(open: string):
+  view:
+    row:
+      button "Save" interestfor="tip" aria-describedby="tip"
+      button "Show" popovertarget=open
+      text "Save a draft" id="tip" role="tooltip" popover="hint"
+"#;
+    let (dir, plan) = compile_ios_plan(source);
+    admit_ios_plan(&plan, dir.path(), false).unwrap();
+    assert_eq!(
+        plan.nodes
+            .iter()
+            .filter(|n| last_prop(&plan, n, PropId::Popover).is_some())
+            .count(),
+        2
+    );
+}

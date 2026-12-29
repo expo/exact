@@ -496,7 +496,7 @@ pub(super) fn snap(
         );
         let rows = core
             .windows
-            .filter(|_| y)
+            .filter(|w| if w.across(slot) { x && !y } else { y })
             .and_then(|windows| windows.snap_rows(core, slot))
             .unwrap_or_default();
         SnapPort::of_mut(sides).insert(row.key(), (row, rows));

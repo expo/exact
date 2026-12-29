@@ -703,10 +703,17 @@ fn only_atom_faces_link_the_pill_and_the_image_loader() {
 }
 
 #[test]
-fn scroll_readers_link_independently() {
+fn sparse_readers_link_independently() {
     let shelf = include_str!("../../tests/nested_paging/shelf.contract");
-    for (margin, zoom) in [(false, false), (true, false), (false, true)] {
-        let source = if zoom {
+    for (margin, zoom, hover) in [
+        (false, false, false),
+        (true, false, false),
+        (false, true, false),
+        (false, false, true),
+    ] {
+        let source = if hover {
+            "component App:\n  view:\n    view width=40 height=40:\n      :hover:\n        background-color=\"#9ac6ff\"\n".to_owned()
+        } else if zoom {
             include_str!("../../tests/gestures/scroll-zoom/app.contract").to_owned()
         } else if margin {
             shelf.to_owned()
@@ -722,6 +729,10 @@ fn scroll_readers_link_independently() {
         own.config.piece = "session".into();
         let args = core_archive_recipe("out", &own.config, Some("links.rs")).unwrap();
         assert_eq!(
+            args.iter().any(|arg| arg.contains("exact_hover_look")),
+            hover
+        );
+        assert_eq!(
             args.iter().any(|arg| arg.contains("exact_scroll_clip")),
             margin
         );
@@ -730,4 +741,56 @@ fn scroll_readers_link_independently() {
             zoom
         );
     }
+}
+
+#[test]
+fn embedded_hover_with_a_shadow_links_the_presenter_once() {
+    use crate::build::{hover_look::link_input, native_session::Host};
+
+    let plan = contract::compile(
+        r##"component App:
+  view:
+    view width=40 height=40 box-shadow="0 2px 6px #000000":
+      :hover:
+        background-color="#9ac6ff"
+        opacity=0.5
+"##,
+    )
+    .unwrap();
+    let host = Host::default()
+        .appearance()
+        .native_hints()
+        .box_shadow()
+        .hover()
+        .visual_effects()
+        .emit(&plan)
+        .unwrap();
+    let presenters = host
+        .required_sources
+        .iter()
+        .filter(|file| file.ends_with("hover/HoverLook.swift"));
+    assert_eq!(presenters.count(), 1);
+    assert!(host.swift.starts_with("import UIKit\n"));
+    assert_eq!(host.swift.matches("func outerShadowLayers").count(), 1);
+    assert_eq!(host.swift.matches("import UIKit").count(), 1);
+    assert!(!host.swift.contains("import QuartzCore"));
+    assert!(!host.header.contains("install_hover_receiver"));
+
+    let mut sources = Vec::new();
+    assert!(!link_input(&plan, false, &mut sources));
+    assert!(sources
+        .iter()
+        .any(|file| file.ends_with("hover/Hover.swift")));
+
+    let handler = contract::compile(
+        r#"component App:
+  state on = false
+  action over(entered: bool):
+    on = entered
+  view:
+    view hover=over
+"#,
+    )
+    .unwrap();
+    assert!(link_input(&handler, false, &mut Vec::new()));
 }

@@ -7,7 +7,7 @@ use exact_plan::bytecode::{
     instructions, page_derive, page_projection, stdlib_checks_string_extent, Instruction,
     PageProjection,
 };
-use exact_plan::{Code, Opcode, Stdlib};
+use exact_plan::{Code, Opcode, Stdlib, TypeKind};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 pub(crate) type Pending = std::rc::Rc<std::cell::RefCell<VecDeque<u32>>>;
@@ -249,7 +249,11 @@ pub(crate) fn binding_inputs(
                     None => continue,
                 },
             };
-            let collection = direct && matches!(i.op, Opcode::LoadSlot | Opcode::LoadDerive);
+            let collection = direct
+                && matches!(
+                    i.op,
+                    Opcode::LoadSlot | Opcode::LoadDerive | Opcode::LoadItem | Opcode::LoadBound
+                );
             inputs.insert(projected(&ops[at + 1..], value, collection));
         }
     }
@@ -451,7 +455,7 @@ pub(crate) fn call(plan: &Plan, mut id: u32, scope: &Scope) -> Result<String, St
     } else if crate::routes::joined(plan) {
         let offset = owner.frame_offset(plan, 0);
         if owner.shift() != 0 && plan.facts.flat_view.get() {
-            owner.record_inherited_rows(plan);
+            owner.record_inherited_rows(plan, d.body);
         }
         let slice = optional(offset != 0, || format!(".slice({offset})"));
         format!("items{slice}")
@@ -490,20 +494,22 @@ pub(crate) fn define_used(plan: &Plan, pending: Pending, js: &str) -> Result<(),
     Ok(())
 }
 
-// A short predicate can cost less than comparing its enclosing list.
+// A short scalar expression can cost less than comparing its enclosing list.
 // An ordering can read two long strings unless one operand is numeric.
-fn row_predicate(body: &[u8]) -> bool {
+fn row_scalar(plan: &Plan, body: &[u8]) -> bool {
     use Opcode::*;
     let mut numeric = false;
-    instructions(body).enumerate().all(|(at, op)| {
-        let op = op.unwrap().op;
-        let cheap = match op {
-            LoadItem | LoadIndex | Field | Bool | Number | Not | BindLocal | LoadLocal
+    instructions(body).enumerate().all(|(at, i)| {
+        let i = i.unwrap();
+        let cheap = match i.op {
+            // A root slot has no instance to register or retire.
+            LoadSlot => plan.slots[i.args[0] as usize].owner.is_none(),
+            LoadItem | LoadIndex | Field | Bool | Number | Str | Not | BindLocal | LoadLocal
             | DropLocal | Jump | JumpIfFalse | Return => true,
             Lt | Gt | Le | Ge => numeric,
             _ => false,
         };
-        numeric = matches!(op, Number | LoadIndex);
+        numeric = matches!(i.op, Number | LoadIndex);
         at < 64 && cheap
     })
 }
@@ -550,15 +556,18 @@ fn define(plan: &Plan, root: u32) -> Result<(), String> {
         let comma = if params.is_empty() { "" } else { "," };
         let mut definition = format!("function d{id}(k{comma}{params}){{");
         definition.push_if(joined && frames, "const v=items[0];");
-        let predicate = joined
-            && frames
+        let scalar = joined
+            && !thunk
             && !trivial_tx
             && !plan.facts.development
             && !plan.facts.test_hooks
-            && plan.type_(d.ty).kind == exact_plan::TypeKind::Bool
-            && row_predicate(plan.code(d.body));
-        if trivial_tx || predicate {
-            if predicate {
+            && matches!(
+                plan.type_(d.ty).kind,
+                TypeKind::Bool | TypeKind::String | TypeKind::Number
+            )
+            && row_scalar(plan, plan.code(d.body));
+        if trivial_tx || scalar {
+            if scalar {
                 finite_writes::finish_derive(plan, id, &mut body, true);
             }
             definition.push_str(&format!("return {body};"));

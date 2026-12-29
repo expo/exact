@@ -32,6 +32,7 @@ fn declared_sources(package: &str) -> &'static [&'static str] {
             "apple/src/observation.rs",
             "apple/src/revision.rs",
             "apple/src/scroll_clip.rs",
+            "apple/src/hover_look.rs",
             "apple/src/scroll_zoom.rs",
             "apple/src/snapshot.rs",
         ],
@@ -366,7 +367,7 @@ impl Snapshot {
         (self.files.iter()).filter_map(|(path, state)| state.as_ref().map(|_| path.as_path()))
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, target_os = "macos"))]
     pub(super) fn watched(&self) -> usize {
         self.files.len()
     }

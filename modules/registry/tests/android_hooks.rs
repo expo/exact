@@ -14,10 +14,7 @@ use exact_module_schema::closure::{
     solve_closure, AppModulePlan, ArtifactKind, ArtifactPlan, EmbedMode, ResolvedClosure,
 };
 use exact_module_schema::codegen::generate_kotlin;
-use exact_module_schema::{
-    BundleContribution, DistributionProfile, ModuleSchema, SupportPredicate, Target,
-    SLICE_PREDICATE,
-};
+use exact_module_schema::{BundleContribution, DistributionProfile, ModuleSchema, Target};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
@@ -127,6 +124,11 @@ const SLICES: &[(&str, &str, Android)] = &[
         "@exact/notifications",
         "badge",
         Refused("Android has no call that sets the number on an icon"),
+    ),
+    (
+        "@exact/notifications",
+        "show",
+        Refused("Only the web reports that a reminder appeared"),
     ),
     (
         "@exact/notifications",

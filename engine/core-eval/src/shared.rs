@@ -42,22 +42,37 @@ fn repeatable(call: Stdlib) -> bool {
 /// A lone load in an ordinary binding cannot reuse its result. A load in
 /// a callback, an arm or another derive can run again at the same site.
 fn readers(plan: &Plan) -> Vec<Option<bool>> {
-    use exact_plan::bytecode::instructions_of;
+    use exact_core::vm::KeyTable;
+    use exact_plan::{bytecode::instructions, Code};
     let mut loads = alloc::vec![0u8; plan.derives.len()];
-    plan.each_step_body(&mut |body| {
-        for step in instructions_of(plan.code_at(body)).flatten() {
+    let mut count = |body, sites| {
+        let code = plan.code_at(body);
+        for step in instructions(&code).flatten() {
             if step.op == Opcode::LoadDerive {
                 if let Some(n) = loads.get_mut(step.args[0] as usize) {
-                    *n = n.saturating_add(1);
+                    *n = n.saturating_add(sites);
                 }
             }
         }
+    };
+    // Long bodies can be shared by many sites. Decode each range once,
+    // but count every site so a repeated load cannot look like a lone one.
+    let mut long = KeyTable::new();
+    plan.each_step_body(&mut |body| {
+        if body.len >= 4096 {
+            long.bump_pair(body.offset, body.len);
+        } else {
+            count(body, 1);
+        }
     });
+    for (offset, len, sites) in long.iter_pairs() {
+        count(Code { offset, len }, sites.min(u8::MAX as usize) as u8);
+    }
     for node in plan.nodes.iter().filter(|n| n.arm.is_none()) {
         for id in node.bindings.iter() {
             let code = plan.code_at(plan.binding(id).expr);
             let mut end = 0;
-            for step in instructions_of(code).flatten() {
+            for step in instructions(&code).flatten() {
                 if matches!(step.op, Opcode::Map | Opcode::Filter) {
                     end = end.max(step.args[0] as usize);
                 } else if step.op == Opcode::LoadDerive && step.pc >= end {

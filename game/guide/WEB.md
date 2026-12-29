@@ -179,6 +179,52 @@ finger. A new touch starts a new contact.
 To give the game itself every finger, each as a contact it can follow, see
 [multi-touch input](TWO-FINGER.md#every-finger-on-ios-android-and-the-web).
 
+## Read a shake of the phone
+
+A page can let a shake press an action. On a page with `devices: true`, add
+the export beside the device rules, then name `Shake` in the bindings:
+
+```rust
+exact_game_web::export_devices!(bindings());
+exact_game_web::export_shake!();
+```
+
+```rust
+bindings.bind_action(Player(0), "roll", "Space")?;
+bindings.bind_action(Player(0), "roll", "Shake")?;
+```
+
+One shake presses `roll` once, however many swings it has. The next counts
+after the phone has been still for half a second. A page without the export
+refuses bindings that name `Shake`.
+
+Safari gives a page no motion until the player allows it, and it asks only
+during a press. Call `allowShake()` first thing in a button's click handler:
+
+```js
+shakeButton.onclick = async () => {
+  const answer = await game.allowShake();
+  shakeButton.hidden = answer === 'granted';
+  if (answer !== 'granted') showMessage('Use the Roll button instead.');
+};
+```
+
+| Answer | Meaning |
+| --- | --- |
+| `'granted'` | The page may read motion, and shakes count from now on |
+| `'denied'` | The player refused, or closed the question without an answer |
+| `'unavailable'` | The device has no motion sensor, or the page is not secure |
+
+A browser that does not ask also gives an answer, so the same button works
+everywhere. You may call it from a settings screen, before a binding names
+`Shake` or while the game is suspended. The answer can take a second, while
+the page looks for a sensor. Keep a key or a button for the action, because
+the player may refuse and most computers have no sensor.
+
+Apart from that look, the page reads motion only while a binding names `Shake`
+and the game is in front. A game in an `<iframe>` of another origin also needs
+`allow="accelerometer; gyroscope"` on that frame.
+
 ## Include extra files
 
 The build writes the game's HTML as `index.html` and does not follow links or

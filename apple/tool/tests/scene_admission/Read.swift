@@ -844,7 +844,8 @@ extension SessionView {
         // UIKit takes a scroller's list as a block and exposes no getter for it.
         // Ask the same provider for the rows that VoiceOver reads on demand.
         let children: [Any]?
-        if let scroll = object as? SceneScroll {
+        if let scroll = object as? UIScrollView, containerAccess.contains(ObjectIdentifier(scroll))
+        {
           children = accessibleContent(UInt32(scroll.tag), inside: true)
         } else {
           children = object.accessibilityElements
