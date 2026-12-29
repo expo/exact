@@ -1058,6 +1058,8 @@ fn repairs() -> impl Iterator<Item = (&'static str, &'static str)> {
         #[cfg(not(exact_core_product))]
         ("resources.viewport-resource-usage", RESOURCE_USAGE),
         #[cfg(not(exact_core_product))]
+        ("prop.scrollerStyle", "Remove `-exact-scroller-style` to use this host's default scrollbars. Only macOS offers a choice"),
+        #[cfg(not(exact_core_product))]
         ("prop.typeSelect", "Remove `-exact-type-select` and use visible search text outside macOS workspace tables"),
         #[cfg(not(exact_core_product))]
         ("prop.writingSuggestions", "Only the web, iOS, macOS and Windows read `writingsuggestions`. Omit it from this entry. `spellcheck` and `autocorrect` work here."),
@@ -1080,7 +1082,9 @@ fn repairs() -> impl Iterator<Item = (&'static str, &'static str)> {
         #[cfg(not(exact_core_product))]
         ("handlers.pointer-target", "Linux sends no pointer events from an element inside a button or a link. Put the handlers on the button"),
         #[cfg(not(exact_core_product))]
-        ("handlers.selectionchange-target", "On iOS, `selectionchange` works on an `input` or `textarea`. On Android and Linux it works on a `text` with `user-select=\"text\"` and no link, `tabindex` or `press` of its own. On Linux the `text` is also outside a button and any other `text`, and has no other handler"),
+        ("handlers.select-target", "On Linux, `select` works on a `textarea` with `markup=\"markdown\"`, whose formats it reports. Remove `select` from any other field"),
+        #[cfg(not(exact_core_product))]
+        ("handlers.selectionchange-target", "On iOS, `selectionchange` works on an `input`, a `textarea` or a `text` with `user-select=\"text\"`. On Android and Linux it works on a `text` with `user-select=\"text\"` and no link, `tabindex` or `press` of its own. On Linux the `text` is also outside a button and any other `text`, and has no other handler"),
         #[cfg(not(exact_core_product))]
         ("handlers.pointer-source", "Android, iOS and Linux send no pointer events from a text field, an `iframe`, a native view or a `text` inside another `text`. For a field use `focus`, `input` and `change`. For a word in a paragraph, put the handlers on the outer `text`"),
         #[cfg(not(exact_core_product))]

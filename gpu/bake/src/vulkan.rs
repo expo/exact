@@ -272,6 +272,55 @@ mod tests {
         );
     }
 
+    const ATOMIC_DEPTH: &str = "
+        @group(0) @binding(0) var depth: texture_storage_2d<r32uint,atomic>;
+        @group(0) @binding(1) var<storage,read_write> result: array<u32>;
+        @compute @workgroup_size(1) fn clear() {
+            textureStore(depth, vec2i(0), vec4u(0xffffffffu));
+        }
+        @compute @workgroup_size(1) fn reduce(@builtin(global_invocation_id) id: vec3u) {
+            textureAtomicMin(depth, vec2i(0), 8u - id.x);
+        }
+        @compute @workgroup_size(1) fn resolve() {
+            result[0] = textureLoad(depth, vec2i(0)).x;
+        }";
+
+    #[test]
+    fn fragment_cannot_load_an_atomic_storage_image() {
+        let wgsl = "
+        @group(0) @binding(0) var depth: texture_storage_2d<r32uint,atomic>;
+        @fragment fn read() -> @location(0) u32 {
+            return textureLoad(depth, vec2i(0)).x;
+        }";
+        let Err(reason) = Shader::parse(wgsl) else {
+            panic!("accepted atomic fragment binding")
+        };
+        assert!(reason.contains("compute"), "{reason}");
+    }
+
+    #[test]
+    fn atomic_depth_image() {
+        let artifact = visibility_modules(Shader::parse(ATOMIC_DEPTH).unwrap());
+        assert!(crate::translate_metal(ATOMIC_DEPTH, &[]).is_err());
+        assert!(artifact.modules[1].contains(&(7 << 16 | spirv::Op::AtomicUMin as u32)));
+        let bytes =
+            exact_gpu_manifest::encode_vulkan_manifest(std::slice::from_ref(&artifact)).unwrap();
+        assert_eq!(
+            exact_gpu_manifest::decode_vulkan_manifest(&bytes).unwrap(),
+            std::slice::from_ref(&artifact)
+        );
+        for entry in &artifact.reflection.entries {
+            assert_eq!(
+                entry.bindings[0].kind,
+                exact_gpu_device::BindingKind::StorageTextureAtomicR32Uint
+            );
+        }
+        let mut forged = artifact;
+        forged.reflection.entries[0].bindings[0].kind =
+            exact_gpu_device::BindingKind::StorageTextureWriteR32Uint;
+        assert!(forged.verify().is_err());
+    }
+
     #[test]
     fn visibility_image_atomic64() {
         let shader = Shader::parse(
@@ -302,6 +351,7 @@ mod tests {
     #[ignore = "requires the pinned SPIR-V validator"]
     fn vulkan_bake_passes_the_pinned_validator() {
         let validator = pinned_validator();
+        bake_vulkan(ATOMIC_DEPTH, &[], &validator).unwrap();
         bake_vulkan(SUBGROUP, &[&[]], &validator).unwrap();
         let artifact = bake_vulkan(SHADER, &[&[]], &validator).unwrap();
         assert_eq!(artifact.modules[0][1], 0x0001_0300);

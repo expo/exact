@@ -260,6 +260,26 @@ pub fn listeners(plan: &Plan, event: EventKind) -> impl Iterator<Item = (NodesId
         .filter(move |(_, node)| crate::handles(plan, node, event))
 }
 
+/// Whether the app declares `beforeunload`, for a display that sends it only to a view that is
+/// always at the root. An error ends the host's sentence.
+#[cfg(feature = "before-unload")]
+pub fn root_before_unload(plan: &Plan) -> Result<bool, &'static str> {
+    let event = EventKind::Beforeunload;
+    let mut listeners = listeners(plan, event);
+    let Some((_, node)) = listeners.next() else {
+        return Ok(false);
+    };
+    if node.parent.is_some()
+        || node.arm.is_some()
+        || node.node_type != NodeType::View as u8
+        || listeners.next().is_some()
+        || plan.handlers.iter().filter(|h| h.event == event).count() != 1
+    {
+        return Err("needs one beforeunload listener on a permanent root view");
+    }
+    Ok(true)
+}
+
 pub fn key_listeners(plan: &Plan) -> KeyListeners {
     let mut keys = KeyListeners::default();
     let hears = |node: &NodesRow| {
@@ -414,8 +434,27 @@ pub fn uikit_popover_anchor(plan: &Plan) -> bool {
 
 /// The presenter of a named anchor is built on the one of a side.
 pub fn uikit_popover_side(plan: &Plan) -> bool {
+    let side = |b: &BindingsRow| b.is_style(exact_schema::StyleId::PositionArea);
     uikit_popover_anchor(plan)
-        || uikit_panel_has(plan, |b| b.is_style(exact_schema::StyleId::PositionArea))
+        || uikit_panel_has(plan, side)
+        || plan.bindings.iter().any(|b| side(&b)) && button_opens_anchored(plan)
+}
+
+/// Whether a button can open a menu at a named box. Such an app links the code for sides, and the
+/// engine refuses a plan that writes a side which its links lack.
+fn button_opens_anchored(plan: &Plan) -> bool {
+    let word = |node: &NodesRow, prop| crate::literal_text(plan, node, prop);
+    let has = |node: &NodesRow, prop| node_bindings(plan, node).any(|b| b.is_prop(prop));
+    plan.nodes.iter().any(|menu| {
+        has(&menu, PropId::PositionAnchor)
+            && plan.nodes.iter().any(|button| {
+                has(&button, PropId::Popovertarget)
+                    && !word(&button, PropId::Popovertargetaction)
+                        .is_some_and(is_popover_hide_action)
+                    && word(&button, PropId::Popovertarget)
+                        .is_none_or(|target| word(&menu, PropId::Id) == Some(target))
+            })
+    })
 }
 
 pub fn uikit_panel_role(role: &str) -> bool {

@@ -123,6 +123,7 @@ pub(super) fn presentation(envelope: &CollectionPlan, part: &str) -> Result<(), 
                 Cancel | Error
                     if cfg!(feature = "commands") && exact_core_plan::file_input(p, &node) => {}
                 Focus | Blur if field => {}
+                Select if cfg!(feature = "commands") && field => {}
                 Submit if field && !tag("textarea") => {}
                 _ => return Err(format!("unsupported Linux collection event {event:?}")),
             }
@@ -194,7 +195,7 @@ pub fn field_actions(plan: &Plan) -> bool {
         })
 }
 
-pub fn describe(root: &Path, bytes: Vec<u8>, dev: bool) -> Result<(App, Plan), String> {
+pub fn describe(root: &Path, bytes: Vec<u8>, dev: bool) -> Result<(App, Plan), Refusals> {
     let p = plan(&bytes)?.into_plan();
     let app = super::describe_inner(root, &p, dev, Some(Payload::Device(bytes)))?;
     Ok((app, p))
@@ -242,7 +243,7 @@ pub fn describe_script(
     bytes: Vec<u8>,
     dev: bool,
     module: Vec<u8>,
-) -> Result<(App, Plan), String> {
+) -> Result<(App, Plan), Refusals> {
     let check = match script::sends(&module) {
         true => script::IbexAppCarrier::verify_sending,
         false => script::verify,

@@ -98,19 +98,19 @@ fn collection(
     plan: &exact_plan::collection::CollectionPlan,
     dev: bool,
     release: bool,
-) -> Result<(api::App, exact_plan::Plan), String> {
+) -> Result<(api::App, exact_plan::Plan), api::Refusals> {
     let declaration = plan.declaration();
     if declaration.authority == exact_plan::collection::SERVED {
         return Err(format!(
             "Linux cannot load the served collection `{}`. Use a device-local `origin` collection or target macOS.",
             declaration.name
-        ));
+        ).into());
     }
     if exact_core_plan::native_tables::plan_uses_transfers(plan.plan()) {
         return Err(format!(
             "A Linux window with the collection `{}` cannot drag. Remove the drag sources and drop targets from the Linux entry, and move the item with a button.",
             declaration.name
-        ));
+        ).into());
     }
     let root = map.compiled_app_root();
     let manifest = contract::Manifest::read(root)?;
@@ -137,7 +137,8 @@ fn collection(
             };
             return Err(format!(
                 "Use {uses} with a device-local collection on Linux. Omit the account partition."
-            ));
+            )
+            .into());
         }
         let app = providers::window(map, plan.plan(), dev, release, Some(bytes))?;
         return Ok((app, plan.plan().clone()));
@@ -201,19 +202,20 @@ pub(super) fn check_collection(
     map: &contract::SourceMap,
     bytes: Vec<u8>,
     plan: &exact_plan::collection::CollectionPlan,
-) -> Result<(), String> {
+) -> Result<(), api::Refusals> {
     let (app, plan) = collection(map, bytes, plan, false, false)?;
-    surface::library(map, &plan, &app).map(drop)
+    surface::library(map, &plan, &app)?;
+    Ok(())
 }
 
 pub(super) fn select_scroll_views(map: &contract::SourceMap, plan: &mut exact_plan::Plan) {
-    map.select_scroll_views(plan, |p| check(map, p).err());
+    map.select_scroll_views(plan, |p| check(map, p).err().map(String::from));
 }
 
 pub(super) fn check(
     map: &contract::SourceMap,
     plan: &exact_plan::Plan,
-) -> Result<api::App, String> {
+) -> Result<api::App, api::Refusals> {
     if let Some(setting) = updates::setting(map.compiled_app_root(), plan)? {
         return setting.prepare(map, plan, None).map(|(app, _)| app);
     }
@@ -227,7 +229,7 @@ fn ordinary(
     plan: &exact_plan::Plan,
     dev: bool,
     release: Option<api::delivery::Release<'_>>,
-) -> Result<(api::App, Option<exact_plan::Plan>), String> {
+) -> Result<(api::App, Option<exact_plan::Plan>), api::Refusals> {
     let manifest = contract::Manifest::read(map.compiled_app_root())?;
     let streams = manifest.native_streams(plan, true, dev)?;
     let (mut app, folded) = described(map, plan, dev, release)?;
@@ -301,7 +303,7 @@ fn described(
     plan: &exact_plan::Plan,
     dev: bool,
     release: Option<api::delivery::Release<'_>>,
-) -> Result<(api::App, Option<exact_plan::Plan>), String> {
+) -> Result<(api::App, Option<exact_plan::Plan>), api::Refusals> {
     use exact_static_web::rust_snapshot;
     let root = map.compiled_app_root();
     let drawing = drawing::setting(root)?;
@@ -475,6 +477,7 @@ fn plan_needs_verification(plan: &exact_plan::Plan) -> bool {
         || plan.reads_focus_pairs()
         || plan.reads_event_facts()
         || api::names_client(plan)
+        || api::reads_formats(plan)
 }
 
 fn stamp(

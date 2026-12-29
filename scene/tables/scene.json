@@ -1760,9 +1760,9 @@
           "u32",
           [
             0,
-            2
+            3
           ],
-          "Zero for a label, one for a selectable paragraph, two when its AppKit contextmenu handler also cancels the system text menu."
+          "Zero for a label, one for a selectable paragraph, two when its AppKit contextmenu handler cancels the system menu, three when UIKit reports selectionchange."
         ]
       ],
       "presented": true,
@@ -4240,6 +4240,14 @@
           "u32",
           [
             0,
+            2
+          ]
+        ],
+        [
+          "moves",
+          "u32",
+          [
+            0,
             1
           ]
         ],
@@ -4825,8 +4833,9 @@
           "u32",
           [
             0,
-            2
-          ]
+            6
+          ],
+          "Bits 0 and 1 select indicator inset adjustment. Bit 2 requests AppKit overlay scrollers."
         ],
         [
           "content_top",

@@ -154,6 +154,7 @@ reason = "A host's measurement states its ratio as a float. A ratio equal to the
 "cacheable" = "call 1, field 1"
 "eq" = "call 1, field 2"
 "fmt" = "field 1"
+"has_only_a_ratio" = "call 1, field 1"
 "measure" = "local 1, call 3, field 1"
 "ratio_components" = "named 1, local 1, arithmetic 1, comparison 1, call 2"
 "transfer_natural" = "named 1, local 3, arithmetic 2, call 2"

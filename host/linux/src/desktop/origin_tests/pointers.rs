@@ -179,6 +179,44 @@ fn seeded_collection_elements_hear_the_pointer() {
 
 #[cfg(feature = "commands")]
 #[test]
+fn seeded_collection_select_reads_the_formats_of_the_shown_field() {
+    let saved = saved_by_controls(
+        r#"  action keep(s: MarkdownSelection):
+    write notes.add(Note(title=`${s.formats}/${s.mixed}/${s.link}/${s.unavailable}/${s.atom}`, updatedAt=1))"#,
+        r#"textarea markup="markdown" value="**a**" select=keep aria-label="Draft"
+        textarea markup="markdown" value="**a**" select=keep readonly=true aria-label="Locked""#,
+        |list, input| {
+            let send = |target, formats: &str| {
+                let selection = exact_engine_api::MarkdownSelection {
+                    formats: formats.into(),
+                    mixed: true,
+                    link: "l".into(),
+                    unavailable: "u".into(),
+                };
+                let action = Action::Formats(target, Box::new(selection));
+                input.send(action).unwrap();
+            };
+            let field = |label: &str| {
+                let named = |c: &&Control| c.kind == Kind::Field && c.name == label;
+                let c = list.controls.iter().find(named).unwrap();
+                assert!(c.meta.has_select);
+                c.target
+            };
+            let draft = field("Draft");
+            let stale = Target {
+                generation: draft.generation + 1,
+                ..draft
+            };
+            send(stale, "stale");
+            send(field("Locked"), "locked");
+            send(draft, "bold");
+        },
+    );
+    assert_eq!(saved, ["bold/true/l/u/"]);
+}
+
+#[cfg(feature = "commands")]
+#[test]
 fn seeded_collection_paragraph_reports_its_selection() {
     let saved = saved_by_controls(
         r#"  action remember(e: Selection):

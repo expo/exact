@@ -228,6 +228,7 @@ tags!(BindingKind, 0 => BindingKind::Uniform, 1 => BindingKind::StorageRead, 2 =
     23 => BindingKind::StorageTextureArrayWriteR32Float,
     24 => BindingKind::StorageTextureArrayWriteRgba8Unorm,
     #[cfg(not(target_arch = "wasm32"))] 25 => BindingKind::StorageTextureAtomicR64Uint,
+    #[cfg(not(target_arch = "wasm32"))] 26 => BindingKind::StorageTextureAtomicR32Uint,
     #[cfg(not(target_arch = "wasm32"))] 29 => BindingKind::TextureHeap8,
     30 => BindingKind::TextureArrayUnfilterable);
 

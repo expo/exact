@@ -20,6 +20,7 @@ func CTFontDrawGlyphs(
 }
 
 // Exercises the launch order in `App.swift`.
+let macScrollerFlags: [String] = []
 let macAccessory = false
 let macAutomatic = false
 extension ExactMacAppDelegate {

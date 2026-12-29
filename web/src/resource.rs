@@ -1284,6 +1284,9 @@ pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Check
     let mut js = crate::expr::SCRIPT_START.to_owned();
     let root = crate::embed_build::script_root(census.fragment.as_deref());
     js.push_str(&format!("const r={root};"));
+    if census.embed.is_none() {
+        js.extend(crate::press_keys::held(plan, false));
+    }
     let extended = sources::extended(plan);
     let maximum_start = js.len();
     for (id, index) in slots(plan).iter().enumerate() {

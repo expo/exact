@@ -2,6 +2,15 @@
 use crate::{ffi, hazards::*, resources::Resources, *};
 use ash::vk;
 
+// Aliases share the first transition, including a write-only view preceding
+// an atomic view of the same mip. The format is common to every alias.
+pub(super) fn storage_scope(format: Format) -> Scope {
+    match format {
+        Format::R32Uint | Format::R64Uint => COMPUTE_STORAGE_RW,
+        _ => COMPUTE_STORAGE_WRITE,
+    }
+}
+
 /// Encodes the compute pass whose commands begin `rest`, and returns how many precede `EndComputePass`.
 pub(super) fn pass(
     encoder: &ffi::Encoder,
@@ -85,11 +94,7 @@ pub(super) fn pass(
                             image,
                             range,
                             Layout::GENERAL,
-                            if image.desc.format.is_atomic_image() {
-                                COMPUTE_STORAGE_RW
-                            } else {
-                                COMPUTE_STORAGE_WRITE
-                            },
+                            storage_scope(image.desc.format),
                             true,
                         );
                     }

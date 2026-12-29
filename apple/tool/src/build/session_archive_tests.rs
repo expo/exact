@@ -203,6 +203,7 @@ fn selected_archive_keeps_other_session_features_and_isolates_the_cache() {
             route_results: mask & 65536 != 0,
             shared_answers: mask & 1024 != 0,
             send_keys: mask & 262144 != 0,
+            update_script: mask & 6 == 6,
             app_http: mask & 1024 != 0,
             app_upload: mask & 32 != 0,
             app_download: mask & 64 != 0,
@@ -211,6 +212,8 @@ fn selected_archive_keeps_other_session_features_and_isolates_the_cache() {
             development: mask & 256 != 0,
             markdown_runs: mask & 512 != 0,
             file_drops: mask & 8 != 0,
+            link_moves: false,
+            drag_results: false,
             gestures: mask & 1 != 0,
             ibex_carrier: mask & 2 != 0,
             select_control: mask & 4 != 0,
@@ -243,6 +246,7 @@ fn selected_archive_keeps_other_session_features_and_isolates_the_cache() {
             background_layers: false,
             box_edges: false,
             scroll_clip: false,
+            scroll_zoom: false,
             localized: mask & 8192 != 0,
             wall_clock: mask & 8 != 0,
             page: mask & 16 != 0,
@@ -273,6 +277,10 @@ fn selected_archive_keeps_other_session_features_and_isolates_the_cache() {
             .find(|arg| arg.starts_with("build.rustflags="))
             .unwrap();
         assert_eq!(flags.contains("exact_mac_file_drops"), selected.file_drops);
+        assert_eq!(
+            flags.contains("exact_update_script"),
+            selected.update_script
+        );
         assert_eq!(flags.contains("exact_app_http"), selected.app_http);
         assert_eq!(flags.contains("exact_app_upload"), selected.app_upload);
         assert_eq!(flags.contains("exact_app_download"), selected.app_download);
@@ -453,6 +461,8 @@ fn resident_rust_flags_match_the_uikit_host() {
             assert!(flags.contains("exact_motion_transaction"));
             assert!(flags.contains("exact_apple_motion"));
             assert_eq!(flags.contains("exact_mac_file_drops"), !kind.draws());
+            assert_eq!(flags.contains("exact_link_drags"), !kind.draws());
+            assert_eq!(flags.contains("exact_drag_results"), !kind.draws());
             assert!(flags.contains("exact_apple_markdown"));
             assert!(flags.contains("exact_apple_backdrop"));
             assert!(flags.contains("exact_popover_side"));
@@ -760,6 +770,9 @@ fn a_named_menu_links_its_anchor_but_a_side_alone_needs_no_code() {
     assert!(!crate::selection::popover_side(&row));
     assert!(crate::selection::popover_anchor(&named));
     assert!(crate::selection::popover_side(&named));
+    // The engine refuses a plan with a side that its links lack.
+    let links = exact_core_link::emit_uikit(&named, false, false, true, false).unwrap();
+    assert!(links.contains("PaintOp::popover_side"));
     let menu = contract::compile(&source.replace(r#"position-anchor="--actions""#, "")).unwrap();
     assert!(!crate::selection::popover_side(&menu));
     assert!(!crate::selection::popover_anchor(&menu));

@@ -618,10 +618,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
         .native
         .filter(|t| host == AdmissionHost::Portable && t.desktop_audio);
     #[cfg(not(exact_core_product))]
-    let keeps_no_drags = matches!(
-        host,
-        UIKit | AppKit | AndroidCanvas | AdmissionHost::AndroidHybrid
-    );
+    let keeps_no_drags = matches!(host, AndroidCanvas | AdmissionHost::AndroidHybrid);
     let has_drag_start = lookup("handlers.event.scrolldragstart").is_some();
     let has_drag_end = lookup("handlers.event.scrolldragend").is_some();
     let has_refresh = lookup("handlers.event.refresh").is_some();
@@ -879,7 +876,17 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                 E::Pan if host == AndroidCanvas && presentation::owns_drag(p, &n) => {
                     Some("handlers.pan-target")
                 }
-                E::Selectionchange if uikit && !native_tables::editor(p, &n, Site::SELECTION) => {
+                #[cfg(any(not(exact_core_product), target_os = "linux"))]
+                E::Select
+                    if host == AdmissionHost::Gtk && sites::markdown_field(p, &n).is_none() =>
+                {
+                    Some("handlers.select-target")
+                }
+                E::Selectionchange
+                    if uikit
+                        && !native_tables::editor(p, &n, Site::SELECTION)
+                        && !(Site::SELECTION && selectable_text::<SELECT>(p, node_id, host)) =>
+                {
                     Some("handlers.selectionchange-target")
                 }
                 E::Selectionchange

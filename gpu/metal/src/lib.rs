@@ -120,6 +120,7 @@ counters!(
     encoders_opened,
     draws,
     tile_dispatches,
+    sparse_discard_tiles,
     bind_group_lookups,
     pipeline_sets,
     resource_binds,
@@ -839,11 +840,9 @@ impl MetalDevice {
                 }
                 Command::CreateBindGroupLayout(_, entries)
                 | Command::CreateDynamicBindGroupLayout(_, entries, _)
-                    if entries
-                        .iter()
-                        .any(|b| b.kind == BindingKind::StorageTextureAtomicR64Uint) =>
+                    if entries.iter().any(|b| b.kind.is_image_atomic()) =>
                 {
-                    return Err(refuse(i, "64-bit image atomics require Vulkan"));
+                    return Err(refuse(i, "image atomics require Vulkan"));
                 }
                 Command::CreateTexture(h, d) | Command::CreateMipTexture(h, d, _) => {
                     if d.format.is_atomic_image() {

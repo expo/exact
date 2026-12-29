@@ -478,7 +478,7 @@ fn build_at(
                 || search
                 || own.config.composition
                 || hooks.paste
-                || hooks.field_selection
+                || own.config.selection_events
                 || hooks.growing_textarea
                 || canvas_field_events
                 || hooks.native_views
@@ -569,6 +569,9 @@ fn build_at(
         delivery_json =
             delivery::record_ios_needs(&bundle, delivery_json, &plan, app_dir, &manifest)?;
         own.config.uikit.delivery_check = delivery_json.is_some();
+        if let Some(archive) = &mut session_archive {
+            archive.update_script = ibex_carrier && delivery_json.is_some();
+        }
         if let Some((_, message)) =
             delivery::check_ios(&plan, || Ok(own.config.uikit.delivery_check))
         {
@@ -715,6 +718,7 @@ fn build_at(
             worlds: !app_worlds.is_empty(),
             development,
             ibex_carrier,
+            secret_unlocks: own.config.app_secrets && own.packages.local_auth(),
             rust_queries: own.config.queries.is_some(),
             app_http,
             app_upload,
@@ -822,6 +826,11 @@ fn build_at(
         hooks.emit_field_strings(companion, &mut header, &mut registry);
         if own.config.text_language {
             text_language::emit(companion, &mut header, &mut registry);
+        }
+        hooks.scroll_zoom = scroll && own.config.scroll_zoom;
+        if hooks.scroll_zoom {
+            scroll_zoom::emit(companion, &mut header, &mut registry);
+            sources.swift(true, "scroll/ScrollZoom");
         }
         if own.config.scroll_clip {
             scroll_clip::emit(companion, &mut header, &mut registry);
@@ -1126,6 +1135,10 @@ fn build_at(
             app_bytecode.as_deref(),
             own.packages.launches(),
         )?;
+        if app_http && !hooks.background_tasks.is_empty() {
+            header += http_links::WAKE_HTTP_HEADER;
+            sources.swift(true, "background/WakeHTTP");
+        }
         hooks.select_image_readers(&plan, reloadable);
         hooks.link_images(
             &own.config,
@@ -1159,6 +1172,9 @@ fn build_at(
             &mut sources,
         );
         sources.applier_sources(&hooks, app == "notes");
+        if hooks.checks_script() {
+            header += "bool exact_ibex_update_loads(const uint8_t *, size_t, uint8_t *, size_t);\n";
+        }
         hooks.emit(&mut registry);
         own.link_companions(app_dir, &manifest, &plan, &mut registry, &mut sources)?;
         let haptic_commands = own.select_haptic_commands(&plan, &hooks);

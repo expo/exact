@@ -31,7 +31,7 @@ pub fn files(name: &str) -> Result<Vec<(String, String)>, String> {
     Ok(match name {
         "audio" => vec![
             ("module.contract".into(), include_str!("install/audio/module.contract").into()),
-            ("ios/Provider.swift".into(), include_str!("install/audio/Provider.swift").into()),
+            ("apple/Provider.swift".into(), include_str!("install/audio/Provider.swift").into()),
             ("android/Audio.kt".into(), include_str!("install/audio/Audio.kt").into()),
             ("web/index.mjs".into(), include_str!("install/audio/index.mjs").into()),
         ],
@@ -75,6 +75,7 @@ pub fn files(name: &str) -> Result<Vec<(String, String)>, String> {
                 "android/AndroidManifest.xml".into(),
                 include_str!("install/microphone/AndroidManifest.xml").into(),
             ),
+            ("apple/Provider.swift".into(), include_str!("install/microphone/Provider.swift").into()),
             ("android/Microphone.kt".into(), include_str!("install/microphone/Microphone.kt").into()),
             ("web/index.mjs".into(), include_str!("install/microphone/index.mjs").into()),
         ],
@@ -120,6 +121,10 @@ pub fn files(name: &str) -> Result<Vec<(String, String)>, String> {
             (
                 "module.contract".into(),
                 include_str!("install/documents/module.contract").into(),
+            ),
+            (
+                TEXT_DOCUMENTS.into(),
+                include_str!("install/documents/TextDocuments.swift").into(),
             ),
             (
                 "android/Documents.kt".into(),
@@ -339,4 +344,68 @@ pub fn group_files(manifest: &serde_json::Value) -> Result<Vec<(String, String)>
     .into_iter()
     .map(|(path, source)| (path.into(), source.replace("GROUP_ID", id)))
     .collect())
+}
+
+const TEXT_DOCUMENTS: &str = "apple/TextDocuments.swift";
+const TEXT_CALLS: [&str; 3] = ["openDocuments", "readText", "writeText"];
+
+/// Keeping apple/TextDocuments.swift selects the three text calls, even after local edits.
+fn text_only(schema: &crate::ModuleSchema, target: crate::Target) -> bool {
+    schema.package_id == "local/documents"
+        && schema.slices[0]
+            .adapter_sources(target)
+            .is_some_and(|files| files.iter().any(|path| path == TEXT_DOCUMENTS))
+}
+
+/// The adapter and the release record must agree on which calls the provider implements.
+pub(super) fn document_provider(schema: &mut crate::ModuleSchema, target: crate::Target) {
+    if text_only(schema, target) {
+        schema
+            .operations
+            .retain(|op| TEXT_CALLS.contains(&op.name.as_str()));
+        schema.streams.clear();
+    }
+}
+
+/// Keep the full interface for Contract so an app can use folders on Android.
+pub(super) fn document_declaration(schema: &mut crate::ModuleSchema) {
+    use crate::{SupportPredicate, Target, SLICE_PREDICATE};
+    if schema.package_id != "local/documents" {
+        return;
+    }
+    let mut restricted = false;
+    for host in [Target::Ios, Target::Macos] {
+        if !text_only(schema, host) {
+            continue;
+        }
+        let row = schema.providers[0]
+            .targets
+            .iter_mut()
+            .find(|t| t.target == host)
+            .unwrap();
+        row.predicates.push(SupportPredicate {
+            field: SLICE_PREDICATE.into(),
+            allowed_values: vec!["core".into()],
+        });
+        row.refusal_reason = Some(format!(
+            "Use {} for text files. The other document calls require Android.",
+            TEXT_CALLS.join(", ")
+        ));
+        restricted = true;
+    }
+    if restricted {
+        let mut extra = schema.slices[0].clone();
+        extra.name = "android".into();
+        extra.link_unit.push_str("_android");
+        extra.contributions.clear();
+        for op in &mut schema.operations {
+            if !TEXT_CALLS.contains(&op.name.as_str()) {
+                op.slice.clone_from(&extra.name);
+            }
+        }
+        for stream in &mut schema.streams {
+            stream.slice.clone_from(&extra.name);
+        }
+        schema.slices.push(extra);
+    }
 }

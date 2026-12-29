@@ -588,8 +588,7 @@ fn indexed_range(plan: &Plan, d: &exact_plan::DerivesRow) -> bool {
 /// True when validation root `id` is provably invariant on the currently selected route.
 pub(crate) fn validator_disjoint_on_route(plan: &Plan, id: u32) -> bool {
     use crate::active;
-    let ops = active::walk(plan, vec![plan.derives[id as usize].body]);
-    !ops.iter().any(|i| match i.op {
+    !plan.any_instruction(vec![plan.derives[id as usize].body], |i| match i.op {
         Opcode::LoadSlot => {
             let slot = i.args[0] as u32;
             let writes = plan.facts.validation_writes.get_or_init(|| {
@@ -696,14 +695,12 @@ pub(crate) struct Effects {
 
 pub(crate) fn effects(plan: &Plan, code: Code) -> Effects {
     let mut cache = plan.facts.effects.borrow_mut();
-    *cache
-        .entry(code)
-        .or_insert_with(|| summarize(plan, vec![code]))
+    *cache.entry(code).or_insert_with(|| summarize(plan, code))
 }
 
-pub(crate) fn summarize(plan: &Plan, roots: Vec<Code>) -> Effects {
+fn summarize(plan: &Plan, code: Code) -> Effects {
     let mut e = Effects::default();
-    for i in crate::active::walk(plan, roots) {
+    for i in crate::active::walk(plan, vec![code]) {
         if literal_op(i.op) {
             continue;
         }
