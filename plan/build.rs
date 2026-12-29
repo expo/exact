@@ -971,6 +971,23 @@ fn main() {
         let _ = writeln!(w, "        &[{layout}],");
     }
     let _ = writeln!(w, "    ]; LAYOUTS[self as usize] }}");
+    w.push_str(
+        "    /// Read the opcode and its raw operands. Numbers retain their IEEE 754 bits.
+    pub fn read_raw(r: &mut crate::bytes::Reader<'_>) -> Option<(Self, [u64; 3])> {
+        let op = Self::from_wire(r.u8().ok()?)?;
+        let args = match op {
+",
+    );
+    for op in &schema.opcodes {
+        let mut args = vec!["0".to_owned(); 3];
+        for (i, operand) in op.operands.iter().enumerate() {
+            let bits = codec_width(&parse_codec(operand)) * 8;
+            assert!(bits != 64 || (op.name == "Number" && i == 0));
+            args[i] = format!("r.u{bits}().ok()? as u64");
+        }
+        let _ = writeln!(w, "            Self::{} => [{}],", op.name, args.join(", "));
+    }
+    w.push_str("        };\n        Some((op, args))\n    }\n");
     let _ = writeln!(w, "}}");
     let _ = writeln!(w);
 

@@ -48,8 +48,9 @@ pub(crate) fn hidden(
     }
     plan.facts.covered_regions.set(true);
     census.covered.insert(id);
-    let node = plan.node(NodesId(id as u32));
-    let (codes, navigation) = codes(plan, Some(NodesId(id as u32)), node.arm);
+    let site = NodesId(id as u32);
+    let node = plan.node(site);
+    let (codes, navigation) = codes(plan, Some(site), node.arm);
     let mut deps = inputs(plan, codes, scope)?;
     argument_inputs(plan, id, &mut deps);
     if plan.router.is_some() && navigation {
@@ -84,13 +85,12 @@ pub(crate) fn hidden(
             shown.push_str(&format!("||(v=>v&&routeSplitVisible(v))({entry})"));
         }
     }
-    let collect = |membership: &mut members::Membership| {
-        members::tree(plan, Some(NodesId(id as u32)), node.arm, scope, membership)
-            .map(|(rows, _)| format!("[{}]", rows.join(",")))
+    let members = if scoped(plan) && plan.router.is_some() {
+        let rows = members::tree(plan, Some(site), node.arm, scope, &mut membership)?;
+        Some(format!("[{}]", rows.join(",")))
+    } else {
+        None
     };
-    let mut members = (scoped(plan) && plan.router.is_some())
-        .then(|| collect(&mut membership))
-        .transpose()?;
     if membership.collection {
         plan.facts.member_collection.set(true);
     }
@@ -199,10 +199,6 @@ pub(crate) fn hidden(
     };
     if version.is_some() {
         plan.facts.member_version.set(true);
-    }
-    if partitioned {
-        membership.omit_empty = true;
-        members = Some(collect(&mut membership)?);
     }
     let region = if plan.facts.development {
         if scope.flat {

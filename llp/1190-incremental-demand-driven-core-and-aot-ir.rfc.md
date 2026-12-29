@@ -196,6 +196,8 @@ A session resolves theme names when publishing a keyed row’s fields. With 16 o
 
 In the keyed forest, a theme name can also be a valid style value. A new row and its children consult the theme before taking a scalar literally. A text child with `width="auto"` measures 12 px on its first frame when the theme defines `auto` as 12 px. Changing the token to 24 px resizes the same child (`new_rows_and_their_children_resolve_theme_names_before_scalars`). Admission rejects a display keyword that names a theme entry in the forest, even on an inactive branch (`display_length_guard_checks_inactive_keywords_against_the_theme`). The keyed forest includes the static siblings between regions and the descendants of those siblings. Outside that interval the binding publishes its prepared keyword directly (`display_theme_collisions_follow_the_retained_interval`). Generated display links match the keyword itself. A colour named `flex` does not make its hex value a second spelling of `flex` (`display_guards_accept_only_the_keyword_in_the_generated_plan`). A design edit keeps the selected keyword until the guard’s inputs change (`display_length_guard_keeps_its_choice_when_the_design_changes`). Keeping that choice avoids reading a guard outside its caller or row and prevents a colour named `flex` from replacing the prepared value (`display_outside_a_region_keeps_its_keyword_when_a_colour_shares_the_name`). A component prop cannot establish a closed set of results, even through an alias, because the caller supplies its value at runtime (`display_length_guard_cannot_prove_a_callers_display_keyword`).
 
+Admission enumerates style choices for layout and filters. For other paint bindings the dynamic loader leaves the choices to the paint reader. A fixed product also needs them to identify an unlinked value. A text binding can read a slot without searching the actions that write it or allocating its possible values (`text_choices_do_not_allocate_style_values`).
+
 A host that supports controls still needs a style link to prepare computed display and grid template choices (`display_length_guard_needs_styles_even_with_host_controls`). Only one binding can write the property. A later update publishes the changed binding alone, so it cannot replay a competing declaration (`display_length_guard_needs_one_writer_even_with_host_controls`). The compiled entry and the host’s active links must both include any guard calls the binding needs (`display_length_guard_needs_the_dynamic_guard_link`). Only products that bind styles inspect alternatives for computed offsets and border colours. This keeps those checks out of Hello (`an_engine_links_only_the_fields_its_plan_selects`).
 
 The Linux x86-64 release probes report the stripped text-plan and HTTP-selected executable sizes with `cargo build --release -p exact-core -p exact-core-http --examples && wc -c target/release/examples/text_plan_size target/release/examples/http_decoder_size`. Device size and parser-object attribution require the paired product links in C8. The portable fixtures count operations in development builds. The hourly release check bounds the compiled sizes of the core's sampler owners and checks HTTP decoding and publication with a zero-sized work receipt.
@@ -1227,7 +1229,10 @@ Above the static step limits in LLP 1172.008.002 D1, the compiler emits
 one handler selection per used opcode or standard call. The product checks
 the wire bytes for membership before `lower_linked` resolves a body with
 that selection. The compiler, the product and the dynamic evaluator share
-the instruction reader, operand decoding and jump checks.
+the instruction reader, operand decoding and jump checks. Generate each
+opcode’s reads in wire order from its operand widths. The evaluator takes
+the raw bits of a number. The plan decoder puts its value in the separate
+number field and leaves the integer arguments zero.
 
 Dynamic lowering retains only the executable steps. The compiler collects
 their symbols separately. Both resolve the same forward jumps and reject
