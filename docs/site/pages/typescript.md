@@ -230,7 +230,7 @@ With `exact:http`, use `await fetch(url, {})` for a GET. The options also accept
 
 The client can answer other calls while it waits. Resetting navigation, closing the session or replacing the code cancels its requests. Losing one caller leaves a shared refresh running. A cancelled write may already have reached the server.
 
-On iOS and macOS and in `exact test`, the actor returns one answer per call. Save anything you need after a restart separately.
+Save anything you need after a restart separately.
 
 A source that `dataActor` names can call `setTimeout`, `setInterval`, `clearTimeout` and `clearInterval`. Use them to try a request again after a pause or to refresh a token before it expires, here with a `refresh` function of your own:
 
@@ -274,11 +274,15 @@ Name `latest` in `dataActor.sources`. The socket is the one of the web, with its
 
 In a function that `dataActor` does not name, `new WebSocket` throws a `ReferenceError`. To show a feed without code of your own, [declare the socket](../../@main/contract/reference/docs/recipes/socket-ticket.md) in `app.json`.
 
-**Reset navigation on sign-out and every account switch.** Run `nav = reset(nav, path("home"))` with your own route name. Changing only the user ID in state or letting a guard redirect to the login page leaves the previous user’s client in memory. Neither `exact check` nor `exact build` can detect an account change without a reset. For that reason, iOS and macOS release builds stay closed until the owner decides whether this contract protects users.
+**Reset navigation on sign-out and every account switch.** Run `nav = reset(nav, path("home"))` with your own route name. Changing only the user ID in state leaves the previous user’s client in memory. A guard can redirect to the login page without resetting navigation. Neither `exact check` nor `exact build` can detect an account change without a reset. For that reason, iOS and macOS release builds stay closed until the owner decides whether this contract protects users.
 
 Every reset discards the client, even when returning home for another reason. Calls sent in the same action as the reset run on the new client. Push and back keep the client. Each window has its own client. An unguarded reset affects only that window. In an app with route guards, a reset discards the client in every window.
 
-A reset fails outstanding actor calls. Ordinary calls still deliver their replies. In a standalone iOS or macOS window, use [`restartSession(path("login"))`](platforms/macos.md#check-the-window-lifetimes) after revoking the account to discard pending replies and replace the Swift providers. Clear any private values already displayed by your app. Closing the session or replacing code on reload, update or rollback also discards the client. A thrown error fails one call. A timeout or memory limit ends the actor and fails all its pending calls.
+In standalone iOS and macOS development apps and in `exact test`, a reset discards pending replies from the old actor. A resource still waiting for an answer asks the new client again if it stays open, even if the first call was still queued. Pending mutations, pages and members of a resource declared with `for` fail without a retry. Calls outside the actor still deliver their replies.
+
+A reset clears the last value of an active iterator even if its `when` condition becomes false in the same action.
+
+In a standalone iOS or macOS window, use [`restartSession(path("login"))`](platforms/macos.md#check-the-window-lifetimes) after revoking the account to discard pending replies and replace the Swift providers. Clear any private values already displayed by your app. Closing the session or replacing code on reload, update or rollback also discards the client. A thrown error fails one call. A timeout or memory limit ends the actor and fails all its pending calls.
 
 Run `exact check ios` or `exact check macos` first. For the unsigned device build, run `exact check ios --sdk device --unsigned`. Add `--release` to check release eligibility. [Test the client](testing.md#test-a-session-actor) with `exact test`, then exercise it in the built app. `exact open`, `exact verify`, shared development hosts, account and collection apps, Canvas products, Android, Linux, Windows and `render=build` refuse this declaration.
 
@@ -297,7 +301,7 @@ In the browser, `app.ts` cannot import npm packages or send HTTP requests unless
 
 Those instances also run the top level of `app.ts`, but they have no timers and no `WebSocket`: `new WebSocket` or `setTimeout` at the top level makes their functions fail with a `ReferenceError`. If `app.ts` has such functions, open the connection in the first call of a source that `dataActor` names.
 
-On the web, a resource can keep receiving answers from a source in `dataActor.sources`. Return an async iterator directly. Each value must match the resource shape. Exact waits for one value at a time and keeps the last one when the iterator finishes. An empty iterator or a rejected read sets `failure`. A mutation or a page of results still takes one answer.
+On the web, in standalone iOS and macOS development apps and in `exact test`, a resource can keep receiving answers from a source in `dataActor.sources`. Return an async iterator directly. Each value must match the resource shape. Exact waits for one value at a time and keeps the last one when the iterator finishes. An empty iterator or a rejected read sets `failure`. Each mutation, page of results or member of an `each` resource takes one answer.
 
 When the resource leaves the page, its arguments change or navigation resets, Exact calls `return()` even if `next()` is waiting. If the resource stays on screen after a reset, Exact subscribes again on the new client even when the arguments are unchanged. Unsubscribe before the first `await` in `return()`. An async generator waiting for a message can delay its `finally` block until that message arrives.
 
@@ -327,22 +331,27 @@ if (!url) throw Error("Set CONVEX_URL before building")
 const client = new ConvexClient(url, { unsavedChangesWarning: false })
 
 export function messages(channel: string): AsyncIterator<string[]> {
-  let stop: () => void
-  const reader = new ReadableStream<string[]>({
-    start(stream) {
-      stop = client.onUpdate(api.messages.list, { channel },
-        (rows: string[]) => stream.enqueue(rows),
-        error => stream.error(error))
-    }
-  }).getReader()
+  const pending: string[][] = []
+  let wake: (() => void) | undefined
+  let failure: Error | undefined
+  let closed = false
+  const stop = client.onUpdate(api.messages.list, { channel },
+    (rows: string[]) => { pending.push(rows); wake?.() },
+    error => { failure = error; wake?.() })
   return {
     async next(): Promise<IteratorResult<string[]>> {
-      const { done, value } = await reader.read()
-      return done ? { done, value: undefined } : { done, value }
+      while (!closed && !failure && !pending.length) {
+        await new Promise<void>(resolve => { wake = resolve })
+      }
+      wake = undefined
+      if (closed) return { done: true, value: undefined }
+      if (failure) throw failure
+      return { done: false, value: pending.shift()! }
     },
     async return() {
+      closed = true
       stop()
-      await reader.cancel()
+      wake?.()
       return { done: true, value: undefined }
     }
   }
@@ -372,24 +381,6 @@ component App:
 With `unsavedChangesWarning: false`, the client skips a page listener that a reset cannot remove. The client connects again after a drop.
 
 In standalone iOS and macOS development apps, omit `app-sources`. The same client uses the clock for timeouts and randomness for its session ID and retry delays. Leave `reportDebugInfoToConvex` off. Its HTTP fallback would call global `fetch`, which the native actor cannot use.
-
-On those hosts and in `exact test`, replace the iterator above with a function that returns the latest result and use `refresh list` to read it again.
-
-```ts
-let current: string | undefined
-let latest: string[] = []
-let stop: (() => void) | undefined
-
-export function messages(channel: string): string[] {
-  if (channel !== current) {
-    stop?.()
-    latest = []
-    stop = client.onUpdate(api.messages.list, { channel }, rows => { latest = rows })
-    current = channel
-  }
-  return latest
-}
-```
 
 ### Read a reply as it arrives
 
@@ -421,7 +412,7 @@ export function soFar(): string {
 }
 ```
 
-Each source call still returns one answer. To show the text while it grows, refresh a resource over `soFar` from an [`every` task](contract.md#timers). Send one question at a time, because two calls to `ask` would mix their replies in `text`. For a mutation named `answer`, put `disabled=pending(answer)` on the button that sends it.
+In this example, each call to `soFar` returns one answer. To show the text while it grows, refresh a resource over `soFar` from an [`every` task](contract.md#timers). Send one question at a time, because two calls to `ask` would mix their replies in `text`. For a mutation named `answer`, put `disabled=pending(answer)` on the button that sends it.
 
 - Each part is a `Uint8Array` of up to 64 KiB. `{ stream: true }` keeps a UTF-8 character that is split between two parts whole.
 - A body takes one reader. In place of `for await`, you can call `reply.body.getReader()`, then `read()` and `cancel()` on the reader.
@@ -432,7 +423,7 @@ Each source call still returns one answer. To show the text while it grows, refr
 
 ## Keep a client for one iOS session
 
-For a release app or a client that publishes a stream to Contract, keep the client in an instance property of an [app-owned Swift module](../../@main/modules/AUTHORING.md). Exact creates one instance per session on first use. A second session starts fresh, even in the same process.
+In a standalone development app, return an [async iterator](#keep-a-client-on-the-web) from a session actor to keep a resource live. For a release app, keep the client in an instance property of an [app-owned Swift module](../../@main/modules/AUTHORING.md). Exact creates one instance per session on first use. A second session starts fresh, even in the same process.
 
 On macOS, two windows can [share a Swift store](platforms/macos.md#share-a-swift-store-across-mac-windows). Open one SQLiteData database per login and keep each window’s subscription on its own module.
 

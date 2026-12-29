@@ -497,13 +497,10 @@ impl CoreLayoutDriver {
             }
         }
         if kind.is_form_control() {
-            let native = style.appearance != 1;
             match kind.control_kind() {
                 LayoutKind::Checkbox | LayoutKind::Switch => {
                     out.box_sizing = BoxSizing::BorderBox;
-                    if native {
-                        out.padding = [LengthValue::Px(0.); 4];
-                    }
+                    out.padding = [LengthValue::Px(0.); 4];
                 }
                 LayoutKind::Select
                 | LayoutKind::Time
@@ -511,7 +508,7 @@ impl CoreLayoutDriver {
                 | LayoutKind::Dates
                 | LayoutKind::DateTimeLocal
                 | LayoutKind::Color
-                    if native && !style.written(StylePropId::BOX_SIZING) =>
+                    if !style.written(StylePropId::BOX_SIZING) =>
                 {
                     out.box_sizing = BoxSizing::BorderBox;
                 }
