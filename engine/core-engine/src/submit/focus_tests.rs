@@ -717,3 +717,94 @@ fn a_canvas_asks_for_the_keyboard_while_its_input_mode_is_text() {
         host.apply(&Op::Present);
     }
 }
+
+#[cfg(all(exact_native, exact_host_appkit, exact_focus_pairs))]
+#[test]
+fn button_core_loading_indicator_native_focus_pointer_disabled_parity() {
+    use exact_scene::NativeEvent;
+    let src = include_str!("../../tests/fixtures/button-core-hierarchy.contract")
+        .replace(
+            "  // FIELD_CMDS",
+            "  action focusA:\n    focus(\"btn-a\")\n  action blurA:\n    blur(\"btn-a\")",
+        )
+        .replace(
+            "      // CMD_BUTTONS",
+            "      button \"FocusA\" testId=\"cmd-focus-a\" press=focusA\n      button \"BlurA\" testId=\"cmd-blur-a\" press=blurA",
+        )
+        .replace(
+            "      // POINTER_HANDLERS",
+            "      pointerdown=onDown\n      pointerup=onUp\n      pointercancel=onCancel",
+        );
+    let framed = contract::compile(&src).expect("framed compile");
+    let inline = contract::compile_inline(&src).expect("inline compile");
+    let defs: Vec<_> = framed.component_defs.iter().map(|d| framed.str(d.name)).collect();
+    assert!(defs.contains(&"ButtonCore") && defs.contains(&"LoadingIndicatorCore"), "{defs:?}");
+    let run = |plan: &exact_plan::Plan| {
+        let mut h = Host::new(plan);
+        h.engine.install_hover_receiver();
+        h.engine.install_gesture_receiver();
+        h.engine.open("/").unwrap();
+        h.apply(&Op::Present);
+        let target_of = |h: &mut Host, tid: &str| {
+            let node = h.node(tid);
+            exact_scene::Target::new(h.scene.header.revision, node, h.scene.item(node).unwrap().node.generation)
+        };
+        let send = |h: &mut Host, tid: &str, kind: NativeEvent, value: &str| {
+            let target = target_of(h, tid);
+            match h.engine.post(Event::Native { target, kind, request: 0, value: value.into() }) {
+                Verdict::Queued => h.engine.run(),
+                other => other,
+            }
+        };
+        let read = |h: &mut Host| {
+            let (nc, na, nb, ba, bb) = (h.node("counts"), h.node("btn-a-state"), h.node("btn-b-state"), h.node("btn-a"), h.node("btn-b"));
+            (
+                format!("{:?}", h.engine.sync(Question::Text { node: nc }).unwrap()),
+                format!("{:?}", h.engine.sync(Question::Text { node: na }).unwrap()),
+                format!("{:?}", h.engine.sync(Question::Text { node: nb }).unwrap()),
+                h.scene.item(ba).unwrap().node.flags & exact_scene::flag::DISABLED != 0,
+                h.scene.item(bb).unwrap().node.flags & exact_scene::flag::DISABLED != 0,
+            )
+        };
+        let mut trace = vec![(read(&mut h), Vec::<String>::new())];
+        for cmd in ["cmd-focus-a", "cmd-blur-a"] {
+            h.apply(&Op::Press(cmd));
+            let cmds = h.engine.drain_terminal_commands().into_iter().map(|c| format!("{c:?}")).collect();
+            h.apply(&Op::Present);
+            trace.push((read(&mut h), cmds));
+        }
+        assert_eq!(send(&mut h, "btn-a", NativeEvent::Focus, ""), Verdict::Accepted);
+        h.apply(&Op::Present);
+        trace.push((read(&mut h), vec![]));
+        assert_eq!(send(&mut h, "btn-a", NativeEvent::Blur, ""), Verdict::Accepted);
+        assert_eq!(send(&mut h, "btn-b", NativeEvent::Focus, ""), Verdict::Accepted);
+        h.apply(&Op::Present);
+        trace.push((read(&mut h), vec![]));
+        assert_eq!(send(&mut h, "btn-a", NativeEvent::PointerDown, "3,4,5,6,0,1,0"), Verdict::Accepted);
+        h.apply(&Op::Present);
+        trace.push((read(&mut h), vec![]));
+        assert_eq!(send(&mut h, "btn-a", NativeEvent::PointerUp, "3,4,5,6,0,0,0"), Verdict::Accepted);
+        h.apply(&Op::Present);
+        trace.push((read(&mut h), vec![]));
+        h.apply(&Op::Press("toggle-load-a"));
+        h.apply(&Op::Present);
+        let ta = target_of(&mut h, "btn-a");
+        let pd = match h.engine.post(Event::Shown { revision: ta.revision, generation: ta.generation, input: Box::new(Event::Press { node: ta.node }) }) {
+            Verdict::Queued => h.engine.run(),
+            other => other,
+        };
+        let ptr_d = send(&mut h, "btn-a", NativeEvent::PointerDown, "3,4,5,6,0,1,0");
+        h.apply(&Op::Press("btn-b"));
+        h.apply(&Op::Present);
+        trace.push((read(&mut h), vec![format!("{pd:?}"), format!("{ptr_d:?}")]));
+        trace
+    };
+    let f = run(&framed);
+    assert_eq!(f, run(&inline), "AppKit native focus/pointer/disabled trace diverged");
+    assert!(f[1].1.iter().any(|c| c.contains("\"focus\"") && c.contains("btn-a")));
+    assert!(f[2].1.iter().any(|c| c.contains("\"blur\"")));
+    assert!(f[3].0.1.contains("U:F") && f[3].0.2.contains("U:B"));
+    assert!(f[4].0.1.contains("U:B") && f[4].0.2.contains("U:F"));
+    assert!(f[5].0.1.contains("D:B") && f[6].0.1.contains("U:B"));
+    assert!(f[7].0.3 && !f[7].0.4 && f[7].0.0.contains("A:0 B:1") && f[7].0.1.contains("U:B"));
+}

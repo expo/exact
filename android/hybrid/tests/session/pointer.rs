@@ -184,3 +184,49 @@ fn an_element_that_left_hears_nothing_and_a_broken_record_is_refused() {
     assert!(!app.send(talk, CANCEL, LIFTED));
     assert_eq!(app.heard(""), "");
 }
+
+#[cfg(all(exact_native, exact_android_canvas, exact_pointer_events))]
+#[test]
+fn button_core_android_pointer_down_up_cancel_disabled_parity() {
+    let src = include_str!("../../../../engine/core-engine/tests/fixtures/button-core-hierarchy.contract")
+        .replace(
+            "      // POINTER_HANDLERS",
+            "      pointerdown=onDown\n      pointerup=onUp\n      pointercancel=onCancel",
+        );
+    let framed = contract::compile(&src).expect("framed compile");
+    let inline = contract::compile_inline(&src).expect("inline compile");
+    let defs: Vec<_> = framed.component_defs.iter().map(|d| framed.str(d.name)).collect();
+    assert!(defs.contains(&"ButtonCore") && defs.contains(&"LoadingIndicatorCore"), "{defs:?}");
+    assert!(exact_core_plan::pointer_events(&framed));
+    let run = |plan: &exact_plan::Plan| {
+        let mut session = Session::boot(&plan.encode(), 1, exact_engine_api::DEFAULT_VIEWPORT, SafeAreaInsets::default(), FixedMeasure).unwrap();
+        let mut scene = wire::Mirror::default();
+        scene.apply(&session.take_and_acknowledge_delta().unwrap());
+        let mut app = App { session, scene, now: 1 };
+        let snap = |app: &App| {
+            let txt = |tid| app.scene.texts_under(app.scene.by_test_id(tid).unwrap()).concat();
+            (txt("counts"), txt("btn-a-state"), txt("btn-b-state"), app.scene.nodes[&app.node("btn-a").0].pointer, app.scene.nodes[&app.node("btn-b").0].pointer)
+        };
+        let mut trace = vec![(snap(&app), true)];
+        let (a, b) = (app.node("btn-a"), app.node("btn-b"));
+        for (node, kind, val) in [(a, DOWN, HELD), (a, UP, LIFTED), (b, DOWN, HELD), (b, CANCEL, LIFTED)] {
+            assert!(app.send(node, kind, val));
+            trace.push((snap(&app), true));
+        }
+        assert!(app.send(a, DOWN, HELD));
+        app.press("toggle-load-a");
+        let a2 = app.node("btn-a");
+        let ended = app.send(a2, CANCEL, LIFTED);
+        let dropped = !app.send(a2, DOWN, HELD);
+        trace.push((snap(&app), ended && dropped));
+        let b2 = app.node("btn-b");
+        assert!(app.send(b2, DOWN, HELD) && app.send(b2, UP, LIFTED));
+        trace.push((snap(&app), true));
+        trace
+    };
+    let f = run(&framed);
+    assert_eq!(f, run(&inline), "Android canvas pointer framed vs inline diverged");
+    assert!(f[1].0.1 == "D:B" && f[1].0.2 == "U:B" && f[2].0.1 == "U:B");
+    assert!(f[3].0.2 == "D:B" && f[4].0.2 == "U:B" && f[4].0.0.contains("A:down:1;A:up:0;B:down:1;B:cancel:0;"));
+    assert!(f[5].1 && f[5].0.1 == "U:B" && f[6].0.0.ends_with("B:down:1;B:up:0;"));
+}
