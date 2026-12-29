@@ -289,6 +289,23 @@ internal open class FieldScrollLayout(context: Context) : HoverLayout(context) {
         return super.drawChild(canvas, child, drawingTime)
     }
 
+    /** Whether [edit] is drawn over another editor. A scroller draws its own editors, and this view the others. */
+    fun isOverAnother(edit: ExactEditText): Boolean {
+        val group = if (edit.drawInPort) fields?.get(edit.port) else null
+        val upper = edit.drawnBounds
+        for (i in 0 until (group?.size ?: childCount)) {
+            val other = if (group == null) getChildAt(i) else group[i]
+            if (other === edit) return false
+            if (other !is ExactEditText || other.drawInPort != edit.drawInPort || other.visibility != VISIBLE) continue
+            val lower = other.drawnBounds
+            // Rounding the origin and size separately can make adjacent fields share one pixel.
+            if (lower.left < upper.right - 1 && lower.right > upper.left + 1 &&
+                lower.top < upper.bottom - 1 && lower.bottom > upper.top + 1
+            ) return true
+        }
+        return false
+    }
+
     fun drawFields(canvas: Canvas, port: Int) {
         val group = fields?.get(port) ?: return
         for (i in group.indices) {

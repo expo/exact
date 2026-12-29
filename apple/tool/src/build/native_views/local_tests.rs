@@ -815,6 +815,7 @@ typealias SceneNativeEvent = ExactNativeAction
     let manager = AppModuleHost.owned(by: host)
     let context = CallContext(sessionId: 1, generation: 1, owner: 1, requestId: 1, origin: .app, userActivation: false, foreground: true)
     let module = manager.module(LocalOneProvider())!
+    precondition(module.context.developmentDataDirectory == nil)
     let bytes = try await LocalOneInvoke(module, "read", context, Data(#"{"default":"fallback"}"#.utf8))
     precondition(String(decoding: bytes, as: UTF8.self) == #""Onefallback""#)
     func checkRecord(_ reply: Data, _ expected: Data) throws {
@@ -1063,7 +1064,10 @@ typealias SceneNativeEvent = ExactNativeAction
     let args = strings(&["dwarfdump", "--debug-line", library.to_str().unwrap()]);
     let lines = crate::run("xcrun", &args).unwrap();
     assert!(lines.contains("Provider.swift"));
-    let ran = std::process::Command::new(&bin).output().unwrap();
+    let ran = std::process::Command::new(&bin)
+        .env("EXACT_MAC_DEVELOPMENT_DATA", app)
+        .output()
+        .unwrap();
     let log = String::from_utf8_lossy(&ran.stderr);
     assert!(ran.status.success(), "{log}");
     let notices: Vec<_> = log

@@ -195,7 +195,7 @@ pub(crate) fn control_paint(
         let value = crate::expr::constant(plan, b.expr, &Default::default())
             .ok_or_else(|| (site, format!("a literal {selector} style")))?;
         // Contract divides a pressed scale by the element's own; the `scale` property takes the product.
-        let own = (owner.is_none() && selector == ":active" && b.id == StyleId::Scale as u16)
+        let own = (b.id == StyleId::PressScale as u16)
             .then(|| exact_plan::NodesId(site as u32))
             .and_then(|id| crate::mode::style(plan, &plan.node(id), StyleId::Scale))
             .and_then(|own| crate::expr::constant(plan, own.expr, &Default::default()));
@@ -361,7 +361,7 @@ pub(crate) fn control_paint(
                         }
                         continue;
                     }
-                    b.id = property as u16;
+                    b.id = super::styles::part_row(b.id, property);
                     if let Some(length) = paint(census, site, None, selector, b)? {
                         slop.insert(property, length);
                     }

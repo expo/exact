@@ -1082,6 +1082,15 @@ impl Links {
                 && self
                     .native
                     .is_some_and(|tables| tables.windows_display == Some(true));
+            if host == AdmissionHost::Portable
+                && self.windows_display()
+                && matches!(
+                    key,
+                    "command.scrollBy" | "command.scrollBy.page" | "stdlib.scrollMetrics"
+                )
+            {
+                return Some(Lower::Metadata);
+            }
             #[cfg(feature = "web-links")]
             if windows_fields
                 && key == "command.showFile"

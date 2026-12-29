@@ -850,17 +850,11 @@ fn build_at(
         }
         let archives = (session_archive, canvas_config);
         own.emit_wall_clock(archives, worker_engine, &mut header, &mut registry);
-        let account_page = account && origin.as_ref().is_some_and(|o| o.archive.page);
-        let page = account_page
-            || is_resident
-            || session_archive.is_some_and(|archive| archive.page)
-            || canvas_config.is_some_and(|canvas| canvas.page);
-        own.emit_page(
-            page,
-            worker_engine,
-            account_page,
-            &mut header,
-            &mut registry,
+        own.link_page(
+            (&plan, &manifest),
+            (worker_engine, is_resident),
+            (session_archive, canvas_config, origin.as_ref()),
+            (&mut header, &mut registry),
         );
         let activities = session_archive.is_some_and(|archive| archive.activities)
             || canvas_config.is_some_and(|canvas| canvas.activities);
@@ -1320,6 +1314,7 @@ fn build_at(
         if let Some(target) = app_target {
             share_target::link(&target.json, &identifier, &mut registry, &mut sources);
         }
+        registry += world::motion_stub(&app_worlds);
         motion::link(
             &hooks,
             &own.config,

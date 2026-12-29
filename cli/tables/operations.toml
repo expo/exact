@@ -2327,14 +2327,13 @@ output = '''
 
 [[operation]]
 verb = "dev"
-summary = "Preview the app with live reload and platform shortcuts."
+summary = "Reload the app on save."
 description = """
-Save to reload. Keys: w web (loopback), i iOS, I pick Simulator, m Mac,
-r rebuild, l logs, q quit. Linux and Windows restart on valid edits with
-separate development data.
-For show, inspect, requests, press and type, name ios or macos (required
-when both are shared). Press a to toggle input for the last Apple app
-opened. iOS also supports scroll, back, style, lookup and wait."""
+w web (loopback), i iOS, I pick Simulator, m Mac, r rebuild, l logs, q quit.
+Linux and Windows restart on valid edits with separate data.
+For show, inspect, requests, press and type, name ios or macos if both
+are shared. Press a to toggle input for the last Apple app opened.
+iOS also supports scroll, back, style, lookup and wait."""
 handler = "crate::ops::dev::run"
 hosts = ["web", "ios", "macos", "android", "linux", "windows"]
 without_host = "serves the app interactively"
@@ -2343,12 +2342,13 @@ flags = [
   { name = "no-interactive", help = "Disable keys and pickers." },
   { name = "once", help = "Build without launching (default web)." },
   { name = "agent-input", help = "Allow input on ios or macos." },
-  { name = "lan", help = "Share the web preview on a trusted private IPv4 network." },
+  { name = "lan", help = "Share web on a trusted IPv4 LAN." },
 ]
 args = [
-  { name = "port", type = "integer", required = false, min = 0, max = 65535, help = "HTTP port (0 for ephemeral, default scans 8765–8864)." },
-  { name = "preview", type = "string", required = false, help = "Open a named Contract preview on macOS or the iOS Simulator." },
-  { name = "sim", type = "string", required = false, help = "iOS Simulator UDID, exact name, or unambiguous iOS substring." },
+  { name = "port", type = "integer", required = false, min = 0, max = 65535, help = "HTTP port (default 8765–8864, 0 for any)." },
+  { name = "data-dir", type = "string", required = false, omit_if_absent = true, help = "Existing folder for Mac Swift providers." },
+  { name = "preview", type = "string", required = false, help = "Named preview on macOS or the iOS Simulator." },
+  { name = "sim", type = "string", required = false, help = "Simulator UDID, exact name or unique iOS substring." },
 ]
 side_effects = ["writes-files", "network", "spawns", "device"]
 progress = "events"
@@ -2886,32 +2886,33 @@ verb = "module"
 summary = "Manage modules."
 description = """
 `new NAME` adds modules/NAME and updates app.json.
+`test NAME` runs Swift tests in modules/NAME/tests on Mac.
 `install NAME`
 Apple camera, contacts, live-text, reminders, scanner, speech, window-resize
 iOS reading-editor, scenes
 Android documents
 Web camera, maps
-Windows global-shortcuts, screen-capture
+Windows global-shortcuts, screen-capture, screenshots
 Mac/Linux process
-Mac desktop-accessibility, global-pointer, login-item, shortcut-holds, system-audio
-Mac/Windows desktop-window, window-capture
+Mac desktop-accessibility, login-item, shortcut-holds, system-audio
+Mac/Windows desktop-window, global-pointer, window-capture
 Apple/Android storage
-Apple/Android/web audio, microphone, speech-synthesis
+Apple/Android/web audio, kv-storage, microphone, speech-synthesis
 iOS/Android/web midi
 Apple/web gamepad, reading-text
 `inspect HOST` lists members and grants."""
 handler = "crate::ops::module::run"
 hosts = []
-target = { name = "action", required = true, help = "Use new, install or inspect." }
+target = { name = "action", required = true, help = "new, install, test or inspect." }
 args = [
   { name = "name", type = "string", required = true, help = "Name or host (ios, android, macos, web).", positional = true },
   { name = "receipt", type = "string", required = false, help = "New file for inspect's push candidate." },
   { name = "app", type = "string", required = false, help = "App directory." },
 ]
-side_effects = ["writes-files"]
+side_effects = ["writes-files", "spawns", "network"]
 progress = "none"
 cancellation = "instant"
-refusals = ["check.finding"]
+refusals = ["check.finding", "build.module-error", "session.refused"]
 output = '''
-{"type":"object","additionalProperties":false,"required":["files"],"properties":{"package":{"type":"string"},"target":{"type":"string"},"link":{"type":"array","items":{"type":"string"}},"surface":{"type":"object"},"linked_capabilities":{"type":"array","items":{"type":"string"}},"files":{"type":"array","items":{"type":"string"}}}}
+{"type":"object","additionalProperties":false,"required":["files"],"properties":{"package":{"type":"string"},"target":{"type":"string"},"link":{"type":"array","items":{"type":"string"}},"surface":{"type":"object"},"tests":{"type":"integer","minimum":1},"linked_capabilities":{"type":"array","items":{"type":"string"}},"files":{"type":"array","items":{"type":"string"}}}}
 '''

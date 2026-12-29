@@ -1093,6 +1093,13 @@
       "name": "compactGroup",
       "uikit": "",
       "source": "A named group with toolbarPlacement=menu always presents its actions in a menu."
+    },
+    {
+      "name": "pageNext",
+      "prop": "accessibilityAction",
+      "word": "page-next",
+      "uikit": "",
+      "source": "The button that turns the page for accessibilityScroll(.next) on iOS."
     }
   ],
   "relations": [

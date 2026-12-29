@@ -55,8 +55,8 @@ a host that cannot link these providers.
 - Standalone iOS, macOS and Android apps without collections, and web apps, can scan
   codes with the camera through
   [`@exact/barcode-scanner`](#exactbarcode-scanner).
-- Standalone iOS and macOS apps without collections can read labels in still
-  pictures with [`@exact/vision`](#exactvision).
+- Standalone iOS and macOS apps without collections can read labels and find
+  faces in still pictures with [`@exact/vision`](#exactvision).
 - Standalone iOS and Android apps without collections, and web apps, can read
   the [level of a playing sound](#show-the-level-of-a-playing-sound).
   On iOS, the player requires an app without Canvas drawers, `surfaces`
@@ -79,6 +79,7 @@ with MapKit, [open at login](#exactlogin-item), embed a [browser tab](#exactwebv
 [translate text](#exacttranslation) on the device. Standalone iOS apps
 without collections or Canvas drawers in `data/` can display the map,
 translate text and receive [Apple Pencil gestures](#exactpencil) on iPad.
+In other iOS apps, `exact check ios` names the line of each such view.
 
 On the web and in standalone Android apps without collections, MapLibre
 draws the [map](#exactmaps). Set `config["@exact/maps"].styleUrl` in
@@ -109,7 +110,7 @@ Check each package's entry for browser requirements.
 | [`@exact/app-icon`](#exactapp-icon) | Let a person choose the app's icon on standalone iOS or Android | `appIcon()` reports `available = false`. `setAppIcon` fails. |
 | [`@exact/auth-session`](#exactauth-session) | Sign in through the system browser | `openAuthSession` |
 | [`@exact/background`](#exactbackground) | Recurring and one-shot background sync on iOS | Refused |
-| [`@exact/vision`](#exactvision) | Read barcodes and text in a picture | Refused |
+| [`@exact/vision`](#exactvision) | Read barcodes and text and find faces in a picture | Refused |
 | [`@exact/barcode-scanner`](#exactbarcode-scanner) | Show the camera and report barcodes and QR codes | `barcode-scanner`, `getSupportedFormats` |
 | [`@exact/bluetooth`](#exactbluetooth) | Find nearby Bluetooth LE devices and exchange packets | Refused |
 | [`@exact/calls`](#exactcalls) | Ring a stopped iPhone app for an incoming call | Refused |
@@ -142,8 +143,8 @@ Contract imports operations, result shapes, sets of names such as
 `BarcodeFormat`, the `Map` view from `@exact/maps`, the iOS, Android and web
 `Viewfinder` from `@exact/media`, the iOS, macOS, Android and web `barcode-scanner`
 view from `@exact/barcode-scanner`, the iOS `pencil-interaction` view from
-`@exact/pencil`, the `shader` surface from `@exact/shader` on the web and Android
-and for still pictures on iOS and macOS, the
+`@exact/pencil`, the `shader` surface from `@exact/shader` on the web, Android,
+iOS and macOS, the
 macOS `Browser` view from `@exact/webview`, the `audioLevel` and
 `playbackLevel` streams from `@exact/media`, the `networkChanges` stream and
 the iOS, macOS and Android `exitReasons` stream from `@exact/device`, the
@@ -179,7 +180,7 @@ export async function whereAmI(): Promise<{ text: string }> {
 | Web | Those in the table above, except the ones that need a press, plus `writePng` |
 | iOS | `canAuthenticate`, `getClientCapabilities`, `getInfo`, `getNetwork`, `getCurrentPosition`, `geolocationPermission`, `isSupported`, `stopAudioRecording`, `stopVideoRecording`, `setVideoRecordingMuted`, `scheduleLocal`, `cancelLocal`, `notificationSettings`, `setAppBadge`, `clearAppBadge`, `subscribePush`, `unsubscribePush`, `translate`, `translationStatus`, `hasProbableWebURL`, `writeHtml`, `writeImage`, `writePng` and `writeUrl` |
 | Android | `canAuthenticate`, `getClientCapabilities`, `getInfo`, `getNetwork`, `getCurrentPosition`, `geolocationPermission`, `isSupported`, `startAudioRecording`, `stopAudioRecording`, `stopVideoRecording`, `scheduleLocal`, `cancelLocal`, `notificationSettings`, `subscribePush`, `unsubscribePush`, `writeHtml`, `writeImage` and `writePng` |
-| macOS | `canAuthenticate`, `getClientCapabilities`, `getInfo`, `getNetwork`, `isSupported`, `stopAudioRecording`, `scheduleLocal`, `cancelLocal`, `notificationSettings`, `setAppBadge`, `clearAppBadge`, `translate`, `translationStatus`, `hasProbableWebURL`, `writeHtml`, `writeImage` and `writeUrl` |
+| macOS | `canAuthenticate`, `getClientCapabilities`, `getInfo`, `getNetwork`, `isSupported`, `stopAudioRecording`, `stopVideoRecording`, `setVideoRecordingMuted`, `scheduleLocal`, `cancelLocal`, `notificationSettings`, `setAppBadge`, `clearAppBadge`, `translate`, `translationStatus`, `hasProbableWebURL`, `writeHtml`, `writeImage` and `writeUrl` |
 
 An operation that needs a press runs only from a Contract action. Importing
 one, such as `authenticate`, `openBrowser`, `readText` or `pickMedia`, reports
@@ -508,6 +509,7 @@ requires a new binary.
 | Operation | Options | Result |
 |---|---|---|
 | `detectBarcodes` | `image: string`, optional `formats: string[]` | `DetectedBarcodes` |
+| `detectFaces` | `image: string`, optional `maxDetectedFaces: int` | `DetectedFaces` |
 | `detectText` | `image: string` | `DetectedText` |
 
 ```contract
@@ -527,10 +529,10 @@ component App:
 ```
 
 Each call returns `width` and `height` after turning the picture upright and
-reducing its longer side to at most 4096 pixels. Each item in `barcodes` or
-`lines` has `rawValue` and a `boundingBox` with `x`, `y`, `width` and `height`
-in those pixels, measured from the top left. No matches means an empty list.
-Check recognized text before saving it.
+reducing its longer side to at most 4096 pixels. Each item in `barcodes`,
+`faces` or `lines` has a `boundingBox` with `x`, `y`, `width` and `height`
+in those pixels, measured from the top left. Barcodes and lines also have
+`rawValue`. No matches means an empty list. Check recognized text before saving it.
 
 A barcode also has a `format`. Omit `formats` or pass an empty list to read all
 formats. To narrow the search, choose from `aztec`, `codabar`, `code_39`,
@@ -540,6 +542,89 @@ Vision reads UPC-A as EAN-13 with a leading zero. An unknown format gives `NotSu
 A missing or expired picture gives `NotFoundError`. A file over 50 MiB or
 one that cannot be decoded gives `InvalidStateError`. A path outside the
 granted folders gives `NotAllowedError`.
+
+#### Accept only a photo of a whole face
+
+`detectFaces` lists the largest face first. `maxDetectedFaces` limits the list
+and must be at least 1. Finding a face does not mean that the photo shows all
+of it, or that the person looks at the camera. Check these fields:
+
+| Field of a face | Meaning |
+|---|---|
+| `boundingBox` | The face, about from the forehead to the chin. If the edge of the photo cuts the face off, the box reaches past that edge: `x` or `y` is negative, or the far side lies beyond `width` or `height`. |
+| `pose` | Angles in degrees. `yaw` is positive when the person turns to their left, `pitch` when they look up, and `roll` when they lean their head to their left. |
+| `landmarks` | Outlines of the features found, each with a `type` (`eye`, `mouth` or `nose`) and its points in `locations`. Vision also guesses the features it cannot see, so two eyes and a mouth do not prove a whole face. |
+| `faceCaptureQuality` | From 0 to 1, or `none`. Use it to compare photos of the same person. |
+
+The names follow the
+[Shape Detection API](https://wicg.github.io/shape-detection-api/#face-detection-api).
+The iOS simulator gives boxes and angles, but no landmarks or quality. Check
+those on a device or a Mac.
+
+This app for iOS and macOS refuses a photo without a face, with half a face at
+the edge, or with the head turned, raised or leaning by more than 25 degrees.
+It shows an accepted photo cropped to the face. Add `@exact/photos` and
+`@exact/vision` to `packages`. It needs no grant.
+
+```contract
+use pickMedia, PhotoAsset from "@exact/photos"
+use detectFaces, DetectedFace, DetectedFaces, VisionBox from "@exact/vision"
+
+fn whole(box: VisionBox, width: number, height: number) -> bool = box.x >= 0 && box.y >= 0 && box.x + box.width <= width && box.y + box.height <= height
+fn level(angle: number) -> bool = angle >= -25 && angle <= 25
+fn frontal(face: DetectedFace) -> bool = level(face.pose.yaw) && level(face.pose.pitch) && level(face.pose.roll)
+
+component App:
+  state photo = ""
+  mutation picked as shape PhotoAsset[] then look
+  mutation found as shape DetectedFaces
+
+  action choose:
+    send picked = pickMedia()
+  action look:
+    match picked:
+      some(photos):
+        match photos.at(0):
+          some(first):
+            photo = first.id
+            send found = detectFaces(image=first.id, maxDetectedFaces=1)
+          none:
+            photo = ""
+      none:
+        photo = ""
+
+  view:
+    column gap=12 padding=20:
+      button "Choose a photo" press=choose
+      if pending(found):
+        text "Looking for a face…"
+      elif failed(found):
+        text "Could not read this photo."
+      else:
+        match found:
+          some(page):
+            match page.faces.at(0):
+              some(face):
+                if !whole(face.boundingBox, page.width, page.height):
+                  text "Show the whole face."
+                elif !frontal(face):
+                  text "Look straight at the camera."
+                else:
+                  Portrait(src=photo, box=face.boundingBox, width=page.width)
+              none:
+                text "No face found."
+          none:
+            text "The photo must show a whole face."
+
+component Portrait(src: string, box: VisionBox, width: number):
+  derive side = 1.5 * max(box.width, box.height)
+  derive scale = 240 / side
+  view:
+    box position="relative" width=240 height=240 overflow="hidden" border-radius=120:
+      image src alt="Visitor" position="absolute" width=(width * scale) left=((side / 2 - box.x - box.width / 2) * scale) top=((side / 2 - box.y - box.height / 2) * scale)
+```
+
+The crop changes only what the screen shows. The file keeps the whole photo.
 
 ### `@exact/barcode-scanner`
 
@@ -746,7 +831,7 @@ paste into a text field. To receive what a person pastes into a field, use its
 
 Every host except Windows supports `writeHtml`. iOS, macOS, Linux and the
 web support `writeUrl`, and iOS, macOS and Linux support `clipboardKinds`.
-All six hosts support `writeImage`.
+All six hosts support `writeImage`. iOS and macOS also support `readImage`.
 When a call is unavailable, `exact check` suggests an alternative. On iOS and Android, an app with collections can use
 only `writeText`. Omit the options on iOS. On Android, only `localOnly` may
 be present and it has no effect. For other restrictions, see
@@ -755,6 +840,7 @@ be present and it has no effect. For other restrictions, see
 | Operation | Options | Result | Grants |
 |---|---|---|---|
 | `readText` | none | `ClipboardText` | `clipboard.read` |
+| `readImage` | none | `ClipboardImage` | `clipboard.read` |
 | `hasProbableWebURL` | none | `bool` | `clipboard.read` |
 | `writeText` | `text: string` and the [options of a copy](#keep-a-copy-short-or-private) | none | `clipboard.write` |
 | `writeHtml` | `html: string`, `text: string?` and the [options of a copy](#keep-a-copy-short-or-private) | `string` | `clipboard.write` |
@@ -762,6 +848,14 @@ be present and it has no effect. For other restrictions, see
 | `writeUrl` | `url: string`, `title: string?` | none | `clipboard.write` |
 | `writeImage` | `source: string` | none | `clipboard.write` |
 | `writePng` | `png: bytes` | none | `clipboard.write` |
+
+On iOS and macOS, import `readImage` and `ClipboardImage` and declare
+`mutation pasted as shape ClipboardImage`. In a Paste button action, use
+`send pasted = readImage()`. The first picture becomes a temporary PNG
+under `app:/tmp/picked/`. Its `path` lasts until the session closes.
+The result gives its `type` (`image/png`), `width` and `height` in pixels
+after rotation. All four fields are absent when there is no picture.
+The same limits as for `writeImage` apply.
 
 On iOS and macOS, import `writeItems` and `ClipboardItem` from
 `"@exact/clipboard"` and declare `mutation copied as shape bool`. In a
@@ -1084,7 +1178,8 @@ by asking to read it. In a test, answer it with
   `writeHtml`. The page cannot read the clipboard or write a URL or picture.
 - On iOS, omit Canvas drawers in `data/`. An app with `surfaces` or `worlds`
   cannot use `writeText` or `copyText`. Without collections, it can use
-  `readText`, `writeItems`, `writeHtml`, `writeImage`, `writePng`, `writeUrl` and `clipboardKinds` when built
+  `readText`, `readImage`, `writeItems`, `writeHtml`, `writeImage`, `writePng`,
+  `writeUrl` and `clipboardKinds` when built
   [from an Exact checkout](../docs/site/pages/platforms/ios.md#link-the-whole-app-from-a-checkout).
 - On macOS, omit collections.
 - On Linux, omit network requests and remote images beside `app.ts` or a
@@ -2238,9 +2333,9 @@ the same card.
 
 Records audio from the microphone, takes photos with the camera and
 records video with sound. The web records audio and takes photos.
-Standalone iOS, Android and macOS apps can use the two audio operations
-[where packages run](#where-packages-run). The same iOS and Android apps
-can record video and take photos. All four hosts support the
+Standalone iOS, Android and macOS apps can record audio or video
+[where packages run](#where-packages-run). iOS and Android apps can also
+take photos. All four hosts support the
 [`audioLevel` stream](#show-a-live-recording-level). On all four hosts,
 [`playbackLevel`](#show-the-level-of-a-playing-sound) follows a
 playing `audio`.
@@ -2249,19 +2344,26 @@ playing `audio`.
 |---|---|---|---|
 | `startAudioRecording` | none | none | `media.microphone` |
 | `stopAudioRecording` | none | `RecordingOutput` | `media.microphone` |
-| `startVideoRecording` | on Android and iOS: `facingMode`, `width`, `height`, `frameRate`, `maxDuration` | none | `media.camera`, `media.microphone` |
-| `setVideoRecordingMuted` | on iOS: `muted: bool` | none | `media.camera`, `media.microphone` |
+| `startVideoRecording` | on Android, iOS and macOS: `facingMode`, `width`, `height`, `frameRate`, `maxDuration` | none | `media.camera`, `media.microphone` |
+| `setVideoRecordingMuted` | on iOS and macOS: `muted: bool` | none | `media.camera`, `media.microphone` |
 | `stopVideoRecording` | none | `RecordingOutput` | `media.camera`, `media.microphone` |
 | `takePhoto` | none | `string` | `media.camera` |
 | `takeStillPhoto` | on Android: none | `string` | `media.camera` |
 
-On iOS, add both `NSCameraUsageDescription` and `NSMicrophoneUsageDescription`
+On iOS and macOS, add both `NSCameraUsageDescription` and `NSMicrophoneUsageDescription`
 under `apple.permissions` for video. Call `startVideoRecording()` from a button
 press to record the camera and microphone together.
+
+On a Mac, use the
+recording calls without a `Viewfinder`. If no camera faces the requested
+direction, the recorder uses the default camera. For example,
+`startVideoRecording(width=640, height=480, frameRate=30, maxDuration=30000)`
+records for up to 30 seconds.
+
 The recording clock starts when the first picture and sound are both
 available. On iOS 16, video follows the app window’s orientation at the
 start of the take and defaults to portrait when the orientation is unknown.
-Use `setVideoRecordingMuted(muted=true)` for silence and `muted=false` to
+On iOS and macOS, use `setVideoRecordingMuted(muted=true)` for silence and `muted=false` to
 restore sound. After capture ends, a mute request fails and the file
 remains available. Finish with `send stopped = stopVideoRecording()`, where
 `stopped` is a mutation of shape `RecordingOutput`. The result points to one
@@ -2269,20 +2371,21 @@ MP4 with H.264 video and AAC audio.
 
 To show why recording did not start, declare `mutation started as shape unit`.
 In the button's action, use `send started = startAudioRecording()` or
-`send started = startVideoRecording()`. On iOS, Android and the web, a refused
+`send started = startVideoRecording()`. On iOS, macOS, Android and the web, a refused
 request for the camera or microphone gives `PermissionDenied` in
 `failure(started)?.code`. After a successful start, `started` matches `Ok(_)`.
-Video asks for the camera first. If the iOS recorder fails to start after
+Video asks for the camera first. If the Apple recorder fails to start after
 access is granted, the code is `error`.
 
-On iOS and Android, [choose the camera, size and frame rate](#record-video-on-android).
-Keep the app in the foreground. An interruption stops capture. Call
-`stopVideoRecording()` to collect the part recorded so far. If the camera
-stops before the first picture, or the iOS capture clock fails, start again.
+On iOS, macOS and Android, [choose the camera, size and frame rate](#record-video-on-android).
+Keep the app in the foreground. If either input disconnects or capture is
+interrupted after both tracks start, call `stopVideoRecording()` to collect
+the part recorded so far. If either input stops before both tracks start,
+or the Apple capture clock fails, start again.
 
 `RecordingOutput` is `{ durationMs: number, fragmentedMp4: bool, path: string?,
-width: number?, height: number?, frameRate: number?, size: number? }`. Both
-phones report the last four fields for video. They are `none` for sound.
+width: number?, height: number?, frameRate: number?, size: number? }`. All
+three hosts report the last four fields for video. They are `none` for sound.
 Each finished video has its own `app:/tmp/` file. So does each voice note
 on iOS, macOS and the web. Match `result.path` and pass the string in
 `some(path)` to a `local/` provider. Cancelling before the microphone opens
@@ -2413,8 +2516,9 @@ A shutter press after a refusal retries the camera.
 
 #### Record video on Android
 
-The calls and the preview work on iOS too. Set the two iOS usage descriptions
-[above](#exactmedia) if the app also runs there.
+The calls and the preview work on iOS too. On macOS, omit the `Viewfinder`
+import and the preview box. Set the two Apple usage descriptions
+[above](#exactmedia) on both platforms.
 
 Explain both permissions in `app.json`. The app asks for the camera first
 and then for the microphone. Opening the preview needs only camera access.
@@ -2475,9 +2579,13 @@ with or without a preview.
 | `frameRate` | 30 | Pictures in a second. |
 | `maxDuration` | 600000 | Milliseconds until the recording ends by itself, at most ten minutes. |
 
-A device without the camera, the size or the rate uses the nearest that it
-has. Size and rate count together: a phone that cannot record 1920 × 1080 at 60
-can give that size at 30. The camera gets the steadiest range that ends at the rate, but it can
+A device without the requested camera, size or rate uses the nearest it
+has. On iOS and macOS, the recorder prefers sizes that support the requested
+rate. If the camera changes the selected format or shifts the rate by more
+than 1% during startup, the recording fails to start. On Android, size and
+rate count together. A phone that cannot record 1920 × 1080 at 60 can give
+that size at 30. The camera gets the steadiest range that ends at the rate,
+but it can
 still drop pictures. The result says what the file holds: `width` and
 `height` of the upright picture, the measured `frameRate`, and `size` in
 bytes. A clip that ends after its first picture has no `frameRate`. The file
@@ -2497,7 +2605,7 @@ Only one recording can run at a time, with or without pictures. A second start
 fails, and the first recording goes on.
 
 `exact check android` refuses `setVideoRecordingMuted`. That call is available
-on iOS only.
+on iOS and macOS.
 
 #### Offer a recording control on iOS
 
@@ -3923,8 +4031,8 @@ split. Before the first `fold`, the test has no hinge.
 
 ### `@exact/shader`
 
-`shader` draws one WGSL fragment shader in a `canvas` on the web and Android.
-Standalone iOS and macOS builds also draw shaders without a `time` uniform.
+`shader` draws one WGSL fragment shader in a `canvas` on the web, Android
+and in standalone iOS and macOS builds without signed updates.
 Other targets refuse the package by name. It needs no grant. The
 [shader recipe](../contract/reference/docs/recipes/gpu-shader.md) has a complete
 app, the uniforms and what each argument accepts.
@@ -3946,7 +4054,7 @@ has drawn, and `error` says why it cannot.
 ### `@exact/sign-in`
 
 Sign in with Apple on iOS, macOS or the web. Sign in with Google on
-Android or the web. `exact check` refuses each operation on the other
+iOS, macOS, Android or the web. `exact check` refuses each operation on the other
 hosts. Both return an identity token for your server.
 
 | Operation | Options | Result | Grants |
@@ -3983,9 +4091,21 @@ module. Apple can supply `fullName` and `email` only on first consent.
 Save them then if your app needs them. `getAppleCredentialState` asks the system for
 the current state of the returned `userId`.
 
-A dismissed sheet reports `Cancelled`. Check the account on the device for
-`AccountUnavailable` and the signing profile for `MissingEntitlement`.
+A dismissed sheet reports `Cancelled`. On iOS and macOS, Apple sign-in
+reports `invalidArgument` for a nonce outside the 16 to 256 byte range.
+Check the account on the device for `AccountUnavailable` and the signing
+profile for `MissingEntitlement`.
 When the system gives no specific reason, the call reports `SignInFailed`.
+
+On iOS and macOS, use a standalone app without collections. Keep
+`google.serverClientId` and add `google.iosClientId` for an **iOS** OAuth
+client registered to the signed app's bundle ID in the same Google Cloud
+project. The system opens Google sign-in and the app exchanges the code using
+[PKCE](https://developers.google.com/identity/protocols/oauth2/native-app)
+and returns the ID token. Your server needs no browser callback. Verify
+the iOS client ID as the token audience for this flow. Changing either
+Google client ID requires a new build. A sandboxed Mac App Store build
+includes outgoing network access for the token exchange.
 
 On Android, `signInWithGoogle` shows the accounts on the device in the
 system's [Credential Manager](https://developer.android.com/identity/sign-in/credential-manager-siwg).
@@ -4006,10 +4126,10 @@ these:
 | Code | Reason |
 |---|---|
 | `Cancelled` | The person closed the sheet, or the screen went away |
-| `AccountUnavailable` | Android found no account that can sign in to the app |
-| `Unavailable` | The device runs Android 13 or earlier, or has no Credential Manager. Offer another way to sign in |
+| `AccountUnavailable` | Android found no eligible account or Google requires an account selection |
+| `Unavailable` | The system could not start sign-in, or Android lacks Credential Manager. Offer another way to sign in |
 | `NonceMismatch`, `InvalidCredential` | The token does not answer this call |
-| `InvalidNonce` | The nonce is shorter than 16 or longer than 256 bytes |
+| `InvalidNonce` | The nonce is shorter than 16 or longer than 256 bytes. On iOS and macOS, the argument check reports `invalidArgument` above 256 bytes |
 | `SignInFailed` | Anything else. Check both OAuth clients if every attempt fails |
 
 This app takes a nonce from its server and exchanges the token for the
@@ -4143,10 +4263,14 @@ document opens, including when iOS reclaims its process and the reader opens
 it again. A tap on an HTTP or HTTPS link sends its destination to `navigate=`
 and leaves the chapter in place.
 
-In a standalone iOS app, put a button immediately after the passive reader
-to add an action to the text selection menu. Name the frame with
-`aria-controls`. The button appears only in the menu. Several buttons appear
-in declaration order and can use `disabled`.
+In a standalone macOS or iOS app, put a button immediately after the reader
+and name the frame with `aria-controls`. The button appears only in the text
+selection menu. On macOS, select text and Control-click it. The actions
+follow Look Up when WebKit offers it. They also appear on selected link text
+and in a reader inside a sheet. Several buttons appear in declaration
+order and can use `disabled`. On macOS, `aria-checked=true` adds a checkmark.
+This placement requires `sandbox=""`. Android, Linux, Windows and the web
+do not support it.
 
 ```contract
 component App:
@@ -4173,7 +4297,7 @@ including spaces, line breaks and ruby readings. In
 alone cannot tell you where the selection ends. Replacing the chapter
 invalidates an open menu action.
 
-On macOS, a reader with `sandbox=""` can ask a Swift provider for the pictures
+In a standalone iOS or macOS app, a reader with `sandbox=""` can ask a Swift provider for the pictures
 of a chapter, for example from an archive. Declare an `async` operation in the
 `module.contract` of
 [a module in the app](AUTHORING.md#implement-the-same-member-on-each-host),
@@ -4187,26 +4311,108 @@ module:
   async illustration(volume: string, entry: string) -> Illustration
 ```
 
-Import the operation and pass it to `fetch=` without the last argument:
+Add `"local/library"` to `packages` in `app.json`. Pass the operation to
+`fetch=` without the last argument. WebKit supplies the path, keeping URL
+escapes and the query. For example, `images/my map.png` arrives as
+`images/my%20map.png`.
 
-```text
+```contract
 use illustration from "local/library"
 
 component App:
   state book = "a"
-  state chapter = "data:text/html;charset=utf-8,%3Cimg%20src=%22images/map.png%22%3E"
   view:
-    iframe src=chapter sandbox="" fetch=illustration(book) height=600 title="Chapter"
+    iframe "/chapter.html" sandbox="" fetch=illustration(book) width="100%" height=600 title="Chapter"
 ```
 
-For `<img src="images/map.png">`, the provider gets `images/map.png` as
-`entry`. URL escapes stay, so `my map.png` arrives as `my%20map.png`. In Swift,
-mark the method `nonisolated`. The build refuses one on the main actor:
+Save this as `chapter.html` beside `app.contract`.
+
+```html
+<img src="images/map.png" alt="Map">
+<img src="images/key.png" alt="Key">
+<img src="images/missing.png" alt="Missing">
+```
+
+For this example, put a ZIP file named `a.zip` in the app’s Documents
+directory. From a directory containing the two PNGs, run
+`zip a.zip images/map.png images/key.png`. Leave out the third picture
+to see how a missing entry behaves.
+
+Put this package manifest in
+`modules/library/apple/SDK/BookKit/Package.swift`.
 
 ```swift
-nonisolated func illustration(context: CallContext, args: LocalLibrary_IllustrationArgs)
-  async throws -> Illustration
+// swift-tools-version: 6.0
+import PackageDescription
+
+let package = Package(
+  name: "BookKit",
+  platforms: [.iOS(.v16), .macOS(.v13)],
+  products: [.library(name: "BookKit", targets: ["BookKit"])],
+  dependencies: [
+    .package(url: "https://github.com/weichsel/ZIPFoundation.git", exact: "0.9.21")
+  ],
+  targets: [.target(name: "BookKit", dependencies: ["ZIPFoundation"])]
+)
 ```
+
+In `BookKit/Sources/BookKit/Book.swift`, read only the requested entry.
+Each call opens its own archive so concurrent reads have independent file
+positions. The example accepts two book IDs and two picture names. It
+never uses a chapter path as a file path on the device.
+
+```swift
+import Foundation
+import ZIPFoundation
+
+public func picture(volume: String, entry: String) throws -> [UInt8] {
+  guard ["a", "b"].contains(volume),
+    let name = entry.split(separator: "?", maxSplits: 1).first?.removingPercentEncoding,
+    ["images/map.png", "images/key.png"].contains(name)
+  else { throw URLError(.fileDoesNotExist) }
+  let url = URL.documentsDirectory.appending(path: "\(volume).zip")
+  let archive = try Archive(url: url, accessMode: .read)
+  let limit = 32 * 1024 * 1024
+  guard let file = archive[name], file.type == .file, file.uncompressedSize <= limit
+  else { throw URLError(.cannotDecodeContentData) }
+  var bytes = [UInt8]()
+  let crc = try archive.extract(file) { chunk in
+    try Task.checkCancellation()
+    guard chunk.count <= limit - bytes.count else { throw URLError(.dataLengthExceedsMaximum) }
+    bytes.append(contentsOf: chunk)
+  }
+  guard crc == file.checksum else { throw URLError(.cannotDecodeContentData) }
+  return bytes
+}
+```
+
+For an app with just this dependency, run `swift package resolve` in
+`BookKit` and copy `Package.resolved` to `modules/`. For several packages,
+[pin them together](AUTHORING.md#pin-swift-dependencies).
+
+Save the provider in `modules/library/apple/Library.swift`. The build
+requires `nonisolated` so the archive read runs off the main thread.
+
+```swift
+import BookKit
+import ExactAppModules
+import ExactModules
+
+final class LibraryModule: ExactModule {
+  nonisolated func illustration(context: CallContext, args: LocalLibrary_IllustrationArgs)
+    async throws -> Illustration
+  {
+    let bytes = try picture(volume: args.volume, entry: args.entry)
+    return Illustration(type: "image/png", body: bytes)
+  }
+}
+```
+
+Build the standalone app from an Exact checkout with
+`exact build ios --sdk simulator` or `exact build macos`. Prebuilt
+iOS hosts cannot load the provider. Change `book` to `"b"` to open
+`b.zip` with the same chapter. The reader cancels outstanding reads
+from `a.zip` and ignores their late replies.
 
 - `type` is `image/png`, `image/jpeg`, `image/gif`, `image/webp`,
   `image/avif` or `image/heic`.
@@ -4218,9 +4424,9 @@ nonisolated func illustration(context: CallContext, args: LocalLibrary_Illustrat
 - A picture embedded as a `data:` address does not show in the macOS reader.
   Serve it through the provider too.
 
-iOS, Android, Linux, Windows and the web refuse `fetch=` on an `iframe`. In an
+Android, Linux, Windows and the web refuse `fetch=` on an `iframe`. In an
 app that also runs there, put this `iframe` under
-[`if page.platform == "macos"`](#call-a-package-on-some-platforms-only). On
+[`if page.platform == "macos" || page.platform == "ios"`](#call-a-package-on-some-platforms-only). On
 Linux and Windows, put the pictures into the chapter as `data:` addresses.
 
 A standalone macOS app can mount a separate browser for each tab. Give each

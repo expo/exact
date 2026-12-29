@@ -607,14 +607,36 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     /// sampled when the turn began.
     pub fn set_route(&mut self, value: Value, now: Option<f64>) -> Result<(), ActionError> {
         let slot = self.plan.router.ok_or(ActionError::MissingRouter)?;
-        self.write_slot(slot, value, now, false)
+        self.write_slot(slot, value, now, ActionIntents::default())
     }
 
-    /// Only user navigation consults the editor. Reset and restoration use set_route.
+    /// Host and sibling resets retire the same reads as a reset written in Contract.
+    pub fn reset_route(&mut self, value: Value, now: Option<f64>) -> Result<(), ActionError> {
+        let slot = self.plan.router.ok_or(ActionError::MissingRouter)?;
+        self.write_slot(
+            slot,
+            value,
+            now,
+            ActionIntents {
+                did_reset: true,
+                ..ActionIntents::default()
+            },
+        )
+    }
+
+    /// Only user navigation consults the editor.
     #[cfg(exact_confirm_leave)]
     pub fn move_route(&mut self, value: Value, now: Option<f64>) -> Result<(), ActionError> {
         let slot = self.plan.router.ok_or(ActionError::MissingRouter)?;
-        self.write_slot(slot, value, now, true)
+        self.write_slot(
+            slot,
+            value,
+            now,
+            ActionIntents {
+                user_move: true,
+                ..ActionIntents::default()
+            },
+        )
     }
 
     /// One turn that writes a slot for the host.
@@ -623,22 +645,11 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         slot: SlotsId,
         value: Value,
         now: Option<f64>,
-        _user_move: bool,
+        mut intents: ActionIntents,
     ) -> Result<(), ActionError> {
+        intents.writes = vec![(slot, value)];
         self.sampled(now, ActionError::MissingRouter, |s| {
-            s.settle(
-                &Context::default(),
-                |_, _| {
-                    Ok(ActionIntents {
-                        #[cfg(exact_confirm_leave)]
-                        user_move: _user_move,
-                        writes: vec![(slot, value)],
-                        ..ActionIntents::default()
-                    })
-                },
-                |_, _| Ok(()),
-            )
-            .map(drop)
+            s.settle_intents(intents).map(drop)
         })
     }
 }
@@ -1470,6 +1481,8 @@ mod component_work_tests;
 mod landed_tests;
 #[cfg(test)]
 mod local_write_tests;
+#[cfg(test)]
+mod omitted_record_tests;
 #[cfg(test)]
 mod remount_tests;
 #[cfg(test)]

@@ -684,6 +684,7 @@ pub(crate) fn runtime_for_plan(
     fieldset: bool,
     popover_toggles: bool,
     inert: Inert,
+    hosted: bool,
 ) -> String {
     runtime_for(
         &kinds(plan),
@@ -705,6 +706,7 @@ pub(crate) fn runtime_for_plan(
             pan_switch: pan_switch(plan),
             fieldset,
             source_selection: selects_source(plan),
+            hosted,
             formats: selects_formats(plan),
             choices: chooses_several(plan),
             field_press: presses_field(plan),
@@ -761,7 +763,9 @@ fn runtime_for(
     let mut removal = String::new();
     removal.push_if(kinds.contains(&EventKind::Wheel), include_str!("wheel.js"));
     let resize = kinds.contains(&EventKind::Resize);
-    removal.push_if(resize, include_str!("resize.js"));
+    if resize {
+        removal.push_str(&compact_script(include_str!("resize.js")));
+    }
     let truncation = kinds.contains(&EventKind::Truncationchange);
     if truncation {
         removal.push_str(&compact_script(include_str!("truncation.js")));
@@ -1073,6 +1077,7 @@ fn runtime_for(
             hooks.source_selection,
         );
         let selection = select_template(&selection, "range", hooks.ranges);
+        let selection = select_template(&selection, "hosted", hooks.hosted);
         removal.push_str(&select_template(&selection, "formats", hooks.formats));
         out.push_str("if(row.event[0]==='selectionchange'||row.event[0]==='select'){attachSelection(n,row.event[0],run);return;}");
     }
@@ -1356,6 +1361,7 @@ pub(crate) fn wire(
     fieldset: bool,
     popover_toggles: bool,
     inert: Inert,
+    hosted: bool,
 ) -> Result<String, String> {
     let helper = runtime_for_plan(
         plan,
@@ -1366,6 +1372,7 @@ pub(crate) fn wire(
         fieldset,
         popover_toggles,
         inert,
+        hosted,
     );
     if helper.is_empty() {
         return Ok(runtime.into());

@@ -127,6 +127,13 @@ pub fn unlinked_video_events(plan: &Plan) -> Option<(&'static str, &'static str)
     ))
 }
 
+pub fn unlinked_video_start(plan: &Plan) -> Option<(&'static str, &'static str)> {
+    exact_core_plan::native_tables::video_start(plan).then_some((
+        "video.-exact-video-start",
+        "Remove `-exact-video-start` or build a standalone iOS app.",
+    ))
+}
+
 pub fn unlinked_video_poster(plan: &Plan) -> Option<(&'static str, &'static str)> {
     exact_core_plan::native_tables::video_poster(plan).then_some((
         "video.poster",
