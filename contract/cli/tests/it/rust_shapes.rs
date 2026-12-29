@@ -346,7 +346,7 @@ fn source_dir_writes_the_app_calls_and_types_without_the_view() {
     let source = r#"type Account = { subject: string, state: string }
 
 type Row = {
-  id: string,
+  id: string = "Acre",
   level: enum<"low", "high">,
   tags: string[3],
 }
@@ -420,6 +420,9 @@ component App:
         (types.collect::<Vec<_>>(), fields.collect::<Vec<_>>())
     };
     assert_eq!(types(&schema), types(&plan));
+    let default = plan.declared_defaults().first().unwrap();
+    let kept = schema.default_for(default.field).expect("Row.id default");
+    assert_eq!(schema.default_value(kept), plan.default_value(default));
     assert!(!schema.list_maxima.is_empty());
     assert_eq!(schema.list_maxima, plan.list_maxima);
     assert_eq!(schema.sources.len(), names.len());

@@ -493,6 +493,9 @@ fn source_schema(plan: &exact_plan::Plan, names: &[String]) -> Result<exact_plan
     schema.fields = fields;
     schema.list_maxima.clone_from(&plan.list_maxima);
     let mut builder = PlanBuilder::from_plan(schema);
+    for default in plan.declared_defaults() {
+        builder.field_default(default.field, default.kind, plan.str(default.literal));
+    }
     for source in &plan.sources {
         let name = plan.str(source.name);
         if !names.iter().any(|app| app == name) {
