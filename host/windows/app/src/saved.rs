@@ -4,6 +4,7 @@
 //! new one. There is no promise across a power failure.
 use exact_core_plan::RootSettings;
 use exact_plan::{Plan, SlotsId, Value};
+use exact_plan_observe::{restore_windows, windows_bytes, PERSIST_LIMIT as LARGEST};
 use exact_windows::Record;
 use sha2::{Digest, Sha256};
 use std::{
@@ -14,8 +15,6 @@ use std::{
     sync::{Arc, Condvar, Mutex},
     thread::JoinHandle,
 };
-
-const LARGEST: usize = 256 * 1024;
 
 /// An app's folder, which one process holds at a time.
 pub struct Folder {
@@ -152,12 +151,6 @@ impl Settings {
         let name: String = digest[..16].iter().map(|b| format!("{b:02x}")).collect();
         self.folder.join(format!("{name}.value"))
     }
-
-    /// A value keeps its record's fields in order, so their names go before it.
-    fn shape(plan: &Plan, id: SlotsId) -> Vec<u8> {
-        let shape = exact_plan_observe::record_shape(plan, plan.slot(id).ty);
-        shape.map(|s| s + "\n").unwrap_or_default().into_bytes()
-    }
 }
 
 impl RootSettings for Settings {
@@ -165,14 +158,12 @@ impl RootSettings for Settings {
         let path = self.path(plan, id);
         let waiting = self.queue.0.lock().unwrap().values.get(&path).cloned();
         let bytes = waiting.or_else(|| read(&path).ok()?)?;
-        // The engine ignores a value of another type.
-        Value::from_bytes(bytes.strip_prefix(&Self::shape(plan, id)[..])?).ok()
+        restore_windows(plan, plan.slot(id).ty, &bytes)
     }
 
     fn save(&self, plan: &Plan, id: SlotsId, value: &Value) {
         let path = self.path(plan, id);
-        let mut bytes = Self::shape(plan, id);
-        bytes.extend(value.to_bytes());
+        let bytes = windows_bytes(plan, plan.slot(id).ty, value);
         let mut state = self.queue.0.lock().unwrap();
         state.values.insert(path, bytes);
         self.queue.1.notify_one();
