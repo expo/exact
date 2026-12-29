@@ -90,7 +90,7 @@ fn android_http_settlement_redaction_and_handle_registration_contracts_hold() {
     let owner = [activity, replies].join("\n");
     for needle in [
         "httpCoordinator = OwnerHttpCoordinator(",
-        "httpCoordinator.abortOnOwner(abuf.long)",
+        "httpCoordinator.abortOnOwner(id)",
         "httpCoordinator.tracker.isSettled(hasNewRequests = reqs != null)",
         "httpCoordinator.dispatch(",
         "preloadCache.take(r.method, r.url, r.headers, r.body)",

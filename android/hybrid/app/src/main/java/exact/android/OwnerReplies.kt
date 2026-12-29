@@ -1,5 +1,7 @@
 package exact.android
 
+import exact.android.images.SOURCE_PICTURES
+
 /** Take the answers of workers, and a sign-out or a saved setting of other windows. */
 internal fun ExactActivity.wakeSession(h: Long): Boolean {
     val answered = APP_HTTP && wakeAppHttp(h, nowMs())
@@ -90,13 +92,20 @@ internal fun ExactActivity.drainOwnerAndNotifyUi(onUiSettled: () -> Unit) {
     }
 }
 
+/** Drops the pixels of released pictures, after the scene that no longer shows them has arrived. */
+internal fun ExactActivity.forgetPictures() {
+    val released = sourcePictures.takeReleased()
+    if (released.isNotEmpty()) postOwnerResult { if (!activityDestroyed) released.forEach(images::forget) }
+}
+
 internal fun ExactActivity.dispatchHttp(r: DecodedHttpRequest) {
     val scheduleOnOwner: (() -> Unit) -> Unit = { task ->
         owner.execute {
             if (sessionHandle == 0L) httpCoordinator.tracker.clear() else task()
         }
     }
-    val preloaded = preloadCache.take(r.method, r.url, r.headers, r.body)
+    val pictures = if (SOURCE_PICTURES && r.picture) sourcePictures else null
+    val preloaded = if (pictures != null) null else preloadCache.take(r.method, r.url, r.headers, r.body)
     val priority = if (r.method.equals("GET", true) || r.method.equals("HEAD", true)) {
         HTTP_PRIORITY_NORMAL
     } else {
@@ -108,11 +117,12 @@ internal fun ExactActivity.dispatchHttp(r: DecodedHttpRequest) {
         url = preloadCache.rewriteOrigin(r.url),
         headers = r.headers,
         body = r.body,
-        maxBytes = API_BODY_CEILING_BYTES,
+        maxBytes = if (pictures != null) IMAGE_BODY_CEILING_BYTES else API_BODY_CEILING_BYTES,
         priority = priority,
         limitMs = r.limitMs,
         scheduleOwner = scheduleOnOwner,
         preload = preloaded,
         onAfterReply = { drainOwner() },
+        read = pictures?.expect(r.id),
     )
 }

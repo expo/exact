@@ -1,14 +1,18 @@
 //! Stills an app names by URL (LLP 1197 D1). Their workers are separate from the
 //! data reads, so a page of pictures cannot fill the queue a source needs.
 use crate::detail::Detail;
-use crate::picture::{still, Codec, Shown};
-use display::{reads::Reads, Pictures};
+use crate::picture::{still, Codec, File, Shown};
+use display::reads::{Reads, SourcePictures};
+use display::Pictures;
+use exact_linux_api::SOURCE_PICTURE;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 
 /// Decoded bytes kept for sources that leave the display and can return.
 const KEPT: usize = 32 << 20;
+/// How many pictures of declared sources decode at once.
+const DECODES: usize = 4;
 const RETRY: Duration = Duration::from_secs(10);
 /// What `error` gets for a picture that no decoder saw.
 const UNREAD: &str = "error";
@@ -57,6 +61,14 @@ impl Kept {
 pub(crate) struct Web(Arc<Mutex<Kept>>);
 
 impl Web {
+    /// How many decoded pictures it keeps.
+    #[cfg(test)]
+    pub(crate) fn kept(&self) -> usize {
+        let held = self.0.lock().unwrap();
+        let ready = |(_, state): &&(Instant, State)| matches!(state, State::Ready(..));
+        held.0.values().filter(ready).count()
+    }
+
     /// A picture's natural size, or its failure. `None` while it loads.
     #[cfg(feature = "artwork")]
     pub(crate) fn outcome(&self, url: &str) -> Option<Result<(f32, f32), Arc<str>>> {
@@ -71,11 +83,20 @@ impl Web {
 pub(crate) fn open(
     codec: Codec,
     detail: Detail,
+    sources: Option<Arc<SourcePictures>>,
     wake: Weak<impl Fn() + Send + Sync + 'static>,
 ) -> Result<(Pictures, Web), String> {
     let reads = Reads::open()?;
     let web = Web::default();
     let kept = web.0.clone();
+    if let Some(sources) = &sources {
+        let (kept, detail) = (kept.clone(), detail.clone());
+        sources.forget_with(Box::new(move |source| {
+            kept.lock().unwrap().0.remove(source);
+            detail.forget(source);
+        }));
+    }
+    let decoding = Arc::new(());
     let ask = Box::new(move |url: &str| {
         let mut held = kept.lock().unwrap();
         match held.0.get_mut(url) {
@@ -88,7 +109,13 @@ pub(crate) fn open(
             }
             _ => (),
         }
-        if !exact_linux_api::read_url(url) {
+        let answered = url.starts_with(SOURCE_PICTURE);
+        let file = sources.as_ref().filter(|_| answered);
+        let file = file.and_then(|sources| sources.get(url));
+        if answered && file.is_none() {
+            return None;
+        }
+        if !answered && !exact_linux_api::read_url(url) {
             held.0.insert(
                 url.to_owned(),
                 (Instant::now(), State::Failed(UNREAD.into())),
@@ -96,10 +123,16 @@ pub(crate) fn open(
             return None;
         }
         let again = matches!(held.0.get(url), Some((_, State::Failed(_))));
-        let (kept, wake, key) = (kept.clone(), wake.clone(), url.to_owned());
+        let (kept, key) = (kept.clone(), url.to_owned());
         let (codec, detail) = (codec.clone(), detail.clone());
-        let done = Box::new(move |bytes: Option<Vec<u8>>| {
-            let still = |b: Vec<u8>| still(&b, false, &codec, detail.cover(&key));
+        let holder = sources.clone().filter(|_| answered);
+        let kind = if answered {
+            File::Answered
+        } else {
+            File::Named
+        };
+        let settle = move |bytes: Option<&[u8]>| {
+            let still = |b: &[u8]| still(b, kind, &codec, detail.cover(&key));
             let state = match bytes.map(still) {
                 None => State::Failed(UNREAD.into()),
                 Some(Ok(shown)) => State::Ready(shown, true),
@@ -112,30 +145,55 @@ pub(crate) fn open(
                     State::Failed(error.into())
                 }
             };
-            {
-                let mut kept = kept.lock().unwrap();
-                let before = kept.0.remove(&key);
-                if matches!(state, State::Failed(_)) {
-                    // The page can hold a picture that is forgotten here.
-                    detail.holds(&key, None);
-                }
-                let state = match (before, state) {
-                    // The page keeps the picture that it has.
-                    (Some((_, State::Loading(Some(mut shown)))), State::Failed(_)) => {
-                        shown.held = None;
-                        State::Ready(shown, false)
-                    }
-                    (_, state) => state,
-                };
-                kept.0.insert(key, (Instant::now(), state));
-                kept.trim();
+            let mut kept = kept.lock().unwrap();
+            let before = kept.0.remove(&key);
+            if holder.is_some_and(|sources| sources.get(&key).is_none()) {
+                // The resource let go of it meanwhile.
+                return;
             }
+            if matches!(state, State::Failed(_)) {
+                // The page can hold a picture that is forgotten here.
+                detail.holds(&key, None);
+            }
+            let state = match (before, state) {
+                // The page keeps the picture that it has.
+                (Some((_, State::Loading(Some(mut shown)))), State::Failed(_)) => {
+                    shown.held = None;
+                    State::Ready(shown, false)
+                }
+                (_, state) => state,
+            };
+            kept.0.insert(key, (Instant::now(), state));
+            kept.trim();
+        };
+        let wake = wake.clone();
+        let woken = move || {
             if let Some(wake) = wake.upgrade() {
                 wake();
             }
-        });
+        };
         // A full queue leaves no record, so the next finished picture asks again.
-        if reads.picture(url.to_owned(), done) {
+        let taken = match file {
+            None => reads.picture(
+                url.to_owned(),
+                Box::new(move |bytes| {
+                    settle(bytes.as_deref());
+                    woken();
+                }),
+            ),
+            Some(file) if Arc::strong_count(&decoding) <= DECODES => {
+                let turn = decoding.clone();
+                let decode = move || {
+                    settle(Some(&file));
+                    // The page then asks for the next picture, which takes this turn.
+                    drop(turn);
+                    woken();
+                };
+                std::thread::Builder::new().spawn(decode).is_ok()
+            }
+            Some(_) => false,
+        };
+        if taken {
             let shown = match held.0.remove(url) {
                 Some((_, State::Ready(shown, _))) => Some(shown),
                 _ => None,

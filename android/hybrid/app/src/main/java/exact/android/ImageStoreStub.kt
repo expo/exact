@@ -27,6 +27,8 @@ class ImageStore(
     @Suppress("UNUSED_PARAMETER") address: (String) -> String,
     @Suppress("UNUSED_PARAMETER") onBatchReady: () -> Unit,
 ) {
+    internal var pictures: SourcePictures? = null
+    fun forget(@Suppress("UNUSED_PARAMETER") url: String) {}
     fun drainReadyUrls(@Suppress("UNUSED_PARAMETER") out: MutableList<String>) {}
     fun onTrimMemory(@Suppress("UNUSED_PARAMETER") level: Int) {}
     fun hasAll(@Suppress("UNUSED_PARAMETER") revision: Long) = false

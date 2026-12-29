@@ -67,6 +67,7 @@ open class ExactActivity : FileInputActivity() {
     @Volatile internal var activityDestroyed: Boolean = false
     private lateinit var httpTransport: HttpTransport
     internal lateinit var httpCoordinator: OwnerHttpCoordinator
+    internal val sourcePictures = SourcePictures()
     private lateinit var keptStore: ExactKeptStore
     internal lateinit var preloadCache: ExactPreloadCache
     internal val quietScratch = FloatArray(2)
@@ -81,7 +82,7 @@ open class ExactActivity : FileInputActivity() {
     internal lateinit var dialogHost: ExactDialogHost
     private lateinit var measurer: TextMeasurer
     private lateinit var fonts: ExactFontRegistry
-    private lateinit var images: ImageStore
+    internal lateinit var images: ImageStore
     internal val scene = SceneState()
     internal val externalLink = ExactExternalLink()
 
@@ -296,6 +297,7 @@ open class ExactActivity : FileInputActivity() {
         images = ImageStore(this, assets, httpTransport, preloadCache::rewriteOrigin) {
             canvasView.postOnAnimation(flushImagesRunnable)
         }
+        if (SOURCE_PICTURES) images.pictures = sourcePictures
         if (IMAGE_SIZES) images.bindImageSizes(scene, owner, { sessionHandle }, ::drainOwnerAndNotifyUi)
         if (IMAGE_EVENTS) images.bindImageEvents(scene, owner, { sessionHandle }, ::nowMs, ::drainOwnerAndNotifyUi)
         val vectors = ExactVectorRenderer(releaseFiles()).also { it.attach(scene) }
@@ -997,7 +999,9 @@ open class ExactActivity : FileInputActivity() {
             if (abuf.remaining() >= 4) {
                 val n = abuf.int
                 repeat(n.coerceAtMost(abuf.remaining() / 8)) {
-                    httpCoordinator.abortOnOwner(abuf.long)
+                    val id = abuf.long
+                    httpCoordinator.abortOnOwner(id)
+                    if (SOURCE_PICTURES) sourcePictures.release(id)
                 }
             }
         }
@@ -1217,9 +1221,11 @@ open class ExactActivity : FileInputActivity() {
                 }
                 scene.keyboardMotion.release()
             }
+            if (SOURCE_PICTURES) forgetPictures()
             ownerSettleWaiters?.takeReadyOnDelta(settledFlightSeq, flightSeq)?.let(::dispatchSettledWaiters)
             return DrainOutcome.DELTA
         }
+        if (SOURCE_PICTURES) forgetPictures()
         val withheld = Native.hasPendingRevision(h)
         val scheme = if (APP_SCHEME) null else themeState.takeScheme(!withheld)
         val palette = themeState.takePalette(!withheld)
@@ -1356,6 +1362,7 @@ open class ExactActivity : FileInputActivity() {
         }
         if (::httpTransport.isInitialized) httpTransport.shutdown()
         if (::images.isInitialized) images.shutdown()
+        if (SOURCE_PICTURES) sourcePictures.shutdown()
         super.onDestroy()
     }
 

@@ -80,13 +80,13 @@ impl Load {
                 Err(error) => Loaded::Failed(error),
             },
             Some(bytes) => {
-                #[cfg(feature = "providers")]
-                let still = match api::own_file(self.source.trim_start_matches(raster::ICON)) {
+                let source = self.source.trim_start_matches(raster::ICON);
+                let own = cfg!(feature = "providers") && api::own_file(source)
+                    || cfg!(feature = "reads") && source.starts_with(api::SOURCE_PICTURE);
+                let still = match own {
                     true => api::own_still(&bytes, self.cover),
                     false => api::still(&bytes, self.cover),
                 };
-                #[cfg(not(feature = "providers"))]
-                let still = api::still(&bytes, self.cover);
                 match still {
                     Ok(still) => {
                         let again = still.more.then_some(bytes);

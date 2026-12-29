@@ -463,6 +463,7 @@ const STANDARD: &[&str] = &[
     "search tabs",
     "a client header to loopback",
     "a page that asks with POST",
+    "pictures that a source answers",
 ];
 
 /// The engine compares the plan's own schema digest when it admits the plan.
@@ -1278,7 +1279,11 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
         }
         let headers = exact_linux_api::request_headers(plan, &request);
         let sent = match (method, plan.str(request.body)) {
-            ("GET", "") => headers || exact_linux_api::sends_headers(&app.streams, plan, &request),
+            ("GET", "") => {
+                headers
+                    || exact_linux_api::picture_headers(plan, &request)
+                    || exact_linux_api::sends_headers(&app.streams, plan, &request)
+            }
             ("POST" | "PATCH", "" | "json") => headers,
             _ => false,
         };

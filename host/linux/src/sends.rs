@@ -93,6 +93,9 @@ impl Drop for Attempt {
 }
 
 fn valid(work: &Work<Capability>) -> bool {
+    if work.capability.picture.is_some() {
+        return work.url.len() <= 8192 && reads::pictures::sendable(work);
+    }
     let mut accept = false;
     let mut content = false;
     let mut client = false;
@@ -382,6 +385,10 @@ impl Http for Sends {
     #[cfg(all(target_os = "linux", feature = "sends"))]
     fn image(&self, url: String, answer: Box<dyn FnOnce(Option<Vec<u8>>) + Send>) -> bool {
         self.service.reads.image(url, answer)
+    }
+
+    fn pictures(&self) -> Option<&Arc<reads::SourcePictures>> {
+        self.service.reads.pictures()
     }
 
     fn submit(&mut self, work: &Work<Capability>, answer: HttpAnswer) {

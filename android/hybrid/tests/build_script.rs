@@ -1257,6 +1257,11 @@ echo "$f"
         ),
         ("ImageFadeStub.kt", "has_image_fade", "paint/ImageFade.kt"),
         (
+            "SourcePicturesStub.kt",
+            "has_source_pictures",
+            "images/SourcePictures.kt",
+        ),
+        (
             "ScrollZoomStub.kt",
             "has_scroll_zoom",
             "scroll/ScrollZoom.kt",
