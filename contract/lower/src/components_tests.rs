@@ -1466,35 +1466,5 @@ component Labels(flag: bool, enabled: bool, name: string):
     }
 }
 
-#[test]
-fn wrappers_forward_the_optional_press_event_through_bare_actions() {
-    let mut source = r#"component App
-  state taps = 0
-  action count(event: MouseEvent)
-    taps = taps + event.detail
-  view
-    column
-      text `${taps}`
-      Card0(go=count)
-      Card0(go=count)
-"#
-    .to_owned();
-    for i in 0..8 {
-        source += &format!(
-            "component Card{i}(go: action)\n  view\n    row\n      Card{}(go=go)\n",
-            i + 1
-        );
-    }
-    source += r#"component Card8(go: action)
-  view
-    button press=go appearance="none"
-      text "Count"
-"#;
-    let lower = |src: &str| lower_with_census(src, None, crate::ComponentTier::Frames, false).0;
-    let plan = lower(&source);
-    assert_eq!(plan.component_defs.len(), 9);
-    assert_eq!(plan.component_uses.len(), 10);
-    assert!(plan.takes_mouse_record());
-    let typed = source.replace(": action)", ": action(MouseEvent))");
-    assert_eq!(plan, lower(&typed));
-}
+#[path = "components_forwarded.rs"]
+mod forwarded_actions;

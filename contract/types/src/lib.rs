@@ -1145,9 +1145,6 @@ fn check_with_sites(
     enums::as_written(&mut types, |types| {
         vnext::check_file(file, types, &expanded, &mut sink)
     });
-    if sink.errors.is_empty() {
-        vnext::infer_untyped_action_props(file, &mut types, &expanded);
-    }
     // What lowering lowers: each caller's names renamed apart from what its
     // callees read, after the checks spoke in the author's (LLP 1089 D7).
     contract_syntax::hygiene(&mut expanded, file);
