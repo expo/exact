@@ -11,6 +11,7 @@ export const WASM_OUT = join(TARGET, 'wasm32-unknown-unknown', 'release');
 export const TYPES = 'notes-1';
 export const SOURCES = [
   'addNote',
+  'putNote',
   'readNotes',
   'count',
   'sum',
@@ -134,10 +135,17 @@ export function decodeValue(bytes) {
 
 export const encodeArgs = (items = []) => encodeValue(list(items));
 export const noteVal = (status, body) => record([num(status), text(body)]);
+export const putVal = (status, body, etag, headers = []) => record([
+  num(status),
+  text(body),
+  text(etag),
+  list(headers.map(([k, v]) => list([text(k), text(v)]))),
+]);
 export const countVal = (n, afterFailure) => record([num(n), bool(afterFailure)]);
-export const okReply = (status, body) => ({
+export const okReply = (status, body, headers = []) => ({
   ok: true,
   status,
+  headers,
   body: typeof body === 'string' ? UTF8_ENCODE.encode(body) : body,
 });
 export const errReply = (reason) => ({ ok: false, reason });

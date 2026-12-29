@@ -263,9 +263,16 @@ class Events {
 
   reply(request, reply, handle) {
     if (reply.ok) {
-      this.begin(EVENT_REPLY, 3);
+      const headers = reply.headers ?? [];
+      this.begin(EVENT_REPLY, 4);
       this.writer.number(request);
       this.writer.number(reply.status);
+      this.writer.list(headers.length);
+      for (const [name, value] of headers) {
+        this.writer.list(2);
+        this.writer.text(String(name));
+        this.writer.text(String(value));
+      }
       this.addView(handle, asBytes(reply.body));
     } else {
       this.begin(EVENT_REPLY_FAILED, 2);
@@ -350,11 +357,21 @@ function decodeWork(records, views) {
         out[i] = { kind, call: expectWhole(), code: expectText(), message: expectText() };
         break;
       case WORK_SEND: {
-        if (fields !== 6) throw new Error('wrong send record');
+        if (fields !== 7) throw new Error('wrong send record');
         const call = expectWhole();
         const request = expectWhole();
         const method = expectText();
         const url = expectText();
+        if (reader.u8() !== TAG_LIST) throw new Error('wrong headers list');
+        const headerCount = reader.u32();
+        if (headerCount > reader.left()) throw new Error('truncated headers');
+        const headers = new Array(headerCount);
+        for (let j = 0; j < headerCount; j++) {
+          if (reader.u8() !== TAG_LIST || reader.u32() !== 2) {
+            throw new Error('wrong header pair');
+          }
+          headers[j] = [expectText(), expectText()];
+        }
         const optTag = reader.u8();
         let body = null;
         if (optTag === TAG_SOME) {
@@ -364,7 +381,7 @@ function decodeWork(records, views) {
         } else if (optTag !== TAG_NONE) {
           throw new Error('wrong body option');
         }
-        out[i] = { kind, call, request, requestObj: { method, url, body } };
+        out[i] = { kind, call, request, requestObj: { method, url, headers, body } };
         break;
       }
       case WORK_KEEP:
@@ -828,7 +845,8 @@ export function start(module, services) {
           return;
         }
         const req = item.requestObj;
-        if (req.method !== 'GET' && req.method !== 'HEAD') call.wrote = true;
+        const method = req.method.toUpperCase();
+        if (method !== 'GET' && method !== 'HEAD') call.wrote = true;
         state.requests.set(item.request, item.call);
         hostServices.send({ opening: state.number, request: item.request }, req);
         break;

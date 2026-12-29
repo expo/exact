@@ -888,6 +888,10 @@ stop(){},\n\
 }\n";
 
 const FETCH_JS: &str = "\
+const $FH=/^(accept-charset|accept-encoding|access-control-request-headers|access-control-request-method|connection|content-length|cookie|cookie2|date|dnt|expect|host|keep-alive|origin|referer|set-cookie|te|trailer|transfer-encoding|upgrade|via|proxy-.*|sec-.*)$/;\n\
+const $MO=/^(x-http-method|x-http-method-override|x-method-override)$/;\n\
+const $FM=/^(CONNECT|TRACE|TRACK)$/;\n\
+const $MT=/^[!#$%&'*+\\-.^_`|~0-9A-Z]+$/;\n\
 async function $read(res){\n\
 const limit=16<<20;\n\
 if(!res.body){const b=new Uint8Array(await res.arrayBuffer());if(b.byteLength>limit)throw RangeError('The reply is larger than '+limit+' bytes');return b;}\n\
@@ -900,15 +904,26 @@ const active=new Map();\n\
 return start(mod,(replies)=>({\n\
 send(token,req){\n\
 let target;try{target=new URL(req.url,globalThis.location?.href);}catch{replies.give(token,{ok:false,reason:'Invalid URL: '+req.url});return;}\n\
-const method=String(req.method||'GET').toUpperCase();\n\
+const method=String(req.method).toUpperCase();\n\
+if(!$MT.test(method)||$FM.test(method)){replies.give(token,{ok:false,reason:'Invalid or forbidden HTTP method: '+req.method});return;}\n\
 if(!$allow(target,method)){replies.give(token,{ok:false,reason:'Grant net.fetch for '+target.origin});return;}\n\
+let headers;\n\
+if(req.headers&&req.headers.length){\n\
+headers=new Headers();\n\
+for(const [name,value] of req.headers){\n\
+const lower=name.toLowerCase();\n\
+if($FH.test(lower)||($MO.test(lower)&&value.split(',').some(v=>$FM.test(v.trim().toUpperCase())))){replies.give(token,{ok:false,reason:'The browser forbids the `'+name+'` request header'});return;}\n\
+try{headers.append(name,value);}catch{replies.give(token,{ok:false,reason:'Invalid request header `'+name+'`'});return;}\n\
+}\n\
+}\n\
 const key=token.opening+':'+token.request,ac=new AbortController();\n\
 active.set(key,ac);\n\
-const body=req.body&&req.body.byteLength&&method!=='GET'&&method!=='HEAD'?req.body:undefined;\n\
-fetch(target,{method,body,credentials:'omit',signal:ac.signal}).then(async(res)=>{\n\
+const body=req.body&&req.body.byteLength?req.body:undefined;\n\
+fetch(target,{method,headers,body,credentials:'omit',signal:ac.signal}).then(async(res)=>{\n\
 if(res.url){const fin=new URL(res.url);if(!$allow(fin,method))throw TypeError('Grant net.fetch for '+fin.origin);}\n\
 const bytes=await $read(res);\n\
-if(active.delete(key))replies.give(token,{ok:true,status:res.status,body:bytes});\n\
+const replyHeaders=res.headers?[...res.headers]:[];\n\
+if(active.delete(key))replies.give(token,{ok:true,status:res.status,headers:replyHeaders,body:bytes});\n\
 }).catch((err)=>{\n\
 if(active.delete(key))replies.give(token,{ok:false,reason:String(err?.message??err)});\n\
 });\n\
