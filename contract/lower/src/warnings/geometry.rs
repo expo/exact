@@ -7,6 +7,8 @@
 //! `lower-command-id`: a command such as `scrollIntoView` or `focus` whose literal id no
 //! element has. It does nothing; the Linux and Windows hosts look for a `testId` as well.
 //! With `then=` its action still runs, with the outcome of a missing element.
+//! An attribute that acts on an element by its id, such as `commandfor`, gets it too; the
+//! hosts look for its `id` alone.
 //!
 //! A miswiring the compiler can see is a warning (@ref LLP 1116.010 D5), and
 //! only what is certain is named: the reads and commands are the expanded root's actions,
@@ -18,7 +20,7 @@
 use super::literal;
 use crate::theme::scan::stmts;
 use crate::LowerError;
-use contract_syntax::{inline::any_command, Expr, Node, TemplatePart};
+use contract_syntax::{inline::any_command, Expr, Node, Span, TemplatePart};
 use contract_types::Checked;
 use std::cell::RefCell;
 use std::collections::BTreeSet;
@@ -33,7 +35,18 @@ const COMMANDS: &str =
     selectText setRangeText setSelectionRange showModal showPicker showPopover stopLoading \
     togglePopover traverseHistory";
 
-/// Each geometry read or command whose literal id no element of the view has.
+/// The attributes that act on the element they name, each with what a missing one means.
+const ATTRIBUTES: [(&str, &str); 4] = [
+    ("commandfor", "the button's command does nothing"),
+    ("popovertarget", "the button controls no popover"),
+    (
+        "contextPopover",
+        "a long press or a right click opens no menu",
+    ),
+    ("aria-controls", "the element controls nothing by that id"),
+];
+
+/// Each geometry read, command or attribute whose literal id no element of the view has.
 pub(super) fn unnamed(checked: &Checked<'_>, out: &mut Vec<LowerError>) {
     let root = &checked.expanded.root;
     // A `fn` or an action of the same name is the author's, not the read.
@@ -64,7 +77,8 @@ pub(super) fn unnamed(checked: &Checked<'_>, out: &mut Vec<LowerError>) {
         });
     }
     let uses = uses.into_inner();
-    if uses.is_empty() {
+    let named = attributes(&root.view);
+    if uses.is_empty() && named.is_empty() {
         return;
     }
     let view = Ids::of(&root.view);
@@ -98,15 +112,7 @@ pub(super) fn unnamed(checked: &Checked<'_>, out: &mut Vec<LowerError>) {
                 "the command does nothing, except that Linux and Windows accept a `testId` too",
             )
         };
-        let repair = if view.test_ids.contains(&id) {
-            format!("`testId=\"{id}\"` names an element for tests and the agent: give that element `id=\"{id}\"` as well")
-        } else if let Some(near) =
-            contract_syntax::suggestion(&id, view.ids.iter().map(String::as_str))
-        {
-            format!("did you mean `{name}(\"{near}\")`? Otherwise give the element `id=\"{id}\"`")
-        } else {
-            format!("give the element `id=\"{id}\"`")
-        };
+        let repair = view.repair(&id, |near| format!("{name}(\"{near}\")"));
         out.push(LowerError {
             id: rule,
             message: format!(
@@ -115,6 +121,41 @@ pub(super) fn unnamed(checked: &Checked<'_>, out: &mut Vec<LowerError>) {
             span: at,
         });
     }
+    for (name, so, value, at) in named {
+        // `aria-controls` takes a list of ids, and an id has no space.
+        for id in value.split_ascii_whitespace() {
+            let source = (at.source_id, at.line, at.col, id.to_owned());
+            if view.has(id) || !seen.insert(source) {
+                continue;
+            }
+            let repair = view.repair(id, |near| format!("{name}=\"{near}\""));
+            out.push(LowerError {
+                id: "lower-command-id",
+                message: format!(
+                    "`{name}=\"{id}\"` names no element: nothing in the view has `id=\"{id}\"`, so {so}; {repair}"
+                ),
+                span: at,
+            });
+        }
+    }
+}
+
+/// Each literal value of [`ATTRIBUTES`] in the view: the name, what a missing element means,
+/// the value and where it is written.
+fn attributes(view: &[Node]) -> Vec<(&'static str, &'static str, &str, Span)> {
+    let mut found = Vec::new();
+    for node in Node::walk(view) {
+        let Node::Element { attrs, .. } = node else {
+            continue;
+        };
+        for attr in attrs {
+            let known = ATTRIBUTES.iter().find(|(name, _)| attr.name == *name);
+            if let (Some((name, so)), Expr::Str(value, at)) = (known, &attr.value) {
+                found.push((*name, *so, value.as_str(), *at));
+            }
+        }
+    }
+    found
 }
 
 /// The ids and literal test ids of a view.
@@ -156,5 +197,19 @@ impl Ids {
         let may =
             |(a, b): &(String, String)| id.starts_with(a.as_str()) && id.ends_with(b.as_str());
         self.ids.contains(id) || self.computed.iter().any(may)
+    }
+
+    /// What to write for an id that no element has; `call` spells the use with a near id.
+    fn repair(&self, id: &str, call: impl Fn(&str) -> String) -> String {
+        if self.test_ids.contains(id) {
+            format!("`testId=\"{id}\"` names an element for tests and the agent: give that element `id=\"{id}\"` as well")
+        } else if let Some(near) =
+            contract_syntax::suggestion(id, self.ids.iter().map(String::as_str))
+        {
+            let near = call(near);
+            format!("did you mean `{near}`? Otherwise give the element `id=\"{id}\"`")
+        } else {
+            format!("give the element `id=\"{id}\"`")
+        }
     }
 }

@@ -65,6 +65,7 @@ The prebuilt development host cannot do everything a built app can. For most of 
 
 - An HTTP data source or `app.ts` in an app that draws a canvas. An app linked whole runs the `app.ts`, but no iOS build sends requests from such an app yet.
 - Swift files outside a declared module.
+- A module of the app that requires `fs.read` or `fs.write`.
 - A [`gesture`](../motion.md#gestures), a drag handle or a reorder list in an app that uses no Swift or Rust provider.
 - [Declared sounds](../contract-grammar.md#theme-font-sound-and-other-resources) in an app that uses a Swift or Rust provider, including one from a standard package.
 - `scheduleLocal` with [`tapUrl`](../../../@main/modules/PACKAGES.md#exactnotifications), which opens a page of the app from a reminder.

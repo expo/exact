@@ -8,10 +8,11 @@ mod identity;
 mod surfaces;
 #[path = "system.rs"]
 mod system;
+pub use system::MAC_VIDEO;
 
 /// Every probe and every seed, when no filter is set.
 pub const PROBE_COUNT: usize = 18;
-pub const SEED_COUNT: usize = 136;
+pub const SEED_COUNT: usize = 138;
 
 const FILTER: &str = "EXACT_BETAPKG_APPLE_PROBES";
 

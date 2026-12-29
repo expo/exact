@@ -82,7 +82,7 @@ component App:
   action loop:
     playSound("assets/tick.wav", loop=true)
   action once:
-    playSound("assets/tick.wav")
+    playSound("assets/tick.wav", session="ambient")
   action open(path: string):
     nav = push(nav, path)
   action leave:
@@ -120,7 +120,15 @@ component App:
                     .take_sounds(&mut voices)
                     .into_iter()
                     .map(|op| match op {
-                        Play { id, looped, .. } => (id, Some(looped)),
+                        Play {
+                            id,
+                            looped,
+                            ambient,
+                            ..
+                        } => {
+                            assert_eq!(ambient, !looped);
+                            (id, Some(looped))
+                        }
                         End { id, .. } => (id, None),
                         op => panic!("{op:?}"),
                     }),
@@ -214,6 +222,7 @@ fn clock_bounds_and_bad_values() {
             rate: 4.,
             pan: -1.,
             looped: false,
+            ambient: false,
         }]
     );
     assert!(matches!(

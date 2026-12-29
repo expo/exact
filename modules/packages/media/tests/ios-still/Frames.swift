@@ -58,6 +58,7 @@ protocol AVCaptureVideoDataOutputSampleBufferDelegate: AnyObject {
 class AVCaptureOutput {}
 
 final class AVCaptureVideoDataOutput: AVCaptureOutput {
+  static let frameSize = OSAllocatedUnfairLock(initialState: (width: 640, height: 480))
   var alwaysDiscardsLateVideoFrames = false
   private let video = AVCaptureConnection()
   func connection(with type: AVMediaType) -> AVCaptureConnection? { video }
@@ -68,7 +69,8 @@ final class AVCaptureVideoDataOutput: AVCaptureOutput {
     precondition(video.videoOrientation == .landscapeRight && !video.isVideoMirrored)
     precondition(!video.automaticallyAdjustsVideoMirroring)
     var frame: CVPixelBuffer?
-    CVPixelBufferCreate(nil, 640, 480, kCVPixelFormatType_32BGRA, nil, &frame)
+    let size = Self.frameSize.withLock { $0 }
+    CVPixelBufferCreate(nil, size.width, size.height, kCVPixelFormatType_32BGRA, nil, &frame)
     // The front camera mirrors this label back before the detector reads it.
     let fixture = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
       .appendingPathComponent("../../../vision/tests/qr.png").standardizedFileURL
@@ -325,6 +327,17 @@ final class CIContext: Sendable {
     try finder.setProps(["active": "false"])
     check(try await vision.context.shot(left, for: read) == nil, "retained first shot")
     check(try await vision.context.shot(right, for: read) != nil, "discarded both shots")
+
+    AVCaptureVideoDataOutput.frameSize.withLock { $0 = (5003, 3001) }
+    try finder.setProps([:])
+    try other.setProps(["active": "false"])
+    try await until { preview()?.session.isRunning == true }
+    let large = try await module.takePhoto(context: call, args: .init())
+    try finder.setProps(["src": large])
+    let reduced = try await vision.context.shot(large, for: read)
+    check(
+      reduced?.height == 4096 && reduced?.width == 2457,
+      "large shot: \(String(describing: reduced))")
     print(failures.isEmpty ? "passed" : failures.joined(separator: ", "))
   }
 }

@@ -1190,3 +1190,25 @@ component App:
     json["config"][SIGN_IN]["apple.clientId"] = dev.into();
     assert!(run(&json, Some(dev)).unwrap());
 }
+
+#[test]
+fn only_the_mac_widget_reload_library_joins_the_frameworks() {
+    use exact_apple_stamp::stamp::nested_code;
+    let dir = TempDir::new().unwrap();
+    for bundle in [
+        dir.path().join("App.app"),
+        dir.path().join("App.app/Contents"),
+    ] {
+        let library = Path::new("Frameworks/ExactWidgetReload.dylib");
+        fs::create_dir_all(bundle.join("Frameworks")).unwrap();
+        fs::write(bundle.join(library), b"").unwrap();
+        if bundle.ends_with("Contents") {
+            assert_eq!(nested_code(&bundle).unwrap(), [library]);
+            fs::write(bundle.join("Frameworks/Other.dylib"), b"").unwrap();
+        }
+        assert_eq!(
+            nested_code(&bundle).unwrap_err().code,
+            "stamp.unexpected-code"
+        );
+    }
+}

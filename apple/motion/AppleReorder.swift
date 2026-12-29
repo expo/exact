@@ -1,5 +1,24 @@
 import QuartzCore
 
+enum ReorderAxis {
+  case vertical, right, left
+
+  var across: Bool { self != .vertical }
+  var earlier: String { self == .vertical ? "up" : self == .left ? "right" : "left" }
+  var later: String { self == .vertical ? "down" : self == .left ? "left" : "right" }
+}
+
+extension SessionView {
+  func reorderAxis(_ id: UInt32) -> ReorderAxis {
+    guard reorderStrips(), let list: ExactSceneReorder = snapshot?.row(id, .reorder),
+      list.flags & 8 != 0
+    else {
+      return .vertical
+    }
+    return list.flags & 16 == 0 ? .right : .left
+  }
+}
+
 // Measurements and samples use the same point space as the native pointer.
 @MainActor
 extension GestureSessionHost {
@@ -7,13 +26,15 @@ extension GestureSessionHost {
     let list: UInt32
     let generation: UInt32
     let owner: UInt32
+    let axis: ReorderAxis
     let allowsCopy: Bool
     let key: String
     weak var view: AnyObject?
 
     static func == (a: Grip, b: Grip) -> Bool {
       a.list == b.list && a.generation == b.generation && a.owner == b.owner
-        && a.allowsCopy == b.allowsCopy && a.view === b.view && a.key.utf8.elementsEqual(b.key.utf8)
+        && a.axis == b.axis && a.allowsCopy == b.allowsCopy && a.view === b.view
+        && a.key.utf8.elementsEqual(b.key.utf8)
     }
   }
 
@@ -67,7 +88,8 @@ extension GestureSessionHost {
       }
       mounted.enabled[id] = Grip(
         list: grip.parent_list, generation: generation, owner: node.generation,
-        allowsCopy: grip.flags & 2 != 0, key: key, view: view
+        axis: host.reorderAxis(grip.parent_list), allowsCopy: grip.flags & 2 != 0, key: key,
+        view: view
       )
     }
     return (mounted, live)
@@ -111,7 +133,7 @@ extension GestureSessionHost {
   }
 
   func reorderActions<Action>(
-    _ handle: UInt64, make: (String, UInt32, UInt64, String) -> Action
+    _ handle: UInt64, _ axis: ReorderAxis, make: (String, UInt32, UInt64, String) -> Action
   ) -> [Action] {
     var targets: [(UInt64, String)] = []
     let bits = withUnsafeMutablePointer(to: &targets) { ptr in
@@ -121,8 +143,8 @@ extension GestureSessionHost {
       }
     }
     var items: [Action] = []
-    if bits & 1 != 0 { items.append(make("Move up", 0, 0, "Moved up")) }
-    if bits & 2 != 0 { items.append(make("Move down", 1, 0, "Moved down")) }
+    if bits & 1 != 0 { items.append(make("Move \(axis.earlier)", 0, 0, "Moved \(axis.earlier)")) }
+    if bits & 2 != 0 { items.append(make("Move \(axis.later)", 1, 0, "Moved \(axis.later)")) }
     for (lid, id) in targets { items.append(make("Move to \(id)", 2, lid, "Moved to \(id)")) }
     return items
   }
@@ -134,7 +156,7 @@ extension GestureSessionHost {
     let moving = exact_gesture_reorder_autoscroll(raw, &list, &axis, &speed) && abs(speed) > 0.5
     let next = moving ? UInt32(list) : nil
     if next != nil || preview.scrolling != nil {
-      scrollReorder(sv, next, speed * frameDelta, now)
+      scrollReorder(sv, next, speed * frameDelta, now, across: axis == 0)
       preview.scrolling = next
     }
     var nodes = [UInt64](repeating: 0, count: 4)
@@ -175,7 +197,7 @@ extension GestureSessionHost {
     var hidden: [UInt32] = []
     if lifted, let overlay = preview.overlay {
       if nodes[2] != 0 { hidden.append(UInt32(nodes[2])) }
-      hidden += selectedRows(self, on: overlay, in: sv)
+      hidden += selectedRows(self, on: overlay, in: sv, list: UInt32(nodes[1]))
     }
     preview.updateRows(sv, hidden, offsets)
     return lifted || moving || (active && !offsets.isEmpty)
@@ -189,7 +211,9 @@ private func measureTile(_: some AnyObject, _: UInt32, _: UnsafeMutablePointer<D
 
 /// An app whose drop takes several keys has `ReorderSelection.swift` in place of this.
 @MainActor
-private func selectedRows(_: GestureSessionHost, on _: some CALayer, in _: SessionView)
+private func selectedRows(
+  _: GestureSessionHost, on _: some CALayer, in _: SessionView, list _: UInt32
+)
   -> [UInt32]
 { [] }
 

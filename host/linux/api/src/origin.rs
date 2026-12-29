@@ -42,7 +42,11 @@ pub(super) fn validated(
             let name = p.str(s.name);
             !matches!(
                 name,
-                "exactTime" | "exactViewport" | "exactSurface" | "exactGeometry"
+                "exactTime"
+                    | "exactViewport"
+                    | "exactSurface"
+                    | "exactGeometry"
+                    | exact_plan::FRAMES
             ) && !(linked && p.module_named(name).is_some())
                 && (!scripted || exact_plan::host_owned_source(name))
         })

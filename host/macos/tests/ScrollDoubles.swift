@@ -1,5 +1,6 @@
 import AppKit
 
+let macosHasListStrip = true
 let macosHasSnap = true
 
 let macosHasVisualEffects = false

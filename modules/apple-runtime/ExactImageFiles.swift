@@ -12,7 +12,12 @@ extension ExactModuleContext {
       }
       files = selection
     } else {
-      guard try await permitsImage(path, for: call) else {
+      // A grant names a folder by its prefix, and `..` can lead out of that folder.
+      guard try await permitsImage(path, for: call),
+        !path.utf8.split(separator: UInt8(ascii: "/")).contains(where: {
+          $0.elementsEqual("..".utf8)
+        })
+      else {
         throw ModuleCallError.custom(
           code: "NotAllowedError", message: "Grant fs.read for this picture.")
       }

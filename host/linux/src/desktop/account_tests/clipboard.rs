@@ -29,6 +29,9 @@ fn source(copy: &str) -> String {
   action both:
     send copied = {copy}
     writeText(text="after the HTML")
+  action leave:
+    copyText("copied last")
+    signOut()
   action paste:
     send pasted = readText()
   action follow:
@@ -40,6 +43,7 @@ fn source(copy: &str) -> String {
     let shown = r#"    column gap=8:
       button "Copy a message" press=message testId="copy"
       button "Copy both" press=both
+      button "Copy and sign out" press=leave testId="leave"
       button "Paste" press=paste testId="paste"
       button `Follows ${follows}` press=follow testId="follow"
       button `Draft ${draft}`
@@ -264,6 +268,109 @@ fn a_login_that_ends_while_the_store_is_busy_copies_nothing() {
     });
 }
 
+#[test]
+fn an_action_that_signs_out_copies_its_text() {
+    opened(&source(MESSAGE), None, "", |input, pages, sent, store| {
+        let mut shown = first(input, pages);
+        sent.call(CHANGES);
+        press(input, pages, &mut shown, "Sign in", "Profile north");
+        sent.call(CHANGES);
+        press(input, pages, &mut shown, "Copy and sign out", "Sign in");
+        assert_eq!(sent.text(), "copied last");
+        sent.call(CHANGES);
+
+        // The sign-out waits for the store with the texts before it.
+        press(input, pages, &mut shown, "Sign in", "Profile south");
+        sent.call(CHANGES);
+        let held = store.lease().unwrap();
+        for button in ["Copy a message", "Copy and sign out"] {
+            let button = target(&shown, button).unwrap();
+            input.send(Action::Press(button)).unwrap();
+        }
+        press(input, pages, &mut shown, "Follows true", "Follows false");
+        assert!(sent.none());
+        drop(held);
+        assert_eq!(sent.text(), "replaced by the HTML");
+        assert_eq!(sent.text(), "copied last");
+        show(input, pages, &mut shown, "Sign in");
+    });
+}
+
+/// The login can end between a press and the read of the store that would answer its sign-out.
+#[test]
+fn only_a_sign_out_of_the_app_lets_its_text_outlive_the_login() {
+    let (fixture, answers, sent) = packed(&source(MESSAGE), None);
+    let transport = ServiceTransport::new(&fixture.config.auth);
+    let store = SharedStore::new(OAuthMemoryStore::new());
+    let window = WindowState {
+        size: (540, 480),
+        facts: WindowFacts::default(),
+    };
+    let opener = opener(
+        crate::desktop::screen::tests::facts::font(),
+        Rc::new(Cell::new(window)),
+        #[cfg(feature = "event-streams")]
+        String::new(),
+    );
+    let (woken, wakes) = mpsc::channel();
+    let wake = Arc::new(move || {
+        let _ = woken.send(());
+    });
+    let mut door = AccountDoor::open(fixture.config, &store, opener, wake).unwrap();
+    let mut inside = |door: &mut AccountDoor<_>| {
+        while door.phase() != Phase::Inside {
+            let steps = door.take_outbound().sign_in;
+            let waits = steps.is_empty();
+            for step in steps {
+                match step.exchange_with(&transport) {
+                    Some(answer) => door.exchanged(step.ticket(), answer),
+                    None => door.proved(step.ticket(), north(step.step())),
+                };
+            }
+            if waits && door.phase() != Phase::Inside {
+                wakes.recv_timeout(Duration::from_secs(8)).unwrap();
+            }
+        }
+    };
+    let (input, _events) = mpsc::channel();
+    let mut linked = linked::Linked::new(answers.services.unwrap(), input);
+    ask(&mut door, "sign-in");
+    inside(&mut door);
+
+    for own in [false, true] {
+        linked.dispatch(&mut door, Vec::new(), Vec::new(), false);
+        let made = ask(&mut door, "leave");
+        linked.press(&mut door, made);
+        if !own {
+            store.backend().set_locked(true);
+        }
+        let _ = door.take_outbound();
+        assert_ne!(door.phase(), Phase::Inside);
+        linked.dispatch(&mut door, Vec::new(), Vec::new(), false);
+        if own {
+            assert_eq!(sent.text(), "copied last");
+        }
+        assert!(sent.none());
+        if !own {
+            store.backend().set_locked(false);
+            inside(&mut door);
+        }
+    }
+}
+
+/// Presses the button `id`. Returns the tickets of the calls that the press made.
+fn ask(door: &mut AccountDoor<OAuthMemoryStore>, id: &str) -> std::ops::Range<Ticket> {
+    let engine = door.engine().unwrap();
+    let from = engine.engine().next_ticket();
+    let test_id = id.into();
+    let Ok(Answered::Node(Some(node))) = engine.sync(Question::Find { test_id }) else {
+        panic!("no button {id}")
+    };
+    engine.post(Event::Press { node });
+    while engine.run() != Verdict::Idle {}
+    from..engine.engine().next_ticket()
+}
+
 /// The door withholds the calls while another process holds the store, so they leave with those of
 /// a later press.
 #[test]
@@ -283,20 +390,9 @@ fn the_door_withholds_a_read_that_no_press_made_and_a_cancelled_call() {
     let mut door = AccountDoor::open(fixture.config, &store, opener, Arc::new(|| {})).unwrap();
     let (input, _events) = mpsc::channel();
     let mut linked = linked::Linked::new(answers.services.unwrap(), input);
-    let ask = |door: &mut AccountDoor<_>, button: &str| {
-        let engine = door.engine().unwrap();
-        let from = engine.engine().next_ticket();
-        let test_id = button.into();
-        let Ok(Answered::Node(Some(node))) = engine.sync(Question::Find { test_id }) else {
-            panic!("no button {button}")
-        };
-        engine.post(Event::Press { node });
-        while engine.run() != Verdict::Idle {}
-        from..engine.engine().next_ticket()
-    };
     let mut release = |door: &mut AccountDoor<_>, copied: Option<std::ops::Range<Ticket>>| {
         if let Some(copied) = copied {
-            linked.press(door.generation(), door.engine().unwrap(), copied);
+            linked.press(door, copied);
         }
         let calls = door.take_outbound().calls;
         let withheld = door.contended();

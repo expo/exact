@@ -215,8 +215,14 @@ fn solve_lanes_child(
         if fitted {
             return None;
         }
-        let (cid, run, _) =
-            cold.layout_child(ctx, (ch, &cinfo), item_geom.space, None, child_prev, budget)?;
+        let (cid, run, _) = cold.layout_child(
+            ctx,
+            (ch, &cinfo),
+            &item_geom.space,
+            None,
+            child_prev,
+            budget,
+        )?;
         (cid, run, ctx.arena.read_child(cid, cs)?)
     } else {
         let solved = solve_childless_item(tree, ch, cs, &mut item_geom, is_leaf, cold.leaf_memos)?;

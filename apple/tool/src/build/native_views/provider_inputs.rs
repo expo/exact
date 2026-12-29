@@ -2,6 +2,26 @@
 use super::*;
 
 impl Packages {
+    /// A test can import only a Swift provider the app would link.
+    pub fn swift_adapter(&self, package: &str) -> Result<&str, String> {
+        let provider = self
+            .providers
+            .iter()
+            .find(|p| p.package == package)
+            .ok_or_else(|| format!("{package} is not selected. Use it in the Mac app first."))?;
+        if provider.library.is_some()
+            || !self
+                .operations
+                .iter()
+                .any(|op| op.module == provider.module)
+        {
+            return Err(format!(
+                "Choose a Swift module with calls. {package} has no Swift call adapter."
+            ));
+        }
+        Ok(&provider.module)
+    }
+
     pub(super) fn provider_inputs(
         &self,
         ctx: &Build<'_>,
