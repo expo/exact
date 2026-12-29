@@ -1421,6 +1421,8 @@ pub use state::{
     delivered_interval, delivered_regions, delivered_rows, delivered_tabs, delivering, delivers,
     rows_beside, DeliveredRegion, DELIVERED,
 };
-pub use tabs::{tab_panels, tab_regions_with, tab_regions_without_windows, TAB_REGIONS};
+pub use tabs::{
+    customizable_tabs, tab_panels, tab_regions_with, tab_regions_without_windows, TAB_REGIONS,
+};
 #[cfg(test)]
 use tests::{admit, boot, DYNAMIC};

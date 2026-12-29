@@ -316,6 +316,7 @@ impl Recipe {
             (true, "COLOUR_SCOPES"),
             (ordinary, "IMAGES"),
             (ordinary, "REMOTE_TAB_ICONS"),
+            (ordinary, "CUSTOMIZABLE_TABS"),
             (ordinary, "IMAGE_CONTROL_HIT"),
             (ordinary, "VECTORS"),
             (ordinary, "VECTOR_MOTION"),

@@ -1151,6 +1151,13 @@ component App:
             linked("tabs/TabBarLayout.swift"),
             linked("tabs/TabBarHost.swift")
         );
+        let custom = dynamic_core || source.contains("sidebar-adaptable customizable");
+        assert_eq!(linked("tabs/CustomizableTabs.swift"), custom);
+        assert_eq!(
+            args.iter()
+                .any(|arg| arg.contains("exact_tab_customization")),
+            custom
+        );
         assert_eq!(
             linked("tabs/SidebarSections.swift"),
             dynamic_core || source.contains(r#"toolbarPlacement="sidebar""#)
@@ -1174,6 +1181,8 @@ component App:
                 ),
         )
     };
+    let editable = include_str!("../../../../apps/apple-tabs/custom-v1.contract");
+    assert!(selects(editable, false).0);
     let favorites = include_str!("../../../../apps/duo-lab/favorites.contract");
     assert!(selects(favorites, false).0);
     assert_eq!(selects(&page(""), false), (true, false, false));

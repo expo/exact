@@ -1172,3 +1172,42 @@ component App:
         assert!(error.contains(reason), "{error}");
     }
 }
+
+#[test]
+fn customizable_tabs_require_stable_keys_and_ipad() {
+    let source = include_str!("../../../../apps/apple-tabs/custom-v1.contract");
+    let path = app("editable-tabs", "", "", source);
+    let check = |host| contract::compile_path_ported_for_target(&path, host);
+    check("ios").unwrap();
+    for host in ["macos", "android", "linux", "windows", "web"] {
+        let errors = check(host).err().expect("unsupported editor");
+        assert!(
+            errors
+                .iter()
+                .any(|e| e.message.contains("customizable") && e.message.contains("iPadOS 18")),
+            "{errors:?}"
+        );
+    }
+    for policy in [
+        "default",
+        "movable",
+        "pinned",
+        "optional hideable",
+        "sidebar-only hidden-by-default",
+    ] {
+        std::fs::write(&path, source.replace("optional", policy)).unwrap();
+        check("ios").unwrap();
+    }
+    for bad in [
+        source.replace("id=\"workspace\"", ""),
+        source.replace("optional", "fixed hideable"),
+        source.replace("optional", "optional pinned"),
+        source.replace("sidebar-adaptable customizable", "sidebar-adaptable"),
+        source.replace("id=\"stats\"", "id=\"history\""),
+        source.replace("id=\"stats\"", ""),
+        source.replace("id=\"history\"", "rel=\"search\""),
+    ] {
+        std::fs::write(&path, bad).unwrap();
+        assert!(check("ios").is_err());
+    }
+}

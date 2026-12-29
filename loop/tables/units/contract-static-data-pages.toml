@@ -10,6 +10,7 @@ package = "contract"
 paths = [
     "apple/tool/tests/navigation/late_scroll.contract",
   "apps/apple-list/a-rotor.contract",
+  "apps/apple-tabs/custom-v1.contract",
   "apps/caltrain/watch.contract",
   "apps/duo-lab/favorites.contract",
   "apps/web-fixture/data/app.contract",

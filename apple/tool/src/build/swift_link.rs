@@ -632,6 +632,8 @@ pub(super) fn select_opt_in_hosts(
     sources.swift(hooks.remote_tab_icons, "tabs/TabPhotos");
     let sidebar = hooks.native_tab_bar && (reloadable || link::plan_uses_sidebar_tabs(plan));
     sources.swift(sidebar, "tabs/SidebarTabs");
+    hooks.tab_customization = sidebar && (reloadable || exact_core_plan::customizable_tabs(plan));
+    sources.swift(hooks.tab_customization, "tabs/CustomizableTabs");
     sources.swift(
         sidebar && (reloadable || link::plan_uses_sidebar_sections(plan)),
         "tabs/SidebarSections",
@@ -735,6 +737,7 @@ pub(super) fn host_defines(
         (hooks.tabs_acceptance, "TABS_ACCEPTANCE"),
         (hooks.images, "IMAGES"),
         (hooks.remote_tab_icons, "REMOTE_TAB_ICONS"),
+        (hooks.tab_customization, "CUSTOMIZABLE_TABS"),
         (flags.image_control_hit, "IMAGE_CONTROL_HIT"),
         (hooks.vectors, "VECTORS"),
         (hooks.vector_acceptance, "VECTOR_ACCEPTANCE"),

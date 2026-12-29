@@ -41,6 +41,12 @@ import UIKit
 
 @MainActor @inline(__always) private func keepsTabs(_: some Any) -> Bool { false }
 
+@available(iOS 18.0, *)
+@MainActor @inline(__always) private func editableTab(
+  _: some NSObject, _: UITabBarController, _: TabBarHost.ItemSpec, _: String, _: UIImage?,
+  _: UIViewController
+) -> UITab? { nil }
+
 @inline(__always) private func withTabHints(
   _ session: some UIView, _ scene: Snapshot, _ update: ((UInt32) -> String?) -> Void
 ) {}
@@ -106,6 +112,18 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
     let untitled: Bool
     let inert: Bool
     var identifier: String?
+    #if CUSTOMIZABLE_TABS
+      var policy: TabPolicy?
+    #endif
+
+    func sameDestination(as other: ItemSpec) -> Bool {
+      guard isSearch == other.isSearch else { return false }
+      #if CUSTOMIZABLE_TABS
+        if let policy { return policy.sameDestination(as: other.policy, search: isSearch) }
+        if other.policy != nil { return false }
+      #endif
+      return node == other.node
+    }
 
     // Keep the name visible while a photo loads or a symbol is unavailable.
     func barTitle(for image: UIImage?) -> String {
@@ -261,7 +279,7 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
     outletNode = bar.outlet
     pendingSelectionToken &+= 1
     let structureChanged = !items.elementsEqual(currentItems) {
-      $0.node == $1.node && $0.isSearch == $1.isSearch
+      $0.node == $1.node && $0.sameDestination(as: $1)
     }
     if #available(iOS 18.0, *), tabController != nil, !keepsTabs(bar),
       items.contains(where: { $0.identifier != nil })
@@ -735,7 +753,7 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
     return nil
   }
 
-  func decodeTabBarItemSpec(_ raw: String) -> (String, String, String) {
+  func decodeTabBarItemSpec(_ raw: String, skipping: Int = 0) -> (String, String, String) {
     let bytes = Array(raw.utf8)
     var pos = 0
     func readField() -> String {
@@ -752,6 +770,7 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
       pos += len
       return String(decoding: slice, as: UTF8.self)
     }
+    for _ in 0..<skipping { _ = readField() }
     return (readField(), readField(), readField())
   }
 
@@ -794,6 +813,12 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
         inert: (row.flags & (1 << 4)) != 0,
         identifier: tabTestIdentifier(session, cid))
       specs.append(spec)
+      #if CUSTOMIZABLE_TABS
+        let fields = decodeTabBarItemSpec(raw, skipping: 3)
+        if !fields.0.isEmpty {
+          specs[specs.count - 1].policy = TabPolicy(fields)
+        }
+      #endif
     }
     specs.sort { $0.ordinal < $1.ordinal }
     return specs
@@ -895,6 +920,10 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
 
   // The last visible item can be UIKit’s More control.
   func authoredItems(in tbc: UITabBarController) -> ArraySlice<UITabBarItem>? {
+    // Edited buttons need not be in declaration order. UIKit copies the properties of each UITab.
+    #if CUSTOMIZABLE_TABS
+      if #available(iOS 18.0, *), tbc.customizationIdentifier != nil { return nil }
+    #endif
     guard let items = tbc.tabBar.items else { return nil }
     return items.count < slotControllers.count ? items.dropLast() : items[...]
   }
@@ -935,7 +964,7 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
     let former = items.enumerated().map { index, spec -> Int? in
       guard structureChanged else { return index }
       guard keeps else { return nil }
-      return currentItems.firstIndex { $0.node == spec.node && $0.isSearch == spec.isSearch }
+      return currentItems.firstIndex { $0.sameDestination(as: spec) }
     }
     if structureChanged {
       let kept = former.compactMap { $0 }.map { slotControllers[$0] }
@@ -958,6 +987,10 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
     if #available(iOS 18.0, *) {
       if structureChanged {
         var searchAssigned = false
+        #if CUSTOMIZABLE_TABS
+          let scope = items.first?.policy?.scope
+          if tbc.customizationIdentifier != scope { tbc.customizationIdentifier = scope }
+        #endif
         for index in former.compactMap({ $0 }) where tbc.tabs[index] is UISearchTab {
           searchAssigned = true
         }
@@ -975,6 +1008,8 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
             st.title = title
             st.image = img
             tab = st
+          } else if let editable = editableTab(self, tbc, spec, title, img, vc) {
+            tab = editable
           } else {
             tab = UITab(title: title, image: img, identifier: "exact-tab-\(spec.node)") {
               _ in vc
@@ -1167,7 +1202,7 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
       let next = Int(bar.selected_index)
       let slot: UIViewController?
       if tabController != nil, keepsTabs(bar), nextItems.indices.contains(next) {
-        let former = currentItems.firstIndex { $0.node == nextItems[next].node }
+        let former = currentItems.firstIndex { $0.sameDestination(as: nextItems[next]) }
         slot = former.map { slotControllers[$0] }
       } else {
         guard nextItems.count == slotControllers.count,

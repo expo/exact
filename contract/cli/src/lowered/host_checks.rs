@@ -210,6 +210,51 @@ pub(super) fn alternates(file: &File) -> Result<(), contract_lower::LowerError> 
     Ok(())
 }
 
+fn tab_policy(value: &str) -> bool {
+    let mut words = value.split_ascii_whitespace();
+    let visibility = matches!(words.clone().last(), Some("hideable" | "hidden-by-default"));
+    match (words.next(), words.next(), words.next()) {
+        (Some("fixed" | "pinned" | "movable"), None, None) => true,
+        (Some("default" | "optional" | "sidebar-only"), second, None) => {
+            second.is_none() || visibility
+        }
+        (Some("hideable" | "hidden-by-default"), None, None) => true,
+        _ => false,
+    }
+}
+
+fn editable_destinations(node: &contract_syntax::Node) -> bool {
+    use contract_syntax::Node;
+    let mut keys = std::collections::BTreeSet::new();
+    let mut search = false;
+    let mut count = 0;
+    let valid = node.child_lists().flatten().all(|child| {
+        let Node::Element { attrs, .. } = child else {
+            return false;
+        };
+        if word(attrs, "role") != Some("tab") {
+            return false;
+        }
+        count += 1;
+        let placed = attrs.iter().any(|a| a.name == "toolbarPlacement");
+        let system = word(attrs, "rel").is_some_and(|s| {
+            s.split_ascii_whitespace()
+                .any(|w| w.eq_ignore_ascii_case("search"))
+        });
+        if system && (placed || std::mem::replace(&mut search, true)) {
+            return false;
+        }
+        if placed && !word(attrs, "toolbarPlacement").is_some_and(tab_policy) {
+            return false;
+        }
+        match word(attrs, "id") {
+            Some(id) => !id.trim().is_empty() && keys.insert(id),
+            None => system,
+        }
+    });
+    valid && count >= 2
+}
+
 /// A host without a native sidebar refuses the literal placement. A value that follows
 /// `page.platform` can name it for another host.
 pub(super) fn sidebar_tabs(
@@ -217,16 +262,39 @@ pub(super) fn sidebar_tabs(
     host: Option<&str>,
 ) -> Result<(), contract_lower::LowerError> {
     use contract_syntax::Node;
+    let mut editable = std::collections::BTreeSet::new();
     for node in (file.components.iter()).flat_map(|c| Node::walk(&c.view)) {
         let Node::Element { tag, attrs, .. } = node else {
             continue;
         };
-        let Some(placement @ ("sidebar" | "sidebar-collapsed" | "sidebar-adaptable")) =
-            word(attrs, "toolbarPlacement")
-        else {
+        let Some(placement) = word(attrs, "toolbarPlacement") else {
             continue;
         };
-        let fix = if placement != "sidebar-adaptable" {
+        let fix = if placement == "sidebar-adaptable customizable" {
+            if !matches!(host, None | Some("ios")) {
+                "requires iPadOS 18 or later. Remove customization and tab placements on this host."
+            } else if tag != "row"
+                || word(attrs, "role") != Some("tablist")
+                || word(attrs, "id").is_none_or(|s| s.trim().is_empty())
+            {
+                "needs a root tablist row with a stable literal id."
+            } else if !editable_destinations(node) {
+                "needs at least two direct tabs with distinct literal ids. Use default, optional, movable, fixed, pinned or sidebar-only. Only default, optional and sidebar-only allow hideable or hidden-by-default. One system search tab may omit its id and takes no placement."
+            } else {
+                editable.extend(node.child_lists().flatten().map(std::ptr::from_ref));
+                continue;
+            }
+        } else if word(attrs, "role") == Some("tab") && tab_policy(placement) {
+            if editable.contains(&std::ptr::from_ref(node)) {
+                continue;
+            }
+            "requires a customizable tablist. Remove the tab placement or add sidebar-adaptable customizable to its row."
+        } else if !matches!(
+            placement,
+            "sidebar" | "sidebar-collapsed" | "sidebar-adaptable"
+        ) {
+            continue;
+        } else if placement != "sidebar-adaptable" {
             if !matches!(host, None | Some("ios")) {
                 "requires iOS 18 or later. Remove the placement and show ordinary links on this host."
             } else if !matches!(

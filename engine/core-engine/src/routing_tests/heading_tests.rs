@@ -775,3 +775,40 @@ fn sidebar_favorites_keep_the_deck_visit() {
     assert_eq!(row.ordinal, 1);
     assert_eq!(spec, "10:Bird calls8:/deck/420:");
 }
+
+#[test]
+fn editable_tabs_publish_the_same_keys_after_translation_and_insertion() {
+    for (version, source) in [
+        (
+            "v1",
+            include_str!("../../../../apps/apple-tabs/custom-v1.contract"),
+        ),
+        (
+            "v2",
+            include_str!("../../../../apps/apple-tabs/custom-v2.contract"),
+        ),
+    ] {
+        let plan = contract::compile(source).unwrap();
+        let mut h = Host::new(&plan);
+        h.apply(&Op::Open("/"));
+        h.apply(&Op::Present);
+        for (key, placement) in [
+            ("library", "fixed"),
+            ("history", ""),
+            ("stats", "optional"),
+            ("search", ""),
+        ] {
+            let tab = h.node(&format!("{version}-{key}"));
+            let (row, spec) = h.scene.row::<exact_scene::TabBarItem>(tab).unwrap();
+            assert!(
+                spec.ends_with(&format!(
+                    "9:workspace{}:{key}{}:{placement}",
+                    key.len(),
+                    placement.len()
+                )),
+                "{spec}"
+            );
+            assert_eq!(row.flags & 4 != 0, key == "search");
+        }
+    }
+}

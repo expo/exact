@@ -1074,3 +1074,36 @@ fn the_bar_fades_with_the_pages() {
         ],
     );
 }
+
+#[test]
+fn customization_uses_destination_keys_and_reserves_system_search() {
+    let tmp = tempfile::tempdir().unwrap();
+    let probe = concat!(
+        include_str!("../../../tabs/SidebarTabs.swift"),
+        include_str!("../../../tabs/CustomizableTabs.swift"),
+        include_str!("CustomizationProbe.swift"),
+    );
+    let bin = compile_tab_bar_host(
+        tmp.path(),
+        &tab_bar_source(),
+        probe,
+        "custom",
+        &["NAVIGATION", "NATIVE_HINTS", "CUSTOMIZABLE_TABS"],
+    );
+    let sim = super::own_simulator::create(std::path::Path::new("xcrun"), "iPad")
+        .expect("iPadOS 18 or later");
+    for version in ["v1", "v2"] {
+        let result = std::process::Command::new("xcrun")
+            .args(["simctl", "spawn", &sim.udid])
+            .arg(&bin)
+            .arg(version)
+            .output()
+            .unwrap();
+        assert!(
+            result.status.success()
+                && String::from_utf8_lossy(&result.stdout).contains("CUSTOMIZATION_PASSED"),
+            "{version}: {}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+    }
+}
