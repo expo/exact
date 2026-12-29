@@ -81,6 +81,8 @@ pub(crate) struct BoxGeometry {
     box_edges: [LayoutUnit; 2],
     pub basis: [Option<LayoutUnit>; 2],
     pub definite_block: bool,
+    /// Whether the style has a definite height where a column of automatic height gives the grid one.
+    has_own_height: bool,
     pub ratio_minimum: [bool; 2],
     ratio: Option<AspectRatio>,
     ratio_edges: [LayoutUnit; 2],
@@ -93,11 +95,12 @@ pub(crate) struct BoxGeometry {
 
 impl BoxGeometry {
     /// Whether a flex column of automatic height gives the grid an `inner` height below the
-    /// `rows`. They are then sized in that height, but keep their sizes at the grid's own
-    /// maximum height, as in the pinned browser, unless they are `refitted` to a new width.
+    /// `rows`. They are then sized in that height (CSS Grid 2 §12.6), but keep their sizes at the
+    /// grid's own maximum height, as in the pinned browser, unless they are `refitted` to a new
+    /// width or the grid's style gives it a definite height too.
     pub(super) fn shrinks_rows(&self, inner: LayoutUnit, rows: i64, refitted: bool) -> bool {
         self.limits[1] == [inner; 2]
-            && (refitted || inner < self.repeat_limits[1][1])
+            && (refitted || self.has_own_height || inner < self.repeat_limits[1][1])
             && unit(rows) > inner
     }
 
@@ -225,7 +228,7 @@ impl BoxGeometry {
         let mut limits = [[LayoutUnit::ZERO, LayoutUnit::MAX]; 2];
         let mut repeat_limits = limits;
         let mut basis = [None; 2];
-        let mut definite = [false; 2];
+        let (mut definite, mut has_own_height) = ([false; 2], false);
         for axis in 0..2 {
             let resolve = |value| {
                 space
@@ -269,6 +272,7 @@ impl BoxGeometry {
                 // leaves the rows to size to their items first (CSS Flexbox 1 §9.8).
                 if axis == 1 && !fixed.0 {
                     limits[1] = [size; 2];
+                    has_own_height = resolve(style.size[1])?.is_some();
                     None
                 } else {
                     Some(size)
@@ -300,6 +304,7 @@ impl BoxGeometry {
             box_edges,
             basis,
             definite_block: definite[1],
+            has_own_height,
             ratio_minimum: [false; 2],
             ratio,
             ratio_edges,

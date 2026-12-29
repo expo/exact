@@ -258,6 +258,7 @@ fn origin_archive_matches_the_swift_readers() {
             update_refusals: false,
             wall_clock: false,
             page: false,
+            frame_counts: false,
             root_settings: false,
             system_spacing: false,
             text_language: false,

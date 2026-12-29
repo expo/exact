@@ -11,7 +11,8 @@ pub struct Handoff {
 
 impl Handoff {
     pub(crate) fn check(&self, app: &App, p: &Plan, data: bool) -> Result<(), String> {
-        let allowed = |name: &str| matches!(name, "exactDelivery" | "exactViewport");
+        let allowed =
+            |name: &str| matches!(name, "exactDelivery" | "exactViewport" | exact_plan::FRAMES);
         if !data
             || app.dev
             || app.provider(p) != Provider::Live
