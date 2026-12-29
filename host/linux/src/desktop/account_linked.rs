@@ -15,6 +15,8 @@ pub(super) struct Linked {
     pressed: Vec<Range<Ticket>>,
     /// The texts that wait with them, by the tickets of their press.
     copied: Vec<(Range<Ticket>, Vec<script::Copied>)>,
+    /// Whether these texts leave even if the login ends before the next dispatch.
+    outlive: bool,
     /// The cancelled tickets whose calls the door can still hold.
     cancelled: Vec<Ticket>,
 }
@@ -26,16 +28,28 @@ impl Linked {
             generation: 0,
             pressed: Vec::new(),
             copied: Vec::new(),
+            outlive: false,
             cancelled: Vec::new(),
         }
     }
 
+    /// Call this before the door answers the calls of the app. The texts that wait were copied
+    /// before a sign-out among those calls, so they leave if the login still stands here.
+    pub fn expect_sign_out<B: LeasedBackend + 'static>(&mut self, door: &mut AccountDoor<'_, B>) {
+        self.outlive = !self.copied.is_empty() && door.stands();
+    }
+
     /// End the calls of the last login. Nothing that still answers them reaches the next one.
     fn follow(&mut self, generation: u64) {
+        let outlive = std::mem::take(&mut self.outlive);
         if self.generation != generation {
             self.generation = generation;
             self.pressed.clear();
-            self.copied.clear();
+            for (_, copied) in std::mem::take(&mut self.copied) {
+                if outlive {
+                    self.calls.send(copied, Vec::new(), |_| false, |_| None);
+                }
+            }
             self.cancelled.clear();
             self.calls.retire(|_| true);
         }

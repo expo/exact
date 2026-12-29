@@ -29,6 +29,9 @@ fn source(copy: &str) -> String {
   action both:
     send copied = {copy}
     writeText(text="after the HTML")
+  action leave:
+    writeText(text="copied last")
+    signOut()
   action paste:
     send pasted = readText()
   action follow:
@@ -40,6 +43,7 @@ fn source(copy: &str) -> String {
     let shown = r#"    column gap=8:
       button "Copy a message" press=message testId="copy"
       button "Copy both" press=both
+      button "Copy and sign out" press=leave
       button "Paste" press=paste testId="paste"
       button `Follows ${follows}` press=follow testId="follow"
       button `Draft ${draft}`
@@ -261,6 +265,34 @@ fn a_login_that_ends_while_the_store_is_busy_copies_nothing() {
         sent.call(CHANGES);
         wait_for(input, pages, |f| target(f, "Sign in").is_some());
         assert!(sent.none());
+    });
+}
+
+#[test]
+fn an_action_that_signs_out_copies_its_text() {
+    opened(&source(MESSAGE), None, "", |input, pages, sent, store| {
+        let mut shown = first(input, pages);
+        sent.call(CHANGES);
+        press(input, pages, &mut shown, "Sign in", "Profile north");
+        sent.call(CHANGES);
+        press(input, pages, &mut shown, "Copy and sign out", "Sign in");
+        assert_eq!(sent.text(), "copied last");
+        sent.call(CHANGES);
+
+        // The sign-out waits for the store with the texts before it.
+        press(input, pages, &mut shown, "Sign in", "Profile south");
+        sent.call(CHANGES);
+        let held = store.lease().unwrap();
+        for button in ["Copy a message", "Copy and sign out"] {
+            let button = target(&shown, button).unwrap();
+            input.send(Action::Press(button)).unwrap();
+        }
+        press(input, pages, &mut shown, "Follows true", "Follows false");
+        assert!(sent.none());
+        drop(held);
+        assert_eq!(sent.text(), "replaced by the HTML");
+        assert_eq!(sent.text(), "copied last");
+        show(input, pages, &mut shown, "Sign in");
     });
 }
 

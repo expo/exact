@@ -608,6 +608,14 @@ impl<'a, B: LeasedBackend + 'static, D: StoreDirectory + 'static, W: Windows>
         self.contended
     }
 
+    /// Read the record again. Whether the store is free and the login of the shown engine still
+    /// stands, before the next pump answers a sign-out.
+    pub fn stands(&mut self) -> bool {
+        let generation = self.generation();
+        self.follow();
+        !self.contended && self.generation() == generation
+    }
+
     /// Whether nothing waits on a writer or a retry: a host waits for a wake, or until
     /// [`Self::deadline`], only while this is false.
     pub fn settled(&self) -> bool {

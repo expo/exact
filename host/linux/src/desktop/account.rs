@@ -225,6 +225,10 @@ impl<B: LeasedBackend + 'static> Session<'_, B> {
 
     /// Send what the shown engine asks for.
     fn release(&mut self) -> Result<(), String> {
+        #[cfg(feature = "providers")]
+        if let Calls::Linked(calls) = &mut self.calls {
+            calls.expect_sign_out(&mut self.door);
+        }
         let outbound = self.door.take_outbound();
         let withheld = self.door.contended();
         let attempt = self.door.attempt();
@@ -514,18 +518,30 @@ impl<B: LeasedBackend + 'static> Backend for Session<'_, B> {
     }
 
     fn deadline(&mut self) -> Option<f64> {
-        let due = self
+        let door = self
             .door
             .deadline()
             .map(|at| at.saturating_duration_since(self.wall.origin).as_secs_f64() * 1000.);
-        if self.timed && self.born.is_some() {
+        // An engine has its live clock once the window shows it.
+        let Some(engine) = self.door.engine_ref().filter(|_| self.born.is_some()) else {
+            return door;
+        };
+        let timer = engine.timer_deadline().map(|(at, _)| at);
+        let due = door.into_iter().chain(timer).reduce(f64::min);
+        if self.timed {
             self.wall.deadline(due)
         } else {
             due
         }
     }
 
-    fn wake(&mut self, _: f64) -> Result<(), String> {
+    fn wake(&mut self, now: f64) -> Result<(), String> {
+        wall::refresh_collection(&mut self.wall, now, self.door.engine())?;
+        if let Some(engine) = self.door.engine().filter(|_| self.born.is_some()) {
+            if engine.timer_deadline().is_some_and(|(due, _)| due <= now) {
+                engine.clock_to(now);
+            }
+        }
         self.settle()
     }
 

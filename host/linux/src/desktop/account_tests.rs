@@ -666,6 +666,43 @@ fn session(
     handle.join().unwrap().unwrap();
 }
 
+/// Timers run on the page before sign-in and on the page of the account.
+#[test]
+fn timers_run_before_and_after_sign_in() {
+    let source = fixture::NOTES
+        .replacen(
+            "  action typeDraft",
+            "  state welcome = \"Wait\"
+  state beats = 0
+  task greet mount:
+    after(20, greeted)
+  task beat when signedIn && beats < 3:
+    every(20, beaten)
+  action greeted:
+    welcome = signedIn ? \"Inside\" : \"Outside\"
+  action beaten:
+    beats = beats + 1
+  action typeDraft",
+            1,
+        )
+        .replacen(
+            "    column gap=8:\n",
+            "    column gap=8:\n      button `${welcome} ${beats}`\n",
+            1,
+        );
+    let fixture = fixture::notebook(&source).unwrap();
+    let store = Arc::new(SharedStore::new(OAuthMemoryStore::new()));
+    let authorize: Authorize = Arc::new(|step, _| north(step));
+    let (input, mut pages, ended) = window_of(&fixture, &store, authorize, false, |_| {});
+    let outside = wait_for(&input, &mut pages, |f| target(f, "Outside 0").is_some());
+    input.send(Action::Presented(outside.receipt.id)).unwrap();
+    let sign_in = Action::Press(target(&outside, "Sign in").unwrap());
+    input.send(sign_in).unwrap();
+    wait_for(&input, &mut pages, |f| target(f, "Inside 3").is_some());
+    input.send(Action::End).unwrap();
+    ended().unwrap();
+}
+
 #[test]
 fn seeded_submit_only_writes_the_current_account_field() {
     let source = fixture::NOTES.replace("input=typeDraft", "input=typeDraft submit=add");
