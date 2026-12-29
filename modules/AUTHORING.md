@@ -380,12 +380,18 @@ character. Disabled ancestors disable their descendants. A partial read,
 more than eight path components or more than 512 accessibility nodes
 (including containers and separators) gives an empty list and a reason.
 
+The provider skips separators, empty menus and items with an empty title
+or a title containing the path separator ` → `. Read `menu.omitted` for
+the number skipped. A skipped submenu counts once, including its contents.
+
 Pass the matching choice to `invokeMenuCommand` while the same app is
 frontmost. Clicking a button in your own window can change the frontmost
 app. Use a voice selection or a task as above. The confirmation names
 the bundle and path. After **Allow Once**, the provider scans again and
 presses only a unique enabled match with the same shortcut. Every attempt
-consumes that reading, including cancellation.
+consumes that reading, including cancellation. Escape, closing the panel
+or pressing the same hotkey again cancels either confirmation. If macOS
+cannot reserve Escape for the panel, the provider refuses the action.
 
 **Dictation.** Start recording when `dictateHere` supplies a nonempty
 `recording`. Keep that ID with the audio and pass it to

@@ -11,6 +11,7 @@ struct LocalDesktopAccessibility_InvokeMenuCommandArgs { let choice: String }
 struct MenuReading: Sendable {
   let app, reason: String
   let commands: [MenuCommand]
+  let omitted: Int64
 }
 struct MenuCommand: Sendable {
   let choice, path: String
@@ -31,7 +32,15 @@ private final class Editor: @unchecked Sendable {
   @MainActor init() {}
   let processIdentifier = getpid()
   let bundleIdentifier: String? = "example.editor"
-  var isActive = true
+  @MainActor var isActive = true
+  var shifted = true
+  var extra = false
+  var emptyMenu = false
+  var extraEnabled = false
+  var extraTitle = "Export as PDF"
+  var branches = 1
+  var leafReads = 0
+  var failAfterAttach = false
   let pointer = AXUIElementCreateApplication(90000)
   var focus = AXUIElementCreateApplication(getpid())
   var trusted = true
@@ -42,6 +51,7 @@ private final class Editor: @unchecked Sendable {
   var selection = CFRange(location: 33, length: 2)
   var text = Array(("😀" + String(repeating: "a", count: 31) + "🍵").utf16)
   @MainActor var handlers = [EventHandlerRef: EventHandlerUPP]()
+  @MainActor var escape: EventHotKeyID?
   @MainActor var key: EventHotKeyID?
   @MainActor var busy = false
   @MainActor var removed: (() -> Void)?
@@ -67,6 +77,10 @@ private final class Editor: @unchecked Sendable {
 
 private let fixture = TaskLocal<Editor?>(wrappedValue: nil)
 private var editor: Editor { fixture.get()! }
+@MainActor private enum NSScreen {
+  static var main: AppKit.NSScreen? { nil }
+  static var screens: [AppKit.NSScreen] { AppKit.NSScreen.screens }
+}
 private struct NSWorkspace {
   static let shared = Self()
   var frontmostApplication: Editor? { editor }
@@ -78,6 +92,18 @@ private func AXUIElementGetAttributeValueCount(
   _ node: AXUIElement, _ name: CFString, _ count: inout Int
 ) -> AXError {
   let i = editor.nodes.firstIndex(of: node)!
+  if editor.extra && node == editor.nodes.last {
+    count = 0
+    return .success
+  }
+  if editor.emptyMenu && i == 1 {
+    count = 0
+    return .success
+  }
+  if i == 0 {
+    count = editor.branches
+    return .success
+  }
   count = i == editor.leaf ? 0 : (i == editor.leaf - 1 ? editor.leaves : 1)
   return .success
 }
@@ -86,6 +112,10 @@ private func AXUIElementCopyAttributeValues(
   _ node: AXUIElement, _ name: CFString, _ start: Int, _ count: Int, _ raw: inout CFArray?
 ) -> AXError {
   let i = editor.nodes.firstIndex(of: node)!
+  if editor.extra && count == 2 {
+    raw = [editor.nodes[i + 1], editor.nodes.last!] as CFArray
+    return .success
+  }
   raw = Array(repeating: editor.nodes[i + 1], count: editor.incomplete ? 0 : count) as CFArray
   return .success
 }
@@ -93,9 +123,19 @@ private func AXUIElementCopyAttributeValues(
 private func AXUIElementCopyAttributeValue(
   _ field: AXUIElement, _ name: CFString, _ result: inout CFTypeRef?
 ) -> AXError {
+  if field == editor.nodes.last && editor.extra {
+    switch name as String {
+    case "AXRole": result = "AXMenuItem" as CFString
+    case "AXTitle": result = editor.extraTitle as CFString
+    case "AXEnabled": result = NSNumber(value: editor.extraEnabled)
+    default: return .noValue
+    }
+    return .success
+  }
   if let i = editor.nodes.firstIndex(of: field) {
     switch name as String {
     case "AXRole":
+      if i == editor.leaf { editor.leafReads += 1 }
       result =
         (i == 0
         ? "AXMenuBar" : i == 1 ? "AXMenuBarItem" : i.isMultiple(of: 2) ? "AXMenu" : "AXMenuItem")
@@ -135,9 +175,9 @@ private func UCKeyTranslate(
   _ keyboard: UInt32, _ options: OptionBits, _ state: inout UInt32, _ capacity: Int,
   _ length: inout Int, _ char: inout UniChar
 ) -> OSStatus {
-  precondition(modifiers == UInt32((cmdKey | shiftKey) >> 8))
+  precondition(modifiers == UInt32((cmdKey | (editor.shifted ? shiftKey : 0)) >> 8))
   if key == editor.letterCode {
-    char = 78
+    char = editor.shifted ? 78 : 110
     length = 1
   }
   return noErr
@@ -151,7 +191,8 @@ private final class CGEvent {
     down = keyDown
   }
   func postToPid(_ pid: pid_t) {
-    precondition(pid == getpid() && flags == [.maskCommand, .maskShift])
+    precondition(
+      pid == getpid() && flags == (editor.shifted ? [.maskCommand, .maskShift] : .maskCommand))
     editor.events.append(down)
   }
 }
@@ -181,6 +222,7 @@ private func AXObserverAddNotification(
 ) -> AXError {
   editor.watched.insert(name as String)
   editor.observer = observer
+  if editor.failAfterAttach { editor.enabled = false }
   return editor.observable ? .success : .notificationUnsupported
 }
 
@@ -239,6 +281,12 @@ private func AXUIElementCopyParameterizedAttributeValue(
   _ code: UInt32, _ modifiers: UInt32, _ id: EventHotKeyID, _ target: EventTargetRef?,
   _ options: Int, _ ref: inout EventHotKeyRef?
 ) -> OSStatus {
+  if code == kVK_Escape {
+    precondition(modifiers == 0 && editor.escape == nil)
+    editor.escape = id
+    ref = OpaquePointer(bitPattern: 2)
+    return noErr
+  }
   precondition(code == kVK_F8 && modifiers == controlKey | shiftKey)
   guard !editor.busy, editor.key == nil else { return OSStatus(eventHotKeyExistsErr) }
   editor.key = id
@@ -247,14 +295,19 @@ private func AXUIElementCopyParameterizedAttributeValue(
 }
 
 @MainActor private func UnregisterEventHotKey(_ ref: EventHotKeyRef) {
+  if ref == OpaquePointer(bitPattern: 2) {
+    precondition(editor.escape != nil)
+    editor.escape = nil
+    return
+  }
   precondition(editor.key != nil)
   editor.key = nil
 }
 
-@MainActor private func send(_ kind: Int, wrongKey: Bool = false) {
+@MainActor private func send(_ kind: Int, wrongKey: Bool = false, escape: Bool = false) {
   precondition(editor.handlers.count == 1)
   let (ref, callback) = editor.handlers.first!
-  var id = editor.key!
+  var id = escape ? editor.escape! : editor.key!
   if wrongKey { id.id &+= 1 }
   var event: EventRef?
   precondition(CreateEvent(nil, OSType(kEventClassKeyboard), UInt32(kind), 0, 0, &event) == noErr)
@@ -404,6 +457,7 @@ private func AXUIElementCopyParameterizedAttributeValue(
       }
       @MainActor func approve(
         _ action: String, _ allow: Bool, changeLayout: Bool = false,
+        dismiss: ((NSWindow) -> Void)? = nil,
         _ operation: @escaping @MainActor () async -> String
       ) async -> String {
         let request = Task { @MainActor in await operation() }
@@ -421,10 +475,17 @@ private func AXUIElementCopyParameterizedAttributeValue(
             message.stringValue.contains("example.editor") && message.stringValue.contains(action))
           let button = buttons.views[allow ? 1 : 0] as! NSButton
           if changeLayout { editor.letterCode += 1 }
-          button.performClick(nil)
+          if let dismiss {
+            dismiss(panel)
+            precondition(!panel.isVisible)
+          } else {
+            button.performClick(nil)
+          }
           break
         }
-        return await request.value
+        let result = await request.value
+        precondition(editor.escape == nil)
+        return result
       }
       _ = NSApplication.shared
       let success = await confirm(menu)
@@ -435,6 +496,40 @@ private func AXUIElementCopyParameterizedAttributeValue(
       precondition(chord.commands[0].shortcut == "⇧⌘N")
       let cancelledMenu = await confirm(chord, allow: false)
       precondition(!cancelledMenu.isEmpty)
+      for dismiss: (NSWindow) -> Void in [
+        { $0.close() }, { $0.cancelOperation(nil) },
+        { _ in send(kEventHotKeyPressed, escape: true) },
+        { _ in
+          send(kEventHotKeyPressed)
+          send(kEventHotKeyReleased)
+        },
+      ] {
+        let row = await scan()
+        let result = await approve("Export as PDF", true, dismiss: dismiss) { await invoke(row) }
+        precondition(!result.isEmpty)
+      }
+      _ = await menus.next(isolation: #isolation)
+      let modified = await scan()
+      editor.keyChar = "M"
+      let mismatch = await confirm(modified)
+      precondition(!mismatch.isEmpty)
+      let unique = await scan()
+      editor.leaves = 2
+      editor.extra = true
+      let collision = await confirm(unique)
+      precondition(!collision.isEmpty)
+      for (title, enabled) in [("", false), ("", true), ("History → Page", true)] {
+        editor.extraEnabled = enabled
+        editor.extraTitle = title
+        let filtered = await scan()
+        precondition(filtered.commands.count == 1 && filtered.omitted == 1)
+      }
+      editor.extra = false
+      editor.emptyMenu = true
+      let empty = await scan()
+      precondition(empty.reason.isEmpty && empty.omitted == 1)
+      editor.emptyMenu = false
+      editor.leaves = 1
       let duplicate = await scan()
       editor.leaves = 2
       let ambiguous = await confirm(duplicate)
@@ -452,6 +547,12 @@ private func AXUIElementCopyParameterizedAttributeValue(
       let stale = await invoke(switched)
       precondition(!stale.isEmpty && editor.actions == 1)
       editor.isActive = true
+      editor.branches = 2
+      editor.leaves = 509
+      editor.leafReads = 0
+      let overflow = await scan()
+      precondition(overflow.commands.isEmpty && editor.leafReads == 0)
+      editor.branches = 1
       editor.depth = 8
       editor.leaves = 497
       let full = await scan()
@@ -493,7 +594,16 @@ private func AXUIElementCopyParameterizedAttributeValue(
       area.setSelectedRange(NSRange(location: 7, length: 4))
       editor.area = area
       let firstRecording = await begin()
+      precondition(
+        CFRunLoopContainsSource(
+          CFRunLoopGetMain(), AXObserverGetRunLoopSource(editor.observer!), .commonModes))
       let inserted = await insert(firstRecording)
+      func detached(_ observer: AXObserver) {
+        precondition(
+          !CFRunLoopContainsSource(
+            CFRunLoopGetMain(), AXObserverGetRunLoopSource(observer), .commonModes))
+      }
+      detached(editor.observer!)
       let repeated = await insert(firstRecording)
       precondition(inserted && !repeated && editor.writes == ["Tea 🍵"])
       precondition(area.string == "Before Tea 🍵")
@@ -531,16 +641,42 @@ private func AXUIElementCopyParameterizedAttributeValue(
       let remapped = await begin()
       let layoutChanged = await approve(keys, true, changeLayout: true) { await dispatch(remapped) }
       precondition(!layoutChanged.isEmpty && editor.events.count == 2)
+      detached(editor.observer!)
+      editor.shifted = false
+      let plain = await begin()
+      let plainResult = await approve("Command+N", true) {
+        await module.dispatchShortcut(
+          context: CallContext(), args: .init(recording: plain, keys: "Command+N"))
+      }
+      precondition(plainResult.isEmpty && editor.events == [true, false, true, false])
       let replaced = await begin()
+      let prior = editor.observer!
       _ = await begin()
+      detached(prior)
       let oldAttempt = await insert(replaced)
       precondition(!oldAttempt)
       editor.observable = false
       let unsupported = await begin()
       precondition(unsupported.isEmpty)
       editor.observable = true
+      editor.failAfterAttach = true
+      let failed = await begin()
+      precondition(failed.isEmpty)
+      detached(editor.observer!)
+      editor.failAfterAttach = false
+      editor.enabled = true
+      _ = await begin()
+      let retire = Task { @MainActor in await targets.next(isolation: #isolation) }
+      retire.cancel()
+      _ = await retire.value
+      while editor.key != nil { await Task.yield() }
+      detached(editor.observer!)
+      targets = module.dictateHere(context: CallContext(), args: .init(functionKey: 8))
+        .makeAsyncIterator()
+      _ = await targets.next(isolation: #isolation)
       let stopped = await begin()
       module.destroy()
+      detached(editor.observer!)
       let late = await insert(stopped)
       precondition(!late && editor.writes.count == 1)
       let closed = await replacement.next(isolation: #isolation)

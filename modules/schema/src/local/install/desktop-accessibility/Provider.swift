@@ -26,20 +26,22 @@ final class DesktopAccessibilityModule: ExactModule {
     listen(
       args.functionKey,
       empty: { _, reason in
-        MenuReading(app: "", reason: reason, commands: [])
+        MenuReading(app: "", reason: reason, commands: [], omitted: 0)
       }
     ) { key, pid, bundle, output in
       key.pending = Task {
         let scanner = MenuScanner(pid: pid)
-        let commands = await scanner.read()
+        let reading = await scanner.read()
         guard !Task.isCancelled else { return }
-        guard let commands, key.current?() == true else {
+        guard let (commands, omitted) = reading, key.current?() == true else {
           output.yield(
-            MenuReading(app: "", reason: "Cannot read the full menu. Try again.", commands: []))
+            MenuReading(
+              app: "", reason: "Cannot read the full menu. Try again.", commands: [], omitted: 0))
           return
         }
         key.menu = (scanner, bundle, commands)
-        output.yield(MenuReading(app: bundle, reason: "", commands: commands.map(\.command)))
+        output.yield(
+          MenuReading(app: bundle, reason: "", commands: commands.map(\.command), omitted: omitted))
       }
     }
   }
@@ -58,9 +60,9 @@ final class DesktopAccessibilityModule: ExactModule {
       let generation = key.presses
       guard choice.command.enabled, commands.filter({ $0.path == choice.path }).count == 1,
         key.current?() == true,
-        await confirmation.ask(bundle, choice.command.path),
+        await confirmation.ask(key, bundle, choice.command.path),
         key.presses == generation, let current = key.current, current(),
-        await scanner.press(choice, current)
+        await scanner.press(choice, current.valid)
       else { return refusal }
       return ""
     }
@@ -93,19 +95,20 @@ final class DesktopAccessibilityModule: ExactModule {
     }
   }
 
-  private func take(_ id: String) -> Recording? {
+  private func take(_ id: String) -> (Shortcut, Recording)? {
     guard let key = keys.values.first(where: { $0.recording?.target.recording == id }) else {
       return nil
     }
-    defer { key.recording = nil }
-    return key.recording
+    guard let recording = key.recording else { return nil }
+    key.recording = nil
+    return (key, recording)
   }
 
   func insertDictatedText(
     context: CallContext, args: LocalDesktopAccessibility_InsertDictatedTextArgs
   ) async -> String {
-    guard let request = take(args.recording), !args.text.isEmpty,
-      await request.reader.insert(request.pid, request.current, args.text)
+    guard let (_, request) = take(args.recording), !args.text.isEmpty, request.current(),
+      await request.reader.insert(request.pid, request.current.valid, args.text)
     else { return "Focus the original field and start a new recording." }
     return ""
   }
@@ -113,9 +116,9 @@ final class DesktopAccessibilityModule: ExactModule {
   func dispatchShortcut(
     context: CallContext, args: LocalDesktopAccessibility_DispatchShortcutArgs
   ) async -> String {
-    guard let request = take(args.recording), request.current(),
+    guard let (key, request) = take(args.recording), request.current(),
       let chord = Chord(args.keys),
-      await confirmation.ask(request.target.app, args.keys),
+      await confirmation.ask(key, request.target.app, args.keys),
       Chord(args.keys) == chord,
       await request.reader.verify(request.pid), request.current(),
       chord.send(request.pid)
@@ -133,7 +136,7 @@ final class DesktopAccessibilityModule: ExactModule {
         old.stop()
         keys[number] = nil
       }
-      let key = Shortcut()
+      let key = Shortcut(confirmation)
       key.finish = { output.finish() }
       key.press = { [weak key] in
         guard let key else { return }
@@ -148,9 +151,11 @@ final class DesktopAccessibilityModule: ExactModule {
         }
         let active = OSAllocatedUnfairLock(initialState: true)
         key.active = active
-        key.current = { [retired = key.retired] in
-          permitted && app.isActive && active.withLock { $0 } && !retired.withLock { $0 }
-        }
+        key.current = Destination(
+          foreground: { app.isActive },
+          valid: { [retired = key.retired] in
+            permitted && active.withLock { $0 } && !retired.withLock { $0 }
+          })
         read(key, app.processIdentifier, bundle, output)
       }
       guard keys[number] == nil, key.register(number) else {
@@ -188,11 +193,15 @@ extension FocusedTextContext {
 
 @MainActor
 private final class Shortcut {
+  let confirmation: Confirmation
+
+  init(_ confirmation: Confirmation) { self.confirmation = confirmation }
+
   let hotKey = EventHotKeyID(
     signature: .random(in: 1...UInt32.max), id: .random(in: 1...UInt32.max))
   var finish: (() -> Void)?
   var press: (() -> Void)?
-  var current: (@Sendable () -> Bool)?
+  var current: Destination?
   var recording: Recording?
   var active: OSAllocatedUnfairLock<Bool>?
   var menu: (MenuScanner, String, [Choice])?
@@ -222,7 +231,12 @@ private final class Shortcut {
       else { return OSStatus(eventNotHandledErr) }
       let key = Unmanaged<Shortcut>.fromOpaque(data).takeUnretainedValue()
       return MainActor.assumeIsolated {
-        guard hot.signature == key.hotKey.signature, hot.id == key.hotKey.id else {
+        guard hot.signature == key.hotKey.signature else { return OSStatus(eventNotHandledErr) }
+        if hot.id == ~key.hotKey.id, key.confirmation.owner === key {
+          if GetEventKind(event) == kEventHotKeyPressed { key.confirmation.cancel() }
+          return noErr
+        }
+        guard hot.id == key.hotKey.id else {
           return OSStatus(eventNotHandledErr)
         }
         key.edge(GetEventKind(event) == kEventHotKeyPressed)
@@ -240,6 +254,7 @@ private final class Shortcut {
   }
 
   func invalidate() {
+    if confirmation.owner === self { confirmation.cancel() }
     active?.withLock { $0 = false }
     current = nil
     menu = nil
@@ -274,7 +289,14 @@ private struct Recording {
   let target: DictationTarget
   let reader: CaretReader
   let pid: pid_t
-  let current: @Sendable () -> Bool
+  let current: Destination
+}
+
+private struct Destination {
+  let foreground: @MainActor () -> Bool
+  let valid: @Sendable () -> Bool
+
+  @MainActor func callAsFunction() -> Bool { valid() && foreground() }
 }
 
 // AX messages can wait on the editor. Keep them off the main thread.
@@ -320,7 +342,20 @@ private actor CaretReader {
       editable: start.editable, selectionLength: Int64(start.selection.length), prefix: prefix)
   }
 
-  private var observer: AXObserver?
+  private final class Observation {
+    let observer: AXObserver
+
+    init(_ observer: AXObserver) {
+      self.observer = observer
+      CFRunLoopAddSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(observer), .commonModes)
+    }
+
+    deinit {
+      CFRunLoopSourceInvalidate(AXObserverGetRunLoopSource(observer))
+    }
+  }
+
+  private var observation: Observation?
   private var original: AXUIElement?
 
   func watch(_ pid: pid_t) -> Bool {
@@ -341,14 +376,13 @@ private actor CaretReader {
       guard AXObserverAddNotification(watch, app, name as CFString, nil) == .success
       else { return false }
     }
-    observer = watch
+    observation = Observation(watch)
     original = start.field
-    CFRunLoopAddSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(watch), .commonModes)
     return verify(pid)
   }
 
   func verify(_ pid: pid_t) -> Bool {
-    guard let observer, let original, let now = focus(pid), now.editable,
+    guard let observer = observation?.observer, let original, let now = focus(pid), now.editable,
       CFEqual(original, now.field)
     else { return false }
     return CFRunLoopSourceIsValid(AXObserverGetRunLoopSource(observer))
@@ -415,12 +449,13 @@ private struct MenuScanner {
   let pid: pid_t
   private enum ScanError: Error { case incomplete }
 
-  func read() async -> [Choice]? {
-    try? scan().map { Choice(command: $0.command, path: $0.path) }
+  func read() async -> ([Choice], Int64)? {
+    guard let (rows, omitted) = try? scan() else { return nil }
+    return (rows.map { Choice(command: $0.command, path: $0.path) }, omitted)
   }
 
   func press(_ choice: Choice, _ current: @Sendable () -> Bool) async -> Bool {
-    guard current(), let matches = try? scan().filter({ $0.path == choice.path }),
+    guard current(), let matches = try? scan().rows.filter({ $0.path == choice.path }),
       matches.count == 1, let row = matches.first, row.command.enabled,
       row.command.shortcut == choice.command.shortcut, current(),
       stillEnabled(row.item), current()
@@ -434,9 +469,13 @@ private struct MenuScanner {
       && value as? Bool == true
   }
 
-  private func scan() throws -> [(command: MenuCommand, path: [String], item: AXUIElement)] {
+  private func scan() throws -> (
+    rows: [(command: MenuCommand, path: [String], item: AXUIElement)], omitted: Int64
+  ) {
     let app = AXUIElementCreateApplication(pid)
-    var remaining = 512
+    // Reserve the bar and then each full sibling list before descending.
+    var remaining = 511
+    var omitted: Int64 = 0
     var rows: [(MenuCommand, [String], AXUIElement)] = []
 
     func value(_ node: AXUIElement, _ name: String, optional: Bool = false) throws -> CFTypeRef? {
@@ -477,30 +516,33 @@ private struct MenuScanner {
       var owner: pid_t = 0
       var count = 0
       let children = kAXChildrenAttribute as CFString
-      guard remaining > 0, AXUIElementGetPid(node, &owner) == .success, owner == pid,
+      guard AXUIElementGetPid(node, &owner) == .success, owner == pid,
         try value(node, kAXRoleAttribute) as? String == expected,
         let enabled = try value(node, kAXEnabledAttribute) as? Bool,
         AXUIElementGetAttributeValueCount(node, children, &count) == .success,
-        count >= 0, count < remaining
+        count >= 0, count <= remaining
       else { throw ScanError.incomplete }
-      remaining -= 1
+      remaining -= count
       var next = path
       let available = active && enabled
       let childRole: String
       switch expected {
       case kAXMenuBarRole: childRole = kAXMenuBarItemRole
-      case kAXMenuRole: childRole = kAXMenuItemRole
+      case kAXMenuRole:
+        if count == 0 { omitted += 1 }
+        childRole = kAXMenuItemRole
       default:
         guard path.count < 8, count <= 1,
           let title = try value(node, kAXTitleAttribute) as? String
         else { throw ScanError.incomplete }
-        if title.isEmpty && !enabled && count == 0 { return }
-        guard !title.isEmpty, !title.contains(" → "),
-          title.rangeOfCharacter(from: .newlines) == nil
-        else { throw ScanError.incomplete }
+        if title.isEmpty || title.contains(" → ") || (expected == kAXMenuBarItemRole && count == 0)
+        {
+          omitted += 1
+          return
+        }
+        guard title.rangeOfCharacter(from: .newlines) == nil else { throw ScanError.incomplete }
         next.append(title)
         if count == 0 {
-          guard expected == kAXMenuItemRole else { throw ScanError.incomplete }
           let command = MenuCommand(
             choice: UUID().uuidString, path: next.joined(separator: " → "),
             enabled: available, shortcut: try shortcut(node))
@@ -530,22 +572,35 @@ private struct MenuScanner {
     else { throw ScanError.incomplete }
     try visit(bar as! AXUIElement, kAXMenuBarRole, [], true)
     guard try value(app, kAXFrontmostAttribute) as? Bool == true else { throw ScanError.incomplete }
-    return rows
+    return (rows, omitted)
   }
 }
 
 // A regular alert would take focus from the destination.
 @MainActor
-private final class Confirmation: NSObject {
+private final class ConfirmationPanel: NSPanel {
+  override func cancelOperation(_ sender: Any?) { close() }
+}
+
+@MainActor
+private final class Confirmation: NSObject, NSWindowDelegate {
+  weak var owner: Shortcut?
+  private var escape: EventHotKeyRef?
   private var panel: NSPanel?
   private var reply: CheckedContinuation<Bool, Never>?
 
-  func ask(_ app: String, _ action: String) async -> Bool {
-    guard panel == nil, !Task.isCancelled, let screen = NSScreen.main else { return false }
+  func ask(_ key: Shortcut, _ app: String, _ action: String) async -> Bool {
+    guard panel == nil, !Task.isCancelled,
+      let screen = NSScreen.main ?? NSScreen.screens.first(where: {
+        $0.frame.contains(NSEvent.mouseLocation)
+      }) ?? NSScreen.screens.first
+    else { return false }
     let label = NSTextField(wrappingLabelWithString: "Allow in \(app)?\n\(action)")
     label.preferredMaxLayoutWidth = 400
+    let cancelButton = NSButton(title: "Cancel", target: self, action: #selector(cancel))
+    cancelButton.keyEquivalent = "\u{1b}"
     let buttons = NSStackView(views: [
-      NSButton(title: "Cancel", target: self, action: #selector(cancel)),
+      cancelButton,
       NSButton(title: "Allow Once", target: self, action: #selector(allow)),
     ])
     let stack = NSStackView(views: [label, buttons])
@@ -555,14 +610,25 @@ private final class Confirmation: NSObject {
     let size = stack.fittingSize
     guard size.width < screen.visibleFrame.width, size.height < screen.visibleFrame.height
     else { return false }
-    let window = NSPanel(
+    let window = ConfirmationPanel(
       contentRect: NSRect(origin: .zero, size: size),
       styleMask: [.titled, .nonactivatingPanel], backing: .buffered, defer: false)
     window.title = "Desktop Accessibility"
     window.contentView = stack
     window.level = .floating
     window.hidesOnDeactivate = false
-    window.center()
+    window.setFrameOrigin(
+      NSPoint(
+        x: screen.visibleFrame.midX - window.frame.width / 2,
+        y: screen.visibleFrame.midY - window.frame.height / 2))
+    // The editor still receives keyboard events while the panel is visible.
+    let cancelKey = EventHotKeyID(signature: key.hotKey.signature, id: ~key.hotKey.id)
+    guard
+      RegisterEventHotKey(UInt32(kVK_Escape), 0, cancelKey, GetApplicationEventTarget(), 0, &escape)
+        == noErr
+    else { return false }
+    owner = key
+    window.delegate = self
     panel = window
     return await withTaskCancellationHandler {
       await withCheckedContinuation { continuation in
@@ -576,10 +642,18 @@ private final class Confirmation: NSObject {
     }
   }
 
+  func windowWillClose(_ notification: Notification) {
+    if notification.object as? NSWindow === panel { finish(false) }
+  }
+
   @objc func cancel() { finish(false) }
   @objc private func allow() { finish(true) }
 
   private func finish(_ allowed: Bool) {
+    if let escape { UnregisterEventHotKey(escape) }
+    escape = nil
+    owner = nil
+    panel?.delegate = nil
     panel?.orderOut(nil)
     panel = nil
     reply?.resume(returning: allowed)
