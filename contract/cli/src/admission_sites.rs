@@ -1169,8 +1169,8 @@ impl SourceMap {
             }
         }
         let within = sites.event_fields.get("FocusEvent.within");
-        if let Some(read) = within
-            .filter(|_| !matches!(target, "ios" | "macos" | "android" | "linux"))
+        if let Some(read) =
+            within.filter(|_| !matches!(target, "ios" | "macos" | "android" | "linux"))
         {
             errors.push(refusal(
                 "focus-within-target", read.first,

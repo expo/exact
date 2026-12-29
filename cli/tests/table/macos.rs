@@ -531,7 +531,9 @@ fn focus_within_requires_a_host_that_knows_both_elements() {
     let error = finding(&out, "[focus-within-target]").unwrap();
     let range = error.range.as_ref().unwrap();
     assert_eq!(&source[range.start..range.end], "within");
-    assert!(error.message.contains("target web, iOS, macOS, Android or Linux"));
+    assert!(error
+        .message
+        .contains("target web, iOS, macOS, Android or Linux"));
 }
 
 #[test]
