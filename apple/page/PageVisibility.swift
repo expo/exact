@@ -1,10 +1,13 @@
 import UIKit
 
+@MainActor private func followScreenCapture(_: some NSObject) {}
+
 /// Give the session the state of its window's scene before it opens, then each change
 /// (LLP 1212.003 D3). A scene launched in the background opens hidden.
 @MainActor
 func followPage(_ screen: UIViewController, _ view: SessionView) {
   guard let scene = screen.view.window?.windowScene else { return }
+  followScreenCapture(view)
   let names = [
     UIScene.willEnterForegroundNotification, UIScene.didActivateNotification,
     UIScene.willDeactivateNotification, UIScene.didEnterBackgroundNotification,

@@ -1,6 +1,6 @@
-//! The board through the built command, over a private copy of notes.
+//! The board through the built command, over private app copies.
 #![cfg(unix)]
-mod support;
+use crate::support;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -506,4 +506,117 @@ fn a_refused_studio_verb_names_itself_in_its_envelope() {
         assert_eq!(exact(dir, words)["verb"], Value::Null, "{words:?}");
     }
     assert_eq!(exact(dir, &["open", "--bogus"])["verb"], "open");
+}
+
+#[cfg(target_os = "macos")]
+fn declare_pair(path: &Path) -> Value {
+    let pair = [("mac","macos"), ("phone","ios")].map(|(name,host)| json!({
+        "name":name, "host":host, "url":"/", "prefix":[{"press":"sheet"}], "fixture":[], "reads":[]
+    }));
+    std::fs::write(path.join("pair.json"), json!(pair).to_string()).unwrap();
+    pass(path, &["studio", "declare", "pair.json", "--live", "2"])
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn declare_native_pair() {
+    let app = App::new();
+    let declared = declare_pair(&app.0);
+    assert_eq!(board(&declared).len(), 2);
+    assert!(board(&declared).iter().all(|card| card["live"] == false));
+    let mut scenario = scenarios(&app.0)[0].clone();
+    scenario["host"] = json!("macos");
+    std::fs::write(app.0.join("reads.json"), json!([scenario]).to_string()).unwrap();
+    pass(&app.0, &["studio", "declare", "reads.json"]);
+    let refused = exact(&app.0, &["studio", "select", "list"]);
+    assert_eq!(refused["findings"][0]["id"], "studio.not-reproduced");
+    assert_eq!(launches(&app.0), 0);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "AppKit, permission to post keyboard events, and an iOS Simulator"]
+fn escape_dismisses_only_the_mac_sheet() {
+    use std::io::{BufRead, BufReader, Write};
+    use std::os::unix::net::UnixStream;
+    use std::time::{Duration, Instant};
+
+    let dir = tempfile::tempdir().unwrap();
+    let app = App(dir.path().join("navigation"));
+    let path = &app.0;
+    exact_session::copy_app(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("../apps/apple-navigation"),
+        path,
+    )
+    .unwrap();
+    let source = path.join("app.contract");
+    let contract = std::fs::read_to_string(&source).unwrap();
+    std::fs::write(&source, contract.replace("#007aff", "sheet.ink")).unwrap();
+    std::fs::write(
+        path.join("app.forma"),
+        "forma navigation\n\ntheme\n  sheet.ink = #007aff  scheme=fixed\n",
+    )
+    .unwrap();
+    declare_pair(path);
+    pass(path, &["studio", "select", "mac"]);
+    let both = pass(path, &["studio", "select", "phone"]);
+    for card in board(&both) {
+        assert_eq!(card["preview"]["preview"]["url"], "/sheet");
+    }
+
+    let edit = pass(path, &["studio", "edit", "sheet.ink", "#b91c1c"]);
+    let copies = edit["said"]["edited"]["copies"].as_array().unwrap();
+    assert_eq!(copies.len(), 2);
+    assert!(copies.contains(&json!(["mac", "replayed"])));
+
+    // Address only the window launched from this board, even if it isn't frontmost.
+    let processes = Command::new("ps")
+        .args(["-axo", "pid=,command="])
+        .output()
+        .unwrap();
+    let lines = String::from_utf8(processes.stdout).unwrap();
+    let root = path.canonicalize().unwrap();
+    let (pid, socket) = lines
+        .lines()
+        .find_map(|line| {
+            let (pid, command) = line.trim_start().split_once(' ')?;
+            let (exe, socket) = command
+                .trim_start()
+                .split_once(" --exact-control-socket ")?;
+            Path::new(exe).starts_with(&root).then_some((pid, socket))
+        })
+        .expect("the board's Mac window");
+    let url = || {
+        let mut stream = UnixStream::connect(socket).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(10)))
+            .unwrap();
+        writeln!(stream, "{}", json!({"op":"url"})).unwrap();
+        let line = BufReader::new(stream).lines().next().unwrap().unwrap();
+        serde_json::from_str::<Value>(&line).unwrap()["url"].clone()
+    };
+    assert_eq!(url(), "/sheet");
+    let escape = r#"
+import AppKit
+precondition(CGPreflightPostEventAccess())
+let pid = Int32(CommandLine.arguments.last!)!
+for down in [true, false] {
+    CGEvent(keyboardEventSource: nil, virtualKey: 53, keyDown: down)!.postToPid(pid)
+}
+"#;
+    assert!(Command::new("swift")
+        .args(["-e", escape, pid])
+        .status()
+        .unwrap()
+        .success());
+    let until = Instant::now() + Duration::from_secs(15);
+    while url() != "/" {
+        assert!(Instant::now() < until, "Escape left the Mac sheet open");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    pass(path, &["studio", "deselect", "mac"]);
+    assert!(UnixStream::connect(socket).is_err());
+    let phone = pass(path, &["studio", "input", "phone", "press", "sheet-reload"]);
+    assert_eq!(board(&phone)[1]["preview"]["preview"]["url"], "/sheet");
+    pass(path, &["close"]);
 }

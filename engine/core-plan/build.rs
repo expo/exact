@@ -345,6 +345,10 @@ fn update_kinds() {
 }
 
 fn main() {
+    product::marked("exact_layout_reads", product::code_links::LAYOUT_READS);
+    product::marked("exact_leaf_refresh", product::code_links::LEAF_REFRESH);
+    product::marked("exact_dialog_rows", product::code_links::DIALOG_ROWS);
+    product::marked("exact_out_of_flow", product::code_links::OUT_OF_FLOW);
     println!("cargo:rustc-check-cfg=cfg(exact_box_transforms)");
     println!("cargo:rustc-check-cfg=cfg(exact_android_frames)");
     println!("cargo:rustc-check-cfg=cfg(exact_hover_look)");

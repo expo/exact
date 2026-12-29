@@ -1321,6 +1321,8 @@ pub(crate) fn runtime_for(
         // The mounted panes still hold the old requests until the push paints.
         ("field-panes", field && (asks || pane_modal)),
         ("field-modal", field && pane_modal),
+        // A retained range adds comment boundaries but no element to the focus path.
+        ("field-ranges", field && crate::viewport_list::enabled(plan)),
         // Panes that ask for a width, or 0 to hide their column. A patch keeps the old content of
         // a column it finds hidden, so showing one takes another turn.
         ("split-asks", asks),

@@ -7,6 +7,8 @@ use gtk4::{graphene::Point, PickFlags};
 mod drags;
 #[path = "motion_ends.rs"]
 mod ends;
+#[path = "visibility.rs"]
+mod visibility;
 
 const CARD: &str = r##"component App:
   state open = false
@@ -199,7 +201,7 @@ fn a_calculated_translate_adds_nothing_to_the_records_of_a_box() {
     let style = size_of::<exact_core_engine::MotionStyle>();
     assert_eq!(
         [style, size_of::<Motion>(), size_of::<Moved>()],
-        [152, 304, 1000]
+        [152, 280, 1000]
     );
 }
 

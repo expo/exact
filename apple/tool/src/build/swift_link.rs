@@ -11,7 +11,9 @@ pub use macos_release::compile_macos_release;
 use macos_release::*;
 mod product;
 use product::*;
-pub(super) use product::{entitle_simulator, link_extension, SimulatorEntitlements};
+pub(super) use product::{
+    app_code_build, entitle_simulator, link_extension, SimulatorEntitlements,
+};
 
 impl core_product::Selected {
     fn has_intent_parameters(&self) -> bool {
@@ -284,6 +286,10 @@ pub(super) fn text_sources(
         }
         sources.swift(trim || numerals, "swift/TextBox");
         sources.swift(reloadable || selection::line_room(plan), "fonts/LineRoom");
+        sources.swift(
+            reloadable || selection::grouped_labels(plan),
+            "fonts/GroupedLabel",
+        );
     }
     let hovered = reload.is_some_and(|h| h.hover) || selection::appkit::hovered_runs(plan);
     let inline = reloadable
@@ -639,7 +645,7 @@ pub(super) fn select_opt_in_hosts(
     sources.swift(hooks.inset_clip, "clip/InsetClip");
     sources.swift(hooks.inset_clip && hooks.button, "clip/ButtonClip");
     sources.swift(
-        hooks.text_size_limit || own.config.uikit.date_metrics,
+        hooks.text_size_limit || own.config.uikit.date_metrics || selection::grouped_labels(plan),
         "text-size/TextSizeCategory",
     );
     sources.swift(hooks.text_size_limit, "text-size/TextSizeLimit");
@@ -1215,7 +1221,7 @@ pub(super) fn compile_and_link(
     } else if per_app {
         let transport = sources.iter().any(|p| p.ends_with("TransportHost.swift"));
         let counted = ctx.probe.is_some_and(|p| p.name == "counted");
-        let lifecycle = ctx.own.config.wakelock || ctx.own.config.uikit.orientationlock;
+        let lifecycle = ctx.own.config.screen_requests();
         args.extend(swift_defines(host_defines(&hooks, &ctx.flags)));
         args.extend(swift_defines([
             (ctx.piece == "image_reports", "IMAGE_REPORTS"),

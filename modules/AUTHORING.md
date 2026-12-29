@@ -326,6 +326,92 @@ UTF-16 code units. The prefix ends where the selection starts and drops
 a split surrogate at either edge. Secure or unverifiable fields give no
 context. Avoid logging or saving the prefix.
 
+### Choose a menu command or dictate into another app
+
+On macOS, install and grant `desktop-accessibility` as above. Choose a
+different Control-Shift-function key for each stream. Keep the destination
+app in front. Opening a stream registers its key. Only a fresh press
+starts a read or authorizes a recording.
+
+This example proposes File → Export as PDF on Control-Shift-F9.
+Control-Shift-F10 replaces the selection with a sample transcript.
+Choose **Use shortcut** before returning to the editor to try
+Command+Shift+N instead.
+
+```contract
+use MenuReading, menuCommands, invokeMenuCommand from "local/desktop-accessibility"
+use DictationTarget, dictateHere, insertDictatedText, dispatchShortcut from "local/desktop-accessibility"
+
+component App:
+  resource menu = menuCommands(functionKey=9) as shape MenuReading else empty()
+  resource target = dictateHere(functionKey=10) as shape DictationTarget else empty()
+  state shortcut = false
+  mutation result as shape string
+  task offer when current(menu) && menu.commands.length > 0 key=(menu.commands.at(0)?.choice ?? ""):
+    change(exportPDF)
+  action exportPDF:
+    let matches = menu.commands.slice(0, 512).filter(item => item.path == "File → Export as PDF" && item.enabled)
+    if matches.length == 1:
+      send result = invokeMenuCommand(choice=(matches.at(0)?.choice ?? ""))
+  task complete when current(target) && target.recording != "" key=target.recording:
+    change(deliver)
+  action deliver:
+    if shortcut:
+      send result = dispatchShortcut(recording=target.recording, keys="Command+Shift+N")
+    else:
+      send result = insertDictatedText(recording=target.recording, text="Tea 🍵")
+  action toggle:
+    shortcut = !shortcut
+  view:
+    scroll width="100%" height="100%":
+      button (shortcut ? "Use text" : "Use shortcut") press=toggle
+      text target.reason
+      text menu.reason
+      text (result ?? "")
+      for command in menu.commands key=command.choice:
+        if command.enabled:
+          text command.path
+```
+
+**Menus.** Read `menu.commands` for the closed menu. Each row carries
+`path`, `enabled`, `shortcut` and a single-use `choice`. A shortcut can
+be empty or use a numeric glyph or virtual key when macOS supplies no
+character. Disabled ancestors disable their descendants. A partial read,
+more than eight path components or more than 512 accessibility nodes
+(including containers and separators) gives an empty list and a reason.
+
+The provider skips separators, empty menus and items with an empty title
+or a title containing the path separator ` → `. Read `menu.omitted` for
+the number skipped. A skipped submenu counts once, including its contents.
+
+Pass the matching choice to `invokeMenuCommand` while the same app is
+frontmost. Clicking a button in your own window can change the frontmost
+app. Use a voice selection or a task as above. The confirmation names
+the bundle and path. After **Allow Once**, the provider scans again and
+presses only a unique enabled match with the same shortcut. Every attempt
+consumes that reading, including cancellation. Escape, closing the panel
+or pressing the same hotkey again cancels either confirmation. If macOS
+cannot reserve Escape for the panel, the provider refuses the action.
+
+**Dictation.** Start recording when `dictateHere` supplies a nonempty
+`recording`. Keep that ID with the audio and pass it to
+`insertDictatedText` with the final transcript, even if recording took
+more than five seconds. The provider does not record audio. It sets the
+selected text directly and leaves the clipboard alone. The field must
+support selection replacement and focus notifications. Secure fields,
+leaving the editor even briefly, a new press on that key or stopping
+the stream invalidate the target. Start a new recording after a refusal.
+
+For a voice command, spend the same ID on `dispatchShortcut` instead.
+It requires its own confirmation of the bundle and keys. Use `Command+`
+or `Command+Shift+` followed by one uppercase A–Z letter. The current
+keyboard layout must map it to exactly one key. Success means the key
+events were posted to the editor. The editor decides how to handle them.
+
+All three actions return an empty string on success or a reason to show
+the user. A failed accessibility action can have an uncertain outcome.
+Check the destination before trying again.
+
 ### Record clicks in other apps
 
 On macOS, run `exact module install global-pointer` and add
@@ -6260,11 +6346,32 @@ Authorize the same capability in the app's `grants`. A declaration and a
 platform prompt serve different purposes. The person using the device
 can still deny access.
 
-On iOS, macOS and Android, check, module inspection and build preflight
-refuse `requires notifications.push` in a selected app-owned module.
-Registration events for these modules are deferred to 1.0. For one
-registration result on iOS or Android, remove the requirement, keep the app grant and call
-`subscribePush()` from [`@exact/notifications`](PACKAGES.md#exactnotifications).
+To hear when APNs replaces a token while the app is running, add
+`requires notifications.push` under `module:` and `"notifications.push"` to
+`grants` in `app.json`. Implement this method on the module’s `ExactModule`
+subclass in `ios/`.
+
+```swift
+func pushRegistration(_ result: Result<Data, Error>) {
+  switch result {
+  case .success(let token): updateRegistration(token)
+  case .failure(let error): registrationFailed(error)
+  }
+}
+```
+
+Supply the two handlers in your module. Check which account is signed in
+before sending the new token to your server. The host calls the method on
+the main actor in each live session, in the order UIKit reports results.
+An error leaves the module listening. There is no replay when a session opens.
+
+The requirement selects the callback and the APNs entitlement in a
+standalone iOS build from source. It does not prompt or start registration.
+After opt-in, call `UIApplication.shared.registerForRemoteNotifications()`
+or use [`subscribePush()`](PACKAGES.md#register-for-push) for one result per
+call. For live registration, enable push on the app identifier and sign
+with a matching profile. Prebuilt hosts, other platforms and Rust providers
+cannot use this callback. Remove the requirement there.
 
 Local reminders need no push grant. In a standalone iOS, macOS or Android app
 without collections, use `scheduleLocal` with `notifications.deliver` to show a

@@ -236,6 +236,10 @@ pub(super) fn add_sources(
     consulted: &mut BTreeSet<PathBuf>,
 ) -> Result<(), String> {
     let runs = runs_programs(schema);
+    let push = schema.slices[0]
+        .grants
+        .iter()
+        .any(|g| matches!(g, GrantSpec::Capability { name } if name == PUSH_REGISTRATION));
     let mac_error = runs
         .then(|| check_program_arguments(schema).err())
         .flatten();
@@ -292,6 +296,12 @@ pub(super) fn add_sources(
                     refusal = Some(format!(
                         "The installed windowCapture stream needs macOS or Windows. Add a provider in modules/window-capture/{}/ or remove the stream on this host.",
                         target.as_str()
+                    ));
+                    vec![]
+                }
+                Ok(files) if push && target == Target::Ios && files == [rust::ENTRY] => {
+                    refusal = Some(format!(
+                        "{PUSH_REQUIREMENT} needs a Swift provider. Implement pushRegistration(_:) in ios/ or remove the requirement."
                     ));
                     vec![]
                 }

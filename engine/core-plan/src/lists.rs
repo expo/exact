@@ -1115,9 +1115,9 @@ fn repairs() -> impl Iterator<Item = (&'static str, &'static str)> {
         #[cfg(not(exact_core_product))]
         ("prop.keyboardAccessory", "Only iOS presents `-exact-keyboard-accessory`. Omit it and put a Done button beside the editor."),
         #[cfg(not(exact_core_product))]
-        ("prop.screencapture", "Only Android keeps a window out of screenshots and recordings so far. Put the element with `screencapture` under `if page.platform == \"android\":`, and on this host show the private value only after a press."),
+        ("prop.screencapture", "Only Android keeps a window out of screenshots and recordings. On iOS, read `exactPage().screenCaptured` to hide content during recording or mirroring. A screenshot gives no warning. Put the element with `screencapture` under `if page.platform == \"android\":`, and on this host show the private value only after a press."),
         #[cfg(not(exact_core_product))]
-        ("prop.screenbrightness", "Only Android sets the brightness of its window so far. Put the element with `screenbrightness` under `if page.platform == \"android\":`, and on this host show the code large, dark on white."),
+        ("prop.screenbrightness", "Only Android and standalone iOS apps set brightness. Put `screenbrightness` under `if page.platform == \"android\":` or `if page.platform == \"ios\":`. On this host show the code large, dark on white."),
         #[cfg(not(exact_core_product))]
         ("prop.textAxis", "Only Android, iOS and macOS wrap the text of an `input` so far. Omit `-exact-text-axis` and `field-sizing` from this entry. To show the whole value, put a `text` with the same value, `width=\"100%\"` and `overflow-wrap=\"break-word\"` below the input."),
         #[cfg(not(exact_core_product))]
