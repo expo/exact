@@ -490,8 +490,11 @@ fn window_toolbar(file: &File, host: Option<&str>) -> Result<(), contract_lower:
         else {
             continue;
         };
+        // Selection folds page.platform before the target check. The whole-file
+        // check still sees both arms of that expression.
         let Some(attr) = attrs.iter().find(|a| {
             a.name == "toolbarPlacement"
+                && (host.is_some() || matches!(a.value, Expr::Str(..)))
                 && a.value
                     .walk()
                     .any(|e| matches!(e, Expr::Str(s, _) if s == "window"))
@@ -503,11 +506,12 @@ fn window_toolbar(file: &File, host: Option<&str>) -> Result<(), contract_lower:
             root.is_some_and(|root| root.child_lists().flatten().any(|n| std::ptr::eq(n, node)));
         let fix = if !matches!(host, None | Some("macos")) {
             "requires macOS. Put these buttons in a route header on this host."
+        } else if word(attrs, "toolbarPlacement") != Some("window") {
+            "needs a literal placement on macOS. Use page.platform to choose the placement for each host."
         } else if found
             || !direct
             || tag != "row"
             || word(attrs, "role") != Some("toolbar")
-            || word(attrs, "toolbarPlacement") != Some("window")
             || word(attrs, "id").is_none_or(|s| s.trim().is_empty())
         {
             "needs one row with role=\"toolbar\" and a literal id directly under the window root."

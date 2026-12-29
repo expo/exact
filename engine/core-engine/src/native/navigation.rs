@@ -536,7 +536,7 @@ impl Navigation {
                     }
                 }
             }
-            #[cfg(all(exact_host_appkit, exact_bar_placement))]
+            #[cfg(all(exact_host_appkit, any(not(exact_core_product), exact_bar_placement)))]
             if !self.drawn_bars {
                 self.publish_window_commands(reader, numbers, sides, r.node);
             }

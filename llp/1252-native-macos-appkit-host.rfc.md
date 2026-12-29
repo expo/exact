@@ -166,16 +166,23 @@ sheet.
 
 A window can declare one `row role="toolbar" toolbarPlacement="window" id="mail"`
 directly under its root. Give each button a distinct literal `id` and a `press`
-handler. AppKit saves the order, visible commands and display mode under the
-row ID. The button ID follows the command when its title or position changes.
-Windows share that arrangement. Each window supplies its own targets and enabled
-state. The delegate receives the complete command set before AppKit restores it.
+handler. In a shared view use
+`toolbarPlacement=(page.platform == "macos" ? "window" : "")`.
+On macOS AppKit saves the order, visible commands and display mode under the
+row ID. Each window supplies its own targets and enabled state. The button ID
+follows the command when its title changes. A command without a symbol uses
+the same text button and overflow entry as a header action.
 
-AppKit mirrors item removals by index across toolbars with the same identifier.
-When a page adds Back, search or header items, a separate toolbar presents them
-alongside the commands. Only edits to the commands and display mode reach the
-shared toolbar. `list_windows_on_main` checks the arrangement after a change of
-page, a new window and a fresh launch.
+AppKit mirrors edits by index across toolbars with the same identifier.
+Only window commands belong in that toolbar. A window with Back, search,
+header actions or sidebar controls presents them alongside the commands in a
+separate toolbar. A page can also hide a command with `display="none"` without
+changing the saved order. After a move, apply the most recent page state.
+
+`list_windows_on_main` and `list_windows_on_appkit` move a command beside Back
+and search, then check the order and display mode in another window and after
+a fresh launch. `each_window_finds_its_sidebar_as_it_was` shows a sidebar after
+a second window opens and checks that both saved toolbars contain only Add.
 
 Both Apple hosts share the Origin session bindings and select the clock and
 identifier entries only when needed. Origin windows omit the text-scale entry

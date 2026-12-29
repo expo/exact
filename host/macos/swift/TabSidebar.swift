@@ -1,5 +1,7 @@
 import AppKit
 
+@inline(__always) private func macProjectSidebar<T>(_: T, _: NSWindow) -> Bool { false }
+
 /// The tabs of the root `tablist` as the sidebar of a window. The app owns the selection: a click
 /// or an arrow key presses the tab, and the list shows the tab that the app publishes.
 @MainActor
@@ -189,11 +191,13 @@ final class MacTabSidebar: NSSplitViewController, NSOutlineViewDataSource,
   private func showButton(_ shown: Bool) {
     guard let window = host.window else { return }
     let owner = MacToolbarHost.of(host)
-    for (index, item) in Self.items.enumerated() {
-      if shown {
-        owner.toolbar.insertItem(withItemIdentifier: item, at: index)
-      } else {
-        owner.toolbar.removeItem(at: 0)
+    if !macProjectSidebar(owner, window) {
+      for (index, item) in Self.items.enumerated() {
+        if shown {
+          owner.toolbar.insertItem(withItemIdentifier: item, at: index)
+        } else {
+          owner.toolbar.removeItem(at: 0)
+        }
       }
     }
     let atMinimum = window.frame.height == window.minSize.height
@@ -403,7 +407,7 @@ func macSidebarDivider(_ owner: MacToolbarHost, _ id: NSToolbarItem.Identifier) 
   }
 }
 
-@MainActor func syncMacSidebar(_ host: SessionView, _ snapshot: Snapshot, _ revision: Revision) {
+@MainActor func updateMacSidebar(_ host: SessionView, _ snapshot: Snapshot, _ revision: Revision) {
   let (bar, label) = (SceneTable.tabbar.rawValue, SceneTable.label.rawValue)
   let isTab = { (id: UInt32) in
     (snapshot.row(id, .tabbaritem) as ExactSceneTabBarItem?) != nil

@@ -4,17 +4,29 @@ extension MacToolbarHost.ItemSpec {
   var isCommand: Bool { identifier.hasPrefix("exact.command.") }
 }
 
-func macCommandDefaults(_ owner: MacToolbarHost) -> [NSToolbarItem.Identifier]? {
+final class MacSavedToolbar: NSToolbar {
+  var defaults: [NSToolbarItem.Identifier] = []
+}
+
+func macCommandDefaults(_ owner: MacToolbarHost, _ bar: NSToolbar) -> [NSToolbarItem.Identifier]? {
+  if let saved = bar as? MacSavedToolbar { return saved.defaults }
   guard owner.toolbar.allowsUserCustomization else { return nil }
   return owner.items.filter(\.isCommand).map { NSToolbarItem.Identifier($0.identifier) }
 }
 
-@MainActor func macCommandItem(_ owner: MacToolbarHost, _ spec: MacToolbarHost.ItemSpec)
-  -> NSToolbarItem?
-{
-  guard spec.isCommand else { return nil }
-  let item = NSToolbarItem(itemIdentifier: NSToolbarItem.Identifier(spec.identifier))
-  updateCommand(item, owner, spec)
+@MainActor func macCommandItem(
+  _ owner: MacToolbarHost, _ bar: NSToolbar, _ id: NSToolbarItem.Identifier
+) -> NSToolbarItem? {
+  guard id.rawValue.hasPrefix("exact.command.") else { return nil }
+  let item = NSToolbarItem(itemIdentifier: id)
+  if let spec = owner.items.first(where: { $0.identifier == id.rawValue }) {
+    updateCommand(item, owner, spec)
+  } else {
+    // AppKit mirrors edits by index. Keep a hidden command's place in the
+    // detached toolbar when another window moves it.
+    guard let saved = bar as? MacSavedToolbar, saved.defaults.contains(id) else { return nil }
+    item.isEnabled = false
+  }
   return item
 }
 
@@ -24,8 +36,21 @@ private func updateCommand(
   item.label = spec.title
   item.paletteLabel = spec.title
   item.toolTip = spec.toolTip ?? spec.title
-  item.image = spec.symbolName.flatMap {
+  let icon = spec.symbolName.flatMap {
     macTemplateIcon($0, 17) ?? NSImage(systemSymbolName: $0, accessibilityDescription: spec.title)
+  }
+  if let icon {
+    if item.view != nil {
+      item.view = nil
+      item.menuFormRepresentation = nil
+    }
+    item.image = icon
+  } else {
+    let button =
+      item.view as? NSButton
+      ?? NSButton(title: spec.title, target: owner, action: #selector(owner.handleItem(_:)))
+    button.title = spec.title
+    owner.installButton(button, on: item, for: spec)
   }
   item.tag = Int(spec.nodeId)
   item.target = owner
@@ -39,15 +64,20 @@ private func updateCommand(
 func macReconcileCommands(_ owner: MacToolbarHost, _ previous: [MacToolbarHost.ItemSpec]) -> Bool {
   let bar = owner.toolbar
   let commands = owner.items.filter(\.isCommand)
-  guard !commands.isEmpty else { return false }
-  if bar.delegate == nil {
+  guard bar.allowsUserCustomization || !commands.isEmpty else { return false }
+  if let bar = bar as? MacSavedToolbar, bar.delegate == nil {
+    if bar.defaults.isEmpty {
+      bar.defaults = commands.map { NSToolbarItem.Identifier($0.identifier) }
+    }
     bar.allowsUserCustomization = true
     bar.delegate = owner
     bar.autosavesConfiguration = true
   }
-  (bar as? MacPageToolbar)?.refreshPage(owner, previous: previous)
-  for item in bar.items {
-    if let spec = commands.first(where: { $0.identifier == item.itemIdentifier.rawValue }) {
+  let page = bar as? MacPageToolbar
+  for item in bar.items + (page?.saved.items ?? []) {
+    if let spec = commands.first(where: { $0.identifier == item.itemIdentifier.rawValue }),
+      !previous.contains(spec)
+    {
       updateCommand(item, owner, spec)
     }
   }
@@ -61,6 +91,7 @@ private final class MacPageToolbar: NSToolbar {
   let saved: NSToolbar
   private var applying = false
   private var pending = false
+  private var presented: [MacToolbarHost.ItemSpec] = []
   private var observations: [NSKeyValueObservation] = []
 
   init(_ owner: MacToolbarHost) {
@@ -95,36 +126,46 @@ private final class MacPageToolbar: NSToolbar {
     DispatchQueue.main.async { [weak self] in
       guard let self, let owner = self.delegate as? MacToolbarHost else { return }
       self.pending = false
-      self.apply(from, owner)
-      if from === self { self.apply(self.saved, owner) }
+      if from === self { self.saveEdit() }
+      self.project(owner)
     }
   }
 
-  func refreshPage(_ owner: MacToolbarHost, previous: [MacToolbarHost.ItemSpec]) {
+  // A page can temporarily hide a command. An edit only rearranges the
+  // commands offered when the person made it.
+  private func saveEdit() {
     applying = true
     defer { applying = false }
-    for spec in owner.items where !spec.isCommand && !previous.contains(spec) {
+    var ids = items.map(\.itemIdentifier).filter { $0.rawValue.hasPrefix("exact.command.") }
+    for (index, item) in saved.items.enumerated()
+    where !presented.contains(where: { $0.identifier == item.itemIdentifier.rawValue }) {
+      ids.insert(item.itemIdentifier, at: min(index, ids.count))
+    }
+    reconcile(saved, ids)
+  }
+
+  func project(_ owner: MacToolbarHost) {
+    // The queued edit calls this again with the latest page and command state.
+    guard !applying, !pending else { return }
+    applying = true
+    defer { applying = false }
+    for spec in owner.items where !spec.isCommand && !presented.contains(spec) {
       if let index = items.firstIndex(where: { $0.itemIdentifier.rawValue == spec.identifier }) {
         removeItem(at: index)
       }
     }
+    presented = owner.items
+    let start = macSidebarItems(owner) ?? []
+    let back = owner.showBackButton ? [MacToolbarHost.backId] : []
+    let commands = saved.items.map(\.itemIdentifier).filter { id in
+      presented.contains { $0.isCommand && $0.identifier == id.rawValue }
+    }
+    let page = owner.identifiers.filter { !$0.rawValue.hasPrefix("exact.command.") }
+    reconcile(self, start + back + commands + page)
+    centeredItemIdentifiers = Set(owner.segments.map(\.itemIdentifier))
   }
 
-  func apply(_ source: NSToolbar, _ owner: MacToolbarHost) {
-    guard !applying, !pending else { return }
-    applying = true
-    defer { applying = false }
-    let target = source === self ? saved : self
-    let commands = source.items.map(\.itemIdentifier).filter {
-      $0.rawValue.hasPrefix("exact.command.")
-    }
-    var ids = commands
-    if target === self {
-      let start = macSidebarItems(owner) ?? []
-      let back = owner.showBackButton ? [MacToolbarHost.backId] : []
-      let page = owner.identifiers.filter { !$0.rawValue.hasPrefix("exact.command.") }
-      ids = start + back + commands + page
-    }
+  private func reconcile(_ target: NSToolbar, _ ids: [NSToolbarItem.Identifier]) {
     for (index, item) in target.items.enumerated().reversed()
     where !ids.contains(item.itemIdentifier) {
       target.removeItem(at: index)
@@ -136,7 +177,6 @@ private final class MacPageToolbar: NSToolbar {
       }
       target.insertItem(withItemIdentifier: id, at: index)
     }
-    if target === self { centeredItemIdentifiers = Set(owner.segments.map(\.itemIdentifier)) }
   }
 }
 
@@ -150,16 +190,27 @@ extension MacToolbarHost {
   @MainActor func projectPage(_ window: NSWindow) {
     guard toolbar.allowsUserCustomization else { return }
     if let page = toolbar as? MacPageToolbar {
-      page.apply(page.saved, self)
+      page.project(self)
     } else if showBackButton || searchItem != nil || !segments.isEmpty
       || macSidebarItems(self) != nil
       || items.contains(where: { !$0.isCommand })
+      || (toolbar as? MacSavedToolbar)?.defaults.count != items.count
     {
       let page = MacPageToolbar(self)
       toolbar = page
-      showMacToolbar(window, page, true)
-      page.apply(page.saved, self)
+      if window.toolbar === page.saved { showMacToolbar(window, page, true) }
+      page.project(self)
       page.connect()
     }
   }
+}
+
+@MainActor func macProjectSidebar(_ owner: MacToolbarHost, _ window: NSWindow) -> Bool {
+  guard owner.toolbar.allowsUserCustomization else { return false }
+  // A tracking separator needs a window when AppKit registers it.
+  if window.toolbar == nil && macSidebarItems(owner) != nil {
+    showMacToolbar(window, owner.toolbar, true)
+  }
+  owner.projectPage(window)
+  return true
 }

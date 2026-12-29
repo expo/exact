@@ -142,24 +142,23 @@ fn list_navigation_on_main() {
 #[test]
 #[ignore = "exercises AppKit list windows and sibling wakeups on the worker"]
 fn list_windows_on_appkit() {
-    exercise_list_fixture(
-        true,
-        "Windows",
-        include_str!("windows.contract"),
-        include_str!("WindowsWindow.swift"),
-    );
+    exercise_windows(true);
 }
 
-#[test]
-#[ignore = "checks list windows with the worker disabled"]
-fn list_windows_on_main() {
+fn exercise_windows(worker: bool) {
     let home = exercise_list_fixture(
-        false,
+        worker,
         "Windows",
         include_str!("windows.contract"),
         include_str!("WindowsWindow.swift"),
     );
     run_window(&home, "ListWindows", ["--exact-background", "--restored"]);
+}
+
+#[test]
+#[ignore = "checks list windows with the worker disabled"]
+fn list_windows_on_main() {
+    exercise_windows(false);
 }
 
 #[test]

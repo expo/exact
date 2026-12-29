@@ -6,8 +6,11 @@ import Foundation
 
 // Only apps with a window command set link the concrete overloads.
 @inline(__always) private func macReconcileCommands<T, U>(_: T, _: U) -> Bool { false }
-@inline(__always) private func macCommandDefaults<T>(_: T) -> [NSToolbarItem.Identifier]? { nil }
-@inline(__always) private func macCommandItem<T, U>(_: T, _: U) -> NSToolbarItem? { nil }
+@inline(__always)
+private func macCommandDefaults<T>(_: T, _: NSToolbar) -> [NSToolbarItem.Identifier]? { nil }
+@inline(__always) private func macCommandItem<T>(_: T, _: NSToolbar, _: NSToolbarItem.Identifier)
+  -> NSToolbarItem?
+{ nil }
 
 /// Native macOS toolbar delegate minting fresh `NSToolbarItem` instances per toolbar so multi-window
 /// apps never collide on shared toolbar items (`Exact2 Trap 29`).
@@ -139,11 +142,12 @@ final class MacToolbarHost: NSObject, NSToolbarDelegate, NSToolbarItemValidation
   }
 
   func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-    macCommandDefaults(self) ?? afterSidebar([Self.backId] + identifiers)
+    macCommandDefaults(self, toolbar) ?? afterSidebar([Self.backId] + identifiers)
   }
 
   func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-    macCommandDefaults(self) ?? afterSidebar((showBackButton ? [Self.backId] : []) + identifiers)
+    macCommandDefaults(self, toolbar)
+      ?? afterSidebar((showBackButton ? [Self.backId] : []) + identifiers)
   }
 
   func toolbar(
@@ -161,9 +165,9 @@ final class MacToolbarHost: NSObject, NSToolbarDelegate, NSToolbarItemValidation
       item.isEnabled = validateToolbarItem(item)
       return item
     }
+    if let command = macCommandItem(self, toolbar, itemIdentifier) { return command }
     guard let spec = items.first(where: { $0.identifier == itemIdentifier.rawValue })
     else { return macSidebarDivider(self, itemIdentifier) }
-    if let command = macCommandItem(self, spec) { return command }
     // Always mint a fresh `NSToolbarItem` per toolbar (`Exact2 Trap 29`).
     let item = NSToolbarItem(itemIdentifier: itemIdentifier)
     macApplyPriority(item, spec.flags)
@@ -186,7 +190,6 @@ final class MacToolbarHost: NSObject, NSToolbarDelegate, NSToolbarItemValidation
       item.image = icon
     } else {
       let btn = menuButton ?? NSButton(title: spec.title, target: self, action: press)
-      btn.bezelStyle = .texturedRounded
       if let icon, spec.searchFlags == 0 {
         // The button that AppKit makes for an image item has these values.
         btn.image = icon
@@ -204,21 +207,26 @@ final class MacToolbarHost: NSObject, NSToolbarDelegate, NSToolbarItemValidation
         btn.setAccessibilityLabel(spec.title)
       }
       if busy { showMacToolbarSpinner(spec.symbolName, in: btn) }
-      btn.tag = Int(spec.nodeId)
-      btn.isEnabled = spec.enabled
-      btn.toolTip = item.toolTip
-      item.view = btn
-      // AppKit's own entry in the overflow menu is always off for an item with a view.
-      let entry = NSMenuItem(
-        title: spec.title, action: spec.enabled ? #selector(handleItem(_:)) : nil, keyEquivalent: ""
-      )
-      entry.target = self
-      entry.tag = btn.tag
-      item.menuFormRepresentation = entry
+      installButton(btn, on: item, for: spec)
     }
     item.target = self
     item.action = #selector(handleItem(_:))
     return item
+  }
+
+  func installButton(_ btn: NSButton, on item: NSToolbarItem, for spec: ItemSpec) {
+    btn.bezelStyle = .texturedRounded
+    btn.tag = Int(spec.nodeId)
+    btn.isEnabled = spec.enabled
+    btn.toolTip = item.toolTip
+    item.view = btn
+    // AppKit's own entry in the overflow menu is always off for an item with a view.
+    let entry = NSMenuItem(
+      title: spec.title, action: spec.enabled ? #selector(handleItem(_:)) : nil, keyEquivalent: ""
+    )
+    entry.target = self
+    entry.tag = btn.tag
+    item.menuFormRepresentation = entry
   }
 
   @objc private func handleBack(_ sender: Any?) {

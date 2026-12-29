@@ -57,35 +57,36 @@ extension ExactMacAppDelegate {
       fatalError("missing customizable window toolbar")
     }
     let archive = NSToolbarItem.Identifier("exact.command.archive")
-    func checkLayout(_ window: NSWindow) {
+    let refresh = NSToolbarItem.Identifier("exact.command.refresh")
+    func checkLayout(_ window: NSWindow, edited: Bool = true) {
       window.layoutIfNeeded()
       let toolbar = window.accessibilityChildren()?.compactMap { $0 as? NSAccessibilityProtocol }
         .first { $0.accessibilityRole() == .toolbar }
       let names = toolbar?.accessibilityChildren()?.compactMap {
         ($0 as? NSAccessibilityProtocol)?.accessibilityLabel()
       }
-      guard let bar = window.toolbar, bar.displayMode == .iconAndLabel,
+      guard let bar = window.toolbar, bar.displayMode == (edited ? .iconAndLabel : .iconOnly),
         bar.items.filter({ $0.itemIdentifier.rawValue.hasPrefix("exact.command.") }).map(\.label)
-          == ["Refresh", "Archive"],
+          == (edited ? ["Refresh", "Archive"] : ["Archive", "Refresh"]),
         let item = bar.items.first(where: { $0.itemIdentifier == archive }),
         item.paletteLabel == "Archive", item.image?.accessibilityDescription == "Archive",
         item.menuFormRepresentation?.title == "Archive", names?.contains("Archive") == true
-      else { fatalError("lost window commands or display mode") }
+      else {
+        fatalError("lost window commands or display mode \(window.toolbar!.items.map(\.label))")
+      }
     }
     if CommandLine.arguments.contains("--restored") {
       checkLayout(window)
       return
     }
     guard bar.items.map(\.label) == ["Archive", "Share", "Refresh"] else {
-      fatalError("unexpected default items")
+      fatalError("unexpected default items \(bar.items.map(\.label))")
     }
-    bar.removeItem(at: 1)
-    bar.removeItem(at: 0)
-    bar.insertItem(withItemIdentifier: archive, at: 1)
     bar.displayMode = .iconOnly
-    precondition(bar.displayMode == .iconOnly)
-    bar.displayMode = .iconAndLabel
-    checkLayout(window)
+    guard let item = bar.items.first(where: { $0.itemIdentifier == refresh }),
+      let button = item.view as? NSButton, button.title == "Refresh",
+      item.menuFormRepresentation?.title == "Refresh", item.paletteLabel == "Refresh"
+    else { fatalError("missing text button in icon mode") }
     let rows = find("rows", in: host)!
     guard let list = host.views[rows] as? SceneScrollView, scriptAppScroll(host, rows, 1200),
       scriptAppScrollSettle(host, rows)
@@ -95,9 +96,12 @@ extension ExactMacAppDelegate {
     let detail = message(2)
     let target = "exact:entity:note:/note"
     guard findAppWindowByTarget(appHandle, target) == 2 else { fatalError("unregistered note") }
+    checkLayout(detail.window!, edited: false)
     press("star", in: detail)
     until("local edit") { label("title", in: detail) == "Starred" }
-    checkLayout(detail.window!)
+    let share = NSToolbarItem.Identifier("exact.command.share")
+    guard detail.window!.toolbar!.items.map(\.itemIdentifier) == [archive, share, refresh]
+    else { fatalError("Share did not appear in its declared position") }
     let inboxSize = host.frame.size
     press("again", in: host)
     until("reuse request") { label("requests", in: host) == "Reuse 1" }
@@ -223,6 +227,8 @@ extension ExactMacAppDelegate {
       label("title", in: detail) == "Starred", host.session == original
     else { fatalError("Dock reopen lost the scrolled inbox or its sibling") }
     page("visible live 3 idle")
+    // The next page hides Share itself. Moving another command past it must
+    // leave its place in the inbox alone.
     press("leave", in: detail)
     until("new destination") {
       label("other", in: detail) == "Other" && findAppWindowByTarget(appHandle, target) == 0
@@ -230,16 +236,53 @@ extension ExactMacAppDelegate {
     guard windows.findWindow(sessionId: 0, targetId: target) == nil else {
       fatalError("reusing a window that left the destination")
     }
-    press("again", in: host)
+    let owner = MacToolbarHost.of(detail)
+    let active = detail.window!.toolbar!
+    guard let pageSearch = active.items.last as? NSSearchToolbarItem,
+      active.items.first?.itemIdentifier == MacToolbarHost.backId,
+      !active.items.contains(where: { $0.itemIdentifier == share }),
+      owner.toolbarAllowedItemIdentifiers(active) == [archive, refresh],
+      owner.toolbarImmovableItemIdentifiers(active) == [
+        MacToolbarHost.backId, pageSearch.itemIdentifier,
+      ],
+      let index = active.items.firstIndex(where: { $0.itemIdentifier == archive })
+    else { fatalError("missing page controls \(active.items.map(\.itemIdentifier))") }
+    // A page action disappears while AppKit is still finishing the move.
+    let latest = owner.items
+    let pageAction = MacToolbarHost.ItemSpec(
+      identifier: "exact.chrome.test", title: "Done", toolTip: nil, symbolName: nil,
+      nodeId: 0, enabled: true, leading: false)
+    owner.sync(items: latest + [pageAction], showBack: true, search: pageSearch)
+    owner.projectPage(detail.window!)
+    precondition(active.items.contains { $0.itemIdentifier.rawValue == pageAction.identifier })
+    active.removeItem(at: index)
+    active.insertItem(withItemIdentifier: archive, at: index + 1)
+    active.displayMode = .iconAndLabel
+    owner.sync(items: latest, showBack: true, search: pageSearch)
+    owner.projectPage(detail.window!)
+    until("customization in inbox") {
+      bar.items.map(\.itemIdentifier) == [refresh, share, archive]
+        && bar.displayMode == .iconAndLabel
+    }
+    guard active.items.last === pageSearch,
+      active.items.map(\.itemIdentifier) == [
+        MacToolbarHost.backId, refresh, archive, pageSearch.itemIdentifier,
+      ]
+    else { fatalError("lost a page update during customization") }
+    bar.removeItem(at: 1)
     checkLayout(detail.window!)
     checkLayout(window)
-    let active = detail.window!.toolbar!
+    press("again", in: host)
     guard let command = active.items.first(where: { $0.itemIdentifier == archive }),
       let action = command.action, command.isEnabled,
       NSApp.sendAction(action, to: command.target, from: command)
     else { fatalError("Archive unavailable after leaving the message") }
     until("archive selection") { label("deliveries", in: detail) == "0 opens saved star" }
-    precondition(label("deliveries", in: host) == "0 opens empty")
+    for toolbar in [active, owner.savedToolbar] {
+      guard toolbar.items.first(where: { $0.itemIdentifier == refresh })?.isEnabled == false
+      else { fatalError("stale command state in \(toolbar.identifier)") }
+    }
+    precondition(label("deliveries", in: host) == "0 opens empty" && button.isEnabled)
     let replacement = message(4)
     checkLayout(replacement.window!)
     guard label("window-name", in: host) == "Window main.",
@@ -259,6 +302,12 @@ extension ExactMacAppDelegate {
       label("login", in: host) == "Signed out" && windows.liveCount == 1
         && detail.session == nil && replacement.session == nil && compose.session == nil
     }
+    guard
+      window.toolbar?.items.contains(where: {
+        $0.itemIdentifier.rawValue.hasPrefix("exact.command.")
+      }) != true,
+      bar.items.map(\.itemIdentifier) == [refresh, archive]
+    else { fatalError("hiding the command row left commands visible or erased the arrangement") }
     guard findAppWindowByTarget(appHandle, target) == 0 else { fatalError("stale target") }
     let late = windows.openAuxiliaryWindow(
       planData: planData, url: "/note", title: "Late", size: host.bounds.size, targetId: target,

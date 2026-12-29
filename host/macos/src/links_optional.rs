@@ -484,7 +484,14 @@ func macTabContainer(_ role: SceneRole) -> Bool {{
         @MainActor "macTabKeyView(_ view: NSView?) -> NSView?" => "MacTabStrip.inGroup(view)", "nil";
         @MainActor "macTabFocusNode(_ view: NSView) -> UInt32?" => "(view as? MacTabStrip)?.selectedNode", "nil";
     }
-    swift_sources!(swift; selected.tab_sidebar => [include_str!("../swift/TabSidebar.swift")]);
+    swift_sources!(swift; selected.tab_sidebar => [
+        include_str!("../swift/TabSidebar.swift"),
+        optional(!selected.archive_plan.bar_placement, r#"
+@MainActor func syncMacSidebar(_ host: SessionView, _ snapshot: Snapshot, _ revision: Revision) {
+  updateMacSidebar(host, snapshot, revision)
+}
+"#)
+    ]);
     let menus = selected.sidebar_menus && selected.context_menus && selected.native_hints;
     swift_sources!(swift; menus => [
         include_str!("../swift/SidebarMenus.swift")
@@ -989,7 +996,11 @@ func refreshNavigationInsets(_ host: SessionView, route: UInt32? = nil) {
   changed: Set<UInt32>, removed: [UInt32], reordered: Bool
 ) {
   guard let win = host.window else { return }
-  let th = MacToolbarHost.of(host)
+"#,
+        // Restore the display mode before the sidebar measures the title bar.
+        optional(selected.tab_sidebar && selected.archive_plan.bar_placement,
+            "  defer { updateMacSidebar(host, snapshot, revision) }\n"),
+        r#"  let th = MacToolbarHost.of(host)
   syncNavigationScroll(host, snapshot, revision, th, whole: whole)
   var candidates = Set(revision.chrome_items.map(\.node))
   var routesChanged = !revision.entries.isEmpty || !revision.chrome.isEmpty
@@ -1025,10 +1036,14 @@ func refreshNavigationInsets(_ host: SessionView, route: UInt32? = nil) {
 "#,
         optional(selected.archive_plan.bar_placement, r#"
     if row.flags & 64 != 0 {
-      let (name, group, command) = decodeLenPrefixed3(label)
+      var parts = LengthPrefixedParts(label)
+      guard let name = parts.next(), let group = parts.next(), let command = parts.next() else { return nil }
       let identifier = "exact.window.\(group)"
       if th.savedToolbar.identifier != identifier {
-        th.toolbar = NSToolbar(identifier: identifier)
+        th.toolbar = MacSavedToolbar(identifier: identifier)
+      }
+      if let bar = th.toolbar as? MacSavedToolbar, bar.delegate == nil {
+        while let id = parts.next() { bar.defaults.append(.init("exact.command.\(id)")) }
       }
       let item = MacToolbarHost.ItemSpec(identifier: "exact.command.\(command)",
         title: name.isEmpty ? title : name, toolTip: macAdvisoryTitle(snapshot, id),
