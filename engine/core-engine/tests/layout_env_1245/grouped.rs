@@ -15,7 +15,13 @@ pub(super) fn with_row_inset(
 ) -> CoreEngine {
     inputs.column = Column::Ios;
     let links = exact_core_plan::Links {
-        uikit_row_inset: Some(exact_core::layout_seam::point_units(inset).unwrap()),
+        uikit_row_inset: Some(exact_core_plan::UIKitRowInsets {
+            inner: exact_core::layout_seam::point_units(inset)
+                .unwrap()
+                .try_into()
+                .unwrap(),
+            outer: 16 * 64,
+        }),
         native: Some(&exact_core_plan::native_tables::NativeTables::UIKIT_TEST),
         ..exact_core_link::DYNAMIC.in_column(Column::Web)
     };
@@ -449,13 +455,17 @@ fn check_controller_margins(column: Column) {
 #[test]
 fn inset_section_labels_follow_the_card_and_keep_authored_edges() {
     for inset in [16., 20., 17.5] {
-        check_label_inset(inset);
+        check_label_inset(inset, "inset-grouped");
     }
 }
 
-fn check_label_inset(inset: f32) {
-    let plan = compile(
-        r#"
+#[test]
+fn full_width_labels_and_rows_share_the_controller_margin() {
+    check_label_inset(20., "grouped");
+}
+
+fn check_label_inset(inset: f32, style: &str) {
+    let source = r#"
 routes nav:
   home "/"
 component App:
@@ -463,7 +473,7 @@ component App:
     main viewport-fit="cover" width="100%" height="100%":
       for e in stack(nav) key=e.id:
         column navigationKey=`${e.id}` position="absolute" inset=0 testId="owner":
-          list listStyle="inset-grouped" width="100%" height=480:
+          list listStyle="STYLE" width="100%" height=480:
             section:
               header position="sticky" top=0 testId="header":
                 text "Metadata" testId="heading"
@@ -476,8 +486,9 @@ component App:
                 text "Choices" testId="override"
               row:
                 text "More"
-"#,
-    );
+"#
+    .replace("STYLE", style);
+    let plan = readable::compiled(&source, "ios");
     let mut engine = with_row_inset(&plan, host(sample_at(466., 678.).viewport()), inset);
     engine.open("/").unwrap();
     let mut scene = Snapshot::default();
@@ -505,9 +516,10 @@ component App:
         }
         sync_snapshot(&mut engine, &mut scene);
         let [left, right] = margins.unwrap_or([16., 16.]);
+        let inner = if style == "grouped" { 0. } else { inset };
         for (parent, text, start) in [
-            ("header", "heading", left + inset),
-            ("footer", "note", left + inset),
+            ("header", "heading", left + inner),
+            ("footer", "note", left + inner),
             ("custom", "override", 7.),
         ] {
             let frame = node_frame(&mut engine, &scene, parent);
@@ -515,11 +527,14 @@ component App:
             assert_eq!(x, start, "{text} at {margins:?}");
             assert_eq!(
                 frame.2 - x - w,
-                right + inset,
+                right + inner,
                 "{text} trailing at {margins:?}"
             );
         }
-        assert_eq!(node_frame(&mut engine, &scene, "label").0, inset);
+        assert_eq!(
+            node_frame(&mut engine, &scene, "label").0,
+            if style == "grouped" { left } else { inset }
+        );
         if let Some(sides) = margins {
             assert_eq!(
                 engine.update_controller(owner, report, None, sides),

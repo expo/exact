@@ -408,12 +408,31 @@ fn binding_in<const SELECT: u32>(
                 {
                     Declaration::Set(StyleValue::OverlayWidth(width))
                 }
-                (Declaration::Set(value), Some(inner))
+                (Declaration::Set(value), Some(insets))
+                    if !binding.written
+                        && matches!(
+                            original.as_str(),
+                            Some("-exact-grouped-label-inset-edge" | "-exact-grouped-card-inset")
+                        ) =>
+                {
+                    let outer = i32::from(insets.outer);
+                    Declaration::Set(match (id, value) {
+                        (StylePropId::PAD_LEFT | StylePropId::PAD_RIGHT, _) => {
+                            StyleValue::ControllerPadding(outer, 0)
+                        }
+                        (StylePropId::MARGIN_LEFT | StylePropId::MARGIN_RIGHT, _) => {
+                            StyleValue::ControllerMargin(outer)
+                        }
+                        _ => value,
+                    })
+                }
+                (Declaration::Set(value), Some(insets))
                     if grouped && column == Some(StyleColumn::Ios) =>
                 {
+                    let inner = i32::from(insets.inner);
                     Declaration::Set(match value {
-                        StyleValue::ControllerPadding(outer, _) => {
-                            StyleValue::ControllerPadding(outer, inner)
+                        StyleValue::ControllerPadding(_, _) => {
+                            StyleValue::ControllerPadding(i32::from(insets.outer), inner)
                         }
                         StyleValue::ReadableInset(_) => StyleValue::ReadableInset(inner),
                         _ => {

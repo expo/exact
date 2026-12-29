@@ -503,6 +503,14 @@ impl Decoder {
     }
 }
 
+/// The cell inset and the default controller margin in 1/64 points. Both fit in the
+/// space of one layout length. Mounted controllers supply their own margins.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct UIKitRowInsets {
+    pub inner: u16,
+    pub outer: u16,
+}
+
 #[derive(Clone, Copy)]
 pub struct Links {
     pub decoder: Decoder,
@@ -511,8 +519,8 @@ pub struct Links {
     pub clipboard: Option<fn(&Plan, ClipboardSite<'_>, bool, &mut Option<bool>) -> bool>,
     /// The host may name a metric column distinct from its typography column.
     pub style_column: Option<StyleColumn>,
-    /// The UIKit grouped cell’s text inset in layout units, sampled at session creation.
-    pub uikit_row_inset: Option<i32>,
+    /// UIKit list defaults sampled before layout starts.
+    pub uikit_row_inset: Option<UIKitRowInsets>,
     /// The plan sets a property whose words select layout, publication or secure input, has a
     /// list, a region at a delivered list's places ([`delivers`]) or a row of the admission
     /// table with no unit, makes a call in a guard, toggles display, matches an option, computes position, sets a
