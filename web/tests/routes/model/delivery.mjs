@@ -140,7 +140,7 @@ function instrument(source, id, profile, archived, seed) {
   if (seed === 'memory') source = once(source, /requests\.delete\(key\);\s*(?=if\(active\))/, '');
   if (seed === 'always-push') source = once(source,
     'stamp(url,nav.tabs.some(([,stack])=>stack.some(e=>e===request.visit)));', 'stamp(url,true);');
-  if (seed === 'forward') source = once(source, 'routeRestore();', 'globalThis.dropForward();routeRestore();');
+  if (seed === 'forward') source = once(source, /routeRestore\((?:request)?\);/, 'globalThis.dropForward();$&');
   source = once(source, /function routeCommit\((?:visit)?\)\{publishing\+\+;try\{if\(publishing>1\)return;/,
     `globalThis.requestsRemembered=()=>typeof requests==='undefined'?Number(typeof pending!=='undefined'&&!!pending):requests.size;
      globalThis.routeVisits=()=>({
