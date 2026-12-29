@@ -1144,7 +1144,9 @@ Press `a` again to turn input off. Each `exact dev` starts with it off. Without 
 
 Other commands that name `ios`, such as `open`, `clock`, `reopen`, `answer`, `record`, `scroll --drag-ms`, `set-style` and `set-token`, are refused even with input on, because you are using the app. To run them, use a copy of the app. `exact close ios` lets go of your app and leaves it open, and `exact open ios /` then starts the copy in a Simulator of its own. When you are done with the copy, run `exact close ios` and press `i` in the `exact dev` terminal. The commands then read your app again.
 
-This works when the `exact dev` terminal says that `exact show ios` reads the app. In an app that uses a Swift or Rust provider, including one from a standard package, or in an app that `exact dev ios` [links whole](platforms/ios.md#link-the-whole-app-from-a-checkout), the read commands are refused and say that it has no listener. For a picture of the screen, run `xcrun simctl io booted screenshot screen.png`.
+This works when the `exact dev` terminal says that `exact show ios` reads the app. In an app that uses a Swift or Rust provider, including one from a standard package, or in an app that `exact dev ios` [links whole](platforms/ios.md#link-the-whole-app-from-a-checkout), the read commands are refused and say that the app has no listener. For a picture of the screen, run `xcrun simctl io booted screenshot screen.png`.
+
+For the Mac app that `exact dev macos` or the `m` key opened, name `macos`, as in `exact show macos`. `show`, `inspect` and `requests` read the window you are using, or the app's main window while another app is in front. With input on, `press` and `type` act in it. The `a` key changes input for the iOS or Mac app you opened last, and `exact dev macos --agent-input` starts with it on. `exact close macos` stops sharing the app and leaves it open. Press `m` to share it again.
 
 ## Walk the app with exact verify
 
