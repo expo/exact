@@ -187,18 +187,22 @@ pub(super) fn emit(
                 key(&item_scope)?
             };
             let row = RegionsId(id as u32);
-            let items = if joined && scope.instances && unused_tab(plan, scope, row) {
-                Some("[]".into())
-            } else if joined && scope.flat && lazy.is_none() {
+            let group = if joined && scope.flat && lazy.is_none() {
                 unused_group(plan, scope, row)
-                    .map(|depth| format!("items.map((v,i)=>i==={depth}?undefined:v)"))
             } else {
                 None
             };
-            let parent = match items {
-                Some(items) if index.is_some() => format!(",[{items},indices]"),
-                Some(items) => format!(",{items}"),
-                None => capture(plan, scope),
+            let parent = if joined && scope.instances && unused_tab(plan, scope, row) {
+                choose(index.is_some(), ",[[],indices]", ",[],").into()
+            } else if let Some(depth) = group {
+                let items = format!("items.map((v,i)=>i==={depth}?undefined:v)");
+                if index.is_some() {
+                    format!(",[{items},indices]")
+                } else {
+                    format!(",{items}")
+                }
+            } else {
+                capture(plan, scope)
             };
             let pattern = index.map_or_else(|| item.into(), |i| format!("[{item},{i}]"));
             let layout = match (joined, env.as_slice()) {
