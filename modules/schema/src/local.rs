@@ -666,6 +666,8 @@ pub const WEB_VAPID: &str = "web.vapidPublicKey";
 pub const VAPID_FORMAT: &str =
     "an uncompressed 65-byte P-256 public key encoded as unpadded base64url";
 pub const PUSH_EVENTS: &str = "pushEvents";
+pub const NOTIFICATION_SHOW: &str = "notificationshow";
+pub const SHOW_REFUSAL: &str = "Only the web reports that a reminder appeared. On iOS, macOS, Android and Linux, pass `tapUrl` to scheduleLocal to open a page when the person taps the reminder.";
 
 /// The uncompressed P-256 point is 65 bytes starting with 04. Check the
 /// base64url prefix and unused final bits. The browser checks the point.
@@ -704,6 +706,7 @@ impl ModuleSchema {
             "badge" => "Use iOS, macOS, Linux or the web to set the number on an icon.",
             "push" => "Use iOS, Android or the web for push registration.",
             "events" => "Remove pushEvents() or use Android or the web.",
+            "show" => SHOW_REFUSAL,
             _ => return Some(reason),
         }.into())
     }
@@ -770,6 +773,14 @@ pub fn notification_clicks(plan: &exact_plan::Plan) -> bool {
 
 pub fn routed_reminders(plan: &exact_plan::Plan) -> bool {
     reminds_with(plan, REMINDER_PATH)
+}
+
+/// Where the app hears that one of its reminders appeared.
+pub fn hears_reminders(plan: &exact_plan::Plan) -> Option<&exact_plan::ModuleEventsRow> {
+    plan.module_events.iter().find(|e| {
+        provider_interface(plan.str(e.package)) == NOTIFICATIONS
+            && plan.str(e.declared) == NOTIFICATION_SHOW
+    })
 }
 
 pub fn subscribes_to_push(plan: &exact_plan::Plan) -> bool {

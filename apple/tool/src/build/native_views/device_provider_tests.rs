@@ -519,6 +519,7 @@ mod audio;
 #[path = "secret_tests.rs"]
 mod secrets;
 
+#[cfg(target_os = "macos")]
 mod login_item_tests;
 
 #[cfg(target_os = "macos")]

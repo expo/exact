@@ -80,13 +80,27 @@ impl Inputs {
     }
 
     pub(super) fn values_counted(&self, visits: &mut Visits) -> Vec<Input> {
+        // Start sparse. Once these walks have visited as many sources as
+        // the graph contains, a mark per source pays for its initialization.
+        if visits.sources >= self.causes.len() {
+            visits.marks.resize(self.causes.len(), 0);
+        }
+        if visits.walk == u32::MAX {
+            visits.marks.fill(0);
+            visits.walk = 0;
+        }
+        visits.walk += 1;
         let mut pending = vec![self.root];
         // `Graph::leaf` gives each input one source, so visiting a source once lists it once.
         let mut visited = HashSet::with_hasher(super::FnvBuildHasher);
         let mut values = Vec::new();
         while let Some(source) = pending.pop() {
             visits.count(1);
-            if !visited.insert(source) {
+            let first = match visits.marks.get_mut(source) {
+                Some(mark) => std::mem::replace(mark, visits.walk) != visits.walk,
+                None => visited.insert(source),
+            };
+            if !first {
                 continue;
             }
             match self.causes[source] {
@@ -94,6 +108,7 @@ impl Inputs {
                 Cause::Both(a, b) => pending.extend([b, a]),
             }
         }
+        visits.sources = visits.sources.saturating_add(visited.len());
         values
     }
 }
@@ -111,7 +126,16 @@ fn shared_inputs_keep_their_first_position() {
         causes: graph.causes.into(),
         root,
     };
-    assert_eq!(inputs.values(), [Input::Clock, Input::Route]);
+    let mut visits = Visits::default();
+    let ordered = [Input::Clock, Input::Route];
+    assert_eq!(inputs.values(), ordered);
+    assert_eq!(inputs.values_counted(&mut visits), ordered);
+    assert!(visits.marks.is_empty());
+    for _ in 0..2 {
+        visits.walk = u32::MAX;
+        assert_eq!(inputs.values_counted(&mut visits), ordered);
+    }
+    assert_eq!(visits.marks.len(), inputs.causes.len());
 }
 
 impl PartialEq for Inputs {
@@ -183,6 +207,9 @@ pub(super) const ONE: Quantity = 1;
 
 #[derive(Default)]
 pub(super) struct Visits {
+    sources: usize,
+    marks: Vec<u32>,
+    walk: u32,
     #[cfg(test)]
     pub(super) total: usize,
 }

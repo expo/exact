@@ -21,11 +21,12 @@ const stage = () => {
     export default (canvas, shapes) => stand(canvas, shapes, { open, worker: ${JSON.stringify(worker)}, wasm: ${packed('fixture.wasm')}, stock: ${packed('stock.bin')} });`;
 };
 
-/** The page's text, with the game and the engine's page bundled into it, and the 3D stage where the game has a scene. */
-export async function pageOf(file, title, { minify = true, tail = '', scene = false } = {}) {
+/** The page's text, with the game and the engine's page bundled into it, and the 3D stage where the game has a scene, and a reader of the phone's motion where a control is a shake. */
+export async function pageOf(file, title, { minify = true, tail = '', scene = false, shake = false } = {}) {
   const modules = {
     [ENTRY]: () => `import * as made from ${JSON.stringify(file)}; import { gameOf } from ${JSON.stringify(join(HERE, 'runtime.mjs'))}; import { open } from ${JSON.stringify(join(HERE, 'page.mjs'))};
-      ${scene ? `import stand from 'exact-stage';` : 'const stand = undefined;'} window.exactGame = open(gameOf(made), { stand });`,
+      ${scene ? `import stand from 'exact-stage';` : 'const stand = undefined;'}
+      ${shake ? `import motion from ${JSON.stringify(join(HERE, 'motion.mjs'))};` : 'const motion = undefined;'} window.exactGame = open(gameOf(made), { stand, motion });`,
     'exact-stage': stage,
     [HOST]: () => swap(staged('host.mjs').toString(), [['new URL(`./worker.mjs`,import.meta.url).href', 'globalThis.exactStage'], [',{type:`module`}', '']]), // A page opened from a disk can start only a classic worker.
   };
@@ -42,8 +43,8 @@ export async function pageOf(file, title, { minify = true, tail = '', scene = fa
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>${name}</title></head><body><script>${code}</script>${tail}</body></html>\n`;
 }
 
-export async function ship(dir, file, title, scene) {
-  const text = await pageOf(file, title, { scene }), out = join(dir, 'dist');
+export async function ship(dir, file, title, parts) {
+  const text = await pageOf(file, title, parts), out = join(dir, 'dist');
   mkdirSync(out, { recursive: true });
   writeFileSync(join(out, 'index.html'), text);
   return { path: 'dist/index.html', bytes: text.length };

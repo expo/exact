@@ -817,20 +817,28 @@ fn scripted_controls_share_a_number_unless_a_child_names_them() {
             ));
         }
     }
+    for colour in ["#ff0000", "#ff0000", "#ffff00"] {
+        source.push_str(&format!(
+            "        button press=show appearance=\"none\":\n          :active:\n            background-color=(open ? \"{colour}\" : \"#000000\")\n          text \"Paint\"\n"
+        ));
+    }
     let (_temp, mut request) = regressions_tests::fixture(&source);
     request.development = false;
     let site = prepare(&request).unwrap();
     let html = std::str::from_utf8(&site.files["index.html"]).unwrap();
     let buttons: Vec<_> = html
-        .split("type:\"button\",'data-exact-control':'")
-        .skip(1)
+        .split("type:\"button\",")
+        .filter_map(|rest| rest.split_once("'data-exact-control':'").map(|(_, id)| id))
         .map(|rest| rest.split_once('\'').unwrap().0)
         .collect();
-    let [first, second, plain, same] = buttons[..] else {
+    let [first, second, plain, same, red, also_red, yellow] = buttons[..] else {
         panic!("{buttons:?}: {html}");
     };
     assert_ne!(first, second);
     assert_eq!(plain, same);
+    assert_eq!(red, also_red);
+    assert_ne!(red, yellow);
+    assert_eq!(html.matches("[data-exact-press-").count(), 4);
     for number in buttons {
         assert!(html.contains(&format!(r#"[data-exact-control="{number}"]"#)));
     }

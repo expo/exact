@@ -7,6 +7,10 @@ fn fixed_width_commands_keep_each_argument_with_its_command() {
     let commands = [
         #[cfg(exact_motion_results)]
         HostCommand::AwaitMotion(17, 24),
+        HostCommand::SetWindowAlwaysOnTop(true),
+        HostCommand::SetWindowIgnoreMouseEvents(false),
+        HostCommand::SetWindowOpacity(x, 0),
+        HostCommand::SetWindowOpacity(y, x),
         HostCommand::Focus(9),
         HostCommand::ShowPicker {
             id: 23,
@@ -44,6 +48,11 @@ fn fixed_width_commands_keep_each_argument_with_its_command() {
         (112, 17),
         #[cfg(exact_motion_results)]
         (113, 24),
+        (116, 1),
+        (117, 0),
+        (7, x),
+        (118, x),
+        (119, y),
         (2, 9),
         (107, 23),
         (108, 12),

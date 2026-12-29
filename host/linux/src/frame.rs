@@ -9,6 +9,7 @@ mod drawn;
 pub use drawn::Drawn;
 #[cfg(feature = "poses")]
 mod layer;
+#[cfg(feature = "frames")]
 mod rim;
 
 /// A rectangle of whole pixels. An empty one has no width or no height.
