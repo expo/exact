@@ -329,8 +329,7 @@ impl<const SELECT: u32> Sites<SELECT> {
         }
         // A plan that sets no property word authors no control type and no accessibility
         // role, so its nodes keep the implicit roles of their kinds and a product of one
-        // links no table of control kinds. Admission refuses a bare `Control` on
-        // `layout.control-metrics`; the native button it admits requires a `type` binding,
+        // links no table of control kinds. The compiler gives each control a `type` or a role,
         // which is a property word.
         let control = if ty != NodeType::Control {
             // A host without the system's colour picker keeps the text field.

@@ -784,9 +784,6 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
             Some("Control") => {
                 let button = sites::button(p, &n);
                 let form = sites::form_control(p, &n);
-                if !button && sites::progress(p, &n).is_none() && form.is_none() && !controls() {
-                    a.count_str("layout.control-metrics", 1, true);
-                }
                 use exact_core::layout_seam::LayoutKind;
                 let fitted = uikit
                     && match form {
