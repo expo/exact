@@ -174,7 +174,7 @@ extension SessionView {
 @inline(__always) private func selectionObserver<T>(_ input: T) -> TextAreaSelections? { nil }
 @inline(__always) private func postEditSelection<T>(_: T) {}
 extension SessionView: UITextFieldDelegate {
-  #if CANVAS_FIELD_EVENTS || FIELD_KEYS || ((FIELD_CHANGE || FIELD_POLICY) && CAPTURED_SHOWN) || (SCROLL && VIEWPORT)
+  #if CANVAS_FIELD_EVENTS || FIELD_KEYS || ((FIELD_CHANGE || FIELD_POLICY) && CAPTURED_SHOWN) || SCROLL
     func textFieldDidBeginEditing(_ field: UITextField) {
       rememberFloatingSearch(field)
       textInputDidBegin(field)
