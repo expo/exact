@@ -446,7 +446,7 @@ fn an_item_of_a_literal_list_is_one_of_its_literals() {
 }
 
 #[test]
-fn unnamed_bound_value_uses_the_outer_route_frame() {
+fn joined_bound_value_requires_a_binding_at_the_requested_depth() {
     let compiled = contract::compile("component App:\n  view:\n    text \"a\"\n").unwrap();
     let mut builder = PlanBuilder::from_plan(compiled);
     let mut body = Asm::new();
@@ -456,8 +456,14 @@ fn unnamed_bound_value_uses_the_outer_route_frame() {
     let plan = Plan::new(&raw);
     plan.facts.joined.set(true).unwrap();
     plan.facts.indexed.set(true).unwrap();
-    let mut scope = Scope::default().with(Some("v".into()), Some("x".into()), false);
+    let nested = |outer: Scope| outer.with(Some("v".into()), Some("x".into()), false);
+    let scope = nested(Scope::default().with(Some("outer".into()), None, false));
     assert_eq!(crate::expr::lower(&plan, code, &scope).unwrap(), "items[2]");
-    scope.fixed_fields = true;
-    assert!(crate::expr::lower(&plan, code, &scope).is_err());
+    let missing = Scope::default();
+    let unbound = missing
+        .with(Some("farther".into()), None, false)
+        .with(None, None, false);
+    let refused =
+        [missing, unbound].map(|outer| crate::expr::lower(&plan, code, &nested(outer)).is_err());
+    assert_eq!(refused, [true, true]);
 }

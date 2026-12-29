@@ -19,11 +19,12 @@ mod item_tests {
 }
 
 #[test]
-fn empty_dynamic_binding_has_no_work_counter() {
+fn empty_dynamic_binding_skips_cache_and_work_counter() {
     let compiled =
         contract::compile("component App:\n  state label = \"a\"\n  view:\n    text label\n")
             .unwrap();
     let plan = super::Plan::new(&compiled);
+    plan.facts.binding_graph.set(true);
     let mut census = crate::census::Census::default();
     census.development = true;
     let value = crate::bindings::value(

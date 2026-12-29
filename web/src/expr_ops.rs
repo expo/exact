@@ -877,12 +877,6 @@ pub(super) fn lower_ops(
                 Opcode::LoadBound => {
                     scope.record_outer_item_read(plan, i.args[0], None);
                     let Some((Some(name), _, failure, _)) = frame else {
-                        if scope.uses_route_frames(plan) && !scope.fixed_fields {
-                            return Ok(Some(entry(
-                                format!("items[{}]", scope.frame_offset(plan, i.args[0])),
-                                false,
-                            )));
-                        }
                         return Err(unlowered());
                     };
                     let js = if (scope.flat || scope.shift > 0 || id > 0)

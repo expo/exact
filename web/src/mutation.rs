@@ -634,7 +634,7 @@ pub(crate) fn script(
         (shaped, offsets, focus, development),
     );
     let viewport_lists = crate::viewport_list::enabled(plan);
-    // The viewport patch leaves every child without a key in place, the sheet included.
+    // The viewport scan excludes fragment stylesheets from row removal.
     let sheet = census.fragment.is_some() && !viewport_lists;
     let ordered = root_only
         && plan.facts.fixed_buttons.get().is_none()
