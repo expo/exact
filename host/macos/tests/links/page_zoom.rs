@@ -116,7 +116,7 @@ fn page_zoom_preserves_the_scroll_anchor_native_geometry_and_window_insets() {
     let route = include_str!("../../swift/RoutePlacement.swift");
     let attach = &route[route.find("  func attachRoute(").unwrap()..];
     let cached = &applier[applier.find("    var parentCache:").unwrap()
-        ..applier.find("    var placedCount").unwrap()];
+        ..applier.find("    rememberPhotoZoom(").unwrap()];
     let snapping = &applier[applier
         .find("      let (targetParent, frame, absOrigin")
         .unwrap()..];

@@ -2,7 +2,7 @@ use std::{fs, os::unix::fs::PermissionsExt, process::Command};
 
 #[test]
 fn seeded_the_presenter_must_verify_a_package_that_an_older_one_refuses() {
-    use exact_linux_api::Provider::{Commands, Plain};
+    use exact_linux_api::Provider::{Commands, Plain, Sends};
     let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
     let root = dir.path();
     let cli = root.join("exact");
@@ -32,6 +32,15 @@ fn seeded_the_presenter_must_verify_a_package_that_an_older_one_refuses() {
       textarea aria-label="Draft" value="**a**" markup="markdown"
       text formats
 "#;
+    let search = r#"source found(query: string) -> string:
+  url "https://example.com/search"
+  method "POST"
+  body json
+component App:
+  mutation kept as shape string
+  view:
+    text "Search"
+"#;
     for (provider, source, before, after) in [
         (Plain, counter, "n = 0", "n = 0 persist"),
         (
@@ -39,6 +48,12 @@ fn seeded_the_presenter_must_verify_a_package_that_an_older_one_refuses() {
             draft,
             r#"="markdown""#,
             r#"="markdown" select=remember"#,
+        ),
+        (
+            Sends,
+            search,
+            "mutation kept as",
+            "resource kept = found(\"cats\") as",
         ),
     ] {
         let presenter = root.join(provider.runner());

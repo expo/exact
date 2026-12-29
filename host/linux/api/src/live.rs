@@ -178,7 +178,7 @@ pub(super) fn validate(app: &App, p: &Plan, r: &Receipt) -> Result<(), String> {
     services(p, drawers, false, false, r.installed.as_ref())
 }
 
-pub fn describe(root: &Path, p: &Plan, dev: bool, package: &str) -> Result<App, String> {
+pub fn describe(root: &Path, p: &Plan, dev: bool, package: &str) -> Result<App, Refusals> {
     product(root, p, dev, package, None)
 }
 
@@ -188,7 +188,7 @@ pub fn product(
     dev: bool,
     package: &str,
     release: Option<delivery::Release<'_>>,
-) -> Result<App, String> {
+) -> Result<App, Refusals> {
     let installed = delivery::read(root, p, release)?;
     let surfaces = surfaces::Surfaces::declared(&manifest(root)?, p);
     let drawers = Drawers::of(surfaces.as_ref());
