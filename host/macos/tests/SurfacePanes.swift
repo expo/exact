@@ -8,7 +8,7 @@ extension SurfaceView {
 /// The view under the surface's, with a handle in place of a mounted surface.
 class MacWorldView: NSView {
   private var visible = true
-  private let windowVisible = true
+  let windowVisible = true
   private var lastScale: CGFloat = 0
   private var lastDrawableSize = CGSize.zero
   var resized: (UInt32, UInt32, Float) = (0, 0, 0)
@@ -62,6 +62,13 @@ final class SessionView: NSView {
 }
 
 @MainActor func panesAreApart() -> Bool {
+  var clock = SessionView.ShaderPicture.Clock()
+  clock.set(1, at: 100)
+  clock.set(3, at: 101)
+  clock.set(2, at: 101.25)
+  clock.set(0, at: 101.5)
+  clock.set(1, at: 200)
+  guard clock.time == 2.25 else { return false }
   heard = Heard()
   let host = SessionView(frame: .zero)
   func add(_ id: UInt32, _ name: String = "terminal") -> SurfaceView {
@@ -74,7 +81,10 @@ final class SessionView: NSView {
   }
   let window = NSWindow()
   let shader = SurfaceView(frame: NSRect(x: 0, y: 0, width: 200, height: 100))
-  window.contentView?.addSubview(shader)
+  window.setContentSize(shader.bounds.size)
+  let clip = NSClipView(frame: shader.bounds)
+  window.contentView?.addSubview(clip)
+  clip.addSubview(shader)
   shader.surfaceName = SessionView.shaderPrefix + "fog"
   shader.attach(to: host, 0)
   shader.mountIfNeeded()
@@ -94,6 +104,10 @@ final class SessionView: NSView {
       return false
     }
   }
+  clip.bounds.origin.y = 200
+  guard heard.shown == false else { return false }
+  clip.bounds.origin.y = 0
+  guard heard.shown == true else { return false }
   let button = NSButton(frame: NSRect(x: 10, y: 10, width: 80, height: 30))
   shader.addSubview(button)
   let middle = NSPoint(x: button.bounds.midX, y: button.bounds.midY)

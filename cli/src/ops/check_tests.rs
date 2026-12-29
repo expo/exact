@@ -1363,7 +1363,7 @@ impl App for CheckApp {
 }
 
 #[test]
-fn apple_bakes_only_still_shader_canvases_in_standalone_apps() {
+fn apple_bakes_shader_canvases_in_standalone_apps() {
     let app = tempfile::tempdir().unwrap();
     let write = |name: &str, text: &str| std::fs::write(app.path().join(name), text).unwrap();
     std::fs::create_dir(app.path().join("assets")).unwrap();
@@ -1417,14 +1417,13 @@ component Fog:
         };
         let good = check(fixture);
         assert!(good.is_empty(), "{host}: {good:?}");
-        for (name, why) in [("time", "still"), ("level", "level")] {
-            let file = fixture.replace("resolution: ", &format!("{name}: f32, resolution: "));
-            let findings = check(&file);
-            assert!(
-                findings.iter().any(|f| f.message.contains(why)),
-                "{host}: {findings:?}"
-            );
-        }
+        let moving = check(&fixture.replace("resolution: ", "time: f32, resolution: "));
+        assert!(moving.is_empty(), "{host}: {moving:?}");
+        let missing = check(&fixture.replace("resolution: ", "level: f32, resolution: "));
+        assert!(
+            missing.iter().any(|f| f.message.contains("level")),
+            "{host}: {missing:?}"
+        );
     }
     write("assets/fog.wgsl", fixture);
     write(

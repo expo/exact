@@ -33,10 +33,7 @@ fn canvases_of_one_name_are_apart_and_a_fifth_is_refused() {
             "  override var acceptsFirstResponder",
             "  override func makeBackingLayer",
         ),
-        between(
-            "  private func drawablePixels",
-            "  private var windowVisible",
-        ),
+        between("  private func drawablePixels", "  var windowVisible"),
         between("  var pictureScale", "  override func viewDidHide"),
         between(
             "  private func wakeAfterDisplayChange",
@@ -98,6 +95,12 @@ fn canvases_of_one_name_are_apart_and_a_fifth_is_refused() {
             "running < Self.most",
             "running < Self.most + 1",
         ),
+        (
+            "DrawOutside",
+            "view.bounds.intersects(view.visibleRect)",
+            "true",
+        ),
+        ("JumpAtBind", "(now - at) * rate", "(now - at) * next"),
         ("FullSize", "scale = max", "scale = 1 + 0 * max"),
         (
             "FullSizeOnWake",
@@ -109,7 +112,11 @@ fn canvases_of_one_name_are_apart_and_a_fifth_is_refused() {
             "if isShader { bindArguments() }",
             "bindArguments()",
         ),
-        ("TrackPictures", "if !isShader { listen() }", "listen()"),
+        (
+            "TrackPictures",
+            "picture = SessionView.ShaderPicture()",
+            "picture = SessionView.ShaderPicture(); listen()",
+        ),
         (
             "InterceptWheel",
             "isShader && hit === self ? nil : hit",

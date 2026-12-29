@@ -139,7 +139,7 @@ class MacWorldView: NSView, WorldGamepadHost {
     )
   }
 
-  private var windowVisible: Bool { computedVisible(for: window) }
+  var windowVisible: Bool { computedVisible(for: window) }
 
   private func computedVisible(for window: NSWindow?) -> Bool {
     guard let window else { return false }
