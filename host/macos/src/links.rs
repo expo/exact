@@ -576,6 +576,8 @@ fn emit_session_and_input_links(selected: &SelectedPlan, header: &mut String, sw
             header,
             swift,
             LinkSelection {
+                // UIKit's tap feedback reads the queued inputs.
+                motion: false,
                 native: selected.native_hints,
                 reports: selected.scroll,
                 development: selected.archive_plan.development,
@@ -920,7 +922,10 @@ struct StubSnapPort { let axes: UInt32 = 0; let mandatory: UInt32 = 0 }
 }
 
 fn emit_dialog_and_origin_links(selected: &SelectedPlan, swift: &mut String) {
-    swift_sources!(swift; selected.dialogs || selected.origin => ["struct MacDialogCommand { let target, action, generation, source, sourceGeneration: UInt32 }\n"]);
+    swift_sources!(swift; selected.dialogs && selected.native_hints && selected.archive_plan.popover_rect => [
+        include_str!("../swift/PopoverRect.swift")
+    ] else "typealias MacSourceRect = Never\n@inline(__always) func macSourceRect(_: UnsafePointer<Double>?) -> Never? { nil }\n");
+    swift_sources!(swift; selected.dialogs || selected.origin => ["struct MacDialogCommand { let target, action, generation, source, sourceGeneration: UInt32\n var sourceRect: MacSourceRect? = nil }\n"]);
     if selected.account.is_some() {
         return;
     }

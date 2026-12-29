@@ -167,6 +167,20 @@ final class SessionView: UIView {
   }
 }
 
+func embedsControllers(_: NativeMount.Type) -> Bool { true }
+
+@MainActor func nativeViewOwner(_ host: SessionView, _ node: UInt32) -> UIViewController? {
+  host.controllers[1]
+}
+
+private final class PanelInstance: ExactNativeInstance {
+  final class Panel: UIViewController {
+    override func loadView() { view = UIScrollView() }
+  }
+  let panel = Panel()
+  override var viewController: UIViewController? { panel }
+}
+
 private final class ScrollListInstance: ExactNativeInstance {
   let scroll = UIScrollView()
   override var view: ExactNativeView { scroll }
@@ -201,6 +215,9 @@ private final class PushProbe: UINavigationController {
 private final class ListTestModule: ExactModule {
   override class var views: [String: ExactNativeFactory] {
     [
+      "panel": ExactNativeFactory(for: ListTestModule.self) { _, _, events in
+        PanelInstance(events: events)
+      },
       "menu": ExactNativeFactory(for: ListTestModule.self, firstFrame: true) { _, _, events in
         MenuInstance(events: events)
       },
@@ -574,6 +591,23 @@ struct NativeRootScrollProbeMain {
       sDirect != nil && routeVC.contentScrollView(for: .top) === sDirect,
       "direct native scroll route root must be nominated")
 
+    // The page can request its scroller before the mount knows its controller.
+    try! direct.configure(nodeId: 105, payload: "listtest.panel", sessionView: host, accepted: true)
+    let panel = (direct.instance as! PanelInstance).panel
+    host.applyNavigationChrome(changed: true, coverage: [])
+    check(!panel.isViewLoaded, "chrome loaded a child view before containment")
+    window.addSubview(routeRoot)
+    window.isHidden = false
+    direct.frame = routeRoot.bounds
+    routeRoot.addSubview(direct)
+    direct.layoutIfNeeded()
+    await afterLayout()
+    check(
+      panel.parent === routeVC && panel.isViewLoaded
+        && routeVC.contentScrollView(for: .top) === panel.viewIfLoaded,
+      "chrome missed the controller's scroll view after containment")
+
+    window.isHidden = true
     host.disposeAllNativeViews()
     // Exercise the real native factory and the destination item at UIKit's capture point.
     do {
