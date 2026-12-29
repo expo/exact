@@ -32,12 +32,11 @@ The first test run uses your shared files. The [Windows target](../testing.md#ru
 
 ## Install the tools
 
-On Windows x64, install [Git](https://git-scm.com), [rustup](https://rustup.rs/), [Bun](https://bun.com/) and the [Visual Studio C++ build tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/). Follow [Install Exact](../start.md#install-exact). The `exact` command looks beside itself for seven programs, one of which it copies into each app. Install them from the clone.
+On Windows x64, install [Git](https://git-scm.com), [rustup](https://rustup.rs/), [Bun](https://bun.com/) and the [Visual Studio C++ build tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/). Follow [Install Exact](../start.md#install-exact). The `exact` command looks beside itself for six programs, one of which it copies into each app. Install them from the clone.
 
 ```sh
 cargo install --locked --path host/windows/app --bin exact-windows-plain
 cargo install --locked --path host/windows/app --bin exact-windows-standard --features standard
-cargo install --locked --path host/windows/app --bin exact-windows-picture-cache --features picture-cache
 cargo install --locked --path host/windows/app --bin exact-windows-script --features script
 cargo install --locked --path host/windows/app --bin exact-windows-web --features web
 cargo install --locked --path host/windows/app --bin exact-windows-streams --features streams
@@ -428,7 +427,11 @@ A field's Enter key, input method and undo work as in other Windows programs. Li
 
 A `progress` bar reports its percentage to screen readers. Without a value, it shows a still ring and reports no percentage.
 
-If a picture needs a token, [declare a source that answers `Image`](../contract.md#show-a-picture-that-needs-a-header). The resource holds the picture in memory. To reuse a thumbnail across launches and token changes, set `host.windows.pictureCache` as in that example and install `exact-windows-picture-cache`.
+If a picture needs a token, [declare a source that answers `Image`](../contract.md#show-a-picture-that-needs-a-header). The resource holds the picture in memory. To reuse a thumbnail across launches and token changes, set `host.windows.pictureCache` as in that example and install its program from the clone. `exact setup` does not ask for it.
+
+```sh
+cargo install --locked --path host/windows/app --bin exact-windows-picture-cache --features picture-cache
+```
 
 For a file you manage yourself, [save the reply to an app file](../typescript.md#save-a-reply-to-an-app-file) from a mutation in `app.ts`. Set a unique `app.id` in `app.json` so the files belong to this app. Give the function a grant for the server and one for the folder.
 

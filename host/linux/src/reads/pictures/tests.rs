@@ -92,7 +92,13 @@ fn counted() -> (String, Receiver<()>) {
                 let (status, body) = match path {
                     _ if !signed && path != "/public" => ("401 Unauthorized", b"{}".to_vec()),
                     "/private" => ("200 OK\r\nCache-Control: private, no-store", webp()),
+                    "/expired" => ("200 OK\r\nCache-Control: private, max-age=0", webp()),
+                    "/quoted" => ("200 OK\r\nCache-Control: max-age=\"0\"", webp()),
                     "/validate" => ("200 OK\r\nCache-Control: no-cache", webp()),
+                    "/named" => (
+                        "200 OK\r\nContent-Disposition: inline; filename=\"\u{e9}t\u{e9}.webp\"",
+                        webp(),
+                    ),
                     "/credential" => ("200 OK\r\nVary: Authorization", webp()),
                     "/vary" => ("200 OK\r\nVary: *", webp()),
                     "/svg" => (
@@ -150,6 +156,24 @@ impl Window {
         host.settle().unwrap();
         host.frame().unwrap();
         Self(host, woken)
+    }
+
+    /// A window of `ONE` at `path` that saves its picture below `root`.
+    #[cfg(feature = "picture-cache")]
+    fn one(root: &std::path::Path, origin: &str, path: &str) -> Self {
+        let source = ONE
+            .replace("ORIGIN", origin)
+            .replace("PATH", path)
+            .replace("TOKEN", "ana")
+            .replace("  resource", "  state userId = \"one\"\n  resource")
+            .replace("  view", "  action refetch:\n    refresh picture\n  action leave:\n    userId = \"\"\n  view")
+            + "      button \"Again\" press=refetch testId=\"again\"\n      button \"Sign out\" press=leave testId=\"leave\"\n";
+        let policy = exact_linux_api::PictureCache {
+            account: "userId".into(),
+            sources: vec!["thumb".into()],
+        };
+        let http = Reads::cached(root.join("pictures"), policy).unwrap();
+        Self::reading(contract::compile(&source).unwrap(), http)
     }
 
     fn until(&mut self, what: &str, done: impl Fn(&Host<(), Reads>) -> bool) {
@@ -286,24 +310,67 @@ fn a_new_token_after_restart_reuses_the_accounts_pictures() {
 fn a_server_can_forbid_reuse() {
     let (origin, requests) = counted();
     let root = tempfile::tempdir().unwrap();
-    for path in ["private", "vary", "validate", "credential"] {
-        let source = ONE
-            .replace("ORIGIN", &origin)
-            .replace("PATH", path)
-            .replace("TOKEN", "ana")
-            .replace("  resource", "  state userId = \"one\"\n  resource");
+    for path in [
+        "private",
+        "expired",
+        "quoted",
+        "vary",
+        "validate",
+        "credential",
+    ] {
         for _ in 0..2 {
-            let http = Reads::cached(
-                root.path().join("pictures"),
-                exact_linux_api::PictureCache {
-                    account: "userId".into(),
-                    sources: vec!["thumb".into()],
-                },
-            )
-            .unwrap();
-            let mut window = Window::reading(contract::compile(&source).unwrap(), http);
+            let mut window = Window::one(root.path(), &origin, path);
             window.until(path, |host| host.text("end").as_deref() == Some("3"));
             assert_eq!(requests.try_iter().count(), 1, "{path}");
         }
     }
+}
+
+#[cfg(feature = "picture-cache")]
+#[test]
+fn an_unrelated_header_that_is_not_ascii_keeps_reuse() {
+    let (origin, requests) = counted();
+    let root = tempfile::tempdir().unwrap();
+    for expected in [1, 0] {
+        let mut window = Window::one(root.path(), &origin, "named");
+        window.until("named", |host| host.text("end").as_deref() == Some("3"));
+        assert_eq!(requests.try_iter().count(), expected);
+    }
+}
+
+#[cfg(feature = "picture-cache")]
+#[test]
+fn a_refresh_asks_the_server_for_a_saved_picture() {
+    let (origin, requests) = counted();
+    let root = tempfile::tempdir().unwrap();
+    let mut window = Window::one(root.path(), &origin, "ok");
+    window.until("the picture", |host| {
+        host.text("end").as_deref() == Some("3")
+    });
+    assert_eq!(requests.try_iter().count(), 1);
+    window.press("again");
+    // The refresh keeps the picture on screen, so wait for the request.
+    requests.recv_timeout(WAIT).unwrap();
+}
+
+#[cfg(feature = "picture-cache")]
+#[test]
+fn a_second_copy_reads_without_the_store_and_still_empties_it() {
+    let (origin, requests) = counted();
+    let root = tempfile::tempdir().unwrap();
+    let pictures = || {
+        std::fs::read_dir(root.path().join("pictures"))
+            .unwrap()
+            .filter(|entry| entry.as_ref().unwrap().file_name() != "lock")
+            .count()
+    };
+    let shown = |host: &Host<(), Reads>| host.text("end").as_deref() == Some("3");
+    let mut first = Window::one(root.path(), &origin, "ok");
+    first.until("the first copy", shown);
+    let mut second = Window::one(root.path(), &origin, "ok");
+    second.until("the second copy", shown);
+    assert_eq!(requests.try_iter().count(), 2);
+    assert_eq!(pictures(), 1);
+    second.press("leave");
+    assert_eq!(pictures(), 0);
 }

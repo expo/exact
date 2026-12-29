@@ -18,8 +18,9 @@ impl super::Reads {
         root: std::path::PathBuf,
         policy: exact_linux_api::PictureCache,
     ) -> Result<Self, String> {
+        let path = root.display().to_string();
         let cache = cache::Cache::open(root, policy)
-            .map_err(|e| format!("Cannot open pictureCache: {e}"))?;
+            .map_err(|e| format!("Cannot open pictureCache in {path}: {e}"))?;
         let mut reads = Self::open()?;
         Arc::get_mut(&mut reads.pictures).unwrap().cache = Some(Box::new(cache));
         Ok(reads)

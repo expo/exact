@@ -4,9 +4,9 @@ use exact_linux_api::PictureCache;
 use ring::digest::{Context, SHA256};
 use std::{
     collections::VecDeque,
-    fs::{self, File},
+    fs::{self, File, TryLockError},
     io::{self, Read, Write},
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{Arc, Mutex, Weak},
 };
 
@@ -17,7 +17,13 @@ pub(crate) struct Cache {
     pub account: String,
     sources: Vec<String>,
     current: Mutex<Option<(String, u64)>>,
-    files: Arc<Mutex<Files>>,
+    store: Store,
+}
+
+enum Store {
+    Ours(Arc<Mutex<Files>>),
+    /// Another open copy of the app holds the store in this folder.
+    Theirs(PathBuf),
 }
 
 struct Files {
@@ -52,7 +58,9 @@ impl Cache {
         {
             use std::os::unix::fs::PermissionsExt;
             if dir.permissions().mode() & 0o077 != 0 {
-                return Err(io::Error::other("make the picture cache private (0700)"));
+                return Err(io::Error::other(
+                    "others can open this folder. Run `chmod 700` on it",
+                ));
             }
         }
         let lock = File::options()
@@ -60,13 +68,25 @@ impl Cache {
             .create(true)
             .truncate(false)
             .open(root.join("lock"))?;
-        lock.try_lock()?;
+        let with = |store| Self {
+            account: policy.account,
+            sources: policy.sources,
+            current: Mutex::default(),
+            store,
+        };
+        match lock.try_lock() {
+            Ok(()) => {}
+            Err(TryLockError::WouldBlock) => {
+                eprintln!("Only the first open copy of this app can use saved pictures.");
+                return Ok(with(Store::Theirs(root)));
+            }
+            Err(TryLockError::Error(e)) => return Err(e),
+        }
         let mut found = Vec::new();
         for entry in fs::read_dir(&root)? {
             let entry = entry?;
             let name = entry.file_name();
-            let bytes = name.as_encoded_bytes();
-            if name != "next" && !(bytes.len() == 64 && bytes.iter().all(u8::is_ascii_hexdigit)) {
+            if name != "next" && !saved(&name) {
                 continue;
             }
             if name == "next" || !entry.file_type()?.is_file() {
@@ -88,12 +108,7 @@ impl Cache {
             generation: 0,
         };
         files.trim(COUNT, BYTES)?;
-        Ok(Self {
-            account: policy.account,
-            sources: policy.sources,
-            current: Mutex::default(),
-            files: Arc::new(Mutex::new(files)),
-        })
+        Ok(with(Store::Ours(Arc::new(Mutex::new(files)))))
     }
 
     // Observe sign-out even on a page with no pictures. Invalidate outstanding writes
@@ -101,19 +116,30 @@ impl Cache {
     pub(crate) fn observe(&self, account: &str) -> Result<(), String> {
         let mut current = self.current.lock().unwrap();
         if current.as_ref().map(|(name, _)| name.as_str()) != Some(account) {
-            let mut files = self.files.lock().unwrap();
-            files.generation += 1;
-            if account.is_empty() {
-                files
-                    .trim(0, 0)
-                    .map_err(|e| format!("Cannot clear pictureCache: {e}"))?;
-            }
-            *current = Some((account.to_owned(), files.generation));
+            let (cleared, generation) = match &self.store {
+                Store::Ours(files) => {
+                    let mut files = files.lock().unwrap();
+                    files.generation += 1;
+                    let cleared = match account.is_empty() {
+                        true => files.trim(0, 0),
+                        false => Ok(()),
+                    };
+                    (cleared, files.generation)
+                }
+                // The other copy can close first. It asks again for what it no longer finds.
+                Store::Theirs(root) if account.is_empty() => (clear(root), 0),
+                Store::Theirs(_) => (Ok(()), 0),
+            };
+            cleared.map_err(|e| format!("Cannot clear pictureCache: {e}"))?;
+            *current = Some((account.to_owned(), generation));
         }
         Ok(())
     }
 
     pub(super) fn entry(&self, source: &str, url: &str, refresh: bool) -> Option<Entry> {
+        let Store::Ours(files) = &self.store else {
+            return None;
+        };
         if !self.sources.iter().any(|s| s == source) {
             return None;
         }
@@ -130,11 +156,35 @@ impl Cache {
             write!(name, "{byte:02x}").unwrap();
         }
         Some(Entry {
-            files: Arc::downgrade(&self.files),
+            files: Arc::downgrade(files),
             generation: *generation,
             name,
             refresh,
         })
+    }
+}
+
+/// Whether the store gave a file this name.
+fn saved(name: &std::ffi::OsStr) -> bool {
+    let name = name.as_encoded_bytes();
+    name.len() == 64 && name.iter().all(u8::is_ascii_hexdigit)
+}
+
+fn clear(root: &Path) -> io::Result<()> {
+    for entry in fs::read_dir(root)? {
+        let entry = entry?;
+        if saved(&entry.file_name()) {
+            remove(&entry.path())?;
+        }
+    }
+    Ok(())
+}
+
+/// Remove a file that another copy of the app can have removed first.
+fn remove(path: &Path) -> io::Result<()> {
+    match fs::remove_file(path) {
+        Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
+        _ => Ok(()),
     }
 }
 
@@ -148,16 +198,13 @@ impl Files {
 
     fn remove(&mut self, at: usize) -> io::Result<()> {
         let (path, len) = &self.oldest[at];
-        match fs::remove_file(path) {
-            Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
-            _ => {}
-        }
+        remove(path)?;
         self.bytes -= len;
         self.oldest.remove(at);
         Ok(())
     }
 
-    fn forget(&mut self, path: &std::path::Path) -> io::Result<()> {
+    fn forget(&mut self, path: &Path) -> io::Result<()> {
         if let Some(at) = self.oldest.iter().position(|(file, _)| file == path) {
             self.remove(at)?;
         }
@@ -165,9 +212,8 @@ impl Files {
     }
 
     fn write(&mut self, path: PathBuf, bytes: &[u8]) -> io::Result<()> {
-        if path.try_exists()? {
-            self.forget(&path)?;
-        }
+        // Another copy can have removed the file, but not its row.
+        self.forget(&path)?;
         let len = bytes.len() as u64;
         self.trim(COUNT - 1, BYTES - len)?;
         let next = self.root.join("next");
@@ -225,26 +271,22 @@ impl Entry {
 }
 
 pub(super) fn permitted(reply: &Response) -> bool {
+    // A value that cannot be read could forbid reuse.
+    let every = |name: &str, allows: fn(&str) -> bool| {
+        reply.headers().get_all(name).iter().all(|value| {
+            let value = value.to_str();
+            value.is_ok_and(|value| value.split(',').map(str::trim).all(allows))
+        })
+    };
     reply.status() == 200
-        && reply.headers().iter().all(|(key, value)| {
-            let Ok(value) = value.to_str() else {
-                return false;
-            };
-            if key == "vary" {
-                return value
-                    .split(',')
-                    .all(|field| field.trim().eq_ignore_ascii_case("accept-encoding"));
-            }
-            if key == "cache-control" {
-                return value.split(',').all(|part| {
-                    let (name, value) = part.split_once('=').unwrap_or((part, ""));
-                    let name = name.trim();
-                    !name.eq_ignore_ascii_case("no-store")
-                        && !name.eq_ignore_ascii_case("no-cache")
-                        && !(name.eq_ignore_ascii_case("max-age") && value.trim() == "0")
-                });
-            }
-            true
+        && every("vary", |field| {
+            field.eq_ignore_ascii_case("accept-encoding")
+        })
+        && every("cache-control", |part| {
+            let (name, value) = part.split_once('=').unwrap_or((part, ""));
+            let is = |other| name.trim().eq_ignore_ascii_case(other);
+            let zero = value.trim().trim_matches('"').parse() == Ok(0);
+            !is("no-store") && !is("no-cache") && !(is("max-age") && zero)
         })
 }
 
@@ -266,6 +308,9 @@ mod tests {
             .unwrap()
         };
         let cache = open();
+        let Store::Ours(files) = &cache.store else {
+            panic!("the first copy holds the store")
+        };
         assert!(cache.entry("thumb", "/a", false).is_none());
         cache.observe("one").unwrap();
         assert!(cache.entry("other", "/a", false).is_none());
@@ -275,10 +320,10 @@ mod tests {
         a.save(b"aaa");
         b.save(b"bbb");
         c.save(b"ccc");
-        cache.files.lock().unwrap().trim(2, BYTES).unwrap();
+        files.lock().unwrap().trim(2, BYTES).unwrap();
         assert!(a.load().is_none());
         assert_eq!(b.load().unwrap(), b"bbb");
-        cache.files.lock().unwrap().trim(COUNT, 4).unwrap();
+        files.lock().unwrap().trim(COUNT, 4).unwrap();
         assert!(b.load().is_none());
         assert_eq!(c.load().unwrap(), b"ccc");
         // A forced read can answer no-store. Its old file must not come back.
@@ -291,5 +336,24 @@ mod tests {
         let again = open();
         again.observe("one").unwrap();
         assert!(again.entry("thumb", "/a", false).unwrap().load().is_none());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_that_others_can_read_is_refused_by_its_path() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("pictures");
+        fs::create_dir(&root).unwrap();
+        fs::set_permissions(&root, fs::Permissions::from_mode(0o755)).unwrap();
+        let policy = PictureCache {
+            account: "userId".into(),
+            sources: vec!["thumb".into()],
+        };
+        let error = crate::reads::Reads::cached(root.clone(), policy)
+            .err()
+            .unwrap();
+        assert!(error.contains(root.to_str().unwrap()), "{error}");
+        assert!(error.contains("chmod 700"), "{error}");
     }
 }

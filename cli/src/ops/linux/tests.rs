@@ -161,6 +161,7 @@ fn presenter_verification_and_handoff_keep_their_scopes() {
         Motion,
         Local,
         Reads,
+        CachedReads,
         Sends,
         LocalCommands,
         ReadsCommands,

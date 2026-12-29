@@ -33,11 +33,10 @@ pub enum Runner {
 }
 
 impl Runner {
-    pub const ALL: [Self; 6 + cfg!(feature = "picture-cache") as usize] = [
+    /// What `exact setup` asks for. `PictureCache` is installed only for the apps that name it.
+    pub const GENERAL: [Self; 6] = [
         Self::Plain,
         Self::Standard,
-        #[cfg(feature = "picture-cache")]
-        Self::PictureCache,
         Self::Script,
         Self::Web,
         Self::Streams,
