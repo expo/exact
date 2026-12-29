@@ -1100,3 +1100,80 @@ for (const engine of ['chromium', 'firefox']) {
     }, 30000);
   }
 }
+
+const viewsContract = render => `routes nav
+  home "/" render=build
+  other "/other" render=${render}
+
+component App
+  state wide = false
+  action toggle
+    wide = !wide
+  action follow(url: string)
+    nav = go(nav, url)
+  view
+    main navigationKey=\`\${top(nav).id}\` navigate=follow
+      if top(nav).name == "home"
+        column width=(wide ? 240 : 120) testId="pane"
+          text "Home"
+        button "Toggle" press=toggle testId="toggle"
+        remote-surface testId="slot"
+          text "Slot"
+        link href="/other" testId="open"
+          text "Open"
+      else
+        text "Other page" testId="other"
+`;
+const singleView = `component App
+  state wide = false
+  action toggle
+    wide = !wide
+  view
+    main
+      column width=(wide ? 240 : 120) testId="pane"
+        text (wide ? "*wide*" : "*narrow*")
+      button "Toggle" press=toggle testId="toggle"
+      remote-surface testId="slot"
+        text "Slot"
+`;
+const views = {
+  request: [viewsContract('request')],
+  build: [viewsContract('build')],
+  shell: [viewsContract('request').replace('render=build', 'render=request'), {web_routes: {client_shell: true}}],
+  single: [singleView],
+  gesture: [singleView.replace('      button', '      column gesture="swipe(right)" swiperight=toggle height=40\n        text "Swipe"\n$&')],
+  reader: [singleView.replace('"*narrow*")', '$& markup="markdown"'), {web_live_markdown: true}],
+};
+for (const [name, [source, settings]] of Object.entries(views)) {
+  let served;
+  for (const engine of ['chromium', 'firefox']) {
+    test(`${engine} loads a server-driven view of the ${name} app under the recorded policy`, async () => {
+      served ??= publishSite('views-' + name, source, true, false, null, settings);
+      const {policies} = JSON.parse(readFileSync(join(served.out, 'sdui-csp.json'), 'utf8'));
+      const browser = await suiteBrowser(engine, engines[engine]);
+      try {
+        await withPublicationHost(served.out, async origin => {
+          await checkResponsePolicy(origin, policies['index.html']);
+          const page = await browser.newPage(), errors = [];
+          page.on('console', message => message.type() === 'error' && errors.push(message.text()));
+          page.on('pageerror', error => errors.push(String(error)));
+          await page.goto(origin);
+          assert.equal(await page.locator('script[type=importmap]').count(), 1);
+          assert.equal(await page.evaluate(() => import('exact-sdui/surface-host').then(module => typeof module.mountRemoteSurface)), 'function');
+          const width = () => page.getByTestId('pane').evaluate(node => node.offsetWidth);
+          assert.equal(await width(), 120);
+          await page.getByTestId('toggle').click();
+          assert.equal(await width(), 240);
+          if (source.includes('testId="open"')) {
+            await page.getByTestId('open').click();
+            await page.getByTestId('other').waitFor({timeout: 5000});
+            assert.equal(new URL(page.url()).pathname, '/other');
+          }
+          assert.deepEqual(errors.filter(text => !text.includes('favicon')), []);
+        });
+      } finally {
+        await browser.close();
+      }
+    }, 60000);
+  }
+}
