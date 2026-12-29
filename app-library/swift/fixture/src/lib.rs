@@ -13,6 +13,9 @@ extern "C" {
     pub fn swift_careless_take_read_at_close() -> i32;
     pub fn swift_waiting_reset_resumes();
     pub fn swift_waiting_load_resumes() -> u32;
+    pub fn swift_careless_reset_close_probes();
+    pub fn swift_careless_deinit_count() -> u32;
+    pub fn swift_careless_bg_status() -> i32;
     pub fn swift_value_roundtrip(
         input: *const u8,
         input_length: usize,

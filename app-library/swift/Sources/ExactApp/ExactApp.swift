@@ -9,11 +9,19 @@ import CExactLibrary
 /// An app's sources. The build generates `call` from the app's Contract.
 ///
 /// Every call runs serially on Exact's turn thread, so conforming classes can hold ordinary mutable
-/// properties without locks.
+/// properties without locks. Implement `close()` to signal any background work and cancel any
+/// stored continuations before Exact waits for threads and kept tables during shutdown.
 public protocol App: AnyObject {
   /// `afterFailure` says that an earlier library of this session failed, so its state is gone.
   init(afterFailure: Bool)
   func call(source: String, args: [Value], tables: [Table]) async throws -> Value
+  /// Called on the library's thread when Exact closes this opening, after the last turn's tables
+  /// have expired and before Exact joins threads and waits for kept tables to release.
+  func close()
+}
+
+extension App {
+  public func close() {}
 }
 
 /// Why a source has no value. Any other `Error` thrown by `App.call` ends the turn with a failure,

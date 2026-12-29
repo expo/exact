@@ -28,6 +28,8 @@ double kotlin_best_in_jvm(const exact_view *table, int32_t calls);
 int64_t kotlin_shim_open_global_refs(void);
 void kotlin_shim_release_direct_cache(void);
 int32_t kotlin_careless_take_read_at_close(void);
+void kotlin_careless_reset_bg_status(void);
+int32_t kotlin_careless_load_bg_status(void);
 void kotlin_waiting_reset_resumes(void);
 uint32_t kotlin_waiting_load_resumes(void);
 ptrdiff_t kotlin_value_roundtrip(

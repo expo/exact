@@ -49,6 +49,8 @@ extern "C" {
     pub fn kotlin_shim_open_global_refs() -> i64;
     pub fn kotlin_shim_release_direct_cache();
     pub fn kotlin_careless_take_read_at_close() -> i32;
+    pub fn kotlin_careless_reset_bg_status();
+    pub fn kotlin_careless_load_bg_status() -> i32;
     pub fn kotlin_waiting_reset_resumes();
     pub fn kotlin_waiting_load_resumes() -> u32;
     pub fn kotlin_value_roundtrip(

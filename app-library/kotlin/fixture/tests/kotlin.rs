@@ -11,6 +11,7 @@ use exact_library_fixtures::{Best, BestFunction, SOURCES, TYPES};
 use exact_library_kotlin_fixture::{
     ensure_jvm, exact_library_careless_kotlin, exact_library_notes_kotlin,
     exact_library_waiting_kotlin, kotlin_best_direct, kotlin_best_primitive, kotlin_best_reused,
+    kotlin_careless_load_bg_status, kotlin_careless_reset_bg_status,
     kotlin_careless_take_read_at_close, kotlin_shim_open_global_refs, kotlin_value_encode_sample,
     kotlin_value_roundtrip, kotlin_waiting_load_resumes, kotlin_waiting_reset_resumes,
     Best as KotlinBest,
@@ -21,6 +22,7 @@ use std::{
     sync::{
         atomic::{AtomicU32, Ordering},
         mpsc::{channel, Receiver, Sender},
+        Mutex,
     },
     time::Duration,
 };
@@ -511,6 +513,82 @@ fn close_bounded(carrier: Carrier) {
     });
     rx.recv_timeout(LONG)
         .expect("carrier.close() did not finish within limit");
+}
+
+static PROBE_LOCK: Mutex<()> = Mutex::new(());
+
+fn block_careless(session: &Session) -> Sender<()> {
+    let (inside, entered) = channel();
+    let (open, gate) = channel::<()>();
+    let none = Value::list(vec![]).to_bytes();
+    session.carrier.ask("noop", none, vec![], move |_| {
+        inside.send(()).unwrap();
+        let _ = gate.recv();
+    });
+    entered.recv_timeout(LONG).unwrap();
+    open
+}
+
+#[test]
+fn close_waits_for_kept_readers_even_when_calls_are_still_live() {
+    ensure_jvm();
+    let _guard = PROBE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+
+    // Case A: raw Thread reading Kept inside `use { suspendCoroutine { ... } }` (`liveCalls > 0`).
+    unsafe { kotlin_careless_reset_bg_status() };
+    let session = careless();
+    let table = Table::new(&[0x5a; 32_768]);
+    let (_, reader) = session.ask_with("bg kept thread", vec![], vec![table]);
+    while session.get("bg entered", vec![]) != Ok(Value::Bool(true)) {
+        assert!(waits(&reader));
+    }
+    close_bounded(session.carrier);
+    assert_eq!(
+        unsafe { kotlin_careless_load_bg_status() },
+        2,
+        "close() returned before raw Thread finished reading Kept"
+    );
+    assert!(matches!(value(&reader), Err(Failure::Unavailable(_))));
+
+    // Case B: detached raw Thread reading Kept alongside an uncooperative spinning call.
+    unsafe { kotlin_careless_reset_bg_status() };
+    let session2 = careless();
+    let table2 = Table::new(&[0x5a; 32_768]);
+    let (_, started) = session2.ask_with("bg kept detached", vec![], vec![table2]);
+    assert_eq!(value(&started), Ok(Value::Unit));
+    while session2.get("bg entered", vec![]) != Ok(Value::Bool(true)) {}
+    let stuck = session2.ask("spin uncooperative", vec![]);
+    assert_eq!(session2.get("noop", vec![]), Ok(Value::Unit));
+    close_bounded(session2.carrier);
+    assert_eq!(
+        unsafe { kotlin_careless_load_bg_status() },
+        2,
+        "close() skipped waiting for Kept while spin uncooperative was live"
+    );
+    assert!(matches!(value(&stuck), Err(Failure::Unavailable(_))));
+}
+
+#[test]
+fn crash_mid_wave_does_not_drop_remaining_jobs() {
+    let short = Duration::from_secs(3);
+    let session = careless();
+    let (_, kept_wait) = session.ask_with("keep and wait", vec![], vec![Table::new(&[1; 1024])]);
+    let (tok, _) = session.sent();
+    let open = block_careless(&session);
+    let crashed = session.ask("crash", vec![]);
+    session.replies.give(tok, ok(200, ""));
+    drop(open);
+    assert!(matches!(
+        crashed.recv_timeout(short).expect("crash did not deadlock"),
+        Err(Failure::Unavailable(_))
+    ));
+    assert!(matches!(
+        kept_wait
+            .recv_timeout(short)
+            .expect("kept_wait ended cleanly"),
+        Err(Failure::Unavailable(_))
+    ));
+    close_bounded(session.carrier);
 }
 
 #[test]

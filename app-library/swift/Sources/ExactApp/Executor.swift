@@ -50,11 +50,23 @@ internal final class SharedState: @unchecked Sendable {
       return
     }
     queue.append(job)
+    if closing {
+      pthread_cond_broadcast(&released)
+    }
     let shouldWake = !turning && !closing
     pthread_mutex_unlock(&mutex)
     if shouldWake {
       wakeHost()
     }
+  }
+
+  func prependJobs(_ jobs: ArraySlice<UnownedJob>) {
+    guard !jobs.isEmpty else { return }
+    pthread_mutex_lock(&mutex)
+    if !closed {
+      queue.insert(contentsOf: jobs, at: 0)
+    }
+    pthread_mutex_unlock(&mutex)
   }
 
   func beginTurn(tid: UInt64) {
@@ -118,6 +130,7 @@ internal final class SharedState: @unchecked Sendable {
 
   func markClosed() {
     pthread_mutex_lock(&mutex)
+    closing = false
     closed = true
     queue.removeAll()
     pthread_mutex_unlock(&mutex)
@@ -152,12 +165,22 @@ internal final class SharedState: @unchecked Sendable {
     }
   }
 
-  func waitForAllHoldsReleased() {
-    pthread_mutex_lock(&mutex)
-    while !held.isEmpty {
-      pthread_cond_wait(&released, &mutex)
+  func waitForAllHoldsReleased(drain: ([UnownedJob]) -> Void) {
+    while true {
+      pthread_mutex_lock(&mutex)
+      while !held.isEmpty && queue.isEmpty {
+        pthread_cond_wait(&released, &mutex)
+      }
+      if held.isEmpty {
+        pthread_mutex_unlock(&mutex)
+        return
+      }
+      let batch = queue
+      queue.removeAll(keepingCapacity: true)
+      pthread_mutex_unlock(&mutex)
+      drain(batch)
+      sched_yield()
     }
-    pthread_mutex_unlock(&mutex)
   }
 }
 
@@ -197,16 +220,20 @@ internal final class LibraryExecutor: TaskExecutor, @unchecked Sendable {
     UnownedTaskExecutor(ordinary: self)
   }
 
-  /// Drains ready jobs for up to `maxWaves` waves, stopping early if `shouldStop()` becomes true.
+  /// Drains ready jobs for up to `maxWaves` waves, preserving any unexecuted suffix if
+  /// `shouldStop()` becomes true so `close()` can still run and release those tasks.
   func drain(maxWaves: Int, shouldStop: () -> Bool) {
     let unowned = asUnownedTaskExecutor()
     for _ in 0..<maxWaves {
       if shouldStop() { return }
       let batch = shared.takeQueuedJobs()
       if batch.isEmpty { return }
-      for job in batch {
-        if shouldStop() { return }
-        job.runSynchronously(on: unowned)
+      for index in batch.indices {
+        if shouldStop() {
+          shared.prependJobs(batch[index...])
+          return
+        }
+        batch[index].runSynchronously(on: unowned)
       }
     }
   }
@@ -264,10 +291,10 @@ internal final class Waiter<T: Sendable>: @unchecked Sendable {
 internal final class TrackedThread: @unchecked Sendable {
   private var mutex = pthread_mutex_t()
   private var finished = false
-  private let runBody: @Sendable () -> Void
+  private var runBody: (@Sendable () -> (@Sendable () -> Void))?
   var handle: pthread_t?
 
-  init(_ body: @escaping @Sendable () -> Void) {
+  init(_ body: @escaping @Sendable () -> (@Sendable () -> Void)) {
     self.runBody = body
     pthread_mutex_init(&mutex, nil)
   }
@@ -276,11 +303,20 @@ internal final class TrackedThread: @unchecked Sendable {
     pthread_mutex_destroy(&mutex)
   }
 
+  private func takeAndRun() -> (@Sendable () -> Void)? {
+    let body = runBody
+    runBody = nil
+    return body?()
+  }
+
   func execute() {
-    runBody()
+    // Destroy `runBody` and everything `work` captured (such as `Kept`) and mark `finished`
+    // before resolving the waiter so the woken turn reaps the thread and releases the hold at once.
+    let notify = takeAndRun()
     pthread_mutex_lock(&mutex)
     finished = true
     pthread_mutex_unlock(&mutex)
+    notify?()
   }
 
   var isFinished: Bool {
@@ -310,7 +346,7 @@ public func thread<T: Sendable>(
   let waiter = Waiter<T>()
   let tracked = TrackedThread {
     let outcome = Result { try work() }
-    waiter.resolve(outcome)
+    return { waiter.resolve(outcome) }
   }
   var handle: pthread_t?
   let raw = Unmanaged.passRetained(tracked).toOpaque()

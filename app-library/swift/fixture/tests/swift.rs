@@ -9,6 +9,7 @@ use exact_library_carrier::{
 use exact_library_fixtures::{Best, BestFunction, SOURCES, TYPES};
 use exact_library_swift_fixture::{
     exact_library_careless_swift, exact_library_notes_swift, exact_library_waiting_swift,
+    swift_careless_bg_status, swift_careless_deinit_count, swift_careless_reset_close_probes,
     swift_careless_take_read_at_close, swift_value_encode_sample, swift_value_roundtrip,
     swift_waiting_load_resumes, swift_waiting_reset_resumes,
 };
@@ -18,6 +19,7 @@ use std::{
     sync::{
         atomic::{AtomicU32, Ordering},
         mpsc::{channel, Receiver, Sender},
+        Mutex,
     },
     time::Duration,
 };
@@ -380,6 +382,193 @@ fn malformed_events_return_code_two_without_trapping() {
     assert_eq!(run_turn(&bad_place, &one_view), 2);
 
     unsafe { (lib.close)(app) };
+}
+
+static PROBE_LOCK: Mutex<()> = Mutex::new(());
+
+fn close_bounded(carrier: Carrier) {
+    let (tx, rx) = channel();
+    std::thread::spawn(move || {
+        carrier.close();
+        let _ = tx.send(());
+    });
+    rx.recv_timeout(LONG)
+        .expect("carrier.close() did not finish within limit");
+}
+
+fn block_careless(session: &Session) -> Sender<()> {
+    let (inside, entered) = channel();
+    let (open, gate) = channel::<()>();
+    let none = Value::list(vec![]).to_bytes();
+    session.carrier.ask("noop", none, vec![], move |_| {
+        inside.send(()).unwrap();
+        let _ = gate.recv();
+    });
+    entered.recv_timeout(LONG).unwrap();
+    open
+}
+
+#[test]
+fn close_waits_for_kept_readers_even_when_tasks_are_still_live() {
+    let _guard = PROBE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+
+    // Case A: call awaiting an unstructured Task reading a Kept table.
+    unsafe { swift_careless_reset_close_probes() };
+    let session = careless();
+    let table = Table::new(&[0x5a; 4_096]);
+    let (_, reader) = session.ask_with("bg kept task", vec![], vec![table]);
+    while session.get("bg entered", vec![]) != Ok(Value::Bool(true)) {
+        assert!(waits(&reader));
+    }
+    close_bounded(session.carrier);
+    assert_eq!(
+        unsafe { swift_careless_bg_status() },
+        2,
+        "close() returned before unstructured Task finished reading Kept"
+    );
+    assert!(matches!(value(&reader), Err(Failure::Unavailable(_))));
+
+    // Case B: detached reader holding Kept alongside an uncooperative spinning call.
+    unsafe { swift_careless_reset_close_probes() };
+    let session2 = careless();
+    let table2 = Table::new(&[0x5a; 4_096]);
+    let (_, started) = session2.ask_with("bg kept detached", vec![], vec![table2]);
+    assert_eq!(value(&started), Ok(Value::Unit));
+    while session2.get("bg entered", vec![]) != Ok(Value::Bool(true)) {}
+    let stuck = session2.ask("spin uncooperative", vec![]);
+    assert_eq!(session2.get("noop", vec![]), Ok(Value::Unit));
+    close_bounded(session2.carrier);
+    assert_eq!(
+        unsafe { swift_careless_bg_status() },
+        2,
+        "close() skipped waiting for Kept while spin uncooperative was live"
+    );
+    assert!(matches!(value(&stuck), Err(Failure::Unavailable(_))));
+}
+
+#[test]
+fn crash_mid_wave_does_not_deadlock_close_or_drop_remaining_jobs() {
+    // 1. Notes: `sum(0)` thread running when `crash` and `count` arrive in the same wave.
+    let library = unsafe { Library::new(exact_library_notes_swift(&abi::Platform::NONE)) }.unwrap();
+    let (table, _) = orders(256);
+    let session = Session::new(library);
+    let (_, sum) = session.ask_with("sum", vec![Value::Number(0.0)], vec![table]);
+    while session.get("reading", vec![]) != Ok(Value::Bool(true)) {
+        assert!(waits(&sum));
+    }
+    let open = session.block();
+    let crashed = session.ask("crash", vec![]);
+    let counted = session.ask("count", vec![]);
+    drop(open);
+    let short = Duration::from_secs(3);
+    assert!(matches!(
+        crashed
+            .recv_timeout(short)
+            .expect("crash did not deadlock close"),
+        Err(Failure::Unavailable(_))
+    ));
+    assert!(matches!(
+        counted
+            .recv_timeout(short)
+            .expect("count did not deadlock close"),
+        Err(Failure::Unavailable(_))
+    ));
+    assert!(matches!(
+        sum.recv_timeout(short).expect("sum ended cleanly"),
+        Err(Failure::Unavailable(_))
+    ));
+    assert_eq!(session.get("count", vec![]), Ok(count(1, true)));
+    close_bounded(session.carrier);
+
+    // 2. Careless: `keep and wait` reply arrives in the same wave after `crash`.
+    let session2 = careless();
+    let (_, kept_wait) = session2.ask_with("keep and wait", vec![], vec![Table::new(&[1; 1024])]);
+    let (tok, _) = session2.sent();
+    let open2 = block_careless(&session2);
+    let crashed2 = session2.ask("crash", vec![]);
+    session2.replies.give(tok, ok(200, ""));
+    drop(open2);
+    assert!(matches!(
+        crashed2
+            .recv_timeout(short)
+            .expect("crash2 did not deadlock"),
+        Err(Failure::Unavailable(_))
+    ));
+    assert!(matches!(
+        kept_wait
+            .recv_timeout(short)
+            .expect("kept_wait ended cleanly"),
+        Err(Failure::Unavailable(_))
+    ));
+    close_bounded(session2.carrier);
+}
+
+#[test]
+fn close_breaks_stored_continuation_cycle_and_runs_deinit() {
+    let _guard = PROBE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    unsafe { swift_careless_reset_close_probes() };
+    let session = careless();
+    assert_eq!(session.get("track deinit", vec![]), Ok(Value::Unit));
+    let borrowed = session.ask("borrow", vec![]);
+    assert_eq!(session.get("noop", vec![]), Ok(Value::Unit));
+    close_bounded(session.carrier);
+    assert!(matches!(value(&borrowed), Err(Failure::Unavailable(_))));
+    assert_eq!(
+        unsafe { swift_careless_deinit_count() },
+        1,
+        "App.deinit must run on close even when a CheckedContinuation was stored on self"
+    );
+}
+
+#[test]
+fn tracked_thread_releases_kept_without_waiting_for_a_later_turn() {
+    static RELEASES: AtomicU32 = AtomicU32::new(0);
+    unsafe extern "C" fn spy_turn(
+        app: *mut c_void,
+        events: *const abi::Batch,
+        work: *mut abi::Batch,
+    ) -> i32 {
+        let base = unsafe { &*exact_library_notes_swift(&abi::Platform::NONE) };
+        let rc = unsafe { (base.turn)(app, events, work) };
+        if rc == 0 {
+            let out = unsafe { &*work };
+            if out.records.length > 0 && !out.records.data.is_null() {
+                let bytes =
+                    unsafe { std::slice::from_raw_parts(out.records.data, out.records.length) };
+                if let Ok(Value::List(records)) = Value::from_bytes(bytes) {
+                    for rec in records.iter() {
+                        if let Value::List(fields) = rec {
+                            if let Some(Value::Number(kind)) = fields.first() {
+                                if *kind == f64::from(abi::work::RELEASE) {
+                                    RELEASES.fetch_add(1, Ordering::Relaxed);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        rc
+    }
+    let base = unsafe { &*exact_library_notes_swift(&abi::Platform::NONE) };
+    let wrapped = Box::leak(Box::new(abi::Library {
+        turn: spy_turn,
+        ..*base
+    }));
+    RELEASES.store(0, Ordering::Relaxed);
+
+    let (table, expected) = orders(64);
+    let session = Session::new(unsafe { Library::new(wrapped) }.unwrap());
+    for i in 1..=50u32 {
+        let (_, sum) = session.ask_with("sum", vec![Value::Number(1.0)], vec![table.clone()]);
+        assert_eq!(value(&sum), Ok(Value::Number(expected.total)));
+        assert_eq!(
+            RELEASES.load(Ordering::Relaxed),
+            i,
+            "Kept table must be released in the same turn `sum` answers (iteration {i})"
+        );
+    }
+    close_bounded(session.carrier);
 }
 
 #[test]

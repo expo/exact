@@ -73,6 +73,7 @@ suspend fun waker(): Waker {
  */
 suspend fun <T> thread(work: () -> T): T {
     val ctx = currentCallContext()
+    ctx.runtime.checkNotCancelled(ctx.callId)
     val waiter = Waiter<T>()
     val bg = Thread {
         val outcome = try {
@@ -128,9 +129,17 @@ internal class SharedState(
         val shouldWake = withLock {
             if (closed) return
             queue.add(task)
+            if (closing) released.signalAll()
             !turning && !closing
         }
         if (shouldWake) wakeHost()
+    }
+
+    fun prependQueued(tasks: List<() -> Unit>) {
+        if (tasks.isEmpty()) return
+        withLock {
+            if (!closed) queue.addAll(0, tasks)
+        }
     }
 
     fun beginTurn() {
@@ -211,11 +220,19 @@ internal class SharedState(
         if (shouldWake) wakeHost()
     }
 
-    fun waitForAllHoldsReleased() {
-        withLock {
-            while (held.isNotEmpty()) {
-                released.awaitUninterruptibly()
+    fun waitForAllHoldsReleased(drain: (List<() -> Unit>) -> Unit) {
+        while (true) {
+            val batch = withLock {
+                while (held.isNotEmpty() && queue.isEmpty()) {
+                    released.awaitUninterruptibly()
+                }
+                if (held.isEmpty()) return
+                val copy = ArrayList(queue)
+                queue.clear()
+                copy
             }
+            drain(batch)
+            Thread.yield()
         }
     }
 

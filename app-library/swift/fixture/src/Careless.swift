@@ -14,6 +14,9 @@ private final class TestProbe: @unchecked Sendable {
   private var mutex = pthread_mutex_t()
   var readAtClose: Int32 = -1
   var resumeCount: UInt32 = 0
+  var deinitCount: UInt32 = 0
+  var bgFinished: Bool = false
+  var bgBytesOk: Bool = false
 
   init() {
     pthread_mutex_init(&mutex, nil)
@@ -55,24 +58,101 @@ private final class TestProbe: @unchecked Sendable {
     pthread_mutex_unlock(&mutex)
     return value
   }
+
+  func resetCloseProbes() {
+    pthread_mutex_lock(&mutex)
+    deinitCount = 0
+    bgFinished = false
+    bgBytesOk = false
+    pthread_mutex_unlock(&mutex)
+  }
+
+  func recordDeinit() {
+    pthread_mutex_lock(&mutex)
+    deinitCount += 1
+    pthread_mutex_unlock(&mutex)
+  }
+
+  func loadDeinitCount() -> UInt32 {
+    pthread_mutex_lock(&mutex)
+    let value = deinitCount
+    pthread_mutex_unlock(&mutex)
+    return value
+  }
+
+  func recordBgDone(bytesOk: Bool) {
+    pthread_mutex_lock(&mutex)
+    bgFinished = true
+    bgBytesOk = bytesOk
+    pthread_mutex_unlock(&mutex)
+  }
+
+  func loadBgStatus() -> Int32 {
+    pthread_mutex_lock(&mutex)
+    let status: Int32 = !bgFinished ? 0 : (bgBytesOk ? 2 : 1)
+    pthread_mutex_unlock(&mutex)
+    return status
+  }
+}
+
+private final class AtomicFlag: @unchecked Sendable {
+  private var mutex = pthread_mutex_t()
+  private var value = false
+
+  init() {
+    pthread_mutex_init(&mutex, nil)
+  }
+
+  deinit {
+    pthread_mutex_destroy(&mutex)
+  }
+
+  func set() {
+    pthread_mutex_lock(&mutex)
+    value = true
+    pthread_mutex_unlock(&mutex)
+  }
+
+  func get() -> Bool {
+    pthread_mutex_lock(&mutex)
+    let current = value
+    pthread_mutex_unlock(&mutex)
+    return current
+  }
 }
 
 /// Test-only probe read by Rust tests after `close()`. Not part of `ExactApp`.
 private let probe = TestProbe()
 
 private struct StopEarly: Error {}
+private struct CarelessCrash: Error {}
 
 private final class Careless: App {
   private var heldTable: Table?
   private var lentOutcome: Result<Value, any Error>?
   private var borrower: CheckedContinuation<Value, any Error>?
+  private var trackDeinit = false
+  private let closing = AtomicFlag()
+  private let bgEntered = AtomicFlag()
 
   init(afterFailure: Bool) {}
 
-  deinit {
+  func close() {
+    closing.set()
+    if let borrower = self.borrower {
+      self.borrower = nil
+      borrower.resume(throwing: CancellationError())
+    }
     if let table = heldTable {
+      heldTable = nil
       let ok = (try? table.read { $0.count }) != nil
       probe.setReadAtClose(ok)
+    }
+  }
+
+  deinit {
+    if trackDeinit {
+      probe.recordDeinit()
     }
   }
 
@@ -178,6 +258,67 @@ private final class Careless: App {
         value = .some(value)
       }
       return value
+
+    case "crash":
+      throw CarelessCrash()
+
+    case "noop":
+      return .unit
+
+    case "keep and wait":
+      let kept = try await tables[0].keep()
+      _ = try await HTTP.get("https://notes.test/").send()
+      return .number(Double(kept.count))
+
+    case "track deinit":
+      trackDeinit = true
+      return .unit
+
+    case "bg kept task":
+      // Unstructured Task holding Kept, awaited by this call. When `close()` runs,
+      // `close()` must signal the app and wait until the Task finishes reading `kept`
+      // and this call drops its own copy of `kept`.
+      let kept = try await tables[0].keep()
+      let closing = self.closing
+      let bgEntered = self.bgEntered
+      let task = Task.detached { () -> Bool in
+        bgEntered.set()
+        var ok = true
+        while !closing.get() {
+          ok = ok && Self.verifyBytes(kept, expected: 0x5a)
+        }
+        // Keep scanning for a deterministic number of passes after close starts so an
+        // early return from `close()` is immediately caught.
+        for _ in 0..<500 {
+          ok = ok && Self.verifyBytes(kept, expected: 0x5a)
+        }
+        probe.recordBgDone(bytesOk: ok)
+        return ok
+      }
+      let ok = await task.value
+      return .bool(ok)
+
+    case "bg kept detached":
+      // Fire-and-forget detached Task reading Kept until close, tested beside an
+      // uncooperative spinning call.
+      let kept = try await tables[0].keep()
+      let closing = self.closing
+      let bgEntered = self.bgEntered
+      Task.detached {
+        bgEntered.set()
+        var ok = true
+        while !closing.get() {
+          ok = ok && Self.verifyBytes(kept, expected: 0x5a)
+        }
+        for _ in 0..<500 {
+          ok = ok && Self.verifyBytes(kept, expected: 0x5a)
+        }
+        probe.recordBgDone(bytesOk: ok)
+      }
+      return .unit
+
+    case "bg entered":
+      return .bool(bgEntered.get())
 
     case "lend":
       let outcome: Result<Value, any Error>
@@ -303,6 +444,18 @@ private final class Careless: App {
   private func asyncHelper() async -> UInt64 {
     currentTid()
   }
+
+  private static func verifyBytes(_ kept: Kept, expected: UInt8) -> Bool {
+    kept.withUnsafeBytes { bytes in
+      guard let base = bytes.baseAddress?.assumingMemoryBound(to: UInt8.self) else {
+        return bytes.count == 0
+      }
+      for i in 0..<bytes.count where base[i] != expected {
+        return false
+      }
+      return bytes.count > 0
+    }
+  }
 }
 
 private final class Waiting: App {
@@ -358,6 +511,21 @@ public func swiftWaitingResetResumes() {
 @_cdecl("swift_waiting_load_resumes")
 public func swiftWaitingLoadResumes() -> UInt32 {
   probe.loadResumes()
+}
+
+@_cdecl("swift_careless_reset_close_probes")
+public func swiftCarelessResetCloseProbes() {
+  probe.resetCloseProbes()
+}
+
+@_cdecl("swift_careless_deinit_count")
+public func swiftCarelessDeinitCount() -> UInt32 {
+  probe.loadDeinitCount()
+}
+
+@_cdecl("swift_careless_bg_status")
+public func swiftCarelessBgStatus() -> Int32 {
+  probe.loadBgStatus()
 }
 
 /// Decodes `input` with `ExactApp.Value` and re-encodes it into `out`. Returns the encoded byte

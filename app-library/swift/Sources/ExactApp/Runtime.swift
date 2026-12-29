@@ -38,10 +38,6 @@ private struct WorkQueue {
   private var back: [WorkItem] = []
   private var backHead = 0
 
-  var isEmpty: Bool {
-    front.isEmpty && backHead >= back.count
-  }
-
   mutating func pushBack(_ item: WorkItem) {
     back.append(item)
   }
@@ -204,7 +200,6 @@ internal final class Runtime: @unchecked Sendable {
   var turn: UInt64 = 0
   var reopenRequested = false
   var turnFailed = false
-  var liveTasks = 0
 
   fileprivate var calls: [UInt64: Task<Void, Never>] = [:]
   fileprivate var work = WorkQueue()
@@ -333,7 +328,6 @@ internal final class Runtime: @unchecked Sendable {
     args: [Value],
     tables: [Table]
   ) {
-    liveTasks += 1
     let runtime = self
     let executor = self.executor
     let task = CurrentContext.$runtime.withValue(runtime) {
@@ -362,7 +356,6 @@ internal final class Runtime: @unchecked Sendable {
     tables: [Table]
   ) async {
     defer {
-      liveTasks -= 1
       calls.removeValue(forKey: id)
     }
     guard calls[id] != nil && !Task.isCancelled else { return }
@@ -523,6 +516,10 @@ internal final class OpenSession {
     runtime.work.removeAll()
     runtime.keeps.removeAll()
 
+    // Tell the app it is closing before draining so it can signal background threads and
+    // cancel any stored continuations.
+    app?.close()
+
     // Run cancelled tasks until they exit or a bounded number of turns elapses.
     let unowned = runtime.executor.asUnownedTaskExecutor()
     for _ in 0..<maxCloseTurns {
@@ -533,21 +530,21 @@ internal final class OpenSession {
       }
     }
 
-    let allTasksEnded = runtime.liveTasks == 0
-    runtime.shared.markClosed()
-
     // Drop `app` while `runtime.turn` is already invalidated so `deinit` cannot read a `Table`.
     CurrentContext.$runtime.withValue(runtime) {
       app = nil
     }
 
-    // Wait for every thread spawned through `ExactApp.thread`.
+    // Wait for every thread spawned through `ExactApp.thread`, then wait until no thread holds
+    // any `Kept` table (draining continuations whose cleanup drops `Kept`).
     runtime.joinAllThreads()
-
-    // If all tasks finished cleanly, wait for any `Kept` still held by a user-started thread.
-    if allTasksEnded {
-      runtime.shared.waitForAllHoldsReleased()
+    runtime.shared.waitForAllHoldsReleased { batch in
+      for job in batch {
+        job.runSynchronously(on: unowned)
+      }
     }
+
+    runtime.shared.markClosed()
   }
 
   private func hear(fields: [Value], views: UnsafeBufferPointer<exact_view>) -> Bool {

@@ -3,15 +3,27 @@ package exact.notes
 
 import exact.app.ExactError
 import exact.app.Http
+import exact.app.Kept
 import exact.app.Table
 import exact.app.Value
 import exact.app.async
 import exact.app.byteLength
+import exact.app.getByte
 import exact.app.thread
 import exact.app.yield
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.coroutines.resume
 import kotlin.coroutines.suspendCoroutine
+
+internal class CarelessPlatformState {
+    val closing = AtomicBoolean(false)
+    val bgEntered = AtomicBoolean(false)
+
+    fun markClosing() {
+        closing.set(true)
+    }
+}
 
 internal fun carelessRecordReadAtClose(ok: Boolean) {
     TestProbes.setReadAtClose(ok)
@@ -21,12 +33,67 @@ internal fun waitingRecordResume() {
     TestProbes.recordResume()
 }
 
+private fun verifyKeptBytes(kept: Kept, expected: Byte): Boolean = kept.read { buf ->
+    val len = buf.byteLength
+    if (len == 0) return@read false
+    for (i in 0 until len) {
+        if (buf.getByte(i) != expected) return@read false
+    }
+    true
+}
+
 internal suspend fun carelessPlatformCall(
+    state: CarelessPlatformState,
     source: String,
     args: List<Value>,
     tables: List<Table>,
 ): Value {
     return when (source) {
+        "bg kept thread" -> {
+            // Raw Java Thread reading a Kept inside `use` while the coroutine awaits via
+            // `suspendCoroutine`, so `liveCalls > 0` during `close()`.
+            tables[0].keep().use { kept ->
+                suspendCoroutine<Value> { cont ->
+                    val t = Thread {
+                        state.bgEntered.set(true)
+                        var ok = true
+                        while (!state.closing.get()) {
+                            ok = ok && verifyKeptBytes(kept, 0x5a.toByte())
+                        }
+                        repeat(500) {
+                            ok = ok && verifyKeptBytes(kept, 0x5a.toByte())
+                        }
+                        TestProbes.recordBgDone(ok)
+                        cont.resume(Value.Bool(ok))
+                    }
+                    t.isDaemon = true
+                    t.start()
+                }
+            }
+        }
+
+        "bg kept detached" -> {
+            // Detached raw Thread reading Kept until close, paired with `spin uncooperative`.
+            val kept = tables[0].keep()
+            val t = Thread {
+                kept.use { k ->
+                    state.bgEntered.set(true)
+                    var ok = true
+                    while (!state.closing.get()) {
+                        ok = ok && verifyKeptBytes(k, 0x5a.toByte())
+                    }
+                    repeat(500) {
+                        ok = ok && verifyKeptBytes(k, 0x5a.toByte())
+                    }
+                    TestProbes.recordBgDone(ok)
+                }
+            }
+            t.isDaemon = true
+            t.start()
+            Value.Unit
+        }
+
+        "bg entered" -> Value.Bool(state.bgEntered.get())
         "direct buffer checks" -> {
             val t = tables[0]
             val props = t.read { buf ->
@@ -112,6 +179,7 @@ private fun recurseForever(n: Int): Int {
 object TestProbes {
     private val readAtClose = AtomicInteger(-1)
     private val resumes = AtomicInteger(0)
+    private val bgStatus = AtomicInteger(0)
 
     internal fun setReadAtClose(ok: Boolean) {
         readAtClose.set(if (ok) 1 else 0)
@@ -119,6 +187,18 @@ object TestProbes {
 
     @JvmStatic
     fun takeReadAtClose(): Int = readAtClose.getAndSet(-1)
+
+    @JvmStatic
+    fun resetBgStatus() {
+        bgStatus.set(0)
+    }
+
+    internal fun recordBgDone(ok: Boolean) {
+        bgStatus.set(if (ok) 2 else 1)
+    }
+
+    @JvmStatic
+    fun loadBgStatus(): Int = bgStatus.get()
 
     @JvmStatic
     fun resetResumes() {

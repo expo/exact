@@ -85,6 +85,11 @@ internal class SharedState(val opening: Long) {
         if (!turning && !closing) wakeHost()
     }
 
+    fun prependQueued(tasks: List<() -> Unit>) {
+        if (tasks.isEmpty() || closed) return
+        queue.addAll(0, tasks)
+    }
+
     fun beginTurn() {
         turning = true
     }
@@ -142,7 +147,7 @@ internal class SharedState(val opening: Long) {
 
     fun reapFinishedThreads() {}
     fun joinAllThreads() {}
-    fun waitForAllHoldsReleased() {}
+    fun waitForAllHoldsReleased(drain: (List<() -> Unit>) -> Unit) {}
 }
 
 /**

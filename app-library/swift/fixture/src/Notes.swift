@@ -110,7 +110,7 @@ private final class Notes: App {
   }
 
   /// Ends the thread of `sum`, which the library waits for before it closes.
-  deinit {
+  func close() {
     closing.set()
   }
 

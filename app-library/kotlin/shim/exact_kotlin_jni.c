@@ -824,6 +824,48 @@ int32_t kotlin_careless_take_read_at_close(void) {
     return res;
 }
 
+void kotlin_careless_reset_bg_status(void) {
+    JNIEnv *env = NULL;
+    bool attached = false;
+    if (!call_probe_env(&env, &attached)) return;
+    if ((*env)->PushLocalFrame(env, 16) == 0) {
+        jclass cls = find_app_class(env, "exact/notes/TestProbes", "exact.notes.TestProbes");
+        if (cls != NULL) {
+            jmethodID mid = (*env)->GetStaticMethodID(env, cls, "resetBgStatus", "()V");
+            if (!clear_if_exception(env) && mid != NULL) {
+                (*env)->CallStaticVoidMethod(env, cls, mid);
+                clear_if_exception(env);
+            }
+        }
+        (*env)->PopLocalFrame(env, NULL);
+    } else {
+        clear_if_exception(env);
+    }
+    end_probe_env(attached);
+}
+
+int32_t kotlin_careless_load_bg_status(void) {
+    JNIEnv *env = NULL;
+    bool attached = false;
+    if (!call_probe_env(&env, &attached)) return -1;
+    int32_t res = -1;
+    if ((*env)->PushLocalFrame(env, 16) == 0) {
+        jclass cls = find_app_class(env, "exact/notes/TestProbes", "exact.notes.TestProbes");
+        if (cls != NULL) {
+            jmethodID mid = (*env)->GetStaticMethodID(env, cls, "loadBgStatus", "()I");
+            if (!clear_if_exception(env) && mid != NULL) {
+                jint v = (*env)->CallStaticIntMethod(env, cls, mid);
+                if (!clear_if_exception(env)) res = (int32_t)v;
+            }
+        }
+        (*env)->PopLocalFrame(env, NULL);
+    } else {
+        clear_if_exception(env);
+    }
+    end_probe_env(attached);
+    return res;
+}
+
 void kotlin_waiting_reset_resumes(void) {
     JNIEnv *env = NULL;
     bool attached = false;

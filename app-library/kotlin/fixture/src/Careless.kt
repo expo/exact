@@ -24,8 +24,15 @@ internal class Careless(afterFailure: Boolean) : App {
     private var lentOutcome: Result<Value>? = null
     private var borrower: Continuation<Value>? = null
     private var sharedToken: Deferred<String>? = null
+    internal val platformState = CarelessPlatformState()
 
     override fun close() {
+        platformState.markClosing()
+        val waiting = borrower
+        if (waiting != null) {
+            borrower = null
+            waiting.resumeWithException(ExactError("E_CLOSED", "closed"))
+        }
         val t = heldTable
         if (t != null) {
             val ok = try {
@@ -197,6 +204,17 @@ internal class Careless(afterFailure: Boolean) : App {
                 diveAsync(depth)
             }
 
+            "crash" -> throw RuntimeException("the test asked for it")
+
+            "noop" -> Value.Unit
+
+            "keep and wait" -> {
+                tables[0].keep().use { kept ->
+                    Http.get("https://notes.test/").send()
+                    Value.Number(kept.length.toDouble())
+                }
+            }
+
             "lend" -> {
                 val outcome = try {
                     Http.get("https://notes.test/").send()
@@ -280,7 +298,7 @@ internal class Careless(afterFailure: Boolean) : App {
                 Value.Number(sum.toDouble())
             }
 
-            else -> carelessPlatformCall(source, args, tables)
+            else -> carelessPlatformCall(platformState, source, args, tables)
         }
     }
 

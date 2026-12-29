@@ -47,9 +47,12 @@ internal class LibraryDispatcher(private val shared: SharedState) :
             if (shouldStop()) return
             val batch = shared.takeQueued()
             if (batch.isEmpty()) return
-            for (task in batch) {
-                if (shouldStop()) return
-                task()
+            for (i in batch.indices) {
+                if (shouldStop()) {
+                    shared.prependQueued(batch.subList(i, batch.size))
+                    return
+                }
+                batch[i]()
             }
         }
     }
@@ -159,7 +162,6 @@ internal class Runtime(val shared: SharedState) {
     var currentTurn: Long = 0L
     var reopenRequested: Boolean = false
     var turnFailed: Boolean = false
-    var liveCalls: Int = 0
 
     internal val calls = LinkedHashMap<Long, CallState>()
     internal val childCalls = LinkedHashMap<Long, CallState>()
@@ -222,11 +224,9 @@ internal class Runtime(val shared: SharedState) {
         childCalls[childId] = childState
         val deferred = Deferred<T>(this, childState, parentState)
         parentState.children.add(deferred)
-        liveCalls++
         val completion = object : Continuation<T> {
             override val context: CoroutineContext = dispatcher + CallContext(this@Runtime, childId)
             override fun resumeWith(result: Result<T>) {
-                liveCalls--
                 childCalls.remove(childId)
                 childState.cancel()
                 deferred.complete(result)
@@ -309,7 +309,6 @@ internal class Runtime(val shared: SharedState) {
     ) {
         val state = CallState(id)
         calls[id] = state
-        liveCalls++
         val block: suspend () -> Value = {
             if (state.cancelled || !calls.containsKey(id)) Value.Unit
             else app.call(source, args, tables)
@@ -317,7 +316,6 @@ internal class Runtime(val shared: SharedState) {
         val completion = object : Continuation<Value> {
             override val context: CoroutineContext = dispatcher + CallContext(this@Runtime, id)
             override fun resumeWith(result: Result<Value>) {
-                liveCalls--
                 val removed = calls.remove(id)
                 if (removed == null || removed.cancelled) return
                 removed.cancel()
@@ -625,16 +623,13 @@ internal class OpenSession(
 
     fun close() {
         runtime.shared.beginClosing()
-        runtime.clearOnClose()
+        try {
+            runtime.clearOnClose()
+        } catch (_: Throwable) {
+        }
 
-        // Run cancelled coroutines so their `finally` / `use` blocks close Kept handles, bounded
-        // so an uncooperative coroutine cannot keep `close` from ending.
-        runtime.dispatcher.drain(MAX_CLOSE_TURNS) { false }
-
-        val allCallsEnded = runtime.liveCalls == 0
-        runtime.shared.markClosed()
-
-        // Notify the app after `currentTurn` is invalidated so `close()` cannot read a turn Table.
+        // Notify the app after `currentTurn` is invalidated so it can signal background threads
+        // and cancel stored continuations before we drain coroutines and wait for holds.
         val currentApp = app
         app = null
         if (currentApp != null) {
@@ -645,11 +640,32 @@ internal class OpenSession(
             }
         }
 
-        // Wait for every thread started through `exact.app.thread`, then for any remaining Kept.
-        runtime.shared.joinAllThreads()
-        if (allCallsEnded) {
-            runtime.shared.waitForAllHoldsReleased()
+        // Run cancelled coroutines so their `finally` / `use` blocks close Kept handles, bounded
+        // so an uncooperative coroutine cannot keep `close` from ending.
+        for (turn in 0 until MAX_CLOSE_TURNS) {
+            val batch = runtime.shared.takeQueued()
+            if (batch.isEmpty()) break
+            for (task in batch) {
+                try {
+                    task()
+                } catch (_: Throwable) {
+                }
+            }
         }
+
+        // Wait for every thread started through `exact.app.thread`, then wait until no thread
+        // holds any `Kept` table (draining any continuations whose cleanup closes `Kept`).
+        runtime.shared.joinAllThreads()
+        runtime.shared.waitForAllHoldsReleased { batch ->
+            for (task in batch) {
+                try {
+                    task()
+                } catch (_: Throwable) {
+                }
+            }
+        }
+
+        runtime.shared.markClosed()
     }
 
     private fun hear(fields: List<Value>, views: List<IncomingView>): Boolean {

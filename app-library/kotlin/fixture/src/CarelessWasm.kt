@@ -19,7 +19,12 @@ internal fun waitingRecordResume() {
     wasmResumes++
 }
 
+internal class CarelessPlatformState {
+    fun markClosing() {}
+}
+
 internal suspend fun carelessPlatformCall(
+    state: CarelessPlatformState,
     source: String,
     args: List<Value>,
     tables: List<Table>,
