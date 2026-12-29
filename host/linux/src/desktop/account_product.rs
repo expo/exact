@@ -66,7 +66,7 @@ pub fn run_script() -> Result<(), String> {
 /// The program that an app with the clipboard builds for itself. `identity` is the digest of its
 /// package.
 #[cfg(feature = "providers")]
-pub fn run_linked(identity: [u8; 32], linked: start::Linked) -> Result<(), String> {
+pub(in crate::desktop) fn run_linked(identity: [u8; 32], linked: start::Linked) -> Result<(), String> {
     run_with(api::Provider::Providers, true, Some((identity, linked)))
 }
 

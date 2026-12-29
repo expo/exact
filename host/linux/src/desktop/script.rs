@@ -251,6 +251,7 @@ impl<C: Clone> CollectionCalls<C> {
     /// Send the calls that `engine` released, with the texts that its actions copy between them.
     /// Only a `press` reads the clipboard or copies a text.
     #[cfg(feature = "providers")]
+    #[cfg_attr(not(feature = "clipboard"), allow(unused_mut, unused_variables))]
     pub(super) fn send(
         &mut self,
         engine: &mut exact_engine_origin::Collecting,

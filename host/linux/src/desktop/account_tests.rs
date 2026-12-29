@@ -4,7 +4,7 @@ use exact_secrets::OAuthMemoryStore;
 use origin::tests::{page, target, wait_for, Pages};
 use std::sync::Mutex;
 
-#[cfg(all(feature = "clipboard", feature = "clipboard-rich"))]
+#[cfg(all(feature = "clipboard", feature = "clipboard-rich", feature = "script"))]
 #[path = "account_tests/clipboard.rs"]
 mod clipboard;
 

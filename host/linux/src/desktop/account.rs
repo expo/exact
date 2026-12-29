@@ -30,7 +30,7 @@ use exact_secrets::LeasedBackend;
 use gtk4::gio::{prelude::CancellableExt, Cancellable};
 pub use product::run as run_product;
 #[cfg(feature = "providers")]
-pub use product::run_linked as run_linked_product;
+pub(super) use product::run_linked as run_linked_product;
 #[cfg(feature = "script")]
 pub use product::run_script as run_script_product;
 use std::sync::{mpsc::Receiver, Arc};

@@ -270,6 +270,10 @@ pub(super) fn show_providers(
         return Err("wrong Linux module launch mode".into());
     }
     let catalogue = vector::decode(&app)?;
+    #[cfg_attr(
+        not(all(feature = "notifications", feature = "tray")),
+        allow(unused_mut)
+    )]
     let Connected {
         mut calls,
         views,

@@ -197,9 +197,9 @@ fn refuses_the_timer_and_reads_for_a_press(notes: &mut Notes, sent: &Sent) {
     notes.wait("Tea at noon");
 }
 
-/// What the build makes of an app.ts whose `share` calls `writeHtml`.
+/// What the build makes of [`share`].
 #[cfg(feature = "script")]
-pub(in crate::desktop) const BUNDLE: &str = r#"
+const BUNDLE: &str = r#"
 const pending = new Map();
 export function share(title) {
     const args = JSON.stringify({ html: `<b>${title}</b>`, text: title });
@@ -217,6 +217,16 @@ export function __exactLocalPump() {
 }
 "#;
 
+/// An app.ts whose `share` calls `writeHtml`, and its bundle.
+#[cfg(feature = "script")]
+pub(in crate::desktop) fn share() -> (String, String) {
+    let script = r#"import { writeHtml } from "{scope}/clipboard";
+export const share = (title: string): Promise<string> => writeHtml({ html: `<b>${title}</b>`, text: title });
+"#;
+    let named = |text: &str| text.replace("{scope}", "@exact");
+    (named(script), named(BUNDLE))
+}
+
 #[cfg(feature = "script")]
 #[test]
 fn app_ts_copies_beside_the_calls_of_its_collection() {
@@ -230,11 +240,8 @@ fn app_ts_copies_beside_the_calls_of_its_collection() {
     assert!(source.contains(call));
     let source = source.replace(call, r#"share("Tea")"#);
     std::fs::write(app.join("app.contract"), source.replace("writeHtml, ", "")).unwrap();
-    let script = r#"import { writeHtml } from "{scope}/clipboard";
-export const share = (title: string): Promise<string> => writeHtml({ html: `<b>${title}</b>`, text: title });
-"#;
-    std::fs::write(app.join("app.ts"), script.replace("{scope}", "@exact")).unwrap();
-    let bundle = BUNDLE.replace("{scope}", "@exact");
+    let (script, bundle) = share();
+    std::fs::write(app.join("app.ts"), script).unwrap();
     let module = exact_js_ibex_compile::compile_module("app.ts", &bundle).unwrap();
     let mut sent = None;
     let connect = |_: &Plan, calls: &mut Services| sent = Some(Sent::connect(calls));
