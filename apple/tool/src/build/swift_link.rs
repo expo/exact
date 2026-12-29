@@ -286,6 +286,10 @@ pub(super) fn text_sources(
         }
         sources.swift(trim || numerals, "swift/TextBox");
         sources.swift(reloadable || selection::line_room(plan), "fonts/LineRoom");
+        sources.swift(
+            reloadable || selection::grouped_labels(plan),
+            "fonts/GroupedLabel",
+        );
     }
     let hovered = reload.is_some_and(|h| h.hover) || selection::appkit::hovered_runs(plan);
     let inline = reloadable
@@ -641,7 +645,7 @@ pub(super) fn select_opt_in_hosts(
     sources.swift(hooks.inset_clip, "clip/InsetClip");
     sources.swift(hooks.inset_clip && hooks.button, "clip/ButtonClip");
     sources.swift(
-        hooks.text_size_limit || own.config.uikit.date_metrics,
+        hooks.text_size_limit || own.config.uikit.date_metrics || selection::grouped_labels(plan),
         "text-size/TextSizeCategory",
     );
     sources.swift(hooks.text_size_limit, "text-size/TextSizeLimit");

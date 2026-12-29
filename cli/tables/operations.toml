@@ -2347,7 +2347,7 @@ flags = [
 args = [
   { name = "port", type = "integer", required = false, min = 0, max = 65535, help = "HTTP port (default 8765–8864, 0 for any)." },
   { name = "data-dir", type = "string", required = false, omit_if_absent = true, help = "Existing folder for Mac Swift providers." },
-  { name = "preview", type = "string", required = false, help = "Open a named Contract preview in the Mac window." },
+  { name = "preview", type = "string", required = false, help = "Named preview on macOS or the iOS Simulator." },
   { name = "sim", type = "string", required = false, help = "Simulator UDID, exact name or unique iOS substring." },
 ]
 side_effects = ["writes-files", "network", "spawns", "device"]

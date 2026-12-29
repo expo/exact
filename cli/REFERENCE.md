@@ -1204,7 +1204,7 @@ Target: none.
 Arguments:
   --port <integer>  optional. HTTP port (default 8765–8864, 0 for any).
   --data-dir <string>  optional. Existing folder for Mac Swift providers.
-  --preview <string>  optional. Open a named Contract preview in the Mac window.
+  --preview <string>  optional. Named preview on macOS or the iOS Simulator.
   --sim <string>  optional. Simulator UDID, exact name or unique iOS substring.
 Flags:
   --pick            Pick an iOS Simulator.

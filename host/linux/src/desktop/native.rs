@@ -1049,7 +1049,7 @@ impl Native {
         }
         if !drawn {
             hover::apply(&mut self.background, w, c, properties, tinted);
-        } else if let Some(p) = c.background.filter(|_| pressable.is_some()) {
+        } else if let Some(p) = c.background.filter(|_| w.is::<Button>()) {
             // The ring around the focus has the box's corners.
             let mut corners = String::new();
             push_radii(&mut corners, &p);

@@ -1,5 +1,5 @@
 //! A real publication, a one-line source edit, and reads through the built CLI.
-mod support;
+use crate::support;
 use serde_json::Value;
 use std::{path::Path, sync::Arc};
 

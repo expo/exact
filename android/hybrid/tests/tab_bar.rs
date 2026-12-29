@@ -187,7 +187,7 @@ component App:
             FixedMeasure,
         )
         .unwrap();
-        let mut scene = crate::wire::Mirror::default();
+        let mut scene = crate::tab_bar::wire::Mirror::default();
         scene.apply(&session.take_and_acknowledge_delta().unwrap());
         let [tabs, list, last] =
             ["tabs", "list", "last"].map(|name| scene.by_test_id(name).unwrap());
@@ -320,7 +320,7 @@ component App:
             };
             let mut session =
                 Session::boot(&plan.encode(), 1, viewport(), safe, FixedMeasure).unwrap();
-            let mut scene = crate::wire::Mirror::default();
+            let mut scene = crate::tab_bar::wire::Mirror::default();
             scene.apply(&session.take_and_acknowledge_delta().unwrap());
             let bar = &scene.nodes[&scene.by_test_id("tabs").unwrap()];
             let marked = (bar.flags & exact_android::FLAG_TAB_BAR != 0)
@@ -389,7 +389,7 @@ component App:
             let safe = SafeAreaInsets::default();
             let mut session =
                 Session::boot(&plan.encode(), 1, viewport(), safe, FixedMeasure).unwrap();
-            let mut scene = crate::wire::Mirror::default();
+            let mut scene = crate::tab_bar::wire::Mirror::default();
             scene.apply(&session.take_and_acknowledge_delta().unwrap());
             for (press, room) in [("", false)].iter().chain(steps) {
                 if !press.is_empty() {
@@ -476,7 +476,7 @@ component App:
             FixedMeasure,
         )
         .unwrap();
-        let mut scene = crate::wire::Mirror::default();
+        let mut scene = crate::tab_bar::wire::Mirror::default();
         scene.apply(&session.take_and_acknowledge_delta().unwrap());
 
         let bar =

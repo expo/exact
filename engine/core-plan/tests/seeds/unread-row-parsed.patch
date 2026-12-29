@@ -1,4 +1,4 @@
-# test: exact-core-link unread no_parser_is_asked_about_a_row_with_no_unit
+# test: exact-core-link all unread::no_parser_is_asked_about_a_row_with_no_unit
 # expect: a parser is asked about a row with no unit
 --- a/engine/core-plan/src/paint.rs
 +++ b/engine/core-plan/src/paint.rs
