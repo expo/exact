@@ -497,6 +497,17 @@ fn refuse_each(node: &Node) -> Result<Option<Expr>, LowerError> {
     err("lower-a11y-merge-dynamic-list", message, node.span())
 }
 
+/// A control's caption joins its visible children with spaces. Leave their own names intact.
+pub(super) fn caption(children: &[Node], span: Span) -> Option<Expr> {
+    let mut parts = Vec::new();
+    for node in children {
+        if let Some(part) = extract_node(&mut node.clone(), None).ok()? {
+            parts.push(part);
+        }
+    }
+    parts.into_iter().reduce(|a, b| join_two(a, b, " ", span))
+}
+
 /// Extract text inside an interactive descendant without hiding it from assistive tech.
 fn extract_nodes_readonly(
     nodes: &mut [Node],
