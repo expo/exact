@@ -40,7 +40,7 @@ fn only_a_persisted_state_selects_the_preference_store() {
 
 #[test]
 fn a_mac_app_with_a_collection_gets_the_parts_its_plan_selects() {
-    let parts: [(fn(&mut CoreArchivePlan), &str); 16] = [
+    let parts: [(fn(&mut CoreArchivePlan), &str); 17] = [
         (|p| p.mac_access_sets = true, "exact_access_sets"),
         (|p| p.mac_table = true, "exact_mac_table"),
         (|p| p.mac_type_select = true, "exact_mac_type_select"),
@@ -54,6 +54,7 @@ fn a_mac_app_with_a_collection_gets_the_parts_its_plan_selects() {
         (|p| p.suggestions = true, "exact_suggestions"),
         (|p| p.box_edges = true, "exact_box_edges"),
         (|p| p.scroll_clip = true, "exact_scroll_clip"),
+        (|p| p.hover_look = true, "exact_hover_look"),
         (|p| p.scroll_zoom = true, "exact_scroll_zoom"),
         (|p| p.list_selection = true, "exact_list_selection"),
         (|p| p.bundle_version = true, "exact_bundle_version"),
@@ -239,6 +240,7 @@ fn origin_archive_matches_the_swift_readers() {
             text_language: false,
             box_edges: false,
             scroll_clip: false,
+            hover_look: false,
             scroll_zoom: false,
             inset_clip: false,
             button_subtitles: false,

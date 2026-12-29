@@ -73,6 +73,24 @@ pub struct PreflightDiagnostic {
 }
 
 impl PreflightDiagnostic {
+    pub(crate) fn unsupported_slot(
+        file: &Path,
+        span: Span,
+        tag: &str,
+        package: &str,
+        target: &str,
+    ) -> Self {
+        Self {
+            code: "contract-module-target-unsupported".into(),
+            file: file.into(),
+            pointer: String::new(),
+            name: Some(package.into()),
+            remedy: format!("`{target}` cannot place children in the `slot` of `{tag}`. Use a column around the view and its children on this target or build for iOS or macOS."),
+            call: Some(Box::new((file.into(), span))),
+            span: None,
+        }
+    }
+
     /// A refusal in authored source has a span in place of a manifest pointer.
     pub fn source_span(&self) -> Option<Span> {
         self.call_span().or(self.span)
