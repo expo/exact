@@ -536,11 +536,8 @@ impl<B: LeasedBackend + 'static> Backend for Session<'_, B> {
     }
 
     fn wake(&mut self, now: f64) -> Result<(), String> {
-        wall::refresh_collection(&mut self.wall, now, self.door.engine())?;
         if let Some(engine) = self.door.engine().filter(|_| self.born.is_some()) {
-            if engine.timer_deadline().is_some_and(|(due, _)| due <= now) {
-                engine.clock_to(now);
-            }
+            wall::run_timers(Some(&mut self.wall), now, engine)?;
         }
         self.settle()
     }

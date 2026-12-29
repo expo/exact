@@ -30,7 +30,7 @@ fn source(copy: &str) -> String {
     send copied = {copy}
     writeText(text="after the HTML")
   action leave:
-    writeText(text="copied last")
+    copyText("copied last")
     signOut()
   action paste:
     send pasted = readText()

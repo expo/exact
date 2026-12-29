@@ -488,13 +488,7 @@ impl Backend for Device {
         self.wall.as_ref().map_or(due, |wall| wall.deadline(due))
     }
     fn wake(&mut self, now: f64) -> Result<(), String> {
-        if let Some(wall) = &mut self.wall {
-            wall::refresh_collection(wall, now, Some(&mut self.session.engine.0))?;
-        }
-        let engine = &mut self.session.engine.0;
-        if engine.timer_deadline().is_some_and(|(due, _)| due <= now) {
-            engine.clock_to(now);
-        }
+        wall::run_timers(self.wall.as_mut(), now, &mut self.session.engine.0)?;
         self.settle()
     }
     fn finish(
