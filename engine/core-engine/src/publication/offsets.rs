@@ -1,55 +1,81 @@
 //! Boxes whose `translate` calculates with the viewport or their own size.
 use super::*;
-use exact_core::SmallSort;
 use exact_core_plan::paint::{Offset, Reader};
 #[cfg(exact_native)]
 use exact_scene::{Sides, TransitionTiming};
 
-/// The boxes, and the viewport of the last publication.
-#[derive(Default)]
-pub(crate) struct Offsets {
-    boxes: Vec<SlotId>,
+/// The boxes, in slot order.
+pub(super) type Offsets = Vec<Calculated>;
+
+pub(super) struct Calculated {
+    id: SlotId,
     #[cfg(exact_native)]
-    viewport: [f32; 2],
+    now: Offset,
+    /// The calculation of the last publication.
+    #[cfg(exact_native)]
+    published: Option<Offset>,
 }
 
 impl<const SELECT: u32> Sites<SELECT> {
-    pub(super) fn know_offset(&self, id: SlotId) {
-        let mut held = self.offsets.take();
-        held.boxes.push(id);
-        self.offsets.set(held);
+    /// Keep the box while its `translate` has a calculation.
+    pub(super) fn know_offset(&self, id: SlotId, offset: Option<Offset>) {
+        let mut boxes = self.offsets.take();
+        match (boxes.binary_search_by_key(&id, |held| held.id), offset) {
+            (Ok(_at), Some(_now)) => {
+                #[cfg(exact_native)]
+                {
+                    boxes[_at].now = _now;
+                }
+            }
+            (Err(at), Some(_now)) => boxes.insert(
+                at,
+                Calculated {
+                    id,
+                    #[cfg(exact_native)]
+                    now: _now,
+                    #[cfg(exact_native)]
+                    published: None,
+                },
+            ),
+            (Ok(at), None) => {
+                boxes.remove(at);
+            }
+            (Err(_), None) => {}
+        }
+        self.offsets.set(boxes);
     }
 
     pub(crate) fn has_offsets(&self) -> bool {
-        let held = self.offsets.take();
-        let any = !held.boxes.is_empty();
-        self.offsets.set(held);
+        let boxes = self.offsets.take();
+        let any = !boxes.is_empty();
+        self.offsets.set(boxes);
         any
     }
 
-    /// The box's calculation, and the offset that it gives now.
-    fn offset(&self, core: &Reader<'_>, row: &TextNode) -> Option<(Offset, [f32; 2])> {
-        let (_, site) = self.site(core, row.id)?;
-        let [.., width, height] = core.host_frame(row);
-        let paint = core.paint(site.declaration, row, [width, height])?;
-        Some((paint.offset?, paint.translate.unwrap_or_default()))
-    }
-
-    /// The mounted boxes and their offsets, in slot order. They stay known in case a publication
-    /// is refused.
+    /// The mounted boxes and their offsets, in slot order.
     pub(crate) fn offset_rows(&self, core: &Reader<'_>) -> Vec<(TextNode, [f32; 2])> {
-        let mut held = self.offsets.take();
-        held.boxes.small_sort();
-        held.boxes.dedup();
-        let read = |id| {
-            let row = core.reader().get(id)?;
-            let (_, now) = self.offset(core, &row)?;
-            Some((row, now))
-        };
-        let rows: Vec<_> = held.boxes.iter().filter_map(|&id| read(id)).collect();
-        held.boxes.clear();
-        held.boxes.extend(rows.iter().map(|(row, _)| row.id));
-        self.offsets.set(held);
+        let mut boxes = self.offsets.take();
+        let mut rows = Vec::new();
+        boxes.retain_mut(|held| {
+            let read = || {
+                let row = core.reader().get(held.id)?;
+                let (_, site) = self.site(core, row.id)?;
+                let [.., width, height] = core.host_frame(&row);
+                let paint = core.paint(site.declaration, &row, [width, height])?;
+                let (offset, at) = (paint.offset?, paint.translate.unwrap_or_default());
+                Some((row, offset, at))
+            };
+            let Some((row, _offset, at)) = read() else {
+                return false;
+            };
+            #[cfg(exact_native)]
+            {
+                held.now = _offset;
+            }
+            rows.push((row, at));
+            true
+        });
+        self.offsets.set(boxes);
         rows
     }
 }
@@ -73,11 +99,11 @@ impl<const SELECT: u32> Sites<SELECT> {
                 changed.push(row);
             }
         }
-        changed.small_sort_by_key(|row| row.id);
+        exact_core::SmallSort::small_sort_by_key(changed.as_mut_slice(), |row| row.id);
     }
 
     /// Do not play the `translate` transition of a box that only the viewport or its own size
-    /// moved: its calculation gives the offset last published for the sizes at that time.
+    /// moved: its calculation is the published one.
     pub(crate) fn settle_offsets(
         &self,
         core: &Reader<'_>,
@@ -85,33 +111,31 @@ impl<const SELECT: u32> Sites<SELECT> {
         last: &Projection,
         new: &mut Sides,
     ) {
-        let held = self.offsets.take();
+        let boxes = self.offsets.take();
         for (&node, (row, _)) in &mut new.transforms {
-            let before = shown(&last.tables.sides, node);
-            if row.transitions & 4 == 0 || [row.tx, row.ty] == before {
+            if row.transitions & 4 == 0 || [row.tx, row.ty] == shown(&last.tables.sides, node) {
                 continue;
             }
-            let reader = core.reader();
-            let calculated = numbers.resolve(&reader, row.node).and_then(|id| {
-                let at = last.rows.index(id)?;
-                let size = &last.tables.items[at].node;
-                let (offset, _) = self.offset(core, &reader.get(id)?)?;
-                offset.at(held.viewport, [size.width, size.height])
-            });
-            if calculated == Some(before) {
+            let held = numbers
+                .resolve(&core.reader(), row.node)
+                .and_then(|id| boxes.binary_search_by_key(&id, |held| held.id).ok())
+                .map(|at| &boxes[at]);
+            if held.is_some_and(|held| held.published == Some(held.now)) {
                 row.translate_timing = TransitionTiming {
                     curve: u32::MAX,
                     ..Default::default()
                 };
             }
         }
-        self.offsets.set(held);
+        self.offsets.set(boxes);
     }
 
-    pub(crate) fn publish_offsets(&self, core: &Reader<'_>) {
-        let mut held = self.offsets.take();
-        held.viewport = core.viewport().unwrap_or_default();
-        self.offsets.set(held);
+    pub(crate) fn publish_offsets(&self) {
+        let mut boxes = self.offsets.take();
+        for held in &mut boxes {
+            held.published = Some(held.now);
+        }
+        self.offsets.set(boxes);
     }
 }
 

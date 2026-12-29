@@ -28,8 +28,9 @@ pub(crate) const FONT_PANE: u8 = 1 << 6;
 /// A session’s environment samples and the boxes whose computed styles read them.
 pub(crate) struct Insets {
     font: Option<FontResolver>,
-    /// The viewport, in points, from the mount on. `env` has it only where the host reports one.
-    viewport: [f32; 2],
+    /// The viewport, in points, where a font or a style outside layout reads it. `env` has it
+    /// only where the host reports one.
+    viewport: Option<[f32; 2]>,
     pub values: [i32; 4],
     pub env: LayoutEnv,
     readers: Box<dyn Readers>,
@@ -127,7 +128,7 @@ impl Insets {
             id,
             px,
             FontBases {
-                viewport: self.viewport,
+                viewport: self.viewport?,
                 root,
                 parent,
                 pane: &|| *axes,
@@ -143,11 +144,11 @@ impl Insets {
         if viewport.iter().any(|v| !v.is_finite() || *v < 0.) {
             return Err(CoreFault::OutOfBounds);
         }
-        if self.viewport == viewport {
+        let Some(held) = self.viewport.as_mut().filter(|held| **held != viewport) else {
             return Ok(false);
-        }
-        j.before_font_viewport(self.viewport)?;
-        self.viewport = viewport;
+        };
+        j.before_font_viewport(*held)?;
+        *held = viewport;
         Ok(true)
     }
 
@@ -294,7 +295,7 @@ impl LayoutSeam {
         self.insets
             .as_mut()
             .expect("linked safe-area state")
-            .viewport = previous;
+            .viewport = Some(previous);
     }
 
     pub(crate) fn restore_insets(&mut self, values: [i32; 4]) {
@@ -338,7 +339,7 @@ fn install(session: &mut crate::CoreSession, env: LayoutEnv, values: [i32; 4]) {
         env,
         readers: Box::new(Subscribed::default()),
         font: None,
-        viewport: env.viewport,
+        viewport: None,
     }));
     if let Some(driver) = session.layout_links.driver.as_deref_mut() {
         let _ = driver.set_env(&env);
@@ -351,13 +352,13 @@ impl crate::CoreSession {
     pub fn link_viewport(&mut self, resolve: Option<FontResolver>, viewport: [f32; 2]) {
         self.layout.clear_mount_memo();
         if let Some(held) = self.layout.insets.as_mut() {
-            (held.font, held.viewport) = (resolve, viewport);
+            (held.font, held.viewport) = (resolve, Some(viewport));
         }
     }
 
     /// The viewport, in points, for a style that reads its units outside layout.
     pub fn viewport(&self) -> Option<[f32; 2]> {
-        self.layout.insets.as_deref().map(|held| held.viewport)
+        self.layout.insets.as_deref()?.viewport
     }
 }
 

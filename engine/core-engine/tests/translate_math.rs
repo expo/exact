@@ -16,16 +16,23 @@ impl StyledPlatform for Text {
 const APP: &str = r##"component App:
   state open = false
   state wide = false
+  state share = 10
   action toggle:
     open = !open
   action widen:
     wide = true
+  action raise:
+    share = 20
   view:
     column:
       button "Toggle" testId="toggle" press=toggle
       button "Widen" testId="widen" press=widen
+      button "Raise" testId="raise" press=raise
       view testId="sheet" width=100 height=40 translate=(open ? "0 10px" : "0 min(50vh, 320px)") transition="translate 200ms"
       view testId="half" width=(wide ? 300 : 100) height=40 translate="calc(50% - 10vw) max(25%, 4px)" transition="translate 200ms"
+      view testId="share" width=(wide ? 200 : 100) height=40 translate=(wide ? "calc(100% - 100px)" : "50%") transition="translate 200ms"
+      view testId="same" width=(wide ? 200 : 100) height=40 translate=(wide ? "calc(100% - 50px)" : "50px") transition="translate 200ms"
+      view testId="computed" width=share height=40 translate=`0 ${share}vh`
 "##;
 
 const fn window(width: f32, height: f32) -> Viewport {
@@ -126,4 +133,23 @@ fn a_percentage_reads_the_size_of_the_box() {
     assert_eq!(app.offset("half"), ([110., 10.], false));
     app.resize(200., 500.);
     assert_eq!(app.offset("half"), ([130., 10.], false));
+}
+
+#[test]
+fn a_new_calculation_plays_when_the_box_also_changes_size() {
+    let mut app = App::open(window(400., 500.));
+    app.press("widen");
+    // The new calculation gives 0 px, the raw pixels of `50%`, for the old width.
+    assert_eq!(app.offset("share"), ([100., 0.], true));
+    // The new calculation gives the old 50 px for the old width.
+    assert_eq!(app.offset("same"), ([150., 0.], true));
+}
+
+#[test]
+fn a_computed_viewport_length_leaves_translate_unset() {
+    let mut app = App::open(window(400., 500.));
+    let node = app.find("computed");
+    app.press("raise");
+    assert!(app.scene.row::<Transform>(node).is_none());
+    assert_eq!(app.scene.item(node).unwrap().node.width, 20.);
 }

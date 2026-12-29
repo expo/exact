@@ -571,7 +571,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         }
         let session = self.session.as_mut().expect("a booted session");
         #[cfg(all(exact_native, exact_translate_math))]
-        self.view.sites.publish_offsets(&session.style_reader());
+        self.view.sites.publish_offsets();
         session
             .taken(&mut self.view.status, next.map(|r| r.header.revision))
             .map_err(|e| format!("freeze published core epoch: {e:?}"))?;

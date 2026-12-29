@@ -51,6 +51,12 @@ fn what_cannot_follow_the_viewport_is_refused_with_its_repair() {
             "lower-attr-tag",
             before,
         ),
+        // `skewX` keeps the whole list, which holds lengths in pixels.
+        (
+            "transform=\"translateY(50vh) skewX(5deg)\"",
+            "lower-attr-tag",
+            before,
+        ),
         (
             "gesture=\"pan\" translate=(on ? \"0 5vh\" : \"0 0\")",
             "lower-attr-value",

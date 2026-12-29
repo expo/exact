@@ -23,7 +23,7 @@ impl PartialEq for Offset {
 }
 
 impl Offset {
-    pub fn at(&self, viewport: [f32; 2], size: [f32; 2]) -> Option<[f32; 2]> {
+    fn at(&self, viewport: [f32; 2], size: [f32; 2]) -> Option<[f32; 2]> {
         (self.read)(self.ids, viewport, size)
     }
 }
