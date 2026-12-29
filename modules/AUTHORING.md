@@ -1982,7 +1982,9 @@ must be listed. An import used only for its type brings in no provider.
   it as a prop to a component inside a `for`.
   On every host but tvOS a stream can take arguments, as in
   `stream observeDeck(deck: string, search: string): DeckPage latest-value`.
-- A view has typed props, events with zero or one payload, and commands.
+- A view has typed props, events with zero or one payload, and commands. It can
+  also declare one unnamed `slot`, which lets an app
+  [place Contract children](#build-a-widget) in the view on iOS and macOS.
   Give each command target a literal `id`. Call
   `meter-view.focus(target="first")` from an action after mounting
   `meter-view id="first" label="Meter" height=60`. The view owns cleanup.
@@ -4490,8 +4492,13 @@ add `child.view` as a subview. During layout, call
 the view at the returned size. The first fit uses the last known height.
 Exact lays out the child at the offered width and requests layout again
 if its size changes. Until the card places them, children stack at the
-card’s width, even while the provider is loading. Other hosts can use
-the same declaration with their own provider if the card has no children.
+card’s width, even while the provider is loading.
+
+The web, Android and Linux can use the same declaration with their own
+provider if the card has no children there. If it has children,
+`exact check` refuses it for those hosts. There, put the view and its
+children in a `column` instead. Windows refuses app-owned views with or
+without children.
 
 For a folder hierarchy on iOS or macOS, copy [the outline module](https://github.com/expo/exact/tree/main/apps/apple-list/outline/modules/outline)
 into your app’s `modules/` directory. Add `"local/outline"` to `packages` in

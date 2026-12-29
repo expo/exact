@@ -3,7 +3,7 @@
 
 mod admit;
 pub mod calls;
-mod check;
+pub mod check;
 mod collected;
 mod define;
 mod local;

@@ -1023,7 +1023,7 @@ pub fn links_call(package: &str, slice: &str, declared: &str, target: &str) -> b
         | (clipboard::PACKAGE_ID, clipboard::DETECT, _) => matches!(target, "ios" | "macos"),
         (webview::PACKAGE_ID, webview::BROWSER, _) => target == "macos",
         (app_icon::PACKAGE_ID, app_icon::CORE, app_icon::READ | app_icon::SET) => {
-            matches!(target, "ios" | "android")
+            matches!(target, "ios" | "android" | "macos" | "linux" | "windows")
         }
         (scanner::PACKAGE_ID, _, _) => matches!(target, "ios" | "macos" | "android" | "web"),
         (login_item::PACKAGE_ID, _, _) => target == "macos",

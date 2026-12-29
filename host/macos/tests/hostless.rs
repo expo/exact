@@ -428,6 +428,7 @@ fn single_archive_recipe_selector_matches_plan_capabilities_and_no_std_hello() {
         "macOS Core products must pass exact_no_scene_colours: {args_rel:?}"
     );
     let (_, links_hello) = emit_links(&sel_rel);
+    assert!(!sel_rel.shaders && !links_hello.contains("ShaderPicture"));
     assert!(links_hello.contains("exact_session_create("));
     assert!(!links_hello.contains("exact_session_create_styled("));
     for row in [
@@ -1197,13 +1198,17 @@ fn llp_1258_002_dev_host_hardening_and_release_dsym_contracts_hold() {
     assert_ne!(k1, k3, "Swift source change must invalidate .host-key");
 
     // An app without a manifest draws nothing in Rust; one with a declared world does.
-    assert!(!exact_macos::build::app_has_worlds(&tmp).unwrap());
+    let draws = || {
+        let manifest = contract::Manifest::read(&tmp).unwrap();
+        exact_apple_tool::build::draws_with_gpu(&manifest, &hello)
+    };
+    assert!(!draws());
     fs::write(
         tmp.join("app.json"),
         r#"{"app":{"id":"org.example.stage","name":"Stage"},"worlds":{"stage":"demo"}}"#,
     )
     .unwrap();
-    assert!(exact_macos::build::app_has_worlds(&tmp).unwrap());
+    assert!(draws());
     let _ = fs::remove_dir_all(&tmp);
 }
 

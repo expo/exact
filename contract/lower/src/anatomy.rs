@@ -60,6 +60,7 @@ fn holds(group: &str, id: StyleId) -> bool {
                 | TextTransform
                 | TextDecorationLine
                 | TextDecorationColor
+                | TextUnderlineOffset
                 | WhiteSpace
         ),
         "shape" => matches!(

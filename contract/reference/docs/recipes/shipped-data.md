@@ -37,8 +37,8 @@ file can be up to 16 MiB. The build refuses unknown and duplicate JSON keys.
 
 - Share static data across `.contract` files via `use cities from "./cities.contract"`.
 - To transform or index the data in TypeScript, pass it to a function in `app.ts`:
-  `resource names = cityNames(cities) as shape string[] else empty()`. It needs no grant. The
-  web refuses a function that imports the JSON file itself.
+  `resource names = cityNames(cities) as shape string[] else empty()`. It needs no grant.
+  Without `app-sources`, the web refuses a function that imports the JSON file itself.
 - For a file that a native module opens at run time, list it in `host.ios.resources` or
   `host.macos.resources` in `app.json` and read it in Swift with `Bundle.main`
   ([files and grants](files-and-grants.md)). `from` is any file or folder in the app except

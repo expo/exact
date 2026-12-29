@@ -12,20 +12,47 @@ fn hook<'a>(links: &'a str, name: &str) -> &'a str {
 #[test]
 fn canvases_of_one_name_are_apart_and_a_fifth_is_refused() {
     let mut plan = SelectedPlan::default();
-    (plan.worlds, plan.surfaces) = (true, true);
+    (plan.worlds, plan.surfaces, plan.shaders) = (true, true, true);
     let links = emit_links(&plan).1;
+    let (_, members) = links
+        .split_once("typealias SurfaceBase = MacWorldView")
+        .unwrap();
+    let (picture, _) = members.split_once("var takesSurfaceEvents").unwrap();
     let hooks = [
         "turnMacSurfaces",
         "drainMacWorldCommands",
         "forwardMacWorldKey",
     ];
+    let world = include_str!("../swift/WorldView.swift");
+    let between =
+        |start: &str, end: &str| &world[world.find(start).unwrap()..world.find(end).unwrap()];
+    let methods = [
+        between(
+            "  override var acceptsFirstResponder",
+            "  override func makeBackingLayer",
+        ),
+        between(
+            "  private func drawablePixels",
+            "  private var windowVisible",
+        ),
+        between("  var pictureScale", "  override func viewDidHide"),
+        between(
+            "  private func wakeAfterDisplayChange",
+            "  private func removeLifecycleObservers",
+        ),
+    ]
+    .concat();
     let source = [
         include_str!("../../../apple/surface/swift/SurfaceView.swift"),
         include_str!("../../../apple/surface/swift/MouseReader.swift"),
         &hooks.map(|name| hook(&links, name)).concat(),
         include_str!("SurfacePanes.swift"),
+        "extension SessionView {",
+        picture,
+        "}",
     ]
     .join("\n")
+    .replace("  // World view methods", &methods)
     .replace("NSAccessibility.post(", "note(");
     // Each is the source with one fault, under names of its own.
     let variants = [
@@ -55,6 +82,26 @@ fn canvases_of_one_name_are_apart_and_a_fifth_is_refused() {
             "running < Self.most",
             "running < Self.most + 1",
         ),
+        ("FullSize", "scale = max", "scale = 1 + 0 * max"),
+        (
+            "FullSizeOnWake",
+            "if visible { updateDrawable(force: true) }",
+            "if visible { exact_world_resize(handle, 200, 100, 1) }",
+        ),
+        (
+            "ReadTwice",
+            "if isShader { bindArguments() }",
+            "bindArguments()",
+        ),
+        ("TrackPictures", "if !isShader { listen() }", "listen()"),
+        (
+            "InterceptWheel",
+            "isShader && hit === self ? nil : hit",
+            "hit",
+        ),
+        ("SkipChildren", "isShader && hit === self", "isShader"),
+        ("UntypedAlpha", r#", type.elementsEqual("string".utf8)"#, ""),
+        ("OutOfRange", "ratio <= 1", "ratio <= 2"),
         ("CountsTheEnded", "?.handle != nil }", " != nil }"),
         ("KeysToTheLast", "$0.key < $1.key", "$0.key > $1.key"),
     ];
@@ -66,7 +113,8 @@ fn canvases_of_one_name_are_apart_and_a_fifth_is_refused() {
         fs::write(&path, text).unwrap();
         compiler.arg(path);
     };
-    let mut runs = String::from("import AppKit\nMainActor.assumeIsolated {\n");
+    let mut runs =
+        String::from("import AppKit\nMainActor.assumeIsolated {\n  _ = NSApplication.shared\n");
     for (name, from, to) in variants {
         assert!(source.contains(from), "{from}");
         let mut seeded = source.replacen(from, to, 1);

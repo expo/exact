@@ -244,6 +244,26 @@ pub(crate) fn active(plan: &Plan, census: &Census) -> bool {
     census.fragment.is_none() && selected(plan)
 }
 
+pub(super) fn editor(plan: &Plan) -> bool {
+    plan.facts.split_navigation
+        && !plan.route_splits.is_empty()
+        && crate::active::departing_field(plan)
+        && crate::plan::has_prop(plan.view_bindings(), PropId::Autofocus)
+}
+
+pub(super) fn composition(plan: &Plan) -> bool {
+    use exact_plan::EventKind::{Blur, Change};
+
+    editor(plan)
+        && plan.view_nodes().any(|(site, node)| {
+            props::has_prop(plan, site, PropId::Autofocus)
+                && crate::control::tracks_composition(plan, site, &node)
+                && plan
+                    .events(&node)
+                    .any(|event| matches!(event, Blur | Change))
+        })
+}
+
 /// True when any declarative split pane opts into user resizing (`minPane`/`maxPane`).
 pub(crate) fn has_resizable(plan: &Plan) -> bool {
     plan.route_splits.iter().any(|s| s.max_pane > s.min_pane)
@@ -1260,7 +1280,8 @@ pub(crate) fn runtime_for(
         }
         js.push(';');
     }
-    let has_modal = has_route_modal(plan) || has_presentation(plan);
+    let pane_modal = has_route_modal(plan);
+    let has_modal = pane_modal || has_presentation(plan);
     js.push_str(&crate::output::split_input_js(plan));
     // Tabs keep their visits mounted. The split's host is the parent of the current stack's first
     // one, and `split-tabs` releases the lists of the other stacks.
@@ -1270,9 +1291,17 @@ pub(crate) fn runtime_for(
     // Each stays with its visit, so it keeps focus and a drag when the other closes. A visit that
     // replaces its owner takes it over.
     let asks = any_asks(plan);
+    let field = composition(plan);
+    if field {
+        let excluded = crate::grouped::live_exclusion(plan);
+        js.push_str(&format!("const routeSplitExcluded={excluded};"));
+    }
     let mut source = include_str!("route-split.js").to_owned();
     // A marker MUST expand before one that encloses it: `split-resize`, then `split-fit`, then `split-decl`.
     for (choice, selected) in [
+        // The mounted panes still hold the old requests until the push paints.
+        ("field-panes", field && (asks || pane_modal)),
+        ("field-modal", field && pane_modal),
         // Panes that ask for a width, or 0 to hide their column. A patch keeps the old content of
         // a column it finds hidden, so showing one takes another turn.
         ("split-asks", asks),
@@ -1292,6 +1321,8 @@ pub(crate) fn runtime_for(
         ("split-bound", bound(plan)),
         ("split-fold", fold_enabled),
         ("split-reader", plan.reads_split()),
+        ("split-field", field),
+        ("split-columns", plan.reads_split() || field),
         (
             "split-watch",
             plan.reads_split() || plan.facts.binding_graph.get(),
