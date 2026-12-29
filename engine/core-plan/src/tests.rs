@@ -1021,14 +1021,31 @@ fn image_errors_require_a_provider_and_an_image_target() {
 }
 
 #[test]
+fn literal_check_stops_at_the_first_computation() {
+    let bytes = [
+        Opcode::Bool as u8,
+        1,
+        Opcode::Not as u8,
+        Opcode::Some as u8,
+        Opcode::Return as u8,
+    ];
+    let mut scan = code::Scan::default();
+    assert!(matches!(
+        scan.literal(&bytes),
+        Err(code::ExpressionError::Computed)
+    ));
+    assert_eq!(scan.instructions, 2);
+    assert_eq!(code::Scan::last_operator(&bytes), Opcode::Some);
+}
+
+#[test]
 fn census_and_lowering_counts_charge_each_reference_to_a_shared_body() {
     let mut p = hello();
     let one = p.bindings.get(0).unwrap();
     for n in [8, 64] {
         p.bindings.to_mut().resize(n, one);
         p.nodes.to_mut()[0].bindings.len = n as u32;
-        // The census recognizes a scalar directly. Only the literal check walks
-        // its two instructions per binding.
+        // Both the census and the literal check recognize a scalar directly.
         let mut scan = code::Scan::default();
         let probes = std::cell::Cell::new(0);
         let lookup = |key: &str| {
@@ -1047,12 +1064,10 @@ fn census_and_lowering_counts_charge_each_reference_to_a_shared_body() {
             "{} probes for {n} bindings",
             probes.get()
         );
-        let within_admission = |scan: &code::Scan| scan.instructions <= 2 * n;
-        assert!(within_admission(&scan));
-        assert_eq!(scan.instructions, 2 * n);
+        assert_eq!(scan.instructions, 0);
         p.each_code(&mut |c| scan.walk(p.code(c), |_| {}));
         assert!(
-            !within_admission(&scan),
+            scan.instructions > 0,
             "walking every scalar again exceeds the binding budget"
         );
     }

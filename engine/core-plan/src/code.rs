@@ -209,7 +209,7 @@ pub(crate) enum Value {
 
 #[derive(Debug)]
 pub(crate) enum ExpressionError {
-    Opcode(Opcode),
+    Computed,
     Shape,
 }
 
@@ -241,31 +241,44 @@ impl Scan {
         exact_plan::bytecode::instructions(bytes).map(|step| step.expect("validated instruction"))
     }
 
-    pub fn walk(&mut self, bytes: &[u8], mut f: impl FnMut(Instruction)) {
-        for i in Self::instructions(bytes) {
+    fn steps<'a>(&'a mut self, bytes: &'a [u8]) -> impl Iterator<Item = Instruction> + 'a {
+        Self::instructions(bytes).inspect(|_| {
             #[cfg(test)]
             {
                 self.instructions += 1;
             }
-            f(i);
-        }
+        })
+    }
+
+    pub fn walk(&mut self, bytes: &[u8], f: impl FnMut(Instruction)) {
+        self.steps(bytes).for_each(f);
+    }
+
+    fn operations<'a>(&'a mut self, bytes: &'a [u8]) -> impl Iterator<Item = Opcode> + 'a {
+        self.steps(bytes).map(|i| i.op).filter(|op| {
+            !matches!(
+                op,
+                Opcode::Bool | Opcode::Str | Opcode::Number | Opcode::Return
+            )
+        })
     }
 
     pub fn literal(&mut self, bytes: &[u8]) -> Result<Value, ExpressionError> {
-        let (mut count, mut value, mut returned) = (0, None, false);
-        let mut error = ExpressionError::Shape;
-        self.walk(bytes, |i| {
-            count += 1;
-            returned = i.op == Opcode::Return;
-            match i.op {
-                Opcode::Bool => value = Some(Value::Bool(i.args[0] != 0)),
-                Opcode::Str => value = Some(Value::Str(StrId(i.args[0] as u32))),
-                Opcode::Number => value = Some(Value::Number(i.number)),
-                Opcode::Return => {}
-                op => error = ExpressionError::Opcode(op),
+        Self::scalar(bytes).ok_or_else(|| {
+            if self.operations(bytes).next().is_some() {
+                ExpressionError::Computed
+            } else {
+                ExpressionError::Shape
             }
-        });
-        value.filter(|_| count == 2 && returned).ok_or(error)
+        })
+    }
+
+    // Only a diagnostic needs the last operation of a computed expression.
+    pub fn last_operator(bytes: &[u8]) -> Opcode {
+        Self::default()
+            .operations(bytes)
+            .last()
+            .expect("computed expression")
     }
 }
 

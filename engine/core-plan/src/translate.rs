@@ -534,12 +534,14 @@ pub(super) fn scene<'a, const SELECT: u32>(
                 continue;
             }
             let key = binding_name(&b);
-            let v = code::Scan::default()
-                .literal(&p.code_at(b.expr))
-                .map_err(|e| match e {
-                    code::ExpressionError::Opcode(op) => format!("translation lacks opcode.{op:?}"),
-                    code::ExpressionError::Shape => format!("invalid literal expression for {key}"),
-                })?;
+            let bytes = p.code_at(b.expr);
+            let v = code::Scan::default().literal(&bytes).map_err(|e| match e {
+                code::ExpressionError::Computed => format!(
+                    "translation lacks opcode.{:?}",
+                    code::Scan::last_operator(&bytes)
+                ),
+                code::ExpressionError::Shape => format!("invalid literal expression for {key}"),
+            })?;
             match lookup(&key)
                 .and_then(|rule| binding::<SELECT>(p, &b, rule, v, links))
                 .or_else(|| {

@@ -33,7 +33,7 @@ pub fn bound_overflow(p: &Plan, b: &BindingsRow) -> bool {
     (b.is_style(StyleId::OverflowX) || b.is_style(StyleId::OverflowY))
         && matches!(
             crate::code::Scan::default().literal(&p.code_at(b.expr)),
-            Err(crate::code::ExpressionError::Opcode(_))
+            Err(crate::code::ExpressionError::Computed)
         )
 }
 
