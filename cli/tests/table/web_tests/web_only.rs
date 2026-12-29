@@ -206,6 +206,59 @@ fn mac_lists_keep_native_controls_inside_the_transformed_box() {
 }
 
 #[test]
+fn android_list_pivot_leaves_individual_tracks_available() {
+    for motion in ["transition=\"translate 200ms\"", "animation=\"turn 200ms\""] {
+        let app = format!(
+            r#"keyframes turn:
+  to rotate="20deg" translate="12px"
+component App:
+  view:
+    box transform="skewX(10deg)" transform-origin="50% 0" {motion}
+"#
+        );
+        let out = check("android", &app);
+        assert_eq!(out.exit_code, 0, "{motion}: {:?}", out.findings);
+    }
+}
+
+#[test]
+fn android_reports_the_animated_list_and_leaves_svg_to_its_own_checks() {
+    let out = check(
+        "android",
+        r#"keyframes motion:
+  to transform="rotate(15deg)"
+component App:
+  view:
+    box transform="skewX(10deg)" animation="motion 200ms"
+"#,
+    );
+    assert!(
+        out.findings
+            .iter()
+            .any(|f| f.message.contains("only at rest")
+                && !f.message.contains("skewX")
+                && f.range.as_ref().is_some_and(|r| r.line == 2)),
+        "{:?}",
+        out.findings
+    );
+    let svg = check(
+        "android",
+        r#"component App:
+  view:
+    svg width=100 height=100 transform="skewX(10)" transition="all 200ms":
+      rect width=10 height=10
+"#,
+    );
+    assert!(
+        !svg.findings
+            .iter()
+            .any(|f| f.message.contains("cannot transition `transform`")),
+        "{:?}",
+        svg.findings
+    );
+}
+
+#[test]
 fn android_checks_the_last_transition_that_matches_the_box_list() {
     for (timing, starts) in [
         ("transform 0s", false),

@@ -154,8 +154,6 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
     // tests/updates.rs compiles the host with updates.
     full_kt.retain(|path| !path.to_str().unwrap().contains("android/delivery/"));
     full_kt.retain(|p| !p.ends_with("RustSources.kt"));
-    // The app library test compiles the development replacement for AppCode.kt.
-    full_kt.retain(|p| !p.ends_with("appcode/AppCodeDev.kt"));
     // An app has the host of a world or the one of its own surfaces.
     full_kt.retain(|p| {
         !p.ends_with("world/SurfaceKeyboard.kt")

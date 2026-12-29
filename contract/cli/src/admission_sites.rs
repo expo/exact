@@ -660,8 +660,14 @@ pub(crate) fn check_saved_host_support(
     if rules.iter().any(Keyframes::has_scale_pair) {
         errors.extend(scale_pair_error(target, Span::default()));
     }
-    if let Some(name) = saved_transform(plan, &rules) {
-        errors.extend(transform_list_error(plan, target, name, Span::default()));
+    let animated = rules.iter().any(|rule| rule.transforms().next().is_some());
+    if let Some(name) = saved_transform(plan, &rules, animated) {
+        errors.extend(transform_list_error(
+            animated,
+            target,
+            name,
+            Span::default(),
+        ));
     }
     for (span, message) in backdrops::refusals(target, plan, &backdrops::saved(plan)) {
         errors.push(
@@ -739,7 +745,11 @@ pub(crate) fn reorder_refusals(
 
 /// Whether the plan has a `transform` list, and the first function in one that has no property
 /// of its own.
-fn saved_transform(plan: &Plan, rules: &[Keyframes]) -> Option<Option<&'static str>> {
+fn saved_transform(
+    plan: &Plan,
+    rules: &[Keyframes],
+    animated: bool,
+) -> Option<Option<&'static str>> {
     use exact_core_plan::{node_bindings, BindingKey};
     let odd = |list: &TransformList| {
         list.0.iter().find_map(|function| match function {
@@ -770,14 +780,14 @@ fn saved_transform(plan: &Plan, rules: &[Keyframes]) -> Option<Option<&'static s
         .iter()
         .flat_map(Keyframes::transforms)
         .map(odd)
-        .chain(in_box)
+        .chain(in_box.filter(|_| !animated))
         .peekable();
     lists.peek()?;
     Some(lists.flatten().next())
 }
 
 fn transform_list_error(
-    plan: &Plan,
+    animated: bool,
     target: &str,
     function: Option<&str>,
     span: Span,
@@ -787,10 +797,6 @@ fn transform_list_error(
         None => "this `transform` list".into(),
     };
     if target == "android" {
-        let animated = plan.keyframes.iter().any(|rule| {
-            Keyframes::parse(plan.str(rule.css))
-                .is_ok_and(|frames| frames.transforms().next().is_some())
-        });
         return animated.then(|| contract_lower::LowerError {
             id: "lower-keyframes",
             message: format!("Android draws {drawn} only at rest. Animate the individual `translate`, `rotate` and `scale` properties."),

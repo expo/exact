@@ -348,16 +348,19 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
         .nodes
         .iter()
         .filter(|node| {
-            exact_core_plan::node_bindings(p, node).any(|b| b.is_style(StyleId::Transform))
+            exact_core_plan::vocab::NodeType::from_wire(node.node_type)
+                .is_some_and(|ty| ty.svg_tag().is_none())
+                && exact_core_plan::node_bindings(p, node).any(|b| b.is_style(StyleId::Transform))
         })
         .flat_map(|node| node.bindings.iter())
         .collect();
-    // The engine reserves translation for the offset from the centre to the scale pivot.
+    // A list carries its own pivot. Only a separate scale reserves translation.
     let pivots: BTreeSet<_> = p
         .nodes
         .iter()
         .filter(|node| exact_core_plan::node_bindings(p, node).any(|b| scale_origin(p, node, &b)))
         .flat_map(|node| node.bindings.iter())
+        .filter(|id| !listed.contains(id))
         .collect();
     // The canvas receives the width and colour of each edge.
     for (index, b) in p.bindings.iter().enumerate() {
@@ -433,7 +436,7 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
                 (
                     format!("host.android.transition.{name}"),
                     format!("Android cannot animate `{name}` with this `transition`."),
-                    format!("Remove `{name}` from the `transition`, or give every entry an easing that Android plays: a keyword such as `linear`, `cubic-bezier()` or `-exact-spring()`. One entry with another easing or property stops the whole list. Android animates `opacity`, `rotate`, `scale` and `translate`, except `opacity` on a box with a `gesture`, `opacity` and `rotate` on a photo that `transformDragFor` moves, and `translate` beside `transform-origin`. On such a photo, write the lengths of `translate` in px, not as a percentage."),
+                    format!("Remove `{name}` from the `transition`, or give every entry an easing that Android plays: a keyword such as `linear`, `cubic-bezier()` or `-exact-spring()`. One entry with another easing or property stops the whole list. Android animates `opacity`, `rotate`, `scale` and `translate`, except `opacity` on a box with a `gesture`, `opacity` and `rotate` on a photo that `transformDragFor` moves, and `translate` beside `transform-origin` on a box without a `transform` list. On such a photo, write the lengths of `translate` in px, not as a percentage."),
                 )
             }
             Gap::ListTransition => (
