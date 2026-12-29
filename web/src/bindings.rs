@@ -2,7 +2,7 @@
 use crate::control_emission::{choose, optional, pick, select, CLAIM};
 use crate::events::Template;
 use crate::{expr::Scope, plan::Plan};
-use exact_plan::{ArmsId, BindingsId, Code, NodesId, Opcode};
+use exact_plan::{ArmsId, BindingsId, Code, NodesId, Opcode, Stdlib, TypeKind};
 use std::collections::{BTreeMap, BTreeSet};
 #[path = "binding-constants.rs"]
 mod constants;
@@ -119,18 +119,9 @@ pub(crate) fn constant_condition(plan: &Plan, region: &exact_plan::RegionsRow) -
 /// The arm that an `if` or a `match` always takes, when its subject never changes.
 pub(crate) fn constant_arm(plan: &Plan, region: &exact_plan::RegionsRow) -> Option<usize> {
     use exact_plan::{RegionKind, Value};
-    // In a shared component an input has only an empty placeholder for its value.
-    fn reads_input(plan: &Plan, code: Code) -> bool {
-        exact_plan::bytecode::instructions(plan.code(code)).any(|read| {
-            read.is_ok_and(|read| {
-                let id = read.args[0] as u32;
-                read.op == Opcode::LoadDerive
-                    && (plan.component_prop(id).is_some()
-                        || reads_input(plan, plan.derives[id as usize].body))
-            })
-        })
-    }
-    if region.kind == RegionKind::Each || reads_input(plan, region.subject) {
+    // A shared input belongs to the component's arm. The evaluator already
+    // rejects owned derives, including those reached through another derive.
+    if region.kind == RegionKind::Each {
         return None;
     }
     match (region.kind, constants::evaluate(plan, region.subject)?) {
@@ -633,6 +624,7 @@ fn version_inputs(
         values.insert("!!liveReader".to_owned());
     }
     let mut router = navigation && plan.router.is_some();
+    let mut counts = BTreeSet::new();
     let mut slots = BTreeMap::new();
     let mut choices = Vec::new();
     let mut pending = codes;
@@ -645,9 +637,29 @@ fn version_inputs(
         let mut ops = exact_plan::bytecode::instructions(plan.code(code))
             .map(Result::unwrap)
             .peekable();
+        // At a callback boundary a length call can count the mapped list.
+        let mut callback = false;
         while let Some(i) = ops.next() {
+            callback |= matches!(i.op, Opcode::Map | Opcode::Filter);
             let id = i.args[0] as u32;
+            let count = kind != Version::Resource
+                && !callback
+                && matches!(i.op, Opcode::LoadSlot | Opcode::LoadDerive)
+                && ops.peek().is_some_and(|next| {
+                    next.op == Opcode::Call
+                        && matches!(
+                            Stdlib::from_wire(next.args[0] as u8),
+                            Some(Stdlib::Length | Stdlib::IsEmpty)
+                        )
+                });
             if i.op == Opcode::LoadDerive {
+                if count
+                    && plan.type_(plan.derives[id as usize].ty).kind == TypeKind::List
+                    && crate::derive::validates(plan, id)
+                {
+                    counts.insert(crate::derive::call(plan, id, scope)?);
+                    continue;
+                }
                 if !derives.insert(id) {
                     continue;
                 }
@@ -693,6 +705,12 @@ fn version_inputs(
                         .map_err(|_| missing::why(plan, id, code))?;
                     if plan.instance_value(id) {
                         format!("$bv[{index}]")
+                    } else if count
+                        && plan.slots[id as usize].owner.is_none()
+                        && plan.type_(plan.slots[id as usize].ty).kind == TypeKind::List
+                    {
+                        counts.insert(format!("s{index}"));
+                        continue;
                     } else {
                         // Keep one input per slot. A whole read or two different fields
                         // require the record. Repeated reads of one field depend only on it.
@@ -739,6 +757,15 @@ fn version_inputs(
             narrow
         }
     }));
+    // A whole-list read covers the count. Membership also reuses a whole
+    // list from the visible view so its inputs stay a suffix of that view.
+    for value in counts {
+        if matches!(kind, Version::Membership(view) if view.contains(&value)) {
+            values.insert(value);
+        } else if !values.contains(&value) {
+            values.insert(format!("{value}?.length"));
+        }
+    }
     // A direct read anywhere in the subtree already invalidates the row on every move.
     for (field, selection) in choices {
         if !values.contains(&selection) {
@@ -812,7 +839,8 @@ fn visit_inputs(
         }
     }
     for dep in &mut deps.values {
-        if let Some(names) = excluded.get(dep) {
+        // A count follows the reply of the list it counts.
+        if let Some(names) = excluded.get(dep.strip_suffix("?.length").unwrap_or(dep)) {
             // Replace can change the name while keeping the visit's key.
             let guard = names
                 .iter()

@@ -472,7 +472,7 @@ component App:
 
 ### Keep a setting across launches
 
-Add `persist` to a state to keep its value across launches on [hosts that save settings](data.md#save-a-small-value). Only the root component's state can persist (`type-persist-child`). Use a number, a string, a bool, a record, or an option or list of these (`type-persist-type`). [Changing a saved record type](data.md#save-a-small-value) starts the state from its declared value. On the web and Linux, [`forget units`](data.md#save-a-small-value) in an action removes the saved value.
+Add `persist` to a state to keep its value across launches on [hosts that save settings](data.md#save-a-small-value). Only the root component's state can persist (`type-persist-child`). Use a number, a string, a bool, a record, or an option or list of these (`type-persist-type`). [Changing a saved record type](data.md#save-a-small-value) starts the state from its declared value. [`forget units`](data.md#save-a-small-value) in an action removes the saved value.
 
 ```contract
 component App:

@@ -1271,7 +1271,7 @@ MainActor.assumeIsolated {{ runProbe() }}
     let wire_swift = tmp.path().join("MotionWire.swift");
     let bin = tmp.path().join("motion_probe");
     fs::write(&main_swift, harness).expect("write main.swift");
-    fs::write(&wire_swift, exact_scene::MOTION_SWIFT).expect("write MotionWire.swift");
+    fs::write(&wire_swift, exact_scene::VIEW_MOTION_SWIFT).expect("write MotionWire.swift");
 
     let motion_host = repo_root().join("apple/motion/MotionHost.swift");
     let shadow_exit = repo_root().join("apple/motion/ShadowExit.swift");

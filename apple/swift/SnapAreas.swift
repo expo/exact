@@ -12,9 +12,16 @@ struct SnapAreas {
     let stride: CGFloat
     let area: ExactSceneSnapArea
 
+    var vertical: Bool { area.y_align != 0 }
+
     func row(_ index: Int) -> ExactSceneSnapArea {
       var copy = area
-      copy.y = Float(CGFloat(area.y) + CGFloat(index - first) * stride)
+      let delta = CGFloat(index - first) * stride
+      if vertical {
+        copy.y = Float(CGFloat(area.y) + delta)
+      } else {
+        copy.x = Float(CGFloat(area.x) + delta)
+      }
       return copy
     }
 
@@ -22,8 +29,8 @@ struct SnapAreas {
       _ edge: CGFloat, _ length: CGFloat, _ near: CGFloat,
       _ visit: (Int, ExactSceneSnapArea) -> Void
     ) {
-      let middle = near + edge - CGFloat(area.y)
-      let excess = CGFloat(area.height) - length
+      let middle = near + edge - CGFloat(vertical ? area.y : area.x)
+      let excess = CGFloat(vertical ? area.height : area.width) - length
       func around(_ shift: CGFloat) {
         let at = Int(max(0, min(CGFloat(count - 1), (middle - shift) / stride)))
         for i in max(0, at - 1)...min(count - 1, at + 2) { visit(first + i, row(first + i)) }
@@ -32,7 +39,8 @@ struct SnapAreas {
         around(0)
         around(excess)
       } else {
-        around(area.y_align == 1 ? 0 : area.y_align == 2 ? excess : excess / 2)
+        let align = vertical ? area.y_align : area.x_align
+        around(align == 1 ? 0 : align == 2 ? excess : excess / 2)
       }
     }
   }
@@ -41,7 +49,7 @@ struct SnapAreas {
 
   func hasRows(_ id: UInt32) -> Bool { lists[id] != nil }
 
-  mutating func list(_ id: UInt32, _ text: String) {
+  mutating func list(_ id: UInt32, _ text: String, across: Bool = false) {
     lists[id] = nil
     if text.isEmpty { return }
     var fields = text.split(separator: " ").makeIterator()
@@ -57,11 +65,17 @@ struct SnapAreas {
       if height > 0 {
         var area = ExactSceneSnapArea()
         area.owner = id
-        area.x_align = 0
-        area.y_align = align
+        area.x_align = across ? align : 0
+        area.y_align = across ? 0 : align
         area.stop_always = stop
-        area.y = Float(y)
-        area.height = Float(max(0, height + extra))
+        let size = Float(max(0, height + extra))
+        if across {
+          area.x = Float(y)
+          area.width = size
+        } else {
+          area.y = Float(y)
+          area.height = size
+        }
         lists[id, default: []].append(
           Run(first: first, count: count, stride: CGFloat(height), area: area))
       }
@@ -93,7 +107,9 @@ struct SnapAreas {
       lists.removeValue(forKey: UInt32(truncatingIfNeeded: removal.key))
     }
     for port in revision.snapports {
-      list(port.node, sceneString(revision.utf8, port.row_runs_offset, port.row_runs_count))
+      list(
+        port.node, sceneString(revision.utf8, port.row_runs_offset, port.row_runs_count),
+        across: port.axes == 1)
     }
     for area in revision.snapareas {
       if owner[area.node] != area.owner {
@@ -177,7 +193,7 @@ struct SnapAreas {
       let one = (abs(stop - at), key)
       if best.map({ one < $0 }) ?? true { best = one }
     }
-    if vertical, let runs = lists[id] {
+    if let runs = lists[id], runs.first?.vertical == vertical {
       for run in runs {
         run.candidates(edge, length, at) { index, area in consider(-1 - index, area) }
       }
@@ -274,7 +290,7 @@ struct SnapAreas {
           distance = delta
         }
       }
-      if vertical, let runs = lists[id] {
+      if let runs = lists[id], runs.first?.vertical == vertical {
         for run in runs {
           run.candidates(edge, length, projected) { _, area in consider(area) }
           if let origin { run.candidates(edge, length, origin) { _, area in consider(area) } }

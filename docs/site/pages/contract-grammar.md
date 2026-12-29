@@ -922,7 +922,7 @@ write-op  = "add" | "put" | "set" | "remove" ;
 | `reset()`, `mod.cmd(…)` | Runs another action, a [host command](#host-commands) or a module command. |
 | `send saved = save(draft)` | Starts a request for a mutation (`type-send-not-mutation`). |
 | `refresh`, `retry` | Asks a resource again. `retry` does so only when it failed. |
-| `forget units` | Removes the saved value of a `persist` state (`syntax-forget-target`) and evaluates its declared value again. An action that uses `forget` cannot reuse a name that the declared value reads (`syntax-forget-name`). Works on [the web and Linux](data.md#save-a-small-value). |
+| `forget units` | Removes the saved value of a [`persist`](data.md#save-a-small-value) or [`restore`](data.md#keep-a-value-with-its-window) state (`syntax-forget-target`) and evaluates its declared value again. An action that uses `forget` cannot reuse a name that the declared value reads (`syntax-forget-name`). |
 | `more feed` | Asks for the next page of a resource with `pages` (`type-more-not-paginated`). |
 | `write notes.add(…)` | Changes an `origin` collection. |
 | `match value:` | Runs one case of an option, an enum, a `string` (with `_`) or a resource or mutation (`Outcome`). |

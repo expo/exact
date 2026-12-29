@@ -12,6 +12,50 @@ use crate::{
     provenance,
 };
 
+/// Check the browser test hint against the compiled app, without publishing routes.
+pub fn test_sources_build(app: &Path, plan: &exact_plan::Plan, map: &contract::SourceMap) -> bool {
+    use crate::app_data::{self, Input};
+
+    let Some((manifest, _)) = map.admitted_manifest() else {
+        return false;
+    };
+    if !manifest.declared || !app.join("app.ts").is_file() {
+        return false;
+    }
+    let Ok(root) = app.canonicalize() else {
+        return false;
+    };
+    let mut resolve = |path: &Path| path.canonicalize();
+    let mut compiled = plan.clone();
+    let manifest = &manifest.json;
+    match app_data::specialize(
+        &mut compiled,
+        map,
+        &root,
+        manifest,
+        true,
+        &mut resolve,
+        None,
+    ) {
+        Ok(Some(Input::TypeScript(inputs, module))) => {
+            // Local imports have already been checked against their generated interfaces.
+            module.local_imports
+                || matches!(app_data::types::check(&root, plan, map, &inputs), Ok(None))
+        }
+        Ok(Some(Input::Owned(_))) => crate::modules::Modules::init(
+            manifest,
+            &mut Plan::new(&compiled),
+            map,
+            &root,
+            &mut Default::default(),
+            &mut Default::default(),
+            &mut resolve,
+        )
+        .is_ok(),
+        _ => false,
+    }
+}
+
 /// Check a saved or unsaved Contract entry with the web publisher.
 pub fn check_source(entry: &Path, source: &str) -> Vec<Diagnostic> {
     let mut session = contract::CompileSession::new();

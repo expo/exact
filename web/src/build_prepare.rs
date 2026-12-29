@@ -241,7 +241,10 @@ pub(crate) fn prepare_for(
         }
         (result, false) => {
             let (plan, map) = source;
-            let mut errors = census.diagnostics(&plan::Plan::new(plan), map, &app);
+            // A refusal names a handler by its row in the lowered plan.
+            let mut plan = plan.clone();
+            crate::events::omit_inert(&mut plan);
+            let mut errors = census.diagnostics(&plan::Plan::new(&plan), map, &app);
             if let Err(d) = result {
                 errors.push(*d);
             }
@@ -271,6 +274,7 @@ pub(crate) fn lower_plan(
     app_data::delivery(plan, manifest, production)?;
     admission::authored_data(&manifest.json)?;
     admission::omit_native_hatch_props(plan);
+    crate::events::omit_inert(plan);
     grouped::neutral(plan);
     Ok(())
 }

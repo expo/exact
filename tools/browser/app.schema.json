@@ -2309,7 +2309,7 @@
                 "type": "string",
                 "minLength": 1
               },
-              "description": "Only `audio`, for playback in the background. `background_tasks` and grants add the other UIBackgroundModes entries.",
+              "description": "`audio` for background playback or `remote-notification` with the `notifications.push` grant. `background_tasks` and grants add the other UIBackgroundModes entries.",
               "x-ios-impact": "native-binary"
             },
             "icon": {

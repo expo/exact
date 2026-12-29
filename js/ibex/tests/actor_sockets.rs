@@ -42,7 +42,7 @@ export function close() {
   return refused.join() + socket.readyState;
 }
 export function denied() { watch(new WebSocket("wss://b.example.test/"), "d"); return log; }
-export function crowded() { for (let i = 0; i < 256; i++) setTimeout(() => {}, 1000); return caught(denied); }
+export function crowded() { for (let i = 0; i < 256; i++) setTimeout(() => {}, 1000); return [denied, () => setTimeout(() => {}, 1000)].map(caught).join(); }
 export function wrong() {
   return [() => new WebSocket("ftp://a.example.test"), () => new WebSocket("wss://a.example.test/#x"),
     () => new WebSocket("wss://a.example.test", "a b"), () => new WebSocket("wss://a.example.test", ["a", "a"]),
@@ -196,9 +196,9 @@ fn an_origin_without_a_grant_fails_inside_the_actor() {
     let why = "derror Add `net.websocket wss://b.example.test` to the grants of app.ts to open this WebSocket;dclose3 1006false;";
     assert_eq!(h.call("read"), why);
     assert_eq!(h.0.take_sockets(), []);
-    // The timers that wait leave no room for another.
+    // It fails also when no timer is left, and leaves no room for another.
     let mut h = Host::new();
-    assert_eq!(h.call("crowded"), "ran");
+    assert_eq!(h.call("crowded"), "ran,RangeError");
     assert!(h.0.run_timer().is_some());
     assert_eq!(h.call("read"), why);
 }

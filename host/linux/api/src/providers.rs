@@ -226,9 +226,6 @@ pub(super) fn validate(app: &App, plan: &Plan) -> Result<(), String> {
 
 fn check_modules(app: &App, plan: &Plan) -> Result<(), String> {
     if app.provider(plan) != Provider::Providers
-        || (plan.modules.is_empty()
-            && plan.views.is_empty()
-            && !exact_core_plan::clipboard_writer_required(plan))
         || plan
             .views
             .iter()

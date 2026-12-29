@@ -16,6 +16,11 @@ initializers cannot use a value bound by the arm or state that belongs
 to the arm (`syntax-child-request-state`). Pass those values and actions
 from outside the arm.
 
+When the action changes the state of a component around the child, declare the
+task in that component. The state then keeps its value while the arm is hidden.
+To start over each time the arm shows, also give that component's call a key,
+under the conditions below.
+
 In a tab panel, a child's timer does not wait for its tab to be selected.
 It continues while another tab is selected.
 

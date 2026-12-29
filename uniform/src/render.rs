@@ -1,15 +1,15 @@
 use crate::{
-    Bytes, Corners, Glyph, Gradient, Group, Image, Item, Outlined, Page, Quad, QuickMap, QuickSet,
-    RasterKey, Shadow, Shape,
-    atlas::{Atlas, MaskKey, Place},
+    Bytes, Corners, Gradient, Group, Image, Item, Page, Quad, QuickMap, QuickSet, RasterKey,
+    Shadow, Shape,
+    atlas::{Atlas, Held, MaskKey, Place},
     lower::{Placed, UNCLIPPED, placed},
     parts::{Cross, Making, Needs, Part, splits_pixels},
+    quick::Quick,
 };
 use exact_gpu_device::*;
 use exact_uniform_text::Mask;
 use std::{
     cmp::Reverse,
-    hash::{DefaultHasher, Hash, Hasher},
     ops::Range,
     sync::atomic::{AtomicU64, Ordering},
 };
@@ -54,21 +54,24 @@ pub fn vertex_layout() -> VertexLayout {
 }
 
 impl Quad {
-    /// `mask` is the texel of the atlas that the quad's first pixel shows.
-    fn write(&self, mask: u32, out: &mut Vec<u8>) {
-        for part in [
+    /// What the shader reads. `mask` is the texel of the atlas that the quad's first pixel shows.
+    fn bytes(&self, mask: u32) -> [u8; STRIDE as usize] {
+        let parts = [
             self.outer.edges,
             self.outer.corners.x,
             self.outer.corners.y,
             self.hole.edges,
             self.hole.corners.x,
             self.hole.corners.y,
-        ] {
-            out.extend(part.iter().flat_map(|value| value.to_le_bytes()));
+        ];
+        let mut out = [0; STRIDE as usize];
+        let words = out.as_chunks_mut::<4>().0;
+        for (word, value) in words.iter_mut().zip(parts.as_flattened()) {
+            *word = value.to_le_bytes();
         }
-        out.extend(self.colour);
-        out.extend(mask.to_le_bytes());
-        out.extend(self.group.to_le_bytes());
+        [words[24], words[25], words[26]] =
+            [self.colour, mask.to_le_bytes(), self.group.to_le_bytes()];
+        out
     }
 }
 
@@ -314,49 +317,6 @@ pub struct Renderer {
     uniform: Vec<u8>,
 }
 
-/// What an item draws, without the group it is in.
-fn hash(item: &Item) -> u64 {
-    let mut out = DefaultHasher::new();
-    let mut bytes = vec![];
-    match item {
-        Item::Quad(quad) => Quad { group: 0, ..*quad }.write(NO_MASK, &mut bytes),
-        Item::Image(image) => {
-            image.key.hash(&mut out);
-            Quad {
-                group: 0,
-                ..image.quad()
-            }
-            .write(PICTURE, &mut bytes);
-        }
-        Item::Gradient(gradient) => {
-            gradient.ramp.hash(&mut out);
-            Quad {
-                group: 0,
-                ..gradient.quad()
-            }
-            .write(0, &mut bytes);
-        }
-        Item::Shadow(shadow) => {
-            shadow.mask.hash(&mut out);
-            Quad {
-                group: 0,
-                ..shadow.quad()
-            }
-            .write(0, &mut bytes);
-        }
-        Item::Glyph(glyph) => {
-            glyph.key.hash(&mut out);
-            (glyph.origin, glyph.colour).hash(&mut out);
-        }
-        Item::Outlined(outlined) => {
-            outlined.outline.hash(&mut out);
-            (outlined.origin, outlined.colour).hash(&mut out);
-        }
-    }
-    bytes.hash(&mut out);
-    out.finish()
-}
-
 /// The use of a texture that the CPU writes.
 const WRITTEN: TextureUsage =
     TextureUsage(TextureUsage::TEXTURE_BINDING.0 | TextureUsage::COPY_DST.0);
@@ -482,6 +442,30 @@ impl<'a> Instances<'a> {
         }
     }
 
+    /// None when `atlas` is full. `masks` gets those that are new there.
+    fn of(page: &'a Page, atlas: &mut Atlas, masks: &mut Vec<(Place, Mask)>) -> Option<Self> {
+        let mut made = Self::new(page);
+        let mut fades = page.fades.iter().enumerate().peekable();
+        let mut apart = page.apart.iter().peekable();
+        for (nth, item) in page.items.iter().enumerate() {
+            while apart.next_if(|part| part.over <= nth).is_some() {
+                made.over += 1;
+            }
+            while let Some((fade, _)) = fades.next_if(|(_, fade)| fade.items.start <= nth) {
+                made.open(fade);
+            }
+            let held = match MaskKey::of(item) {
+                Some(key) => Some(atlas.hold(key, masks)?),
+                None => None,
+            };
+            made.item(item, held);
+            while made.ends(nth + 1) {
+                made.close();
+            }
+        }
+        Some(made)
+    }
+
     fn next(&self) -> u32 {
         self.data.len() as u32 / STRIDE
     }
@@ -518,60 +502,39 @@ impl<'a> Instances<'a> {
             group: fade.group,
             colour: [255, 255, 255, fade.opacity],
         };
-        let mut hash = DefaultHasher::new();
-        (self.next() - first, fade.opacity).hash(&mut hash);
+        let name = Quick::of(self.next() - first);
         self.fades[nth].chunk = Some(self.chunks.len());
-        self.add(quad, DRAWN, hash.finish(), Shows::Fade(nth));
+        self.add(quad, DRAWN, name, Shows::Fade(nth));
     }
 
-    fn item(&mut self, item: &Item, place: Option<Option<Place>>) {
-        let (quad, mask) = match (item, place) {
-            (_, Some(None)) => return,
-            (
-                Item::Glyph(Glyph {
-                    origin,
-                    group,
-                    colour,
-                    ..
-                }),
-                Some(Some(place)),
-            )
-            | (
-                Item::Outlined(Outlined {
-                    origin,
-                    group,
-                    colour,
-                    ..
-                }),
-                Some(Some(place)),
-            ) => (
-                masked(*origin, *group, *colour, place),
-                place.at[0] | place.at[1] << 16,
-            ),
-            (Item::Quad(quad), _) => (*quad, NO_MASK),
-            (Item::Image(image), _) => (image.quad(), PICTURE),
-            (Item::Gradient(gradient), Some(Some(place))) => {
-                (gradient.quad(), place.at[0] | place.at[1] << 16)
-            }
-            (Item::Shadow(shadow), Some(Some(place))) => {
-                (shadow.quad(), place.at[0] | place.at[1] << 16)
-            }
-            (Item::Glyph(_) | Item::Outlined(_) | Item::Gradient(_) | Item::Shadow(_), None) => {
-                unreachable!("they have masks")
-            }
+    /// `held` is the mask of an item that has one.
+    fn item(&mut self, item: &Item, held: Option<Held>) {
+        let (place, name) = match held {
+            Some(Held { place: None, .. }) => return,
+            Some(Held { place, name }) => (place, name),
+            None => (None, 0),
         };
-        let shows = match item {
-            Item::Image(image) => Shows::Picture(image.key),
-            _ => Shows::Atlas,
+        let mask = place.map_or(NO_MASK, |place| place.at[0] | place.at[1] << 16);
+        let place = || place.expect("it has a mask");
+        let quad = match item {
+            Item::Quad(quad) => *quad,
+            Item::Image(image) => {
+                let shows = Shows::Picture(image.key);
+                return self.add(image.quad(), PICTURE, Quick::of(image.key), shows);
+            }
+            Item::Glyph(it) => masked(it.origin, it.group, it.colour, place()),
+            Item::Outlined(it) => masked(it.origin, it.group, it.colour, place()),
+            Item::Gradient(gradient) => gradient.quad(),
+            Item::Shadow(shadow) => shadow.quad(),
         };
-        self.add(quad, mask, hash(item), shows);
+        self.add(quad, mask, name, Shows::Atlas);
     }
 
-    fn add(&mut self, mut quad: Quad, mask: u32, hash: u64, shows: Shows) {
+    /// `name` is that of the mask, the picture or the fade that the quad shows.
+    fn add(&mut self, mut quad: Quad, mask: u32, name: u64, shows: Shows) {
         let at = self.next();
         let edges = quad.outer.edges;
         let groups = &self.page.groups;
-        self.marks.push(Mark { edges, hash });
         let fade = self.open.last_mut().map(|(fade, _, bounds)| {
             let here = reach(
                 groups,
@@ -587,7 +550,12 @@ impl<'a> Instances<'a> {
             self.slots.push(group);
             self.slots.len() as u32 - 1
         });
-        quad.write(mask, &mut self.data);
+        let bytes = quad.bytes(mask);
+        self.data.extend_from_slice(&bytes);
+        // Where the mask is in the atlas and which group this is can change while it looks the same.
+        let (look, _) = bytes.split_at(STRIDE as usize - 8);
+        let hash = Quick::of((name, look));
+        self.marks.push(Mark { edges, hash });
         if let (NO_MASK, None, [red, green, blue, 255]) = (mask, fade, quad.colour)
             && quad.outer.corners == Corners::default()
             && quad.hole == Shape::default()
@@ -711,24 +679,8 @@ impl Renderer {
         self.marks.clear();
         self.fades.clear();
         self.instances = None;
-        self.draw_masks(&page.items)?;
         self.groups.clone_from(&page.groups);
-        let mut made = Instances::new(page);
-        let mut fades = page.fades.iter().enumerate().peekable();
-        let mut apart = page.apart.iter().peekable();
-        for (nth, item) in page.items.iter().enumerate() {
-            while apart.next_if(|part| part.over <= nth).is_some() {
-                made.over += 1;
-            }
-            while let Some((fade, _)) = fades.next_if(|(_, fade)| fade.items.start <= nth) {
-                made.open(fade);
-            }
-            let place = MaskKey::of(item).map(|key| self.atlas.places[&key]);
-            made.item(item, place);
-            while made.ends(nth + 1) {
-                made.close();
-            }
-        }
+        let made = self.instances(page)?;
         self.slots = made.slots;
         self.rounds.clear();
         let mut seen = vec![false; page.groups.len()];
@@ -1220,29 +1172,27 @@ impl Renderer {
         (out.collect(), sheets)
     }
 
-    /// Gives every mask of `items` a place in the atlas. An atlas that is full starts again,
-    /// with twice the side while it can grow, holding these masks alone.
-    fn draw_masks(&mut self, items: &[Item]) -> Result<(), String> {
-        if let Some(new) = self.atlas.add(items) {
-            self.masks.extend(new);
-            return Ok(());
-        }
-        self.masks.clear();
+    /// The page's instances, with a place in the atlas for every mask. An atlas that is full starts
+    /// again, with twice the side while it can grow, holding these masks alone.
+    fn instances<'a>(&mut self, page: &'a Page) -> Result<Instances<'a>, String> {
         let next = SIDES[2].min(self.atlas.side * 2);
-        for side in SIDES.into_iter().filter(|side| *side >= next) {
-            self.atlas = Atlas::new(side);
-            if let Some(new) = self.atlas.add(items) {
-                self.masks = new;
-                return Ok(());
+        let mut sides = SIDES.into_iter().filter(|side| *side >= next);
+        loop {
+            if let Some(made) = Instances::of(page, &mut self.atlas, &mut self.masks) {
+                return Ok(made);
+            }
+            self.masks.clear();
+            let side = sides.next();
+            self.atlas = Atlas::new(side.unwrap_or(next));
+            if side.is_none() {
+                return Err("the glyphs and vectors of this page are more than the largest atlas holds; fix: draw this page with the platform's renderer".into());
             }
         }
-        self.atlas = Atlas::new(next);
-        Err("the glyphs and vectors of this page are more than the largest atlas holds; fix: draw this page with the platform's renderer".into())
     }
 
     /// The handle of the atlas's texture, made again when the atlas has grown.
     fn texture(&mut self, frame: &mut Frame) -> u32 {
-        let used = !self.atlas.places.is_empty();
+        let used = !self.atlas.masks.is_empty();
         let side = if used { self.atlas.side } else { 1 };
         match self.texture {
             Some((index, made)) if made == side => return index,
