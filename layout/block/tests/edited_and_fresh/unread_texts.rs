@@ -727,3 +727,41 @@ fn no_keyword_makes_a_box_read_a_text_that_was_not_asked() {
         "{left_out} of {pages}"
     );
 }
+
+/// A text far down a page is as far from the top as one that a reversed list has far above it.
+#[test]
+fn a_baseline_in_a_page_of_sixteen_million_points_is_known_or_not() {
+    let far = |n: i32| changed(style(Display::Block), |s| s.min_size[1] = px(n as f32));
+    for flex_solver in FLEX_SOLVERS {
+        for height in [1_000_000, 9_000_000, 16_000_000] {
+            let mut list = flex(FlexDirection::ColumnReverse);
+            list.size[1] = px(100.);
+            list.overflow = [Overflow::Auto; 2];
+            let known = changed(style(Display::Block), |s| s.flex_shrink = 0.);
+            let rest = changed(far(height), |s| s.flex_shrink = 0.);
+            let reversed = node(list, vec![node(rest, vec![]), text(known, -1)]);
+            let down = node(
+                style(Display::Block),
+                vec![node(far(height), vec![]), low_text(|_| {})],
+            );
+            let aligned = changed(flex(FlexDirection::Row), |s| {
+                s.align_items = AlignItems::Baseline
+            });
+            let row = node(aligned, vec![reversed, text(sized(px(30.), px(20.)), -1)]);
+            let root = node(style(Display::Block), vec![row, down]);
+            let (mut job, all) = job(&root, flex_solver);
+            let (boxes, _) = lay(&mut job, all[0], |_| ()).unwrap();
+            let of = |at: usize| boxes.iter().find(|found| found.0 == all[at]).unwrap().1;
+            // The box of a scroll container holds its baselines (CSS Align 3 §9.1), so the list has
+            // its top edge on the baseline of the text beside it.
+            let (at, _, _, baselines) = of(2);
+            assert_eq!(
+                (baselines[0], at.y),
+                (Some(units(0)), units(12)),
+                "{height}"
+            );
+            let not_asked = of(6).3[0];
+            assert_eq!(not_asked.map(Baselines::is_unread), Some(true), "{height}");
+        }
+    }
+}

@@ -835,7 +835,11 @@ by the flex column it is in: the text then has a flex basis in pixels or
 percent, and a minimum height in pixels or that of a scroll container.
 Elsewhere the driver publishes that the baseline is not known, −1 point, for
 the text and for each box that would take its baseline from it.
-`LayoutDriver::text_baseline` asks the host for it. A plain platform
+`LayoutDriver::text_baseline` asks the host for it. Beyond 16.7 million
+points layout cannot tell a baseline that is not known from a known one
+(`Baselines::UNREAD`). The driver then publishes the top edge of a box as its
+baseline where a text that was not asked is that far down in it, and "not
+known" for a baseline that far above its box. A plain platform
 label keeps its unwrapped measurement and, when requested, the minimum
 width. A partial answer rules out reuse as a single fixed-width offer.
 Reservations, styled runs and custom measurers take the full query.
