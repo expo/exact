@@ -642,11 +642,21 @@ impl CoreSession {
         next: Rc<ButtonMetrics>,
     ) -> Result<(), crate::CoreVerdict> {
         let old = self.layout_links.text.buttons.replace(next);
+        self.share_text_source();
         if let Err(fault) = self.remeasure_text() {
             self.layout_links.text.buttons = old;
+            self.share_text_source();
             return Err(fault);
         }
         Ok(())
+    }
+
+    /// The turn that remeasures makes the leaves of date inputs before its flush takes the source.
+    #[cfg(exact_button_metrics)]
+    fn share_text_source(&mut self) {
+        if let Some(driver) = self.layout_links.driver.as_deref_mut() {
+            driver.set_text_source(&self.layout_links.text);
+        }
     }
 
     /// A backing scale change can alter intrinsic widths at a fixed viewport.
@@ -696,8 +706,11 @@ impl CoreSession {
             use crate::scene_delta::StringProperty::{Placeholder, Value};
             if !matches!(field, Value | Placeholder)
                 || !self.layout.rows.get(id).is_some_and(|row| {
-                    matches!(row.kind, LayoutKind::Field | LayoutKind::TextArea)
-                        && row.style.get().content_sized_field()
+                    (matches!(row.kind, LayoutKind::Field | LayoutKind::TextArea)
+                        && row.style.get().content_sized_field())
+                        || (cfg!(exact_date_metrics)
+                            && row.kind == LayoutKind::Date
+                            && field == Value)
                 })
             {
                 return Ok(());

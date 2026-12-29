@@ -649,9 +649,7 @@ impl Native {
             #[cfg(feature = "commands")]
             Kind::Select | Kind::Range => kept.as_ref().unwrap().widget(),
             #[cfg(feature = "commands")]
-            Kind::Checkbox | Kind::Switch => {
-                forms::input(c.kind, target, tx.clone(), applying.clone())
-            }
+            Kind::Checkbox | Kind::Switch => forms::input(c, tx.clone(), applying.clone())?,
             #[cfg(feature = "reader")]
             Kind::WebView => reader.as_ref().unwrap().widget(),
             _ if standalone_image(c) => DrawingArea::new().upcast(),
@@ -756,11 +754,7 @@ impl Native {
                 if c.parent.is_some() && matches!(c.role, Role::Radio | Role::Tab) {
                     selection_keys(&button);
                 }
-                let release = c
-                    .meta
-                    .mouse_press
-                    .then(|| aim::button_release(&button))
-                    .transpose()?;
+                let release = aim::button_release(&button, c)?;
                 let menu = c.menu.clone();
                 #[cfg(all(feature = "commands", feature = "origin"))]
                 let link = c.link.clone();
