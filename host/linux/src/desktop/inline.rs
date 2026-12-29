@@ -519,10 +519,11 @@ fn plain(label: &Label, range: std::ops::Range<usize>) -> String {
 }
 
 /// Let the window copy the selection of a label, which takes no focus. A field takes these keys
-/// even when it has nothing to copy, so the label goes before a field without a selection. A
-/// button with this shortcut goes before the label: call this before `Menus::attach`, because GTK
-/// asks the newest controller first.
-pub(super) fn copy_keys(window: &Window) {
+/// even when it has nothing to copy, so the label goes before a field without a selection, but
+/// not while an input method composes there, because the key can be part of its text. A button
+/// with this shortcut goes before the label: call this before `Menus::attach`, because GTK asks
+/// the newest controller first.
+pub(super) fn copy_keys(window: &Window, editors: &Rc<native::Editors>) {
     use gtk4::PropagationPhase::{Bubble, Capture};
     fn choosing(widget: &Widget) -> Option<Label> {
         if let Some(label) = widget.downcast_ref::<Label>() {
@@ -542,8 +543,11 @@ pub(super) fn copy_keys(window: &Window) {
             || view.is_some_and(|view| !view.buffer().has_selection())
     }
     for phase in [Capture, Bubble] {
-        let copy = gtk4::CallbackAction::new(move |window, _| {
-            let label = (phase == Bubble || in_empty_field(window)).then(|| choosing(window));
+        let editors = editors.clone();
+        let copy = gtk4::CallbackAction::new(move |widget, _| {
+            let composing = widget.downcast_ref().is_some_and(|w| editors.composing(w));
+            let first = phase == Bubble || in_empty_field(widget);
+            let label = (first && !composing).then(|| choosing(widget));
             let Some(label) = label.flatten() else {
                 return glib::Propagation::Proceed;
             };

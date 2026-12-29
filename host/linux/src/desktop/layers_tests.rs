@@ -395,6 +395,13 @@ async fn copy_with_the_keyboard() {
     hand.key("ctrl+a").await;
     hand.key("ctrl+c").await;
     copied("Ctrl+C in the field", "note").await;
+
+    // After Ctrl+Shift+U, C is a digit of a character, which ends when Ctrl goes up.
+    hand.key("End").await;
+    hand.key("ctrl+shift+u").await;
+    select("Plain words", 5);
+    hand.key("ctrl+c").await;
+    hand.shows("note\u{c}").await;
     hand.0.close();
 }
 
