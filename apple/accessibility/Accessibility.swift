@@ -128,6 +128,7 @@ import UIKit
     func resetRecycledPresentation(_ id: UInt32, _ view: UIView) {
       syncSeparatorHook(self, view, id, true)
       syncExpanded(view, 0)
+      clearSectionAccessory(view)
       view.accessibilityValue = nil
       containerAccess.remove(ObjectIdentifier(view))
       view.accessibilityContainerType = .none
@@ -187,6 +188,7 @@ import UIKit
       let mirrors = view is UIImageView || view is UIControl && !(view is UITextField)
       view.semanticContentAttribute =
         rtl ? .forceRightToLeft : mirrors ? .forceLeftToRight : .unspecified
+      syncSectionAccessory(view, snapshot, id, state)
       #if STATUS_ANNOUNCEMENTS
         if role == .status || role == .alert, view.accessibilityLabel?.isEmpty ?? true {
           view.accessibilityLabel = snapshot.text(id)
@@ -829,6 +831,8 @@ private func coveredArrangementRoots(_: some UIView) -> Set<UInt32>? { nil }
 @inline(__always) func coveredSearchRoots<T: UIView>(_: T) -> Set<UInt32>? { nil }
 private func syncSeparatorHook(_: some UIView, _: UIView, _: UInt32, _: Bool) {}
 private func syncExpanded(_: some NSObject, _: UInt32) {}
+private func clearSectionAccessory(_: some UIView) {}
+private func syncSectionAccessory(_: some UIView, _: Snapshot, _: UInt32, _: UInt32) {}
 private func isNativeViewHook(_: some UIView, _: UIView) -> Bool { false }
 private func spokenByParagraph(_: some UIView, _: UInt32, _: Bool) -> Bool { false }
 @inline(__always) private func atomElements(_: some UIView, _: UInt32) -> [Any]? { nil }
