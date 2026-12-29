@@ -14,10 +14,16 @@ private final class ListRotor: NSAccessibilityCustomRotor {
 
 extension SceneScrollView: NSAccessibilityCustomRotorItemSearchDelegate {
   private var rotorScene: Snapshot? {
-    guard window != nil, !axHidden, !isHiddenOrHasHiddenAncestor,
-      let host, host.views[nodeId] === self, let scene = host.snapshot,
-      !scene.isAccessibilityHidden(nodeId)
+    guard let host, !host.retired, host.session != nil, !host.routeSheets.transitioning,
+      let window, window === macInputWindow(host), !axHidden, !isHiddenOrHasHiddenAncestor,
+      let scene = host.snapshot
     else { return nil }
+    let path = scene.path(nodeId)
+    guard scene.isShown(path, in: host), macModalDialog(host).map(path.contains) != false,
+      !path.contains(where: host.routeRoots.hides)
+    else { return nil }
+    hearMacReader(host)
+    guard host.views[nodeId] === self else { return nil }
     return scene
   }
 
@@ -41,6 +47,9 @@ extension SceneScrollView: NSAccessibilityCustomRotorItemSearchDelegate {
       guard !scene.isAccessibilityHidden(id), !scene.displayNone(id) else { return [] }
       guard let view = host.views[id] else { return scene.children(id).flatMap(elements) }
       guard view.isDescendant(of: self), !view.isHiddenOrHasHiddenAncestor else { return [] }
+      if let box = view as? SceneBoxView, box.axRole == .group, !box.isPressable {
+        return scene.children(id).flatMap(elements)
+      }
       return NSAccessibility.unignoredChildren(from: [view])
     }
     let start = query.currentItem?.targetElement
@@ -63,9 +72,12 @@ extension SceneScrollView: NSAccessibilityCustomRotorItemSearchDelegate {
       guard name == rotor.label, let first = stops.first as? NSAccessibilityElementProtocol
       else { continue }
       if !query.filterString.isEmpty {
-        guard let label = (first as? NSAccessibilityProtocol)?.accessibilityLabel(),
-          label.localizedCaseInsensitiveContains(query.filterString)
-        else { continue }
+        guard let item = first as? NSAccessibilityProtocol else { continue }
+        let name = [
+          item.accessibilityLabel(), item.accessibilityTitle(),
+          item.accessibilityValue() as? String,
+        ].compactMap { $0 }.first { !$0.isEmpty }
+        guard name?.localizedCaseInsensitiveContains(query.filterString) == true else { continue }
       }
       result = .init(targetElement: first)
     }

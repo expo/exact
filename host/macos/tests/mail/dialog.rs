@@ -272,5 +272,15 @@ fn list_rotor() {
             "text `Presses ${presses}`",
             r#"text `Presses ${presses}` testId="count""#,
         );
+    let source = source
+        + r#"      button "Open" commandfor="cover" command="show-modal" testId="open"
+      dialog id="cover" aria-label="Cover" width=280 height=180:
+        button "Done" commandfor="cover" command="close" testId="done"
+      list height=80 -exact-rotor=Rotor(name="Groups", keys=["First", "Last"]):
+        for item in ["First", "Last"] key=item:
+          column role="group" aria-label="Answer":
+            button item press=choose testId=item
+            button "More" press=choose testId=(item + "More")
+"#;
     exercise_list_fixture(false, "Rotor", &source, include_str!("RotorWindow.swift"));
 }

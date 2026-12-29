@@ -65,6 +65,8 @@ fn the_names_are_a_list_on_a_button() {
 
 #[test]
 fn apple_offers_a_rotor_on_mounted_keyed_rows() {
+    let help = super::vocab::stdout(&super::vocab::vocab(&["-exact-rotor"]));
+    assert!(help.contains("iOS and macOS"), "{help}");
     let source = include_str!("../../../../apps/apple-list/a-rotor.contract");
     let path = std::path::Path::new("app.contract");
     let (plan, map) = contract::compile_path_source_mapped(path, source).unwrap();
