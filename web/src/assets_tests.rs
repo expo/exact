@@ -651,7 +651,7 @@ icons
 /// so an answer kept for one image must not reach another.
 #[test]
 fn images_keep_their_own_choices() {
-    use crate::projection::props::artwork::{template, templated};
+    use crate::projection::props::artwork::{dynamic, template, templated};
     let compiled = contract::compile(
         r#"component App:
   view:
@@ -664,6 +664,7 @@ fn images_keep_their_own_choices() {
     )
     .unwrap();
     let mut plan = Plan::new(&compiled);
+    plan.facts.data_symbols = true;
     let badge = template("assets/badge.svg", (8, 8));
     let names = ["stamp", "seal"].map(|name| (name.to_owned(), badge.clone()));
     plan.facts.templates = std::sync::Arc::new(names.into());
@@ -681,5 +682,7 @@ fn images_keep_their_own_choices() {
     for _ in 0..2 {
         assert!(templated(&plan, &images[0]));
         assert!(!templated(&plan, &images[1]));
+        assert!(dynamic(&plan, &images[1]));
     }
+    assert_eq!(plan.facts.publication_work.live_image_proofs.get(), 1);
 }
