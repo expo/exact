@@ -985,7 +985,8 @@ fn notification_click_records_the_root_handler() {
     let mut engine = CoreEngine::compiled_for_test(&app, 1, false).unwrap();
     engine.open("/").unwrap();
     let turn = engine.next_turn_index();
-    let verdict = engine.module_activation("@exact/notifications", "notificationclick", |_, _| {
+    let package = app.plan().str(app.plan().module_events[0].package);
+    let verdict = engine.module_activation(package, "notificationclick", |_, _| {
         Some(Value::Record(["gate", "", "", "{}"].map(Value::str).into()))
     });
     assert_eq!(verdict, Verdict::Accepted);
