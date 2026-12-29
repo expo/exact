@@ -20,8 +20,7 @@ pub(crate) struct Call {
     body: usize,
     /// No other call is around this one in the code that holds it.
     outer: bool,
-    /// A scalar conversion in this expression can affect a path segment in this call.
-    interpolated_segment: bool,
+    encodes_segment: bool,
 }
 
 /// A body whose parameters are its first locals and whose offsets start at zero.
@@ -163,7 +162,6 @@ impl Bodies {
         for (code, notes) in notes {
             let ops: Result<Vec<_>, _> = exact_plan::bytecode::instructions(code).collect();
             let Ok(ops) = ops else { continue };
-            let interpolates = calls_stdlib(&ops, Stdlib::ToString);
             // A body is noted when it ends, so those inside it are the last ones found.
             let mut calls: Vec<Call> = Vec::new();
             for note in notes {
@@ -172,7 +170,14 @@ impl Bodies {
                 let inner = before.map_or(0, |at| at + 1);
                 let first = ops.partition_point(|i| i.pc < start);
                 let last = ops.partition_point(|i| i.pc < end);
-                let Some(body) = Body::new(&ops[first..last], note, &calls[inner..]) else {
+                let slice = &ops[first..last];
+                let encodes_segment = calls_stdlib(slice, Stdlib::EncodeRouteSegment);
+                // A function can compare a path and return an unchecked field.
+                // Sharing it would let typed() certify the field from its declared type.
+                if encodes_segment && note.result != TypeKind::String {
+                    continue;
+                }
+                let Some(body) = Body::new(slice, note, &calls[inner..]) else {
                     continue;
                 };
                 calls[inner..]
@@ -180,8 +185,7 @@ impl Bodies {
                     .for_each(|call| call.outer = false);
                 calls.push(Call {
                     outer: true,
-                    interpolated_segment: interpolates
-                        && calls_stdlib(&body.ops, Stdlib::EncodeRouteSegment),
+                    encodes_segment,
                     start,
                     end,
                     args: note.params.iter().map(|p| (p.0, u64::from(p.1))).collect(),
@@ -225,12 +229,29 @@ fn live(plan: &Plan, code: Code) -> bool {
 
 /// An interpolated segment can keep a call inline. Count only the calls that
 /// survive in the probe, where each function's number is its body index.
-fn count_calls(probe: &Plan, code: Code, calls: &[Call], prints: &mut [usize]) {
+fn count_calls(plan: &Plan, probe: &Plan, code: Code, calls: &[Call], prints: &mut [usize]) {
     let outer = calls.iter().filter(|call| call.outer);
     let mut uses = HashMap::new();
-    if outer.clone().any(|call| call.interpolated_segment) {
+    let mut interpolates = false;
+    let mut depth = 0;
+    if outer.clone().any(|call| call.encodes_segment) {
+        crate::active::visit(plan, vec![code], |ops, _| {
+            interpolates |= calls_stdlib(ops, Stdlib::ToString);
+            for i in ops {
+                if matches!(
+                    i.op,
+                    Opcode::LoadItem | Opcode::LoadIndex | Opcode::LoadBound
+                ) {
+                    depth = depth.max(i.args[0] as usize + 1);
+                }
+            }
+        });
+    }
+    if interpolates {
+        // The probe needs names for row and match bindings, but prints none of them.
         let scope = Scope {
             shares_fns: true,
+            frames: vec![(Some("v".into()), Some("i".into()), false, None); depth],
             ..Scope::default()
         };
         if let Ok(js) = super::lower(probe, code, &scope) {
@@ -240,7 +261,7 @@ fn count_calls(probe: &Plan, code: Code, calls: &[Call], prints: &mut [usize]) {
         }
     }
     for call in outer {
-        if call.interpolated_segment {
+        if interpolates && call.encodes_segment {
             let Some(n) = uses.get_mut(&call.body).filter(|n| **n > 0) else {
                 continue;
             };
@@ -268,12 +289,14 @@ fn selected<'a>(plan: &'a Plan) -> &'a [Option<usize>] {
             .shared_fns
             .set((0..prints.len()).map(Some).collect());
         let ordered = crate::resource::transactional(plan);
+        let _ = probe.facts.transactional.set(ordered);
+        probe.facts.derive_cache.set(plan.facts.derive_cache.get());
         for &code in &crate::active::reached(plan).codes {
             let Some(calls) = bodies.calls.get(plan.code(code)) else {
                 continue;
             };
             if !calls.is_empty() && live(plan, code) {
-                count_calls(&probe, code, calls, &mut prints);
+                count_calls(plan, &probe, code, calls, &mut prints);
             }
         }
         let mut selected = vec![None; prints.len()];
@@ -472,7 +495,7 @@ impl Call {
                 write!(args, "p{id}").unwrap();
                 None
             };
-            if self.interpolated_segment && body.needs_caller_for_segment(index, arg) {
+            if self.encodes_segment && body.needs_caller_for_segment(index, arg) {
                 return Ok(None);
             }
         }
