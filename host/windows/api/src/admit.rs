@@ -467,7 +467,7 @@ const STANDARD: &[&str] = &[
     "packed fonts",
     "the marks of a slider",
     "pictures downloaded by TypeScript",
-    "dialog backdrops",
+    "dialog backdrops with blur",
     "fitted frames",
     "links to the browser",
     "search tabs",
@@ -1445,7 +1445,8 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
         || controls
         || frames
         || fonts
-        || report.scales;
+        || report.scales
+        || exact_core_plan::backdrops::has_blur(plan);
     #[cfg(feature = "modules")]
     let page = page || !plan.modules.is_empty();
     let translated = plan.locales.len() > 1 && (!plan.texts.is_empty() || plan.format.is_some());

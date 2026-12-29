@@ -9,7 +9,8 @@ use exact_gpu_metal::MetalDevice;
 use exact_painted::{Part, Read};
 use exact_scene::{KeyframeAnim, Revision, Snapshot, Transform, exgl};
 use exact_uniform::{
-    Face, Letter, LetterKey, Page, Pictures, RasterKey, Scheme, Tiles, Vectors, Workers, lower_rest,
+    Face, Letter, LetterKey, Page, Pictures, RasterKey, Scheme, Texts, Tiles, Vectors, Workers,
+    lower_rest,
 };
 use exact_vector::shapes;
 use objc2::rc::Retained;
@@ -89,6 +90,7 @@ pub struct View {
     scene: Snapshot,
     vectors: Vectors,
     pictures: Pictures,
+    texts: Texts,
     fonts: Option<Fonts>,
     workers: Workers<Encoded, Raster>,
     surfaces: HashMap<u32, Surface>,
@@ -149,6 +151,7 @@ impl View {
             scene: Snapshot::default(),
             vectors: Vectors::default(),
             pictures: Pictures::default(),
+            texts: Texts::default(),
             fonts: None,
             workers: Workers::start(wanted_soon),
             surfaces: HashMap::from([(PAGE, Surface::open(tiles, root))]),
@@ -404,7 +407,7 @@ impl View {
                 apart: &apart,
                 ..Part::default()
             };
-            match exact_painted::read_part(&self.scene, part) {
+            match self.texts.read(&self.scene, part) {
                 Ok(read) => surface.read = Some(read),
                 Err(why) => self.say(why),
             }
@@ -501,12 +504,15 @@ impl View {
                 height + top + bottom,
             );
         }
-        let mut drawn = read.display.clone();
-        for drawing in &mut drawn {
-            drawing.rectangle.0 += by[0];
-            drawing.rectangle.1 += by[1];
-        }
-        lower_rest(drawn, &clippers, pictures, vectors, scheme, scale)
+        lower_rest(
+            &read.display,
+            &clippers,
+            pictures,
+            vectors,
+            scheme,
+            scale,
+            by,
+        )
     }
 
     fn say(&mut self, why: String) {

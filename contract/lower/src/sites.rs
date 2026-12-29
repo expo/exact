@@ -210,8 +210,6 @@ pub struct Sites {
     pub list_action: Option<Span>,
     /// First keyed list selection binding.
     pub list_selection: Option<Span>,
-    /// First list whose menu takes its keys.
-    pub list_menu: Option<Span>,
     /// First dialog bound to an item.
     pub dialog_bind: Option<Span>,
     /// First query of a split decision.

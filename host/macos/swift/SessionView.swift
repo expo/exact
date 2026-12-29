@@ -1078,6 +1078,11 @@ final class SessionView: SessionViewBase {
     return anyWorldFound && allWorldsCaptured && macWorldSnapshotSupported()
   }
 
+  /// AppKit can leave the key window empty while the person works in another app.
+  var commandWindow: ExactWindow? {
+    (NSApp.keyWindow ?? NSApp.mainWindow ?? window) as? ExactWindow
+  }
+
   /// The mounted element with this testId. The page of another tab and the page under the top one
   /// stay mounted, so the element that is easiest to reach comes first.
   func nodeByTestId(_ tid: String) -> UInt32? {
@@ -1091,7 +1096,7 @@ final class SessionView: SessionViewBase {
 
   /// 0 for an element in the open, 1 behind an open dialog or in a closed one, and 2 in another
   /// tab, under another page or not displayed.
-  private func reach(_ id: UInt32) -> Int {
+  func reach(_ id: UInt32) -> Int {
     guard let snapshot, let node = snapshot.node(id) else { return 2 }
     var reach = snapshot.inert(id) ? 1 : 0
     var at = Int64(id)

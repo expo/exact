@@ -22,8 +22,9 @@ pub(crate) enum Needs {
 }
 
 impl Needs {
+    #[inline(always)]
     pub fn of(Quad { outer, hole, .. }: &Quad, mask: u32) -> Self {
-        let whole = outer.edges.iter().all(|edge| edge.fract() == 0.);
+        let whole = outer.edges.iter().all(|edge| *edge as i64 as f32 == *edge);
         match *hole == Shape::default() && mask != DRAWN {
             true if whole && outer.corners == Corners::default() => Needs::None,
             true => Needs::Edges,

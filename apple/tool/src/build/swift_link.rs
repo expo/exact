@@ -11,7 +11,9 @@ pub use macos_release::compile_macos_release;
 use macos_release::*;
 mod product;
 use product::*;
-pub(super) use product::{entitle_simulator, link_extension, SimulatorEntitlements};
+pub(super) use product::{
+    app_code_build, entitle_simulator, link_extension, SimulatorEntitlements,
+};
 
 impl core_product::Selected {
     fn has_intent_parameters(&self) -> bool {
@@ -762,7 +764,7 @@ pub(super) fn presenter_bridge(
 }
 
 pub(super) fn document_head(hooks: &swift_hooks::SwiftHooks, own: &core_product::Selected) -> bool {
-    hooks.document_head || own.config.wakelock || own.config.uikit.orientationlock
+    hooks.document_head || own.config.screen_requests()
 }
 
 pub(super) fn host_defines(

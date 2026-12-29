@@ -159,7 +159,9 @@ class MacGrowingBase: NSTextView {
       area.frame = NSRect(x: 0, y: 0, width: 200, height: 3 * line + 2 * room)
       (area.textContainerInset, area.textContainer!.lineFragmentPadding) = (.zero, 0)
       (area.isVerticallyResizable, area.drawsBackground) = (false, false)
-      // An emoji hangs below the baseline. The lines around it show that its own is no higher.
+      let middle = box([font, NSFont(name: "AppleColorEmoji", size: size)!])
+      let extra = kind == "growing" ? middle.above + middle.below - line : 0
+      area.frame.size.height += extra
       let text = kind == "reader" ? "H\nH\nH" : "H\n🧩H\nH"
       if kind == "reader" {
         let label = NSAttributedString(
@@ -177,9 +179,11 @@ class MacGrowingBase: NSTextView {
       let layout = area.textLayoutManager!
       layout.ensureLayout(for: layout.documentRange)
       let edges = inkEdges(area)
-      let expected = (0..<3).map { CGFloat($0) * (line + room) + own.above }
+      var expected = (0..<3).map { CGFloat($0) * (line + room) + own.above }
+      expected[2] += extra
+      if extra > 0 { expected[1] = line + room + middle.above }
       precondition(
-        layout.usageBoundsForTextContainer.height == 3 * line + 2 * room
+        layout.usageBoundsForTextContainer.height == 3 * line + 2 * room + extra
           && edges.count == 3
           && (kind == "reader" ? [0, 1, 2] : [0, 2]).allSatisfy {
             abs(edges[$0] - expected[$0]) <= 0.5
@@ -194,10 +198,26 @@ class MacGrowingBase: NSTextView {
       precondition(
         selected.count == 3
           && zip(selected, 0...).allSatisfy {
-            $0.minY <= CGFloat($1) * (line + room) + own.above - font.capHeight
-              && $0.maxY >= CGFloat($1) * (line + room) + own.above
+            $0.minY <= expected[$1] - font.capHeight
+              && $0.maxY >= expected[$1]
           },
         "\(kind) editor of \(size) selects \(selected)")
+      if kind == "growing" && room == 0 {
+        area.frame.size.width = size * 2.2
+        area.string = "H🧩 HH HH"
+        area.applyGrowingEditor(ExactSceneTextStyle())
+        layout.ensureLayout(for: layout.documentRange)
+        let wrapped = inkEdges(area)
+        precondition(
+          wrapped.count == 3 && abs(wrapped[1] - line - own.above) <= 0.5
+            && abs(wrapped[2] - 2 * line - own.above) <= 0.5,
+          "wrapped editor of \(size) stands on \(wrapped), last expected \(2 * line + own.above)")
+        area.frame.size.width = 500
+        layout.ensureLayout(for: layout.documentRange)
+        precondition(
+          layout.usageBoundsForTextContainer.height == line + extra,
+          "widened editor of \(size) kept its wrapped height")
+      }
     }
   }
 }

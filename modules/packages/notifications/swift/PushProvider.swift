@@ -4,7 +4,7 @@ import UIKit
 import UserNotifications
 
 @MainActor
-private final class Registration: NSObject {
+private final class Registration {
   private var pending: CheckedContinuation<PushSubscription, Error>?
   private var timeout: Task<Void, Never>?
   private var cancelled = false
@@ -20,9 +20,6 @@ private final class Registration: NSObject {
     }
     return try await withCheckedThrowingContinuation { continuation in
       pending = continuation
-      NotificationCenter.default.addObserver(
-        self, selector: #selector(answer(_:)), name: .init("ExactPushRegistration"),
-        object: UIApplication.shared)
       timeout = Task { [weak self] in
         do { try await Task.sleep(for: .seconds(30)) } catch { return }
         self?.finish(.failure(URLError(.timedOut)))
@@ -31,18 +28,16 @@ private final class Registration: NSObject {
     }
   }
 
-  @objc private func answer(_ event: Notification) {
-    if let token = event.userInfo?["token"] as? Data, !token.isEmpty {
-      let hex = token.map { String(format: "%02x", $0) }.joined()
-      finish(
-        .success(
-          PushSubscription(
-            token: hex, apnsEnvironment: event.userInfo?["environment"] as? String, provider: "apns"
-          )
-        ))
-    } else {
-      finish(.failure(event.userInfo?["error"] as? Error ?? URLError(.badServerResponse)))
-    }
+  func answer(_ result: Result<(Data, String), Error>?) {
+    guard let result else { return cancel() }
+    guard pending != nil else { return }
+    finish(
+      result.flatMap { token, environment in
+        guard !token.isEmpty else { return .failure(URLError(.badServerResponse)) }
+        let hex = token.map { String(format: "%02x", $0) }.joined()
+        return .success(
+          PushSubscription(token: hex, apnsEnvironment: environment, provider: "apns"))
+      })
   }
 
   func cancel() {
@@ -51,7 +46,6 @@ private final class Registration: NSObject {
   }
 
   private func finish(_ result: Result<PushSubscription, Error>) {
-    NotificationCenter.default.removeObserver(self)
     timeout?.cancel()
     timeout = nil
     pending?.resume(with: result)
@@ -59,14 +53,20 @@ private final class Registration: NSObject {
   }
 }
 
+@MainActor public func exactAnswerPush(
+  _ module: ExactModule, _ result: Result<Data, Error>, _ environment: String
+) {
+  (module as? ExactNotificationsModule)?.pushReply?(result.map { ($0, environment) })
+}
+
 extension ExactNotificationsModule {
   func subscribePush(
     context call: CallContext, args: ExactNotifications_SubscribePushArgs
   ) async throws -> PushSubscription {
-    guard cancelPush == nil else { throw ModuleCallError.busy(resource: "push-registration") }
+    guard pushReply == nil else { throw ModuleCallError.busy(resource: "push-registration") }
     let registration = Registration()
-    cancelPush = { registration.cancel() }
-    defer { cancelPush = nil }
+    pushReply = registration.answer
+    defer { pushReply = nil }
     return try await withTaskCancellationHandler {
       try await registration.begin()
     } onCancel: {
@@ -77,7 +77,7 @@ extension ExactNotificationsModule {
   func unsubscribePush(
     context call: CallContext, args: ExactNotifications_UnsubscribePushArgs
   ) async throws {
-    cancelPush?()
+    pushReply?(nil)
     UIApplication.shared.unregisterForRemoteNotifications()
   }
 }
