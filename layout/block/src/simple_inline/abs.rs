@@ -87,7 +87,7 @@ pub(super) fn place_simple_abs_children(
             {
                 Ok((cid, in_slot)) => (cid, 0, in_slot),
                 Err(earlier) => {
-                    let solved = cold.ask_child(ctx, asked, abs.space, earlier, depth, budget);
+                    let solved = cold.ask_child(ctx, asked, &abs.space, earlier, depth, budget);
                     let (cid, run) = cold.or_general(asked, &abs.space, solved, depth, budget)?;
                     (cid, run, false)
                 }
