@@ -4,10 +4,12 @@ Typefaces drawn for Exact. An app that uses one copies its files, because the co
 
 | Family | For | Weights | Characters |
 |---|---|---|---|
-| Explain Sans | text | 400 to 700, upright and italic | Western, Central and Baltic European, Turkish, Greek, Cyrillic |
-| Exeter | news articles and other long reading, in a serif | 400 to 700, upright and italic | Western, Central and Baltic European, Turkish |
-| Extra | menus, titles, buttons and headings | 400 | Western, Central and Baltic European, Turkish, Greek, Cyrillic, arrows and key signs such as ⌘ |
-| Exchequer Mono | code | 400, 700 | Latin, line drawing and blocks |
+| Explain Sans | text | 400 to 700, upright and italic | all of the shared set |
+| Exeter | news articles and other long reading, in a serif | 400 to 700, upright and italic | the shared set without key signs |
+| Extra | menus, titles, buttons and headings | 400 | all of the shared set |
+| Exchequer Mono | code | 400 and 700, upright and italic | the shared set, line drawing, blocks, braille and prompt signs |
+
+The shared set covers the languages of Europe, Vietnamese, Pinyin, Turkish and Azerbaijani, Hausa, Yoruba and Ewe in the Latin alphabet; Greek; and Cyrillic for the Slavic languages, Kazakh, Kyrgyz, Tatar, Mongolian and Tajik. It has fractions, small raised and lowered figures, currency signs, arrows and key signs such as ⌘.
 
 Copy the files you need into `assets/fonts/` and declare them:
 
@@ -50,7 +52,7 @@ font "Exeter":
   400 700 italic = "assets/fonts/Exeter-VariableItalic.ttf"
 ```
 
-Extra and Exchequer Mono have no italic. Every character of Exchequer Mono has the same width, in both weights.
+Extra has no italic. Every character of Exchequer Mono has the same width, in all four styles.
 
 ## Changing a letter
 

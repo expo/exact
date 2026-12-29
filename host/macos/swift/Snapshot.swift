@@ -70,7 +70,7 @@ extension Snapshot {
       if (live & SceneTable.advisoryTitleBit != 0 && macHasTitle(self, n.node))
         || ((n.flags & SceneFlag.nativeContextMenu != 0 || live & SceneTable.contextMenuBit != 0)
           && appContextTarget(self, n))
-        || n.flags & SceneFlag.nativeHover != 0
+        || n.flags & SceneFlag.nativeHover != 0 || hasHoverLook(self, n.node)
         || (live & SceneTable.pointerTargetBit != 0 && macHasPointerTarget(self, n.node))
         || macKeepsEditor(self, n.node)
       {
@@ -102,3 +102,5 @@ extension Snapshot {
 }
 
 @inline(__always) private func macCollectionRole<T>(_: T) -> Bool { false }
+
+private func hasHoverLook<T>(_: T, _: UInt32) -> Bool { false }

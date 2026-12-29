@@ -1274,11 +1274,26 @@ fn dot_relative_fonts_share_the_published_file() {
     let relative = builder.str("./assets/Book.ttf");
     let mut compiled = builder.finish().unwrap();
     compiled.faces[0].source = relative;
-    let mut plan = crate::plan::Plan::new(&compiled);
-    let published = ("assets/Book.ttf".into(), "assets/Book.1.woff2".into());
-    plan.facts.asset_urls = std::sync::Arc::new([published].into());
-    let css = crate::projection::styles::font_faces(&plan).unwrap();
-    assert!(css.contains("/assets/Book.1.woff2"), "{css}");
+    let plan = crate::plan::Plan::new(&compiled);
+    let app = tempfile::tempdir().unwrap();
+    std::fs::create_dir(app.path().join("assets")).unwrap();
+    let font = include_bytes!("../../layout/corpus/data/flow-square.ttf");
+    std::fs::write(app.path().join("assets/Book.ttf"), font).unwrap();
+    let site = crate::assets::collect(
+        &plan,
+        &app.path().canonicalize().unwrap(),
+        None,
+        &serde_json::Value::Null,
+        None,
+        true,
+        &mut crate::assets::Faces::new(false, Default::default()),
+        &mut std::path::Path::canonicalize,
+    )
+    .unwrap();
+    let published: Vec<_> = site.files.keys().collect();
+    let css = crate::projection::styles::font_faces(&plan, &site.fingerprints).unwrap();
+    assert_eq!(published.len(), 1);
+    assert!(css.contains(published[0]), "{css}");
 }
 
 #[test]

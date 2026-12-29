@@ -358,6 +358,7 @@ extension SessionView {
     func acceptsPointerInput(_ view: UIView, _ node: ExactSceneNode) -> Bool {
       if isNonInteractiveTextView(view) {
         return node.flags & SceneFlag.nativeHover != 0
+          || snapshot.map { hasHoverLook($0, node.node) } == true
       }
       #if FIELD
         if view is UITextField { return node.flags & SceneFlag.editable != 0 }
@@ -682,11 +683,13 @@ extension SessionView {
   private func removePaintLayer(_ id: UInt32) {
     guard let layer = layers.removeValue(forKey: id) else { return }
     paintCache.removeValue(forKey: ObjectIdentifier(layer))
+    retireHoverPaint(self, layer)
     detachBackgroundPaint(self, id)
     poolRemovedLayer(layer)
   }
   func style(_ id: UInt32) {
     guard let snapshot = snapshot, let n = snapshot.node(id) else { return }
+    defer { refreshEnteredHover(self, id) }
     prepareLeafClip(self, id)
     defer { applyLeafClip(self, id) }
     // Last, over all that the box paints.
@@ -1156,6 +1159,9 @@ private func menuHitHook(_: some UIView, _ hit: UIView?) -> UIView? { hit }
 private func localDropHit(_: some UIView, clipped: Bool) -> Bool? { nil }
 private func resolvingLocalDrop(_: some UIView) -> Bool { false }
 
+private func hasHoverLook<T>(_: T, _: UInt32) -> Bool { false }
+@MainActor private func retireHoverPaint<T>(_: T, _: CALayer) {}
+@MainActor private func refreshEnteredHover<T>(_: T, _: UInt32) {}
 private func detachBackgroundPaint(_: some UIView, _: UInt32) {}
 
 private func applySelectableParagraph(_: some UIView, _: UInt32, _: UIView) {}

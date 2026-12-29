@@ -6,6 +6,7 @@ use exact_core::layout_seam::{driver::PaddingPath, OwnerBlock};
 pub(super) struct PaneQuery {
     pub size: [Option<i32>; 2],
     pub minimum_margins: Option<[i32; 3]>,
+    pub grouped_margin: u8,
     pub bar: [i32; 2],
     /// What the readable guide of the list takes from the left and right of its rows.
     pub readable: [i32; 2],
@@ -306,6 +307,11 @@ impl CoreLayoutDriver {
                 let taken = state.readable_lists.get(&list).copied().unwrap_or_default();
                 lists.insert(list, taken);
                 query.readable = taken;
+            }
+            if query.minimum_margins.is_none()
+                && node.is_some_and(|n| n.style.reads_controller_margins())
+            {
+                query.grouped_margin = self.env.as_ref().map_or(0, |env| env.grouped_margin);
             }
             if query != old {
                 changed.push((slot, query));

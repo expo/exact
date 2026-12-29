@@ -693,6 +693,7 @@ final class MotionHost: NSObject {
   ) {
     guard row.flags != 0, let view = session.views[id] else { return }
     flushElapsedEnterSpecs(for: id, on: session, reapplyPress: false)
+    hoverPress(session, view, pressed ? row.flags : 0)
     let paintLayer = paintLayerFor(id, on: session)
     let independent = independentLayer(paintLayer, beside: view)
     let animate = animated && !isReduceMotionEnabled
@@ -1377,3 +1378,5 @@ extension SessionView {
 }
 
 @inline(__always) private func exitMotionResult(_: some UIView, _: UInt32) -> () -> Void { {} }
+
+@MainActor private func hoverPress<T>(_: T, _: UIView, _: UInt32) {}

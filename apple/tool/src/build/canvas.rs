@@ -49,6 +49,7 @@ pub(super) struct Configuration {
     pub(super) text_language: bool,
     pub(super) box_edges: bool,
     pub(super) scroll_clip: bool,
+    pub(super) hover_look: bool,
     pub(super) scroll_zoom: bool,
     pub(super) inset_clip: bool,
     pub(super) text_size_limit: bool,
@@ -111,7 +112,7 @@ impl Configuration {
         let field_change = field_handles(Change);
         let field_submit = crate::selection::field_submit(plan);
         let field_keys = crate::selection::window_keys(plan);
-        let hover = crate::selection::listens(plan, Hover);
+        let hover = exact_core_plan::hover_looks(plan) || crate::selection::listens(plan, Hover);
         let image_load = super::images::plan_uses_image_load(plan);
         let press_detail = resident || plan.reads_mouse_record();
         let access_focus = crate::selection::accessibility_focus(plan);
@@ -141,6 +142,7 @@ impl Configuration {
             text_language: resident || exact_core_plan::text_language(plan),
             box_edges: resident || crate::selection::box_edges(plan),
             scroll_clip: resident || exact_core_plan::scroll_clip_margin(plan),
+            hover_look: resident || exact_core_plan::hover_looks(plan),
             scroll_zoom: resident || exact_core_plan::max_zoom(plan),
             inset_clip: resident || exact_core_plan::inset::inset_clip(plan),
             text_size_limit: resident || exact_core_plan::text_size_limit(plan),

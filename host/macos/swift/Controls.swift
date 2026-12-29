@@ -18,6 +18,8 @@ extension NSControl {
   }
 }
 
+@MainActor private func resetHoverPaint<T>(_: T) {}
+@MainActor private func moveHoverFill<T>(_: T, _: CALayer?, _: CALayer?) {}
 private func clearMacMeter<T>(_: T) {}
 private func applyBoxEdges(_: some NSView, _: UInt32) {}
 private func boxEdgeFace(_ view: some NSView) -> NSView { view }
@@ -41,6 +43,7 @@ class SceneBoxView: SceneLayerNode {
   func invalidateLayer() { painted = nil }
   /// Takes the paint off `paintSurface` before the box draws on another layer.
   final func clearSurface() {
+    resetHoverPaint(self)
     if let layer = paintSurface.layer { MacBoxBorder.paintUniform(layer) }
     MacBoxBorder.clear(&borderLayers)
     backgroundTransition.detach()
@@ -60,6 +63,7 @@ class SceneBoxView: SceneLayerNode {
   private(set) var fillLayer: CALayer? {
     willSet {
       guard newValue !== fillLayer else { return }
+      moveHoverFill(self, fillLayer, newValue)
       if fillLayer != nil { backgroundTransition.detach() }
       fillLayer?.removeFromSuperlayer()
       // A fill layer is a sibling of the children and needs the same depth as NativeGradient.
@@ -147,6 +151,7 @@ class SceneBoxView: SceneLayerNode {
   }
 
   func resetForRecycle(newId: UInt32) {
+    resetHoverPaint(self)
     clearMacCollection()
     applyBoxEdges(self, 0)
     // The old view's resize rule must not move or stretch the next row.
