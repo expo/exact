@@ -108,7 +108,7 @@ pub(super) fn read(row: &TextNode, site: Site, plan: &Plan) -> Result<BarNode, S
         has_popover,
         id: None,
         navigation_bar: bar.as_deref(),
-        display_none: row.layout.is_some_and(|l| l.display == Display::None),
+        display_none: site.hidden || row.layout.is_some_and(|l| l.display == Display::None),
         authored_appearance_none: row.layout.is_some_and(|l| l.appearance & 0x0b == 10),
         disabled,
         press: site.press,

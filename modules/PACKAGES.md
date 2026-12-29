@@ -3767,6 +3767,36 @@ document opens, including when iOS reclaims its process and the reader opens
 it again. A tap on an HTTP or HTTPS link sends its destination to `navigate=`
 and leaves the chapter in place.
 
+In a standalone iOS app, put a button immediately after the passive reader
+to add an action to the text selection menu. Name the frame with
+`aria-controls`. The button appears only in the menu. Several buttons appear
+in declaration order and can use `disabled`.
+
+```contract
+component App:
+  state chapter = "data:text/html;charset=utf-8,%3Cp%3EHello%3C/p%3E"
+  state marked = ""
+  action mark(s: Selection):
+    marked = `${s.start}-${s.end}: ${s.text}`
+  view:
+    column:
+      iframe src=chapter id="chapter" sandbox="" width="100%" height=600 title="Chapter"
+      button "Mark Read" aria-controls="chapter" -exact-menu="selection" press=mark
+      text marked
+```
+
+When the person chooses the action, WebKit reads the current selection.
+Omit the trailing `Selection` parameter if the action needs only the arguments
+you supply. In the record, `text` is plain text as copied. `rects` gives one
+rectangle per line in the reader's coordinates, one per column for vertical text.
+To locate the passage, count UTF-16 code units in `document.body.textContent`
+from zero up to `start` and stop before `end`. Count every text node,
+including spaces, line breaks and ruby readings. In
+`<ruby>漢字<rt>かんじ</rt></ruby>を読む`, selecting `を読む` gives
+`start=5` and `end=8`. Copy can collapse spaces, so the length of `text`
+alone cannot tell you where the selection ends. Replacing the chapter
+invalidates an open menu action.
+
 A standalone macOS app can mount a separate browser for each tab. Give each
 mount an ID and keep it mounted to preserve its page and history. The
 [two-page example](packages/webview/tests/panel/app.contract) uses a local

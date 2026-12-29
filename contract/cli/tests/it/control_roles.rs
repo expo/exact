@@ -1016,6 +1016,51 @@ fn a_selection_action_follows_the_editor_it_names() {
 }
 
 #[test]
+fn rename_inline_title_is_an_ios_header_field() {
+    let source = include_str!("../../../../apps/apple-navigation/title-editor/app.contract");
+    let path = app("title-editor", "", "", source);
+    let check = |host| contract::compile_path_ported_for_target(&path, host);
+    check("ios").unwrap();
+    for &host in contract::MODULE_TARGETS.iter().filter(|&&h| h != "ios") {
+        let errors = check(host).err().expect("unsupported title editor");
+        assert!(
+            errors
+                .iter()
+                .any(|e| e.message.contains(r#"toolbarPlacement="title""#)
+                    && e.message.contains("page")),
+            "{host}: {errors:?}"
+        );
+    }
+    let tabs = source.replace(
+        "              input",
+        "              row role=\"tablist\":\n                button \"All\" role=\"tab\"\n              input",
+    );
+    for invalid in [
+        tabs,
+        source.replace("Deck name", "  "),
+        source.replace("Deck name", ""),
+        source.replace(r#"aria-label="Deck name""#, ""),
+        source.replace("change=rename(e.params.id)", ""),
+        source.replace(
+            "input type=\"text\"",
+            "h2 \"Other\"\n              input type=\"text\"",
+        ),
+        source.replace("header:", "column:"),
+    ] {
+        let tablist = invalid.contains(r#"role="tablist""#);
+        std::fs::write(&path, invalid).unwrap();
+        let errors = check("ios").err().expect("invalid title field");
+        assert!(
+            errors
+                .iter()
+                .any(|e| e.message.contains(r#"toolbarPlacement="title""#)
+                    && (!tablist || e.message.contains(r#"role="tablist""#))),
+            "{errors:?}"
+        );
+    }
+}
+
+#[test]
 fn bar_priority_requires_an_apple_bar_button() {
     let view = r#"routes nav:
   home "/"
@@ -1057,6 +1102,37 @@ component App:
         let errors = check(host).err().expect("unsupported bottom priority");
         assert_eq!(errors.len(), 1, "{host}: {errors:?}");
         assert!(!errors[0].message.contains("macOS"), "{host}: {errors:?}");
+    }
+    let group = view.replace(
+        r#"button "Undo" -exact-visibility-priority="high" press=undo"#,
+        r#"row role="group" aria-label="Text size" toolbarPlacement="menu":
+              button "Smaller" disabled=true press=undo
+              button "Reset" press=undo
+              button "Larger" press=undo"#,
+    );
+    std::fs::write(&path, &group).unwrap();
+    for &host in contract::MODULE_TARGETS {
+        if host == "ios" {
+            check(host).unwrap();
+        } else {
+            let errors = check(host).err().expect("unsupported compact group");
+            assert!(errors
+                .iter()
+                .any(|e| e.message.contains("toolbarPlacement")));
+        }
+    }
+    for invalid in [
+        group.replace("header:", "column:"),
+        group.replace("row role", r#"row flex-direction="column" role"#),
+        format!(
+            "style Vertical:\n  flex-direction=\"column\"\n{}",
+            group.replace("row role", "row class=Vertical role")
+        ),
+        group.replace("row role", "column role"),
+        group.replace(r#"aria-label="Text size""#, ""),
+    ] {
+        std::fs::write(&path, invalid).unwrap();
+        assert!(check("ios").is_err());
     }
     for placement in ["pinned-trailing", "overflow"] {
         let source = view.replace(

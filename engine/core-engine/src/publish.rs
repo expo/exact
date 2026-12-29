@@ -273,6 +273,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     if publication::Sites::<SELECT>::MOVES {
                         staged.rows.merge(core::mem::take(&mut moves));
                     }
+                    let nav_updates = core::mem::take(&mut staged.nav_updates);
                     let stacking_updates = core::mem::take(&mut staged.stacking_updates);
                     let next = self.view.scene.publish_projected_delta(
                         last,
@@ -291,6 +292,11 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                         },
                     )?;
                     // A display change can leave the scene identical and skip installation.
+                    if let Some(nav) = native::with_bar::<SELECT, _>(last.nav.as_mut()) {
+                        for (node, update) in nav_updates {
+                            nav.apply(node, update);
+                        }
+                    }
                     sites.update_stacking_inputs(last, &[], stacking_updates);
                     return self.finish_native_delta(next);
                 }

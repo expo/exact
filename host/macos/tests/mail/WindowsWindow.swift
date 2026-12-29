@@ -13,6 +13,11 @@ class PageWindow: NSWindow {
   override var occlusionState: NSWindow.OcclusionState { covered ? [] : [.visible] }
 }
 
+private final class SelectionPanel: NSPanel {
+  var key = false
+  override var isKeyWindow: Bool { key }
+}
+
 extension ExactMacAppDelegate {
   @MainActor func exerciseWindow() {
     applicationDidFinishLaunching(Notification(name: NSApplication.didFinishLaunchingNotification))
@@ -94,6 +99,85 @@ extension ExactMacAppDelegate {
     until("message row") { find("open-30", in: host) != nil }
     press("open-30", in: host)
     let detail = message(2)
+    func checkInk(_ view: NSView, _ ink: NSColor, _ name: String) {
+      view.displayIfNeeded()
+      let layer = view.layer!
+      let bitmap = macBitmapContext(Int(layer.bounds.width * 2), Int(layer.bounds.height * 2), 2)!
+      layer.render(in: bitmap)
+      let image = NSBitmapImageRep(cgImage: bitmap.makeImage()!)
+      let expected = ink.usingColorSpace(.sRGB)!
+      for y in 0..<image.pixelsHigh {
+        for x in 0..<image.pixelsWide {
+          guard let pixel = image.colorAt(x: x, y: y)?.usingColorSpace(.sRGB),
+            pixel.alphaComponent > 0.8
+          else { continue }
+          if abs(pixel.redComponent - expected.redComponent) < 0.08,
+            abs(pixel.greenComponent - expected.greenComponent) < 0.08,
+            abs(pixel.blueComponent - expected.blueComponent) < 0.08
+          {
+            return
+          }
+        }
+      }
+      preconditionFailure("no \(name) pixels in \(expected)")
+    }
+    func checkSelection(_ view: SessionView, active: Bool) {
+      func item(_ name: String) -> NSView { view.views[find(name, in: view)!]! }
+      let fill =
+        active
+        ? NSColor.selectedContentBackgroundColor : .unemphasizedSelectedContentBackgroundColor
+      let ink = active ? NSColor.alternateSelectedControlTextColor : .unemphasizedSelectedTextColor
+      view.effectiveAppearance.performAsCurrentDrawingAppearance {
+        for name in ["selected", "fill", "fill-link", "caption-fill"] {
+          let surface = (item(name) as? SceneLinkTextView)?.textView ?? item(name)
+          surface.displayIfNeeded()
+          precondition(
+            surface.layer?.backgroundColor == fill.cgColor, "selection fill \(name) \(active)")
+        }
+        checkInk(item("selected-text"), ink, "text")
+        checkInk(item("icon"), ink, "icon")
+        let face = (item("native") as! SceneControlView).face!
+        checkInk(face, ink, "button title")
+      }
+    }
+    host.isWindowKey = true
+    detail.isWindowKey = false
+    checkSelection(host, active: true)
+    checkSelection(detail, active: false)
+    host.isWindowKey = false
+    detail.isWindowKey = true
+    checkSelection(host, active: false)
+    checkSelection(detail, active: true)
+    let search = NSSearchField(frame: NSRect(x: 0, y: 0, width: 120, height: 24))
+    detail.addSubview(search)
+    precondition(detail.window!.makeFirstResponder(search))
+    checkSelection(detail, active: true)
+    let previous = detail.window?.appearance
+    detail.window?.appearance = NSAppearance(named: macViewIsDark(detail) ? .aqua : .darkAqua)
+    checkSelection(detail, active: true)
+    checkSelection(host, active: false)
+    detail.window?.appearance = previous
+    detail.window?.makeFirstResponder(detail)
+    search.removeFromSuperview()
+    detail.isWindowKey = false
+    let panel = SelectionPanel(
+      contentRect: host.bounds, styleMask: .titled, backing: .buffered, defer: false)
+    let selected = host.views[find("selected", in: host)!]!
+    let parent = selected.superview!
+    panel.contentView!.addSubview(selected)
+    for key in [false, true, false] {
+      panel.key = key
+      NotificationCenter.default.post(
+        name: key ? NSWindow.didBecomeKeyNotification : NSWindow.didResignKeyNotification,
+        object: panel)
+      selected.displayIfNeeded()
+      panel.effectiveAppearance.performAsCurrentDrawingAppearance {
+        let fill =
+          key ? NSColor.selectedContentBackgroundColor : .unemphasizedSelectedContentBackgroundColor
+        precondition(selected.layer?.backgroundColor == fill.cgColor, "panel selection \(key)")
+      }
+    }
+    parent.addSubview(selected)
     let target = "exact:entity:note:/note"
     guard findAppWindowByTarget(appHandle, target) == 2 else { fatalError("unregistered note") }
     checkLayout(detail.window!, edited: false)

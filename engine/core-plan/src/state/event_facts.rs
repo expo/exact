@@ -34,7 +34,8 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     fn authored_id(&self, slot: SlotId) -> Option<String> {
         let row = self.reader().get(slot)?;
         let id = row.properties.owned(StringProperty::Id).ok()??;
-        (!id.is_empty()).then_some(id)
+        // The build names some of its own elements.
+        (!id.is_empty() && !id.starts_with("_exact_")).then_some(id)
     }
 
     /// The id of the nearest element, from `inner` out, that has one.
@@ -78,7 +79,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     #[cfg(not(exact_core_product))]
     pub fn pointer_facts(
         &self,
-        inner: SlotId,
+        inner: impl Fn() -> Option<SlotId>,
         moved: [f64; 2],
         [x, y]: [f64; 2],
         flags: u8,
@@ -89,7 +90,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             "samples" => Value::list(vec![Value::record(
                 [x, y, self.now()].map(Value::Number).into(),
             )]),
-            _ => self.pointer_field(field, || Some(inner), moved, flags),
+            _ => self.pointer_field(field, &inner, moved, flags),
         })
     }
 

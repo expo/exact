@@ -416,6 +416,10 @@ impl Lowerer<'_> {
         font: &[FontUse],
     ) -> Result<(), LowerError> {
         match a.name.as_str() {
+            "fetch" if tag == "iframe" => {
+                bindings.push(self.reader_fetch(a, scope, locals)?);
+                return Ok(());
+            }
             "decorations" => return self.bind_decorations(tag, a, scope, locals, bindings),
             "markup"
                 if tag == "textarea"

@@ -1074,6 +1074,11 @@ fn an_app_that_chooses_the_uniform_renderer_links_it_and_every_row_it_reads() {
         ] {
             assert_eq!(args.contains(flag), uniform, "{flag}: {args}");
         }
+        // The host asks each text whether it has links or is in a dialog.
+        let work = tempfile::tempdir().unwrap();
+        super::write_host_headers(work.path(), &selected, (header, links), false).unwrap();
+        let rows = fs::read_to_string(work.path().join("Scene.swift")).unwrap();
+        assert_eq!(rows.contains("case `paragraphlinks`"), uniform);
         // Only an app that shows pictures has their rows, with either renderer.
         assert_eq!(args.contains("exact_canvas_images"), source == picture);
     }
