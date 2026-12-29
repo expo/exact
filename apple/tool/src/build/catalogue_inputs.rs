@@ -1278,7 +1278,11 @@ pub(super) fn target_libraries(directory: &Path, snapshot: &mut Snapshot) -> io:
     let files = library_paths(directory)?;
     let mut hash = Sha256::new();
     for file in &files {
-        hash_state(&mut hash, file.file_name().unwrap(), file, snapshot)?;
+        snapshot.watch(file)?;
+        frame(&mut hash, file.file_name().unwrap().as_encoded_bytes());
+        let mut bytes = Sha256::new();
+        io::copy(&mut fs::File::open(file)?, &mut bytes)?;
+        hash.update(bytes.finalize());
     }
     snapshot
         .library_directories

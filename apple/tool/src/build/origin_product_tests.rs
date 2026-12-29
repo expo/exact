@@ -766,6 +766,8 @@ fn clock_setup_entries_are_refused_when_their_facts_are_unused() -> Result<()> {
     Ok(())
 }
 
+const HELLO_FILES: [&str; 3] = ["Hello.app/hello.plan", "Links.h", "Links.swift"];
+
 fn check_ordinary(app: &str, product: &Product, controls: &Path) -> Result<()> {
     check_map(app, &ledger::product_link_map(product)?, None)?;
     let control = controls.join(format!("simulator-{app}-release"));
@@ -788,7 +790,7 @@ fn check_ordinary(app: &str, product: &Product, controls: &Path) -> Result<()> {
             .parse()
             .map_err(|error| format!("read Hello's recorded bundle byte total: {error}"))?;
         same_bundle_bytes(product.bundle_bytes, expected)?;
-        for artifact in ["Hello.app/hello.plan", "Links.h", "Links.swift"] {
+        for artifact in HELLO_FILES {
             same_bytes(app, artifact, out, &control)?;
         }
     }
@@ -1012,12 +1014,34 @@ fn the_origin_carrier_links_scrolling_input() -> Result<()> {
 #[test]
 #[ignore = "links simulator SDK products against recorded same-path control builds"]
 fn origin_product_links_once_and_ordinary_products_keep_their_bytes() -> Result<()> {
-    // Save ordinary release products built on main at these same output paths, with Hello's
-    // Product.bundle_bytes as bundle-bytes beside the saved bundle.
-    // A different path can change the Mach-O UUID and simulator signature.
-    let controls = PathBuf::from(std::env::var_os("EXACT_ORIGIN_CONTROL_PRODUCTS").ok_or(
-        "set EXACT_ORIGIN_CONTROL_PRODUCTS to the directory of recorded simulator control products",
-    )?);
+    const APPS: [&str; 3] = ["hello", "apple-list", "notes"];
+    // Capture the controls before linking Notebook. A different link path
+    // can change the Mach-O UUID and simulator signature.
+    let saved = std::env::var_os("EXACT_ORIGIN_CONTROL_PRODUCTS").map(PathBuf::from);
+    let local;
+    let controls = if let Some(saved) = saved {
+        saved
+    } else {
+        local = tempfile::tempdir()?;
+        for app in APPS {
+            let product = build_app(RELEASE, app)?;
+            let out = product.bundle.parent().unwrap();
+            let control = local.path().join(format!("simulator-{app}-release"));
+            let binary = product.executable.strip_prefix(out).unwrap();
+            fs::create_dir_all(control.join(binary).parent().unwrap())?;
+            fs::copy(&product.executable, control.join(binary))?;
+            if app == "hello" {
+                fs::write(
+                    control.join("bundle-bytes"),
+                    product.bundle_bytes.to_string(),
+                )?;
+                for file in HELLO_FILES {
+                    fs::copy(out.join(file), control.join(file))?;
+                }
+            }
+        }
+        local.path().to_path_buf()
+    };
     let origin = build_origin_product(RELEASE)?;
     check_origin(&origin)?;
     let out = origin
@@ -1062,7 +1086,7 @@ fn origin_product_links_once_and_ordinary_products_keep_their_bytes() -> Result<
     );
     drop(seed);
 
-    for app in ["hello", "apple-list", "notes"] {
+    for app in APPS {
         check_ordinary(app, &build_app(RELEASE, app)?, &controls)?;
     }
     Ok(())
@@ -1166,17 +1190,11 @@ fn only_a_declared_order_links_the_projected_fold() -> Result<()> {
         timed_dir.join("app.json"),
     )
     .map_err(|e| e.to_string())?;
-    let view_anchor = "  view\n";
+    let view_anchor = "  view:\n";
     assert_eq!(source.matches(view_anchor).count(), 1);
     let timed_path = timed_dir.join("app.contract");
-    fs::write(
-        &timed_path,
-        source.replace(
-            view_anchor,
-            "  task closeSoon when opened != \"\" key=opened\n    after(250, done)\n  view\n",
-        ),
-    )
-    .map_err(|e| e.to_string())?;
+    let timer = "  task closeSoon when opened != \"\" key=opened:\n    after(250, done)\n  view:\n";
+    fs::write(&timed_path, source.replace(view_anchor, timer))?;
     let timed_archive = std::cell::OnceCell::new();
     let timed = build_seed_of("notebook", &timed_path, true, &out, &|args| {
         let archive = PathBuf::from(archive_argument(args)?.as_str());
@@ -1204,7 +1222,6 @@ fn only_a_declared_order_links_the_projected_fold() -> Result<()> {
     )
     .map_err(|e| e.to_string())?;
     let timer_only_path = timer_only_dir.join("app.contract");
-    let timer = "  task closeSoon when opened != \"\" key=opened\n    after(250, done)\n  view\n";
     fs::write(
         &timer_only_path,
         source.replace(elapsed, "").replace(view_anchor, timer),

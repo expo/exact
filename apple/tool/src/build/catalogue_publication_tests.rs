@@ -284,7 +284,7 @@ fn guarded_catalogue_publishes_with_an_outside_loader() {
 }
 
 #[test]
-#[ignore = "awaits admission checking rustc's recorded environment dependencies"]
+#[ignore = "compiles a fixture with two values of an undeclared variable"]
 fn catalogue_keeps_an_unkeyed_compiler_environment_read_private() {
     const VARIABLE: &str = "EXACT_TEST_UNKEYED_COMPILER_INPUT";
     const DIRECTORY: &str = "EXACT_TEST_UNKEYED_COMPILER_DIRECTORY";
