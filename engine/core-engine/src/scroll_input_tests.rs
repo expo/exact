@@ -35,7 +35,7 @@ component App
       button "Resize" press=resize testId="resize"
       button "Open" press=open testId="open"
       button "Next" press=next testId="next"
-      button "Show" press=show testId="show"
+      button "Show" press=show testId="show" disabled=(inertNow && disabledNow)
       button "Hide" press=hide testId="hide"
       dialog id="sheet"
         text "Edit"
@@ -157,6 +157,13 @@ fn scroll_checks_follow_the_live_projection_across_edits_and_receipts() {
         compare(&h, button, port);
     }
     assert!(h.apply(&Op::Present).starts_with("taken"));
+    // Changes in two subtrees leave neither one to the published scene.
+    let show = target(&mut h, "show");
+    for op in ["block", "disable", "block", "disable"] {
+        assert_eq!(h.apply(&Op::Press(op)), "(Queued, Accepted)", "{op}");
+        compare(&h, show, port);
+        compare(&h, button, port);
+    }
     assert_eq!(h.apply(&Op::Press("toggle")), "(Queued, Accepted)");
     assert!(h.apply(&Op::Present).starts_with("taken"));
     let rebound = target(&mut h, "target");

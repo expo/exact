@@ -216,6 +216,13 @@ fn an_edit_beside_native_bars_costs_the_same_in_a_page_of_any_length() {
         assert_ne!(delta.scene.tables().sides.chrome_items, items);
         let work = compare(&mut delta, &mut whole, "type-detail");
         assert_eq!(delta.scene.tables().sides.chrome, bars);
+        // The next bar reads the properties that this edit left behind.
+        let props = |h: &Host| {
+            let nav = h.engine.view.last.as_ref().unwrap().nav.as_ref().unwrap();
+            let props = nav.nodes.values().map(|node| node.props.clone());
+            props.collect::<Vec<_>>()
+        };
+        assert!(props(&delta) == props(&whole));
         work
     });
     assert_eq!(work[0], work[1], "projected, copied, compared and read");
