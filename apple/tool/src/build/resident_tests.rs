@@ -477,3 +477,73 @@ fn only_synced_watch_previews_need_the_phone_link() {
         assert!(matches!(host(&manifest), InteractiveHost::Resident));
     }
 }
+
+#[test]
+fn restart_session_selects_a_direct_window_for_virtual_lists() {
+    let app = tempfile::tempdir().unwrap();
+    let source = r#"routes nav:
+  home "/"
+  login "/login"
+component App:
+  action leave:
+    restartSession(path("login"))
+  view:
+    list virtualized=true height=144 estimated-item-height=48:
+      for i in range(20) key=i:
+        row height=48:
+          button "Leave" press=leave
+"#;
+    for restart in [false, true] {
+        let source = if restart {
+            source.to_string()
+        } else {
+            source.replace(
+                "restartSession(path(\"login\"))",
+                "nav = push(nav, \"/login\")",
+            )
+        };
+        let plan = contract::compile(&source).unwrap();
+        let commands = sharing::select(&plan, false, false, false).unwrap();
+        let hooks = swift_hooks::SwiftHooks {
+            row_recycle: crate::selection::reports(&plan),
+            text_styles: true,
+            ..Default::default()
+        };
+        let worker = hooks.worker_engine_enabled(app.path(), true, false, false)
+            && !commands.requires_direct_session();
+        assert_eq!(worker, !restart, "{source}");
+    }
+}
+
+#[test]
+fn restart_session_stays_out_of_the_resident_host() {
+    let app = tempfile::tempdir().unwrap();
+    fs::write(
+        app.path().join("app.json"),
+        r#"{"app":{"id":"org.example.restart","name":"Restart"}}"#,
+    )
+    .unwrap();
+    fs::write(
+        app.path().join("app.contract"),
+        r#"routes nav:
+  login "/"
+component App:
+  action leave:
+    restartSession(path("login"))
+  view:
+    button "Leave" press=leave
+"#,
+    )
+    .unwrap();
+    let refusal = Resident::preflight("restart", app.path())
+        .unwrap_err()
+        .to_string();
+    assert!(
+        refusal.contains("restartSession")
+            && refusal.contains("iOS")
+            && refusal.contains("listener"),
+        "{refusal}"
+    );
+    let flags = prebuilt::Recipe::new(ResidentKind::Core).rust_flags(true, None);
+    assert!(!flags.contains("exact_restart_session"), "{refusal}");
+}

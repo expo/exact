@@ -109,11 +109,11 @@ extension SessionView {
   }
 }
 
-@MainActor func prepareAppTransport(_ screen: ScreenController) {
+@MainActor func prepareAppTransport(_ screen: ScreenController, restartingAt path: String? = nil) {
   if screen.shouldAttachTransport() {
-    let count = CommandLine.arguments.contains("--two") ? 2 : 1
+    let count = path == nil && CommandLine.arguments.contains("--two") ? 2 : 1
     var owners: [TransportOwner] = []
-    if count == 1, screen.isPrimaryScene,
+    if path == nil, count == 1, screen.isPrimaryScene,
       let delegate = UIApplication.shared.delegate as? TransportAppDelegate,
       let early = delegate.takeEarlyTransport()
     {
@@ -127,11 +127,11 @@ extension SessionView {
       if count == 1, let owner = screen.launchTransports.first {
         if let planData = prepareScreenDeliveryPlan(screen) {
           screen.preloadedPlanData = planData
-          owner.carrier.preload(planData: planData, location: screen.location)
+          owner.carrier.preload(planData: planData, location: path ?? screen.location)
         } else {
           owner.carrier.preload(
             planURL: Bundle.main.url(forResource: "hello", withExtension: "plan"),
-            location: screen.location)
+            location: path ?? screen.location)
         }
       }
     #endif

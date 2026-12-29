@@ -271,6 +271,10 @@ pub(super) struct Commands {
 }
 
 impl Commands {
+    pub(super) fn requires_direct_session(&self) -> bool {
+        self.share || self.open_url || self.flash || self.show_picker || self.restart
+    }
+
     pub fn link_modal_blur(&self, dialogs: bool, sources: &mut Vec<PathBuf>) -> bool {
         let selected = dialogs && self.modal_blur;
         sources.swift(selected, "swift/ModalBlur");

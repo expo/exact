@@ -12,7 +12,6 @@ import UIKit
     old.undoManager?.removeAllActions()
     screen.dismiss(animated: false)
     screen.restorationActivity = nil
-    screen.location = path
     let cache = answerCache(old)
     old.dispose()
     old.removeFromSuperview()
@@ -27,7 +26,7 @@ import UIKit
         screen.view.addSubview(label)
         return
       }
-      prepareAppTransport(screen)
+      prepareAppTransport(screen, restartingAt: path)
       screen.mountSession(index, frame: old.frame, location: path)
     }
   }

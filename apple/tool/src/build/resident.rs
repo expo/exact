@@ -253,7 +253,11 @@ fn check_engine(app: &Path, plan: &exact_plan::Plan, map: &contract::SourceMap) 
     })?;
     return_if!(admission.missing.is_empty() => Ok(()));
     let refusal = |key: &String| {
-        let message = format!("The iOS development host cannot run `{key}`.");
+        let message = if key == "command.restartSession" {
+            "The prebuilt iOS development host cannot run `restartSession` because its listener stays attached to the original view.".to_owned()
+        } else {
+            format!("The iOS development host cannot run `{key}`.")
+        };
         let build = ["exact", "build", "ios", "--sdk", "simulator"];
         let mut finding = Diagnostic::new(crate::failure::CHECK_FAILED, message)
             .lost("The app does not run in this host.")

@@ -4,7 +4,6 @@ import AppKit
   guard let path = restartRoute(commands[...]), let window = old.window as? ExactWindow,
     window.sessionView === old, !old.retired
   else { return false }
-  // retireWindow queues the engine release. Its registration must be gone before reuse.
   let cache = answerCache(old)
   old.retireWindow()
   DispatchQueue.main.async { [weak window, old] in
@@ -15,7 +14,6 @@ import AppKit
     window.representedURL = nil
     window.title = macAppName
     window.toolbar = nil
-    forgetOpening(window, old.sessionId)
     afterClearingAnswers(cache) { [weak window] cleared in
       guard let window, window.sessionView === old else { return }
       guard cleared else {
@@ -27,7 +25,8 @@ import AppKit
       window.contentViewController = nil
       let next = SessionView(
         planData: old.planData, startURL: path, frame: old.frame, appHandle: old.appHandle,
-        sessionId: old.sessionId, isPrimary: old.isPrimaryWindow, rooted: old.rootedWindow)
+        sessionId: replacementSessionId(window, old.sessionId),
+        isPrimary: old.isPrimaryWindow, rooted: old.rootedWindow)
       mountMacSession(next, in: window)
       if next.isPrimaryWindow {
         (NSApp.delegate as? ExactMacAppDelegate)?.replacePrimarySession(next)
@@ -41,4 +40,6 @@ import AppKit
 }
 
 @inline(__always) private func answerCache(_: some NSView) -> (DispatchQueue, URL)? { nil }
-@inline(__always) private func forgetOpening(_: some NSWindow, _: UInt64) {}
+@inline(__always) private func replacementSessionId(_: some NSWindow, _ old: UInt64) -> UInt64 {
+  old + 1
+}

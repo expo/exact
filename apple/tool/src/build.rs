@@ -390,8 +390,9 @@ fn build_at(
             dialogs.map_or((false, false), |dialog| (dialog.commands, dialog.guards));
         hooks.alerts |= flags.dialog_commands;
         hooks.accessibility |= hooks.alerts;
-        let commands = sharing::select(&plan, canvas, origin.is_some(), reloadable)
+        let mut commands = sharing::select(&plan, canvas, origin.is_some(), reloadable)
             .map_err(|(_, message)| Failure::check(message))?;
+        commands.restart &= !is_resident;
         own.config.uikit.modal_blur = commands.link_modal_blur(flags.dialog_commands, &mut sources);
         own.config.copy_image = commands.copy_image;
         own.config.share_results = commands.share_results;
@@ -776,10 +777,7 @@ fn build_at(
             && !own.config.wakelock
             && own.config.event_streams.is_empty()
             && !own.config.uikit.orientationlock
-            && !commands.share
-            && !commands.open_url
-            && !commands.flash
-            && !commands.show_picker
+            && !commands.requires_direct_session()
             && (!hooks.material || own.config.uikit.button_metrics)
             && !selection::native_hints(&plan)
             && !selection::requires_label_breaks(&plan)
