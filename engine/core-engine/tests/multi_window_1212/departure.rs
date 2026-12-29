@@ -336,16 +336,31 @@ fn reminder_show_does_not_start_a_user_move() {
         .position(|a| plan.str(a.name) == "arrived")
         .unwrap();
     let mut builder = exact_plan::builder::PlanBuilder::from_plan(plan);
-    let package = "@exact/notifications";
-    let action = exact_plan::ActionsId(index as u32);
-    let interface = (package, package);
-    builder.module_event(interface, "notificationshow", action, "emit", 16, 0);
-    builder.module_event(interface, "notificationclick", action, "activation", 128, 0);
+    for fixture in ["clicks", "shows"] {
+        let entry = std::path::Path::new("../../modules/packages/notifications/tests")
+            .join(fixture)
+            .join("app.contract");
+        let contract::PortCompiled::Ordinary(reminder, _) =
+            contract::compile_path_ported_for_target(&entry, "ios").unwrap()
+        else {
+            panic!()
+        };
+        let row = &reminder.module_events[0];
+        builder.module_event(
+            (reminder.str(row.extension), reminder.str(row.package)),
+            reminder.str(row.declared),
+            exact_plan::ActionsId(index as u32),
+            reminder.str(row.raised),
+            row.hold,
+            row.budget,
+        );
+    }
     let plan = builder.finish().unwrap();
-    for (event, activated, expected) in [
-        ("notificationclick", true, "/notes/1"),
-        ("notificationshow", false, "/notes/2"),
-    ] {
+    for row in &plan.module_events {
+        let package = plan.str(row.package);
+        let event = plan.str(row.declared);
+        let activated = event == "notificationclick";
+        let expected = if activated { "/notes/1" } else { "/notes/2" };
         let mut engine = CoreEngine::new(&plan, 1, host(900.)).unwrap();
         engine.open("/notes/1").unwrap();
         take_and_ack(&mut engine);
