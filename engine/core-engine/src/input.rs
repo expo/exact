@@ -716,7 +716,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                         ) {
                             return verdict;
                         }
-                        if self.is_empty_link(id) {
+                        if self.leads_nowhere(id) {
                             return Verdict::Dropped;
                         }
                     }
