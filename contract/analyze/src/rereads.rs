@@ -530,11 +530,10 @@ impl<'a> Walk<'a> {
 fn merge<'a>(into: &mut Written<'a>, from: Written<'a>) {
     for (slot, ws) in from {
         let have = into.entry(slot).or_default();
-        for w in ws {
-            if !have
-                .iter()
-                .any(|x| x.span == w.span && x.guard == w.guard && x.calls == w.calls)
-            {
+        // Both arms inherit writes in order. Either arm can still change a guard.
+        for (i, w) in ws.into_iter().enumerate() {
+            let same = |x: &Write<'_>| x.span == w.span && x.guard == w.guard && x.calls == w.calls;
+            if !have.get(i).is_some_and(same) && !have.iter().any(same) {
                 have.push(w);
             }
         }
