@@ -13,6 +13,7 @@ component App:
   view:
     column width=240 height=400:
       button "Read" press=read testId="read"
+      view width=8 height=8 background-color="AccentColor" testId="accent"
       list listStyle="inset-grouped" flex=1:
         section:
           link href="https://example.com/notes" testId="notes":
@@ -74,6 +75,8 @@ fn a_count_is_an_info_badge_that_keeps_its_digits_and_leaves_at_zero() {
     let fill = pixel(&display, x + width / 2, y + 1);
     let row = pixel(&display, x - 3, y + height / 2);
     assert_ne!(fill, row);
+    let [accent_x, accent_y, ..] = bounds(&display, "accent");
+    assert_eq!(fill, pixel(&display, accent_x + 4, accent_y + 4));
     assert_eq!(pixel(&display, x, y), row);
     let inks = colours(&display, [x, y, width, height]);
     assert!(inks.iter().any(|(ink, _)| *ink == 0xffffff));
@@ -101,6 +104,11 @@ fn a_count_is_an_info_badge_that_keeps_its_digits_and_leaves_at_zero() {
     click(&mut display, "read");
     let [_, _, width, height] = badge(&display);
     assert_eq!((width, height), (16, 16));
+    // The painter centres the digit: the test's font is too wide to show it.
+    let scene = &display.host.view().snapshot;
+    let row = scene.item(display.host.find("notes").unwrap()).unwrap();
+    let style = scene.row::<exact_scene::TextStyle>(row.children[1]);
+    assert_eq!(style.unwrap().0.alignment, 2);
     named(&format!("{title} 7"));
 
     assert_eq!(parts(&display), 3);

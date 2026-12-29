@@ -41,12 +41,9 @@ pub(super) fn cut(span: Span) -> [Attr; 3] {
     ]
 }
 
-/// A `Count` as the badge that `host` draws in its sidebar, for a host that has one. Its height
-/// is in the `em` of its digits, so it grows with the text size.
+/// A count (`is`) as the badge that `host` draws in its sidebar, for a host that has one. Its
+/// height is in the `em` of its digits, so it grows with the text size.
 pub(super) fn badge(node: &Node, host: Option<&str>) -> Option<Node> {
-    if !text(node) {
-        return None;
-    }
     // The digits' size, the badge's height, its padding, and its ink and fill.
     let (size, height, padding, ink, fill) = match host? {
         // The `.indicator` of libadwaita's AdwViewSwitcherSidebar. Its fill is the row's text
@@ -68,9 +65,17 @@ pub(super) fn badge(node: &Node, host: Option<&str>) -> Option<Node> {
         ),
         _ => return None,
     };
+    if !is(node) {
+        return None;
+    }
     let mut badge = node.clone();
     let Node::Element { attrs, span, .. } = &mut badge else {
-        return None;
+        for part in badge.child_lists_mut().flatten() {
+            if let Some(arm) = self::badge(part, host) {
+                *part = arm;
+            }
+        }
+        return Some(badge);
     };
     let at = *span;
     attrs.retain(|a| a.name != "color");
@@ -85,7 +90,11 @@ pub(super) fn badge(node: &Node, host: Option<&str>) -> Option<Node> {
         n("padding-left", padding, at),
         n("padding-right", padding, at),
         n("border-radius", 999.0, at),
-        s("text-align", "center", at),
+        // A host is told only of an alignment that is written.
+        Attr {
+            written: true,
+            ..s("text-align", "center", at)
+        },
     ]);
     if host == Some("linux") {
         attrs.push(n("font-weight", 700.0, at));

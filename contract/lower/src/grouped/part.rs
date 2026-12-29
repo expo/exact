@@ -70,6 +70,10 @@ pub(super) fn part(child: &Node, at: Place<'_>, texts: &mut Count) -> Node {
         tint,
         grow: title_grow,
     } = at;
+    let host = class.cx.and_then(|cx| cx.shortcut_platform);
+    if let Some(badge) = count::badge(child, host) {
+        return badge;
+    }
     if let Node::When {
         tag,
         cond,
@@ -128,10 +132,6 @@ pub(super) fn part(child: &Node, at: Place<'_>, texts: &mut Count) -> Node {
         return child.clone();
     };
     let at = *at;
-    let host = class.cx.and_then(|cx| cx.shortcut_platform);
-    if let Some(badge) = count::badge(child, host) {
-        return badge;
-    }
     match (tag.as_str(), symbol(class.cx, child)) {
         // LLP 1116.021 D4: the button that holds the title is the title.
         _ if titled => {
