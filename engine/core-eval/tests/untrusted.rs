@@ -834,3 +834,16 @@ fn number_operands_keep_their_bits_and_report_the_start_of_a_short_read() {
         }
     }
 }
+
+#[test]
+fn operands_keep_their_wire_order() {
+    use exact_plan::bytes::Reader;
+    let mut body = vec![Opcode::Send as u8];
+    body.extend(7u32.to_le_bytes());
+    body.extend(8u32.to_le_bytes());
+    body.extend(9u16.to_le_bytes());
+    let read = exact_core_eval::instruction(&mut Reader::new(&body));
+    assert_eq!(read, Ok((Opcode::Send, [7, 8, 9])));
+    let decoded = exact_plan::bytecode::decode(&mut Reader::new(&body)).unwrap();
+    assert_eq!(decoded.args, [7, 8, 9]);
+}
