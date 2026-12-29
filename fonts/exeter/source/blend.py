@@ -2,7 +2,7 @@
 python3 blend.py regular bold --check
 python3 blend.py regular bold 0.5 half.ttf [Semibold 600]"""
 import importlib, json, os, subprocess, sys
-CALLS = ("path", "oval", "box", "move", "stronger", "put", "space")
+CALLS = ("path", "oval", "box", "move", "stronger", "put", "space", "compose")
 num = lambda x: isinstance(x, (int, float)) and not isinstance(x, bool)
 def numbers(x):
     """Arguments with outlines left out, so that only numbers and their arrangement remain."""
