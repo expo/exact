@@ -134,6 +134,7 @@ final class Snapshot {
   func node(_ id: UInt32) -> ExactSceneNode? { nodes[id] }
   var parents: [UInt32: Int64] = [:]
   func parent(_ id: UInt32) -> Int64 { parents[id] ?? -1 }
+  func children(_ id: UInt32) -> [UInt32] { [] }
   func pixelRect(_ box: CGRect, in parent: Int64) -> CGRect { box }
   func name(_ id: UInt32) -> String { names[id] ?? "" }
   func row<T>(_ id: UInt32, _ table: SceneTable) -> T? {
@@ -155,6 +156,7 @@ final class SessionView: UIView {
   var session: UnsafeMutableRawPointer? { Unmanaged.passUnretained(self).toOpaque() }
   var snapshot: Snapshot? = Snapshot()
   var views: [UInt32: UIView] = [:]
+  func placement(_ id: UInt32) -> (UIView, CGRect)? { nil }
   var acknowledgement: CFRunLoopObserver? = nil
   var contentRect = CGRect(x: 0, y: 0, width: 390, height: 844)
   let imageLoader = ImageLoader()

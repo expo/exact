@@ -635,8 +635,8 @@ component App:
       button "Share" press=send
 ```
 
-Both elements must be on screen, and each needs something of its own to draw,
-such as a `background-color`. The web and Android refuse `preview=` in a
+Both elements must be on screen. A box without a background gives
+a picture of its children with a transparent background. The web and Android refuse `preview=` in a
 call that can run there.
 
 Android links picture sharing when a `share` call with `files=` can run

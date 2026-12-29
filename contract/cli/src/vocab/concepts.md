@@ -2117,8 +2117,8 @@ names: share-sheet, sharesheet, UIActivityViewController, NSSharingServicePicker
 `share(title=, text=, html=, url=, files=, preview=)` opens the system share sheet. Pass
 `text=` for a message or `url=` for a link. On iOS, macOS and Android, each
 `"#id"` in `files=` shares a picture of that element as it appears on
-screen. The element needs something of its own to draw, such as a
-`background-color`: a box that only arranges its children is refused. The web rejects a picture outside
+screen. A box without a background gives a picture of its children with a
+transparent background. The web rejects a picture outside
 `if page.canSharePictures`, where `page` is an `exactPage()` resource.
 On the web, `files=` takes the `app:/` paths of files that the app holds:
 enable `app-sources` in `app.json` and export `shareFiles(paths)` from

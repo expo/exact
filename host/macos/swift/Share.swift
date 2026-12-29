@@ -27,9 +27,9 @@ import AppKit
     guard let owner = macInputWindow(host), let content = owner.contentView else { return false }
     guard var items = request.initialItems() else { return false }
     func picture(_ id: UInt32) -> NSImage? {
-      guard let view = host.mountedPictureView(id, in: owner), let pixels = picturePixels(view)
+      guard let picture = host.mountedPicture(id, in: owner), let pixels = picture.pixels()
       else { return nil }
-      let image = NSImage(size: view.bounds.size)
+      let image = NSImage(size: picture.bounds.size)
       image.addRepresentation(pixels)
       if !request.title.isEmpty { image.accessibilityDescription = request.title }
       return image
@@ -48,9 +48,8 @@ import AppKit
     }
     // Capturing a picture can run layout. Choose the anchor after the last capture.
     func anchor(_ id: UInt32) -> (NSView, NSRect)? {
-      guard let view = host.mountedPictureView(id, in: owner) else { return nil }
-      let rect = view.visibleContentBounds
-      return rect.isEmpty ? nil : (view, rect)
+      host.mountedPicture(id, in: owner)?.views.lazy.map { ($0, $0.visibleContentBounds) }
+        .first { !$0.1.isEmpty }
     }
     let source =
       request.origin.flatMap { anchor($0) ?? toolbarAnchor($0, owner) }

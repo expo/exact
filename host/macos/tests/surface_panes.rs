@@ -115,3 +115,23 @@ fn canvas_png_keeps_alpha_and_answers_in_command_order() {
         .unwrap()
         .success());
 }
+
+#[test]
+fn a_box_without_a_view_gives_a_picture_of_its_children() {
+    let dir = tempfile::tempdir().unwrap();
+    let binary = dir.path().join("picture");
+    let status = Command::new("xcrun")
+        .args([
+            "swiftc",
+            "-swift-version",
+            "5",
+            "swift/MountedPicture.swift",
+            "tests/MountedPictureTest.swift",
+            "-o",
+        ])
+        .arg(&binary)
+        .status()
+        .unwrap();
+    assert!(status.success());
+    assert!(Command::new(binary).status().unwrap().success());
+}

@@ -84,18 +84,18 @@ extension AppleShareDecoder.Request {
     func mounted(_ id: UInt32) -> UIView? { host.mountedPictureView(id, in: window) }
     var owner = origin.flatMap(mounted)
     var source = owner.flatMap { visible($0, in: window) ? $0 : nil }
-    var views: [UIView] = []
+    var captures: [MountedPicture] = []
     for id in pictures {
-      guard let view = mounted(id), pictureReady(view) else { return nil }
-      views.append(view)
-      if owner == nil { owner = view }
-      if source == nil, visible(view, in: window) { source = view }
+      guard let picture = host.mountedPicture(id, in: window), picture.ready else { return nil }
+      captures.append(picture)
+      if owner == nil { owner = picture.source }
+      if source == nil { source = picture.views.first { visible($0, in: window) } }
     }
-    guard !items.isEmpty || !views.isEmpty else { return nil }
-    var shown: UIView?
+    guard !items.isEmpty || !captures.isEmpty else { return nil }
+    var shown: MountedPicture?
     if let id = preview.node {
-      guard let view = mounted(id), pictureReady(view) else { return nil }
-      shown = view
+      guard let picture = host.mountedPicture(id, in: window), picture.ready else { return nil }
+      shown = picture
     }
     let bar = origin.flatMap { host.sharingBarItem($0, in: window) }
     var responder: UIResponder? = source ?? owner ?? host
@@ -105,10 +105,10 @@ extension AppleShareDecoder.Request {
       !presenter.isBeingDismissed, !presenter.isBeingPresented,
       presenter.presentedViewController == nil
     else { return nil }
-    for view in views {
-      items.append(renderSharePicture(view))
+    for capture in captures {
+      items.append(capture.render())
     }
-    let picture = shown.map(renderSharePicture)
+    let picture = shown?.render()
     let sheet =
       excerpt.sheet(items, title, picture)
       ?? UIActivityViewController(

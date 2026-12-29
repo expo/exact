@@ -86,9 +86,9 @@ func drainClipboardWrites(_ view: SessionView) {
         guard let view, view.snapshot?.node(node)?.generation == generation else { return false }
         #if canImport(UIKit)
           guard let window = view.clipboardWindow else { return false }
-          return view.mountedPictureView(node, in: window) != nil
+          return view.mountedPicture(node, in: window) != nil
         #else
-          return view.clipboardPictureView(node) != nil
+          return view.clipboardPicture(node) != nil
         #endif
       }
       writer.input.yield(
@@ -110,11 +110,11 @@ extension SessionView {
         window
       #endif
     }
-    @inline(__always) fileprivate func mountedPictureView<T>(_: T, in _: UIWindow) -> UIView? {
+    @inline(__always) fileprivate func mountedPicture<T>(_: T, in _: UIWindow) -> UIView? {
       nil
     }
   #else
-    @inline(__always) fileprivate func clipboardPictureView<T>(_: T) -> NSView? { nil }
+    @inline(__always) fileprivate func clipboardPicture<T>(_: T) -> NSView? { nil }
   #endif
   @inline(__always) fileprivate func clipboardPNG<T>(_: T) -> Data? { nil }
 }
