@@ -832,3 +832,65 @@ fn seeded_a_dialog_and_a_fixed_child_tell_of_a_press_in_a_real_window() {
         "contacts::tests::seeded_a_dialog_and_a_fixed_child_tell_of_a_press_in_a_real_window";
     in_window(name, contract::compile(LIFTED).unwrap(), use_lifted());
 }
+
+const CONTROLS: &str = r#"component App:
+  state log = ""
+  action say(what: string):
+    log = `${log}${what}; `
+  view:
+    column width=400 height=440:
+      box width=200 height=60 pointerdown=say("down") contextmenu=say("menu"):
+        text "Outer"
+        input type="checkbox" aria-label="Check" position="fixed" left=250 top=200 width=40 height=30
+        input type="range" value=50 aria-label="Level" position="fixed" left=250 top=240 width=100 height=30
+        select aria-label="Size" position="fixed" left=250 top=280 width=100 height=30:
+          option "Small" value="s"
+          option "Large" value="l"
+        input value="Field" aria-label="Field" position="fixed" left=250 top=320 width=100 height=30
+        textarea value="Area" aria-label="Area" position="fixed" left=250 top=360 width=100 height=60
+      text `Log ${log}.`
+"#;
+
+fn first<T: IsA<Widget>>(widget: &Widget) -> Option<Widget> {
+    if widget.is::<T>() && widget.is_mapped() {
+        return Some(widget.clone());
+    }
+    std::iter::successors(widget.first_child(), WidgetExt::next_sibling)
+        .find_map(|child| first::<T>(&child))
+}
+
+async fn use_fixed_controls() {
+    let hand = Hand::opened("Outer").await;
+    let root: &Widget = hand.0.upcast_ref();
+    let field = labelled(root, "Field");
+    let area = first::<gtk4::TextView>(root);
+    let presses = [
+        (first::<gtk4::CheckButton>(root), "1"),
+        (first::<gtk4::Scale>(root), "1"),
+        (first::<gtk4::DropDown>(root), "1"),
+        (field.clone(), "1"),
+        (area.clone(), "1"),
+        // A field keeps its edit menu too.
+        (field, "3"),
+        (area, "3"),
+    ];
+    for (control, button) in presses {
+        hand.click_in(button, &control.unwrap(), 0.5).await;
+        hand.key("Escape").await;
+    }
+    // The log would show the press of a control before this one.
+    hand.click("1", "Outer").await;
+    logs(&hand, "down; ").await;
+    hand.0.close();
+}
+
+#[test]
+#[ignore = "requires an isolated X11 display with xdotool"]
+fn seeded_a_fixed_control_keeps_its_press_in_a_real_window() {
+    let name = "contacts::tests::seeded_a_fixed_control_keeps_its_press_in_a_real_window";
+    in_window(
+        name,
+        contract::compile(CONTROLS).unwrap(),
+        use_fixed_controls(),
+    );
+}

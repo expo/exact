@@ -122,11 +122,10 @@ impl Listener {
         let Some(owner) = &self.owner else {
             return forms::contact(widget, event);
         };
-        let shown = owner
-            .upgrade()
-            .filter(|w| w.is_ancestor(&widget.root().unwrap()));
+        let root = widget.root()?;
+        let shown = owner.upgrade().filter(|w| w.is_ancestor(&root));
         let shown = shown.or_else(|| {
-            let found = native::named(widget.root()?.upcast_ref(), self.target)?;
+            let found = native::named(root.upcast_ref(), self.target)?;
             owner.set(Some(&found));
             Some(found)
         });
@@ -147,9 +146,11 @@ impl Listener {
         let second = event
             .downcast_ref::<gdk::TouchEvent>()
             .is_some_and(|touch| !touch.is_emulating_pointer());
-        let field = self.owner.is_some() && widget.has_css_class(FIELD);
+        // A fixed box can itself be a control, which keeps its press as one inside an element does.
+        let control =
+            self.owner.is_some() && (widget.has_css_class(FIELD) || gesture::is_control(widget));
         let hit = gesture::gesture_target(widget, event).filter(|hit| {
-            !field && !inside(widget, hit).any(|w| w.has_css_class(FIELD) || hears(&w, PRESSES))
+            !control && !inside(widget, hit).any(|w| w.has_css_class(FIELD) || hears(&w, PRESSES))
         });
         let (false, Some(hit), Some(contact)) = (second, hit, self.contact(widget, event)) else {
             return false;
