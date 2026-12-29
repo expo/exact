@@ -686,6 +686,7 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
             | Op::StartVerify(_)
             | Op::Close
             | Op::Host { .. }
+            | Op::RequestsBefore { .. }
             | Op::ReopenHost { .. }
             | Op::SetStyle { .. }
             | Op::EditStyle { .. }

@@ -4,51 +4,50 @@ use super::{Held, Running};
 use crate::api::{Attach, Code, Op, Refused};
 use exact_session_host::{Launched, Record};
 
-pub(super) struct Attached {
-    owner: u32,
-    input: bool,
-}
-
 /// What a client asks of a host, by the verb it uses.
-enum Asked {
+enum Asked<'a> {
     Read,
-    Input(&'static str),
-    Other(&'static str),
+    Input(&'a str),
+    Other(&'a str),
 }
 
-fn record(record: &Record) -> Asked {
+fn action(verb: &str) -> Asked<'_> {
+    match verb {
+        "press" | "type" | "back" | "scroll" => Asked::Input(verb),
+        _ => Asked::Other(verb),
+    }
+}
+
+fn record(record: &Record) -> Asked<'static> {
     match record {
         Record::Texts(_)
         | Record::Url
         | Record::Requests
         | Record::Cancelled
         | Record::Inspect(_)
+        | Record::Style { .. }
         | Record::StyleTrace { .. }
         | Record::State(_)
         | Record::Mounted(_)
         | Record::MountedAt { .. }
         | Record::Revisions
         | Record::Close => Asked::Read,
-        Record::Press(_)
-        | Record::Action { .. }
-        | Record::Type { .. }
-        | Record::Back
-        | Record::Scroll { .. } => Asked::Input(record.verb().expect("an input has a verb")),
         // Only a drag asks for the live requests.
         Record::LiveRequests | Record::Drag { .. } | Record::FinishDrag => {
             Asked::Other("scroll --drag-ms")
         }
-        other => Asked::Other(other.verb().unwrap_or("reopen")),
+        other => action(other.verb().unwrap_or("reopen")),
     }
 }
 
-fn asked(op: &Op) -> Asked {
+fn asked(op: &Op) -> Asked<'_> {
     match op {
         // An unreadable record is refused where it is read.
         Op::Host { record: sent, .. } => {
             serde_json::from_value(sent.clone()).map_or(Asked::Read, |sent| record(&sent))
         }
         Op::Wait { .. } | Op::Attach(_) => Asked::Read,
+        Op::RequestsBefore { verb, .. } => action(verb),
         Op::StartOpen { .. } | Op::StartLiveOpen { .. } => Asked::Other("open"),
         Op::ReopenHost { .. } => Asked::Other("reopen"),
         Op::UndoHost { .. } => Asked::Other("undo"),
@@ -79,10 +78,17 @@ impl Running {
 
     /// Hold the app under its host's name. A name in use stays with whoever opened it first.
     pub fn attach(&mut self, app: Attach) -> Result<(), Refused> {
-        let name = app.host.as_str();
-        if let Some(held) = self.held.get(name) {
-            let holder = match &held.attached {
-                Some(attached) if attached.owner == app.owner => None,
+        let name = app.host.clone();
+        if let Some(held) = self.held.get_mut(&name) {
+            let holder = match &mut held.attached {
+                Some(attached) if attached.owner == app.owner => {
+                    // Changing permission on the same app keeps its revisions and tickets.
+                    if attached.socket == app.socket {
+                        attached.input = app.input;
+                        return Ok(());
+                    }
+                    None
+                }
                 Some(_) => Some("an app that another `exact dev` opened"),
                 None => Some("an app that `exact open` opened"),
             };
@@ -91,19 +97,16 @@ impl Running {
                 return Err(Refused::new(Code::Busy, why));
             }
         }
-        let host = self.hosts.connect(name, app.socket.as_deref());
+        let host = self.hosts.connect(&name, app.socket.as_deref());
         let host = host.ok_or_else(|| {
             Refused::new(Code::NoHost, format!("the session attaches no `{name}`"))
         })?;
         let held = Held {
-            live: Some(name.into()),
-            attached: Some(Attached {
-                owner: app.owner,
-                input: app.input,
-            }),
-            ..self.hold(name, Launched::Plain(host))
+            live: Some(name.clone()),
+            attached: Some(Box::new(app)),
+            ..self.hold(&name, Launched::Plain(host))
         };
-        self.held.insert(name.into(), held);
+        self.held.insert(name, held);
         self.sent += 1;
         Ok(())
     }

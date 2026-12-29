@@ -47,6 +47,10 @@ pub fn run(request: &Request) -> Outcome {
     }
 
     let host = request.host;
+    let sharing = match Sharing::new(request) {
+        Ok(sharing) => sharing,
+        Err(why) => return Outcome::refused(vec![refused(why, None)]),
+    };
     let preview = request.string("preview");
     if preview.is_some() && host != Some("macos") {
         return Outcome::refused(vec![refused(
@@ -65,11 +69,6 @@ pub fn run(request: &Request) -> Outcome {
     let port = request.integer("port").map(|p| p as u16);
     let lan = request.flag("lan");
     let sim_arg = request.string("sim");
-    let agent_input = request.flag("agent-input");
-    if agent_input && (host != Some("ios") || once) {
-        let why = "`--agent-input` lets commands act in the app that `exact dev ios` opens. Use it with host `ios` and without `--once`.";
-        return Outcome::refused(vec![refused(why, None)]);
-    }
     let can_tty = !request.flag("no-interactive")
         && !once
         && !request.flag("json")
@@ -91,7 +90,7 @@ pub fn run(request: &Request) -> Outcome {
     }
 
     let mut ios = IosRunner::new(app.clone());
-    ios.sharing = Some(Sharing::new(app.clone(), agent_input));
+    ios.sharing = Some(sharing);
     let mut ios_host = None;
     if host == Some("ios") {
         match ios.choose(sim_arg, pick, can_tty.then_some(&mut None)) {

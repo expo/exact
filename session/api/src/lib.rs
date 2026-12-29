@@ -299,6 +299,12 @@ pub enum Op {
         host: String,
         record: serde_json::Value,
     },
+    /// List outstanding requests only if this host accepts the upcoming verb.
+    /// The session checks the input again when it arrives.
+    RequestsBefore {
+        host: String,
+        verb: String,
+    },
     /// Relaunch the named host and replay its journal to this checkpoint.
     ReopenHost {
         host: String,

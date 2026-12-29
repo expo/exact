@@ -17,24 +17,27 @@ pub(super) struct Sharing {
 }
 
 impl Sharing {
-    pub fn new(app: PathBuf, input: bool) -> Self {
-        Self {
-            app,
+    pub fn new(request: &exact_op::Request) -> Result<Self, &'static str> {
+        let input = request.flag("agent-input");
+        if input && (request.host != Some("ios") || request.flag("once")) {
+            return Err("`--agent-input` lets commands act in the app that `exact dev ios` opens. Use it with host `ios` and without `--once`.");
+        }
+        Ok(Self {
+            app: request.cwd.clone(),
             session: None,
             open: None,
             input,
-        }
+        })
     }
 
-    /// A launch replaced the app, and its listener with it.
+    /// A launch or the i key offers the open app, even after `exact close ios`.
     pub fn opened(&mut self, listener: Option<PathBuf>) {
-        let first = self.session.is_none();
         self.open = Some(listener);
         match self.attach(self.input) {
             Err(why) => {
                 eprintln!("exact dev (iOS): `exact show ios` does not read this app. {why}")
             }
-            Ok(()) if first && self.open != Some(None) => {
+            Ok(()) if self.open != Some(None) => {
                 eprintln!("exact dev (iOS): `exact show ios` reads this app");
                 self.tell_input();
             }

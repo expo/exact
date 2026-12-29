@@ -22,7 +22,7 @@ const APP: &str = "component App:
     count = count + 1
   view:
     column:
-      text(`${count}`, testId=\"count\")
+      text(`${count}`, color=\"#123456\", testId=\"count\")
       button(\"More\", press=more, testId=\"more\")
 ";
 
@@ -30,6 +30,7 @@ const APP: &str = "component App:
 #[derive(Default)]
 struct Shown {
     count: usize,
+    pending: bool,
     asked: Vec<String>,
 }
 
@@ -43,7 +44,28 @@ impl Shown {
         match record {
             Record::Texts(_) => Answered::Texts(vec![self.count.to_string()]),
             Record::Url => Answered::Url("/".into()),
+            Record::Requests if self.pending => Answered::Requests(vec![
+                serde_json::from_value(json!({
+                    "capability": {"ticket": 7, "session": 1, "owner": 1, "generation": 1, "kind": "OneShot"},
+                    "method": "GET", "url": "/items", "target": "items",
+                    "headers": [], "body": [], "forced": false
+                })).unwrap()
+            ]),
             Record::Requests => Answered::Requests(vec![]),
+            Record::Inspect(id) if id == "count" => {
+                let start = APP.find("text(").unwrap();
+                let end = start + APP[start..].find('\n').unwrap();
+                Answered::Inspected {
+                    file: "app.contract".into(),
+                    site: serde_json::from_value(json!({
+                        "source": {"file": 0, "start": start, "end": end},
+                        "tokens": []
+                    })).unwrap(),
+                }
+            }
+            Record::Style { property, .. } if property == "text_color" => {
+                Answered::Style(Some("#123456ff".into()))
+            }
             Record::Cancelled => Answered::Cancelled(vec![]),
             Record::Revisions => Answered::Revisions,
             Record::State(_) => Answered::State(Ok(vec![self.count.to_string()])),
@@ -63,8 +85,10 @@ impl Shown {
 type App = Arc<Mutex<Shown>>;
 
 fn app(count: usize) -> App {
-    let asked = vec![];
-    Arc::new(Mutex::new(Shown { count, asked }))
+    Arc::new(Mutex::new(Shown {
+        count,
+        ..Shown::default()
+    }))
 }
 
 /// Answer at `socket` as the development listener does.
@@ -82,7 +106,8 @@ fn listen(socket: &Path, app: &App) {
             let result = json!({ "Ok": answer });
             let texts = result["Ok"]["texts"].clone();
             let at = json!({ "applied": 1, "presented": 1 });
-            let reply = json!({ "at": at, "result": result, "platformTexts": texts });
+            let style = &result["Ok"]["style"];
+            let reply = json!({ "at": at, "result": result, "platformTexts": texts, "platformStyle": style });
             writeln!(client.get_mut(), "{reply}").unwrap();
         }
     });
@@ -149,10 +174,14 @@ impl Folder {
         }
     }
 
-    fn exact(&self, line: &str) -> Outcome {
+    fn parse(&self, line: &str) -> (&'static crate::spec::OpSpec, exact_op::Request) {
         let argv: Vec<_> = line.split(' ').map(String::from).collect();
         let parsed = crate::parse::parse(&crate::grammar(), &argv, self.dir.path());
-        let (op, request) = parsed.unwrap_or_else(|_| panic!("exact {line}"));
+        parsed.unwrap_or_else(|why| panic!("exact {line}: {why:?}"))
+    }
+
+    fn exact(&self, line: &str) -> Outcome {
+        let (op, request) = self.parse(line);
         (op.handler)(&request)
     }
 
@@ -183,7 +212,7 @@ impl Folder {
     }
 
     fn sharing(&self) -> Sharing {
-        Sharing::new(self.dir.path().to_owned(), false)
+        Sharing::new(&self.parse("dev ios").1).unwrap()
     }
 
     fn open(&self, sharing: &mut Sharing, name: &str, app: &App) {
@@ -206,6 +235,7 @@ fn commands_read_the_open_app_and_a_reload_keeps_it() {
     folder.passes("wait ios --state count==4 --within 0");
     first.lock().unwrap().asked.clear();
     for line in [
+        "answer ios 99 --failed x",
         "clock ios +5",
         "reopen ios 0.0000000000000000",
         "set-style ios count --property opacity --value 0",
@@ -217,14 +247,54 @@ fn commands_read_the_open_app_and_a_reload_keeps_it() {
     ] {
         folder.refuses(line, "a person owns the app");
     }
-    // An input lists the requests before it is sent.
-    let asked = std::mem::take(&mut first.lock().unwrap().asked);
-    assert!(asked.iter().all(|record| record == "requests"), "{asked:?}");
-
     folder.open(&mut sharing, "second", &second);
     folder.shows(5);
     assert_eq!(first.lock().unwrap().asked, Vec::<String>::new());
     assert_eq!(folder.copies.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn inspect_reads_the_colour_of_the_mounted_label() {
+    let folder = Folder::new();
+    let mut sharing = folder.sharing();
+    folder.open(&mut sharing, "app", &app(3));
+    let inspected = folder.passes("inspect ios count");
+    assert_eq!(inspected["styles"][0]["value"], "#123456ff", "{inspected}");
+}
+
+#[test]
+fn the_same_listener_keeps_its_tickets() {
+    let (folder, open) = (Folder::new(), app(3));
+    let mut sharing = folder.sharing();
+    folder.open(&mut sharing, "app", &open);
+    open.lock().unwrap().pending = true;
+    assert_eq!(folder.passes("requests ios")["outstanding"][0]["ticket"], 7);
+    sharing.toggle_input().unwrap();
+    sharing.opened(Some(folder.dir.path().join("app")));
+    open.lock().unwrap().pending = false;
+    let wait = "wait ios --settled 7 --within 0";
+    assert_eq!(folder.passes(wait)["held"], "request 7 settled");
+    folder.open(&mut sharing, "new", &app(0));
+    let missed = folder.exact(wait);
+    assert!(missed.findings[0]
+        .message
+        .contains("no request 7 was released"));
+}
+
+#[test]
+fn agent_input_needs_a_running_ios_app() {
+    let folder = Folder::new();
+    for host in ["ios --once", "web", "macos", "linux", "windows"] {
+        folder.refuses(
+            &format!("dev {host} --agent-input --pick --no-interactive"),
+            "--agent-input",
+        );
+    }
+    let (_, request) = folder.parse("dev ios --agent-input --no-interactive");
+    let mut sharing = Sharing::new(&request).unwrap();
+    folder.open(&mut sharing, "app", &app(0));
+    assert_eq!(folder.passes("press ios more")["through"], "platform");
+    folder.shows(1);
 }
 
 #[test]
@@ -241,6 +311,7 @@ fn a_person_allows_input_and_takes_it_back() {
     ] {
         folder.refuses(line, "needs permission");
     }
+    assert!(open.lock().unwrap().asked.is_empty());
     folder.shows(3);
     sharing.toggle_input().unwrap();
     assert_eq!(folder.passes("press ios more")["through"], "platform");
@@ -316,6 +387,8 @@ fn an_app_that_no_command_can_read_is_refused_by_the_reason() {
         );
     };
     quit(&folder, "has no listener");
+    folder.refuses("clock ios +5", "a person owns the app");
+    folder.refuses("press ios more", "needs permission");
     let socket = folder.dir.path().join("quit");
     drop(UnixListener::bind(&socket).unwrap());
     sharing.opened(Some(socket));
@@ -328,6 +401,15 @@ fn an_app_that_no_command_can_read_is_refused_by_the_reason() {
 #[ignore = "opens a counter on the Simulator named by EXACT_SIM"]
 fn commands_read_a_counter_on_the_simulator_around_a_reload() {
     let folder = Folder::new();
+    let check_source = |line: u32| {
+        let inspected = folder.passes("inspect ios count");
+        assert_eq!(inspected["place"]["line"], line, "{inspected}");
+        assert_eq!(inspected["styles"][0]["value"], "#123456ff", "{inspected}");
+        let style = folder.passes("style ios count --property text_color");
+        assert_eq!(style["origin"]["range"]["line"], line, "{style}");
+        let found = folder.passes(&format!("lookup ios app.contract:{line}"));
+        assert_eq!(found["nodes"][0]["test_id"], "count", "{found}");
+    };
     let manifest = r#"{"app":{"id":"org.example.counter","name":"Counter"}}"#;
     std::fs::write(folder.dir.path().join("app.json"), manifest).unwrap();
     let mut ios = super::super::IosRunner::new(folder.dir.path().to_owned());
@@ -336,16 +418,18 @@ fn commands_read_a_counter_on_the_simulator_around_a_reload() {
     let host = ios.choose(Some(&sim), false, None).unwrap();
     ios.stamp_and_launch(host).unwrap();
     folder.shows(0);
+    check_source(7);
     ios.sharing.as_mut().unwrap().toggle_input().unwrap();
     assert_eq!(folder.passes("press ios more")["through"], "platform");
     folder.shows(1);
 
     let pid = ios.launched_pid.unwrap();
-    let edited = APP.replace("More", "Add one");
+    let edited = format!("\n{}", APP.replace("More", "Add one"));
     std::fs::write(folder.dir.path().join("app.contract"), edited).unwrap();
     ios.reload().unwrap();
     assert_eq!(folder.passes("show ios more")["texts"], json!(["Add one"]));
     folder.shows(1);
+    check_source(8);
     folder.passes("close ios");
     assert!(super::super::pid_alive(pid));
 

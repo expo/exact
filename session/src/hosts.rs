@@ -206,7 +206,7 @@ pub(crate) struct Held {
     edits: Vec<AcceptedEdit>,
     unrestored: Option<Refused>,
     /// Set for an app that another process opened.
-    attached: Option<attached::Attached>,
+    attached: Option<Box<api::Attach>>,
 }
 
 impl Held {
@@ -892,7 +892,7 @@ pub(crate) fn check_name(name: &str, remedy: &str) -> Result<(), Refused> {
     }
 }
 
-fn host_said(answer: Answer) -> Result<Said, Refused> {
+pub(super) fn host_said(answer: Answer) -> Result<Said, Refused> {
     serde_json::to_value(answer)
         .map(Said::Host)
         .map_err(|e| Refused::new(Code::Malformed, e.to_string()))

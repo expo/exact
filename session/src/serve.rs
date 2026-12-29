@@ -303,6 +303,13 @@ pub(super) fn serve(mut begun: Begun, mut local: Option<Live>, demand: Option<&D
                         (hosts.undo(&host, expect.as_deref()), Some(host))
                     }
                     Ok(Op::Host { host, record }) => (hosts.record(&host, record), Some(host)),
+                    Ok(Op::RequestsBefore { host, .. }) => {
+                        let requests = exact_session_host::Record::Requests;
+                        (
+                            hosts.drive(&host, requests).and_then(hosts::host_said),
+                            Some(host),
+                        )
+                    }
                     Ok(Op::Attach(app)) => {
                         let host = app.host.clone();
                         (

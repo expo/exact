@@ -48,6 +48,7 @@ impl Handles {
     pub fn target(op: &Op) -> Option<&str> {
         Some(match op {
             Op::Host { host, .. }
+            | Op::RequestsBefore { host, .. }
             | Op::ReopenHost { host, .. }
             | Op::UndoHost { host, .. }
             | Op::EditHostToken { host, .. }
