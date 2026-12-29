@@ -27,4 +27,6 @@ no SDK. Also [register the app's signing certificate](../../../../modules/PACKAG
 with Google. Use the web flow for Apple. For the built-in account flow, see
 [OAuth sign-in](oauth.md).
 
-On **iOS and macOS**, `exact check` refuses `signInWithGoogle`.
+On **iOS and macOS**, use `signInWithGoogle` in a standalone app without
+collections. Keep the web client ID and add `google.iosClientId` for the
+signed bundle. Check the iOS client ID as the token audience on your server.

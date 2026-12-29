@@ -1411,6 +1411,29 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     return Verdict::Dropped;
                 };
                 let entered = kind == NativeEvent::HoverEnter;
+                #[cfg(exact_host_appkit)]
+                let value = if exact_core_plan::EVENT_FACTS {
+                    let (bounds, pointer) = value
+                        .split_once('|')
+                        .map_or((value.as_str(), None), |(bounds, pointer)| {
+                            (bounds, Some(pointer))
+                        });
+                    if session
+                        .handler_row(id, event_kind)
+                        .is_some_and(|h| self.plan.hover_pointer(&h))
+                    {
+                        let Some(mut args) = pointer.and_then(|sample| {
+                            self.gesture_args(target, NativeEvent::PointerMove, sample, [0.; 2])
+                        }) else {
+                            return Verdict::AppRefused;
+                        };
+                        args.insert(0, Value::Bool(entered));
+                        return self.deliver_action_args(id, event_kind, &args, writes);
+                    }
+                    bounds
+                } else {
+                    value
+                };
                 match gesture_commit::hover_args(entered, value) {
                     Some(args) => self.deliver_action_args(id, event_kind, &args, writes),
                     None => Verdict::AppRefused,

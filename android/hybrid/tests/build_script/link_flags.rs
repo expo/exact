@@ -39,20 +39,19 @@ fn only_a_fixed_build_without_a_latest_value_stream_omits_the_sharing_of_its_cal
 }
 
 /// Requests of `app.ts` use the queue of module calls, and the bridge only when a module does.
+/// Requests of `app.rs` need neither.
 #[test]
 fn an_app_that_sends_requests_has_no_bridge_for_module_calls() {
     let script = super::BUILD;
-    let block = &script[script
-        .find("if [ \"$has_local_calls$has_app_http\" != 00 ]")
-        .unwrap()..];
+    let block = &script[script.find("if [ \"$has_local_calls\" = 1 ] ||").unwrap()..];
     let block = &block[..block.find("if [ \"$profile\" = host-dev ]").unwrap()];
     let probe = format!("set -eu\nrustflags=\n{block}echo $rustflags\n");
-    for (calls, http, upload, download, secrets, flags) in [
-        ("0", "0", "0", "0", "0", ""),
-        ("0", "0", "0", "0", "1", "--cfg exact_app_secrets"),
-        ("1", "0", "0", "0", "0", "--cfg exact_local_calls"),
+    for (code, http, upload, download, secrets, flags) in [
+        ("ts", "0", "0", "0", "0", ""),
+        ("ts", "0", "0", "0", "1", "--cfg exact_app_secrets"),
+        ("ts calls", "0", "0", "0", "0", "--cfg exact_local_calls"),
         (
-            "0",
+            "ts",
             "1",
             "0",
             "0",
@@ -60,7 +59,23 @@ fn an_app_that_sends_requests_has_no_bridge_for_module_calls() {
             "--cfg exact_app_http --cfg exact_no_module_calls --cfg exact_local_calls",
         ),
         (
+            "rust",
             "1",
+            "0",
+            "0",
+            "0",
+            "--cfg exact_app_http --cfg exact_app_library",
+        ),
+        (
+            "rust dev",
+            "0",
+            "0",
+            "0",
+            "0",
+            "--cfg exact_app_code_dev --cfg exact_app_library",
+        ),
+        (
+            "ts calls",
             "1",
             "0",
             "0",
@@ -68,7 +83,7 @@ fn an_app_that_sends_requests_has_no_bridge_for_module_calls() {
             "--cfg exact_app_http --cfg exact_local_calls",
         ),
         (
-            "1",
+            "ts calls",
             "1",
             "1",
             "0",
@@ -76,7 +91,7 @@ fn an_app_that_sends_requests_has_no_bridge_for_module_calls() {
             "--cfg exact_app_upload --cfg exact_app_http --cfg exact_local_calls",
         ),
         (
-            "1",
+            "ts calls",
             "1",
             "0",
             "1",
@@ -84,10 +99,14 @@ fn an_app_that_sends_requests_has_no_bridge_for_module_calls() {
             "--cfg exact_app_download --cfg exact_app_http --cfg exact_local_calls",
         ),
     ] {
+        let has = |part| if code.contains(part) { "1" } else { "0" };
         let output = std::process::Command::new("/bin/sh")
             .args(["-c", &probe])
             .envs([
-                ("has_local_calls", calls),
+                ("has_local_calls", has("calls")),
+                ("has_ibc", has("ts")),
+                ("has_app_code", has("rust")),
+                ("app_code_dev", has("dev")),
                 ("has_app_http", http),
                 ("has_app_upload", upload),
                 ("has_app_download", download),

@@ -27,6 +27,62 @@ extension DialogPopoverAnchorMain {
     check(host.clipboardPNG(78) == nil, "refuse a detached chart")
   }
 
+  static func checkFiles(in host: SessionView) throws {
+    let csv = Data("word,count\r\ncafé,3\r\n海,1\r\n".utf8)
+    let folder = URL(fileURLWithPath: NSHomeDirectory())
+      .appendingPathComponent("Library/Application Support/data")
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    let original = folder.appendingPathComponent("words.csv")
+    try csv.write(to: original)
+    defer { try? FileManager.default.removeItem(at: original) }
+    func path(_ name: String) -> [(UInt32, UInt32)] {
+      [(132, 0)] + name.unicodeScalars.map { (133, $0.value) }
+    }
+    let words = [(UInt32(53), UInt32(0))] + path("app:/data/words.csv")
+    let denied = request(words + path("app:/cache/words.csv"))
+    check(denied.activity(in: host) == nil, "a denied file cancels the whole share")
+    let share = request(words + path("app:/data/words.csv"))
+    let sheet = share.activity(in: host)!.1
+    check(sheet.completionWithItemsHandler != nil, "a plain share must release its files")
+    let sources = sheet.value(forKey: "activityItems") as! [UIActivityItemSource]
+    let providers = sources.compactMap {
+      $0.activityViewController(sheet, itemForActivityType: nil) as? NSItemProvider
+    }
+    let type = "public.comma-separated-values-text"
+    check(
+      providers.count == 2 && providers.allSatisfy { $0.suggestedName == "words.csv" },
+      "CSV filename")
+    check(providers[0].registeredTypeIdentifiers.contains(type), "CSV type")
+    let single = share.excerpt.configuration([providers[0]], "")
+    let metadata = single.metadataProvider?(.linkPresentationMetadata) as? LPLinkMetadata
+    check(metadata?.title == "words.csv", "show the filename for an untitled file")
+    try Data("changed".utf8).write(to: original, options: .atomic)
+    func read(_ provider: NSItemProvider) -> Data {
+      var received: Data?
+      provider.loadFileRepresentation(forTypeIdentifier: type) { file, _ in
+        let bytes = file.flatMap { url in
+          precondition(url.lastPathComponent == "words.csv")
+          return try? Data(contentsOf: url)
+        }
+        DispatchQueue.main.async { received = bytes ?? Data() }
+      }
+      let deadline = Date().addingTimeInterval(10)
+      while received == nil && Date() < deadline {
+        RunLoop.main.run(mode: .default, before: deadline)
+      }
+      return received!
+    }
+    check(providers.allSatisfy { read($0) == csv }, "the receiver gets both original CSVs")
+    sheet.completionWithItemsHandler?(nil, true, nil, nil)
+    var finished = false
+    DispatchQueue.main.async { finished = true }
+    let deadline = Date().addingTimeInterval(10)
+    while !finished && Date() < deadline {
+      RunLoop.main.run(mode: .default, before: deadline)
+    }
+    check(providers.allSatisfy { read($0).isEmpty }, "release both copies on completion")
+  }
+
   /// Reads both versions of a shared excerpt back from the items of its sheet.
   static func checkExcerpt(in host: SessionView) {
     var decoder = AppleShareDecoder()

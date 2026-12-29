@@ -283,7 +283,7 @@ impl<const SELECT: u32> Sites<SELECT> {
                     .is_some()
             {
                 helpers::route_insets(node, sides, insets.unwrap_or_default(), ignores);
-            } else if let Some([top, right, bottom, left]) = insets {
+            } else if let Some([top, right, bottom, left]) = insets.filter(|e| *e != [0.; 4]) {
                 side(
                     sides,
                     exact_scene::FieldInsets::new(node, top, right, bottom, left),
@@ -1281,7 +1281,12 @@ impl<const SELECT: u32> Sites<SELECT> {
                 }
                 #[cfg(any(
                     exact_typography,
-                    not(any(target_os = "android", target_os = "ios", exact_no_scene_colours))
+                    not(any(
+                        target_os = "android",
+                        target_os = "ios",
+                        exact_no_scene_colours,
+                        exact_core_no_std
+                    ))
                 ))]
                 if let Some(row) = extended {
                     let hyphens = crate::viewport::paragraph_hyphens(row.typography.hyphens);

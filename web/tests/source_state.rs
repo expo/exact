@@ -814,7 +814,7 @@ fn account_mounted() -> String {
     let source = MOUNTED.replace(anchor, &format!("{anchor}{account}"));
     format!("{shape}{source}")
 }
-const ACCOUNT_GATE: &str = "gate.call(this,item)";
+const ACCOUNT_GATE: &str = "gate.apply(this,args)";
 #[test]
 fn seeded_an_account_wrapped_gate_puts_the_stand_in_back_on_remount() {
     let source = account_mounted();
@@ -847,7 +847,7 @@ fn seeded_an_account_wrapped_gate_puts_the_stand_in_back_on_remount() {
         );
 
         // Seed a wrapper that loses the row when calling its gate.
-        let found = run(&html.replace(ACCOUNT_GATE, "gate(item)"));
+        let found = run(&html.replace(ACCOUNT_GATE, "gate(...args)"));
         assert!(kept_the_old_answer(&found), "{development}: {found:?}");
     }
 }

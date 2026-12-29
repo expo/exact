@@ -858,7 +858,8 @@ pub(super) fn report_scale(tag: &str) -> Option<u32> {
 }
 
 pub(super) fn view_kind(p: &Plan, n: &NodesRow) -> Option<LayoutKind> {
-    if n.node_type != NodeType::View as u8 {
+    let scrolls = [NodeType::ScrollView as u8, NodeType::List as u8].contains(&n.node_type);
+    if !scrolls && n.node_type != NodeType::View as u8 {
         return None;
     }
     let (mut tag, mut popover, mut sticky) = (None, false, false);
@@ -872,15 +873,19 @@ pub(super) fn view_kind(p: &Plan, n: &NodesRow) -> Option<LayoutKind> {
         }
     }
     match tag {
-        Some("dialog") => Some(LayoutKind::Dialog),
         // The popover layout gives the report its own containing block, even
         // under display:none. Only the popover property opens a window.
         Some(tag) if cfg!(exact_out_of_flow) && report_scale(tag).is_some() => {
             Some(LayoutKind::Popover)
         }
-        _ if popover && !sticky => Some(LayoutKind::Popover),
-        Some(tag) => table_tag(tag),
-        None => None,
+        Some("dialog") if !scrolls => Some(LayoutKind::Dialog),
+        _ if popover && !sticky => Some(if scrolls {
+            LayoutKind::ScrollPopover
+        } else {
+            LayoutKind::Popover
+        }),
+        Some(tag) if !scrolls => table_tag(tag),
+        _ => None,
     }
 }
 fn table_tag(tag: &str) -> Option<LayoutKind> {
@@ -1350,7 +1355,8 @@ pub(super) fn selected_layout_kind<const LISTS: bool, const ROWS: u32>(
             .or_else(|| progress(p, n))
             .or_else(|| control_box(p, n)),
         Some(NodeType::Pressable) => button_box(p, n).then_some(LayoutKind::ButtonBox),
-        Some(NodeType::View) => view_kind(p, n),
+        Some(NodeType::View | NodeType::ScrollView) => view_kind(p, n),
+        Some(NodeType::List) if LISTS => view_kind(p, n),
         Some(NodeType::TextInput) => form_control(p, n),
         _ => None,
     };

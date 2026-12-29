@@ -324,11 +324,14 @@ final class SessionView: SessionViewBase {
     return super.performKeyEquivalent(with: event)
   }
 
-  func trackPointer(in root: NSView, activity: NSTrackingArea.Options) -> NSTrackingArea {
+  @discardableResult
+  func trackPointer(
+    in root: NSView, activity: NSTrackingArea.Options,
+    events: NSTrackingArea.Options = [.mouseMoved, .mouseEnteredAndExited, .cursorUpdate],
+    for owner: NSResponder? = nil
+  ) -> NSTrackingArea {
     let area = NSTrackingArea(
-      rect: .zero,
-      options: [.mouseMoved, .mouseEnteredAndExited, .cursorUpdate, activity, .inVisibleRect],
-      owner: self, userInfo: nil)
+      rect: .zero, options: [events, activity, .inVisibleRect], owner: owner ?? self)
     root.addTrackingArea(area)
     return area
   }
@@ -668,7 +671,7 @@ final class SessionView: SessionViewBase {
         break
       }
       applyWindowScheme(UInt32(scheme))
-    case 10...15, 53, 83, 105, 110, 111: sharing.apply(self, kind, arg)
+    case 10...15, 53, 83, 105, 110, 111, 132, 133: sharing.apply(self, kind, arg)
     case 112, 113: motionCommand(self, kind, arg)
     case 122...129: canvasCommand(self, kind, arg)
     case 106: flashIndicators(self, arg)
