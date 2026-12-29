@@ -318,13 +318,20 @@ pub(crate) fn dom(plan: &Plan, mut source: String, retire: &str) -> Checked<Stri
         RUNTIME.to_owned()
     };
     if nested {
-        // Link each opening mark to its end. If the next range belongs here,
-        // leave it in place and move the skipped range later unless it holds focus.
+        // On a tie, defer the range at the cursor so a rotation moves it once.
         runtime.patch(
             "start._viewportEdge=end._viewportEdge=true;",
             "start._viewportEdge=end;end._viewportEdge=true;",
         )?;
-        let adjacent = "cursor?._viewportEdge!==unit.start.previousSibling";
+        runtime.extend(SHORTER.lines().map(str::trim_start));
+        runtime.patch(
+            "/*viewport.compare*/",
+            pick(plan.facts.development, "$work.domScans+=2;"),
+        )?;
+        let pin = pick(focused, "viewportHolds(cursor,focus)&&(pinned=cursor)||");
+        let place = format!(
+            "cursor?._viewportEdge!==unit.start.previousSibling||{pin}viewportShorter(unit,cursor)"
+        );
         if focused {
             // Once a range holds focus, none of its siblings can. Rechecking
             // its position for each move would walk the same siblings again.
@@ -333,10 +340,10 @@ pub(crate) fn dom(plan: &Plan, mut source: String, retire: &str) -> Checked<Stri
                 "parent.firstChild),focus,pinned;",
             )?;
             source.after("unit.start!==cursor", &format!(
-                "&&(cursor===pinned||!viewportHolds(unit.start,focus??=document.activeElement)&&({adjacent}||viewportHolds(cursor,focus)&&(pinned=cursor)))"
+                "&&(cursor===pinned||!viewportHolds(unit.start,focus??=document.activeElement)&&({place}))"
             ))?;
         } else {
-            source.after("unit.start!==cursor", &format!("&&{adjacent}"))?;
+            source.after("unit.start!==cursor", &format!("&&({place})"))?;
         }
     }
     if plan.facts.adoption.get().is_some_and(|a| a.structural) {
@@ -826,6 +833,21 @@ function viewportGroup(unit,row){
 function viewportOrdered(parent,before,rows){
   return parent._slots&&before&&before.length===rows.length&&
     rows.every((row,i)=>row.key===before[i].key);
+}
+"#;
+// A slot can itself hold a range. Compare the nodes that would move,
+// stopping as soon as either closing mark is reached.
+const SHORTER: &str = r#"
+function viewportShorter(unit,cursor){
+  const end=cursor._viewportEdge;
+  let node=unit.start;
+  while(cursor!==end){
+    if(node===unit.end)return true;
+    /*viewport.compare*/
+    cursor=cursor.nextSibling;
+    node=node.nextSibling;
+  }
+  return false;
 }
 "#;
 const RUNTIME: &str = r#"

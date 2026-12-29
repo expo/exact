@@ -847,3 +847,41 @@ component App:
     }
   });
 }, 30000);
+
+test('swapping unequal nested lists moves just the shorter list in either direction', async () => {
+  await publications(`type Window = { width: number }
+component App:
+  resource viewport = exactViewport() as shape Window
+  state shifted = false
+  action swap:
+    shifted = !shifted
+  view:
+    column:
+      text \`\${viewport.width}\`
+      button "Swap" press=swap
+      for size in (shifted ? [1,256] : [256,1]) key=size:
+        for section in ["Items"] key=section:
+          for item in range(size) key=item:
+            input aria-label=\`\${section} \${size} \${item}\`
+`, {}, async (page, url) => {
+    await page.goto(url);
+    const swaps = await page.evaluate(() => {
+      const button = document.querySelector('button');
+      button.focus();
+      // Both lists have one section, but moving a section moves all its fields.
+      const fields = document.getElementsByTagName('input');
+      const small = fields[256];
+      const moves = new MutationObserver(() => {});
+      moves.observe(small.parentNode, {childList:true});
+      function swap() {
+        button.click();
+        const removed = moves.takeRecords().flatMap(record => [...record.removedNodes]);
+        return [[...fields].indexOf(small), removed.filter(node => node.localName === 'input').length];
+      }
+      const result = [swap(), swap()];
+      moves.disconnect();
+      return result;
+    });
+    expect(swaps).toEqual([[0,1], [256,1]]);
+  });
+}, 30000);
