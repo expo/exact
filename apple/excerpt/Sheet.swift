@@ -23,7 +23,9 @@ extension ShareExcerpt {
         default: nil
         }
       })
-    let metadata = preview.flatMap { shareMetadata(nil, title, $0) }
+    let file = items.count == 1 ? (items.first as? NSItemProvider)?.suggestedName : nil
+    let title = title.isEmpty ? file ?? "" : title
+    let metadata = preview != nil || file != nil ? shareMetadata(nil, title, preview) : nil
     if !title.isEmpty || metadata != nil {
       configuration.metadataProvider = {
         switch $0 {

@@ -53,6 +53,9 @@ extension DialogPopoverAnchorMain {
       providers.count == 2 && providers.allSatisfy { $0.suggestedName == "words.csv" },
       "CSV filename")
     check(providers[0].registeredTypeIdentifiers.contains(type), "CSV type")
+    let single = share.excerpt.configuration([providers[0]], "")
+    let metadata = single.metadataProvider?(.linkPresentationMetadata) as? LPLinkMetadata
+    check(metadata?.title == "words.csv", "show the filename for an untitled file")
     try Data("changed".utf8).write(to: original, options: .atomic)
     func read(_ provider: NSItemProvider) -> Data {
       var received: Data?
