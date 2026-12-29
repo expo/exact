@@ -1426,13 +1426,23 @@ fn resource_usage_links_for_its_field_or_reload() {
         let plan = contract::compile(&format!(
             "type Media = {{ {field}: {ty} }}\ncomponent App:\n  resource m = exactViewport() as shape Media\n  view:\n    text `${{m.{field}}}`\n"
         )).unwrap();
+        let turn = field.starts_with("orientation");
+        if turn || field == "width" {
+            let embedded = crate::build::native_session::Host::default()
+                .viewport()
+                .fold_env()
+                .native_hints();
+            match embedded.emit(&plan) {
+                Ok(_) => assert!(!turn, "{field}"),
+                Err(error) => assert!(turn && error.to_string().contains(field), "{error}"),
+            }
+        }
         for resident in [false, true] {
             let mut own = Selected::of(&BuildAction::LinkOwn(Own::Core));
             own.configure_plan_providers(&plan, &serde_json::Value::Null, (false, resident, false))
                 .unwrap();
             let archive = own.ios_plan(false, ("rust-native", "aarch64-apple-ios", "shown"), false);
             let args = core_archive_recipe("out", &archive, Some("links.rs")).unwrap();
-            let turn = field.starts_with("orientation");
             assert_eq!(
                 args.iter().any(|arg| arg.contains("exact_screen_turn")),
                 resident || turn

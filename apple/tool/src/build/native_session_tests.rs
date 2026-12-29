@@ -1481,24 +1481,6 @@ fn only_section_disclosures_link_the_list_accessory() {
 }
 
 #[test]
-fn an_embedded_view_refuses_screen_turns_even_with_fold_samples() {
-    for (field, ty) in [
-        ("width", "number"),
-        ("orientationType", "string"),
-        ("orientationAngle", "number"),
-    ] {
-        let plan = contract::compile(&format!(
-            "type Screen = {{ {field}: {ty} }}\ncomponent App:\n  resource s = exactViewport() as shape Screen\n  view:\n    text `${{s.{field}}}`\n"
-        )).unwrap();
-        match host_without("").emit(&plan) {
-            Ok(_) => assert_eq!(field, "width"),
-            Err(error) if field == "width" => panic!("{error}"),
-            Err(error) => assert!(error.to_string().contains(field), "{error}"),
-        }
-    }
-}
-
-#[test]
 fn rounded_clips_require_both_a_radius_and_overflow() {
     for (attrs, linked) in [
         ("", false),
