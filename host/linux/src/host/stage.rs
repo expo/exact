@@ -11,9 +11,9 @@ pub(super) enum Aim {
     Replace(String, Box<crate::TextReplacement>),
     #[cfg(feature = "list-seek")]
     Row(Vec<Value>, Option<Correction>),
-    /// A row for the window's own scroller, and whether the engine has mounted it.
+    /// A mounted row for the window's own scroller.
     #[cfg(feature = "list-seek")]
-    NativeRow(Vec<Value>, bool),
+    NativeRow(Vec<Value>),
 }
 
 #[cfg(feature = "list-seek")]
@@ -442,13 +442,12 @@ impl<
             #[cfg(feature = "list-seek")]
             ("scrollIntoView", Some(_)) if arguments.len() == 7 => {
                 let args = arguments.to_vec();
-                self.aimed.push(if self.native_aim.is_some() {
-                    // Mounted now, the row is in the revision that the commands after this one read.
-                    let mounted = self.engine.mount_list_row(&args);
-                    Aim::NativeRow(args, mounted)
-                } else {
-                    Aim::Row(args, None)
-                });
+                if self.native_aim.is_none() {
+                    self.aimed.push(Aim::Row(args, None));
+                // Mounted now, the row is in the revision that the commands after this one read.
+                } else if self.engine.mount_list_row(&args) {
+                    self.aimed.push(Aim::NativeRow(args));
+                }
             }
             // `apply_aims` reads an empty name as the page's own scroller, so an empty id stops here.
             ("scrollBy", id) if id != Some("") => {
@@ -534,17 +533,11 @@ impl<
                     continue;
                 }
                 #[cfg(feature = "list-seek")]
-                Aim::NativeRow(args, mounted) => {
-                    if mounted {
-                        let row = self.row_span(&args);
-                        if let Some((requests, (list, span))) = self.native_aim.as_mut().zip(row) {
-                            requests.push((list, Aimed::ScrollWithin(span.map(f64::to_bits))));
-                            self.stale = true;
-                        }
-                    } else if self.engine.mount_list_row(&args) {
-                        // The command came with the list, which has its first layout now.
-                        self.posted = true;
-                        self.aimed.push(Aim::NativeRow(args, true));
+                Aim::NativeRow(args) => {
+                    let row = self.row_span(&args);
+                    if let Some((requests, (list, span))) = self.native_aim.as_mut().zip(row) {
+                        requests.push((list, Aimed::ScrollWithin(span.map(f64::to_bits))));
+                        self.stale = true;
                     }
                     continue;
                 }
@@ -659,15 +652,13 @@ impl<
             return None;
         };
         let outer = (!matches!(outer, Value::Option(None))).then_some(outer);
-        let (node, top, height) = self.engine.display_row(list.as_str()?, key, outer)?;
-        let (clip, _) = self.port(node)?;
-        let end = top + height - f64::from(clip.height);
+        let (node, top, [start, end]) = self.engine.display_row(list.as_str()?, key, outer)?;
         let span = match (offset.as_number(), block.as_str()) {
             (Some(offset), _) => [top + offset; 2],
             (_, Some("end")) => [end; 2],
-            (_, Some("center")) => [(top + end) / 2.; 2],
-            (_, Some("nearest")) => [top.min(end), top.max(end)],
-            _ => [top; 2],
+            (_, Some("center")) => [(start + end) / 2.; 2],
+            (_, Some("nearest")) => [start.min(end), start.max(end)],
+            _ => [start; 2],
         };
         span[0].is_finite().then_some((node, span))
     }

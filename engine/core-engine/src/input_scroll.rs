@@ -240,15 +240,16 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     }
 
     /// Resolve a keyed row in the current scene, including an enclosing row
-    /// when the same list occurs more than once.
+    /// when the same list occurs more than once. Returns the list, the top of the row, and the
+    /// offsets that show the row at the start and at the end.
     pub fn display_row(
         &self,
         list: &str,
         key: &exact_plan::Value,
         outer: Option<&exact_plan::Value>,
-    ) -> Option<(u32, f64, f64)> {
-        let (slot, top, height) = self.session.as_ref()?.window_row(list, key, outer)?;
-        Some((self.view.numbers.held(slot)?, top, height))
+    ) -> Option<(u32, f64, [f64; 2])> {
+        let (slot, top, edges) = self.session.as_ref()?.row_edges(list, key, outer)?;
+        Some((self.view.numbers.held(slot)?, top, edges))
     }
 
     /// A list's logical row count and end tolerance, for a host's native inset rules.

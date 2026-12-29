@@ -668,3 +668,65 @@ fn an_update_that_only_moves_a_box_is_no_later_change_of_its_own_motion() {
         }
     }
 }
+
+#[cfg(feature = "list-seek")]
+#[test]
+fn a_keyed_reveal_keeps_scroll_padding_and_scroll_margin_clear() {
+    let none = || Value::Option(None);
+    // The place of a row in a list of 100 pixels. A list of this style draws the row 52 high.
+    for (padding, block, offset, wanted) in [
+        ("20px 0 10px", "start", none(), 20. + 5.),
+        ("20px 0 10px", "end", none(), 100. - 10. - 3. - 52.),
+        ("20px 0 10px", "center", none(), (25. + 35.) / 2.),
+        ("20px 0 10px", "nearest", none(), 35.),
+        // An offset counts from the row itself.
+        ("20px 0 10px", "end", Value::Number(7.), -7.),
+        // The row and its margin leave 40 pixels for 120 of padding.
+        ("90px 0 30px", "start", none(), 30. + 5.),
+    ] {
+        let source = format!(
+            r#"component App
+  view
+    list id="rows" virtualized=true listStyle="plain" width=200 height=100 scroll-padding="{padding}"
+      for g in range(2) key=`group-${{g}}`
+        section
+          for n in range(10) key=(g * 10 + n)
+            text `Row ${{n}}` id=`row-${{g * 10 + n}}` height=30 scroll-margin-top=5 scroll-margin-bottom=3
+"#
+        );
+        let plan = contract::compile(&source).unwrap();
+        let links = exact_linux_api::desktop_links();
+        let mut host: Host = Host::boot_product(plan, "/", (), (), (240, 240), links).unwrap();
+        // A window with a scroller of its own takes the requests.
+        host.take_native_aim();
+        host.frame().unwrap();
+        let args = [
+            Value::str("rows"),
+            Value::Number(13.),
+            Value::str(block),
+            none(),
+            none(),
+            none(),
+            offset,
+        ];
+        host.command("scrollIntoView", &args);
+        host.settle().unwrap();
+        host.frame().unwrap();
+        host.settle().unwrap();
+        let list = host.find("rows").unwrap();
+        let aims = host.take_native_aim();
+        let [(node, Aimed::ScrollWithin(span))] = aims[..] else {
+            panic!("no request: {}", aims.len());
+        };
+        assert_eq!(node, list);
+        let [least, greatest] = span.map(f64::from_bits);
+        let top = |node| f64::from(host.snapshot().window_frame(node).unwrap().1);
+        let place = top(host.find("row-13").unwrap()) - top(list) - 0f64.clamp(least, greatest);
+        let height = host
+            .snapshot()
+            .window_frame(host.find("row-13").unwrap())
+            .unwrap()
+            .3;
+        assert_eq!((place, height), (wanted, 52.), "{block} {padding}");
+    }
+}

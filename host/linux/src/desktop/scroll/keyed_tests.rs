@@ -14,7 +14,7 @@ const PAGE: &str = r#"component App
   action start
     scrollIntoView("entries", "entry-30", block="start")
   action offset
-    scrollIntoView("entries", "entry-20", block="start", offset=17)
+    scrollIntoView("entries", "entry-20", block="end", offset=17)
   action center
     scrollIntoView("entries", "entry-45", block="center")
   action end
@@ -29,6 +29,7 @@ const PAGE: &str = r#"component App
   action open
     shown = true
     scrollIntoView("late", "late-40", block="start")
+    focus("late-field")
   view
     column width=300
       row
@@ -49,9 +50,12 @@ const PAGE: &str = r#"component App
             if n == 33
               input value="Field" id="field-33" aria-label="Field" width=100
       if shown
-        list id="late" virtualized=true listStyle="none" height=120 estimated-item-height=40
+        list id="late" virtualized=true listStyle="none" height=120 estimated-item-height=40 scroll-padding-top=15
           for n in range(60).map(i => i + 1) key=`late-${n}`
-            button `Late ${n}` height=40
+            row height=40
+              text `Late ${n}`
+              if n == 40
+                input value="Late field" id="late-field" aria-label="Late field" width=100
 "#;
 
 /// Wait until a row rests at a distance below the top edge of its list.
@@ -119,10 +123,11 @@ async fn scroll_to_keys(hears: bool) {
     press("Enter");
     rests(&hand, &list, "Entry 33", (240 - 70) / 2).await;
     hand.focused("Field").await;
-    // The turn that shows a list can also place it.
+    // The turn that shows a list can also place it, and focus a field in the row.
     press("Open");
     hand.shows("Late 40").await;
-    rests(&hand, &port("Late 40"), "Late 40", 0).await;
+    rests(&hand, &port("Late 40"), "Late 40", 15).await;
+    hand.focused("Late field").await;
     hand.0.close();
 }
 
@@ -143,5 +148,40 @@ fn seeded_a_keyed_reveal_tells_a_scroll_action_once() {
         "scroll::keyed_tests::seeded_a_keyed_reveal_tells_a_scroll_action_once",
         contract::compile(&PAGE.replace("HEARS", "scroll=moved")).unwrap(),
         scroll_to_keys(true),
+    );
+}
+
+#[test]
+#[ignore = "requires an isolated X11 display with xdotool"]
+fn seeded_a_window_opens_at_a_row_with_the_focus() {
+    let page = r#"component App
+  task place key="once"
+    change(start)
+  action start
+    scrollIntoView("entries", "entry-30", block="start")
+    focus("field")
+  view
+    column width=300
+      text "Top"
+      list id="entries" virtualized=true listStyle="none" height=240 estimated-item-height=30
+        for n in range(60).map(i => i + 1) key=`entry-${n}`
+          row height=(n % 3 == 0 ? 70 : 40)
+            text `Entry ${n}`
+            if n == 30
+              input value="Field" id="field" aria-label="Field" width=100
+"#;
+    in_window(
+        "scroll::keyed_tests::seeded_a_window_opens_at_a_row_with_the_focus",
+        contract::compile(page).unwrap(),
+        async {
+            let hand = Hand::opened("Top").await;
+            hand.shows("Entry 30").await;
+            let row = labelled(hand.0.upcast_ref(), "Entry 30").unwrap();
+            let port = row.ancestor(ScrolledWindow::static_type()).unwrap();
+            let port = port.downcast::<ScrolledWindow>().unwrap();
+            rests(&hand, &port, "Entry 30", 0).await;
+            hand.focused("Field").await;
+            hand.0.close();
+        },
     );
 }
