@@ -307,6 +307,7 @@ const FIELD: &[PropId] = {
         Placeholder,
         InputMode,
         EnterKeyHint,
+        HidesNavigationBar,
         Autocapitalize,
         Autocomplete,
         Autocorrect,

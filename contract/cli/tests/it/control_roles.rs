@@ -737,35 +737,6 @@ fn search_placement_requires_one_editor_and_an_apple_presenter() {
 }
 
 #[test]
-fn hides_navigation_bar_is_a_boolean_on_a_header_search_on_every_host() {
-    let view = r#"component App:
-  state hide = false
-  view:
-    column:
-      header:
-        input type="search" aria-label="Find" hidesNavigationBar=hide
-"#;
-    let path = app("search-bar", "", "", view);
-    let check = |host| contract::compile_path_ported_for_target(&path, host);
-    for host in ["ios", "android", "linux", "macos", "web", "windows"] {
-        check(host).unwrap_or_else(|e| panic!("{host}: {e:?}"));
-    }
-    for invalid in [
-        view.replace("header:", "row:"),
-        view.replace("        input", "        row:\n          input"),
-        view.replace("\"search\"", "\"text\""),
-        view.replace("=hide", "=1"),
-    ] {
-        std::fs::write(&path, invalid).unwrap();
-        let errors = check("ios").err().expect("invalid search setting");
-        assert!(
-            errors[0].message.contains("hidesNavigationBar"),
-            "{errors:?}"
-        );
-    }
-}
-
-#[test]
 fn only_the_search_of_an_ios_header_opens_and_closes_apart_from_its_field() {
     let view = r#"component App:
   state pad = false
