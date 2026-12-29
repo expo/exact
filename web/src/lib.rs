@@ -1197,9 +1197,7 @@ fn prepare_inner(
             &document_files,
             &mut files,
             expr::dataset::has_custom_properties(&plan),
-            plan.facts.motion.links_wasm()
-                || plan.facts.app_module.links_wasm()
-                || plan.facts.replies.reads(),
+            plan.facts.links_wasm() || plan.facts.replies.reads(),
             workers,
         )
         .map_err(|why| refusal(diagnostic::STATIC, why, "Restore SDUI publication"))?;
@@ -1339,7 +1337,7 @@ fn prepare_inner(
                 &files,
                 &import_map,
                 false,
-                plan.facts.motion.links_wasm() || plan.facts.app_module.links_wasm(),
+                plan.facts.links_wasm(),
                 plan.facts.modules.workers,
                 &collected.head_sources,
             )

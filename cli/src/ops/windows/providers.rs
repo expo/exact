@@ -131,7 +131,28 @@ pub(super) fn collect(
             if stage.load(&schema, Target::Windows, digest, host)? {
                 continue;
             }
-            let api = codegen::generate_windows(&schema)?;
+            let mut api = codegen::generate_windows(&schema)?;
+            if schema.package_id == "local/screenshots"
+                && schema
+                    .operations
+                    .iter()
+                    .any(|op| op.name == "saveScreenshot")
+            {
+                if !app.grants.iter().any(|g| g == "fs.write screenshots:/") {
+                    return Err(
+                        "Add `fs.write screenshots:/` to app.json grants to use saveScreenshot."
+                            .into(),
+                    );
+                }
+                let reads = app.preview_reads().collect::<Vec<_>>().join("\n");
+                if reads.is_empty() {
+                    return Err("Grant saveScreenshot its source in app.json, such as `fs.read app:/data/shot.png`.".into());
+                }
+                // The program identity covers these grants as well as the module's source.
+                api.push_str(&format!(
+                    "pub use {host}::copy_screenshot;\npub const READS: &str = {reads:?};\n"
+                ));
+            }
             stage.add(root, &schema, Target::Windows, (PACKAGE, api))?;
         }
     }

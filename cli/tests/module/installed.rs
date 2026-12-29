@@ -137,6 +137,45 @@ export async function countFiles(): Promise<number> {
 }
 
 #[test]
+fn seeded_kv_storage_installs_checks_and_requires_storage_files_grant() {
+    let tmp = tempfile::tempdir().unwrap();
+    let app = tmp.path();
+    let manifest = app.join("app.json");
+    fs::write(&manifest, r#"{"app":{"id":"dev.exact.kv","name":"Kv"}}"#).unwrap();
+    let out = exact_cli::run(
+        &["module".into(), "install".into(), "kv-storage".into()],
+        app,
+    );
+    assert_eq!(out.verdict, Verdict::Pass, "{:?}", out.findings);
+    let example = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../modules/schema/src/local/install/kv-storage");
+    for file in ["app.contract", "app.ts"] {
+        fs::copy(example.join(file), app.join(file)).unwrap();
+    }
+    let mut doc: serde_json::Value = serde_json::from_slice(&fs::read(&manifest).unwrap()).unwrap();
+    assert_eq!(doc["packages"][0], "local/kv-storage");
+    let check = |host: &str| exact_cli::run(&["check".into(), host.into()], app);
+    let hosts = ["ios", "macos", "android", "web"];
+    for host in hosts {
+        let out = check(host);
+        assert_ne!(out.verdict, Verdict::Pass, "{host}");
+        assert!(
+            out.findings
+                .iter()
+                .any(|d| d.message.contains("storage.files")),
+            "{host}: {:?}",
+            out.findings
+        );
+    }
+    doc["grants"] = serde_json::json!(["storage.files"]);
+    fs::write(&manifest, doc.to_string()).unwrap();
+    for host in hosts {
+        let out = check(host);
+        assert_eq!(out.verdict, Verdict::Pass, "{host}: {:?}", out.findings);
+    }
+}
+
+#[test]
 fn seeded_window_capture_requires_its_own_grant_on_macos_and_windows() {
     let tmp = tempfile::tempdir().unwrap();
     let app = tmp.path();
@@ -464,6 +503,12 @@ fn seeded_the_capture_module_checks_for_windows_and_names_its_grant() {
     let page = include_str!("../../../host/windows/app/tests/fixtures/capture.contract");
     let guide = include_str!("../../../docs/site/pages/platforms/windows.md");
     assert!(guide.contains(page), "the guide has another page");
+    assert!(
+        page.contains(
+            "mutation released as shape bool then dismiss on failed(e):\n    hideWindow()"
+        ),
+        "Done and Escape must also hide the overlay if release fails"
+    );
     fs::write(app.join("app.contract"), page).unwrap();
     let (passed, said) = run("check windows");
     assert!(!passed && said.contains("device.screen-capture"), "{said}");

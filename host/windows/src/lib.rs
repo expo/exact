@@ -32,6 +32,8 @@ pub use display::{
 pub use display::{Answer, Calls, Frame, Held};
 #[cfg(feature = "player")]
 pub use display::{AudioEvent, AudioTrack};
+#[cfg(all(windows, feature = "own-pictures"))]
+pub use exact_fs::copy_screenshot;
 /// An off-thread interpreter for packaged TypeScript functions.
 #[cfg(feature = "script")]
 pub type Script<S = ()> = display::worker::Worker<false, S>;

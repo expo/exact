@@ -121,6 +121,7 @@ pub(super) fn host_sources(s: &SelectedPlan, work: &Path, calls: bool) -> Vec<Pa
                 || s.audio
                 || s.drag_files
                 || s.archive_plan.mac_show_file
+                || s.archive_plan.share_files
                 || s.archive_plan.app_upload
                 || s.archive_plan.app_download,
             "apple/image-pipeline/ExactAppFiles.swift",

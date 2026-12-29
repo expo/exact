@@ -265,7 +265,8 @@ than the beta still needs that reason answered.
   keys in confined actors on iOS and macOS and in `exact test` under the
   waiver of 2026-12-23 (LLP 1192.001 D2). Android remains closed.
   Under that waiver the owner also released streaming source results.
-  Web actor resources can return async iterators (LLP 1209.001 D1).
+  Actor resources can return async iterators on the web, in standalone iOS
+  and macOS development apps and in `exact test` (LLP 1209.001 D1).
   Other new globals, durable state and heap migration remain deferred.
 
 - **Foreground-started iOS location recording** (LLP 1207 D8, LLP 1172.008.003 D2,
@@ -553,8 +554,8 @@ than the beta still needs that reason answered.
   declared SSE and NDJSON on the web, iOS, macOS, Android, Linux and Windows.
   The same waiver covers declared WebSocket streams on iOS, macOS, Android, Linux and
   Windows.
-  Keep ordinary app output unchanged. Streaming source results, CRDTs and
-  rich-text editing keep their prior milestones.
+  Keep ordinary app output unchanged. CRDTs and rich-text editing keep their
+  prior milestones.
 
 
 - **Minimal release fault capture and offline sidecar symbolication**

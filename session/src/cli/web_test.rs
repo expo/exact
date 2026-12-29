@@ -1,7 +1,7 @@
 //! One development publication per app. Each case opens in an isolated browser context.
 use super::*;
 use crate::hosts::journal::TestJournal;
-use crate::state::CALL;
+use crate::state::{account_change, CALL};
 use crate::test_driver::{
     authored_test_ids,
     clock::{unsettled, SETTLE_ROUNDS},
@@ -10,11 +10,12 @@ use crate::test_driver::{
     interval, launch as launching,
     layout::Layouts,
     missing_hint,
+    secrets::Secrets,
     unarranged::Unarranged,
     undeclared_call, Request as Issued, TestResult,
 };
 use crate::test_faults::{
-    browser_calls, renamed, sends, DeferredReplies, DeferredSends, Faults, Hit, Release,
+    browser_calls, renamed, sends, DeferredReplies, DeferredSends, Faults, Hit, Release, SUBJECT,
 };
 use contract_syntax::{Span, Step, StreamEvent, TestDecl};
 use exact_diag::Severity;
@@ -474,7 +475,11 @@ impl Requests {
         }
         if let Some(reply) = give(browser, &work, reply)? {
             journal.answered(work.capability.ticket, reply.clone());
-            self.faults.lock().hits.push(Hit { work, reply });
+            let plan = browser.plan().ok();
+            let change = plan.and_then(|plan| account_change(plan, &work.url, &reply));
+            let mut table = self.faults.lock();
+            table.follow_account(change);
+            table.hits.push(Hit { work, reply });
         }
         Ok(())
     }
@@ -756,12 +761,27 @@ fn call_step(
     done.map_err(|e| Problem::browser(&format!("call of {}", work.url), e))
 }
 
-/// The value that the source itself would return in JavaScript.
+/// The value that the source itself would return in JavaScript. The page takes only a whole account
+/// record, whichever of its fields the app declares.
 fn returned(plan: &Plan, source: &str, bytes: &[u8]) -> Result<Value, String> {
     let row = plan.sources.iter().find(|s| plan.str(s.name) == source);
     let shape = Shape::from_plan(plan, row.ok_or("no such source")?.ty)?;
     let value = exact_plan::Value::from_bytes(bytes).map_err(|e| e.to_string())?;
-    exact_js_value::to_json(&value, &shape)
+    let mut value = exact_js_value::to_json(&value, &shape)?;
+    if let ("exactAccount", Some(account)) = (source, value.as_object_mut()) {
+        let signed_in = match account.get("state") {
+            Some(state) => state == "signed-in",
+            None => account.get("subject").is_some_and(|subject| subject != ""),
+        };
+        let (state, subject) = match signed_in {
+            true => ("signed-in", SUBJECT),
+            false => ("signed-out", ""),
+        };
+        for (field, default) in [("state", state), ("subject", subject), ("error", "")] {
+            account.entry(field).or_insert_with(|| default.into());
+        }
+    }
+    Ok(value)
 }
 
 /// Which calls wait for the runner: each one, or those of the sources that the case answers or
@@ -940,6 +960,7 @@ pub(super) fn run(
                 .map_or(Ok(()), |found| Err(failed(found)))?;
             let mut table = requests.faults.lock();
             table.root = if app.is_file() { root } else { app }.into();
+            table.secrets = Secrets::new(table.root.clone());
             (table.prepare_browser(plan)).map_err(|why| failed((test.span, why)))
         }) {
             problem.record(span, result);

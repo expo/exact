@@ -27,6 +27,7 @@ paths = [
     "apps/tier2-text",
     "modules/schema/src/local/install/desktop-window/lib.rs",
     "modules/schema/src/local/install/global-pointer/lib.rs",
+    "modules/schema/src/local/install/screen-capture/lib.rs",
     "vector/tests/dashes",
     "vector/tests/loops",
 ]
