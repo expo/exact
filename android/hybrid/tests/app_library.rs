@@ -463,11 +463,19 @@ mod network {
             assert_eq!(g2.0, 1);
         }
 
-        // Dropping a call via UI state cancels its HTTP request.
+        // Dropping a call via UI state cancels its HTTP request before Head times out.
+        let cancel_limit = Duration::from_secs(2);
         hides.press("hide");
         {
             let g = state.0.lock().unwrap();
-            let (g, _) = state.1.wait_timeout_while(g, LIMIT, |s| s.1 < 1).unwrap();
+            let (g, wait) = state
+                .1
+                .wait_timeout_while(g, cancel_limit, |s| s.1 < 1)
+                .unwrap();
+            assert!(
+                !wait.timed_out(),
+                "dropped call did not cancel HTTP request"
+            );
             assert_eq!(g.1, 1);
         }
 
@@ -475,10 +483,14 @@ mod network {
         drop(closes);
         {
             let g = state_close.0.lock().unwrap();
-            let (g, _) = state_close
+            let (g, wait) = state_close
                 .1
-                .wait_timeout_while(g, LIMIT, |s| s.1 < 1)
+                .wait_timeout_while(g, cancel_limit, |s| s.1 < 1)
                 .unwrap();
+            assert!(
+                !wait.timed_out(),
+                "closed session did not cancel HTTP request"
+            );
             assert_eq!(g.1, 1);
         }
     }
