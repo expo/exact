@@ -87,6 +87,19 @@ final class SessionView: NSView {
       return false
     }
   }
+  let button = NSButton(frame: NSRect(x: 10, y: 10, width: 80, height: 30))
+  shader.addSubview(button)
+  let middle = NSPoint(x: button.bounds.midX, y: button.bounds.midY)
+  guard shader.hitTest(button.convert(middle, to: shader.superview)) === button else {
+    return false
+  }
+  for type in ["string", "number"] {
+    heard.shaderArgs = ["alphaMode", type, "premultiplied"].flatMap {
+      [UInt8($0.utf8.count), 0, 0, 0] + $0.utf8
+    }
+    shader.turned()
+    guard shader.shaderLayer?.isOpaque == (type != "string") else { return false }
+  }
   var record: String?
   shader.onRecord = { record = $0 }
   SessionView.ShaderPicture().failed(shader, "lost")
@@ -94,7 +107,8 @@ final class SessionView: NSView {
   heard.reads = 0
   let (first, second, log) = (add(1), add(2), add(3, "log"))
   guard heard.reads == 3, first.input.listening, !shader.input.listening,
-    !shader.acceptsFirstResponder, shader.hitTest(NSPoint(x: 20, y: 20)) == nil
+    !shader.acceptsFirstResponder,
+    shader.hitTest(shader.convert(NSPoint(x: 130, y: 60), to: shader.superview)) == nil
   else { return false }
   first.setAccessibilityLabel("Shell")
   for start in 0...1 {

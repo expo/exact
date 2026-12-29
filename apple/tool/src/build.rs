@@ -396,7 +396,7 @@ fn build_at(
             dialogs.map_or((false, false), |dialog| (dialog.commands, dialog.guards));
         hooks.alerts |= flags.dialog_commands;
         hooks.accessibility |= hooks.alerts;
-        if manifest.draws_in_rust() && exact_core_plan::show_file_required(&plan) {
+        if exact_core_plan::show_file_required(&plan) && draws_with_gpu(&manifest, &plan) {
             return Err(Failure::check(sharing::SHOW_FILE.1));
         }
         let mut commands = sharing::select(&plan, canvas, origin.is_some(), reloadable)
@@ -1323,7 +1323,7 @@ fn build_at(
                 || selection::drag_assets(&plan)
                 || exact_module_schema::local::maps::has_layers(&plan),
         )?;
-        given.shaders.omit_sources(&bundle)?;
+        given.omit_shader_sources(&bundle)?;
         haptics.stage(&bundle)?;
         publication::stage_font_stacks(&bundle, &plan)?;
         delivery::stage_bundle_assets(

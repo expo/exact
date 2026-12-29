@@ -75,7 +75,7 @@ pub fn check_ios_product(
     if let Err(message) = build::queries::ios(app_dir, &manifest, plan, is_origin) {
         refusals.push(app_error(Some("rust.module.package".into()), message, None));
     }
-    let has_world = manifest.draws_in_rust() || build::has_shader(plan);
+    let has_world = build::draws_with_gpu(&manifest, plan);
     let canvas = !has_world && selection::app_drawers_requested(plan, app_dir, false);
     let standalone = !is_origin && !canvas && !has_world;
     if let Err(message) = build::widgets::check(&manifest, plan, standalone) {

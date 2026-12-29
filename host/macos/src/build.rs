@@ -27,7 +27,7 @@ use exact_apple_tool::{
         account_origin::{Account, ACCOUNT_SIGNING_REMEDY},
         build_target_core_archive, build_target_origin_archive_with_options as build_origin,
         build_target_world_archive_with_options as build_world, clipboard, compile_macos_release,
-        core_archive_recipe, delivery, link_swift_product,
+        core_archive_recipe, delivery, draws_with_gpu, link_swift_product,
         native_views::{local, reuse},
         prebuilt::compile_clock_object,
         scene_headers, uniform_archive,
@@ -701,6 +701,7 @@ fn build_compiled(
         packages,
         selected.origin,
         use_pack,
+        draws_with_gpu(&manifest, plan),
     )
     .map_err(BuildError::Admission)?;
     let pack_dir = stage_root.join(prebuilt::DIRECTORY);
@@ -1073,14 +1074,6 @@ fn build_compiled(
     Ok((product, image))
 }
 
-/// Check whether `app_dir/app.json` declares any Metal `worlds` or `surfaces`.
-pub fn app_has_worlds(app_dir: &Path) -> Result<bool, String> {
-    if !app_dir.join("app.json").is_file() {
-        return Ok(false);
-    }
-    contract::Manifest::read(app_dir).map(|manifest| manifest.draws_in_rust())
-}
-
 /// Compute the cache invalidation key for `ExactDevHost.app` (`LLP 1258.002` D2).
 pub fn dev_host_cache_key(minimum_os: &str, swift_dir: &Path) -> Result<String, String> {
     let mut hash = Sha256::new();
@@ -1202,7 +1195,7 @@ pub fn build_dev_selection(
         &compiled,
         &config,
         &app_dir,
-        app_has_worlds(&app_dir)? || exact_apple_tool::build::has_shader(&compiled.plan),
+        draws_with_gpu(&manifest, &compiled.plan),
     );
     if !compatible {
         config.validate()?;

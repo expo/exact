@@ -18,6 +18,11 @@ pub fn has_shader(plan: &exact_plan::Plan) -> bool {
     shader_canvases(plan).next().is_some()
 }
 
+/// A shader canvas supplies its own generated surface even without a manifest row.
+pub fn draws_with_gpu(manifest: &contract::Manifest, plan: &exact_plan::Plan) -> bool {
+    manifest.draws_in_rust() || has_shader(plan)
+}
+
 /// Check the same files and uniforms for both Apple products before selecting a link unit.
 pub fn apple_shaders(
     plan: &exact_plan::Plan,

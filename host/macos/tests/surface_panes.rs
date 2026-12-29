@@ -96,9 +96,11 @@ fn canvases_of_one_name_are_apart_and_a_fifth_is_refused() {
         ("TrackPictures", "if !isShader { listen() }", "listen()"),
         (
             "InterceptWheel",
-            "isShader ? nil : super.hitTest(point)",
-            "super.hitTest(point)",
+            "isShader && hit === self ? nil : hit",
+            "hit",
         ),
+        ("SkipChildren", "isShader && hit === self", "isShader"),
+        ("UntypedAlpha", r#", type.elementsEqual("string".utf8)"#, ""),
         ("OutOfRange", "ratio <= 1", "ratio <= 2"),
         ("CountsTheEnded", "?.handle != nil }", " != nil }"),
         ("KeysToTheLast", "$0.key < $1.key", "$0.key > $1.key"),

@@ -119,7 +119,8 @@ class MacWorldView: NSView, WorldGamepadHost {
   override var isFlipped: Bool { true }
   override var acceptsFirstResponder: Bool { !isShader }
   override func hitTest(_ point: NSPoint) -> NSView? {
-    isShader ? nil : super.hitTest(point)
+    let hit = super.hitTest(point)
+    return isShader && hit === self ? nil : hit
   }
   override func makeBackingLayer() -> CALayer { CAMetalLayer() }
   private var metalLayer: CAMetalLayer? { layer as? CAMetalLayer }

@@ -60,8 +60,9 @@ class WorldView: UIView, WorldGamepadHost {
   override class var layerClass: AnyClass { CAMetalLayer.self }
 
   var isShader: Bool { false }
-  override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
-    !isShader && super.point(inside: point, with: event)
+  override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+    let hit = super.hitTest(point, with: event)
+    return hit === self && isShader ? nil : hit
   }
 
   var metalLayer: CAMetalLayer { layer as! CAMetalLayer }
@@ -164,11 +165,9 @@ class WorldView: UIView, WorldGamepadHost {
   func mountIfNeeded() {
     guard !surfaceName.isEmpty else { return }
     guard handle == nil, failure == nil else { return }
-    let scale = max(window?.screen.scale ?? traitCollection.displayScale, 1.0) * pictureScale
-    let widthPx = max(UInt32((bounds.width * scale).rounded()), 1)
-    let heightPx = max(UInt32((bounds.height * scale).rounded()), 1)
     // A drawable already in flight can outlive the bounds it was drawn for.
     contentMode = isShader ? .scaleToFill : .scaleAspectFit
+    updateDrawable()
     let wake = Unmanaged.passRetained(WorldWake(self)).toOpaque()
     let layerPtr = Unmanaged.passUnretained(metalLayer).toOpaque()
     let nameBytes = Array(surfaceName.utf8)
@@ -181,9 +180,9 @@ class WorldView: UIView, WorldGamepadHost {
           dirBytes == nil ? nil : dir.baseAddress,
           dir.count,
           layerPtr,
-          widthPx,
-          heightPx,
-          Float(scale),
+          UInt32(lastDrawableSize.width),
+          UInt32(lastDrawableSize.height),
+          Float(lastScale),
           UInt(bitPattern: wake),
           { token in
             guard let raw = UnsafeRawPointer(bitPattern: token) else { return }
@@ -357,7 +356,11 @@ class WorldView: UIView, WorldGamepadHost {
 
   override func layoutSubviews() {
     super.layoutSubviews()
-    updateDrawable()
+    if isShader && handle == nil && window != nil {
+      mountIfNeeded()
+    } else {
+      updateDrawable()
+    }
     pushSafeArea()
   }
 

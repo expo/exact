@@ -1278,6 +1278,20 @@ component Fog:
         "{:?}",
         plan.findings
     );
+    let refuses = |cmd: &str, reason: &str| {
+        let out = run(cmd);
+        assert_eq!(out.exit_code, 1, "{cmd}: {:?}", out.findings);
+        assert!(
+            out.findings.iter().any(|f| f.message.contains(reason)),
+            "{cmd}: {:?}",
+            out.findings
+        );
+    };
+    let pack = "host packs need a single Core archive";
+    refuses("build macos --plan --host-pack pack", pack);
+    if cfg!(target_os = "macos") {
+        refuses("build macos --host-pack pack", pack);
+    }
     for host in ["ios", "macos"] {
         let check = |file: &str| {
             write("assets/fog.wgsl", file);
@@ -1293,5 +1307,30 @@ component Fog:
                 "{host}: {findings:?}"
             );
         }
+    }
+    write("assets/fog.wgsl", fixture);
+    write(
+        "app.json",
+        r#"{"app":{"id":"org.example.fog","name":"Fog"},"packages":["@exact/shader"],"grants":["fs.read app:/data"]}"#,
+    );
+    write(
+        "app.contract",
+        r#"use shader from "@exact/shader"
+component App:
+  action show:
+    showFile("app:/data/plan.pdf")
+  view:
+    column:
+      canvas surface=shader(src="assets/fog.wgsl") width=80 height=40 aria-hidden=true
+      button "Show" press=show
+"#,
+    );
+    for host in ["macos", "ios"] {
+        refuses(&format!("check {host}"), "`showFile`");
+        refuses(&format!("build {host} --plan"), "`showFile`");
+    }
+    if cfg!(target_os = "macos") {
+        refuses("build macos", "`showFile`");
+        refuses("build ios --sdk simulator", "`showFile`");
     }
 }

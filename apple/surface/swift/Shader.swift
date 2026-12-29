@@ -18,7 +18,7 @@ struct ShaderPicture {
     }
     var opaque = true
     while let name = field(), let type = field(), let value = field() {
-      if name.elementsEqual("alphaMode".utf8) {
+      if name.elementsEqual("alphaMode".utf8), type.elementsEqual("string".utf8) {
         opaque = !value.elementsEqual("premultiplied".utf8)
       }
       if name.elementsEqual("renderScale".utf8), type.elementsEqual("number".utf8), value.count == 8

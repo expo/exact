@@ -70,6 +70,64 @@ fn plant_lifes_table_mounts_its_declared_world_and_links_only_its_package() {
 }
 
 #[test]
+fn a_shader_links_its_generated_drawer_and_leaves_only_the_baked_picture_in_the_app() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    let entry = app.join("app.contract");
+    let file = "assets/fog.wgsl";
+    let wgsl = "@fragment fn fog() -> @location(0) vec4f { return vec4f(1); }";
+    fs::create_dir(app.join("assets")).unwrap();
+    fs::write(app.join(file), wgsl).unwrap();
+    fs::write(
+        app.join("app.json"),
+        r#"{"app":{"id":"org.example.fog","name":"Fog"},"packages":["@exact/shader"]}"#,
+    )
+    .unwrap();
+    fs::write(
+        &entry,
+        r#"use shader from "@exact/shader"
+component App:
+  view:
+    canvas id="fog" surface=shader(src="assets/fog.wgsl") width=80 height=40 aria-hidden=true
+"#,
+    )
+    .unwrap();
+    let contract::PortCompiled::Ordinary(plan, map) =
+        contract::compile_path_ported_for_target(&entry, "macos").unwrap()
+    else {
+        panic!("expected a standalone app")
+    };
+    let mut given = given_to_surfaces(&plan, &map);
+    given.read_shaders(&plan, app, true).unwrap();
+    let rows = world_target::world_rows(app, &given).unwrap();
+    let name = "@exact/shader:fog";
+    assert_eq!(rows[name], "exact_app_shaders::Shader0");
+    let (manifest, dirs) = table_crate_with_dirs(&root(), app, &rows, &given.shaders, app).unwrap();
+    let (deps, table) = written(&manifest);
+    let drawer = &deps["exact-app-shaders"];
+    assert_eq!(drawer, &dirs[name].canonicalize().unwrap());
+    assert!(table.contains(r#""@exact/shader:fog" => exact_app_shaders::Shader0 => include_bytes!("surface-0.shaders")"#), "{table}");
+    let code = fs::read_to_string(drawer.join("src/lib.rs")).unwrap();
+    assert!(
+        code.contains(r#"pipeline(wgsl!("0/assets/fog.wgsl"), "fog", false)"#),
+        "{code}"
+    );
+    assert_eq!(
+        fs::read_to_string(drawer.join("src/0").join(file)).unwrap(),
+        wgsl
+    );
+
+    let bundle = app.join("Fog.app");
+    fs::create_dir_all(bundle.join("assets")).unwrap();
+    fs::copy(app.join(file), bundle.join(file)).unwrap();
+    let other = bundle.join("assets/icon.png");
+    fs::write(&other, b"icon").unwrap();
+    given.omit_shader_sources(&bundle).unwrap();
+    assert!(!bundle.join(file).exists());
+    assert!(other.is_file() && app.join(file).is_file());
+}
+
+#[test]
 fn greybox_resolves_as_a_baked_apple_world() {
     let root = root();
     let out = scratch("greybox");

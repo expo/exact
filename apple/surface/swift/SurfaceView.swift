@@ -35,6 +35,8 @@ final class SurfaceView: SessionView.SurfaceBase {
 
   override func mountIfNeeded() {
     guard handle == nil, failure == nil else { return }
+    // UIKit can attach the canvas before placing it. Wait for the first real drawable.
+    if isShader && bounds.isEmpty { return }
     mounting = true
     let running = host?.views.values.lazy.filter { ($0 as? SurfaceView)?.handle != nil }.count ?? 0
     if running < Self.most {
