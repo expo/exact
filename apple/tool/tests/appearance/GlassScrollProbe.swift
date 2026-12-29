@@ -69,10 +69,17 @@ struct GlassScrollProbe {
     guard let target = chip.hitTest(center, with: nil) as? UIControl,
       target.isDescendant(of: content), !target.isAccessibilityElement
     else { fatalError("the touch bypassed interactive glass") }
-    var taps = 0
-    chip.addAction(UIAction { _ in taps += 1 }, for: .touchUpInside)
-    target.sendActions(for: .touchUpInside)
-    precondition(taps == 1, "the glass did not deliver one press")
+    let events: [UIControl.Event] = [
+      .touchDown, .touchDragExit, .touchDragEnter, .touchUpInside, .touchUpOutside, .touchCancel,
+    ]
+    var received: [UIControl.Event] = []
+    for event in events {
+      chip.addAction(UIAction { _ in received.append(event) }, for: event)
+      target.sendActions(for: event)
+    }
+    precondition(received == events, "glass lost press events: \(received)")
+    precondition(
+      isGlassContact(target) && !isGlassContact(chip), "gesture takeover cannot cancel glass")
     let child = UIControl(frame: chip.bounds)
     content.addSubview(child)
     precondition(chip.hitTest(center, with: nil) === child, "glass intercepted its child")
@@ -132,6 +139,8 @@ struct GlassScrollProbe {
     restored()
     precondition(chip.gestureRecognizers?.isEmpty ?? true, "disabled glass still observes presses")
     precondition(target.superview == nil, "disabled glass kept its touch target")
+    target.sendActions(for: .touchUpInside)
+    precondition(received == events, "a retired glass target activated the control")
     scene.nodes[2]?.flags = SceneFlag.pressable
     for (kind, group, interactive): (UInt32, UInt32, UInt32) in [(21, 0, 1), (21, 1, 2), (1, 0, 2)]
     {

@@ -26,7 +26,7 @@ func barHasGlass(_ host: SessionView, _ id: UInt32) -> Bool {
 private final class GlassRoom: CALayer {}
 
 @MainActor func hasGlassRoom(_ scroll: SceneScroll?) -> Bool {
-  guard let scroll, let mask = scroll.layer.mask, mask.sublayers?.first is GlassRoom else {
+  guard let scroll, let mask = scroll.layer.mask, mask.sublayers?.last is GlassRoom else {
     return false
   }
   // A pan or resize invalidates the opening in viewport coordinates.
@@ -35,10 +35,16 @@ private final class GlassRoom: CALayer {}
   return false
 }
 
+@MainActor func isGlassContact(_ button: UIControl) -> Bool {
+  button is GlassContact
+}
+
+private final class GlassContact: SceneControl {}
+
 private final class GlassPress: UIGestureRecognizer {
   private weak var scroll: SceneScroll?
   private weak var room: GlassRoom?
-  private(set) weak var target: SceneControl?
+  private(set) weak var target: GlassContact?
 
   // UIKit animates glass only for touches in its subtree. Keep authored children
   // in front and let the original control own the action and accessibility.
@@ -47,14 +53,19 @@ private final class GlassPress: UIGestureRecognizer {
     delaysTouchesEnded = false
     view.addGestureRecognizer(self)
     guard let control = view as? SceneControl else { return }
-    let button = SceneControl(frame: content.bounds)
+    let button = GlassContact(frame: content.bounds)
     button.autoresizingMask = [.flexibleWidth, .flexibleHeight]
     button.isAccessibilityElement = false
-    button.addAction(
-      UIAction { [weak control] _ in
-        guard let control, control.isEnabled, control.isUserInteractionEnabled else { return }
-        control.sendActions(for: .touchUpInside)
-      }, for: .touchUpInside)
+    for event: UIControl.Event in [
+      .touchDown, .touchDragEnter, .touchDragExit, .touchUpInside, .touchUpOutside, .touchCancel,
+    ] {
+      button.addAction(
+        UIAction { [weak self, weak control] _ in
+          guard let control, self?.view === control else { return }
+          let enabled = control.isEnabled && control.isUserInteractionEnabled
+          control.sendActions(for: enabled ? event : .touchCancel)
+        }, for: event)
+    }
     content.insertSubview(button, at: 0)
     target = button
   }
@@ -100,6 +111,7 @@ private final class GlassPress: UIGestureRecognizer {
 
   func detach() {
     releaseRoom()
+    if let target, target.isTracking { target.cancelTracking(with: nil) }
     target?.removeFromSuperview()
     view?.removeGestureRecognizer(self)
   }
