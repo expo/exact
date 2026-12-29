@@ -1288,39 +1288,14 @@ fn build_at(
         if let Some(target) = app_target {
             share_target::link(&target.json, &identifier, &mut registry, &mut sources);
         }
-        if own.config.motion_results && hooks.gestures {
-            header += "bool exact_gesture_style_active(void *, uint64_t, uint32_t);\n";
-            sources.swift(true, "motion/GestureResults");
-        }
-        if own.config.motion_transaction
-            && (hooks.transform || hooks.gestures || hooks.vector_motion)
-        {
-            if companion {
-                header += "bool exact_images_revision_still(const void *);\n";
-                registry += "let exact_revision_still = exact_images_revision_still\n";
-            } else {
-                header += "bool exact_revision_still(const void *);\n";
-            }
-            sources.swift(true, "transform/MotionTransaction");
-            if hooks.vector_motion {
-                registry += r#"
-import ExactVectors
-@MainActor func updateVectorAnimation(_ host: SessionView, _ vector: VectorView) {
-  vector.animation = skipsTransitions(host) ? nil : ExactSceneTransitionTiming.animation
-}
-"#;
-            }
-            if hooks.gestures {
-                header += "void exact_gesture_finish_style(void *, uint64_t, uint32_t);\n";
-                registry += r#"
-@MainActor func finishGestureStyle(_ host: SessionView?, _ raw: UnsafeMutableRawPointer, _ node: UInt64, _ property: UInt32) -> Bool {
-  guard let host, skipsTransitions(host) else { return false }
-  exact_gesture_finish_style(raw, node, property)
-  return true
-}
-"#;
-            }
-        }
+        motion::link(
+            &hooks,
+            &own.config,
+            companion,
+            &mut header,
+            &mut registry,
+            &mut sources,
+        );
         fs::write(out.join("Links.h"), header).map_err(|e| e.to_string())?;
         fs::write(out.join("Links.swift"), registry).map_err(|e| e.to_string())?;
         sources.push(out.join("Links.swift"));
