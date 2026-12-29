@@ -864,6 +864,21 @@ fn a_callback_body_is_entered_and_left_only_at_its_ends() {
     crossed.push(Opcode::Unit as u8);
     crossed.push(Opcode::Return as u8);
     assert_eq!(with(crossed), bad(7, 14));
+    // An earlier jump spans one body and lands inside the next.
+    let mut later = Asm::new();
+    let first = later.label();
+    let inside = later.label();
+    let last = later.label();
+    later
+        .jump(inside)
+        .each_item(Opcode::Map, first)
+        .simple(Opcode::Unit)
+        .place(first)
+        .each_item(Opcode::Filter, last)
+        .place(inside)
+        .simple(Opcode::Unit)
+        .place(last);
+    assert_eq!(with(later.finish()), bad(0, 16));
 }
 
 #[test]

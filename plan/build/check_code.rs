@@ -187,6 +187,32 @@ pub(super) fn write_check_code(
     // opcode to its end once per item. No jump leaves a body, none lands
     // inside one from outside (its end is fine: a branch around it), and
     // bodies nest, so each run ends at its end.
-    let _ = writeln!(w, "        for &(b, end) in bodies.iter() {{ for &(pc, target) in jumps.iter() {{ let t = target as usize; let inside = b < pc && pc < end; if (inside && t > end) || (!inside && b < t && t < end) {{ return Err(CodeError::BadJump {{ pc, target }}); }} }} }}");
+    w.push_str(
+        r#"        // Bodies and jumps are in instruction order. Keep earlier jumps
+        // only while they can still land in this or a later body. Compact
+        // in source order so the first error stays the same. The write
+        // cursor never passes the read cursor.
+        let (mut kept, mut next) = (0, 0);
+        for &(start, end) in bodies.iter() {
+            let from = next;
+            while next < jumps.len() && jumps[next].0 <= start {
+                next += 1;
+            }
+            let mut n = 0;
+            for i in (0..kept).chain(from..next) {
+                let (pc, target) = jumps[i];
+                if target as usize <= start { continue; }
+                if (target as usize) < end { return Err(CodeError::BadJump { pc, target }); }
+                jumps[n] = (pc, target);
+                n += 1;
+            }
+            kept = n;
+            for &(pc, target) in &jumps[next..] {
+                if pc >= end { break; }
+                if target as usize > end { return Err(CodeError::BadJump { pc, target }); }
+            }
+        }
+"#,
+    );
     w.push_str("        validated[slot] = key;\n        Ok(())\n    }\n");
 }
