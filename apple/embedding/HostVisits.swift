@@ -14,13 +14,21 @@ import UIKit
 
   private weak var stack: UINavigationController?
   private var pending: Request?
-  private var transitioning = false
+  private let shownStack = NSHashTable<UIViewController>(options: [.weakMemory, .objectPointerPersonality])
+  public private(set) var transitioning = false
   public private(set) var current: UIViewController?
   public var onBack: ((UIViewController, UIViewController) -> Void)?
 
   public init(_ stack: UINavigationController) {
     self.stack = stack
     current = stack.topViewController
+    super.init()
+    remember(stack)
+  }
+
+  private func remember(_ stack: UINavigationController) {
+    shownStack.removeAllObjects()
+    for controller in stack.viewControllers { shownStack.add(controller) }
   }
 
   /// A newer request from this visit supersedes its previous request.
@@ -43,7 +51,7 @@ import UIKit
   }
 
   private func consume(_ request: Request) -> Bool {
-    guard !transitioning, pending === request, let current, current === stack?.topViewController
+    guard !transitioning, pending === request, let current, request.source === current, current === stack?.topViewController
     else { return false }
     pending = nil
     return true
@@ -53,7 +61,12 @@ import UIKit
     _ navigationController: UINavigationController, willShow viewController: UIViewController,
     animated: Bool
   ) {
-    if navigationController === stack { transitioning = true }
+    guard navigationController === stack else { return }
+    transitioning = true
+    navigationController.transitionCoordinator?.animate(alongsideTransition: nil) { [weak self] context in
+      guard context.isCancelled, let self, self.stack?.topViewController === self.current else { return }
+      self.transitioning = false
+    }
   }
 
   public func navigationController(
@@ -63,11 +76,13 @@ import UIKit
     guard navigationController === stack, viewController === navigationController.topViewController
     else { return }
     transitioning = false
+    let returning = shownStack.contains(viewController)
+    remember(navigationController)
     guard viewController !== current else { return }
     let previous = current
     current = viewController
     pending = nil
-    if let previous, !navigationController.viewControllers.contains(where: { $0 === previous }) {
+    if returning, let previous, !navigationController.viewControllers.contains(where: { $0 === previous }) {
       onBack?(previous, viewController)
     }
   }
