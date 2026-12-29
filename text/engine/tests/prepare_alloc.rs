@@ -12,6 +12,22 @@ mod allocations;
 use allocations::measure;
 
 #[test]
+fn adjacent_text_runs_only_add_a_style_per_scalar() {
+    let styles = [TextStyle::default(), TextStyle::default()];
+    let first = "é".repeat(128);
+    let mut runs = Items::plain(&first);
+    runs.push_text("🚲", first.len(), 1);
+    runs.push_text(" stop", runs.text().len(), 0);
+    let plain = Items::plain(runs.text());
+    let cost = |items| measure(|| exact_text::whitespace::phase_one(items, &styles));
+    let (_, _, baseline, _) = cost(&plain);
+    let (flow, _, bytes, _) = cost(&runs);
+    assert_eq!(flow.source(128), 256..260);
+    assert_eq!([127, 128, 129].map(|i| flow.style(i)), [0, 1, 0]);
+    assert!(bytes <= baseline + size_of::<u32>() * flow.cells.len());
+}
+
+#[test]
 fn multiline_ltr_resolves_without_extra_bidi_buffers() {
     let cost = |text: &str| {
         let (p, allocations, bytes, _) = measure(|| exact_text::bidi::resolve(text, None));
