@@ -1,11 +1,42 @@
 import {afterAll, beforeAll, describe, test, expect} from 'bun:test';
-import {mkdtempSync, rmSync} from 'node:fs';
+import {mkdtempSync, readFileSync, rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {suiteBrowser} from '../../tools/browser/launch.mjs';
 import {inBrowser, publishLiteral} from './route-loading/literal-browser.mjs';
 import {prose} from './support/published-pages.mjs';
 import {webPublisher} from './support/browser.mjs';
+
+describe('a tab that loses the focus and gets it back in one task hands it to its neighbour', () => {
+  let dir, sites;
+  beforeAll(() => {
+    dir = mkdtempSync(join(tmpdir(), 'exact-tab-return-'));
+    const source = 'routes nav:\n  home "/"\n' +
+      readFileSync(new URL('./routes/focus-recovery.contract', import.meta.url), 'utf8');
+    const cli = webPublisher(process.env.EXACT_WEB_PUBLISHER);
+    sites = [false, true].map(dev => publishLiteral(dir, dev ? 'dev' : 'release', source, cli, dev));
+  }, 120000);
+  afterAll(() => { if (dir) rmSync(dir, {recursive: true, force: true}); });
+
+  for (const engine of ['chromium', 'firefox', 'webkit']) test(engine, async () => {
+    const browser = await suiteBrowser(engine);
+    try {
+      for (const site of sites) await inBrowser(browser, site, 'precommit', async ({page, open, errors}) => {
+        await open('/');
+        await page.evaluate(() => {
+          for (const id of ['two', 'one', 'two']) document.querySelector(`[data-testid=${id}]`).focus();
+        });
+        // Enter removes this tab. The tab beside it is disabled.
+        await page.keyboard.press('Enter');
+        await page.waitForFunction(() => !document.querySelector('[data-testid=two]'));
+        expect(await page.evaluate(() => [document.activeElement.dataset.testid,
+          ...[...document.querySelectorAll('[role=tab]')].filter(tab => tab.tabIndex === 0).map(tab => tab.dataset.testid),
+        ])).toEqual(['three', 'three']);
+        expect(errors).toEqual([]);
+      });
+    } finally { await browser.close(); }
+  }, 60000);
+});
 
 describe('Back returns to the control and the place that a document left', () => {
   let dir, sites, stateful;
