@@ -313,7 +313,7 @@ pub(super) fn decode<const TABLES: u128>(
 ///
 /// # Safety
 /// The two inputs are readable for their given lengths and the output can hold `capacity` bytes.
-#[cfg(any(exact_delivery_check, exact_apple_canvas))]
+#[cfg(exact_delivery_check)]
 #[no_mangle]
 pub unsafe extern "C" fn exact_apple_check_update(
     bytes: *const u8,
