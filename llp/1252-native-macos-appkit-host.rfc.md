@@ -3017,6 +3017,11 @@ previous bindings for unchanged rows. AppKit borrows a font from the
 displayed frame until it takes another frame or closes the window.
 The shaper and mutable catalogue stay on the worker.
 
+For a bundled face, clamp the requested weight to its declared range
+and set the Core Text `wght` axis on a fresh descriptor. The PostScript
+name alone can select the lightest instance. The list font checks read
+weights 100, 400, 700 and 900 from the displayed Inter labels.
+
 Tier-2 text under `line-height: normal` rounds the ascent, descent and
 line gap of its face to whole pixels, as browsers do (LLP 1186). AppKit
 text does the same in an app with fonts of its own, for each line and in

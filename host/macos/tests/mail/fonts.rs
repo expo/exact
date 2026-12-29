@@ -24,9 +24,16 @@ fn exercise_list_fonts(worker: bool) {
         dir.join("assets/fonts/square.ttf"),
     )
     .unwrap();
+    fs::copy(
+        ws.join("web/tests/fixtures/InterVariable.ttf"),
+        dir.join("assets/fonts/inter.ttf"),
+    )
+    .unwrap();
     fs::write(
         dir.join("app.contract"),
         r#"font "Tiles" = "assets/fonts/square.ttf"
+font "Inter":
+  100 900 = "assets/fonts/inter.ttf"
 component App
   state rows = range(80)
   view
@@ -44,6 +51,9 @@ component App
         text "One\u{85}Two" testId="next"
         text "One\u{2028}Two" testId="line"
         text "One\u{2029}Two" testId="paragraph"
+      row
+        for w in [100, 400, 700, 900] key=w
+          text "Weight" font-family="Inter" font-weight=w testId=`weight-${w}`
       list virtualized=true width="100%" height=200 testId="rows"
         for i in rows key=`r${i}`
           row width="100%" height=40 gap=8

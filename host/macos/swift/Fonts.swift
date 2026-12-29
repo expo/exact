@@ -114,7 +114,11 @@ final class MacCustomFontRegistry {
       case .system(let id): font = system(id)
       case .bundled(let faces):
         guard let best = faces.min(by: { score($0) < score($1) }) else { continue }
-        font = CTFontCreateWithName(best.postScriptName, size, nil)
+        let descriptor = CTFontDescriptorCreateWithNameAndSize(best.postScriptName, size)
+        let axis = min(best.weightMax, max(best.weight, wantWeight))
+        let varied = CTFontDescriptorCreateCopyWithVariation(
+          descriptor, 0x7767_6874 as NSNumber, CGFloat(axis))
+        font = CTFontCreateWithFontDescriptor(varied, size, nil)
       case .family(let name): font = resolveFamily(name, size, weight, slant)
       case .postScript(let name):
         let direct = CTFontCreateWithName(name, size, nil)

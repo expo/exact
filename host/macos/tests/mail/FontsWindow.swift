@@ -50,6 +50,13 @@ extension ExactMacAppDelegate {
       }
     }
     check(0)
+    let weights = [100, 400, 700, 900]
+    let axes = weights.map { weight in
+      let label = host.views[find("weight-\(weight)")!] as! SceneTextView
+      let axes = CTFontCopyVariation(label.label!.font) as? [NSNumber: NSNumber]
+      return axes?[0x7767_6874]?.intValue ?? 400
+    }
+    precondition(axes == weights, "Inter drew \(axes)")
     let list = find("rows")!
     let scroll = host.views[list] as! SceneScrollView
     checkWrapping(in: scroll.flippedDoc)
