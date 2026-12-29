@@ -392,7 +392,7 @@ fn seeded_the_app_hears_what_a_web_page_does() {
         let targets = app.targets();
         let sent = all
             .into_iter()
-            .filter_map(|told| targets.told(page.document, told));
+            .filter_map(|told| targets.told(page.document, None, told));
         let mut sent: Vec<_> = sent.collect();
         // One message is enough for all of them.
         assert_eq!(sent.len(), 1);
@@ -436,7 +436,10 @@ fn seeded_the_app_hears_what_a_web_page_does() {
     ));
 
     // The queue was full, so the message for this report is lost. Any other one is as good.
-    drop(app.targets().told(page.document, told(Navigatesuccess, "")));
+    drop(
+        app.targets()
+            .told(page.document, None, told(Navigatesuccess, "")),
+    );
     show(&mut app);
     assert!(says(&mut app, "Trail +, 2 arrived"));
 
@@ -462,7 +465,11 @@ fn seeded_the_app_takes_the_links_of_a_document() {
     let mut app = open("mail");
     let opened = Rc::new(RefCell::new(Vec::new()));
     let browser = opened.clone();
-    (app.host).on_browse(move |url| browser.borrow_mut().push(url.to_owned()));
+    let targets = app.targets();
+    (app.host).on_browse(move |url| {
+        let opened = (url.to_owned(), targets.told_press());
+        browser.borrow_mut().push(opened);
+    });
     let mail = shown(&mut app, "mail");
     assert!(mail.listens && !shown(&mut app, "quiet").listens);
     let told = |destination: &str| Told {
@@ -477,8 +484,8 @@ fn seeded_the_app_takes_the_links_of_a_document() {
         message: String::new(),
     };
     let tell = |app: &mut Display<Standard>, link| {
-        let message = app.targets().told(mail.document, told(link)).unwrap();
-        app.deliver(message, |frame, _| Ok(frame)).unwrap();
+        let message = app.targets().told(mail.document, Some(7), told(link));
+        app.deliver(message.unwrap(), |frame, _| Ok(frame)).unwrap();
     };
     tell(&mut app, "https://pages.test/two");
     assert!(says(
@@ -489,8 +496,17 @@ fn seeded_the_app_takes_the_links_of_a_document() {
     // document has this one, so the test of the real window opens no browser.
     assert_eq!(shown(&mut app, "mail"), mail);
     assert!(opened.take().is_empty());
-    tell(&mut app, "https://pages.test/open");
-    assert_eq!(opened.take(), ["https://pages.test/open"]);
+    // The window opens a link only with the press of its own report, whichever message brings it.
+    drop((app.targets()).told(mail.document, Some(8), told("https://pages.test/two")));
+    assert!((app.targets())
+        .told(mail.document, Some(9), told("https://pages.test/open"))
+        .is_none());
+    show(&mut app);
+    assert_eq!(
+        opened.take(),
+        [("https://pages.test/open".to_owned(), Some(9))]
+    );
+    assert_eq!(app.targets().told_press(), None);
 
     // A link of a document that the page has replaced says nothing.
     click(&mut app, "next");
@@ -499,7 +515,7 @@ fn seeded_the_app_takes_the_links_of_a_document() {
     tell(&mut app, "https://pages.test/late");
     assert!(says(
         &mut app,
-        "Link 2 https://pages.test/open from about:blank"
+        "Link 3 https://pages.test/open from about:blank"
     ));
 }
 

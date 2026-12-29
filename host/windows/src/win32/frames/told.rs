@@ -125,6 +125,10 @@ impl Open {
             back,
             forward,
         } = self.tale.last.borrow().clone();
+        #[cfg(feature = "copy-text")]
+        let press = (event == Navigate).then(|| engine.targets.copies.lock().unwrap().interval());
+        #[cfg(not(feature = "copy-text"))]
+        let press = None;
         let (error, message) = why;
         let told = Told {
             event,
@@ -137,7 +141,7 @@ impl Open {
             error,
             message,
         };
-        if let Some(message) = engine.targets.told(document, told) {
+        if let Some(message) = engine.targets.told(document, press, told) {
             let _ = engine.tx.try_send(message);
         }
     }
