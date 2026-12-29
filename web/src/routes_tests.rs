@@ -754,7 +754,7 @@ component App:
         census
             .view_functions
             .take()
-            .contains("items.map((v,i)=>i===1?undefined:v)")
+            .contains("items.map((v,i)=>i===0?undefined:v)")
     };
     assert!(omits_group(source));
     let alias = source
