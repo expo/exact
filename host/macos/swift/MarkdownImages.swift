@@ -1,11 +1,5 @@
 import ImageIO
 
-extension NSAttributedString.Key {
-  static let markdownCode = NSAttributedString.Key("ExactMarkdownCode")
-  // Keep the source and its line height while drawing a divider over the markers.
-  static let markdownRule = NSAttributedString.Key("ExactMarkdownRule")
-}
-
 // TextKit edits one object character. Only the committed document contains the data URL.
 private final class MacInlineImage: NSTextAttachment {
   let markdown: String

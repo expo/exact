@@ -149,6 +149,7 @@ class SceneTextArea: UITextView, TextInputView {
 }
 
 @inline(__always) private func textAreaEdited<T>(_: T) {}
+@inline(__always) private func markdownSelectionChanged<T>(_: T) {}
 @inline(__always) private func placeSelection<T>(_: T) -> Bool { false }
 @inline(__always) private func replaceVerticalBreaks<T>(_: T, _: NSRange, _: String) -> Bool {
   false
@@ -180,6 +181,7 @@ extension SessionView: UITextViewDelegate {
   }
   func textViewDidChangeSelection(_ textView: UITextView) {
     guard let area = textView as? SceneTextArea, !placeSelection(area) else { return }
+    markdownSelectionChanged(area)
     textInputDidChangeSelection(area)
     textAreaSelections.observe(area)
   }

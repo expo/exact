@@ -49,10 +49,11 @@ extension SessionView {
 final class MarkdownTextArea: MarkdownTextAreaBase, MarkdownTaskEditor, NSTextContentStorageDelegate
 {
   private var tasks: [MarkdownTask] = []
+  private var taskSyntax = IndexSet()
   private var prefixes: [Int: Int] = [:]
   private weak var backing: NSTextContentStorageDelegate?
-  private var reading = false
-  private var showsTasks = false
+  private(set) var reading = false
+  private var stylesMarkdown: Bool { face != nil }
 
   override init(frame: CGRect, textContainer: NSTextContainer?) {
     super.init(frame: frame, textContainer: textContainer)
@@ -63,58 +64,196 @@ final class MarkdownTextArea: MarkdownTextAreaBase, MarkdownTaskEditor, NSTextCo
 
   required init?(coder: NSCoder) { nil }
 
+  private var face: (font: UIFont, color: UIColor, paragraph: NSParagraphStyle)?
+  private var paragraph: NSRange?
+  private var rules: [NSRange] = []
+  private var dividers: [UIView] = []
+
+  // UIKit reports the first run, which may be a hidden delimiter.
+  override var font: UIFont? {
+    get { face?.font ?? super.font }
+    set { super.font = newValue }
+  }
+  override var textColor: UIColor? {
+    get { face?.color ?? super.textColor }
+    set { super.textColor = newValue }
+  }
+
   override func textInputApplyStyle(
     font: UIFont, adjustsFont: Bool, color: UIColor, alignment: NSTextAlignment?
   ) {
+    guard markedTextRange == nil else { return }
+    let enabled = (fieldHints?.markdown ?? 0) != 0
+    if !enabled && stylesMarkdown { clearMarkdown() }
     super.textInputApplyStyle(
       font: font, adjustsFont: adjustsFont, color: color, alignment: alignment)
-    let enabled = (fieldHints?.markdown ?? 0) != 0
-    guard enabled != showsTasks else { return }
-    if enabled {
-      showsTasks = true
-      readTasks()
-    } else {
-      hideTasks()
-    }
+    guard enabled else { return }
+    let style = typingAttributes[.paragraphStyle] as? NSParagraphStyle ?? .default
+    guard face?.font != font || face?.color != color || face?.paragraph.alignment != style.alignment
+    else { return }
+    face = (font, color, style)
+    refresh()
   }
 
   override func textInputResetRecycled() {
-    hideTasks()
+    if stylesMarkdown { clearMarkdown() }
     undoManager?.removeAllActions(withTarget: self)
     super.textInputResetRecycled()
   }
 
-  private func hideTasks() {
-    showsTasks = false
+  private func clearMarkdown() {
+    if let face {
+      let base: [NSAttributedString.Key: Any] = [
+        .font: face.font, .foregroundColor: face.color, .paragraphStyle: face.paragraph,
+      ]
+      textStorage.setAttributes(base, range: NSRange(0..<textStorage.length))
+      typingAttributes = base
+    }
+    face = nil
+    paragraph = nil
+    rules = []
+    for line in dividers { line.removeFromSuperview() }
+    dividers = []
+    taskSyntax = []
     present([])
     for box in boxes { box.removeFromSuperview() }
     backing = nil
   }
 
   @objc private func sourceChanged() {
-    if showsTasks && textStorage.editedMask.contains(.editedCharacters) { readTasks() }
+    if textStorage.editedMask.contains(.editedCharacters) { refresh() }
   }
 
-  // Keep at most one parse in flight. The input method can change the offsets of later tasks.
-  private func readTasks() {
-    guard !reading else { return }
+  private var selection: NSRange? {
+    guard isEditable, isFirstResponder, NSMaxRange(selectedRange) <= textStorage.length else {
+      return nil
+    }
+    return selectedRange
+  }
+
+  private var activeParagraph: NSRange? {
+    selection.map { (textStorage.string as NSString).paragraphRange(for: $0) }
+  }
+
+  fileprivate func selectionChanged() {
+    if stylesMarkdown && markedTextRange == nil && activeParagraph != paragraph { refresh() }
+  }
+
+  override func resignFirstResponder() -> Bool {
+    let resigned = super.resignFirstResponder()
+    if resigned { selectionChanged() }
+    return resigned
+  }
+
+  // Keep existing checkboxes aligned with the candidate without parsing unfinished text.
+  override func setMarkedText(_ markedText: String?, selectedRange: NSRange) {
+    let before = candidateRange ?? self.selectedRange
+    let length = textStorage.length
+    super.setMarkedText(markedText, selectedRange: selectedRange)
+    guard !tasks.isEmpty, let mark = candidateRange, mark.location == before.location else {
+      return
+    }
+    let delta = textStorage.length - length
+    guard before.length + delta == mark.length else { return }
+    taskSyntax.remove(integersIn: before.location..<NSMaxRange(before))
+    taskSyntax.shift(startingAt: NSMaxRange(before), by: delta)
+    let text = textStorage.string as NSString
+    present(
+      tasks.compactMap { task in
+        var prefix = task.prefix
+        if prefix.location >= NSMaxRange(before) {
+          prefix.location += delta
+        } else if NSMaxRange(prefix) > before.location {
+          return nil
+        }
+        let word = NSMaxRange(prefix)
+        guard word <= text.length else { return nil }
+        var end = 0
+        text.getLineStart(nil, end: nil, contentsEnd: &end, for: NSRange(location: word, length: 0))
+        let label = MarkdownTask.title(text, word, end, taskSyntax)
+        return MarkdownTask(prefix: prefix, label: label, checked: task.checked)
+      })
+  }
+
+  override func unmarkText() {
+    super.unmarkText()
+    refresh()
+  }
+
+  override func traitCollectionDidChange(_ previous: UITraitCollection?) {
+    super.traitCollectionDidChange(previous)
+    let resized =
+      previous?.preferredContentSizeCategory != traitCollection.preferredContentSizeCategory
+    if resized, adjustsFontForContentSizeCategory, var face {
+      face.font = .preferredFont(forTextStyle: .body, compatibleWith: traitCollection)
+      self.face = face
+    }
+    if resized || traitCollection.hasDifferentColorAppearance(comparedTo: previous) {
+      refresh()
+    }
+  }
+
+  private var composing: Bool { markedTextRange != nil }
+
+  private func refresh() {
+    guard stylesMarkdown, !reading else { return }
     reading = true
     Task { @MainActor [weak self] in
       guard let self else { return }
       defer { reading = false }
-      while showsTasks {
+      while stylesMarkdown && !composing {
         let source = textStorage.string
-        let found = await Task.detached(priority: .userInitiated) { () -> [MarkdownTask] in
-          guard source.utf8.contains(UInt8(ascii: "[")), let result = runMarkdown(source, []),
-            let paragraphs = result["p"] as? [[Int]], let content = result["content"] as? [Int],
-            let hidden = result["h"] as? [[Int]], let spans = result["s"] as? [[Any]]
-          else { return [] }
-          return MarkdownTask.read(source, paragraphs, content, hidden, spans)
+        let reveal = selection
+        let requested = activeParagraph
+        paragraph = requested
+        let result = await Task.detached(priority: .userInitiated) {
+          MarkdownStyle(source, reveal)
         }.value
-        guard showsTasks, source.utf8.elementsEqual(textStorage.string.utf8) else { continue }
-        present(found)
+        guard stylesMarkdown, let style = result else { return }
+        guard source.utf8.elementsEqual(textStorage.string.utf8), requested == activeParagraph
+        else { continue }
+        guard !composing, let face else { return }
+        taskSyntax = style.taskSyntax
+        present(style.tasks)
+        style.paint(textStorage, face.font, face.color, face.paragraph) { href in
+          guard let url = URL(string: href), let scheme = url.scheme?.lowercased(),
+            markdownSchemes.contains(scheme)
+          else { return nil }
+          return url
+        }
+        var typing: [NSAttributedString.Key: Any] = [
+          .font: face.font, .foregroundColor: face.color, .paragraphStyle: face.paragraph,
+        ]
+        typing[.kern] = typingAttributes[.kern]
+        typingAttributes = typing
+        rules = style.rules
+        setNeedsLayout()
         return
       }
+    }
+  }
+
+  private func layoutRules() {
+    while dividers.count > rules.count { dividers.removeLast().removeFromSuperview() }
+    for (index, rule) in rules.enumerated() {
+      if index == dividers.count {
+        let line = UIView()
+        line.isUserInteractionEnabled = false
+        line.backgroundColor = .separator
+        addSubview(line)
+        dividers.append(line)
+      }
+      let line = dividers[index]
+      guard rule.location < textStorage.length,
+        let start = position(from: beginningOfDocument, offset: rule.location)
+      else {
+        line.isHidden = true
+        continue
+      }
+      let y = caretRect(for: start).midY
+      line.frame = CGRect(
+        x: textContainerInset.left, y: y, width: textContainer.size.width, height: 1)
+      line.isHidden = false
     }
   }
 
@@ -124,7 +263,7 @@ final class MarkdownTextArea: MarkdownTextAreaBase, MarkdownTaskEditor, NSTextCo
     tasks = found
     prefixes = Dictionary(
       uniqueKeysWithValues: found.map { ($0.prefix.location, $0.prefix.length) })
-    installParagraphs(tasksChanged: true)
+    if !composing { installParagraphs(tasksChanged: true) }
     setNeedsLayout()
   }
 
@@ -162,13 +301,19 @@ final class MarkdownTextArea: MarkdownTextAreaBase, MarkdownTaskEditor, NSTextCo
     return NSTextParagraph(attributedString: shown)
   }
 
-  override var isEditable: Bool { didSet { setNeedsLayout() } }
+  override var isEditable: Bool {
+    didSet {
+      if oldValue != isEditable { selectionChanged() }
+      setNeedsLayout()
+    }
+  }
 
   fileprivate var boxes: [TaskButton] { subviews.compactMap { $0 as? TaskButton } }
 
   override func layoutSubviews() {
     if !tasks.isEmpty { installParagraphs() }
     super.layoutSubviews()
+    layoutRules()
     guard !tasks.isEmpty || !boxes.isEmpty, let layout = textLayoutManager else { return }
     let origin = CGPoint(x: textContainerInset.left, y: textContainerInset.top)
     var held = boxes[...]
@@ -210,7 +355,7 @@ final class MarkdownTextArea: MarkdownTextAreaBase, MarkdownTaskEditor, NSTextCo
 
   // Undo and Redo must ask the current field for permission too.
   private func editMark(_ range: NSRange, _ value: String) -> Bool {
-    guard isEditable, showsTasks, let host = textInputHost, host.textInputPermitsEdit(self),
+    guard isEditable, stylesMarkdown, let host = textInputHost, host.textInputPermitsEdit(self),
       NSMaxRange(range) <= textStorage.length,
       textStorage.length <= (fieldLimit(fieldHints) ?? Int.max),
       host.textView(self, shouldChangeTextIn: range, replacementText: value)
@@ -232,6 +377,11 @@ final class MarkdownTextArea: MarkdownTextAreaBase, MarkdownTaskEditor, NSTextCo
       }
       if selectedRange != selection { selectedRange = selection }
       delegate = host
+      if let index = tasks.firstIndex(where: { NSLocationInRange(range.location, $0.prefix) }) {
+        let task = tasks[index]
+        tasks[index] = MarkdownTask(prefix: task.prefix, label: task.label, checked: value != " ")
+        setNeedsLayout()
+      }
     } else {
       changeMark(textStorage, undoManager, range, value)
     }
@@ -278,7 +428,9 @@ final class MarkdownTextArea: MarkdownTextAreaBase, MarkdownTaskEditor, NSTextCo
     let off = fieldHints?.substitutions_off ?? 0
     smartQuotesType = off & 1 == 0 ? .default : .no
     smartDashesType = off & 2 == 0 ? .default : .no
-    return super.becomeFirstResponder()
+    let focused = super.becomeFirstResponder()
+    if focused { selectionChanged() }
+    return focused
   }
 
   override var keyCommands: [UIKeyCommand]? {
@@ -376,4 +528,8 @@ private final class TaskButton: UIButton {
     guard let area = element as? MarkdownTextArea else { return [element] }
     return [element] + area.boxes
   }
+}
+
+@MainActor func markdownSelectionChanged(_ area: SceneTextArea) {
+  (area as? MarkdownTextArea)?.selectionChanged()
 }

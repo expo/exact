@@ -1,12 +1,27 @@
 import UIKit
 
+let markdownSchemes = ["https"]
+
 // The Rust bridge has a separate UTF-16 wire test. This double makes the
 // delegate boundary observable without linking an engine into the probe.
 func exact_mac_markdown(
-  _: UnsafePointer<CChar>, _: Int, _ ranges: UnsafePointer<UInt32>, _ count: Int,
+  _ source: UnsafePointer<CChar>, _: Int, _ ranges: UnsafePointer<UInt32>, _ count: Int,
   _ command: String, _: String
 ) -> UnsafeMutablePointer<CChar>? {
   let offsets = Array(UnsafeBufferPointer(start: ranges, count: 2 * count))
+  if command.isEmpty, String(cString: source).hasPrefix("## Title") {
+    let heading = offsets.first.map { $0 <= 8 } ?? false
+    let body = offsets.first.map { 10...40 ~= $0 } ?? false
+    let markers = (heading ? ",[0,3,64,\"\"]" : "") + (body ? ",[10,12,64,\"\"]" : "")
+    let hidden =
+      (heading ? [] : ["[0,3]"]) + (body ? [] : ["[10,12]", "[16,18]", "[19,20]", "[25,40]"])
+    return strdup(
+      """
+      {"p":[[0,8,1,2,0,0],[10,40,0,0,0,0],[42,45,5,0,0,0]],"content":[3,10,45],
+       "s":[[12,16,1,""],[20,25,16,"https://e.co"]\(markers)],
+       "h":[\(hidden.joined(separator: ","))],"r":[[42,45,3,""]]}
+      """)
+  }
   guard count == 1 else {
     switch (command, offsets) {
     case ("selection", [0, 3, 8, 13]):

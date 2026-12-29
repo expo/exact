@@ -443,6 +443,9 @@ impl SwiftHooks {
                 let _ = writeln!(out, "typealias PasteFieldBase = {base}");
             }
             if self.textarea && self.markdown {
+                use contract_types::url::{allowed_schemes, UrlSink};
+                let schemes = allowed_schemes(UrlSink::Href, &[]);
+                let _ = writeln!(out, "let markdownSchemes = {schemes:?}");
                 let _ = writeln!(out, "typealias MarkdownTextAreaBase = {base}");
             }
             if self.vertical_input {
@@ -523,6 +526,7 @@ pub(crate) fn link_markdown(
 ) {
     if markdown {
         sources.push(crate::root().join("apple/selection/MarkdownEdit.swift"));
+        sources.push(crate::root().join("apple/selection/MarkdownStyle.swift"));
         sources.push(crate::root().join("apple/swift/MarkdownMenu.swift"));
         if moves {
             sources.push(crate::root().join("apple/selection/BlockMove.swift"));
