@@ -811,3 +811,98 @@ private func resolveSystemBackground(_: some UIView, _: inout ExactScenePaint) {
 @MainActor func refreshScopedPress(_ session: SessionView, _ id: UInt32) {
   MotionHost.attached(to: session)?.refreshPressColor(id, on: session)
 }
+
+// A resize or wake can run posted input before its main-queue callback. The
+// publisher's queue length excludes exactly the prefix that a take can show.
+private func pendingTapInputs(_: some UIView, _: UnsafeMutableRawPointer) -> Int? { nil }
+
+@MainActor func tapPosted(_ session: SessionView) {
+  MotionHost.attached(to: session)?.postedInputs += 1
+}
+
+@MainActor func tapRan(_ session: SessionView) -> Bool {
+  guard let motion = MotionHost.attached(to: session) else { return false }
+  motion.ranInputs += 1
+  return motion.pendingTaps.values.contains { tap in
+    guard let input = tap.input else { return false }
+    return input <= motion.ranInputs
+  }
+}
+
+@MainActor func tapPosition(_ session: SessionView) -> Int {
+  MotionHost.attached(to: session)?.postedInputs ?? 0
+}
+
+@MainActor func tapFrame(_ session: SessionView, _ raw: UnsafeMutableRawPointer) -> Int {
+  guard let motion = MotionHost.attached(to: session), !motion.pendingTaps.isEmpty else { return 0 }
+  guard let pending = pendingTapInputs(session, raw) else { return motion.ranInputs }
+  return motion.postedInputs - pending
+}
+
+@MainActor func tapApplied(_ session: SessionView, _ through: Int) {
+  guard through > 0, let motion = MotionHost.attached(to: session),
+    through > motion.appliedInputs
+  else { return }
+  motion.appliedInputs = through
+  for (id, tap) in motion.pendingTaps {
+    if let input = tap.input, input <= through { motion.resumeFill(id, session) }
+  }
+}
+
+extension MotionHost {
+  final class Tap {
+    var input: Int?
+  }
+
+  func resumeFill(_ id: UInt32, _ session: SessionView) {
+    pendingTaps[id] = nil
+    setFillPaused(false, id, session)
+  }
+
+  // Either UIControl target can run first. Pause an existing release here,
+  // or let applyPressVisual install it paused when touch-up follows dispatch.
+  func setFillPaused(_ paused: Bool, _ id: UInt32, _ session: SessionView) {
+    let key = "exact.press.backgroundColor"
+    guard pressStates[id]?.phase == .tapped,
+      let layer = paintLayerFor(id, on: session) ?? session.views[id]?.layer,
+      let curve = layer.animation(forKey: key)?.copy() as? CABasicAnimation,
+      (curve.speed == 0) != paused
+    else { return }
+    if let end = curve.toValue,
+      !CFEqual(end as CFTypeRef, layer.backgroundColor ?? UIColor.clear.cgColor)
+    {
+      return layer.removeAnimation(forKey: key)
+    }
+    curve.speed = paused ? 0 : 1
+    if !paused && curve.beginTime <= layer.convertTime(CACurrentMediaTime(), from: nil) {
+      curve.beginTime = 0
+    }
+    layer.add(curve, forKey: key)
+  }
+}
+
+@MainActor func holdTap(_ session: SessionView, _ control: UIControl) -> ((Int) -> Void)? {
+  guard let motion = MotionHost.attached(to: session), !motion.isReduceMotionEnabled else {
+    return nil
+  }
+  var tap: MotionHost.Tap?
+  for (id, state) in motion.pressStates
+  where state.control === control && state.phase != .idle
+    && state.row.flags & MotionPressFlag.hasBg != 0
+  {
+    if tap == nil { tap = MotionHost.Tap() }
+    motion.pendingTaps[id] = tap
+    motion.setFillPaused(true, id, session)
+  }
+  guard let tap else { return nil }
+  return { [weak motion, weak session] before in
+    guard let motion, let session else { return }
+    if motion.postedInputs > before && motion.postedInputs > motion.appliedInputs {
+      tap.input = motion.postedInputs
+    } else {
+      for (id, pending) in motion.pendingTaps where pending === tap {
+        motion.resumeFill(id, session)
+      }
+    }
+  }
+}

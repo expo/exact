@@ -77,6 +77,10 @@ final class MotionHost: NSObject {
   }
 
   private(set) weak var session: SessionView?
+  var pendingTaps: [UInt32: Tap] = [:]
+  var postedInputs = 0
+  var ranInputs = 0
+  var appliedInputs = 0
   var pressStates: [UInt32: PressState] = [:]
   let timelines = ScrollTimelines()
   private var animStates: [UInt32: AnimState] = [:]
@@ -101,7 +105,7 @@ final class MotionHost: NSObject {
 
   var activeGhostCount: Int { activeGhosts.count }
 
-  private var isReduceMotionEnabled: Bool {
+  var isReduceMotionEnabled: Bool {
     reduceMotionOverride ?? UIAccessibility.isReduceMotionEnabled
   }
 
@@ -567,13 +571,16 @@ final class MotionHost: NSObject {
     }
     let enabled =
       shared || (control?.isEnabled == true && control?.isUserInteractionEnabled == true)
+    // Covering a route gates input but keeps its outgoing presentation.
+    let releasing = previous?.phase == .tapped && control?.isEnabled == true
     let held = same && previous?.isPressed == true
     pressStates[id] = PressState(
       row: row, owner: owner, control: control,
-      phase: same && enabled ? previous?.phase ?? .idle : .idle,
+      phase: same && (enabled || releasing) ? previous?.phase ?? .idle : .idle,
       downAt: previous?.downAt ?? 0)
     if let previous, previous.phase != .down {
-      if !same || previous.row.bg_light != row.bg_light || previous.row.bg_dark != row.bg_dark
+      if !same || control?.isEnabled == false || previous.row.bg_light != row.bg_light
+        || previous.row.bg_dark != row.bg_dark
         || (previous.row.flags ^ row.flags) & MotionPressFlag.hasBg != 0
       {
         (paintLayerFor(id, on: session) ?? session.views[id]?.layer)?
@@ -582,7 +589,10 @@ final class MotionHost: NSObject {
         refreshPressColor(id, on: session)
       }
     }
-    if !same { unhook(previous?.control) }
+    if !same {
+      pendingTaps[id] = nil
+      unhook(previous?.control)
+    }
     // A child keeps its view, and so its pressed look, when its control gets another.
     let kept = owner != id && previous?.isPressed == true
     if held || kept, var released = previous?.row {
@@ -641,7 +651,9 @@ final class MotionHost: NSObject {
     where state.owner == owner && state.control === control && state.phase != phase {
       // A forwarded tap without a press must not claim a cancelled release.
       if phase == .tapped && !state.isPressed { continue }
+      if phase == .idle && pendingTaps[id] != nil { resumeFill(id, session) }
       pressStates[id]?.phase = phase
+      if phase != .tapped { pendingTaps[id] = nil }
       if pressed { pressStates[id]?.downAt = now }
       guard state.isPressed != pressed else { continue }
       // A scroll view can forward both events before Core Animation commits the down state.
@@ -698,6 +710,9 @@ final class MotionHost: NSObject {
       if let releaseAt {
         curve.beginTime = layer.convertTime(releaseAt, from: nil)
         curve.fillMode = .backwards
+      }
+      if path == "backgroundColor", !pressed, pendingTaps[id] != nil {
+        curve.speed = 0
       }
       layer.add(curve, forKey: key)
     }
@@ -774,6 +789,7 @@ final class MotionHost: NSObject {
   }
 
   private func retirePress(_ id: UInt32, departing: Bool, on session: SessionView) {
+    pendingTaps[id] = nil
     guard let old = pressStates.removeValue(forKey: id) else { return }
     unhook(old.control)
     if old.isPressed { SharedPress.refresh(self, on: session, animated: false) }

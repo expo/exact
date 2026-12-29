@@ -313,6 +313,12 @@ macro_rules! shown_entries {
             (&mut *raw.cast::<Session<$e>>()).engine().is_ok_and(|e| live_alert_target(&e.engine, *target))
         }
 
+        #[export_name = concat!($prefix, "pending_inputs")]
+        pub(crate) unsafe extern "C" fn pending_inputs(raw: *mut c_void) -> usize {
+            let s = &mut *raw.cast::<Session<$e>>();
+            s.engine().map_or(0, |loaded| loaded.engine.posted_len())
+        }
+
         #[export_name = concat!($prefix, "run_shown")]
         pub(crate) unsafe extern "C" fn run_shown(raw: *mut c_void, ran: *mut bool) -> bool {
             let session = &mut *raw.cast::<Session<$e>>();

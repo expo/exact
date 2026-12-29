@@ -183,6 +183,12 @@ macro_rules! entry {
         }
     )+};
     (shown, $prefix:literal) => {
+        #[export_name = concat!($prefix, "pending_inputs")]
+        pub(crate) unsafe extern "C" fn pending_inputs(raw: *mut c_void) -> usize {
+            let s = &mut *raw.cast::<SelectedSession>();
+            s.pending.len() + s.base.engine().map_or(0, |loaded| loaded.engine.posted_len())
+        }
+
         #[export_name = concat!($prefix, "run_shown")]
         unsafe extern "C" fn run_shown(raw: *mut c_void, ran: *mut bool) -> bool {
             let s = &mut *raw.cast::<SelectedSession>();

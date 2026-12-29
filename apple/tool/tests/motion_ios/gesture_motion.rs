@@ -42,6 +42,35 @@ pub(super) fn checks() -> String {
   refreshScopedPress(session, btnId)
   check(fill.animation(forKey: key) == nil, "release masked a new palette")
   control.isUserInteractionEnabled = true
+  func queuedTap(dispatchFirst: Bool) {{
+    triggerEvent(control, .touchDown)
+    if !dispatchFirst {{ triggerEvent(control, .touchUpInside) }}
+    let finish = holdTap(session, control)!
+    if dispatchFirst {{ triggerEvent(control, .touchUpInside) }}
+    let before = tapPosition(session)
+    tapPosted(session)
+    finish(before)
+    check(fill.animation(forKey: key)?.speed == 0, "fill ran ahead of the posted tap")
+  }}
+  queuedTap(dispatchFirst: true)
+  check(tapRan(session), "a blocked tap needs a take")
+  var raw: UInt8 = 0
+  let first = tapFrame(session, &raw)
+  queuedTap(dispatchFirst: false)
+  check(tapRan(session), "a second blocked tap needs a take")
+  control.isUserInteractionEnabled = false
+  session.syncMotionApply([btnId])
+  tapApplied(session, first)
+  check(fill.animation(forKey: key)?.speed == 0, "an earlier frame released the later tap")
+  tapApplied(session, tapFrame(session, &raw))
+  check(fill.animation(forKey: key)?.speed == 1, "the consuming frame left the fill paused")
+  control.isUserInteractionEnabled = true
+  triggerEvent(control, .touchDown)
+  let deferred = holdTap(session, control)!
+  triggerEvent(control, .touchUpInside)
+  check(fill.animation(forKey: key)?.speed == 0, "a deferred dialog press released early")
+  deferred(tapPosition(session))
+  check(fill.animation(forKey: key)?.speed == 1, "a refused dialog press stayed paused")
   fill.removeFromSuperlayer()
   session.layers[btnId] = paintLayer
 
