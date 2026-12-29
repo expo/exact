@@ -1345,7 +1345,10 @@ impl<const SELECT: u32> Sites<SELECT> {
             if kind == Kind::Text {
                 let [underline, through] =
                     (computed_style.as_deref()).map_or([None; 2], |s| s.line_inks());
-                let lines = u32::from(underline.is_some()) | u32::from(through.is_some()) << 1;
+                let offset = computed_style.as_deref().and_then(|s| s.underline_offset());
+                let lines = u32::from(underline.is_some())
+                    | u32::from(through.is_some()) << 1
+                    | u32::from(offset.is_some()) << 2;
                 if lines != 0 {
                     let [underline_light, underline_dark] = underline.unwrap_or_default();
                     let [through_light, through_dark] = through.unwrap_or_default();
@@ -1358,6 +1361,7 @@ impl<const SELECT: u32> Sites<SELECT> {
                             underline_dark,
                             through_light,
                             through_dark,
+                            underline_offset: offset.unwrap_or_default(),
                         },
                     );
                 }

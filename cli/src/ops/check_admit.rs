@@ -422,6 +422,7 @@ fn binding_repair(key: &str) -> Option<&'static str> {
         "value.style.symbol_value" => "Set `-exact-symbol-value` on an image to a number from 0 to 1 or `none`.",
         "style.max_text_size" => "Omit `-exact-max-text-size` in this entry. Only iOS stops text from growing in part of a page. Here all text follows the reader's setting, so let the row wrap.",
         "style.text_decoration_color" => "Omit `text-decoration-color`, or the colour in `text-decoration`, in this entry. The web, Android and Linux draw it. Here `text-decoration` draws the line in the text's own colour.",
+        "style.text_underline_offset" => "Omit `text-underline-offset` in this entry. The web and Android draw an underline at a distance. Here it is where the font puts it.",
         "style.writing_mode" => "Remove `writing-mode` for horizontal text or target web.",
         "layout.position.fixed" => FIXED_REPAIR,
         "style.field_sizing" => "Omit `field-sizing`. For a fixed-height textarea set `rows` to the desired line count.",

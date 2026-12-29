@@ -102,6 +102,8 @@ pub struct Node {
     pub language: String,
     /// The colours of the underline and of the line through a text.
     pub line_inks: Option<[u32; 2]>,
+    /// How far the underline is below the baseline, where the font does not decide it.
+    pub underline_offset: Option<f32>,
     /// How far a scroller draws past its edges, sideways and up and down.
     pub clip_past: Option<[f32; 2]>,
     /// Whether a line that is too long keeps both of its ends.
@@ -461,7 +463,9 @@ impl Mirror {
                 } else {
                     String::new()
                 };
-                node.line_inks = (alignment & 0x10 != 0).then(|| [r.u32(), r.u32()]);
+                let look = (alignment & 0x10 != 0).then(|| ([r.u32(), r.u32()], r.f32()));
+                node.line_inks = look.map(|(inks, _)| inks);
+                node.underline_offset = look.map(|(_, at)| at).filter(|at| !at.is_nan());
             }
             if mask & MASK_CLIP != 0 {
                 let bits = r.u8();

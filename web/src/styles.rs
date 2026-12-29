@@ -582,7 +582,8 @@ pub(crate) const fn disposition(id: StyleId) -> Disposition {
         | S::FontVariationSettings | S::FontFeatureSettings => Print(Text),
         S::FontFamily => Print(FontStack),
 
-        S::LocalInsetTop | S::LocalInsetRight | S::LocalInsetBottom | S::LocalInsetLeft => Print(Length),
+        S::LocalInsetTop | S::LocalInsetRight | S::LocalInsetBottom | S::LocalInsetLeft
+        | S::TextUnderlineOffset => Print(Length),
         S::TintColor => Print(Color),
         S::PositionArea => Print(Keyword),
         S::PositionTryFallbacks => Print(Text),

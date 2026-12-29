@@ -151,7 +151,7 @@ impl Session {
         push_f32(&mut buf, line_height);
         // The alignment byte also has the place of the ellipsis, and announces an optional
         // spacing after the line limit. Bit 5 announces a language after the spacing, and bit 4
-        // the colours of the lines after the language.
+        // the look of the lines after the language.
         buf.push(text_align | (u8::from(spacing != 0.) << 7));
         // Bits 2 and 3 carry underline and line-through.
         buf.push(text_flags | (has_text_color << 4));
@@ -167,8 +167,9 @@ impl Session {
         if !language.is_empty() {
             push_str(&mut buf, language);
         }
-        for ink in line_inks.into_iter().flatten() {
-            push_u32(&mut buf, ink);
+        if let Some((inks, offset)) = line_inks {
+            inks.into_iter().for_each(|ink| push_u32(&mut buf, ink));
+            push_f32(&mut buf, offset);
         }
     }
 }

@@ -807,6 +807,9 @@ component App:
         }
         assert_eq!(lookup("style.text_decoration_color").is_some(), !apple);
         assert!(!apple || expected.remove("style.text_decoration_color"));
+        let offset = matches!(host, AdmissionHost::AndroidCanvas | AdmissionHost::Portable);
+        assert_eq!(lookup("style.text_underline_offset").is_some(), offset);
+        assert!(offset || expected.remove("style.text_underline_offset"));
         assert_eq!(lookup("style.max_text_size").is_some(), apple);
         assert!(apple || expected.remove("style.max_text_size"));
         for key in [

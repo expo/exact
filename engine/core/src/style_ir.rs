@@ -142,6 +142,7 @@ impl StylePropId {
     pub const MAX_TEXT_SIZE: Self = Self(109);
     pub const CONTENT_TRANSITION: Self = Self(111);
     pub const TEXT_DECORATION_COLOR: Self = Self(110);
+    pub const TEXT_UNDERLINE_OFFSET: Self = Self(112);
     const INLINE_MASK: u128 =
         (1u128 << Self::INSET_INLINE_END.0) - (1u128 << (Self::PAD_INLINE_START.0 - 1));
     const LAST_SHARED: Self = if cfg!(exact_item_order) {
@@ -155,10 +156,10 @@ impl StylePropId {
     };
 
     const OVERSCROLLS: bool = cfg!(any(not(exact_core_product), exact_host_appkit));
-    const LAST: Self = if cfg!(exact_numerals) {
+    const LAST: Self = if cfg!(exact_decoration_ink) {
+        Self::TEXT_UNDERLINE_OFFSET
+    } else if cfg!(exact_numerals) {
         Self::CONTENT_TRANSITION
-    } else if cfg!(exact_decoration_ink) {
-        Self::TEXT_DECORATION_COLOR
     } else if cfg!(exact_text_limit) {
         Self::MAX_TEXT_SIZE
     } else if cfg!(exact_face_options) {
@@ -188,7 +189,9 @@ impl StylePropId {
             }
             Self::MAX_TEXT_SIZE => cfg!(exact_text_limit),
             Self::CONTENT_TRANSITION => cfg!(exact_numerals),
-            Self::TEXT_DECORATION_COLOR => cfg!(exact_decoration_ink),
+            Self::TEXT_DECORATION_COLOR | Self::TEXT_UNDERLINE_OFFSET => {
+                cfg!(exact_decoration_ink)
+            }
             _ => self.0 >= 0x8000 || (Self::WIDTH.0..=Self::LAST_SHARED.0).contains(&self.0),
         }
     }
@@ -290,9 +293,14 @@ impl StylePropId {
             || self.padding_side().is_some()
             || self.sizing()
     }
+    /// Whether this is the distance of an underline, in a product that links one.
+    pub fn underline_offset(self) -> bool {
+        cfg!(exact_decoration_ink) && self == Self::TEXT_UNDERLINE_OFFSET
+    }
     /// Properties whose computed length can depend on the box's resolved font.
     pub fn font_relative_length(self) -> bool {
         self.inset_length()
+            || self.underline_offset()
             || matches!(
                 self,
                 Self::ROW_GAP | Self::COLUMN_GAP | Self::LETTER_SPACING
@@ -302,7 +310,10 @@ impl StylePropId {
     pub fn accepts_font_relative(self, n: f32) -> bool {
         (self.font_relative_length() || self == Self::LINE_HEIGHT)
             && n.is_finite()
-            && (n >= 0. || self.signed_inset() || self == Self::LETTER_SPACING)
+            && (n >= 0.
+                || self.signed_inset()
+                || self == Self::LETTER_SPACING
+                || self.underline_offset())
     }
     /// Whether a calculation on this property can hold the live number of a binding.
     pub fn accepts_math_input(self) -> bool {
@@ -411,7 +422,14 @@ impl StylePropId {
             #[cfg(exact_text_limit)]
             Self::MAX_TEXT_SIZE => matches!(v, Keyword(n) if named::body_at(n).is_some()),
             #[cfg(exact_decoration_ink)]
-            Self::TEXT_DECORATION_COLOR => matches!(v, ColorPair(_)),
+            Self::TEXT_DECORATION_COLOR => {
+                matches!(v, ColorPair(_))
+                    || cfg!(exact_theme_modes) && matches!(v, ModeColor(1.., false))
+            }
+            #[cfg(exact_decoration_ink)]
+            Self::TEXT_UNDERLINE_OFFSET => {
+                matches!(v, Auto | Length(_) | Percent(_) | Calc(_) | Rem(_))
+            }
             #[cfg(exact_text_fit)]
             Self::TEXT_FIT => {
                 matches!(v, Factor(n) if f32::from_bits(n) > 0. && f32::from_bits(n) <= 100.)
@@ -1393,7 +1411,7 @@ impl ComputedStyle {
             #[cfg(exact_numerals)]
             (P::CONTENT_TRANSITION, v) => self.set_extension(p, v)?,
             #[cfg(exact_decoration_ink)]
-            (P::TEXT_DECORATION_COLOR, v) => self.set_extension(p, v)?,
+            (P::TEXT_DECORATION_COLOR | P::TEXT_UNDERLINE_OFFSET, v) => self.set_extension(p, v)?,
             #[cfg(exact_grid_rows)]
             (P::GRID_ROWS, v) => self.set_extension(p, v)?,
             #[cfg(exact_item_order)]
