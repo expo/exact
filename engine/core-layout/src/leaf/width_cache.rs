@@ -76,6 +76,16 @@ impl CoreLeaf {
         .then_some(m.width)
     }
 
+    /// Whether a host gives text on one line the same height with and without a width. Pango cuts
+    /// lines from a clamped text only at a width. Its widest line leaves out a letter spacing that
+    /// it counts where it breaks lines. It can break a line that fits at a soft hyphen, to make room
+    /// for the hyphen.
+    pub(super) fn line_holds(&self, typo: Option<&TypographyRows>) -> bool {
+        !self.font.is_markdown()
+            && typo.is_none_or(|t| t.clamp == 0 && t.spacing == 0)
+            && !self.text.contains('\u{ad}')
+    }
+
     /// Whether the text is as narrow as it is wide because no line of it wraps: it is one word, or
     /// its `white-space` is `nowrap` or `pre` (CSS Text 3 §3). The grid that stands in for a host
     /// breaks a word anywhere.
@@ -150,6 +160,9 @@ impl MeasureLeaf for TypographicLeaf {
     }
     fn text_can_overflow(&self) -> bool {
         self.base.text_can_overflow()
+    }
+    fn is_one_line_wherever_it_fits(&self) -> bool {
+        self.runs.is_none() && self.base.line_holds(self.typography.as_ref())
     }
     fn first_line(&self) -> i32 {
         self.base.first_line()
