@@ -120,13 +120,14 @@ object NativeSlotsTest {
                 },
                 post = posted::addLast,
             )
+            val page = this
             host = ExactNativeViewHost(
                 context = context, packageName = "dev.exact.test", rootLayout = root, scene = scene,
                 canvasView = canvas, onNativeEvent = { _, _, _, _, _ -> },
                 moduleFactory = { module ->
                     object : ExactModule(module) {
                         override val views = mapOf(
-                            "glass-card" to ExactNativeFactory { _, _, events -> Card(this@Page.context, events) { this@Page.takes }.also(cards::add) },
+                            "glass-card" to ExactNativeFactory { _, _, events -> Card(page.context, events) { page.takes }.also(cards::add) },
                         )
                     }
                 },
