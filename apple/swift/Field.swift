@@ -132,7 +132,6 @@ extension SessionView {
   func fieldCompletion<T>(_ field: T, _ boundary: FieldCompletionBoundary) -> Bool { false }
   @inline(__always) func handlePromptReturn<T>(_ field: T) -> Bool { false }
   func cancelFieldCompletion<T>(_ id: T) -> Bool { false }
-  func fieldCompletionInputsDrained<T>(_ remaining: T) {}
   func fieldCompletionInputSettled<T>(_ id: T) {}
   @inline(__always) func textInputReadsValue<T>(_ flags: T) -> Bool { true }
   @inline(__always) func permitsEdit<T>(_ flags: T) -> Bool { true }
