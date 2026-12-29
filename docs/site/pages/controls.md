@@ -105,7 +105,7 @@ This app passes `exact check` on the web, iOS, Android, macOS and Linux. "Add on
 
 On iOS and macOS, set `-exact-control-size` once on a row or column of native controls. The nearest size reaches buttons, single-line text inputs and menu pickers (`select`) through child components. A control can choose its own size. If a conditional class or optional size leaves one arm unset, that arm inherits the surrounding size. With no size, the control keeps the host default.
 
-A component with `key=` cannot read another component’s local state. When the size depends on that state, pass the choice as a prop and set the size inside the child.
+If a size depends on a resource or local state that a child with `key=` cannot read, the compiler reports `lower-component-style`. Pass the choice as a prop, such as `Edit(compact=(host.platform == "ios")) key=1`, and set the size inside the child.
 
 ```contract
 row -exact-control-size="mini":
