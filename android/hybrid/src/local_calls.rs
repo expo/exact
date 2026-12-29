@@ -12,7 +12,7 @@ use std::collections::VecDeque;
 #[derive(Default)]
 pub(crate) struct LocalCalls {
     serial: u64,
-    activation: u64,
+    activation: Activation,
     active: BTreeMap<u64, Capability>,
     sequences: BTreeMap<u64, u64>,
     account_change: Option<u64>,
@@ -29,6 +29,26 @@ pub(crate) struct LocalCalls {
     scripts: BTreeMap<u64, (Capability, LocalCall)>,
     #[cfg(feature = "ibex-carrier")]
     continuations: BTreeMap<u64, (u64, u64)>,
+}
+
+#[derive(Default)]
+struct Activation {
+    serial: u64,
+    // Direct control edits run input and change without posting an engine turn.
+    turn: Option<u64>,
+}
+
+impl Activation {
+    fn includes(&self, engine: &crate::core_engine::CoreEngine, ticket: u64) -> bool {
+        // A timer due before a press can release a mutation in the same drain.
+        self.serial != 0
+            && self.turn.is_none_or(|index| {
+                engine
+                    .call_turns(index)
+                    .next()
+                    .is_some_and(|turn| turn.index == index && turn.released.contains(&ticket))
+            })
+    }
 }
 
 fn unavailable() -> Reply {
@@ -59,6 +79,13 @@ fn failed(failure: Option<&str>) -> CallFailure {
 }
 
 impl LocalCalls {
+    pub(super) fn activate(&mut self, turn: Option<u64>) {
+        self.activation = Activation {
+            serial: self.next(),
+            turn,
+        };
+    }
+
     fn next(&mut self) -> u64 {
         self.serial = self
             .serial
@@ -118,12 +145,12 @@ impl LocalCalls {
 }
 
 impl Session {
-    /// A trusted input may activate only mutations issued during its first synchronous drain.
-    pub(crate) fn pump_after_activation(&mut self, verdict: Verdict, now_ms: u64) {
+    pub(super) fn activate_input(&mut self, verdict: Verdict) {
         if verdict == Verdict::Accepted {
-            self.local_calls.activation = self.local_calls.next();
+            if let Some(turn) = self.engine.latest_turn() {
+                self.local_calls.activate(Some(turn.index));
+            }
         }
-        self.pump_loader(now_ms);
     }
 
     // A single drain owns both carriers. Giving either carrier the whole queue would
@@ -158,13 +185,13 @@ impl Session {
                     continue;
                 }
                 let plan = self.engine.plan();
-                let activated = if activation != 0
+                let activated = if activation.includes(&self.engine, call.capability.ticket())
                     && plan
                         .mutations
                         .iter()
                         .any(|m| plan.str(m.name) == call.target)
                 {
-                    activation
+                    activation.serial
                 } else {
                     0
                 };

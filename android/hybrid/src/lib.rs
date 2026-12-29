@@ -761,11 +761,8 @@ impl Session {
         let v = self.drain_engine();
         #[cfg(exact_local_calls)]
         if _activates {
-            self.pump_after_activation(v, now_ms);
-        } else {
-            self.pump_loader(now_ms);
+            self.activate_input(v);
         }
-        #[cfg(not(exact_local_calls))]
         self.pump_loader(now_ms);
         matches!(v, Verdict::Accepted | Verdict::Idle)
     }
@@ -872,8 +869,7 @@ impl Session {
         let edited = edit(self.engine_mut()) == Ok(true);
         #[cfg(exact_local_calls)]
         if edited {
-            self.pump_after_activation(Verdict::Accepted, now_ms);
-            return true;
+            self.local_calls.activate(None);
         }
         self.pump_loader(now_ms);
         edited
@@ -901,8 +897,7 @@ impl Session {
             }
             let v = self.drain_engine();
             #[cfg(exact_local_calls)]
-            self.pump_after_activation(v, now_ms);
-            #[cfg(not(exact_local_calls))]
+            self.activate_input(v);
             self.pump_loader(now_ms);
             v == Verdict::Accepted
         }

@@ -292,6 +292,101 @@ fn local_presentation_activation_belongs_to_one_accepted_input() {
     presents(&source, &std::fs::read_to_string(&source).unwrap());
 }
 
+#[cfg(exact_dialogs)]
+#[test]
+fn a_page_or_alert_press_activates_only_its_own_call() {
+    use exact_plan::Value;
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/native-calls-demo/app.contract");
+    let source = r#"use read, openPicker from "local/counter"
+component App:
+  mutation choice as shape string
+  mutation reminder as shape string
+  mutation cancellation as shape string
+  mutation notice as shape string
+  task alarm mount:
+    after(50, remind)
+  action remind:
+    send reminder = read(label="timer")
+  action open:
+    send choice = openPicker()
+  action cancelled:
+    send cancellation = read(label="cancel")
+  action closed:
+    send notice = read(label="close")
+  view:
+    column:
+      button "Open" testId="open" press=open
+      button "Ask" testId="ask" commandfor="choice" command="show-modal"
+      dialog id="choice" role="alertdialog" aria-label="Choose a picture?" closedby="any" cancel=cancelled close=closed:
+        button "Open" press=open commandfor="choice" command="close"
+"#;
+    let plan = contract::compile_path_source(&path, source)
+        .unwrap()
+        .encode();
+    for case in ["alert", "page", "dismiss"] {
+        let mut session = Session::boot(
+            &plan,
+            76,
+            viewport(),
+            SafeAreaInsets::default(),
+            FixedMeasure,
+        )
+        .unwrap();
+        session.set_test_clock_ms(0.);
+        let mut mirror = Mirror::default();
+        mirror.apply(&session.take_and_acknowledge_delta().unwrap());
+        if case != "page" {
+            let ask = mirror.by_test_id("ask").unwrap();
+            assert!(session.press(mirror.revision, ask, mirror.nodes[&ask].generation, 10));
+            mirror.apply(&session.take_and_acknowledge_delta().unwrap());
+            assert!(session.take_local_calls().is_empty());
+        }
+        let alert = &mirror.dialogs.as_ref().unwrap().dialogs[0];
+        let action = &alert.actions[0];
+        let tap = |s: &mut Session, generation, time| {
+            s.activate_dialog_action(mirror.revision, action.node, generation, time)
+        };
+        if case == "alert" {
+            assert!(action.enabled);
+            assert!(!tap(&mut session, action.generation + 1, 11));
+            assert!(session.take_local_calls().is_empty());
+        }
+        // The engine runs the timer just before it delivers this input.
+        session.set_test_clock_ms(51.);
+        if case == "page" {
+            let open = mirror.by_test_id("open").unwrap();
+            assert!(session.press(mirror.revision, open, mirror.nodes[&open].generation, 51));
+        } else if case == "alert" {
+            assert!(tap(&mut session, action.generation, 51));
+        } else {
+            assert!(session.dismiss_dialog(alert.node, alert.generation, true, 51));
+        }
+        let calls = session.take_local_calls();
+        let mut rest = calls.as_slice();
+        let mut next = |op, args| {
+            let len = u32::from_le_bytes(rest[..4].try_into().unwrap()) as usize;
+            let (frame, tail) = rest.split_at(4 + len);
+            rest = tail;
+            super::wire::local_call(frame, "local/counter", op, args).1
+        };
+        let label = |s: &str| Value::list(vec![Value::record(vec![Value::str(s)])]);
+        assert_eq!(next("read", label("timer")), 0, "timer during {case}");
+        if case == "dismiss" {
+            assert_eq!(next("read", label("cancel")), 0);
+        } else {
+            assert_ne!(next("openPicker", Value::list(vec![])), 0, "{case} press");
+        }
+        if case != "page" {
+            assert_eq!(next("read", label("close")), 0, "close after {case}");
+        }
+        assert!(rest.is_empty());
+        assert!(!tap(&mut session, action.generation, 52));
+        assert!(!session.press(mirror.revision, action.node, action.generation, 53));
+        assert!(session.take_local_calls().is_empty());
+    }
+}
+
 /// A switch that asks for a permission needs the tap as much as a button.
 #[cfg(exact_android_toggles)]
 #[test]
