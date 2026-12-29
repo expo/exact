@@ -5,18 +5,24 @@ import Foundation
   import AVFoundation
   import UIKit
 
-  // The session monitor protects this table. Only short sounds can give back
-  // playback they selected. A player leaves when its last instrument ends.
+  // A window can open after another window starts a video. All players
+  // consult the same holders under the audio session's monitor.
+  private final class SoundPlayback {
+    let instruments = NSHashTable<SoundPlayer>.weakObjects()
+    let media = NSHashTable<AVPlayer>.weakObjects()
+  }
+
   extension AVAudioSession {
-    fileprivate var instruments: NSHashTable<SoundPlayer>? {
-      get { objc_getAssociatedObject(self, instrumentKey) as? NSHashTable<SoundPlayer> }
+    fileprivate var soundPlayback: SoundPlayback? {
+      get { objc_getAssociatedObject(self, soundPlaybackKey) as? SoundPlayback }
       set {
-        objc_setAssociatedObject(self, instrumentKey, newValue, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+        objc_setAssociatedObject(
+          self, soundPlaybackKey, newValue, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
       }
     }
 
-    private var instrumentKey: UnsafeRawPointer {
-      unsafeBitCast(SoundPlayer.self, to: UnsafeRawPointer.self)
+    private var soundPlaybackKey: UnsafeRawPointer {
+      unsafeBitCast(SoundPlayback.self, to: UnsafeRawPointer.self)
     }
   }
 #else
@@ -461,24 +467,23 @@ final class SoundPlayer: @unchecked Sendable {
 
   #if os(iOS)
     private var playingInstrument = false
-    private let media = NSHashTable<AVPlayer>.weakObjects()
 
     private func leavePlayback() {
       guard playingInstrument else { return }
       let session = AVAudioSession.sharedInstance()
       objc_sync_enter(session)
-      session.instruments?.remove(self)
+      session.soundPlayback?.instruments.remove(self)
       playingInstrument = false
       objc_sync_exit(session)
     }
 
     private func canGiveBack(_ session: AVAudioSession, _ now: Double) -> Bool {
-      guard let instruments = session.instruments, session.mode == .default,
+      guard let playback = session.soundPlayback, session.mode == .default,
         session.routeSharingPolicy == .default,
         session.categoryOptions == (soundSession.mixes ? .mixWithOthers : [])
       else { return false }
-      return !instruments.allObjects.contains { $0 !== self }
-        && !media.allObjects.contains { $0.rate != 0 && !$0.isMuted && $0.volume > 0 }
+      return !playback.instruments.allObjects.contains { $0 !== self }
+        && !playback.media.allObjects.contains { $0.rate != 0 && !$0.isMuted && $0.volume > 0 }
         && !voices.values.contains { !$0.ambient && $0.unit != nil && $0.at <= now && $0.end > now }
     }
 
@@ -497,9 +502,9 @@ final class SoundPlayer: @unchecked Sendable {
           let raising = soundSession.playback && current != .playback
           if raising { endChimes(now) }
           if raising || engine?.isRunning != true { try activateSoundSession(longForm: false) }
-          if raising && session.category == .playback { session.instruments = .weakObjects() }
-          if raising || !playingInstrument, let instruments = session.instruments {
-            instruments.add(self)
+          if raising && session.category == .playback { session.soundPlayback = SoundPlayback() }
+          if raising || !playingInstrument, let playback = session.soundPlayback {
+            playback.instruments.add(self)
             playingInstrument = true
           }
           return true
@@ -526,7 +531,7 @@ final class SoundPlayer: @unchecked Sendable {
             try session.setActive(false, options: .notifyOthersOnDeactivation)
           }
         }
-        session.instruments = nil
+        session.soundPlayback = nil
         playingInstrument = false
         if current != .ambient || session.mode != .default || !session.categoryOptions.isEmpty {
           try session.setCategory(.ambient, mode: .default, options: [])
@@ -608,10 +613,11 @@ final class SoundPlayer: @unchecked Sendable {
       on(AVPlayer.rateDidChangeNotification) { note in
         guard let item = note.object as? AVPlayer else { return nil }
         return { player in
-          player.media.add(item)
-          if item.rate != 0 && !item.isMuted && item.volume > 0
-            && AVAudioSession.sharedInstance().category == .playback
-          {
+          let session = AVAudioSession.sharedInstance()
+          objc_sync_enter(session)
+          session.soundPlayback?.media.add(item)
+          objc_sync_exit(session)
+          if item.rate != 0 && !item.isMuted && item.volume > 0 && session.category == .playback {
             player.endChimes(player.device.now())
           }
         }
@@ -619,7 +625,7 @@ final class SoundPlayer: @unchecked Sendable {
       @Sendable func forgetPlayback() {
         let session = AVAudioSession.sharedInstance()
         objc_sync_enter(session)
-        session.instruments = nil
+        session.soundPlayback = nil
         objc_sync_exit(session)
       }
       on(AVAudioSession.mediaServicesWereResetNotification) {

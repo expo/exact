@@ -370,10 +370,14 @@ struct Render {
       ])
       try render(60)
       decode.signal()
-      let loaded = Date() + 10
-      while player.queue.sync(execute: { !player.readyToPlay("waiting.wav") }) && Date() < loaded {
-        usleep(1000)
+      func waitForFile(_ src: String, in player: SoundPlayer) {
+        let limit = Date() + 10
+        while player.queue.sync(execute: { !player.readyToPlay(src) }) && Date() < limit {
+          usleep(1000)
+        }
+        check(player.queue.sync { player.readyToPlay(src) }, "decoded \(src)")
       }
+      waitForFile("waiting.wav", in: player)
       try render(240)
       let delayed = onsets(from: start)
       check(
@@ -388,10 +392,7 @@ struct Render {
       peerDevice.start = startOffline
       let peer = SoundPlayer(device: peerDevice) { dir.appendingPathComponent($0) }
       peer.send([.play(id: 1, src: "loop.wav", at: clock.now, values: even, looped: true)])
-      let opened = Date() + 10
-      while peer.queue.sync(execute: { peer.engine?.isRunning != true }) && Date() < opened {
-        usleep(1000)
-      }
+      waitForFile("loop.wav", in: peer)
       check(peer.queue.sync { peer.engine?.isRunning == true }, "another player opened")
       let together = try chime(81)
       check(together == 0 && session.category == .playback, "another player holds playback")
@@ -422,6 +423,13 @@ struct Render {
         check(medium.timeControlStatus == .playing, "\(file) starts")
         let during = try chime(80)
         check(during == 0 && session.category == .playback, "a chime leaves \(file) playing")
+        if file == "clip.mp4" {
+          let second = SoundPlayer(device: peerDevice) { dir.appendingPathComponent($0) }
+          second.send([.play(id: 1, src: "click.wav", at: peerTime, values: even, ambient: true)])
+          waitForFile("click.wav", in: second)
+          check(session.category == .playback, "a new player leaves existing video on playback")
+          second.close()
+        }
         medium.pause()
         repeated.disableLooping()
       }
