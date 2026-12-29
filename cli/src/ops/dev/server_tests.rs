@@ -395,3 +395,124 @@ fn a_font_outlives_the_removal_of_every_build() {
     let edited = server.refresh();
     assert!(edited.passed, "{}", edited.summary);
 }
+
+#[test]
+fn app_rs_edit_updates_wasm_and_compile_error_keeps_running_app() {
+    let app = tempfile::tempdir().unwrap();
+    let root = app.path();
+    fs::write(
+        root.join("app.json"),
+        r#"{"app":{"id":"dev.exact.appcode.dev","name":"AppCodeDev"}}"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("app.contract"),
+        "component App:\n  resource greeting = greeting() as shape string\n  view:\n    text greeting testId=\"greeting\"\n",
+    )
+    .unwrap();
+    let write_rs = |text: &str| {
+        let src = format!(
+            r#"use exact_app::{{Answering, App, Error, Table, Value}};
+use std::rc::Rc;
+struct Demo;
+exact_app::export!(Demo: greeting);
+impl App for Demo {{
+    fn open(_: bool) -> Self {{ Demo }}
+    fn call(self: Rc<Self>, source: &str, args: Vec<Value>, _: Vec<Table>) -> Answering {{
+        let source = source.to_owned();
+        Box::pin(async move {{
+            match (source.as_str(), &args[..]) {{
+                ("greeting", []) => Ok(Value::Text("{text}".into())),
+                _ => Err(Error::code("E_ARGUMENTS", source)),
+            }}
+        }})
+    }}
+}}
+"#
+        );
+        fs::write(root.join("app.rs"), src).unwrap();
+    };
+    let wasm_asset = |server: &DevServer| -> String {
+        let dir = server
+            .state
+            .active
+            .lock()
+            .unwrap()
+            .retained
+            .last()
+            .unwrap()
+            .join("assets");
+        fs::read_dir(&dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .find(|n| n.ends_with(".wasm"))
+            .expect(".wasm asset")
+    };
+
+    let current_rev = |server: &DevServer| server.state.active.lock().unwrap().revision.clone();
+
+    write_rs("v1");
+    let mut server = DevServer::bind(root.into(), Some(0), false).unwrap();
+    let first = server.refresh();
+    assert!(first.passed, "{}", first.summary);
+    let rev1 = current_rev(&server);
+    assert_eq!(first.revision, rev1);
+    let wasm1 = wasm_asset(&server);
+    let (status, head, _) = request(&server, "HEAD", &format!("/assets/{wasm1}"), "");
+    assert_eq!(status, 200);
+    assert!(head.contains("application/wasm"), "{head}");
+
+    write_rs("v2");
+    let second = server.refresh();
+    assert!(second.passed, "{}", second.summary);
+    let rev2 = current_rev(&server);
+    assert_ne!(rev1, rev2);
+    let wasm2 = wasm_asset(&server);
+    assert_ne!(wasm1, wasm2);
+
+    // A compile error in app.rs leaves the running app untouched (same revision, HTTP 200).
+    fs::write(
+        root.join("app.rs"),
+        "exact_app::export!(Demo: greeting);\nfn broken() { let x: u32 = \"nope\"; }\n",
+    )
+    .unwrap();
+    let failed = server.refresh();
+    assert!(!failed.passed, "expected app.rs compile failure");
+    assert_eq!(current_rev(&server), rev2);
+    let (status, _, html) = request(&server, "GET", "/", "");
+    assert_eq!(
+        status, 200,
+        "running app must remain served on app.rs error"
+    );
+    assert!(html.contains("greeting"), "{html}");
+    let (wstatus, _, _) = request(&server, "HEAD", &format!("/assets/{wasm2}"), "");
+    assert_eq!(wstatus, 200);
+
+    // Fixing app.rs recovers and serves the new .wasm.
+    write_rs("v3");
+    let third = server.refresh();
+    assert!(third.passed, "{}", third.summary);
+    let rev3 = current_rev(&server);
+    assert_ne!(rev2, rev3);
+    let wasm3 = wasm_asset(&server);
+    assert_ne!(wasm2, wasm3);
+
+    // So does a wrong name in the export line.
+    let source = fs::read_to_string(root.join("app.rs")).unwrap();
+    let misspelled = source.replace("Demo: greeting", "Demo: greetng");
+    fs::write(root.join("app.rs"), misspelled).unwrap();
+    assert!(!server.refresh().passed);
+    assert_eq!(current_rev(&server), rev3);
+
+    // Development watches every file that app.rs includes, also after one of them broke the build.
+    let other = tempfile::tempdir().unwrap();
+    let part = other.path().canonicalize().unwrap().join("part.rs");
+    let with_part = format!("{source}\n#[path = {part:?}]\nmod part;\n");
+    fs::write(root.join("app.rs"), with_part).unwrap();
+    for (text, passes) in [("", true), ("broken", false), ("", true)] {
+        fs::write(&part, text).unwrap();
+        let built = server.refresh();
+        assert_eq!(built.passed, passes, "{}", built.summary);
+        assert!(built.source_paths.contains(&part), "{text:?}");
+    }
+}

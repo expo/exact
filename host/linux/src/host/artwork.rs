@@ -159,6 +159,12 @@ impl<
         self.settle()
     }
 
+    /// The images of the applied revision.
+    #[cfg(feature = "drawn-elsewhere")]
+    pub fn images(&self) -> &[ImageNodeRow] {
+        self.artwork.as_deref().map_or(&[], |all| &all.images)
+    }
+
     /// Read the applied revision's images and drawings.
     pub(super) fn follow_artwork(&mut self) -> Result<(), String> {
         if let Some(artwork) = self.artwork.as_deref_mut() {

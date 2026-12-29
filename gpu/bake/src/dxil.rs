@@ -1,11 +1,12 @@
-//! WGSL to signed DXIL, one container per entry point (LLP 1187 D3). The translator writes
-//! HLSL with the canonical registers of `DXIL_SHADER_ABI`, and the Windows SDK's compiler
-//! compiles and its validator signs each entry.
+//! WGSL to signed Direct3D containers, one per entry point (LLP 1187 D3). The translator writes
+//! HLSL with the canonical registers of the shader ABI. For Direct3D 12 the Windows SDK's compiler
+//! compiles and its validator signs each entry; for Direct3D 11 `D3DCompile` does, which is part of
+//! Windows.
 use crate::reflect::{Shader, interfaces};
 use exact_gpu_device::VertexLayout;
 use exact_gpu_manifest::{
     check_vertex_layout,
-    dxil::{BakedDxilShader, SPECIAL_CONSTANTS_SPACE, check_container},
+    dxil::{BakedDxilShader, SPECIAL_CONSTANTS_SPACE, ShaderModel, check_container},
     vertex_layouts_digest,
 };
 use naga::back::hlsl;
@@ -117,7 +118,7 @@ impl DxilCompiler {
 
 /// The translator's options for the canonical registers. Each sampler's register is its
 /// binding, read back by `direct_samplers`.
-fn options(module: &naga::Module) -> Result<hlsl::Options, String> {
+fn options(module: &naga::Module, model: ShaderModel) -> Result<hlsl::Options, String> {
     let mut binding_map = hlsl::BindingMap::default();
     let mut sampler_buffer_binding_map = hlsl::SamplerIndexBufferBindingMap::default();
     for (_, global) in module.global_variables.iter() {
@@ -156,10 +157,13 @@ fn options(module: &naga::Module) -> Result<hlsl::Options, String> {
         }
     }
     Ok(hlsl::Options {
-        shader_model: hlsl::ShaderModel::V6_0,
+        shader_model: match model {
+            ShaderModel::V5_0 => hlsl::ShaderModel::V5_0,
+            ShaderModel::V6_0 => hlsl::ShaderModel::V6_0,
+        },
         binding_map,
         fake_missing_bindings: false,
-        special_constants_binding: Some(hlsl::BindTarget {
+        special_constants_binding: (model == ShaderModel::V6_0).then(|| hlsl::BindTarget {
             space: SPECIAL_CONSTANTS_SPACE as u8,
             register: 0,
             ..Default::default()
@@ -173,9 +177,9 @@ fn options(module: &naga::Module) -> Result<hlsl::Options, String> {
 
 /// Rewrites the translator's sampler heap reads, `static const SamplerState s =
 /// nagaSamplerHeap[nagaGroupNSamplerIndexArray[b]];`, to direct registers, `SamplerState s :
-/// register(sb, spaceN);`, and drops the heaps and index buffers. A text that still names
-/// either afterwards is refused.
-fn direct_samplers(source: &str) -> Result<String, String> {
+/// register(sb, spaceN);`, without the space in model 5.0, and drops the heaps and index buffers. A
+/// text that still names either afterwards is refused.
+fn direct_samplers(source: &str, model: ShaderModel) -> Result<String, String> {
     let mut groups = BTreeMap::new();
     let mut out = String::with_capacity(source.len());
     let refused = |line: &str| format!("unrecognized sampler declaration in HLSL: {line}");
@@ -219,9 +223,11 @@ fn direct_samplers(source: &str) -> Result<String, String> {
                 .ok_or_else(|| refused(line))?;
             let group = groups.get(index).ok_or_else(|| refused(line))?;
             let register: u32 = register.parse().map_err(|_| refused(line))?;
-            out.push_str(&format!(
-                "{ty} {name} : register(s{register}, space{group});\n"
-            ));
+            let space = match model {
+                ShaderModel::V5_0 => String::new(),
+                ShaderModel::V6_0 => format!(", space{group}"),
+            };
+            out.push_str(&format!("{ty} {name} : register(s{register}{space});\n"));
             continue;
         }
         out.push_str(line);
@@ -242,9 +248,13 @@ fn direct_samplers(source: &str) -> Result<String, String> {
 
 /// Translates one entry to HLSL with the canonical registers. Returns the text and the
 /// entry's HLSL name.
-fn translate(shader: &Shader, index: usize) -> Result<(String, String), String> {
+fn translate(
+    shader: &Shader,
+    index: usize,
+    model: ShaderModel,
+) -> Result<(String, String), String> {
     let entry = &shader.module.entry_points[index];
-    let options = options(&shader.module)?;
+    let options = options(&shader.module, model)?;
     let pipeline = hlsl::PipelineOptions {
         entry_point: Some((entry.stage, entry.name.clone())),
         // A baked entry is reused across sample counts. Preserve the pixel-center
@@ -259,7 +269,7 @@ fn translate(shader: &Shader, index: usize) -> Result<(String, String), String> 
         [Ok(name)] => name.clone(),
         other => return Err(format!("HLSL translation of {}: {other:?}", entry.name)),
     };
-    Ok((direct_samplers(&text)?, name))
+    Ok((direct_samplers(&text, model)?, name))
 }
 
 /// Bakes a signed container for each entry point and binds them to the vertex layouts that
@@ -268,6 +278,27 @@ pub fn bake_dxil(
     wgsl: &str,
     layouts: &[&[VertexLayout]],
     compiler: &DxilCompiler,
+) -> Result<BakedDxilShader, String> {
+    bake(wgsl, layouts, ShaderModel::V6_0, |text, name, profile| {
+        compiler.compile(text, name, profile)
+    })
+}
+
+/// The same for Direct3D 11. `compile` takes the HLSL, the name of its entry and the profile, `vs_5_0`
+/// or `ps_5_0`, and gives what `D3DCompile` does.
+pub fn bake_dxbc(
+    wgsl: &str,
+    layouts: &[&[VertexLayout]],
+    compile: impl Fn(&str, &str, &str) -> Result<Vec<u8>, String>,
+) -> Result<BakedDxilShader, String> {
+    bake(wgsl, layouts, ShaderModel::V5_0, compile)
+}
+
+fn bake(
+    wgsl: &str,
+    layouts: &[&[VertexLayout]],
+    model: ShaderModel,
+    compile: impl Fn(&str, &str, &str) -> Result<Vec<u8>, String>,
 ) -> Result<BakedDxilShader, String> {
     let shader = Shader::parse(wgsl)?;
     if shader.reflection.entries.len() != shader.module.entry_points.len()
@@ -287,12 +318,14 @@ pub fn bake_dxil(
     }
     let mut containers = Vec::new();
     for (index, entry) in shader.reflection.entries.iter().enumerate() {
-        let (text, name) = translate(&shader, index)?;
-        let profile = match entry.stage {
-            exact_gpu_device::Stages::Vertex => "vs_6_0",
-            _ => "ps_6_0",
+        let (text, name) = translate(&shader, index, model)?;
+        let profile = match (entry.stage, model) {
+            (exact_gpu_device::Stages::Vertex, ShaderModel::V5_0) => "vs_5_0",
+            (exact_gpu_device::Stages::Vertex, ShaderModel::V6_0) => "vs_6_0",
+            (_, ShaderModel::V5_0) => "ps_5_0",
+            (_, ShaderModel::V6_0) => "ps_6_0",
         };
-        let container = compiler.compile(&text, &name, profile)?;
+        let container = compile(&text, &name, profile)?;
         check_container(&container, entry).map_err(|e| format!("{}: {e}", entry.name))?;
         containers.push(container);
     }
@@ -315,6 +348,14 @@ pub fn bake_dxil(
 
 /// The HLSL the bake compiles for each entry, for inspection.
 pub fn translate_dxil(wgsl: &str) -> Result<Vec<String>, String> {
+    texts(wgsl, ShaderModel::V6_0)
+}
+
+pub fn translate_dxbc(wgsl: &str) -> Result<Vec<String>, String> {
+    texts(wgsl, ShaderModel::V5_0)
+}
+
+fn texts(wgsl: &str, model: ShaderModel) -> Result<Vec<String>, String> {
     let shader = Shader::parse(wgsl)?;
     if shader
         .reflection
@@ -327,7 +368,7 @@ pub fn translate_dxil(wgsl: &str) -> Result<Vec<String>, String> {
         );
     }
     (0..shader.module.entry_points.len())
-        .map(|i| translate(&shader, i).map(|(text, _)| text))
+        .map(|i| translate(&shader, i, model).map(|(text, _)| text))
         .collect()
 }
 
@@ -387,6 +428,15 @@ mod tests {
         assert!(texts[0].contains("space255"), "{}", texts[0]);
     }
 
+    /// Shader model 5.0 has neither register spaces nor root constants.
+    #[test]
+    fn model_5_binds_group_0_without_spaces() {
+        let texts = translate_dxbc(&SAMPLED.replace("@group(1)", "@group(0)")).unwrap();
+        assert!(!texts.concat().contains("space"), "{texts:?}");
+        let has = |text: &str| texts[1].contains(text);
+        assert!(has("SamplerState s : register(s5);") && has("register(t3)"));
+    }
+
     /// The restricting policy reaches the HLSL for uniforms: an index into a uniform array
     /// is clamped to the array, as it is for function, private and workgroup arrays.
     #[test]
@@ -406,9 +456,13 @@ mod tests {
         let heap = "SamplerState nagaSamplerHeap[2048]: register(s0, space0);\n\
             StructuredBuffer<uint> nagaGroup1SamplerIndexArray : register(t1, space254);\n\
             static const SamplerState s = nagaSamplerHeap[nagaGroup1SamplerIndexArray[5]]";
-        let error = direct_samplers(&format!("{heap}\n{text}")).unwrap_err();
+        let error = direct_samplers(&format!("{heap}\n{text}"), ShaderModel::V6_0).unwrap_err();
         assert!(error.contains("unrecognized sampler"), "{error}");
-        let error = direct_samplers("float4 f() { return nagaSamplerHeap[0]; }").unwrap_err();
+        let error = direct_samplers(
+            "float4 f() { return nagaSamplerHeap[0]; }",
+            ShaderModel::V6_0,
+        )
+        .unwrap_err();
         assert!(error.contains("left in HLSL"), "{error}");
     }
 
@@ -448,7 +502,7 @@ mod tests {
         let compiler = DxilCompiler::find().unwrap();
         let shader = Shader::parse(SAMPLED).unwrap();
         for (index, profile) in [(0, "vs_6_0"), (1, "ps_6_0")] {
-            let (text, name) = translate(&shader, index).unwrap();
+            let (text, name) = translate(&shader, index, ShaderModel::V6_0).unwrap();
             let signed = compiler.compile(&text, &name, profile).unwrap();
             let unvalidated = compiler.run(&text, &name, profile, &["-Vd"]).unwrap();
             assert_eq!(unvalidated[4..20], [0; 16]);
