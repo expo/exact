@@ -458,7 +458,7 @@ final class ImageLoader {
       return (flightKey, ticket)
     }
     let traits = UITraitCollection.current
-    let jobId = scheduler.enqueue(priority: priority) { [weak self] in
+    scheduler.enqueue(id: ticket, priority: priority) { [weak self] in
       let result: Result<LoadedImage, Error> = Result {
         if let loaded = try ImageDiskCache.decodeAsset(
           name, appFile: appFile, thumbnail: thumbnail, picture: pictures.read(name))
@@ -491,12 +491,15 @@ final class ImageLoader {
           // so subsequent rows referencing the same bundled JPEG hit cache immediately.
           self.remember(loaded, cacheKey, source: name)
         }
-        guard let entry = self.assetFlights.removeValue(forKey: flightKey) else { return }
+        // A cancelled decode can finish after a second request for the same key.
+        guard self.assetFlights[flightKey]?.jobId == ticket,
+          let entry = self.assetFlights.removeValue(forKey: flightKey)
+        else { return }
         for waiter in entry.waiters.values { waiter.done(result) }
       }
     }
     assetFlights[flightKey] = AssetFlight(
-      jobId: jobId, waiters: [ticket: (CacheOnlyField(nil), done)])
+      jobId: ticket, waiters: [ticket: (CacheOnlyField(nil), done)])
     return (flightKey, ticket)
   }
   func cancelAsset(_ key: NSString, _ ticket: UUID) {
