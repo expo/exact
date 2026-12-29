@@ -272,7 +272,7 @@ impl CoreSession {
                 extended = self.scene.reader.extended(id);
             }
         }
-        let same = self.scene.reader.prior_row(id, |prior| {
+        let (same, prior) = reader.replacing(id, |prior| {
             new.as_mut().is_some_and(|node| {
                 if !changed {
                     node.layout = prior.layout;
@@ -296,16 +296,11 @@ impl CoreSession {
         }
         let directed = new.as_ref().and_then(|n| n.layout?.parent).is_some();
         if changed || same.is_none() || new.is_none() {
-            reader.set_directed(
-                id,
-                directed,
-                #[cfg(debug_assertions)]
-                &mut self.counters,
-            )?;
             reader.set_extended(id, extended);
         }
         let new = reader.set(
             id.slot,
+            prior,
             new,
             #[cfg(debug_assertions)]
             &mut self.counters,
