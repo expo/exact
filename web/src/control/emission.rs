@@ -198,6 +198,8 @@ row_hooks! {
     pan_switch: bool = false,
     fieldset: bool = false,
     source_selection: bool = false,
+    /// The page can stand in a shadow tree.
+    hosted: bool = false,
     /// A styled editor has a `select`.
     formats: bool = false,
     /// A `select multiple` has a `change`.

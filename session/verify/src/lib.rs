@@ -617,8 +617,12 @@ fn walked(
         reached.entry(double.package_id().to_string()).or_default();
     }
     if !reached.is_empty() {
-        let cov =
-            exact_module_doubles::ProtocolCoverage::evaluate(&reached, &options.modeled_protocols);
+        let cov = exact_module_doubles::ProtocolCoverage::evaluate_for_app(
+            &reached,
+            &options.modeled_protocols,
+            app,
+            options.platform,
+        );
         world.extend(cov.receipt_lines());
         if !cov.coverage_complete {
             props.push(Claim::authored(

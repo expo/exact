@@ -43,17 +43,21 @@ impl Settings {
     }
 
     /// Give a window that opened its `restore` states: those from before a reload, or else those
-    /// that `stored` names. A record that the engine refuses leaves the declared values.
-    pub(crate) fn open(&self, engine: &mut CoreEngine) -> Result<(), String> {
+    /// that `stored` names.
+    pub(crate) fn open(
+        &self,
+        engine: &mut (impl crate::Carries + crate::Resolved),
+    ) -> Result<(), String> {
         if let Some(record) = self.window.lock().unwrap().take() {
-            let _ = engine.restore_window_record(&record);
+            engine.restore_window(&record);
         }
         let seeds = std::mem::take(&mut *self.seeds.lock().unwrap());
         if seeds.is_empty() {
             return Ok(());
         }
-        let plan = engine.plan();
-        let mut lengths = self.android.then(|| activity_lengths(engine));
+        let read = engine.read_engine();
+        let plan = read.plan();
+        let mut lengths = self.android.then(|| activity_lengths(read));
         let mut writes = Vec::new();
         for Seed { name, text, at } in &seeds {
             let mut slots = plan.restoration_state.iter().map(|row| row.slot);
@@ -68,7 +72,7 @@ impl Settings {
             let slot = plan.restoration_state[row].slot;
             writes.extend(restore(plan, plan.slot(slot).ty, text.as_bytes()).map(|v| (slot, v)));
         }
-        engine.settle_root_state(writes);
+        engine.settle_window(writes);
         Ok(())
     }
 

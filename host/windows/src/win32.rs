@@ -397,9 +397,18 @@ unsafe fn pump<C: crate::Sources>(hwnd: HWND, app: App<C>) -> Result<(), String>
     let bar = app.program.bar.clone().filter(|_| app.framed());
     #[cfg(feature = "tray")]
     let bar = bar.map(|menus| bar::Bar::attach(hwnd, menus)).transpose()?;
+    #[cfg(feature = "resident")]
+    let hidden = resident::starts_hidden(&app);
+    #[cfg(not(feature = "resident"))]
+    let hidden = false;
     #[cfg(feature = "shell")]
-    if let Some(shell) = &app.shell {
-        shell.open(hwnd)?;
+    let maximized = match &app.shell {
+        Some(shell) => shell.open(hwnd)?,
+        None => false,
+    };
+    #[cfg(feature = "shell")]
+    if maximized && !hidden {
+        ShowWindow(hwnd, SW_SHOWMAXIMIZED);
     }
     #[cfg(feature = "shell")]
     let place = app.shell.as_ref().and_then(|s| s.kept());
@@ -513,6 +522,12 @@ unsafe fn pump<C: crate::Sources>(hwnd: HWND, app: App<C>) -> Result<(), String>
         targets: targets.clone(),
         tx,
     });
+    #[cfg(feature = "resident")]
+    if hidden {
+        // Consume the launcher's show command before a second start can reach the port.
+        ShowWindow(hwnd, SW_HIDE);
+        port.targets.look.kept.hide(maximized);
+    }
     SetLastError(0);
     SetWindowLongPtrW(hwnd, GWLP_USERDATA, &*port as *const Port as isize);
     if GetLastError() != 0 {
@@ -544,8 +559,7 @@ unsafe fn pump<C: crate::Sources>(hwnd: HWND, app: App<C>) -> Result<(), String>
     let dpi = targets.look.dpi(hwnd);
     #[cfg(not(feature = "appearance"))]
     let dpi = GetDpiForWindow(hwnd);
-    // A window restored to its maximized place is visible already.
-    if IsWindowVisible(hwnd) == 0 {
+    if !hidden && IsWindowVisible(hwnd) == 0 {
         ShowWindow(hwnd, SW_SHOWNORMAL);
     }
     let worker = thread::Builder::new()
@@ -605,6 +619,9 @@ unsafe fn pump<C: crate::Sources>(hwnd: HWND, app: App<C>) -> Result<(), String>
     };
     #[cfg(feature = "player")]
     drop(panel);
+    // Leave the saved maximized placement alone if the window never came up.
+    #[cfg(feature = "resident")]
+    let place = place.filter(|_| !port.targets.look.kept.maximize());
     #[cfg(feature = "shell")]
     if let Some(file) = &place {
         #[cfg(feature = "resident")]

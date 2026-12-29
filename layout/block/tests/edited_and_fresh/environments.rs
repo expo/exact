@@ -1,0 +1,170 @@
+//! Texts whose size follows the environment, as with the text size that a user sets.
+use super::*;
+use std::{cell::Cell, task::Poll};
+
+/// This many words of 40 by 16. In the first environment the first line is 24 high, and the first
+/// two words stay together, as with a character of another font.
+struct Scaled(i32, Rc<Cell<bool>>);
+impl Scaled {
+    fn first(&self) -> [i32; 2] {
+        if self.1.get() {
+            [16, self.0.min(1)]
+        } else {
+            [24, self.0.min(2)]
+        }
+    }
+}
+impl MeasureLeaf for Scaled {
+    fn natural_block_is_final(&self) -> bool {
+        true
+    }
+    fn text_can_overflow(&self) -> bool {
+        true
+    }
+    fn baseline_stays_in_box(&self) -> bool {
+        false
+    }
+    fn unwrapped_text(&self) -> Result<Option<[LayoutUnit; 3]>, LeafFailure> {
+        let [line, _] = self.first();
+        Ok(Some([40 * self.0, line, line - 4].map(units)))
+    }
+    fn measure(&self, known: [Option<LayoutUnit>; 2]) -> Result<LeafMetrics, LeafFailure> {
+        let [line, together] = self.first();
+        let width = known[0].unwrap_or(units(40 * self.0));
+        let fit = (width.raw() / 64 / 40).max(1);
+        let rest = (self.0 - fit.max(together)).max(0);
+        let natural = units(line + 16 * ((rest + fit - 1) / fit));
+        let mut metrics = LeafMetrics::fixed([width, known[1].unwrap_or(natural)]);
+        metrics.contributions[1] = MinMaxSizes::fixed(natural);
+        metrics.widest_line = width.min(units(40 * self.0)).max(units(40 * together));
+        metrics.baseline = Some(units(line - 4));
+        if known[0].is_none() {
+            metrics.contributions[0].min_content = units(40 * together);
+        }
+        Ok(metrics)
+    }
+}
+
+/// The page with texts of so many words at these places.
+fn page(
+    root: &Node,
+    texts: &[(usize, i32)],
+    later: &Rc<Cell<bool>>,
+) -> (LayoutSession, Vec<NodeKey>) {
+    let mut registry = SolverRegistry::new(exact_layout_block::block_factory_with_measured_leaves);
+    registry.flex = exact_layout_flex::flex_factory;
+    exact_layout_grid::register_grid(&mut registry);
+    registry.register_measured_leaves();
+    let (mut tree, mut all) = (SimpleTree::default(), vec![]);
+    insert(&mut tree, None, root, &mut all);
+    for &(at, words) in texts {
+        let epoch = tree.epoch(all[at]);
+        let source: Rc<dyn MeasureLeaf> = Rc::new(Scaled(words, later.clone()));
+        tree.set_measured_leaf(all[at], epoch, Some(source))
+            .unwrap();
+    }
+    let job = LayoutReleases::default().into_job(1, 1, tree, registry);
+    (job, all)
+}
+
+/// Lays the page out and leaves the turn open. The number of boxes that were checked or laid out.
+fn lay(job: &mut LayoutSession, root: NodeKey, width: i32, later: bool, steps: bool) -> u32 {
+    let space = ConstraintSpace {
+        env: EnvRevision(1 + u64::from(later)),
+        ..in_width(width)
+    };
+    let slices = LayoutCheckpoints::default();
+    let roots = [(root, space, Solver::Block)];
+    let mut task = job.txn_revalidate_roots(&roots, &slices);
+    let result = if steps {
+        loop {
+            if let Poll::Ready(result) = slices.poll(task.as_mut(), &mut Budget::new(1)) {
+                break result;
+            }
+        }
+    } else {
+        slices.run_to_completion(task.as_mut(), &mut Budget::new(u32::MAX))
+    };
+    result.unwrap().nodes_revalidated
+}
+
+fn commit(job: &mut LayoutSession, root: NodeKey) -> Boxes {
+    while !job.commit_txn(&mut Budget::new(u32::MAX)) {}
+    let mut seen = vec![];
+    let root = job.accepted_fragment(root).unwrap();
+    boxes(job, root, LayoutPoint::default(), &mut seen, &mut vec![]);
+    seen
+}
+
+/// An edit after a turn in another environment asks no question of the earlier one again: the texts
+/// would answer it in the later one.
+#[test]
+fn an_edit_asks_nothing_of_an_earlier_environment() {
+    let mut low = flex(FlexDirection::Column);
+    (low.size[1], low.align_items) = (px(8.), AlignItems::Baseline);
+    let mut grows = style(Display::Block);
+    grows.flex_grow = 1.;
+    let words = |n| text(style(Display::Block), n);
+    let around = node(style(Display::Block), vec![words(1), words(4)]);
+    let root = block(vec![node(low, vec![node(grows, vec![around])])]);
+    let later = Rc::new(Cell::new(false));
+    let row = flex(FlexDirection::Row);
+
+    let (mut kept, all) = page(&root, &[(4, 1), (5, 4)], &later);
+    kept.begin_txn();
+    lay(&mut kept, all[0], 160, false, false);
+    commit(&mut kept, all[0]);
+    // In steps, the general solver leaves what it asked of the texts on record.
+    kept.begin_txn();
+    kept.txn_set_style(all[3], row.clone());
+    lay(&mut kept, all[0], 160, false, true);
+    commit(&mut kept, all[0]);
+    later.set(true);
+    kept.begin_txn();
+    lay(&mut kept, all[0], 320, true, false);
+    commit(&mut kept, all[0]);
+    kept.begin_txn();
+    kept.txn_set_leaf(all[4], Some(Rc::new(Scaled(2, later.clone()))));
+    // The text has another width. The answers of its row in the later environment hold.
+    assert_eq!(lay(&mut kept, all[0], 320, true, false), 2);
+    let now = commit(&mut kept, all[0]);
+
+    let (mut fresh, all) = page(&root, &[(4, 2), (5, 4)], &later);
+    fresh.begin_txn();
+    fresh.txn_set_style(all[3], row);
+    lay(&mut fresh, all[0], 320, true, false);
+    assert_eq!(now, commit(&mut fresh, all[0]));
+}
+
+/// The same for an edit in the turn that changes the environment.
+#[test]
+fn an_edit_in_another_environment_asks_nothing_of_the_earlier_one() {
+    let words = |n| text(style(Display::Block), n);
+    let mut wide = style(Display::Block);
+    wide.aspect_ratio = Some(AspectRatio::new(3., 1.));
+    let grid = node(
+        style(Display::Grid),
+        vec![words(1), node(wide, vec![words(1)])],
+    );
+    let root = block(vec![block(vec![grid])]);
+    let later = Rc::new(Cell::new(false));
+
+    let (mut kept, all) = page(&root, &[(3, 1), (5, 1)], &later);
+    kept.begin_txn();
+    lay(&mut kept, all[0], 120, false, false);
+    commit(&mut kept, all[0]);
+    kept.begin_txn();
+    kept.txn_set_leaf(all[5], Some(Rc::new(Scaled(1, later.clone()))));
+    lay(&mut kept, all[0], 120, false, false);
+    while kept.rollback_txn(&mut Budget::new(u32::MAX)).is_none() {}
+    later.set(true);
+    kept.begin_txn();
+    kept.txn_set_leaf(all[3], Some(Rc::new(Scaled(0, later.clone()))));
+    lay(&mut kept, all[0], 320, true, false);
+    let now = commit(&mut kept, all[0]);
+
+    let (mut fresh, all) = page(&root, &[(3, 0), (5, 1)], &later);
+    fresh.begin_txn();
+    lay(&mut fresh, all[0], 320, true, false);
+    assert_eq!(now, commit(&mut fresh, all[0]));
+}

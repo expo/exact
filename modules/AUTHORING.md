@@ -108,6 +108,7 @@ Then read the part you need:
 - [Install a device module](#install-a-device-module): the ready-made camera, scanner, storage and other modules.
 - [Put readings above a sentence](#put-readings-above-a-sentence): furigana over selectable text on iOS, macOS and the web.
 - [Port a label scanner](#port-a-label-scanner): read text in a photo on the device.
+- [Keep drafts and preferences](#keep-drafts-and-preferences) in string keys.
 - [Keep files between launches](#keep-files-between-launches): durable, cached and account files.
 - [Edit documents in place on Android](#edit-documents-in-place-on-android): the system's file and folder pickers.
 - [Send a batch to Supabase](#send-a-batch-to-supabase).
@@ -195,12 +196,16 @@ key a sentence in `apple.permissions` explaining how the app uses the data.
 | `reminders` | iOS 17+, macOS 14+ | `reminders.write` | `NSRemindersFullAccessUsageDescription` |
 | `scanner` | iOS, macOS | None for image bytes | None |
 | [`screen-capture`](https://exact.expo.dev/docs/platforms/windows#take-a-picture-of-every-display) | Windows | `device.screen-capture` | None |
+| [`screenshots`](https://exact.expo.dev/docs/platforms/windows#save-an-existing-screenshot) | Windows | `fs.read` for the source and `fs.write screenshots:/` | None |
 | `shortcut-holds` | macOS | `device.global-shortcuts` | None |
 | `speech` | iOS, macOS | `speech.recognize`, `media.microphone` | `NSSpeechRecognitionUsageDescription`, `NSMicrophoneUsageDescription` |
 | [`speech-synthesis`](#highlight-the-spoken-text) | iOS, macOS, Android, web | None | None |
 | [`group-storage`](#share-files-between-ios-apps) | iOS, macOS | `group:<id>/` | App Group |
+| [`kv-storage`](#keep-drafts-and-preferences) | iOS, macOS, Android, web | `storage.files` | None |
 | [`storage`](#keep-files-between-launches) | iOS, macOS, Android | `storage.files` | None |
 | `system-audio` | macOS 14.2+ | `device.system-audio-recording` | `NSAudioCaptureUsageDescription` |
+| [`watch-pulse`](#show-apple-watch-heart-rate-on-iphone) | Standalone iOS | None | None |
+| [`watch-workout`](#show-apple-watch-heart-rate-on-iphone) | watchOS 26+ | `device.health-read`, `device.workout-processing` | `NSHealthShareUsageDescription` |
 | [`window-capture`](#capture-one-window) | macOS 15.2+, Windows | `device.window-capture` | None |
 | [`window-resize`](https://exact.expo.dev/docs/learn/windows#window-size-and-relaunch) | Standalone iOS 26+, macOS | None | None |
 
@@ -1165,6 +1170,121 @@ on its notification characteristic. A disconnect fails pending writes.
 A command still pending after ten seconds fails with `Timeout` and closes
 that connection.
 
+## Show Apple Watch heart rate on iPhone
+
+Start and stop a workout on Apple Watch. While both apps are active, an open
+iPhone page can show the same reading, for example beside a camera preview.
+The watch runs the workout on its own if the phone leaves.
+
+From your app directory, install both providers.
+
+```sh
+exact module install watch-workout
+exact module install watch-pulse
+```
+
+Keep the two `local/` packages the commands add to `app.json`. Merge these
+settings into the same file.
+
+```json
+{
+  "watch": { "source": "watch.contract", "component": "Workout" },
+  "grants": ["device.health-read", "device.workout-processing"],
+  "apple": {
+    "permissions": {
+      "NSHealthShareUsageDescription": "Show your heart rate on the watch and paired iPhone during a workout."
+    }
+  }
+}
+```
+
+Only the watch needs HealthKit and the workout background mode. Leave out
+`watch.sync`. The two features each need the single WatchConnectivity
+delegate. The live providers use [immediate messages](https://developer.apple.com/documentation/watchconnectivity/wcsession)
+and keep only the latest reading in memory. They never queue readings for
+offline delivery.
+
+Put the controls in `watch.contract`. Start requests permission to read heart
+rate and begins a [HealthKit workout](https://developer.apple.com/documentation/healthkit/running-workout-sessions)
+of type `other`. Stop cancels a pending start or ends the session without
+saving a workout. If the permission sheet is still open, another Start uses
+the same sheet. To change the activity type, edit
+`modules/watch-workout/watchos/Workout.swift`.
+
+```contract
+use startWorkout, stopWorkout, workoutPulse, PulseReading from "local/watch-workout"
+
+component Workout:
+  resource pulse = workoutPulse() as shape PulseReading
+  action start:
+    startWorkout()
+  action stop:
+    stopWorkout()
+  view:
+    column padding=6 gap=16:
+      if pulse.state == "live":
+        text `${pulse.bpm} bpm`
+      elif pulse.state == "stale":
+        text `Last ${pulse.bpm}, ${pulse.ageSeconds} s ago`
+      else:
+        text pulse.state
+      if pulse.state == "idle" || pulse.state == "stopped" || pulse.state == "failed":
+        button "Start" press=start
+      else:
+        button "Stop" press=stop
+```
+
+In `app.contract`, open the stream while the page is visible. For an app with
+several routes, include the condition that shows the camera in the same
+`when`. Hiding the page releases the subscription. The phone never starts a
+workout or asks for HealthKit access.
+
+```contract
+use watchPulse, PulseReading from "local/watch-pulse"
+
+type Page = { visibilityState: string }
+
+component App:
+  resource page = exactPage() as shape Page
+  resource pulse = watchPulse() when page.visibilityState == "visible" as shape PulseReading else empty()
+  action reconnect:
+    refresh pulse
+  view:
+    column padding=24 gap=12:
+      if current(pulse):
+        if pulse.state == "live":
+          text `${pulse.bpm} bpm`
+        elif pulse.state == "stale":
+          text `Last ${pulse.bpm} bpm, ${pulse.ageSeconds} s ago`
+        else:
+          text pulse.state
+        if pulse.state == "disconnected" || pulse.state == "stopped" || pulse.state == "failed":
+          button "Reconnect" press=reconnect
+```
+
+Run `exact check ios --strict` and
+[build and install both apps](../contract/reference/APP-JSON.md#an-apple-watch-app).
+Use a standalone iPhone app and its paired companion on an arm64 watch running
+watchOS 26 or later. Simulators can run the views. Check authorization and
+sensor readings on a physical pair with HealthKit in the watch profile.
+
+1. Open both apps and tap Start on the watch. Allow heart rate access. The
+   watch shows `waiting` until HealthKit supplies a sample. If it stays there,
+   check heart rate access in Health. The app cannot tell a denied read from
+   an empty result.
+2. Check that both show the latest beats per minute. A sample replaces the
+   last one only if its measurement time is later. Age in whole seconds
+   starts at measurement on the watch. At 10 seconds the state becomes
+   `stale` even if no new sample arrives. Show the age beside that last value.
+3. Lower your wrist or move out of reach. The phone clears the number and
+   ends the stream with `disconnected` when it loses contact or goes 12
+   seconds without a reply. The 12 seconds start when the page opens the
+   stream and restart with each reply. Bring both apps back to the foreground
+   and tap Reconnect to read the current workout.
+4. Tap Stop on the watch. The connected phone clears the number and ends
+   with `stopped`. A workout error ends it with `failed`. To try again, start
+   on the watch and tap Reconnect on the phone.
+
 ## Run a command-line tool
 
 Run `exact module install process` for a Mac or Linux app. In the `grants` of
@@ -1817,6 +1937,56 @@ final class LineScan: NSObject, DataScannerViewControllerDelegate,
   }
 }
 ```
+
+## Keep drafts and preferences
+
+Run `exact module install kv-storage` and add `"storage.files"` to `grants`
+in `app.json`. On iOS, macOS, Android and the web, each call chooses where
+to keep a string.
+
+- Pass `persistent: false` for a draft. Only this session can read it. It
+  disappears when the session ends.
+- Pass `persistent: true` for a preference. All sessions of the app can
+  read it, even after a relaunch or a change of account. The app uses
+  Application Support on Apple hosts, private files on Android and
+  `localStorage` under the origin and `app.id` on the web.
+
+The same key can hold a draft and a preference. Use 1 to 191 ASCII letters,
+digits, underscores, hyphens, dots or colons. The first character cannot
+be a dot or a colon. Case matters.
+
+```ts
+import { getItem, listKeys, removeItem, setItem } from "local/kv-storage";
+
+export async function saveDraft(key: string, value: string): Promise<boolean> {
+  return setItem({ key, value, persistent: false });
+}
+
+export async function loadDraft(key: string): Promise<string> {
+  return (await getItem({ key, persistent: false })) ?? "";
+}
+
+export async function savePreference(key: string, value: string): Promise<boolean> {
+  return setItem({ key, value, persistent: true });
+}
+
+export async function loadPreference(key: string): Promise<string> {
+  return (await getItem({ key, persistent: true })) ?? "";
+}
+
+export async function clearPreference(key: string): Promise<boolean> {
+  return removeItem({ key, persistent: true });
+}
+
+export async function listPreferences(prefix: string): Promise<string[]> {
+  return listKeys({ prefix, persistent: true });
+}
+```
+
+`getItem` returns `null` for a missing key. The example displays an empty
+string in that case. `removeItem` returns `false` if the key was absent.
+`listKeys` returns matching keys in ASCII order. Pass an empty prefix to
+list all the keys in the chosen store.
 
 ## Keep files between launches
 

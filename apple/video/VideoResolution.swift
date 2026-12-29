@@ -28,7 +28,16 @@ func videoResolution(box: CGSize, scale: CGFloat, fit: UInt32, picture: CGSize) 
 
 /// The applier configures a video before it mounts or resizes the view.
 struct VideoResolution {
-  var snapshot: (size: CGSize, scale: CGFloat)?
+  var snapshot: (size: CGSize, scale: CGFloat)? {
+    didSet {
+      // Playlist preparation can finish before the view has mounted but after configure returns.
+      if let snapshot, snapshot.size.width > 0, snapshot.size.height > 0, snapshot.scale > 0 {
+        viewport = snapshot
+      } else {
+        snapshot = nil
+      }
+    }
+  }
   private var viewport: (size: CGSize, scale: CGFloat)?
   var template: AVPlayerItem?
 
@@ -37,9 +46,7 @@ struct VideoResolution {
     inline: Bool, looper: AVPlayerLooper?
   ) {
     guard let asset = item.asset as? AVURLAsset, !asset.url.isFileURL else { return }
-    if let snapshot, snapshot.size.width > 0, snapshot.size.height > 0, snapshot.scale > 0 {
-      viewport = snapshot
-    } else if box.width > 0, box.height > 0, scale > 0 {
+    if snapshot == nil, box.width > 0, box.height > 0, scale > 0 {
       viewport = (box, scale)
     }
     let limit =
@@ -55,3 +62,8 @@ struct VideoResolution {
     for copy in looper?.loopingPlayerItems ?? [] where copy !== item { apply(copy) }
   }
 }
+
+@MainActor func startVideo<View>(_: View, _: URL, _: UInt32) -> AVQueuePlayer? { nil }
+
+func preparingVideo<T>(_: T) -> Bool { false }
+func cancelVideoStart<T>(_: T) {}

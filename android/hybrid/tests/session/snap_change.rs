@@ -50,7 +50,11 @@ struct App {
 
 impl App {
     fn open() -> Self {
-        let plan = contract::compile(SHELVES).unwrap();
+        Self::of(SHELVES)
+    }
+
+    fn of(source: &str) -> Self {
+        let plan = contract::compile(source).unwrap();
         let mut session = Session::boot(
             &plan.encode(),
             1,
@@ -134,6 +138,17 @@ fn a_shelf_reports_the_id_and_the_loop_key_of_its_element() {
     let (id, generation) = app.node("C");
     assert!(app.send(shelf, &format!("{id},{generation},0,0")));
     assert_eq!(app.heard(), "none:none C");
+}
+
+#[test]
+fn an_action_without_the_record_runs() {
+    let mut source = SHELVES.replace("settled(e: SnapEvent)", "settled");
+    let record = source.find("`${e.snap").unwrap();
+    let line = record + source[record..].find('\n').unwrap();
+    source.replace_range(record..line, r#"`${heard}rest `"#);
+    let mut app = App::of(&source);
+    assert_eq!(app.rest_on("B"), "rest ");
+    assert_eq!(app.rest_on("last"), "rest rest ");
 }
 
 #[test]

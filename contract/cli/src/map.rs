@@ -26,8 +26,8 @@ mod selection_sites;
 #[path = "style_sites.rs"]
 mod style_sites;
 
-pub(crate) use admission_sites::check_saved_host_support;
 pub use admission_sites::{binding_declarations, by_message, cache_only_image, unheeded_uses};
+pub(crate) use admission_sites::{check_saved_host_support, reorder_refusals};
 pub use component_locations::ComponentLocations;
 pub use development_table::{DevelopmentLocation, DevelopmentTable};
 
@@ -412,11 +412,11 @@ impl SourceMap {
         if !needed_locally && !retain {
             return Ok(None);
         }
-        let text = crate::typescript_exporting(
-            widget_plan.as_ref().unwrap_or(plan),
-            exports.as_deref(),
-            rust_sources,
-        )?;
+        let plan = widget_plan.as_ref().unwrap_or(plan);
+        let mut text = crate::typescript_exporting(plan, exports.as_deref(), rust_sources)?;
+        if let Some((manifest, _)) = self.admitted_manifest() {
+            manifest.declare_actor_reads(plan, &mut text);
+        }
         Ok(Some(PublicationDeclarations {
             text,
             replay: retain,
@@ -438,15 +438,24 @@ impl SourceMap {
         }
     }
 
-    /// The app files that `plan` can share on `host`, once that host delivers files.
+    fn shares_files_on(&self, plan: &exact_plan::Plan, host: &str) -> bool {
+        self.sites
+            .share_files
+            .keys()
+            .any(|&call| !skips_share(plan, call, host, true))
+    }
+
+    /// The app files that `plan` can share or preview on `host`.
     /// Drag and upload grants are separate.
     pub fn share_reads(&self, plan: &exact_plan::Plan, host: &str) -> exact_grants::GrantSet {
-        let mut calls = self.sites.share_files.keys();
+        if matches!(host, "ios" | "macos") && self.collection.is_some() {
+            return Default::default();
+        }
         let manifest = self.sources.manifest.as_ref();
         manifest
             .filter(|_| {
                 matches!(host, "ios" | "windows") && !self.sites.shown_files.is_empty()
-                    || calls.any(|&call| !skips_share(plan, call, host, true))
+                    || self.shares_files_on(plan, host)
             })
             .map_or_else(Default::default, |m| crate::grants::share(m))
     }
