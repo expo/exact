@@ -163,6 +163,7 @@ fn rustflags(plan: &CoreArchivePlan, linked: bool) -> Vec<&'static str> {
             plan.ibex_carrier && plan.uikit.delivery_check,
             "exact_update_script",
         ),
+        (plan.app_code, "exact_app_library"),
         (plan.app_http, "exact_app_http"),
         (plan.app_upload, "exact_app_upload"),
         (plan.app_download, "exact_app_download"),
@@ -642,6 +643,8 @@ pub struct CoreArchivePlan {
     pub paint_order: bool,
     /// Enable `ibex-carrier` when `app.ibc` ships beside `app.contract` (LLP 1208, P9).
     pub ibex_carrier: bool,
+    /// The app has a library of its own code (LLP 1279).
+    pub app_code: bool,
     pub app_http: bool,
     pub app_upload: bool,
     pub app_download: bool,
@@ -984,7 +987,11 @@ pub(super) fn plan_cfgs(plan: &CoreArchivePlan) -> impl Iterator<Item = &'static
 
 fn host_cfgs(plan: &CoreArchivePlan, linked: bool) -> impl Iterator<Item = &'static str> {
     let inputs = plan.piece == "inputs";
-    let calls = inputs && (plan.ibex_carrier || plan.mac_store.is_some() || plan.queries.is_some());
+    let calls = inputs
+        && (plan.ibex_carrier
+            || plan.app_code
+            || plan.mac_store.is_some()
+            || plan.queries.is_some());
     let mac = plan.appkit_host;
     cfgs([
         (!mac && plan.development, IOS_DEVELOPMENT),

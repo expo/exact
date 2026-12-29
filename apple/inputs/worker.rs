@@ -625,7 +625,7 @@ impl Engine for WorkerCore {
 
     fn take_cancelled(&mut self) -> Vec<Ticket> {
         let cancelled = self.loaded.take_cancelled();
-        #[cfg(all(exact_mac_calls, exact_app_http))]
+        #[cfg(all(exact_mac_calls, any(exact_app_http, exact_app_library)))]
         if !cancelled.is_empty() {
             let app = &mut self.meta.0.lock().unwrap().appkit;
             app.calls

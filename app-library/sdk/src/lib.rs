@@ -42,3 +42,31 @@ impl Error {
 pub fn reopen() {
     runtime::current(|runtime| runtime.reopen());
 }
+
+/// Makes `app.rs` the library of its app: `exact_app::export!(Notes: notes, addNote);` names the
+/// type that has the [`App`] trait, and each source that it answers.
+#[macro_export]
+macro_rules! export {
+    ($app:ty: $($source:ident),+ $(,)?) => {
+        #[no_mangle]
+        pub extern "C" fn exact_library_app() -> *const $crate::abi::Library {
+            static LIBRARY: std::sync::OnceLock<$crate::abi::Library> = std::sync::OnceLock::new();
+            LIBRARY.get_or_init(|| $crate::library::<$app>($crate::exports(&[$(stringify!($source)),+]), &[]))
+        }
+    };
+}
+
+#[doc(hidden)]
+pub fn exports(sources: &[&str]) -> &'static [u8] {
+    // No digest names the types yet. The app and its library come from one build.
+    let source = |name: &&str| {
+        Value::List(vec![
+            Value::Number(f64::from(abi::export::SOURCE)),
+            (*name).into(),
+            "".into(),
+        ])
+    };
+    let mut exports = Vec::new();
+    Value::List(sources.iter().map(source).collect()).encode(&mut exports);
+    exports.leak()
+}

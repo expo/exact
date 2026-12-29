@@ -25,7 +25,8 @@ use crate::{plist::render_plan_plist, select, MacosAppConfig, MacosBuildOptions,
 use exact_apple_tool::{
     build::{
         account_origin::{Account, ACCOUNT_SIGNING_REMEDY},
-        build_target_core_archive, build_target_origin_archive_with_options as build_origin,
+        app_code, build_target_core_archive,
+        build_target_origin_archive_with_options as build_origin,
         build_target_world_archive_with_options as build_world, clipboard, compile_macos_release,
         core_archive_recipe, delivery, link_swift_product,
         native_views::{local, reuse},
@@ -175,6 +176,26 @@ fn compile_clock(
 
 fn path_args(paths: impl IntoIterator<Item = PathBuf>) -> impl Iterator<Item = String> {
     paths.into_iter().map(|p| p.display().to_string())
+}
+
+fn code_of<'a>(
+    app: &'a Path,
+    config: &'a MacosAppConfig,
+    manifest: &'a serde_json::Value,
+    out: &Path,
+) -> Result<Option<app_code::Build<'a>>, String> {
+    if !config.app_code {
+        return Ok(None);
+    }
+    let work = out.join("app-code");
+    fs::create_dir_all(&work).map_err(|e| format!("{}: {e}", work.display()))?;
+    Ok(Some(app_code::Build {
+        app,
+        manifest,
+        work,
+        target: macos_target_triple(),
+        minimum: &config.minimum_os,
+    }))
 }
 
 fn swift_driver(triple: &str, sdk: &str) -> Vec<String> {
@@ -636,8 +657,13 @@ fn build_compiled(
         selected.archive_plan.ibex_carrier = false;
         selected.archive_plan.queries = queries;
     }
+    if config.app_code {
+        reject_if!(use_pack => BuildError::Admission(app_code::STANDALONE.into()));
+        selected.archive_plan.ibex_carrier = ibc.is_some();
+    }
     selected.archive_plan.quick = !options.release && !release.export_host_pack;
-    selected.archive_plan.app_http = exact_apple_tool::build::app_http(ibc.as_deref());
+    selected.archive_plan.app_http = exact_apple_tool::build::app_http(ibc.as_deref())
+        || (config.app_code && app_code::sends(&manifest.json));
     selected.archive_plan.app_upload = exact_apple_tool::build::app_upload(ibc.as_deref());
     selected.archive_plan.app_download = exact_apple_tool::build::app_download(ibc.as_deref());
     selected.archive_plan.app_secrets = exact_apple_tool::build::app_secrets(ibc.as_deref());
@@ -834,7 +860,11 @@ fn build_compiled(
     if selected.webview {
         crate::reader::bundle(&documents, &resources_dir)?;
     }
-    let mut swift_sources = host_sources(&selected, work_dir, ibex || config.store || live);
+    let mut swift_sources = host_sources(
+        &selected,
+        work_dir,
+        ibex || config.store || live || config.app_code,
+    );
     swift_sources.extend(launch_sources);
     swift_sources.extend(delivery_sources);
     let driver = swift_driver(&swift_triple, &sdk);
@@ -951,6 +981,12 @@ fn build_compiled(
     swift_args.extend(clipboard_links);
     swift_args.extend(package_links);
     swift_args.extend(path_args([clock_o, archive]));
+    if let Some(code) = code_of(app_dir, &config, &manifest.json, &local_work)? {
+        match options.release {
+            true => swift_args.extend(path_args(code.objects()?)),
+            false => code.bundle(&stage_bundle)?,
+        }
+    }
     let archives = update_archive.into_iter().chain(world_archive);
     swift_args.extend(path_args(archives.chain(uniform_archive)));
     swift_args.extend(strings(&["-o", stage_exec.to_str().unwrap()]));
@@ -1257,6 +1293,9 @@ pub fn build_dev_selection(
         fs::write(resources.join("sounds.json"), sounds.to_string()).map_err(|e| e.to_string())?;
         run_tool!("codesign", "--force", "--sign", "-", &candidate_bundle =>
             "codesign failed on dev host")?;
+        if let Some(code) = code_of(&app_dir, &config, &manifest.json, cache_dir)? {
+            code.bundle(&candidate_bundle)?;
+        }
         Ok::<_, String>((stage, candidate_bundle))
     };
     // The candidate is private until both validation and signing pass.

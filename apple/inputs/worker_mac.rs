@@ -770,7 +770,10 @@ pub(super) struct Projection {
     dropped_presses: u32,
     #[cfg(exact_mac_calls)]
     pub(super) calls: Vec<Call<<CoreEngine as Engine>::Capability>>,
-    #[cfg(all(exact_mac_calls, any(exact_app_http, exact_live_queries)))]
+    #[cfg(all(
+        exact_mac_calls,
+        any(exact_app_http, exact_app_library, exact_live_queries)
+    ))]
     pub(super) retired: Vec<Ticket>,
     /// The queries that main took and the engine still waits for.
     #[cfg(all(exact_mac_calls, exact_live_queries))]
@@ -1115,11 +1118,11 @@ pub unsafe extern "C" fn exact_worker_mac_calls_pump(
     }) {
         worker.mailbox().request_revision();
     }
-    #[cfg(any(exact_app_http, exact_live_queries))]
+    #[cfg(any(exact_app_http, exact_app_library, exact_live_queries))]
     let retired = std::mem::take(&mut s.meta.0.lock().unwrap().appkit.retired);
     let result = exact_apple_session::mac_calls::exchange_worker_calls(
         raw,
-        #[cfg(any(exact_app_http, exact_live_queries))]
+        #[cfg(any(exact_app_http, exact_app_library, exact_live_queries))]
         &retired,
         |answers| {
             for (cap, reply) in answers {
