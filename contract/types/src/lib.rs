@@ -999,7 +999,14 @@ pub fn check_all_with_unexpanded_hint<'a>(
     style_attr: fn(&str) -> bool,
     strings: Option<Arc<strings::Strings>>,
 ) -> Result<Checked<'a>, Vec<TypeError>> {
-    check_with_sites(file, (mapped, true, true), unexpanded_hint, style_attr, strings).0
+    check_with_sites(
+        file,
+        (mapped, true, true),
+        unexpanded_hint,
+        style_attr,
+        strings,
+    )
+    .0
 }
 
 /// Like [`check_all`], forcing full syntactic expansion of all components (used by explicit

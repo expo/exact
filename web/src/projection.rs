@@ -325,7 +325,10 @@ pub(crate) fn project_plan<'p>(
             census.inspector_documents = routes.len();
         }
         if let Some(t) = t_prov {
-            eprintln!("[exact-profile]     proj.provenance_sites: {:.1}ms", t.elapsed().as_secs_f64() * 1000.0);
+            eprintln!(
+                "[exact-profile]     proj.provenance_sites: {:.1}ms",
+                t.elapsed().as_secs_f64() * 1000.0
+            );
         }
     }
     let mut page = Page {
@@ -465,7 +468,11 @@ pub(crate) fn project_plan<'p>(
                 let result =
                     crate::activation_cache::ActivationCache::run(plan, &mut page, context.census);
                 if let Some(t) = t_act {
-                    eprintln!("[exact-profile]     proj.activation_run (js={}KB): {:.1}ms", page.activation.len() / 1024, t.elapsed().as_secs_f64() * 1000.0);
+                    eprintln!(
+                        "[exact-profile]     proj.activation_run (js={}KB): {:.1}ms",
+                        page.activation.len() / 1024,
+                        t.elapsed().as_secs_f64() * 1000.0
+                    );
                 }
                 let undeclared =
                     matches!(&result, Err(why) if why == crate::resource::sources::UNDECLARED);

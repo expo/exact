@@ -1022,7 +1022,11 @@ pub(crate) fn prepare_with_expanded_tier(
             }
         };
         if let Some(t) = t_iter {
-            eprintln!("[exact-profile]     admit.iter#{admit_iters} (keep={}): {:.1}ms", keep.len(), t.elapsed().as_secs_f64() * 1000.0);
+            eprintln!(
+                "[exact-profile]     admit.iter#{admit_iters} (keep={}): {:.1}ms",
+                keep.len(),
+                t.elapsed().as_secs_f64() * 1000.0
+            );
         }
         // Collect use contexts from the expanded root AND from kept component bodies (for nested DAG uses).
         let mut contexts = use_contexts(
@@ -1174,7 +1178,6 @@ pub(crate) fn prepare_with_expanded_tier(
                     "nested-dag-pruned",
                 );
             }
-
         }
         if next_keep != keep {
             unfiltered = None;
