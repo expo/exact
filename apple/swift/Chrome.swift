@@ -7,6 +7,12 @@ let chromeSegmentFlag: UInt32 = 1 << 17
 /// A tap opens the item's menu, so the item has no action of its own.
 let barMenuTap: UInt32 = 1 << 30
 
+@MainActor private func makeBarSelect(_: some UIView, _: UInt32, _: Snapshot) -> ProjectedBarButton?
+{ nil }
+@MainActor private func refreshBarSelects(
+  _: some UIView, _: Snapshot, _: Set<UInt32>, _: Set<UInt32>
+) {}
+
 @MainActor func projectedOverflow(_: some UINavigationItem) -> [UIBarButtonItem] { [] }
 
 // A module can install a menu anywhere in the navigation item. Replace
@@ -815,6 +821,9 @@ extension SessionView {
         view.isUserInteractionEnabled = false
         if #available(iOS 26, *) { barButton.hidesSharedBackground = true }
         if !item.spec.isEmpty { barButton.accessibilityLabel = item.spec }
+      } else if let select = makeBarSelect(self, id, s) {
+        barButton = select
+        barButton.toolbarGroup = item.group
       } else {
         let (title, symbol, label) = decodeChromeItemSpec(item.spec)
         let image = symbolImage(symbol, points: 22)
@@ -1123,6 +1132,7 @@ extension SessionView {
           (item as? ProjectedBarButton)?.applyFace(id, in: s, host: self)
         }
       #endif
+      refreshBarSelects(self, s, touched, ancestors)
       refreshChromeBadges(self, touched, ancestors)
       if !changed { refreshWordmarks(self, ancestors, itemRoutes) }
     }

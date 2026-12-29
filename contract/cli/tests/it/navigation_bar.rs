@@ -749,3 +749,34 @@ fn let_and_style_blocks_keep_the_toolbar_and_dialog_as_siblings() {
         assert!(warnings[0].message.contains("Move the `dialog` above"));
     }
 }
+
+#[test]
+fn a_header_places_a_select_but_keeps_groups_in_the_page() {
+    let header = r#"header:
+            h2 "Style"
+            row role="group":
+              select value="system" aria-label="Appearance":
+                option "System" value="system""#;
+    let src = stack("", "", "").replace("column \n", &format!("{header}\n          column\n"));
+    let check = |s: &str| {
+        let (result, warnings) = contract::compile_warned(s);
+        result.unwrap();
+        warnings
+            .into_iter()
+            .filter(|w| w.id.starts_with("lower-header-"))
+            .collect::<Vec<_>>()
+    };
+    let warnings = check(&src);
+    assert!(warnings.is_empty(), "{warnings:?}");
+    let grouped = src.replace(
+        "option ",
+        "optgroup label=\"Modes\":\n                  option ",
+    );
+    let warnings = check(&grouped);
+    assert_eq!(warnings.len(), 1);
+    assert!(warnings[0].message.contains("optgroup") && warnings[0].message.contains("page"));
+    let required =
+        |s: &str| contract::compile(&s.replace("header:", r#"header requires="navigation-bar":"#));
+    required(&src).unwrap();
+    assert!(required(&grouped).unwrap_err().message.contains("optgroup"));
+}

@@ -550,7 +550,11 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
       (multiColumn ? tbc.view : (activeView?.window != nil ? activeView : nil)) ?? tbc.view!
     let safe = target.safeAreaLayoutGuide.layoutFrame
     var whole = target.bounds
-    if target === tbc.view { whole.size.height -= underKeyboard }
+    if target === tbc.view {
+      whole.size.height -= underKeyboard
+    } else if let nav = adoptedNav, !nav.isToolbarHidden, let slot = nav.view.superview {
+      whole.size.height += max(0, slot.bounds.maxY - underKeyboard - nav.view.frame.maxY)
+    }
     guard whole.width > 0, whole.height > 0 else { return nil }
     var topInset = max(0, safe.minY - whole.minY)
     #if NAVIGATION && NAV_CHROME

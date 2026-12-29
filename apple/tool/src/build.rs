@@ -524,6 +524,10 @@ fn build_at(
             || own.config.uikit.hatches
             || (dedicated && !own.is_core() && (shortcuts || own.config.button_hints));
         sources.swift(flags.nav_chrome, "swift/Chrome");
+        sources.swift(
+            flags.nav_chrome && hooks.select_control && (reloadable || header_controls.select),
+            "controls/BarSelect",
+        );
         let segments = reloadable || header_controls.segments;
         own.config.title_segments = flags.nav_chrome && segments;
         sources.swift(own.config.title_segments, "title/TitleSegments");

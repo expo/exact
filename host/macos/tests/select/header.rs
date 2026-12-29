@@ -50,6 +50,7 @@ component Tab(add: action()):
     };
     for header in [
         "h1 \"A\"\nbutton \"Add\" press=go",
+        "h1 \"A\"\nselect value=q change=find aria-label=\"Scope\":\n  option \"All\" value=\"\"",
         "h1 \"A\"\nif n > 0:\n  button \"Add\" press=go",
         "h1 \"A\"\nAdd(add=go)",
         "link \"Next\" href=\"/\"\nh1 \"A\"",

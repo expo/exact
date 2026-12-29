@@ -661,8 +661,8 @@ fn bar_identifiers() -> (Probe, Probe) {
             },
             Mutation {
                 file: "TabBarHost.swift",
-                anchor: "let preview = preview(of: source, in: source)",
-                replacement: "!$active, let preview = preview(of: source, in: source)",
+                anchor: "return preview(of: source, in: source)",
+                replacement: "return $active ? nil : preview(of: source, in: source)",
                 failure: "the visible tab needs one preview during the handoff",
             },
             Mutation {

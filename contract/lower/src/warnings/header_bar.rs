@@ -104,7 +104,7 @@ fn part(node: &Node, styles: &[StyleDecl]) -> Part {
         return Part::Doubt;
     }
     if tag == "link"
-        || (tag == "select" && literal(attrs, "toolbarPlacement") == Some("search"))
+        || tag == "select"
         || role == Some("link")
         || literal(attrs, "href").is_some_and(|s| !s.is_empty())
         || (role == Some("status") && tag != "header")
@@ -343,6 +343,25 @@ pub(super) const NOT_THE_BAR: &str = "the header is drawn in the page as written
 /// The other repairs `lower-header-no-bar` names: a site's header, and the route's own chrome.
 pub(super) const OR_NO_BAR: &str = "; or, for a site's header, say `appearance=\"none\"` on it; or, if this screen draws its own chrome, say `navigationBar=\"none\"` on the route's element (the one with `navigationKey`, not its line under `routes`)";
 
+/// A select that the bar cannot present keeps the whole header in the page.
+pub(super) fn page_select(nodes: &[Node], styles: &[StyleDecl]) -> Option<Span> {
+    fn grouped(node: &Node) -> bool {
+        matches!(node, Node::Element { tag, .. } if tag == "optgroup")
+            || node.child_lists().any(|list| list.iter().any(grouped))
+    }
+    nodes.iter().find_map(|node| match part(node, styles) {
+        Part::Box => page_select(kids(node), styles),
+        Part::Item
+            if matches!(node, Node::Element { tag, attrs, .. }
+            if tag == "select" && literal(attrs, "toolbarPlacement") != Some("search")
+                && (has(attrs, "multiple") || grouped(node))) =>
+        {
+            Some(node.span())
+        }
+        _ => None,
+    })
+}
+
 /// `lower-header-unplaced`: a node in a route's first `header` that the
 /// iOS navigation bar does not place (LLP 1075.003 §9.10, LLP 1116 D6). The
 /// bar takes one heading as its title (with the symbol images beside it in
@@ -375,6 +394,14 @@ pub(super) fn route_header<'a>(
         return;
     };
     if tag != "header" || nested_header::no_bar(attrs) {
+        return;
+    }
+    if let Some(span) = page_select(kids(header), styles) {
+        out.push(LowerError {
+            id: "lower-header-no-bar",
+            message: "A `select` with `optgroup` or `multiple` keeps this header in the page on iOS and macOS. Move the select below the `header` or use a single choice with ungrouped options to get a native bar.".into(),
+            span,
+        });
         return;
     }
     let mut bar = Bar::default();

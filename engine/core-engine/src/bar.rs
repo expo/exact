@@ -98,7 +98,7 @@ pub(super) fn read(row: &TextNode, site: Site, plan: &Plan) -> Result<BarNode, S
         NodeType::from_wire(site.node_type).expect("admitted node kind")
     };
     let search_control = search_control(props_read.carried().as_deref());
-    let facts = fact::from_attrs(fact::BarAttrs {
+    let mut facts = fact::from_attrs(fact::BarAttrs {
         node_type: Some(node_type),
         role: role.as_deref(),
         heading_level: props_read.heading_level().map(i64::from),
@@ -115,6 +115,9 @@ pub(super) fn read(row: &TextNode, site: Site, plan: &Plan) -> Result<BarNode, S
         opens: opens || search_control,
         back: None,
     });
+    if facts & fact::SELECT != 0 && props_read.flag(PropId::Multiple as u16) == Some(true) {
+        facts |= fact::PAGE_CHOICE;
+    }
     Ok(BarNode {
         facts,
         role,

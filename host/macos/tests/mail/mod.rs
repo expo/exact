@@ -1343,3 +1343,43 @@ fn motion_results() {
         include_str!("MotionResultsWindow.swift"),
     );
 }
+
+#[test]
+#[ignore = "chooses a header select in an AppKit toolbar"]
+fn header_select_in_the_window_toolbar() {
+    for worker in [false, true] {
+        exercise_list_fixture(
+            worker,
+            "HeaderSelect",
+            r#"routes nav:
+  home "/"
+component App:
+  state mode = "system"
+  state locked = false
+  action pick(value: string):
+    mode = value
+  action reset:
+    if mode == "system":
+      locked = true
+    mode = "system"
+  view:
+    main navigationKey=`${top(nav).id}` navigationBack="back" width="100%" height="100%":
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${e.id}` position="absolute" inset=0:
+          header:
+            select value=mode change=pick disabled=locked aria-label="Appearance":
+              option "System" value="system"
+              option "Light" value="light" disabled=true
+              option "Dark" value="dark"
+            h2 "Style"
+          text mode testId="mode"
+          button "Reset" press=reset testId="reset"
+          list virtualized=true listStyle="none" width=240 height=200 estimated-item-height=40:
+            for i in range(20) key=i:
+              row height=40:
+                text `Item ${i}`
+"#,
+            include_str!("HeaderSelectWindow.swift"),
+        );
+    }
+}

@@ -1,6 +1,10 @@
 import AppKit
 import Foundation
 
+@inline(__always) @MainActor private func toolbarSelect<T>(_: T, _: UInt32) -> NSPopUpButton? {
+  nil
+}
+
 /// Native macOS window chrome, toolbar projection, workspace installation, drag regions,
 /// and translucent/Liquid Glass material surfaces (`Trap 24`) (`LLP 1115.002`, `LLP 1252` Slice 2).
 
@@ -170,6 +174,13 @@ final class MacToolbarHost: NSObject, NSToolbarDelegate, NSToolbarItemValidation
     }
     let icon = spec.symbolName.flatMap {
       macTemplateIcon($0, 17) ?? NSImage(systemSymbolName: $0, accessibilityDescription: spec.title)
+    }
+    if let popup = toolbarSelect(self, spec.nodeId) {
+      item.view = popup
+      item.label = popup.accessibilityLabel() ?? spec.title
+      item.toolTip = spec.toolTip ?? item.label
+      popup.isEnabled = spec.enabled
+      return item
     }
     let press = #selector(handleItem(_:))
     let menuButton = spec.hasMenu ? toolbarMenuButton(spec.title, self, press) : nil

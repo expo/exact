@@ -70,6 +70,8 @@ pub(crate) fn presented(plan: &Plan) -> bool {
 pub struct Controls {
     /// A button or a link.
     pub action: bool,
+    /// A pop-up menu of choices.
+    pub select: bool,
     /// A search field.
     pub search: bool,
     /// A tab list.
@@ -180,6 +182,13 @@ pub fn controls(plan: &Plan) -> Controls {
                 return !held.is_empty() && !own || held.into_iter().any(|bar| !tapped.insert(bar));
             }
             !held.is_empty() && bar_action(plan, &node, titles.contains(&id))
+        }),
+        select: plan.nodes.iter().any(|node| {
+            node.node_type == NodeType::Control as u8
+                && is(&node, PropId::Type, "select")
+                && !is(&node, PropId::ToolbarPlacement, "search")
+                && !never(&node)
+                && !held(&node).is_empty()
         }),
         search: search_fields(plan).any(|node| !never(&node) && !held(&node).is_empty()),
         segments: plan.nodes.iter().any(|node| {
