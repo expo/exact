@@ -191,6 +191,33 @@ impl App for Careless {
                     self.table.set(Some(tables[0]));
                     number(0)
                 }
+                "put" => {
+                    let url = args[0].text().unwrap();
+                    let method = args[1].text().unwrap();
+                    let name = args[2].text().unwrap();
+                    let value = args[3].text().unwrap();
+                    let body = args[4].text().unwrap();
+                    let reply = http::request(method, url)
+                        .header(name, value)
+                        .header("X-Tag", "a")
+                        .header("X-Tag", "b")
+                        .body(body)
+                        .send()
+                        .await?;
+                    let etag = reply.header("etag").unwrap_or("").to_owned();
+                    let body = String::from_utf8_lossy(&reply.body).into_owned();
+                    let headers = reply
+                        .headers
+                        .into_iter()
+                        .map(|(k, v)| Value::List(vec![Value::Text(k), Value::Text(v)]))
+                        .collect();
+                    Ok(Value::Record(vec![
+                        Value::Number(f64::from(reply.status)),
+                        Value::Text(body),
+                        Value::Text(etag),
+                        Value::List(headers),
+                    ]))
+                }
                 _ => Err(Error::code("E_ARGUMENTS", source)),
             }
         })

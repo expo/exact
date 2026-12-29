@@ -24,7 +24,7 @@ pub struct AppLibraries {
 
 #[cfg(test)]
 impl AppLibraries {
-    pub(super) fn linked(entries: &'static [abi::Entry], grants: &'static str) -> Self {
+    pub(super) fn linked(entries: &'static [abi::Entry], grants: &str) -> Self {
         Self {
             entries: entries.as_ptr(),
             count: entries.len(),

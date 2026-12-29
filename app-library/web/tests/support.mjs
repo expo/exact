@@ -1,8 +1,9 @@
-import { existsSync, mkdirSync, readdirSync, unlinkSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, unlinkSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { start } from '../carrier.mjs';
+import { KOTLIN_WASM_OPTIONS, adaptKotlinWasm } from '../../kotlin/web/adapter.mjs';
 
 export const ROOT = resolve(fileURLToPath(new URL('../../..', import.meta.url)));
 export const TARGET = resolve(ROOT, process.env.CARGO_TARGET_DIR ?? 'target');
@@ -10,6 +11,7 @@ export const WASM_OUT = join(TARGET, 'wasm32-unknown-unknown', 'release');
 export const TYPES = 'notes-1';
 export const SOURCES = [
   'addNote',
+  'putNote',
   'readNotes',
   'count',
   'sum',
@@ -133,10 +135,17 @@ export function decodeValue(bytes) {
 
 export const encodeArgs = (items = []) => encodeValue(list(items));
 export const noteVal = (status, body) => record([num(status), text(body)]);
+export const putVal = (status, body, etag, headers = []) => record([
+  num(status),
+  text(body),
+  text(etag),
+  list(headers.map(([k, v]) => list([text(k), text(v)]))),
+]);
 export const countVal = (n, afterFailure) => record([num(n), bool(afterFailure)]);
-export const okReply = (status, body) => ({
+export const okReply = (status, body, headers = []) => ({
   ok: true,
   status,
+  headers,
   body: typeof body === 'string' ? UTF8_ENCODE.encode(body) : body,
 });
 export const errReply = (reason) => ({ ok: false, reason });
@@ -302,8 +311,95 @@ export async function buildFixtures() {
     if (rlib) rlibs[row.target.name] = rlib;
   }
 
-  cachedFixtures = { clang, rustPath, rustBytes, rustModule, cPath, cBytes, cModule, rlibs };
+  const kotlin = await buildKotlinWasm(
+    [
+      'app-library/kotlin/fixture/src/Notes.kt',
+      'app-library/kotlin/fixture/src/NotesWasm.kt',
+    ],
+    'notes_kotlin',
+  );
+
+  cachedFixtures = { clang, rustPath, rustBytes, rustModule, cPath, cBytes, cModule, kotlin, rlibs };
   return cachedFixtures;
+}
+
+/**
+ * Compiles shared `exact.app` Wasm sources plus `fixtureSources` with `kotlinc-js -Xwasm`.
+ * Returns `null` when `EXACT_JAVA_HOME` or `EXACT_KOTLIN_HOME` is unset.
+ */
+export async function buildKotlinWasm(fixtureSources, outName) {
+  const javaHome = process.env.EXACT_JAVA_HOME;
+  const kotlinHome = process.env.EXACT_KOTLIN_HOME;
+  if (!javaHome || !kotlinHome) return null;
+
+  const kotlincJs = join(kotlinHome, 'bin/kotlinc-js');
+  const stdlibKlib = join(kotlinHome, 'lib/kotlin-stdlib-wasm-js.klib');
+  const outRoot = join(TARGET, 'kotlin-wasm', outName);
+  const klibDir = join(outRoot, 'klib');
+  const outDir = join(outRoot, 'out');
+  mkdirSync(klibDir, { recursive: true });
+  mkdirSync(outDir, { recursive: true });
+
+  const commonDir = join(ROOT, 'app-library/kotlin/src/common');
+  const commonFiles = readdirSync(commonDir)
+    .filter((f) => f.endsWith('.kt'))
+    .sort()
+    .map((f) => join(commonDir, f));
+  const sources = [
+    ...commonFiles,
+    join(ROOT, 'app-library/kotlin/src/wasm/Platform.kt'),
+    ...fixtureSources.map((p) => resolve(ROOT, p)),
+  ];
+
+  const env = { JAVA_HOME: javaHome };
+  runChecked(
+    [
+      kotlincJs, '-Xwasm', '-Xwasm-target=wasm-js',
+      '-libraries', stdlibKlib,
+      '-ir-output-dir', klibDir, '-ir-output-name', outName,
+      '-nopack', `-Xir-module-name=${outName}`,
+      ...sources,
+    ],
+    env,
+  );
+  runChecked(
+    [
+      kotlincJs, '-Xwasm', '-Xwasm-target=wasm-js',
+      '-libraries', stdlibKlib,
+      `-Xinclude=${klibDir}`,
+      '-ir-output-dir', outDir, '-ir-output-name', outName,
+      '-Xir-produce-js', `-Xir-module-name=${outName}`, '-Xir-dce',
+    ],
+    env,
+  );
+
+  // Stub module so the compiler-generated `import-object.mjs` resolves `./exact-host.mjs` cleanly
+  // in ESM before `adaptKotlinWasm` injects each opening's real host callbacks.
+  const hostStubPath = join(outDir, 'exact-host.mjs');
+  writeFileSync(
+    hostStubPath,
+    'export function wake() {}\nexport function read() { return 1; }\nexport function grow() { return 0; }\n',
+  );
+
+  const wasmPath = join(outDir, `${outName}.wasm`);
+  const importObjectPath = join(outDir, `${outName}.import-object.mjs`);
+  const jsBuiltinsPath = join(outDir, `${outName}.js-builtins.mjs`);
+
+  const wasmBytes = new Uint8Array(await Bun.file(wasmPath).arrayBuffer());
+  const wasmModule = new WebAssembly.Module(wasmBytes, KOTLIN_WASM_OPTIONS);
+  const { importObject } = await import(`${pathToFileURL(importObjectPath).href}?t=${Date.now()}`);
+  const library = adaptKotlinWasm(wasmModule, importObject);
+
+  return {
+    outDir,
+    wasmPath,
+    wasmBytes,
+    wasmModule,
+    importObjectPath,
+    jsBuiltinsPath,
+    hostStubPath,
+    library,
+  };
 }
 
 /** Compiles a Rust test fixture against the already-built `exact_app` wasm32 rlib. */

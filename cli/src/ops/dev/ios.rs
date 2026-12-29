@@ -184,8 +184,17 @@ pub(super) fn publish(
     if current.key != next.key || resources(current.path)? != resources(next.path)? {
         return Err("The host or its resources changed.".into());
     }
-    let bytes = std::fs::read(next.path.join("hello.plan"))?;
-    send_edit(dir, &bytes)?;
+    // The running app reads source positions and styles from the tables of its own plan.
+    let mut save = Vec::new();
+    for name in ["hello.plan", "hello.sites", "hello.selections"] {
+        let part = std::fs::read(next.path.join(name))?;
+        if name == "hello.plan" && part.len() > 2_097_152 {
+            return Err("The plan exceeds the 2 MiB live edit limit.".into());
+        }
+        save.extend((part.len() as u32).to_be_bytes());
+        save.extend(part);
+    }
+    send_edit(dir, &save)?;
     *running = built;
     Ok(())
 }
@@ -197,8 +206,9 @@ fn send_edit(dir: &Path, bytes: &[u8]) -> Result<()> {
         os::unix::net::UnixStream,
         time::Duration,
     };
-    if bytes.len() > 2_097_152 {
-        return Err("The plan exceeds the 2 MiB live edit limit.".into());
+    // The app tells a save from a command by its first byte, which is zero below this size.
+    if bytes.len() >= 1 << 24 {
+        return Err("The plan and its tables exceed the 16 MiB live edit limit.".into());
     }
     // simctl returns a PID before UIKit has opened the first scene.
     let until = std::time::Instant::now() + Duration::from_secs(10);
@@ -280,6 +290,8 @@ fn ios_publish_changes_the_running_build_only_after_a_complete_reply() {
         .unwrap_err()
         .to_string()
         .contains("2 MiB"));
+    fs::write(next.join("hello.sites"), "sites").unwrap();
+    fs::write(next.join("hello.selections"), "").unwrap();
     for (name, reply, success) in [
         ("second", "{\"applied\":true}", false),
         ("second", "{\"applied\":false}\n", false),
@@ -291,10 +303,15 @@ fn ios_publish_changes_the_running_build_only_after_a_complete_reply() {
         let result = std::thread::scope(|scope| {
             scope.spawn(|| {
                 let (mut client, _) = listener.accept().unwrap();
-                let mut frame = vec![0; 4 + name.len()];
+                let mut save = Vec::new();
+                for part in [name, "sites", ""] {
+                    save.extend((part.len() as u32).to_be_bytes());
+                    save.extend(part.as_bytes());
+                }
+                let mut frame = vec![0; 4 + save.len()];
                 client.read_exact(&mut frame).unwrap();
-                assert_eq!(frame[..4], (name.len() as u32).to_be_bytes());
-                assert_eq!(&frame[4..], name.as_bytes());
+                assert_eq!(frame[..4], (save.len() as u32).to_be_bytes());
+                assert_eq!(frame[4..], save);
                 client.write_all(reply.as_bytes()).unwrap();
             });
             save(&mut running, "core", name)
