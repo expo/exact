@@ -384,7 +384,10 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                             || *placed_grid
                             || styles.and_then(|unit| (unit.grid?.tracks)(p, &b)).is_none());
                     let (mut block, mut none, mut other_display) = (false, false, false);
+                    // Only filters need the choices of a paint binding before it binds.
+                    // A fixed product also uses them to explain a missing value reader.
                     let closed = SELECT & BOUND_STYLE != 0
+                        && (style.is_some() || filter || paint && links.product.is_some())
                         && code::guarded_values::<SELECT>(p, &b, |v| {
                             if style == Some(P::DISPLAY) {
                                 let word = v.as_str()?;

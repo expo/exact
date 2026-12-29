@@ -487,3 +487,22 @@ fn unstyled_product_refuses_a_plain_table_before_boot() {
     let report = links.admit_linked::<false, PROPERTY_WORDS>(&plan).unwrap();
     assert_eq!(report.missing.get("layout.solver.grid"), Some(&1));
 }
+
+#[test]
+fn text_choices_do_not_allocate_style_values() {
+    let plan = contract::compile(
+        "component App:\n  state on = true\n  view:\n    text (on ? \"Day\" : \"Night\")\n",
+    )
+    .unwrap();
+    let with_styles = state::work_tests::allocations(|| {
+        DYNAMIC.admit(&plan).unwrap().require_supported().unwrap();
+    });
+    let without_styles = state::work_tests::allocations(|| {
+        DYNAMIC
+            .admit_linked::<true, { !BOUND_STYLE }>(&plan)
+            .unwrap()
+            .require_supported()
+            .unwrap();
+    });
+    assert_eq!(with_styles, without_styles);
+}
