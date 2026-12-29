@@ -196,3 +196,22 @@ fn macos_window_subtitle_links_only_for_a_header_with_its_own_text() {
         assert_eq!(linked(&page(header)), shown, "{header}");
     }
 }
+
+#[test]
+fn only_a_paired_multiple_select_links_mac_search_tokens() {
+    let config = MacosAppConfig::defaults_for("Study");
+    for (file, tokens) in [("search.contract", false), ("search-tokens.contract", true)] {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/mail")
+            .join(file);
+        let plan = contract::compile_path(&path).unwrap();
+        let (selected, args) =
+            exact_macos::build::preview_recipe_args(&plan, &config, true).unwrap();
+        let (_, swift) = emit_links(&selected);
+        assert_eq!(
+            args.iter().any(|arg| arg.contains("exact_search_tokens")),
+            tokens
+        );
+        assert_eq!(swift.contains("class MacTokenSearch:"), tokens);
+    }
+}

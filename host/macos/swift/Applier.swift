@@ -462,7 +462,8 @@ extension SessionView {
       guard let node = snapshot.node(id) else { continue }
       let projected = node.kind == SceneKind.field.rawValue && isAppToolbarChromeNode(snapshot, id)
       let tier: SceneTier =
-        projected || macDrawsTextAlone(self, snapshot, node)
+        projected || projectSearchTokens(self, snapshot, id)
+          || macDrawsTextAlone(self, snapshot, node)
         ? .nothing
         : routeRoots.contains(id) || boxEdges(snapshot, id) != 0 || zoomChild(snapshot, id)
           ? .view : snapshot.tier(node)
