@@ -569,7 +569,6 @@ pub(super) struct SwiftHooks {
     pub scroll_touch: bool,
     pub pinned_headers: bool,
     pub grouped_rows: bool,
-    pub split_sidebar: bool,
     pub sidebar_counts: bool,
     pub delete_rows: bool,
     pub swipe_actions: bool,

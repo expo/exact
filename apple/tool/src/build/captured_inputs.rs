@@ -371,7 +371,10 @@ impl super::swift_hooks::SwiftHooks {
         let resize = self.resizable_split();
         sources.swift(
             self.window_host
-                && (self.owner.inspector || self.split_sidebar || resize || self.hides_panes()),
+                && (self.owner.inspector
+                    || self.owner.split_sidebar
+                    || resize
+                    || self.hides_panes()),
             "panes/Inspector",
         );
         sources.swift(resize, "panes/SplitResize");

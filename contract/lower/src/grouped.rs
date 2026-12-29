@@ -91,6 +91,10 @@ pub(crate) fn style(tag: &str, attrs: &[Attr]) -> Result<Option<&'static str>, L
 
 /// [`style`] with the words after it.
 pub(crate) fn looks(tag: &str, attrs: &[Attr]) -> Result<Option<Look>, LowerError> {
+    looks_for(tag, attrs, true)
+}
+
+fn looks_for(tag: &str, attrs: &[Attr], ios: bool) -> Result<Option<Look>, LowerError> {
     if tag == "list" {
         if let Some(a) = attrs.iter().rev().find(|a| a.name == "appearance") {
             let written = match &a.value {
@@ -134,7 +138,7 @@ pub(crate) fn looks(tag: &str, attrs: &[Attr]) -> Result<Option<Look>, LowerErro
             named.span,
         );
     }
-    look(named_style, named.span).map(Some)
+    look(named_style, named.span, ios).map(Some)
 }
 
 /// A sheet row's name mark: the lowering takes marked rows out before an

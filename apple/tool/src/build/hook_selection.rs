@@ -11,7 +11,7 @@ use std::{
 impl SwiftHooks {
     pub(super) fn sidebar_lists(&self) -> bool {
         self.grouped_rows
-            && (self.owner.inspector || self.split_sidebar)
+            && (self.owner.inspector || self.owner.split_sidebar)
             && self.window_host
             && self.route_split
             && self.chrome_badges
@@ -107,8 +107,6 @@ impl SwiftHooks {
         self.in_app_abi = in_app_abi;
         self.in_app_styled = styled;
         self.route_split = !plan.route_splits.is_empty();
-        self.split_sidebar =
-            self.route_split && exact_apple_stamp::classify::unlinked_sidebar(plan).is_some();
         self.modal_sheets = navigation && reloadable || sheets;
         self.page_grounds = navigation && (reloadable || selection::page_fills(plan));
         self.route_splits = window_hooks::route_split_specs(plan);

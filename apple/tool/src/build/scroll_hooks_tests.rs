@@ -996,7 +996,10 @@ component Deck:
 
 #[test]
 fn split_sidebar_links_without_an_inspector() {
-    let source = SPLIT;
+    // Fixed margins remove the grouped metrics that also request controller insets.
+    let source = SPLIT
+        .replace("list id", "list cardInset=12 id")
+        .replace("section:", "section margin-top=20:");
     for (style, expected) in [("sidebar", true), ("inset-grouped", false)] {
         let plan = contract::compile(&source.replace("sidebar", style)).unwrap();
         let plan = exact_plan::Plan::decode(&plan.encode()).unwrap();
@@ -1020,6 +1023,7 @@ fn split_sidebar_links_without_an_inspector() {
             expected
         );
         let mut hooks = SwiftHooks {
+            owner: crate::build::swift_hooks::owner_policy(&plan),
             appearance: true,
             ..Default::default()
         };
@@ -1032,6 +1036,7 @@ fn split_sidebar_links_without_an_inspector() {
         );
         hooks.select_list_paint(&plan, false, &mut sources);
         assert!(!hooks.owner.inspector);
+        assert_eq!(hooks.owner.enabled, expected);
         assert_eq!(
             sources.iter().any(|p| p.ends_with("SidebarList.swift")),
             expected
@@ -1119,13 +1124,40 @@ fn split_sidebar_root() {
 }
 
 #[test]
+fn split_sidebar_item_name() {
+    for test in ["item.name == \"library\"", "\"library\" == item.name"] {
+        for guard in ["", " && ready"] {
+            let source = SPLIT
+                .replace("routes nav:", "type Item = { name: string }\nroutes nav:")
+                .replace("component Library:", "component Library:\n  chrome:\n    title = \"Library\"\n  state item = Item(name=\"library\")\n  state ready = true")
+                .replace("      list", &format!("      if {test}{guard}:\n        list"))
+                .replace("        section", "          section")
+                .replace("          link", "            link");
+            admit_sidebar(&source);
+        }
+    }
+}
+
+#[test]
+fn split_sidebar_style_errors() {
+    for (style, hint) in [("sidebar compact", "alone"), ("unknown", "sidebar")] {
+        let error = contract::compile(&SPLIT.replace("sidebar", style))
+            .err()
+            .unwrap();
+        assert!(error.message.contains(hint), "{error:?}");
+    }
+}
+
+#[test]
 fn split_sidebar_chrome() {
     admit_sidebar(
         &SPLIT
             .replace(
                 "component Library:",
-                "component Library:\n  chrome:\n    scroll-edge = primary",
+                "component Library:\n  provide:\n    title = \"Study\"\n  chrome:\n    scroll-edge = primary",
             )
+            .replace("component Deck:", "component Deck:\n  inject:\n    title: string")
+            .replace("text \"Study\"", "text title")
             .replace(" navigationScroll=\"decks\"", "")
             .replace(" id=\"decks\"", ""),
     );
