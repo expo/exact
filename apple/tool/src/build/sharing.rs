@@ -173,6 +173,11 @@ pub(super) fn select(
         copy_image: captured || exact_core_plan::copy_image_required(plan),
         share_results: captured || exact_core_plan::share_results_required(plan),
         share_html: captured || share_html_required(plan),
+        templates: captured
+            || plan
+                .nodes
+                .iter()
+                .any(|n| exact_core_plan::presentation::template_scale(plan, &n).is_some()),
         share_preview: captured || exact_core_plan::share_preview_required(plan),
         reveal_results: captured || reveal_results,
         restart: captured || restart,
@@ -264,6 +269,7 @@ pub(super) struct Commands {
     pub share_results: bool,
     pub share_html: bool,
     pub share_preview: bool,
+    pub templates: bool,
     pub reveal: bool,
     pub reveal_results: bool,
     pub restart: bool,
@@ -374,6 +380,7 @@ pub(super) fn emit(
     sources.swift(commands.show_file, "share-files/ShareCopies");
     sources.swift(commands.show_file, "share-files/ShownFile");
     sources.swift(commands.show_file, "share-files/ShowFile");
+    sources.swift(commands.templates, "share/Template");
     if commands.share {
         sources.push(crate::root().join("apple/swift/ShareRequest.swift"));
         sources.push(crate::root().join("apple/swift/Share.swift"));

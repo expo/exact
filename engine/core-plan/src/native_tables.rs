@@ -475,6 +475,10 @@ pub(crate) fn handlers(plan: &Plan, selection: bool) -> u8 {
     #[cfg(not(exact_core_no_std))]
     {
         let presentation = crate::presentation::hears_pan(plan)
+            || plan
+                .nodes
+                .iter()
+                .any(|n| crate::presentation::template_scale(plan, &n).is_some())
             || (selection && crate::uses_selection_group(plan, false));
         (u8::from(presentation) * PRESENTATION) | (u8::from(editor_find(plan)) * FIELD)
     }

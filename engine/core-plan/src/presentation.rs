@@ -764,6 +764,16 @@ pub(crate) fn resolve_with(plan: &Plan, parse: Option<StyleLink>) -> Policies {
     resolve_for(plan, parse, AdmissionHost::CURRENT)
 }
 
+/// The literal raster resolution of an offscreen report (LLP 1069.003).
+pub fn template_scale(plan: &Plan, node: &NodesRow) -> Option<u32> {
+    match crate::literal_text(plan, node, PropId::SemanticTag)? {
+        "template" => Some(1),
+        "template@2x" => Some(2),
+        "template@3x" => Some(3),
+        _ => None,
+    }
+}
+
 pub fn resolve_for(plan: &Plan, parse: Option<StyleLink>, host: AdmissionHost) -> Policies {
     use exact_schema::StyleId::{BackgroundColor, BorderWidthTop, CornerShape};
     let uikit = matches!(host, AdmissionHost::UIKit | AdmissionHost::Portable);
@@ -778,6 +788,11 @@ pub fn resolve_for(plan: &Plan, parse: Option<StyleLink>, host: AdmissionHost) -
         }
         let mut row = Presentation::default();
         let mut transition = None;
+        if uikit {
+            if let Some(scale) = template_scale(plan, &node) {
+                row.grouped_edges = scale << 14;
+            }
+        }
         if uikit && list_symbol(plan, &node) {
             row.grouped_edges = 8;
         }

@@ -69,6 +69,7 @@ fn compile_swift(files: &[&Path], out_bin: &Path) {
         "swift/ShareRequest.swift",
         "clipboard/MountedPicture.swift",
         "swift/Share.swift",
+        "share/Template.swift",
         "share-outcome/ShareAnswer.swift",
         "share-outcome/ActivityResult.swift",
         "excerpt/Excerpt.swift",
@@ -98,7 +99,8 @@ import Foundation
 import UIKit
 
 @MainActor func closeHeaderSearch(_ host: SessionView, _ id: UInt32) -> Bool { false }
-enum SceneTable: UInt32 { case dialog = 1, dialogpart = 2, invocation = 3, paint = 4 }
+enum SceneTable: UInt32 { case dialog = 1, dialogpart = 2, invocation = 3, paint = 4, site = 5 }
+struct ExactSceneSite { var grouped_edges: UInt32 }
 struct ExactScenePaint {
   var background_light: UInt32 = 0
   var background_dark: UInt32 = 0
@@ -156,6 +158,7 @@ final class Snapshot {
   }
   func row<T>(_ id: UInt32, _ table: SceneTable) -> T? {
     switch table {
+    case .site: return id == 81 ? ExactSceneSite(grouped_edges: 2 << 14) as? T : nil
     case .dialog: return dialogs[id] as? T
     case .dialogpart: return parts[id] as? T
     case .invocation, .paint: return nil
@@ -378,6 +381,7 @@ struct DialogPopoverAnchorMain {
       check(child.shares.count == 6, "copy without presenting a share sheet")
       checkExcerpt(in: host)
       checkPreview(in: host, report: hero)
+      checkTemplate(in: host)
       checkBox(in: host)
       host.views[77] = nil
       host.views[78] = nil

@@ -945,3 +945,50 @@ fn page_scroll_requires_a_session_that_delivers_reveals() {
         assert_eq!(select(&plan, canvas, origin, true).err(), Some(refusal));
     }
 }
+
+#[test]
+fn only_a_share_template_links_detached_views() {
+    use exact_core_plan::{native_tables, presentation};
+    for (tag, scale) in [
+        ("column", 0),
+        ("template", 1),
+        ("template scale=2", 2),
+        ("template scale=3", 3),
+    ] {
+        let source = format!(
+            r##"component App:
+  action send:
+    share(files=["#report"])
+  view:
+    column:
+      {tag} id="report" width=360:
+        text "Today"
+      button "Share" press=send
+"##
+        );
+        let plan = contract::compile(&source).unwrap();
+        exact_core_link::admit_ios(&plan, false).unwrap();
+        let commands = select(&plan, false, false, false).unwrap();
+        let mut sources = Vec::new();
+        emit(
+            None,
+            commands,
+            &mut sources,
+            &mut String::new(),
+            &mut String::new(),
+        );
+        assert_eq!(
+            sources.iter().any(|p| p.ends_with("share/Template.swift")),
+            scale != 0
+        );
+        let mask = native_tables::selection_for_native(&plan, true);
+        assert_eq!(mask & native_tables::PRESENTATION != 0, scale != 0);
+        let rows = presentation::resolve_for(&plan, None, AdmissionHost::UIKit);
+        let scales: Vec<_> = rows
+            .iter()
+            .map(|(_, p)| p.grouped_edges >> 14 & 3)
+            .filter(|&n| n != 0)
+            .collect();
+        assert_eq!(scales, if scale == 0 { vec![] } else { vec![scale] });
+    }
+}

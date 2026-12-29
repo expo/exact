@@ -768,3 +768,59 @@ fn fade_time_is_finite_and_zero_is_immediate() {
     assert_eq!(duration(-0.).to_bits(), 0);
     assert_eq!(duration(200.), 200.);
 }
+
+#[test]
+fn share_template_uses_the_report_width_and_current_data() {
+    use crate::failure_tests::{Host, Op};
+    let plan = contract::compile(
+        r##"component Results:
+  state count = 12
+  action add:
+    count = count + 1
+  view:
+    column width=240:
+      template id="report" width=360 scale=2:
+        Report(count=count)
+      button "Add" press=add testId="add"
+
+component Report(count: number):
+  view:
+    column background-color="white":
+      text `${count} completed` height=30 testId="count"
+      view height=970 background-color="blue"
+      text "Last row" height=30 background-color="red" testId="last"
+"##,
+    )
+    .unwrap();
+    let mut host = Host::new(&plan);
+    for op in [Op::Open("/"), Op::Present, Op::Press("add"), Op::Present] {
+        host.apply(&op);
+    }
+    let none = || Value::Option(None);
+    let files = Value::list(vec![Value::str("#report")]);
+    let request = share(&[none(), Value::str("Today"), none(), files], None);
+    host.engine
+        .window
+        .pending_host_commands
+        .push(HostCommand::Share(request));
+    let commands = host.engine.take_host_commands();
+    let [HostCommand::Share(Some(request))] = &commands[..] else {
+        panic!("{commands:?}")
+    };
+    let [report] = request.pictures[..] else {
+        panic!("expected one picture")
+    };
+    let count = host.node("count");
+    let last = host.node("last");
+    let add = host.node("add");
+    let scene = &host.scene;
+    let size = &scene.item(report).unwrap().node;
+    assert_eq!((size.width, size.height), (360., 1030.));
+    assert_eq!(scene.item(add).unwrap().node.y, 0.);
+    assert_eq!(
+        scene.row::<exact_scene::Text>(count).unwrap().1,
+        "13 completed"
+    );
+    assert_eq!(scene.item(last).unwrap().node.y, 1000.);
+    assert!(scene.inert(last));
+}

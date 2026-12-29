@@ -123,6 +123,36 @@ extension DialogPopoverAnchorMain {
       "a hidden preview refuses the entire request")
   }
 
+  static func checkTemplate(in host: SessionView) {
+    let report = UIView()
+    host.views[81] = report
+    host.snapshot?.sizes[81] = (360, 1030)
+    defer {
+      host.views[81] = nil
+      host.snapshot?.sizes[81] = nil
+    }
+    let last = UIView(frame: CGRect(x: 0, y: 1000, width: 360, height: 30))
+    last.isAccessibilityElement = true
+    last.backgroundColor = .red
+    report.addSubview(last)
+    check(detachTemplate(host, 81), "place the report outside the window")
+    let share = request([(53, 0), (14, 81)])
+    guard let sheet = share.activity(in: host)?.1,
+      let item = (sheet.value(forKey: "activityItems") as? [UIActivityItemSource])?.first,
+      let sent = item.activityViewController(sheet, itemForActivityType: nil) as? UIImage,
+      let image = sent.cgImage
+    else { fatalError("share the detached report") }
+    check(image.width == 720 && image.height == 2060, "report at twice its point size")
+    check(last.window == nil && report.accessibilityElementsHidden, "no accessible copy")
+    let pixel = CGContext(
+      data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+      space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+    pixel.draw(
+      image.cropping(to: CGRect(x: 719, y: 2059, width: 1, height: 1))!,
+      in: CGRect(x: 0, y: 0, width: 1, height: 1))
+    check(pixel.data!.load(as: UInt8.self) > 240, "the last pixel of the last row")
+  }
+
   /// A box without a view, 10 points from the corner of a page. Its children stand in the page.
   static func checkBox(in host: SessionView) {
     let page = UIView(frame: CGRect(x: 20, y: 30, width: 300, height: 200))

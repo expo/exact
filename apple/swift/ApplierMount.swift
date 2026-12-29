@@ -111,6 +111,7 @@ extension SessionView {
     }
   }
   func presentationTier(_ n: ExactSceneNode, _ snapshot: Snapshot) -> SceneTier {
+    if templateScale(snapshot, n.node) != nil { return .view }
     if boxEdges(snapshot, n.node) != 0 || zoomChild(snapshot, n.node) { return .view }
     if needsTitleView(snapshot, n.node) || pointerView(snapshot, n.node) { return .view }
     if hasHoverLook(snapshot, n.node) { return .view }
@@ -348,6 +349,7 @@ extension SessionView {
     _ id: UInt32, ordering: Bool, tail: Bool, framing: Bool,
     lastView: inout [ObjectIdentifier: UIView], lastLayer: inout [ObjectIdentifier: CALayer]
   ) -> UIView? {
+    if detachTemplate(self, id) { return nil }
     let wasJoining = joinsLayout
     defer { joinsLayout = wasJoining }
     guard !skipSidebarMount(self, id), var (target, frame) = placement(id) else { return nil }
@@ -585,3 +587,6 @@ private func zoomChild<T>(_: T, _: UInt32) -> Bool { false }
 private func hasHoverLook<T>(_: T, _: UInt32) -> Bool { false }
 @inline(__always) private func nativeSlot<T>(_: T, _: UInt32, _: UIView, _: inout CGRect) -> UIView?
 { nil }
+
+@inline(__always) private func templateScale<T>(_: T, _: UInt32) -> CGFloat? { nil }
+@inline(__always) private func detachTemplate<T>(_: T, _: UInt32) -> Bool { false }

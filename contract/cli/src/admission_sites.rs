@@ -568,6 +568,21 @@ fn check_node_features(
     map: Option<&SourceMap>,
     errors: &mut Vec<CompileError>,
 ) {
+    if target != "ios" {
+        for (index, node) in plan.nodes.iter().enumerate() {
+            if exact_core_plan::presentation::template_scale(plan, &node).is_none() {
+                continue;
+            }
+            let site = map.and_then(|m| m.node(index));
+            let mut error = CompileError::from(contract_lower::LowerError {
+                id: "lower-attr-tag",
+                span: site.map_or_else(Span::default, |(_, (span, _))| span),
+                message: format!("A share `template` needs standalone iOS. On `{target}`, use a visible `column` and share text where pictures are unavailable."),
+            });
+            error.file = site.map(|(file, _)| file.into());
+            errors.push(error);
+        }
+    }
     if !matches!(target, "ios" | "macos") && exact_core_plan::native_tables::popover_range(plan) {
         let site = map.and_then(|map| {
             let actions = (0..plan.actions.len() as u32).map(ActionsId);

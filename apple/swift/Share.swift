@@ -81,12 +81,30 @@ extension AppleShareDecoder {
 @MainActor private func shareLayer<T>(_: T, _: UInt32) -> CALayer? { nil }
 @MainActor private func outerShadowLayers(_: some UIView, _: UInt32) -> [CALayer] { [] }
 
+@MainActor private func templateScale<T>(_: T, _: UInt32) -> CGFloat? { nil }
+
 @MainActor private struct SharePictureSource {
   /// The view that a popover can point at, and the box in it that a picture without a view fills.
   let anchor: (view: UIView, box: CGRect?)
   let render: () -> UIImage
 
   init?(_ host: SessionView, _ id: UInt32, _ window: UIWindow) {
+    if let scene = host.snapshot, let scale = templateScale(scene, id) {
+      guard let view = host.views[id], view.superview == nil, !view.bounds.isEmpty,
+        view.bounds.width * scale <= 16384, view.bounds.height * scale <= 16384,
+        view.bounds.width * view.bounds.height * scale * scale <= 16_777_216
+      else { return nil }
+      anchor = (host, nil)
+      render = {
+        let format = UIGraphicsImageRendererFormat.preferred()
+        format.scale = scale
+        return UIGraphicsImageRenderer(bounds: view.bounds, format: format).image { output in
+          view.layoutIfNeeded()
+          view.layer.render(in: output.cgContext)
+        }
+      }
+      return
+    }
     if let view = host.mountedPictureView(id, in: window) {
       guard pictureReady(view) else { return nil }
       anchor = (view, nil)

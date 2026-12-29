@@ -284,3 +284,39 @@ fn a_host_that_picks_its_own_preview_refuses_another_where_it_can_run() {
         assert_eq!(refused(&guarded(&runs), host).len(), 1, "{host}");
     }
 }
+
+#[test]
+fn share_template_is_a_sized_ios_picture() {
+    let source = r##"component Results:
+  state count = 12
+  action send:
+    share(title="Today", files=["#report"])
+  view:
+    column:
+      template id="report" width=360 scale=2:
+        text `${count} completed`
+      button "Share" press=send
+"##;
+    let path = Path::new("app.contract");
+    let (plan, map) = contract::compile_path_source_mapped(path, source).unwrap();
+    contract::check_plan_target(&plan, "ios", Some(&map), path).unwrap();
+    for host in ["macos", "web", "android", "windows", "linux"] {
+        let errors = contract::check_plan_target(&plan, host, Some(&map), path).unwrap_err();
+        assert!(
+            errors.iter().any(|e| e.span.line == 7
+                && e.message.contains("template")
+                && e.message.contains("column")),
+            "{host}: {errors:?}"
+        );
+    }
+    for (old, new) in [
+        ("width=360", ""),
+        ("width=360", "width=0"),
+        ("scale=2", "scale=4"),
+        ("scale=2", "scale=count"),
+        ("scale=2", "height=20"),
+    ] {
+        let error = contract::compile(&source.replace(old, new)).unwrap_err();
+        assert_eq!(error.id, "lower-attr-value", "{error}");
+    }
+}
