@@ -652,12 +652,23 @@ fn plain_text(p: &Plan, id: NodesId, leaf: impl Fn(NodesId) -> bool) -> bool {
 
 /// Whether this binding can put the ellipsis in the middle of a line.
 pub fn cuts_middle(p: &Plan, b: &BindingsRow) -> bool {
+    cuts_middle_test(p)(b)
+}
+
+/// Check many bindings for middle ellipses in the same plan.
+pub fn cuts_middle_test(p: &Plan) -> impl Fn(&BindingsRow) -> bool + '_ {
     let middle = |word: &str| word.trim().eq_ignore_ascii_case("-exact-middle");
-    b.is_style(StyleId::TextOverflow) && can_say(p, b, middle)
+    let asks = can_say(p, middle);
+    move |b| b.is_style(StyleId::TextOverflow) && asks(b)
 }
 
 /// Whether the corner of this binding can follow the box around.
 pub fn follows_box_around(p: &Plan, b: &BindingsRow) -> bool {
+    follows_box_around_test(p)(b)
+}
+
+/// Check many bindings for concentric corners in the same plan.
+pub fn follows_box_around_test(p: &Plan) -> impl Fn(&BindingsRow) -> bool + '_ {
     use StyleId::{
         BorderRadiusBottomLeft, BorderRadiusBottomRight, BorderRadiusTopLeft, BorderRadiusTopRight,
     };
@@ -671,23 +682,31 @@ pub fn follows_box_around(p: &Plan, b: &BindingsRow) -> bool {
         let mut parts = word.split(['(', ',', ')']);
         parts.any(|part| part.trim().eq_ignore_ascii_case("-exact-concentric"))
     };
-    corners.into_iter().any(|corner| b.is_style(corner)) && can_say(p, b, follows)
+    let asks = can_say(p, follows);
+    move |b| corners.into_iter().any(|corner| b.is_style(corner)) && asks(b)
 }
 
 /// Whether this style can read the display's corner radius.
 pub fn reads_display_corner(p: &Plan, b: &BindingsRow) -> bool {
+    reads_display_corner_test(p)(b)
+}
+
+/// Check many bindings for display corners in the same plan.
+pub fn reads_display_corner_test(p: &Plan) -> impl Fn(&BindingsRow) -> bool + '_ {
     // CSS allows a comment before the name, and its first `-` as an escape.
     let reads = |word: &str| {
         let word = word.to_ascii_lowercase();
         word.contains("env(") && word.contains("exact-display-corner-radius")
     };
-    b.kind == BindingKind::Style && can_say(p, b, reads)
+    let asks = can_say(p, reads);
+    move |b| b.kind == BindingKind::Style && asks(b)
 }
 
 /// Whether the plan can read the display's corner radius.
 pub fn uses_display_corner(p: &Plan) -> bool {
     let mut nodes = p.nodes.iter();
-    nodes.any(|node| node_bindings(p, &node).any(|b| reads_display_corner(p, &b)))
+    let reads = reads_display_corner_test(p);
+    nodes.any(|node| node_bindings(p, &node).any(|b| reads(&b)))
 }
 
 /// Whether a resource reads how the screen is turned.
@@ -707,21 +726,31 @@ fn reads_viewport(p: &Plan, r: &exact_plan::ResourcesRow, fields: &[&str]) -> bo
 
 /// Whether this binding can put room between lines that keep their height.
 pub fn gaps_lines(p: &Plan, b: &BindingsRow) -> bool {
+    gaps_lines_test(p)(b)
+}
+
+/// Check many bindings for line gaps in the same plan.
+pub fn gaps_lines_test(p: &Plan) -> impl Fn(&BindingsRow) -> bool + '_ {
     let gap = |word: &str| {
         let name = word.trim_start().get(..11);
         name.is_some_and(|name| name.eq_ignore_ascii_case("-exact-gap("))
     };
-    b.is_style(StyleId::LineHeight) && can_say(p, b, gap)
+    let asks = can_say(p, gap);
+    move |b| b.is_style(StyleId::LineHeight) && asks(b)
 }
 
 /// Whether the binding can have such a word. An open value counts when the plan holds one.
-fn can_say(p: &Plan, b: &BindingsRow, such: impl Fn(&str) -> bool) -> bool {
-    let mut known = false;
-    let closed = crate::binding_closed_values(p, b, |value| {
-        known |= value.as_str().is_some_and(&such);
-        Some(())
-    });
-    known || closed.is_none() && p.strings.iter().any(such)
+fn can_say(p: &Plan, such: fn(&str) -> bool) -> impl Fn(&BindingsRow) -> bool + '_ {
+    // Closed values depend on this binding. Only the fallback is the same for the whole plan.
+    let in_pool = core::cell::OnceCell::new();
+    move |b| {
+        let mut known = false;
+        let closed = crate::binding_closed_values(p, b, |value| {
+            known |= value.as_str().is_some_and(such);
+            Some(())
+        });
+        known || closed.is_none() && *in_pool.get_or_init(|| p.strings.iter().any(such))
+    }
 }
 
 pub(super) fn literal_prop(p: &Plan, node: &NodesRow, prop: PropId) -> Option<StrId> {
