@@ -622,6 +622,14 @@ impl Sheet {
                         return;
                     }
                     (true, Hoist::Prefix, false) => attribute = attr(b'Q'),
+                    // A split template or a shared row can live outside the view's declarations.
+                    _ if plan.facts.release_single_session
+                        && !plan.facts.tx_split
+                        && plan.facts.shapes.get().is_none_or(|s| s.site(id).is_none()) =>
+                    {
+                        let css = crate::resource::quote(&normalized);
+                        styles.push(census.view_functions.literal(&css));
+                    }
                     _ => pending = Some(normalized),
                 }
             }
