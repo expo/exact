@@ -223,6 +223,8 @@ private enum NotesLibrary {
 }
 
 @_cdecl("exact_library_notes_swift")
-public func exactLibraryNotesSwift() -> UnsafePointer<exact_library> {
+public func exactLibraryNotesSwift(_: UnsafePointer<exact_platform>?) -> UnsafePointer<
+  exact_library
+> {
   NotesLibrary.table.pointer
 }

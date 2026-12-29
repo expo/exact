@@ -5,11 +5,11 @@ use exact_library_abi as abi;
 #[cfg(target_vendor = "apple")]
 extern "C" {
     /// The notes library in Swift.
-    pub fn exact_library_notes_swift() -> *const abi::Library;
+    pub fn exact_library_notes_swift(platform: *const abi::Platform) -> *const abi::Library;
     /// Test-only Swift app exercising executor, batch, and table limits.
-    pub fn exact_library_careless_swift() -> *const abi::Library;
+    pub fn exact_library_careless_swift(platform: *const abi::Platform) -> *const abi::Library;
     /// Test-only Swift app verifying a reply resumes only its waiting call.
-    pub fn exact_library_waiting_swift() -> *const abi::Library;
+    pub fn exact_library_waiting_swift(platform: *const abi::Platform) -> *const abi::Library;
     pub fn swift_careless_take_read_at_close() -> i32;
     pub fn swift_waiting_reset_resumes();
     pub fn swift_waiting_load_resumes() -> u32;

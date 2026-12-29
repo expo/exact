@@ -183,9 +183,18 @@ globalThis.empty = (view, calls) => {
         // SAFETY: each is a library's own table.
         let libraries = unsafe {
             [
-                ("Rust", Library::new(exact_library_notes_rust())),
-                ("C", Library::new(exact_library_notes_c())),
-                ("Swift", Library::new(exact_library_notes_swift())),
+                (
+                    "Rust",
+                    Library::new(exact_library_notes_rust(&abi::Platform::NONE)),
+                ),
+                (
+                    "C",
+                    Library::new(exact_library_notes_c(&abi::Platform::NONE)),
+                ),
+                (
+                    "Swift",
+                    Library::new(exact_library_notes_swift(&abi::Platform::NONE)),
+                ),
             ]
         };
         for (language, library) in libraries {

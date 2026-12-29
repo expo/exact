@@ -23,14 +23,15 @@ use std::{
 };
 
 fn libraries() -> Vec<(&'static str, Library)> {
-    let swift = unsafe { Library::new(exact_library_notes_swift()) };
+    let swift = unsafe { Library::new(exact_library_notes_swift(&abi::Platform::NONE)) };
     vec![("Swift", swift.unwrap())]
 }
 
 include!("../../../carrier/tests/shared/suite.rs");
 
 fn careless() -> Session {
-    let library = unsafe { Library::new(exact_library_careless_swift()) }.unwrap();
+    let library =
+        unsafe { Library::new(exact_library_careless_swift(&abi::Platform::NONE)) }.unwrap();
     Session::new(library)
 }
 
@@ -294,7 +295,8 @@ fn a_dropped_call_sends_no_more_of_its_requests() {
 
 #[test]
 fn a_reply_runs_one_of_the_calls_that_wait() {
-    let library = unsafe { Library::new(exact_library_waiting_swift()) }.unwrap();
+    let library =
+        unsafe { Library::new(exact_library_waiting_swift(&abi::Platform::NONE)) }.unwrap();
     for waiting in [10, 100, 1_000] {
         let session = Session::new(library.clone());
         let calls: Vec<_> = (0..waiting).map(|_| session.ask("any", vec![])).collect();
@@ -320,10 +322,10 @@ fn a_reply_takes_one_turn() {
         work: *mut abi::Batch,
     ) -> i32 {
         TURNS.fetch_add(1, Ordering::Relaxed);
-        let base = unsafe { &*exact_library_careless_swift() };
+        let base = unsafe { &*exact_library_careless_swift(&abi::Platform::NONE) };
         unsafe { (base.turn)(app, events, work) }
     }
-    let base = unsafe { &*exact_library_careless_swift() };
+    let base = unsafe { &*exact_library_careless_swift(&abi::Platform::NONE) };
     let wrapped = Box::leak(Box::new(abi::Library {
         turn: counting_turn,
         ..*base
