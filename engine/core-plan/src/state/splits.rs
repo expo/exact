@@ -556,6 +556,7 @@ impl<const DATA: bool, const SELECT: u32> super::Session<DATA, SELECT> {
         resize_content: bool,
         binding: (Option<bool>, Option<SlotId>),
         dialog: bool,
+        fit_height: bool,
     ) -> Result<bool, exact_core::CoreVerdict> {
         let Some(state) = self.state.as_ref() else {
             return Ok(false);
@@ -570,7 +571,8 @@ impl<const DATA: bool, const SELECT: u32> super::Session<DATA, SELECT> {
         // as a constraint would lock that measurement to the last selected stop.
         let page_fit = modal_route.is_some_and(|route| detents(&self.plan, route).next().is_none())
             && page_fits(&self.plan, self.node_site(slot).map(|id| id.0));
-        let intrinsic_height = page_fit
+        let intrinsic_height = fit_height
+            || page_fit
             || owner.is_some()
                 && modal_route
                     .is_some_and(|route| route_uses_fit_content_detent(&self.plan, route))

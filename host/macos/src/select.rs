@@ -664,7 +664,8 @@ selection_flags! {
         pointer: true [input],
         reorder: false,
         lifts_selection: false from exact_core_plan::lists::lifts_selections(plan),
-        swipes: false => "macosHasSwipes" from handles(plan, &[Swipeleft, Swiperight])
+        long_presses: false => "macosHasHolds" from handles(plan, &[Longpress]),
+        swipes: false => "macosHasSwipes" from handles(plan, &[Swipeleft, Swiperight, Longpress])
             || has_style(plan, StyleId::DragTimeline)
                 && exact_core_link::plan_uses_drag_timelines(plan)
                 && !contract::drags::dragged(plan).is_empty()

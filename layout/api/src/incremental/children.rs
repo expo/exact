@@ -321,6 +321,15 @@ impl StepContext<'_> {
         let id = obs.accepted()?;
         (self.arena.with(id, |f| f.key.1) == self.tree.epoch(child)).then_some(id)
     }
+
+    /// Whether the layout that was last accepted of this child in a turn is one at the height of its
+    /// content, or none is known. No layout by steps is in a turn.
+    pub fn last_at_content_height(&self, child: NodeKey) -> bool {
+        self.prior.as_ref().is_some_and(|prior| {
+            let last = prior.caches.observation(&child).and_then(|o| o.accepted());
+            last.is_none_or(|id| (self.arena).with_space(id, |_, space| space.fixed[1].is_none()))
+        })
+    }
 }
 
 /// The last independent run. Only a solver that resumes reads its placements, so a job

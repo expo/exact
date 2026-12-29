@@ -259,8 +259,6 @@ pub(crate) fn environment(plan: &Plan, scope: &crate::expr::Scope) -> Vec<String
         Vec::new()
     } else if !crate::routes::joined(plan) {
         scope.values(plan)
-    } else if crate::expr::indexed(plan) {
-        vec!["items".into(), "indices".into()]
     } else {
         vec!["items".into()]
     }
