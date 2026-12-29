@@ -38,24 +38,44 @@ pub fn reply(bytes: &[u8], shape: &Shape) -> Result<Reply, Error> {
 /// D2): records are objects keyed by field name, lists arrays, `option`
 /// `null` or the value, numbers finite.
 pub fn encode(v: &Value, shape: &Shape) -> Result<Json, String> {
+    encode_tree(
+        v,
+        shape,
+        Vec::with_capacity,
+        |members, name, value| members.push((Arc::new(name), value)),
+        |members| Json::Object(Object::of(members)),
+    )
+}
+
+// Both trees default to null. Only record construction differs. The lean
+// tree sorts fields in bulk, while the adapter writes straight into its map.
+pub(crate) fn encode_tree<T, M>(
+    v: &Value,
+    shape: &Shape,
+    fields_for: impl Fn(usize) -> M + Copy,
+    put: impl Fn(&mut M, String, T) + Copy,
+    object: impl Fn(M) -> T + Copy,
+) -> Result<T, String>
+where
+    T: Default + From<f64> + From<bool> + From<String> + From<Vec<T>>,
+{
+    let child = |value: &Value, ty: &Shape| encode_tree(value, ty, fields_for, put, object);
     Ok(match (shape.without_default(), v) {
         (Shape::Number, Value::Number(n)) => {
             if !n.is_finite() {
                 return Err("a non-finite number".into());
             }
-            Json::Number(Number::Float(*n))
+            (*n).into()
         }
-        (Shape::Bool, Value::Bool(b)) => Json::Bool(*b),
-        (Shape::String, s @ exact_plan::str_value!()) => Json::String(String::from(s.text())),
-        (Shape::Unit, Value::Unit) => Json::Null,
-        (Shape::Option(_), Value::Option(None)) => Json::Null,
-        (Shape::Option(inner), Value::Option(Some(v))) => encode(v, inner)?,
-        (Shape::List(inner), Value::List(items)) => Json::Array(
-            items
-                .iter()
-                .map(|i| encode(i, inner))
-                .collect::<Result<_, _>>()?,
-        ),
+        (Shape::Bool, Value::Bool(b)) => (*b).into(),
+        (Shape::String, s @ exact_plan::str_value!()) => s.text().to_owned().into(),
+        (Shape::Unit, Value::Unit) | (Shape::Option(_), Value::Option(None)) => T::default(),
+        (Shape::Option(inner), Value::Option(Some(v))) => child(v, inner)?,
+        (Shape::List(inner), Value::List(items)) => items
+            .iter()
+            .map(|i| child(i, inner))
+            .collect::<Result<Vec<_>, _>>()?
+            .into(),
         (Shape::Record(fields), Value::Record(values)) => {
             if fields.len() != values.len() {
                 return Err(format!(
@@ -64,11 +84,11 @@ pub fn encode(v: &Value, shape: &Shape) -> Result<Json, String> {
                     fields.len()
                 ));
             }
-            let mut members = Vec::with_capacity(fields.len());
+            let mut members = fields_for(fields.len());
             for ((name, shape), value) in fields.iter().zip(values.iter()) {
-                members.push((Arc::new(name.clone()), encode(value, shape)?));
+                put(&mut members, name.clone(), child(value, shape)?);
             }
-            Json::Object(Object::of(members))
+            object(members)
         }
         _ => return Err("a value outside its declared shape".into()),
     })

@@ -381,7 +381,19 @@ impl Shape {
 
 /// A value as the module sees it, in serde_json's form (native callers).
 pub fn to_json(v: &Value, shape: &Shape) -> Result<serde_json::Value, String> {
-    json::encode(v, shape).map(Into::into)
+    json::encode_tree(
+        v,
+        shape,
+        serde_json::Map::with_capacity,
+        |map, name, value| {
+            map.insert(name, value);
+        },
+        |mut map| {
+            // Keep key order even if another crate enables preserve_order.
+            map.sort_keys();
+            map.into()
+        },
+    )
 }
 
 /// The row of an activity's send that a host reads: the ticket, operation, state type and

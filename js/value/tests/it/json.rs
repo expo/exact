@@ -521,9 +521,13 @@ fn wide_records_encode_identically_in_descending_and_ascending_field_order() {
         Value::Number(2.0),
         Value::Number(3.0),
     ]);
+    let lean = json::encode(&dup_value, &dup_shape).unwrap().text();
+    assert_eq!(lean, r#"{"a":2.0,"b":3.0}"#);
     assert_eq!(
-        json::encode(&dup_value, &dup_shape).unwrap().text(),
-        r#"{"a":2.0,"b":3.0}"#
+        exact_js_value::to_json(&dup_value, &dup_shape)
+            .unwrap()
+            .to_string(),
+        lean
     );
 
     // 4,000 fields in descending order: bulk sort stays close to ascending order where per-field
