@@ -67,6 +67,20 @@ impl Held {
 pub(crate) enum Missed {
     #[default]
     Nothing,
+    /// But for the height of the content, which the parent read from the layout that it placed. An
+    /// edit cannot end at this box. It can end inside, which leaves the height as it is: a box
+    /// that gives its own content's height to it has this mark too, or a question about that.
+    ///
+    /// The record is otherwise complete, which these keep so:
+    /// - `apply_records` alone sets the mark, on a complete record, after all that the pass asked.
+    /// - Where the same run of the parent asks more, `miss` makes it `Asked` or `Standing`. For
+    ///   another run the record starts anew.
+    /// - `ColdContext::observed` leaves the record as it is only where the parent reads nothing
+    ///   that is neither recorded nor this height.
+    ///
+    /// Only the walk of `LayoutJob::isolates` goes through a box with this mark. All else that
+    /// reads `missed` takes it for a gap.
+    Height,
     /// A run asked more than is recorded.
     Asked,
     /// So did a measuring frame: a later run's list is not complete either.
@@ -116,6 +130,14 @@ pub(crate) enum ObservedEntry {
 /// Whether the widths `now`, or other limits, are within `limits`.
 pub(crate) fn within(now: MinMaxSizes, limits: MinMaxSizes) -> bool {
     now.min_content <= limits.min_content && now.max_content >= limits.max_content
+}
+
+impl Missed {
+    /// Whether the record names each question, but for the height that [`Missed::Height`] is about.
+    #[inline(always)]
+    pub(crate) fn nothing_but_height(self) -> bool {
+        matches!(self, Self::Nothing | Self::Height)
+    }
 }
 
 /// How a record holds the answer that the parent read.
@@ -734,7 +756,7 @@ impl crate::job::JobState {
             assert!(
                 obs.parent() != Some(node)
                     || obs.parent_run != run
-                    || obs.missed != Missed::Nothing
+                    || !obs.missed.nothing_but_height()
                     || obs.layouts().any(|asked| answer(asked) == answer(id)),
                 "{node:?} takes a run that asked {child:?} for another layout"
             );
