@@ -246,6 +246,10 @@ fn pick(points: number) -> string = points >= 16 ? "1rem" : `${{points}}%`
             r#"font-size=(points >= 16 ? `${points}rem` : "4px")"#,
             ["font-size:4px;", "font-size:20rem;"],
         ),
+        (
+            r#"z-index=(points >= 16 ? "auto" : points)"#,
+            ["z-index:12;", "z-index:auto;"],
+        ),
     ];
     for (style, expected) in cases {
         let js = extract_scripts(&build(style).unwrap());
