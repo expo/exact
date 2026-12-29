@@ -378,6 +378,23 @@ pub(super) struct Staging<'a> {
 }
 
 impl Staging<'_> {
+    #[cfg(any(exact_data_actor, not(exact_core_product)))]
+    pub fn reset_actor_reads(
+        &mut self,
+        turn: &mut Turn<'_>,
+        demands: &mut BTreeMap<usize, Demand>,
+    ) -> Result<(), CoreFault> {
+        if let Some(data) = &self.state.data {
+            for resource in data.resources().actor_reads() {
+                demands.entry(resource).or_insert(Demand::Refresh);
+                self.affected.insert(data.binding(resource));
+                // A reset can change accounts even when the gate closes in this turn.
+                self.value(turn, resource, data.stand_in(resource).clone())?;
+            }
+        }
+        Ok(())
+    }
+
     pub fn stage(
         &mut self,
         turn: &mut Turn<'_>,

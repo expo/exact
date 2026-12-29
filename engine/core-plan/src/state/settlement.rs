@@ -504,14 +504,11 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             if let (true, Some(mutations)) = (DATA, &mutation_changes) {
                 staging.mutations::<SELECT>(turn, mutations, &observing, context, &mut locals)?;
             }
+            #[cfg(any(exact_data_actor, not(exact_core_product)))]
+            if DATA && did_reset {
+                staging.reset_actor_reads(turn, &mut demands)?;
+            }
             if let (true, Some(data)) = (DATA, &state.data) {
-                #[cfg(any(exact_data_actor, not(exact_core_product)))]
-                if did_reset {
-                    for resource in data.resources().actor_reads() {
-                        demands.entry(resource).or_insert(Demand::Refresh);
-                        staging.value(turn, resource, data.stand_in(resource).clone())?;
-                    }
-                }
                 staging
                     .affected
                     .extend(demands.keys().map(|&resource| data.binding(resource)));
@@ -641,8 +638,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 }
             };
 
-            // Settle independent derives before route guards (LLP 1212.001 D1).
-            // The same evaluator then settles the rest against the admitted route.
+            // Only independent derives run before guards admit the route (LLP 1212.001 D1).
             #[cfg(exact_list_selection)]
             let mut selection_passes = 0;
             let mut guarding = !self.plan.route_guards.is_empty();
@@ -863,6 +859,10 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                     staging.stage(turn, slot.0 as usize, value)?;
                 }
                 if writes.reset {
+                    #[cfg(any(exact_data_actor, not(exact_core_product)))]
+                    if DATA && !did_reset {
+                        staging.reset_actor_reads(turn, &mut demands)?;
+                    }
                     did_reset = true;
                     settled_view.end_answers(&self.plan);
                 }

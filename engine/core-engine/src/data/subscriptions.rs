@@ -431,7 +431,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let Some(WorkTarget::Resource(index)) = session.work_target(cap.record) else {
             return false;
         };
-        if !session.retry_actor_read(index) {
+        if session.call_page_budget(cap.record).is_some() || !session.retry_actor_read(index) {
             return false;
         }
         self.publish_turn(false);

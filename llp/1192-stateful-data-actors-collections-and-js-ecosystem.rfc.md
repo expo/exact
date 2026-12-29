@@ -52,12 +52,15 @@ Closing the session or replacing the worker on reload, update or rollback
 ends the instance. Queued calls cannot start in the replacement.
 
 The pump records the epoch of each outgoing actor ticket. It sends every
-completion through `Engine::deliver` with the original capability, replacing
-a retired actor's result with a source-named failure. Ordinary replies pass
-through unchanged. The engine decides whether the caller can still receive
-the answer. A provider operation belongs to the actor instance so that losing
-one caller does not strand others waiting on the same promise. The same
-ownership covers the actor's outstanding HTTP requests. A reset cancels
+completion through the engine with the original capability. A reset can
+overtake a resource call before the worker knows whether it returns an
+iterator. A resource that still awaits that call asks again on a fresh ticket
+(LLP 1209.001 D1). For a mutation, a page or an `each` member, the pump
+replaces the retired actor's result with a source-named failure. Replies
+from outside the actor pass through unchanged. The engine decides whether
+the caller can still receive the answer. A provider operation belongs to the
+actor instance so that losing one caller does not strand others waiting on
+the same promise. The actor also owns its outstanding HTTP requests. A reset cancels
 their tasks and retires their promises even if a network reply is in transit.
 
 `exact test` runs the actor too, on the one thread of the session's

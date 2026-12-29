@@ -149,8 +149,14 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
         }
         let epoch = self.engine.read_engine().navigation_epoch();
         let reply = match self.actor_calls.remove(&ticket) {
-            // A reset can overtake an answer of the actor, and it fails the call.
-            Some((asked, source)) if asked != epoch => crate::carried::retired(&source),
+            Some((asked, source)) if asked != epoch => {
+                let event = exact_core_engine::StreamTurn::RetryActorRead;
+                if self.engine.test_stream(&held, &event) == Verdict::Accepted {
+                    self.absorb(Some((ticket, Entry::Stream(ticket, event))));
+                    return Verdict::Accepted;
+                }
+                crate::carried::retired(&source)
+            }
             _ => reply,
         };
         self.name_window_account(ticket, &reply);

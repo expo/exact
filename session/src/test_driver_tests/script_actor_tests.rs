@@ -1035,3 +1035,109 @@ export { notes };
     assert_eq!(rows.len(), 1);
     assert!(rows[0].2.is_empty(), "{rows:?}");
 }
+
+#[test]
+fn actor_reads_follow_resets_before_and_after_the_first_pull() {
+    let app = r#"routes nav:
+  tab home "/"
+  tab account "/account"
+    when allowed else redirect login
+  login "/login"
+component App:
+  state allowed = true
+  state show = false
+  resource single = once() when show as shape string else empty()
+  resource feed = notes() when show as shape string else empty()
+  mutation plain as shape number
+  action load:
+    send plain = plainly()
+  action start:
+    show = true
+  action refuse:
+    allowed = false
+  action again:
+    nav = reset(nav, path("home"))
+  action stop:
+    show = false
+    nav = reset(nav, path("home"))
+  view:
+    column:
+      button("Load", press=load, testId="load")
+      button("Start", press=start, testId="start")
+      button("Reset", press=again, testId="reset")
+      button("Refuse", press=refuse, testId="refuse")
+      button("Hide", press=stop, testId="stop")
+      text `${feed}/${pending(feed)}/${failed(feed)}` testId="status"
+"#;
+    let script = with_globals(
+        r#"
+async function once() {
+  await new Promise(resolve => setTimeout(resolve, 10));
+  return "answer";
+}
+async function plainly() {
+  return (await fetch("https://api.example.test/plain", {})).status;
+}
+function notes() {
+  let n = 0;
+  return { async next() {
+    await new Promise(resolve => setTimeout(resolve, 10));
+    return { value: "row" + ++n };
+  }};
+}
+export { once, plainly, notes };
+"#,
+    );
+    let rows = reported_of(&[
+        (
+            "app.json",
+            r#"{"app":{"id":"dev.exact.notes","name":"Notes"},"dataActor":{"scope":"session-reset","sources":["notes","once"]}}"#,
+        ),
+        ("app.contract", app),
+        ("app.ts", &script),
+        ("grants.txt", "net.fetch https://api.example.test"),
+        (
+            "app.test.contract",
+            r#"test "queued behind a function":
+  answer fetch "https://api.example.test/plain" with 200 "ok"
+  defer fetch "https://api.example.test/plain"
+  tap "load"
+  tap "start"
+  tap "reset"
+  release fetch "https://api.example.test/plain"
+  clock +10
+  expect text "status" == "row1/false/false"
+test "waiting for a single answer":
+  tap "start"
+  clock +5
+  tap "reset"
+  clock +10
+  expect state single == "answer"
+test "waiting for a first value":
+  tap "start"
+  clock +5
+  tap "reset"
+  clock +5
+  expect text "status" == "/true/false"
+  clock +5
+  expect text "status" == "row1/false/false"
+test "a tab guard resets navigation":
+  tap "start"
+  clock +20
+  expect state feed == "row2"
+  tap "refuse"
+  expect text "status" == "/true/false"
+  clock +10
+  expect text "status" == "row1/false/false"
+test "closing the gate on reset":
+  tap "start"
+  clock +10
+  expect state feed == "row1"
+  tap "stop"
+  expect text "status" == "/false/false"
+"#,
+        ),
+    ]);
+    assert_eq!(rows.len(), 5);
+    assert!(rows.iter().all(|row| row.2.is_empty()), "{rows:?}");
+}

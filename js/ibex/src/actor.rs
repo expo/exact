@@ -562,7 +562,10 @@ impl IbexActorRuntime {
                             continue;
                         }
                         Err(fault) => {
-                            turn.close_after(root, &fault)?;
+                            // A completed iterator needs no return(), even if it was empty.
+                            if reader.waiting {
+                                turn.close_after(root, &fault)?;
+                            }
                             Err(fault)
                         }
                     }

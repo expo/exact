@@ -119,15 +119,20 @@ impl Turn<'_> {
             ));
         }
         self.vm.roots.handles[slot] = step;
-        let done = self.property(slot, "done")?;
-        if unsafe { ibex_vm::string::value_to_bool(self.vm.heap.cage_base(), done) } {
+        let done = self.property(slot, "done").map(|value| unsafe {
+            ibex_vm::string::value_to_bool(self.vm.heap.cage_base(), value)
+        });
+        if self.drain(done)? {
+            reader.waiting = false;
             if !reader.answered {
                 return Err(RuntimeFault::runtime_error("Stream ended without a reply"));
             }
-            return self.drain(Ok(ActorRead::End));
+            return Ok(ActorRead::End);
         }
-        let value = self.property(slot, "value")?;
-        self.vm.roots.handles[slot] = value;
+        let value = self.property(slot, "value").map(|value| {
+            self.vm.roots.handles[slot] = value;
+        });
+        self.drain(value)?;
         let bytes = self.encode(slot, source, shape, rows)?;
         self.vm.roots.handles[slot] = JsValue::UNDEFINED;
         reader.answered = true;

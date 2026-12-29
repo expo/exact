@@ -857,9 +857,44 @@ fn a_waiting_worker_runs_the_timers_of_its_actor() {
 
 mod sockets;
 
+fn actor_worker(plan: &[u8], bytes: Vec<u8>) -> (Session, Worker, mpsc::Receiver<bool>) {
+    let engine = crate::core_engine(plan, 1, Box::new(Fixed), crate::DEFAULT_VIEWPORT).unwrap();
+    let session = Session::prepared::<true>(engine).unwrap();
+    let (wake, rx) = signal();
+    let worker = Worker::start(
+        BootBytes::from(plan),
+        bytes,
+        String::new(),
+        wake,
+        actor::Sources("notes"),
+    )
+    .unwrap();
+    (session, worker, rx)
+}
+
+fn read_node(s: &mut Session, id: &str) -> exact_engine_api::Node {
+    use exact_engine_api::{Answered, Question};
+    let Ok(Answered::Node(Some(node))) = s
+        .engine()
+        .unwrap()
+        .sync(Question::Find { test_id: id.into() })
+    else {
+        panic!("{id}")
+    };
+    node
+}
+
+fn press_read(s: &mut Session, id: &str) {
+    use exact_engine_api::{Event, Verdict};
+    let node = read_node(s, id);
+    let loaded = s.engine().unwrap();
+    assert_eq!(loaded.post(Event::Press { node }), Verdict::Queued);
+    assert_eq!(loaded.run(), Verdict::Accepted);
+}
+
 #[test]
 fn a_reset_overtaking_an_iterator_reopens_it_and_its_last_value_is_idle() {
-    use exact_engine_api::{Answered, Event, Question, Verdict};
+    use exact_engine_api::{Answered, Question};
     let plan = contract::compile(
         r#"
 routes nav:
@@ -889,43 +924,40 @@ export function notes() {
 "#,
     )
     .unwrap();
-    let engine = crate::core_engine(&plan, 1, Box::new(Fixed), crate::DEFAULT_VIEWPORT).unwrap();
-    let mut session = Session::prepared::<true>(engine).unwrap();
-    let (wake, rx) = signal();
-    let mut worker = Worker::start(
-        BootBytes::from(plan.as_slice()),
-        module.bytes,
-        String::new(),
-        wake,
-        actor::Sources("notes"),
-    )
-    .unwrap();
-    let find = |s: &mut Session, id: &str| {
-        let Ok(Answered::Node(Some(n))) = s
-            .engine()
-            .unwrap()
-            .sync(Question::Find { test_id: id.into() })
-        else {
-            panic!("{id}")
-        };
-        n
-    };
+    let (mut session, mut worker, rx) = actor_worker(&plan, module.bytes);
     let receive = || assert!(!rx.recv_timeout(std::time::Duration::from_secs(10)).unwrap());
     worker.pump(&mut session).unwrap();
     assert!(!worker.idle());
-    // The first iterator has reached the inbox, but the engine has not seen it yet.
+    // First reset with Open waiting, then with a value waiting, then during next().
     receive();
-    for _ in 0..2 {
-        let node = find(&mut session, "reset");
-        let loaded = session.engine().unwrap();
-        assert_eq!(loaded.post(Event::Press { node }), Verdict::Queued);
-        assert_eq!(loaded.run(), Verdict::Accepted);
+    for phase in 0..3 {
+        press_read(&mut session, "reset");
+        if phase == 0 {
+            // Retire on the worker before the pump can cancel the stale Open.
+            worker
+                .scope
+                .advance(session.engine().unwrap().engine.navigation_epoch());
+            worker
+                .requests
+                .send(Request::Reset(worker.scope.clone()))
+                .unwrap();
+            receive();
+        }
         worker.pump(&mut session).unwrap();
+        if phase == 0 {
+            // Wait until the replacement iterator has opened and returned a value.
+            while worker.waiting != 1 || worker.issued.live_reads() == 0 {
+                receive();
+                worker.pump(&mut session).unwrap();
+            }
+            receive();
+            continue;
+        }
         for wanted in ["row1", "row2"] {
             loop {
                 receive();
                 worker.pump(&mut session).unwrap();
-                let node = find(&mut session, "line");
+                let node = read_node(&mut session, "line");
                 let Ok(Answered::Texts(text)) =
                     session.engine().unwrap().sync(Question::Text { node })
                 else {
@@ -939,4 +971,109 @@ export function notes() {
             assert_eq!(worker.waiting, 1);
         }
     }
+}
+
+#[test]
+fn actor_worker_closes_pending_reads_and_settles_each_ticket_once() {
+    use exact_engine_api::{Answered, Question};
+    let plan = contract::compile(
+        r#"
+routes nav:
+  home "/"
+component App:
+  state mode = "a"
+  resource line = notes(mode) when mode != "off" as shape string else empty()
+  action change(next: string):
+    mode = next
+  action resetAll:
+    nav = reset(nav, path("home"))
+  view:
+    column:
+      text `${line}/${pending(line)}/${failed(line)}` testId="line"
+      button "B" press=change("b") testId="b"
+      button "Hide" press=change("off") testId="off"
+      button "End" press=change("end") testId="end"
+      button "Reject" press=change("reject") testId="reject"
+      button "Invalid" press=change("bad") testId="bad"
+      button "Empty" press=change("empty") testId="empty"
+      button "Once" press=change("once") testId="once"
+      button "Reset" press=resetAll testId="reset"
+"#,
+    )
+    .unwrap()
+    .encode();
+    let module = compile_module(
+        "app.ts",
+        r#"
+let closed = 0, opened = 0;
+export function notes(mode) {
+  if (mode === "once") return "single" + opened;
+  opened++;
+  let first = true;
+  return {
+    async next() {
+      if (mode === "empty") return { done: true };
+      if (first) { first = false; return {value: mode + closed}; }
+      if (mode === "end") return { done: true };
+      if (mode === "reject") throw Error("lost");
+      if (mode === "bad") return { value: 7 };
+      await new Promise(() => {});
+    },
+    return() { closed++; return {done: true}; }
+  };
+}
+"#,
+    )
+    .unwrap();
+    let (mut session, mut worker, rx) = actor_worker(&plan, module.bytes);
+    let receive = || assert!(!rx.recv_timeout(std::time::Duration::from_secs(10)).unwrap());
+    let check = |s: &mut Session, w: &mut Worker, waiting, wanted| {
+        for _ in 0..12 {
+            let node = read_node(s, "line");
+            let Ok(Answered::Texts(text)) = s.engine().unwrap().sync(Question::Text { node })
+            else {
+                panic!()
+            };
+            if w.waiting == waiting && w.idle() {
+                assert_eq!(text.join(""), wanted, "waiting = {waiting}");
+                return;
+            }
+            receive();
+            w.pump(s).unwrap();
+        }
+        panic!("did not settle {wanted}");
+    };
+    worker.pump(&mut session).unwrap();
+    check(&mut session, &mut worker, 1, "a0/false/false");
+    for (id, waiting, wanted) in [
+        ("b", 1, "b1/false/false"),
+        ("off", 0, "/false/false"),
+        ("end", 0, "end2/false/false"),
+        ("reject", 0, "reject2/false/true"),
+        ("bad", 0, "bad3/false/true"),
+        ("empty", 0, "bad3/false/true"),
+    ] {
+        press_read(&mut session, id);
+        worker.pump(&mut session).unwrap();
+        check(&mut session, &mut worker, waiting, wanted);
+    }
+    // End arrived after the pump checked its inbox. Revoke the ticket first.
+    press_read(&mut session, "end");
+    worker.pump(&mut session).unwrap();
+    check(&mut session, &mut worker, 1, "end4/false/false");
+    receive();
+    press_read(&mut session, "reset");
+    worker
+        .issued
+        .cancel_left(&session.engine().unwrap().engine, &worker.requests)
+        .unwrap();
+    worker.pump(&mut session).unwrap();
+    check(&mut session, &mut worker, 0, "end0/false/false");
+    // A one-shot result is already in the inbox when its actor retires.
+    press_read(&mut session, "once");
+    worker.pump(&mut session).unwrap();
+    receive();
+    press_read(&mut session, "reset");
+    worker.pump(&mut session).unwrap();
+    check(&mut session, &mut worker, 0, "single0/false/false");
 }

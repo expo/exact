@@ -21,6 +21,14 @@ export function watch() {
     return() { note("stop"); return {done: true}; }
   };
 }
+export function empty() {
+  return {
+    next() {
+      return { get done() { Promise.resolve().then(() => note("done")); return true; } };
+    },
+    return() { note("unexpected"); }
+  };
+}
 export function stalled() {
   return {
     next() { return new Promise(() => {}); },
@@ -66,8 +74,8 @@ fn app() -> Carrier {
     let mut plan = PlanBuilder::new(0, 0);
     let text = plan.primitive(TypeKind::String);
     for name in [
-        "watch", "stalled", "read", "order", "every", "again", "later", "broken", "spin", "many",
-        "text",
+        "watch", "empty", "stalled", "read", "order", "every", "again", "later", "broken", "spin",
+        "many", "text",
     ] {
         plan.source(name, &[], text);
     }
@@ -256,4 +264,16 @@ fn an_actor_pulls_once_and_can_close_while_the_read_waits() {
     );
     let [(retired, _)] = a.take_replies().try_into().unwrap();
     assert_eq!(retired, stalled);
+}
+
+#[test]
+fn an_empty_iterator_drains_its_last_getter_without_closing_twice() {
+    let (mut a, app) = (actor(), app());
+    start(&mut a, &app, "empty");
+    let (ticket, _) = a.take_reads().pop().unwrap();
+    a.resume_read(&ticket, false);
+    assert!(answer(&mut a)
+        .unwrap_err()
+        .contains("Stream ended without a reply"));
+    assert_eq!(call(&mut a, &app, "read"), "done");
 }
