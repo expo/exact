@@ -164,7 +164,8 @@ final class MacDialogHost {
     self.background = background
   }
 
-  private var openSheets: [UInt32: NSWindow] = [:], openBackgroundOverlays: [UInt32: NSView] = [:]
+  private var openSheets: [UInt32: NSWindow] = [:]
+  private(set) var openBackgroundOverlays: [UInt32: NSView] = [:]
   private(set) var openAlerts: [UInt32: MacAlertPresentation] = [:]
   private struct Popover: Equatable {
     let dialog, generation: UInt32, invoker, invokerGeneration: UInt32?
@@ -273,14 +274,16 @@ final class MacDialogHost {
     for command in commands {
       guard let host, !host.retired, let snapshot = host.snapshot else { return }
       let id = command.target
-      if command.action == 4 || command.action == 5 {
+      let action = command.action == 6 ? (isOpenDialog(id) ? UInt32(5) : 4) : command.action
+      if action == 4 || action == 5 {
         guard snapshot.node(id)?.generation == command.generation,
           let row: ExactSceneDialog = snapshot.row(id, .dialog), row.kind == 3, row.commanded != 0
         else { continue }
       }
-      let source = command.action == 4 && command.source != 0 ? command.source : nil
+      let source = action == 4 && command.source != 0 ? command.source : nil
       if let source, snapshot.node(source)?.generation != command.sourceGeneration { continue }
-      runCommand(command.action, id, source, explicit: true)
+      if action == 4, applyMacSourceRect(command, self, host, snapshot) { continue }
+      runCommand(action, id, source, explicit: true)
     }
   }
 
@@ -482,10 +485,7 @@ final class MacDialogHost {
     guard let host else { return }
     switch cmd {
     case 1, 4:  // show-modal / show-popover
-      // A hide followed by a show replaces the opening even while a copy is pending.
-      if stack.contains(where: { $0.node == id && $0.hiding }) {
-        dismissDialog(id, notifyClose: true)
-      }
+      finishPendingHide(id)
       showDialog(id, invoker: source, explicit: explicit, modal: cmd == 1)
     case 5 where host.window?.isVisible == false && stack.last?.node == id:
       guard let panel = stack.last, !panel.hiding else { return }
@@ -500,6 +500,13 @@ final class MacDialogHost {
       requestCloseDialog(id)
     default:
       break
+    }
+  }
+
+  // A show after a hide replaces the opening even while a copy is pending.
+  func finishPendingHide(_ id: UInt32) {
+    if stack.contains(where: { $0.node == id && $0.hiding }) {
+      dismissDialog(id, notifyClose: true)
     }
   }
 
@@ -528,8 +535,10 @@ final class MacDialogHost {
     if ownsAlert(presentation) { dismissDialog(id, notifyClose: true) }
   }
 
-  func showDialog(_ dialogId: UInt32, invoker: UInt32?, explicit: Bool = false, modal: Bool = false)
-  {
+  func showDialog(
+    _ dialogId: UInt32, invoker: UInt32?, explicit: Bool = false, modal: Bool = false,
+    at fixed: MacPopoverHost.Anchor? = nil
+  ) {
     guard let host, !host.retired, !isOpenDialog(dialogId), let snapshot = host.snapshot,
       let spec = snapshotDialogSpec(snapshot, dialogId),
       spec.kind != 3 || macDialogCanOpen(snapshot, dialogId, modal),
@@ -594,9 +603,11 @@ final class MacDialogHost {
       var anchor: MacPopoverHost.Anchor = (surface, surface.bounds)
       // A button of the page's header shows as an item in the title bar.
       let item =
-        macosHasNavChrome
+        fixed == nil && macosHasNavChrome
         ? presenter?.toolbar?.items.first { $0.tag != 0 && $0.tag == invoker.map(Int.init) } : nil
-      if let item, let presenter {
+      if let fixed {
+        anchor = fixed
+      } else if let item, let presenter {
         guard !explicit || item.isEnabled else { return }
         // The corner of the page under the title bar, at the side of the button.
         let page = surface.convert(presenter.contentLayoutRect, from: nil)
@@ -617,7 +628,7 @@ final class MacDialogHost {
         guard !explicit || (visible && !anchor.rect.isEmpty && !snapshot.inert(id)) else { return }
       }
       let start = anchor
-      let named = macStandsAtBox(host, dialogId, snapshot, &anchor)
+      let named = fixed == nil && macStandsAtBox(host, dialogId, snapshot, &anchor)
       let placer = named ? dialogId : invoker
       lastDismissal = nil
       openPopovers[dialogId] = popover
@@ -657,7 +668,7 @@ final class MacDialogHost {
         opening.movePopover = macNamedMovement(
           host, snapshot, dialogId, invoker, item == nil ? nil : start, anchor,
           openBackgroundOverlays[dialogId], nativePopovers.panel(dialogId))
-      } else if let invoker, item == nil {
+      } else if let invoker, item == nil, fixed == nil {
         opening.movePopover = macPopoverMovement(
           host, snapshot, dialogId, invoker, anchor, openBackgroundOverlays[dialogId],
           nativePopovers.panel(dialogId))
@@ -736,6 +747,12 @@ final class MacDialogHost {
     }
   }
 
+  func retargetPopover(_ command: MacDialogCommand) {
+    openPopovers[command.target] = Popover(
+      dialog: command.target, generation: command.generation, invoker: command.source,
+      invokerGeneration: command.sourceGeneration)
+  }
+
   // AppKit also starts tracking when the app presents its own popover on the button.
   func statusPopover(_ id: UInt32, from invoker: Int) -> MacDialogOpening? {
     guard openPopovers[id]?.invoker == UInt32(exactly: invoker) else { return nil }
@@ -800,6 +817,7 @@ final class MacDialogHost {
     if stack.last?.node == dialogId { cancelPointer() }
     guard alert != nil || sheetWin != nil || popover != nil else { return }
     let opening = stack.first { $0.node == dialogId }
+    opening?.movePopover = nil
     opening?.detach?()
     sheetWin?.makeFirstResponder(nil)
     if sheetWin != nil, !background, let host {

@@ -42,8 +42,8 @@ pub fn emit_dialog_ack(header: &mut String, swift: &mut String, prefix: &str) {
         r#"func acknowledgeAppRevision(_ host: SessionView, _ session: UnsafeMutableRawPointer, _ ack: inout ExactSceneAcknowledgement) -> Bool {{
   var commands: [MacDialogCommand] = []
   let ok = withUnsafeMutablePointer(to: &commands) {{ buf in
-    {prefix}acknowledge_dialogs(session, &ack, buf) {{ ctx, node, action, generation, source, mount in
-      ctx!.assumingMemoryBound(to: [MacDialogCommand].self).pointee.append(MacDialogCommand(target: node, action: action, generation: generation, source: source, sourceGeneration: mount))
+    {prefix}acknowledge_dialogs(session, &ack, buf) {{ ctx, node, action, generation, source, mount, rect in
+      ctx!.assumingMemoryBound(to: [MacDialogCommand].self).pointee.append(MacDialogCommand(target: node, action: action, generation: generation, source: source, sourceGeneration: mount, sourceRect: macSourceRect(rect)))
     }}
   }}
   if ok && !commands.isEmpty {{

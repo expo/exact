@@ -58,6 +58,7 @@ fn viewport_updates_follow_the_publisher_that_queued_the_press() {
             true,
             LinkSelection {
                 native: true,
+                motion: true,
                 navigation: true,
                 back_history: true,
                 companion,
@@ -66,6 +67,7 @@ fn viewport_updates_follow_the_publisher_that_queued_the_press() {
         );
         for entry in [
             "press",
+            "pending_inputs",
             "has_posted_run",
             "run_shown_with_delivery",
             "traverse",

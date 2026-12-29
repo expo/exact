@@ -58,6 +58,7 @@ paths = [
   "modules/rust-runtime",
   "modules/schema/src/local/install/documents/TextDocuments.swift",
   "modules/schema/src/local/install/documents/text.contract",
+  "modules/schema/src/local/install/process/build.contract",
   "plan/build/product.rs",
   "scene/tables/scene.json",
   "session/ios/src",

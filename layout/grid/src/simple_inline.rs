@@ -1148,7 +1148,7 @@ pub(crate) fn try_answer_cold_grid(
     let final_overflow = scroll
         .as_deref()
         .map_or(overflow, |sc| sc.border_overflow(total_size));
-    let proof = geom.height_proof(inner_y, fill, proved, false);
+    let proof = geom.height_proof(inner_y, fill, proved);
     let frag = Fragment {
         node,
         size: total_size,

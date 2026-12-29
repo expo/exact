@@ -743,6 +743,7 @@ pub(super) struct AccountArchive<'a> {
     pub apple_backdrop: bool,
     pub popover_side: bool,
     pub popover_anchor: bool,
+    pub popover_rect: bool,
     pub background_layers: bool,
     pub live_options: bool,
     pub search_tokens: bool,
@@ -797,6 +798,7 @@ pub(super) fn archive_command(
         ),
         (account.is_some_and(|a| a.popover_side), "-popover-side"),
         (account.is_some_and(|a| a.popover_anchor), "-popover-anchor"),
+        (account.is_some_and(|a| a.popover_rect), "-popover-rect"),
         (account.is_some_and(|a| a.search_tokens), "-tokens"),
         (
             account.is_some_and(|a| a.background_layers),
@@ -914,6 +916,7 @@ pub(super) fn archive_command(
             (app.account_modal_panels, "exact_popovers"),
             (account.popover_side, "exact_popover_side"),
             (account.popover_anchor, "exact_popover_anchor"),
+            (account.popover_rect, "exact_popover_rect"),
             (account.background_layers, "exact_background_layers"),
             (account.live_options, "exact_live_options"),
             (account.search_tokens, "exact_search_tokens"),

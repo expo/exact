@@ -80,7 +80,8 @@ func measurePlainTextMac(
   _: T, _: NSAttributedString, _: @autoclosure () -> CTFont, _: CGFloat?, _: Float
 ) -> ExactSceneMetrics? { nil }
 
-@inline(__always) private func drawsColumns<T>(_: T) -> Bool { false }
+@inline(__always) func orientReader<T>(_: NSTextView, _: T, _: CGRect) {}
+@inline(__always) func drawsColumns<T>(_: T) -> Bool { false }
 @inline(__always) private func drawColumns<T>(
   _: T, _: NSAttributedString, _: CGRect, _: CGContext
 ) {}
@@ -819,6 +820,7 @@ final class SceneTextView: MacTextBox, MacTextRaster, MacBorderSurface, MacAcces
     if let reader = MacParagraph.reader(self), let label {
       let rect = label.contentRect(bounds)
       if reader.frame != rect { reader.frame = rect }
+      orientReader(reader, label, rect)
       edgeLayers?.layout(self)
     }
     inlineToolTips.sync(self)
