@@ -1434,3 +1434,47 @@ component Reader:
         assert!(restored.take_calls().is_empty());
     }
 }
+
+#[test]
+fn window_snapshots_distinguish_a_chosen_default_from_forget_and_reset() {
+    let plan = contract::compile(
+        r#"routes nav:
+  home "/"
+component App:
+  state units = "C" restore
+  action choose:
+    units = "C"
+  action change:
+    units = "F"
+  action clear:
+    forget units
+  view:
+    text units
+"#,
+    )
+    .unwrap();
+    let app = ExactApp::new(plan);
+    let open = || {
+        let mut window = CoreEngine::new(app.plan(), 1, host(600.)).unwrap();
+        window.attach_app(app.clone(), false, || {});
+        window.open("/").unwrap();
+        window
+    };
+    let round_trip = |window: &mut CoreEngine, chosen: bool| {
+        let saved = window.export_nav_snapshot().unwrap();
+        assert_eq!(saved.windows(6).any(|w| w == b"units="), chosen);
+        let mut again = open();
+        again.restore_nav_snapshot(&saved).unwrap();
+        assert_eq!(again.export_nav_snapshot().unwrap(), saved);
+        again
+    };
+    let mut window = open();
+    window.act_by_name("change", &[]).unwrap();
+    let mut again = round_trip(&mut window, true);
+    again.act_by_name("clear", &[]).unwrap();
+    round_trip(&mut again, false);
+    assert_eq!(window.reset("/"), Verdict::Accepted);
+    round_trip(&mut window, false);
+    again.act_by_name("choose", &[]).unwrap();
+    round_trip(&mut again, true);
+}

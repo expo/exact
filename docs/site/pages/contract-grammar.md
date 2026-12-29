@@ -922,7 +922,7 @@ write-op  = "add" | "put" | "set" | "remove" ;
 | `reset()`, `mod.cmd(…)` | Runs another action, a [host command](#host-commands) or a module command. |
 | `send saved = save(draft)` | Starts a request for a mutation (`type-send-not-mutation`). |
 | `refresh`, `retry` | Asks a resource again. `retry` does so only when it failed. |
-| `forget units` | Removes the saved value of a `persist` state (`syntax-forget-target`) and evaluates its declared value again. An action that uses `forget` cannot reuse a name that the declared value reads (`syntax-forget-name`). Works on [the web and Linux](data.md#save-a-small-value). |
+| `forget units` | Removes the saved value of a [`persist`](data.md#save-a-small-value) or [`restore`](data.md#keep-a-value-with-its-window) state (`syntax-forget-target`) and evaluates its declared value again. An action that uses `forget` cannot reuse a name that the declared value reads (`syntax-forget-name`). |
 | `more feed` | Asks for the next page of a resource with `pages` (`type-more-not-paginated`). |
 | `write notes.add(…)` | Changes an `origin` collection. |
 | `match value:` | Runs one case of an option, an enum, a `string` (with `_`) or a resource or mutation (`Outcome`). |
@@ -1460,7 +1460,7 @@ On the vertical `text` itself, use physical sides such as `padding-top` and `mar
 | `video` | A video. `poster` names a picture that shows until the video plays, as in `video "assets/clip.mp4" poster="assets/cover.jpg"`. | Web, iOS, macOS, Android. On iOS and macOS, `poster` needs a standalone app. |
 | `source` | One file of a `video` or `audio` that has several, as in `source "assets/clip.webm" type="video/webm"`. The browser plays the first file that it can. [A video with a clear background](#let-the-page-show-through-a-video) needs one for each system. | Web, iOS, macOS and Android. On Linux and Windows, write one `src`. |
 | `audio` | A sound with playback events. An empty `src` is no file: nothing plays and no `error` runs until `src` names one. [Line up text with a sound](#line-up-text-with-a-sound). | Web, Android and standalone iOS and macOS apps. On native hosts, omit `controls`. They accept `preload` and do not act on it. For background audio on Android and iOS, set `audio_session` to `"playback"` and, on iOS, include `"audio"` in `host.ios.backgroundModes`. On iOS and the web `"playback-mix"` also works. |
-| `canvas` | A surface that a module, a game or [your own Rust and shaders](../../@main/contract/reference/docs/recipes/gpu-module.md) draw. | macOS, Android. Web, iOS and Linux need a drawing module or a game. On iOS and Linux, the app's Rust data crate can draw it instead. Only the web draws [a WGSL fragment shader](../../@main/contract/reference/docs/recipes/gpu-shader.md) from `@exact/shader`. The web, macOS, Android, Linux, Windows and [standalone iOS builds](platforms/ios.md#build-a-standalone-simulator-app) also draw a canvas declared in `surfaces` in `app.json`. Windows requires that declaration. |
+| `canvas` | A surface that a module, a game or [your own Rust and shaders](../../@main/contract/reference/docs/recipes/gpu-module.md) draw. | macOS, Android. Web, iOS and Linux need a drawing module or a game. On iOS and Linux, the app's Rust data crate can draw it instead. Only the web and Android draw [a WGSL fragment shader](../../@main/contract/reference/docs/recipes/gpu-shader.md) from `@exact/shader`. The web, macOS, Android, Linux, Windows and [standalone iOS builds](platforms/ios.md#build-a-standalone-simulator-app) also draw a canvas declared in `surfaces` in `app.json`. Windows requires that declaration. |
 | `iframe` | Another page. Set `sandbox`. | Web. Android takes an HTTPS address or a `data:text/html` URL. macOS and [standalone iOS builds](platforms/ios.md#build-a-standalone-simulator-app) take a local HTML file or a `data:text/html` URL, on iOS with `sandbox=""` only. Windows and [Linux](platforms/linux.md#show-a-page-in-an-iframe) take all three. |
 | `remote-surface`, `widget-surface` | A place for content from a server or a widget. | Web, iOS, macOS, Android |
 
@@ -1986,7 +1986,7 @@ These events end a drag that resizes or moves an element:
 | Event | On | Values | Record | Hosts |
 | --- | --- | --- | --- | --- |
 | `scroll` | `scroll`, `list` | `scrollLeft: number`, `scrollTop: number` | `ScrollEvent` | All five. On an `iframe`, [iOS and macOS with a local document](#open-a-document-where-the-person-left-it), without the `ScrollEvent`. |
-| `scrollend` | `scroll`, `list` | | | All five |
+| `scrollend` | `scroll`, `list` | | | Web, iOS, macOS, Android. Linux runs it after each scroll step rather than at the end, and skips it in an app with a native module view. |
 | `scrolldragstart` | `scroll`, `list` | | | Standalone iOS, Android, macOS |
 | `scrolldragend` | `scroll`, `list` | | `ScrollDragEvent` | Standalone iOS, Android, macOS. See [when it runs](interactions.md#hold-new-rows-while-a-finger-drags-a-list). |
 | `scrollsnapchange` | `scroll`, `list` | | `SnapEvent` | Web, standalone iOS, macOS, Android. See [when it runs](interactions.md#know-which-card-a-scroll-rests-on). |
@@ -2664,6 +2664,7 @@ The field’s `maxlength` limits the person, not this text. An insertion leaves 
 | `scrollIntoView(…, then=finished(ticket))` | Scrolls as above, then runs `action finished(ticket: number, outcome: string)` once. See [how a reveal ended](interactions.md#how-a-reveal-ended). | Web, iOS, macOS, Android |
 | `scrollBy(id, x, y)` | Scrolls by a distance in pixels. | All five |
 | `scrollBy(x, y)` | Scrolls the page by a distance in pixels. In a native app the page is the `scroll document` of the open screen. | Web, iOS without collections or Canvas, Android, macOS without collections, Linux |
+| `flashScrollIndicators(id)` | Flashes the [scroll indicators](interactions.md#scrolling) of a scroller whose content does not fit, without moving it. It does nothing when those indicators are hidden. | Standalone iOS, macOS |
 
 ### Dialogs, popovers and windows
 

@@ -335,6 +335,7 @@ pub fn enable_plan_updates(links: &mut String) {
         NATIVE_SLOTS,
         TEXT_FIT,
         NUMERALS,
+        VIEW_TIMELINES,
         FACE_OPTIONS,
         TEXT_SIZE_LIMIT,
         DECORATION_INK,

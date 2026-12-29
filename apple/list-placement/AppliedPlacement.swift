@@ -73,24 +73,29 @@ struct ShownRows {
   mutating func clear() { rows.removeAll(keepingCapacity: true) }
 
   private var depth = 0
+  private var across = false
 
   /// Grouped lists add three levels above the row wrappers (slot, section, card).
   /// Only visible wrappers with children vote. Spacers are empty and nested content moves with its row.
   mutating func capture(
     _ snapshot: Snapshot, _ list: UInt32, from start: Float, to end: Float, origin: Float = 0,
-    inside: Bool = false
+    inside: Bool = false, across: Bool = false
   ) {
     clear()
+    self.across = across
     depth = inside ? 3 : 0
     func visit(_ parent: UInt32, _ y: Float, _ levels: Int) {
       for child in snapshot.children(parent) {
-        guard let node = snapshot.node(child), node.height > 0, y + node.y < end,
-          y + node.y + node.height > start, !snapshot.children(child).isEmpty
+        guard let node = snapshot.node(child) else { continue }
+        let startOfRow = y + (across ? node.x : node.y)
+        let size = across ? node.width : node.height
+        guard size > 0, startOfRow < end, startOfRow + size > start,
+          !snapshot.children(child).isEmpty
         else { continue }
         if levels > 0 {
-          visit(child, y + node.y, levels - 1)
+          visit(child, startOfRow, levels - 1)
         } else {
-          rows.append((child, node.generation, y + node.y - origin))
+          rows.append((child, node.generation, startOfRow - origin))
         }
       }
     }
@@ -105,11 +110,11 @@ struct ShownRows {
     var count = 0
     vote: for old in rows {
       guard let node = snapshot.node(old.id), node.generation == old.generation else { continue }
-      var (top, id) = (node.y, old.id)
+      var (top, id) = (across ? node.x : node.y, old.id)
       for _ in 0..<depth {
         guard let parent = UInt32(exactly: snapshot.parent(id)), let box = snapshot.node(parent)
         else { continue vote }
-        top += box.y
+        top += across ? box.x : box.y
         id = parent
       }
       let shift = ((top - origin - old.top) * 64).rounded() / 64
@@ -122,10 +127,12 @@ struct ShownRows {
 }
 
 /// Whether the row of `list` that holds a picture starts above the offset `top`.
-func rowStartsAbove(_ snapshot: Snapshot, _ picture: UInt32, in list: UInt32, top: Float) -> Bool {
+func rowStartsAbove(
+  _ snapshot: Snapshot, _ picture: UInt32, in list: UInt32, top: Float, across: Bool = false
+) -> Bool {
   var id = picture
   while let node = snapshot.node(id), let parent = UInt32(exactly: snapshot.parent(id)) {
-    if parent == list { return node.y < top }
+    if parent == list { return (across ? node.x : node.y) < top }
     id = parent
   }
   return false

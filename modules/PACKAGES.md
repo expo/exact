@@ -54,6 +54,8 @@ a host that cannot link these providers.
 - Standalone iOS, macOS and Android apps without collections, and web apps, can scan
   codes with the camera through
   [`@exact/barcode-scanner`](#exactbarcode-scanner).
+- Standalone iOS and macOS apps without collections can read labels in still
+  pictures with [`@exact/vision`](#exactvision).
 - Standalone iOS and Android apps without collections, and web apps, can read
   the [level of a playing sound](#show-the-level-of-a-playing-sound).
   On iOS, the player requires an app without Canvas drawers, `surfaces`
@@ -104,6 +106,7 @@ Check each package's entry for browser requirements.
 | [`@exact/app-icon`](#exactapp-icon) | Let a person choose the app's icon on standalone iOS or Android | Refused |
 | [`@exact/auth-session`](#exactauth-session) | Sign in through the system browser | `openAuthSession` |
 | [`@exact/background`](#exactbackground) | Recurring and one-shot background sync on iOS | Refused |
+| [`@exact/vision`](#exactvision) | Read barcodes and text in a picture | Refused |
 | [`@exact/barcode-scanner`](#exactbarcode-scanner) | Show the camera and report barcodes and QR codes | `barcode-scanner`, `getSupportedFormats` |
 | [`@exact/bluetooth`](#exactbluetooth) | Find nearby Bluetooth LE devices and exchange packets | Refused |
 | [`@exact/calls`](#exactcalls) | Ring a stopped iPhone app for an incoming call | Refused |
@@ -127,7 +130,7 @@ Check each package's entry for browser requirements.
 | [`@exact/pencil`](#exactpencil) | Handle Apple Pencil double taps and squeezes on iPad | Refused |
 | [`@exact/photos`](#exactphotos) | Pick photos and videos, or find photos in the library by capture time | `pickMedia`, `queryLibrary`, `openPhoto` |
 | [`@exact/sensors`](#exactsensors) | Follow the hinge angle and status | Refused |
-| [`@exact/shader`](#exactshader) | Draw a WGSL fragment shader in a canvas | The `shader` surface, with WebGPU or Vulkan |
+| [`@exact/shader`](#exactshader) | Draw a WGSL fragment shader in a canvas | The `shader` surface, with WebGPU |
 | [`@exact/sign-in`](#exactsign-in) | Sign in with Apple or Google | `signInWithApple` and `signInWithGoogle` with the provider's SDK, plus `getAppleCredentialState` |
 | [`@exact/translation`](#exacttranslation) | Check and prepare language pairs and translate offline | Refused |
 | [`@exact/webview`](#exactwebview) | Private browser tabs and web view storage partitions | Refused |
@@ -136,15 +139,16 @@ Contract imports operations, result shapes, sets of names such as
 `BarcodeFormat`, the `Map` view from `@exact/maps`, the iOS, Android and web
 `Viewfinder` from `@exact/media`, the iOS, macOS, Android and web `barcode-scanner`
 view from `@exact/barcode-scanner`, the iOS `pencil-interaction` view from
-`@exact/pencil`, the web
-`shader` surface from `@exact/shader`, the macOS `Browser` view from `@exact/webview`, the
-`audioLevel` and `playbackLevel` streams from `@exact/media`, the `networkChanges`
-stream from `@exact/device`, the `hingeChanges` stream from
-`@exact/sensors`, the `state`, `scan` and `notifications` streams from
-`@exact/bluetooth`, the `clipboardKinds` stream from
-`@exact/clipboard`, the `nearbyServices` stream from
-`@exact/local-network` and, on Android and the web, the `pushEvents`
-stream from `@exact/notifications`.
+`@exact/pencil`, the web and Android `shader` surface from `@exact/shader`, the
+macOS `Browser` view from `@exact/webview`, the `audioLevel` and
+`playbackLevel` streams from `@exact/media`, the `networkChanges` stream from
+`@exact/device`, the `hingeChanges` stream from `@exact/sensors`, the `state`,
+`scan` and `notifications` streams from `@exact/bluetooth`, the iOS
+`callEvents` stream from `@exact/calls`, the `clipboardKinds` stream from
+`@exact/clipboard`, the `nearbyServices` stream from `@exact/local-network`,
+the iOS, macOS and Android `promptStreaming` stream from
+`@exact/language-model` and, on Android and the web, the `pushEvents` stream
+from `@exact/notifications`.
 For other standard streams and views, such as `transferProgress`, `exact check` reports
 `contract-module-stream-unsupported` or
 `contract-module-view-unsupported`.
@@ -474,6 +478,47 @@ Android and the web exclude `enqueueTransfer` with
 `contract-module-target-unsupported`. On iOS, macOS, Linux and Windows
 the check reports `manifest-grant-scope-owed` because the manifest cannot
 scope a standard package grant to an origin.
+
+### `@exact/vision`
+
+On iOS and macOS, add `"packages": ["@exact/vision"]` to `app.json`.
+For a file, grant read access to its folder, for example
+`"grants": ["fs.read app:/data"]`. You can also pass a photo ID from
+`pickMedia` or, on iOS, the string from `takePhoto` while the viewfinder
+still shows the shot. Each viewfinder keeps its own shot. These session
+pictures need no file grant. Changing the folders that Vision may read
+requires a new binary.
+
+```contract
+use detectBarcodes, DetectedBarcodes, detectText, DetectedText from "@exact/vision"
+
+component App:
+  state photo = "app:/data/label.png"
+  mutation codes as shape DetectedBarcodes
+  mutation words as shape DetectedText
+
+  action scan:
+    send codes = detectBarcodes(image=photo, formats=["qr_code", "ean_13"])
+    send words = detectText(image=photo)
+
+  view:
+    button "Scan" press=scan()
+```
+
+Each call returns `width` and `height` after turning the picture upright and
+reducing its longer side to at most 4096 pixels. Each item in `barcodes` or
+`lines` has `rawValue` and a `boundingBox` with `x`, `y`, `width` and `height`
+in those pixels, measured from the top left. No matches means an empty list.
+Check recognized text before saving it.
+
+A barcode also has a `format`. Omit `formats` or pass an empty list to read all
+formats. To narrow the search, choose from `aztec`, `codabar`, `code_39`,
+`code_93`, `code_128`, `data_matrix`, `ean_8`, `ean_13`, `itf`, `pdf417`, `qr_code` and `upc_e`.
+Vision reads UPC-A as EAN-13 with a leading zero. An unknown format gives `NotSupportedError`.
+
+A missing or expired picture gives `NotFoundError`. A file over 50 MiB or
+one that cannot be decoded gives `InvalidStateError`. A path outside the
+granted folders gives `NotAllowedError`.
 
 ### `@exact/barcode-scanner`
 
@@ -1489,9 +1534,10 @@ Web only. Removes focus from a text field in the app. Contract's
 ### `@exact/language-model`
 
 Add `"packages": ["@exact/language-model"]` to `app.json` in a standalone
-iOS, macOS or Android app without collections. The package sends prompts only to
-the on-device model. Each prompt starts a new conversation. Neither a status
-read nor a prompt starts a download or falls back to a network model.
+iOS, macOS or Android app without collections. On iOS, also omit Canvas drawers
+in `data/`. The package sends prompts only to the on-device model. Each prompt
+starts a new conversation. Neither a status read nor a prompt starts a download
+or falls back to a network model.
 
 | Operation | Arguments | Result | Grant |
 |---|---|---|---|
@@ -3018,8 +3064,22 @@ On iOS, `token` is a hex string. The development build answers `sandbox` in
 `apnsEnvironment` and a distribution build `production`.
 Unregistering applies to the app on this device. Remove the token
 from your server when the user opts out. The OS delivers visible alerts.
-Silent background wakes are outside this API.
 See [Registering your app with APNs](https://developer.apple.com/documentation/usernotifications/registering-your-app-with-apns).
+
+If your own Swift uses `CKSyncEngine`, add these entries to `app.json` for
+[background updates on iOS](https://developer.apple.com/documentation/usernotifications/pushing-background-updates-to-your-app).
+
+```json
+{
+  "grants": ["notifications.push"],
+  "host": {"ios": {"backgroundModes": ["remote-notification"]}}
+}
+```
+
+Keep your CloudKit settings and other grants. Rebuild the app so its
+`Info.plist` includes the mode. This setting alone runs no Contract action.
+iOS decides how often to wake the app and may never wake it. Read again
+when the app opens.
 
 #### Answer a push from its buttons
 

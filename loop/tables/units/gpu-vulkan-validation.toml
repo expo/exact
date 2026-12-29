@@ -1,4 +1,4 @@
-check = "EXACT_VULKAN_VALIDATION=1 cargo test --release --manifest-path gpu/Cargo.toml -p exact-gpu-vulkan --features corpus --lib --test sparse_buffer --test sparse_depth -- --include-ignored --nocapture --test-threads=1 && EXACT_VULKAN_VALIDATION=1 cargo test --release --manifest-path gpu/Cargo.toml -p exact-gpu-primitives --test atomic_atlas -- --include-ignored --nocapture --test-threads=1"
+check = "EXACT_VULKAN_VALIDATION=1 cargo test --release --manifest-path gpu/Cargo.toml -p exact-gpu-vulkan --features corpus --lib --test sparse_buffer --test sparse_depth --test staging -- --include-ignored --nocapture --test-threads=1 && EXACT_VULKAN_VALIDATION=1 cargo test --release --manifest-path gpu/Cargo.toml -p exact-gpu-primitives --test atomic_atlas -- --include-ignored --nocapture --test-threads=1"
 
 builds = "Cargo builds the standalone GPU workspace in release and bakes the embedded parity shaders."
 exclusive = ["build-directory"]
