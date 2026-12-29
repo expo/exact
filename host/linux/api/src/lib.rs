@@ -454,6 +454,7 @@ use gestures::sheet_transitions;
 pub use gestures::*;
 
 fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Result<(), Refusals> {
+    presenter::check_geometry(p)?;
     if app.id.len() > 120
         || !app.id.contains('.')
         || app.id.split('.').any(|s| {

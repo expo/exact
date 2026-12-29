@@ -368,6 +368,13 @@ fn check_target_with(
     input: &Path,
     declaration: impl Fn(&str, &str) -> Option<Value>,
 ) -> Result<(), Vec<CompileError>> {
+    if target != "ios" && plan.publishes_handoff() {
+        return Err(vec![name_error(
+            "route-handoff-target",
+            format!("Remove handoff=true on {target} or build for iOS."),
+            Span::default(),
+        )]);
+    }
     if plan.has_restoration_state() && !restores(target) {
         return Err(vec![name_error(
             "lower-window-restore",

@@ -316,6 +316,7 @@ impl Recipe {
             (true, "COLOUR_SCOPES"),
             (ordinary, "IMAGES"),
             (ordinary, "REMOTE_TAB_ICONS"),
+            (ordinary, "CUSTOMIZABLE_TABS"),
             (ordinary, "IMAGE_CONTROL_HIT"),
             (ordinary, "VECTORS"),
             (ordinary, "VECTOR_MOTION"),
@@ -776,6 +777,8 @@ pub(super) fn stamp_with<'a>(
         app_fonts,
         &manifest,
     )?
+    .with_handoff(&manifest, plan.publishes_handoff())
+    .map_err(|error| Failure::check(error.message))?
     .with_languages(app, &manifest)
     .map_err(|error| Failure::check(error.message))?
     .with_protocol_routes(exact_module_schema::local::protocol_routes(app)?);

@@ -78,7 +78,7 @@ final class SceneNativeViewContainer: ExactNativeView {
 
   #if canImport(UIKit)
     private weak var session: SessionView?
-    private var nodeId: UInt32 = 0
+    fileprivate var nodeId: UInt32 = 0
 
     override func didMoveToWindow() {
       super.didMoveToWindow()
@@ -200,6 +200,11 @@ final class SceneNativeViewContainer: ExactNativeView {
       })
     #if os(iOS)
       syncController()
+    #endif
+    #if canImport(UIKit) && NAV_CHROME
+      if instance is ExactNavigationItemObserver {
+        NavigationViews.register(self, on: sessionView)
+      }
     #endif
   }
 
@@ -447,6 +452,64 @@ extension SessionView {
   }
 
   #if NAV_CHROME
+    @MainActor private enum NavigationViews {
+      static let key = unsafeBitCast(SceneNativeViewContainer.self, to: UnsafeRawPointer.self)
+      static func attached(to host: SessionView) -> NSHashTable<SceneNativeViewContainer>? {
+        objc_getAssociatedObject(host, key) as? NSHashTable<SceneNativeViewContainer>
+      }
+      static func register(_ box: SceneNativeViewContainer, on host: SessionView) {
+        if let views = attached(to: host) {
+          views.add(box)
+        } else {
+          let views = NSHashTable<SceneNativeViewContainer>.weakObjects()
+          views.add(box)
+          objc_setAssociatedObject(host, key, views, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+        }
+      }
+    }
+
+    @MainActor
+    func projectNativeViewItems(
+      _ host: SessionView, _ controller: UIViewController, preparing route: UInt32?
+    ) {
+      guard let scene = host.snapshot else { return }
+      if let route {
+        UIView.performWithoutAnimation {
+          prepareNativeNavigationItems(host, scene, route)
+        }
+      }
+      guard let boxes = NavigationViews.attached(to: host) else { return }
+      for box in boxes.allObjects {
+        let id = box.nodeId
+        guard host.views[id] === box, let observer = box.instance as? ExactNavigationItemObserver,
+          !host.hiddenInScene(id), !isCovered(host, id)
+        else { continue }
+        let entry = sequence(first: id, next: { UInt32(exactly: scene.parent($0)) })
+          .lazy.compactMap { host.entryByNode[$0] }.first
+        guard let entry, host.controllers[entry.visit] === controller else { continue }
+        observer.updateNavigationItem(for: controller)
+      }
+    }
+
+    // UIKit captures the destination bar before ordinary view placement.
+    @MainActor private func prepareNativeNavigationItems(
+      _ host: SessionView, _ scene: Snapshot, _ route: UInt32
+    ) {
+      for id in scene.children(route) where host.views[id] == nil {
+        guard let node = scene.node(id), node.kind == SceneKind.nativeview.rawValue,
+          node.frame.size == .zero, !host.hiddenInScene(id), !isCovered(host, id)
+        else { continue }
+        let payload = stringBytes {
+          exact_snapshot_side_text(scene.raw, SceneTable.nativeviewdata.rawValue, UInt64(id), $0)
+        }
+        let tag = payload.prefix { $0 != "\0" }
+        guard !tag.isEmpty, let (type, declared) = exactAppModule(String(tag)),
+          type.views[declared]?.firstFrame == true
+        else { continue }
+        host.update(id)
+      }
+    }
+
     // WebKit publishes a fitting document before the real page. Selecting it then can
     // collapse the title at the top. Wait on the mounted widget, which can move
     // between route roots, then let the live route choose its scroller again.
