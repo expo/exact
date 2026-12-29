@@ -29,6 +29,7 @@ pub(super) struct SessionArchive {
     pub layout_pan: bool,
     pub pinch: bool,
     pub ibex_carrier: bool,
+    pub app_code: bool,
     pub update_script: bool,
     pub app_http: bool,
     pub app_upload: bool,
@@ -52,6 +53,7 @@ pub(super) struct SessionArchive {
     pub context_events: bool,
     pub shortcuts: bool,
     pub button_hints: bool,
+    pub pointer_titles: bool,
     pub access_options: bool,
     pub list_rotors: bool,
     pub route_motion: bool,
@@ -75,6 +77,7 @@ pub(super) struct SessionArchive {
     pub localized: bool,
     pub wall_clock: bool,
     pub page: bool,
+    pub frame_counts: bool,
     pub activities: bool,
     pub markdown_runs: bool,
     pub bundle_version: bool,
@@ -97,9 +100,19 @@ pub fn prebuild_ibex_carrier(simulator: bool) -> Result<()> {
 }
 
 impl SessionArchive {
+    #[cfg(test)]
     pub(super) fn for_plan(
         plan: &exact_plan::Plan,
         ibex_carrier: bool,
+        development_app: Option<&Path>,
+    ) -> Option<Self> {
+        Self::for_plan_with_code(plan, ibex_carrier, false, development_app)
+    }
+
+    pub(super) fn for_plan_with_code(
+        plan: &exact_plan::Plan,
+        ibex_carrier: bool,
+        app_code: bool,
         development_app: Option<&Path>,
     ) -> Option<Self> {
         let archive = Self {
@@ -132,6 +145,7 @@ impl SessionArchive {
             motion_results: exact_core_plan::uses_motion_results(plan),
             motion_transaction: exact_core_plan::uses_motion_transaction(plan),
             ibex_carrier,
+            app_code,
             update_script: false,
             app_http: false,
             app_upload: false,
@@ -155,6 +169,7 @@ impl SessionArchive {
             context_events: crate::selection::context_events(plan),
             shortcuts: crate::selection::shortcuts(plan),
             button_hints: crate::selection::control_hints(plan),
+            pointer_titles: crate::selection::pointer_titles(plan),
             access_options: exact_core_plan::access_options(plan),
             list_rotors: exact_core_plan::list_rotors(plan),
             route_motion: exact_core_plan::page_motion::has_page_motion(plan),
@@ -181,6 +196,7 @@ impl SessionArchive {
             localized: exact_origin_state::time::reads_region(plan),
             wall_clock: crate::selection::reads_wall_clock(plan),
             page: exact_core_plan::host_facts::reads_window_visibility(plan),
+            frame_counts: exact_core_plan::host_facts::reads_frames(plan),
             activities: exact_core_plan::uses_activities(plan),
         };
         (archive != Self::default()).then_some(archive)
@@ -287,7 +303,12 @@ impl SessionArchive {
             ),
             (self.pinch, "-pinch", "exact_pinch"),
             (shortcuts, "-shortcuts", "exact_shortcuts"),
-            (self.button_hints, "-advisory", "exact_advisory"),
+            (
+                self.button_hints || self.pointer_titles,
+                "-advisory",
+                "exact_advisory",
+            ),
+            (self.pointer_titles, "-titles", "exact_pointer_titles"),
             (self.access_options, "-access", "exact_access_options"),
             (self.list_rotors, "-list-rotors", "exact_list_rotors"),
             (self.route_motion, "-route-motion", "exact_route_motion"),
@@ -329,6 +350,7 @@ impl SessionArchive {
             ),
             (catalogue.ends_with("-images"), "", "exact_vector_images"),
             (self.update_script, "-update-script", "exact_update_script"),
+            (self.app_code, "-app-code", "exact_app_library"),
             (self.app_http, "-http", "exact_app_http"),
             (self.app_upload, "-upload", "exact_app_upload"),
             (self.app_download, "-download", "exact_app_download"),
@@ -372,7 +394,8 @@ impl SessionArchive {
             (self.localized, "-localized", "exact_localized"),
             (self.wall_clock, "-wall-clock", "exact_wall_clock"),
             (self.update_refusals, "-refusals", "exact_update_refusals"),
-            (self.page, "-page", "exact_page"),
+            (self.page || self.frame_counts, "-page", "exact_page"),
+            (self.frame_counts, "-frame-counts", "exact_frame_counts"),
             (self.activities, "-activities", "exact_activities"),
         ] {
             if needed {

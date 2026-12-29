@@ -2,6 +2,7 @@
 use crate::{
     bitmap::Bitmap,
     letters::{Drawn, Font},
+    pace::Due,
     screen::Screen,
     surface::{Gpu, Look, Surface},
 };
@@ -10,8 +11,9 @@ use exact_gpu_vulkan::LayerMemory;
 use exact_painted::{APART, Part};
 use exact_scene::{KeyframeAnim, Kind, Revision, Snapshot, Transform, exgl};
 use exact_uniform::{
-    Again, Bytes, Encoded, Face, Letter, LetterKey, Picture, Pictures, Port, Pull, QuickMap,
-    QuickSet, RasterKey, Scheme, Stand, Stood, Texts, Vectors, Whole, Workers, again, lower_rest,
+    Again, Bytes, Encoded, Face, Letter, LetterKey, Manner, Picture, Pictures, Port, Pull,
+    QuickMap, QuickSet, RasterKey, Scheme, Stand, Stood, Texts, Vectors, Whole, Workers, again,
+    lower_rest,
 };
 use exact_vector::shapes;
 use std::{
@@ -455,12 +457,12 @@ impl View {
         scheme: Scheme,
         ground: [u8; 3],
         Acts { moves, pulled }: Acts,
-        due: i64,
+        due: Due,
     ) -> Option<bool> {
         if self.scene.header.revision == 0 || !self.gpu.has_window() {
             return None;
         }
-        if due != 0 && self.gpu.is_behind() {
+        if due.from != 0 && self.gpu.is_behind() {
             return Some(true);
         }
         if self.roots.insert(PAGE, moves).is_none() {
@@ -883,9 +885,12 @@ impl View {
             &clippers,
             pictures,
             vectors,
-            look.scheme,
-            look.scale,
-            look.by,
+            Manner {
+                scheme: look.scheme,
+                scale: look.scale,
+                by: look.by,
+                looks: &[],
+            },
         );
         refused.into_iter().for_each(|why| self.say(why));
         if let Err(why) = surface.tiles.show(&page) {

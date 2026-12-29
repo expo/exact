@@ -281,6 +281,54 @@ fn a_frame_that_asks_for_the_height_of_its_document_gets_what_it_has_without_ask
     assert!(passed.get());
 }
 
+#[gtk4::test]
+#[ignore = "requires an isolated display with WebKitGTK 6"]
+fn a_document_without_scripts_takes_the_focus_as_before_after_it_was_hidden() {
+    let source = r#"component App:
+  state open = true
+  action toggle:
+    open = !open
+  view:
+    column:
+      button "Toggle" press=toggle
+      iframe "data:text/html,Plain" sandbox="" width=300 height=60 visibility=(open ? "visible" : "hidden")
+"#;
+    let plan = contract::compile(source).unwrap();
+    let root = tempfile::tempdir().unwrap();
+    let app = api::describe(root.path(), &plan, false).unwrap();
+    let passed = Rc::new(Cell::new(false));
+    let done = passed.clone();
+    glib::spawn_future_local(async move {
+        let view = || Some(readers(&window()?).first()?.first_child()?);
+        until("the document", || view().is_some_and(|v| !v.can_focus())).await;
+        let window = window().unwrap();
+        let frame = readers(&window).remove(0);
+        let focus = || {
+            let page = view().unwrap();
+            let own = (frame.can_focus(), frame.is_focusable(), frame.grab_focus());
+            (own, page.can_focus(), page.grab_focus())
+        };
+        let before = focus();
+        // The document is a stop for Tab, and its page is none.
+        assert_eq!(before, ((true, true, true), false, false));
+        let toggle = widgets(&window)
+            .into_iter()
+            .find_map(|w| w.downcast::<gtk4::Button>().ok())
+            .unwrap();
+        toggle.emit_clicked();
+        until("the hidden document", || !frame.is_mapped()).await;
+        assert!(!frame.grab_focus());
+        toggle.emit_clicked();
+        until("the document again", || frame.is_mapped()).await;
+        assert_eq!(focus(), before);
+        done.set(true);
+        window.close();
+    });
+    super::super::super::start::show::<true, ()>(app, plan, Default::default(), false, |_| Ok(()))
+        .unwrap();
+    assert!(passed.get());
+}
+
 fn widget_text(widget: &Widget) -> Option<String> {
     let label = widget.first_child()?.downcast::<Label>().ok()?;
     Some(label.text().into())
@@ -539,16 +587,30 @@ fn seeded_a_web_page_stays_at_its_address_and_in_its_sandbox() {
         assert!(went("/inner"), "a frame of a page shows another site");
         again.window.destroy();
 
-        // A link of a document opens in the browser too.
-        let link = Page::Document {
-            html: r#"<a href="https://example.invalid/more" style="display:block">More</a>"#.into(),
+        // A link of a document opens in the browser too, unless the app takes it.
+        const MORE: &str = "https://example.invalid/more";
+        let link = |links| Page::Document {
+            html: format!(r#"<a href="{MORE}" style="display:block">More</a>"#).into(),
             scripts: false,
+            links,
         };
-        let mail = Tab::open(shared.clone(), "/mail.html", link);
+        let mail = Tab::open(shared.clone(), "/mail.html", link(true));
+        until("a document of the app", || mail.loads() == 1).await;
+        press(&mail, 15.).await;
+        let mut trail = Vec::new();
+        until("a link for the app", || {
+            told(&mail, &mut trail);
+            !trail.is_empty()
+        })
+        .await;
+        assert_eq!(trail, [format!("navigate about:blank  {MORE}")]);
+        assert_eq!(opened.borrow().len(), 3);
+        mail.window.destroy();
+        let mail = Tab::open(shared.clone(), "/mail.html", link(false));
         until("a document", || mail.loads() == 1).await;
         press(&mail, 15.).await;
         until("a link of a document", || opened.borrow().len() == 4).await;
-        assert_eq!(opened.borrow()[3], "https://example.invalid/more");
+        assert_eq!(opened.borrow()[3], MORE);
         mail.window.destroy();
 
         // Only `allow-same-origin` keeps a cookie for the next start of the app.
@@ -779,6 +841,7 @@ fn seeded_a_document_hears_a_text_with_every_character() {
     let page = Page::Document {
         html: DECK.into(),
         scripts: true,
+        links: false,
     };
     let mut tab = Tab::open(Default::default(), "/deck.html", page);
     tab.mount.ask(Ask::Post("a\0é".into()));
@@ -825,6 +888,7 @@ fn seeded_the_keyboard_opens_the_links_of_a_document_without_scripts() {
         let page = Page::Document {
             html: html.replace("NAME", name).into(),
             scripts: false,
+            links: false,
         };
         let tab = Tab::within(window.clone(), app.clone(), name, page);
         fixed.put(&tab.mount.root, 0., y);
@@ -836,6 +900,7 @@ fn seeded_the_keyboard_opens_the_links_of_a_document_without_scripts() {
     let page = Page::Document {
         html: r#"<body data-keys="" onkeydown="this.dataset.keys += event.key">Type"#.into(),
         scripts: true,
+        links: false,
     };
     let typed = Tab::within(window.clone(), app.clone(), "typed", page);
     fixed.put(&typed.mount.root, 0., 500.);
@@ -977,6 +1042,7 @@ fn seeded_a_document_ends_its_messages_once() {
     let page = Page::Document {
         html: PAGE.into(),
         scripts: true,
+        links: false,
     };
     let mut tab = Tab::open(Default::default(), "/deck.html", page);
     let heard = RefCell::new(Vec::new());
@@ -1029,6 +1095,7 @@ fn seeded_a_document_is_as_wide_as_its_box_on_a_display_without_a_resolution() {
     let page = Page::Document {
         html: r#"<body style="margin:0"><div style="height:25vw">Wide</div>"#.into(),
         scripts: false,
+        links: false,
     };
     let fixed = gtk4::Fixed::new();
     let window = Window::builder().child(&fixed).build();
@@ -1164,4 +1231,77 @@ fn seeded_a_page_without_the_library_names_the_package_and_logs_it_once() {
     let log = String::from_utf8_lossy(&run.stderr);
     assert!(run.status.success(), "{log}");
     assert_eq!(log.matches("libwebkitgtk-6.0-4").count(), 1, "{log}");
+}
+
+#[gtk4::test]
+#[ignore = "requires an isolated X11 display with xdotool and WebKitGTK 6"]
+fn seeded_a_document_reports_its_links_and_stays() {
+    const PAGE: &str = r##"<title>Invoice</title><style>body{margin:0}a,form,button{display:block;height:40px;margin:0}</style><meta http-equiv="refresh" content="0;url=HOME/refresh"><a href="HOME/link">Link</a><a href="HOME/window" target="_blank">Window</a><a href="page">Relative</a><a href="mailto:a@example.invalid">Mail</a><form action="HOME/get"><button>Get</button></form><form action="HOME/post" method="post"><button>Post</button></form><a href="#note">Note</a><div style="height:900px"></div><a id="note" href="HOME/end">End</a>"##;
+    const APP: &str = r#"component App:
+  state links = 0
+  state link = "none"
+  state rest = ""
+  state loads = 0
+  action follow(e: FrameNavigation):
+    preventDefault()
+    links = links + 1
+    link = `${e.destination} from ${e.url}`
+    rest = `${e.title} ${e.canGoBack} ${e.canGoForward} ${e.loading}`
+  action loaded:
+    loads = loads + 1
+  view:
+    column width="100%" height="100%":
+      text `Pressed ${links} ${link}`
+      text `Rest:${rest}`
+      text `Loads ${loads}`
+      iframe "/mail.html" sandbox="" navigate=follow load=loaded width=400 height=300
+"#;
+    let (home, asked) = server();
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(root.path().join("mail.html"), PAGE.replace("HOME", &home)).unwrap();
+    let plan = contract::compile(APP).unwrap();
+    let app = api::describe(root.path(), &plan, false).unwrap();
+    let bytes = api::encode(&app, &plan).unwrap();
+    let (app, plan) = api::decode(&bytes).unwrap();
+    let passed = Rc::new(Cell::new(false));
+    let done = passed.clone();
+    glib::spawn_future_local(async move {
+        says("Loads 1").await;
+        let window = window().unwrap();
+        let [mail] = readers(&window).try_into().unwrap();
+        until("the frame", || mail.height() == 300).await;
+        let press = async |row: f32| {
+            input(
+                &window,
+                Some((&mail, 15., row * 40. + 10.)),
+                &["click", "1"],
+            )
+            .await;
+        };
+        press(0.).await;
+        says(&format!("Pressed 1 {home}/link from about:blank")).await;
+        press(1.).await;
+        says(&format!("Pressed 2 {home}/window from about:blank")).await;
+        // None of these is a link to the web.
+        for row in [2., 3., 4., 5.] {
+            press(row).await;
+        }
+        // The same link still works, so the document has stayed. The report comes after any of
+        // the presses before it.
+        press(0.).await;
+        says(&format!("Pressed 3 {home}/link from about:blank")).await;
+        // A place in the document is no other page. Its last link then takes the place of this one.
+        press(6.5).await;
+        glib::timeout_future(Duration::from_millis(500)).await;
+        press(6.5).await;
+        says(&format!("Pressed 4 {home}/end from about:blank")).await;
+        assert_eq!(text("Rest").as_deref(), Some("Rest: false false false"));
+        assert_eq!(text("Loads").as_deref(), Some("Loads 1"));
+        assert!(asked.lock().unwrap().is_empty(), "the server had a request");
+        done.set(true);
+        window.close();
+    });
+    super::super::super::start::show::<false, ()>(app, plan, Default::default(), false, |_| Ok(()))
+        .unwrap();
+    assert!(passed.get());
 }

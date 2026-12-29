@@ -64,6 +64,8 @@ fn seeded_a_window_opens_with_the_documents_and_pages_it_can_show() {
             1,
         ),
         (format!(r#""{data}" sandbox="""#), 0),
+        (format!(r#""{data}" sandbox="" navigate=moved"#), 0),
+        (r#""/note.html" sandbox="" navigate=stopped"#.into(), 1),
         (
             r#""/note.html" sandbox="" frame-sizing="content-height" max-height=90 data-kind="mail""#.into(),
             1,
@@ -91,6 +93,22 @@ fn seeded_a_window_opens_with_the_documents_and_pages_it_can_show() {
         let (app, _) = decode(&encode(&app, &plan).unwrap()).unwrap();
         let shipped: Vec<_> = app.images.documents.into_values().collect();
         assert_eq!(shipped, vec!["<p>Draft</p>"; files], "{handlers}");
+    }
+}
+
+#[test]
+fn seeded_an_action_opens_a_web_address_only_beside_a_frame() {
+    let root = tempfile::tempdir().unwrap();
+    let plan = |view: &str| {
+        let app = "component App:\n  action help:\n    openURL(\"https://help.example/\")\n  view:\n    column:\n      button \"Help\" press=help";
+        contract::compile(&format!("{app}\n      {view}\n")).unwrap()
+    };
+    let frame = plan(r#"iframe "data:text/html,Hi" sandbox="""#);
+    describe(root.path(), &frame, false).map(drop).unwrap();
+    let none = describe(root.path(), &plan(r#"text "Hi""#), false);
+    let message = none.map(drop).unwrap_err();
+    for part in ["command.openURL", "with an `iframe`", "`href`"] {
+        assert!(message.contains(part), "{message}");
     }
 }
 
@@ -133,9 +151,13 @@ fn seeded_a_window_refuses_a_page_it_cannot_show() {
         let plan = check(&format!(r#""{web}" sandbox="allow-scripts" {handler}"#));
         refused(&plan, handler.split('=').next().unwrap());
     }
-    // Only a web page goes somewhere, and it follows a link at once.
+    // Only a web page goes somewhere, and it follows a link at once. A document stays.
+    refused(
+        &check(r#""note.html" sandbox="allow-scripts" message=received navigate=moved"#),
+        "supports `navigate=` only on passive documents",
+    );
     let note = r#""note.html" sandbox="""#;
-    for event in ["navigate", "currententrychange", "navigateerror"] {
+    for event in ["currententrychange", "navigatesuccess", "navigateerror"] {
         let plan = check(&format!("{note} {event}=moved"));
         refused(&plan, &format!("`{event}=` only of a web page"));
     }

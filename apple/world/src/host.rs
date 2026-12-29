@@ -9,7 +9,7 @@ use exact_game_host::{Format, HostTime, Refusal, WallTime};
 use exact_game_mount::{Closure, FrameHost, Output, Reading};
 use exact_gpu_device::{Presentation, SurfaceId};
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 pub const SURFACE: SurfaceId = SurfaceId(1);
@@ -143,6 +143,8 @@ fn report_write(
 #[derive(Default)]
 pub(crate) struct Status {
     pub(crate) ready: AtomicBool,
+    /// Odd while Shake is bound. Rebinding invalidates queued callbacks.
+    pub(crate) shake_generation: AtomicU32,
     pub(crate) wants_gamepad: AtomicBool,
     /// Pictures the display showed or the system shows without a time.
     pub(crate) frames: AtomicU64,

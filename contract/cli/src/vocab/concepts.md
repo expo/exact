@@ -79,8 +79,9 @@ component App
 - `"x mandatory"`, `"y mandatory"` and `"both mandatory"` always rest on an element. `"x"`,
   `"y"` and `"both"` do so only near one.
 - `scroll-snap-align` is `"start"`, `"center"` or `"end"`. `scroll-padding` moves the edges.
-  On macOS, `scroll-padding-bottom=80` keeps the end of an `iframe` document clear of a bar
-  over it. It works with both `sandbox=""` and `sandbox="allow-scripts"`.
+  In standalone iOS apps and on macOS, `scroll-padding-bottom=80` keeps the end of an
+  `iframe` document clear of a bar over it. Use `sandbox=""` on iOS. macOS also supports
+  `sandbox="allow-scripts"`.
 - `scroll-snap-stop="always"` stops a flick at the next element on the web, iOS, macOS and Android.
   `exact check` refuses it for Linux and Windows, which take the other two.
 - `scrollsnapchange=settled` tells an action which element the scroll came to rest on:
@@ -782,8 +783,8 @@ component App
   Missed ticks fire once on resume. In tests, advance time with `clock +N`.
 - A new key in `Card() key=x` restarts state and timers. A keyed row keeps them
   as it moves. A child hidden by `if` or `match` stops its timer, not its state.
-- On native hosts, a screen with state can own a timer. `when visitVisible()`
-  pauses it while covered. On the web, keep both in the root and `inject` them.
+- A screen with state can own a timer. `when visitVisible()` pauses it while
+  another page covers the screen.
 
 More: `contract vocab timers timer-in-a-component`
 

@@ -20,7 +20,13 @@ import UIKit
     else { return nil }
     return look
   }
-  let colour = row.map {
+  #if UNIFORM
+    UniformPages.of(host)?.state(.over, id, row != nil, scales: (row?.flags ?? 0) & 2 != 0)
+    let ground: ExactSceneHoverFeedback? = nil
+  #else
+    let ground = row
+  #endif
+  let colour = ground.map {
     if #available(iOS 17, *) { view.updateTraitsIfNeeded() }
     return host.packedColour($0.bg_light, $0.bg_dark, in: view.traitCollection).cgColor
   }

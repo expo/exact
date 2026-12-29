@@ -42,9 +42,6 @@ pub fn select(
     plan: &exact_plan::Plan,
     origin: bool,
 ) -> std::result::Result<Selection, String> {
-    if native_views::local::has_calls(plan) {
-        return Err(format!("rust.module.package `{package}` cannot also dispatch local module calls. Export the sources from app.ts instead."));
-    }
     let mut selected = live::resource_queries(app, package, plan, origin)?;
     selected.grants = contract::data_grants(app)?;
     Ok(selected)

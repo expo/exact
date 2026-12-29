@@ -275,10 +275,14 @@ pub(crate) fn lookup_for(
             Some(Column(crate::vocab::PropId::Screencapture as u16, K::Str))
         }
         #[cfg(any(not(exact_core_product), exact_window_requests))]
-        "prop.screenbrightness" if WINDOW_REQUESTS && canvas => Some(Column(
-            crate::vocab::PropId::Screenbrightness as u16,
-            K::Float,
-        )),
+        "prop.screenbrightness"
+            if WINDOW_REQUESTS && (canvas || host == crate::AdmissionHost::UIKit) =>
+        {
+            Some(Column(
+                crate::vocab::PropId::Screenbrightness as u16,
+                K::Float,
+            ))
+        }
         "prop.textAxis" if VERTICAL_INPUT && apple_canvas => Some(Metadata),
         "style.cursor" if appkit => Some(Paint(crate::vocab::StyleId::Cursor as u16)),
         "style.font_smoothing" if appkit => {
@@ -305,7 +309,7 @@ pub(crate) fn lookup_for(
             None
         }
         "command.showPopover" | "command.togglePopover" | "command.hidePopover" if !apple => None,
-        "style.symbol_effect" | "style.symbol_value" if !apple => None,
+        "style.symbol_effect" | "style.symbol_scale" | "style.symbol_value" if !apple => None,
         "style.resize" if !apple => None,
         "style.overscroll_behavior_y" if !appkit => None,
         "style.content_transition"

@@ -70,8 +70,7 @@ fn only_an_app_with_app_rs_links_a_library() {
         let mut development = crate::select::select_for_plan(&plan, config, false);
         development.archive_plan.ibex_carrier = true;
         let swift = crate::build::emit_links(&development).1;
-        let (reads, declares) = ("!macHasAppCode", "let macHasAppCode");
-        assert_eq!(swift.contains(reads), swift.contains(declares));
+        assert!(swift.contains("let hasAppCode"));
         let selected = crate::select::select_for_plan(&plan, config, true);
         (
             selected.archive_plan.app_code,

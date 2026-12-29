@@ -803,6 +803,8 @@ component App:
         }
         if host == AdmissionHost::AndroidCanvas {
             assert!(expected.insert("prop.screencapture".into()));
+        }
+        if matches!(host, AdmissionHost::AndroidCanvas | AdmissionHost::UIKit) {
             assert!(expected.insert("prop.screenbrightness".into()));
         }
         if apple || host == AdmissionHost::AndroidCanvas {
@@ -822,6 +824,7 @@ component App:
             "style.font_variant_caps",
             "style.symbol_variant",
             "style.symbol_effect",
+            "style.symbol_scale",
             "style.symbol_value",
             "style.allows_tightening",
         ] {
@@ -1214,7 +1217,7 @@ fn wakelock_is_admitted_only_beside_a_linked_consumer() {
 }
 
 #[test]
-fn only_android_answers_what_an_element_asks_of_the_window() {
+fn each_host_answers_what_an_element_asks_of_the_window() {
     for (request, key) in [
         ("screencapture=\"none\"", "prop.screencapture"),
         ("screenbrightness=1", "prop.screenbrightness"),
@@ -1224,7 +1227,9 @@ fn only_android_answers_what_an_element_asks_of_the_window() {
         assert!(window_requests_required(&plan));
         for (name, host) in SCREEN_HOSTS {
             let missing = DYNAMIC.admit_on(host, &plan, |_, _| {}).unwrap().missing;
-            let admitted = support::WINDOW_REQUESTS && host == AdmissionHost::AndroidCanvas;
+            let admitted = support::WINDOW_REQUESTS
+                && (host == AdmissionHost::AndroidCanvas
+                    || (key == "prop.screenbrightness" && host == AdmissionHost::UIKit));
             assert_eq!(!missing.contains_key(key), admitted, "{name} {key}");
         }
     }

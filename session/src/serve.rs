@@ -20,7 +20,7 @@ fn engine_checkpoint(local: &Option<Live>) -> String {
 }
 
 fn work_checkpoint(local: &Option<Live>, hosts: &hosts::Running, host: &str) -> String {
-    if is_web(host) || is_ios(host) {
+    if startup::own_engine(Some(host)).is_some() {
         hosts.checkpoint(host)
     } else {
         engine_checkpoint(local)
@@ -67,6 +67,14 @@ pub(super) fn serve(mut begun: Begun, mut local: Option<Live>, demand: Option<&D
                     .is_ok_and(|ours| ours.is(path).unwrap_or(false));
                 let answer = Ok(api::Answer::VerifierExecutable(same));
                 let _ = tell.send(reply(engine_checkpoint(&local), *seq, answer));
+                continue;
+            }
+            if hosts.needs_host(op) {
+                let error = Refused::new(
+                    Code::Busy,
+                    "Two apps are shared. Give a host, ios or macos.",
+                );
+                let _ = tell.send(reply(engine_checkpoint(&local), *seq, Err(error)));
                 continue;
             }
             let platform = match op {

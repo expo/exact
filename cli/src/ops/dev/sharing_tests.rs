@@ -18,11 +18,13 @@ use std::{
 
 const APP: &str = "component App:
   state count = 0
+  state name = \"\"
   action more:
     count = count + 1
   view:
     column:
       text(`${count}`, color=\"#123456\", testId=\"count\")
+      input(bind=name, testId=\"pin\", aria-label=\"PIN\")
       button(\"More\", press=more, testId=\"more\")
 ";
 
@@ -69,6 +71,10 @@ impl Shown {
             Record::Cancelled => Answered::Cancelled(vec![]),
             Record::Revisions => Answered::Revisions,
             Record::State(_) => Answered::State(Ok(vec![self.count.to_string()])),
+            Record::Type { text, .. } => {
+                assert_eq!(text, "sample secret");
+                Answered::Input { verdict: Verdict::Accepted, through: Through::Platform }
+            }
             Record::Press(_) => {
                 self.count += 1;
                 Answered::Input {
@@ -155,6 +161,14 @@ impl Folder {
                     Ok(Box::new(Copy(about, app(70))))
                 }),
             )
+            .carrier(
+                "macos",
+                Arc::new(|_, _| Err("launched a Studio copy".into())),
+            )
+            .attaching(
+                "macos",
+                Arc::new(|socket| Box::new(exact_session_ios::Attached::macos(socket))),
+            )
             .attaching(
                 "ios",
                 Arc::new(|socket| Box::new(exact_session_ios::Attached::new(socket))),
@@ -212,7 +226,7 @@ impl Folder {
     }
 
     fn sharing(&self) -> Sharing {
-        Sharing::new(&self.parse("dev ios").1).unwrap()
+        Sharing::pair(&self.parse("dev ios").1).unwrap().0
     }
 
     fn open(&self, sharing: &mut Sharing, name: &str, app: &App) {
@@ -282,16 +296,16 @@ fn the_same_listener_keeps_its_tickets() {
 }
 
 #[test]
-fn agent_input_needs_a_running_ios_app() {
+fn agent_input_needs_a_running_apple_app() {
     let folder = Folder::new();
-    for host in ["ios --once", "web", "macos", "linux", "windows"] {
+    for host in ["ios --once", "web", "macos --once", "linux", "windows"] {
         folder.refuses(
             &format!("dev {host} --agent-input --pick --no-interactive"),
             "--agent-input",
         );
     }
     let (_, request) = folder.parse("dev ios --agent-input --no-interactive");
-    let mut sharing = Sharing::new(&request).unwrap();
+    let mut sharing = Sharing::pair(&request).unwrap().0;
     folder.open(&mut sharing, "app", &app(0));
     assert_eq!(folder.passes("press ios more")["through"], "platform");
     folder.shows(1);
@@ -426,7 +440,7 @@ fn commands_read_a_counter_on_the_simulator_around_a_reload() {
     let pid = ios.launched_pid.unwrap();
     let edited = format!("\n{}", APP.replace("More", "Add one"));
     std::fs::write(folder.dir.path().join("app.contract"), edited).unwrap();
-    ios.reload().unwrap();
+    ios.reload(None).unwrap();
     assert_eq!(folder.passes("show ios more")["texts"], json!(["Add one"]));
     folder.shows(1);
     check_source(8);
@@ -445,4 +459,122 @@ fn commands_read_a_counter_on_the_simulator_around_a_reload() {
     assert_ne!(ios.launched_pid, Some(pid));
     folder.shows(0);
     assert_eq!(folder.copies.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn mac_commands_share_the_running_app() {
+    let folder = Folder::new();
+    let mut sharing = Sharing::pair(&folder.parse("dev macos").1).unwrap().1;
+    folder.open(&mut sharing, "mac", &app(3));
+    assert_eq!(folder.passes("show macos count")["texts"], json!(["3"]));
+    folder.refuses("press macos more", "permission");
+    sharing.toggle_input().unwrap();
+    folder.refuses("press macos more --action archive", "archive");
+    assert_eq!(folder.passes("show macos count")["texts"], json!(["3"]));
+    assert_eq!(folder.passes("press macos more")["through"], "platform");
+    sharing.toggle_input().unwrap();
+    folder.refuses("type macos name hello", "permission");
+    folder.refuses("type macos name --text hello", "permission");
+    folder.passes("inspect macos count");
+    folder.passes("requests macos");
+    folder.passes("close macos");
+    let mut sharing = Sharing::pair(&folder.parse("dev macos --agent-input").1)
+        .unwrap()
+        .1;
+    folder.open(&mut sharing, "updated", &app(8));
+    folder.passes("press macos more");
+    assert_eq!(folder.passes("show macos count")["texts"], json!(["9"]));
+}
+
+#[test]
+fn the_m_key_shares_the_same_running_generation_without_a_build() {
+    use super::super::{listener_socket, make_listener, InputWatch, MacosRunner};
+    use std::process::{Command, Stdio};
+
+    let folder = Folder::new();
+    let mut runner = MacosRunner::new(folder.dir.path().to_owned());
+    runner.sharing = Some(Sharing::pair(&folder.parse("dev").1).unwrap().1);
+    runner.listener = make_listener(true).unwrap();
+    let socket = listener_socket(&runner.listener).unwrap();
+    listen(&socket, &app(9));
+    runner.child = Some(Command::new("cat").stdin(Stdio::piped()).spawn().unwrap());
+    runner.share();
+    folder.passes("close macos");
+    let detached = folder.exact("show macos count");
+    assert!(
+        detached.findings[0].message.contains("press m"),
+        "{:?}",
+        detached.findings
+    );
+    // Even a build that would fail must leave the running app available.
+    std::fs::write(folder.dir.path().join("app.contract"), "invalid").unwrap();
+    runner
+        .launch(&mut InputWatch::new(folder.dir.path()))
+        .unwrap();
+    assert_eq!(folder.passes("show macos count")["texts"], json!(["9"]));
+}
+
+#[test]
+fn positional_text_stays_private() {
+    let folder = Folder::new();
+    folder.passes("open /");
+    let mut mac = Sharing::pair(&folder.parse("dev macos --agent-input").1)
+        .unwrap()
+        .1;
+    folder.open(&mut mac, "mac", &app(1));
+    for host in [None, Some("macos")] {
+        let mut args = vec!["type".to_owned()];
+        args.extend(host.map(String::from));
+        args.extend(["pin", "sample secret", "--json"].map(String::from));
+        let (_, request) =
+            crate::parse::parse(&crate::grammar(), &args, folder.dir.path()).unwrap();
+        assert_eq!(request.string("text"), Some("sample secret"));
+        assert!(!request.argv.join(" ").contains("sample secret"));
+        for refused in [false, true] {
+            if refused {
+                args.push("--unknown".into());
+            }
+            let envelope = crate::run(&args, folder.dir.path());
+            assert_eq!(
+                !envelope.findings.is_empty(),
+                refused,
+                "{:?}",
+                envelope.findings
+            );
+            if refused {
+                let span = envelope.findings[0].range.as_ref().unwrap();
+                let command = envelope.receipt.argv.join(" ");
+                assert_eq!(&command[span.start..span.end], "--unknown");
+            }
+            assert!(!serde_json::to_string(&envelope)
+                .unwrap()
+                .contains("sample secret"));
+        }
+    }
+}
+
+#[test]
+fn two_shared_apps_need_a_host() {
+    let folder = Folder::new();
+    let (mut ios, mut mac) = Sharing::pair(&folder.parse("dev").1).unwrap();
+    folder.open(&mut ios, "sim", &app(4));
+    folder.open(&mut mac, "mac", &app(7));
+    folder.shows(4);
+    assert_eq!(folder.passes("show macos count")["texts"], json!(["7"]));
+    for line in [
+        "show count",
+        "press more",
+        "type pin value",
+        "inspect count",
+        "requests",
+    ] {
+        let done = folder.exact(line);
+        assert!(
+            done.findings
+                .iter()
+                .any(|d| d.message.contains("ios or macos")),
+            "{line}: {:?}",
+            done.findings
+        );
+    }
 }

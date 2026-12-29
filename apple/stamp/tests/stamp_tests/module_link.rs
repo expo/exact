@@ -61,6 +61,8 @@ component App:
                 let missing = missing.filter(|_| !module);
                 let result = classify_template(app.path(), sdk, &manifest);
                 assert!(!result.stampable);
+                assert_eq!(result.privacy_manifest.contains("35F9.1"), module);
+                assert_eq!(result.privacy_manifest.contains("C617.1"), module);
                 assert_eq!(
                     result.module_link,
                     missing.is_none(),
@@ -537,5 +539,38 @@ fn spotlight_requires_a_standalone_host() {
             .native_reasons
             .iter()
             .any(|r| r.detail.contains("app.spotlight")));
+    }
+}
+
+#[test]
+fn a_module_that_reads_files_needs_a_standalone_build() {
+    let app = TempDir::new().unwrap();
+    write_hello_app(
+        app.path(),
+        serde_json::json!({"app":{"id":"com.example.post","name":"Post"},"packages":["local/post"],
+            "grants":["fs.read app:/tmp"]}),
+    );
+    let module = app.path().join("modules/post");
+    fs::create_dir_all(module.join("apple")).unwrap();
+    fs::write(module.join("apple/Post.swift"), "// provider").unwrap();
+    fs::write(
+        app.path().join("app.contract"),
+        r#"use send as post from "local/post"
+component App:
+  mutation answer as shape string
+  action start:
+    send answer = post()
+  view:
+    button "Start" press=start
+"#,
+    )
+    .unwrap();
+    for (needs, linked) in [("", true), ("  requires fs.read\n", false)] {
+        let schema = format!("module:\n{needs}  async send() -> string\n");
+        fs::write(module.join("module.contract"), schema).unwrap();
+        for sdk in [SdkTarget::Device, SdkTarget::Simulator] {
+            let plan = classify_template(app.path(), sdk, &HostPackManifest::default_for(sdk));
+            assert_eq!(plan.module_link, linked, "{:?}", plan.native_reasons);
+        }
     }
 }
