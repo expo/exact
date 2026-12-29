@@ -1305,7 +1305,7 @@ Usage: exact module <action> <name> [--receipt <string>] [--app <string>]
 `new NAME` adds modules/NAME and updates app.json.
 `install NAME` providers
 Apple camera, contacts, live-text, reminders, scanner, speech, window-resize
-iOS scenes
+iOS reading-editor, scenes
 Android documents
 Web camera, maps
 Windows global-shortcuts, screen-capture

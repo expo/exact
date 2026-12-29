@@ -909,7 +909,7 @@ pub(super) fn control_box(p: &Plan, n: &NodesRow) -> Option<LayoutKind> {
     Some(if days { LayoutKind::Dates } else { kind })
 }
 
-fn color_input(p: &Plan, n: &NodesRow) -> bool {
+pub(super) fn color_input(p: &Plan, n: &NodesRow) -> bool {
     n.node_type == NodeType::TextInput as u8 && literal_text(p, n, PropId::Type) == Some("color")
 }
 

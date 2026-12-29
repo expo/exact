@@ -190,6 +190,25 @@ fn presenter_verification_and_handoff_keep_their_scopes() {
     }
 }
 
+#[test]
+fn a_key_listener_or_tab_stop_requires_presenter_verification() {
+    let source = r#"component App:
+  state last = ""
+  action key(k: string):
+    last = k
+  view:
+    column keydown=key:
+      text last
+"#;
+    let verified = |attribute| {
+        let plan = contract::compile(&source.replace("keydown=key", attribute)).unwrap();
+        super::plan_needs_verification(&plan)
+    };
+    assert!(!verified(""));
+    assert!(verified("keydown=key"));
+    assert!(verified("tabindex=0"));
+}
+
 /// An installed presenter can be older than the CLI, with the same protocol.
 #[test]
 fn seeded_a_loopback_client_asks_the_presenter_whether_it_can_open_the_app() {

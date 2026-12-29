@@ -581,8 +581,10 @@ extension SessionView {
     mask.path =
       inner.map { roundedBoxPath(rect.minX, rect.minY, rect.width, rect.height, $0, inset: true) }
       ?? CGPath(rect: rect, transform: nil)
+    // A continuous face replaces the path fill. Other sublayers belong to glass presses.
+    let previousFace = mask.fillColor == nil ? mask.sublayers?.first : nil
     if let continuous, continuous.radius > 0 {
-      let face = mask.sublayers?.first ?? CALayer()
+      let face = previousFace ?? CALayer()
       suppressLayerActions(face)
       face.frame = rect
       face.backgroundColor = UIColor.black.cgColor
@@ -590,9 +592,9 @@ extension SessionView {
       face.cornerRadius = continuous.radius
       face.maskedCorners = continuous.corners
       mask.fillColor = nil
-      if face.superlayer == nil { mask.addSublayer(face) }
+      if face.superlayer == nil { mask.insertSublayer(face, at: 0) }
     } else {
-      mask.sublayers?.first?.removeFromSuperlayer()
+      previousFace?.removeFromSuperlayer()
       mask.fillColor = UIColor.black.cgColor
     }
     if layer.cornerRadius != 0 { layer.cornerRadius = 0 }

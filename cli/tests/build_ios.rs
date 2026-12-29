@@ -439,9 +439,9 @@ fn seeded_clipboard_link_requires_the_grant_and_a_supported_plan() {
         assert_eq!(result["grants"], serde_json::json!(["clipboard.write"]));
     }
     let modules = app.path().join("modules");
-    fs::create_dir(&modules).unwrap();
+    fs::create_dir_all(modules.join("undeclared")).unwrap();
     assert_eq!(plan("simulator")["module_link"], false);
-    fs::remove_dir(modules).unwrap();
+    fs::remove_dir_all(modules).unwrap();
     let manifest = app.path().join("app.json");
     let mut settings: serde_json::Value =
         serde_json::from_slice(&fs::read(&manifest).unwrap()).unwrap();

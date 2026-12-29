@@ -307,15 +307,19 @@ fn opacity_composites_box_paint_and_contents_once() {
 fn only_the_pressed_glass_gets_room_outside_the_scroll_clip() {
     let temp = tempfile::tempdir().unwrap();
     let harness = temp.path().join("Probe.swift");
-    fs::write(
-        &harness,
-        [BOX_HOST, include_str!("GlassScrollProbe.swift")].concat(),
-    )
-    .unwrap();
+    let host = BOX_HOST
+        .replace(
+            "SceneScrollBase = UIScrollView",
+            "SceneScrollBase = SceneTapScroll",
+        )
+        .replace("typealias SceneControlBase = UIControl", "");
+    fs::write(&harness, host + include_str!("GlassScrollProbe.swift")).unwrap();
     let bin = temp.path().join("glass_scroll");
     compile_scene(
         &[
             &root().join("apple/swift/Style.swift"),
+            &root().join("apple/swift/ScrollTouch.swift"),
+            &root().join("apple/controls/LinkFeedbackControl.swift"),
             &root().join("apple/glass/GlassHost.swift"),
             &root().join("apple/clip/ScrollPaint.swift"),
             &root().join("apple/image-pipeline/EdgeBands.swift"),

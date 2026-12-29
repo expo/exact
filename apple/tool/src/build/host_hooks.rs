@@ -353,8 +353,11 @@ func withTabHints(_ host: SessionView, _ scene: Snapshot, _ update: ((UInt32) ->
         let delivery_view = self.delivery == DeliveryHooks::View;
         let shared_delivery = self.window_host && self.in_app_abi && delivery_view;
         swift_sources! { out;
-            delivery_view && !self.canvas && !self.resident && !self.worker_engine =>
-                [include_str!("../../../delivery/swift/SessionCheck.swift")];
+            delivery_view && !self.resident => [swift(
+                self.canvas || self.worker_engine,
+                include_str!("../../../delivery/swift/PlanCheck.swift"),
+                include_str!("../../../delivery/swift/SessionCheck.swift"),
+            )];
             self.checks_script() =>
                 [include_str!("../../../delivery/swift/ScriptCheck.swift")];
             self.delivery != DeliveryHooks::None && !shared_delivery => [DELIVERY_HOOKS];
