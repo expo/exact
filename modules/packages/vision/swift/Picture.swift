@@ -1,4 +1,3 @@
-import CoreImage
 @_spi(Camera) import ExactAppModules
 import ExactModules
 import Vision
@@ -43,16 +42,6 @@ struct Picture {
     else { throw CocoaError(.fileReadCorruptFile) }
     return image
   }
-
-  static func upright(_ image: CGImage, _ turn: CGImagePropertyOrientation) throws -> CGImage {
-    let source = CIImage(cgImage: image).oriented(turn)
-    let scale = min(1, 4096 / max(source.extent.width, source.extent.height))
-    let output = source.transformed(by: .init(scaleX: scale, y: scale))
-    guard let image = CIContext().createCGImage(output, from: output.extent) else {
-      throw CocoaError(.fileReadCorruptFile)
-    }
-    return image
-  }
 }
 
 final class ExactVisionModule: ExactModule {
@@ -66,10 +55,15 @@ final class ExactVisionModule: ExactModule {
       do {
         if name.hasPrefix("app:/") {
           image = try await Picture.decode(context.imageData(name, for: call))
-        } else if let (shot, turn) = try await context.shot(name, for: call) {
-          image = try Picture.upright(shot, turn)
         } else {
-          throw CocoaError(.fileReadNoSuchFile)
+          #if EXACT_CAMERA_SHOTS
+            guard let shot = try await context.shot(name, for: call) else {
+              throw CocoaError(.fileReadNoSuchFile)
+            }
+            image = shot
+          #else
+            throw CocoaError(.fileReadNoSuchFile)
+          #endif
         }
       } catch let error as ModuleCallError {
         throw error

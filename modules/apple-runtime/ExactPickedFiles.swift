@@ -157,37 +157,17 @@ extension ExactModuleContext {
     _ = try await sdk(call, grant: "fs.read")
     return result
   }
-}
 
-extension ExactModuleContext {
-  @_spi(Camera) public nonisolated func imageData(_ path: String, for call: CallContext)
-    async throws -> Data
-  {
-    let files: ExactAppFiles
-    if path.hasPrefix("app:/tmp/picked/") {
-      guard let selection = try await selectedImage(path, call) else {
-        throw CocoaError(.fileReadNoSuchFile)
-      }
-      files = selection
-    } else {
-      guard try await permitsImage(path, for: call) else {
-        throw ModuleCallError.custom(
-          code: "NotAllowedError", message: "Grant fs.read for this picture.")
-      }
-      #if os(macOS)
-        files = ExactAppFiles(
-          home: NSHomeDirectory(), mac: (Bundle.main.bundleIdentifier ?? "", NSTemporaryDirectory())
-        )
-      #else
-        files = ExactAppFiles(home: NSHomeDirectory(), mac: nil)
-      #endif
-    }
-    let read = try files.imageBytes(path, limit: 50 * 1024 * 1024)
-    guard read.file != nil else { throw CocoaError(.fileReadCorruptFile) }
-    return read.data
+  func selectedImage(_ path: String, _ call: CallContext) throws -> ExactAppFiles? {
+    try sdk(call).selections.files[path]?.selection.app
   }
 
-  private func selectedImage(_ path: String, _ call: CallContext) throws -> ExactAppFiles? {
-    try sdk(call).selections.files[path]?.selection.app
+  func permitsImage(_ path: String, for call: CallContext) throws -> Bool {
+    let host = try sdk(call)
+    return host.requests[call.requestId]?.grants.contains { grant in
+      guard grant.hasPrefix("fs.read app:") else { return false }
+      let prefix = grant.dropFirst("fs.read ".count)
+      return path.utf8.elementsEqual(prefix.utf8) || path.utf8.starts(with: (prefix + "/").utf8)
+    } == true
   }
 }

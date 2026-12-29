@@ -484,7 +484,9 @@ On iOS and macOS, add `"packages": ["@exact/vision"]` to `app.json`.
 For a file, grant read access to its folder, for example
 `"grants": ["fs.read app:/data"]`. You can also pass a photo ID from
 `pickMedia` or, on iOS, the string from `takePhoto` while the viewfinder
-still shows the shot. These session pictures need no file grant.
+still shows the shot. Each viewfinder keeps its own shot. These session
+pictures need no file grant. Changing the folders that Vision may read
+requires a new binary.
 
 ```contract
 use detectBarcodes, DetectedBarcodes, detectText, DetectedText from "@exact/vision"
@@ -508,10 +510,10 @@ reducing its longer side to at most 4096 pixels. Each item in `barcodes` or
 in those pixels, measured from the top left. No matches means an empty list.
 Check recognized text before saving it.
 
-A barcode also has a `format`. Pass an empty list for all formats or select
-from `aztec`, `codabar`, `code_39`, `code_93`, `code_128`, `data_matrix`,
-`ean_8`, `ean_13`, `itf`, `pdf417`, `qr_code` and `upc_e`. Vision reads
-UPC-A as EAN-13 with a leading zero.
+A barcode also has a `format`. Omit `formats` or pass an empty list to read all
+formats. To narrow the search, choose from `aztec`, `codabar`, `code_39`,
+`code_93`, `code_128`, `data_matrix`, `ean_8`, `ean_13`, `itf`, `pdf417`, `qr_code` and `upc_e`.
+Vision reads UPC-A as EAN-13 with a leading zero. An unknown format gives `NotSupportedError`.
 
 A missing or expired picture gives `NotFoundError`. A file over 50 MiB or
 one that cannot be decoded gives `InvalidStateError`. A path outside the

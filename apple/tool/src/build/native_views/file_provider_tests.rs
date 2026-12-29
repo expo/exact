@@ -1,4 +1,5 @@
 use super::*;
+use std::process::Command;
 
 #[test]
 fn provider_reads_only_its_sessions_picks_until_the_operation_ends() {
@@ -11,32 +12,6 @@ fn provider_reads_only_its_sessions_picks_until_the_operation_ends() {
         swift_source.replace("import ExactAppModules\n", ""),
     )
     .unwrap();
-    run_file_provider(
-        &dir,
-        &provider,
-        &root.join("apple/tool/tests/PickedFileTest.swift"),
-    );
-}
-
-#[test]
-fn vision_reads_labels() {
-    let app = root().join("modules/packages/vision/tests");
-    compile("ios", &packages_for(&app.join("labels"), "ios"));
-    let pkg = packages_for(&app.join("labels"), "macos");
-    let module = &pkg.providers[0];
-    let dir = tempfile::tempdir().unwrap();
-    let provider = dir.path().join("VisionProvider.swift");
-    let mut source = module.bindings.clone();
-    for file in &module.sources {
-        source.push_str(&fs::read_to_string(file).unwrap());
-    }
-    fs::write(&provider, source.replace("import ExactAppModules", "")).unwrap();
-    run_file_provider(&dir, &provider, &app.join("Read.swift"));
-}
-
-fn run_file_provider(dir: &tempfile::TempDir, provider: &Path, test: &Path) {
-    use std::process::Command;
-    let root = root();
     let sdk = root.join("modules/apple-runtime");
     let modules = dir.path().join("ExactModules.o");
     let program = dir.path().join("picked");
@@ -72,11 +47,146 @@ fn run_file_provider(dir: &tempfile::TempDir, provider: &Path, test: &Path) {
         .arg(sdk.join("ExactPickedFiles.swift"))
         .arg(root.join("apple/image-pipeline/ExactAppFiles.swift"))
         .arg(root.join("apple/scene/PickedFiles.swift"))
-        .arg(test)
+        .arg(root.join("apple/tool/tests/PickedFileTest.swift"))
         .arg("-o")
         .arg(&program)
         .status()
         .unwrap()
         .success());
     assert!(Command::new(program).status().unwrap().success());
+}
+
+#[test]
+fn vision_reads_labels() {
+    let fixtures = root().join("modules/packages/vision/tests");
+    let app = fixtures.join("labels");
+    let mut pkg = packages_for(&app, "macos");
+    pkg.providers[0].sources.push(fixtures.join("Read.swift"));
+    let dir = tempfile::tempdir().unwrap();
+    let out = dir.path();
+    let args = build("macos", &pkg, out);
+    // The app's temporary files live under its bundle identifier on macOS.
+    let contents = out.join("Labels.app/Contents");
+    let program = contents.join("MacOS/Labels");
+    fs::create_dir_all(program.parent().unwrap()).unwrap();
+    let id = out.file_name().unwrap().to_str().unwrap();
+    fs::write(
+        contents.join("Info.plist"),
+        format!("<plist><dict><key>CFBundleIdentifier</key><string>dev.exact{id}</string></dict></plist>"),
+    ).unwrap();
+    assert!(Command::new("xcrun")
+        .args(args)
+        .arg(out.join("libExactVision.a"))
+        .arg("-o")
+        .arg(&program)
+        .status()
+        .unwrap()
+        .success());
+    assert!(Command::new(program).status().unwrap().success());
+}
+
+#[test]
+fn image_reader_and_shot_registry_link_only_with_their_consumers() {
+    let packages = root().join("modules/packages");
+    for fixture in [
+        "media/tests/still",
+        "photos/tests/choose",
+        "vision/tests/labels",
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        build(
+            "ios",
+            &packages_for(&packages.join(fixture), "ios"),
+            dir.path(),
+        );
+        let archive = dir.path().join("libExactAppModules.a");
+        let symbols = crate::run("xcrun", &strings(&["nm", archive.to_str().unwrap()])).unwrap();
+        assert!(!symbols.contains("registerShot"), "{fixture}");
+        assert_eq!(
+            symbols.contains("imageData"),
+            fixture == "vision/tests/labels",
+            "{fixture}"
+        );
+    }
+}
+
+#[test]
+fn vision_pins_only_single_line_read_grants() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    fs::copy(
+        root().join("modules/packages/vision/tests/labels/app.contract"),
+        app.join("app.contract"),
+    )
+    .unwrap();
+    let data = "fs.read app:/data/labels";
+    let cache = "fs.read app:/cache";
+    for target in ["ios", "macos"] {
+        let build = |grants: &[&str]| {
+            let manifest = serde_json::json!({
+                "app": {"id":"dev.exact.labels", "name":"Labels"},
+                "packages":["@exact/vision"], "grants":grants
+            });
+            fs::write(app.join("app.json"), manifest.to_string()).unwrap();
+            let pkg = packages_for(app, target);
+            let release: local::Release =
+                serde_json::from_slice(pkg.receipt.as_ref().unwrap()).unwrap();
+            (release, pkg.operations[0].grants.clone())
+        };
+        let (linked, names) = build(&[data, cache]);
+        let (reordered, other) = build(&[cache, data, "fs.read app:/cache/", "fs.write app:/tmp"]);
+        linked.check(&reordered).unwrap();
+        assert_eq!(names, format!("{cache:?}, {data:?}"));
+        assert_eq!(other, names);
+        for changed in [vec![cache], vec![cache, "fs.read app:/data"]] {
+            let update = build(&changed).0;
+            assert!(linked.check(&update).unwrap_err().contains("@exact/vision"));
+            assert!(!update
+                .delivery_capabilities()
+                .is_subset(&linked.delivery_capabilities()));
+        }
+        let (_, invalid) = build(&[
+            "fs.read app:/data\nfs.read app:/cache",
+            "fs.read app:/tmp\r",
+        ]);
+        assert!(invalid.is_empty(), "{target}: {invalid:?}");
+    }
+}
+
+#[test]
+fn vision_selects_only_the_requested_detector() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    fs::copy(
+        root().join("modules/packages/vision/tests/labels/app.json"),
+        app.join("app.json"),
+    )
+    .unwrap();
+    for name in ["Barcodes", "Text"] {
+        fs::write(
+            app.join("app.contract"),
+            format!(
+                r#"use detect{name}, Detected{name} from "@exact/vision"
+component App:
+  mutation found as shape Detected{name}
+  action scan:
+    send found = detect{name}(image="app:/data/label.png")
+  view:
+    button "Scan" press=scan()
+"#
+            ),
+        )
+        .unwrap();
+        for host in ["ios", "macos"] {
+            let pkg = packages_for(app, host);
+            let sources = &pkg.providers[0].sources;
+            assert_eq!(sources.len(), 2, "{sources:?}");
+            for file in ["Picture.swift".to_string(), format!("{name}.swift")] {
+                assert!(
+                    sources.iter().any(|path| path.ends_with(&file)),
+                    "{sources:?}"
+                );
+            }
+        }
+    }
 }

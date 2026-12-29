@@ -1030,25 +1030,32 @@ pub fn apple_provider(
     if schema.package_id == vision::PACKAGE_ID {
         use exact_grants::{Grant, GrantSet};
         let manifest = release::read_manifest(app)?;
-        for line in grant_lines(&manifest) {
-            if let Ok(set) = GrantSet::parse(line) {
-                for grant in set.iter() {
-                    if let Grant::FsRead(prefix) = grant {
-                        let parts = prefix.components();
-                        if parts[0] == "app:" {
-                            access.names.push(format!("fs.read {}", parts.join("/")));
-                        }
-                    }
+        for line in grant_lines(&manifest).filter(|line| !line.contains(['\r', '\n'])) {
+            let Ok(set) = GrantSet::parse(line) else {
+                continue;
+            };
+            for grant in set.iter() {
+                let Grant::FsRead(prefix) = grant else {
+                    continue;
+                };
+                let parts = prefix.components();
+                if parts[0] == "app:" {
+                    access.names.push(format!("fs.read {}", parts.join("/")));
                 }
             }
         }
+        access.names.sort_unstable();
+        access.names.dedup();
     }
     let mut implementations = BTreeMap::new();
     if !app_owned(id) && id != MAPS_PROVIDER {
         let package = &schema.package_id;
-        // An update can change none of these: the binary holds the purposes, the domain and the types.
+        // Pin the values that registration bakes into the installed binary.
         let fixed = match &access.passkey_domain {
             Some(domain) => serde_json::to_vec(domain),
+            None if package == vision::PACKAGE_ID => {
+                serde_json::to_vec(&(&access.purposes, &access.names))
+            }
             None if !access.service_types.is_empty() => {
                 serde_json::to_vec(&(&access.purposes, &access.service_types))
             }

@@ -38,12 +38,9 @@ final class PhotoProvider: PhotoBase {
   func takePhoto(context call: CallContext, args: ExactMedia_TakePhotoArgs) async throws -> String {
     guard !Task.isCancelled, call.foreground, let active else { throw unavailable }
     let id = try await active.capture()
-    try context.registerShot(for: call) { [weak active] key in
-      guard let photo = active?.photo, photo.id == key, let image = photo.image.cgImage else {
-        return nil
-      }
-      return (image, photo.turn)
-    }
+    #if EXACT_CAMERA_SHOTS
+      try context.registerShot(active, for: call)
+    #endif
     return id
   }
 }
@@ -95,7 +92,7 @@ private final class Finder: ExactMedia_Viewfinder {
   fileprivate var permission: Task<Void, Never>?
   private var active = false
   private var front = false
-  fileprivate var photo: (id: String, image: UIImage, turn: CGImagePropertyOrientation)?
+  private var photo: (id: String, image: UIImage)?
   private var denied = false
   private var taking = false
   override var view: ExactNativeView { picture }
@@ -223,21 +220,44 @@ private final class Finder: ExactMedia_Viewfinder {
     default: turn = mirrored ? .upMirrored : .up
     }
     let id = UUID().uuidString
-    let exif: CGImagePropertyOrientation
-    switch turn {
-    case .leftMirrored: exif = .leftMirrored
-    case .right: exif = .right
-    case .rightMirrored: exif = .rightMirrored
-    case .left: exif = .left
-    case .downMirrored: exif = .downMirrored
-    case .down: exif = .down
-    case .upMirrored: exif = .upMirrored
-    default: exif = .up
-    }
-    photo = (id, UIImage(cgImage: image, scale: 1, orientation: turn), exif)
+    photo = (id, UIImage(cgImage: image, scale: 1, orientation: turn))
     return id
   }
 }
+
+#if EXACT_CAMERA_SHOTS
+  extension Finder: ExactShotSource {
+    func shot(_ id: String) async throws -> CGImage? {
+      guard let photo, photo.id == id, let frames = owner?.frames,
+        let image = photo.image.cgImage
+      else { return nil }
+      if photo.image.imageOrientation == .up && max(image.width, image.height) <= 4096 {
+        return image
+      }
+      let turn: CGImagePropertyOrientation =
+        switch photo.image.imageOrientation {
+        case .leftMirrored: .leftMirrored
+        case .right: .right
+        case .rightMirrored: .rightMirrored
+        case .left: .left
+        case .downMirrored: .downMirrored
+        case .down: .down
+        case .upMirrored: .upMirrored
+        default: .up
+        }
+      return try await withCheckedThrowingContinuation { reply in
+        frames.queue.async {
+          let source = CIImage(cgImage: image).oriented(turn)
+          let scale = min(1, 4096 / max(source.extent.width, source.extent.height))
+          let output = source.transformed(by: .init(scaleX: scale, y: scale))
+          guard let result = frames.context.createCGImage(output, from: output.extent)
+          else { return reply.resume(throwing: CocoaError(.fileReadCorruptFile)) }
+          reply.resume(returning: result)
+        }
+      }
+    }
+  }
+#endif
 
 /// The camera queue creates the renderer on the first shot and reuses it across retakes.
 private final class FrameQueue: @unchecked Sendable {
