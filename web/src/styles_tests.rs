@@ -1421,13 +1421,22 @@ fn a_press_changes_opacity_and_scale() {
     )
     .unwrap();
     for css in [
-        ":active{scale:1.5!important;opacity:0.8!important}",
-        ":active{scale:0.5!important}",
-        ":active{scale:0.9!important}",
-        "]){transition:scale .12s ease-out,opacity .12s ease-out}}",
+        "scale:1.5!important;opacity:0.8!important",
+        "scale:0.5!important",
+        "scale:0.9!important",
     ] {
-        assert!(page.contains(css), "{css} in {page}");
+        let (before, _) = page.split_once(&format!("{{{css}}}")).unwrap();
+        let selector = before.rsplit(['}', '>']).next().unwrap();
+        assert!(
+            selector.starts_with(":active[data-exact-control="),
+            "{selector}"
+        );
+        assert!(
+            selector.ends_with(":not(:disabled,[aria-disabled=true])"),
+            "{selector}"
+        );
     }
+    assert!(page.contains("]){transition:scale .12s ease-out,opacity .12s ease-out}}"));
     assert!(page.contains("transition:scale 0.3s linear"), "{page}");
 }
 
