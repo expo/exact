@@ -21,9 +21,11 @@ final class MacCustomFontRegistry {
   }
 
   private static let weightStops: [CGFloat] = [-0.8, -0.6, -0.4, 0, 0.23, 0.3, 0.4, 0.56, 0.62]
+  fileprivate let bundledURLs: Set<URL>
   private let stacks: [UInt32: [Member]]
 
   init() {
+    var urls = Set<URL>()
     var parsedFaces: [String: [FaceSpec]] = [:]
     var parsedStacks: [UInt32: [Member]] = [:]
     if let resDir = Bundle.main.resourceURL,
@@ -40,6 +42,7 @@ final class MacCustomFontRegistry {
             let d = ds.first,
             let ps = CTFontDescriptorCopyAttribute(d, kCTFontNameAttribute) as? String, !ps.isEmpty
           else { return nil }
+          urls.insert(url.absoluteURL)
           CTFontManagerRegisterFontsForURL(url as CFURL, .process, nil)
           let w = (item["weight"] as? NSNumber)?.intValue ?? 400
           return FaceSpec(
@@ -78,6 +81,7 @@ final class MacCustomFontRegistry {
         }
       }
     }
+    bundledURLs = urls
     self.stacks = parsedStacks
   }
 
@@ -137,6 +141,14 @@ final class MacCustomFontRegistry {
       [kCTFontCascadeListAttribute: cascade] as CFDictionary)
     return CTFontCreateCopyWithAttributes(first, size, nil, desc)
   }
+}
+
+func bundledLineFont(_ font: CTFont) -> Bool {
+  let urls = MacCustomFontRegistry.sharedReadOnly.bundledURLs
+  guard !urls.isEmpty, let url = CTFontCopyAttribute(font, kCTFontURLAttribute) as? URL else {
+    return false
+  }
+  return urls.contains(url)
 }
 
 // Direct measurements have no view. Only the window caches resolved AppKit fonts.

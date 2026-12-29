@@ -60,6 +60,9 @@ component App
       row align-items="start"
         text "Title" role="heading" testId="fixed"
         text "Title" role=(active ? "heading" : "none") testId="computed"
+      row align-items="start"
+        for size in [13, 16, 24, 32] key=size
+          text "Weight" font-family="Inter" font-size=size testId=`line-${size}`
       list virtualized=true width="100%" height=200 testId="rows"
         for i in rows key=`r${i}`
           row width="100%" height=40 gap=8

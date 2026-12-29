@@ -69,6 +69,11 @@ extension ExactMacAppDelegate {
     precondition(
       (fixed.width, fixed.height) == (computed.width, computed.height),
       "heading \(fixed.width) × \(fixed.height), computed \(computed.width) × \(computed.height)")
+    // Chrome's normal line boxes for the bundled Inter face.
+    for (size, height) in [(13, 16), (16, 20), (24, 29), (32, 39)] {
+      let node = host.snapshot!.node(find("line-\(size)")!)!
+      precondition(node.height == Float(height), "Inter at \(size) measured \(node.height)")
+    }
     let list = find("rows")!
     let scroll = host.views[list] as! SceneScrollView
     checkWrapping(in: scroll.flippedDoc)
