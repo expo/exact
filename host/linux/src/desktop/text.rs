@@ -177,7 +177,8 @@ pub(super) fn runs(
             run.italic |= part.italic;
             run.decoration |= u8::from(part.strike) << 1;
             if let Some(address) = part.link {
-                match links.last_mut().filter(|_| part.continues) {
+                let whole = links.last_mut().filter(|_| part.continues);
+                match whole.filter(|(range, to)| range.end == start && *to == address) {
                     Some((range, _)) => range.end = title.len(),
                     None => links.push((start..title.len(), address)),
                 }

@@ -426,20 +426,18 @@ impl MarkdownText {
     }
 
     /// The runs in a text of this face, as [`measure_points`](crate::viewport) measures them.
-    pub fn runs(&self, face: ParagraphFacts) -> impl Iterator<Item = MarkdownRun> {
-        let pieces = self.pieces();
-        let mut continues = vec![false; pieces.len()];
-        if pieces.iter().any(|piece| !piece.href.is_empty()) {
-            let links = exact_markdown::style(&self.source, None).links;
-            let mut at = 0;
-            while at < pieces.len() {
-                let label = exact_markdown::link_runs(&links, &pieces[at..]).max(1);
-                continues[at + 1..at + label].fill(true);
-                at += label;
-            }
-        }
-        let runs = pieces.into_iter().zip(continues);
-        runs.map(move |(piece, continues)| {
+    pub fn runs(&self, face: ParagraphFacts) -> impl Iterator<Item = MarkdownRun> + '_ {
+        let mut end = None;
+        self.pieces().into_iter().map(move |piece| {
+            // Only the marks of a style stand between two runs of one link.
+            let marks = |(from, to): (u32, u32)| {
+                let source = self.source.encode_utf16().take(to as usize);
+                let mut between = source.skip(from as usize);
+                between.all(|c| c != u16::from(b']') && c != u16::from(b'<'))
+            };
+            let start = piece.source.filter(|_| !piece.href.is_empty());
+            let continues = end.zip(start.map(|range| range.start)).is_some_and(marks);
+            end = piece.source.map(|range| range.end);
             let (size, weight, family, slant) =
                 carried::piece_face(&piece, (face.size, face.weight, face.family, 0));
             MarkdownRun {
@@ -468,7 +466,7 @@ pub struct MarkdownRun {
     pub strike: bool,
     /// The HTTP or HTTPS address that the run opens.
     pub link: Option<String>,
-    /// Whether the run is in the same link as the run before it.
+    /// Whether no link ends or starts between the run before it and this one.
     pub continues: bool,
 }
 

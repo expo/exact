@@ -764,7 +764,7 @@ fn a_markdown_text_keeps_the_spaces_and_lines_that_it_measured() {
 #[test]
 fn a_markdown_link_with_several_styles_is_one_link_and_its_neighbour_another() {
     let text = shown(
-        r#"text "[One *more*](https://example.test)[Two](https://example.test)" markup="markdown" testId="line""#,
+        r#"text "😀 [One *more* `kind`](https://example.test)[Two](https://example.test) <https://example.test><https://example.test>" markup="markdown" testId="line""#,
         true,
     );
     let links: Vec<_> = text
@@ -772,7 +772,8 @@ fn a_markdown_link_with_several_styles_is_one_link_and_its_neighbour_another() {
         .iter()
         .map(|(at, _)| &text.title[at.clone()])
         .collect();
-    assert_eq!(links, ["One more", "Two"]);
+    let address = "https://example.test";
+    assert_eq!(links, ["One more kind", "Two", address, address]);
 }
 
 #[test]
