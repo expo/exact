@@ -1027,6 +1027,17 @@ fn classify_plan(
             "For showPicker, update the iOS host pack or build the app from source.",
         );
     }
+    if plan
+        .nodes
+        .iter()
+        .any(|node| scrolling_material(plan, &node).is_some())
+    {
+        contract_reason(
+            reasons,
+            "scrolling_material_unsupported",
+            format!("{SCROLLING_MATERIAL} {MATERIAL_HINT}"),
+        );
+    }
     if let Some(message) = crate::popovers::inspect(plan, |_, _| false).message() {
         contract_reason(reasons, "uikit_popover_unsupported", message);
     }

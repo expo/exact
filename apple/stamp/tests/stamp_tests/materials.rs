@@ -60,3 +60,46 @@ fn stock_materials_require_a_linked_device_reader() {
         }
     }
 }
+
+#[test]
+fn a_scrolling_material_needs_a_stationary_box() {
+    let app = TempDir::new().unwrap();
+    write_hello_app(
+        app.path(),
+        serde_json::json!({"app":{"id":"com.example.scroll","name":"Scroll"}}),
+    );
+    for sdk in [SdkTarget::Device, SdkTarget::Simulator] {
+        let host = HostPackManifest::default_for(sdk);
+        for (view, allowed) in [
+            (r#"scroll backgroundMaterial="progressive-blur""#, false),
+            (r#"scroll backgroundMaterial="thin""#, false),
+            (
+                r#"column overflow-x="scroll" backgroundMaterial=(on ? "glass" : "none")"#,
+                false,
+            ),
+            (r#"scroll backgroundMaterial="none""#, true),
+            (r#"column backgroundMaterial="glass""#, true),
+        ] {
+            let source = format!(
+                "component App:\n  state on = false\n  view:\n    {view} height=80:\n      scroll height=80 scrollTop=200:\n        column height=400\n"
+            );
+            fs::write(app.path().join("app.contract"), source).unwrap();
+            let result = classify_template(app.path(), sdk, &host);
+            assert_eq!(
+                result.stampable, allowed,
+                "{sdk:?} {view} {:?}",
+                result.native_reasons
+            );
+            if !allowed {
+                assert!(
+                    result.native_reasons.iter().any(|reason| {
+                        reason.detail.contains("backgroundMaterial")
+                            && reason.detail.contains("around")
+                    }),
+                    "{:?}",
+                    result.native_reasons
+                );
+            }
+        }
+    }
+}

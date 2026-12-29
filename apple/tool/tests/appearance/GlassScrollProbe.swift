@@ -33,7 +33,35 @@ private final class Finger: UITouch {
 
 @main @MainActor
 struct GlassScrollProbe {
+  // The stationary box in the admission hint keeps its material over the viewport.
+  static func checkScrollWrapper() {
+    let host = SessionView(frame: CGRect(x: 0, y: 0, width: 120, height: 80))
+    let panel = SceneBox(frame: host.bounds)
+    panel.tag = 1
+    host.addSubview(panel)
+    host.views[1] = panel
+    var node = ExactSceneNode()
+    node.node = 1
+    host.snapshot!.nodes[1] = node
+    var material = ExactSceneMaterial()
+    material.node = 1
+    material.material = 21
+    host.snapshot!.materials[1] = material
+    host.syncMaterialFace(1)
+    let glass = panel.subviews[0] as! UIVisualEffectView
+    let scroll = SceneScroll(frame: panel.bounds)
+    host.materialMountTarget(for: panel).addSubview(scroll)
+    scroll.contentSize = CGSize(width: 120, height: 400)
+    let row = UIView(frame: CGRect(x: 0, y: 230, width: 120, height: 20))
+    scroll.addSubview(row)
+    scroll.contentOffset.y = 200
+    host.layoutIfNeeded()
+    precondition(glass.convert(glass.bounds, to: host) == host.bounds, "the material scrolled")
+    precondition(row.convert(row.bounds, to: host).minY == 30, "the row stayed still")
+  }
+
   static func main() {
+    checkScrollWrapper()
     let host = SessionView(frame: CGRect(x: 0, y: 0, width: 140, height: 80))
     let scene = host.snapshot!
     let outer = SceneScroll(frame: host.bounds)
