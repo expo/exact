@@ -496,3 +496,28 @@ component App
         assert_eq!(moves(behind), [0., 0.], "{behind}");
     }
 }
+
+#[test]
+fn a_native_key_cancels_only_its_own_default() {
+    let source = include_str!("../../tests/desktop/keys.contract");
+    let plan = contract::compile(source).unwrap();
+    let mut host = actions_host(plan);
+    let field = host.find("draft").unwrap();
+    for (key, repeat, prevented, log) in [
+        ("j", false, true, "Keys j"),
+        ("PageDown", true, false, "Keys jrepeat P"),
+        ("x", false, false, "Keys jrepeat P"),
+    ] {
+        let held = Held {
+            control: true,
+            ..Default::default()
+        };
+        assert_eq!(
+            host.dispatch_key(Some(field), key, held, repeat, 0),
+            Ok(prevented),
+            "{key}"
+        );
+        assert_eq!(host.text("log").as_deref(), Some(log));
+        host.frame().unwrap();
+    }
+}

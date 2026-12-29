@@ -14,7 +14,9 @@ import UIKit
       if #available(iOS 17.4, *) { return isScrollAnimating }
       return false
     }
-    fileprivate var canRestoreReader: Bool { !isTracking && !readerIsMoving }
+    fileprivate var canRestoreReader: Bool {
+      !isTracking && !readerIsMoving && !isZooming && refreshControl?.isRefreshing != true
+    }
   }
 
   class ViewportScroll: ViewportScrollBase {
@@ -1083,7 +1085,10 @@ import UIKit
       guard prior.size.height == scroll.contentSize.height else { return }
       let live = ViewportScrollInsets.Position(scroll)
       let lost = prior.offset.y + prior.leading.y - live.offset.y - live.leading.y
-      if prior.bottom ? !live.bottom : lost > scroll.halfPixel {
+      // A resting row follows the new top edge. A reader farther down
+      // needs correction only when UIKit clamped away part of the page.
+      let displaced = prior.bottom ? !live.bottom : lost > scroll.halfPixel
+      if prior.top ? !live.top : displaced {
         restoreScrollOrigin(scroll, prior, rebase: true, keepingX: live.offset.x)
       }
     }

@@ -1241,6 +1241,8 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
             report.refuse(format!("{message} {}.", repair.unwrap_or_default()), None);
         }
         if exact_plan::host_owned_source(name)
+            && !(plan.type_(resource.ty).fields.len == 1
+                && exact_core_plan::visible_rows(plan, &resource).is_some())
             && !(cfg!(feature = "surfaces") && name == "exactSurface" && !plan.surfaces.is_empty())
             && !["exactTime", "exactPage", "exactViewport"].contains(&name)
         {
@@ -1250,9 +1252,6 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
             }
             if exact_core_plan::geometry_size_classes(plan, &resource) {
                 message.push_str(" Only iOS reports `horizontalSizeClass` and `verticalSizeClass`. Remove the geometry resource here or use the width and height of `exactViewport()` for window breakpoints.");
-            }
-            if exact_core_plan::visible_rows(plan, &resource).is_some() {
-                message.push_str(" Nothing there reports which rows of a list show (`visibleKeys`). To load more rows near the end, use `reachend` on the list.");
             }
             if let Some(repair) = exact_core_plan::lists::repair_for(&format!("resource.{name}")) {
                 message.push_str(&format!(" {repair}."));

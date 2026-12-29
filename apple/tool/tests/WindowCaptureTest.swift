@@ -184,6 +184,7 @@ private final class Probe: WindowFrameConsumer {
     precondition(frame.texture.width == 1920 && frame.texture.height == 1080)
     let pixel = number(frame.texture)
     precondition(frame.captureTime == CMTime(value: pixel, timescale: 60))
+    _ = Unmanaged.passRetained(frame.keep()!).autorelease()
     received.continuation.yield(pixel)
     precondition(resume.wait(timeout: .now() + 5) == .success)
   }
@@ -244,6 +245,7 @@ private final class Probe: WindowFrameConsumer {
     try source.send(1)
     let first = await received.next()
     precondition(first == 1)
+    let firstReleased = { [weak image = source.lastImage] in image == nil }
     try source.send(2)
     try source.send(3)
     try source.send(4, .idle)
@@ -252,7 +254,7 @@ private final class Probe: WindowFrameConsumer {
     precondition(running?.state == "running" && running?.skipped == 2)
     probe.resume.signal()
     let newest = await received.next()
-    precondition(newest == 5)
+    precondition(newest == 5 && firstReleased())
     let stillBorrowed = { [weak image = source.lastImage] in image != nil }
     try source.send(6)
     try source.send(0, .blank)

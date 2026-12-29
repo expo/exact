@@ -17,6 +17,7 @@ private func resizeHeightDrag(_ layer: CALayer, to height: CGFloat, pinnedBottom
     x: layer.position.x + before.x - after.x, y: layer.position.y + before.y - after.y)
 }
 
+@MainActor @inline(__always) private func isGlassContact(_: some UIControl) -> Bool { false }
 @MainActor private func cancelFoldAnimations(_: some UIView, _: CALayer, verticalOnly: Bool) {}
 @MainActor private func syncFoldGestureDrag(_: some AnyObject, _: AnyObject, height: CGFloat) {}
 @MainActor private func cancelFoldGestureHeight(_: some AnyObject, _: UIView, _: CALayer?) {}
@@ -760,7 +761,7 @@ final class ExactGestureBridge: UIGestureRecognizer, UIGestureRecognizerDelegate
         as? UIControl,
       !(button is UISlider || button is UISwitch),
       // A label and a date, time or file input are their own target.
-      button.allTargets.contains(button)
+      isGlassContact(button) || button.allTargets.contains(button)
         || button.actions(forTarget: hostSession.sessionView, forControlEvent: .touchUpInside)
           != nil
     else { return nil }
