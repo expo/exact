@@ -745,14 +745,34 @@ fn a_markdown_text_keeps_its_lines_styles_and_links_in_the_box_that_it_measured(
 }
 
 #[test]
-fn a_markdown_text_that_does_not_wrap_keeps_the_lines_that_it_measured() {
+fn a_markdown_text_keeps_the_spaces_and_lines_that_it_measured() {
+    for space in ["nowrap", "pre-line", "normal"] {
+        let text = shown(
+            &format!(
+                r#"text "A   **bold**   line\n\ntwo [ ](https://example.test)" markup="markdown" white-space="{space}" font-size=16 testId="line""#
+            ),
+            space != "nowrap",
+        );
+        assert_eq!(text.title, "A   bold   line\n\ntwo  ", "{space}");
+        let end = text.title.len();
+        assert_eq!(text.links[0].0, end - 1..end, "{space}");
+        let (width, height) = text.drawn;
+        assert_eq!((width as f32, height as f32), text.measured, "{space}");
+    }
+}
+
+#[test]
+fn a_markdown_link_with_several_styles_is_one_link_and_its_neighbour_another() {
     let text = shown(
-        r#"text "A **bold** line\n\ntwo" markup="markdown" white-space="nowrap" font-size=16 testId="line""#,
-        false,
+        r#"text "[One *more*](https://example.test)[Two](https://example.test)" markup="markdown" testId="line""#,
+        true,
     );
-    assert_eq!(text.title, "A bold line\n\ntwo");
-    let (width, height) = text.drawn;
-    assert_eq!((width as f32, height as f32), text.measured);
+    let links: Vec<_> = text
+        .links
+        .iter()
+        .map(|(at, _)| &text.title[at.clone()])
+        .collect();
+    assert_eq!(links, ["One more", "Two"]);
 }
 
 #[test]

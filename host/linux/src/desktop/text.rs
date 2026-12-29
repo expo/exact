@@ -167,24 +167,17 @@ pub(super) fn runs(
             push(run);
             continue;
         };
-        // The reader separates its blocks with line breaks, so they stay in every mode.
-        let space = match m.white_space {
-            0 => 3,
-            1 => 4,
-            space => space,
-        };
         for part in markdown.runs(run.face) {
             let start = title.len();
-            exact_core_plan::presentation::append_caption(title, &part.text, space);
+            // Layout measures these line breaks and spaces in every `white-space`.
+            title.push_str(&part.text);
             let mut run = run;
             run.end = title.len() as u32;
             run.face = part.face;
             run.italic |= part.italic;
             run.decoration |= u8::from(part.strike) << 1;
             if let Some(address) = part.link {
-                let whole = links.last_mut();
-                match whole.filter(|(range, to)| range.end == start && *to == address) {
-                    // The styled words of one link follow each other.
+                match links.last_mut().filter(|_| part.continues) {
                     Some((range, _)) => range.end = title.len(),
                     None => links.push((start..title.len(), address)),
                 }
@@ -193,7 +186,7 @@ pub(super) fn runs(
         }
     }
     let (space, _) = ParagraphFacts::wrapping(companion.node(node));
-    if !space.preserves() {
+    if !space.preserves() && !companion.markdown.contains_key(&node) {
         let end = seen(title, spaces);
         let kept = title[..end].trim_end_matches(' ').len();
         title.replace_range(kept..end, "");
@@ -213,9 +206,6 @@ pub(super) fn runs(
         }
         for run in &mut runs {
             run.end = place(run.end as usize) as u32;
-        }
-        for (range, _) in links.iter_mut() {
-            *range = place(range.start)..place(range.end);
         }
     }
     runs

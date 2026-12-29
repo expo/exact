@@ -427,7 +427,19 @@ impl MarkdownText {
 
     /// The runs in a text of this face, as [`measure_points`](crate::viewport) measures them.
     pub fn runs(&self, face: ParagraphFacts) -> impl Iterator<Item = MarkdownRun> {
-        self.pieces().into_iter().map(move |piece| {
+        let pieces = self.pieces();
+        let mut continues = vec![false; pieces.len()];
+        if pieces.iter().any(|piece| !piece.href.is_empty()) {
+            let links = exact_markdown::style(&self.source, None).links;
+            let mut at = 0;
+            while at < pieces.len() {
+                let label = exact_markdown::link_runs(&links, &pieces[at..]).max(1);
+                continues[at + 1..at + label].fill(true);
+                at += label;
+            }
+        }
+        let runs = pieces.into_iter().zip(continues);
+        runs.map(move |(piece, continues)| {
             let (size, weight, family, slant) =
                 carried::piece_face(&piece, (face.size, face.weight, face.family, 0));
             MarkdownRun {
@@ -440,6 +452,7 @@ impl MarkdownText {
                 italic: slant != 0,
                 strike: piece.strike,
                 link: Some(piece.href).filter(|href| carried::web_link(href)),
+                continues,
                 text: piece.text,
             }
         })
@@ -455,6 +468,8 @@ pub struct MarkdownRun {
     pub strike: bool,
     /// The HTTP or HTTPS address that the run opens.
     pub link: Option<String>,
+    /// Whether the run is in the same link as the run before it.
+    pub continues: bool,
 }
 
 /// Only Windows paints native button captions from the companion (LLP 1258.003).
