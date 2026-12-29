@@ -2994,8 +2994,85 @@ On iOS, `token` is a hex string. The development build answers `sandbox` in
 `apnsEnvironment` and a distribution build `production`.
 Unregistering applies to the app on this device. Remove the token
 from your server when the user opts out. The OS delivers visible alerts.
-Silent background wakes and notification actions are outside this API.
+Silent background wakes are outside this API.
 See [Registering your app with APNs](https://developer.apple.com/documentation/usernotifications/registering-your-app-with-apns).
+
+#### Answer a push from its buttons on iOS
+
+A push can carry buttons, such as Accept and Refuse, that answer without opening
+the app. A press sends one POST from native code, also with the app closed. No
+app code runs. Declare the address, the login and the buttons in `app.json`:
+
+```json
+"notification_actions": {
+  "swap": {
+    "url": "https://api.example.com/swaps/answer",
+    "headers": [{ "name": "authorization", "value": "Bearer {secret:session}" }],
+    "buttons": [
+      { "id": "accept", "title": "Accept" },
+      { "id": "refuse", "title": "Refuse" }
+    ],
+    "unconfirmed": "Your answer is not confirmed. Open the request to check."
+  }
+}
+```
+
+`{secret:session}` stands for the text that `app.ts`
+[keeps with `exact:secrets`](../docs/site/pages/typescript.md#keep-a-secret)
+under that name. Write the token alone at sign-in and remove it at sign-out.
+The build refuses a name without a plain `secret.keep` grant. The app needs
+routes and a call of `subscribePush()`.
+
+The web cannot load `exact:secrets`, so an app that shares `app.ts` with a web build
+sends no login. Leave `headers` out, and let `answer` be a token that your service
+made for this person and this request, works once and expires soon.
+
+The push names the row in `category`. `answer` is text of at most a few hundred
+bytes that tells your service what the person answers, such as the ID of a
+request:
+
+```json
+{
+  "aps": {
+    "alert": { "title": "Swap request", "body": "Friday 15 January, night" },
+    "category": "swap", "badge": 3
+  },
+  "navigate": "/requests/17",
+  "answer": "17"
+}
+```
+
+A press on Accept sends `{"action": "accept", "answer": "17"}` as JSON to `url`.
+A push cannot change the address. The request has no cookies, follows no
+redirect and ends after 8 seconds. iOS asks the person to unlock the phone first.
+
+| The service answers | The person sees |
+| --- | --- |
+| A status from 200 to 299 or 400 to 499 with `{"title": "Accepted", "body": "Friday night is yours."}` | A notification with that text. Without `title` it keeps the title of the push. |
+| 204 | Nothing more. |
+| Anything else, or nothing in time | `unconfirmed`, without buttons. |
+
+`unconfirmed` also shows when no login is stored, and then nothing is sent. After a lost
+reply the service may have stored the answer, so do not write that it was not
+sent. The host does not try again. A tap on either notification opens `navigate`.
+
+Your service has four things to do:
+
+- Check that the signed-in person may give this action on this request. Another
+  person can have signed in on the phone since the push arrived.
+- Treat the same answer sent again as the first one, and give the same reply.
+- Refuse a different answer to a request that is already answered, with a text
+  that says so.
+- Tell the person's other devices. Send them a push with the same
+  [`apns-collapse-id`](https://developer.apple.com/documentation/usernotifications/sending-notification-requests-to-apns),
+  the new `badge`, `"interruption-level": "passive"`, and no `sound` or `category`. It
+  replaces the request with a quiet notice. APNs does not promise delivery, so
+  the app also needs to show the current state when it opens.
+
+Apple can read a push, so keep private details out of `answer`. Buttons show only
+on iOS yet: `exact check` warns for other hosts. Send `category` and `answer` only to
+iOS devices, because elsewhere [`pushEvents`](#push-on-android) can give the data of a
+push to app code. Titles are fixed text and do not follow the app's translations.
 
 #### Push on Android
 

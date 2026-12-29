@@ -928,7 +928,7 @@ Without `--target`, a step such as `answer call "openBrowser"` is refused if the
 
 The platforms are those of [`by platform`](styles.md#give-a-platform-its-own-styles): `ios`, `macos`, `tvos`, `android`, `web`, `linux` and `windows`. The target also decides `formatShortcut` labels, and the app does not run if it uses an element, attribute or package call that the platform does not support. To check everything that a build for the platform refuses, run `exact check macos`. If `host` in `app.json` names platforms and leaves this one out, a warning says so. Repeat the option to run the files once for each platform, as in `exact test --target ios --target macos`. Each line of the report then starts with its platform.
 
-The run still has no host. No simulator or device starts, and a test marked `on ios` stays `unknown`.
+The run still has no host. No simulator or device starts, and a test marked `on ios` stays `unknown`. On a Mac with Xcode, [`exact test ios`](#run-a-file-on-the-iphone-simulator) runs that test in UIKit if it uses only the steps listed there.
 
 `exact open` and `exact verify` take the same option, for one platform:
 
@@ -941,6 +941,25 @@ exact open / --target macos
 - `exact show`, `exact inspect`, `exact set-token` and the other commands that name no host act on the platform the session opened with.
 - A session keeps its platform. To switch, or to go back to no target, run `exact close` first.
 - `exact open web` and `exact open ios` run on those hosts and refuse `--target`.
+
+### Run a file on the iPhone simulator
+
+On a Mac with Xcode, run `exact test ios phone.test.contract` beside `app.contract` to test the app in UIKit. Omit the file to run `app.test.contract`. Each test without `on`, or with `ios` in its list, starts from a fresh install.
+
+```contract-test
+test "Read the title after scrolling" on ios:
+  tap "list" drag 0 -80 over 300
+  expect text "title" == "Title"
+```
+
+A test can use these steps:
+
+- `at "/notes/1"` chooses the URL that the app opens. Put it before the other steps. The default is `/`.
+- `tap "id"` presses a control, `type "id" "text"` replaces the text of a field, and `back` leaves a screen. A disabled control fails the step, and so does `back` on the first screen.
+- `tap "id" drag 0 -80 over 300` drags a scroll view along the axis that it scrolls. The time is a whole number from 1 to 10,000 milliseconds. Without `over`, it is 300.
+- `expect text "id" == "…"` compares the text that UIKit shows. An element that is hidden or missing fails, even for `""`.
+
+Any other step or form of `tap`, `type` or drag makes the test `unknown`, and the app does not open for it. Keep tests that need `clock`, `answer fetch` or `expect state` in another file, without `on ios`, and run them with plain `exact test`.
 
 ### Run a file in a browser
 

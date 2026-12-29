@@ -844,7 +844,7 @@ pub(super) fn lower_ops(
                     })
                 }
                 Opcode::LoadIndex if scope.uses_route_frames(plan) => Some(entry(
-                    format!("indices[{}]", scope.route_depth(i.args[0])),
+                    format!("items[{}]", scope.frame_offset(plan, i.args[0]) + 1),
                     true,
                 )),
                 Opcode::LoadIndex => Some(entry(
@@ -874,7 +874,7 @@ pub(super) fn lower_ops(
                     let js = if (scope.flat || scope.shift > 0 || id > 0)
                         && scope.uses_route_frames(plan)
                     {
-                        format!("items[{}]", scope.route_depth(i.args[0]))
+                        format!("items[{}]", scope.frame_offset(plan, i.args[0]))
                     } else {
                         name.clone().unwrap()
                     };

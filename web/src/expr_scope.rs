@@ -68,15 +68,18 @@ impl Scope {
     pub(crate) fn shift(&self) -> u32 {
         self.shift
     }
-    /// Every arm counts toward lexical depth. Only arms that bind a value
-    /// occupy a position in the route's `items` and `indices` arrays.
-    pub(crate) fn route_depth(&self, depth: u64) -> usize {
-        self.frames
+    /// Joined routes store the innermost frame first. Every arm counts toward
+    /// lexical depth, but only an arm that binds a value has a place in `items`.
+    /// If any row reads its index, the slot after each value holds it.
+    pub(crate) fn frame_offset(&self, plan: &Plan, depth: u64) -> usize {
+        let bound = self
+            .frames
             .iter()
             .rev()
             .take(self.shift as usize + depth as usize)
             .filter(|frame| frame.0.is_some())
-            .count()
+            .count();
+        bound * if indexed(plan) { 2 } else { 1 }
     }
     pub(crate) fn values(&self, plan: &Plan) -> Vec<String> {
         if !self.uses_route_frames(plan) {
@@ -86,25 +89,21 @@ impl Scope {
                 .flat_map(|(value, index, ..)| value.iter().chain(index.iter()).cloned())
                 .collect();
         }
-        let mut values = Vec::new();
-        let end = self.route_depth(self.visible_frames().len() as u64);
-        for at in (self.route_depth(0)..end).rev() {
-            values.push(format!("items[{at}]"));
-            if crate::expr::indexed(plan) {
-                values.push(format!("indices[{at}]"));
-            }
-        }
-        values
+        let end = self.frame_offset(plan, self.visible_frames().len() as u64);
+        (self.frame_offset(plan, 0)..end)
+            .rev()
+            .map(|at| format!("items[{at}]"))
+            .collect()
     }
-    /// A flat key receives the row separately from its parent's item and index arrays.
-    /// A condition takes no position in them.
+    /// A flat key receives the row separately from its parent's array.
+    /// A condition takes no position in it.
     pub(crate) fn key_arguments(mut self) -> Self {
         self.named_key = true;
         let outer = self.frames.iter_mut().rev().skip(1);
         for (i, (value, index, ..)) in outer.filter(|frame| frame.0.is_some()).enumerate() {
-            *value = Some(format!("a[{i}]"));
+            *value = Some(format!("a[{}]", i * 2));
             if let Some(name) = index {
-                *name = format!("b[{i}]");
+                *name = format!("a[{}]", i * 2 + 1);
             }
         }
         self

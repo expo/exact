@@ -353,13 +353,12 @@ pub(crate) fn call(plan: &Plan, mut id: u32, scope: &Scope) -> Result<String, St
     let args = if !local {
         String::new()
     } else if crate::routes::joined(plan) {
-        let offset = owner.route_depth(0);
-        let slice = optional(offset != 0, || format!(".slice({offset})"));
-        if crate::expr::indexed(plan) {
-            format!("items{slice},indices{slice}")
-        } else {
-            format!("items{slice}")
+        let offset = owner.frame_offset(plan, 0);
+        if owner.shift() != 0 && plan.facts.flat_view.get() {
+            owner.record_inherited_rows(plan);
         }
+        let slice = optional(offset != 0, || format!(".slice({offset})"));
+        format!("items{slice}")
     } else {
         owner.values(plan).join(",")
     };
