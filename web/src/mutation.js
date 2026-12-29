@@ -27,37 +27,7 @@ function sendKeys(m){const keys=m.active.filter(e=>e.number<=m.synced/*owners{*/
 /*delivery{*//*writes{*//*queues{*/function conclude(m,number){if(m.mode==='parallel'&&m.concluded>number)return false;m.concluded=number;return true;}/*}else{*//*}queues*//*}else{*//*}writes*//*}else{*//*}delivery*/
 /*delivery{*/function deliver(capability,reply){if(capability.session!==session)return 'WrongSession';const entry=book.get(capability);if(!entry)return 'UnknownCapability';/*resource.mount*/if(hidden)return 'OwnerGone';if(entry.status!=='Pending')return entry.status;/*trace{*/entry.status='Consumed';/*}else{*/book.delete(capability);/*}trace*//*request.limit*/const apply=answer=>()=>{const success=!answer.failure;/*mixed{*/if(entry.mutation===undefined)/*}else{*//*}mixed*//*reads{*/{const row=resources[entry.resource];row.active=null;row.pending=false;row.failed=!success;row.failure=answer.failure||null;if(success)row.value=answer.value;}/*}else{*//*}reads*//*mixed{*/else/*}else{*//*}mixed*//*writes{*/{const mutation=mutations[entry.mutation];mutation.active=mutation.active.filter(e=>e!==entry);/*queues{*/if(/*owners{*/observed(mutation,entry)&&/*}else{*//*}owners*/conclude(mutation,entry.number)){/*}else{*//*}queues*/mutation.failure=answer.failure||null;if(success)mutation.value=answer.value;/*queues{*/}/*}else{*//*}queues*//*resources{*/if(!success)reconcile(entry.mutation);if(success){for(const r of mutation.refresh)forced.add(r);}/*}else{*//*}resources*//*owners{*/if(!observed(mutation,entry))return;/*}else{*//*}owners*//*handlers{*/recordReply(mutation,answer.failure/*keys{*/,entry.key/*}else{*//*}keys*//*replies{*/,answer.value/*}else{*//*}replies*/);/*}else{*/if(success&&mutation.then)mutation.due=sample();/*}handlers*/}/*}else{*//*}writes*/};const result=turn(apply(decodeReply(entry,reply)));return result==='CommitRefused'?/*reply.recovery*/:/*trace{*/defer?'Accepted':/*}else{*//*}trace*/land();}/*}else{*//*}delivery*/
 /*delivery{*//*trace{*/function complete(capability,reply){const result=deliver(capability,reply);deliveries.push({ticket:capability.ticket,kind:reply.kind||'Response',verdict:result});return result;}/*}else{*/const complete=deliver;/*}trace*//*}else{*//*}delivery*/
-/*delivery{*/function land(){/*scheduled{*/if(hidden/*handlers{*/||!r.isConnected/*}else{*//*}handlers*/)return verdict='Accepted';
-  pumping=true;
-  /*handlers{*/let remaining=/*landing.limit*/0;/*}else{*//*}handlers*/
-  let result='Accepted';
-  while(result!=='CommitRefused'){
-    let m/*queues{*/,q/*}else{*//*}queues*/;
-    for(const n of mutations){
-      let t=n.due;
-      if(Number.isFinite(t)&&t<=sample()&&(!m||t<m.due))m=n;
-      /*queues{*/t=n.next;
-      if(Number.isFinite(t)&&t<=sample()&&(!q||t<q.next))q=n;/*}else{*//*}queues*/
-    }
-    if(!m/*queues{*/&&!q/*}else{*//*}queues*/)break;
-    /*handlers{*/if(--remaining<0)return stopLanding();/*}else{*//*}handlers*/
-    /*queues{*/if(m&&(!q||m.due<=q.next)){/*}else{*//*}queues*/
-      m.due=Infinity;
-      result=/*handlers{*/runReply(m)/*}else{*/turn(m.then)/*}handlers*/;
-    /*queues{*/}else{
-      m=q;
-      m.next=Infinity;
-      result=turn(()=>{
-        const head=m.waiting.shift();
-        /*preparation{*/startSend(m,head);/*}else{*/m.failure=null;head.request=requestFor(head.source,head.args);m.active.push(head);/*}preparation*/
-      });
-      if(result==='CommitRefused'){m.next=Infinity;m.stalled=basis();}
-    }/*}else{*//*}queues*/
-  }
-  pumping=false;
-  schedule();
-  return verdict=result;
-/*}else{*/return verdict='Accepted';/*}scheduled*/}/*}else{*//*}delivery*/
+/*delivery{*/function land(){/*scheduled{*//*landing.body*//*}else{*/return verdict='Accepted';/*}scheduled*/}/*}else{*//*}delivery*/
 addEventListener('pagehide',event=>{if(event.persisted)return;hidden=true;/*clock.retire*//*delivery{*//*writes{*/if(wake!==null)clearTimeout(wake);wake=null;for(const m of mutations)/*queues{*/{m.waiting=[];/*handlers{*/if(m.completed)m.completed=[];/*}else{*//*}handlers*/m.due=m.next=Infinity;}/*}else{*/m.due=Infinity;/*}queues*//*}else{*//*}writes*/for(const entry of book.values())if(entry.status==='Pending'){/*trace{*/entry.status='OwnerGone';cancelled.push(entry.capability.ticket);/*}else{*/book.delete(entry.capability);/*}trace*/entry.controller/*request.retire*/.abort();}/*}else{*//*}delivery*/verdict='Accepted';});
 
 /*control.adoption*/

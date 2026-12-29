@@ -224,15 +224,18 @@
     "edits": [
       {
         "to": "!m",
-        "from": "(!m||t<m.due)"
+        "from": "(!m||t<m.due)",
+        "count": 1
       },
       {
         "to": "!q",
-        "from": "(!q||t<q.next)"
+        "from": "(!q||t<q.next)",
+        "count": 1
       },
       {
         "to": "if(m)",
-        "from": "if(m&&(!q||m.due<=q.next))"
+        "from": "if(m&&(!q||m.due<=q.next))",
+        "count": 1
       }
     ]
   },
