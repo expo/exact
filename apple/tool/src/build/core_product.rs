@@ -411,12 +411,15 @@ impl Selected {
             resident || self.is_dynamic_core() || exact_core_plan::max_zoom(plan);
         self.config.scroll_clip =
             resident || self.is_dynamic_core() || exact_core_plan::scroll_clip_margin(plan);
+        self.config.load_sizes =
+            self.links_every_reader(resident) || exact_core_plan::load_sizes(plan);
         self.config.box_edges = resident || self.is_dynamic_core() || selection::box_edges(plan);
         self.config.background_layers =
             resident || self.is_dynamic_core() || selection::background_layers(plan);
         let choice = exact_apple_stamp::classify::unlinked_pane_choice(plan);
         self.config.pane_choice = resident || self.is_dynamic_core() || choice.is_some();
         self.config.uikit.positions = !has_canvas && !resident && keyed_translation(plan);
+        self.config.screen_turn = self.links_every_reader(resident) || selection::screen_turn(plan);
         self.config.uikit.resource_usage =
             self.links_every_reader(resident) || selection::resource_usage(plan);
         if has_canvas || origin {
@@ -541,6 +544,9 @@ impl Selected {
     pub(super) fn link_frameworks(&self, canvas: bool, has_engine: bool, args: &mut Vec<String>) {
         if self.is_tier2() {
             args.extend(swift_args("-framework", ["CoreText", "CoreFoundation"]));
+        }
+        if self.config.uikit.show_file {
+            args.extend(swift_args("-framework", ["QuickLook"]));
         }
         if has_engine && (canvas || self.config.worlds) {
             args.extend(swift_args(

@@ -104,6 +104,7 @@ const FLAGS: &[(&str, Predicate)] = &[
     ("--has-markdown-field", link::plan_uses_markdown_field),
     ("--has-media-artwork", link::plan_uses_media_artwork),
     ("--has-media-seek", features::uses_media_seek),
+    ("--has-motion-results", features::uses_motion_results),
     (
         "--has-motion-transaction",
         features::uses_motion_transaction,

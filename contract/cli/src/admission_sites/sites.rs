@@ -199,10 +199,29 @@ impl SourceMap {
                 .and_then(|span| system_spacing_error(target, span)),
         );
         let apple = matches!(target, "ios" | "macos");
-        let reads = apple
+        let reads = (apple || target == "windows")
             .then(|| map.share_reads(full, target))
             .unwrap_or_default();
-        if !matches!(target, "ios" | "macos") {
+        if matches!(target, "ios" | "windows") {
+            for (&call, (span, path)) in &sites.shown_files {
+                if !skips_share(full, call, target, false)
+                    && (reads.is_empty()
+                        || path.as_ref().is_some_and(|p| {
+                            !crate::grants::share_permitted(&reads, p)
+                                || target == "windows" && !p.starts_with("app:/data/")
+                        }))
+                {
+                    let roots = if target == "windows" {
+                        "app:/data"
+                    } else {
+                        "app:/data, app:/cache or app:/tmp"
+                    };
+                    errors.push(refusal("command.showFile", *span, format!(
+                        "`showFile` needs a file under {roots} and a matching grant in app.json, such as `fs.read app:/data`.")));
+                }
+            }
+        }
+        if !apple {
             for (&call, &span) in &sites.share_previews {
                 if !skips_share(full, call, target, target == "web") {
                     errors.push(refusal(
@@ -432,16 +451,6 @@ impl SourceMap {
                 "character-range-target", read.first,
                 format!("`{target}` does not report the character under the pointer. Omit `characterRange` or target web, macOS or iOS."),
             ));
-        }
-        for (at, node) in plan.nodes.iter().enumerate() {
-            if !matches!(target, "android" | "linux")
-                && exact_core_plan::takes_load_size(plan, &node)
-            {
-                errors.push(refusal(
-                    "image-load-target", sites.nodes[at].span,
-                    format!("`{target}` does not report the size of a loaded image. Omit the `ImageLoadEvent` parameter of its `load` action, or target web, Android or Linux."),
-                ));
-            }
         }
         let within = sites.event_fields.get("FocusEvent.within");
         if let Some(read) =

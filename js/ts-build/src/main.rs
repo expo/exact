@@ -1,6 +1,6 @@
 use exact_js_ts_build::{
-    native_product, native_product_with_map, stateless_product, stateless_product_keeping_secrets,
-    BuildMode, BuildRequest, PublicEnv, Reservations,
+    actor_product, native_product, native_product_with_map, stateless_product,
+    stateless_product_keeping_secrets, BuildMode, BuildRequest, PublicEnv, Reservations,
 };
 use serde::Deserialize;
 use std::io;
@@ -25,6 +25,8 @@ struct Request {
     /// The sources share the retained realm of a `dataActor`.
     #[serde(default)]
     actor: bool,
+    #[serde(default)]
+    actor_native: bool,
     /// The names that `app.json` and the plan's request headers keep, given by a caller that
     /// links a secret store. Without them the bytecode cannot keep a secret.
     #[serde(default)]
@@ -72,6 +74,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let result = if request.source_map {
         native_product_with_map(&req, &env, request.actor)
             .map(|(product, map)| (product, Some(map)))
+    } else if request.actor && request.actor_native {
+        actor_product(&req, &env).map(|product| (product, None))
     } else if request.actor {
         native_product(&req, &env, true).map(|product| (product, None))
     } else if let (true, Some(reserved)) = (request.stateless_native, &request.reserved) {

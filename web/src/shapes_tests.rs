@@ -382,6 +382,28 @@ fn only_local_reads_and_forwarded_mouse_records_project_the_point() {
 }
 
 #[test]
+fn a_shared_action_keeps_its_addresses_beside_deferred_values() {
+    let body = format!(
+        r#"var $0=routeLocal(7,k).value+1;
+           (()=>{{const $1=4;routeWrite(7,k,finite($0,"count#1")+$1+$$0);routeWrite(9,k,$0);}})();
+           /*{}*/"#,
+        "x".repeat(crate::chunk_api::HOIST_THRESHOLD_BYTES)
+    );
+    let (params, args, run) = crate::chunk_api::action_call(&body, &["k", "$$0"]).unwrap();
+    crate::tests::run_js(&format!(
+        r#"const k='item',$$0=3,writes=[];
+const routeLocal=slot=>({{value:slot}}),finite=(v,label)=>label==='count#1'?v:0;
+const routeWrite=(...write)=>writes.push(write);
+function action({params}){{{run}}}
+action({args});
+const wrote=JSON.stringify(writes);
+if(wrote!=='[[7,"item",15],[9,"item",8]]')throw Error(wrote);"#
+    ));
+    // A local, a nested local and a captured name are taken. `$2` is free.
+    assert_eq!(params, "$$0,k,$$$0,$$1,$2");
+}
+
+#[test]
 fn routed_handlers_share_code_without_sharing_state() {
     let padding = "x".repeat(crate::chunk_api::HOIST_THRESHOLD_BYTES);
     let page = document(

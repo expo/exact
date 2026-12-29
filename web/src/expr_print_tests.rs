@@ -189,6 +189,7 @@ fn large_statement_arms_keep_the_turn_and_the_join() {
     scope.turns = true;
     let action = crate::expr::lower(&plan, plan.actions[0].body, &scope).unwrap();
     assert_eq!(action.matches("const $arm=").count(), 1);
+    assert!(!action.contains("else{}"));
     crate::tests::run_js(&format!(
         r#"const finite = n => n, s1 = "first", s3 = 4, text = s1 + "x".repeat(16384);
 for (const s0 of [false, true]) {{
