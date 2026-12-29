@@ -261,9 +261,17 @@ impl SavedPane {
     }
 }
 
+#[cfg(exact_confirm_leave)]
+#[derive(Clone, Default)]
+pub(super) struct Departure {
+    pub(super) visits: Vec<u64>,
+}
+
 /// The presentation and the column width that each mounted page requests, by its visit.
 #[derive(Clone, Default)]
 pub(super) struct Requests {
+    #[cfg(exact_confirm_leave)]
+    pub(super) departure: Option<Box<Departure>>,
     by_visit: BTreeMap<u64, PaneRequest>,
     /// Whether `by_visit` has changed since the host's entries were projected from it.
     changed: Cell<bool>,
@@ -272,7 +280,7 @@ pub(super) struct Requests {
 #[derive(Clone, Default)]
 pub(super) struct PaneStyleState {
     pub(super) saved: BTreeMap<SlotId, SavedPane>,
-    /// Present only when the plan has pages that request their presentation or their column.
+    /// Allocated for page presentation, split width or departure requests.
     pub(super) requests: Option<Box<Requests>>,
     pub(super) modal_bounds: BTreeMap<u32, (i32, i32)>,
     /// Whether the router holds more than one visit, so that a page can cover another.
@@ -376,7 +384,15 @@ impl<const DATA: bool, const SELECT: u32> super::Session<DATA, SELECT> {
         if self.slot(slot) == Some(&hidden) {
             return None;
         }
-        Some(self.write_slot(slot, hidden, now).map(|()| slot))
+        Some(self.write_slot(slot, hidden, now, false).map(|()| slot))
+    }
+
+    /// Dirty visits a proposed user move would remove.
+    #[cfg(exact_confirm_leave)]
+    pub fn departing_visits(&self) -> &[u64] {
+        self.requests()
+            .and_then(|r| r.departure.as_ref())
+            .map_or(&[], |d| &d.visits)
     }
 
     pub fn presentation_request(&self, visit: u64) -> Option<StackPresentation> {

@@ -156,6 +156,10 @@ pub(crate) fn screen(host: crate::AdmissionHost, key: &str, mask: u32) -> Option
 
 /// Host-specific columns have a storage kind even when another host refuses the key.
 pub(crate) fn held_kind(prop: u16) -> Option<K> {
+    #[cfg(exact_confirm_leave)]
+    if prop == crate::vocab::PropId::ConfirmLeave as u16 {
+        return Some(K::Bool);
+    }
     if WINDOW_REQUESTS && prop == crate::vocab::PropId::Screenbrightness as u16 {
         return Some(K::Float);
     }
@@ -204,6 +208,10 @@ pub(crate) fn lookup_for(
     let canvas = host == crate::AdmissionHost::AndroidCanvas;
     let apple_canvas = apple || canvas;
     match key {
+        #[cfg(exact_confirm_leave)]
+        "prop.confirmLeave" if (apple || host == crate::AdmissionHost::Portable) => {
+            Some(Column(crate::vocab::PropId::ConfirmLeave as u16, K::Bool))
+        }
         #[cfg(any(not(exact_core_product), exact_host_appkit))]
         "prop.scrollerStyle" if appkit => {
             Some(Column(crate::vocab::PropId::ScrollerStyle as u16, K::Str))

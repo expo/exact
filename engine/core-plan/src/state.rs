@@ -439,7 +439,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                     ));
                 }
             }
-            s.invoke(action, &args, context, |_, _| Ok(()))
+            s.invoke_input(action, &args, context)
         })
     }
 
@@ -597,7 +597,14 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     /// sampled when the turn began.
     pub fn set_route(&mut self, value: Value, now: Option<f64>) -> Result<(), ActionError> {
         let slot = self.plan.router.ok_or(ActionError::MissingRouter)?;
-        self.write_slot(slot, value, now)
+        self.write_slot(slot, value, now, false)
+    }
+
+    /// Only user navigation consults the editor. Reset and restoration use set_route.
+    #[cfg(exact_confirm_leave)]
+    pub fn move_route(&mut self, value: Value, now: Option<f64>) -> Result<(), ActionError> {
+        let slot = self.plan.router.ok_or(ActionError::MissingRouter)?;
+        self.write_slot(slot, value, now, true)
     }
 
     /// One turn that writes a slot for the host.
@@ -606,12 +613,15 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         slot: SlotsId,
         value: Value,
         now: Option<f64>,
+        _user_move: bool,
     ) -> Result<(), ActionError> {
         self.sampled(now, ActionError::MissingRouter, |s| {
             s.settle(
                 &Context::default(),
                 |_, _| {
                     Ok(ActionIntents {
+                        #[cfg(exact_confirm_leave)]
+                        user_move: _user_move,
                         writes: vec![(slot, value)],
                         ..ActionIntents::default()
                     })
@@ -856,6 +866,8 @@ struct Prepared {
 
 #[derive(Default)]
 struct ActionIntents {
+    #[cfg(exact_confirm_leave)]
+    user_move: bool,
     #[cfg(exact_route_results)]
     result: Option<results::Intent>,
     #[cfg(exact_list_selection)]

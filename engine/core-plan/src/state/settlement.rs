@@ -311,8 +311,12 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         let mutation_rows = const { DATA && SELECT & crate::MUTATION_OWNERS != 0 }
             .then(|| state.data.as_ref()?.mutation_rows())
             .flatten();
+        #[cfg(exact_confirm_leave)]
+        let mut departing = Vec::new();
         let operation = |turn: &mut Turn<'_>| {
             let ActionIntents {
+                #[cfg(exact_confirm_leave)]
+                user_move,
                 #[cfg(exact_list_selection)]
                 boot_questions,
                 #[cfg(exact_list_selection)]
@@ -831,6 +835,21 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                     settled_view.end_answers(&self.plan);
                 }
             }
+            #[cfg(exact_confirm_leave)]
+            if user_move
+                && !did_reset
+                && state
+                    .split_saved_styles
+                    .requests
+                    .as_ref()
+                    .is_some_and(|r| r.departure.is_some())
+            {
+                departing = guards::departures(&self.plan, state, &staging.candidate.changes, turn);
+                if !departing.is_empty() {
+                    // Roll back the entire proposal, including writes made alongside navigation.
+                    return Err(CoreFault::InvalidPlan);
+                }
+            }
             let data::Staging {
                 mut candidate,
                 questions,
@@ -1273,6 +1292,18 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         #[cfg(not(exact_core_no_std))]
         if let Some(hook) = &state.action_hook {
             hook.borrow_mut().commit_concluded(result.is_err());
+        }
+        #[cfg(exact_confirm_leave)]
+        if let Some(check) = state
+            .split_saved_styles
+            .requests
+            .as_mut()
+            .and_then(|r| r.departure.as_mut())
+        {
+            check.visits = departing;
+            if !check.visits.is_empty() {
+                return Ok(Vec::new());
+            }
         }
         let (prepared, written) = result.map_err(|v| refusal.unwrap_or(ActionError::Core(v)))?;
         if const { SELECT & crate::ROOT_FONT != 0 } {

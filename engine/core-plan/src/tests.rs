@@ -875,6 +875,14 @@ component App:
             }
             assert!(matches!(lookup("style.resize"), Some(Lower::Metadata)));
         }
+        if cfg!(exact_confirm_leave)
+            && matches!(
+                host,
+                AdmissionHost::AppKit | AdmissionHost::UIKit | AdmissionHost::Portable
+            )
+        {
+            expected.insert("prop.confirmLeave".into());
+        }
         assert!(expected.insert("table.restoration_state".into()));
         assert!(expected.insert("table.dials".into()));
         if host == AdmissionHost::AndroidCanvas {

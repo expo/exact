@@ -1032,6 +1032,14 @@ fn stateful<const DATA: bool, const SELECT: u32, const CARRY: bool>(
         {
             state.split_saved_styles.requests = Some(Default::default());
         }
+        #[cfg(exact_confirm_leave)]
+        if p.router.is_some() && used.contains_key("prop.confirmLeave") {
+            let requests = state
+                .split_saved_styles
+                .requests
+                .get_or_insert_with(Default::default);
+            requests.departure = Some(Default::default());
+        }
         if let Some(slot) = p.router {
             // A guard can have redirected the launch.
             let router = state

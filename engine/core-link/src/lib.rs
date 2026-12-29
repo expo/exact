@@ -154,6 +154,10 @@ pub fn archive_code(plan: &Plan) -> exact_plan::code_links::Archive {
             .any(|b| b.is_style(exact_kernel_style::StyleId::ContentTransition)),
         accent_roles: predicates::follows_accent(plan),
         theme_modes: changes_colours(plan),
+        confirm_leave: exact_core_plan::binds_column(
+            plan,
+            exact_core_plan::vocab::PropId::ConfirmLeave as u16,
+        ),
         dials: plan.has_dials(),
     }
 }
@@ -407,6 +411,9 @@ fn link_product<const EMIT: bool>(
     }
     if any || p.has_http_context() {
         out.push_str(exact_plan::code_links::REREADS);
+    }
+    if any || has("prop.confirmLeave") {
+        out.push_str(exact_plan::code_links::CONFIRM_LEAVE);
     }
     if any || has("table.route_results") {
         out.push_str(exact_plan::code_links::ROUTE_RESULTS);
