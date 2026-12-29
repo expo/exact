@@ -684,8 +684,6 @@ fn mac_store_plans_require_a_category_and_separate_signers() {
         assert_ne!(out.result["state"], "prepared", "{cmd}");
     }
     for cmd in [
-        format!("{signed} --dmg"),
-        format!("{signed} --notary-profile Local"),
         signed.replace("--release", ""),
         signed.replace("app-store", "direct"),
         signed.replace("macos", "ios"),
@@ -694,5 +692,40 @@ fn mac_store_plans_require_a_category_and_separate_signers() {
         let (out, _) = run(&cmd, files);
         assert_eq!(out.verdict, Verdict::Usage, "{cmd}");
         assert!(!serde_json::to_string(&out).unwrap().contains("private-"));
+    }
+    for option in ["--dmg", "--unsigned", "--notary-profile Local"] {
+        let (out, _) = run(&format!("{signed} {option}"), files);
+        assert_eq!(out.verdict, Verdict::Usage, "{option}");
+        let why = &out.findings[0].message;
+        let flag = option.split(' ').next().unwrap();
+        let named = if flag == "--notary-profile" {
+            "notarization"
+        } else {
+            flag
+        };
+        assert!(why.contains(named), "{option}: {why}");
+    }
+}
+
+#[test]
+fn mac_store_plans_refuse_every_category_key_that_macos_reads() {
+    for key in [
+        "LSApplicationCategoryType",
+        "LSApplicationCategoryType-macos",
+    ] {
+        let manifest = serde_json::json!({
+            "app": {"id": "org.example.notes", "name": "Notes"},
+            "categories": ["productivity"],
+            "host": {"macos": {"infoPlist": {key: "public.app-category.games"}}}
+        });
+        let (out, _) = run(
+            "exact build macos --release --profile app-store --plan --sign-identity app --provisioning-profile p --installer-identity installer",
+            &[
+                ("app.json", manifest.to_string().as_bytes()),
+                ("app.contract", b"component App:\n  view:\n    text \"Hi\"\n"),
+            ],
+        );
+        let blockers = out.result["blockers"].to_string();
+        assert!(blockers.contains("infoPlist"), "{key}: {blockers}");
     }
 }

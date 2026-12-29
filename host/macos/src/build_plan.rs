@@ -119,14 +119,11 @@ pub(super) fn store_category(
     let category = exact_apple_stamp::plist::application_category(manifest).ok_or(
         r#"Set categories in app.json to include an Apple category, for example ["productivity"]."#,
     )?;
-    if config
-        .info_keys
-        .insert(key.into(), category.into())
-        .is_some()
-    {
-        return Err(
-            "Remove LSApplicationCategoryType from infoPlist and use categories in app.json.",
-        );
+    // macOS reads LSApplicationCategoryType-macos in place of the plain key.
+    let written = config.info_keys.keys().any(|k| k.starts_with(key));
+    config.info_keys.insert(key.into(), category.into());
+    if written {
+        return Err("Remove LSApplicationCategoryType and its platform variants from infoPlist and use categories in app.json.");
     }
     Ok(())
 }
@@ -284,12 +281,18 @@ pub fn record_signing_plan(
     local::check_apple_client(&plan, &manifest.json, &config.bundle_id)
         .map_err(BuildError::Admission)?;
     let groups = app_groups(&manifest);
-    if app_store(options) && options.provisioning_profile.is_none() {
-        blockers.push(STORE_SIGNING.into());
-    } else if let Err(error) = check_signing(options, packages.needs_profile(), account.is_some())
-        .and_then(|_| check_groups(&groups, options, &packages))
-    {
+    let missing_profile = app_store(options) && options.provisioning_profile.is_none();
+    let signing = if missing_profile {
+        check_nested(&groups, options, &packages)
+    } else {
+        check_signing(options, packages.needs_profile(), account.is_some())
+            .and_then(|_| check_groups(&groups, options, &packages))
+    };
+    if let Err(error) = signing {
         blockers.push(error.to_string());
+    }
+    if missing_profile {
+        blockers.push(STORE_SIGNING.into());
     }
     if app_store(options) || packages.needs_profile() || !groups.is_empty() {
         result["entitlements"] = crate::plist::module_entitlements(
@@ -355,16 +358,14 @@ pub(super) fn provisioned(groups: &[&str]) -> bool {
     groups.iter().any(|id| id.starts_with("group."))
 }
 
-pub(super) fn check_groups(
+/// What no signing option of this build can satisfy.
+fn check_nested(
     groups: &[&str],
     options: &MacosBuildOptions,
     packages: &local::Packages,
 ) -> Result<(), BuildError> {
     reject_if!(app_store(options) && packages.mac_widgets.is_some() =>
         BuildError::Admission("A Mac App Store widget needs its own provisioning profile. Remove host.macos.widgetBundle or sign the app and widget separately outside Exact.".into()));
-    let Some(first) = groups.first() else {
-        return Ok(());
-    };
     let mut teams = groups
         .iter()
         .filter(|id| !id.starts_with("group."))
@@ -376,6 +377,18 @@ pub(super) fn check_groups(
             ));
         }
     }
+    Ok(())
+}
+
+pub(super) fn check_groups(
+    groups: &[&str],
+    options: &MacosBuildOptions,
+    packages: &local::Packages,
+) -> Result<(), BuildError> {
+    check_nested(groups, options, packages)?;
+    let Some(first) = groups.first() else {
+        return Ok(());
+    };
     let identity = package::identity(options.signing_identity.as_deref());
     if let Some(group) = groups.iter().find(|id| id.starts_with("group.")) {
         if options.provisioning_profile.is_some() && packages.mac_widgets.is_some() {

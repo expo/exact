@@ -166,13 +166,14 @@ pub(super) fn refused_options(request: &Request, profile: DistributionProfile) -
     let packaged = request.flag("dmg") || sign_identity.is_some() || matches!(notary, Ok(Some(_)));
     let store = profile == DistributionProfile::AppStore;
     let installer = request.string("installer-identity").map(str::trim);
+    if store && (request.flag("unsigned") || request.flag("dmg") || explicit_notary(request)) {
+        return Some(usage(
+            "Omit --unsigned, --dmg and notarization options for the Mac App Store.",
+        ));
+    }
     if (installer.is_some() && !store)
         || matches!(installer, Some("" | "-"))
-        || (store
-            && (!request.flag("release")
-                || request.flag("unsigned")
-                || request.flag("dmg")
-                || explicit_notary(request)))
+        || (store && !request.flag("release"))
     {
         return Some(usage(build::STORE_SIGNING));
     }

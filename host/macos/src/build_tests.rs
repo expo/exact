@@ -1341,6 +1341,37 @@ fn store_sandbox_excludes_the_relay_and_direct_updates() {
         .contains("delivery.json"));
 }
 
+#[test]
+fn store_plans_refuse_a_widget_before_the_profile_is_supplied() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    fs::write(app.join("app.json"), r#"{"app":{"id":"org.example.notes","name":"Notes"},"categories":["productivity"],"host":{"macos":{"minimumOS":"14.0","widgetBundle":"Widgets"}}}"#).unwrap();
+    fs::write(
+        app.join("app.contract"),
+        "component App:\n  view:\n    text \"Notes\"\n",
+    )
+    .unwrap();
+    fs::create_dir(app.join("Widgets")).unwrap();
+    fs::write(app.join("Widgets/Bundle.swift"), "").unwrap();
+    let options = crate::MacosBuildOptions {
+        profile: Some(exact_toolchain_api::DistributionProfile::AppStore),
+        release: true,
+        ..Default::default()
+    };
+    let mut blockers = vec![];
+    super::record_signing_plan(
+        &mut serde_json::json!({}),
+        app,
+        &options,
+        false,
+        &mut blockers,
+    )
+    .unwrap();
+    assert_eq!(blockers.len(), 2, "{blockers:?}");
+    assert!(blockers[0].contains("host.macos.widgetBundle"));
+    assert_eq!(blockers[1], super::STORE_SIGNING);
+}
+
 #[cfg(target_os = "macos")]
 #[test]
 fn mac_store_installer_preserves_the_sandboxed_app() {
