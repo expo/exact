@@ -23,6 +23,7 @@ extension ExactMacAppDelegate {
     guard let window, let host = sessionView, macCoreOffMain == expectsWorker else {
       fatalError("wrong session owner")
     }
+    window.colorSpace = .sRGB
     func find(_ name: String) -> UInt32? { host.testIds.first { $0.value == name }?.key }
     func until(_ label: String, _ ready: () -> Bool) {
       let deadline = Date().addingTimeInterval(10)
@@ -244,7 +245,10 @@ extension ExactMacAppDelegate {
   expect(host.fieldMaterials[field]?.superview === document, "the field has a sibling backdrop")
   // The control is scrolled away, so the picker points at the card.
   let card = NSRect(x: 0, y: 26 + document.bounds.minY, width: 100, height: 20)
-  let item = share(document, card)[0] as! NSPreviewRepresentingActivityItem
+  // A legacy scroll bar can clip the anchor. The picture still includes the whole card.
+  let anchor = card.intersection(deck.documentVisibleRect)
+  expect(!anchor.isEmpty, "the card is visible")
+  let item = share(document, anchor)[0] as! NSPreviewRepresentingActivityItem
   var preview: NSImage?
   _ = item.imageProvider?.loadObject(ofClass: NSImage.self) { image, _ in
     let image = image as? NSImage
