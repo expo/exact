@@ -5773,6 +5773,7 @@
       "allows_tightening",
       "max_text_size",
       "text_decoration_line",
+      "text_decoration_color",
       "text_transform",
       "box_shadow",
       "clip_path",
@@ -5807,6 +5808,7 @@
       "font_variant_caps",
       "allows_tightening",
       "text_decoration_line",
+      "text_decoration_color",
       "text_transform",
       "direction"
     ],
@@ -5835,6 +5837,7 @@
       "font_variant_caps",
       "allows_tightening",
       "text_decoration_line",
+      "text_decoration_color",
       "text_transform",
       "direction"
     ]

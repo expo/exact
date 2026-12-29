@@ -1055,11 +1055,11 @@ fn a_line_colour_is_admitted_or_refused_by_host() {
     ] {
         let source =
             format!("component App:\n  state on = false\n  view:\n    text \"Sale\" {line}\n");
-        for host in ["web", "android", "linux"] {
+        for host in ["web", "android", "linux", "ios", "macos"] {
             let out = run_app(&format!("exact check {host}"), &source);
             assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
         }
-        for host in ["ios", "macos", "windows"] {
+        for host in ["windows"] {
             let out = run_app(&format!("exact check {host}"), &source);
             assert_ne!(out.exit_code, 0, "{host}");
             let repair = "the line in the text's own colour";
@@ -1092,7 +1092,7 @@ fn a_line_colour_token_cannot_change_while_a_native_app_runs() {
         )
         .0
     };
-    for host in ["android", "linux", "web"] {
+    for host in ["android", "linux", "web", "ios", "macos"] {
         let fixed = check(host, "plain");
         assert_eq!(fixed.exit_code, 0, "{host}: {:?}", fixed.findings);
         for token in ["moded", "dialled"] {

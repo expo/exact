@@ -17,6 +17,11 @@ struct MacBackground {
   func painted(_ layer: CALayer) {}
 }
 struct MacSmoothing: Hashable { func apply(to _: CGContext?) {} }
+struct TextLineInk: Hashable {
+  init() {}
+  init<T>(_: T, _: UInt32) {}
+  func mark(_: inout [NSAttributedString.Key: Any], dark: Bool) {}
+}
 struct TextLanguage: Hashable {}
 struct MacInlineRuns: Hashable {
   var joined: String? { nil }

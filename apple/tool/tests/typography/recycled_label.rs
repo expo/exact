@@ -1124,3 +1124,41 @@ fn title_surface_measures_before_placement() {
         "{output:?}"
     );
 }
+
+#[test]
+#[ignore = "draws a label on an iOS simulator"]
+fn a_cached_label_tracks_its_line_colour() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    let root = repo_root().join("apple");
+    let (button, control) = control_sources();
+    fs::write(dir.join("Button.swift"), button).unwrap();
+    fs::write(dir.join("TextControl.swift"), control).unwrap();
+    let (support, _) = RECYCLED_LABEL_HARNESS.split_once("@main").unwrap();
+    let support = support
+        .lines()
+        .filter(|l| !l.contains("func packedControlColour("))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let options = include_str!("../../../fonts/FaceOptionsStub.swift");
+    fs::write(dir.join("Support.swift"), format!("{support}\n{options}")).unwrap();
+    let bin = dir.join("LineInk");
+    compile_swift(
+        &[
+            &dir.join("Button.swift"),
+            &dir.join("TextControl.swift"),
+            &dir.join("Support.swift"),
+            &root.join("swift/RowRecycle.swift"),
+            &root.join("swift/TextStyle.swift"),
+            &root.join("swift/Typography.swift"),
+            &root.join("swift/Control.swift"),
+            &root.join("fonts/TextLineInk.swift"),
+            &root.join("tool/tests/typography/LineInkProbe.swift"),
+        ],
+        &DEFINES,
+        &bin,
+    );
+    let sim = Simulator::named("line-ink").unwrap();
+    let output = sim.run_probe(&bin).unwrap();
+    assert!(output.status.success(), "{output:?}");
+}

@@ -399,6 +399,7 @@ pub(super) fn ios_dynamic_recipe(
         (true, "exact_text_language"),
         (true, "exact_inset_clip"),
         (true, "exact_text_size_limit"),
+        (true, "exact_text_line_ink"),
         (true, "exact_key_routes"),
         (true, "exact_pointer_events"),
         (true, "exact_pointer_samples"),
@@ -751,6 +752,7 @@ pub struct CoreArchivePlan {
     pub swipe_toggles: bool,
     pub text_language: bool,
     pub text_size_limit: bool,
+    pub text_line_ink: bool,
     pub forget: bool,
     pub root_settings: bool,
     pub restoration_state: bool,
@@ -831,6 +833,7 @@ impl CoreArchivePlan {
         self.suggestions = hooks.suggestions;
         self.uikit.inset_clip = hooks.inset_clip;
         self.text_size_limit = hooks.text_size_limit;
+        self.text_line_ink = hooks.text_line_ink;
         self.date_picker = hooks.date_picker.any();
         self.uikit.multiple_dates = hooks.date_picker.multiple;
         self.color_well = hooks.color_well;
@@ -1005,6 +1008,7 @@ pub(super) fn plan_cfgs(plan: &CoreArchivePlan) -> impl Iterator<Item = &'static
         (plan.text_language, "exact_text_language"),
         (plan.uikit.inset_clip, "exact_inset_clip"),
         (plan.text_size_limit, "exact_text_size_limit"),
+        (plan.text_line_ink, "exact_text_line_ink"),
         (plan.slider_limits, "exact_slider_limits"),
         (plan.uikit.keyboard_context, "exact_keyboard_context"),
         (plan.suggestions, "exact_suggestions"),

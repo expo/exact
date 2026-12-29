@@ -464,6 +464,17 @@ struct MacExportCommand {
     swift_sources!(swift; selected.run_room => [include_str!("../../../apple/fonts/RunRoom.swift")] else r#"struct RunRoom: Hashable {}
 @inline(__always) func readRoom(_: Snapshot, _: UInt32) -> RunRoom { RunRoom() }
 "#);
+    if selected.archive_plan.text_line_ink {
+        header.push_str(exact_apple_tool::build::text_language::LINE_INK);
+    }
+    swift_sources!(swift; selected.archive_plan.text_line_ink => [
+        include_str!("../../../apple/fonts/TextLineInk.swift")
+    ] else r#"struct TextLineInk: Hashable {
+  init() {}
+  init(_: Snapshot, _: UInt32) {}
+  func mark(_: inout [NSAttributedString.Key: Any], dark: Bool) {}
+}
+"#);
     if selected.archive_plan.text_language {
         header.push_str(exact_apple_tool::build::text_language::HEADER);
     }

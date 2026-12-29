@@ -113,6 +113,28 @@ struct ExactSceneLinearGradient {
 }
 
 struct MacSmoothing: Hashable { func apply(to _: CGContext?) {} }
+struct ExactTextLineInk {
+  let node: UInt32 = 1
+  let lines: UInt32 = 3
+  let underline_light: UInt32 = 0x00ff_00ff
+  let underline_dark: UInt32 = 0x0000_ffff
+  let through_light: UInt32 = 0xff00_00ff
+  let through_dark: UInt32 = 0xff00_00ff
+}
+
+struct Revision { let raw: UnsafePointer<ExactTextLineInk> }
+func exact_revision_text_line_inks(
+  _ raw: UnsafePointer<ExactTextLineInk>, _ count: inout Int
+) -> UnsafePointer<ExactTextLineInk> {
+  count = 1
+  return raw
+}
+
+func exact_snapshot_text_line_ink(
+  _ raw: UnsafePointer<ExactTextLineInk>?, _ node: UInt32
+) -> UnsafePointer<ExactTextLineInk>? {
+  raw?.pointee.node == node ? raw : nil
+}
 struct TextLanguage: Hashable {}
 extension SceneTextView {
   func drawPills(
@@ -141,7 +163,7 @@ typealias MacLinkControl = SceneControlView
 typealias MacInterestControl = SceneBoxView
 
 let macHasTabRanks = false
-let macosHasTypography = false
+let macosHasTypography = true
 let macosIsUniform = false
 let macosHasMiddleEllipsis = false
 let macosHasInlinePills = false
@@ -194,7 +216,10 @@ func macWhitespaceIsNowrap(_ w: UInt32) -> Bool { w == 1 }
 func macWhitespaceWraps(_ w: UInt32) -> Bool { w != 1 }
 func macWhitespaceIsPre(_ w: UInt32) -> Bool { w == 2 }
 func macWhitespaceIsPreLine(_ w: UInt32) -> Bool { w == 3 }
-func macTextDecoration(_ d: UInt32) -> [NSAttributedString.Key: Any] { [:] }
+func macTextDecoration(_ d: UInt32) -> [NSAttributedString.Key: Any] {
+  precondition(d == 3)
+  return [.underlineStyle: 1, .strikethroughStyle: 1]
+}
 @MainActor func deferMacScrollText(_ view: NSView) -> Bool { false }
 @MainActor func appRowImage(
   _ view: NSView, _ label: MacLabel, _ ink: CGColor, _ scale: CGFloat, _ space: CGColorSpace,
@@ -204,6 +229,7 @@ func macTextDecoration(_ d: UInt32) -> [NSAttributedString.Key: Any] { [:] }
 struct ExactSceneText { var selectable: UInt32 }
 enum SceneTable { case text, lineargradient }
 final class Snapshot {
+  var raw: UnsafePointer<ExactTextLineInk>?
   var selectable: UInt32 = 1
   func node(_ id: UInt32) -> ExactSceneNode? { id == 17 ? ExactSceneNode(node: id) : nil }
   func row(_ id: UInt32, _ table: SceneTable) -> ExactSceneText? {
@@ -811,6 +837,7 @@ private func checkIdleLayerParity() {
   let host = SessionView(frame: rect)
   host.wantsLayer = true
   window.contentView = host
+  checkLineInk(host)
   if #available(macOS 26, *) {
     checkChart(host)
     host.additionalSafeAreaInsets = NSEdgeInsets()
@@ -1331,4 +1358,38 @@ private func checkIdleLayerParity() {
   label.applySurfacePaint(ExactScenePaint(background_light: 0xff00_00ff), dark: false)
   label.appearance = NSAppearance(named: .aqua)
   precondition(label.layer?.backgroundColor == packedCGColor(0xff00_00ff))
+}
+
+@MainActor private func checkLineInk(_ host: NSView) {
+  let scene = Snapshot()
+  let label = SceneTextView(frame: NSRect(x: 0, y: 0, width: 150, height: 120))
+  host.addSubview(label)
+  defer { label.removeFromSuperview() }
+  withUnsafePointer(to: ExactTextLineInk()) { row in
+    scene.raw = row
+    precondition(withLineInks([], Revision(raw: row)) == [1])
+    for (dark, coloured) in [(false, true), (true, true), (true, false)] {
+      label.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+      let ink = TextLineInk(scene, coloured ? 1 : 2)
+      label.configure(
+        text: "One two three four five six seven eight", font: .systemFont(ofSize: 20),
+        lightInk: 255, darkInk: 255, hasInk: true, alignment: .natural, decoration: 3,
+        spacing: 0, lineHeight: 26, clamp: 0, ellipsis: false, whitespace: 0, lineInk: ink)
+      label.updateLayer()
+      let data = pixels(label, scale: 2, space: CGColorSpace(name: CGColorSpace.sRGB)!)
+      var red = 0
+      var green = 0
+      var blue = 0
+      var black = 0
+      for i in stride(from: 0, to: data.count, by: 4) {
+        let (b, g, r) = (Int(data[i]), Int(data[i + 1]), Int(data[i + 2]))
+        if r > max(b, g) + 60 { red += 1 }
+        if g > max(r, b) + 60 { green += 1 }
+        if b > max(r, g) + 60 { blue += 1 }
+        if data[i + 3] > 128 && max(r, g, b) < 100 { black += 1 }
+      }
+      precondition(black > 0 && (red > 0) == coloured)
+      precondition((green > 0) == (coloured && !dark) && (blue > 0) == (coloured && dark))
+    }
+  }
 }

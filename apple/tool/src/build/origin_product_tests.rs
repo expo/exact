@@ -246,6 +246,7 @@ fn origin_archive_matches_the_swift_readers() {
             inset_clip: false,
             button_subtitles: false,
             text_size_limit: false,
+            text_line_ink: false,
             conditional_pan: false,
             slider_limits: false,
             keyboard_context: false,

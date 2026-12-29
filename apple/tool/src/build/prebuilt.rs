@@ -239,6 +239,7 @@ impl Recipe {
             (shared, "exact_motion_transaction"),
             (shared, "exact_apple_motion"),
             (shared || app.text_size_limit, "exact_text_size_limit"),
+            (shared || app.text_line_ink, "exact_text_line_ink"),
             (true, "exact_scene_admission"),
             (canvas, "exact_canvas_draw"),
             (canvas, "exact_apple_canvas"),

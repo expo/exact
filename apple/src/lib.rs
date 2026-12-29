@@ -79,6 +79,8 @@ mod hover_look;
 mod inset_clip;
 #[cfg(all(exact_native, exact_keyboard_context))]
 mod keyboard_context;
+#[cfg(exact_text_line_ink)]
+mod line_ink;
 #[cfg(all(exact_native, exact_list_rotors))]
 mod list_rotors;
 #[cfg(exact_mac_meter)]

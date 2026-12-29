@@ -41,6 +41,7 @@ pub(super) struct SessionArchive {
     pub suggestions: bool,
     pub inset_clip: bool,
     pub text_size_limit: bool,
+    pub text_line_ink: bool,
     pub button_subtitles: bool,
     pub switch_control: bool,
     pub grouped_rows: bool,
@@ -140,6 +141,7 @@ impl SessionArchive {
             suggestions: crate::selection::suggestions(plan),
             inset_clip: exact_core_plan::inset::inset_clip(plan),
             text_size_limit: exact_core_plan::text_size_limit(plan),
+            text_line_ink: exact_core_plan::decoration_ink(plan),
             button_subtitles: exact_core_plan::button_subtitles(plan),
             switch_control: crate::selection::switch_control(plan, false, false),
             grouped_rows: exact_core_plan::presentation::has_grouped_rows(plan),
@@ -341,6 +343,7 @@ impl SessionArchive {
             (self.scroll_zoom, "-scroll-zoom", "exact_scroll_zoom"),
             (self.inset_clip, "-inset-clip", "exact_inset_clip"),
             (self.text_size_limit, "-text-size", "exact_text_size_limit"),
+            (self.text_line_ink, "-line-ink", "exact_text_line_ink"),
             (
                 self.button_subtitles,
                 "-subtitles",
