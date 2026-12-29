@@ -430,6 +430,9 @@ pub struct Host<
     /// The revision applied and not yet presented.
     unshown: Option<u64>,
     awaiting_display: bool,
+    /// The texts of `postMessage` from the turns up to the applied revision.
+    #[cfg(feature = "surfaces")]
+    pub(crate) messages: Vec<exact_core_engine::SurfaceMessage>,
     presented: Option<Painted>,
     focus: Option<u32>,
     scroll: HashMap<u32, f32>,
@@ -817,8 +820,6 @@ impl<
                     self.calls.write_text(text);
                 });
             }
-            #[cfg(feature = "app-surfaces")]
-            self.engine.collect_surface_messages();
             let commands = self.engine.drain_terminal_commands();
             for call in &calls {
                 // A completion in the next turn cannot reuse the initiating press.

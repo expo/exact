@@ -77,8 +77,6 @@ impl<
     /// would discard it.
     pub(super) fn obey(&mut self) {
         self.drain_input();
-        #[cfg(feature = "app-surfaces")]
-        self.engine.collect_surface_messages();
         for (name, arguments) in self.engine.drain_terminal_commands() {
             self.command(&name, &arguments);
         }
@@ -489,6 +487,10 @@ impl<
     }
 
     pub(super) fn apply_aims(&mut self) {
+        // A frame in flight can hold back the revision that shows a new canvas. Its messages stay
+        // in the engine until then.
+        #[cfg(feature = "surfaces")]
+        self.messages.extend(self.engine.take_surface_messages());
         for aim in std::mem::take(&mut self.aimed) {
             let (name, target) = match aim {
                 Aim::Element(name, target) => (name, target),
