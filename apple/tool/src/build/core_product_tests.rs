@@ -867,6 +867,7 @@ fn bar_menu_reader_only_enters_selected_products() {
         own.config.uikit.leading_titles = !enabled;
         own.config.uikit.title_editor = enabled;
         own.config.title_segments = enabled;
+        own.config.uikit.title_group = enabled;
         own.config.uikit.sheet_stops = enabled;
         own.config.uikit.shared_elements = enabled;
         let plan = own.ios_plan(false, ("rust-native", "aarch64-apple-ios", "session"), true);
@@ -882,6 +883,7 @@ fn bar_menu_reader_only_enters_selected_products() {
         assert_eq!(selected("exact_leading_titles"), !enabled);
         assert_eq!(selected("exact_title_editor"), enabled);
         assert_eq!(selected("exact_title_segments"), enabled);
+        assert_eq!(selected("exact_title_group"), enabled);
         assert_eq!(selected("exact_sheet_stops"), enabled);
         assert_eq!(selected("exact_shared_elements"), enabled);
     }
@@ -1246,6 +1248,16 @@ component App:
     let own = registered_product(&plan, Own::Core, false, false);
     let archive = own.ios_plan(false, ("rust", "aarch64-apple-ios", "session"), false);
     assert!(archive.uikit.activities);
+    assert!(!archive.uses_no_std());
+}
+
+#[test]
+fn an_app_with_a_library_needs_the_standard_library() {
+    let plan = contract::compile("component App:\n  view:\n    text \"Hi\"\n").unwrap();
+    let own = registered_product(&plan, Own::Core, false, false);
+    let mut archive = own.ios_plan(false, ("rust", "aarch64-apple-ios", "session"), false);
+    assert!(archive.uses_no_std());
+    archive.app_code = true;
     assert!(!archive.uses_no_std());
 }
 

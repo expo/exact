@@ -1003,3 +1003,32 @@ if($work.derives[0]!==2||$work.derives[1]!==3)throw Error(JSON.stringify($work))
         runtime(false, false, false)
     ));
 }
+
+#[test]
+fn a_published_constant_needs_no_cache_entry() {
+    let compiled = contract::compile(
+        r#"component App:
+  state n = 1
+  derive limit = 5
+  derive title = "Total"
+  derive over = n > limit
+  view:
+    text (over ? title : `${limit}`)
+"#,
+    )
+    .unwrap();
+    for development in [false, true] {
+        let mut plan = Plan::new(&compiled);
+        plan.facts.development = development;
+        for id in 0..3 {
+            define(&plan, id).unwrap();
+        }
+        let functions = plan.facts.derive_functions.borrow();
+        let cached = [0, 1, 2].map(|id| functions[&id].contains("derived("));
+        assert_eq!(cached, [development, development, true], "{functions:?}");
+        if !development {
+            assert_eq!(functions[&0], "function d0(k){return 5;}");
+            assert_eq!(functions[&1], r#"function d1(k){return "Total";}"#);
+        }
+    }
+}

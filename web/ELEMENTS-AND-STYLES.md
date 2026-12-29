@@ -230,9 +230,9 @@ Use a Contract `keyframes` declaration and the `animation` shorthand on a standa
 | `resize`, `right`, `rotate`, `row-gap`, `rx`, `ry`, `scale`, `scroll-behavior`, `scroll-margin-bottom`, `scroll-margin-left`, `scroll-margin-right`, `scroll-margin-top` | CSS property of the same name |
 | `scroll-padding-bottom`, `scroll-padding-left`, `scroll-padding-right`, `scroll-padding-top`, `scroll-snap-align`, `scroll-snap-stop`, `scroll-snap-type`, `scroll-timeline-axis`, `scroll-timeline-name`, `scrollbar-width`, `shape-margin`, `stop-color` | CSS property of the same name |
 | `stop-opacity`, `stroke-dasharray`, `stroke-dashoffset`, `stroke-linecap`, `stroke-linejoin`, `stroke-miterlimit`, `stroke-opacity`, `stroke-width`, `stroke`, `text-align`, `text-anchor`, `text-box-edge` | CSS property of the same name |
-| `text-box-trim`, `text-decoration-color`, `text-decoration-line`, `text-fit`, `text-indent`, `text-overflow`, `text-shadow`, `text-transform`, `text-wrap-style`, `timeline-scope`, `top`, `touch-action` | CSS property of the same name |
-| `transform-box`, `transform-origin`, `transform`, `transition`, `user-select`, `vector-effect`, `view-timeline-axis`, `view-timeline-inset`, `view-timeline-name`, `visibility`, `white-space`, `widows` | CSS property of the same name |
-| `width`, `writing-mode`, `x`, `y`, `z-index` | CSS property of the same name |
+| `text-box-trim`, `text-decoration-color`, `text-decoration-line`, `text-fit`, `text-indent`, `text-overflow`, `text-shadow`, `text-transform`, `text-underline-offset`, `text-wrap-style`, `timeline-scope`, `top` | CSS property of the same name |
+| `touch-action`, `transform-box`, `transform-origin`, `transform`, `transition`, `user-select`, `vector-effect`, `view-timeline-axis`, `view-timeline-inset`, `view-timeline-name`, `visibility`, `white-space` | CSS property of the same name |
+| `widows`, `width`, `writing-mode`, `x`, `y`, `z-index` | CSS property of the same name |
 | `::placeholder color` | Color of the field’s `::placeholder` |
 | `-webkit-text-stroke`, `border-bottom`, `border-color`, `border-left`, `border-radius`, `border-right`, `border-style`, `border-top`, `border-width`, `border`, `column-rule`, `columns` | Expands to CSS longhands |
 | `flex`, `font`, `gap`, `inset`, `margin-block`, `margin-inline`, `margin`, `marker`, `overflow`, `overscroll-behavior`, `padding-block`, `padding-inline` | Expands to CSS longhands |

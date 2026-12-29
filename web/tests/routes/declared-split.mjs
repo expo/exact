@@ -70,6 +70,10 @@ export function declaredSplitTests({ test, afterAll }) {
     await page.goBack();
     await frames(page);
   }
+  function scrollRecord(which) {
+    const entry = which === 'current' ? navigation.currentEntry : navigation.entries().at(-2);
+    return [entry.key, entry.getState().scroll.nodes.map(([, , y]) => y)];
+  }
   async function paneFacts(page) {
     return page.locator('[data-route-top]').evaluateAll(panes => panes.map(pane => {
       const shown = getComputedStyle(pane).visibility === 'visible' && pane.getClientRects().length > 0;
@@ -626,6 +630,68 @@ export function declaredSplitTests({ test, afterAll }) {
     assert.equal(await list.evaluate(node => node.scrollTop), 127, 'the root keeps its position');
   }, engines);
 
+  async function compose(page, url, input) {
+    await page.goto(url.href);
+    const field = page.getByRole('textbox', { name: 'Filter' });
+    await field.focus();
+    await input.send('Input.imeSetComposition', { text: 'に', selectionStart: 1, selectionEnd: 1 });
+    assert.equal(await field.inputValue(), 'に');
+    return field;
+  }
+
+  regressionTest('split-composition', 900, 'keeps marked text across the first and next detail', async (page, url) => {
+    const input = await page.context().newCDPSession(page);
+    const field = await compose(page, url, input);
+    const saved = page.getByTestId('saves');
+    // Open each detail without a pointer press moving focus first.
+    for (const [link, pane] of [['first-link', 'pane-first'], ['more', 'pane-second']]) {
+      await page.getByTestId(link).evaluate(button => button.click());
+      await page.getByTestId(pane).waitFor();
+      await frames(page);
+    }
+    await input.send('Input.insertText', { text: '二' });
+    assert.equal(await field.inputValue(), '二');
+    assert.equal(await saved.textContent(), '0');
+    await page.keyboard.press('Tab');
+    assert.equal(await saved.textContent(), '1');
+  });
+
+  for (const [reason, variant, start, button, destination, width = 900, folded = false] of [
+    ['a sheet', 'split-composition', '/', 'sheet-link', 'sheet'],
+    ['a conditional modal', 'split-departure', '/', 'sheet-link', 'sheet'],
+    ['a removed filter', 'filter-removed', '/', 'first-link', 'pane-first'],
+    ['a filter losing autofocus', 'filter-unfocused', '/', 'first-link', 'pane-first'],
+    ['a disabled filter', 'filter-disabled', '/', 'first-link', 'pane-first'],
+    ['a read-only filter', 'filter-readonly', '/', 'first-link', 'pane-first'],
+    ['a hidden filter', 'filter-hidden', '/', 'first-link', 'pane-first'],
+    ['an inert ancestor', 'filter-inert', '/', 'first-link', 'pane-first'],
+    ['a narrow screen', 'split-composition', '/', 'first-link', 'pane-first', 599],
+    ['a collapsed list', 'split-departure', '/first', 'rename', 'pane-second'],
+    ['a folded list', 'split-departure', '/first', 'more', 'pane-second', 900, true],
+    ['a tab change', 'split-departure', '/first', 'back', 'other'],
+    ['a fragment', 'split-fragment', '/', 'first-link', 'pane-first'],
+  ]) {
+    regressionTest(variant, width, `ends marked text before mounting the destination for ${reason}`, async (page, url) => {
+      const input = await page.context().newCDPSession(page);
+      if (folded) await input.send('Emulation.setDeviceMetricsOverride', {
+        width, height: 760, deviceScaleFactor: 1, mobile: true,
+        displayFeature: { orientation: 'vertical', offset: 450, maskLength: 1 },
+      });
+      const field = await compose(page, new URL(start, url), input);
+      await field.evaluate((node, destination) => {
+        window.mountedAtBlur = [];
+        node.addEventListener('blur', () => {
+          window.mountedAtBlur.push(!!document.querySelector(`[data-testid="${destination}"]`));
+        });
+      }, destination);
+      await page.getByTestId(button).evaluate(node => node.click());
+      await frames(page);
+      assert.ok(await page.getByTestId(destination).isVisible(), 'the push committed');
+      assert.deepEqual(await page.evaluate(() => window.mountedAtBlur), [false], 'blur once before mount');
+      if (variant.startsWith('filter-')) assert.equal(await page.getByTestId('saves').textContent(), '1');
+    });
+  }
+
   regressionTest('modal-tabs', 900, `ignores modals in another stack`, async (page, url) => {
     const listInteractive = () => page.getByTestId('other-list').evaluate(node => !node.closest('[inert]'));
     await page.goto(url.href);
@@ -909,7 +975,7 @@ export function declaredSplitTests({ test, afterAll }) {
     assert.ok(end > 48, 'keyboard scrolling reaches a new detail position');
     await page.getByTestId('more').click();
     assert.equal(new URL(page.url()).pathname, '/second');
-    assert.deepEqual(await page.evaluate(() => navigation.entries().at(-2).getState().scroll.nodes.map(([, , y]) => y)),
+    assert.deepEqual((await page.evaluate(scrollRecord, 'previous'))[1],
       [end], 'departure captures the detail after the hidden list finishes');
   });
 
@@ -1117,10 +1183,7 @@ export function declaredSplitTests({ test, afterAll }) {
       assert.equal(await scroller.evaluate(node => (node.scrollTop = 240, node.scrollTop)), 240);
       await pane.getByTestId('more').click();
       assert.equal(new URL(page.url()).pathname, '/second');
-      const saved = await page.evaluate(() => {
-        const entry = navigation.entries().at(-2);
-        return [entry.key, entry.getState().scroll.nodes.map(([, , y]) => y)];
-      });
+      const saved = await page.evaluate(scrollRecord, 'previous');
       assert.ok(saved[1].includes(240), 'the previous entry saved the disclosure scroll');
       await scroller.evaluate(node => { node.scrollTop = 0; });
       await panel.evaluate((node, name) => { node[name] = true; }, cover);
@@ -1334,21 +1397,15 @@ export function declaredSplitTests({ test, afterAll }) {
         await page.getByTestId('list-scroll').evaluate(node => { node.scrollTop = 64; });
         await page.getByTestId('more').click();
         assert.equal(new URL(page.url()).pathname, '/second');
-        const savedListEntry = await page.evaluate(() => {
-          const entry = navigation.entries().at(-2);
-          return [entry.key, entry.getState().scroll.nodes.map(([, , y]) => y)];
-        });
+        const savedListEntry = await page.evaluate(scrollRecord, 'previous');
         assert.ok(savedListEntry[1].includes(64), 'the departing record includes the shown list scroller');
         await page.setViewportSize({ width: 899, height: 760 });
         await backAndPaint(page);
         assert.equal(new URL(page.url()).pathname, '/first');
-        assert.deepEqual(await page.evaluate(() => {
-          const entry = navigation.currentEntry;
-          return [entry.key, entry.getState().scroll.nodes.map(([, , y]) => y)];
-        }), savedListEntry, 'Back restores the exact entry that recorded the shown list');
+        assert.deepEqual(await page.evaluate(scrollRecord, 'current'), savedListEntry, 'Back restores the exact entry that recorded the shown list');
         await page.locator('[data-route-top=true]').getByTestId('detail-scroll').evaluate(node => { node.scrollTop = 48; });
         await page.getByTestId('more').click();
-        const captured = await page.evaluate(() => navigation.entries().at(-2).getState().scroll.nodes.map(([, , y]) => y));
+        const captured = (await page.evaluate(scrollRecord, 'previous'))[1];
         assert.deepEqual(captured, [48], 'a hidden saved list is finished and the next capture records the detail');
         await resizeAndPaint(page, 900);
         await page.getByTestId('sheet-link').click();

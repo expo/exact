@@ -292,7 +292,8 @@ fn diagnostic<'a>(
     error
 }
 
-pub(super) fn export_offset(source: &str, name: &str) -> Option<usize> {
+/// Where `source` exports `name`.
+pub fn export_offset(source: &str, name: &str) -> Option<usize> {
     let arena = Allocator::default();
     let parsed = Parser::new(&arena, source, SourceType::ts()).parse();
     parsed

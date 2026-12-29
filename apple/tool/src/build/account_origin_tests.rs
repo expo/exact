@@ -1215,7 +1215,8 @@ pub(in crate::build) fn admit_origin(
             shared_host: false,
             resident: None,
             selected_canvas: None,
-            app_worlds: &BTreeMap::new(),
+            given: &mut Default::default(),
+            app_worlds: &mut BTreeMap::new(),
         },
     )?;
     Ok((own, admitted))

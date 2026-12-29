@@ -48,7 +48,7 @@ pub(crate) struct Sender<C> {
     pub(crate) download: Option<download::Download>,
 }
 
-#[cfg(feature = "data-actor")]
+#[cfg(any(feature = "data-actor", exact_app_library))]
 impl<C> Sender<C> {
     /// The same callbacks for another cancellation table.
     pub(crate) fn owned_by<D>(&self, owner: std::sync::Weak<HttpCalls<D>>) -> Sender<D> {
@@ -427,6 +427,6 @@ fn copy_then_close(mut from: TcpStream, mut to: TcpStream) {
     let _ = to.shutdown(Shutdown::Both);
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "ibex-carrier"))]
 #[path = "url_session_tests.rs"]
 mod tests;
