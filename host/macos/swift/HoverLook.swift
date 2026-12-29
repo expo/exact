@@ -4,7 +4,9 @@ func hasHoverLook(_ scene: Snapshot, _ id: UInt32) -> Bool {
 }
 
 @MainActor func drawHover(_ host: SessionView, _ id: UInt32, _ inside: Bool) {
-  drawHover(host, id, inside, 0)
+  let down = (host.views[id] as? SceneControlView)?.pressed == true
+  let press: ExactScenePressFeedback? = down ? host.snapshot?.row(id, .pressfeedback) : nil
+  drawHover(host, id, inside, press?.flags ?? 0)
 }
 
 @MainActor func hoverPress(_ host: SessionView, _ id: UInt32, _ flags: UInt32) {
@@ -24,8 +26,10 @@ func hasHoverLook(_ scene: Snapshot, _ id: UInt32) -> Bool {
     return row
   }
   let colour = row.map { packedCGColor(macViewIsDark(view) ? $0.bg_dark : $0.bg_light) }
+  let fill = (view as? SceneBoxView)?.fillLayer ?? layer
+  if fill !== layer { layer.removeAnimation(forKey: "exact.hover.backgroundColor") }
   paintHover(
-    layer, fill: (view as? SceneBoxView)?.fillLayer ?? layer, row: row, colour: colour,
+    layer, fill: fill, row: row, colour: colour,
     pressed: pressed)
 }
 

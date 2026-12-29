@@ -128,15 +128,19 @@ extension ExactMacAppDelegate {
     let shadows = appOuterShadowCarriers(host, id)
     guard !shadows.isEmpty else { fatalError("the card has no shadow beside it") }
     let size = card.frame
-    let fill = (card as! SceneBoxView).fillLayer ?? card.layer!
     func hoverColour() -> CGColor? {
+      let fill = (card as! SceneBoxView).fillLayer ?? card.layer!
       let animation = fill.animation(forKey: "exact.hover.backgroundColor") as? CABasicAnimation
       return animation.map { $0.toValue as! CGColor }
     }
     host.updateHover(card)
     guard hoverColour() == packedCGColor(0x9ac6_ffff) else { fatalError("missing hover") }
     send(.leftMouseDown, card)
-    guard hoverColour() == nil else { fatalError("hover hid press") }
+    guard hoverColour() == nil else {
+      fatalError(
+        "hover hid press, held \(String(describing: held(card, "background"))), path \(host.hoverPath.map { $0.node })"
+      )
+    }
     for part in [card] + shadows {
       guard shrinks(part, card, to: 0.8) else { fatalError("a part of the card is out of place") }
       guard near(faded(part), 0.6), near(part.alphaValue, 0.8) else {
