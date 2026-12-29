@@ -592,6 +592,15 @@ impl<const SELECT: u32> Sites<SELECT> {
                 }
             }
         }
+        // UIKit can lead a fast drag to prefetch rows. A visibility reader needs
+        // the actual offset of the list and of any scroller that clips it.
+        if SELECT & exact_core_plan::WINDOWS != 0
+            && self.uikit
+            && kind == Kind::Scroll
+            && core.needs_actual_offset(row.id)
+        {
+            listeners |= exact_scene::flag::SCROLLCHANGES;
+        }
         // UIKit can publish a text button without linking the native side tables.
         let text_action = cfg!(exact_native)
             || (cfg!(target_os = "ios") && SELECT & exact_core_plan::PROPERTY_WORDS != 0);

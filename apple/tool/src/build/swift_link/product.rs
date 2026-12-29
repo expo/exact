@@ -296,6 +296,8 @@ pub(super) fn link_and_finalize(
         ctx.hooks.app_fonts.clone(),
         ctx.manifest,
     )?
+    .with_handoff(ctx.manifest, ctx.hooks.handoff)
+    .map_err(|error| Failure::check(error.message))?
     .with_languages(ctx.app_dir, ctx.manifest)
     .map_err(|error| Failure::check(error.message))?;
     names.apply(&mut opts);

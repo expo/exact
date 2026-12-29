@@ -898,6 +898,21 @@ fn only_a_field_with_a_list_links_suggestions() {
 }
 
 #[test]
+fn date_metrics_capture_each_language_that_a_date_can_have() {
+    let file = root().join("semantics/corpus/localized/texts.contract");
+    let source = "component App:\n  view:\n    column lang=\"zh-Hant-x-long-tag\":\n      text t(\"plain\")\n      input type=\"date\" aria-label=\"Day\"\n";
+    let app = contract::compile_path_source(&file, source).unwrap();
+    let mut links = String::new();
+    button_metrics::content(&app).emit(false, &mut Vec::new(), &mut String::new(), &mut links);
+    let mut tags = vec!["", "zh-Hant"];
+    tags.extend(app.locales.iter().map(|table| app.str(table.name)));
+    tags.sort_unstable();
+    assert!(tags.len() > 2);
+    let expected = format!("let dateLanguages = {tags:?}\n");
+    assert!(links.contains(&expected), "{links}");
+}
+
+#[test]
 fn date_picker_selects_the_scene_reader_only_in_products_that_present_dates() {
     let dir = tempfile::tempdir().unwrap();
     for (element, day, time, date_time) in [
@@ -931,6 +946,15 @@ fn date_picker_selects_the_scene_reader_only_in_products_that_present_dates() {
         let app = contract::compile(&format!("component App:\n  view:\n    {element}\n")).unwrap();
         let mut sources = Vec::new();
         let mut own = Selected::of(&BuildAction::LinkOwn(Own::Core));
+        own.select_app_providers(&app, &serde_json::Value::Null, true).unwrap();
+        assert_eq!(own.config.uikit.date_metrics, day, "{element}");
+        assert_eq!(own.config.uikit.button_metrics, day, "{element}");
+        if day {
+            let mut links = String::new();
+            button_metrics::content(&app).emit(false, &mut sources, &mut String::new(), &mut links);
+            assert!(links.contains("typealias SessionButtonSnapshot = DateMetrics"));
+            assert!(links.contains("let admittedButtons: [ButtonFace: [String]] = [:]"));
+        }
         let hosts = swift_link::select_opt_in_hosts(
             &app,
             dir.path(),
@@ -943,6 +967,8 @@ fn date_picker_selects_the_scene_reader_only_in_products_that_present_dates() {
         .unwrap();
         for (file, linked) in [
             ("DatePicker.swift", day),
+            ("DateMetrics.swift", day),
+            ("TextSizeCategory.swift", day),
             ("MultipleDates.swift", multiple),
             ("PickerButton.swift", button),
             ("TimePicker.swift", time || date_time),

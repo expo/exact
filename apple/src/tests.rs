@@ -682,12 +682,59 @@ fn pressed(session: &mut Session, test_id: &str) -> Verdict {
 }
 
 #[test]
+fn handoff_follows_each_windows_guarded_visit_and_back() {
+    let plan = contract::compile(
+        r#"
+routes nav:
+  home "/"
+  article "/articles/:id" window=reuse handoff=true
+  draft "/draft/:id" window=reuse handoff=false
+  restricted "/restricted" handoff=true
+    when visible else redirect home
+
+component App:
+  state visible = false
+  action edit:
+    nav = push(nav, "/draft/1")
+  view:
+    button press=edit testId="edit":
+      text "Edit"
+"#,
+    )
+    .unwrap()
+    .encode();
+    let open = |id, url: &str| {
+        let mut s =
+            Session::boot_inputs::<true, false>(&plan, id, 390., 700., 17., Box::new(Measured))
+                .unwrap();
+        assert!(s.open(url), "{}", s.error);
+        s
+    };
+    let mut a = open(1, "/articles/1");
+    let mut b = open(2, "/articles/2");
+    let eligible =
+        |s: &mut Session| unsafe { exact_session_allows_handoff((s as *mut Session).cast()) };
+    assert!(eligible(&mut a) && eligible(&mut b));
+    assert_eq!(pressed(&mut a, "edit"), Verdict::Accepted);
+    assert_eq!(a.engine().unwrap().url(), "/draft/1");
+    assert!(!eligible(&mut a) && eligible(&mut b));
+    let engine = a.engine().unwrap();
+    assert_eq!(engine.post(Event::Back), Verdict::Queued);
+    assert_eq!(engine.run(), Verdict::Accepted);
+    assert_eq!(engine.url(), "/articles/1");
+    assert!(eligible(&mut a) && eligible(&mut b));
+    assert!(a.open("/restricted"));
+    assert_eq!(a.engine().unwrap().url(), "/");
+    assert!(!eligible(&mut a));
+}
+
+#[test]
 fn ordinary_session_delivers_window_intents_and_restores_the_route() {
     let plan = contract::compile(
         r#"
 routes nav:
   home "/"
-  note "/note" window=reuse
+  note "/note" window=reuse handoff=true
 
 component App:
   action popOut:
@@ -726,12 +773,14 @@ component App:
         assert!(!data.is_null() && len > 0);
         let snapshot = slice::from_raw_parts(data, len).to_vec();
         assert!(exact_session_open(raw, b"/".as_ptr(), 1));
+        assert!(!exact_session_allows_handoff(raw));
         assert!(exact_session_target_id(raw, &mut len).is_null());
         assert!(exact_session_restore_nav(
             raw,
             snapshot.as_ptr(),
             snapshot.len()
         ));
+        assert!(exact_session_allows_handoff(raw));
         let site = b"https://example.org";
         exact_session_set_webpage_origin(raw, site.as_ptr(), site.len());
         let id = exact_session_target_id(raw, &mut len);

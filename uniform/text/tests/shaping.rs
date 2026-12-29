@@ -114,7 +114,7 @@ fn seeded_text_in_another_weight_is_refused() {
 #[test]
 fn digits_have_one_width_where_the_text_asks_for_it() {
     let mut shaper = BundledShaper::default();
-    let backup = shaper.fallback("Ω", &FontStyle::default(), Lang(0))[0].1;
+    let backup = shaper.fallback("ệ", &FontStyle::default(), Lang(0))[0].1;
     let mut widths = |font, features| {
         let request = ShapeRequest {
             paragraph: "0123456789",
@@ -268,7 +268,7 @@ fn the_platforms_fonts_stand_in_for_what_the_bundled_one_does_not_have() {
         parts.collect::<Vec<_>>()
     };
     let backup = Face::of(
-        BundledShaper::default().fallback("Ω", &style, Lang(0))[0]
+        BundledShaper::default().fallback("ệ", &style, Lang(0))[0]
             .1
             .0,
     );
@@ -308,7 +308,7 @@ fn the_platforms_fonts_stand_in_for_what_the_bundled_one_does_not_have() {
         font: FontId::generic(4, false),
         ..styled(400, 20.)
     };
-    let (extra, bold) = (parts("a", &title)[0].1, parts("Ω", &styled(600, 20.))[0].1);
+    let (extra, bold) = (parts("a", &title)[0].1, parts("ệ", &styled(600, 20.))[0].1);
     assert_eq!(
         parts("to Việt 日", &title),
         row(&[("to ", extra), ("Việt ", bold), ("日", theirs)])

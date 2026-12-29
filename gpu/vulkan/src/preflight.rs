@@ -6,6 +6,7 @@ mod sampling;
 
 pub(super) use limits::{
     Formats, Minimums, check_shader_capabilities, check_shader_images, formats, minimums,
+    omit_half_variants,
 };
 pub(in crate::preflight) use limits::{
     binding, footprint, layout_totals, vertex_alignment, vertex_width,
@@ -352,7 +353,11 @@ impl<'a> Preflight<'a> {
                 let shader = self.shaders.get(key).ok_or(
                     "unknown Vulkan shader key; fix: register the baked shader before creating its module",
                 )?;
-                check_shader_capabilities(&shader.artifact, self.caps)?;
+                check_shader_capabilities(
+                    &shader.artifact,
+                    self.caps,
+                    self.cx.profile.half_buffers,
+                )?;
                 self.modules.insert(h.index, *key);
             }
             CreateBuffer(h, d) => {
