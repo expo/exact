@@ -49,7 +49,9 @@ pub fn reopen() {
 macro_rules! export {
     ($app:ty: $($source:ident),+ $(,)?) => {
         #[no_mangle]
-        pub extern "C" fn exact_library_app() -> *const $crate::abi::Library {
+        pub extern "C" fn exact_library_app(
+            _: *const $crate::abi::Platform,
+        ) -> *const $crate::abi::Library {
             static LIBRARY: std::sync::OnceLock<$crate::abi::Library> = std::sync::OnceLock::new();
             LIBRARY.get_or_init(|| $crate::library::<$app>($crate::exports(&[$(stringify!($source)),+]), &[]))
         }

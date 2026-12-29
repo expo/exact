@@ -166,7 +166,7 @@ impl Build<'_> {
         let bytes: String = grants.bytes().map(|byte| format!("{byte},")).collect();
         let text = format!(
             "#include <stddef.h>\n#include <stdint.h>\n\
-             typedef const void *(*library)(void);\nconst void *exact_library_app(void);\n\
+             typedef const void *(*library)(const void *);\nconst void *exact_library_app(const void *);\n\
              static const library entries[] = {{exact_library_app}};\n\
              static const uint8_t grants[] = {{{bytes}0}};\n\
              static const struct {{ const library *entries; size_t count; const uint8_t *grants; size_t length; }}\n\

@@ -20,17 +20,14 @@ mod network;
 /// What the build links for an app: the entry of each library, and the lines of `grants` in `app.json`.
 #[repr(C)]
 pub struct AppLibraries {
-    entries: *const unsafe extern "C" fn() -> *const abi::Library,
+    entries: *const abi::Entry,
     count: usize,
     grants: abi::Bytes,
 }
 
 #[cfg(test)]
 impl AppLibraries {
-    pub(super) fn linked(
-        entries: &'static [unsafe extern "C" fn() -> *const abi::Library],
-        grants: &'static str,
-    ) -> Self {
+    pub(super) fn linked(entries: &'static [abi::Entry], grants: &'static str) -> Self {
         Self {
             entries: entries.as_ptr(),
             count: entries.len(),
@@ -110,7 +107,7 @@ impl Libraries {
         };
         let grants = std::str::from_utf8(grants).map_err(|e| e.to_string())?;
         for at in 0..app.count {
-            let library = Library::new((*app.entries.add(at))())?;
+            let library = Library::new((*app.entries.add(at))(&abi::Platform::NONE))?;
             if let Some(name) = library.sources().find(|name| self.owner(name).is_some()) {
                 return Err(format!("two libraries offer the source `{name}`"));
             }

@@ -56,11 +56,11 @@ fn a_release_links_app_rs_with_its_grants_and_hides_its_other_names() {
     let host = work.path().join("host.c");
     let text = r#"#include <stdio.h>
 #include <stdint.h>
-struct libraries { const uint32_t *(*const *entries)(void); size_t count; const char *grants; size_t length; };
+struct libraries { const uint32_t *(*const *entries)(const void *); size_t count; const char *grants; size_t length; };
 const struct libraries *exact_app_libraries(void);
 int main(void) {
   const struct libraries *app = exact_app_libraries();
-  printf("%zu %u %.*s", app->count, *app->entries[0](), (int)app->length, app->grants);
+  printf("%zu %u %.*s", app->count, *app->entries[0](&(void *[2]){0}), (int)app->length, app->grants);
 }
 "#;
     fs::write(&host, text).unwrap();

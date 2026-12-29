@@ -58,7 +58,7 @@ impl App for Probe {
     }
 }
 
-unsafe extern "C" fn entry() -> *const abi::Library {
+unsafe extern "C" fn entry(_: *const abi::Platform) -> *const abi::Library {
     static LIBRARY: OnceLock<abi::Library> = OnceLock::new();
     LIBRARY.get_or_init(|| {
         let source = |name: &str| Value::List(vec![Value::Number(1.), name.into(), "".into()]);
@@ -106,7 +106,7 @@ impl Window {
                 notify,
                 release,
             );
-            let entries: &'static [_] = &[entry as unsafe extern "C" fn() -> *const abi::Library];
+            let entries: &'static [_] = &[entry as abi::Entry];
             let app = library::AppLibraries::linked(entries, grants);
             assert!(exact_app_libraries_install(worker, &app));
             worker

@@ -57,7 +57,7 @@ either would leave four questions open:
 | Crosses as | A record in a batch | A typed C call that the build generates |
 
 **A source is called in turns.** A turn gives the library a batch of events. The library runs until nothing in it
-can go on, and returns a batch of work for Exact to do (LLP 1279.000 D3). The library exports one function, `exact_library_<name>`, which returns this table:
+can go on, and returns a batch of work for Exact to do (LLP 1279.000 D3). The library exports one function, `exact_library_<name>`, which takes an `exact_platform` and returns this table:
 
 ```c
 typedef struct { const uint8_t *data; size_t length; } exact_bytes;
@@ -86,6 +86,11 @@ typedef struct {
     void (*release)(void *app);
     void (*close)(void *app);
 } exact_library;
+
+typedef struct {
+    void *java_vm;      /* on Android. Null elsewhere */
+    void *class_loader; /* the app's own, on Android. Null elsewhere */
+} exact_platform; /* valid until the process ends */
 ```
 
 - **`records` is the batch,** in the plan's encoding. A record names a table or bytes by its place in `views`.
@@ -97,6 +102,8 @@ typedef struct {
   all sessions (P12). It is a few words that stay allocated until the process ends, once for each library in a session. Exact also drops a reply that was meant for a closed library.
 - **An app can link several libraries.** The build hides every symbol except the one function, as it does for Rust modules
   on Apple systems. Without this, two libraries that each contain a language's own runtime do not link. On Windows each library is a DLL. Each source belongs to one library (LLP 1172.026 §3.2), and the build refuses a name that two of them answer.
+- **On Android a library gets the Java virtual machine and the class loader.** The thread that Exact keeps for a library has no Java frame, so Java's own lookup finds none of the app's classes on it.
+  A direct function has no session and needs its class too, so both come with the first call and not with `open`.
 - **`exports` lists what the library offers:** each source and function, with its kind, its name and the SHA-256 of its types, written out in full
   with the names of their fields in order.
 - **The plan names one owner for each source.** Exact refuses a library of another version, or one that does not offer something that the plan or `app.ts` takes from it, with the same types. A library can offer more than is taken.
