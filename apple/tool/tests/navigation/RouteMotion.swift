@@ -1,6 +1,17 @@
 import XCTest
 
 final class Observe: XCTestCase {
+  @MainActor private func swipe(
+    _ app: XCUIApplication, _ fraction: CGFloat, from start: XCUICoordinate? = nil
+  ) {
+    let edge = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 2, dy: 500))
+    let origin = start ?? edge
+    origin.press(
+      forDuration: 0.05,
+      thenDragTo: origin.withOffset(CGVector(dx: app.frame.width * fraction, dy: 0)),
+      withVelocity: .slow, thenHoldForDuration: 1)
+  }
+
   @MainActor func testRouteMotion() throws {
     let app = XCUIApplication(bundleIdentifier: "PRODUCT_IDENTIFIER")
     app.launch()
@@ -8,30 +19,29 @@ final class Observe: XCTestCase {
     let detail = app.buttons["Detail"]
     let close = app.buttons["Close"]
     XCTAssertTrue(detail.waitForExistence(timeout: 10))
-    let edge = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 2, dy: 500))
-    func swipe(_ fraction: CGFloat, from start: XCUICoordinate? = nil) {
-      let edge = start ?? edge
-      edge.press(
-        forDuration: 0.05,
-        thenDragTo: edge.withOffset(CGVector(dx: app.frame.width * fraction, dy: 0)),
-        withVelocity: .slow, thenHoldForDuration: 1)
-    }
     for button in [detail, app.buttons["Camera"]] {
       try check(0, 255) { button.tap() }
       XCTAssertTrue(close.waitForExistence(timeout: 5))
       if button === detail {
-        try check(255, 255, held: true) { swipe(0.45) }
+        try check(255, 255, held: true) { swipe(app, 0.45) }
         XCTAssertTrue(close.exists)
       }
       try check(255, 0) { close.tap() }
       XCTAssertTrue(detail.waitForExistence(timeout: 5))
     }
+    app.buttons["Camera"].tap()
+    app.buttons["Preview"].tap()
+    try check(255, 0, cut: true) { app.buttons["Dismiss"].tap() }
+    app.buttons["Sheet"].tap()
+    try check(0, 255, slide: true) { app.buttons["Inside"].tap() }
+    close.tap()
+    app.buttons["Done"].tap()
     detail.tap()
     let middle = app.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.5))
-    try check(255, 255, still: true) { swipe(0.35, from: middle) }
+    try check(255, 255, still: true) { swipe(app, 0.35, from: middle) }
     XCTAssertTrue(close.exists)
     app.buttons["Lock"].tap()
-    swipe(0.8)
+    swipe(app, 0.8)
     XCTAssertTrue(close.exists, "disabled Back allowed an edge swipe")
     close.tap()
 
@@ -44,10 +54,10 @@ final class Observe: XCTestCase {
     let turn = try record { app.buttons["Turn"].tap() }
     XCTAssertTrue(turn.contains { $0.turned }, "expected a horizontal red strip centred at 70%")
     try check(255, 0, cut: true) { close.tap() }
-    for button in [detail, app.buttons["Plain"]] {
+    for button in [detail, app.buttons["Plain"], app.buttons["Turn"]] {
       button.tap()
       XCTAssertTrue(close.waitForExistence(timeout: 5))
-      swipe(0.8)
+      swipe(app, 0.8)
       XCTAssertTrue(detail.waitForExistence(timeout: 5))
     }
   }
@@ -60,6 +70,10 @@ final class Observe: XCTestCase {
     XCTAssertTrue(camera.waitForExistence(timeout: 10))
     try check(0, 255, cut: true) { camera.tap() }
     try check(255, 0, cut: true) { app.buttons["Close"].tap() }
+    app.buttons["Detail"].tap()
+    XCTAssertTrue(app.buttons["Close"].waitForExistence(timeout: 5))
+    try check(255, 0, cut: true) { swipe(app, 0.8) }
+    XCTAssertTrue(camera.waitForExistence(timeout: 5))
   }
 
   private struct Frame {

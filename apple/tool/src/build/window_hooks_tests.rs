@@ -1334,10 +1334,33 @@ fn route_motion_only_links_for_a_stack_with_blocks_or_reload() {
             (false, true, false),
             (true, false, false),
             (true, false, true),
+            (false, false, true),
         ] {
-            let mut hooks = super::super::SwiftHooks::default();
-            hooks.canvas = canvas;
-            hooks.resident = resident;
+            let mut hooks = crate::build::swift_link::select_opt_in_hosts(
+                &plan,
+                std::path::Path::new(""),
+                canvas,
+                resident,
+                dynamic,
+                &mut Vec::new(),
+                &own,
+            )
+            .unwrap();
+            if canvas {
+                assert!(!hooks.motion);
+            }
+            if canvas && !resident {
+                let host = crate::build::canvas::Host::Standalone {
+                    declares_activities: false,
+                    ibex_carrier: false,
+                    app_http: false,
+                    app_upload: false,
+                    app_download: false,
+                    app_secrets: false,
+                };
+                let config = crate::build::canvas::Configuration::for_host(&plan, host);
+                assert!(!config.rust_flags(host, false).contains(flag));
+            }
             let router = if resident {
                 resident_router
             } else {
@@ -1355,10 +1378,29 @@ fn route_motion_only_links_for_a_stack_with_blocks_or_reload() {
                 };
                 Recipe::new(kind).rust_flags(false, None).contains(flag)
             } else {
-                dynamic || blocks
+                !canvas && (dynamic || blocks)
             };
             assert_eq!(swift.contains("class RouteAnimator"), enabled);
             assert_eq!(header.contains("exact_snapshot_route_motion"), enabled);
         }
+    }
+}
+
+#[test]
+fn embedded_route_motion_names_both_blocks_and_the_standalone_host() {
+    let plan =
+        contract::compile(include_str!("../../tests/navigation/route_motion.contract")).unwrap();
+    let error = crate::build::native_session::Host::default()
+        .navigation()
+        .emit(&plan)
+        .err()
+        .unwrap()
+        .to_string();
+    for part in [
+        "::view-transition-new",
+        "::view-transition-old",
+        "standalone",
+    ] {
+        assert!(error.contains(part), "{error}");
     }
 }

@@ -6,9 +6,10 @@ import UIKit
   let wire: String
   let enter, exit: [MotionAnimSpec]
 
-  init(_ wire: String) {
+  init?(_ wire: String) {
     self.wire = wire
     let parts = wire.components(separatedBy: "\n")
+    guard parts.count == 2 else { return nil }
     enter = MotionWire.decode(parts[0])?.exit ?? []
     exit = MotionWire.decode(parts[1])?.exit ?? []
   }
@@ -23,10 +24,15 @@ import UIKit
   _ host: SessionView, _ entry: ExactSceneEntry, _ page: UIViewController
 ) {
   guard let scene = host.snapshot else { return }
-  let wire = routeMotionWire(scene, entry.node)
+  // A push inside a sheet has its own presentation but shares the sheet's group.
+  let plays =
+    entry.modal_group == 0
+    || scene.entries.first(where: { $0.modal_group == entry.modal_group })?.presentation
+      == ScenePresentation.fullscreen.rawValue
+  let wire = plays ? routeMotionWire(scene, entry.node) : ""
   guard wire != (RouteMotion.of(page)?.wire ?? "") else { return }
   objc_setAssociatedObject(
-    page, RouteMotion.key, wire.isEmpty ? nil : RouteMotion(wire),
+    page, RouteMotion.key, RouteMotion(wire),
     .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
   if let nav = page.navigationController, nav.topViewController === page {
     RouteSwipe.of(nav)?.updateContentPop()
@@ -58,7 +64,7 @@ extension SessionView: UIViewControllerTransitioningDelegate {
   func animationController(forDismissed dismissed: UIViewController)
     -> UIViewControllerAnimatedTransitioning?
   {
-    RouteAnimator((dismissed as? UINavigationController)?.viewControllers.first, opening: false)
+    RouteAnimator((dismissed as? UINavigationController)?.topViewController, opening: false)
   }
 
   func navigationController(
@@ -198,7 +204,8 @@ extension SessionView: UIViewControllerTransitioningDelegate {
   }
 
   func gestureRecognizerShouldBegin(_ gesture: UIGestureRecognizer) -> Bool {
-    guard let nav, nav.viewControllers.count > 1, nav.transitionCoordinator == nil,
+    guard let nav, nav.view.bounds.width > 0, nav.viewControllers.count > 1,
+      nav.transitionCoordinator == nil,
       nav.presentedViewController == nil, let page = nav.topViewController,
       page.navigationItem.allowsPopGesture, RouteMotion.of(page) != nil
     else { return false }
@@ -206,7 +213,11 @@ extension SessionView: UIViewControllerTransitioningDelegate {
   }
 
   @objc private func drag(_ edge: UIScreenEdgePanGestureRecognizer) {
-    guard let nav else { return }
+    guard let nav, nav.view.bounds.width > 0 else {
+      driver?.cancel()
+      driver = nil
+      return
+    }
     let sign: CGFloat = edge.edges == .right ? -1 : 1
     let fraction = min(1, max(0, sign * edge.translation(in: nav.view).x / nav.view.bounds.width))
     switch edge.state {

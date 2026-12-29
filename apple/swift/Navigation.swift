@@ -701,7 +701,7 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
       || old.column != entry.column
   }
 
-  func guardsPop(_ controller: UIViewController) -> Bool {
+  private func guardsPop(_ controller: UIViewController) -> Bool {
     #if BACK_GUARDS
       return backGuardsActive && controller.navigationItem.routeBackAction != nil
     #else
