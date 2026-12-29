@@ -1,6 +1,55 @@
 import ObjectiveC
 import UIKit
 
+// Request only the accessory trait for Play and capture the session report.
+struct ExactContentOwnerId {
+  var node: UInt32 = 21
+  var generation: UInt32 = 1
+}
+
+struct ExactSafeAreaInsets {
+  var top, right, bottom, left: Float
+}
+
+struct ExactLayoutRegions {}
+
+enum FoldHost {
+  static func sampleRegions(of: UIView, families: UInt8) -> ExactLayoutRegions {
+    fatalError("unexpected region request")
+  }
+}
+
+extension Snapshot {
+  var header: Snapshot { self }
+  var revision: UInt64 { 1 }
+}
+
+extension SessionView {
+  var session: SessionView? { self }
+
+  func samplePlacement() -> UInt16? {
+    reportedPlacement = nil
+    _ = sampleViewGeometry(self)
+    return reportedPlacement
+  }
+}
+
+func exact_session_next_view_geometry(
+  _: SessionView, _ cursor: inout Int, _: inout ExactContentOwnerId
+) -> UInt16 {
+  defer { cursor += 1 }
+  return cursor == 0 ? 512 : 0
+}
+
+@MainActor func exact_session_update_view_geometry(
+  _ session: SessionView, _: UInt64, _: ExactContentOwnerId, _: UnsafePointer<ExactLayoutRegions>?,
+  _: UnsafePointer<ExactSafeAreaInsets>?, _: UnsafePointer<ExactSafeAreaInsets>?,
+  _ placement: UInt16
+) -> Int {
+  session.reportedPlacement = placement
+  return 1
+}
+
 // Records what `TabBarHost` asks of UIKit in a window on each sync: every tab bar hide or show, and
 // for every tab selection whether the selected slot already holds the outlet's navigation
 // controller and whether animations were on.
@@ -269,7 +318,7 @@ struct TabSwitchMain {
           let trait = play.traitCollection.tabAccessoryEnvironment
           window.check(trait == .inline || trait == .regular, "no mounted trait")
           let expected: UInt16 = trait == .inline ? 0x8000 : 0x4000
-          window.check(accessoryEnvironment(session, 21) == expected, "wrong placement")
+          window.check(session.samplePlacement() == expected, "wrong placement")
           window.check(play.isFirstResponder && play.superview === strip, "lost Play")
         }
       }
@@ -283,14 +332,24 @@ struct TabSwitchMain {
         window.check(play.isFirstResponder, "trait change lost Play")
         window.check(session.viewportRequests > count, "missed accessory trait change")
         window.check(
-          accessoryEnvironment(session, 20) == (trait == .inline ? 0x8000 : 0x4000),
+          session.samplePlacement() == (trait == .inline ? 0x8000 : 0x4000),
           "stale accessory placement")
       }
       session.retireTabBarAccessory(20)
-      window.check(accessoryEnvironment(session, 21) == 0, "stale detached trait")
+      window.check(session.samplePlacement() == 0, "stale detached trait")
       let count = session.viewportRequests
       wrapper.traitOverrides.tabAccessoryEnvironment = changes[0]
       window.check(session.viewportRequests == count, "observed detached accessory")
+
+      // Isolate the sync notification from UIKit's trait callbacks on mount.
+      sync(selected: 1, hidden: false, accessory: 20)
+      session.views[22] = UIView(frame: strip.frame)
+      window.rootViewController = nil
+      let beforeSwap = session.viewportRequests
+      sync(selected: 1, hidden: false, accessory: 22)
+      window.check(session.viewportRequests > beforeSwap, "missed accessory swap")
+    } else {
+      print("ACCESSORY_UNAVAILABLE")
     }
     session.detachTabBarHost()
     if window.failures.isEmpty {

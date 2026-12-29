@@ -1412,13 +1412,9 @@ component App:
 #[test]
 fn canvas_refuses_local_size_classes_by_name() {
     let drawers = crate::root().join("apple/tool/tests/canvas/resident");
-    for field in [
-        "horizontalSizeClass",
-        "verticalSizeClass",
-        "tabAccessoryEnvironment",
-    ] {
+    for field in ["horizontalSizeClass", "verticalSizeClass"] {
         let plan = contract::compile(&format!(
-            r#"type Box = {{ {field}: string? }}
+            r#"type Box = {{ {field}: string?, tabAccessoryEnvironment: string? }}
 component App
   resource card = exactGeometry("card") as shape Box
   view
@@ -1429,12 +1425,14 @@ component App
         ))
         .unwrap();
         let errors = admit_ios_plan(&plan, &drawers, false).unwrap_err();
-        assert!(
-            errors.iter().any(|e| e.message.contains(field)),
-            "{errors:?}"
-        );
-        for resident in [false, true] {
-            assert!(canvas_hosts(&plan, resident).any(|message| message.contains(field)));
+        for field in [field, "tabAccessoryEnvironment"] {
+            assert!(
+                errors.iter().any(|e| e.message.contains(field)),
+                "{errors:?}"
+            );
+            for resident in [false, true] {
+                assert!(canvas_hosts(&plan, resident).any(|message| message.contains(field)));
+            }
         }
     }
 }
