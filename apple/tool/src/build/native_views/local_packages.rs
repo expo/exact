@@ -93,7 +93,20 @@ pub(super) fn resolve_packages(
             None
         } else {
             let folder = provider.directory.with_file_name("rust");
-            Some(Library::new(&schema, target, folder, provider.library)?)
+            let manifest;
+            let programs = if access.names.iter().any(|name| name == local::PROCESS_RUN) {
+                manifest = contract::Manifest::read(app)?;
+                local::programs(&manifest.json).collect::<Vec<_>>()
+            } else {
+                Vec::new()
+            };
+            Some(Library::new(
+                &schema,
+                target,
+                folder,
+                provider.library,
+                &programs,
+            )?)
         };
         let launches = access.names.iter().any(|name| name == local::LAUNCH);
         reject_if!(launches && library.is_some() =>

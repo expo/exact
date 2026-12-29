@@ -309,6 +309,7 @@ fn seeded_dialog_worker_drains_updates_without_inspecting_replacements() {
         _: u32,
         _: u32,
         _: u32,
+        _: *const f64,
     ) {
         unsafe {
             let drain = &mut *ctx.cast::<Drain>();
@@ -364,6 +365,7 @@ fn range_commands_keep_one_displayed_revision_across_worker_turns() {
         _: u32,
         _: u32,
         _: u32,
+        _: *const f64,
     ) {
         if kind == 65 && mode <= 3 {
             unsafe { *ctx.cast::<usize>() += 1 };
@@ -455,6 +457,7 @@ fn command_only_edits_settle_before_their_window_updates() {
         _: u32,
         _: u32,
         _: u32,
+        _: *const f64,
     ) {
         unsafe { (*ctx.cast::<Vec<(u32, u32)>>()).push((kind, arg)) };
     }

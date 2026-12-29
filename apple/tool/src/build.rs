@@ -333,6 +333,9 @@ fn build_at(
         own.config.uikit.arrangement = owner.arrangement || owner.route_bar;
         let header_controls = selection::headers::controls(&plan);
         let wordmark = images && (reloadable || header_controls.wordmark);
+        own.config.uikit.title_editor = enabled(exact_core_plan::title_editor);
+        flags.nav_chrome |= own.config.uikit.title_editor;
+        sources.swift(own.config.uikit.title_editor, "title/TitleEditor");
         flags.nav_chrome |= header_controls.wordmark
             || (own.config.uikit.bar_menus && plan.router.is_some())
             || owner.route_bar
@@ -480,6 +483,7 @@ fn build_at(
             hooks.field && origin.is_none(),
             reloadable || canvas_field_events,
             hooks.reads_input_rows()
+                || own.config.uikit.title_editor
                 || own.config.list_selection
                 || keys
                 || hooks.gesture_commits
