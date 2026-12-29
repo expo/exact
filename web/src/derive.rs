@@ -129,6 +129,10 @@ pub(crate) fn inputs(plan: &Plan, code: Code, scope: &Scope) -> Result<Vec<Strin
         let ops = instructions(plan.code(code))
             .map(Result::unwrap)
             .collect::<Vec<_>>();
+        // A call following a callback consumes the map or filter result.
+        let direct = !ops
+            .iter()
+            .any(|i| matches!(i.op, Opcode::Map | Opcode::Filter));
         for (at, i) in ops.iter().enumerate() {
             let id = i.args[0] as u32;
             let value = match i.op {
@@ -168,7 +172,8 @@ pub(crate) fn inputs(plan: &Plan, code: Code, scope: &Scope) -> Result<Vec<Strin
                     None => continue,
                 },
             };
-            inputs.insert(projected(&ops[at + 1..], value));
+            let collection = direct && matches!(i.op, Opcode::LoadSlot | Opcode::LoadDerive);
+            inputs.insert(projected(&ops[at + 1..], value, collection));
         }
     }
     // A lexical frame is an explicit input, including a row and its index.
@@ -251,7 +256,7 @@ fn check_read(plan: &Plan, id: u32) -> bool {
 
 // A direct projection carries exactly the value read. Aliases and dynamic
 // indexing retain their whole input; unioning both branches remains sound.
-fn projected(ops: &[exact_plan::bytecode::Instruction], mut value: String) -> String {
+fn projected(ops: &[Instruction], mut value: String, collection: bool) -> String {
     let mut rest = ops;
     if value == "nav"
         && rest.first().is_some_and(|i| {
@@ -262,8 +267,16 @@ fn projected(ops: &[exact_plan::bytecode::Instruction], mut value: String) -> St
         value = "routeTop()".into();
         rest = &rest[1..];
     }
-    for i in rest.iter().take_while(|i| i.op == Opcode::Field) {
+    let mut reads = rest.iter().peekable();
+    while let Some(i) = reads.next_if(|i| i.op == Opcode::Field) {
         value.push_str(&format!("?.[{}]", i.args[0]));
+    }
+    if let Some(i) = reads.next_if(|i| collection && i.op == Opcode::Call) {
+        match Stdlib::from_wire(i.args[0] as u8) {
+            Some(Stdlib::Length | Stdlib::IsEmpty) => value.push_str("?.length"),
+            Some(Stdlib::First) => value.push_str("?.[0]"),
+            _ => {}
+        }
     }
     value
 }
