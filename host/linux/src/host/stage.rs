@@ -740,13 +740,39 @@ impl<
     /// attention.
     #[cfg(feature = "web-links")]
     pub fn on_browse(&mut self, browse: impl Fn(&str) + 'static) {
+        self.on_launch(move |request| {
+            if let Launch::Web(address) = request {
+                browse(address)
+            }
+        });
+    }
+
+    /// Receive web links and file previews. The viewer checks the read grant.
+    #[cfg(feature = "web-links")]
+    pub fn on_launch(&mut self, browse: impl Fn(Launch<'_>) + 'static) {
         self.browse = Some(Box::new(browse));
     }
 
     #[cfg(feature = "web-links")]
     pub(super) fn browse(&self, address: &str) {
         if let Some(browse) = self.browse.as_ref().filter(|_| crate::web_address(address)) {
-            browse(address);
+            browse(Launch::Web(address));
+        }
+    }
+
+    #[cfg(feature = "web-links")]
+    pub(super) fn preview_file(&self, commands: &[(String, Vec<Value>)]) {
+        let Some(launch) = &self.browse else { return };
+        let Some((_, args)) = commands.iter().find(|(name, _)| name == "showFile") else {
+            return;
+        };
+        if let [path, title] = args.as_slice() {
+            if let Some(path) = path.as_str() {
+                launch(Launch::File {
+                    path,
+                    title: title.as_str().unwrap_or_default(),
+                });
+            }
         }
     }
 

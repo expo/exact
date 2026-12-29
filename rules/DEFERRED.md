@@ -259,7 +259,9 @@ than the beta still needs that reason answered.
   web's `WebSocket` under a `net.websocket` grant, with at most eight sockets
   open in one actor and 1 MiB in one message.
   The same waiver opens the actor to the web, in development and release
-  builds, with the same limits. Android remains closed.
+  builds, with the same limits. The owner also released computed package
+  keys in confined actors on iOS and macOS and in `exact test` under the
+  waiver of 2026-12-23 (LLP 1192.001 D2). Android remains closed.
   Other new globals, durable state, streaming source results and heap migration
   remain deferred.
 

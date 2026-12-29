@@ -131,19 +131,21 @@ assert.equal(builds, 2);
 #[test]
 fn a_list_keeps_its_state_field_as_the_only_input() {
     let raw = contract::compile(
-        r#"type Catalog = { label: string, products: string[] }
+        r#"type Catalog = { label: string, products: string[], updated: bool }
 component App:
-  state catalog = Catalog(label="Open", products=["Pen"])
+  state catalog = Catalog(label="Open", products=["Pen"], updated=false)
   action close:
-    catalog = Catalog(label="Closed", products=[])
+    catalog = Catalog(label="Closed", products=[], updated=true)
   view:
     column:
       text `Matches ${catalog.products.filter(p => p == "Pen").length}`
-      text catalog.label
+      text (catalog.updated ? "Changed" : "Original")
       button "Close" press=close
       column:
-        for product in catalog.products key=product:
-          text product
+        text catalog.label
+        column:
+          for product in catalog.products key=product:
+            text product
 "#,
     )
     .unwrap();
@@ -151,6 +153,8 @@ component App:
     let deps = |codes| inputs(&plan, codes, &Scope::default()).unwrap();
     let products = plan.regions[0].parent;
     assert_eq!(deps(codes(&plan, products, None).0), ["s0?.[1]"]);
+    let section = plan.node(products.unwrap()).parent;
+    assert_eq!(deps(codes(&plan, section, None).0), ["s0?.[0]", "s0?.[1]"]);
     let view = deps(codes(&plan, None, None).0);
     assert_eq!(view, ["s0"]);
     let members = version_inputs(
@@ -1268,12 +1272,15 @@ fn a_forwarded_read_compares_the_value_and_a_direct_read_keeps_the_row() {
         r#"type Sensor = { name: string, reading: number }
 component App:
   state sensors = [Sensor(name="Roof", reading=1)]
+  state unit = "kg"
+  derive suffix = unit
   view:
     column:
       for sensor in sensors key=sensor.name:
         let label = sensor.name
         text label
         text `${label} ${sensor.reading}`
+        text `Unit ${suffix}`
 "#,
     )
     .unwrap();
@@ -1282,7 +1289,7 @@ component App:
     plan.facts.binding_graph.set(true);
     plan.facts.derive_cache.set(true);
     plan.facts.flat_view.set(true);
-    let mut scope = Scope::at_arm(&plan, plan.derives[0].owner);
+    let mut scope = Scope::at_arm(&plan, plan.derives[1].owner);
     scope.flat = true;
     let mut census = crate::census::Census::default();
     let mut reads = Vec::new();
@@ -1296,7 +1303,11 @@ component App:
                     binding.expr,
                     &scope,
                     BindingsId(i as u32),
-                    "sample(items)".into(),
+                    if reads.len() == 2 {
+                        "unit()".into()
+                    } else {
+                        "sample(items)".into()
+                    },
                     &mut census,
                 )
                 .unwrap(),
@@ -1305,14 +1316,17 @@ component App:
     }
     crate::tests::run_js(&format!(
         r#"{EQUALITY}{}{}
-let calls=0;
+let calls=0, units=0, s1="kg";
+const unit=()=>s1+(++units);
 const sample=items=>{{ if(!items) throw Error("missing frame"); return ++calls; }};
-const d0=(_,items)=>items[0][0], k='sensor';
+const d0=()=>s1, d1=(_,items)=>items[0][0], k='sensor';
 const read=items=>[{}];
-for (const [row,want] of [[['Roof',1],'1,2'],[['Roof',2],'1,3'],[['Door',2],'4,5']]) {{
+for (const [row,want] of [[['Roof',1],'1,2,kg1'],[['Roof',2],'1,3,kg1'],[['Door',2],'4,5,kg1']]) {{
   const got=read([row]).join();
   if (got!==want) throw Error(got+' expected '+want);
-}}"#,
+}}
+s1="lb";
+if(read([['Door',2]]).join()!=="4,5,lb2") throw Error("stale unit");"#,
         cache_runtime(&plan, false, false, false, false),
         census.view_functions.take(),
         reads.join(",")

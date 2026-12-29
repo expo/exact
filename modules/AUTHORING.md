@@ -2901,6 +2901,32 @@ the same platform. Keep nested executable code out of the bundle.
 The simulator and macOS builders sign the embedded code before the app.
 A device build needs a provisioning profile and a signature before installation.
 
+A Swift package in `ios/SDK/<Product>/` or `macos/SDK/<Product>/` can supply
+the framework as a binary target instead. Put the XCFramework inside the
+package and name it in `Package.swift`:
+
+```swift
+// swift-tools-version: 6.0
+import PackageDescription
+
+let package = Package(
+  name: "Maps",
+  products: [.library(name: "Maps", targets: ["Maps"])],
+  targets: [
+    .binaryTarget(name: "Tiles", path: "Tiles.xcframework"),
+    .target(name: "Maps", dependencies: ["Tiles"]),
+  ])
+```
+
+Select an Xcode whose `xcrun swift build --help` lists `swiftbuild` under
+`--build-system`. Exact links the slice for the device, Simulator or Mac that
+you build for, and embeds it if the framework is dynamic. That slice must hold
+a `.framework`. A dynamic one must also meet the requirements above.
+
+The product that [`host.ios.widgetBundle`](../contract/reference/APP-JSON.md#your-own-widgetkit-extension)
+names cannot use a binary target, even through a dependency. Give the widget
+a product without one.
+
 An Android AAR can supply compiled classes, resources and native libraries.
 Approve the permissions it requests in `app.json` under `android.permissions`
 and [its native code](#approve-native-code-in-an-android-library) under
@@ -3297,9 +3323,14 @@ with the version, and an AAR in the module by its path there.
 If an approval is missing, `exact check android` or the build prints the name
 and the entry to add. Native code runs with every permission of the app.
 
-Android apps from Exact run on 64-bit Arm. The builder skips the files for
-other processors, and `prefab/`, which only C++ builds use. Each approved file
-must support [16 KB pages](https://developer.android.com/guide/practices/page-sizes).
+An app with native code from a library or a
+[Rust provider](#write-a-provider-in-rust) runs on 64-bit Arm only. The build
+refuses that code when it builds for `armeabi-v7a`. Leave out
+[`host.android.abis`](../contract/reference/APP-JSON.md#identity-and-install),
+or set it to the default, `["arm64-v8a"]`.
+
+The builder skips a library's files for other processors, and `prefab/`,
+which only C++ builds use. Each approved file must support [16 KB pages](https://developer.android.com/guide/practices/page-sizes).
 It can load the [NDK libraries](https://developer.android.com/ndk/guides/stable_apis)
 of Android 10 and other approved files. Two libraries can include the same
 file, such as `libc++_shared.so`, only if the bytes match.

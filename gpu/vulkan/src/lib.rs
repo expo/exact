@@ -206,6 +206,11 @@ impl VulkanDevice {
         Ok(device)
     }
 
+    /// Prefer coherent host-cached staging from now on, as [`Self::for_readback`] does.
+    pub fn prefer_readback(&mut self) {
+        self.belt.readback = true;
+    }
+
     /// Reserve one owned byte vector for the next texture completion with this ID.
     /// A new return replaces the previous spare. A matching read consumes it even
     /// when it must allocate a larger vector. Device loss discards the spare.

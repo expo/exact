@@ -355,6 +355,35 @@ component Show(due: number):
 }
 
 #[test]
+fn a_page_predicate_selects_the_package_calls_of_its_body() {
+    let app = App::new();
+    let source = r#"use setAppBadge from "@exact/notifications"
+type Page = { platform: string }
+fn onApple(device: Page) -> bool = device.platform == "ios" || device.platform == "macos"
+component App:
+  resource page = exactPage() as shape Page
+  action show:
+    setAppBadge(count=1)
+  view:
+    column:
+      if onApple(page):
+        button "Show" press=show
+      text "Inbox"
+"#;
+    let mut manifest = listed(&["@exact/notifications"]);
+    manifest["grants"] = json!(["notifications.deliver"]);
+    app.manifest(&manifest);
+    app.write("app.contract", source);
+    for (host, calls) in [("android", 0), ("ios", 1)] {
+        assert_eq!(refusals(&app, Some(host)), [], "{host}");
+        assert_eq!(called(&app, host).len(), calls, "{host}");
+    }
+    let changed = source.replace("ios", "android");
+    app.write("app.contract", &changed);
+    assert_eq!(refusals(&app, Some("android"))[0].0, UNSUPPORTED);
+}
+
+#[test]
 fn a_members_file_and_an_image_follow_the_same_conditions() {
     let app = App::new();
     app.write(
