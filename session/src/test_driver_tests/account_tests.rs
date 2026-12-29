@@ -102,6 +102,40 @@ test "a held reply":
     }
 }
 
+/// The account changes when the reply lands, not when the test gives it.
+#[test]
+fn a_held_reply_leaves_the_account_until_it_lands() {
+    let tests = r#"test "sign-out held, then reload":
+  stored secret "auth.access_token" "abc"
+  defer send left
+  tap "sign-out"
+  reload
+  expect text "state" == "signed-in"
+test "sign-in held, then reload":
+  answer call "exactSignIn" with { "ok": true }
+  defer send entered
+  tap "sign-in"
+  expect stored secret "auth.access_token" none
+  reload
+  expect text "state" == "signed-out"
+test "sign-in call held":
+  answer call "exactSignIn" with { "ok": true }
+  defer call "exactSignIn"
+  tap "sign-in"
+  expect stored secret "auth.access_token" none
+  release call "exactSignIn"
+  expect text "state" == "signed-in"
+test "sign-out released":
+  stored secret "auth.access_token" "abc"
+  defer send left
+  tap "sign-out"
+  release send left
+  expect stored secret "auth.access_token" none
+"#;
+    let out = run(MANIFEST, &reader("state: string", "ok: bool"), tests);
+    assert_eq!(out.text, "4 tests, 0 failed", "{:?}", out.findings);
+}
+
 /// A test's own answers win, also over a sign-out that fails.
 #[test]
 fn authored_account_answers_are_asked_again_after_a_change() {

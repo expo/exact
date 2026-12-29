@@ -466,6 +466,14 @@ test "signed in":
   expect text "note" == "old"
   tap "sign-in"
   expect text "code" == "done"
+test "sign-in dropped by a reload":
+  answer call "exactSignIn" with {"ok":true,"code":"","message":"","retryable":false}
+  defer send opened
+  tap "sign-in"
+  reload
+  expect text "state" == "signed-out"
+  tap "sign-in"
+  expect text "state" == "signed-in"
 test "failed sign-in":
   fail call "exactSignIn" as unavailable times 1
   tap "sign-in"

@@ -390,7 +390,8 @@ After each reply to `exactSignIn` or `exactSignOut` the app asks
 `exactAccount` again, so the test sees the new account without a
 `reload`. To test a sign-in, answer it. The account is then `signed-in`
 with subject `fixture`, and an `auth.secret` that the test did not seed
-holds a made-up value:
+holds a made-up value. While `defer send` or `defer call` holds the
+reply, the account stays as it was:
 
 ```contract-test
 test "Sign in and out":

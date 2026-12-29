@@ -1,7 +1,7 @@
 //! One development publication per app. Each case opens in an isolated browser context.
 use super::*;
 use crate::hosts::journal::TestJournal;
-use crate::state::CALL;
+use crate::state::{account_change, CALL};
 use crate::test_driver::{
     authored_test_ids,
     clock::{unsettled, SETTLE_ROUNDS},
@@ -474,7 +474,11 @@ impl Requests {
         }
         if let Some(reply) = give(browser, &work, reply)? {
             journal.answered(work.capability.ticket, reply.clone());
-            self.faults.lock().hits.push(Hit { work, reply });
+            let plan = browser.plan().ok();
+            let change = plan.and_then(|plan| account_change(plan, &work.url, &reply));
+            let mut table = self.faults.lock();
+            table.follow_account(change);
+            table.hits.push(Hit { work, reply });
         }
         Ok(())
     }

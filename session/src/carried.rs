@@ -1023,6 +1023,9 @@ pub(crate) fn ask<E: crate::Carries + crate::Resolved + crate::Provenance>(
 ) {
     use crate::test_faults::Release;
     loop {
+        if let Some(faults) = faults {
+            state.follow_account(faults);
+        }
         let mut moved = faults.is_some_and(|f| state.serve_fetches(f));
         #[cfg(not(any(target_os = "android", target_os = "ios")))]
         {

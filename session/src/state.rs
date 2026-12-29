@@ -26,6 +26,7 @@ use exact_engine_api::{
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
+pub(crate) use window::account_change;
 pub(crate) type Seen = Work<CapabilityInfo>;
 pub(crate) const CALL: &str = "call";
 /// The release's answer route survives verification of the same release on reopen.
@@ -308,6 +309,9 @@ pub(crate) struct State<E: Engine> {
     pub(crate) restarted: bool,
     sends: crate::test_faults::DeferredSends,
     held_replies: crate::test_faults::DeferredReplies,
+    /// Whether the last sign-in or sign-out that landed left somebody signed in, until the
+    /// test's credentials follow it.
+    account_change: Option<bool>,
     /// Replies that a test released and the session has not delivered yet.
     released: std::collections::VecDeque<crate::test_faults::Ready>,
     /// Held until the next data wait after `before data` or `burst`.
@@ -414,6 +418,7 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
             restarted: false,
             sends: Default::default(),
             held_replies: Default::default(),
+            account_change: None,
             released: Default::default(),
             deferred: None,
             pending_failures: None,

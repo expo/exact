@@ -39,7 +39,7 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
         let answer = answer.as_ref().ok();
         let answer = answer.and_then(|bytes| Value::from_bytes(bytes).ok());
         let plan = self.engine.read_engine().plan();
-        let read = |name| field(plan, name, answer.as_ref()?);
+        let read = |name| field(plan, "exactAccount", name, answer.as_ref()?)?.as_str();
         let subject = read("subject").or_else(|| {
             let signed_in = read("state") == Some("signed-in");
             signed_in.then_some(crate::test_faults::SUBJECT)
@@ -49,12 +49,34 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
     }
 }
 
-/// The text in the field `name` of the answer to `exactAccount`, if the app declares it.
-fn field<'a>(plan: &Plan, name: &str, answer: &'a Value) -> Option<&'a str> {
+/// Whether `reply` signed somebody in or out, by its `ok`, or by its `code` in an app that does
+/// not declare `ok`. `None` leaves the account as it is.
+pub(crate) fn account_change(plan: &Plan, source: &str, reply: &Reply) -> Option<bool> {
+    let (signs_in, codes): (_, &[_]) = match source {
+        "exactSignIn" => (true, &["signed_in"]),
+        "exactSignOut" => (false, &["", "signed_out"]),
+        _ => return None,
+    };
+    let Reply::Called(Ok(answer)) = reply else {
+        return None;
+    };
+    let answer = Value::from_bytes(answer).ok()?;
+    let read = |name| field(plan, source, name, &answer);
+    let done = match (read("ok"), read("code")) {
+        (Some(ok), _) => *ok == Value::Bool(true),
+        (None, Some(code)) => code.as_str().is_some_and(|code| codes.contains(&code)),
+        // Only a sign-out succeeds without an answer from the test.
+        (None, None) => !signs_in,
+    };
+    done.then_some(signs_in)
+}
+
+/// The field `name` of the answer to `source`, if the app declares it.
+fn field<'a>(plan: &Plan, source: &str, name: &str, answer: &'a Value) -> Option<&'a Value> {
     let mut sources = plan.sources.iter();
-    let source = sources.find(|row| plan.str(row.name) == "exactAccount")?;
+    let source = sources.find(|row| plan.str(row.name) == source)?;
     let Value::Record(values) = answer else {
         return None;
     };
-    values.get(plan.field_index(source.ty, name)?)?.as_str()
+    values.get(plan.field_index(source.ty, name)?)
 }

@@ -872,6 +872,14 @@ impl Table {
         plan_name(&self.renamed, call)
     }
 
+    /// Sign in or out, as a reply that reached the app says.
+    pub fn follow_account(&mut self, change: Option<bool>) {
+        let done = change.map_or(Ok(()), |signed_in| self.secrets.set_signed_in(signed_in));
+        if let Err(why) = done {
+            self.error(why);
+        }
+    }
+
     pub fn arm(&mut self, step: &Step) -> bool {
         if crate::test_driver::host_answer(step).is_some() {
             return false;
@@ -1057,10 +1065,6 @@ impl Table {
         };
         let reply = match source {
             "exactAccount" if self.secrets.signed_in()? => self.signed_in.as_ref().unwrap_or(reply),
-            "exactSignOut" => {
-                self.secrets.sign_out()?;
-                reply
-            }
             _ => reply,
         };
         Ok(Some(reply.clone()))
@@ -1120,9 +1124,6 @@ impl Table {
                 armed.accept();
                 let at = armed.at;
                 self.answers.insert(ticket, at);
-                if let Err(why) = self.follow_account(release, &reply) {
-                    self.error(why);
-                }
                 if let Some(work) = work {
                     self.hits.push(Hit { work, reply });
                 }
@@ -1133,17 +1134,6 @@ impl Table {
             }
         }
         true
-    }
-
-    /// Keep the account that the test's own answer to a sign-in or a sign-out leaves.
-    fn follow_account(&mut self, release: Release<'_>, reply: &Reply) -> Result<(), String> {
-        let (Release::Call(source), Reply::Called(Ok(answer))) = (release, reply) else {
-            return Ok(());
-        };
-        match self.call_shapes.get(source) {
-            Some(Some(shape)) => self.secrets.follow(source, shape, answer),
-            _ => Ok(()),
-        }
     }
 
     fn lookup<'a>(&mut self, release: Release<'a>) -> Option<(&mut Armed, &'a str)> {

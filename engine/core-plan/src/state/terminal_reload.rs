@@ -179,6 +179,14 @@ pub(super) fn match_carried_resource<'a>(
 }
 
 impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
+    /// Forget the answer to `exactAccount` that account mode keeps for the login.
+    #[cfg(not(any(exact_core_product, exact_core_no_std)))]
+    pub fn forget_account_answer(&mut self) {
+        if let Some(data) = self.state.as_mut().and_then(|s| s.data.as_mut()) {
+            data.forget_account_answer();
+        }
+    }
+
     /// Snapshot carryable root `state` slot values right after boot (used to distinguish
     /// runtime-mutated slots from untouched initializers on subsequent reloads).
     pub fn snapshot_root_slot_inits(&self) -> Vec<Option<Value>> {
