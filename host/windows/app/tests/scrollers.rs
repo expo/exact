@@ -80,7 +80,11 @@ fn actions_move_a_scroller_and_read_where_it_is() {
     does(&mut display, &["page-up", look], "0,0 200x1050 200x100");
     does(&mut display, &["look-inner"], "0,0 200x400 200x50");
     // A distance past the middle of a card rests on the next one, as with the wheel.
-    does(&mut display, &["rail-by", "look-rail"], "100,0 500x20 100x20");
+    does(
+        &mut display,
+        &["rail-by", "look-rail"],
+        "100,0 500x20 100x20",
+    );
     let rows = ["rows-by", "look-rows"];
     does(&mut display, &rows, "0,1200 200x20000 200x100");
     // The wheel moves the same offset that an action reads.
