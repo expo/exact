@@ -5,7 +5,10 @@ typealias SnapScrollBase = UIScrollView
 typealias SceneScrollBase = SnapScroll
 func gestureScrollAxes(_: UIScrollView) -> Int { 1 }
 func reorderCredit(_: SessionView, _: UInt32) -> UIEdgeInsets { .zero }
-struct ExactSceneScrollExtent { var height: Float }
+struct ExactSceneScrollExtent {
+  var height: Float = 0
+  var scroll_events: UInt32 = 0
+}
 struct ExactSceneScrollPlacement {
   var node: UInt32 = 1, sequence: UInt32 = 1, kind: UInt32 = 1, input_epoch: UInt32 = 1,
     run: UInt32 = 1
@@ -23,6 +26,8 @@ func exact_session_placed(
   (scroll.contentOffset.y, scroll.contentSize.height - scroll.bounds.height)
 }
 final class CoastingList: SnapScroll {
+  var touching = false
+  override var isTracking: Bool { touching }
   var coasting = false
   override var isDecelerating: Bool { coasting }
 }
@@ -97,6 +102,8 @@ enum SceneTable: UInt32 {
   case paintorder, cliprect, slop, textcolour, paint, scrollplacement
 }
 enum SceneFlag {
+  static let layoutRtl: UInt32 = 1 << 18
+  static let scrollCompletion: UInt32 = 1 << 26
   static let fieldReadonly: UInt32 = 1 << 9
   static let pressable: UInt32 = 1 << 0
   static let scrolls: UInt32 = 1 << 3
@@ -114,7 +121,16 @@ struct ExactSceneNode {
   var height: Float { Float(frame.height) }
 }
 enum SceneRole { case none, list }
+struct ExactInsetClip {
+  var top, right, bottom, left: Float
+  var percent: UInt32
+}
+func exact_snapshot_inset_clip(_ raw: Snapshot, _ id: UInt32) -> UnsafePointer<ExactInsetClip>? {
+  id == 2 ? raw.inset : nil
+}
 final class Snapshot {
+  var raw: Snapshot { self }
+  var inset: UnsafePointer<ExactInsetClip>?
   var snapAreas = SnapAreas()
   var header = (session: UInt64(1), generation: UInt32(1), revision: UInt64(1))
   var port = ExactSceneSnapPort()
@@ -130,7 +146,9 @@ final class Snapshot {
   func node(_ id: UInt32) -> ExactSceneNode? { nodes[id] }
   func row<T>(_ id: UInt32, _ table: SceneTable) -> T? {
     switch table {
+    case .paintorder: return id == 12 ? ExactScenePaintOrder(node: 12, rank: 1) as? T : nil
     case .snapport: return port as? T
+    case .scrollextent: return ExactSceneScrollExtent(scroll_events: id == 1 ? 2 : 0) as? T
     case .scrollplacement: return placement as? T
     case .scrollpolicy: return policy as? T
     case .cliprect: return clips[id] as? T
@@ -138,8 +156,11 @@ final class Snapshot {
     default: return nil
     }
   }
-  func parent(_ id: UInt32) -> Int64 { id == 2 ? 1 : -1 }
+  func parent(_ id: UInt32) -> Int64 { id == 13 ? 12 : id == 2 ? 1 : -1 }
   func children(_ id: UInt32) -> [UInt32] { id == 7 ? routeChildren : [] }
+}
+@MainActor func cornerCurveHook(_ host: SessionView, _ id: UInt32) -> CALayerCornerCurve {
+  host.curve
 }
 final class SessionView: UIView {
   let session = UnsafeMutableRawPointer(bitPattern: 1)
@@ -159,6 +180,7 @@ final class SessionView: UIView {
   func scrollViewDidEndDecelerating(_ scroll: UIScrollView) {}
   var entryByNode: [UInt32: UInt32] = [:]
   var viewportCover = false
+  var snapEvents: [String] = []
   var glass = false
   var bar = ExactSceneChrome()
   func chrome(_ route: UInt32) -> ExactSceneChrome? { route == 7 ? bar : nil }
@@ -167,6 +189,7 @@ final class SessionView: UIView {
   var layers: [UInt32: CALayer] = [:]
   var paintCache: [ObjectIdentifier: LayerPaint] = [:]
   var inkCache: [UInt64: UIColor] = [:]
+  var curve = CALayerCornerCurve.circular
   var paintOrderNodes = Set<UInt32>()
   var snappedRoute: CGRect?
   var snappedPort: CGRect?
@@ -183,6 +206,13 @@ final class SessionView: UIView {
   }
 }
 
+@MainActor func postSnapChange(
+  _ host: SessionView, _: Snapshot, _: ExactSceneTarget, _ value: String
+) -> Bool {
+  host.snapEvents.append(value)
+  return true
+}
+
 @main
 @MainActor
 struct StyleCornerClipMain {
@@ -191,6 +221,52 @@ struct StyleCornerClipMain {
       fputs("FAIL: \(msg)\n", stderr)
       exit(2)
     }
+  }
+
+  static func completedSnap() {
+    let host = SessionView()
+    let scene = host.snapshot!
+    let scroll = CoastingList(frame: CGRect(x: 0, y: 0, width: 240, height: 90))
+    scroll.contentSize = CGSize(width: 480, height: 90)
+    host.views[1] = scroll
+    let endOnly = SnapScroll(frame: scroll.frame)
+    endOnly.contentSize = scroll.contentSize
+    host.views[5] = endOnly
+    for id: UInt32 in 1...7 {
+      scene.nodes[id] = .init(
+        node: id, flags: SceneFlag.scrollCompletion | SceneFlag.layoutRtl, frame: scroll.frame)
+    }
+    // The middle card's left margin extends past the last card at the clamped stop.
+    let layout = Revision(
+      snapports: [scene.port, .init(node: 5)],
+      snapareas: [
+        .init(node: 6, owner: 5, x: 0, width: 240),
+        .init(node: 7, owner: 5, x: 240, width: 240),
+        .init(node: 2, x_align: 3, x: 336, width: 144),
+        .init(node: 3, x_align: 3, x: -12, width: 132),
+        .init(node: 4, x_align: 3, x: 0, width: 60),
+      ])
+    noteSnapStarts(host, scene, Revision(snapports: [scene.port]))
+    scroll.touching = true
+    scene.snapAreas.apply(layout)
+    scroll.contentOffset.x = 240
+    noteSnapStarts(host, scene, Revision(snapareas: layout.snapareas))
+    scroll.touching = false
+    reportSnapChange(host, .init(revision: 1, node: 1, generation: 1))
+    check(host.snapEvents.isEmpty, "first targets during tracking posted \(host.snapEvents)")
+    scroll.contentOffset.x = 0
+    endOnly.contentOffset.x = 240
+    reportSnapChange(host, .init(revision: 1, node: 5, generation: 1))
+    check(host.snapEvents.isEmpty, "scrollend alone posted \(host.snapEvents)")
+    scroll.touching = true
+    reportSnapChange(host, .init(revision: 1, node: 1, generation: 1))
+    check(host.snapEvents == ["0,0,3,1"], "completed RTL snap reported \(host.snapEvents)")
+    scroll.touching = false
+    scroll.coasting = true
+    scroll.snapSettle = (.zero, .zero)
+    scroll.contentOffset.x = 240
+    reportSnapChange(host, .init(revision: 1, node: 1, generation: 1))
+    check(host.snapEvents.last == "0,0,2,1", "reported a projected stop at completion")
   }
 
   static func virtualSnap() {
@@ -409,6 +485,28 @@ struct StyleCornerClipMain {
   }
 
   static func main() {
+    completedSnap()
+    for mounted in [false, true] {
+      let frame = CGRect(x: 0, y: 0, width: 100, height: 100)
+      let root = SceneBox(frame: frame)
+      let host = SessionView(frame: frame)
+      let wrapper = SceneBox(frame: frame)
+      let front = SceneControl(frame: frame)
+      let back = SceneControl(frame: frame)
+      if mounted {
+        host.views[12] = wrapper
+        root.addSubview(wrapper)
+      }
+      (mounted ? wrapper : root).addSubview(front)
+      root.addSubview(back)
+      host.views[13] = front
+      host.paintOrderNodes.insert(12)
+      if mounted { host.applyPaintOrder(12, host.snapshot!) }
+      host.applyPaintOrder(13, host.snapshot!)
+      check((mounted ? wrapper : front).layer.zPosition == 1, "positioned wrapper")
+      check(front.layer.zPosition == (mounted ? 0 : 1), "rank crossed a mounted parent")
+      check(root.hitTest(CGPoint(x: 50, y: 50), with: nil) === front, "positioned hit")
+    }
     virtualSnap()
     navigationList()
     borderedScroll()
@@ -547,6 +645,93 @@ struct StyleCornerClipMain {
     sample.center = CGPoint(x: 1, y: 1)
     check(visibleCentre(sample) != nil, "removed clip still hides the corner")
     sample.removeFromSuperview()
+
+    for vertical in [false, true] {
+      var radii: Radii = [(90, 40), (0, 0), (0, 0), (0, 0)]
+      if vertical { radii[0] = (40, 90) }
+      let path = roundedBoxPath(10, 10, 80, 80, radii, inset: true)
+      func filled(_ x: CGFloat, _ y: CGFloat) -> Bool {
+        path.contains(vertical ? CGPoint(x: y, y: x) : CGPoint(x: x, y: y))
+      }
+      check(!filled(40, 18) && filled(40, 21), "inset corner changed centre")
+      check(filled(89, 50) && !filled(91, 50), "inset crossed straight edge")
+    }
+    func pixels(_ layer: CALayer) -> [UInt8] {
+      var data = [UInt8](repeating: 0, count: 80 * 80)
+      data.withUnsafeMutableBytes { bytes in
+        let ctx = CGContext(
+          data: bytes.baseAddress, width: 80, height: 80, bitsPerComponent: 8, bytesPerRow: 80,
+          space: CGColorSpaceCreateDeviceGray(), bitmapInfo: 0)!
+        ctx.scaleBy(x: 4, y: 4)
+        ctx.translateBy(x: -4, y: -4)
+        layer.render(in: ctx)
+      }
+      return data
+    }
+    let reference = CALayer()
+    reference.frame = box.bounds
+    let face = CALayer()
+    face.backgroundColor = UIColor.white.cgColor
+    face.frame = box.bounds.insetBy(dx: 4, dy: 4)
+    face.cornerRadius = 16
+    reference.addSublayer(face)
+    face.cornerCurve = .circular
+    let circle = pixels(reference)
+    face.cornerCurve = .continuous
+    let smooth = pixels(reference)
+    let shoulder = circle.indices.filter { abs(Int(circle[$0]) - Int(smooth[$0])) > 200 }
+    check(!shoulder.isEmpty, "native shoulder samples")
+    childBtn.backgroundColor = .white
+    var bordered = uniformPaint
+    bordered.left = 4
+    bordered.right = 4
+    bordered.top = 4
+    bordered.bottom = 4
+    s.paints[2] = bordered
+    for width: CGFloat in [120, 160] {
+      box.frame.size.width = width
+      s.nodes[2]?.frame = box.frame
+      s.clips[2] = ExactSceneClipRect(x: 4, y: 4, width: Float(width - 8), height: 72)
+      for curve in [CALayerCornerCurve.continuous, .circular] {
+        host.curve = curve
+        host.style(2)
+        let actual = pixels(box.layer)
+        let expected = curve == .continuous ? smooth : circle
+        check(shoulder.allSatisfy { abs(Int(actual[$0]) - Int(expected[$0])) < 100 }, "shoulder")
+        let inset = box.bounds.insetBy(dx: 4, dy: 4)
+        let mask = box.layer.mask as? CAShapeLayer
+        check(mask?.path?.boundingBoxOfPath == inset, "scene clip rectangle")
+        if curve == .continuous {
+          let face = mask?.sublayers?.first
+          check(face?.cornerCurve == curve && face?.cornerRadius == 16, "inset curve")
+          check(face?.frame == inset, "resized inset")
+        }
+        let leaf = ExactInsetClip(top: 0, right: 0, bottom: 0, left: 12, percent: 0)
+        withUnsafePointer(to: leaf) {
+          s.inset = $0
+          host.style(2)
+          check(
+            !leafClipContains(box, CGPoint(x: 10, y: 40))
+              && leafClipContains(box, CGPoint(x: width - 5, y: 40))
+              && !leafClipContains(box, CGPoint(x: width - 3, y: 40)),
+            "border and inset intersection")
+          s.inset = nil
+        }
+        host.style(2)
+        host.curve = curve == .continuous ? .circular : .continuous
+        host.shapeCorners(2)
+        let changed = pixels(box.layer)
+        let target = curve == .continuous ? circle : smooth
+        check(
+          shoulder.allSatisfy { abs(Int(changed[$0]) - Int(target[$0])) < 100 },
+          "shape-only update to \(host.curve)")
+      }
+    }
+    s.paints[2] = ExactScenePaint(
+      top: 4, right: 4, bottom: 4, left: 4, top_left_x: 4, top_left_y: 4)
+    host.style(2)
+    let square = box.layer.mask as? CAShapeLayer
+    check(square?.fillColor != nil && square?.sublayers?.first == nil, "square inner corner")
 
     // A link around an image also receives its clip before its frame.
     host.views[3] = childBtn

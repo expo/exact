@@ -69,6 +69,7 @@ KeyboardDismissalStubKt.class
 KeyboardMotionKt.class
 KeyboardMotionStubKt.class
 KeyframesStubKt.class
+LaunchQueueStubKt.class
 LaunchingApplicationStubKt.class
 LayoutPanStubKt.class
 LineRoomStubKt.class
@@ -89,6 +90,7 @@ PinchesStubKt.class
 PlaybackLevelStubKt.class
 PlayerReportsStubKt.class
 PointerInputStubKt.class
+PointersStubKt.class
 PopoverAnchorStubKt.class
 PopoverStubKt.class
 PreferredLanguagesStubKt.class
@@ -116,7 +118,9 @@ SharePicturesStubKt.class
 ShareStubKt.class
 SharedElementsStub.class
 SharedElementsStubKt.class
+SheetStopsStubKt.class
 ShortcutsStubKt.class
+ShowFileStubKt.class
 ShowPickerStubKt.class
 SliderStubKt.class
 SnapChangesStubKt.class

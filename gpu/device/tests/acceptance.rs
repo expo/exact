@@ -143,12 +143,33 @@ fn seeded_pass_reads_its_attachment() {
 }
 #[test]
 fn seeded_depth_format_is_used_as_colour() {
-    refusal(
-        &texture_frame(Format::Depth32Float),
-        &ResourceTable::new(1, Capabilities::default()),
-        2,
-        "attachment format",
-    );
+    let table = ResourceTable::new(1, Capabilities::default());
+    for format in [Format::Depth16Unorm, Format::Depth32Float] {
+        let mut frame = texture_frame(format);
+        refusal(&frame, &table, 2, "attachment format");
+        frame.commands.truncate(2);
+        frame.commands.push(Command::CreateBindGroupLayout(
+            Handle::new(0, 1),
+            vec![BindingLayout {
+                binding: 0,
+                visibility: Stages::Fragment,
+                kind: BindingKind::DepthTexture,
+            }],
+        ));
+        frame.commands.push(Command::CreateBindGroup(
+            Handle::new(0, 1),
+            Handle::new(0, 1),
+            vec![Binding {
+                binding: 0,
+                resource: BindingResource::Texture(Handle::new(0, 1)),
+            }],
+        ));
+        validate(&frame, &table).unwrap();
+        if let Command::CreateBindGroupLayout(_, entries) = &mut frame.commands[2] {
+            entries[0].kind = BindingKind::Texture;
+        }
+        refusal(&frame, &table, 3, "texture sample type");
+    }
 }
 #[test]
 fn seeded_ungranted_shader_capability() {
@@ -224,6 +245,30 @@ fn three_present_contracts_validate_without_gpu_objects() {
         ResourceTable::new(1, Capabilities::default()).with_adapter(image.adapter.clone());
     table.attach(SurfaceId(0));
     assert!(validate(&frame, &table).is_ok());
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let mut atomic = image.clone();
+        atomic.format = Format::R64Uint;
+        let frame = Frame {
+            bytes: vec![],
+            commands: vec![
+                Command::CreateTexture(
+                    h,
+                    TextureDesc {
+                        size: atomic.size,
+                        format: atomic.format,
+                        usage: TextureUsage::STORAGE_BINDING,
+                        samples: SampleCount::One,
+                        layers: 0,
+                    },
+                ),
+                Command::Present {
+                    target: PresentTarget::CompletedImage(atomic),
+                },
+            ],
+        };
+        refusal(&frame, &table, 1, "present format");
+    }
     let mut wrong_adapter = image.clone();
     wrong_adapter.adapter.vendor = 1;
     frame.commands[6] = Command::Present {

@@ -1375,7 +1375,8 @@ fn popovers_link_text_layout_and_modal_state_independently() {
 }
 
 #[test]
-fn only_a_button_that_stacks_two_texts_selects_the_layout_of_a_subtitle() {
+fn the_subtitle_reader_and_layout_link_together_in_each_ios_archive() {
+    let flag = "exact_button_subtitles";
     for (direction, stacks) in [("row", false), ("column", true)] {
         let app = contract::compile(&format!(
             "component App:\n  view:\n    button flex-direction=\"{direction}\":\n      text \"Good\"\n      text \"10 minutes\"\n"
@@ -1385,9 +1386,39 @@ fn only_a_button_that_stacks_two_texts_selects_the_layout_of_a_subtitle() {
         own.config.button_subtitles = exact_core_plan::button_subtitles(&app);
         let plan = own.ios_plan(false, ("rust-native", "aarch64-apple-ios", "session"), true);
         let args = core_archive_recipe("out", &plan, Some("links.rs")).unwrap();
+        let session = SessionArchive::for_plan(&app, false, None).unwrap_or_default();
+        let (_, _, ordinary) = session.recipe("out", "aarch64-apple-ios", "rust-native", "session");
+        let mut sources = Vec::new();
+        button_metrics::link_faces(&app, false, &mut sources);
         assert_eq!(
-            args.iter().any(|a| a.contains("exact_button_subtitles")),
+            sources
+                .iter()
+                .any(|s| s.ends_with("glass/ButtonSubtitle.swift")),
             stacks
         );
+        assert_eq!(args.iter().any(|a| a.contains(flag)), stacks);
+        assert_eq!(ordinary.iter().any(|a| a.contains(flag)), stacks, "session");
+    }
+    let resident = prebuilt::Recipe::new(ResidentKind::Core);
+    assert!(resident.rust_flags(true, None).contains(flag));
+}
+
+#[test]
+fn resource_usage_links_for_its_field_or_reload() {
+    for field in ["prefersReducedResourceUsage", "prefersReducedMotion"] {
+        let plan = contract::compile(&format!(
+            "type Media = {{ {field}: bool }}\ncomponent App:\n  resource m = exactViewport() as shape Media\n  view:\n    text `${{m.{field}}}`\n"
+        )).unwrap();
+        for resident in [false, true] {
+            let mut own = Selected::of(&BuildAction::LinkOwn(Own::Core));
+            own.configure_plan_providers(&plan, &serde_json::Value::Null, (false, resident, false))
+                .unwrap();
+            let archive = own.ios_plan(false, ("rust-native", "aarch64-apple-ios", "shown"), false);
+            let args = core_archive_recipe("out", &archive, Some("links.rs")).unwrap();
+            assert_eq!(
+                args.iter().any(|arg| arg.contains("exact_resource_usage")),
+                resident || field == "prefersReducedResourceUsage"
+            );
+        }
     }
 }

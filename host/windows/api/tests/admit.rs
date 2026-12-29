@@ -26,8 +26,13 @@ fn refused(plan: &Plan) -> String {
 
 fn hello() -> (exact_windows_api::App, Plan) {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../apps/apple-text");
-    let source = std::fs::read_to_string(root.join("app.contract")).unwrap();
-    (describe(&root, false).unwrap(), plan(&source))
+    let compiled = contract::compile_path_ported_for_target(&root.join("app.contract"), "windows");
+    let plan = match compiled {
+        Ok(contract::PortCompiled::Ordinary(plan, _)) => plan,
+        Ok(_) => panic!("the app has no collection"),
+        Err(errors) => panic!("{}", contract::format_compile_errors(&errors)),
+    };
+    (describe(&root, false).unwrap(), plan)
 }
 
 #[test]
@@ -469,9 +474,9 @@ fn a_pinch_is_refused_with_what_windows_has() {
 }
 
 #[test]
-fn local_size_classes_are_refused_with_window_breakpoints() {
+fn local_traits_are_refused_with_alternatives() {
     let why = refused(&plan(
-        r#"type Box = { horizontalSizeClass: string?, verticalSizeClass: string? }
+        r#"type Box = { horizontalSizeClass: string?, verticalSizeClass: string?, tabAccessoryEnvironment: string? }
 component App
   resource box = exactGeometry("review") as shape Box
   view
@@ -482,6 +487,8 @@ component App
     for name in [
         "horizontalSizeClass",
         "verticalSizeClass",
+        "tabAccessoryEnvironment",
+        "both placements",
         "exactViewport()",
     ] {
         assert!(why.contains(name), "{why}");
@@ -515,6 +522,10 @@ fn seeded_an_iframe_shows_a_passive_document_of_the_app() {
     };
     let documents = packed(r#""terms.html" sandbox="" border-width=1"#).unwrap();
     assert_eq!(documents, [b"<p>Terms"]);
+    let fits = packed(r#""terms.html" sandbox="" frame-sizing="content-height" max-height=90"#);
+    assert_eq!(fits.unwrap(), [b"<p>Terms"]);
+    let more = frame(r#""terms.html" sandbox="" frame-sizing="content-height" data-kind="mail""#);
+    assert!(refused(&more).contains("the property Dataset"));
     // A `data:` source is in the plan.
     let data = packed(r#""data:text/html,<p>A" sandbox="" width=90 height=90"#);
     assert!(data.unwrap().is_empty());
@@ -581,6 +592,10 @@ fn seeded_an_iframe_shows_a_web_page_that_the_app_names() {
     encode(&app, &shows, &Art::default()).unwrap();
     for (frame, reason) in [
         (r#""https://example.com""#, "with a web page needs sandbox"),
+        (
+            r#""https://example.com" sandbox="" frame-sizing="content-height""#,
+            "only from a document of the app",
+        ),
         (
             r#""https://example.com" sandbox="allow-scripts" message=hear"#,
             "Only a document of the app exchanges messages",
@@ -951,6 +966,34 @@ fn seeded_only_json_writes_to_a_safe_address_are_accepted() {
     assert!(!keeps(&app, &hello().1));
 }
 
+/// The carrier of LLP 1231.000 D7 sends one header, and only to this computer.
+#[test]
+fn seeded_only_a_loopback_request_may_name_its_client() {
+    for (method, reads) in [("GET", true), ("POST", false), ("PATCH", false)] {
+        let request = |url: &str, header: &str| {
+            let app = match reads {
+                true => "  resource n = call() as shape number\n  view:\n    text n.toString()\n",
+                false => "  mutation n as shape number\n  action save:\n    send n = call()\n  view:\n    button \"Save\" press=save\n",
+            };
+            refused(&plan(&format!(
+                "source call() -> number:\n  url \"{url}\"\n  method \"{method}\"\n  header \"{header}\" \"mail-reader\"\ncomponent App:\n{app}"
+            )))
+        };
+        let client = exact_linux_api::LOOPBACK_CLIENT_HEADER;
+        assert_eq!(request("http://127.0.0.1:1/x", client), "", "{method}");
+        for (url, header) in [
+            ("https://a.example/x", client),
+            ("http://127.0.0.1:1/x", "X-Key"),
+        ] {
+            let message = request(url, header);
+            assert!(
+                message.contains(exact_linux_api::HEADERS_REPAIR),
+                "{message}"
+            );
+        }
+    }
+}
+
 #[test]
 fn a_select_accepts_conditional_and_repeated_options() {
     let menu = |options| view(&format!("select aria-label=\"Plan\":\n        {options}"));
@@ -1171,51 +1214,38 @@ fn seeded_the_app_must_start_on_a_page_it_has() {
 }
 
 #[test]
-fn seeded_a_post_that_loads_a_page_is_refused() {
-    let source = |use_it: &str| {
-        plan(&format!(
-            r#"source search(tag: string) -> string:
-  url "https://example.com/search"
-  method "POST"
-  body json
-
-component App:
-{use_it}
-"#
-        ))
-    };
+fn seeded_only_a_get_or_a_post_loads_a_page() {
     let app = App {
         id: "com.example.search".into(),
         start: "/".into(),
         ..App::default()
     };
-    let read = source("  resource found = search(\"a\")\n  view:\n    text found");
-    let refusals = admit(&read, &app).unwrap_err();
-    assert!(refusals[0].message.contains("send"), "{refusals:?}");
-    // The carrier sends only a GraphQL document that reads.
-    let query = |argument: &str, body: &str| {
-        let app_reads = format!("  state typed = \"{{ me }}\"\n  state on = true\n  resource found = search({argument})\n  view:\n    text found");
-        let text = format!("source search(query: string) -> string:\n  url \"https://example.com/search\"\n  method \"POST\"\n{body}\ncomponent App:\n{app_reads}\n");
-        admit(&plan(&text), &app).is_ok()
+    let source = |lines: &str, body: &str| {
+        plan(&format!(
+            "source search(query: string) -> string:\n  url \"https://example.com/search\"\n{lines}\ncomponent App:\n{body}\n"
+        ))
     };
-    let json = "  body json\n";
-    for argument in [
-        "\"query { me }\"",
-        "(on ? \"query { me }\" : \"query { you }\")",
+    let read =
+        "  state typed = \"cats\"\n  resource found = search(typed)\n  view:\n    text found";
+    for lines in [
+        "  method \"POST\"\n  body json\n  readonly\n",
+        "  method \"POST\"\n  body json\n",
+        "  method \"POST\"\n",
     ] {
-        assert!(query(argument, json), "{argument}");
+        assert_eq!(
+            admit(&source(lines, read), &app).unwrap(),
+            Runner::Standard,
+            "{lines}"
+        );
     }
-    assert!(!query("\"query { me }\"", ""));
-    for argument in [
-        "\"cats\"",
-        "\"mutation { like }\"",
-        "typed",
-        "(on ? \"query { me }\" : \"mutation { like }\")",
-    ] {
-        assert!(!query(argument, json), "{argument}");
-    }
-    let write = source("  mutation found as shape string\n  action go:\n    send found = search(\"a\")\n  view:\n    button press=go:\n      text \"Go\"");
-    assert_eq!(admit(&write, &app).unwrap(), Runner::Standard);
+    let patch = "  method \"PATCH\"\n  body json\n";
+    let refusals = admit(&source(patch, read), &app).unwrap_err();
+    assert!(refusals[0].message.contains("action"), "{refusals:?}");
+    let write = "  mutation found as shape string\n  action go:\n    send found = search(\"a\")\n  view:\n    button press=go:\n      text \"Go\"";
+    assert_eq!(
+        admit(&source(patch, write), &app).unwrap(),
+        Runner::Standard
+    );
 }
 
 /// A popover that is not a menu of the notification area would never open.

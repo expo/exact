@@ -27,6 +27,14 @@ mod observation {
 mod inset_clip {
     include!(concat!(env!("OUT_DIR"), "/inset_clip.rs"));
 }
+#[cfg(any(test, exact_scroll_clip))]
+mod scroll_clip {
+    include!(concat!(env!("OUT_DIR"), "/scroll_clip.rs"));
+}
+#[cfg(any(test, exact_scroll_zoom))]
+mod scroll_zoom {
+    include!(concat!(env!("OUT_DIR"), "/scroll_zoom.rs"));
+}
 #[cfg(exact_box_edges)]
 mod box_edges {
     include!(concat!(env!("OUT_DIR"), "/box_edges.rs"));
@@ -42,6 +50,14 @@ mod sliders {
 #[cfg(all(exact_native, exact_keyboard_context))]
 mod keyboard_context {
     include!(concat!(env!("OUT_DIR"), "/keyboard_context.rs"));
+}
+#[cfg(all(exact_native, exact_list_rotors))]
+mod list_rotors {
+    include!(concat!(env!("OUT_DIR"), "/list_rotors.rs"));
+}
+#[cfg(exact_motion_transaction)]
+mod motion_transaction {
+    include!(concat!(env!("OUT_DIR"), "/motion_transaction.rs"));
 }
 #[cfg(all(exact_native, exact_suggestions))]
 mod suggestions {

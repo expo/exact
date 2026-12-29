@@ -339,9 +339,9 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
   private var pageOwnsKeys = false
   private(set) var activeContextMenu: NSMenu?
   var locatingOwner = false
-  private var menuRequest: UInt64 = 0
-  private var context:
-    (owner: UInt32, generation: UInt32, menu: UInt32, version: UInt32, point: NSPoint)?
+  var lists = MacListMenus()
+  var menuRequest: UInt64 = 0
+  var context: (owner: UInt32, generation: UInt32, menu: UInt32, version: UInt32, point: NSPoint)?
 
   @MainActor
   func setProjectedMenuItems(_ items: [MacProjectedMenuItem]) {
@@ -439,11 +439,12 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
         submenu.autoenablesItems = false
         submenu.delegate = self
       } else {
-        // While the library owns File, only its authored command owns ⌘S. A document saves itself.
+        // The library owns File shortcuts until the window takes a document.
         if title == "File", host?.window?.windowController == nil {
           for item in submenu.items
           where item.action == #selector(NSDocument.save(_:))
             || item.action == #selector(NSDocument.saveAs(_:))
+            || item.representedObject is NSDocument.Type
           {
             documentCommands.append((submenu, item))
             submenu.removeItem(item)
@@ -468,6 +469,7 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
         if macMenuAlternates, let snapshot = host?.snapshot {
           item.isAlternate = macMenuAlternate(snapshot, entry.nodeId)
         }
+        watchMacListMenu(self, submenu, entry.nodeId)
         mounted[entry.nodeId] = item
         insert(item)
       }
@@ -609,13 +611,19 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
     mountedBeforeChanges = []
     removeMenuKeys()
     mounted.removeAll(keepingCapacity: true)
-    for item in inserted { item.menu?.removeItem(item) }
+    for item in inserted {
+      unwatchMacListMenu(self, item.menu)
+      item.menu?.removeItem(item)
+    }
     inserted.removeAll(keepingCapacity: true)
     for (menu, item) in documentCommands { menu.addItem(item) }
     documentCommands.removeAll(keepingCapacity: true)
   }
 
-  func menuDidClose(_ menu: NSMenu) { if activeContextMenu === menu { activeContextMenu = nil } }
+  func menuDidClose(_ menu: NSMenu) {
+    if activeContextMenu === menu { activeContextMenu = nil }
+    listMenuClosed(menu)
+  }
 
   /// Each owner contributes at most once to each chord, even if both side tables
   /// describe it. Publish the empty index too when the final command disappears.
@@ -755,6 +763,7 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
     guard let target = listener ?? context?.owner, let node = snapshot.node(target) else {
       return false
     }
+    lists.onList = target == context?.owner
     let shown = ExactSceneTarget(
       revision: snapshot.header.revision, node: target, generation: node.generation)
     let ticket = macCoreOffMain && context != nil ? request : 0
@@ -875,8 +884,7 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
       if macMenuGroups, let header = macMenuHeader(snapshot, entry.nodeId, &group, nil) {
         menu.addItem(header)
       }
-      let item = NSMenuItem(
-        title: entry.title, action: #selector(handleContextMenuItem(_:)), keyEquivalent: "")
+      let item = entry.item(#selector(handleContextMenuItem(_:)))
       item.target = self
       item.tag = Int(entry.nodeId)
       let role = snapshot.role(entry.nodeId)
@@ -888,8 +896,9 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
       if let target = macSubmenu(snapshot, entry.nodeId), !path.contains(target) {
         item.submenu = buildMenu(target, snapshot, request, path)
       }
-      item.isEnabled = entry.enabled
-      if entry.checked { item.state = .on }
+      if macListMenuEmpty(snapshot, lists.onList ? context?.owner : nil, entry.nodeId) {
+        item.isEnabled = false
+      }
       menu.addItem(item)
     }
     macMenuPalettes(snapshot, id, menu)
@@ -906,8 +915,10 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
       return
     }
     guard !macMenuSubmenus || sender.submenu == nil, validateMenuItem(sender) else { return }
+    let id = UInt32(clamping: sender.tag)
+    if pressMacBarItem(self, id) { return }
     _ = host?.performAccessiblePress(
-      UInt32(clamping: sender.tag), shortcut: !sender.keyEquivalent.isEmpty)
+      id, shortcut: !sender.keyEquivalent.isEmpty)
   }
 
   @objc func validateMenuItem(_ item: NSMenuItem) -> Bool {
@@ -922,6 +933,7 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
         item.menu?.supermenu === main || macSubmenuAttached(item, host, snapshot, main),
         host.hasCommandLayout(node, in: snapshot)
       else { return false }
+      guard macListAllows(self, snapshot, id) else { return false }
       if macBarShortcut(snapshot, node) { return true }
     }
     return (node.flags & SceneFlag.disabled) == 0 && !snapshot.inert(id)
@@ -953,8 +965,9 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
       else { return }
       item = parent
     }
+    rememberPickerMenu(host, id) { (context.owner, context.generation) }
     self.context = nil
-    _ = host?.performAccessiblePress(id)
+    pressMacMenuItem(self, id)
   }
 }
 

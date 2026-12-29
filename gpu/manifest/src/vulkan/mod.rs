@@ -10,11 +10,42 @@ const VERSION: u32 = 0x0001_0300;
 /// SPIR-V capability IDs that require `Capabilities::SHADER_F16` (`Float16`,
 /// `StorageBuffer16BitAccess`, `UniformAndStorageBuffer16BitAccess`).
 pub const F16_CAPABILITIES: [u32; 3] = [9, 4433, 4434];
+/// The group operations (`GroupNonUniform` to `GroupNonUniformShuffleRelative`)
+/// that require `Capabilities::COMPUTE_SUBGROUPS`.
+const SUBGROUP_CAPABILITIES: std::ops::RangeInclusive<u32> = 61..=66;
 /// The capabilities the bake lets the translator declare.
-const CAPABILITIES: [u32; 8] = [1, 9, 43, 44, 50, 51, 4433, 4434];
+const CAPABILITIES: [u32; 12] = [1, 9, 29, 43, 44, 49, 50, 51, 4433, 4434, 5301, 5307];
 
 /// Returns `true` when `words` declares any F16 or 16-bit storage SPIR-V capability.
 pub fn spirv_uses_f16(words: &[u32]) -> bool {
+    uses_capability(words, |c| F16_CAPABILITIES.contains(c))
+}
+
+/// Int64 and Int64Atomics both require the native visibility path.
+pub fn spirv_uses_int64(words: &[u32]) -> bool {
+    uses_capability(words, |c| matches!(*c, 11 | 12))
+}
+
+pub fn spirv_uses_image_atomic64(words: &[u32]) -> bool {
+    uses_capability(words, |c| *c == 5016)
+}
+
+/// SPIR-V StorageImageExtendedFormats.
+pub fn spirv_uses_extended_storage_formats(words: &[u32]) -> bool {
+    uses_capability(words, |c| *c == 49)
+}
+
+/// SampledImageArrayDynamicIndexing or SampledImageArrayNonUniformIndexing.
+/// ShaderNonUniform alone does not identify the descriptor type being indexed.
+pub fn spirv_uses_sampled_image_indexing(words: &[u32]) -> bool {
+    uses_capability(words, |c| matches!(*c, 29 | 5307))
+}
+
+pub fn spirv_uses_subgroups(words: &[u32]) -> bool {
+    uses_capability(words, |c| SUBGROUP_CAPABILITIES.contains(c))
+}
+
+fn uses_capability(words: &[u32], matches: impl Fn(&u32) -> bool) -> bool {
     let mut i = 5;
     while i < words.len() {
         let count = (words[i] >> 16) as usize;
@@ -22,11 +53,7 @@ pub fn spirv_uses_f16(words: &[u32]) -> bool {
         if count == 0 || count > words.len() - i {
             break;
         }
-        if opcode == 17
-            && words
-                .get(i + 1)
-                .is_some_and(|cap| F16_CAPABILITIES.contains(cap))
-        {
+        if opcode == 17 && words.get(i + 1).is_some_and(&matches) {
             return true;
         }
         i += count;
@@ -102,8 +129,18 @@ fn instructions(words: &[u32], entry: &ShaderEntryReflection) -> Result<(), Stri
             String::from_utf8(bytes[..end].to_vec()).ok()
         };
         match opcode {
-            17 if !operands.first().is_some_and(|c| CAPABILITIES.contains(c)) => {
+            17 if !operands.first().is_some_and(|c| {
+                CAPABILITIES.contains(c)
+                    || (entry.stage == Stages::Compute
+                        && (SUBGROUP_CAPABILITIES.contains(c) || matches!(*c, 11 | 12 | 5016)))
+            }) =>
+            {
                 return malformed("capability");
+            }
+            // The device enables storage-buffer atomics only. Workgroup
+            // pointers (OpTypePointer, storage class 4) need a separate grant.
+            32 if operands.get(1) == Some(&4) && uses_capability(words, |c| *c == 12) => {
+                return malformed("workgroup pointers with Int64Atomics");
             }
             11 if operands.len() < 2 || text(&operands[1..]).as_deref() != Some("GLSL.std.450") => {
                 return malformed("extended instruction set");
@@ -310,7 +347,10 @@ impl BakedVulkanShader {
             if entry.name.is_empty()
                 || entry.name.as_bytes().contains(&0)
                 || entry.stage == Stages::VertexFragment
-                || entry.bindings.iter().any(|b| b.visibility != entry.stage)
+                || entry.bindings.iter().any(|b| {
+                    b.visibility != entry.stage
+                        || (b.kind.is_image_atomic() && entry.stage != Stages::Compute)
+                })
                 || !entry.bindings.windows(2).all(|w| slot(&w[0]) < slot(&w[1]))
             {
                 return Err("invalid Vulkan stage map; fix: rebake".into());

@@ -10,6 +10,7 @@ name = "exact-apple-tool"
 path = "src/main.rs"
 
 [dependencies]
+exact-auth-oauth = { path = "../../auth/oauth" }
 exact-pkg-contacts = { path = "../../modules/packages/contacts" }
 exact-pkg-device = { path = "../../modules/packages/device" }
 exact-pkg-in-app-browser = { path = "../../modules/packages/in-app-browser" }
@@ -57,6 +58,7 @@ exact-diag = { path = "../../diag" }
 exact-delivery = { path = "../../delivery" }
 exact-loader = { path = "../../loader" }
 exact-scene = { path = "../../scene", features = ["native_headers"] }
+exact-plan-kernel-helpers = { path = "../../plan/kernel-helpers" }
 exact-plan = { path = "../../plan" }
 exact-plan-analysis = { path = "../../plan/analysis" }
 serde = { version = "1", features = ["derive"] }

@@ -33,11 +33,11 @@ use patch::{resolve_flex_child_container, try_patch_prev_flex};
 use record::record_flex_child_obs;
 use support::{
     block_has_only_abs_children, breaks_at_new_width, child_layout_space, content_minimum,
-    fill_minimum, held_max_content_width, is_fit_content, leaf_widths, measure_item_leaf,
-    ratio_minimum, ratio_transfer, root_container_is_simple, row_item_content_width, sides_along,
-    stands_at_its_size, validate_flex_children, ContainerMetrics, LineBreaks, OptU, PrebuiltGuard,
-    SimpleBox, SimpleItem, SimpleLine, ALLOW_BLOCK, ALLOW_GRID, ALLOW_LEAF, ALLOW_ORDER,
-    MAX_INLINE_ITEMS, MAX_VEC_INLINE_ITEMS,
+    fill_minimum, height_sets_width, held_max_content_width, is_fit_content, leaf_widths,
+    measure_item_leaf, ratio_minimum, ratio_transfer, root_container_is_simple,
+    row_item_content_width, sides_along, stands_at_its_size, validate_flex_children,
+    ContainerMetrics, OptU, PrebuiltGuard, SimpleBox, SimpleItem, SimpleLine, ALLOW_BLOCK,
+    ALLOW_GRID, ALLOW_LEAF, ALLOW_ORDER, MAX_INLINE_ITEMS, MAX_VEC_INLINE_ITEMS,
 };
 
 #[inline(never)]
@@ -75,7 +75,7 @@ fn solve_simple_flex_items(
     // An item to lay out once its siblings are measured.
     let mut grower = None;
     // Whether a definite height would leave every item as it is laid out here.
-    let mut proved = m.lines != LineBreaks::Break;
+    let mut proved = !m.lines_break;
     let mut shares_baselines = false;
     let mut stretches_container = false;
 
@@ -226,7 +226,11 @@ fn solve_simple_flex_items(
             (known, _) => known,
         };
         // A wrapped column of a known width fits an auto-width item before stretching the line.
-        if m.lines == LineBreaks::Fit && cross_known.is_none() && (has_kids || pref_ratio.is_some())
+        if cross_known.is_none()
+            && a == 1
+            && !single_line
+            && c_inner[0].is_some()
+            && (has_kids || pref_ratio.is_some())
         {
             return None;
         }
@@ -374,7 +378,7 @@ fn solve_simple_flex_items(
                         ignore_inline_bounds: !cs.min_size[0].is_auto()
                             || !cs.max_size[0].is_auto(),
                         max_content_only: true,
-                        ..Default::default()
+                        ..IntrinsicInput::new(HeightKnown::First)
                     };
                     let child = ctx.cold_child(ch);
                     let sizes = cold.try_widths(Display::Grid, input, U::MAX, &child, 0, budget)?;
@@ -764,6 +768,7 @@ fn solve_simple_flex_items(
                             // Its height, now definite, can give it another width.
                             if stretches_a_ratio(tree, ctx.arena, it.node, true)
                                 || it.prebuilt_proof == HeightProof::Unproved
+                                || height_sets_width(m, ctx, cold, it.node)
                             {
                                 return None;
                             }
@@ -1017,6 +1022,10 @@ fn solve_simple_flex_items(
                 match it.align {
                     AlignItems::Center => free_cross() / 2,
                     AlignItems::End | AlignItems::FlexEnd => free_cross(),
+                    AlignItems::SafeCenter if SAFE_ALIGNMENT => free_cross().max(0) / 2,
+                    AlignItems::SafeEnd | AlignItems::SafeFlexEnd if SAFE_ALIGNMENT => {
+                        free_cross().max(0)
+                    }
                     _ => 0,
                 }
             };

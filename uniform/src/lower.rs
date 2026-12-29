@@ -148,15 +148,25 @@ pub struct Fade {
 /// Each group's offset and clip when `scrolled` gives how far, in device pixels, a node's
 /// content has moved right and down.
 pub(crate) fn placed(groups: &[Group], scrolled: impl Fn(u32) -> [i32; 2]) -> Vec<Placed> {
+    let base = Placed {
+        offset: [0.; 2],
+        clip: UNCLIPPED,
+        edges: UNCLIPPED,
+        round: 0,
+        next: 0,
+    };
+    placed_in(groups, base, scrolled)
+}
+
+/// The same for a page that is placed itself.
+pub(crate) fn placed_in(
+    groups: &[Group],
+    base: Placed,
+    scrolled: impl Fn(u32) -> [i32; 2],
+) -> Vec<Placed> {
     let mut out: Vec<Placed> = Vec::with_capacity(groups.len());
     for group in groups {
-        let around = out.get(group.within).copied().unwrap_or(Placed {
-            offset: [0.; 2],
-            clip: UNCLIPPED,
-            edges: UNCLIPPED,
-            round: 0,
-            next: 0,
-        });
+        let around = out.get(group.within).copied().unwrap_or(base);
         let [x, y] = around.offset;
         let edges: [f32; 4] = std::array::from_fn(|i| group.clip[i] + [x, y][i % 2]);
         let rounded = group.corners != Corners::default();
@@ -176,6 +186,17 @@ pub(crate) fn placed(groups: &[Group], scrolled: impl Fn(u32) -> [i32; 2]) -> Ve
         });
     }
     out
+}
+
+/// Where a page is that is moved, and that shows only in `clip`.
+pub(crate) fn base(at: [i32; 2], clip: [i32; 4]) -> Placed {
+    Placed {
+        offset: at.map(|by| by as f32),
+        clip: clip.map(|edge| edge as f32),
+        edges: UNCLIPPED,
+        round: 0,
+        next: 0,
+    }
 }
 
 /// Where a group is drawn: added to each position in it, and the clip on the screen.
@@ -202,6 +223,12 @@ const WIDEST: u32 = 8192;
 
 /// Clips nothing. Finite, so that arithmetic on it is defined on every GPU.
 pub(crate) const UNCLIPPED: [f32; 4] = [-16_777_216., -16_777_216., 16_777_216., 16_777_216.];
+
+/// A position in device pixels, to a 256th of one. At 2.75 of them a point a box that is as wide as
+/// the screen is otherwise a hair narrower, and does not cover it.
+fn on_device(position: f32, scale: f32) -> f32 {
+    (position * scale * 256.).round() / 256.
+}
 
 impl Shape {
     /// The scene's box in device pixels. Radii that overlap are reduced together
@@ -235,7 +262,7 @@ impl Shape {
             *radius *= fit * scale;
         }
         Self {
-            edges: [x, y, x + w, y + h].map(|edge| edge * scale),
+            edges: [x, y, x + w, y + h].map(|edge| on_device(edge, scale)),
             corners,
         }
     }
@@ -445,7 +472,7 @@ pub fn lower(
         let within = clipper.within.map_or(0, |node| indices[&node]);
         indices.insert(clipper.node, groups.len());
         let (x, y, w, h) = clipper.clip;
-        let mut clip = [x, y, x + w, y + h].map(|edge| edge * scale);
+        let mut clip = [x, y, x + w, y + h].map(|edge| on_device(edge, scale));
         let corners = corners.get(&clipper.node).copied().unwrap_or_default();
         let scrolls = clipper.content.is_some();
         // A window system cuts a layer at whole pixels.

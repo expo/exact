@@ -12,6 +12,7 @@ use naga::{
 pub(crate) const TRANSLATOR: &str = exact_gpu_manifest::SHADER_TRANSLATOR;
 
 pub(crate) struct Shader {
+    pub constants: Vec<crate::specialize::Constant>,
     pub module: Module,
     pub info: ModuleInfo,
     pub reflection: ShaderReflection,
@@ -21,15 +22,27 @@ pub(crate) struct Shader {
 impl Shader {
     pub fn parse(wgsl: &str) -> Result<Self, String> {
         let module = naga::front::wgsl::parse_str(wgsl).map_err(|e| e.emit_to_string(wgsl))?;
-        if let Some((_, constant)) = module.overrides.iter().next() {
-            return Err(format!(
-                "WGSL override {} is unsupported until pipeline constants are recorded",
-                constant.name.as_deref().unwrap_or("<unnamed>")
-            ));
-        }
         let info = Validator::new(ValidationFlags::all(), Capabilities::all())
             .validate(&module)
             .map_err(|e| e.emit_to_string(wgsl))?;
+        if !module.overrides.is_empty() {
+            let (resolved, validated) = naga::back::pipeline_constants::process_overrides(
+                &module,
+                &info,
+                None,
+                &Default::default(),
+            )
+            .map_err(|e| e.to_string())?;
+            return Self::reflect(wgsl, resolved.into_owned(), validated.into_owned());
+        }
+        Self::reflect(wgsl, module, info)
+    }
+    pub(crate) fn reflect(
+        wgsl: &str,
+        mut module: Module,
+        mut info: ModuleInfo,
+    ) -> Result<Self, String> {
+        crate::passes::fold(&mut module, &mut info);
         let mut layout = Layouter::default();
         layout.update(module.to_ctx()).map_err(|e| e.to_string())?;
         let mut entries = Vec::with_capacity(module.entry_points.len());
@@ -56,6 +69,35 @@ impl Shader {
                 if usage[h].is_empty() {
                     continue;
                 }
+                if let TypeInner::BindingArray { base, size } = module.types[var.ty].inner {
+                    let kind = match size {
+                        naga::ArraySize::Constant(n) if n.get() == 4 => BindingKind::TextureHeap,
+                        #[cfg(not(target_arch = "wasm32"))]
+                        naga::ArraySize::Constant(n) if n.get() == 8 => BindingKind::TextureHeap8,
+                        _ => return Err("expected a heap of four or eight texture arrays".into()),
+                    };
+                    if !matches!(
+                        module.types[base].inner,
+                        TypeInner::Image {
+                            dim: ImageDimension::D2,
+                            arrayed: true,
+                            class: ImageClass::Sampled {
+                                kind: ScalarKind::Float,
+                                multi: false
+                            },
+                        }
+                    ) {
+                        return Err("expected sampled float 2D array views".into());
+                    }
+                    bindings.push(ShaderBindingReflection {
+                        group: br.group,
+                        binding: br.binding,
+                        visibility: stage,
+                        kind,
+                        min_binding_size: 0,
+                    });
+                    continue;
+                }
                 let (kind, min_binding_size) = binding_kind(
                     var.space,
                     &module.types[var.ty].inner,
@@ -70,6 +112,12 @@ impl Shader {
                         ep.name, br.group, br.binding, var.space, module.types[var.ty].inner
                     ),
                 })?;
+                if stage != Stages::Compute && kind.is_image_atomic() {
+                    return Err(format!(
+                        "{}: group {} binding {} requires a compute entry",
+                        ep.name, br.group, br.binding
+                    ));
+                }
                 bindings.push(ShaderBindingReflection {
                     group: br.group,
                     binding: br.binding,
@@ -101,6 +149,7 @@ impl Shader {
         let key = exact_gpu_manifest::shader_text_key(wgsl);
         let reflection = ShaderReflection { key, entries };
         Ok(Self {
+            constants: Vec::new(),
             module,
             info,
             reflection,
@@ -129,11 +178,15 @@ pub(crate) fn binding_kind(
         (
             AddressSpace::Handle,
             TypeInner::Image {
-                dim: ImageDimension::D2,
+                dim,
                 arrayed,
                 class,
             },
         ) => {
+            let volume = *dim == ImageDimension::D3;
+            if !(volume && !arrayed || *dim == ImageDimension::D2) {
+                return Err(None);
+            }
             let kind = match (*arrayed, class) {
                 (
                     a,
@@ -141,24 +194,33 @@ pub(crate) fn binding_kind(
                         kind: ScalarKind::Float,
                         multi: false,
                     },
-                ) => {
-                    if a {
-                        TextureArray
-                    } else if filtered {
-                        Texture
-                    } else {
-                        TextureUnfilterable
-                    }
-                }
+                ) => match (volume, a, filtered) {
+                    (true, _, true) => Texture3d,
+                    (true, _, false) => Texture3dUnfilterable,
+                    (_, true, true) => TextureArray,
+                    (_, true, false) => TextureArrayUnfilterable,
+                    (_, _, true) => Texture,
+                    (_, _, false) => TextureUnfilterable,
+                },
                 (
                     false,
                     ImageClass::Sampled {
                         kind: ScalarKind::Uint,
                         multi: false,
                     },
-                ) => TextureUint,
-                (false, ImageClass::Depth { multi: false }) => DepthTexture,
-                (false, ImageClass::Storage { format, access }) => {
+                ) if !volume => TextureUint,
+                (false, ImageClass::Depth { multi: false }) if !volume => DepthTexture,
+                #[cfg(not(target_arch = "wasm32"))]
+                (false, ImageClass::Storage { format, access })
+                    if !volume && access.contains(StorageAccess::ATOMIC) =>
+                {
+                    match format {
+                        StorageFormat::R32Uint => StorageTextureAtomicR32Uint,
+                        StorageFormat::R64Uint => StorageTextureAtomicR64Uint,
+                        _ => return Err(None),
+                    }
+                }
+                (array, ImageClass::Storage { format, access }) => {
                     if access.contains(StorageAccess::LOAD) {
                         return Err(Some(
                             "read-write storage texture is unsupported; use write-only storage texture",
@@ -167,10 +229,27 @@ pub(crate) fn binding_kind(
                     if *access != StorageAccess::STORE {
                         return Err(None);
                     }
-                    match format {
-                        StorageFormat::Rgba16Float => StorageTextureWriteRgba16Float,
-                        StorageFormat::R32Float => StorageTextureWriteR32Float,
-                        StorageFormat::Rgba8Unorm => StorageTextureWriteRgba8Unorm,
+                    match (volume, array, format) {
+                        (true, false, StorageFormat::Rgba16Float) => {
+                            StorageTexture3dWriteRgba16Float
+                        }
+                        (true, false, StorageFormat::Rgba8Unorm) => StorageTexture3dWriteRgba8Unorm,
+                        (true, false, StorageFormat::R32Float) => StorageTexture3dWriteR32Float,
+                        (false, true, StorageFormat::Rgba16Float) => {
+                            StorageTextureArrayWriteRgba16Float
+                        }
+                        (false, true, StorageFormat::Rgba8Unorm) => {
+                            StorageTextureArrayWriteRgba8Unorm
+                        }
+                        (false, true, StorageFormat::R32Float) => StorageTextureArrayWriteR32Float,
+                        (false, false, StorageFormat::Rgba16Float) => {
+                            StorageTextureWriteRgba16Float
+                        }
+                        (false, false, StorageFormat::R32Float) => StorageTextureWriteR32Float,
+                        (false, false, StorageFormat::R32Uint) => StorageTextureWriteR32Uint,
+                        (false, false, StorageFormat::Rg16Float) => StorageTextureWriteRg16Float,
+                        (false, false, StorageFormat::R8Unorm) => StorageTextureWriteR8Unorm,
+                        (false, false, StorageFormat::Rgba8Unorm) => StorageTextureWriteRgba8Unorm,
                         _ => return Err(None),
                     }
                 }

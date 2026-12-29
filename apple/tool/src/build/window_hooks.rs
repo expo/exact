@@ -1,9 +1,9 @@
 //! Multi-window (`ExactApp` / `WindowHost`) and adaptive split (`SplitHost`) Swift hook
 //! generation for `Links.swift` (`LLP 1212.003` D2, `P9`).
-use super::SwiftSource;
+use super::{swift, SwiftSource};
 use crate::build::SwiftFiles;
 use crate::selection;
-use exact_core_plan::{AdmissionHost, BindingKey};
+use exact_core_plan::AdmissionHost;
 use std::fmt::Write;
 use std::path::PathBuf;
 
@@ -41,8 +41,20 @@ pub(crate) fn numbered_settings(plan: &exact_plan::Plan) -> String {
     for stops in exact_core_plan::native_tables::page_stops(plan) {
         let _ = writeln!(out, "page {stops:?}");
     }
+    // A build without the attribute has no code that changes the stops of an open sheet.
+    if exact_core_plan::native_tables::limits_sheet_stops(plan) {
+        out.push_str("limits\n");
+    }
     for (route, form, width) in plan.sheet_sizes() {
         let _ = writeln!(out, "size {:?}", (route.0 + 1, form, width));
+    }
+    for row in &plan.route_sheet_placements {
+        let _ = writeln!(
+            out,
+            "placement {} {}",
+            row.route.0 + 1,
+            plan.str(row.placement)
+        );
     }
     for (row, undimmed) in sheet_options(plan) {
         let preferences = (row.edge_attached, row.scroll_expands(), row.width_follows());
@@ -123,12 +135,19 @@ pub(super) fn emit_sheet_options(out: &mut String, hooks: &super::SwiftHooks) {
 "#,
         );
     }
-    if hooks.selected_stop && !hooks.live_routes() {
-        out.push_str(r#"@MainActor func requestedSheetStop(_ view: SessionView, _ root: ExactSceneEntry) -> UISheetPresentationController.Detent.Identifier? {
+    let shared_ids = hooks.sheet_stops || hooks.report_stop;
+    if (hooks.selected_stop || shared_ids) && !hooks.live_routes() {
+        swift_sources! { out;
+            shared_ids => ["@MainActor private func sheetStopIds(_ view: SessionView, _ root: ExactSceneEntry) -> [UISheetPresentationController.Detent.Identifier]? {\n"]
+            else r#"@MainActor func requestedSheetStop(_ view: SessionView, _ root: ExactSceneEntry) -> UISheetPresentationController.Detent.Identifier? {
   guard let row: ExactSceneChrome = view.snapshot?.row(root.node, .chrome), row.selected_detent > 0 else { return nil }
-  let ids: [UISheetPresentationController.Detent.Identifier]
+"#;
+        }
+        out.push_str(
+            r#"  let ids: [UISheetPresentationController.Detent.Identifier]
   switch root.route {
-"#);
+"#,
+        );
         let ids = |out: &mut String, scope: &str, specs: &[(u32, Vec<String>)]| {
             for (key, words) in specs {
                 let Some(ids) = words
@@ -155,33 +174,110 @@ pub(super) fn emit_sheet_options(out: &mut String, hooks: &super::SwiftHooks) {
         } else {
             out.push_str("  default: return nil\n");
         }
-        out.push_str(
-            r#"  }
-  let index = Int(row.selected_detent) - 1
+        out.push_str("  }\n");
+        out.when(shared_ids, "  return ids\n}\n");
+        if hooks.selected_stop {
+            if shared_ids {
+                out.push_str(r#"@MainActor func requestedSheetStop(_ view: SessionView, _ root: ExactSceneEntry) -> UISheetPresentationController.Detent.Identifier? {
+  guard let row: ExactSceneChrome = view.snapshot?.row(root.node, .chrome), row.selected_detent > 0,
+"#);
+                out.when(hooks.sheet_stops, "    row.sheet_stops == 0 || row.sheet_stops & (1 << (row.selected_detent - 1)) != 0,\n");
+                out.push_str("    let ids = sheetStopIds(view, root) else { return nil }\n");
+            }
+            out.push_str(
+                r#"  let index = Int(row.selected_detent) - 1
   return ids.indices.contains(index) ? ids[index] : nil
 }
 "#,
-        );
+            );
+        }
     }
-    if hooks.selected_stop || hooks.route_grabber {
-        out.push_str(r#"@MainActor func pendingSheetStops(_ view: SessionView, _ revision: Revision) -> ((SessionView) -> Void)? {
-  guard !revision.chrome.isEmpty, !view.modals.navigation.isEmpty else { return nil }
-  let changes = revision.chrome.compactMap { row -> (node: UInt32, stop: Bool, grabber: Bool)? in
-    guard let old: ExactSceneChrome = view.snapshot?.row(row.node, .chrome) else { return nil }
+    if hooks.report_stop {
+        out.push_str(
+            r#"private final class ReportedStop {
+  let visit: UInt64
+  let generation: UInt32
+  let index: Int
+  init(_ visit: UInt64, _ generation: UInt32, _ index: Int) {
+    self.visit = visit
+    self.generation = generation
+    self.index = index
+  }
+}
+
+@MainActor func reportSelectedStop(
+  _ view: SessionView, _ root: ExactSceneEntry, _ sheet: UISheetPresentationController
+) {
+  guard view.routeDetents[root.route] == nil,
+    let id = sheet.selectedDetentIdentifier ?? sheet.detents.first?.identifier,
+    let snapshot = view.snapshot, let node = snapshot.node(root.node),
+    node.flags & SceneFlag.disabled == 0, !snapshot.inert(root.node),
+    let target = snapshot.nativeTarget(root.node),
+    let index = "#,
+        );
+        out.push_str(if hooks.live_routes() {
+            "loadedRoutes(view)?.stops(view, root.route, root.visit)?.first(where: { $0.id == id })?.declared"
+        } else {
+            "sheetStopIds(view, root)?.firstIndex(of: id)"
+        });
+        out.push_str(r#" else { return }
+  let key = unsafeBitCast(ReportedStop.self, to: UnsafeRawPointer.self)
+  let generation = target.target.generation
+  if let old = objc_getAssociatedObject(sheet, key) as? ReportedStop,
+    old.visit == root.visit, old.generation == generation, old.index == index { return }
+  guard view.postNativeInput(target, .detentchange, request: root.visit, value: String(index)) else { return }
+  objc_setAssociatedObject(sheet, key, ReportedStop(root.visit, generation, index), .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+  view.runPosted(shown: true, activation: false)
+}
+"#);
+    }
+    if hooks.selected_stop || hooks.route_grabber || hooks.sheet_stops {
+        let [field, changed, value] = if hooks.sheet_stops {
+            [
+                ", offered: Bool",
+                "\n    let offered = old.sheet_stops != row.sheet_stops",
+                ", offered",
+            ]
+        } else {
+            [""; 3]
+        };
+        let either = swift(hooks.sheet_stops, " || offered", "");
+        let _ = write!(
+            out,
+            r#"@MainActor func pendingSheetStops(_ view: SessionView, _ revision: Revision) -> ((SessionView) -> Void)? {{
+  guard !revision.chrome.isEmpty, !view.modals.navigation.isEmpty else {{ return nil }}
+  let changes = revision.chrome.compactMap {{ row -> (node: UInt32, stop: Bool, grabber: Bool{field})? in
+    guard let old: ExactSceneChrome = view.snapshot?.row(row.node, .chrome) else {{ return nil }}
     let stop = row.selected_detent != 0 &&
       (old.selected_detent != row.selected_detent || old.detent_request != row.detent_request)
-    let grabber = old.sheet_grabber != row.sheet_grabber
-    return stop || grabber ? (row.node, stop, grabber) : nil
-  }
-  guard !changes.isEmpty else { return nil }
-  return { view in
-    for item in view.modalEntryGroups() {
-      guard let root = item.entries.first, let change = changes.first(where: { $0.node == root.node }),
+    let grabber = old.sheet_grabber != row.sheet_grabber{changed}
+    return stop || grabber{either} ? (row.node, stop, grabber{value}) : nil
+  }}
+  guard !changes.isEmpty else {{ return nil }}
+  return {{ view in
+    for item in view.modalEntryGroups() {{
+      guard let root = item.entries.first, let change = changes.first(where: {{ $0.node == root.node }}),
         view.routeDetents[root.route] == nil, let nav = view.modals.navigation[item.group],
-        !nav.isBeingDismissed, let sheet = nav.sheetPresentationController else { continue }
-"#);
+        !nav.isBeingDismissed, let sheet = nav.sheetPresentationController else {{ continue }}
+"#
+        );
         swift_sources! { out;
             hooks.route_grabber => ["      if change.grabber { applyRouteGrabber(view, root, sheet, initial: false) }\n"];
+            hooks.sheet_stops => [
+                r#"      if change.offered {
+        sheet.animateChanges {
+          routeSheetOptions(view, root, sheet)
+"#,
+                swift(
+                    hooks.selected_stop,
+                    "          if change.stop, let id = requestedSheetStop(view, root) { sheet.selectedDetentIdentifier = id }\n",
+                    "",
+                ),
+                r#"        }
+        view.scheduleModalBoundsSync()
+        continue
+      }
+"#];
             hooks.selected_stop => [r#"      if change.stop, let id = requestedSheetStop(view, root), id != sheet.selectedDetentIdentifier {
         sheet.animateChanges { sheet.selectedDetentIdentifier = id }
         view.scheduleModalBoundsSync()
@@ -190,7 +286,17 @@ pub(super) fn emit_sheet_options(out: &mut String, hooks: &super::SwiftHooks) {
         }
         out.push_str("    }\n  }\n}\n");
     }
-    return_if!(!hooks.window_host || (hooks.sheet_options.is_empty() && !hooks.route_grabber));
+    return_if!(
+        !hooks.window_host
+            || (hooks.sheet_options.is_empty()
+                && hooks.sheet_placements.is_empty()
+                && !hooks.route_grabber
+                && !hooks.sheet_stops)
+    );
+    out.when(
+        hooks.sheet_stops,
+        include_str!("../../../sheet-stops/SheetStops.swift"),
+    );
     if hooks.route_grabber {
         out.push_str(r#"@MainActor private func applyRouteGrabber(
   _ view: SessionView, _ root: ExactSceneEntry, _ sheet: UISheetPresentationController, initial: Bool
@@ -207,12 +313,16 @@ pub(super) fn emit_sheet_options(out: &mut String, hooks: &super::SwiftHooks) {
         hooks.route_grabber,
         "  applyRouteGrabber(view, root, sheet, initial: true)\n",
     );
+    if !hooks.live_routes() && !hooks.sheet_placements.is_empty() {
+        out.push_str("  if #available(iOS 27.0, *) {\n    switch root.route {\n");
+        for (route, word) in &hooks.sheet_placements {
+            let _ = writeln!(out, "    case {route}: sheet.preferredPlacement = .{word}");
+        }
+        out.push_str("    default: break\n    }\n  }\n");
+    }
     if hooks.live_routes() {
-        out.push_str("  loadedRoutes(view)?.apply(root.route, to: sheet)\n}\n");
-    } else if hooks.sheet_options.is_empty() {
-        out.push_str("}\n");
-        return;
-    } else {
+        out.push_str("  loadedRoutes(view)?.apply(root.route, to: sheet)\n");
+    } else if !hooks.sheet_options.is_empty() {
         out.push_str("  switch root.route {\n");
         for (row, limit) in &hooks.sheet_options {
             let route = row.route.0 + 1;
@@ -239,22 +349,38 @@ pub(super) fn emit_sheet_options(out: &mut String, hooks: &super::SwiftHooks) {
                 let _ = writeln!(out, "    sheet.largestUndimmedDetentIdentifier = {id}");
             }
         }
-        out.push_str("  default: break\n  }\n}\n");
+        out.push_str("  default: break\n  }\n");
     }
+    out.when(hooks.sheet_stops, "  limitSheetStops(view, root, sheet)\n");
+    out.push_str("}\n");
     if hooks.live_routes() || hooks.sheet_options.iter().any(|(_, id)| id.is_some()) {
-        out.push_str(r#"@MainActor func reportSheetInteraction(_ view: SessionView, _ root: ExactSceneEntry, _ sheet: UISheetPresentationController) -> Int32 {
-  guard let limit = sheet.largestUndimmedDetentIdentifier,
-    let generation = view.snapshot?.node(root.node)?.generation, let session = view.session
-  else { return 0 }
+        // The page can leave out the undimmed stop, which covers the presenter at every other one.
+        let (guarded, limit) = if hooks.sheet_stops {
+            (
+                "",
+                "sheet.largestUndimmedDetentIdentifier.flatMap(stops.firstIndex(of:))",
+            )
+        } else {
+            (
+                "let limit = sheet.largestUndimmedDetentIdentifier,\n    ",
+                "stops.firstIndex(of: limit)",
+            )
+        };
+        let _ = write!(
+            out,
+            r#"@MainActor func reportSheetInteraction(_ view: SessionView, _ root: ExactSceneEntry, _ sheet: UISheetPresentationController) -> Int32 {{
+  guard {guarded}let generation = view.snapshot?.node(root.node)?.generation, let session = view.session
+  else {{ return 0 }}
   let stops = sheet.detents.map(\.identifier)
   let selected = sheet.selectedDetentIdentifier ?? stops.first
-  let live = stops.firstIndex(of: limit).flatMap { last in
-    selected.flatMap { stops.firstIndex(of: $0) }.map { $0 <= last }
-  } ?? false
-  if root.presenterLive == live { return 0 }
+  let live = {limit}.flatMap {{ last in
+    selected.flatMap {{ stops.firstIndex(of: $0) }}.map {{ $0 <= last }}
+  }} ?? false
+  if root.presenterLive == live {{ return 0 }}
   return exact_session_set_sheet_interaction(session, root.visit, ExactContentOwnerId(node: root.node, generation: generation), live)
-}
-"#);
+}}
+"#
+        );
     }
 }
 
@@ -278,64 +404,7 @@ pub(super) fn sheet_options(
 #[path = "window_hooks_tests.rs"]
 mod tests;
 
-const BORDER_PATTERNS: &str = "apple/border/BorderPatterns.swift";
-
-impl super::SwiftHooks {
-    pub(crate) fn resizable_split(&self) -> bool {
-        self.window_host && self.route_splits.iter().any(|s| s.3 > s.2)
-    }
-
-    pub(crate) fn hides_panes(&self) -> bool {
-        self.window_host && self.route_split && self.pane_choice
-    }
-
-    pub(crate) fn attach_window_sources(&self, sources: &mut Vec<PathBuf>) {
-        let root = crate::root();
-        if self.window_host {
-            sources.group("swift", &["Navigation", "BackStack", "ModalPresent"]);
-            sources.swift(self.back_history, "swift/HistoryPop");
-            sources.swift(!self.account_view, "swift/WindowHost");
-            sources.swift(self.route_split, "panes/SplitHost");
-        }
-        sources.swift(
-            self.window_split_acceptance,
-            "tests/swift/WindowSplitChecks",
-        );
-        if self.resident
-            || self.navigation_acceptance
-            || self.tabs_acceptance
-            || self.notes_acceptance
-        {
-            sources.push(root.join("apple/development/Visibility.swift"));
-        }
-        if self.resident {
-            sources.group("development", &["Input", "Listener", "FrameSpan"]);
-        }
-        sources.swift(self.tabs_acceptance, "development/Input");
-        if self.notes_acceptance {
-            let patterns = root.join(BORDER_PATTERNS);
-            if !sources.contains(&patterns) {
-                sources.push(patterns);
-            }
-            sources.push(root.join("apple/development/Input.swift"));
-            sources.group(
-                "tests/swift",
-                &[
-                    "Notes",
-                    "Comparison",
-                    "Fixtures",
-                    "Drawing",
-                    "SceneChecks",
-                    "Buttons",
-                    "Fields",
-                    "Timing",
-                    "Back",
-                    "WireNotes",
-                ],
-            );
-        }
-    }
-}
+pub(super) const BORDER_PATTERNS: &str = "apple/border/BorderPatterns.swift";
 
 /// Emit `SessionView` extension methods for `WindowHost`, `SplitHost`, and `ExactApp` session
 /// creation (compiling to `@inline(__always)` zero-cost stubs when unselected, `P9`).
@@ -385,7 +454,14 @@ pub(super) fn emit_session_hooks(out: &mut String, hooks: &super::SwiftHooks) {
         !body.is_empty(), "declaredRouteDetents(_ route: UInt32, visit: UInt64) -> [UISheetPresentationController.Detent]?" =>
             &body, "nil";
     }
-    out.when(activity, "  private func ensureWindowHost() -> WindowHost { if let h = windowHost as? WindowHost { return h }; let h = WindowHost(); windowHost = h; return h }\n");
+    if activity {
+        let host = swift(
+            hooks.restoration_lookup,
+            "RestoringWindowHost",
+            "WindowHost",
+        );
+        let _ = writeln!(out, "  private func ensureWindowHost() -> WindowHost {{ if let h = windowHost as? WindowHost {{ return h }}; let h = {host}(); windowHost = h; return h }}");
+    }
     methods! { out;
         activity, "publishWindowActivity()" => "ensureWindowHost().publishActivity(self)";
         activity || scenes, "drainWindowIntents()" =>
@@ -495,186 +571,10 @@ func destroySharedExactApp(_ delegate: AppDelegate, _ slot: inout UnsafeMutableR
     );
 }
 
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct OwnerPolicy {
-    pub arrangement: bool,
-    pub route_bar: bool,
-    pub edge_bar: bool,
-    pub enabled: bool,
-    pub keep_height: bool,
-    pub owner_keyboard: bool,
-    pub keyboard_guide: bool,
-    pub keyboard_tracking: bool,
-    pub chain: bool,
-    pub insets: selection::inset_readers::InsetReaders,
-    pub reloadable: bool,
-    pub vertical_bar: bool,
-    pub sidebar: bool,
-    pub bar_width: bool,
-    pub bar_guide: bool,
-    pub view_geometry: bool,
-    pub size_classes: bool,
-    pub document_regions: bool,
-    pub inspector: bool,
-    pub search_detail: bool,
-    pub search_controls: bool,
-    pub reorder_credit: bool,
-    pub section_reorder: bool,
-    pub element_scroll: bool,
-    pub resize_end: bool,
-    pub smooth_end: bool,
-    pub smooth_row: bool,
-    pub scroll_policy: bool,
-    pub scroll_content_inset: bool,
-    pub view_margins: bool,
-    pub controller_margins: bool,
-    pub scroll_phase: bool,
-    pub scroll_geometry: bool,
-    pub scroll_indicators: bool,
-    pub scroll_drag_start: bool,
-    pub scroll_drag_end: bool,
-    pub status_bar_ports: bool,
-    pub sibling_scrolls: bool,
-    pub scroll_changes: bool,
-    pub scroll_completion: bool,
-}
-
-impl OwnerPolicy {
-    pub(crate) fn select_geometry(
-        &mut self,
-        plan: &exact_plan::Plan,
-        resident: bool,
-        dynamic_core: bool,
-        canvas: bool,
-    ) -> bool {
-        let reloadable = resident || dynamic_core;
-        self.document_regions |= reloadable;
-        // The starter plan has no readers. A later plan can measure a view or scroll port.
-        self.scroll_geometry |= reloadable && !canvas;
-        self.scroll_phase |= reloadable && !canvas;
-        self.view_geometry |= reloadable && !canvas;
-        self.reloadable = reloadable && !canvas;
-        self.enabled || resident || self.view_geometry || selection::fold_env(plan)
-    }
-
-    pub(crate) fn reports_owners(self) -> bool {
-        self.enabled || self.reloadable
-    }
-
-    pub(crate) fn samples_bands(self) -> bool {
-        self.reloadable || self.chain || self.owner_band()
-    }
-
-    fn owner_band(self) -> bool {
-        self.insets.reserved || self.vertical_edge() || self.sidebar || self.keyboard_guide
-    }
-
-    fn vertical_edge(self) -> bool {
-        self.vertical_bar || self.bar_width
-    }
-}
-
-fn fitted_routes(specs: &[(u32, Vec<String>)]) -> impl Iterator<Item = u32> + '_ {
-    specs
-        .iter()
-        .filter(|(_, stops)| stops.iter().any(|stop| stop == "fit-content"))
-        .map(|(route, _)| *route)
-}
-
-pub(crate) fn owner_policy(plan: &exact_plan::Plan) -> OwnerPolicy {
-    use exact_schema::{safe_area, PropId, StyleId};
-    let has = |prop| selection::native_property(plan, &[prop]);
-    let listens = |event| selection::listens(plan, event);
-    let widget = selection::property_values(plan, PropId::InteractiveWidget)
-        .next()
-        .and_then(|code| selection::literal_string(plan, code));
-    let insets = selection::inset_readers::inset_readers(plan);
-    let hatch = |name: &str| {
-        insets.routed
-            && selection::property_values(plan, PropId::Hatch)
-                .any(|code| selection::literal_string(plan, code) == Some(name))
-    };
-    let arrangement = hatch("arranged-panes");
-    let inspector = selection::attached_inspectors(plan);
-    let keyboard_reader = exact_core_plan::geometry_keyboard(plan);
-    let owner_keyboard = inspector
-        || insets.routed
-            && (selection::uikit_search(plan)
-                || plan.bindings.iter().any(|b| b.is_style(StyleId::SafeArea)));
-    let chain = selection::native_chain(plan);
-    let bar_width = exact_core_plan::geometry_bar(plan)
-        || selection::style_reads(plan, |_, _, s| {
-            exact_kernel_style::style::env::reads_bar_inset(s)
-        });
-    let (vertical_bar, sidebar) = exact_core_plan::geometry_chrome(plan);
-    OwnerPolicy {
-        chain,
-        insets,
-        reloadable: false,
-        bar_width,
-        bar_guide: exact_core_plan::geometry_bar_guide(plan),
-        vertical_bar,
-        sidebar,
-        size_classes: selection::size_classes(plan),
-        view_geometry: exact_core_plan::geometry_view(plan)
-            || selection::view_region_styles(plan)
-            || selection::readable_rows(plan),
-        arrangement,
-        route_bar: hatch("navigation-bar"),
-        edge_bar: selection::scroll_edge_bar(plan),
-        scroll_policy: selection::native_property(plan, &safe_area::SCROLL_PROPERTIES),
-        scroll_content_inset: has(PropId::ScrollContentInset),
-        controller_margins: has(PropId::RespectsSystemMinimumLayoutMargins)
-            || selection::style_reads(plan, |id, _, s| {
-                id == StyleId::SafeArea as u16 && s.starts_with("controller ")
-            }),
-        view_margins: selection::native_property(plan, &safe_area::MARGIN_PROPERTIES),
-        // UIKit extends the detail under the primary and supplies its safe area.
-        enabled: plan.route_splits.iter().any(|s| s.max_pane > s.min_pane)
-            || plan.pane_slots().next().is_some()
-            || chain
-            || bar_width
-            || vertical_bar
-            || sidebar
-            || arrangement
-            || widget.is_some()
-            || insets.controller
-            || owner_keyboard
-            || keyboard_reader
-            // Fitted sheets need the controller's safe area before their content resizes.
-            || fitted_routes(&route_detent_specs(plan)).next().is_some()
-            || exact_core_plan::native_tables::page_stops(plan).any(|(_, words)| words.iter().any(|word| word == "fit-content")),
-        document_regions: insets.regions
-            || selection::style_reads(plan, |_, _, s| selection::reads_layout_region(s)),
-        owner_keyboard: owner_keyboard || keyboard_reader,
-        keyboard_guide: exact_core_plan::geometry_keyboard_guide(plan),
-        keyboard_tracking: exact_core_plan::geometry_keyboard_tracking(plan),
-        inspector,
-        search_controls: selection::search_controls(plan),
-        search_detail: owner_keyboard && has(PropId::SearchResultsPlacement),
-        scroll_phase: exact_core_plan::geometry_scroll_phase(plan),
-        scroll_geometry: selection::geometry_scroll(plan),
-        scroll_indicators: selection::scroll_indicators(plan),
-        scroll_drag_start: exact_core_plan::scroll_drags(plan),
-        scroll_drag_end: selection::scroll_drag_end(plan),
-        status_bar_ports: arrangement || super::multiple_ports(plan),
-        sibling_scrolls: super::sibling_scrolls(plan),
-        scroll_changes: listens(exact_plan::EventKind::Scroll),
-        scroll_completion: listens(exact_plan::EventKind::Scrollend)
-            || exact_core_plan::presentation::has_swipe_toggles(plan),
-        reorder_credit: insets.scroll_credit && has(PropId::ReorderFor),
-        section_reorder: exact_core_plan::lists::uses_section_reorder(plan),
-        element_scroll: exact_core_link::plan_uses_element_scroll(plan),
-        resize_end: exact_core_plan::any_command(plan, |name, n| {
-            name == "scrollIntoView" && n == 4
-        }),
-        smooth_end: selection::smooth_end_reveal(plan),
-        smooth_row: selection::smooth_row_reveal(plan),
-        keep_height: owner_keyboard
-            || (insets.routed && keyboard_reader)
-            || matches!(widget, Some("overlays-content" | "resizes-visual")),
-    }
-}
+#[path = "window_owner.rs"]
+mod owner;
+use owner::fitted_routes;
+pub(crate) use owner::{owner_policy, OwnerPolicy};
 
 /// The Swift test that the route of `entry` fits its sheet to its content.
 pub(super) fn fits_route(hooks: &super::SwiftHooks, host: &str) -> Option<String> {
@@ -724,6 +624,7 @@ pub(super) fn emit_owner_hooks(out: &mut String, hooks: &super::SwiftHooks) {
     swift_sources! { out;
         hooks.window_host && (policy.controller_margins || reloaded_margins) => [include_str!("../../../swift/ControllerMargins.swift")];
         policy.view_margins || reloaded_margins => [include_str!("../../../swift/ViewMargins.swift")];
+        ((hooks.native_tab_bar && policy.accessory_environment) || policy.reloadable) && !hooks.canvas => [include_str!("../../../swift/AccessoryEnvironment.swift")];
         (policy.size_classes || policy.reloadable) && !hooks.canvas => [include_str!("../../../swift/SizeClasses.swift")];
         policy.view_geometry && !hooks.canvas => [include_str!("../../../swift/ViewGeometry.swift")];
         policy.keyboard_tracking => [include_str!("../../../keyboard/KeyboardEdges.swift")];
@@ -879,6 +780,15 @@ func lendPixels(_ view: UIView, from source: UIView) {
         policy.keep_height => [&reader("keepsViewportHeight", true)];
         live || insets.keyboard => [&inset_reader("readsKeyboardHeight", "keyboard", true)];
         hooks.snap => [include_str!("../../../swift/SnapAreas.swift")];
+        hooks.snap && policy.snap_changes => [
+            include_str!("../../../scroll/SnapChanges.swift"),
+            r#"@MainActor private func postSnapChange(
+  _ host: SessionView, _ scene: Snapshot, _ target: ExactSceneTarget, _ value: String
+) -> Bool {
+  guard let shown = scene.nativeTarget(target.node) else { return false }
+  return host.postNativeInput(shown, .scrollsnapchange, value: value)
+}
+"#];
     }
     let needs_credit = live
         || (hooks.gestures && policy.reorder_credit)
@@ -1079,58 +989,13 @@ impl super::SwiftHooks {
         self.select_chrome_badges(chrome, sources);
         self.header_default = chrome && (reloadable || selection::header_default(plan));
         self.bar_axis = chrome && (reloadable || exact_core_plan::bar_axis(plan));
+        self.back_display = chrome && (reloadable || selection::back_title(plan));
         self.chrome_prominence = chrome
             && self.button
             && self.native_hints
             && (reloadable || selection::prominent_header_button(plan));
         self.chrome_readouts = chrome && (reloadable || selection::has_role(plan, &["status"]));
         sources.swift(self.chrome_readouts, "swift/ChromeReadout");
-    }
-
-    fn sidebar_lists(&self) -> bool {
-        self.grouped_rows
-            && self.owner.inspector
-            && self.window_host
-            && self.route_split
-            && self.chrome_badges
-    }
-
-    pub(crate) fn select_list_paint(
-        &mut self,
-        plan: &exact_plan::Plan,
-        dynamic: bool,
-        sources: &mut Vec<PathBuf>,
-    ) {
-        self.pinned_headers = self.appearance && (dynamic || selection::pinned_headers(plan));
-        self.grouped_rows =
-            self.appearance && (dynamic || exact_core_plan::presentation::has_grouped_rows(plan));
-        sources.swift(self.pinned_headers, "list-placement/SectionPinning");
-        sources.swift(self.pinned_headers, "swift/SectionHeaders");
-        self.swipe_actions =
-            self.snap && (dynamic || exact_core_plan::presentation::has_swipe_groups(plan));
-        sources.swift(self.swipe_actions, "list-placement/SwipeRow");
-        sources.swift(self.swipe_actions, "swift/SwipeActions");
-        let rests = dynamic || exact_core_plan::presentation::has_swipe_toggles(plan);
-        sources.swift(self.snap && self.row_recycle && rests, "swift/SwipeRest");
-        sources.swift(
-            self.snap && self.row_recycle && self.appearance,
-            "list-placement/PageReuse",
-        );
-        if self.grouped_rows {
-            sources.push(crate::root().join("apple/swift/GroupedLines.swift"));
-            sources.swift(true, "list-placement/GroupedTitle");
-            sources.swift(
-                dynamic || selection::readable_rows(plan),
-                "list-placement/ReadableLines",
-            );
-            self.delete_rows =
-                self.snap && (dynamic || exact_core_plan::presentation::has_grouped_delete(plan));
-            sources.swift(self.delete_rows, "swift/DeleteDismissal");
-            sources.swift(self.sidebar_lists(), "panes/SidebarList");
-            self.sidebar_counts = self.sidebar_lists()
-                && (dynamic || exact_core_plan::presentation::has_grouped_counts(plan));
-            sources.swift(self.sidebar_counts, "panes/SidebarCount");
-        }
     }
 
     pub(super) fn emit_scroll_base(&self, out: &mut String, scroll: &str) {
@@ -1331,7 +1196,12 @@ pub(crate) fn attach_effect_hosts(
 ) {
     let enabled = |uses: fn(&exact_plan::Plan) -> bool| !canvas && (reloadable || uses(plan));
     if enabled(exact_core_plan::uses_text_selection) {
-        if reloadable || exact_core_plan::uses_selectable_paragraph(plan, AdmissionHost::UIKit) {
+        let articles = reloadable || selection::selectable_articles(plan);
+        if articles {
+            sources.group("selection", &["Article", "ArticleNavigation"]);
+            sources.swift(hooks.tier2_text, "selection/GlyphArticle");
+        }
+        if articles || exact_core_plan::uses_selectable_paragraph(plan, AdmissionHost::UIKit) {
             sources.swift(hooks.tier2_text, "selection/MeasuredParagraph");
             let links = reloadable
                 || exact_core_plan::presentation::uses_paragraph_links(plan, AdmissionHost::UIKit);
@@ -1340,6 +1210,7 @@ pub(crate) fn attach_effect_hosts(
                 "selection",
                 &["ParagraphStorage", "SelectableParagraph", file],
             );
+            hooks.select_paragraph_reports(plan, reloadable, sources);
             let undo = reloadable || crate::selection::undo_button(plan);
             sources.swift(undo, "selection/ParagraphUndo");
             sources.swift(exact_core_plan::atom_faces(plan), "selection/AtomCopy");
@@ -1348,7 +1219,7 @@ pub(crate) fn attach_effect_hosts(
                 "selection/PressParagraph",
             );
         }
-        if reloadable || exact_core_plan::uses_selection_group(plan, true) {
+        if reloadable || selection::selection_labels(plan) {
             hooks.selected_labels = true;
             sources.group("swift", &["TextSelection", "TextSelectionLayout"]);
         }
@@ -1359,25 +1230,9 @@ pub(crate) fn attach_effect_hosts(
     if reloadable || exact_core_link::plan_uses_border_patterns(plan) {
         sources.push(crate::root().join(BORDER_PATTERNS));
     }
-    if reloadable {
-        hooks.vector_colours = crate::build::system_colours::all();
-    } else if !canvas {
-        hooks.vector_colours = exact_vector::uikit_system_colors(plan);
-    }
-    hooks.vector_motion = enabled(exact_vector::uikit_moves);
-    hooks.vector_loops =
-        enabled(|plan| exact_vector::has_loops(plan, exact_vector::Catalogue::Uikit));
-    if !canvas && reloadable {
-        hooks.background_colours = crate::build::system_colours::all();
-    } else if !canvas {
-        hooks.background_colours = exact_core_link::system_backgrounds(plan);
-    }
-    let background = !hooks.background_colours.is_empty();
-    sources.swift(background, "accent/SystemBackground");
-    let accent = enabled(exact_core_link::plan_paints_accent);
-    sources.swift(accent, "accent/AccentPaint");
     let moves = enabled(exact_core_link::accent_follows_dial);
     sources.swift(moves, "accent/WindowAccent");
+    crate::build::system_colours::attach_colours(hooks, plan, canvas, reloadable, sources);
     hooks.alpha_shadow = enabled(exact_core_link::plan_uses_alpha_shadow);
     hooks.box_shadow = hooks.alpha_shadow || enabled(exact_core_link::plan_uses_box_shadow);
     hooks.transform = !canvas && (reloadable || hooks.uses_transform);
@@ -1385,6 +1240,10 @@ pub(crate) fn attach_effect_hosts(
     sources.swift(hooks.box_shadow, "shadow/BoxShadowHost");
     sources.swift(hooks.alpha_shadow, "shadow/AlphaShadows");
     sources.swift(hooks.transform, "transform/TransformHost");
+    sources.swift(
+        hooks.transform && enabled(selection::shared_labels),
+        "transform/SharedLabels",
+    );
     let timing = hooks.transform || hooks.vector_motion;
     sources.swift(timing, "transform/TransitionTiming");
     sources.swift(hooks.vector_motion, "vectors/Timing");

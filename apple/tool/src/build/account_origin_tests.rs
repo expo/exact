@@ -252,30 +252,31 @@ fn an_ios_account_app_that_can_open_another_window_shares_its_origin() {
             contract::format_compile_errors(&errors).into()
         });
         let origin = compiled.unwrap().1.unwrap();
-        let archive = delivery::AccountArchive {
-            catalogue: "rust",
-            archive: origin.archive,
-            origin: &origin,
-            button_hints: false,
-            access_options: false,
-            accessibility_actions: false,
-            access_focus: false,
-            access_disabled: false,
-            press_detail: false,
-            pointer_events: false,
-            pointer_samples: false,
-            context_events: false,
-            apple_backdrop: false,
-            popover_side: false,
-            popover_anchor: false,
-            background_layers: false,
-            live_options: false,
-        };
+        let archive = origin_product::account_archive(
+            "rust",
+            origin.archive,
+            &origin,
+            &swift_hooks::SwiftHooks::default(),
+        );
         let target = catalogue::target(true);
         let (_, dev) =
             delivery::archive_command(target, "account-origin", Some(archive), true).unwrap();
+        let tokens = delivery::AccountArchive {
+            search_tokens: true,
+            ..archive
+        };
+        let (_, tokens) =
+            delivery::archive_command(target, "account-origin", Some(tokens), false).unwrap();
         let (_, archive) =
             delivery::archive_command(target, "account-origin", Some(archive), false).unwrap();
+        for (args, selected) in [(&archive, false), (&tokens, true)] {
+            let dir = args.iter().position(|arg| arg == "--target-dir").unwrap() + 1;
+            assert_eq!(
+                args.iter().any(|arg| arg.contains("exact_search_tokens")),
+                selected
+            );
+            assert_eq!(args[dir].contains("-tokens"), selected, "{}", args[dir]);
+        }
         for (args, development) in [(&dev, true), (&archive, false)] {
             let dir = args.iter().position(|arg| arg == "--target-dir").unwrap() + 1;
             assert_eq!(args[dir].contains("-development"), development);
@@ -425,7 +426,7 @@ fn account_sources_require_the_selected_account_archive() {
     origin.check_view(false, true).unwrap();
     assert!(origin.check_view(false, false).is_err());
 
-    // A URL opener that waits for a reply is unavailable on every UIKit product.
+    // The account archive cannot return a URL result.
     let text = fs::read_to_string(&source)
         .unwrap()
         .replace("column:", "column id=\"status\":")
@@ -943,6 +944,37 @@ fn account_product_accepts_bundled_typescript_and_images_together() {
     )
     .unwrap();
     assert!(super::selected(app.path()).unwrap().is_some());
+    let (_, origin) = origin::compile_for_build(
+        None,
+        &app.path().join("app.contract"),
+        origin::Target::Standalone(app.path(), false),
+        false,
+        |errors| contract::format_compile_errors(&errors).into(),
+    )
+    .unwrap();
+    let account = origin.as_ref().unwrap();
+    assert!(account.account_sources);
+    for json in [None, Some(Vec::new())] {
+        let hooks = swift_hooks::SwiftHooks {
+            delivery: delivery::hooks(&json, &origin, None),
+            ..Default::default()
+        };
+        let mut links = String::new();
+        hooks.emit(&mut links);
+        assert_eq!(links.contains("exact_ibex_update_loads("), json.is_some());
+        let archive = origin_product::account_archive("rust", account.archive, account, &hooks);
+        let (_, args) = delivery::archive_command(
+            catalogue::target(false),
+            "account-origin",
+            Some(archive),
+            false,
+        )
+        .unwrap();
+        assert_eq!(
+            args.iter().any(|a| a.contains("exact_update_script")),
+            json.is_some()
+        );
+    }
     fs::remove_file(app.path().join("app.ts")).unwrap();
     assert!(super::selected(app.path()).unwrap_err().contains("welcome"));
 }
@@ -968,6 +1000,30 @@ export async function welcome() { return {subject: await read("totp.entries") ==
             .map_err(|why| why.to_string())
     };
     assert!(resolve(source).unwrap());
+    // The bundler resolves .cjs to .cts even when the Contract import walk misses it.
+    fs::write(
+        app.path().join("vault.cts"),
+        r#"export { read } from "exact:secrets";"#,
+    )
+    .unwrap();
+    let indirect = source.replace("exact:secrets", "./vault.cjs");
+    assert!(resolve(&indirect).unwrap());
+    for entry in [source, &indirect] {
+        let protected = resolve(&entry.replace(
+            "secret.keep totp.entries",
+            "secret.keep totp.entries biometry-current-set",
+        ))
+        .unwrap_err();
+        for word in [
+            "iOS",
+            "collection",
+            "biometry-current-set",
+            "totp.entries",
+            "secret.keep",
+        ] {
+            assert!(protected.contains(word), "{protected}");
+        }
+    }
     let denied =
         resolve(&source.replace("secret.keep totp.entries", "secret.keep other")).unwrap_err();
     assert!(denied.contains("totp.entries"), "{denied}");
@@ -1445,4 +1501,51 @@ fn account_archive_folders_distinguish_stream_rows_and_readers_on_both_hosts() {
             .len()
     });
     assert_eq!(distinct, [choices.len(); 2], "{paths:?}");
+}
+
+#[test]
+fn password_products_select_a_native_sheet_and_no_callback_scheme() {
+    let app = account_app(true);
+    let path = app.path().join("app.json");
+    let mut manifest: serde_json::Value =
+        serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    manifest["auth"] = serde_json::from_str(include_str!(
+        "../../../../contract/tests/fixtures/account/password-auth.json"
+    ))
+    .unwrap();
+    manifest["auth"]["tokenRequest"] = serde_json::json!({
+        "format":"json", "usernameField":"email", "subjectField":"user.id", "headers":{"apikey":"public-key"}
+    });
+    fs::write(&path, manifest.to_string()).unwrap();
+    let plan = collection(app.path()).unwrap();
+    let (_, origin) = origin::compile_for_build(
+        None,
+        &app.path().join("app.contract"),
+        origin::Target::Standalone(app.path(), false),
+        false,
+        |errors| contract::format_compile_errors(&errors).into(),
+    )
+    .unwrap();
+    let mut args = Vec::new();
+    link(&mut args, true, origin.as_ref(), true).unwrap();
+    assert_eq!(args, ["-framework", "Security"]);
+    for (ios, field) in [
+        (true, "isSecureTextEntry = true"),
+        (false, "NSSecureTextField"),
+    ] {
+        let account = select_for(app.path(), &plan, ios).unwrap().unwrap();
+        assert_eq!(account.callback_scheme(), None);
+        let (line, grant) = account.record.split_once('\n').unwrap();
+        assert_eq!(grant, "auth.access_token");
+        let json = line.strip_prefix("password ").unwrap();
+        let config: exact_auth_oauth::AuthConfig = serde_json::from_str(json).unwrap();
+        assert_eq!(config.grant, exact_auth_oauth::Grant::Password);
+        assert_eq!(
+            serde_json::to_value(config.token_request).unwrap(),
+            manifest["auth"]["tokenRequest"]
+        );
+        let swift = hooks(&account.record, false, &mut String::new(), ios);
+        assert!(swift.contains(field));
+        assert!(!swift.contains("startAuthSignIn("));
+    }
 }

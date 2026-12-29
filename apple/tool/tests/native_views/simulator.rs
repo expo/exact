@@ -315,6 +315,17 @@ fn check_clipboard_copy(test: &str) -> exact_apple_tool::Result<()> {
 }
 
 #[test]
+#[ignore = "copies a PNG from app.ts on an owned iOS simulator"]
+fn a_refused_png_leaves_the_copied_picture_in_place() -> exact_apple_tool::Result<()> {
+    check_native_fixture(
+        "clipboard-picture",
+        "../../../modules/packages/clipboard/tests/picture/app.contract",
+        "testPicture",
+        include_str!("../../../../modules/packages/clipboard/tests/picture/Observe.swift"),
+    )
+}
+
+#[test]
 #[ignore = "waits for a copied text to expire on an owned iOS simulator"]
 fn a_copied_code_expires() -> exact_apple_tool::Result<()> {
     check_native_fixture(
@@ -729,4 +740,35 @@ fn pencil_interaction_delivers_typed_gestures() -> exact_apple_tool::Result<()> 
         "{output:?}"
     );
     Ok(())
+}
+
+#[test]
+fn goal_gauge_requires_an_import() {
+    use exact_apple_tool::build::native_views::local;
+    let app = repo_root().join("apple/tool/tests/native_views/gauge");
+    let source = app.join("app.contract");
+    let plain = contract::compile("component App:\n  view:\n    text \"Hello\"\n").unwrap();
+    for host in ["ios", "macos"] {
+        let built =
+            contract::compile_path_for_build(&source, Default::default(), Some(host)).unwrap();
+        let gauge = built.compiled.0.unwrap().0;
+        let packages = if host == "ios" {
+            local::ios
+        } else {
+            local::macos
+        };
+        assert!(packages(&gauge, &app).unwrap().selected());
+        assert!(!packages(&plain, &app).unwrap().selected());
+    }
+}
+
+#[test]
+#[ignore = "reads a circular goal in an owned iOS simulator"]
+fn goal_gauge() -> exact_apple_tool::Result<()> {
+    check_native_fixture(
+        "goal-gauge",
+        "native_views/gauge/app.contract",
+        "testGoalGauge",
+        include_str!("Goal.swift"),
+    )
 }

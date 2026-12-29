@@ -7,7 +7,9 @@ use contract_syntax::{
 use std::collections::BTreeMap;
 
 pub(crate) mod commands;
-use commands::{into_view_args, picker_args, root_font_size_args, save_file_args, share_args};
+use commands::{
+    into_view_args, picker_args, root_font_size_args, save_file_args, share_args, show_file_args,
+};
 mod midi;
 mod observe;
 mod open_url;
@@ -713,14 +715,17 @@ pub(super) fn check_command(
     if name == "share" {
         return share_args(args, scope, shapes, span);
     }
+    if name == "showFile" {
+        return show_file_args(args, scope, shapes, span);
+    }
     if name == "saveFile" {
         return save_file_args(args, scope, shapes, span);
     }
     if name == "requestPermission" {
         return permission::args(args, scope, shapes, span);
     }
-    if name == "openURL" {
-        return open_url::args(args, scope, shapes, span);
+    if matches!(name, "openURL" | "canOpenURL") {
+        return open_url::args(name, args, scope, shapes, span);
     }
     if name.starts_with("show") && name.ends_with("Picker") && name != "showPicker" {
         return picker_args(name, args, scope, shapes, span);
@@ -1112,6 +1117,31 @@ pub fn surface_color<'a>(
 
 /// One element attribute's value.
 pub(super) fn check_attr(a: &Attr, scope: &Scope, shapes: &Shapes) -> Result<(), TypeError> {
+    if a.name == "-exact-rotor" {
+        // Normalization puts includes(keys, key) on the row. Point to the list declaration.
+        let args = match &a.value {
+            Expr::Ternary(test, ..) if !a.written => match test.as_ref() {
+                Expr::Call(op, args, _) if op == "includes" => args.as_slice(),
+                _ => &[],
+            },
+            _ => &[],
+        };
+        let valid = match args {
+            [keys, key] => {
+                let list = infer(keys, scope, shapes)?;
+                infer(key, scope, shapes)?.is_string()
+                    && accepts_expr(&Ty::List(Box::new(Ty::String)), keys, &list, scope, shapes)
+            }
+            _ => false,
+        };
+        if !valid {
+            return err(
+                "type-argument",
+                "Give `-exact-rotor` a list of strings in `keys` and use a stable string key for each row.",
+                a.span,
+            );
+        }
+    }
     if matches!(a.name.as_str(), "swipeLeading" | "swipeTrailing")
         && matches!(&a.value, Expr::Call(name, ..) if name == "SwipeActions")
     {

@@ -50,6 +50,7 @@ uint32_t exact_session_take_window_intent(void *, const uint8_t **, size_t *, co
 uint32_t exact_session_take_host_commands(void *, void *, void (*)(void *, uint32_t, uint32_t));
 uint32_t exact_session_acknowledge_host_commands(void *, const ExactSceneAcknowledgement *, void *, void (*)(void *, uint32_t, uint32_t));
 uint8_t exact_session_app_scheme(void *);
+uint64_t exact_session_restoration_ticket(void *);
 const uint8_t *exact_session_export_nav(void *, size_t *);
 bool exact_session_restore_nav(void *, const uint8_t *, size_t);
 bool exact_session_run(void *);
@@ -131,6 +132,7 @@ typedef struct ExactIdentifierCursor ExactIdentifierCursor;
 typedef void (*ExactIdentifierReceive)(void *, uint32_t, uint32_t, const uint8_t *, size_t);
 ExactIdentifierCursor *exact_session_identifiers(void *, ExactIdentifierCursor *, void *, ExactIdentifierReceive);
 void exact_identifier_cursor_free(ExactIdentifierCursor *);
+void exact_snapshot_visit_shared_labels(const void *, void *, void (*)(void *, uint32_t, const uint8_t *, size_t));
 const uint8_t *exact_snapshot_side_text(const void *, uint32_t, uint64_t, size_t *);
 
 typedef struct {
@@ -165,7 +167,7 @@ typedef struct {
 } ExactScrollTerms;
 typedef struct { float x, y, width, height; } ExactSegmentRect;
 typedef struct {
-    uint8_t phase;
+    uint8_t phase, gutters[2];
     ExactSafeAreaInsets adjusted;
     ExactSegmentRect frame, content;
 } ExactScrollMeasurement;
@@ -208,11 +210,12 @@ typedef struct {
     bool present;
     float edges[5][4];
 } ExactLayoutRegions;
-// Request bit 8 selects the mounted view’s size classes.
+// Request bit 8 selects local size classes and bit 9 the tab accessory environment.
 uint16_t exact_session_next_view_geometry(void *, size_t *cursor, ExactContentOwnerId *);
 // The guides are the readable content's and a bar's. The arrangement is 0 outside of one. Else bit 0
 // is set, bit 1 if the pane lies in front, and bits 2 and 3 are 1 for a horizontal split, 2 for a vertical.
-// Bits 8–11 and 12–15 hold horizontal and vertical size classes (0 unspecified, 1 compact, 2 regular).
+// Bits 8–11 and 12–13 hold horizontal and vertical size classes (0 unspecified, 1 compact, 2 regular).
+// Bits 14–15 give the tab accessory environment (0 absent, 1 regular, 2 inline).
 int32_t exact_session_update_view_geometry(void *, uint64_t, ExactContentOwnerId, const ExactLayoutRegions *, const ExactSafeAreaInsets *, const ExactSafeAreaInsets *, uint16_t);
 typedef struct {
     uint32_t relation;
@@ -269,7 +272,7 @@ typedef struct {
     bool routed, controller, regions, padding, scroll_credit, dynamic_padding, reserved, keyboard, below_bar;
 } ExactInsetReaders;
 ExactInsetReaders exact_session_inset_readers(void *);
-void exact_session_sheet_preferences(void *, void *, void (*)(void *, uint32_t, bool, double), void (*)(void *, uint32_t, bool, const bool *, const bool *, size_t));
+void exact_session_sheet_preferences(void *, void *, void (*)(void *, uint32_t, bool, double), void (*)(void *, uint32_t, bool, const bool *, const bool *, size_t), void (*)(void *, uint32_t, int32_t));
 void exact_session_page_stops(void *, void *, void (*)(void *, uint32_t, size_t, const char *, double));
 void exact_session_route_stops(void *, void *, void (*)(void *, uint32_t, size_t, const char *, double));
 bool exact_session_reads_native_hierarchy(void *, bool routed);

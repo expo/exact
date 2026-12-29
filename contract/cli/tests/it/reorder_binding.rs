@@ -162,11 +162,10 @@ fn mounted_grid_reorder_requires_one_keyed_tile_and_a_host_that_moves_it() {
     let source = tile_grid();
     let app = crate::diagnostics::App::new("tile-order");
     let path = app.write("app.contract", &source);
-    for target in ["android", "web"] {
+    for target in ["ios", "android", "web"] {
         contract::compile_path_ported_for_target(&path, target).unwrap();
     }
     for (target, remedy) in [
-        ("ios", "virtualized=true"),
         ("macos", "virtualized=true"),
         ("linux", "`box` handles"),
         ("windows", "buttons"),
@@ -179,7 +178,7 @@ fn mounted_grid_reorder_requires_one_keyed_tile_and_a_host_that_moves_it() {
             (e.id.as_str(), e.span.line),
             ("lower-reorder-collection", 7)
         );
-        for hint in [target, "reorderdrop", remedy, "target Android or web"] {
+        for hint in [target, "reorderdrop", remedy, "target iOS, Android or web"] {
             assert!(e.message.contains(hint), "{e}");
         }
     }
@@ -250,7 +249,7 @@ fn saved_plans_require_a_grid_capable_host_even_without_locations() {
     for opt in ["", "virtualized=false"] {
         let grid = tile_grid().replace("display=", &format!("{opt} display="));
         let plan = exact_plan::Plan::decode(&contract::compile(&grid).unwrap().encode()).unwrap();
-        for target in ["web", "android"] {
+        for target in ["web", "android", "ios"] {
             contract::check_plan_target(&plan, target, None, path).unwrap();
         }
         let errors = contract::check_plan_target(&plan, "linux", None, path).unwrap_err();
@@ -301,7 +300,7 @@ fn preview_and_native_admission_locate_each_grid() {
     session
         .check_target(path, Some("web"), &mut Default::default())
         .unwrap();
-    for host in [Some("ios"), None] {
+    for host in [Some("macos"), None] {
         let errors = session
             .check_target(path, host, &mut Default::default())
             .err()
@@ -393,4 +392,42 @@ fn a_drop_takes_only_keys_that_are_strings() {
     }
     let bare = contract::compile(&group_list("item: number, before: string?")).unwrap_err();
     assert!(bare.message.contains("string"), "{bare}");
+}
+
+#[test]
+fn only_mac_grips_can_offer_copy_move() {
+    let source = r#"component App:
+  state result = ""
+  state steps = ["a", "b"]
+  action drop(key: string, before: string?, e: ReorderEvent):
+    result = e.dropEffect
+  view:
+    list id="steps" virtualized=true height=200 reorderdrop=drop:
+      for key in steps key=key:
+        box reorderFor="steps" touch-action="none" dataTransfer=DataTransfer(effectAllowed="copyMove") width=40 height=40
+"#;
+    let path = std::path::Path::new("app.contract");
+    let mut session = contract::CompileSession::new();
+    session.set_contract_overlay(path, source);
+    let plan = contract::compile(source).unwrap();
+    for host in ["macos", "ios", "android", "web", "linux", "windows"] {
+        let checked = session.check_target(path, Some(host), &mut Default::default());
+        let saved = contract::check_plan_target(&plan, host, None, path);
+        for errors in [checked.err(), saved.err()] {
+            if host == "macos" {
+                assert!(errors.is_none(), "{errors:?}");
+            } else {
+                assert!(
+                    errors
+                        .unwrap()
+                        .iter()
+                        .any(|e| e.message.contains("copyMove") && e.message.contains("remove")),
+                    "{host}"
+                );
+            }
+        }
+    }
+    for wrong in ["copy", "move", "copyMove\", text=\"x"] {
+        assert!(contract::compile(&source.replace("copyMove", wrong)).is_err());
+    }
 }

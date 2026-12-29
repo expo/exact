@@ -53,7 +53,7 @@ This app passes `exact check` on the web, iOS, macOS, Android and Linux.
 
 In a shared app, put links with `window="tab"` or `window="separate"` under `if page.platform == "macos":` where `page` reads `exactPage()`. In a Mac app with an [account collection](#share-an-account-between-windows), use `target="_blank"` instead.
 
-Linux and Windows refuse `target` and `window` on a link, so use `openWindow` in an app that ships there. `openWindow` itself does not run in the Windows preview.
+Linux and Windows refuse `window` on a link, and `target` on a link into the app, so use `openWindow` in an app that ships there. They accept `target="_blank"` on a link whose `href` starts with `https://`. It opens in the person's browser, and the app stays where it is. `openWindow` itself does not run in the Windows preview.
 
 [Recipe: a second window](../../@main/contract/reference/docs/recipes/second-window.md) builds a compose window with `target`, and shows which state its two windows share.
 
@@ -86,6 +86,29 @@ Linux and Windows refuse `target` and `window` on a link, so use `openWindow` in
 - On an iPad and on Android, the app's only window stays open. On macOS, Linux and Windows, the app ends with its last window. On Linux, `exact check` refuses `close()` in a game and in an app with live activities.
 - On macOS, `keepRunning` or a status item keeps the app running, and `close()` then hides its first window as `hideWindow()` does.
 
+### Finish work before a window closes
+
+On Linux, an action on `beforeunload` runs when a person closes the window or chooses Quit from a status item. Call `preventDefault()` to keep the window open. Call `close()` when the work is done, which does not ask again:
+
+```contract
+component App:
+  state leaving = false
+  action before:
+    leaving = true
+    preventDefault()
+  action discard:
+    close()
+  view:
+    column beforeunload=before:
+      if leaving:
+        button "Close without saving" press=discard
+```
+
+- Put the one listener on a root view outside any `if` or `for`. `exact check linux` refuses it elsewhere, and in an app with a collection, an account, reminders, live activities, live updates (`updates` with `mode` set to `live`), server regions or a game.
+- Hiding the window to a status item does not ask. If the app keeps a hidden window, the window comes back.
+- A sign-out that closes other windows does not ask them.
+- On the web, the browser [asks the person itself](../../@main/web/INTERACTIONS.md).
+
 On [iPhone Duo](https://developer.apple.com/videos/play/tech-talks/111464/), the inner display allows new windows and the outer display does not. UIKit can report multi-scene support on both displays. If it declines an `openWindow` request, the app gets no failure notice. To keep the current route when a request fails, run `exact module install scenes` in a standalone iOS app. Mark the destination `window=new` so the build enables multiple scenes.
 
 Use the [two-card example](../../@main/modules/schema/src/local/install/scenes/cards.contract) to offer a choice. Import `SceneState`, `sceneState` and `requestScene` from `"local/scenes"`. In the root component, declare `resource scenes = sceneState() as shape SceneState else empty()`. Show Compare only when `scenes.supportsMultipleWindows` is true.
@@ -96,7 +119,7 @@ Call `send request = requestScene(url=path("card"))` with `mutation request as s
 
 Each window has its own `nav`, state and tasks. A [saved collection](data.md#read-records) works in one window only, except in a [Mac or iPad app with accounts](#share-an-account-between-windows).
 
-Changing a root `persist` setting updates the app's other windows. On the web, the app's other open tabs take the change too, unless you [scope the setting to a window](../../@main/web/DATA.md#offline-data-on-the-web).
+Changing a root `persist` setting updates the app's other windows. On the web, the app's other open tabs take the change too, unless you [scope the setting to a window](../../@main/web/DATA.md#offline-data-on-the-web). To keep a value in one browser tab across reloads without a `web_settings` entry, declare the root state with [`restore`](data.md#keep-a-value-with-its-window) instead of `persist`. `exact check windows` refuses `restore`.
 
 On the Mac, `exactPage().name` is the window's name: `main` for the first window, the link's `target` for a named one, and empty for the rest. It is empty on iOS. On the web it is the tab's [`window.name`](https://developer.mozilla.org/en-US/docs/Web/API/Window/name), which is empty in a tab that the reader opened.
 
@@ -201,12 +224,12 @@ component App:
 - **Web:** call `requestFullscreen()` directly from a press or a key. A browser refuses it a few seconds after the last press, so do not wait for a timer or a reply. While one [element](migrate.md#keep-custom-video-controls-in-full-screen-on-the-web) has the screen, `fullscreen` is `true` as well. It stays `false` when the person puts the browser itself in full screen. Safari on iPhone refuses the request for a page.
 - **macOS:** the window moves to its own Space. A hidden or minimized window and Settings stay as they are.
 - **Windows:** the window covers its display without its frame and its menu bar. The app does not hear the Escape that leaves full screen. A window that closes in full screen opens at its earlier size and place. A hidden or minimized window stays as it is, and so does one that [covers every display](platforms/windows.md#cover-every-display).
-- **Linux:** the window covers its display without its title bar and its menu bar, whose shortcuts still work. The app does not hear the Escape that leaves full screen. `fullscreen` is also `true` when the person or the desktop made the window full screen, and Escape then goes to the app. An app with a collection or an account can use both commands and read `exactViewport()`. An app with `app.ts` or native modules and no collection can use both commands, but cannot read `exactViewport()`. Give each command its own button there. A game, an app with live activities and an app with live signed updates have neither command.
+- **Linux:** the window covers its display without its title bar and its menu bar, whose shortcuts still work. The app does not hear the Escape that leaves full screen. `fullscreen` is also `true` when the person or the desktop made the window full screen, and Escape then goes to the app. An app with a collection or an account can use both commands and read `exactViewport()`. An app with native modules or [`copyText()`](../../@main/modules/BUILTINS.md#copy-text) can too, if it has no `app.ts`, local reminders or `openWindow()`. An app with `app.ts` or local reminders and no collection can use both commands, but cannot read `exactViewport()`. Give each command its own button there. A game, an app with live activities and an app with live signed updates have neither command.
 - **iOS and Android:** `exact check` refuses both commands. The app already fills the screen.
 
 ## Move a small window by its empty space
 
-A Mac window moves by its title bar. In a small one, such as a player whose [title is hidden](../../@main/contract/reference/APP-JSON.md#macos-window-size), `app-region="drag"` on a box lets a person move it by the empty space in that box too:
+A Mac window moves by its title bar. In a small one, such as a player whose [title is hidden](../../@main/contract/reference/APP-JSON.md#macos-window-appearance), `app-region="drag"` on a box lets a person move it by the empty space in that box too:
 
 ```contract
 component Player:

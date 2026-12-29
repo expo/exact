@@ -474,6 +474,23 @@ impl HostedWorld {
         })
     }
 
+    /// Encode a recovery point between frames without releasing live input
+    /// or advancing the lifecycle clock. A cold mount releases saved holds.
+    pub fn capture(&mut self, at: WallTime) -> Result<Vec<u8>, Refusal> {
+        self.healthy()?;
+        let sim = self.session.save_whole().map_err(session_refusal)?;
+        let queue = self.queue.snapshot()?;
+        let settings = self.session.settings().encode();
+        let record = self.publications.snapshot()?;
+        envelope::write(
+            self.away.unwrap_or(at),
+            self.returning,
+            self.least_origin,
+            self.focused,
+            [&sim, &settings, &queue, &record],
+        )
+    }
+
     fn healthy(&self) -> Result<(), Refusal> {
         if self.detached {
             return Err(refusal("world is detached; mount a new world"));
@@ -898,6 +915,8 @@ impl World<DeviceEvent> for HostedWorld {
         let session = &mut self.session;
         let wants = overlay_wants || session.wants_frame(VIEW).map_err(frame_refusal)?;
         if self.owed || wants {
+            #[cfg(not(target_arch = "wasm32"))]
+            session.reuse(std::mem::take(out));
             let (mut frame, _) = session.frame(VIEW, phase).map_err(frame_refusal)?;
             #[cfg(all(debug_assertions, feature = "dev-observer"))]
             self.dev.encoded();
@@ -1055,23 +1074,12 @@ impl World<DeviceEvent> for HostedWorld {
     }
 
     fn save(&mut self, at: WallTime) -> Result<Vec<u8>, Refusal> {
-        self.healthy()?;
         if self.last_save.is_some_and(|last| at.0 < last.0) {
             return Err(refusal(
                 "save predates the last capture; retain the newer envelope",
             ));
         }
-        let sim = self.session.save_whole().map_err(session_refusal)?;
-        let queue = self.queue.snapshot()?;
-        let settings = self.session.settings().encode();
-        let record = self.publications.snapshot()?;
-        let bytes = envelope::write(
-            self.away.unwrap_or(at),
-            self.returning,
-            self.least_origin,
-            self.focused,
-            [&sim, &settings, &queue, &record],
-        )?;
+        let bytes = self.capture(at)?;
         self.release()?;
         self.last_save = Some(at);
         Ok(bytes)

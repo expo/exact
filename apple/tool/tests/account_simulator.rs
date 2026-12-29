@@ -19,6 +19,8 @@
 mod cover;
 #[path = "account_origin/link.rs"]
 mod link;
+#[path = "account_simulator/password.rs"]
+mod password;
 #[path = "account_simulator/scenes.rs"]
 mod scenes;
 #[path = "account_simulator/scroller.rs"]
@@ -743,7 +745,10 @@ struct Driver {
 
 impl Driver {
     fn build() -> Driver {
-        let out = build::product_directory("account-simulator-xctest");
+        Self::build_in(build::product_directory("account-simulator-xctest"))
+    }
+
+    fn build_in(out: PathBuf) -> Driver {
         let project = out.join("Observe.xcodeproj");
         let scheme = "xcshareddata/xcschemes/Observe.xcscheme";
         let reference = root().join("apple/tool/tests/dialog_access/Observe.xcodeproj");

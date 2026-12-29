@@ -11,9 +11,12 @@ final class SessionView: UIView {
   let revision = 1
   let generation: UInt32 = 1
   func node(_: UInt32) -> SessionView? { self }
+  func hiddenInScene(_: UInt32) -> Bool { false }
   func postNativeSize(_: UInt32, _: String, _: (Bool) -> Void) {}
   func deliverNativeViewEvent(nodeId: UInt32, kind: SceneNativeEvent, value: String) {}
 }
+
+private func searchCovers(_: SessionView, _: UIView) -> Bool { false }
 
 private final class Drawing: ExactModule {
   override class var views: [String: ExactNativeFactory] {
@@ -405,6 +408,14 @@ private final class TestPan: LayoutPan {
     gate.touchDown(.zero, on: row)
     precondition(gate.accepts(down))
     precondition(!gate.accepts(CGPoint(x: 0, y: -20)), "the list owns an upward drag at its top")
+    let refresh = UIRefreshControl()
+    inner.refreshControl = refresh
+    precondition(!gate.accepts(down), "pan took a pull from the refresh control")
+    gate.reset()
+    gate.touchDown(.zero, on: row)
+    refresh.isEnabled = false
+    precondition(gate.accepts(down))
+    inner.refreshControl = nil
     outer.contentOffset.y = 0
     precondition(!gate.accepts(down), "the outer list still has content above the row")
     outer.isScrollEnabled = false

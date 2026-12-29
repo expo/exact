@@ -61,6 +61,7 @@ pub mod i18n;
 pub mod input;
 pub mod orientation;
 pub mod page;
+pub mod pointers;
 pub mod pool;
 pub mod units;
 mod unsettled;
@@ -728,6 +729,9 @@ impl Plan {
             }
             if face.stretch_min == 0 || face.stretch_max < face.stretch_min {
                 return Err(PlanError::FaceStretch { face: i as u32 });
+            }
+            if face.optical_max < face.optical_min {
+                return Err(PlanError::FaceOptical { face: i as u32 });
             }
         }
         for (i, family) in self.families.iter().enumerate() {

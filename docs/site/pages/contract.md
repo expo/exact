@@ -1024,6 +1024,29 @@ component App:
 
 The answer `{"error":"taken","by":"Ada"}` shows "Ada has it." and `{}` shows "It is yours." Such a refusal counts as a success: `failed(claimed)` is false, and a mutation's `then` runs. If you cannot change the server, a mutation in a standalone iOS or macOS app can [read the status and the whole body in `app.ts`](typescript.md#what-a-function-can-use).
 
+A resource can also ask with a `POST`, for a question that is too long for an address:
+
+```contract
+source preview(excerpt: string) -> string:
+  url "https://api.example.com/preview"
+  method "POST"
+  body json
+  readonly
+
+component App:
+  state draft = ""
+  resource shown = preview(draft) when draft != ""
+  view:
+    column:
+      textarea bind=draft aria-label="Excerpt" placeholder="Paste an excerpt"
+      if current(shown):
+        text shown
+      elif failed(shown):
+        text "Could not load the preview." role="status"
+```
+
+A resource sends its request whenever the view needs the answer, so use one only for a `POST` that asks for no change, and send every other one from an action. `readonly` in the source says so, and [`keep`](#show-rows-without-a-connection) requires it.
+
 ### Keep what loaded when a request fails
 
 A failed request leaves the last answer in `name`. Show it while `current(name)` is true and put the failure beside it, as `Reader` does. `match` draws one case at a time, so `Pending` and `Failed(e)` replace an answer that is already on the screen.
@@ -1258,7 +1281,15 @@ Chrome and Firefox also send an `OPTIONS` request before each one that is held. 
 
 With [sign-in](sign-in.md) that uses a cookie, a 304 needs `Exact-Login` like any other answer.
 
-Over HTTP/2 or HTTP/3 a web page has your server hold every live resource. Otherwise it has it hold one, because a browser opens only six connections to a host. If six windows of one browser show the page over HTTP/1.1, the held requests can take all six. A write or another read then waits for several seconds, so use HTTP/2 there. An iOS, Android or macOS app has it hold two. Exact asks for the others about once a second. Apps on Linux and Windows hold none.
+Over HTTP/2 or HTTP/3 a web page has your server hold every live resource. Otherwise it has it hold one, because a browser opens only six connections to a host. If six windows of one browser show the page over HTTP/1.1, the held requests can take all six. A write or another read then waits for several seconds, so use HTTP/2 there. Apps on Linux and Windows hold none.
+
+An iOS, Android or macOS app has each server hold two live resources at a time. Exact asks for the others about once a second, so there another person's change shows up to a second or more later. You cannot name the two. A resource can be held once it has an answer with an `ETag`, so the first two to get one are held. When the answer of a held one changes, another can take its place. `exact check ios`, `exact check android` and `exact check macos` warn when more than two resources of the root are live over one server at the same time (`lower-live-held`). `--strict` leaves this warning out.
+
+To choose, keep `live` on at most two sources for each screen, the ones whose changes a person waits for:
+
+- Give a resource that only one screen shows a `when` with that screen, as in `when top(nav).name == "chat"`.
+- Answer several small reads from one source.
+- Take `live` off a source if a live answer can tell that it changed. Pass a count or a time from the live answer to it as an argument, such as `ward.notes(room.noteCount)`. The resource then asks when that value changes.
 
 ### Keep a long list up to date
 
@@ -1845,7 +1876,7 @@ This shows `ja-JP, en`. `langOf` gives the nearest `lang` on the element or arou
 
 A component finds its own place with `localId`: `derive own = localId("own")`, `column id=own` and `langOf(own)`. Give each row of a list an `id` of its own too. `canonicalLocale` writes a tag in its usual form and gives `""` for text that is no language tag.
 
-The web, iOS, macOS, Android and Linux accept `lang` and also [choose glyphs and line breaks by it](contract-grammar.md#the-language-of-a-text). `exact check windows` and `contract build --target tvos` refuse `lang`. For those targets, [give the component its own file](#use-another-file-on-one-platform) without `lang`. On Windows, `langOf` gives the page’s language.
+The web, iOS, macOS, Android, Linux and Windows accept `lang` and also [choose glyphs and line breaks by it](contract-grammar.md#the-language-of-a-text). `contract build --target tvos` refuses `lang`. For tvOS, [give the component its own file](#use-another-file-on-one-platform) without `lang`.
 
 #### Plural forms
 

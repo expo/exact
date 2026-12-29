@@ -46,7 +46,13 @@
     max-height:var(--sheet-height)!important;
     border-radius:32px;
   }
-  [data-route-modal][navigationpresentation=modal][navigationdetent^=fit-content] {
+  /*placement{*/[data-route-modal][navigationpresentation=modal][data-sheet-placement=leading] {
+    margin-inline-start:var(--sheet-side)!important;
+  }
+  [data-route-modal][navigationpresentation=modal][data-sheet-placement=trailing] {
+    margin-inline-end:var(--sheet-side)!important;
+  }/*}else{*//*}placement*/
+  [data-route-modal][navigationpresentation=modal]/*limit{*/:is([data-sheet-fit=true],:not([data-sheet-fit])[navigationdetent^=fit-content])/*}else{*/[navigationdetent^=fit-content]/*}limit*/ {
     height:fit-content!important;
   }
 }

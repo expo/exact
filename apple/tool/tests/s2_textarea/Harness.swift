@@ -97,6 +97,7 @@ final class SessionView: UIView {
   let textAreaSelections = TextAreaSelections()
   var commits: [String] = []
   var selections: [(UInt32, UInt64, String)] = []
+  var edits: [String] = []
   var acknowledgement: CFRunLoopObserver?
 
   var writes: [UInt32: Int] = [:]
@@ -155,6 +156,13 @@ final class SessionView: UIView {
     if kind == .selectionchange { selections.append((target.target.node, request, value)) }
     if kind == .compositionend { commits.append("\(request) \(value)") }
     if kind == .markedinput { posts.append((target.target, value, .marked)) }
+    return true
+  }
+  func postNativeInput(
+    _ target: NativeTarget, _ kind: SceneNativeEvent, request: UInt64 = 0, value: String,
+    reportError: Bool
+  ) -> Bool {
+    edits.append(value)
     return true
   }
   func nativeInput(_ target: NativeTarget, _ kind: SceneNativeEvent) {
@@ -269,6 +277,14 @@ struct TextAreaProbeMain {
     checkLeavingField(host, window)
     checkInputMode(window)
     let s = host.snapshot!
+
+    s.nodes[1] = ExactSceneNode(node: 1, generation: 1, flags: 0)
+    let reads = s.nodeReads
+    for view in [UILabel(), UIButton()] {
+      host.views[1] = view
+      host.fieldFace(1)
+    }
+    check(s.nodeReads == reads, "fieldFace read \(s.nodeReads - reads) nodes for two non-editors")
 
     // Stand in for a trait owned by UIKit. An empty scene update must leave it in place.
     for editor in [SceneTextArea(frame: .zero), GrowingTextArea(frame: .zero)] {
@@ -879,6 +895,8 @@ struct TextAreaProbeMain {
     _ = window
     checkInputSelection()
     checkNormalizationEvents()
+    checkInputMode(window, secure: true)
+    checkPromptCommit(window)
     print("S2_TEXTAREA_SIM_PASSED")
     exit(0)
   }
@@ -920,6 +938,9 @@ struct TextAreaProbeMain {
       host.selections.count == 2 && host.selections[1].1 > host.selections[0].1
         && host.selections[1].2 == "3 3 none change\nB🌊c",
       "caret must advance the selection revision")
+    host.edits.removeAll()
+    host.textViewDidChange(area)
+    check(host.edits == ["3 3"], "an edit must bring its selection, not \(host.edits)")
     area.text = s.texts[2]
     area.selectedRange = NSRange(location: area.text.utf16.count, length: 0)
     settleSelection()
@@ -1255,7 +1276,53 @@ struct TextAreaProbeMain {
     input.textInputText = text
   }
 
-  private static func checkInputMode(_ window: UIWindow) {
+  private static func checkPromptCommit(_ window: UIWindow) {
+    let host = SessionView(frame: window.bounds)
+    window.addSubview(host)
+    defer { host.removeFromSuperview() }
+    let scene = host.snapshot!
+    scene.nodes[1] = ExactSceneNode(
+      node: 1, generation: 1, flags: SceneFlag.editable | SceneFlag.fieldInput)
+    scene.hints[1]!.max_length_plus_one = 4
+    for (replacement, expected, position) in [
+      ("", "he", 2), ("", "hl", 1), ("x", "hxl", 2), ("paste", "hpl", 2),
+    ] {
+      let field = ReplyField(frame: window.bounds)
+      field.tag = 1
+      host.views[1] = field
+      host.addSubview(field)
+      host.installField(field, inPrompt: true)
+      host.fieldFace(1)
+      check(field.becomeFirstResponder(), "prompt did not focus")
+      field.text = ""
+      field.setMarkedText("hello", selectedRange: NSRange(location: 5, length: 0))
+      host.edit(field)
+      field.unmarkText()
+      let backspace = expected == "he"
+      let range = NSRange(backspace ? 4..<5 : 1..<2)
+      field.selectedTextRange = field.textInputRange(backspace ? NSRange(5..<5) : range)
+      field.forwardEdits = true
+      host.posts.removeAll()
+      if replacement == "paste" {
+        _ = host.textPasteConfigurationSupporting(
+          field, performPasteOf: NSAttributedString(string: replacement),
+          to: field.selectedTextRange!)
+      } else if host.textField(
+        field, shouldChangeCharactersIn: range, replacementString: replacement)
+      {
+        field.replace(field.selectedTextRange!, withText: replacement)
+      }
+      let caret = NSRange(location: position, length: 0)
+      check(
+        field.text == expected && field.textInputSelection == caret
+          && host.posts.last?.1 == expected,
+        "prompt expected \(expected), got \(field.text!) \(String(describing: field.textInputSelection)) \(host.posts.map(\.1))"
+      )
+      field.removeFromSuperview()
+    }
+  }
+
+  private static func checkInputMode(_ window: UIWindow, secure: Bool = false) {
     let host = SessionView(frame: window.bounds)
     window.addSubview(host)
     defer { host.removeFromSuperview() }
@@ -1266,7 +1333,9 @@ struct TextAreaProbeMain {
     let area = ReplyArea(frame: frame)
     host.installField(line)
     host.installTextArea(area)
+    if secure { s.hints[1]!.secure = 1 }
     for input: ReloadCounting in [line, area] {
+      if secure && input === area { continue }
       let name = input === line ? "input" : "textarea"
       let id: UInt32 = input === line ? 1 : 2
       input.tag = Int(id)

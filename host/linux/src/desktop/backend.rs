@@ -64,6 +64,11 @@ pub(super) trait Backend {
     fn take_close(&mut self) -> bool {
         false
     }
+    /// Whether an action called `removeAllRanges()` since the last frame.
+    #[cfg(feature = "commands")]
+    fn take_unselect(&mut self) -> bool {
+        false
+    }
     /// Whether the app asked for the full screen or for its window back. A game and a drawing
     /// admit neither command.
     fn take_screen(&mut self) -> Option<bool> {
@@ -210,6 +215,10 @@ impl<C: crate::Calls, H: Http> Backend for Host<C, H> {
     fn take_close(&mut self) -> bool {
         self.take_close()
     }
+    #[cfg(feature = "commands")]
+    fn take_unselect(&mut self) -> bool {
+        self.take_unselect()
+    }
     fn take_screen(&mut self) -> Option<bool> {
         self.take_screen()
     }
@@ -302,6 +311,7 @@ impl<C: crate::Calls, H: Http> Backend for Host<C, H> {
     }
     fn input(&mut self, action: Action) -> Result<(), String> {
         match action {
+            Action::RequestClose => self.request_desktop_close(),
             #[cfg(feature = "activities")]
             Action::Activity(event) => {
                 if let Some(service) = self.activities.as_mut() {
@@ -392,6 +402,10 @@ impl<C: crate::Calls, H: Http> Backend for Host<C, H> {
                 (self.engine).terminal_intersect(t.node, seen.inside, seen.ratio)?;
                 self.settle()
             }
+            Action::Resize(t) => {
+                self.engine.terminal_resize(t.node)?;
+                self.settle()
+            }
             Action::Back(_) => self.key(Key::Back).map(|_| ()),
             Action::Dismiss(_, _, depth) => {
                 self.dismiss_menu(depth);
@@ -420,6 +434,11 @@ impl<C: crate::Calls, H: Http> Backend for Host<C, H> {
                 self.settle()
             }
             #[cfg(feature = "commands")]
+            Action::Select(t, selection) => {
+                self.engine.select_text(t.node, &selection)?;
+                self.settle()
+            }
+            #[cfg(feature = "commands")]
             Action::Pick(t, _, text) => {
                 use exact_engine_api::Engine;
                 self.engine
@@ -434,6 +453,11 @@ impl<C: crate::Calls, H: Http> Backend for Host<C, H> {
             #[cfg(feature = "commands")]
             Action::Selected(ticket, outcome) => {
                 self.engine.terminal_selected(ticket, &outcome);
+                self.settle()
+            }
+            #[cfg(feature = "commands")]
+            Action::Formats(t, selection) => {
+                self.engine.terminal_select(t.node, &selection)?;
                 self.settle()
             }
             Action::Submit(t, _) => self.submit(t.node),

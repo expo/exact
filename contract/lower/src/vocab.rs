@@ -69,6 +69,9 @@ pub fn host_note(name: &str) -> Option<&'static str> {
         "-exact-accessibility-action" => Some(
             "Designate one visible button with a press action. Use `magic-tap` on iOS or `escape` on iOS and macOS.",
         ),
+        "-exact-rotor" => Some(
+            "On iOS, offer a named subset of a fully mounted list in row order. Write `-exact-rotor=Rotor(name=\"Missed answers\", keys=missedIds)` with a list of stable string keys.",
+        ),
         "-exact-input-labels" => Some(
             "The names that Voice Control takes for a button on iOS and macOS, in order: `-exact-input-labels=[\"Play pronunciation\", \"Listen\"]`. The first one is shown. VoiceOver keeps the button's own name, and an empty list gives that name back to Voice Control.",
         ),
@@ -102,8 +105,17 @@ pub fn host_note(name: &str) -> Option<&'static str> {
         "navigationPresentation" => Some(
             r#"On a route, how it opens: `"modal"`, `"fullscreen"` or `"popover"`; without it the route is pushed. On a `select`, `navigationPresentation="push"` opens the options on iOS as a page of the navigation stack the `select` is in, with the chosen one checked. Back closes the list without a `change`. The list is no route: it has no URL. Outside a stack and on the other targets the `select` is the usual pop-up menu."#,
         ),
+        "-exact-scroller-style" => Some(
+            r#"On macOS, `scroll -exact-scroller-style="overlay"` draws scrollbars over the document. Omit the attribute or use `"system"` to follow the system preference."#,
+        ),
         "-exact-scroll-clip-margin" => Some(
-            r#"How many pixels, from 0 to 64, a `scroll` shows past its edges, for the shadows of its cards. `scroll overflow-x="scroll" overflow-y="hidden" -exact-scroll-clip-margin=8` shows 8 above and 8 below. Its size, its snap positions and the area that takes touches stay the same, and a box around it that clips still does. The web and Android support it. On the web the cards are the scroll's own children, in `display="flex" flex-direction="row"` with `scrollbar-width="none"`. On the other targets leave room inside the scroll, such as `padding-top=8 padding-bottom=8`."#,
+            r#"How many pixels, from 0 to 64, a `scroll` shows past its edges, for the shadows of its cards. `scroll overflow-x="scroll" overflow-y="hidden" -exact-scroll-clip-margin=8` shows 8 above and 8 below. Its size, its snap positions and the area that takes touches stay the same, and a box around it that clips still does. iOS, macOS, Android and the web support it. On the web the cards are the scroll's own children, in `display="flex" flex-direction="row"` with `scrollbar-width="none"`. On the other targets leave room inside the scroll, such as `padding-top=8 padding-bottom=8`."#,
+        ),
+        "navigationBackDisplay" => Some(
+            r#"On iOS, "text" on a route or the navigation root shows the title of the control that `navigationBack` names, such as Cancel, in place of the Back chevron. The press stays, and the edge swipe works as it does with the chevron. A route's own value wins over the root's, and "automatic" restores the chevron. A control without a visible title keeps it too."#,
+        ),
+        "tabPlacement" => Some(
+            r#""separate" on the tab with `rel="search"`, on iOS: the tab stands apart from the others, also when its screen has no search field, and a press opens no keyboard. iOS 26 does this by itself and iOS 27 does with this word. Earlier versions have no such look. It holds for as long as the tab bar exists."#,
         ),
         "-exact-bar-axis" => Some(r#"On iOS 27.1 or later, give a header or bottom toolbar button `-exact-bar-axis="horizontal-only"` to hide it when no horizontal bar is available, or `"vertical-preferred"` to favor the side bar. `"automatic"` restores the default."#),
         "-exact-button-role" => Some(
@@ -190,8 +202,8 @@ pub const COMPILE_ATTRS: &[CompileAttr] = &[
     CompileAttr {
         name: crate::dataset::FRAME_SIZING,
         accepts: r#"a literal "auto" or "content-height""#,
-        only: "an `iframe` on web, Android, macOS and standalone iOS",
-        note: "With content-height, the frame is as tall as its document. Leave height unset and use max-height to set a limit. The default is auto. On iOS and macOS, auto also fits a local document when height is unset. On web the document must permit the embedding origin.",
+        only: "an `iframe` on web, Android, macOS, Linux, Windows and standalone iOS",
+        note: "With content-height, the frame is as tall as its document. Leave height unset and use max-height to set a limit. The default is auto. Except on web and Android, auto also fits a local document when height is unset, and only a local document can set the height. On web the document must permit the embedding origin.",
     },
     CompileAttr {
         name: "class",
@@ -238,7 +250,7 @@ pub const COMPILE_ATTRS: &[CompileAttr] = &[
     CompileAttr {
         name: "selected",
         accepts: "true or false",
-        only: "an `option` of `select multiple`, on web",
+        only: "an `option` of `select multiple` on the web or in iOS search",
         note: "Whether the option is chosen. The select's `change` hands its action the values of all chosen options as a `string[]`, in the order they are written, and the state it sets decides what stays chosen.",
     },
 ];
@@ -271,6 +283,7 @@ pub const CONTEXTUAL: &[(&str, &str)] = &[
         "`list virtualized=true` with one direct `for`",
     ),
     ("reachend", "`list virtualized=true` with one direct `for`"),
+    ("-exact-detent-change", "the keyed root of a sheet route"),
     ("truncationchange", "`text` or `p`"),
     ("scrollsnapchange", "a `scroll` or `list` with `scroll-snap-type`"),
     ("text-transform", "any tag but `input` and `textarea`"),
@@ -292,7 +305,7 @@ pub const CONTEXTUAL: &[(&str, &str)] = &[
     ("-exact-lift-shape", "a draggable link"),
     ("-exact-lift-background", "a draggable link"),
     ("draggable", "`link` with `href` and `dataTransfer`"),
-    ("dataTransfer", "`link` with `href` and `draggable`"),
+    ("dataTransfer", "`link` with `href` and `draggable`, or a macOS `reorderFor` grip"),
     ("dragstart", "a draggable `link` with `dataTransfer`"),
     ("dragend", "a draggable `link` with `dataTransfer`"),
     (crate::media::VIDEO_POLICY, "`video`"),
@@ -378,7 +391,7 @@ pub const TAG_NOTES: &[(&str, &str)] = &[
         "header",
         // @ref LLP 1116.003 D2.2, LLP 1115.000 D5.2, D5.3 —
         // `HeaderShape` in kernel/schema/src/bars.rs.
-        "on iOS a route's `header` is its navigation bar when it is the route's first child after any `head` metadata, is shown, and holds exactly one heading (`text role=\"heading\"`), whatever the stack's other routes have. The heading is the title, large at `aria-level=1`, else inline; buttons that press, open a popover, show a dialog (`commandfor` with `command=\"show-modal\"`, pressing nothing else) or say `disabled=true` (dimmed, as UIKit's), and `link`s (dimmed when `disabled=true` or `href` is empty), are the bar's items, leading before the heading and trailing after it (on iOS 26 and later neighbours share one glass capsule; `buttonStyle=\"glass\"` gives an item its own); the first text after the heading is the subtitle; a readout (`role=\"status\"`, which nothing presses: a dot and a monospaced \"Clock\" beside the title) is an item placed as a button is, its custom view drawn as written (its fonts, colours and dot) and read by VoiceOver as static text; one `input type=\"search\"` is the bar's search field and one `role=\"tablist\"` its segmented title; the root's `navigationBack` control is the system Back button. The rest of the header is hidden (warning `lower-header-unplaced`). A header with no heading is the bar with no title when the bar places all of it (buttons, links, readouts, a search field, a tablist, and plain boxes around or between them): its buttons and links trail, and the root's `navigationBack` control leads. A header with no heading that holds anything else (a text, a picture), or with two headings, is no bar and is drawn in the page as written (warning `lower-header-no-bar`), and so is one a box down from the route, such as a screen component's root `column` holding it inside the route column that uses it: put `navigationKey` on that root (warning `lower-header-nested`). A heading header at the head of an app with no navigation route (a keyed screen inside a keyed navigation root) stays in the page on iOS: add a navigation root holding a separately keyed screen whose first child is the header, or give the header `appearance=\"none\"` to keep it drawn as written (warning `lower-header-routeless`). A pushed route with no bar of its own (no header, or one that is no bar) still gets a bar holding the system Back button alone, with no title; a stack's first route with none has no bar. A route that draws its own chrome says `navigationBar=\"none\"`: no bar, and the edge swipe still goes back. A route whose scroller starts with a full-bleed picture says `navigationBar=\"transparent\"`: the bar as before, drawn clear at the top of the scroller, whose content starts under it as under a fixed transparent header on the web, with the bar's material coming as the content scrolls; without either, a `navigationBack` control drawn in a pushed route's page is a second Back under the bar's (warning `lower-back-twice`). On the Mac the same header is the window's title bar and toolbar (LLP 1115.002 D2): the window's title is the page's `head title`, or the app's name without one, and only a sheet and the Settings window show the heading there; there is no large title; the first plain text after the heading is the window's subtitle; the buttons and links are toolbar items, one whose popover is a menu a menu item; a `role=\"tablist\"` of text tabs is the centred segments; the search input is the toolbar's search field. The rest of that header is hidden there too. Android, Linux and the web draw the header in the page as an ordinary box and add no Back button: `display=\"flex\" align-items=\"center\"` on it and `flex=1` on the heading, or on a `column` around the heading and its subtitle, put its parts in one row. The web keeps one that stands before a `scroll document` at the top of the window. A header that says `appearance=\"none\"` is drawn as written on every host, which is how to write a site's header. See `contract vocab navigation-stack`.",
+        "on iOS a route's `header` is its navigation bar when it is the route's first child after any `head` metadata, is shown, and holds exactly one heading (`text role=\"heading\"`), whatever the stack's other routes have. The heading is the title, large at `aria-level=1`, else inline; buttons that press, open a popover, show a dialog (`commandfor` with `command=\"show-modal\"`, pressing nothing else) or say `disabled=true` (dimmed, as UIKit's), and `link`s (dimmed when `disabled=true` or `href` is empty), are the bar's items, leading before the heading and trailing after it (on iOS 26 and later neighbours share one glass capsule; `buttonStyle=\"glass\"` gives an item its own); the first text after the heading is the subtitle; a readout (`role=\"status\"`, which nothing presses: a dot and a monospaced \"Clock\" beside the title) is an item placed as a button is, its custom view drawn as written (its fonts, colours and dot) and read by VoiceOver as static text; one `input type=\"search\"` is the bar's search field and one `role=\"tablist\"` its segmented title; the root's `navigationBack` control is the system Back button. The rest of the header is hidden (warning `lower-header-unplaced`). A header with no heading is the bar with no title when the bar places all of it (buttons, links, readouts, a search field, a tablist, and plain boxes around or between them): its buttons and links trail, and the root's `navigationBack` control leads. A header with no heading that holds anything else (a text, a picture), or with two headings, is no bar and is drawn in the page as written (warning `lower-header-no-bar`), and so is one a box down from the route, such as a screen component's root `column` holding it inside the route column that uses it: put `navigationKey` on that root (warning `lower-header-nested`). A heading at the top of an app stays in the page on iOS unless the app declares `routes` and has a navigation root holding a separately keyed screen whose first child is the header. To keep the page layout, set `appearance=\"none\"` on the header (warning `lower-header-routeless`). A pushed route with no bar of its own (no header, or one that is no bar) still gets a bar holding the system Back button alone, with no title; a stack's first route with none has no bar. A route that draws its own chrome says `navigationBar=\"none\"`: no bar, and the edge swipe still goes back. A route whose scroller starts with a full-bleed picture says `navigationBar=\"transparent\"`: the bar as before, drawn clear at the top of the scroller, whose content starts under it as under a fixed transparent header on the web, with the bar's material coming as the content scrolls; without either, a `navigationBack` control drawn in a pushed route's page is a second Back under the bar's (warning `lower-back-twice`). On the Mac the same header is the window's title bar and toolbar (LLP 1115.002 D2): the window's title is the page's `head title`, or the app's name without one, and only a sheet and the Settings window show the heading there; there is no large title; the first plain text after the heading is the window's subtitle; the buttons and links are toolbar items, one whose popover is a menu a menu item; a `role=\"tablist\"` of text tabs is the centred segments; the search input is the toolbar's search field. The rest of that header is hidden there too. Android, Linux and the web draw the header in the page as an ordinary box and add no Back button: `display=\"flex\" align-items=\"center\"` on it and `flex=1` on the heading, or on a `column` around the heading and its subtitle, put its parts in one row. The web keeps one that stands before a `scroll document` at the top of the window. A header that says `appearance=\"none\"` is drawn as written on every host, which is how to write a site's header. See `contract vocab navigation-stack`.",
     ),
     (
         "button",

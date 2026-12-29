@@ -1,7 +1,17 @@
 //! Optional native scene readers selected from property and style declarations.
 use crate::sites::{node_bindings, BindingKey};
+#[cfg(not(exact_core_no_std))]
+use exact_plan::RoutesRow;
 use exact_plan::{BindingKind, BindingsRow, EventKind, NodesId, NodesRow, Opcode, Plan, StrId};
 use exact_schema::{NodeType, PropId};
+
+/// Visit-owned lookups marked by the route declaration (LLP 1212.000 D4).
+pub fn restoration_resources(plan: &Plan) -> impl Iterator<Item = usize> + '_ {
+    plan.resources
+        .iter()
+        .enumerate()
+        .filter_map(|(i, row)| plan.str(row.name).ends_with("#restore").then_some(i))
+}
 
 /// Inspect the whole plan, including inactive branches (LLP 1263.003).
 pub fn plan_uses_transfers(p: &Plan) -> bool {
@@ -250,6 +260,26 @@ pub fn listeners(plan: &Plan, event: EventKind) -> impl Iterator<Item = (NodesId
         .filter(move |(_, node)| crate::handles(plan, node, event))
 }
 
+/// Whether the app declares `beforeunload`, for a display that sends it only to a view that is
+/// always at the root. An error ends the host's sentence.
+#[cfg(feature = "before-unload")]
+pub fn root_before_unload(plan: &Plan) -> Result<bool, &'static str> {
+    let event = EventKind::Beforeunload;
+    let mut listeners = listeners(plan, event);
+    let Some((_, node)) = listeners.next() else {
+        return Ok(false);
+    };
+    if node.parent.is_some()
+        || node.arm.is_some()
+        || node.node_type != NodeType::View as u8
+        || listeners.next().is_some()
+        || plan.handlers.iter().filter(|h| h.event == event).count() != 1
+    {
+        return Err("needs one beforeunload listener on a permanent root view");
+    }
+    Ok(true)
+}
+
 pub fn key_listeners(plan: &Plan) -> KeyListeners {
     let mut keys = KeyListeners::default();
     let hears = |node: &NodesRow| {
@@ -385,7 +415,7 @@ pub fn popover_anchor(plan: &Plan) -> bool {
         .any(|b| b.is_prop(PropId::PositionAnchor))
 }
 
-/// UIKit owns menu placement. Only a panel can use a preferred side or a named anchor.
+/// Only a panel can request a side. UIKit chooses the side of a menu.
 fn uikit_panel_has(plan: &Plan, placed: impl Fn(&BindingsRow) -> bool) -> bool {
     plan.nodes.iter().any(|node| {
         let bindings = || node_bindings(plan, &node);
@@ -404,8 +434,27 @@ pub fn uikit_popover_anchor(plan: &Plan) -> bool {
 
 /// The presenter of a named anchor is built on the one of a side.
 pub fn uikit_popover_side(plan: &Plan) -> bool {
+    let side = |b: &BindingsRow| b.is_style(exact_schema::StyleId::PositionArea);
     uikit_popover_anchor(plan)
-        || uikit_panel_has(plan, |b| b.is_style(exact_schema::StyleId::PositionArea))
+        || uikit_panel_has(plan, side)
+        || plan.bindings.iter().any(|b| side(&b)) && button_opens_anchored(plan)
+}
+
+/// Whether a button can open a menu at a named box. Such an app links the code for sides, and the
+/// engine refuses a plan that writes a side which its links lack.
+fn button_opens_anchored(plan: &Plan) -> bool {
+    let word = |node: &NodesRow, prop| crate::literal_text(plan, node, prop);
+    let has = |node: &NodesRow, prop| node_bindings(plan, node).any(|b| b.is_prop(prop));
+    plan.nodes.iter().any(|menu| {
+        has(&menu, PropId::PositionAnchor)
+            && plan.nodes.iter().any(|button| {
+                has(&button, PropId::Popovertarget)
+                    && !word(&button, PropId::Popovertargetaction)
+                        .is_some_and(is_popover_hide_action)
+                    && word(&button, PropId::Popovertarget)
+                        .is_none_or(|target| word(&menu, PropId::Id) == Some(target))
+            })
+    })
 }
 
 pub fn uikit_panel_role(role: &str) -> bool {
@@ -824,7 +873,7 @@ impl NativeTables {
             | "handlers.event.pointerup"
             | "handlers.event.pointercancel" => self.pointer_events,
             #[cfg(feature = "intersections")]
-            "handlers.event.intersect" => self.intersections,
+            "handlers.event.intersect" | "handlers.event.resize" => self.intersections,
             #[cfg(feature = "frame-moves")]
             "command.navigate"
             | "command.traverseHistory"
@@ -938,7 +987,7 @@ impl NativeTables {
         self
     }
 
-    /// A portable presenter that tells an element when it enters or leaves its viewport.
+    /// A portable presenter that tells an element its size, and when it enters or leaves its viewport.
     #[cfg(feature = "intersections")]
     pub const fn with_intersections(mut self) -> Self {
         self.intersections = true;
@@ -1088,6 +1137,159 @@ fn adaptive_panel(plan: &Plan, node: &NodesRow) -> bool {
         })
 }
 
+/// Can the test of a visit's name take this arm? An unrelated condition can take either arm.
+#[cfg(not(exact_core_no_std))]
+fn allows_route(
+    plan: &Plan,
+    ops: &[(Opcode, u64, usize)],
+    depth: usize,
+    name: &str,
+    yes: bool,
+    budget: u8,
+) -> bool {
+    use Opcode::{
+        BindLocal, DropLocal, Eq, Field, Jump, JumpIfFalse, LoadItem, LoadLocal, Ne, Not, Str,
+    };
+    match ops {
+        [(LoadItem, d, _), (Field, 1, _), (Str, id, _), (op @ (Eq | Ne), _, _)]
+        | [(Str, id, _), (LoadItem, d, _), (Field, 1, _), (op @ (Eq | Ne), _, _)]
+            if *d as usize == depth =>
+        {
+            (plan.str(StrId(*id as u32)) == name) == (yes == (*op == Eq))
+        }
+        // Short-circuit && and || jump to the saved left operand when it decides the result.
+        [body @ .., (Jump, _, _), (LoadLocal, _, saved), (DropLocal, _, _)] if budget > 0 => {
+            let Some(at) = body
+                .iter()
+                .position(|&(op, target, _)| op == JumpIfFalse && target as usize == *saved)
+            else {
+                return true;
+            };
+            let (left, and) = match &body[..at] {
+                [left @ .., (BindLocal, ..), (LoadLocal, ..)] => (left, true),
+                [left @ .., (BindLocal, ..), (LoadLocal, ..), (Not, ..)] => (left, false),
+                _ => return true,
+            };
+            let [(DropLocal, ..), right @ ..] = &body[at + 1..] else {
+                return true;
+            };
+            let allows = |part| allows_route(plan, part, depth, name, yes, budget - 1);
+            if and == yes {
+                allows(left) && allows(right)
+            } else {
+                allows(left) || allows(right)
+            }
+        }
+        _ => true,
+    }
+}
+
+/// The sheet routes whose visits can show this keyed page. The compiler inlines navigation
+/// attributes at each call, so the enclosing arms include the guards at that call.
+#[cfg(not(exact_core_no_std))]
+fn page_routes<'p>(plan: &'p Plan, node: &NodesRow) -> Vec<&'p RoutesRow> {
+    use exact_plan::{RegionKind, RoutePresentation::*, Stdlib};
+    use Opcode::{Call, Field, LoadItem, LoadSlot, Return};
+    let sheet = |r: &&RoutesRow| matches!(r.presentation, Sheet | ModalOnCompact);
+    let mut routes: Vec<_> = plan.routes.iter().filter(sheet).collect();
+    let around = |arm| {
+        core::iter::successors(arm, |&arm| plan.region(plan.arm(arm).region).arm)
+            .map(|arm| (arm, plan.region(plan.arm(arm).region)))
+    };
+    let operations = |subject| {
+        crate::code::Scan::instructions(plan.code(subject))
+            .take_while(|i| i.op != Return)
+            .map(|i| (i.op, i.args[0], i.pc))
+            .collect::<Vec<_>>()
+    };
+    for (arm, region) in around(node.arm) {
+        if region.kind == RegionKind::Each {
+            let ops = operations(region.subject);
+            let stack = match ops.as_slice() {
+                [.., (Call, id, _)] => *id == Stdlib::Stack as u64,
+                // t.stack must come from nav.tabs. Both are field 1 of their record.
+                [(LoadItem, d, _), (Field, 1, _)] => {
+                    let Some((_, tabs)) = around(region.arm).nth(*d as usize) else {
+                        break;
+                    };
+                    let list = operations(tabs.subject);
+                    tabs.kind == RegionKind::Each
+                        && matches!(list.as_slice(), [(LoadSlot, slot, _), (Field, 1, _)]
+                            if plan.router.is_some_and(|r| u64::from(r.0) == *slot))
+                }
+                _ => false,
+            };
+            if stack {
+                return routes;
+            }
+            break;
+        }
+        if region.kind == RegionKind::When {
+            if let Some(depth) = around(region.arm).position(|(_, r)| r.kind == RegionKind::Each) {
+                let ops = operations(region.subject);
+                let yes = region.arms.iter().next() == Some(arm);
+                routes.retain(|r| allows_route(plan, &ops, depth, plan.str(r.name), yes, 32));
+            }
+        }
+    }
+    Vec::new()
+}
+
+/// The routes whose stops the `navigationDetent` of a page chooses among (LLP 1212 D3). A page
+/// that can also open on a sheet route without stops keeps a literal list as its own.
+#[cfg(not(exact_core_no_std))]
+pub fn limited_routes<'p>(plan: &'p Plan, node: &NodesRow) -> Vec<&'p RoutesRow> {
+    if crate::sites::dialog_block(plan, node)
+        || !node_bindings(plan, node).any(|b| b.is_prop(PropId::NavigationKey))
+    {
+        return Vec::new();
+    }
+    let routes = page_routes(plan, node);
+    if routes.iter().any(|r| plan.sheet_stops(r).next().is_none()) {
+        return Vec::new();
+    }
+    routes
+}
+
+/// A literal list owned by the page applies only when the route has no stops of its own.
+#[cfg(not(exact_core_no_std))]
+pub fn owns_page_stops(plan: &Plan, node: &NodesRow) -> bool {
+    page_detents(plan, node).is_some() && limited_routes(plan, node).is_empty()
+}
+
+/// Whether a page of the plan limits the stops of its sheet route.
+#[cfg(not(exact_core_no_std))]
+pub fn limits_sheet_stops(plan: &Plan) -> bool {
+    plan.nodes.iter().any(|node| {
+        node_bindings(plan, &node).any(|b| b.is_prop(PropId::NavigationDetent))
+            && !limited_routes(plan, &node).is_empty()
+    })
+}
+
+/// Whether every value of the page's list names stops of the routes that it limits, each once.
+/// A page that limits none passes.
+#[cfg(not(exact_core_no_std))]
+pub fn names_known_stops(plan: &Plan, node: &NodesRow, binding: &BindingsRow) -> bool {
+    let routes = limited_routes(plan, node);
+    routes.is_empty() || known_stops(plan, binding, &routes)
+}
+
+#[cfg(not(exact_core_no_std))]
+fn known_stops(plan: &Plan, binding: &BindingsRow, routes: &[&RoutesRow]) -> bool {
+    let known = |value: exact_plan::Value| {
+        let words: Vec<_> = value.as_str()?.split_ascii_whitespace().collect();
+        let declared = |word: &&str| routes.iter().any(|r| plan.sheet_stop(r, word).is_some());
+        let once = |(i, word): (usize, &&str)| !words[..i].contains(word);
+        (!words.is_empty()
+            && words.iter().all(|w| declared(w))
+            && words.iter().enumerate().all(once))
+        .then_some(())
+    };
+    // The scene names the stops of a route in 32 bits.
+    routes.iter().all(|r| plan.sheet_stops(r).count() <= 32)
+        && crate::code::binding_closed_values(plan, binding, known).is_some()
+}
+
 #[cfg(not(exact_core_no_std))]
 fn check_sheet(
     plan: &Plan,
@@ -1102,10 +1304,23 @@ fn check_sheet(
         Some(PropId::NavigationGrabber) => |s| grabber(s).is_some(),
         _ => return,
     };
-    use crate::AdmissionHost::{Portable, UIKit};
+    use crate::AdmissionHost::{AndroidCanvas, Portable, UIKit};
     // A portable document keeps its popover and validates the optional sheet metadata.
     let panel = (sheet_host == UIKit || (!cfg!(exact_native) && sheet_host == Portable))
         && adaptive_panel(plan, node);
+    if binding.is_prop(PropId::NavigationDetent)
+        && !panel
+        && (matches!(sheet_host, UIKit | AndroidCanvas)
+            || cfg!(exact_native) && sheet_host == Portable)
+    {
+        let routes = limited_routes(plan, node);
+        if !routes.is_empty() {
+            if !known_stops(plan, binding, &routes) {
+                admission.count_str("value.prop.navigationDetent-stops", 1, false);
+            }
+            return;
+        }
+    }
     let dialog = panel || supports_sheets(sheet_host) && sheet_dialog(plan, node);
     let routed = binding.id == PropId::NavigationGrabber as u16
         && !crate::sites::dialog_block(plan, node)

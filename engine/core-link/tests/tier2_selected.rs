@@ -806,6 +806,25 @@ fn item_alignment_shares_center_but_only_align_self_allows_auto() {
         value(P::JUSTIFY_ITEMS, Literal::Str("center")),
         Some(V::Keyword(4))
     );
+    // Only a position is `safe` or `unsafe`.
+    for property in [
+        P::JUSTIFY,
+        P::ALIGN_CONTENT,
+        P::ALIGN,
+        P::ALIGN_SELF,
+        P::JUSTIFY_ITEMS,
+    ] {
+        for word in ["safe", "unsafe"] {
+            for position in ["start", "center", "end", "flex-start", "flex-end"] {
+                let read = value(property, Literal::Str(&format!("{word} {position}")));
+                assert!(read.is_some(), "{word} {position}");
+            }
+            for other in ["normal", "stretch", "baseline", "space-between", "auto", ""] {
+                let read = value(property, Literal::Str(&format!("{word} {other}")));
+                assert_eq!(read, None, "{word} {other}");
+            }
+        }
+    }
     assert!(!P::JUSTIFY_ITEMS.scroll_spacing());
     assert!(!P::JUSTIFY_ITEMS.scroll_margin());
 }
@@ -1114,6 +1133,7 @@ fn custom_font_stacks_write_escaped_names_and_faces_into_one_buffer() {
         weight: [300, 700],
         stretch: [1000, 1000],
         italic: true,
+        optical: [0, 0],
     };
     let family = b.font_family("A\"B", &[face]);
     b.font_stack(&[(Family, Some(family)), (Serif, None)]);

@@ -326,6 +326,26 @@ fn permitted(plan: &exact_plan::Plan, id: &str, root: &Path) -> Result<(ModuleSc
     Ok((schema, permission))
 }
 
+/// `writeImage` opens a file as the host's `image` does. The app's Kotlin module cannot see the
+/// host's internal class, so it compiles the same file in the package's own name.
+fn clipboard_sources(schema: &ModuleSchema) -> Vec<(&'static str, Cow<'static, str>)> {
+    let mut sources: Vec<_> = clipboard::android_sources(schema)
+        .into_iter()
+        .map(|(name, source)| (name, Cow::Borrowed(source)))
+        .collect();
+    if schema
+        .operations
+        .iter()
+        .any(|op| op.name == clipboard::WRITE_IMAGE)
+    {
+        let files = include_str!("../../hybrid/app/src/main/java/exact/android/images/AppFiles.kt");
+        let package = format!("package {}", clipboard::KOTLIN_PACKAGE);
+        let files = files.replacen("package exact.android.images", &package, 1);
+        sources.push(("ClipboardFiles.kt", files.into()));
+    }
+    sources
+}
+
 /// Drops the types that no linked slice uses.
 fn retain_reached(schema: &mut ModuleSchema) {
     let slices: Vec<_> = schema.slices.iter().map(|s| s.name.as_str()).collect();
@@ -452,6 +472,7 @@ pub fn check_manifests(plan: &exact_plan::Plan, app: &Path, min_sdk: u32) -> Res
     let root = app.canonicalize().map_err(|e| e.to_string())?;
     let packages = local::native_packages(plan)?;
     let routes = local::protocol_routes(&root)?;
+    let web = protocol::web_links(&root)?;
     contract::native::check_protocol_routes(plan, &routes)?;
     let config = crate::hybrid_verify::app_config(app)?;
     let car = car::declared(app, &config)?;
@@ -459,7 +480,7 @@ pub fn check_manifests(plan: &exact_plan::Plan, app: &Path, min_sdk: u32) -> Res
         push::settings(&root, &crate::hybrid_verify::hybrid_package(&config)?)?;
     }
     let mut libraries = if packages.values().any(|id| local::app_owned(id)) {
-        libraries::Libraries::for_app(&root, &routes, car.is_some())?
+        libraries::Libraries::for_app(&root, &routes, &web, car.is_some())?
     } else {
         Default::default()
     };
@@ -559,12 +580,14 @@ pub(crate) fn stage_or_check(
     let mut sources = 0;
     let has_views = exact_core_link::plan_uses_native_views(plan);
     let routes = local::protocol_routes(app)?;
+    let web = protocol::web_links(app)?;
     let open_url = exact_core_link::android_open_url(plan, app, false)
         .map_err(|(key, message)| format!("{key}: {message}"))?;
     let captures = crate::canvas_capture(plan, app)
         .map_err(|refusal| format!("{}: {}", refusal.key, refusal.message))?;
+    let shown = crate::show_file(plan, app).map_err(|e| format!("{}: {e}", crate::SHOW_FILE))?;
     let orientation = crate::activity::orientation(app)?;
-    let document = protocol::validate(plan, &routes)?;
+    let document = protocol::validate(plan, &routes, &web)?;
     let has_local = packages.values().any(|id| id.starts_with("local/"));
     let has_account = plan.account_call().is_some();
     let folds = needs_window_extensions(plan);
@@ -591,7 +614,8 @@ pub(crate) fn stage_or_check(
         || rtl
         || car.is_some()
         || (out.is_some() && plan.locales.len() > 1);
-    if !has_account && !has_views && !has_local && routes.is_empty() && !needs_activity && !tabs {
+    let linked = !(routes.is_empty() && web.is_empty());
+    if !has_account && !has_views && !has_local && !linked && !needs_activity && !tabs {
         return Ok((0, min_sdk));
     }
     let out = out.ok_or(if icons.is_empty() {
@@ -631,7 +655,7 @@ pub(crate) fn stage_or_check(
     let mut bluetooth_manifest = None;
     let mut starts = String::new();
     let mut libraries = if packages.values().any(|id| local::app_owned(id)) {
-        libraries::Libraries::for_app(&root, &routes, car.is_some())?
+        libraries::Libraries::for_app(&root, &routes, &web, car.is_some())?
     } else {
         Default::default()
     };
@@ -819,15 +843,11 @@ pub(crate) fn stage_or_check(
             (schema, browser::KOTLIN_PACKAGE.into(), Vec::new())
         } else if local::provider_interface(id) == clipboard::PACKAGE_ID {
             let (schema, _) = granted(plan, id, &root)?;
-            for (name, source) in clipboard::android_sources(&schema) {
-                write(dir, name, source)?;
+            for (name, source) in clipboard_sources(&schema) {
+                write(dir, name, source.as_bytes())?;
                 sources += 1;
             }
-            if schema
-                .operations
-                .iter()
-                .any(|op| op.name == clipboard::WRITE_PNG)
-            {
+            if local::sanitizes_clipboard(plan, clipboard::WRITE_PNG) {
                 libraries.declare(clipboard::android_pictures());
             }
             (schema, clipboard::KOTLIN_PACKAGE.into(), Vec::new())
@@ -1058,6 +1078,13 @@ pub(crate) fn stage_or_check(
         libraries.declare(sharing::provider());
         write(dir, "SharedPngs.kt", sharing::PROVIDER)?;
     }
+    if shown.is_some() {
+        libraries.declare(sharing::shown_provider());
+        write(dir, "ShownFiles.kt", sharing::SHOWN_PROVIDER)?;
+    }
+    if sharing::used(plan) || shown.is_some() {
+        write(dir, "LentFiles.kt", sharing::LENT_FILES)?;
+    }
     if tabs {
         webkit::link(&mut libraries, dir, min_sdk)?;
     }
@@ -1199,6 +1226,12 @@ pub(crate) fn stage_or_check(
         fs::create_dir(dir.join("url")).map_err(|e| e.to_string())?;
         write(dir, "url/OpenUrlGrants.kt", &grants)?;
     }
+    // An app that shows a file also has the URL grants, so the folder is there.
+    if let Some(folders) = shown {
+        let folders = kotlin_literals(&folders)?;
+        let grants = format!("package exact.android\n\ninternal val showFileGrants: List<String> = listOf({folders})\n");
+        write(dir, "url/ShowFileGrants.kt", &grants)?;
+    }
     if let Some(folders) = captures {
         let folders = kotlin_literals(&folders)?;
         fs::create_dir(dir.join("capture")).map_err(|e| e.to_string())?;
@@ -1208,7 +1241,7 @@ pub(crate) fn stage_or_check(
             &format!("package exact.android\n\ninternal val captureGrants: List<String> = listOf({folders})\n"),
         )?;
     }
-    let mut manifest = protocol::stage(dir, manifest, &routes, document, pushes)?;
+    let mut manifest = protocol::stage(dir, manifest, &routes, &web, document, pushes)?;
     if plain_http {
         manifest = network::stage(&dir.join(channels::RESOURCES), &manifest)?;
     }

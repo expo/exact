@@ -289,6 +289,56 @@ fn the_module_sdk_links_the_hooks_of_the_device_template() {
 }
 
 #[test]
+fn a_press_can_read_elapsed_time_without_a_wake() {
+    let app = tempfile::tempdir().unwrap();
+    let source = app.path().join("app.contract");
+    fs::write(
+        app.path().join("app.json"),
+        r#"{"app":{"id":"org.example.clock","name":"Clock"}}"#,
+    )
+    .unwrap();
+    let wall = "resource time = exactTime()";
+    let timer = "task tick mount:\n    every(1000, sample)";
+    for (resource, read, task, elapsed_only) in [
+        (wall, "time.epochAtZero + performanceNow()", "", true),
+        ("", "performanceNow()", "", true),
+        (wall, "time.epochAtZero", "", false),
+        ("", "performanceNow()", timer, false),
+    ] {
+        fs::write(
+            &source,
+            format!(
+                r#"component App:
+  {resource}
+  state sampled = 0
+  action sample:
+    sampled = {read}
+  {task}
+  view:
+    column:
+      button "Read clock" press=sample
+      text sampled
+"#
+            ),
+        )
+        .unwrap();
+        let build = BuildAction::LinkOwn(Own::Core);
+        let linked = Linked::of(build, Options::release(true), &source, &Included::new()).unwrap();
+        assert_eq!(
+            linked
+                .links
+                .contains("exact_session_install_elapsed_clock(session)"),
+            elapsed_only,
+            "{read} {task}"
+        );
+        assert_eq!(
+            linked.names.contains("apple/swift/Wake.swift"),
+            !task.is_empty()
+        );
+    }
+}
+
+#[test]
 fn each_control_alone_links_the_input_that_it_sends() {
     let app = tempfile::tempdir().unwrap();
     let source = app.path().join("app.contract");
@@ -560,5 +610,10 @@ fn only_motion_actions_override_vector_timing_after_creation() {
             linked.links.contains("vector.animation ="),
             !policy.is_empty()
         );
+        // A build with the image archive reads the policy from that archive's revision.
+        let link = BuildAction::LinkOwn(Own::Seed);
+        let linked = Linked::of(link, Options::release(false), &source, &Included::new()).unwrap();
+        let reader = "let exact_revision_still = exact_images_revision_still";
+        assert_eq!(linked.links.contains(reader), !policy.is_empty());
     }
 }

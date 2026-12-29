@@ -401,6 +401,17 @@ fn single_archive_recipe_selector_matches_plan_capabilities_and_no_std_hello() {
     let (_, links_hello) = emit_links(&sel_rel);
     assert!(links_hello.contains("exact_session_create("));
     assert!(!links_hello.contains("exact_session_create_styled("));
+    for row in [
+        "func applyLabel(",
+        "func menuLabels(",
+        "func macMenuSymbol(",
+    ] {
+        let session = include_str!("../swift/SessionView.swift");
+        assert!(
+            !links_hello.contains(row) && !session.contains(row),
+            "{row}"
+        );
+    }
     assert!(!include_str!("../swift/Snapshot.swift").contains("exact_snapshot_side_text("));
 
     // Interactive plan with scroll selects strictly ONE archive (`inputs`) and captured ABI.
@@ -867,6 +878,12 @@ fn menus_project_only_authored_commands() {
     assert!(menu_links.contains("menuHost.publishCommands()"));
     assert!(!menu_links.contains("func syncAppShortcuts("));
     assert!(!menu_links.contains("snapshot.all"));
+
+    // A menu that takes no keys from a list links none of the code for it.
+    assert!(!sel_menu.list_menus && !menu_links.contains("captureKeys"));
+    let list_plan = contract::compile(include_str!("mail/list-menus.contract")).unwrap();
+    let sel_list = select_for_plan(&list_plan, &MacosAppConfig::defaults_for("list"), true);
+    assert!(sel_list.list_menus && emit_links(&sel_list).1.contains("captureKeys"));
 
     let hello_plan = contract::compile("component App:\n  view:\n    text \"Hello\"\n").unwrap();
     let sel_hello = select_for_plan(&hello_plan, &MacosAppConfig::defaults_for("hello"), true);

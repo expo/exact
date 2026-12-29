@@ -88,10 +88,10 @@ async function acceptance(row, mode, implementation = api, retained = false) {
       assert.equal(body.name, 'Committed', row.name);
       if (row.name.startsWith('read')) assert.equal(replies.find(r => r.body.name === 'Readback')?.body.bytes.length, 4);
     } else {
-      assert.equal(body.name, mode === 'bytes' ? 'Refused' : 'Fault', `${row.name}: invalid frame committed`);
+      assert.equal(body.name, 'Refused', `${row.name}: invalid frame committed`);
       assert.match(body.refusal?.reason ?? body.reason, new RegExp(`${row.expected}.*fix:`));
       assert(!calls.some(name => ['binding', 'readback', 'present', 'submit'].includes(name)), 'invalid command has no effect');
-      if (mode === 'bytes') assert.equal(calls.length, 0, 'external refusal precedes every GPU call');
+      assert.equal(calls.length, 0, 'preflight refusal precedes every GPU call');
     }
   } finally { device.free(); }
 }
@@ -136,7 +136,7 @@ test('wire identities retain both u64 limits and reject invalid identities befor
   const seeds = [
     ['binding', "if(r.name==='Buffer'&&(!r.size||r.offset+r.size>entry.desc.size||(binding<2&&!(entry.desc.usage&(16<<binding)))))fail('buffer binding; fix: supply usage and a positive range');", 'Uniform-zero'],
     ['readback', "if(!(d.usage&1)||d.samples.tag!==1||d.layers!==0)fail('readback usage; fix: use a single sample COPY_SRC texture that is no array');", 'read-2'],
-    ['present', "if(d.format.name==='Depth32Float'||d.samples.tag!==1||d.layers!==0)fail('present format; fix: present a single sample color texture that is no array');", 'surface-2'],
+    ['present', "if(isDepth(d.format.name)||d.samples.tag!==1||d.layers!==0)fail('present format; fix: present a single sample color texture that is no array');", 'surface-2'],
   ];
   for (const [name, guard, row] of seeds) test(`wire seed: removed ${name} guard is refused`, async () => {
     const mutated = await implementation(name, guard);

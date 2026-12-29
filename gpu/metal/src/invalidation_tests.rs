@@ -266,9 +266,9 @@ fn changed_draw_state_refuses_before_publication() {
 }
 
 #[test]
-fn seeded_stale_draw_cache_accepts_each_invalid_draw() {
+fn seeded_stale_draw_cache_only_bypasses_metal_checks() {
     for case in CASES {
-        let (_, frame, at, _) = scene(case);
+        let (_, frame, at, reason) = scene(case);
         let recording = exact_gpu_bake::rewrite_frames(
             &[frame],
             crate::target(),
@@ -313,7 +313,13 @@ fn seeded_stale_draw_cache_accepts_each_invalid_draw() {
             Ok(())
         });
         assert_eq!(hit, 1, "{case:?}");
-        assert!(changes.is_ok(), "{case:?}: {changes:?}");
+        if matches!(case, Case::PipelineDepth | Case::NextPass) {
+            let error = changes.unwrap_err();
+            assert_eq!(error.command_index, at as u32);
+            assert!(error.reason.starts_with(reason), "{case:?}: {error:?}");
+        } else {
+            assert!(changes.is_ok(), "{case:?}: {changes:?}");
+        }
     }
 }
 
@@ -404,4 +410,48 @@ fn a_run_the_shared_check_answers_gives_this_check_every_command() {
             assert_eq!(given(&frame, whole), (Err(expected.clone()), last + 1));
         }
     }
+}
+
+/// A pipeline that a mesh program replaces refuses every draw but `DrawIndirect` at that
+/// draw's command, and accepts the others where no program is registered.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_mesh_pipeline_refuses_other_draws_at_their_command() {
+    let mut frame = exact_gpu_ring_fixture::case(1, 15, 0);
+    frame
+        .commands
+        .extend(exact_gpu_ring_fixture::case(1, 16, 1).commands);
+    let entry = frame.commands.iter().find_map(|c| match c {
+        CreateRenderPipeline(_, d) => Some(d.vertex_entry),
+        _ => None,
+    });
+    let vertex = arena(&frame, entry.unwrap()).unwrap().to_vec();
+    let programs = &*Box::leak(Box::new([MeshProgram {
+        vertex: String::from_utf8(vertex).unwrap().leak(),
+        compute: None,
+        library: &[1],
+        object: None,
+        mesh: "mesh",
+        fragment: None,
+        object_buffers: &[],
+        mesh_buffers: &[],
+        fragment_buffers: &[],
+        object_threads: 1,
+        mesh_threads: 1,
+        payload_bytes: 0,
+        max_mesh_groups: 1,
+        grid_offset: 16,
+    }]));
+    let draw = frame.commands.iter().position(|c| matches!(c, Draw(..)));
+    let table = ResourceTable::new(1, Capabilities::default());
+    let objects = Map::default();
+    let check = |programs| {
+        let programs = mesh::Programs::unkeyed(programs);
+        let mut checks = Checks::new(&frame, &objects, |_, _| None).with_mesh_programs(&programs);
+        validate_native(&frame, &table, |c, view| checks.command(c, view)).map(|_| ())
+    };
+    assert_eq!(check(&[]), Ok(()));
+    let refusal = check(programs).unwrap_err();
+    assert_eq!(refusal.command_index as usize, draw.unwrap());
+    assert_eq!(refusal.reason, "mesh pipeline requires DrawIndirect");
 }

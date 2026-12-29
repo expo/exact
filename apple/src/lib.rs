@@ -77,6 +77,16 @@ mod box_edges;
 mod inset_clip;
 #[cfg(all(exact_native, exact_keyboard_context))]
 mod keyboard_context;
+#[cfg(all(exact_native, exact_list_rotors))]
+mod list_rotors;
+#[cfg(exact_mac_meter)]
+mod meter;
+#[cfg(exact_motion_transaction)]
+mod motion_transaction;
+#[cfg(exact_scroll_clip)]
+mod scroll_clip;
+#[cfg(exact_scroll_zoom)]
+mod scroll_zoom;
 #[cfg(all(exact_native, exact_slider_limits))]
 mod sliders;
 mod snapshot;
@@ -1125,6 +1135,8 @@ pub use viewport::*;
 pub mod button_metrics;
 #[path = "core_product.rs"]
 mod core_product;
+#[cfg(all(target_os = "ios", exact_button_subtitles, not(exact_core_product)))]
+pub use core_product::prepare_buttons;
 #[cfg(all(target_os = "ios", not(exact_no_system_spacing)))]
 #[doc(hidden)]
 pub mod display;
@@ -1385,6 +1397,8 @@ pub mod mac_calls;
 mod share_handler;
 #[cfg(all(feature = "tier2-text", exact_core_product, exact_tier2_text))]
 pub mod tier2_text;
+#[cfg(exact_update_script)]
+pub mod update_script;
 #[cfg(all(feature = "ibex-carrier", any(exact_app_http, test)))]
 mod url_session;
 #[cfg(any(test, all(exact_live_queries, target_os = "watchos")))]

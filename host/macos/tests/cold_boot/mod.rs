@@ -184,7 +184,8 @@ fn appkit_draws_before_showing_and_starts_early_without_links_or_documents() {
     )
     .unwrap();
     let executable = macos.join("LaunchChecks");
-    let compiled = Command::new("xcrun")
+    let mut compiler = Command::new("xcrun");
+    compiler
         .args([
             "--sdk",
             "macosx",
@@ -204,24 +205,17 @@ fn appkit_draws_before_showing_and_starts_early_without_links_or_documents() {
         .arg(host.join("../../../apple/fonts/FaceOptionsStub.swift"))
         .arg(&harness)
         .arg("-o")
-        .arg(&executable)
-        .output()
-        .unwrap();
-    assert!(
-        compiled.status.success(),
-        "compile LaunchChecks harness:\n{}",
-        String::from_utf8_lossy(&compiled.stderr)
-    );
-    for (declares, args) in [
-        ("", &[][..]),
-        ("CFBundleURLTypes", &["--waits"]),
-        ("CFBundleDocumentTypes", &["--waits"]),
-        ("UTExportedTypeDeclarations", &["--waits"]),
-        ("", &["--delays", "0.75", "0.25", "0.75"]),
-        ("", &["--delays", "0.25", "1.5", "1"]),
-        ("", &["--delays", "inf", "0.25", "0.25"]),
-        ("", &["--delays", "-1", "nan", "0"]),
-    ] {
+        .arg(&executable);
+    let compile = |command: &mut Command| {
+        let compiled = command.output().unwrap();
+        assert!(
+            compiled.status.success(),
+            "compile LaunchChecks harness:\n{}",
+            String::from_utf8_lossy(&compiled.stderr)
+        );
+    };
+    compile(&mut compiler);
+    let run = |declares: &str, args: &[&str]| {
         let types = if declares.is_empty() {
             String::new()
         } else {
@@ -254,7 +248,26 @@ fn appkit_draws_before_showing_and_starts_early_without_links_or_documents() {
             String::from_utf8_lossy(&out.stdout),
             String::from_utf8_lossy(&out.stderr)
         );
+    };
+    for (declares, args) in [
+        ("", &[][..]),
+        ("CFBundleURLTypes", &["--waits"]),
+        ("CFBundleDocumentTypes", &["--waits"]),
+        ("UTExportedTypeDeclarations", &["--waits"]),
+        ("", &["--delays", "0.75", "0.25", "0.75"]),
+        ("", &["--delays", "0.25", "1.5", "1"]),
+        ("", &["--delays", "inf", "0.25", "0.25"]),
+        ("", &["--delays", "-1", "nan", "0"]),
+    ] {
+        run(declares, args);
     }
+    let folder = workspace_root().join("apple/spotlight");
+    compile(
+        compiler
+            .arg(folder.join("Spotlight.swift"))
+            .arg(folder.join("MacSpotlight.swift")),
+    );
+    run("", &["--spotlight"]);
 }
 
 #[test]
@@ -348,4 +361,48 @@ component Reading:
             include_str!("OpeningInsets.swift"),
         );
     }
+}
+
+fn link_scroll_release(name: &str, view: &str, worker: bool) {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    fs::write(
+        app.join("app.contract"),
+        format!("component App:\n  view:\n    {view}\n"),
+    )
+    .unwrap();
+    let manifest = serde_json::json!({
+        "app": { "id": format!("org.example.{name}"), "name": "Scroll" },
+        "host": { "macos": { "workerEngine": worker } }
+    });
+    fs::write(app.join("app.json"), manifest.to_string()).unwrap();
+    let (plan, _) = exact_macos::build::compile_app_plan(app).unwrap();
+    let config = exact_macos::MacosAppConfig::load(app).unwrap();
+    let selected = exact_macos::select::select_for_plan(&plan, &config, true);
+    assert!(selected.scroll && !selected.scroll_geometry);
+    assert_eq!(selected.worker_engine, worker);
+    if !worker {
+        assert!(selected.captured.is_some() && !selected.native_hints);
+    }
+    let out = workspace_root().join(format!("target/macos-scroll-{name}"));
+    super::build_app(app, &super::release_in(out)).unwrap();
+}
+
+#[test]
+#[ignore = "links a direct release without geometry readers"]
+fn scroll_release_links_plain() {
+    link_scroll_release("plain", "scroll height=100:\n      text \"Log\"", false);
+}
+
+#[test]
+#[ignore = "links a worker release without geometry readers"]
+fn scroll_release_links_virtual() {
+    link_scroll_release(
+        "virtual",
+        "list virtualized=true width=240 height=120 estimated-item-height=30:
+      for i in range(60) key=i:
+        row height=30:
+          text i",
+        true,
+    );
 }

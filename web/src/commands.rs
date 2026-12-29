@@ -75,10 +75,12 @@ pub(crate) struct Selection {
     pub(crate) field_command: Cell<bool>,
     pub(crate) block_moves: Cell<bool>,
     pub(crate) outbound: bool,
+    pub(crate) show_file: bool,
     /// A mutation takes the outcome of a `share`.
     share_send: bool,
     copy_text: bool,
     blur: bool,
+    clear_selection: bool,
     event_commands: bool,
     module_command: bool,
     pub(crate) scheme: bool,
@@ -373,8 +375,7 @@ pub(crate) fn reaches_command(plan: &Plan, name: &str) -> bool {
 /// Whether the page can run `saveFile(id, path, name)`, which the app's own module answers. The
 /// form that saves a text has four arguments.
 pub(crate) fn saves_file(plan: &Plan) -> bool {
-    let mut reached = crate::active::walk(plan, command_roots(plan)).into_iter();
-    reached.any(|op| {
+    plan.any_instruction(command_roots(plan), |op| {
         op.op == Opcode::Command
             && op.args[1] == 3
             && plan.str(exact_plan::StrId(op.args[0] as u32)) == "saveFile"
@@ -470,6 +471,7 @@ pub(crate) fn selected<'a>(plan: &'a Plan) -> &'a Selection {
                     seen.media_seek |= name == "fastSeek";
                     seen.focus |= matches!(name, "requestPictureInPicture" | "fastSeek");
                     seen.outbound |= matches!(name, "openURL" | "share");
+                    seen.show_file |= name == "showFile";
                     seen.copy_text |= name == "copyText" && plan.facts.modules.copies;
                     seen.fields |= matches!(name, "format" | "setRangeText");
                     seen.dialog |=
@@ -489,6 +491,7 @@ pub(crate) fn selected<'a>(plan: &'a Plan) -> &'a Selection {
                         || seen.reveal
                         || seen.request_fullscreen;
                     seen.blur |= name == "blur";
+                    seen.clear_selection |= name == "removeAllRanges";
                     seen.root_font |= name == "setRootFontSize";
                     seen.haptic |= name == "haptic";
                     seen.still |= name == "motion";
@@ -611,6 +614,7 @@ pub(crate) fn needs_activation(plan: &Plan, name: &str) -> bool {
             | "close"
             | "exitFullscreen"
             | "blur"
+            | "removeAllRanges"
             | "scrollIntoView"
     ) && !name.starts_with(exact_plan::SELECTION_THEN)
         && !name.starts_with(exact_plan::REVEAL_THEN)
@@ -789,10 +793,12 @@ impl Selection {
         self.focus
             || self.scrolls_window
             || self.blur
+            || self.clear_selection
             || self.picture
             || self.page_fullscreen
             || self.exit_fullscreen
             || self.outbound
+            || self.show_file
             || self.copy_text
             || self.event_commands
             || self.post_message
@@ -1090,7 +1096,7 @@ pub(crate) fn wire(
         let inert = crate::control::Inert::for_plan(plan);
         script.push_str(&inert.guard(include_str!("popover-tab.js")));
     }
-    if selection.outbound && !selection.share_send {
+    if !selection.share_send {
         script.push_str(&crate::outbound::script(plan));
     }
     if selection.copy_text {
@@ -1162,6 +1168,11 @@ pub(crate) fn wire(
             idref::field::authored(plan),
             include_str!("blur-target.js"),
         ));
+    }
+    if selection.clear_selection {
+        script.push_str(&crate::events::compact_script(include_str!(
+            "clear-selection.js"
+        )));
     }
     if command_queue || selection.open_window {
         // The route splitter wraps a stable turn declaration to retry a missing view.

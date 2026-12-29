@@ -130,8 +130,8 @@ def CProgram.component? (p : CProgram) (name : String) : Option CComponent :=
 /-- The commands the host performs (`contract_syntax::HOST_COMMANDS`): a
 statement naming one is never a call. -/
 def hostCommands : List String :=
-  ["blur", "copyText", "deliveryActivate", "deliveryCheck", "focus", "format", "haptic", "openURL",
-   "reload", "selectText", "setSelectionRange", "setScheme", "showPicker", "share", "saveFile",
+  ["blur", "canOpenURL", "copyText", "deliveryActivate", "deliveryCheck", "focus", "format", "haptic", "openURL",
+   "reload", "selectText", "setSelectionRange", "setScheme", "showPicker", "share", "showFile", "saveFile",
    "showOpenFilePicker", "showDirectoryPicker", "showSaveFilePicker", "requestPermission", "scrollIntoView", "postMessage", "preventDefault", "stopPropagation",
    "close", "playSound", "playSounds", "stopSounds", "setSounds", "requestMIDIAccess", "sendMIDI"]
 

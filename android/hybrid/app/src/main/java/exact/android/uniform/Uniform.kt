@@ -13,12 +13,19 @@ import android.hardware.HardwareBuffer
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
+import android.view.Surface
+import android.view.SurfaceHolder
 import android.view.View
+import android.view.ViewGroup
+import exact.android.images.ImageStore
+import java.io.File
 import java.nio.ByteBuffer
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
 internal const val UNIFORM = true
+private const val REST_MS = 1000L
 
 internal object UniformNative {
     init {
@@ -26,7 +33,7 @@ internal object UniformNative {
     }
 
     @JvmStatic external fun apply(): Long
-    @JvmStatic external fun open(): Long
+    @JvmStatic external fun open(cache: String): Long
     @JvmStatic external fun close(view: Long)
     @JvmStatic external fun end(view: Long, top: Int)
     @JvmStatic external fun drawings(view: Long, catalogue: ByteArray)
@@ -40,9 +47,18 @@ internal object UniformNative {
     @JvmStatic external fun refresh(
         view: Long, top: Int, revision: Long, width: Int, height: Int, scale: Float, dark: Boolean, ground: Int,
         moves: IntArray,
-    ): Boolean
+    ): Int
+    @JvmStatic external fun window(view: Long, surface: Surface?)
+    @JvmStatic external fun whole(
+        view: Long, revision: Long, width: Int, height: Int, scale: Float, dark: Boolean, ground: Int, moves: IntArray,
+        pulled: Int, x: Float, y: Float, due: Long,
+    ): Int
+    @JvmStatic external fun rest(view: Long)
+    @JvmStatic external fun letGo(view: Long): String?
+    @JvmStatic external fun missing(view: Long): String?
     @JvmStatic external fun still(view: Long, node: Int, width: Int, height: Int)
-    @JvmStatic external fun shown(view: Long, node: Int): IntArray
+    @JvmStatic external fun shown(view: Long, node: Int, into: IntArray): Int
+    @JvmStatic external fun gone(view: Long): IntArray
     @JvmStatic external fun tile(view: Long, texture: Int): HardwareBuffer?
 }
 
@@ -58,36 +74,53 @@ private class Item(val at: Int, val node: Int, val moves: Boolean)
 /** A scroller. The layers that show it move with [mover]. [left] and [top] are its own, and [cut] says what shows. */
 private class Port(val node: Int, val mover: Int, val left: Float, val top: Float, val cut: Int)
 
-/** What the library says that a surface shows: whole numbers, and floats by their bits. */
-private class Shown(private val from: IntArray) {
+/** What the library says that a surface shows: whole numbers, and floats by their bits. A scroll reads it each frame. */
+private class Shown {
+    private var from = IntArray(128)
     var at = 0
-    val left = float()
-    val top = float()
-    val ports = List(int()) {
-        Port(int(), int(), float(), float(), at).also { skipCut() }
-    }
+    var left = 0f
+    var top = 0f
+    val ports = ArrayList<Port>()
     /** The lowest first. */
-    val items = buildList<Item> {
-        val moving = List(int()) {
-            val start = at
-            Item(start, int(), true).also {
-                at += 2
-                skipCut()
-            }
+    val items = ArrayList<Item>()
+    private val moving = ArrayList<Item>()
+    /** The number of the frame that this was read for last. */
+    var frame = 0L
+
+    fun read(view: Long, node: Int) {
+        var size = UniformNative.shown(view, node, from)
+        if (size > from.size) {
+            from = IntArray(size * 2)
+            size = UniformNative.shown(view, node, from)
+        }
+        at = 0
+        left = float()
+        top = float()
+        ports.clear()
+        repeat(int()) {
+            ports.add(Port(int(), int(), float(), float(), at))
+            skipCut()
+        }
+        items.clear()
+        moving.clear()
+        repeat(int()) {
+            moving.add(Item(at, int(), true))
+            at += 2
+            skipCut()
         }
         var under = 0
-        while (at < from.size) {
+        while (at < size) {
             val start = at
             val over = int()
-            while (under < over) add(moving[under++])
+            while (under < over) items.add(moving[under++])
             val mover = int()
             at += 2
             skipCut()
             val count = int()
             at += count * 6
-            add(Item(start, mover, false))
+            items.add(Item(start, mover, false))
         }
-        addAll(moving.subList(under, moving.size))
+        while (under < moving.size) items.add(moving[under++])
     }
 
     fun int() = from[at++]
@@ -130,30 +163,69 @@ internal class UniformPage {
     @Volatile private var view = 0L
     private var opened = false
     /** The tiles that are shown or can be shown again, by their textures. */
-    private val tiles = HashMap<Int, Bitmap?>()
+    private val tiles = HashMap<Int, Bitmap>()
     /** What the last refresh shows of the page for 0 and of each dialog or sheet, and of the boxes that move in it. */
     private val shows = HashMap<Int, HashMap<Int, Shown>>()
     private var page: ExactCanvasView? = null
+    /** What shows whole frames of the page, its surface, and whether the renderer has that. */
+    private var screen: UniformScreen? = null
+    private var window: SurfaceHolder? = null
+    private var windowed = false
     /** The width of each picture that the renderer has, by its source. */
     private val given = HashMap<String, Int>()
+    /** The revision of the scene whose pictures were given, unless one has arrived since. */
+    private var looked = -1L
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private val whole = Rect()
     private val round = Path()
     private val matrix = Matrix()
     private val numbers = FloatArray(9)
+    /** The boxes that [moves] gives. */
+    private val ids = LinkedHashSet<Int>()
+    /** Those of them that are where the scene has them, so that the host does nothing to them. */
+    private val still = HashSet<Int>()
+    /** Whether the canvas has the pixels of the screen, for what is painted now. */
+    private var onPixels = false
     /** The canvas of the page or dialog that is drawn now. Any other is recorded, and shown elsewhere. */
     private var direct: Canvas? = null
+    private val main = Handler(Looper.getMainLooper())
+    private var images: ImageStore? = null
+    /** When a page or dialog was drawn last. */
+    private var drawn = 0L
+    /** Whether [rest] is to run. */
+    private var rests = false
+    /** The number of the last frame that was drawn. */
+    private var frame = 0L
+    /**
+     * Lets go of what is only for the next frames, once nothing is drawn for a while. So do the pictures that all is
+     * made of, as one that moves takes many sizes.
+     */
+    private val rest = object : Runnable {
+        override fun run() {
+            val wait = drawn + REST_MS - SystemClock.uptimeMillis()
+            rests = wait > 0 && view != 0L && main.postDelayed(this, wait)
+            if (rests || view == 0L) return
+            UniformNative.rest(view)
+            letGo()
+            while (true) images?.give(UniformNative.letGo(view) ?: break)
+        }
+    }
 
-    /** Takes the scenes of a session, before it gives the first. */
-    fun join(session: Long) {
-        val opened = UniformNative.open()
+    /** Takes the scenes of a session, before it gives the first. The compiled shaders are kept in `cache`. */
+    fun join(session: Long, cache: File) {
+        val opened = UniformNative.open(File(cache, "uniform.pipelines").path)
         if (opened != 0L) UniformScenes.join(session, opened, UniformNative.apply())
         view = opened
     }
 
+    /** The host has a picture that it did not have before. */
+    fun pictureArrived() {
+        looked = -1
+    }
+
     /** Ends all of it, once the session is gone. */
     fun close() {
-        Handler(Looper.getMainLooper()).post {
+        main.post {
             val open = view
             view = 0
             if (open != 0L) UniformNative.close(open)
@@ -163,6 +235,7 @@ internal class UniformPage {
     /** Draws what the host shows over `ground`, or says that it cannot. */
     fun draw(host: ExactCanvasView, canvas: Canvas, ground: Int): Boolean {
         if (view == 0L) return false
+        if (host === page && screen?.covers(canvas) == true) return true
         val scene = host.scene
         for (id in scene.scrollableIds) {
             val node = scene.nodeById(id) ?: continue
@@ -176,21 +249,22 @@ internal class UniformPage {
         }
         val fonts = scene.tier2.renderer
         giveFonts(fonts)
-        givePictures(host)
+        // A picture of what is zoomed is asked for as it is drawn.
+        if (looked != scene.revision || SCROLL_ZOOM) givePictures(host)
+        looked = scene.revision
         val density = host.resources.displayMetrics.density
         giveLetters(fonts, density)
         val top = host.renderRootOverride
         if (top !in shows) begin(host, top)
         val moves = moves(host)
-        if (UniformNative.refresh(view, top, scene.revision, host.width, host.height, density, host.isDarkMode, ground, moves)) {
-            host.postInvalidateOnAnimation()
-        }
-        val gone = UniformNative.shown(view, -1)
-        // Not left to the garbage collector, which does not count the memory of a tile.
-        for (at in 1..gone[0]) tiles.remove(gone[at])?.recycle()
-        val shown = HashMap<Int, Shown>()
-        collect(top, shown)
-        shows[top] = shown
+        if (whole(host, canvas, ground, density, moves)) return true
+        val news = UniformNative.refresh(
+            view, top, scene.revision, host.width, host.height, density, host.isDarkMode, ground, moves,
+        )
+        after(host, news)
+        val shown = shows.getOrPut(top) { HashMap() }
+        frame++
+        if (collect(top, shown) < shown.size) shown.values.removeAll { it.frame != frame }
         if (ground != 0) canvas.drawColor(ground)
         direct = canvas
         paint(host, canvas, shown.getValue(top))
@@ -199,10 +273,80 @@ internal class UniformPage {
         return true
     }
 
-    private fun collect(node: Int, into: HashMap<Int, Shown>) {
-        val shown = Shown(UniformNative.shown(view, node))
-        into[node] = shown
-        for (item in shown.items) if (item.moves) collect(item.node, into)
+    /** Takes the canvas of the page, and puts the view that shows whole frames beneath it. */
+    fun beneath(host: ExactCanvasView, parent: ViewGroup) {
+        val made = UniformScreen(host)
+        made.take = { surface ->
+            window = surface
+            windowed = false
+            if (view != 0L && surface == null) UniformNative.window(view, null)
+        }
+        made.open(parent)
+        screen = made
+        page = host
+    }
+
+    /** Asks for a frame of the page, if whole frames show it. */
+    fun redraws(host: ExactCanvasView): Boolean {
+        val screen = screen?.takeIf { it.shows && host === page } ?: return false
+        screen.request()
+        return true
+    }
+
+    /** Shows the page as a whole frame, or says that only the host can. */
+    private fun whole(host: ExactCanvasView, canvas: Canvas, ground: Int, density: Float, moves: IntArray): Boolean {
+        val screen = screen?.takeIf { host === page && it.takes(canvas) } ?: return false
+        // While the splash screen goes, the window has a background of its own, which this is beneath.
+        val behind = host.passThroughUnclaimedTouches
+        val colour = if (ground == 0 && !behind) host.themeState.surfaceArgb(host.isDarkMode) else ground
+        if (!windowed) UniformNative.window(view, window?.surface)
+        windowed = true
+        val pulled = if (host.edges.active) host.activeScrollId else 0
+        if (pulled != 0) screen.pull(pulled)
+        val news = if (ids.size > still.size) -1 else UniformNative.whole(
+            view, host.scene.revision, host.width, host.height, density, host.isDarkMode, colour, moves,
+            pulled, screen.pulledX, screen.pulledY, if (screen.shows) screen.due else 0,
+        )
+        if (news < 0) {
+            val drew = screen.shows
+            screen.leave()
+            // The window draws the page then.
+            return drew
+        }
+        screen.show()
+        after(host, news)
+        return true
+    }
+
+    /** Does what a frame asks for. */
+    private fun after(host: ExactCanvasView, news: Int) {
+        images = host.images
+        drawn = SystemClock.uptimeMillis()
+        if (!rests) rests = main.postDelayed(rest, REST_MS)
+        if (news and 1 != 0) host.postInvalidateOnAnimation()
+        if (news and 2 != 0) askAgain(host)
+        if (news and 4 != 0) letGo()
+    }
+
+    private fun letGo() {
+        val gone = UniformNative.gone(view)
+        // HWUI keeps the memory of those that it drew until the window's next frame.
+        if (gone.isNotEmpty() && screen?.shows == true) page?.redraw()
+        for (tile in gone) {
+            // Not left to the garbage collector, which does not count the memory of a tile.
+            tiles[tile]?.recycle()
+            tiles.remove(tile)
+        }
+    }
+
+    /** Reads what a surface and those of the boxes that move in it show, and returns how many that is. */
+    private fun collect(node: Int, into: HashMap<Int, Shown>): Int {
+        val shown = into.getOrPut(node) { Shown() }
+        shown.read(view, node)
+        shown.frame = frame
+        var count = 1
+        for (item in shown.items) if (item.moves) count += collect(item.node, into)
+        return count
     }
 
     /**
@@ -237,7 +381,14 @@ internal class UniformPage {
 
     private fun paint(host: ExactCanvasView, canvas: Canvas, shown: Shown) {
         val all = shown.items.indices
-        val ends = shown.ports.groupBy { port -> all.lastOrNull { holds(host, shown.items[it], port.mover) } }
+        // Each scroller that the host draws something over, by the last item of its content.
+        val ends: Map<Int?, List<Port>> = when {
+            host.drawsFields(canvas) || PULL_REFRESH && host.scene.refreshes ->
+                shown.ports.groupBy { port -> all.lastOrNull { holds(host, shown.items[it], port.mover) } }
+            else -> emptyMap()
+        }
+        val before = onPixels
+        onPixels = onPixels(canvas)
         // The host stretches a scroller that is pulled past its end, until it has gone back.
         val pulled = if (host.edges.active) shown.ports.find { it.node == host.activeScrollId } else null
         val held = if (pulled == null) emptyList() else all.filter { holds(host, shown.items[it], pulled.mover) }
@@ -254,11 +405,16 @@ internal class UniformPage {
                 items(host, canvas, shown, span, ends)
                 canvas.restoreToCount(save)
             }
-            stretch(host, canvas, shown, pulled) { items(host, it, shown, span, ends, pulled.node) }
+            stretch(host, canvas, shown, pulled) {
+                onPixels = onPixels(it)
+                items(host, it, shown, span, ends, pulled.node)
+            }
+            onPixels = onPixels(canvas)
             items(host, canvas, shown, span.last + 1..all.last, ends)
         }
         // A scroller can have nothing but fields.
         ends[null]?.forEach { over(host, canvas, shown, it) }
+        onPixels = before
     }
 
     /** Whether [item] is in the layers that move with a scroller, or in those of what does not scroll, for 0. */
@@ -335,7 +491,7 @@ internal class UniformPage {
         canvas.translate(x, y)
         val count = shown.int()
         // Off the pixels, the edges of two tiles share a pixel, and only their sum covers it.
-        val adds = count > 1 && !onPixels(canvas)
+        val adds = count > 1 && !onPixels
         if (adds) canvas.saveLayer(null, null)
         paint.blendMode = if (adds) BlendMode.PLUS else null
         repeat(count) {
@@ -350,9 +506,11 @@ internal class UniformPage {
                 paint.color = shows
                 canvas.drawRect(left.toFloat(), upper.toFloat(), right.toFloat(), bottom.toFloat(), paint)
             } else {
-                val tile = tiles.getOrPut(shows) { tile(shows) } ?: return@repeat
-                // The GPU blends a picture that can be translucent, which takes it longer.
-                if (tile.hasAlpha() == opaque) tile.setHasAlpha(!opaque)
+                val tile = tiles[shows] ?: tile(shows)?.also {
+                    tiles[shows] = it
+                    // The GPU blends a picture that can be translucent, which takes it longer.
+                    it.setHasAlpha(!opaque)
+                } ?: return@repeat
                 // Only the system's GPU draws from this memory.
                 val drawn = if (canvas.isHardwareAccelerated) tile else tile.copy(Bitmap.Config.ARGB_8888, false)
                 paint.alpha = 255
@@ -384,6 +542,12 @@ internal class UniformPage {
             val x = within.int().toFloat()
             val y = within.int().toFloat()
             within.cut(canvas, round)
+            if (node.id in still) {
+                canvas.translate(x, y)
+                paint(host, canvas, shown)
+                canvas.restoreToCount(save)
+                return
+            }
             val density = host.resources.displayMetrics.density
             // The host draws a box from the left top of the one around it.
             val left = shown.left - (node.x + (scene.columnOf(node.id)?.colX ?: 0f)) * density
@@ -402,15 +566,22 @@ internal class UniformPage {
      */
     private fun moves(host: ExactCanvasView): IntArray {
         val scene = host.scene
-        val ids = LinkedHashSet<Int>()
+        ids.clear()
+        still.clear()
         host.gestures.forEachMoved { ids.add(it) }
         if (PRESS_FEEDBACK) host.press?.forEachPressed { ids.add(it) }
         if (LAYOUT_MOTION) scene.layoutMotion.forEachNode { if (scene.nodes[it]?.animatingLayout == true) ids.add(it) }
         if (ExactPredictiveBack.ENABLED && host.renderRootOverride == 0) {
-            for (entry in scene.entries) if (scene.nodes[entry.nodeId]?.isCovered == false) ids.add(entry.nodeId)
-            host.predictiveBack?.takeIf { it.isActive }?.let { back -> back.incomingNodeIds.forEach { ids.add(it) } }
+            val back = host.predictiveBack?.takeIf { it.isActive }
+            for (entry in scene.entries) {
+                val page = scene.nodes[entry.nodeId]?.takeIf { !it.isCovered } ?: continue
+                if (ids.add(page.id) && back == null && host.gestureTransform(page.id) == null && page.opacity >= 1f &&
+                    !(SHARED_ELEMENTS && scene.shared.hides(page)) && !(EXIT_MOTION && scene.exits.holds(page.id))
+                ) still.add(page.id)
+            }
+            back?.incomingNodeIds?.forEach { ids.add(it) }
         }
-        ids.removeAll { scene.nodes[it] == null }
+        if (ids.any { scene.nodes[it] == null }) ids.removeAll { scene.nodes[it] == null }
         val density = host.resources.displayMetrics.density
         val moves = IntArray(ids.size * 4)
         var at = 0
@@ -439,12 +610,22 @@ internal class UniformPage {
         })
     }
 
+    /** Has the store decode again what the renderer let go of and draws at another size or after others. */
+    private fun askAgain(host: ExactCanvasView) {
+        while (true) {
+            val url = UniformNative.missing(view) ?: break
+            host.images.takeBack(url)
+            given.remove(url)
+        }
+        givePictures(host)
+    }
+
     /** Gives the bitmaps that the store has for the scene and that the view does not have yet. */
     private fun givePictures(host: ExactCanvasView) {
         val scene = host.scene
         given.keys.removeAll { url -> (url !in scene.imageNodesByUrl).also { if (it) UniformNative.forget(view, url) } }
         for ((url, nodes) in scene.imageNodesByUrl) {
-            val picture = nodes.mapNotNull { id -> scene.nodeById(id)?.let(host::imageBitmap) }
+            val picture = nodes.mapNotNull { id -> scene.nodeById(id)?.let { host.imageBitmap(it, draws = false) } }
                 .maxByOrNull { it.width } ?: continue
             if (given.getOrDefault(url, 0) >= picture.width) continue
             val bytes = if (picture.config == Bitmap.Config.ARGB_8888) picture else picture.copy(Bitmap.Config.ARGB_8888, false)

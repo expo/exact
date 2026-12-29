@@ -1,7 +1,20 @@
 import UIKit
 
+@inline(__always) private func nextSelectionReport(_: some UIView, _ local: UInt64) -> UInt64 {
+  local
+}
+
 @MainActor func selectionObserver(_ input: TextInputView) -> TextAreaSelections? {
   objc_getAssociatedObject(input, TextAreaSelections.key) as? TextAreaSelections
+}
+
+/// The text of an edit has no selection of its own. Post it first, for the `input` event.
+@MainActor func postEditSelection(_ input: TextInputView) {
+  guard let host = input.textInputHost, let range = input.textInputSelection,
+    let target = host.snapshot?.nativeTarget(UInt32(clamping: input.tag))
+  else { return }
+  let value = "\(range.location) \(NSMaxRange(range))"
+  _ = host.postNativeInput(target, .selectionchange, value: value, reportError: false)
 }
 
 extension SessionView {
@@ -38,7 +51,8 @@ extension SessionView {
       let text = input.textInputIsSecure ? "" : input.textInputText
       let name = host.selectionName(input)
       let record = "\(range.location) \(NSMaxRange(range)) none change\(name)\n\(text)"
-      host.nativeInput(target, .selectionchange, request: revision, value: record)
+      host.nativeInput(
+        target, .selectionchange, request: nextSelectionReport(host, revision), value: record)
     }
   }
 }

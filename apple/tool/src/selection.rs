@@ -360,12 +360,15 @@ pub fn native_hints(plan: &Plan) -> bool {
 /// The local origin archive reports scroll offsets without the native list placement table.
 pub(crate) fn uikit_native_hints(plan: &Plan, list_placement: bool) -> bool {
     shared_hints(plan, list_placement)
+        || exact_apple_stamp::classify::url_results(plan)
         || accessibility_focus(plan)
         || exact_core_link::plan_uses_alpha_shadow(plan)
         || control_label(plan)
         || menu_commands(plan)
-        || list_placement && icon_rows(plan)
+        || icon_rows(plan)
         || selection_actions(plan)
+        || keyboard_actions(plan)
+        || scan_text(plan)
         || marked_input(plan)
         || composition(plan)
         || paste(plan)
@@ -386,7 +389,15 @@ pub fn menu_commands(plan: &Plan) -> bool {
                 value.split_whitespace().any(|word| {
                     !matches!(
                         word,
-                        "none" | "dock" | "status" | "selection" | "only" | "search" | "separator"
+                        "none"
+                            | "dock"
+                            | "status"
+                            | "selection"
+                            | "only"
+                            | "search"
+                            | "separator"
+                            | "keyboard"
+                            | "capture-text-from-camera"
                     )
                 })
             })
@@ -401,6 +412,14 @@ pub fn icon_rows(plan: &Plan) -> bool {
 /// Whether a button joins the selection menu of a field.
 pub fn selection_actions(plan: &Plan) -> bool {
     exact_core_plan::native_tables::plan_uses_menu_placement(plan, "selection")
+}
+
+pub(crate) fn keyboard_actions(plan: &Plan) -> bool {
+    exact_core_plan::native_tables::plan_uses_menu_placement(plan, "keyboard")
+}
+
+pub(crate) fn scan_text(plan: &Plan) -> bool {
+    exact_core_plan::native_tables::plan_uses_menu_placement(plan, "capture-text-from-camera")
 }
 
 pub(crate) fn shortcuts(plan: &Plan) -> bool {
@@ -476,7 +495,11 @@ fn shared_hints(plan: &Plan, list_placement: bool) -> bool {
             .iter()
             .any(|b| presentation::rotates(&b))
         || press_haptics(plan)
+        // The transform row carries the double-tap policy even on a scroll with no listeners.
+        || (exact_core_plan::max_zoom(plan)
+            && plan.bindings.iter().any(|b| b.is_style(StyleId::TouchAction)))
         || exact_core_plan::scroll_drags(plan)
+        || exact_core_plan::snap_changes(plan)
         || classify::system_bars(plan)
         || authored_native_hints(plan)
         // The placement table is native (LLP 1172.002.001).
@@ -495,6 +518,13 @@ fn authored_native_hints(plan: &Plan) -> bool {
 /// Authored appearance is a separate Swift source, absent from a plan that uses none.
 pub fn appearance(plan: &Plan) -> bool {
     view_region_styles(plan)
+        // Scroll ports also carry an implied relative position for layout.
+        || plan.bindings.iter().any(|b| {
+            b.written
+                && b.is_style(StyleId::PositionType)
+                && !exact_core_plan::visibility::declaration(&b)
+                && literal_string(plan, b.expr) != Some("static")
+        })
         || native_property(plan, &exact_schema::safe_area::MARGIN_PROPERTIES)
         || selects_style(plan, |style| {
             let field = style.name();
@@ -541,9 +571,15 @@ fn paint_style(style: StyleId) -> bool {
 
 pub(crate) use exact_core_link::plan_uses_background_layers as background_layers;
 pub use exact_core_plan::native_tables::popover_anchor as mac_popover_anchor;
-pub(crate) use exact_core_plan::native_tables::{
-    uikit_popover_anchor as popover_anchor, uikit_popover_side as popover_side,
-};
+pub(crate) fn popover_anchor(plan: &Plan) -> bool {
+    exact_core_plan::native_tables::uikit_popover_anchor(plan)
+        || exact_apple_stamp::popovers::page_menu_anchor(plan, crate::admit::inactive_site)
+}
+
+pub(crate) fn popover_side(plan: &Plan) -> bool {
+    exact_core_plan::native_tables::uikit_popover_side(plan)
+        || exact_apple_stamp::popovers::page_menu_anchor(plan, crate::admit::inactive_site)
+}
 
 pub fn mac_popover_side(plan: &Plan) -> bool {
     mac_popover_anchor(plan) || selects_style(plan, |style| style == StyleId::PositionArea)
@@ -559,6 +595,27 @@ fn selects_style(plan: &Plan, selects: impl Fn(StyleId) -> bool) -> bool {
             && !exact_core_plan::visibility::declaration(&b)
             && (b.id != StyleId::UserSelect as u16 || exact_core_plan::selection_binding(plan, &b))
     })
+}
+
+pub fn selectable_articles(plan: &Plan) -> bool {
+    plan.nodes.iter().any(|node| {
+        exact_core_plan::literal_text(plan, &node, PropId::SemanticTag) == Some("article")
+            && node_bindings(plan, &node).any(|b| exact_core_plan::selection_binding(plan, &b))
+    })
+}
+
+pub fn selection_labels(plan: &Plan) -> bool {
+    exact_core_plan::uses_selection_group(plan, true)
+        && (inline_paragraphs(plan)
+            || plan.nodes.iter().any(|node| {
+                node_bindings(plan, &node).any(|b| {
+                    b.is_style(StyleId::TextBoxTrim)
+                        || exact_core_plan::selection_binding(plan, &b)
+                            && node.node_type == NodeType::View as u8
+                            && exact_core_plan::literal_text(plan, &node, PropId::SemanticTag)
+                                != Some("article")
+                })
+            }))
 }
 
 /// A text container needs the styled measurer even when its runs use the default font.
@@ -853,7 +910,7 @@ pub(crate) fn style_refusals_for_product(
     // inherited by the row or introduced within its content cannot.
     let mut promoted = std::collections::BTreeSet::new();
     let mut parents = std::collections::BTreeSet::new();
-    if tier2 && (requires_label_breaks(plan) || line_room(plan)) {
+    if tier2 && (requires_label_breaks(plan) || line_room(plan) || numerals(plan)) {
         promoted.extend(
             exact_core_plan::tier2_text_promotions(plan, &vectors)
                 .into_iter()
@@ -905,6 +962,7 @@ pub(crate) fn style_refusals_for_product(
                 .filter_map(move |b| {
                     let id = b.id as u32;
                     let conflicts = (id == StyleId::Hyphens as u32
+                        || id == StyleId::ContentTransition as u32
                         || id == StyleId::TextBoxTrim as u32
                         || exact_core_plan::gaps_lines(plan, &b))
                         && !promoted.is_empty()
@@ -993,6 +1051,7 @@ pub fn reports(plan: &Plan) -> bool {
     exact_core_plan::geometry_scroll_phase(plan)
         || has_node(plan, NodeType::List)
         || exact_core_plan::uses_scroll_metrics(plan)
+        || exact_core_plan::snap_changes(plan)
         || exact_core_plan::presentation::has_swipe_toggles(plan)
         || plan.handlers.iter().any(|handler| {
             matches!(
@@ -1103,6 +1162,11 @@ pub fn markdown_labels(plan: &Plan) -> bool {
                     literal_string(plan, b.expr).is_none_or(|s| s.eq_ignore_ascii_case("markdown"))
                 })
         })
+}
+
+pub fn numerals(plan: &Plan) -> bool {
+    use exact_plan_kernel_helpers::uses::{uses, Capability};
+    uses(plan).has(Capability::Numerals)
 }
 
 /// Optional typography fields select a separate catalogue; unused styles change no core records.
@@ -1270,8 +1334,8 @@ pub(crate) fn may_return_word(plan: &Plan, binding: &exact_plan::BindingsRow, wo
 
 mod bars;
 pub(crate) use bars::{
-    clear_bars, late_bar, leading_titles, prominent_header_button, tab_menu_actions, tab_targets,
-    uikit_navigation_chrome,
+    back_title, clear_bars, context_menu_actions, large_titles, late_bar, leading_titles,
+    prominent_header_button, tab_targets, uikit_navigation_chrome,
 };
 pub use bars::{
     header_search, header_shortcuts, header_subtitle, hidden_bars, navigation_chrome,
@@ -1285,11 +1349,25 @@ pub(crate) fn size_classes(plan: &Plan) -> bool {
         .any(|row| exact_core_plan::geometry_size_classes(plan, row))
 }
 
-pub(crate) fn canvas_size_classes(plan: &Plan) -> Option<(&'static str, &'static str)> {
-    size_classes(plan).then_some((
-        "resource.exactGeometry.sizeClasses",
-        "The iOS Canvas host cannot read `horizontalSizeClass` or `verticalSizeClass`. Remove these fields from the `exactGeometry` shape or remove the canvas.",
-    ))
+pub(crate) fn accessory_environment(plan: &Plan) -> bool {
+    plan.resources
+        .iter()
+        .any(|row| exact_core_plan::geometry_tab_accessory(plan, row))
+}
+
+pub(crate) fn canvas_traits(plan: &Plan) -> impl Iterator<Item = (&'static str, &'static str)> {
+    [
+        accessory_environment(plan).then_some((
+            "resource.exactGeometry.tabAccessoryEnvironment",
+            "The iOS Canvas host cannot read `tabAccessoryEnvironment`. Omit this field and use an accessory layout that fits both placements.",
+        )),
+        size_classes(plan).then_some((
+            "resource.exactGeometry.sizeClasses",
+            "The iOS Canvas host cannot read `horizontalSizeClass` or `verticalSizeClass`. Remove these fields from the `exactGeometry` shape or remove the canvas.",
+        )),
+    ]
+    .into_iter()
+    .flatten()
 }
 
 pub(crate) fn unlinked_file_drops(plan: &Plan) -> Option<(&'static str, &'static str)> {
@@ -1318,8 +1396,23 @@ pub fn local_drops(plan: &Plan) -> bool {
                 .any(|h| matches!(h.event, Drop | Dragenter | Dragover | Dragleave)))
 }
 
+pub fn link_moves(plan: &Plan) -> bool {
+    native_property(plan, &[PropId::TransferEffect])
+}
+
+pub fn drag_results(plan: &Plan) -> bool {
+    plan.takes_event_record(EventKind::Dragend, 0)
+}
+
 pub fn drag_links(plan: &Plan) -> bool {
-    native_property(plan, &[PropId::TransferText, PropId::TransferFiles])
+    native_property(
+        plan,
+        &[
+            PropId::TransferText,
+            PropId::TransferType,
+            PropId::TransferFiles,
+        ],
+    )
 }
 pub use exact_apple_stamp::drag_files::drag_files;
 pub fn drag_assets(plan: &Plan) -> bool {
@@ -1340,7 +1433,7 @@ pub use viewport::{
     appkit_viewport, appkit_window_insets, color_differentiation, fold_env, geometry_scroll,
     keyboard_geometry, show_borders, viewport, viewport_preferences,
 };
-pub(crate) use viewport::{keyboard_drag, reads_layout_region};
+pub(crate) use viewport::{keyboard_drag, reads_layout_region, resource_usage};
 
 pub use exact_core_plan::geometry_hierarchy as native_chain;
 pub use exact_core_plan::reads_resource;
@@ -1370,3 +1463,8 @@ pub(crate) fn sdui(plan: &Plan) -> bool {
 #[cfg(test)]
 #[path = "selection_border_tests.rs"]
 mod border_tests;
+
+pub fn shared_labels(plan: &Plan) -> bool {
+    exact_core_plan::shared_elements(plan)
+        && exact_core_plan::presentation::uses_layout_motion(plan)
+}

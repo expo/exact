@@ -2,7 +2,7 @@ use crate::code::{action_command, any_instruction, native_action_entries, Scan};
 use crate::sites::BindingKey;
 use alloc::{collections::BTreeSet, string::String, vec::Vec};
 use exact_plan::{BindingKind, Code, EventKind, MutationMode, Opcode, Plan, Stdlib, StrId};
-use exact_schema::{PropId, StyleId};
+use exact_schema::{NodeType, PropId, StyleId};
 
 /// Inspect the command name and argument count, including compiled action bodies.
 pub fn any_command(plan: &Plan, mut pred: impl FnMut(&str, u64) -> bool) -> bool {
@@ -50,6 +50,16 @@ pub fn routes_keys(p: &Plan) -> bool {
     })
 }
 
+/// Whether an Android page has more for Tab to reach than its text fields.
+pub fn has_focus_stops(p: &Plan) -> bool {
+    p.nodes.iter().any(|node| {
+        node.node_type == NodeType::Pressable as u8
+            || crate::code::has_press_action(p, &node)
+            || crate::sites::button(p, &node)
+            || crate::sites::form_control(p, &node).is_some()
+    }) || routes_keys(p)
+}
+
 /// What an Android `iframe` reports. The page host has bit `n + 1` of its flags for row `n`.
 pub const FRAME_EVENTS: [EventKind; 5] = [
     EventKind::Load,
@@ -94,6 +104,11 @@ pub fn uses_range_frame(plan: &Plan) -> bool {
 
 pub fn uses_scroll_metrics(plan: &Plan) -> bool {
     calls(plan, Stdlib::ScrollMetrics)
+}
+
+/// Whether an action asks which elements are under a point.
+pub fn reads_points(plan: &Plan) -> bool {
+    calls(plan, Stdlib::ElementFromPoint) || calls(plan, Stdlib::ElementsFromPoint)
 }
 
 fn calls(plan: &Plan, function: Stdlib) -> bool {
@@ -153,6 +168,11 @@ pub fn share_required(plan: &Plan) -> bool {
     share_results_required(plan)
         || plan.strings.iter().any(|name| name == "share")
             && any_command(plan, |name, _| name == "share")
+}
+
+/// Whether an action shows a file in another app (LLP 1069.012).
+pub fn show_file_required(plan: &Plan) -> bool {
+    any_command(plan, |name, _| name == "showFile")
 }
 
 /// Whether `plan` declares any native dialog / alertdialog / popover / commandfor bindings.

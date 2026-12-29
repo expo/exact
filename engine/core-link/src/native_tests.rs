@@ -878,7 +878,7 @@ component Inbox:
         assert!(!links.contains("-exact-system-orange"));
         for name in ["-exact-tertiary-fill", "-exact-system-green"] {
             let id = roles::role(name).unwrap();
-            let op = if apple {
+            let op = if host == UIKit {
                 let role = roles::role_of(id).unwrap();
                 format!("background({:?})", [role.light, role.dark])
             } else {
@@ -964,10 +964,7 @@ component App
         );
     }
     let mac = emit_appkit(&plan, false, false, true, false).unwrap_err();
-    assert!(
-        mac.contains("animation_timeline") || mac.contains("animation-timeline"),
-        "{mac}"
-    );
+    assert!(mac.contains("scroll_timeline_name"), "{mac}");
 }
 
 #[test]
@@ -1236,23 +1233,35 @@ fn inline_sides_link_only_for_logical_edges_or_replacement_plans() {
 
 #[test]
 fn a_plan_or_its_replacement_selects_the_layout_readers_it_declares() {
-    use exact_plan::code_links::{FIXED_BOXES, GRID_ROWS, ITEM_ORDER};
+    use exact_plan::code_links::{FIXED_BOXES, GRID_ROWS, ITEM_ORDER, SAFE_ALIGNMENT};
     for (attrs, declared) in [
         (r#"grid-template-rows="1fr max-content""#, Some(GRID_ROWS)),
         (r#"grid-template-columns="1fr max-content""#, None),
         ("order=-1", Some(ITEM_ORDER)),
+        (r#"justify-content="safe center""#, Some(SAFE_ALIGNMENT)),
+        (r#"align-content="unsafe end""#, Some(SAFE_ALIGNMENT)),
+        (r#"align-items="safe end""#, Some(SAFE_ALIGNMENT)),
+        (r#"align-self="unsafe center""#, Some(SAFE_ALIGNMENT)),
+        (r#"justify-items="safe flex-end""#, Some(SAFE_ALIGNMENT)),
+        (r#"justify-items="SAFE CENTER""#, Some(SAFE_ALIGNMENT)),
+        (r#"justify-items="s\\61 fe center""#, Some(SAFE_ALIGNMENT)),
+        (
+            r#"justify-content=(tall ? "safe center" : "center")"#,
+            Some(SAFE_ALIGNMENT),
+        ),
+        (r#"justify-content=(tall ? "end" : "center")"#, None),
     ] {
         let plan = contract::compile(&format!(
-            "component App:\n  view:\n    view display=\"grid\" {attrs}\n"
+            "component App:\n  state tall = false\n  view:\n    view display=\"grid\" {attrs}\n"
         ))
         .unwrap();
         for emit in [emit_uikit, emit_appkit] {
             let mut links = emit(&plan, false, false, true, false).unwrap();
-            for marker in [FIXED_BOXES, GRID_ROWS, ITEM_ORDER] {
+            for marker in [FIXED_BOXES, GRID_ROWS, ITEM_ORDER, SAFE_ALIGNMENT] {
                 assert_eq!(links.contains(marker), declared == Some(marker), "{attrs}");
             }
             enable_plan_updates(&mut links);
-            for marker in [FIXED_BOXES, GRID_ROWS, ITEM_ORDER] {
+            for marker in [FIXED_BOXES, GRID_ROWS, ITEM_ORDER, SAFE_ALIGNMENT] {
                 assert_eq!(links.matches(marker).count(), 1, "{attrs}");
             }
         }
@@ -1362,7 +1371,7 @@ component App:
     }
 }
 
-/// Of the native hosts only iOS draws the ring and the system colours of `RingProgress`.
+/// Both Apple hosts draw the track and the bound arc of a ring.
 #[test]
 fn a_summary_card_and_a_done_mark_link_for_every_native_host() {
     use AdmissionHost::{AndroidCanvas, AndroidHybrid, AppKit, Gtk, UIKit};
@@ -1370,15 +1379,16 @@ fn a_summary_card_and_a_done_mark_link_for_every_native_host() {
     let cards = r#"      SummaryCard(label="Water", value="100,749 ml", detail="", progress=some(1), symbol=none)
       DoneMark(caption="Monday", done=true)
 "#;
-    let ring = "      RingProgress(label=\"Focus\", value=\"17:30\", fraction=0.3, tint=none)\n";
+    let ring =
+        "      RingProgress(label=\"Focus\", value=\"17:30\", fraction=progress, tint=none)\n";
     for (parts, hosts) in [
         (
             cards,
             &[UIKit, AppKit, AndroidCanvas, AndroidHybrid, Gtk][..],
         ),
-        (ring, &[UIKit]),
+        (ring, &[UIKit, AppKit]),
     ] {
-        let source = format!("use SummaryCard, DoneMark, RingProgress from \"exact:content\"\n\ncomponent Week:\n  view:\n    column:\n{parts}");
+        let source = format!("use SummaryCard, DoneMark, RingProgress from \"exact:content\"\n\ncomponent Week:\n  state progress = 0.3\n  action advance:\n    progress = 0.7\n  view:\n    column:\n{parts}      button \"Advance\" press=advance\n");
         let plan =
             contract::compile_path_source(std::path::Path::new("app.contract"), &source).unwrap();
         for &host in hosts {
@@ -1388,7 +1398,10 @@ fn a_summary_card_and_a_done_mark_link_for_every_native_host() {
                 scene_admission: apple.then_some(true),
             };
             let linked = emit_for(&plan, false, true, false, Some(target), apple, false);
-            assert!(linked.is_ok(), "{:?}", linked.err());
+            let (linked, _) = linked.unwrap();
+            if parts == ring && host == AppKit {
+                assert!(linked.contains("ColorRole(7)"), "{linked}");
+            }
         }
     }
 }
@@ -1407,4 +1420,27 @@ fn a_status_button_leaves_the_windows_of_a_mac_app_alone() {
             "{placement}"
         );
     }
+}
+
+#[test]
+fn appkit_keeps_the_background_role_beside_an_identical_pair() {
+    let plan = contract::compile(
+        r#"theme:
+  card="-exact-secondary-grouped-background"
+component App:
+  view:
+    column background-color="card" accent-color="red":
+      view background-color="light-dark(#ffffff, #1c1c1e)"
+"#,
+    )
+    .unwrap();
+    let links = emit_appkit(&plan, false, false, true, false).unwrap();
+    assert!(
+        links.contains("PaintOp::role(exact_core_plan::paint::PaintField::Background, 25)"),
+        "{links}"
+    );
+    assert!(links.contains(&format!(
+        "PaintOp::background({:?})",
+        [0xffffffffu32, 0x1c1c1eff]
+    )));
 }

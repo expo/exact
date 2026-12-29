@@ -75,11 +75,13 @@ pub use http_links::{
     APP_HTTP_HEADER, APP_HTTP_STUB, APP_UPLOAD_HEADER, APP_UPLOAD_STUB,
 };
 
-mod activities;
+pub(crate) mod activities;
 pub mod measured;
 mod page;
 mod products;
 pub mod range_frames;
+pub mod scroll_clip;
+pub mod scroll_zoom;
 pub mod text_language;
 mod text_size_limit;
 pub(crate) use products::build_preparing;

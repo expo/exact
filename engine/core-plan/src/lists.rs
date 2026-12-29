@@ -177,6 +177,12 @@ pub fn scroll_opens_at_end(props: &exact_core::scene_delta::Properties) -> bool 
     })
 }
 
+pub fn uses_pins(p: &Plan) -> bool {
+    (0..p.nodes.len())
+        .map(|i| NodesId(i as u32))
+        .any(|id| enabled(p, id) && bindings(p, id).any(|b| b.is_prop(PropId::KeepMounted)))
+}
+
 pub fn uses_selection(p: &Plan) -> bool {
     p.nodes.iter().any(|n| selection(p, &n).is_some())
 }
@@ -192,6 +198,26 @@ pub fn selection(p: &Plan, node: &exact_plan::NodesRow) -> Option<exact_plan::Ac
         .find(|h| h.event == EventKind::Change)?;
     let action = p.action(h.action);
     (p.str(action.name).starts_with("@__bind_list_") && action.writes.len == 2).then_some(h.action)
+}
+
+/// Whether a button of this app's menus takes the keys of a list.
+pub fn uses_menu(p: &Plan) -> bool {
+    p.params.iter().any(|row| p.str(row.name) == "@listMenu")
+}
+
+/// Whether this button takes the keys that its list captured. A button of a row carries the arm
+/// of the row, and a button of a menu a negative number.
+pub fn takes_menu_keys(p: &Plan, node: &exact_plan::NodesRow) -> bool {
+    node.handlers.iter().map(|h| p.handler(h)).any(|h| {
+        let list = p.action(h.action).params.iter().last();
+        h.event == EventKind::Press
+            && list.is_some_and(|id| p.str(p.param(id).name) == "@list")
+            && h.args.iter().last().is_some_and(|arg| {
+                let code = p.code_at(p.arg(arg).expr);
+                code.first() == Some(&(exact_plan::Opcode::Number as u8))
+                    && code.get(8).is_some_and(|high| high & 0x80 != 0)
+            })
+    })
 }
 
 /// Whether the state of this list's `selection` holds one optional key and not a list of keys.
@@ -358,10 +384,8 @@ fn window_policy_gap(p: &Plan, b: &BindingsRow, across: bool, end: bool) -> Opti
         let allowed = matches!(word(), Some(s) if s == "start" || (end && s == "end"));
         return (!allowed).then_some("list.window-policy");
     }
-    (option(b, PropId::ScrollRestoration)
-        || option(b, PropId::KeepMounted)
-        || !across && option(b, PropId::EstimatedItemWidth))
-    .then_some("list.window-policy")
+    (option(b, PropId::ScrollRestoration) || !across && option(b, PropId::EstimatedItemWidth))
+        .then_some("list.window-policy")
 }
 
 fn window_option(b: &BindingsRow) -> Option<&'static str> {
@@ -370,6 +394,7 @@ fn window_option(b: &BindingsRow) -> Option<&'static str> {
             Some(PropId::Virtualized) => Some("virtualized"),
             Some(PropId::InitialItemCount) => Some("initialItemCount"),
             Some(PropId::ReachMargin) => Some("reachMargin"),
+            Some(PropId::KeepMounted) => Some("keepMounted"),
             _ => None,
         })
         .flatten()
@@ -595,9 +620,20 @@ pub fn enabled(p: &Plan, id: NodesId) -> bool {
         && bindings(p, id).any(|b| sets_virtualized(p, &b, true))
 }
 
-pub(crate) struct FollowReader {
-    pub body: Rc<[exact_core_eval::Step]>,
+#[derive(Clone, Default)]
+pub(crate) struct PolicyReader {
+    pub follow: Option<Rc<[exact_core_eval::Step]>>,
+    #[cfg(exact_list_pins)]
+    pub pins: Option<ListPins>,
     pub reads: BTreeSet<usize>,
+}
+
+#[cfg(exact_list_pins)]
+#[derive(Clone)]
+pub(crate) struct ListPins {
+    pub body: Rc<[exact_core_eval::Step]>,
+    pub keys: Rc<BTreeSet<String>>,
+    pub ordinary: core::ops::Range<usize>,
 }
 
 /// Admission proves the expression in the list's scope. A mounted window
@@ -619,7 +655,7 @@ pub(crate) struct Options {
     pub initial: usize,
     pub margin: Margin,
     pub follow_end: bool,
-    pub follow_reader: Option<Rc<FollowReader>>,
+    pub policy: Option<Rc<PolicyReader>>,
     /// `scroll-start="end"`, admitted only where a host places the list.
     pub start_end: bool,
 }
@@ -678,7 +714,7 @@ impl Options {
             initial: 0,
             margin: Margin::default(),
             follow_end: false,
-            follow_reader: None,
+            policy: None,
             start_end: false,
         };
         let mut initial = None;
@@ -688,6 +724,29 @@ impl Options {
             };
             let expr = match prop {
                 _ if prop == estimated => estimate_expr(p, b.expr)?,
+                PropId::KeepMounted => {
+                    match follow {
+                        Follow::Check(_, lower) => {
+                            lower(&p.code_at(b.expr)).map_err(|_| "list.keep-mounted")?;
+                        }
+                        Follow::Mount(bodies) => {
+                            #[cfg(exact_list_pins)]
+                            {
+                                let reader = opt.policy.get_or_insert_with(Default::default);
+                                Rc::make_mut(reader).pins = Some(ListPins {
+                                    body: bodies
+                                        .resolve(p, b.expr)
+                                        .map_err(|_| "list.keep-mounted")?,
+                                    keys: Rc::default(),
+                                    ordinary: 0..0,
+                                });
+                            }
+                            #[cfg(not(exact_list_pins))]
+                            let _ = bodies;
+                        }
+                    }
+                    continue;
+                }
                 InitialItemCount | ReachMargin | ScrollFollowEnd | ScrollStart => b.expr,
                 _ => continue,
             };
@@ -718,17 +777,17 @@ impl Options {
                     if host == AdmissionHost::AppKit
                         || host == AdmissionHost::Portable && !cfg!(target_family = "wasm") =>
                 {
-                    opt.follow_reader = match follow {
+                    match follow {
                         Follow::Check(prove, lower) => {
                             if !prove(p, p.node(id).arm, &b) || lower(&bytes).is_err() {
                                 return Err("list.follow-end");
                             }
-                            None
                         }
-                        Follow::Mount(bodies) => Some(Rc::new(FollowReader {
-                            body: bodies.resolve(p, expr).map_err(|_| "list.follow-end")?,
-                            reads: BTreeSet::new(),
-                        })),
+                        Follow::Mount(bodies) => {
+                            let reader = opt.policy.get_or_insert_with(Default::default);
+                            Rc::make_mut(reader).follow =
+                                Some(bodies.resolve(p, expr).map_err(|_| "list.follow-end")?);
+                        }
                     };
                 }
                 (ScrollFollowEnd, _) => return Err("list.follow-end"),
@@ -837,6 +896,12 @@ pub(super) fn inspect<const SELECT: u32>(
     let n = p.node(id);
     let list = n.node_type == NodeType::List as u8;
     let virtualized = list && enabled(p, id);
+    if virtualized
+        && (!cfg!(exact_list_pins) || !matches!(host, AdmissionHost::UIKit | AdmissionHost::AppKit))
+        && bindings(p, id).any(|b| b.is_prop(PropId::KeepMounted))
+    {
+        count("list.keep-mounted".into(), AdmissionSite::Node(id));
+    }
     if virtualized && SELECT & links.property_mask & crate::WINDOWS == 0 {
         count("list.window-unlinked".into(), AdmissionSite::Node(id));
         return;
@@ -864,7 +929,11 @@ pub(super) fn inspect<const SELECT: u32>(
         let web =
             host == AdmissionHost::Portable && links.style_column == Some(crate::StyleColumn::Web);
         let section = || host.uikit_viewport(links.style_column) && is_grouped(p, &n);
-        let tiles = || host.presenter() == AdmissionHost::AndroidCanvas && is_tile_grid(p, id);
+        let tiles = || {
+            (host.uikit_viewport(links.style_column)
+                || host.presenter() == AdmissionHost::AndroidCanvas)
+                && is_tile_grid(p, id)
+        };
         if crate::handles(p, &n, EventKind::Reorderdrop)
             && !(SECTION_REORDER && (web || section()) || TILE_REORDER && tiles())
         {
@@ -907,9 +976,13 @@ pub(super) fn inspect<const SELECT: u32>(
     let whole = links.regions.is_some_and(|r| r.hostless_lists())
         && !handles_edge(p, &n)
         && !bindings(p, id).any(|b| {
-            [PropId::ScrollFollowEnd, PropId::ScrollStart]
-                .iter()
-                .any(|&prop| b.is_prop(prop))
+            [
+                PropId::ScrollFollowEnd,
+                PropId::ScrollStart,
+                PropId::KeepMounted,
+            ]
+            .iter()
+            .any(|&prop| b.is_prop(prop))
         });
     if !whole && ancestors(p, id).any(|n| enabled(p, n)) {
         count("list.nested-window".into(), AdmissionSite::Node(id));
@@ -944,6 +1017,8 @@ pub fn repair_for(key: &str) -> Option<&'static str> {
     repairs().find_map(|(name, fix)| (name == key).then_some(fix))
 }
 
+pub const RESOURCE_USAGE: &str = "Only iOS reports `prefersReducedResourceUsage`. Remove this field from the `exactViewport()` type for this target";
+
 #[cfg(not(exact_core_product))]
 const MIDI: &str = "No host runs the built-in MIDI, and no grant enables it. To read notes from a keyboard on the web and in standalone iOS and Android apps, run `exact module install midi`";
 
@@ -952,6 +1027,8 @@ fn repairs() -> impl Iterator<Item = (&'static str, &'static str)> {
         ("list.section-reorder", "Use a flat virtualized list, or remove reorderdrop and reorderFor"),
         #[cfg(not(exact_core_product))]
         (crate::support::SCROLL_PHASE, "Only iOS reports `scroll.phase`. Remove `phase` from this geometry shape on other hosts"),
+        #[cfg(not(exact_core_product))]
+        (crate::support::TAB_ACCESSORY, "Only UIKit reports `tabAccessoryEnvironment`. Omit this field and use an accessory layout that fits both placements"),
         #[cfg(not(exact_core_product))]
         (crate::support::SIZE_CLASSES, "Only iOS reports `horizontalSizeClass` and `verticalSizeClass`. Omit these fields here or read `frame.width` and `frame.height` for a size breakpoint"),
         #[cfg(not(exact_core_product))]
@@ -967,17 +1044,23 @@ fn repairs() -> impl Iterator<Item = (&'static str, &'static str)> {
         #[cfg(not(exact_core_product))]
         ("resources.repeated-stream", "Only the web can open a module stream for each row, or for each visit to a screen in an `outlet`. Declare this resource in the root component, without `pages`. `provide` its value there and `inject` it in the screen, or pass it to the row as a prop"),
         #[cfg(not(exact_core_product))]
+        ("command.showFile", "Only the web and Android run `showFile`. On iOS and macOS, a module of the app can open the file in Quick Look. On Linux and Windows, show a `link` to the web address of the file"),
+        #[cfg(not(exact_core_product))]
         ("command.flashScrollIndicators", "Only iOS and macOS flash scroll indicators. Omit `flashScrollIndicators` on this host"),
         #[cfg(not(exact_core_product))]
         ("command.scrollBy.page", "Give the page's scroller an `id` and write `scrollBy(id, x, y)`, which works on the web, iOS, macOS, Android and Linux. Only the web, Android and Linux scroll the page without an `id`."),
         #[cfg(not(exact_core_product))]
         ("command.scrollBy", "The web, iOS, macOS, Android and Linux run `scrollBy`. Here, use `scrollIntoView(id)` with the element to show"),
         #[cfg(not(exact_core_product))]
-        ("command.showPicker", "The web, iOS and Linux run `showPicker`. Here, show an input that this host supports. A press on it opens its picker"),
+        ("command.showPicker", "The web, iOS, macOS, Android and Linux run `showPicker` for files. Here, show an input that this host supports. A press on it opens its picker"),
         #[cfg(not(exact_core_product))]
         ("stdlib.scrollMetrics", "The web, iOS, macOS, Android and Linux answer `scrollMetrics`. Here, use `reachend` on a virtualized list to act near its end"),
         #[cfg(not(exact_core_product))]
         ("resources.viewport-orientation", "Only the web and Android answer `orientationType` and `orientationAngle` so far. Remove both from the type that this entry reads. `width > height` tells landscape from portrait"),
+        #[cfg(not(exact_core_product))]
+        ("resources.viewport-resource-usage", RESOURCE_USAGE),
+        #[cfg(not(exact_core_product))]
+        ("prop.scrollerStyle", "Remove `-exact-scroller-style` to use this host's default scrollbars. Only macOS offers a choice"),
         #[cfg(not(exact_core_product))]
         ("prop.typeSelect", "Remove `-exact-type-select` and use visible search text outside macOS workspace tables"),
         #[cfg(not(exact_core_product))]
@@ -995,13 +1078,15 @@ fn repairs() -> impl Iterator<Item = (&'static str, &'static str)> {
         #[cfg(not(exact_core_product))]
         ("prop.screenbrightness", "Only Android sets the brightness of its window so far. Put the element with `screenbrightness` under `if page.platform == \"android\":`, and on this host show the code large, dark on white."),
         #[cfg(not(exact_core_product))]
-        ("prop.textAxis", "Only Android wraps the text of an `input` so far. Omit `-exact-text-axis` and `field-sizing` from this entry. To show the whole value, put a `text` with the same value, `width=\"100%\"` and `overflow-wrap=\"break-word\"` below the input."),
+        ("prop.textAxis", "Only Android, iOS and macOS wrap the text of an `input` so far. Omit `-exact-text-axis` and `field-sizing` from this entry. To show the whole value, put a `text` with the same value, `width=\"100%\"` and `overflow-wrap=\"break-word\"` below the input."),
         #[cfg(not(exact_core_product))]
         ("handlers.event.pointercancel", "The web, iOS, macOS, Android, Linux and Windows report `pointercancel`. To show a preview while a person drags a range on this host, compare the value from its `input` with the value from its last `change`"),
         #[cfg(not(exact_core_product))]
         ("handlers.pointer-target", "Linux sends no pointer events from an element inside a button or a link. Put the handlers on the button"),
         #[cfg(not(exact_core_product))]
-        ("handlers.selectionchange-target", "On iOS, `selectionchange` works on an `input` or `textarea`. On Android it works on a `text` with `user-select=\"text\"` and no link, `tabindex` or `press` of its own"),
+        ("handlers.select-target", "On Linux, `select` works on a `textarea` with `markup=\"markdown\"`, whose formats it reports. Remove `select` from any other field"),
+        #[cfg(not(exact_core_product))]
+        ("handlers.selectionchange-target", "On iOS, `selectionchange` works on an `input`, a `textarea` or a `text` with `user-select=\"text\"`. On Android and Linux it works on a `text` with `user-select=\"text\"` and no link, `tabindex` or `press` of its own. On Linux the `text` is also outside a button and any other `text`, and has no other handler"),
         #[cfg(not(exact_core_product))]
         ("handlers.pointer-source", "Android, iOS and Linux send no pointer events from a text field, an `iframe`, a native view or a `text` inside another `text`. For a field use `focus`, `input` and `change`. For a word in a paragraph, put the handlers on the outer `text`"),
         #[cfg(not(exact_core_product))]
@@ -1031,7 +1116,8 @@ fn repairs() -> impl Iterator<Item = (&'static str, &'static str)> {
         ("list.percentage-box", "Give the list fixed lengths for percentage flex basis, horizontal flex padding and rounded corners"),
         ("list.window-axis", "Use a vertical block list, or omit `virtualized=true` so that the strip builds every item. Only the web keeps a horizontal list to the items near the screen. There it is one row, from left to right, without `reorderdrop`"),
         ("list.window-insets", "Put padding and spacing inside each row"),
-        ("list.window-policy", "Use `scroll-start=\"start\"`, or `\"end\"` on iOS or in standalone macOS and Android apps, and omit `scroll-restoration`, `keep-mounted` and `estimated-item-width`. `scrollFollowEnd` controls later updates separately."),
+        ("list.keep-mounted", "Omit `keep-mounted` on this host. For a bounded collection, use a keyed loop in a `scroll` to keep every row mounted."),
+        ("list.window-policy", "Use `scroll-start=\"start\"`, or `\"end\"` on iOS or in standalone macOS and Android apps, and omit `scroll-restoration` and `estimated-item-width`. `scrollFollowEnd` controls later updates separately."),
         ("list.edge-without-window", "Attach reachend to a virtualized list"),
         ("list.estimate", "Give the row estimate a positive number, or one from a derive without inputs"),
         ("list.estimate-precision", "Give the estimate in 1/64-point steps within the signed layout range"),
@@ -1041,6 +1127,7 @@ fn repairs() -> impl Iterator<Item = (&'static str, &'static str)> {
         ("value.prop.virtualized", "Set virtualized to a literal boolean on a list"),
         ("value.prop.initialItemCount", "Set initialItemCount on a virtualized list"),
         ("value.prop.reachMargin", "Set reachMargin on a virtualized list"),
+        ("value.prop.keepMounted", "Set `keep-mounted` on a virtualized list"),
     ];
     REPAIRS.iter().copied()
 }

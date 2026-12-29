@@ -361,6 +361,75 @@ impl WgpuDevice {
         diagnostic(id, source, info, origin)
     }
 
+    pub(crate) fn copy_blocks(&self, encoder: &mut wgpu::CommandEncoder, command: &Command) {
+        use Command::*;
+        let (source, target, offset, pitch, region, layer, mip) = match command {
+            CopyBlocks { source, target } => {
+                let desc = &self.resources.textures[&target.index].1;
+                let region = Rect {
+                    x: 0,
+                    y: 0,
+                    width: desc.size.width,
+                    height: desc.size.height,
+                };
+                (
+                    source,
+                    target,
+                    0,
+                    desc.format.row_bytes(region.width) as u32,
+                    region,
+                    0,
+                    0,
+                )
+            }
+            CopyBlockRegion {
+                source,
+                target,
+                offset,
+                bytes_per_row,
+                region,
+                layer,
+                mip,
+            } => (
+                source,
+                target,
+                *offset,
+                *bytes_per_row,
+                region.clone(),
+                *layer,
+                *mip,
+            ),
+            _ => unreachable!("expected a compressed buffer copy"),
+        };
+        let (texture, desc) = &self.resources.textures[&target.index];
+        let (bw, bh) = desc.format.block_size();
+        encoder.copy_buffer_to_texture(
+            wgpu::TexelCopyBufferInfo {
+                buffer: &self.resources.buffers[&source.index],
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset,
+                    bytes_per_row: Some(pitch),
+                    rows_per_image: None,
+                },
+            },
+            wgpu::TexelCopyTextureInfo {
+                texture,
+                mip_level: mip,
+                origin: wgpu::Origin3d {
+                    x: region.x,
+                    y: region.y,
+                    z: layer,
+                },
+                aspect: wgpu::TextureAspect::All,
+            },
+            wgpu::Extent3d {
+                width: region.width.next_multiple_of(bw),
+                height: region.height.next_multiple_of(bh),
+                depth_or_array_layers: 1,
+            },
+        );
+    }
+
     pub(crate) fn command(&mut self, frame: &Frame, index: usize) -> Option<Presentation> {
         use Command::*;
         match &frame.commands[index] {
@@ -388,7 +457,11 @@ impl WgpuDevice {
                         _ => 1,
                     },
                     sample_count: cv::samples(d.samples),
-                    dimension: wgpu::TextureDimension::D2,
+                    dimension: if d.shape() == TextureShape::Volume {
+                        wgpu::TextureDimension::D3
+                    } else {
+                        wgpu::TextureDimension::D2
+                    },
                     format: cv::format(d.format),
                     usage: cv::texture_usage(d.usage),
                     view_formats: &[],
@@ -400,7 +473,7 @@ impl WgpuDevice {
             CreateTextureView(h, t) => {
                 let (texture, d) = &self.resources.textures[&t.index];
                 // A view of an array is an array view, whatever its layer count.
-                let dimension = (d.layers > 0).then_some(wgpu::TextureViewDimension::D2Array);
+                let dimension = (d.layers > 0).then(|| cv::dimension(d.shape()));
                 #[cfg(debug_assertions)]
                 let dimension = dimension.filter(|_| self.seed_layers != 2);
                 let view = texture.create_view(&wgpu::TextureViewDescriptor {
@@ -417,7 +490,7 @@ impl WgpuDevice {
             } => {
                 let (tex, d) = &self.resources.textures[&texture.index];
                 // A view of an array is an array view, whatever its layer count.
-                let dimension = (d.layers > 0).then_some(wgpu::TextureViewDimension::D2Array);
+                let dimension = (d.layers > 0).then(|| cv::dimension(d.shape()));
                 #[cfg(debug_assertions)]
                 let dimension = dimension.filter(|_| self.seed_layers != 2);
                 let view = tex.create_view(&wgpu::TextureViewDescriptor {
@@ -459,18 +532,21 @@ impl WgpuDevice {
                     }),
                 );
             }
+            #[cfg(not(target_arch = "wasm32"))]
+            MultiDrawIndexedIndirectCount(..) | MultiDrawIndirectCount(..) => {
+                unreachable!("inside render pass")
+            }
             CreateShaderModule(..) => self.create_shader(frame, index),
             #[cfg(not(target_arch = "wasm32"))]
             CreateBakedShaderModule(..) => self.create_shader(frame, index),
-            CreateBindGroupLayout(h, entries) => {
-                self.resources.layouts.insert(
-                    h.index,
-                    self.raw
-                        .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-                            label: None,
-                            entries: &entries.iter().map(cv::binding).collect::<Vec<_>>(),
-                        }),
-                );
+            CreateBindGroupLayout(h, entries) => self.create_layout(h.index, entries, &[]),
+            #[cfg(not(target_arch = "wasm32"))]
+            CreateDynamicBindGroupLayout(h, entries, dynamic) => {
+                self.create_layout(h.index, entries, dynamic)
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            SetBindGroupOffsets(..) | SetComputeBindGroupOffsets(..) => {
+                unreachable!("pass commands are executed together")
             }
             CreateBindGroup(h, layout, entries) => {
                 let entries: Vec<_> = entries
@@ -488,6 +564,13 @@ impl WgpuDevice {
                                     ),
                                 })
                             }
+                            #[cfg(not(target_arch = "wasm32"))]
+                            BindingResource::TextureHeap8(_) => {
+                                unreachable!("native texture heap refused by check_limits")
+                            }
+                            BindingResource::TextureHeap(_) => {
+                                unreachable!("native texture heap refused by check_limits")
+                            }
                             BindingResource::Texture(h) => {
                                 wgpu::BindingResource::TextureView(&self.resources.views[&h.index])
                             }
@@ -497,19 +580,20 @@ impl WgpuDevice {
                         },
                     })
                     .collect();
-                self.resources.groups.insert(
-                    h.index,
-                    self.raw.create_bind_group(&wgpu::BindGroupDescriptor {
-                        label: None,
-                        layout: &self.resources.layouts[&layout.index],
-                        entries: &entries,
-                    }),
-                );
+                let (raw, count) = &self.resources.layouts[&layout.index];
+                let group = self.raw.create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: None,
+                    layout: raw,
+                    entries: &entries,
+                });
+                self.resources
+                    .groups
+                    .insert(h.index, (group, vec![0; *count].into_boxed_slice()));
             }
             CreatePipelineLayout(h, groups) => {
                 let groups: Vec<_> = groups
                     .iter()
-                    .map(|g| Some(&self.resources.layouts[&g.index]))
+                    .map(|g| Some(&self.resources.layouts[&g.index].0))
                     .collect();
                 self.resources.pipeline_layouts.insert(
                     h.index,
@@ -630,7 +714,9 @@ impl WgpuDevice {
                 size,
                 into,
             } => self.read_buffer(index, *buffer, *offset, *size, *into),
-            BeginRenderPass(_)
+            CopyBlocks { .. }
+            | CopyBlockRegion { .. }
+            | BeginRenderPass(_)
             | SetPipeline(_)
             | SetBindGroup(..)
             | SetVertexBuffer(..)
@@ -652,6 +738,31 @@ impl WgpuDevice {
         }
         None
     }
+    fn create_layout(&mut self, index: u32, entries: &[BindingLayout], dynamic: &[u32]) {
+        let entries = entries
+            .iter()
+            .map(|b| {
+                let mut entry = cv::binding(b);
+                if let wgpu::BindingType::Buffer {
+                    has_dynamic_offset, ..
+                } = &mut entry.ty
+                {
+                    *has_dynamic_offset = dynamic.binary_search(&b.binding).is_ok();
+                }
+                entry
+            })
+            .collect::<Vec<_>>();
+        let layout = self
+            .raw
+            .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: None,
+                entries: &entries,
+            });
+        self.resources
+            .layouts
+            .insert(index, (layout, dynamic.len()));
+    }
+
     fn pipeline(&mut self, frame: &Frame, h: Handle<RenderPipeline>, d: &PipelineDesc) {
         let p = build_render_pipeline(
             &self.raw,
@@ -732,8 +843,13 @@ impl WgpuDevice {
                     Command::SetPipeline(h) => {
                         pass.set_pipeline(&self.resources.pipelines[&h.index])
                     }
+                    #[cfg(not(target_arch = "wasm32"))]
+                    Command::SetBindGroupOffsets(slot, h, offsets) => {
+                        pass.set_bind_group(*slot, &self.resources.groups[&h.index].0, offsets);
+                    }
                     Command::SetBindGroup(slot, h) => {
-                        pass.set_bind_group(*slot, &self.resources.groups[&h.index], &[])
+                        let (group, zeros) = &self.resources.groups[&h.index];
+                        pass.set_bind_group(*slot, group, zeros.as_ref())
                     }
                     Command::SetVertexBuffer(slot, h, offset, size) => pass.set_vertex_buffer(
                         *slot,
@@ -765,6 +881,24 @@ impl WgpuDevice {
                     Command::DrawIndirect(h, o) => {
                         pass.draw_indirect(&self.resources.buffers[&h.index], *o)
                     }
+                    #[cfg(not(target_arch = "wasm32"))]
+                    Command::MultiDrawIndirectCount(h, o, count, co, max) => pass
+                        .multi_draw_indirect_count(
+                            &self.resources.buffers[&h.index],
+                            *o,
+                            &self.resources.buffers[&count.index],
+                            *co,
+                            *max,
+                        ),
+                    #[cfg(not(target_arch = "wasm32"))]
+                    Command::MultiDrawIndexedIndirectCount(h, o, count, co, max) => pass
+                        .multi_draw_indexed_indirect_count(
+                            &self.resources.buffers[&h.index],
+                            *o,
+                            &self.resources.buffers[&count.index],
+                            *co,
+                            *max,
+                        ),
                     Command::DrawIndexedIndirect(h, o) => {
                         pass.draw_indexed_indirect(&self.resources.buffers[&h.index], *o)
                     }
@@ -797,7 +931,7 @@ impl WgpuDevice {
                 texture,
                 mip_level: 0,
                 origin: wgpu::Origin3d::ZERO,
-                aspect: if d.format == Format::Depth32Float {
+                aspect: if d.format.is_depth() {
                     wgpu::TextureAspect::DepthOnly
                 } else {
                     wgpu::TextureAspect::All
@@ -879,8 +1013,13 @@ impl WgpuDevice {
                 Command::SetComputePipeline(h) => {
                     pass.set_pipeline(&self.resources.compute_pipelines[&h.index]);
                 }
+                #[cfg(not(target_arch = "wasm32"))]
+                Command::SetComputeBindGroupOffsets(slot, h, offsets) => {
+                    pass.set_bind_group(*slot, &self.resources.groups[&h.index].0, offsets);
+                }
                 Command::SetComputeBindGroup(slot, h) => {
-                    pass.set_bind_group(*slot, &self.resources.groups[&h.index], &[]);
+                    let (group, zeros) = &self.resources.groups[&h.index];
+                    pass.set_bind_group(*slot, group, zeros.as_ref());
                 }
                 Command::DispatchWorkgroups(x, y, z) => {
                     pass.dispatch_workgroups(*x, *y, *z);

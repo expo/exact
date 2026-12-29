@@ -1078,7 +1078,7 @@ pub(crate) fn session(plan: &Plan, options: Session) -> Result<String, String> {
     )?;
     source = select_template(&source, "overlay-scroll", overlay);
     let framed = plan.nodes.iter().any(|node| entry_frame(plan, &node));
-    // The page on top can have no heading. A list beside its detail is not on top.
+    // A list beside its detail is not on top.
     let headings = if split::selected(plan) {
         "' :is(h1,h2,h3,h4,h5,h6,[role=heading]):not([data-route-top=false] *)'"
     } else {
@@ -1148,11 +1148,17 @@ pub(crate) fn session(plan: &Plan, options: Session) -> Result<String, String> {
     // A guard drops the refused visit before it opens the page that it names.
     let back = ops.back || split::has_route_modal(plan) || guarded;
     let source = select_template(&source, "back", back);
-    let source = select_template(&source, "asks", !sources::guard_sources(plan).is_empty());
+    let asks = !sources::guard_sources(plan).is_empty();
+    let source = select_template(&source, "asks", asks);
+    let drop = plan.facts.route_options.restored.as_deref();
+    let restored = drop.is_some();
+    let source = select_template(&source, "stays", asks || restored);
     let asked = options.data_module && plan.facts.route_options.client_shell;
     let source = select_template(&source, "asked", asked);
     let fresh = plan.facts.route_options.fresh.is_some();
     let source = select_template(&source, "fresh", fresh);
+    let source = select_template(&source, "restored", restored);
+    let source = crate::web_persist::with_drop(&source, drop);
     let source = select_template(&source, "guards", guarded);
     let source = select_template(&source, "local-fence", (guarded || fresh) && ops.reset);
     let source = select_template(&source, "auth-fence", guarded || fresh);
@@ -1189,7 +1195,7 @@ pub(crate) fn session(plan: &Plan, options: Session) -> Result<String, String> {
     let source = select_template(&source, "development", plan.facts.development);
     // Back or Forward can make a visit again with a new ID. A saved path then needs its loop.
     let visits = crate::active::visit_loop(plan);
-    // A loop can also write the visit's ID into a text, which its row key puts in quotes.
+    let source = crate::tx_opt::tab_index(plan, source);
     let pages = plan.nodes.iter().filter(|node| entry_frame(plan, node));
     let mut rows = pages
         .filter_map(|node| plan.repeat_regions(node.arm).next())
@@ -1199,6 +1205,7 @@ pub(crate) fn session(plan: &Plan, options: Session) -> Result<String, String> {
     let visits = visits.map(|row| row.0.to_string());
     let source = source.replace("/*visit-loop*/", visits.as_deref().unwrap_or("null"));
     let source = select_template(&source, "frame-walk", framed);
+    let source = select_template(&source, "headings", crate::resource_heading::possible(plan));
     let framed = framed || visits.is_some();
     let source = select_template(&source, "frame-record", plan.facts.development || framed);
     let source = select_template(&source, "visit-frame", framed);

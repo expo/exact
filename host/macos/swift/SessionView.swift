@@ -92,8 +92,7 @@ final class SessionView: SessionViewBase {
   var hiddenByScene: Set<UInt32> = []
   var textMounts = MacTextMounts()
   var pendingContextMenu: (request: UInt64, retry: (() -> Void)?)?
-  var lastContextMenuItems:
-    [(title: String, nodeId: UInt32, enabled: Bool, destructive: Bool, checked: Bool)] = []
+  var lastContextMenuItems: [MacMenuRow] = []
   let appHandle: UnsafeMutableRawPointer?
   let sessionId: UInt64
   let isPrimaryWindow, rootedWindow: Bool
@@ -221,11 +220,14 @@ final class SessionView: SessionViewBase {
     localEventMonitor = nil
     freeTestIdentifierCursor(identifierCursor)
     identifierCursor = nil
-    if let s = session {
+    if session != nil {
       closeMacAudio(self)
       closeMacVideos(self)
       closeMacReaders(self)
-      disposeAllNativeViews()
+    }
+    // The primary view takes the launch modules before the session opens.
+    disposeAllNativeViews()
+    if let s = session {
       MacImageResults.detach(from: self)
       closeMacWorldViews(self)
       exact_session_free(s)
@@ -288,15 +290,15 @@ final class SessionView: SessionViewBase {
     draggingUpdated(sender)
   }
   override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
-    if let accepted = localLinkDrop(sender, commit: false) { return accepted ? .copy : [] }
-    return validateAppDrag(self, sender)
+    localLinkDrop(sender, commit: false) ?? validateAppDrag(self, sender)
   }
   override func draggingExited(_ sender: NSDraggingInfo?) {
     exitLocalDrag(sender)
     super.draggingExited(sender)
   }
   override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
-    localLinkDrop(sender, commit: true) ?? performAppDrop(self, sender)
+    if let operation = localLinkDrop(sender, commit: true) { return !operation.isEmpty }
+    return performAppDrop(self, sender)
   }
 
   override func performKeyEquivalent(with event: NSEvent) -> Bool {
@@ -503,7 +505,7 @@ final class SessionView: SessionViewBase {
       drainEventStreams(self)
       drainHapticCommands(self)
       let err = sessionError()
-      completeModuleCommands(self, err.isEmpty)
+      completeMacModuleCommands(self, err.isEmpty)
       if err.isEmpty {
         finishSelectPicks()
         if macCoreOffMain && !retired { flushAppScrollReports(self) }
@@ -513,6 +515,9 @@ final class SessionView: SessionViewBase {
       }
       return
     }
+    // Capture calls published between the first pump and this mailbox drain
+    // while the previous scene still owns its views.
+    captureMacViewCommands(self)
     let revision = Revision(raw)
     var ack = ExactSceneAcknowledgement(
       session: revision.header.session,
@@ -541,7 +546,7 @@ final class SessionView: SessionViewBase {
         if accepted { finishSelectPicks() }
         geometryObservers.applied(self, revision, accepted)
         MacImageResults.finish(self, accepted)
-        completeModuleCommands(self, accepted)
+        completeMacModuleCommands(self, accepted)
         settleMacAccessory(self)
         viewport.applied(self, session, revision)
         let fit = routeSheets.settle(self, beforeCommit: outermost && accepted)
@@ -589,7 +594,7 @@ final class SessionView: SessionViewBase {
     } catch {
       geometryObservers.applied(self, revision, false)
       MacImageResults.finish(self, false)
-      completeModuleCommands(self, false)
+      completeMacModuleCommands(self, false)
       // Other factories in this revision may already have queued events.
       for view in views.values { retireMacNativeView(view) }
       let refused = exact_session_refuse(session, &ack)
@@ -616,6 +621,7 @@ final class SessionView: SessionViewBase {
     var export = MacExportCommand()
     var field = MacFieldCommand()
     var replacement = MacTextReplacement(self, commands.compactMap { $0.0 == 61 ? $0.1 : nil })
+    var picker = MacPickerCommand()
     var ranges = MacRangeCommits()
     for (kind, arg) in commands {
       let saving = export.consume(self, kind, arg)
@@ -623,7 +629,7 @@ final class SessionView: SessionViewBase {
       if replacement.consume(self, kind, arg) || selection || ranges.consume(self, kind, arg) {
         continue
       }
-      if !url.consume(self, kind, arg) && !saving {
+      if !picker.consume(self, kind, arg) && !url.consume(self, kind, arg) && !saving {
         applyMacHostCommand(kind, arg, &reveal)
       }
     }
@@ -799,11 +805,15 @@ final class SessionView: SessionViewBase {
     routeSheets.retire()
     openingKeys.stop()
     shortcutInput.cancel()
-    if isPrimaryWindow, firstFrameTime == nil { macDeliveryRefused() }
     fputs("exact-macos refusal: \(message)\n", stderr)
     // Without a window or the report it was asked for, the app would run on unseen.
     let unseen = ExactWindow.headless && isPrimaryWindow && firstFrameTime == nil
-    if unseen || probeArgument("--exact-probe") != nil {
+    let fatal = unseen || probeArgument("--exact-probe") != nil
+    if fatal, session == nil, let app = NSApp.delegate as? ExactMacAppDelegate {
+      app.refuseLaunch(view: self)
+    }
+    if isPrimaryWindow, firstFrameTime == nil { macDeliveryRefused() }
+    if fatal {
       stopMacControlServer(self)
       exit(1)
     }

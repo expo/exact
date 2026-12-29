@@ -488,3 +488,217 @@ fn a_column_of_a_given_width_keeps_its_height_in_a_grid_at_its_maximum() {
         );
     }
 }
+
+/// Whether a percentage height of a grid decides how wide the image in it makes the item, which is
+/// the grid or a box around it and another. A `min-height` alone does so only in a row that is
+/// known before its items are sized. The boxes are Chromium's.
+#[test]
+fn a_percentage_minimum_height_widens_a_grid_only_in_a_known_row() {
+    let (auto, half, full) = (
+        LengthValue::Auto,
+        LengthValue::Percent(0.5),
+        LengthValue::Percent(1.),
+    );
+    let mut column = style(Display::Flex);
+    column.flex_direction = FlexDirection::Column;
+    for known_row in [false, true] {
+        let mut grid = style(Display::Grid);
+        grid.justify_content = JustifyContent::FlexStart;
+        if known_row {
+            grid.grid.rows = vec![GridTrackSize::Length(px(100.))];
+        } else {
+            grid.size[1] = px(100.);
+        }
+        for (height, minimum) in [(auto, full), (full, auto), (half, full)] {
+            let first = height == auto && !known_row;
+            let width = if first { 40. } else { 200. };
+            let mut picture = style(Display::Block);
+            picture.size[1] = full;
+            let mut inner = style(Display::Grid);
+            inner.align_self = AlignSelf::Start;
+            inner.size[1] = height;
+            inner.min_size[1] = minimum;
+            let boxes = [[0., 0., width, 100.], [0., 0., 200., 100.]];
+            let outer = [[0., 0., 320., 100.], [0., 0., width, 100.]];
+            let item = node(inner.clone(), vec![image(picture.clone())]);
+            assert_boxes(
+                node(grid.clone(), vec![item]),
+                &[&outer[..1], &boxes].concat(),
+            );
+            inner.align_self = AlignSelf::Auto;
+            for around in [style(Display::Block), column.clone()] {
+                let mut beside = style(Display::Block);
+                beside.size[0] = px(30.);
+                let item = node(inner.clone(), vec![image(picture.clone())]);
+                let item = node(around, vec![node(beside, vec![]), item]);
+                assert_boxes(
+                    node(grid.clone(), vec![item]),
+                    &[&outer[..], &[[0., 0., 30., 0.]], &boxes].concat(),
+                );
+            }
+        }
+    }
+}
+
+/// In a box whose height is a length, a percentage `min-height` of a grid counts in a row that is
+/// not known before its items are sized. In a grid with a maximum height it does not widen the
+/// item, but lets that height shrink the row of an item with a percentage height. The boxes are
+/// Chromium's.
+#[test]
+fn a_percentage_minimum_height_counts_in_a_given_height_and_shrinks_the_rows_of_a_limited_grid() {
+    let full = LengthValue::Percent(1.);
+    let inside = || {
+        let mut picture = style(Display::Block);
+        picture.size[1] = full;
+        let mut inner = style(Display::Grid);
+        inner.min_size[1] = full;
+        node(inner, vec![image(picture)])
+    };
+    let mut grid = style(Display::Grid);
+    grid.justify_content = JustifyContent::FlexStart;
+    let mut tall = grid.clone();
+    tall.size[1] = px(100.);
+    let mut column = style(Display::Flex);
+    column.flex_direction = FlexDirection::Column;
+    for mut around in [style(Display::Block), column] {
+        around.size[1] = px(80.);
+        let boxes = [[0., 0., 160., 80.]; 3];
+        assert_boxes(
+            node(tall.clone(), vec![node(around, vec![inside()])]),
+            &[&[[0., 0., 320., 100.]], &boxes[..]].concat(),
+        );
+    }
+    grid.max_size[1] = px(60.);
+    let mut low = style(Display::Block);
+    low.min_size[1] = px(30.);
+    let mut limited = style(Display::Grid);
+    limited.align_items = AlignItems::FlexStart;
+    limited.min_size[1] = full;
+    // The item, its height, the width of the image, and where the next row begins.
+    let items = [(low, 30., 60., 30.), (limited, 0., 40., 0.)];
+    for (around, height, width, next) in items {
+        let mut beside = style(Display::Block);
+        beside.size = [px(10.), px(100.)];
+        let children = vec![node(around, vec![inside()]), node(beside, vec![])];
+        let inner = f32::max(height, 20.);
+        assert_boxes(
+            node(grid.clone(), children),
+            &[
+                [0., 0., 320., 60.],
+                [0., 0., 40., height],
+                [0., 0., 40., inner],
+                [0., 0., width, inner],
+                [0., next, 10., 100.],
+            ],
+        );
+    }
+}
+
+/// A flex container that a row stretches asks for the widths of its items only then. A grid in one
+/// keeps the width that it had without its percentage `min-height`, unless the height was known
+/// before. The boxes are Chromium's.
+#[test]
+fn a_grid_in_a_flex_container_in_a_late_row_keeps_its_first_width() {
+    let full = LengthValue::Percent(1.);
+    let mut wrapping = style(Display::Flex);
+    wrapping.flex_wrap = FlexWrap::Wrap;
+    let mut start = style(Display::Flex);
+    start.align_items = AlignItems::FlexStart;
+    let mut tall = style(Display::Flex);
+    tall.size[1] = px(100.);
+    let mut column = style(Display::Flex);
+    column.flex_direction = FlexDirection::Column;
+    let (row, block) = (style(Display::Flex), style(Display::Block));
+    for known_row in [false, true] {
+        let mut grid = style(Display::Grid);
+        grid.justify_content = JustifyContent::FlexStart;
+        if known_row {
+            grid.grid.rows = vec![GridTrackSize::Length(px(100.))];
+        } else {
+            grid.size[1] = px(100.);
+        }
+        for (around, known) in [
+            (vec![&wrapping], false),
+            (vec![&start], false),
+            (vec![&row, &block], false),
+            (vec![&row, &column], false),
+            (vec![&tall, &block], true),
+        ] {
+            let mut picture = style(Display::Block);
+            picture.size[1] = full;
+            let mut inner = style(Display::Grid);
+            inner.min_size[1] = full;
+            let mut item = node(inner, vec![image(picture)]);
+            let width = if known_row || known { 200. } else { 40. };
+            let mut boxes = vec![[0., 0., 320., 100.]];
+            for s in around.into_iter().rev() {
+                item = node(s.clone(), vec![item]);
+                boxes.push([0., 0., width, 100.]);
+            }
+            boxes.extend([[0., 0., width, 100.], [0., 0., 200., 100.]]);
+            assert_boxes(node(grid.clone(), vec![item]), &boxes);
+        }
+    }
+}
+
+/// An item that is as wide as its content keeps the width that it had before its row had a height,
+/// whether its alignment or a keyword fits it. The boxes are Chromium's.
+#[test]
+fn an_item_that_fits_its_content_keeps_its_first_width_in_a_late_row() {
+    let full = LengthValue::Percent(1.);
+    let mut column = style(Display::Flex);
+    column.flex_direction = FlexDirection::Column;
+    let mut aligned = style(Display::Block);
+    aligned.grid_item.justify_self = GridAlignment::Standard(AlignSelf::Start);
+    let mut fitted = column.clone();
+    fitted.size[0] = LengthValue::Keyword(SizeKeyword::MinContent);
+    column.grid_item = aligned.grid_item.clone();
+    for item in [aligned, column, fitted] {
+        let mut picture = style(Display::Block);
+        picture.size[1] = full;
+        let mut inner = style(Display::Grid);
+        inner.min_size[1] = full;
+        let mut grid = style(Display::Grid);
+        grid.size[1] = px(100.);
+        let item = node(item, vec![node(inner, vec![image(picture)])]);
+        assert_boxes(
+            node(grid, vec![item]),
+            &[
+                [0., 0., 320., 100.],
+                [0., 0., 40., 100.],
+                [0., 0., 40., 100.],
+                [0., 0., 200., 100.],
+            ],
+        );
+    }
+}
+
+/// A column that wraps gives its row's height to its items when it is laid out, but is as wide as
+/// it was before the row had one, with one item or with two. The boxes are Chromium's.
+#[test]
+fn a_column_that_wraps_keeps_its_first_width_in_a_late_row() {
+    let full = LengthValue::Percent(1.);
+    let mut column = style(Display::Flex);
+    column.flex_direction = FlexDirection::Column;
+    column.flex_wrap = FlexWrap::Wrap;
+    let mut grid = style(Display::Grid);
+    grid.size[1] = px(100.);
+    grid.justify_content = JustifyContent::FlexStart;
+    for before in [false, true] {
+        let mut picture = style(Display::Block);
+        picture.size[1] = full;
+        let mut inner = style(Display::Grid);
+        inner.min_size[1] = full;
+        let mut items = vec![node(inner, vec![image(picture)])];
+        let mut boxes = vec![[0., 0., 320., 100.], [0., 0., 40., 100.]];
+        if before {
+            let mut low = style(Display::Block);
+            low.size[1] = px(20.);
+            items.insert(0, node(low, vec![]));
+            boxes.push([0., 0., 0., 20.]);
+        }
+        boxes.extend([[0., 0., 200., 100.]; 2]);
+        let page = node(grid.clone(), vec![node(column.clone(), items)]);
+        assert_boxes(page, &boxes);
+    }
+}

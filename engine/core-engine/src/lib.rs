@@ -115,6 +115,8 @@ pub use host_commands::{
     scroll_delta, EditorCommand, HostCommand, RangeMode, ReplacementSelection, RevealPosition,
     ShareRequest, TextRange, TextReplacement, NO_DOCUMENT_SCROLLER,
 };
+#[cfg(any(exact_geometry_observers, feature = "intersections"))]
+mod content_box;
 #[cfg(exact_live_reads)]
 mod feeds;
 mod input;
@@ -137,6 +139,11 @@ mod native;
 pub mod orientation;
 #[cfg(not(exact_core_no_std))]
 mod origin_hooks;
+#[cfg(all(
+    not(exact_core_no_std),
+    any(exact_point_reads, not(exact_core_product))
+))]
+mod point_reads;
 mod publication;
 mod publish;
 #[cfg(all(
@@ -906,6 +913,12 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         store: alloc::sync::Arc<dyn exact_core_plan::RootSettings>,
     ) {
         self.admitted.set_root_settings(store);
+    }
+
+    /// The host chooses the subtitle style before opening its first window.
+    #[cfg(all(target_os = "ios", exact_button_subtitles))]
+    pub fn set_small_subtitle_scaling(&mut self, scales: bool) {
+        self.host.measure.scales = scales;
     }
 
     /// Install the platform's fitted switch frame before the first open.

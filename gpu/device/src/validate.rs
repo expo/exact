@@ -7,6 +7,13 @@ use crate::*;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
+impl BufferDesc {
+    /// Shared descriptor checks before applying a backend's size limits.
+    pub fn is_valid(&self) -> bool {
+        self.size > 0 && self.usage.0 != 0 && self.usage.0 & !127 == 0
+    }
+}
+
 /// Resolves a byte arena slice without overflow; invalid ranges name their repair.
 pub fn arena(frame: &Frame, range: ByteRange) -> Result<&[u8], String> {
     arena_slice(&frame.bytes, range)
@@ -40,6 +47,8 @@ pub fn create_key(c: &Command) -> Option<(Kind, u32)> {
         CreateShaderModule(h, _, _) => (Kind::ShaderModule, h.index),
         #[cfg(not(target_arch = "wasm32"))]
         CreateBakedShaderModule(h, _, _) => (Kind::ShaderModule, h.index),
+        #[cfg(not(target_arch = "wasm32"))]
+        CreateDynamicBindGroupLayout(h, ..) => (Kind::BindGroupLayout, h.index),
         CreateBindGroupLayout(h, _) => (Kind::BindGroupLayout, h.index),
         CreateBindGroup(h, _, _) => (Kind::BindGroup, h.index),
         CreatePipelineLayout(h, _) => (Kind::PipelineLayout, h.index),
@@ -179,14 +188,7 @@ fn validate_with<V: Validation>(
 ) -> Result<ResourceChanges, Refusal> {
     let view = TableView {
         base: table,
-        changes: ResourceChanges {
-            generation: table.generation,
-            entries: BTreeMap::new(),
-            #[cfg(debug_assertions)]
-            visited: std::cell::Cell::new(0),
-            #[cfg(debug_assertions)]
-            kept: std::cell::Cell::new(0),
-        },
+        changes: table.unchanged(),
         #[cfg(test)]
         skip_bounds: seeds.skip_bounds,
     };
@@ -308,6 +310,15 @@ impl<T: Copy + Ord> SmallHandleSet<T> {
     }
 }
 
+#[derive(Clone, Copy)]
+struct BoundGroup<'a> {
+    handle: &'a Handle<BindGroup>,
+    #[cfg(not(target_arch = "wasm32"))]
+    offsets: Option<&'a [u32]>,
+    #[cfg(debug_assertions)]
+    visits: u64,
+}
+
 pub(crate) struct Validator<'a> {
     pub(crate) table: TableView<'a>,
     pub(crate) frame: &'a Frame,
@@ -315,8 +326,8 @@ pub(crate) struct Validator<'a> {
     pub(crate) pass_extent: Option<Size>,
     pub(crate) pass_reads: SmallHandleSet<Handle<Texture>>,
     pipeline: Option<(Handle<RenderPipeline>, Arc<PipelineDesc>)>,
-    groups: [Option<Handle<BindGroup>>; 8],
-    groups_extra: BTreeMap<u32, Handle<BindGroup>>,
+    groups: [Option<BoundGroup<'a>>; 8],
+    groups_extra: BTreeMap<u32, BoundGroup<'a>>,
     vertex_mask: u64,
     vertices_extra: BTreeSet<u32>,
     indexed: Option<IndexFormat>,
@@ -368,13 +379,32 @@ impl<'a> ValidationView<'a, '_> {
     }
     pub fn group(&self, slot: u32) -> Result<&'a [Binding], String> {
         let group = self.0.bound_group(slot).expect("validated bind group");
-        let Live::Group(_, entries) = self.0.table.get(Kind::BindGroup, group)? else {
+        let Live::Group(_, entries, ..) = self.0.table.get(Kind::BindGroup, group.handle)? else {
             unreachable!()
         };
         Ok(entries)
     }
+    pub fn dispatching(&self) -> &'a ComputePipelineDesc {
+        self.0
+            .compute_pipeline
+            .as_deref()
+            .expect("shared dispatch check")
+    }
+    pub fn binding_kind(
+        &self,
+        layout: &Handle<BindGroupLayout>,
+        binding: u32,
+    ) -> Result<BindingKind, String> {
+        self.0
+            .table
+            .binding_layout(layout)?
+            .kinds
+            .get(&binding)
+            .copied()
+            .ok_or_else(|| "undeclared binding".into())
+    }
     pub fn compute_group(&self, slot: u32) -> Result<&'a [Binding], String> {
-        let Live::Group(_, entries) = self
+        let Live::Group(_, entries, ..) = self
             .0
             .table
             .get(Kind::BindGroup, &self.0.compute_groups[&slot])?
@@ -400,7 +430,7 @@ impl<'a> ValidationView<'a, '_> {
 
 impl<'a> Validator<'a> {
     #[inline]
-    pub(crate) fn bound_group(&self, slot: u32) -> Option<&Handle<BindGroup>> {
+    fn bound_group(&self, slot: u32) -> Option<&BoundGroup<'a>> {
         self.groups
             .get(slot as usize)
             .map_or_else(|| self.groups_extra.get(&slot), Option::as_ref)
@@ -431,6 +461,14 @@ impl<'a> Validator<'a> {
                 | DrawIndexedIndirect(..)
                 | EndRenderPass
         );
+        #[cfg(not(target_arch = "wasm32"))]
+        let in_pass = in_pass
+            || matches!(
+                c,
+                MultiDrawIndexedIndirectCount(..)
+                    | MultiDrawIndirectCount(..)
+                    | SetBindGroupOffsets(..)
+            );
         require(
             in_pass == self.pass.is_some(),
             "pass ordering; fix: place pass commands between BeginRenderPass and EndRenderPass",
@@ -439,7 +477,7 @@ impl<'a> Validator<'a> {
         match c {
             CreateBuffer(h, d) => {
                 require(
-                    d.size > 0 && d.usage.0 != 0 && d.usage.0 & !127 == 0,
+                    d.is_valid(),
                     "invalid buffer descriptor; fix: supply size and supported usages",
                 )?;
                 self.table.add(Kind::Buffer, h, Live::Buffer(d.clone()))?;
@@ -451,12 +489,17 @@ impl<'a> Validator<'a> {
                 self.table
                     .add(Kind::TextureView, h, Live::View(*t, 0, levels, false))?;
             }
-            CreateSampler(h, _) => {
-                self.table.add(Kind::Sampler, h, Live::Sampler)?;
-            }
-            CreateAnisotropicSampler(h, d, anisotropy) => {
-                check_sampler(d, *anisotropy)?;
-                self.table.add(Kind::Sampler, h, Live::Sampler)?;
+            CreateSampler(h, d) | CreateAnisotropicSampler(h, d, _) => {
+                if let CreateAnisotropicSampler(_, _, anisotropy) = c {
+                    check_sampler(d, *anisotropy)?;
+                }
+                self.table.add(
+                    Kind::Sampler,
+                    h,
+                    Live::Sampler {
+                        comparison: d.compare.is_some(),
+                    },
+                )?;
             }
             CreateShaderModule(h, source, requires) => {
                 self.add_shader(h, Some(*source), *requires)?
@@ -466,23 +509,14 @@ impl<'a> Validator<'a> {
                 require(V::NATIVE, "baked shader module requires a native executor")?;
                 self.add_shader(h, None, *requires)?;
             }
-            CreateBindGroupLayout(h, entries) => {
-                let mut layout = BTreeMap::new();
-                for e in entries {
-                    crate::validate_compute::validate_binding_layout_entry(e)?;
-                    require(
-                        layout.insert(e.binding, e.kind).is_none(),
-                        "duplicate binding; fix: use distinct binding numbers",
-                    )?;
-                }
-                self.table.add(
-                    Kind::BindGroupLayout,
-                    h,
-                    Live::Layout(Box::new(table::IndexedLayout {
-                        kinds: layout,
-                        declared: entries.as_slice().into(),
-                    })),
+            CreateBindGroupLayout(h, entries) => self.create_layout(h, entries, &[])?,
+            #[cfg(not(target_arch = "wasm32"))]
+            CreateDynamicBindGroupLayout(h, entries, bindings) => {
+                require(
+                    !bindings.is_empty() && bindings.windows(2).all(|w| w[0] < w[1]),
+                    "dynamic bindings; fix: list at least one binding in strictly increasing order",
                 )?;
+                self.create_layout(h, entries, bindings)?;
             }
             CreateBindGroup(h, layout, entries) => self.create_bind_group(h, layout, entries)?,
             CreatePipelineLayout(h, groups) => {
@@ -532,18 +566,14 @@ impl<'a> Validator<'a> {
                     self.forget(Changed::Pipeline);
                 }
             }
-            SetBindGroup(slot, h) => {
-                if V::RUNS && self.bound_group(*slot) == Some(h) {
-                    self.table.keep(1);
-                } else {
-                    self.table.get(Kind::BindGroup, h)?;
-                    if let Some(entry) = self.groups.get_mut(*slot as usize) {
-                        *entry = Some(*h);
-                    } else {
-                        self.groups_extra.insert(*slot, *h);
-                    }
-                    self.forget(Changed::Group);
-                }
+            SetBindGroup(slot, h) => self.set_group::<V>(*slot, h, None)?,
+            #[cfg(not(target_arch = "wasm32"))]
+            SetBindGroupOffsets(slot, h, offsets) => {
+                self.set_group::<V>(*slot, h, Some(offsets))?
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            SetComputeBindGroupOffsets(slot, h, offsets) => {
+                self.set_compute_group(*slot, h, Some(offsets))?
             }
             SetVertexBuffer(slot, h, o, s) => {
                 self.table.buffer(h, BufferUsage::VERTEX, *o, *s)?;
@@ -609,6 +639,27 @@ impl<'a> Validator<'a> {
                     "draw range reversed; fix: order each span",
                 )?;
             }
+            #[cfg(not(target_arch = "wasm32"))]
+            MultiDrawIndexedIndirectCount(h, o, count, co, max)
+            | MultiDrawIndirectCount(h, o, count, co, max) => {
+                let indexed = matches!(c, MultiDrawIndexedIndirectCount(..));
+                self.drawable::<V>(indexed)?;
+                let stride = if indexed { 20 } else { 16 };
+                require(
+                    self.table.capabilities.contains(
+                        Capabilities::INDIRECT_FIRST_INSTANCE
+                            | Capabilities::MULTI_DRAW_INDIRECT_COUNT,
+                    ),
+                    "counted draws require MultiDrawIndirectCount and IndirectFirstInstance; fix: issue individual draws",
+                )?;
+                require(
+                    *max > 0 && o % 4 == 0 && co % 4 == 0,
+                    "invalid counted draw; fix: use positive capacity and four-byte aligned offsets",
+                )?;
+                self.table
+                    .buffer(h, BufferUsage::INDIRECT, *o, stride * u64::from(*max))?;
+                self.table.buffer(count, BufferUsage::INDIRECT, *co, 4)?;
+            }
             DrawIndirect(h, o) | DrawIndexedIndirect(h, o) => {
                 let indexed = matches!(c, DrawIndexedIndirect(..));
                 self.drawable::<V>(indexed)?;
@@ -629,6 +680,47 @@ impl<'a> Validator<'a> {
                 self.pass = None;
                 self.pass_extent = None;
                 self.pass_reads.clear();
+            }
+            CopyBlockRegion {
+                source,
+                offset,
+                bytes_per_row,
+                target,
+                region,
+                layer,
+                mip,
+            } => {
+                let format = self.write_region(target, region, *layer, *mip)?.format;
+                let row = format.row_bytes(region.width);
+                require(
+                    format.is_compressed()
+                        && offset.is_multiple_of(u64::from(format.bytes_per_block()))
+                        && bytes_per_row.is_multiple_of(256)
+                        && u64::from(*bytes_per_row) >= row,
+                    "compressed block copy requires a block-aligned offset and complete 256-byte aligned rows",
+                )?;
+                let len = u64::from(format.block_rows(region.height) - 1)
+                    * u64::from(*bytes_per_row)
+                    + row;
+                self.table
+                    .buffer(source, BufferUsage::COPY_SRC, *offset, len)?;
+            }
+            CopyBlocks { source, target } => {
+                let d = self.table.texture(target)?;
+                let row = d.format.row_bytes(d.size.width);
+                require(
+                    d.usage.contains(TextureUsage::COPY_DST)
+                        && d.format.is_compressed()
+                        && d.shape() != TextureShape::Volume
+                        && d.array_layers() == 1
+                        && d.samples == SampleCount::One
+                        && row.is_multiple_of(256),
+                    "invalid block copy; fix: copy to a COPY_DST compressed array of one layer whose rows are multiples of 256 bytes",
+                )?;
+                let len = row
+                    .checked_mul(u64::from(d.format.block_rows(d.size.height)))
+                    .ok_or("block copy overflow; fix: reduce the texture size")?;
+                self.table.buffer(source, BufferUsage::COPY_SRC, 0, len)?;
             }
             CopyTexture {
                 source,
@@ -658,6 +750,82 @@ impl<'a> Validator<'a> {
             | EndComputePass
             | ReadBuffer { .. } => self.compute_command(c)?,
         }
+        Ok(())
+    }
+    fn create_layout(
+        &mut self,
+        h: &Handle<BindGroupLayout>,
+        entries: &[BindingLayout],
+        dynamic: &[u32],
+    ) -> Result<(), String> {
+        let mut layout = BTreeMap::new();
+        for e in entries {
+            crate::validate_compute::validate_binding_layout_entry(e)?;
+            require(
+                layout.insert(e.binding, e.kind).is_none(),
+                "duplicate binding; fix: use distinct binding numbers",
+            )?;
+        }
+        for binding in dynamic {
+            require(
+                matches!(
+                    layout.get(binding),
+                    Some(
+                        BindingKind::Uniform
+                            | BindingKind::StorageRead
+                            | BindingKind::StorageReadWrite
+                    )
+                ),
+                "dynamic binding type; fix: select a declared buffer binding",
+            )?;
+        }
+        self.table.add(
+            Kind::BindGroupLayout,
+            h,
+            Live::Layout(Box::new(table::IndexedLayout {
+                kinds: layout,
+                declared: entries.into(),
+                #[cfg(not(target_arch = "wasm32"))]
+                dynamic: dynamic.into(),
+            })),
+        )
+    }
+    fn set_group<V: Validation>(
+        &mut self,
+        slot: u32,
+        h: &'a Handle<BindGroup>,
+        offsets: Option<&'a [u32]>,
+    ) -> Result<(), String> {
+        if V::RUNS
+            && let Some(bound) = self.bound_group(slot)
+            && bound.handle == h
+        {
+            #[cfg(not(target_arch = "wasm32"))]
+            let same = bound.offsets == offsets;
+            #[cfg(target_arch = "wasm32")]
+            let same = true;
+            if same {
+                #[cfg(debug_assertions)]
+                self.table.keep(bound.visits);
+                return Ok(());
+            }
+        }
+        #[cfg(debug_assertions)]
+        let before = self.table.visited();
+        self.table.checked_group(h, offsets)?;
+        let bound = BoundGroup {
+            handle: h,
+            #[cfg(not(target_arch = "wasm32"))]
+            offsets,
+            #[cfg(debug_assertions)]
+            visits: self.table.visited() - before,
+        };
+        if let Some(entry) = self.groups.get_mut(slot as usize) {
+            *entry = Some(bound);
+        } else {
+            self.groups_extra.insert(slot, bound);
+        }
+        self.forget(Changed::Group);
         Ok(())
     }
     fn add_shader(
@@ -757,7 +925,8 @@ impl<'a> Validator<'a> {
             let group = self
                 .bound_group(slot as u32)
                 .ok_or("missing bind group; fix: bind every pipeline group")?;
-            let Live::Group(layout, entries) = self.table.get(Kind::BindGroup, group)? else {
+            let Live::Group(layout, entries, ..) = self.table.get(Kind::BindGroup, group.handle)?
+            else {
                 unreachable!()
             };
             require(
@@ -772,12 +941,14 @@ impl<'a> Validator<'a> {
                     BindingResource::Sampler(h) => {
                         self.table.get(Kind::Sampler, h)?;
                     }
-                    BindingResource::Texture(v) => {
-                        let t = self.table.view(v)?;
-                        require(
-                            self.pass_reads.contains(&t),
-                            "undeclared sampled texture; fix: add texture to pass reads",
-                        )?;
+                    resource => {
+                        for v in resource.sampled_views() {
+                            let t = self.table.view(v)?;
+                            require(
+                                self.pass_reads.contains(&t),
+                                "undeclared sampled texture; fix: add texture to pass reads",
+                            )?;
+                        }
                     }
                 }
             }
@@ -797,6 +968,13 @@ impl<'a> Validator<'a> {
             pass.depth.is_some() == d.depth.is_some(),
             "pipeline depth mismatch; fix: match depth attachment",
         )?;
+        if let (Some(attachment), Some(depth)) = (&pass.depth, &d.depth) {
+            let (.., texture) = self.table.view_info(&attachment.view)?;
+            require(
+                texture.format == depth.format && texture.samples == d.samples,
+                "pipeline depth attachment mismatch; fix: match depth format and samples",
+            )?;
+        }
         Ok(())
     }
 }

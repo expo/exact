@@ -432,6 +432,7 @@ fn a_command_that_needs_the_press_keeps_the_page_whole() {
     for (command, split) in [
         ("requestFullscreen(\"player\")", false),
         ("exitFullscreen()", true),
+        ("removeAllRanges()", true),
         ("share(url=\"/a\")", false),
         ("send outcome = share(url=\"/a\")", false),
     ] {
@@ -982,6 +983,10 @@ fn a_route_module_and_the_library_are_the_monolithic_activation() {
             // The runtime performs these operations once for all routes.
             joined.push("const r=document.currentScript.parentElement".into());
             joined.push("document.currentScript.remove()".into());
+            if let Some(press) = crate::press_keys::held(&plan, false) {
+                assert!(runtime.contains(&press));
+                joined.push(press.trim_end_matches(';').to_owned());
+            }
             // Outside admission only a page with a script of its own keeps early presses.
             let drains = |s: &String| s.starts_with("drain(") || s.starts_with("function drain(");
             if !joined.iter().any(drains) {

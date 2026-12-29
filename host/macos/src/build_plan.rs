@@ -90,10 +90,14 @@ pub fn record_signing_plan(
         options.release,
     )
     .map_err(|refusals| presentation(whole.clone(), sites.clone(), refusals))?;
+    let standalone = !use_pack && !origin;
+    config
+        .admit_document(&plan, standalone)
+        .map_err(|r| presentation(plan.clone(), map.clone(), vec![r]))?;
     let (manifest, _) = admit_manifest(
         mapped_manifest(app_dir, Some(&map)).map_err(BuildError::Admission)?,
         &plan,
-        !use_pack && !origin,
+        standalone,
         !use_pack && account.is_some(),
         options.release,
     )

@@ -29,7 +29,11 @@ impl MetalStageSlots {
             }
         };
         for binding in &self.bindings {
-            if binding.stage != self.stage || binding.binding_array_size.is_some() {
+            if binding.stage != self.stage
+                || binding
+                    .binding_array_size
+                    .is_some_and(|n| !matches!(n, 4 | 8))
+            {
                 return Err("invalid binding stage or unsupported binding array".into());
             }
             if let Some(s) = binding.buffer {
@@ -169,18 +173,37 @@ impl BakedMetalVariant {
             for (slot, binding) in stage.bindings.iter().zip(&entry.bindings) {
                 use exact_gpu_device::BindingKind::*;
                 let namespaces = match binding.kind {
-                    Uniform | StorageRead | StorageReadWrite => [true, false, false],
+                    #[cfg(not(target_arch = "wasm32"))]
+                    StorageTextureAtomicR64Uint | StorageTextureAtomicR32Uint => {
+                        return Err("image atomics require Vulkan".into());
+                    }
+                    #[cfg(not(target_arch = "wasm32"))]
+                    TextureHeap8 => [true, false, false],
+                    Uniform | StorageRead | StorageReadWrite | TextureHeap => [true, false, false],
                     Texture
                     | TextureArray
+                    | TextureArrayUnfilterable
+                    | Texture3d
+                    | Texture3dUnfilterable
+                    | StorageTexture3dWriteRgba16Float
+                    | StorageTexture3dWriteR32Float
+                    | StorageTexture3dWriteRgba8Unorm
+                    | StorageTextureArrayWriteRgba16Float
+                    | StorageTextureArrayWriteR32Float
+                    | StorageTextureArrayWriteRgba8Unorm
                     | DepthTexture
                     | TextureUnfilterable
                     | TextureUint
                     | StorageTextureWriteRgba16Float
                     | StorageTextureWriteR32Float
+                    | StorageTextureWriteR32Uint
+                    | StorageTextureWriteRg16Float
+                    | StorageTextureWriteR8Unorm
                     | StorageTextureWriteRgba8Unorm => [false, true, false],
                     Sampler | ComparisonSampler => [false, false, true],
                 };
-                if (slot.group, slot.binding) != (binding.group, binding.binding)
+                if slot.binding_array_size != binding.kind.texture_heap_width()
+                    || (slot.group, slot.binding) != (binding.group, binding.binding)
                     || namespaces
                         != [
                             slot.buffer.is_some(),

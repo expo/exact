@@ -14,6 +14,14 @@ impl SwiftHooks {
         self.press_caps = reads("MouseEvent", caps);
     }
 
+    pub(in crate::build) fn checks_script(&self) -> bool {
+        match self.delivery {
+            DeliveryHooks::None => false,
+            DeliveryHooks::Account { script } => script,
+            DeliveryHooks::View | DeliveryHooks::Origin => self.ibex_carrier,
+        }
+    }
+
     pub(super) fn emit_host_hooks(&self, out: &mut String) {
         gesture_hooks::emit_host_hooks(out, self);
         if self.press_detail {
@@ -39,6 +47,8 @@ impl SwiftHooks {
         // A fullscreen route takes the host out of the window. These still work above it.
         let covered =
             self.window_host && (self.menu_commands || self.undo_button || self.pad_buttons);
+        let collection = self.local_collection || self.account_view;
+        let quick_actions = self.icon_rows || self.icon_items;
         swift_sources! { out;
             !self.window_host => ["extension SessionView { @inline(__always) func navigationAccessibility(_ content: () -> [Any]) -> [Any]? { content() } }\n"];
             self.surfaces => ["@MainActor @inline(__always) func isSpokenSurface(_ view: SessionView, _ child: UIView) -> Bool { (child as? SurfaceView)?.isSpoken == true }\n"];
@@ -47,7 +57,8 @@ impl SwiftHooks {
             self.recycled_glass_groups => [include_str!("../../../glass/GroupMounts.swift")];
             self.press_detail => [include_str!("../../../press/PressDetail.swift")]
                 else "extension SessionView { @objc func press(_ control: UIControl) { controlPress(control, value: \"\") } }\n";
-            self.shortcuts || self.accessibility_actions => [include_str!("../../../keyboard/CommandTarget.swift")];
+            self.shortcuts || self.accessibility_actions || self.paragraph_selection => [include_str!("../../../keyboard/CommandTarget.swift")];
+            self.list_rotors && self.scene_content => [include_str!("../../../accessibility/PageRotors.swift")];
             self.accessibility_actions => [
                 include_str!("../../../accessibility/SystemActions.swift"),
                 swift(self.scene_content, include_str!("../../../accessibility/PageActions.swift"), ""),
@@ -78,10 +89,19 @@ impl SwiftHooks {
                     "KeyboardHost.firstResponder(in: host.window ?? host) as? UITextInput"), "nil"),
                 " }\n"
             ];
-            self.icon_rows || self.icon_items => [include_str!("../../../quick-actions/Launch.swift")];
-            self.icon_items && !self.icon_rows => ["@MainActor private func holdIconRow(_: ScreenController, _: UIApplicationShortcutItem) {}\n@MainActor private func pressIconRow(_: ScreenController, _: UIApplicationShortcutItem) -> Bool { false }\n"];
+            quick_actions && !collection => ["typealias IconScreen = ScreenController\n", include_str!("../../../quick-actions/Launch.swift")];
+            quick_actions && collection => [
+                swift(self.account_view, "typealias IconScreen = AccountOriginStartup\n", "typealias IconScreen = OriginStartup\n"),
+                include_str!("../../../quick-actions/Collection.swift")
+            ];
+            self.icon_items && !self.icon_rows => ["@MainActor private func holdIconRow(_: IconScreen, _: UIApplicationShortcutItem) {}\n@MainActor private func pressIconRow(_: IconScreen, _: UIApplicationShortcutItem) -> Bool { false }\n"];
             self.icon_rows => [
                 include_str!("../../../quick-actions/IconMenu.swift"),
+                "@MainActor private func iconSession(_ screen: IconScreen) -> SessionView? { ",
+                swift(collection, "screen.mounted", "screen.soleSession"),
+                " }\n@MainActor private func iconLocation(_ session: UnsafeMutableRawPointer) -> String { ",
+                swift(self.window_host, "stringBytes { exact_session_url(session, $0) }", "\"/\""),
+                " }\n",
                 "@MainActor private func iconRowSymbol(_ host: SessionView, _ scene: Snapshot, _ id: UInt32) -> String? { ",
                 swift(self.images, "(scene.row(id, .imagesource) as ExactSceneImageSource?)?.kind == 2 ? host.currentImageSource(scene, id) : nil", "nil"),
                 " }\n@MainActor private func iconRowLink(_ host: SessionView, _ scene: Snapshot, _ id: UInt32) -> String? { ",
@@ -195,6 +215,8 @@ impl SwiftHooks {
             let _ = writeln!(out, "@MainActor @inline(__always) func isNativeViewHook(_ view: SessionView, _ child: UIView) -> Bool {{ {contained} }}");
         }
         swift_sources! { out;
+            self.back_display => [include_str!("../../../title/BackTitle.swift")]
+                else include_str!("../../../title/NoBackTitle.swift");
             self.bar_axis => [include_str!("../../../panes/BarAxis.swift")]
                 else "@MainActor @inline(__always) func applyBarAxis(_ item: UIBarButtonItem, _ flags: UInt32) {}\n";
             self.header_default => [include_str!("../../../confirmation/BarConfirmation.swift")]
@@ -236,7 +258,7 @@ impl SwiftHooks {
                  @MainActor @inline(__always) func applyTransformDeltaHook(_ view: SessionView, _ revision: SceneRevision) { view.applyTransformDelta(revision) }\n\
                  @MainActor @inline(__always) func cornerCurveHook(_ view: SessionView, _ id: UInt32) -> CALayerCornerCurve { view.cornerCurve(id) }\n\
                  @MainActor @inline(__always) func syncTransformHook(_ view: SessionView, _ id: UInt32) { view.syncTransform(id) }\n\
-                 @MainActor @inline(__always) func retireTransformHook(_ view: SessionView, _ id: UInt32) { view.retireTransform(id) }\n\
+                 @MainActor @inline(__always) func retireTransformHook(_ view: SessionView, _ id: UInt32, keepingDisplay: Bool) { view.retireTransform(id, keepingDisplay: keepingDisplay) }\n\
                  @MainActor @inline(__always) func resetRecycledTransform(_ view: SessionView, _ id: UInt32, _ child: UIView) { view.resetRecycledTransformView(id, child) }\n\
                  @MainActor @inline(__always) func closeTransformHost(_ view: SessionView) { view.detachTransformHost() }\n",
             );
@@ -328,9 +350,11 @@ func withTabHints(_ host: SessionView, _ scene: Snapshot, _ update: ((UInt32) ->
         swift_sources! { out;
             delivery_view && !self.canvas && !self.resident && !self.worker_engine =>
                 [include_str!("../../../delivery/swift/SessionCheck.swift")];
+            self.checks_script() =>
+                [include_str!("../../../delivery/swift/ScriptCheck.swift")];
             self.delivery != DeliveryHooks::None && !shared_delivery => [DELIVERY_HOOKS];
             self.delivery == DeliveryHooks::Origin => [ORIGIN_DELIVERY_HOOKS];
-            self.delivery == DeliveryHooks::Account => [account_delivery_hooks()];
+            matches!(self.delivery, DeliveryHooks::Account { .. }) => [account_delivery_hooks()];
             self.delivery != DeliveryHooks::None && self.vectors => [PLAN_FILE_HOOKS];
         }
         if let Some(hooks) = &self.auth {
@@ -382,7 +406,7 @@ func withTabHints(_ host: SessionView, _ scene: Snapshot, _ update: ((UInt32) ->
                 out.push_str("  func prepareIbexCarrier() -> AnyObject? { WindowDelivery.current()?.makeCarrier() }\n");
             } else if self.delivery != DeliveryHooks::None {
                 let plan_name = match self.delivery {
-                    DeliveryHooks::Origin | DeliveryHooks::Account => "origin.plan",
+                    DeliveryHooks::Origin | DeliveryHooks::Account { .. } => "origin.plan",
                     DeliveryHooks::View | DeliveryHooks::None => "hello.plan",
                 };
                 let _ = writeln!(
@@ -443,7 +467,13 @@ func withTabHints(_ host: SessionView, _ scene: Snapshot, _ update: ((UInt32) ->
             ]));
         }
         out.push_str("}\n");
-        background::emit_hooks(out, &self.background_tasks, self.background_calls);
+        background::emit_hooks(
+            out,
+            &self.background_tasks,
+            &self.activity_presses,
+            self.background_calls,
+            self.app_http,
+        );
         if self.has_acceptance() {
             out.push_str("extension SceneDelegate {\n");
             out.suite_hook("configureAcceptanceWindow(_ window: UIWindow)", crate::build::selected([

@@ -348,8 +348,8 @@
         "tab-without-selected"
       ],
       "infrastructure": false,
-      "find": "      var traits = role.access?.traits ?? role.traits(for: n.kind)\n      traits.formUnion(stateTraits(state))\n      if n.flags & SceneFlag.disabled != 0 {\n        traits.insert(.notEnabled)\n",
-      "replace": "      var traits = role.access?.traits ?? role.traits(for: n.kind)\n      if !seeded(\"tab-without-selected\") { traits.formUnion(stateTraits(state)) }\n      if n.flags & SceneFlag.disabled != 0 && !seeded(\"drops-disabled-trait\") {\n        traits.insert(.notEnabled)\n"
+      "find": "      var traits = role.access?.traits ?? role.traits(for: n.kind)\n      traits.formUnion(stateTraits(state))\n      if n.flags & SceneFlag.disabled != 0 || scanDisabled(self, id, view) {\n        traits.insert(.notEnabled)\n",
+      "replace": "      var traits = role.access?.traits ?? role.traits(for: n.kind)\n      if !seeded(\"tab-without-selected\") { traits.formUnion(stateTraits(state)) }\n      if (n.flags & SceneFlag.disabled != 0 || scanDisabled(self, id, view)) && !seeded(\"drops-disabled-trait\") {\n        traits.insert(.notEnabled)\n"
     },
     {
       "file": "../accessibility/Accessibility.swift",
@@ -617,8 +617,8 @@
         "misses-removed-scroll-ancestor"
       ],
       "infrastructure": false,
-      "find": "      var scrolls = Set((geometry + removed).compactMap(scrollAncestor))\n    #endif\n",
-      "replace": "      var scrolls = Set(\n        (geometry + removed).compactMap {\n          seeded(\"misses-removed-scroll-ancestor\")\n            ? (placement($0)?.0 as? UIScrollView).map { UInt32($0.tag) } : scrollAncestor($0)\n        })\n    #endif\n"
+      "find": "      var scrolls = Set((geometry + removed).compactMap(scrollAncestor))\n",
+      "replace": "      var scrolls = Set(\n        (geometry + removed).compactMap {\n          seeded(\"misses-removed-scroll-ancestor\")\n            ? (placement($0)?.0 as? UIScrollView).map { UInt32($0.tag) } : scrollAncestor($0)\n        })\n"
     },
     {
       "file": "ApplierApply.swift",
@@ -717,8 +717,8 @@
         "remounts-all"
       ],
       "infrastructure": false,
-      "find": "    #endif\n    if whole { gates = Set(snapshot.all) }\n    #if NAVIGATION\n",
-      "replace": "    #endif\n    if whole || seeded(\"remounts-all\") { gates = Set(snapshot.all) }\n    #if NAVIGATION\n      if seeded(\"misses-entry-gates\") && navChanged && !whole { gates = [] }\n"
+      "find": "    #endif\n    if whole { gates = Set(snapshot.all) } else { includeScanButtons(&gates, snapshot) }\n    #if NAVIGATION\n",
+      "replace": "    #endif\n    if whole || seeded(\"remounts-all\") { gates = Set(snapshot.all) } else { includeScanButtons(&gates, snapshot) }\n    #if NAVIGATION\n      if seeded(\"misses-entry-gates\") && navChanged && !whole { gates = [] }\n"
     },
     {
       "file": "ApplierApply.swift",
@@ -792,8 +792,8 @@
         "drops-disabled-trait"
       ],
       "infrastructure": false,
-      "find": "  ) {\n    let (role, disabled) = (s.role(id), n.flags & SceneFlag.disabled != 0)\n    let hasLabel = exact_snapshot_row(s.raw, SceneTable.label.rawValue, UInt64(id)) != nil\n",
-      "replace": "  ) {\n    let (role, disabled) = (\n      s.role(id), n.flags & SceneFlag.disabled != 0 && !seeded(\"drops-disabled-trait\")\n    )\n    let hasLabel = exact_snapshot_row(s.raw, SceneTable.label.rawValue, UInt64(id)) != nil\n"
+      "find": "  ) {\n    let role = s.role(id)\n    let disabled = n.flags & SceneFlag.disabled != 0 || scanDisabled(self, id, view)\n    let hasLabel = exact_snapshot_row(s.raw, SceneTable.label.rawValue, UInt64(id)) != nil\n",
+      "replace": "  ) {\n    let role = s.role(id)\n    let disabled = (n.flags & SceneFlag.disabled != 0 || scanDisabled(self, id, view)) && !seeded(\"drops-disabled-trait\")\n    let hasLabel = exact_snapshot_row(s.raw, SceneTable.label.rawValue, UInt64(id)) != nil\n"
     },
     {
       "file": "ApplierMount.swift",
@@ -1023,8 +1023,8 @@
         "chrome-scroll"
       ],
       "infrastructure": false,
-      "find": "        let reader = scroll ?? nativeRootScrollView(self, views[entry.node] ?? c.viewIfLoaded)\n",
-      "replace": "        let reader = (column && seeded(\"chrome-scroll\")) ? nil : (scroll ?? nativeRootScrollView(self, views[entry.node] ?? c.viewIfLoaded))\n"
+      "find": "        let reader =\n          scroll ?? nativeRootScrollView(self, views[entry.node] ?? c.viewIfLoaded)\n          ?? titleScroll(self, entry.node, c)\n",
+      "replace": "        let reader = (column && seeded(\"chrome-scroll\")) ? nil : (scroll ?? nativeRootScrollView(self, views[entry.node] ?? c.viewIfLoaded) ?? titleScroll(self, entry.node, c))\n"
     },
     {
       "file": "Chrome.swift",
@@ -1353,8 +1353,8 @@
       "file": "Dialogs.swift",
       "seeds": [],
       "infrastructure": true,
-      "find": "    let target = presented.removeValue(forKey: id)\n    dismiss(id, controller, throughPresenter: controller.presentedViewController != nil)\n    if let target {\n",
-      "replace": "    let target = presented.removeValue(forKey: id)\n    dismiss(\n      id, controller,\n      throughPresenter: !directSeed && controller.presentedViewController != nil)\n    if let target {\n"
+      "find": "throughPresenter: controller.presentedViewController != nil",
+      "replace": "throughPresenter: !directSeed && controller.presentedViewController != nil"
     },
     {
       "file": "Dialogs.swift",
@@ -2008,8 +2008,8 @@
         "css-pointer-auto"
       ],
       "infrastructure": false,
-      "find": "    let r: ExactSceneEffect? = s.row(id, .effect)\n    let alpha = drawnAlpha(n, r)\n    if let view = views[id] {\n      if view.alpha != alpha { view.alpha = alpha }\n      if !nativeSearchField(view) && !(gated && r == nil) {\n        let interactive = r?.interactive != 0\n        #if HOVER\n",
-      "replace": "    let r: ExactSceneEffect? = s.row(id, .effect)\n    let alpha = seeded(\"css-alpha\") ? CGFloat(1) : drawnAlpha(n, r)\n    if let view = views[id] {\n      if view.alpha != alpha { view.alpha = alpha }\n      let (cssPtr, cssAuto) = (seeded(\"css-pointer\"), seeded(\"css-pointer-auto\"))\n      if !nativeSearchField(view) && !(gated && r == nil && !cssPtr && !cssAuto) {\n        let interactive = cssPtr || (!(cssAuto && r?.interactive == 1) && r?.interactive != 0)\n        #if HOVER\n"
+      "find": "    let r: ExactSceneEffect? = s.row(id, .effect)\n    let alpha = drawnAlpha(n, r)\n    if let view = views[id] {\n      if view.alpha != alpha { view.alpha = alpha }\n      if !nativeSearchField(view) && !(gated && r == nil) {\n        let interactive = r?.interactive != 0 && !scanDisabled(self, id, view)\n        #if HOVER\n",
+      "replace": "    let r: ExactSceneEffect? = s.row(id, .effect)\n    let alpha = seeded(\"css-alpha\") ? CGFloat(1) : drawnAlpha(n, r)\n    if let view = views[id] {\n      if view.alpha != alpha { view.alpha = alpha }\n      let (cssPtr, cssAuto) = (seeded(\"css-pointer\"), seeded(\"css-pointer-auto\"))\n      if !nativeSearchField(view) && !(gated && r == nil && !cssPtr && !cssAuto) {\n        let interactive = cssPtr || (!(cssAuto && r?.interactive == 1) && r?.interactive != 0 && !scanDisabled(self, id, view))\n        #if HOVER\n"
     },
     {
       "file": "Button.swift",
@@ -2392,8 +2392,8 @@
         "hit-ignores-clip"
       ],
       "infrastructure": false,
-      "find": "  if !inside && view.clipsToBounds { return nil }\n  let mask = view.layer.mask as? CAShapeLayer\n  let clipped =\n",
-      "replace": "  if !inside && view.clipsToBounds { return nil }\n  var mask = view.layer.mask as? CAShapeLayer\n  #if DEVELOPMENT\n    var host = view.superview\n    while let at = host, !(at is SessionView) { host = at.superview }\n    if (host as? SessionView)?.seeded(\"hit-ignores-clip\") == true { mask = nil }\n  #endif\n  let clipped =\n"
+      "find": "  let mask = view.layer.mask as? CAShapeLayer\n  let clipped =\n",
+      "replace": "  var mask = view.layer.mask as? CAShapeLayer\n  #if DEVELOPMENT\n    var host = view.superview\n    while let at = host, !(at is SessionView) { host = at.superview }\n    if (host as? SessionView)?.seeded(\"hit-ignores-clip\") == true { mask = nil }\n  #endif\n  let clipped =\n"
     },
     {
       "file": "Style.swift",
@@ -2489,8 +2489,8 @@
         "flattens-corners"
       ],
       "infrastructure": false,
-      "find": "      let s = radiusScale(r, w, h)\n",
-      "replace": "      if seeded(\"flattens-corners\") {\n        return CGPath(rect: CGRect(x: x, y: y, width: w, height: h), transform: nil)\n      }\n      let s = radiusScale(r, w, h)\n"
+      "find": "    let radii = paintRadii(p)\n",
+      "replace": "    let radii: Radii = seeded(\"flattens-corners\") ? Array(repeating: (0, 0), count: 4) : paintRadii(p)\n"
     },
     {
       "file": "Style.swift",

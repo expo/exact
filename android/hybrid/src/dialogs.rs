@@ -137,6 +137,9 @@ pub struct DialogTailRow {
     /// whose row leaves them out.
     #[cfg(any(exact_route_sheets, not(exact_core_product)))]
     pub asked: [u32; 2],
+    /// The stops that a route sheet offers now, a bit for each of `detents`. Zero is all of them.
+    #[cfg(any(exact_sheet_stops, not(exact_core_product)))]
+    pub offered: u32,
     /// Whether a stop as tall as the window reaches the top of the screen.
     #[cfg(any(exact_full_size_sheets, not(exact_core_product)))]
     pub full_size: bool,
@@ -171,6 +174,34 @@ impl DialogHostState {
 
     pub fn is_open(&self, node: u32) -> bool {
         self.open.iter().any(|&(id, _)| id == node)
+    }
+
+    fn is_popover(&self, _node: u32) -> bool {
+        #[cfg(any(exact_popovers, not(exact_core_product)))]
+        return self.popovers.contains(&_node);
+        #[cfg(not(any(exact_popovers, not(exact_core_product))))]
+        false
+    }
+
+    /// Whether a scene command can close `node` as it is open now. As in HTML, `close` and
+    /// `request-close` leave a popover open, and the popover commands leave a modal dialog open.
+    /// A native alert has one presentation, which each of them closes.
+    fn closes(&self, snapshot: &Snapshot, command: u32, node: u32) -> bool {
+        match command {
+            2 | 3 => !self.is_popover(node),
+            5 | 6 => {
+                let row = snapshot.row::<Dialog>(node);
+                self.is_popover(node) || row.is_some_and(|(dialog, _)| dialog.kind != 3)
+            }
+            _ => false,
+        }
+    }
+
+    /// The dialogs that hear `close` when `closed` leave the screen. Read it before the engine
+    /// learns of the new stack. HTML sends none for a popover.
+    fn hear_close(&self, closed: &[(u32, u32)]) -> Vec<(u32, u32)> {
+        let modal = closed.iter().filter(|&&(id, _)| !self.is_popover(id));
+        modal.copied().collect()
     }
 
     /// True when any deferred declarative invoker is queued to open a dialog (`show-modal`,
@@ -378,7 +409,7 @@ impl DialogHostState {
         let mut waiting = self.deferred_invokers.iter();
         let closes = waiting.any(|i| {
             if !i.opens(self) {
-                return i.target == popover && matches!(i.command, 2 | 5 | 6);
+                return i.target == popover && self.closes(snapshot, i.command, popover);
             }
             let opener = (i.command != 1).then_some(i.opener.0);
             let hidden = self.hidden_by(engine, snapshot, i.target, opener);
@@ -602,6 +633,8 @@ fn build_dialog_tail(
             root: 0,
             #[cfg(any(exact_route_sheets, not(exact_core_product)))]
             asked: [0; 2],
+            #[cfg(any(exact_sheet_stops, not(exact_core_product)))]
+            offered: 0,
             #[cfg(any(exact_full_size_sheets, not(exact_core_product)))]
             full_size: false,
             title,
@@ -697,6 +730,10 @@ pub(crate) fn encode_dialog_tail(
             for word in row.asked.iter().filter(|_| row.root != 0) {
                 buf.extend_from_slice(&word.to_le_bytes());
             }
+            #[cfg(any(exact_sheet_stops, not(exact_core_product)))]
+            if row.root != 0 {
+                buf.extend_from_slice(&row.offered.to_le_bytes());
+            }
         }
         #[cfg(exact_popover_anchor)]
         for word in row.place.iter().flatten() {
@@ -781,6 +818,11 @@ pub fn decode_dialog_tail_prefix(slice: &[u8]) -> Option<(DialogTail, usize)> {
                 0 => [0; 2],
                 _ => [row.u32().ok()?, row.u32().ok()?],
             },
+            #[cfg(any(exact_sheet_stops, not(exact_core_product)))]
+            offered: match root {
+                0 => 0,
+                _ => row.u32().ok()?,
+            },
             #[cfg(any(exact_full_size_sheets, not(exact_core_product)))]
             full_size: panel & 16 != 0,
             #[cfg(exact_popover_anchor)]
@@ -834,8 +876,8 @@ impl crate::Session {
             let d = &self.dialogs;
             let id = p.target;
             match (p.command, d.is_open(id)) {
-                (2 | 5 | 6, true) => return true,
-                (3, true) => {
+                (2 | 5 | 6, true) if d.closes(&self.snapshot, p.command, id) => return true,
+                (3, true) if d.closes(&self.snapshot, 3, id) => {
                     if projected && !self.engine.begin_pan_request(true) {
                         return true;
                     }
@@ -944,7 +986,15 @@ impl crate::Session {
     pub(crate) fn apply_dialog_commands(&mut self, commands: &[DialogCommand]) -> bool {
         let mut changed = false;
         let mut closed_targets: Vec<(u32, u32)> = Vec::new();
+        let mut heard = Vec::new();
         for cmd in commands {
+            let command = exact_scene::dialog_command(cmd.action);
+            if self.dialogs.is_open(cmd.target)
+                && matches!(command, 2 | 5 | 6)
+                && !self.dialogs.closes(&self.snapshot, command, cmd.target)
+            {
+                continue;
+            }
             let source = cmd.popover.and_then(|popover| popover.source);
             let opener = source.map_or(0, |(node, _)| node);
             match cmd.action {
@@ -963,6 +1013,7 @@ impl crate::Session {
                     self.dialogs.closed_in_pending_turn.insert(cmd.target);
                     if let Some(closed) = self.dialogs.close_dialog(cmd.target) {
                         changed = true;
+                        heard.extend(self.dialogs.hear_close(&closed));
                         closed_targets.extend(closed);
                     }
                 }
@@ -971,6 +1022,7 @@ impl crate::Session {
                         self.dialogs.closed_in_pending_turn.insert(cmd.target);
                         if let Some(closed) = self.dialogs.close_dialog(cmd.target) {
                             changed = true;
+                            heard.extend(self.dialogs.hear_close(&closed));
                             closed_targets.extend(closed);
                         }
                     } else if self.dialogs.open_dialog(&self.snapshot, cmd.target, true) {
@@ -991,7 +1043,7 @@ impl crate::Session {
             self.dialogs.pending_tail_sync = true;
             let rev = self.snapshot.header.revision;
             let now_ms = self.dialogs.last_now_ms;
-            for (id, gen) in closed_targets {
+            for (id, gen) in heard {
                 self.deliver_dialog_close_event(rev, id, gen, now_ms);
             }
         }
@@ -1024,10 +1076,15 @@ impl crate::Session {
                     let hidden = self.hide_popovers_for(item.target, item.opener.0);
                     self.after_closing(&hidden, now_ms);
                 }
-            } else if matches!(item.command, 2 | 5 | 6) {
-                self.close_dialog_and_notify(item.target, now_ms);
-            } else if item.command == 3 {
-                self.request_close_dialog(item.target, None, false, now_ms);
+            } else if self
+                .dialogs
+                .closes(&self.snapshot, item.command, item.target)
+            {
+                if item.command == 3 {
+                    self.request_close_dialog(item.target, None, false, now_ms);
+                } else {
+                    self.close_dialog_and_notify(item.target, now_ms);
+                }
             }
         }
     }
@@ -1143,10 +1200,11 @@ impl crate::Session {
     }
 
     fn after_closing(&mut self, closed: &[(u32, u32)], now_ms: u64) {
+        let heard = self.dialogs.hear_close(closed);
         self.sync_presented_dialogs_to_engine(closed);
         self.dialogs.pending_tail_sync = true;
         let rev = self.snapshot.header.revision;
-        for &(id, gen) in closed {
+        for (id, gen) in heard {
             self.deliver_dialog_close_event(rev, id, gen, now_ms);
         }
     }
@@ -1209,10 +1267,7 @@ impl crate::Session {
         let req_id = self.dialogs.next_request;
         #[cfg(all(exact_android_canvas, any(exact_canvas_pans, not(exact_core_product))))]
         if !projected {
-            #[cfg(any(exact_popovers, not(exact_core_product)))]
-            let popover = self.dialogs.popovers.contains(&id);
-            #[cfg(not(any(exact_popovers, not(exact_core_product))))]
-            let popover = false;
+            let popover = self.dialogs.is_popover(id);
             self.engine.check_live_request(req_id, popover);
         }
         let rev = self.snapshot.header.revision;

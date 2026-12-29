@@ -59,6 +59,7 @@ const FLAGS: &[(&str, Predicate)] = &[
     ("--has-field-sizing", link::plan_uses_growing_textarea),
     ("--has-file-input", features::needs_file_picker),
     ("--has-focus-pairs", link::plan_uses_focus_pairs),
+    ("--has-focus-stops", features::has_focus_stops),
     ("--has-font-typography", link::plan_uses_android_typography),
     ("--has-fonts", link::plan_uses_custom_fonts),
     ("--has-frame-counts", features::host_facts::reads_frames),
@@ -124,7 +125,12 @@ const FLAGS: &[(&str, Predicate)] = &[
     ("--has-paragraphs", link::plan_uses_paragraphs),
     ("--has-pinch", features::pinches),
     ("--has-player-events", native_tables::uses_player_events),
+    ("--has-point-reads", exact_core_plan::reads_points),
     ("--has-pointer-events", features::pointer_events),
+    ("--has-pointers", |plan| {
+        let mut resources = plan.resources.iter();
+        resources.any(|row| features::reads_pointers(plan, &row))
+    }),
     ("--has-popover-anchor", |plan| {
         // A context menu opens at a point, as another menu opens at its anchor.
         native_tables::popover_anchor(plan)
@@ -143,6 +149,9 @@ const FLAGS: &[(&str, Predicate)] = &[
     ("--has-pull-refresh", link::plan_uses_refresh),
     ("--has-reduced-motion", link::plan_uses_reduced_motion),
     ("--has-resize", link::plan_uses_resize),
+    ("--has-restoration-state", |plan| {
+        plan.has_restoration_state()
+    }),
     ("--has-reveal-results", |plan| {
         !plan.reveal_actions().is_empty()
     }),
@@ -175,6 +184,7 @@ const FLAGS: &[(&str, Predicate)] = &[
     ("--has-shared-settings", |plan| {
         plan.root_settings_required() && link::plan_opens_android_windows(plan)
     }),
+    ("--has-sheet-stops", native_tables::limits_sheet_stops),
     ("--has-show-picker", features::uses_show_picker),
     ("--has-sizing-titles", features::sizing_titles),
     ("--has-slider", features::needs_slider),
@@ -231,6 +241,12 @@ const FLAGS: &[(&str, Predicate)] = &[
     }),
 ];
 
+/// The answer to a query that needs the plan alone, or `None` for another name.
+pub fn answer(plan: &exact_plan::Plan, query: &str) -> Option<bool> {
+    let row = FLAGS.binary_search_by_key(&query, |&(key, _)| key).ok()?;
+    Some(FLAGS[row].1(plan))
+}
+
 fn queries() -> String {
     let mut names: Vec<_> = FLAGS.iter().map(|&(name, _)| name).collect();
     names.extend([
@@ -276,13 +292,10 @@ pub fn run(args: Vec<String>) -> ExitCode {
                     answers.push(material_sp(&plan));
                     continue;
                 }
-                name => match FLAGS.binary_search_by_key(&name, |&(key, _)| key) {
-                    Ok(i) => FLAGS[i].1(&plan),
-                    Err(_) => {
-                        eprintln!("unknown plan query: {query}");
-                        process::exit(2);
-                    }
-                },
+                name => answer(&plan, name).unwrap_or_else(|| {
+                    eprintln!("unknown plan query: {query}");
+                    process::exit(2)
+                }),
             };
             answers.push(if flag { "1" } else { "0" }.to_owned());
         }

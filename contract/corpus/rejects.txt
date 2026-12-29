@@ -311,6 +311,12 @@ component A
   view
     text "a"
 ---
+== syntax-state-storage
+component App:
+  state selection = "" persist window
+  view:
+    text selection
+---
 == type-initializer-scope
 component App:
   state total = price + tax
@@ -1494,6 +1500,33 @@ component A
   mutation shared as shape bool
   action go
     send shared = share(url="https://example.com")
+  view
+    button press=go
+      text "a"
+---
+== type-show-file-argument
+# The name that the viewer shows is named (LLP 1069.012).
+component A
+  action go
+    showFile("app:/data/plan.pdf", "Plan.pdf")
+  view
+    button press=go
+      text "a"
+---
+== type-show-file-argument
+# A literal file is one of the app's own.
+component A
+  action go
+    showFile("https://example.com/plan.pdf")
+  view
+    button press=go
+      text "a"
+---
+== type-show-file-argument
+# Both are strings.
+component A
+  action go
+    showFile("app:/data/plan.pdf", title=3)
   view
     button press=go
       text "a"

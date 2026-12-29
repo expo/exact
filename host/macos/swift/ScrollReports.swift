@@ -249,8 +249,20 @@ extension SessionView {
     let delta = offset - min(axis.maximum, Double(axis.across ? previous.x : previous.y))
     scroll.lastClipOffset = axis.position
     // Clip scaling can leave subpixel roundoff at the constrained edge.
-    if abs(delta) > 1e-7 && !scroll.adjustingGeometry && scroll.movedGeneration == nil {
+    func snapMoved() -> Bool {
+      guard axis.position != previous, snapsAlong(snapshot, id, !axis.across) else { return false }
+      let range = scroll.contentView.scrollRange
+      let change =
+        axis.across
+        ? axis.position.y - min(range.height, previous.y)
+        : axis.position.x - min(range.width, previous.x)
+      return abs(change) > 1e-7
+    }
+    if !scroll.adjustingGeometry && scroll.movedGeneration == nil
+      && (abs(delta) > 1e-7 || snapMoved())
+    {
       scroll.movedGeneration = node.generation
+      MacSwipe.pageMoved(scroll)
       // Relative commands can move the clip outside a live gesture.
       if axis.across {
         scroll.stripReader.cancel()
@@ -366,6 +378,7 @@ extension SessionView {
         (offset, maximum, across) = (axis.offset, axis.maximum, axis.across)
       }
       setAppScrollInteractive(session, report.moved)
+      if report.completed && !revised { reportSnapChange(self, target) }
       if postAppScrolled(
         session, report.session, report.publicationGeneration, &target, offset, maximum,
         report.completed && !revised)
@@ -393,3 +406,7 @@ extension SessionView {
     if flushMacListPlacements() { sent = true }
   }
 }
+
+@inline(__always) private func reportSnapChange<T>(_: T, _: ExactSceneTarget) {}
+
+@inline(__always) private func snapsAlong<T>(_: T, _: UInt32, _: Bool) -> Bool { false }

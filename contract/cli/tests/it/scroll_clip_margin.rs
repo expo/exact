@@ -15,7 +15,7 @@ fn hosts_that_cannot_widen_a_scrolls_clip_refuse_it() {
         let built = contract::check_plan_target(&plan, host, Some(&map), path);
         let saved = contract::check_plan_target(&plan, host, None, path);
         let checked = session.check_target(path, Some(host), &mut Default::default());
-        if matches!(host, "web" | "android") {
+        if matches!(host, "web" | "android" | "ios" | "macos") {
             built.unwrap();
             saved.unwrap();
             checked.unwrap();
@@ -58,5 +58,38 @@ fn the_margin_belongs_to_a_scroll_with_one_axis() {
             said.contains("-exact-scroll-clip-margin"),
             "{tag} {words}: {said}"
         );
+    }
+}
+
+#[test]
+fn scroller_style_is_a_macos_scroll_preference() {
+    let path = std::path::Path::new("app.contract");
+    let source = "component App\n  view\n    scroll height=120 -exact-scroller-style=\"overlay\"\n      text \"Notes\"\n";
+    for value in ["overlay", "system"] {
+        let source = source.replace("overlay", value);
+        let (plan, map) = contract::compile_path_source_mapped(path, &source).unwrap();
+        for &host in contract::MODULE_TARGETS {
+            for locations in [None, Some(&map)] {
+                let result = contract::check_plan_target(&plan, host, locations, path);
+                if host == "macos" {
+                    result.unwrap();
+                } else {
+                    let error = &result.unwrap_err()[0];
+                    assert!(
+                        error.message.contains("Remove `-exact-scroller-style`"),
+                        "{error}"
+                    );
+                    if locations.is_some() {
+                        assert_eq!(error.span.line, 3);
+                    }
+                }
+            }
+        }
+    }
+    for bad in [
+        source.replace("overlay", "legacy"),
+        source.replace("scroll ", "column "),
+    ] {
+        assert!(contract::compile(&bad).is_err());
     }
 }

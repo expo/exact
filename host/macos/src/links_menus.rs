@@ -13,10 +13,35 @@ pub(crate) fn emit_dialog_and_menu_links(selected: &SelectedPlan, swift: &mut St
 @inline(__always) func retireMacStatusItems(_ host: SessionView) {}
 "#);
     if selected.status_items {
+        swift_sources!(swift; selected.status_panels && selected.native_hints => [include_str!("../swift/StatusTracking.swift")]
+            else r#"struct MacStatusTracking {
+  @inline(__always) func sync(_ owner: MacStatusItems, _ item: NSStatusItem, _ id: UInt32, _ snapshot: Snapshot?) -> Bool { false }
+}
+"#);
         swift_sources!(swift; selected.archive_plan.images => [include_str!("../swift/StatusImages.swift")]
             else "@inline(__always) func macStatusImage(_ host: SessionView, _ snapshot: Snapshot, _ id: UInt32) -> NSImage? { nil }\n");
     }
     let menus = selected.native_hints && selected.has_menu_host();
+    swift_sources!(swift; selected.list_menus => [
+        &format!("let macListSelectedMask: UInt32 = {}\n", exact_scene::state::SELECTED),
+        include_str!("../swift/ListMenus.swift")
+    ] else r#"@inline(__always) func takeMacListKeys(_: SessionView, _: Snapshot, _: ExactSceneNode, shortcut: Bool) -> Bool? { nil }
+"#);
+    // `Menus.swift` is linked with each menu host.
+    swift_sources!(swift; !selected.list_menus && selected.has_menu_host() => [r#"struct MacListMenus {
+  @inline(__always) var onList: Bool {
+    get { false }
+    set {}
+  }
+}
+@inline(__always) func macListAllows(_: MacMenuHost, _: Snapshot, _: UInt32) -> Bool { true }
+@inline(__always) func macListMenuEmpty(_: Snapshot, _: UInt32?, _: UInt32) -> Bool { false }
+@inline(__always) func pressMacMenuItem(_ menus: MacMenuHost, _ id: UInt32) { _ = menus.host?.performAccessiblePress(id) }
+@inline(__always) func pressMacBarItem(_: MacMenuHost, _: UInt32) -> Bool { false }
+@inline(__always) func watchMacListMenu(_: MacMenuHost, _: NSMenu, _: UInt32) {}
+@inline(__always) func unwatchMacListMenu(_: MacMenuHost, _: NSMenu?) {}
+extension MacMenuHost { @inline(__always) func listMenuClosed(_: NSMenu) {} }
+"#]);
     swift_sources!(swift; menus && selected.ordered_keys && selected.focus_events && selected.shortcuts => [r#"final class AppMenuBar: NSMenu {
   override func performKeyEquivalent(with event: NSEvent) -> Bool {
     let delegate = NSApp.delegate as? ExactMacAppDelegate
@@ -246,7 +271,7 @@ func holdFocusEquivalent(_ host: SessionView, _ event: NSEvent) -> Bool {
         @MainActor r#"handleAppDialogPress(_ host: SessionView, _ id: UInt32, _ snapshot: Snapshot, _ mouseValue: String = "") -> Bool"# =>
             "(host.dialogHostStorage as? MacDialogHost)?.handleInvokerOrPart(id, snapshot, mouseValue) ?? false", "false";
     }
-    hooks! { swift, selected.dialogs && selected.native_hints && selected.archive_plan.popover_anchor;
+    hooks! { swift, selected.dialogs && selected.native_hints && selected.popover_movement;
         "followAppNamedBoxes(_ host: SessionView, _ snapshot: Snapshot)" =>
             "(host.dialogHostStorage as? MacDialogHost)?.stack.forEach { $0.movePopover?(snapshot) }";
     }
@@ -285,11 +310,15 @@ func holdFocusEquivalent(_ host: SessionView, _ event: NSEvent) -> Bool {
             include_str!("../swift/PopoverSide.swift")
         } else {
             r#"@inline(__always) func macPopoverEdge(_: Snapshot, _: UInt32, _: UInt32?, _: NSView) -> NSRectEdge? { nil }
-@inline(__always) func macPopoverMovement(_: Snapshot, _: UInt32, _: UInt32, _: MacPopoverHost.Anchor, _: NSView?, _: NSPopover?) -> ((Snapshot) -> Void)? { nil }
 @inline(__always) func macPopoverOrigin(_: Snapshot, _: UInt32, _: UInt32?, _: NSView, rect: NSRect, _: CGFloat, _: CGFloat) -> NSPoint {
   NSPoint(x: rect.minX, y: rect.maxY + 6)
 }
 "#
+        },
+        if selected.popover_movement {
+            include_str!("../swift/PopoverMovement.swift")
+        } else {
+            "@inline(__always) func macPopoverMovement(_: SessionView, _: Snapshot, _: UInt32, _: UInt32, _: MacPopoverHost.Anchor, _: NSView?, _: NSPopover?) -> ((Snapshot) -> Void)? { nil }\n"
         },
         if selected.archive_plan.popover_anchor {
             include_str!("../swift/PopoverAnchor.swift")
@@ -303,7 +332,6 @@ func holdFocusEquivalent(_ host: SessionView, _ event: NSEvent) -> Bool {
         } else {
             r#"extension MacAlertPresentation {
   @inline(__always) func installKeys(on alert: NSAlert) {}
-  @inline(__always) func syncButtons(in snapshot: Snapshot) {}
 }
 "#
         },

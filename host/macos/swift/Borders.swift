@@ -97,21 +97,23 @@ func macPaintMatches(_ row: ExactScenePaint?, _ p: ExactScenePaint?) -> Bool {
   }
 
   func path(in rect: CGRect, inner: Bool = false) -> CGPath {
+    let (x, y, w, h) = (rect.minX, rect.minY, rect.width, rect.height)
+    // Fit the outer corners once. A wide opposite border can cut off the
+    // end of an inner arc, but must not move its centre.
+    let width = inner ? w + left + right : w
+    let height = inner ? h + top + bottom : h
+    let f = min(
+      1, width / max(0.001, CGFloat(max(self.x[0] + self.x[1], self.x[3] + self.x[2]))),
+      height / max(0.001, CGFloat(max(self.y[0] + self.y[3], self.y[1] + self.y[2]))))
     func corner(_ index: Int, _ dx: CGFloat, _ dy: CGFloat) -> (CGFloat, CGFloat) {
-      let rx = CGFloat(self.x[index])
-      let ry = CGFloat(self.y[index])
+      let rx = CGFloat(self.x[index]) * f
+      let ry = CGFloat(self.y[index]) * f
       return inner ? (max(0, rx - dx), max(0, ry - dy)) : (rx, ry)
     }
-    let c0 = corner(0, left, top)
-    let c1 = corner(1, right, top)
-    let c2 = corner(2, right, bottom)
-    let c3 = corner(3, left, bottom)
-    let (x, y, w, h) = (rect.minX, rect.minY, rect.width, rect.height)
-    let f = min(
-      1, w / max(0.001, max(c0.0 + c1.0, c3.0 + c2.0)),
-      h / max(0.001, max(c0.1 + c3.1, c1.1 + c2.1)))
-    let (r0x, r0y, r1x, r1y) = (c0.0 * f, c0.1 * f, c1.0 * f, c1.1 * f)
-    let (r2x, r2y, r3x, r3y) = (c2.0 * f, c2.1 * f, c3.0 * f, c3.1 * f)
+    let (r0x, r0y) = corner(0, left, top)
+    let (r1x, r1y) = corner(1, right, top)
+    let (r2x, r2y) = corner(2, right, bottom)
+    let (r3x, r3y) = corner(3, left, bottom)
     let (m, x1, y1): (CGFloat, CGFloat, CGFloat) = (1.0 - 0.552284749831, x + w, y + h)
     let p = CGMutablePath()
     func pt(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: x, y: y) }
@@ -126,6 +128,9 @@ func macPaintMatches(_ row: ExactScenePaint?, _ p: ExactScenePaint?) -> Bool {
     p.addLine(to: pt(x, y + r0y))
     p.addCurve(to: pt(x + r0x, y), control1: pt(x, y + r0y * m), control2: pt(x + r0x * m, y))
     p.closeSubpath()
+    if inner, max(r0x + r1x, r3x + r2x) > w || max(r0y + r3y, r1y + r2y) > h {
+      return p.intersection(CGPath(rect: rect, transform: nil))
+    }
     return p
   }
 
@@ -304,17 +309,18 @@ extension MacBorderSurface {
     curve: CALayerCornerCurve = .continuous
   ) {
     guard let layer else { return }
+    #if MAC_SYSTEM_BACKGROUNDS
+      watchBackground(self, paint)
+    #endif
     let border = paint.map { MacBoxBorder(p: $0, dark: dark) }
     let uniform = border?.uniform ?? true
-    let bg = paint.map { dark ? $0.background_dark : $0.background_light } ?? 0
     var radius = border.map { $0.sameRadius ? $0.maxRadius : 0 } ?? 0
     if clampRadius { radius = min(radius, min(bounds.width, bounds.height) * 0.5) }
     let width = uniform ? (border?.top ?? 0) : 0
     let edge = width > 0 ? (border?.colors[0] ?? 0) : 0
     MacBoxBorder.paintUniform(
       layer,
-      bg: macCGColorMatchesRGBA(layer.backgroundColor, bg)
-        ? layer.backgroundColor : (bg & 255 != 0 ? packedCGColor(bg) : nil),
+      bg: paint.flatMap { macBackground(self, $0, dark: dark, existing: layer.backgroundColor) },
       radius: radius, width: width,
       border: macCGColorMatchesRGBA(layer.borderColor, edge)
         ? layer.borderColor : (edge & 255 != 0 ? packedCGColor(edge) : nil),
@@ -328,3 +334,54 @@ extension MacBorderSurface {
     }
   }
 }
+
+@MainActor func macBackground(
+  _ view: NSView, _ paint: ExactScenePaint, dark: Bool, existing: CGColor? = nil
+) -> CGColor? {
+  let light = paint.background_light
+  let other = paint.background_dark
+  #if MAC_SYSTEM_BACKGROUNDS
+    if other == 0, light != 0, light & 255 == 0, let colour = systemColour(light >> 8) {
+      var ink: CGColor?
+      macViewAppearance(view).performAsCurrentDrawingAppearance { ink = colour.cgColor }
+      return ink
+    }
+  #endif
+  let rgba = dark ? other : light
+  guard rgba & 255 != 0 else { return nil }
+  return macCGColorMatchesRGBA(existing, rgba) ? existing : packedCGColor(rgba)
+}
+
+#if MAC_SYSTEM_BACKGROUNDS
+  // AppKit can coalesce a contrast-only change of appearance with the current scheme.
+  // Watch explicit changes too. The layer owns the observations only while it paints a role.
+  @MainActor func watchBackground(_ view: NSView, _ paint: ExactScenePaint?) {
+    let key = "exactBackgroundRole"
+    guard let layer = view.layer else { return }
+    let previous = layer.value(forKey: key) as? [Any]
+    guard let paint, paint.background_dark == 0, paint.background_light != 0,
+      paint.background_light & 255 == 0,
+      let colour = systemColour(paint.background_light >> 8)
+    else {
+      if previous != nil { layer.setValue(nil, forKey: key) }
+      return
+    }
+    if previous?.first as? UInt32 == paint.background_light { return }
+    let refresh: @MainActor (NSView) -> Void = { view in
+      if let box = view as? SceneBoxView {
+        box.invalidateLayer()
+        box.needsDisplay = true
+      } else {
+        macViewAppearance(view).performAsCurrentDrawingAppearance {
+          view.layer?.backgroundColor = colour.cgColor
+        }
+      }
+    }
+    let observations: [Any] = [
+      paint.background_light,
+      view.observe(\.effectiveAppearance) { view, _ in MainActor.assumeIsolated { refresh(view) } },
+      view.observe(\.appearance) { view, _ in MainActor.assumeIsolated { refresh(view) } },
+    ]
+    layer.setValue(observations, forKey: key)
+  }
+#endif

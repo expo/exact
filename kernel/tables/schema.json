@@ -2122,7 +2122,11 @@
     {"id": 396, "name": "accessibilityAction", "kind": "str", "_comment": "LLP 1172.015 E3. AccessibilityAction selects the button for accessibilityPerformMagicTap, accessibilityPerformEscape or accessibilityPerformCancel."},
     {"id": 397, "name": "imagePlaceholder", "kind": "str", "_comment": "`placeholder` on an `image`: the picture shown until its own is ready."},
     {"id": 398, "name": "fadeDuration", "kind": "float", "_comment": "Milliseconds."},
-    {"id": 399, "name": "keyboardContext", "kind": "str", "_comment": "UIResponder.textInputContextIdentifier, LLP 1172.013 E4."}
+    {"id": 399, "name": "keyboardContext", "kind": "str", "_comment": "UIResponder.textInputContextIdentifier, LLP 1172.013 E4."},
+    {"id": 400, "name": "navigationBackDisplay", "kind": "str", "_comment": "LLP 1172.007 E7. `text` on a route or the navigation root: iOS draws the title of the Back control in place of the chevron."},
+    {"id": 401, "name": "tabPlacement", "kind": "str", "_comment": "LLP 1172.007 E7. `separate` on the search tab: iOS sets it apart from the other tabs."},
+    {"id": 402, "name": "listRotor", "kind": "str", "_comment": "UIAccessibilityCustomRotor name for a matching row, empty for another row in the list."},
+    {"id": 403, "name": "scrollerStyle", "kind": "str", "_comment": "LLP 1172.002 E7. AppKit scrollbar preference for a scroll view."}
   ],
   "_enums": "Wire discriminant is the 0-based index. An unknown discriminant is a typed decode rejection, never a fallback. refused: keywords the wire carries and the compiler refuses an author, because no presenter builds them (LLP 1043.000 §3 D1); `contract vocab` lists the others. No wire reads it, so it is outside the digest.",
   "enums": {
@@ -2247,7 +2251,17 @@
         "space-evenly",
         "normal",
         "start",
-        "end"
+        "end",
+        "safe start",
+        "safe end",
+        "safe flex-start",
+        "safe flex-end",
+        "safe center",
+        "unsafe start",
+        "unsafe end",
+        "unsafe flex-start",
+        "unsafe flex-end",
+        "unsafe center"
       ],
       "default": "normal"
     },
@@ -2262,7 +2276,17 @@
         "start",
         "end",
         "self-start",
-        "self-end"
+        "self-end",
+        "safe start",
+        "safe end",
+        "safe flex-start",
+        "safe flex-end",
+        "safe center",
+        "unsafe start",
+        "unsafe end",
+        "unsafe flex-start",
+        "unsafe flex-end",
+        "unsafe center"
       ],
       "default": "normal"
     },
@@ -2277,7 +2301,17 @@
         "start",
         "end",
         "self-start",
-        "self-end"
+        "self-end",
+        "safe start",
+        "safe end",
+        "safe flex-start",
+        "safe flex-end",
+        "safe center",
+        "unsafe start",
+        "unsafe end",
+        "unsafe flex-start",
+        "unsafe flex-end",
+        "unsafe center"
       ],
       "default": "auto"
     },
@@ -2292,7 +2326,17 @@
         "space-evenly",
         "normal",
         "start",
-        "end"
+        "end",
+        "safe start",
+        "safe end",
+        "safe flex-start",
+        "safe flex-end",
+        "safe center",
+        "unsafe start",
+        "unsafe end",
+        "unsafe flex-start",
+        "unsafe flex-end",
+        "unsafe center"
       ],
       "default": "normal"
     },

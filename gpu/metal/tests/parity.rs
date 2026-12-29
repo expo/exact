@@ -7,6 +7,9 @@ mod blend_constant;
 #[allow(dead_code)]
 #[path = "../../wgpu/tests/fixtures/copy_texture.rs"]
 mod copy_texture;
+#[allow(dead_code)]
+#[path = "../../vulkan/tests/support/device_frames.rs"]
+mod device_frames;
 #[path = "../../wgpu/tests/fixtures/render_modes.rs"]
 mod modes;
 #[path = "support/present_order.rs"]
@@ -319,6 +322,24 @@ fn repeated_native_binds_cost_one_pass_state_change() {
 #[test]
 fn parity_four_sample_msaa_resolve() {
     assert_byte_equal_with_wgpu(&[modes::frame(SampleCount::Four, false, false)]);
+}
+#[test]
+fn depth16_draw_and_sample_after_copy() {
+    let frames = device_frames::frames();
+    for (name, pixel) in [
+        ("depth16 One", [64, 128, 191, 128]),
+        ("sample Depth16Unorm Nearest", [191; 4]),
+        (device_frames::SHADOW_D16, [255; 4]),
+        ("dispatch D16 nearest", [191; 4]),
+        ("dispatch D16 load", [191; 4]),
+    ] {
+        let case = frames.iter().find(|g| g.name == name).unwrap();
+        let images = assert_byte_equal_with_wgpu(std::slice::from_ref(&case.frame));
+        assert!(images.contains(&pixel.repeat(16)));
+        if name.starts_with("sample") {
+            assert!(images.contains(&49151u16.to_le_bytes().repeat(16)));
+        }
+    }
 }
 #[test]
 fn parity_depth_only_and_depth_bias() {
@@ -879,4 +900,72 @@ fn metal_refuses_each_malformed_frame_by_name() {
         }
     }
     eprintln!("Metal: {} frames as the validator names them", cases.len());
+}
+
+#[test]
+fn image_atomics_are_refused_before_creating_static_or_dynamic_layouts() {
+    let caps = Capabilities::default();
+    let mut metal = exact_gpu_metal::MetalDevice::new(caps).unwrap();
+    let mut wgpu = pollster::block_on(exact_gpu_wgpu::WgpuDevice::new(caps)).unwrap();
+    let metal = (
+        &mut metal as &mut dyn Device,
+        "image atomics require Vulkan",
+    );
+    let wgpu = (
+        &mut wgpu as &mut dyn Device,
+        "image atomics require native Vulkan; fix: keep the values in a storage buffer",
+    );
+    for (device, reason) in [metal, wgpu] {
+        for (i, kind) in [
+            BindingKind::StorageTextureAtomicR32Uint,
+            BindingKind::StorageTextureAtomicR64Uint,
+            BindingKind::StorageTextureWriteR32Uint,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let entries = vec![
+                BindingLayout {
+                    binding: 0,
+                    kind,
+                    visibility: Stages::Compute,
+                },
+                BindingLayout {
+                    binding: 1,
+                    kind: BindingKind::Uniform,
+                    visibility: Stages::Compute,
+                },
+            ];
+            for (j, c) in [
+                Command::CreateBindGroupLayout(Handle::new(0, 1), entries.clone()),
+                Command::CreateDynamicBindGroupLayout(Handle::new(1, 1), entries, vec![1]),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let id = SubmissionId((2 * i + j + 1) as u64);
+                device.submit(
+                    id,
+                    &Frame {
+                        commands: vec![c],
+                        bytes: vec![],
+                    },
+                );
+                let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+                loop {
+                    if let Some(reply) = device.poll().into_iter().find(|r| r.submission == id) {
+                        match reply.body {
+                            ReplyBody::Refused(r) if i < 2 => {
+                                assert_eq!(r.reason, reason)
+                            }
+                            ReplyBody::Committed if i == 2 => {}
+                            other => panic!("{kind:?}: {other:?}"),
+                        }
+                        break;
+                    }
+                    assert!(std::time::Instant::now() < deadline);
+                }
+            }
+        }
+    }
 }

@@ -90,6 +90,13 @@ pub(super) fn inspect<const SELECT: u32>(
                 // A test turns its own device. A preview's device reports nothing.
                 let preview = links.preview(host) && links.native.is_some_and(|t| !t.unpainted);
                 let silent = preview || matches!(host, AppKit | Gtk | UIKit);
+                if (preview
+                    || terminal_surface.is_some()
+                    || !matches!(host, UIKit | AdmissionHost::Portable))
+                    && p.field_index(r.ty, "prefersReducedResourceUsage").is_some()
+                {
+                    missing_resource("resources.viewport-resource-usage");
+                }
                 if (silent || terminal_surface.is_some()) && crate::reads_orientation(p, &r) {
                     missing_resource("resources.viewport-orientation");
                 }
@@ -203,6 +210,10 @@ pub(super) fn completions(
         if state::geometry::wants(p, r, "scroll", "phase") {
             site(AdmissionSite::Resource(res_id), support::SCROLL_PHASE);
             record(support::SCROLL_PHASE, 1);
+        }
+        if state::geometry::geometry_tab_accessory(p, r) {
+            site(AdmissionSite::Resource(res_id), support::TAB_ACCESSORY);
+            record(support::TAB_ACCESSORY, 1);
         }
         if state::geometry::geometry_size_classes(p, r) {
             site(AdmissionSite::Resource(res_id), support::SIZE_CLASSES);

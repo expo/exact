@@ -15,6 +15,16 @@ internal fun testGrowingFieldSizing() {
         faces,
         "a reused field restores regular type before measuring line spacing",
     )
+    // Only a font of the app can have a drawing of its own for each size.
+    for ((family, again) in listOf(0 to 0, 8 to 1)) {
+        editor.fontFamily = family
+        editor.fontSize = 14f
+        previous = editor.syncFieldTypeface(previous) { _, _, _ -> }
+        faces.clear()
+        editor.fontSize = 32f
+        previous = editor.syncFieldTypeface(previous) { _, _, _ -> faces.add(0) }
+        requireHybridEquals(again, faces.size, "a field in family $family changes size")
+    }
 
     requireHybridEquals(true, EXACT_FIELD_SIZING_ENABLED, "full build enables growing fields")
 
@@ -76,20 +86,24 @@ internal fun testGrowingFieldSizing() {
         "tight line-height capped by max-height enables scroll and reaches DynamicLayout bottom",
     )
 
-    // TextView metric flags pinned to match TextMeasurer (no font padding, fallback line spacing, or elegant height).
-    var fontPadding = true
-    var fallbackSpacing = true
-    var elegantHeight = true
-    applyGrowingTextMetricFlags(
-        setIncludeFontPadding = { fontPadding = it },
-        setFallbackLineSpacing = { fallbackSpacing = it },
-        setElegantTextHeight = { elegantHeight = it },
-    )
-    requireHybridEquals(
-        listOf(false, false, false),
-        listOf(fontPadding, fallbackSpacing, elegantHeight),
-        "growing EditText disables font padding, fallback line spacing, and elegant text height",
-    )
+    // TextView metric flags pinned to match TextMeasurer. Only a line of the font's own height grows for other fonts.
+    for ((fallbacks, elegant) in listOf(false to true, true to false)) {
+        var fontPadding = true
+        var fallbackSpacing = !fallbacks
+        var elegantHeight = !elegant
+        applyGrowingTextMetricFlags(
+            fallbacks,
+            elegant,
+            setIncludeFontPadding = { fontPadding = it },
+            setFallbackLineSpacing = { fallbackSpacing = it },
+            setElegantTextHeight = { elegantHeight = it },
+        )
+        requireHybridEquals(
+            listOf(false, fallbacks, elegant),
+            listOf(fontPadding, fallbackSpacing, elegantHeight),
+            "metric flags of a growing EditText",
+        )
+    }
 
     // The scene rounds the whole two-line box once, including at a fractional density.
     requireHybridEquals(Int.MAX_VALUE, growingLineLimit(24, 12f, true), "two tight lines fit")

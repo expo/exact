@@ -145,9 +145,15 @@ fn gesture_samples_and_motion_channels_link_only_together() {
         SwiftHooks {
             gestures,
             motion,
+            scroll_timelines: motion,
             ..SwiftHooks::default()
         }
         .emit(&mut links);
+        assert_eq!(links.contains("func gestureDragOffset("), motion);
+        assert_eq!(
+            links.contains("GestureSessionHost.photo("),
+            gestures && motion
+        );
         assert_eq!(links.contains("func gestureMotionPose("), motion);
         assert_eq!(links.contains("func gestureMotionTarget("), motion);
         assert_eq!(links.contains("func gestureMotionVisual("), gestures);
@@ -224,6 +230,14 @@ fn only_reorder_and_reloadable_gestures_link_the_grip_host() {
         (r#"view heightDragFor="sheet""#, true, false),
         (r#"view reorderFor="cards""#, true, true),
         (
+            r#"list id="cards" display="flex" flex-wrap="wrap" reorderdrop=moved:
+      for card in cards key=card:
+        column width=100 height=100:
+          button "Move" reorderFor="cards" touch-action="none" aria-label=card"#,
+            true,
+            true,
+        ),
+        (
             r#"list id="cards" virtualized=true height=200 reorderdrop=moved:
       for card in cards key=card:
         text card"#,
@@ -275,6 +289,10 @@ fn only_reorder_and_reloadable_gestures_link_the_grip_host() {
             assert_eq!(linked("NoReorder.swift"), gesture && !grips);
             let group = grips && (reloadable || view.contains("bind="));
             assert_eq!(linked("ReorderSelection.swift"), group);
+            assert_eq!(
+                linked("ReorderTiles.swift"),
+                grips && (reloadable || view.contains("flex-wrap"))
+            );
         }
     }
 }
@@ -372,6 +390,7 @@ fn every_page_continues_its_colour_and_only_a_bar_follows_it() {
         let painted = sheets || pages;
         assert_eq!(output.contains("func applyFitSheetGround"), painted);
         assert_eq!(output.contains("func routeGround(_ host"), painted);
+        assert_eq!(output.contains("func sheetMaterial("), sheets);
         assert_eq!(output.contains("func stackGround(_ host"), pages);
         assert_eq!(output.contains("func syncClock(_ screen"), pages);
         assert_eq!(output.contains("class ClockScreen: LaunchScreen"), pages);
@@ -763,5 +782,25 @@ fn inset_clip_shares_one_activation_per_control_with_press_detail() {
         }
         assert_eq!(links.contains("guard hasLeafClip(self)"), !press_activation);
         assert!(links.contains("leafClipContains(self, point)"));
+    }
+}
+
+#[test]
+fn a_button_with_a_menu_has_one_activation_that_opens_it_first() {
+    let menu = include_str!("../../../swift/ButtonMenu.swift");
+    assert!(!menu.contains("override func accessibilityActivate"));
+    for (inset_clip, press_activation) in [(false, false), (true, false), (false, true)] {
+        let hooks = SwiftHooks {
+            button: true,
+            button_menus: true,
+            inset_clip,
+            press_activation,
+            ..Default::default()
+        };
+        let mut links = String::new();
+        hooks.emit(&mut links);
+        let method = "extension SceneButton {\n  override func accessibilityActivate() -> Bool {\n    if opensButtonMenu(self) { return true }\n";
+        assert_eq!(links.matches(method).count(), 1);
+        assert_eq!(links.matches("opensButtonMenu").count(), 1);
     }
 }

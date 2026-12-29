@@ -96,9 +96,9 @@ impl<T: LayoutTree> Asking<'_, T> {
                         deps
                     };
                 space.normalize_in_place(deps, self.tree.hints(q.node));
-                let flex_measure_hit = kind == CacheKind::Measure
-                    && q.solver == Solver::Flex
-                    && self.has_builtin_solver(Solver::Flex);
+                let layout_measures = kind == CacheKind::Measure
+                    && matches!(q.solver, Solver::Flex | Solver::Grid)
+                    && self.has_builtin_solver(q.solver);
                 let id = self.state.arena.intern_normalized_space(space);
                 let cached = (!self.state.caches.is_empty())
                     .then(|| self.state.caches.get(&q.node))
@@ -107,7 +107,13 @@ impl<T: LayoutTree> Asking<'_, T> {
                 if let Some(cache) = cached {
                     let find = |kind| Some((cache.lookup(q.solver, kind, (id, epoch))?, kind));
                     let hit = find(kind).or_else(|| {
-                        let (hit, _) = find(CacheKind::Layout).filter(|_| flex_measure_hit)?;
+                        let (hit, _) = find(CacheKind::Layout).filter(|_| layout_measures)?;
+                        // Only this would have a grid size its rows in another way.
+                        debug_assert!(
+                            q.solver != Solver::Grid || space.block_measurement_target().is_none(),
+                            "{:?} was laid out where only its height is measured",
+                            q.node
+                        );
                         Some((hit, CacheKind::MeasuredByLayout))
                     });
                     if let Some(((frag_id, proof), kind)) = hit {
@@ -203,6 +209,9 @@ impl<T: LayoutTree> Asking<'_, T> {
         caller: Option<Caller>,
         budget: Option<&mut Budget>,
     ) -> Result<(), LayoutRefusal> {
+        if self.state.deferred.part_written() {
+            self.write_asked_of(q.node);
+        }
         let leaf_source = if self.tree.has_leaf_storage()
             && matches!(q.solver, Solver::Block | Solver::Flex | Solver::Grid)
         {
@@ -295,7 +304,9 @@ impl<T: LayoutTree> Asking<'_, T> {
         // Frames read the records of the layout before.
         if work.record_observations && !work.nested {
             self.state.deferred.collecting = None;
-            self.apply_waiting();
+            if !self.state.deferred.part_written() {
+                self.apply_waiting();
+            }
         }
         work.stack.push(ActiveFrame {
             poolable,

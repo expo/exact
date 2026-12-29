@@ -35,7 +35,8 @@ fn search_tab_help_distinguishes_placement_from_focus() {
     let help = text.split_whitespace().collect::<Vec<_>>().join(" ");
     for detail in [
         "With no search field, iOS 26.5 sets the tab apart",
-        "iOS 27.0 and 27.2 group it with the other tabs",
+        "iOS 27 and later group it with the other tabs",
+        r#"`tabPlacement="separate"`"#,
         "`autofocus` only requests focus",
     ] {
         assert!(help.contains(detail), "missing {detail}: {text}");

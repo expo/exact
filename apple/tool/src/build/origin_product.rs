@@ -223,11 +223,15 @@ pub(super) fn account_archive<'a>(
         catalogue,
         archive,
         origin,
+        update_script: hooks.checks_script(),
         button_hints: hooks.button_hints,
         access_options: hooks.access_options,
+        list_rotors: hooks.list_rotors,
         accessibility_actions: hooks.accessibility_actions,
         access_focus: hooks.access_focus,
         access_disabled: hooks.access_disabled,
+        link_moves: hooks.link_moves,
+        drag_results: hooks.drag_results,
         press_detail: hooks.press_detail,
         pointer_events: hooks.pointer_events,
         pointer_samples: hooks.pointer_samples,
@@ -237,6 +241,7 @@ pub(super) fn account_archive<'a>(
         popover_anchor: hooks.popover_anchor,
         background_layers: hooks.background_layers,
         live_options: hooks.live_options,
+        search_tokens: hooks.owner.search_tokens,
     }
 }
 
@@ -263,6 +268,7 @@ pub(super) fn command(
     let needs_native = selected.list_selection
         || selected.markdown_runs
         || selected.slider_limits
+        || hooks.list_rotors
         || selected.keyboard_context
         || selected.suggestions
         || hooks.gestures
@@ -297,8 +303,11 @@ pub(super) fn command(
     }
     for (needed, suffix, flag) in [
         (development, "-development", IOS_DEVELOPMENT),
+        (hooks.link_moves, "-link-moves", "exact_link_drags"),
+        (hooks.drag_results, "-drag-results", "exact_drag_results"),
         (selected.markdown_runs, "-markdown", "exact_apple_markdown"),
         (hooks.select_control, "-select", "exact_select_control"),
+        (hooks.owner.search_tokens, "-tokens", "exact_search_tokens"),
         (hooks.live_options, "-live-options", "exact_live_options"),
         (hooks.press_detail, "-press-detail", "exact_press_detail"),
         (
@@ -322,6 +331,7 @@ pub(super) fn command(
         (hooks.context_events, "-context", "exact_context_events"),
         (hooks.button_hints, "-advisory", "exact_advisory"),
         (hooks.access_options, "-access", "exact_access_options"),
+        (hooks.list_rotors, "-list-rotors", "exact_list_rotors"),
         (
             hooks.accessibility_actions,
             "-access-actions",
@@ -333,10 +343,17 @@ pub(super) fn command(
             "-access-disabled",
             "exact_access_disabled",
         ),
+        (
+            selected.button_subtitles,
+            "-subtitles",
+            "exact_button_subtitles",
+        ),
         (selected.root_settings, "-settings", "exact_root_settings"),
         (selected.localized, "-localized", "exact_localized"),
         (selected.text_language, "-language", "exact_text_language"),
         (selected.box_edges, "-box-edges", "exact_box_edges"),
+        (selected.scroll_clip, "-scroll-clip", "exact_scroll_clip"),
+        (selected.scroll_zoom, "-scroll-zoom", "exact_scroll_zoom"),
         (selected.inset_clip, "-inset-clip", "exact_inset_clip"),
         (
             selected.text_size_limit,
@@ -359,6 +376,12 @@ pub(super) fn command(
             "exact_keyboard_context",
         ),
         (selected.suggestions, "-suggestions", "exact_suggestions"),
+        (
+            selected.shared_labels,
+            "-shared-labels",
+            "exact_shared_labels",
+        ),
+        (selected.list_pins, "-list-pins", "exact_list_pins"),
         (selected.bundle_version, "-version", "exact_bundle_version"),
         (
             selected.list_selection,

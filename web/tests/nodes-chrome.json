@@ -756,6 +756,18 @@
   {
    "property": "keyboardContext",
    "reason": "Only iOS remembers keyboards by role. Omit `-exact-keyboard-context` on this host."
+  },
+  {
+   "property": "navigationBackDisplay",
+   "reason": "Remove `navigationBackDisplay` outside iOS."
+  },
+  {
+   "property": "tabPlacement",
+   "reason": "Remove `tabPlacement` outside iOS."
+  },
+  {
+   "property": "listRotor",
+   "reason": "Remove `-exact-rotor` outside iOS."
   }
  ],
  "View": {

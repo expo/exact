@@ -287,7 +287,7 @@
       ],
       "linkUnit": "exact_pkg_media_camera",
       "targetRefusals": {
-        "macos": "Use startVideoRecording and stopVideoRecording only in an iOS or Android app, and setVideoRecordingMuted only in an iOS app. Use takeStillPhoto on Android or takePhoto for a preview frame on iOS or the web. Use playbackLevel only in a web, iOS or Android app. Use Viewfinder with takePhoto on iOS, Android or the web."
+        "macos": "Use startVideoRecording and stopVideoRecording only in an iOS or Android app, and setVideoRecordingMuted only in an iOS app. Use takeStillPhoto on Android or takePhoto for a preview frame on iOS or the web. Use Viewfinder with takePhoto on iOS, Android or the web."
       },
       "usageDescriptions": [
         "NSCameraUsageDescription"
@@ -295,10 +295,7 @@
     },
     "playback": {
       "grants": [],
-      "linkUnit": "exact_pkg_media_playback",
-      "targetRefusals": {
-        "macos": "Use startVideoRecording and stopVideoRecording only in an iOS or Android app, and setVideoRecordingMuted only in an iOS app. Use takeStillPhoto on Android or takePhoto for a preview frame on iOS or the web. Use playbackLevel only in a web, iOS or Android app. Use Viewfinder with takePhoto on iOS, Android or the web."
-      }
+      "linkUnit": "exact_pkg_media_playback"
     },
     "still": {
       "androidPermissions": [
@@ -313,7 +310,7 @@
       "linkUnit": "exact_pkg_media_still",
       "targetRefusals": {
         "ios": "Use takeStillPhoto on Android or takePhoto for a preview frame on iOS or the web.",
-        "macos": "Use startVideoRecording and stopVideoRecording only in an iOS or Android app, and setVideoRecordingMuted only in an iOS app. Use takeStillPhoto on Android or takePhoto for a preview frame on iOS or the web. Use playbackLevel only in a web, iOS or Android app. Use Viewfinder with takePhoto on iOS, Android or the web.",
+        "macos": "Use startVideoRecording and stopVideoRecording only in an iOS or Android app, and setVideoRecordingMuted only in an iOS app. Use takeStillPhoto on Android or takePhoto for a preview frame on iOS or the web. Use Viewfinder with takePhoto on iOS, Android or the web.",
         "web": "Use startVideoRecording and stopVideoRecording only in an iOS or Android app, and setVideoRecordingMuted only in an iOS app. Use takeStillPhoto on Android or takePhoto for a preview frame on iOS or the web."
       }
     },
@@ -334,7 +331,7 @@
       ],
       "linkUnit": "exact_pkg_media_video",
       "targetRefusals": {
-        "macos": "Use startVideoRecording and stopVideoRecording only in an iOS or Android app, and setVideoRecordingMuted only in an iOS app. Use takeStillPhoto on Android or takePhoto for a preview frame on iOS or the web. Use playbackLevel only in a web, iOS or Android app. Use Viewfinder with takePhoto on iOS, Android or the web.",
+        "macos": "Use startVideoRecording and stopVideoRecording only in an iOS or Android app, and setVideoRecordingMuted only in an iOS app. Use takeStillPhoto on Android or takePhoto for a preview frame on iOS or the web. Use Viewfinder with takePhoto on iOS, Android or the web.",
         "web": "Use startVideoRecording and stopVideoRecording only in an iOS or Android app, and setVideoRecordingMuted only in an iOS app. Use takeStillPhoto on Android or takePhoto for a preview frame on iOS or the web."
       },
       "usageDescriptions": [
@@ -402,9 +399,9 @@
     }
   },
   "targetRefusals": {
-    "linux": "No camera or microphone capture on this host. Take photos on iOS, Android or the web. Use playbackLevel only in a web, iOS or Android app. Use takeStillPhoto on Android or takePhoto for a preview frame on iOS or the web.",
-    "tvos": "No camera or microphone capture on this host. Take photos on iOS, Android or the web. Use playbackLevel only in a web, iOS or Android app. Use takeStillPhoto on Android or takePhoto for a preview frame on iOS or the web.",
-    "windows": "No camera or microphone capture on this host. Take photos on iOS, Android or the web. Use playbackLevel only in a web, iOS or Android app. Use takeStillPhoto on Android or takePhoto for a preview frame on iOS or the web."
+    "linux": "No camera or microphone capture on this host. Take photos on iOS, Android or the web. Use playbackLevel only in a web, iOS, macOS or Android app. Use takeStillPhoto on Android or takePhoto for a preview frame on iOS or the web.",
+    "tvos": "No camera or microphone capture on this host. Take photos on iOS, Android or the web. Use playbackLevel only in a web, iOS, macOS or Android app. Use takeStillPhoto on Android or takePhoto for a preview frame on iOS or the web.",
+    "windows": "No camera or microphone capture on this host. Take photos on iOS, Android or the web. Use playbackLevel only in a web, iOS, macOS or Android app. Use takeStillPhoto on Android or takePhoto for a preview frame on iOS or the web."
   },
   "version": "0.1.0",
   "views": {

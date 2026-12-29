@@ -211,10 +211,15 @@ pub(in crate::desktop) enum Action {
     #[cfg(feature = "commands")]
     Contact(Target, Box<exact_engine_api::Contact>),
     #[cfg(feature = "commands")]
+    Select(Target, Box<exact_engine_api::TextSelection>),
+    #[cfg(feature = "commands")]
     Command(Target, Option<commands::Chord>),
     /// What became of the `setSelectionRange` with this ticket.
     #[cfg(feature = "commands")]
     Selected(u32, String),
+    /// The formats at the selection of a Markdown field.
+    #[cfg(feature = "commands")]
+    Formats(Target, Box<exact_engine_api::MarkdownSelection>),
     /// Press a status item or a row of its menu: the era of its item, its node and generation.
     #[cfg(feature = "tray")]
     Status(u64, u32, u32),
@@ -224,6 +229,8 @@ pub(in crate::desktop) enum Action {
     Submit(Target, u64),
     Hover(Target, Option<[f32; 4]>),
     Intersect(Target, exact_core_engine::Intersection),
+    /// An element with a `resize` action has another size.
+    Resize(Target),
     Height(Target, Box<height::Event>),
     Gesture(Target, u64, exact_motion::gesture::GestureCommitKind),
     /// A key by name, and the lock keys that are on.
@@ -236,6 +243,7 @@ pub(in crate::desktop) enum Action {
     Editor(Target, u64, bool, Option<(u32, u32)>),
     Edit(Target, u64, String),
     RefreshField(Target),
+    RequestClose,
     End,
 }
 
@@ -405,10 +413,6 @@ pub(super) fn intercept_press(
     }
     if meta.has_press || !api::web_link(url) {
         return false;
-    }
-    #[cfg(feature = "reader")]
-    if _host.provider().documents().is_some() {
-        return true;
     }
     #[cfg(feature = "showcase")]
     if _host.provider().regions().is_some() {

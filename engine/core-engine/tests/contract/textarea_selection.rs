@@ -243,7 +243,7 @@ fn malformed_or_stale_selection_produces_no_revision() {
 
 #[test]
 #[cfg(not(exact_host_appkit))]
-fn uikit_selection_requires_a_text_editor() {
+fn uikit_refuses_selection_on_an_unselectable_label() {
     let reader = r#"component App:
   state changed = false
   action moved(e: Selection):
@@ -251,8 +251,12 @@ fn uikit_selection_requires_a_text_editor() {
   view:
     text "Rain" selectionchange=moved
 "#;
-    let err = open(reader).err().expect("unsupported target admitted");
-    assert!(err.contains("handlers.selectionchange-target"), "{err}");
+    for text in [r#"text "Rain""#, r#"text "Rain" user-select="none""#] {
+        let err = open(&reader.replace(r#"text "Rain""#, text))
+            .err()
+            .expect("unsupported target admitted");
+        assert!(err.contains("handlers.selectionchange-target"), "{err}");
+    }
 }
 
 #[cfg(not(exact_host_appkit))]
@@ -430,4 +434,112 @@ fn android_starts_and_ends_a_composition() {
     let (mut engine, scene) = open(&alone);
     run(&mut engine, &scene, CompositionEnd, 0, "前");
     assert_eq!(heard(&engine), Some(exact_plan::Value::str("")));
+}
+
+/// UIKit posts the selection of an edit and then its text.
+#[cfg(not(any(exact_host_appkit, exact_android_canvas)))]
+#[test]
+fn an_edit_reports_the_selection_that_the_host_posted_with_it() {
+    let source = EDITOR
+        .replace(
+            "action edit(v: string):",
+            "action edit(v: string, e: InputEvent):",
+        )
+        .replace(
+            "    draft = v\n",
+            "    draft = v\n    report = `${e.selectionStart} ${e.selectionEnd}`\n",
+        );
+    let mut engine = open(&source).unwrap();
+    let mut scene = Snapshot::default();
+    show(&mut engine, &mut scene);
+    let field = scene.item(scene.tables().roots[0]).unwrap().children[0];
+    for (sent, text, expected) in [
+        (Some("2 3"), "Bx🌊c", "2 3"),
+        (Some("1 1"), "x🌊c", "1 1"),
+        // The selection belongs to one edit.
+        (None, "🌊c", "0 0"),
+    ] {
+        let target = target(&scene, field);
+        let selection = sent.map(|value| Event::Native {
+            target,
+            kind: exact_scene::NativeEvent::SelectionChange,
+            request: 0,
+            value: value.into(),
+        });
+        let text = Event::Text {
+            node: target.node,
+            text: text.into(),
+        };
+        for event in selection.into_iter().chain([text]) {
+            assert_eq!(engine.post(event), Verdict::Queued);
+        }
+        while engine.run() == Verdict::Accepted {}
+        show(&mut engine, &mut scene);
+        assert_eq!(
+            engine.slot_by_name("report"),
+            Some(&exact_plan::Value::str(expected))
+        );
+    }
+}
+
+#[test]
+fn paragraph_selection_reports_the_occurrence_and_clears() {
+    let mut engine = open(
+        r#"component App:
+  state report = ""
+  action capture(e: Selection):
+    report = `${e.start}:${e.end}:${e.rects.length}:${e.text}`
+  view:
+    column:
+      text "生と生🌊" user-select="text" selectionchange=capture
+      text report
+"#,
+    )
+    .unwrap();
+    let mut scene = Snapshot::default();
+    show(&mut engine, &mut scene);
+    let kids = &scene.item(scene.tables().roots[0]).unwrap().children;
+    let (reader, result) = (kids[0], kids[1]);
+    #[cfg(not(any(exact_host_appkit, exact_android_canvas)))]
+    assert_eq!(scene.row::<Text>(reader).unwrap().0.selectable, 3);
+    #[cfg(not(any(exact_host_appkit, exact_android_canvas)))]
+    let original = target(&scene, reader);
+    for (request, value, expected) in [
+        (1, "2 3 none change 12 13 5 10\n生", "2:3:1:生"),
+        (2, "3 5 none change 17 13 8 10\n🌊", "3:5:1:🌊"),
+        (3, "0 0 none change\n", "0:0:0:"),
+    ] {
+        let event = Event::Native {
+            target: target(&scene, reader),
+            kind: exact_scene::NativeEvent::SelectionChange,
+            request,
+            value: value.into(),
+        };
+        assert_eq!(engine.post(event), Verdict::Queued);
+        assert_eq!(engine.run(), Verdict::Accepted);
+        #[cfg(not(any(exact_host_appkit, exact_android_canvas)))]
+        {
+            let answer = engine.native_decision();
+            assert_eq!(
+                (answer.request, answer.node, answer.generation),
+                (request, reader, original.generation)
+            );
+        }
+        show(&mut engine, &mut scene);
+        assert_eq!(scene.row::<Text>(result).unwrap().1, expected);
+    }
+    #[cfg(not(any(exact_host_appkit, exact_android_canvas)))]
+    {
+        assert_eq!(
+            engine.post(Event::Native {
+                target: original,
+                kind: exact_scene::NativeEvent::SelectionChange,
+                request: 4,
+                value: "0 1 none change\n生".into(),
+            }),
+            Verdict::Queued
+        );
+        assert_eq!(engine.run(), Verdict::Dropped);
+        assert_eq!(engine.native_decision().request, 3);
+    }
 }

@@ -177,8 +177,10 @@ final class ExactBackgroundLocalBridge: @unchecked Sendable {
 func exactInvokeBackgroundHandlerWithModules(
   _ handlerName: String,
   _ context: ExactBackgroundWakeContext,
+  args: Data = Data([6, 0, 0, 0, 0]),
   plan: Data,
-  ibc: Data
+  ibc: Data,
+  prepareHTTP: ((UnsafeMutableRawPointer) -> AnyObject?)? = nil
 ) -> ExactBackgroundHandlerOutcome {
   guard !Thread.isMainThread else {
     NSLog("Exact background handler %@ refused: must run off the main thread", handlerName)
@@ -192,6 +194,7 @@ func exactInvokeBackgroundHandlerWithModules(
     let rawBridge = Unmanaged.passUnretained(bridge).toOpaque()
     return exactRunBundledCarrier(
       handlerName,
+      args: args,
       plan: plan,
       ibc: ibc,
       invoke: { handle, src, srcLen, argPtr, argLen, outPtr, outLen in
@@ -213,7 +216,8 @@ func exactInvokeBackgroundHandlerWithModules(
           outPtr, outLen
         )
       },
-      stillAuthorized: { context.isAuthorized }
+      stillAuthorized: { context.isAuthorized },
+      prepareHTTP: prepareHTTP
     )
   }
 }

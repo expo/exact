@@ -1,6 +1,9 @@
 mod export;
 fn main() {
+    println!("cargo:rustc-check-cfg=cfg(exact_shared_labels)");
     println!("cargo:rustc-check-cfg=cfg(exact_box_edges)");
+    println!("cargo:rustc-check-cfg=cfg(exact_scroll_clip)");
+    println!("cargo:rustc-check-cfg=cfg(exact_scroll_zoom)");
     println!("cargo:rustc-check-cfg=cfg(exact_inset_clip)");
     let out = std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap());
     for name in [
@@ -8,10 +11,14 @@ fn main() {
         "revision",
         "observation",
         "inset_clip",
+        "scroll_clip",
+        "scroll_zoom",
         "box_edges",
         "language",
         "sliders",
         "keyboard_context",
+        "list_rotors",
+        "motion_transaction",
         "suggestions",
         "text_sizes",
     ] {

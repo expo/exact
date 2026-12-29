@@ -201,7 +201,7 @@ func deliverySessionRefusal(_ plan: Data) -> String? {
 }
 "#);
     }
-    crate::launch::emit(&selected.launch, &mut swift);
+    crate::launch::emit(&selected.launch, selected.module_launch, &mut swift);
     let settings = selected.archive_plan.root_settings && selected.account.is_none();
     if selected.menu_titles && selected.menu_languages {
         let choice = settings && selected.menu_language_choice;
@@ -368,6 +368,13 @@ func deliverySessionRefusal(_ plan: Data) -> String? {
                  @inline(__always) func cutCommittedLine(_: any MacSingleLine) {}\n\
                  @MainActor @inline(__always) func insertAppText(_ editor: NSTextView, _ text: String, _ range: NSRange) { editor.insertText(text, replacementRange: range) }\n",
             );
+            area
+        };
+        let area = if selected.archive_plan.vertical_input {
+            writeln!(swift, "typealias MacVerticalBase = {area}").unwrap();
+            swift.push_str(include_str!("../swift/VerticalInput.swift"));
+            "MacVerticalArea"
+        } else {
             area
         };
         if selected.archive_plan.paste {
@@ -574,6 +581,7 @@ fn emit_session_and_input_links(selected: &SelectedPlan, header: &mut String, sw
                 companion: false,
                 accessible: false,
                 navigation: !selected.worker_engine && (selected.router || selected.multi_window),
+                restoration_lookup: false,
                 back_history: selected.video_picture,
                 live_routes: false,
                 dialog_owner: selected.dialog_sheets && !selected.worker_engine,
@@ -718,6 +726,25 @@ mod transport_links;
 use transport_links::emit_transport_and_clock_links;
 
 fn emit_feature_flags_and_rows(selected: &SelectedPlan, swift: &mut String) {
+    if selected.scroll && selected.archive_plan.development {
+        swift.push_str(
+            r#"func macScrollerLaunch(_ args: [String]) -> MacScrollerStyle? {
+  guard let index = args.firstIndex(of: "--exact-scroller-style") else { return nil }
+  guard index + 1 < args.count, let style = MacScrollerStyle(rawValue: args[index + 1]) else {
+    fputs("Use --exact-scroller-style system, overlay or legacy.\n", stderr)
+    exit(EXIT_FAILURE)
+  }
+  return style
+}
+let macScrollerFlags = ["--exact-scroller-style"]
+"#,
+        );
+    } else {
+        swift.push_str("let macScrollerFlags: [String] = []\n");
+        if selected.scroll {
+            swift.push_str("func macScrollerLaunch(_: [String]) -> MacScrollerStyle? { nil }\n");
+        }
+    }
     selected.emit_swift_flags(swift);
     swift_sources!(swift; selected.native_hints || selected.tier2 || selected.archive_plan.images => [include_str!("../swift/SideText.swift")]);
     swift_sources!(swift; selected.scroll && !selected.transform && !selected.pinned_headers => [include_str!("../swift/DocumentMotion.swift")]
@@ -837,6 +864,8 @@ struct ScrollPositionWrites {
         }
     ] else r#"struct MacSwipe {
   struct Presentation {}
+  @inline(__always) func offsetWritten(_ scroll: NSView) {}
+  @inline(__always) static func pageMoved(_ page: NSView) {}
   @inline(__always) static func needsPlacement(_ view: NSView) -> Bool { false }
   @inline(__always) func close(_ scroll: NSView) {}
   @inline(__always) static func applyAccessibility(_ host: SessionView, _ scene: Snapshot, _ ids: [UInt32]) {}
@@ -846,6 +875,15 @@ struct ScrollPositionWrites {
   @inline(__always) func wheel(_ scroll: NSView, _ event: NSEvent) -> Bool { false }
 }
 "#);
+    swift_sources!(swift; selected.archive_plan.snap_changes && selected.snap && selected.scroll => [
+        include_str!("../../../apple/scroll/SnapChanges.swift"),
+        r#"@MainActor private func postSnapChange(
+  _ host: SessionView, _ scene: Snapshot, _ target: ExactSceneTarget, _ value: String
+) -> Bool {
+  guard let session = host.session else { return false }
+  return postAppNativeEvent(session, target, SceneNativeEvent.scrollsnapchange.rawValue, value, scene)
+}
+"#]);
     swift_sources!(swift; selected.snap && selected.scroll => [
         include_str!("../../../apple/swift/SnapAreas.swift"),
         include_str!("../../../apple/swift/SnapRests.swift"),
@@ -1088,10 +1126,14 @@ fn emit_field_and_tier2_links(selected: &SelectedPlan, swift: &mut String) {
         "deliverAppFieldSubmit(_ host: SessionView, _ id: UInt32) -> Bool" => "host.deliverFieldSubmit(nodeId: id)", "false";
         @MainActor "saveMacFieldEdit(_ view: NSView)" => "(view as? SceneTextField)?.saveInterruptedEdit()";
     }
+    let vertical = optional(
+        selected.archive_plan.vertical_input,
+        " || hints?.contentSizing == 1",
+    );
     let recipient = |source| optional(selected.recipient_fields, source);
     swift_sources!(swift; selected.field => [
         r#"@MainActor func makeMacFieldView(_ id: UInt32, multiline: Bool, hints: MacFieldHints?, host: SessionView) -> (NSView, Bool) {
-  if multiline { return SceneTextAreaScroll.mount(id, in: host) }
+  if multiline"#, vertical, r#" { return SceneTextAreaScroll.mount(id, in: host) }
   if hints?.secure == 1 {
     let field = SceneSecureTextField(nodeId: id, frame: .zero)
     field.host = host
@@ -1104,7 +1146,7 @@ fn emit_field_and_tier2_links(selected: &SelectedPlan, swift: &mut String) {
   return (field, false)
 }
 func matchesMacFieldView(_ view: NSView, multiline: Bool, hints: MacFieldHints?) -> Bool {
-  if multiline { return view is SceneTextAreaScroll }
+  if multiline"#, vertical, r#" { return view is SceneTextAreaScroll }
 "#,
         recipient("  if hints?.multiple == 1 { return view is SceneRecipientField }\n"),
         r#"  return hints?.secure == 1 ? (view is SceneSecureTextField) : (view is SceneTextField)
@@ -1220,6 +1262,8 @@ func matchesMacFieldView(_ view: NSView, multiline: Bool, hints: MacFieldHints?)
     wire: snapshot.sideText(id, .glyphlines),
     lightInk: ink?.0 ?? 0, darkInk: ink?.1 ?? 0, hasInk: ink != nil, host: host,
     paint: snapshot.row(id, .paint), inks: inks)
+  let style: ExactSceneTextStyle? = snapshot.row(id, .textstyle)
+  bindMacNumber(glyphView, glyphView.sourceText.isEmpty ? 0 : snapshotTextStyleExtra(style ?? .init()).numeric >> 6)
   headMacText(glyphView, snapshot, id)
   glyphView.textMark.bind(id)
   glyphView.paragraphId = id

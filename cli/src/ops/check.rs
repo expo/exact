@@ -5,7 +5,6 @@ use contract::PortCompiled::{Collection, Ordinary};
 use exact_apple_tool::admit as ios;
 use exact_core_plan::{AdmissionHost, AdmissionSite};
 use exact_diag::{ids, Applicability, Diagnostic, FileEdit, Fix, Id, Range, Replacement};
-use exact_module_schema::local::LAUNCH;
 use exact_op::{Next, Outcome, Request};
 use serde_json::{json, Value};
 use std::path::Path;
@@ -24,7 +23,7 @@ use widgets::{android_activities, android_widgets, widgets, widgets_elsewhere};
 const CANVAS_ROTATION: &str =
     "Rotate a view, image, button or text without styled parts around the z axis. What is inside a view turns with it, except a text field, a control such as a select or a checkbox, or a scroller: take those out of the box. Supply a finite number of degrees as in rotate=(distance * 5), choose between literal angles or omit rotate.";
 const ANDROID_DETENT: &str =
-    "Remove `navigationDetent` from this element. Android applies it only to `dialog` sheets. A modal route declares its heights as `detents=\"medium large\"`.";
+    "Remove `navigationDetent` from this element, or declare the heights on its modal route as `detents=\"medium large\"`. The route's page can then choose among them with `navigationDetent`. Elsewhere Android applies it only to `dialog` sheets.";
 
 fn profile(request: &Request) -> Option<&str> {
     request
@@ -558,11 +557,11 @@ fn check_report(
             }
             Ok(Collection(coll)) => {
                 account = coll.plan.account_partition().is_some();
-                let admission = match host {
+                let admission: Result<(), exact_linux_api::Refusals> = match host {
                     "linux" => super::linux::check_collection(&coll.map, coll.envelope, &coll.plan),
-                    "macos" => exact_macos::admit::admit_collection(&coll),
+                    "macos" => exact_macos::admit::admit_collection(&coll).map_err(Into::into),
                     "windows" => Err(super::windows::COLLECTION.into()),
-                    "android" => contract::check_android_collection(&coll.plan),
+                    "android" => contract::check_android_collection(&coll.plan).map_err(Into::into),
                     _ => Ok(()),
                 };
                 match admission {
@@ -579,12 +578,14 @@ fn check_report(
                             if (host == "linux"
                                 && admit::linux_findings(&ctx, &message, &mut findings))
                                 || (host == "macos"
-                                    && calculations(&ctx, &mut findings).as_ref() == Some(&message))
+                                    && calculations(&ctx, &mut findings).as_deref()
+                                        == Some(&*message))
                             {
                                 return None;
                             }
                         }
-                        let mut finding = Diagnostic::new(ids::CHECK_FINDING, message);
+                        let mut finding =
+                            Diagnostic::new(ids::CHECK_FINDING, String::from(message));
                         finding.range =
                             exact_apple_tool::build::collection_declaration_range(&coll.map);
                         target_findings.push(finding);
@@ -626,6 +627,10 @@ fn check_report(
         Some((host, plan, map, is_origin, account))
     });
     session.add_target_warnings(&path, report);
+    // An app can choose that a live read is slower than two others.
+    if request.flag("strict") {
+        (report.diagnostics).retain(|d| d.error.id != "lower-live-held");
+    }
     let mut holes = Vec::new();
     let mut unmapped = Vec::new();
     let mut activities = None;
@@ -777,9 +782,14 @@ fn check_report(
         }
         let settings = map.admitted_manifest().map(|(manifest, _)| &manifest.json);
         for key in ["shortcuts", "file_handlers"] {
-            if host != "web" && settings.is_some_and(|m| m[key].get(0).is_some()) {
-                let message =
-                    format!("`{key}` in app.json has no effect on {host}. Only a web app uses it.");
+            if host == "web"
+                || (host == "macos" && key == "file_handlers")
+                || (host == "ios" && key == "shortcuts")
+            {
+                continue;
+            }
+            if settings.is_some_and(|m| m[key].get(0).is_some()) {
+                let message = format!("`{key}` in app.json has no effect on {host}.");
                 findings.push(Diagnostic::new(ids::CHECK_WARNING, message).actual(key));
             }
         }
@@ -978,8 +988,11 @@ fn check_report(
                         }
                     }
                 }
-                Ok(omitted) if from_source => {
-                    for key in omitted {
+                Ok(advice) if from_source => {
+                    findings.extend(advice.short.into_iter().map(|(field, message)| {
+                        Diagnostic::new(ids::CHECK_WARNING, message).actual(field)
+                    }));
+                    for key in advice.unused {
                         if watch.as_ref().is_some_and(|w| w.uses_purpose(&key)) {
                             continue;
                         }
@@ -1006,6 +1019,7 @@ fn check_report(
                     (true, _, "command.openURL.reply") => Some(
                         "The preview cannot report whether a URL opened. Call openURL(url).".into(),
                     ),
+                    (true, _, "command.canOpenURL") => ios::format_refusal_guidance(k).1,
                     (true, _, _) => None,
                     (_, "ios", "style-binding.computed") => {
                         exact_core_link::uikit_filter_repair(&plan, count, remaining?)
@@ -1057,6 +1071,7 @@ fn check_report(
                     }
                     Err(message) => {
                         if !admit::linux_findings(&ctx, &message, &mut findings) {
+                            let message = String::from(message);
                             findings.push(Diagnostic::new(ids::CHECK_FINDING, message));
                         }
                     }
@@ -1233,6 +1248,10 @@ fn check_report(
                 if let Err(refusal) = exact_android_tool::canvas_capture(&plan, app_dir) {
                     refuse(refusal.message, Some(refusal.key.into()), None, [].into());
                 }
+                if let Err(message) = exact_android_tool::show_file(&plan, app_dir) {
+                    let key = exact_android_tool::SHOW_FILE.into();
+                    refuse(message, Some(key), None, [].into());
+                }
             }
             if let Some((key, message)) = android_url {
                 if is_origin || key != "command.openURL.reply" {
@@ -1260,6 +1279,15 @@ fn check_report(
                     }
                     refuse(r.message, r.key, r.guidance, r.sites);
                 }
+            } else if settings.is_some_and(|m| m["file_handlers"].get(0).is_some())
+                && !standalone::is_standalone(request, host)
+            {
+                refuse(
+                    exact_macos::admit::VIEWER_STANDALONE.into(),
+                    Some("file_handlers".into()),
+                    None,
+                    [].into(),
+                );
             } else if let Err(message) = exact_macos::MacosAppConfig::load(app_dir)
                 .and_then(|config| config.check_containers(app_dir))
             {
@@ -1314,7 +1342,7 @@ fn check_report(
                 warned.extend(ios::development_styles(&plan, false));
                 let manifest = map.admitted_manifest().map(|(m, _)| m);
                 warned.extend(ios::unplaced_tabs(&plan, manifest));
-                warned.extend(ios::unread_menu_images(&plan));
+                warned.extend(ios::menu_warnings(&plan));
                 sources = exact_apple_tool::build::resident::unlinked_sources(&plan, app_dir);
             }
             let warned = contract::by_message(warned).into_iter();

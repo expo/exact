@@ -184,6 +184,7 @@ fn fold_host_and_viewport_verify_regions_segments_and_w1_seeds_on_simulator_1245
         format!("{geometry}\n{FOLD_HOST_HARNESS}\n{search}\n{probe}\n{axis}\nclass MountedScroll: ViewportScroll {{{bounds}}}\n{STRIPS}\n{CLOCK}\n{sheets}\n{title}\n{short}\n{chain}\n{sidebar}\n{anim}\nprivate let hasHingeSDK = {hinge}\n"),
     )
     .unwrap();
+    let visibility = exact_apple_tool::build::wakelock::visibility_sources();
     let compile = |fold: &Path, out: &Path| {
         compile_with_bridge(
             tmp.path(),
@@ -193,6 +194,8 @@ fn fold_host_and_viewport_verify_regions_segments_and_w1_seeds_on_simulator_1245
                 &app_path,
                 fold,
                 &vp_path,
+                &visibility[0],
+                &visibility[1],
                 &owner_path,
                 &pane_path,
                 &root.join("apple/swift/SessionChain.swift"),
@@ -471,7 +474,7 @@ fn fold_host_and_viewport_verify_regions_segments_and_w1_seeds_on_simulator_1245
         );
         stdout.into_owned()
     };
-    let stdout = check(&bin, &["S1_FOLD_HOST_SIM_PASSED"]);
+    let stdout = check(&bin, &["S1_FOLD_HOST_SIM_PASSED", "COMPACT_SPLIT_PASSED"]);
     eprintln!("s1_fold_host stdout:\n{stdout}");
     let has_ios_27_1 = stdout.contains("IOS_27_1_APIS_EXECUTED=true");
     if stdout.contains("ANIMATED_SCROLL_EXECUTED") {
@@ -538,4 +541,69 @@ fn configured_hatched_buttons_stay_stable_across_fold_and_reversal() {
             res.status
         );
     }
+}
+
+#[test]
+fn resource_preference_follows_trait_changes_at_fixed_size() {
+    let sdk = Command::new("xcrun")
+        .args(["--sdk", "iphonesimulator", "--show-sdk-version"])
+        .output()
+        .unwrap();
+    assert!(sdk.status.success());
+    let version = String::from_utf8(sdk.stdout).unwrap();
+    if version
+        .trim()
+        .split('.')
+        .next()
+        .unwrap()
+        .parse::<u32>()
+        .unwrap()
+        < 27
+    {
+        eprintln!("the resource usage trait requires the iOS 27 SDK");
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let binary = tmp.path().join("ResourceUsageProbe");
+    let compiled = Command::new("xcrun")
+        .current_dir(repo_root().join("apple"))
+        .args(["--sdk", "iphonesimulator", "swiftc", "-parse-as-library"])
+        .args(["-swift-version", "5", "-target", &sim_target()])
+        .args([
+            "swift/ViewportPreferences.swift",
+            "resource-usage/ResourceUsage.swift",
+            "tool/tests/navigation/ResourceUsageProbe.swift",
+            "-o",
+        ])
+        .arg(&binary)
+        .output()
+        .unwrap();
+    assert!(
+        compiled.status.success(),
+        "{}",
+        String::from_utf8_lossy(&compiled.stderr)
+    );
+    let owned;
+    let id = match std::env::var("EXACT_TEST_BOOTED_SIMULATOR") {
+        Ok(id) => id,
+        Err(_) => {
+            let Some(device) = own_simulator::create(Path::new("xcrun"), "iPhone 18 Pro") else {
+                eprintln!("no iOS simulator runtime available, verified compilation only");
+                return;
+            };
+            owned = device;
+            owned.udid.clone()
+        }
+    };
+    let result = exact_apple_tool::simulator::simctl_output(
+        &["spawn", &id, binary.to_str().unwrap()],
+        std::time::Duration::from_secs(60),
+    )
+    .unwrap();
+    let stdout = String::from_utf8_lossy(&result.stdout);
+    assert!(
+        result.status.success() && stdout.contains("Reduced resource usage passed"),
+        "{stdout}\n{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
 }

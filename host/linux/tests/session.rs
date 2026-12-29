@@ -449,6 +449,50 @@ fn seeded_plain_box_gains_and_loses_opacity_without_a_geometry_change() {
     }
 }
 
+/// The border follows the choice, also where one side of it draws none.
+#[test]
+fn a_chosen_border_draws_in_each_state() {
+    let source = r##"style Thin:
+  border="2px solid #112233"
+style Thick:
+  border="6px solid #445566"
+component App:
+  state on = false
+  action flip:
+    on = !on
+  view:
+    column width="100%" height="100%" background-color="#ffffff":
+      BOX
+      button "Flip" press=flip testId="flip"
+"##;
+    let (white, thin, thick) = (0xffffffff, 0xff112233, 0xff445566);
+    for (border, off, on) in [
+        (
+            r##"border=(on ? "6px solid #445566" : "2px solid #112233")"##,
+            [thin, white],
+            [thick, thick],
+        ),
+        (
+            r##"border=(on ? "6px solid #445566" : "none")"##,
+            [white, white],
+            [thick, thick],
+        ),
+        ("class=(on ? Thick : Thin)", [thin, white], [thick, thick]),
+        ("class=(on ? none : Thin)", [thin, white], [white, white]),
+    ] {
+        let source = source.replace("BOX", &format!("view width=40 height=40 {border}"));
+        let plan = contract::compile(&source).unwrap();
+        exact_linux_api::describe(tempfile::tempdir().unwrap().path(), &plan, false).unwrap();
+        let mut host = boot(&source);
+        for expected in [off, on, off] {
+            let frame = host.frame().unwrap();
+            let drawn = [1, 4].map(|x| frame.pixel(x, 20).unwrap());
+            assert_eq!(drawn, expected, "{border}");
+            host.press(host.find("flip").unwrap()).unwrap();
+        }
+    }
+}
+
 #[test]
 fn seeded_windowed_rows_fill_the_first_and_resized_viewport() {
     let source = r##"component App
@@ -541,6 +585,113 @@ fn a_show_modal_button_reads_its_own_dialog() {
     assert!(host.companion().open_modals.is_empty(), "it is inert");
     host.press(host.find("open").unwrap()).unwrap();
     assert_eq!(host.companion().open_modals, ["draft"]);
+}
+
+#[test]
+fn a_dialog_hears_its_own_cancel_and_close() {
+    let source = r#"component App:
+  state log = ""
+  state held = true
+  action asked:
+    log = `${log}cancel;`
+    if held:
+      preventDefault()
+      held = false
+  action shut:
+    log = `${log}close;`
+  view:
+    column:
+      button "Label" testId="draft"
+      button "Open" command="show-modal" commandfor="draft" testId="open"
+      dialog id="draft" cancel=asked close=shut width=160:
+        text log testId="log"
+        button "Ask" command="request-close" commandfor="draft" testId="ask"
+        button "Shut" command="close" commandfor="draft" testId="shut"
+"#;
+    let mut host = boot(source);
+    let press = |host: &mut Host, name: &str| {
+        host.press(host.find(name).unwrap()).unwrap();
+        host.frame().unwrap();
+    };
+    for (way, open, log) in [
+        ("ask", true, "cancel;"),
+        ("ask", false, "cancel;cancel;close;"),
+        ("shut", false, "cancel;cancel;close;close;"),
+        ("back", false, "cancel;cancel;close;close;cancel;close;"),
+    ] {
+        if host.companion().open_modals.is_empty() {
+            press(&mut host, "open");
+        }
+        if way == "back" {
+            key(&mut host, Key::Back);
+        } else {
+            press(&mut host, way);
+        }
+        assert_eq!(text(&host, "log"), log, "{way}");
+        assert_eq!(!host.companion().open_modals.is_empty(), open, "{way}");
+    }
+}
+
+/// The focus, `closedby` and the keys are read from the dialog, not from an element before it
+/// whose `testId` has the same text.
+#[cfg(feature = "dialogs")]
+#[test]
+fn a_dialog_has_its_own_focus_closedby_and_keys() {
+    let source = r#"component App:
+  state log = ""
+  action typed(name: string):
+    log = `${log}${name};`
+  action focused:
+    showModal("draft")
+    focus("last")
+  view:
+    column:
+      button "Label" testId="draft"
+      button "Open" command="show-modal" commandfor="draft" testId="open"
+      button "Jump" press=focused testId="jump"
+      text log testId="log"
+      dialog id="draft" closedby="none" keydown=typed:
+        text "Draft"
+BUTTONS"#;
+    let buttons = r#"        button "First" testId="first"
+        button "Last" id="last" testId="last"
+"#;
+    let open = |buttons: &str, name: &str| {
+        let mut host = boot(&source.replace("BUTTONS", buttons));
+        host.press(host.find(name).unwrap()).unwrap();
+        host.frame().unwrap();
+        assert_eq!(host.companion().open_modals, ["draft"]);
+        host
+    };
+    let mut host = open(buttons, "open");
+    assert_eq!(host.focus(), host.find("first"), "the first control in it");
+    key(&mut host, Key::Named("Escape"));
+    assert_eq!(host.companion().open_modals, ["draft"], "closedby is none");
+
+    let host = open(buttons, "jump");
+    assert_eq!(host.focus(), host.find("last"), "an action moves the focus");
+
+    // With nothing to focus, a key goes to the dialog.
+    let mut host = open("", "open");
+    assert_eq!(host.focus(), None);
+    key(&mut host, Key::Named("F2"));
+    assert_eq!(text(&host, "log"), "F2;");
+
+    // The host puts the buttons of an alert below its text.
+    let role = "role=\"alertdialog\" aria-label=\"Sure?\"";
+    let alert = source.replace("closedby=\"none\"", role);
+    let close = r#"        button "Close" command="close" commandfor="draft"
+"#;
+    let alert = alert.replace("BUTTONS", close);
+    let places = |source: &str| {
+        let mut host = boot(source);
+        host.press(host.find("open").unwrap()).unwrap();
+        host.frame().unwrap();
+        let shown = host.presented().unwrap().controls.iter();
+        shown.map(|c| (c.node, c.rect)).collect::<Vec<_>>()
+    };
+    let apart = alert.replace("testId=\"draft\"", "testId=\"label\"");
+    assert_eq!(places(&alert), places(&apart));
 }
 
 #[test]

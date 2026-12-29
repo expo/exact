@@ -1,5 +1,17 @@
 use super::*;
 
+pub(super) fn is_standalone(request: &Request, host: &str) -> bool {
+    matches!(host, "ios" | "macos" | "preview")
+        && request
+            .args
+            .get("host-pack")
+            .and_then(|_| request.string("host-pack"))
+            .is_none()
+        && request.flags.get("export-host-pack") != Some(&true)
+        && request.flags.get("allow-unpinned-host-pack") != Some(&true)
+        && std::env::var_os("EXACT_TOOLCHAIN_ROOT").is_none()
+}
+
 pub(super) fn check_standalone(
     request: &Request,
     host: &str,
@@ -12,11 +24,7 @@ pub(super) fn check_standalone(
     let lists = |m: &contract::Manifest, key: &str| m.json[key].get(0).is_some();
     let bundle = |m: &contract::Manifest| m.json.pointer("/host/ios/widgetBundle").is_some();
     let flag = |name| request.flags.get(name) == Some(&true);
-    let standalone = matches!(host, "ios" | "macos" | "preview")
-        && arg("host-pack").is_none()
-        && !flag("export-host-pack")
-        && !flag("allow-unpinned-host-pack")
-        && std::env::var_os("EXACT_TOOLCHAIN_ROOT").is_none();
+    let standalone = is_standalone(request, host);
     let release = flag("release");
     let direct = direct_profile(request);
     let source_ios = standalone && direct && arg("sign-identity").is_none();
@@ -79,7 +87,8 @@ pub(super) fn check_standalone(
                     || (linked
                         && (m.json.get("auth").is_some()
                             || m.json.get("event_streams").is_some()
-                            || m.runs_at_launch()
+                            || m.launch_needs_standalone()
+                            || m.maps_spotlight()
                             || lists(m, "widgets")
                             || lists(m, "live_activities")
                             || bundle(m)))))
@@ -105,7 +114,11 @@ pub(super) fn check_standalone(
             ("widgets", lists(manifest, "widgets")),
             ("live_activities", lists(manifest, "live_activities")),
             ("host.ios.widgetBundle", bundle(manifest)),
-            (LAUNCH, manifest.runs_at_launch()),
+            ("background_tasks", manifest.launch_needs_standalone()),
+            (
+                exact_module_schema::local::SPOTLIGHT,
+                manifest.maps_spotlight(),
+            ),
         ]
         .into_iter();
         if let Some((name, _)) = features.find(|(_, used)| *used) {
@@ -147,10 +160,12 @@ pub(super) fn check_standalone(
             exact_apple_stamp::classify::standalone_sdk(arg("sdk"), flag("unsigned"))?;
         }
         let actor = !release && !manifest.data_actor().is_empty();
-        // `app_module` compiles `app.ts` for a check, and the link does for a build.
+        // Collection checks skip `app_module`. Check their compiled grants here too.
+        let check_collection = request.verb == "check" && map.collection_source().is_some();
         let kept = keeps
             && (!root.join("app.ts").is_file()
-                || flag("plan") && exact_js_ts_build::Tools::resolve().is_ok());
+                || (flag("plan") || check_collection)
+                    && exact_js_ts_build::Tools::resolve().is_ok());
         if kept || actor && (!windows_build || flag("plan")) {
             if let Err(why) = exact_apple_tool::build::actor::check_module(plan, map, release) {
                 if windows_build && why.starts_with("app.ts [contract-ts-tools-missing]:") {
