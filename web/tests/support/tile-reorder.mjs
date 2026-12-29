@@ -60,6 +60,29 @@ export function registerTileReorder(build, visit, cli) {
         await scroll(60 * 40);
         await drag('row-57','row-59',38);
         await page.getByText('row-57/end',{exact:true}).waitFor();
+        // The list follows a row that the arrow keys move out of view.
+        await scroll(0);
+        const grip = page.getByTestId('row-2');
+        await grip.focus();
+        await page.keyboard.press('Space');
+        const shown = () => page.evaluate(async () => {
+          for (let i=0; i<2; i++) await new Promise(requestAnimationFrame);
+          const list = document.querySelector('#pins').getBoundingClientRect();
+          const row = document.activeElement.closest('[role=option]').getBoundingClientRect();
+          return row.top>list.top-1 && row.bottom<list.bottom+1;
+        });
+        const step = async (key, count) => {
+          for (let i=0; i<count; i++) {
+            await page.keyboard.press(key);
+            expect(await shown(),key+' '+i).toBe(true);
+          }
+        };
+        await step('ArrowDown',10);
+        // Keys can arrive faster than frames.
+        for (let i=0; i<22; i++) await page.keyboard.press('ArrowDown');
+        await step('ArrowUp',10);
+        await page.keyboard.press('Enter');
+        await page.getByText('row-2/row-25',{exact:true}).waitFor();
       }, path => /^\/(motion|exact-motion)\.[0-9a-f]{12}\.(wasm|mjs)$/.test(path) ? new Response(Bun.file(join(out,path))) : undefined);
     }, 60000);
     test(`mounted tiles preview row crossings and drop by key (dev=${dev})`, async () => {
