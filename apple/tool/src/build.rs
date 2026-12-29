@@ -485,6 +485,7 @@ fn build_at(
         own.config.event_facts = reloadable || plan.reads_event_facts();
         own.config.uikit.press_detail = hooks.press_detail;
         hooks.surfaces = has_drawer(&app_worlds);
+        hooks.surface_colours = reloadable || plan.has_surface_colors();
         hooks.shaders = has_shader(&plan);
         hooks.surface_events =
             hooks.surfaces && (reloadable || hooks.canvas_capture || hears_surfaces(&plan));
@@ -890,6 +891,9 @@ fn build_at(
         }
         text_size_limit::emit(&hooks, companion, &mut header, &mut registry);
         registry += frame_health;
+        if hooks.surfaces && hooks.surface_colours {
+            registry += surface::TRAITS;
+        }
         own.emit_image_sizes(selected_inputs, worker_engine, &mut header, &mut registry);
         reader::emit(&hooks, selected_inputs, &mut header, &mut registry);
         let captured_inputs = selected_inputs.filter(|_| origin.is_none());
@@ -1222,6 +1226,7 @@ fn build_at(
             sandbox,
             &plan,
             manifest.json["quiet_push_when_shown"] == true,
+            hooks.window_host,
             &mut registry,
             &mut sources,
         );
@@ -1336,6 +1341,7 @@ fn build_at(
                 || own.config.sounds
                 || !hooks.app_fonts.is_empty()
                 || images::declared(&manifest)
+                || own.packages.writes_clipboard_image()
                 || selection::drag_assets(&plan)
                 || exact_module_schema::local::maps::has_layers(&plan),
         )?;

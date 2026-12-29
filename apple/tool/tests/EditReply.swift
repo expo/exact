@@ -22,8 +22,9 @@ final class Listener {
     receive()
   }
   var host: Listener { self }
-  var session: Int? = 1
+  var session: Int? = 1, state = 0
   var currentUrl = "/notes/42"
+  let attached = true
   var frame: OpenPresentation?
   var answers = [Bool]()
   var urls = [String]()
@@ -42,7 +43,7 @@ final class Listener {
     copy.initialize(from: bytes, count: bytes.count)
     return UnsafePointer(copy)
   }
-  func exact_host_edit(_: Int?, _ bytes: UnsafePointer<UInt8>?, _ length: Int) -> Bool {
+  func exact_host_edit(_: Int, _: Int?, _ bytes: UnsafePointer<UInt8>?, _ length: Int) -> Bool {
     edits += 1
     return length == 1 && bytes?.pointee == 42
   }

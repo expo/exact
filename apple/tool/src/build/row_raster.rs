@@ -235,6 +235,14 @@ impl SwiftHooks {
     ) {
         return_if!(!self.gestures);
         sources.swift(true, "motion/GestureEvents");
+        sources.swift(
+            true,
+            if reloadable || exact_core_plan::pinches(plan) {
+                "motion/PinchFrames"
+            } else {
+                "motion/NoPinchFrames"
+            },
+        );
         if reloadable || exact_apple_stamp::gesture::needs_reorder(plan) {
             sources.group("motion", &["AppleReorder", "ReorderGesture"]);
             sources.swift(

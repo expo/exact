@@ -890,7 +890,7 @@ fn verify_folder(
             match entry.symbol_kind.as_str() {
                 "operation" | "published-value" | "stream" => local_calls = true,
                 "view" => {
-                    local_views = true;
+                    local_views |= native_views::shows_views(&decoded_plan, &entry.package_id);
                     local_calls |= !entry.view_commands.is_empty();
                 }
                 _ => bail!("unsupported symbol in {MODULES}"),

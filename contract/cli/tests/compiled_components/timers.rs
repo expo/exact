@@ -370,7 +370,7 @@ fn a_keyed_task_needs_one_supported_frame() {
     );
     let err = contract::compile(&request).unwrap_err();
     assert_eq!(err.id, "syntax-child-request-place");
-    assert!(err.message.contains("component `key=`"), "{err}");
+    assert!(err.message.contains("a `key=`"), "{err}");
 }
 
 #[test]

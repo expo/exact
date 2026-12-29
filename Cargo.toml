@@ -6,6 +6,7 @@ members = [
     "android/hybrid",
     "android/session",
     "android/sound",
+    "android/symbols",
     "android/tool",
     "android/widget",
     "apple",

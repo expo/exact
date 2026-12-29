@@ -172,9 +172,7 @@ component App:
     // Its worker and player find out from the bundle whether the app has code and sounds.
     let (_, swift) = emit_links(&dynamic_dev_selection(&config.minimum_os));
     assert!(swift.contains("macDeliveryIbc == nil && !hasAppCode { return true }"));
-    assert!(
-        swift.contains("macDeliveryIbc == nil && !hasAppCode { return macEditsSettled(host) }")
-    );
+    assert!(swift.contains("macDeliveryIbc == nil && !hasAppCode { return macEditsSettled(host) }"));
     assert!(swift.contains("forResource: \"sounds\""));
     let (_, release) = emit_links(&select_for_plan(&app.plan, &config, true));
     assert!(!release.contains("macDeliveryIbc == nil") && !release.contains("\"sounds\""));

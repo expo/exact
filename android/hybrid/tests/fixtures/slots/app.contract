@@ -1,0 +1,26 @@
+use compose-card from "local/card"
+
+component App:
+  state count = 0
+  state name = ""
+  state small = false
+  state shown = true
+  action add:
+    count = count + 1
+  action rename(value: string):
+    name = value
+  action resize:
+    small = !small
+  action remove:
+    shown = !shown
+  view:
+    scroll height="100%" padding=24:
+      column gap=12:
+        text `Page: ${count} ${name}`
+        compose-card title=`Count: ${count}` add=add width=(small ? 220 : 320) height=340:
+          button "Exact: add one" press=add width="100%" aspect-ratio=5
+          if shown:
+            input aria-label="Name" value=name input=rename width="100%" height=44
+        button "Resize" press=resize
+        button "Remove or return the field" press=remove
+        box height=900
