@@ -1,5 +1,5 @@
 //! Threads that decode and resample pictures.
-use crate::{Picture, QuickMap, QuickSet, RasterKey};
+use crate::{Bytes, Picture, QuickMap, QuickSet, RasterKey};
 use std::sync::{Arc, Mutex, mpsc};
 
 const THREADS: usize = 4;
@@ -13,7 +13,7 @@ pub trait Encoded: Send + Sync + 'static {
 pub struct Workers<E> {
     pictures: QuickMap<u32, Arc<E>>,
     ask: mpsc::Sender<(RasterKey, Arc<E>)>,
-    done: mpsc::Receiver<(RasterKey, Vec<u8>)>,
+    done: mpsc::Receiver<(RasterKey, Bytes)>,
     asked: QuickSet<RasterKey>,
     /// The numbers of the pictures that something was made of.
     made: QuickSet<u32>,
@@ -110,7 +110,7 @@ impl<E: Encoded> Workers<E> {
     }
 
     /// Gives what is done since the last call.
-    pub fn give(&mut self, mut to: impl FnMut(RasterKey, Vec<u8>)) {
+    pub fn give(&mut self, mut to: impl FnMut(RasterKey, Bytes)) {
         for (key, pixels) in self.done.try_iter() {
             self.asked.remove(&key);
             if self.has(&key) {
@@ -132,7 +132,7 @@ mod tests {
         fn decode(&self) -> Picture {
             Picture {
                 size: [2, 2],
-                pixels: vec![128; 16],
+                pixels: vec![128; 16].into(),
             }
         }
     }
