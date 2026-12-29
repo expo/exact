@@ -611,6 +611,28 @@ fn controlled_field_answer_identity() -> Result<()> {
     composition_device("field-answers", field_answer_identity)
 }
 
+fn keyboard_done(device: &mut Simulator, product: &Product) -> Result<()> {
+    let steps = [
+        json!({"focus": "Message"}),
+        json!({"keyboard-fit": "done", "press": "Done"}),
+        json!({"keyboard-fit": "advance"}),
+        json!({"keyboard-fit": "read"}),
+    ];
+    let motion = walk_capturing(device, product, "/", &steps, "", |_| false)?;
+    let rows = &motion["walk"];
+    assert_eq!(rows[1]["editorFocused"], true);
+    assert_eq!(rows[2]["editorFocused"], false);
+    let from = rows[1]["startY"].as_f64().unwrap();
+    let to = rows[2]["endY"].as_f64().unwrap();
+    let shown = rows[3]["shownY"].as_f64().unwrap();
+    let gap = rows[3]["shownGap"].as_f64().unwrap();
+    eprintln!("Done: editor {from} -> {to}, shown {shown}, list gap {gap}");
+    assert!(to - from > 150.0, "Done did not dismiss a docked keyboard");
+    assert!(from < shown && shown < to, "editor jumped to {shown}");
+    assert!((gap - 12.0).abs() < 1.0, "list missed the editor by {gap}");
+    Ok(())
+}
+
 fn keyboard_fit(device: &mut Simulator, product: &Product, chat: bool) -> Result<()> {
     let mut fit = Vec::new();
     for phase in ["show", "hide", "show"] {
@@ -718,6 +740,7 @@ pub(super) fn field_answer_identity(device: &mut Simulator) -> Result<()> {
     ] {
         let product = field_product(name, &fixture(name, contract), false)?;
         keyboard_fit(device, &product, true)?;
+        keyboard_done(device, &product)?;
     }
     Ok(())
 }
