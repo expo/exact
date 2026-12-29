@@ -80,9 +80,9 @@ impl<'a> Context<'a> {
         self.cancelled.load(Ordering::Acquire)
     }
 
-    /// Answer this call with what `work` returns. On Linux and Windows `work` has a thread of its
-    /// own, so return what this gives at once, and the module's next call runs. Other hosts wait
-    /// for `work` here. It gets a function that says whether the call was cancelled.
+    /// Answer this call with what `work` returns. On macOS, Linux and Windows `work` runs
+    /// on its own thread. Return this result at once so the next call can run. Other hosts
+    /// wait for `work` here. It gets a function that says whether the call was cancelled.
     pub fn later<T: Into<Json>>(
         &self,
         work: impl FnOnce(&dyn Fn() -> bool) -> Result<T, String> + Send + 'static,

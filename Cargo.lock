@@ -8199,6 +8199,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "reversi-engine"
+version = "0.1.0"
+
+[[package]]
 name = "rfc6979"
 version = "0.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
