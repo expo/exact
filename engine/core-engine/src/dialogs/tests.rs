@@ -237,7 +237,7 @@ fn a_new_editor_anchors_a_popover_and_receives_its_edit_in_one_revision() {
   action show:
     visible = true
     setRangeText("editor", "!")
-    showPopover("choices", source="editor")
+    showPopover("choices", source="editor", selectionStart=1, selectionEnd=3)
   view:
     column:
       button "Show" press=show testId="show"
@@ -266,7 +266,7 @@ fn a_new_editor_anchors_a_popover_and_receives_its_edit_in_one_revision() {
             popover: Some(PopoverTarget {
                 generation: generation(target),
                 source: Some((editor, generation(editor))),
-                source_rect: None,
+                source_rect: Some(PopoverTarget::selection(1., 3.)),
             }),
         }]
     );

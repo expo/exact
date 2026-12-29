@@ -12,6 +12,13 @@ pub(crate) const PICKER_VALUE: &str = include_str!("../../../apple/scene/PickerV
 const COLOR_CHOICE: &str = include_str!("../../../apple/scene/ColorChoice.swift");
 
 pub(crate) fn emit_selection(selected: &SelectedPlan, swift: &mut String) {
+    swift_sources!(swift; selected.field_selection || selected.document_selection || selected.popover_range => [
+        include_str!("../swift/TextSegments.swift")
+    ]);
+    swift_sources!(swift; selected.range_frame || selected.popover_range => [
+        include_str!("../swift/IdleFieldFrame.swift")
+    ]);
+    swift_sources!(swift; selected.popover_range => [include_str!("../swift/PopoverRange.swift")]);
     swift.push_str("@MainActor struct MacEditorData {\n  let textExport = MacTextExport()\n");
     swift_sources!(swift; selected.tier2 => ["  weak var glyphAnchor: MacGlyphTextView?\n"]);
     swift_sources!(swift; selected.held_keys => ["  weak var delivered: NSEvent?\n"]
@@ -823,7 +830,11 @@ struct MacVideoSeek {{
 "#, ready, report, r#"  vid.configure(
     source: src, flags: row?.flags ?? 1, fit: row?.fit ?? 0, label: snapshot.name(id), paint: paint,
     volume: row?.volume ?? 1, rate: row?.rate ?? 1, position: row?.position ?? -1)
-  if enabledChanged || previous !== vid.controls {
+"#, optional(selected.video_poster, r#"  let poster: ExactSceneImageSource? = snapshot.row(id, .imagesource)
+  vid.showPoster(poster == nil ? "" : snapshot.sideText(id, .imagesource), kind: poster?.kind ?? 0,
+    fit: row?.fit ?? 0, loader: macWindowImages(host).loader,
+    size: snapshot.node(id)?.frame.size ?? .zero, scale: host.textScale)
+"#), r#"  if enabledChanged || previous !== vid.controls {
     host.keyViewLoopDirty = true
     if focused { host.restoreRootResponder() }
   }

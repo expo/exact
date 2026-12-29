@@ -255,6 +255,12 @@ final class SceneNativeViewContainer: ExactNativeView {
       guard latest != self.lastMeasurement, let owner, owner.views[id] === self,
         owner.snapshot?.node(id)?.generation == generation
       else { return }
+      let last = self.lastMeasurement
+      guard
+        acceptsSlotHeight(
+          self.instance, CGSize(width: CGFloat(latest.width), height: CGFloat(latest.height)),
+          CGSize(width: CGFloat(last.width), height: CGFloat(last.height)), self.mount.tag)
+      else { return }
       var value = "\(latest.width),\(latest.height)"
       if let baseline = latest.firstBaseline { value += ",\(baseline)" }
       let revision = owner.snapshot?.header.revision
@@ -309,6 +315,7 @@ final class SceneNativeViewContainer: ExactNativeView {
   #endif
 
   func teardown(keepingDisplay: Bool = false) {
+    retireNativeSlots(self)
     mount.teardown(keepingDisplay: keepingDisplay)
     lastMeasurement = (0, 0, nil)
     pendingMeasurement = nil
@@ -349,6 +356,7 @@ extension SessionView {
       container.setAccessibilityElement(element && !snapshot.isAccessibilityHidden(id))
     #endif
     try container.configure(nodeId: id, payload: payload, sessionView: self, accepted: accepted)
+    assignNativeSlots(self, id, container)
   }
 
   #if os(macOS)
@@ -597,3 +605,9 @@ extension SessionView {
     return candidate
   }
 #endif
+
+@inline(__always) private func assignNativeSlots<T>(_: T, _: UInt32, _: SceneNativeViewContainer) {}
+@inline(__always) private func retireNativeSlots<T>(_: T) {}
+@inline(__always) private func acceptsSlotHeight<T>(_: T, _: CGSize, _: CGSize, _: String) -> Bool {
+  true
+}

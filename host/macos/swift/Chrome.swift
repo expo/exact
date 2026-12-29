@@ -1,6 +1,12 @@
 import AppKit
 import Foundation
 
+@inline(__always) @MainActor private func toolbarSelect<T>(_: T, _: NSToolbarItem, _: UInt32)
+  -> Bool
+{
+  false
+}
+
 /// Native macOS window chrome, toolbar projection, workspace installation, drag regions,
 /// and translucent/Liquid Glass material surfaces (`Trap 24`) (`LLP 1115.002`, `LLP 1252` Slice 2).
 
@@ -14,7 +20,7 @@ private func macCommandDefaults<T>(_: T, _: NSToolbar) -> [NSToolbarItem.Identif
 
 /// Native macOS toolbar delegate minting fresh `NSToolbarItem` instances per toolbar so multi-window
 /// apps never collide on shared toolbar items (`Exact2 Trap 29`).
-final class MacToolbarHost: NSObject, NSToolbarDelegate, NSToolbarItemValidation {
+final class MacToolbarHost: MacToolbarState, NSToolbarDelegate, NSToolbarItemValidation {
   struct ItemSpec: Equatable {
     let identifier: String
     let title: String
@@ -181,6 +187,7 @@ final class MacToolbarHost: NSObject, NSToolbarDelegate, NSToolbarItemValidation
       item.view = macToolbarScopes(host, spec.nodeId, spec.enabled)
       return item
     }
+    if toolbarSelect(self, item, spec.nodeId) { return item }
     configureAction(item, spec)
     return item
   }

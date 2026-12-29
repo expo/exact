@@ -528,6 +528,7 @@ impl SimpleTree {
         crossed: Option<&mut impl FnMut(NodeKey)>,
     ) {
         let Some(on_crossed) = crossed else { return };
+        self.tell_row_users(k, on_crossed);
         let now = self.height_readers(k);
         // A box in the flow that counted `before` can begin to read by another cause.
         let has_new_cause = || {
@@ -587,10 +588,17 @@ impl SimpleTree {
         }
     }
 
-    pub(super) fn detach_parent(&mut self, k: NodeKey, crossed: Option<&mut impl FnMut(NodeKey)>) {
+    pub(super) fn detach_parent(
+        &mut self,
+        k: NodeKey,
+        mut crossed: Option<&mut impl FnMut(NodeKey)>,
+    ) {
         let Some(p) = self.parent(k) else {
             return;
         };
+        if let Some(on_crossed) = crossed.as_deref_mut() {
+            self.tell_row_users(k, on_crossed);
+        }
         let local = crossed.is_some();
         self.detach_at(p, k, None);
         self.adjust_unsupported(Some(p), self.unsupported_boxes(k), 0);
@@ -780,6 +788,9 @@ impl SimpleTree {
         } else {
             Default::default()
         };
+        if let Some(on_crossed) = crossed.as_deref_mut() {
+            self.tell_row_users(k, on_crossed);
+        }
         let readers = self.height_readers(k);
         let excused = excuses(self.style(k));
         let left = excuses(&style);

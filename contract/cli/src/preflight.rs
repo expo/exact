@@ -73,6 +73,24 @@ pub struct PreflightDiagnostic {
 }
 
 impl PreflightDiagnostic {
+    pub(crate) fn unsupported_slot(
+        file: &Path,
+        span: Span,
+        tag: &str,
+        package: &str,
+        target: &str,
+    ) -> Self {
+        Self {
+            code: "contract-module-target-unsupported".into(),
+            file: file.into(),
+            pointer: String::new(),
+            name: Some(package.into()),
+            remedy: format!("`{target}` cannot place children in the `slot` of `{tag}`. Use a column around the view and its children on this target or build for iOS or macOS."),
+            call: Some(Box::new((file.into(), span))),
+            span: None,
+        }
+    }
+
     /// A refusal in authored source has a span in place of a manifest pointer.
     pub fn source_span(&self) -> Option<Span> {
         self.call_span().or(self.span)
@@ -162,6 +180,7 @@ pub(crate) struct ModuleOperation {
 
 #[derive(Clone, Deserialize)]
 pub(crate) struct Operation {
+    #[serde(alias = "event")]
     pub(crate) name: String,
     #[serde(default)]
     grants: Vec<GrantSpec>,
@@ -359,6 +378,11 @@ impl ModuleRequirements {
         let refuse = |error| format!("repair the module-schema admission metadata: {error}");
         let mut metadata = Self::deserialize(value).map_err(refuse)?;
         let package = value["name"].as_str().unwrap_or_default();
+        for event in value["events"].as_array().into_iter().flatten() {
+            metadata
+                .operations
+                .push(ModuleOperation::deserialize(event).map_err(refuse)?);
+        }
         for field in ["streams", "publishedValues", "views"] {
             for (name, row) in value[field].as_object().into_iter().flatten() {
                 if admits_source(package, field, name) {

@@ -3,7 +3,7 @@
 //! A product names [`COLUMNS`] only when its plan sets such a property, so the table of
 //! kinds, the store, the value rules and admission's part are in no other product.
 use crate::{catalog, panels, support, support::Lower, Admission};
-use alloc::{format, string::String, vec::Vec};
+use alloc::{format, string::String};
 use exact_core::scene_delta::columns::{link, Kind, Link, Value};
 use exact_plan::{BindingKind, BindingsRow, Plan};
 
@@ -491,23 +491,21 @@ pub(crate) fn rule_of(b: &BindingsRow, columns: Option<&'static ColumnLink>) -> 
     })
 }
 
-fn admit(p: &Plan, a: &mut Admission) {
+fn admit_carried(a: &mut Admission) {
     let carried = |key: &String| {
         let name = key.strip_prefix("prop.")?;
         let row = catalog::PROPS.iter().find(|row| row.1 == name)?;
         support::carried(row.0)
     };
-    let held: Vec<String> = (a.missing.keys())
-        .filter(|key| carried(key).is_some())
-        .cloned()
-        .collect();
-    for key in held {
-        a.missing.remove(&key);
-    }
+    a.missing.retain(|key, _| carried(key).is_none());
+}
+
+fn admit(p: &Plan, a: &mut Admission) {
+    admit_carried(a);
     // A panel is refused only beside a carried property: a plan that sets none is
     // admitted as it was before the columns, whichever links admission is run with.
     let panels = if authored_columns(p) {
-        panels::deferred(p)
+        panels::sites::<false>(p).count()
     } else {
         0
     };
@@ -555,10 +553,13 @@ fn publish_status(
 /// carries, since the panel link is what would run it.
 #[inline]
 fn admit_tabbed(p: &Plan, a: &mut Admission) {
-    (COLUMNS.admit)(p, a);
+    admit_carried(a);
+    let (literals, unwrapped) = crate::tabs::panel_counts(p);
+    if literals > 0 && authored_columns(p) {
+        a.count_str("navigation.tab-panel", literals, true);
+    }
     a.missing.remove("navigation.tab-panel");
-    let unwrapped = crate::tabs::unwrapped_panels(p);
-    a.count("navigation.tab-panel-role".into(), unwrapped, false);
+    a.count_str("navigation.tab-panel-role", unwrapped, false);
 }
 
 #[cfg(test)]
