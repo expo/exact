@@ -88,6 +88,19 @@ fn a_host_that_reads_no_motion_refuses_shake_by_name() {
     ready(hosted(&["Space"]).into_made(None, WallTime(0)));
 }
 
+/// A readback host drives a world it never passes to `into_made`.
+#[test]
+fn a_host_that_mounts_a_world_itself_states_a_shake_too() {
+    let mount = |world: &mut HostedWorld| world.shaders(Format::Rgba8Unorm, 0, &mut |_| Ok(()));
+    let mut unstated = hosted(&["Space", "Shake"]);
+    let Refusal(why) = mount(&mut unstated).unwrap_err();
+    assert!(why.contains("recognizes no shake"), "{why}");
+    mount(&mut hosted(&["Space"])).unwrap();
+    let mut stated = hosted(&["Space", "Shake"]);
+    stated.set_shake(|_| ());
+    mount(&mut stated).unwrap();
+}
+
 #[test]
 fn only_bindings_that_name_shake_ask_for_motion() {
     for (controls, told) in [(&["Space"][..], vec![]), (&["Space", "Shake"], vec![true])] {

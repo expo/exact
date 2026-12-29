@@ -340,6 +340,13 @@ impl HostedWorld {
         });
     }
 
+    /// Refuses bindings that name `Shake` unless [`Self::set_shake`] was called.
+    fn state_shake(&mut self) -> Result<(), Refusal> {
+        self.session
+            .host_shake(self.shake.is_some())
+            .map_err(session_refusal)
+    }
+
     fn tell_shake(&mut self) {
         if let Some(shake) = self.shake.as_mut() {
             let wanted = self.session.wants_shake();
@@ -485,9 +492,7 @@ impl HostedWorld {
     where
         W: World<E> + 'static,
     {
-        self.session
-            .host_shake(self.shake.is_some())
-            .map_err(session_refusal)?;
+        self.state_shake()?;
         let loaded = kept.map_or(Ok(()), |bytes| self.load_on_mount(bytes, now));
         self.tell_shake();
         if let Err(why) = loaded {
@@ -669,6 +674,8 @@ impl World<DeviceEvent> for HostedWorld {
         if self.shaders == Some(generation) {
             return Ok(());
         }
+        // A host that mounts the world without `into_made` states a shake here first.
+        self.state_shake()?;
         // Enforce complete-bundle digest pinning before decoding `EXGSKEY1` or
         // handing the manifest to the device, including across recovery (LLP 1225.000 D3).
         if let Some(expected) = self.expected_bundle_sha256 {

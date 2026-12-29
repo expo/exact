@@ -120,6 +120,40 @@ describe('the watcher', () => {
   });
 });
 
+describe('a closed game', () => {
+  test('rejects at once and asks nothing', async () => {
+    let asked = 0;
+    for (const options of [{ permission: async () => { asked++; return 'granted'; } }, {}, { api: false }]) {
+      const { win, abort, handle } = watched(options);
+      abort.abort();
+      const answer = handle.allow();
+      assert.equal(win.listening(), 0);
+      await assert.rejects(answer, /session closed/);
+    }
+    assert.equal(asked, 0);
+  });
+  test('rejects when it closes while a sample is awaited', async () => {
+    const { win, abort, handle } = watched();
+    const answer = handle.allow();
+    assert.equal(win.listening(), 1);
+    abort.abort();
+    await assert.rejects(answer, /session closed/);
+    assert.equal(win.listening(), 0);
+  });
+});
+
+test('a settled question leaves no listener on the session', async () => {
+  const { win, abort, handle } = watched(), { signal } = abort, held = new Set();
+  const { addEventListener, removeEventListener } = signal;
+  signal.addEventListener = (name, fn, options) => { held.add(fn); addEventListener.call(signal, name, fn, options); };
+  signal.removeEventListener = (name, fn) => { held.delete(fn); removeEventListener.call(signal, name, fn); };
+  const answer = handle.allow();
+  assert.equal(held.size, 1);
+  win.sample([1, 0, 0, 9.8]);
+  assert.equal(await answer, 'granted');
+  assert.equal(held.size, 0);
+});
+
 describe('a page with export_shake!()', () => {
   const page = (options = {}) => devicePage({ shake: true, browser: sensor(), ...options });
   test('sends one shake to the worker, and none while suspended or closed', async () => {
@@ -130,6 +164,14 @@ describe('a page with export_shake!()', () => {
     await game.suspend(false); assert.equal(win.listening(), 1);
     await game.rebind('roll Space'); assert.equal(win.listening(), 0);
     await game.close(); assert.equal(win.listening(), 0);
+  });
+  test('reads nothing while the browser has frozen it', async () => {
+    const { game, win, doc, events } = await page({ away: { topic: 'away', most: 1000 } });
+    assert.equal(win.listening(), 1);
+    doc.dispatch('freeze'); assert.equal(win.listening(), 0);
+    doc.dispatch('resume'); assert.equal(win.listening(), 1);
+    win.shake(); assert.equal(events().filter(e => e.name === 'Shake').length, 1);
+    await game.close();
   });
   test('an embedded page hands on the question only when it reads a shake', async () => {
     const source = await Bun.file('game/web/embed.mjs').text();

@@ -41,17 +41,19 @@ export function watch(recognizer, send, signal, active, win = window, doc = docu
   for (const [name, on] of [['focus', true], ['blur', false]]) win.addEventListener(name, () => { front = on; update(); }, { signal });
   doc.addEventListener('visibilitychange', update, { signal });
   signal.addEventListener('abort', update);
-  /** Whether a sample arrives, wanted or not: a browser with no sensor sends an empty one, or none. */
+  /** Whether a sample arrives, wanted or not: a browser with no sensor sends an empty one, or none. An abort counts as an empty one. */
   const sampling = () => new Promise(resolve => {
-    const found = e => { clearTimeout(timer); win.removeEventListener('devicemotion', found); const a = e?.accelerationIncludingGravity; resolve([a?.x, a?.y, a?.z].every(Number.isFinite)); };
+    const found = e => { clearTimeout(timer); win.removeEventListener('devicemotion', found); signal.removeEventListener('abort', found); const a = e?.accelerationIncludingGravity; resolve([a?.x, a?.y, a?.z].every(Number.isFinite)); };
     const timer = setTimeout(found, 1000);
     win.addEventListener('devicemotion', found);
-    signal.addEventListener('abort', () => found(), { once: true });
+    signal.addEventListener('abort', found);
   });
+  const open = () => { if (signal.aborted) throw Error('session closed; fix: open a new game'); };
   return {
     update, sampling,
     want(value) { wanted = !!value; update(); },
     async allow() {
+      open();
       const Motion = win.DeviceMotionEvent;
       let refusal = 'unavailable';
       if (!win.isSecureContext || !Motion) return 'unavailable';
@@ -60,8 +62,10 @@ export function watch(recognizer, send, signal, active, win = window, doc = docu
         if (answer === 'denied') return answer;
         refusal = answer === 'granted' ? refusal : 'denied'; // A question put away unanswered.
       }
-      if (signal.aborted) throw Error('session closed; fix: open a new game');
-      return await sampling() ? 'granted' : refusal;
+      open();
+      const sampled = await sampling();
+      open();
+      return sampled ? 'granted' : refusal;
     },
   };
 }

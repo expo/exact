@@ -9,7 +9,7 @@
 
 mod support;
 
-use exact_game_core::data;
+use exact_game_core::{data, Player};
 use exact_game_greybox::*;
 use exact_game_web::devices;
 
@@ -98,6 +98,11 @@ fn a_shake_lights_the_beacon_as_its_key_does() {
     };
     assert_eq!(named(&mut page), 1);
     assert!(page.message.contains("no shake"), "{}", page.message);
+    let mut shaken = bindings();
+    shaken.bind_action(Player(0), "act", "Shake").unwrap();
+    assert_eq!(devices::install(&mut page, shaken.clone()), 1);
+    assert!(page.message.contains("no shake"), "{}", page.message);
+    assert_eq!(page.shared().device_bindings(), Some(&bindings()));
     assert_eq!(devices::shake_ready(&mut page), 0);
     assert_eq!(devices::install(&mut page, bindings()), 0);
     assert_eq!(named(&mut page), 0, "{}", page.message);

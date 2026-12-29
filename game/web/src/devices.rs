@@ -22,7 +22,10 @@ pub fn install(s: &mut Session, bindings: Bindings) -> u32 {
 pub fn install_with_wheel<const WHEEL: bool>(s: &mut Session, bindings: Bindings) -> u32 {
     let shake = s.shared().recognizes_shake();
     let done = available::<WHEEL>(bindings)
-        .and_then(|b| s.shared().devices_with_wheel::<WHEEL>(b))
+        .and_then(|b| match !shake && b.wants_shake(Player(0)) {
+            true => Err(refusal::shake_unavailable()),
+            false => s.shared().devices_with_wheel::<WHEEL>(b),
+        })
         .and_then(|()| s.shared().host_shake(shake));
     s.done(done)
 }
