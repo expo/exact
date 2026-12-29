@@ -117,7 +117,7 @@ component Deck:
       button "Next card" id="next" press=grade
 ```
 
-The web runs it. For the other hosts `exact check` refuses it (`command.motion.then`). There, run the action from a [timer](contract.md#timers) of the length that the motion declares.
+The web and standalone iOS and macOS apps run it. On Android, Linux and Windows, `exact check` refuses it by name (`command.motion.then`). Those hosts cannot report when a spring settles.
 
 - It waits for every `transition`, finite `animation`, layout change and exit animation that the action starts or redirects on that element, and for a spring until it rests.
 - It does not wait for an animation without an end, for a motion that was already under way, or for another element.
@@ -733,7 +733,7 @@ component Counter:
 | `:focus-visible` with `scale` | Yes | Not yet | Not yet | Not yet | Yes |
 
 - iOS, macOS and Android play a press over 120 ms with an ease-out curve in each direction, whatever the `transition` says. Linux follows the `transition`, and changes at once without one. The control keeps its resting touch area. On a Mac, a press shows while the mouse button is down, not for a key.
-- On iOS, a link dims while it is held, unless it has `:active` rows of its own.
+- On iOS, a link dims while it is held, unless its `:active` block styles the link or [a child it names](styles.md#a-child-in-its-parents-state).
 - A Mac plays cues on a trackpad with haptic feedback, and other hardware does nothing. macOS has three patterns: `selection`, `impact-light` and `impact-soft` play [`alignment`](https://developer.apple.com/documentation/appkit/nshapticfeedbackmanager/feedbackpattern), the other impacts play `generic`, and `success`, `warning` and `error` play `levelChange`. The same holds for the `haptic` action.
 - On Android, a control with `:active` paint, on itself or on [a child that it names](styles.md#a-child-in-its-parents-state), or with `-exact-press-opacity` plays that in place of the default ripple. Inside a `scroll` or `list`, the press waits a moment so that a scroll does not set it off. A quick tap still reaches the full effect. A link inside a paragraph keeps the ripple, and so does a control with glass or an opaque gradient whose `:active` changes only the fill. A native view that draws on its own surface, such as a camera preview, neither scales nor fades with a pressed control around it. A `video` or `iframe` scales with the control and does not fade.
 
@@ -1118,7 +1118,7 @@ A pattern is `Version` 1.0 with at least one event. Event types are `HapticTrans
 | `host.ios.drag-timeline-self`, `host.macos.drag-timeline-self` | iOS, macOS | An element's animation follows its own drag. Put the animation on an element inside it, or outside it with `timeline-scope`. |
 | `value.style.transition` | iOS, macOS | A transition property or easing the host does not animate. |
 | `command.motion` | Linux and Windows | `motion(transition="none")`. |
-| `command.motion.then` | All but the web | `motion("card", then=advance)`. |
+| `command.motion.then` | Android, Linux and Windows | `motion("card", then=advance)`. |
 | `value.style.layout_transition` | Android | A layout transition on a `scroll`, a box whose `overflow` scrolls, a field, a video, a native view, a `dialog`, a popover or a `button` with children. |
 | `host.android.animation` | Android | An animation needs a literal or a choice between complete literal strings. |
 | `host.android.transition.<property>` | Android | A transition names `opacity`, `rotate`, `scale` or `translate` but cannot play. |

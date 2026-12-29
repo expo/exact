@@ -112,14 +112,25 @@ pub(super) fn operations(
         )
         .unwrap();
     }
-    out.push_str("}\nimpl Service for Provider {\nfn invoke(&mut self, context:&Context, method:&str, fields:&Fields) -> Result<Json,String> {\nmatch method {\n");
+    let context = if operations.is_empty() {
+        "_"
+    } else {
+        "context"
+    };
+    let fields = fields_parameter(operations);
+    writeln!(out, "}}\nimpl Service for Provider {{\nfn invoke(&mut self, {context}:&Context, method:&str, {fields}:&Fields) -> Result<Json,String> {{\nmatch method {{").unwrap();
     for op in operations {
         arguments(host, enums, out, op)?;
         let sender = match streams.contains(&op.name) {
             true => ",context.sender()?",
             false => "",
         };
-        writeln!(out,"}}; args.validate()?; let result = Operations::{}(self,context,args{sender})?; Ok(Json::from(result)) }}",snake_ident(&op.name)).unwrap();
+        let name = snake_ident(&op.name);
+        writeln!(
+            out,
+            "}}; args.validate()?; Operations::{name}(self,context,args{sender}).map(Json::from) }}"
+        )
+        .unwrap();
     }
     out.push_str("_=>Err(\"unknown module method\".into()),\n}\n}\n}\n");
     Ok(())
@@ -200,6 +211,14 @@ pub(super) fn results(host: Host, schema: &ModuleSchema, out: &mut String) -> Re
         out.push_str("]))\n} }\n");
     }
     Ok(())
+}
+
+/// The name of the `&Fields` parameter whose fields the arms of [`arguments`] read.
+pub(super) fn fields_parameter(operations: &[&OperationDecl]) -> &'static str {
+    match operations.iter().any(|op| !op.args.is_empty()) {
+        true => "fields",
+        false => "_",
+    }
 }
 
 /// Begin the arm that reads one operation's arguments.

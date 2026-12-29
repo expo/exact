@@ -136,6 +136,11 @@ impl Lowerer<'_> {
         expanded: &[Attr],
         kind: Option<&str>,
     ) -> Result<(), LowerError> {
+        if let Some(a) = expanded.iter().find(|a| a.name == "-exact-confirm-leave") {
+            if let Some(sites) = &mut self.sites {
+                sites.confirm_leave.get_or_insert(a.span);
+            }
+        }
         search::check_results(tag, parent_tag, expanded)?;
         search::check_placement(tag, self.in_header, expanded)?;
         if let Some(axis) = expanded.iter().find(|a| a.name == "-exact-bar-axis") {
@@ -159,6 +164,17 @@ impl Lowerer<'_> {
         search::check_scopes(tag, self.in_header, expanded)?;
         controls::check_slider_values(kind, expanded)?;
         controls::check_suggestions(tag, kind, expanded)?;
+        if let Some(attr) = expanded.iter().find(|a| a.name == "-exact-scroller-style") {
+            if tag != "scroll"
+                || !matches!(&attr.value, contract_syntax::Expr::Str(value, _) if matches!(value.as_str(), "system" | "overlay"))
+            {
+                return crate::err(
+                    "lower-attr-value",
+                    r#"Use `-exact-scroller-style="overlay"` or `-exact-scroller-style="system"` on a `scroll`."#,
+                    attr.span,
+                );
+            }
+        }
         crate::overflow::check_clip_margin(tag, expanded)?;
         Ok(())
     }

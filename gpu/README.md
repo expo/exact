@@ -139,6 +139,12 @@ Discard a refused recording with `discard_from` and the saved handle, or retry
 the same commands. Keep the allocator monotonic and retire live groups after
 their final use. Range selection preserves the buffer aliasing rules.
 
+On Metal and Vulkan with `supports_texture_heap()`, `TextureHeap<N>` exposes
+four array views per binding through one shader index. For eight views in
+one binding, use `BindingKind::TextureHeap8`, `BindingResource::TextureHeap8`
+and a WGSL `binding_array<texture_2d_array<f32>, 8>`. Include all views in the
+pass read declarations. The ordinary `TextureTable<N>` works across executors.
+
 Metal can share one rasterization rate map across pass IDs with
 `share_rasterization_rate_map`. Rebinding one ID leaves the other IDs intact.
 Convert coordinates with `rasterization_screen_to_physical` and

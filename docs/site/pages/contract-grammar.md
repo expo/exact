@@ -1409,7 +1409,7 @@ A screen reader also uses `lang` to choose its voice. See [Name the language of 
 
 An app reads the first 11 characters of a tag, up to a whole subtag, so `zh-cmn-Hans-CN` is `zh-cmn-Hans`. On Linux a text area changes to a font that the system prefers for the language, so two languages with one font look the same there. On iOS and macOS the text in an editable field stays in the system's language, and so do the options of a `select` and the titles in bars and tabs.
 
-#### Vertical text on the web
+#### Vertical text on the web and macOS
 
 Use `writing-mode="vertical-rl"` on a `text` block to read down each column, starting at the right. Japanese characters stand upright, punctuation takes its vertical form and Latin words and half-width digits run sideways. Inline text follows the block. The controls around it stay horizontal.
 
@@ -1424,7 +1424,7 @@ component App:
 
 Each column of text is 130 px tall. The first block stretches to the width of its parent. With `align-self="flex-start"`, the second takes only the width of its columns. Without `height`, the available height can limit the line length. Use `max-height` to set a limit even when the parent grows with its contents.
 
-Switch with `writing-mode=(vertical ? "vertical-rl" : "horizontal-tb")`. The default is `horizontal-tb`. Omit the attribute on native hosts and in terminal entries.
+Switch with `writing-mode=(vertical ? "vertical-rl" : "horizontal-tb")`. The default is `horizontal-tb`. On macOS, omit `user-select="text"` and `text-decoration` from the vertical block, its runs and its ancestors. A plain `article` displays the vertical block without selection. On other native hosts and in terminal entries, omit `writing-mode`.
 
 On the vertical `text` itself, use physical sides such as `padding-top` and `margin-right`. Exact refuses `padding-inline`, `margin-inline`, their `-start` and `-end` sides, `padding-block` and `margin-block` there. Keep Markdown and inline images outside the preview. Leave `text-overflow`, `line-clamp` and `text-box-trim` at their defaults. Set `hyphens="auto"` and `text-wrap="balance"` only on a surrounding box if you want the preview to inherit them. Put `columns`, `column-count` or `column-width` on a surrounding box so each vertical line can use the full height.
 

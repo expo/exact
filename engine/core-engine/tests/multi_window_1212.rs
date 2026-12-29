@@ -12,6 +12,7 @@ use exact_plan::Plan;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
+mod departure;
 mod guards;
 
 struct FixedPlatform;

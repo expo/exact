@@ -181,8 +181,8 @@ pub use queries::{
     route_sheets, routes_keys, secret_header_names, share_html_required, share_preview_required,
     share_required, share_results_required, shares_stream, shares_streams, show_file_required,
     shows_time, sounds_required, surface_resource_reads, uses_activities, uses_canvas_capture,
-    uses_media_seek, uses_motion_transaction, uses_range_frame, uses_scroll_metrics,
-    uses_show_picker, FRAME_EVENTS,
+    uses_media_seek, uses_motion_results, uses_motion_transaction, uses_range_frame,
+    uses_scroll_metrics, uses_show_picker, FRAME_EVENTS,
 };
 mod button_subtitles;
 pub use button_subtitles::button_subtitles;
@@ -245,10 +245,10 @@ pub use state::{
     boot_linked, boot_product, boot_selected, direct, geometry_auxiliary, geometry_bar,
     geometry_bar_guide, geometry_chrome, geometry_hierarchy, geometry_insets, geometry_keyboard,
     geometry_keyboard_guide, geometry_keyboard_tracking, geometry_scroll_phase,
-    geometry_size_classes, geometry_view, is_carryable_root_slot, mouse_record, needs_session,
-    plain_text_root, reads_resource, types_compatible, ActionError, Admitted, CarryReport,
-    GeometryInsets, NativeBand, NativeReport, NativeSnapshot, OwnerBlock, ReservedRegion, Session,
-    TabGuardVerdict, TerminalCarry, ViewSample, WindowFeedback, MAX_CLOCK,
+    geometry_size_classes, geometry_tab_accessory, geometry_view, is_carryable_root_slot,
+    mouse_record, needs_session, plain_text_root, reads_resource, types_compatible, ActionError,
+    Admitted, CarryReport, GeometryInsets, NativeBand, NativeReport, NativeSnapshot, OwnerBlock,
+    ReservedRegion, Session, TabGuardVerdict, TerminalCarry, ViewSample, WindowFeedback, MAX_CLOCK,
 };
 pub use state::{with_facts, CAPS_LOCK, NUM_LOCK, PLACEMENT_PIXEL, PLACES};
 #[cfg(not(exact_core_product))]
@@ -1169,7 +1169,7 @@ impl Links {
                 .or_else(|| metadata((apple || host == AdmissionHost::AndroidCanvas) && matches!(key, "handlers.event.scrolldragstart" | "handlers.event.scrolldragend" | "handlers.event.scrollsnapchange")))
                 .or_else(|| metadata(host == AdmissionHost::AndroidCanvas && matches!(key, "handlers.event.pinch" | "handlers.event.pinchrelease")))
                 .or_else(|| metadata((apple || host == AdmissionHost::AndroidCanvas) && matches!(key, "handlers.event.compositionstart" | "handlers.event.compositionend")))
-                .or_else(|| metadata(uikit && matches!(key, support::SIZE_CLASSES | support::SCROLL_PHASE)))
+                .or_else(|| metadata(uikit && matches!(key, support::TAB_ACCESSORY | support::SIZE_CLASSES | support::SCROLL_PHASE)))
                 // A test has no layout and reads `none`.
                 .or_else(|| metadata((host == AdmissionHost::AndroidCanvas || authored && !cfg!(exact_native)) && key == support::VISIBLE_KEYS))
                 .or_else(|| metadata(PASTES && apple && key == "handlers.event.paste"))
@@ -1203,7 +1203,7 @@ impl Links {
                     "command.captureScreenshot" => support::CAPTURE_ROWS && host == AdmissionHost::AndroidCanvas,
                     "command.showFile" => support::SHOW_ROWS && host == AdmissionHost::AndroidCanvas,
                     "command.motion" => support::MOTION_ROWS && (apple || host == AdmissionHost::AndroidCanvas),
-                    "command.motion.then" => support::MOTION_RESULTS,
+                    "command.motion.then" => support::motion_results(apple),
                     "command.requestPictureInPicture" | "command.exitPictureInPicture" => (apple || host == AdmissionHost::AndroidCanvas) && VIDEO_PICTURE,
                     "command.share" => matches!(host, AdmissionHost::UIKit | AdmissionHost::AppKit) || (support::SHARE_ROWS && host == AdmissionHost::AndroidCanvas),
                     "command.scrollIntoView.then" => (apple || host == AdmissionHost::AndroidCanvas) && REVEAL_RESULTS,

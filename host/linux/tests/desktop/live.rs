@@ -127,7 +127,7 @@ fn seeded_live_queries_bind_the_sibling_plan_and_provider() {
     let untimed = compile(&format!("component App:\n  view:\n    {time}\n"));
     assert!(describe(root.path(), &untimed, false)
         .unwrap_err()
-        .contains("Datetime"));
+        .contains("`datetime`"));
     let timed = format!(
         "type Clock = {{ epochAtZero: number }}\n{}",
         SOURCE.replace(

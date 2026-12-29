@@ -272,6 +272,8 @@ pub struct TextSource {
     host: Option<Rc<HostText>>,
     #[cfg(exact_button_metrics)]
     buttons: Option<Rc<ButtonMetrics>>,
+    #[cfg(all(target_os = "ios", exact_button_subtitles))]
+    pub scales_small_subtitles: bool,
     /// The size of the host's switch, or 0 for the size of the control table.
     #[cfg(exact_switch_control)]
     pub switch_size: [i32; 2],
@@ -378,6 +380,8 @@ pub struct SessionInputs {
     pub measure: Option<MeasurePoints>,
     #[cfg(exact_button_metrics)]
     pub buttons: Option<Rc<ButtonMetrics>>,
+    #[cfg(all(target_os = "ios", exact_button_subtitles))]
+    pub scales_small_subtitles: bool,
     #[cfg(exact_switch_control)]
     pub switch_size: Option<[i32; 2]>,
     pub column: named::FontColumn,
@@ -407,6 +411,8 @@ impl From<u64> for SessionInputs {
             measure: None,
             #[cfg(exact_button_metrics)]
             buttons: None,
+            #[cfg(all(target_os = "ios", exact_button_subtitles))]
+            scales_small_subtitles: false,
             #[cfg(exact_switch_control)]
             switch_size: None,
             column: Default::default(),
@@ -458,6 +464,8 @@ impl SessionInputs {
             host: self.measure.map(platform),
             #[cfg(exact_button_metrics)]
             buttons: self.buttons,
+            #[cfg(all(target_os = "ios", exact_button_subtitles))]
+            scales_small_subtitles: self.scales_small_subtitles,
             #[cfg(exact_switch_control)]
             switch_size: self.switch_size.unwrap_or_default(),
             #[cfg(all(exact_host_appkit, exact_select_control))]
@@ -883,6 +891,21 @@ impl Turn<'_> {
             Ok(())
         })
     }
+    #[cfg(target_os = "macos")]
+    pub fn set_scroll_gutters(&mut self, id: SlotId, gutters: [u8; 2]) -> Result<(), CoreFault> {
+        self.stage(|s| {
+            let driver = s
+                .layout_links
+                .driver
+                .as_mut()
+                .ok_or(CoreFault::InvalidPlan)?;
+            driver.set_scroll_gutters(id, gutters)?;
+            s.layout.clear_mount_memo();
+            s.layout.needs_flush = true;
+            Ok(())
+        })
+    }
+
     /// The source stays available for bindings when a label switches markup.
     pub fn set_markdown(&mut self, id: SlotId, enabled: bool) -> Result<(), CoreFault> {
         #[cfg(exact_markdown_runs)]

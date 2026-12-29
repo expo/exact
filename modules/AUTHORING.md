@@ -151,7 +151,7 @@ key a sentence in `apple.permissions` explaining how the app uses the data.
 
 | Name | Hosts | Grants | Apple purpose keys |
 | --- | --- | --- | --- |
-| [`audio`](#schedule-short-sounds) | Standalone iOS, Android, web | None | None |
+| [`audio`](#schedule-short-sounds) | Standalone iOS, macOS, Android, web | None | None |
 | `camera` | iOS, macOS, Android, web | `media.camera` | `NSCameraUsageDescription` |
 | `contacts` | iOS, macOS | `contacts.read` | `NSContactsUsageDescription` |
 | `desktop-accessibility` | macOS | `device.desktop-accessibility`, `device.global-shortcuts` | None |
@@ -162,7 +162,7 @@ key a sentence in `apple.permissions` explaining how the app uses the data.
 | [`global-shortcuts`](https://exact.expo.dev/docs/platforms/windows#hear-a-shortcut-in-any-program) | Windows | `device.global-shortcuts` | None |
 | [`live-text`](#select-text-in-a-photo) | iOS 16+, macOS 13+ | None for app files | None |
 | [`maps`](#draw-routes-and-areas-on-the-web) | web | None | None |
-| [`microphone`](#hear-the-microphone) | Android, web | `media.microphone` | None |
+| [`microphone`](#hear-the-microphone) | Standalone iOS, macOS, Android, web | `media.microphone` | `NSMicrophoneUsageDescription` |
 | [`midi`](#read-notes-from-a-midi-keyboard) | Standalone iOS, Android, web | `device.midi` | None |
 | [`process`](#run-a-command-line-tool) | Linux | `process.run` and the programs, as in `process.run git node` | None |
 | [`reading-text`](#put-readings-above-a-sentence) | Standalone iOS and macOS, web | None | None |
@@ -326,7 +326,7 @@ context. Avoid logging or saving the prefix.
 
 ### Schedule short sounds
 
-Run `exact module install audio` for standalone iOS, Android or web.
+Run `exact module install audio` for standalone iOS, macOS, Android or web.
 Start from a button press. Put your short samples in `samples.json`,
 an array of base64 strings. Encode each sample as signed little-endian
 16-bit mono PCM at 48 kHz, without a file header. Use standard padded
@@ -425,9 +425,15 @@ report pedals and other controllers.
 
 ### Hear the microphone
 
-Run `exact module install microphone` for Android or web and add
-`media.microphone` to `grants` in `app.json`. For Android, also approve the
-permission there:
+Run `exact module install microphone` for standalone iOS, macOS, Android or web.
+Add `media.microphone` to `grants` in `app.json`. On iOS and macOS, explain
+what the app listens for in `apple.permissions.NSMicrophoneUsageDescription`.
+Open the microphone before starting the take. On iOS, opening it switches
+the audio session to `playAndRecord`, which can stop an existing take.
+Closing restores the previous category. On macOS, switching to another
+app pauses the microphone.
+
+On Android, approve the permission in `app.json` as well.
 
 ```json
 "android": { "permissions": ["android.permission.RECORD_AUDIO"] }
@@ -461,7 +467,9 @@ export async function peak(): Promise<number> {
   HTTPS or localhost. Choose `false` to score a performance. Gain control and noise
   suppression are then off too, and the microphone also hears what the
   speaker plays. `true` removes the app's own sound but changes and delays
-  the rest.
+  the rest. On iOS, scoring uses the built-in microphone or a connected
+  wired or USB input. With echo cancellation on, iOS can also select a
+  Bluetooth headset microphone over the hands-free profile (HFP).
 - `readMicrophone({ overlapMs })` returns what was heard since the last read.
   `samples` holds little-endian 32-bit floats from -1 to 1, in mono. There
   are `sampleRate` of them in a second. Read the rate each time, since it
@@ -471,7 +479,9 @@ export async function peak(): Promise<number> {
 `clockMs` is the time of the first sample on the clock of `startClockMs`
 from `transportTime()`. Sample `i` was heard at
 `clockMs + i * 1000 / sampleRate`. Subtract `startClockMs` to place it in the
-take. `clockMs` is `null` when there are no samples.
+take. `clockMs` is `null` when there are no samples. On iOS and macOS,
+sample times are accurate to about 2 ms on the device clock. This estimate
+excludes the delay between the speaker and the microphone.
 
 A function in `app.ts` keeps nothing between calls. To follow a sound from one
 block into the next, ask for up to 1000 ms that you have already read with
@@ -1892,17 +1902,34 @@ must be listed. An import used only for its type brings in no provider.
   `press` and `change`, are dropped on a covered page. All events are dropped
   when the view is `disabled` or the app sets `inert` on it or around it.
 
-In an async function in `app.ts`, you can await an `async` or `present`
-operation. For example, add `import { describe as describeMeter } from "local/meter"`
-and call `await describeMeter({ label: "A" })`.
+In an async function in `app.ts`, you can await an `async` operation. For
+example, add `import { describe as describeMeter } from "local/meter"` and call
+`await describeMeter({ label: "A" })`.
+
+Call a `present` operation directly from an action in Contract, because the
+press does not carry over to `app.ts`. If the module declares
+`present choose() -> string`, write:
+
+```contract
+use choose from "local/meter"
+
+component App:
+  mutation choice as shape string
+  action pick:
+    send choice = choose()
+  view:
+    button "Choose a meter" press=pick
+```
+
+Importing `choose` in `app.ts` reports `contract-ts-press`.
 
 TypeScript imports use the declared operation name. Since
 `import` is a keyword, give it a local alias with
 `import { import as importWord } from "local/meter"` and call
 `await importWord({ label: "A" })`.
 
-Use `Uint8Array` for bytes. Keep `read` operations, subscriptions,
-published values and view bindings in Contract.
+Use `Uint8Array` for bytes. Keep `read` and `present` operations,
+subscriptions, published values and view bindings in Contract.
 
 On iOS and macOS, a Swift operation can throw one of these errors. `exact module
 new` writes the import that they need:

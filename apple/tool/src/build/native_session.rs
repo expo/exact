@@ -165,6 +165,11 @@ impl Host {
 
     /// What the plan needs from this host, and what its presenters need from each other.
     fn needs(&self, plan: &Plan) -> Result<(impl IntoIterator<Item = Need>, Commands, SwiftFlags)> {
+        if selection::accessory_environment(plan) {
+            return Err(Failure::check(
+                "Read `tabAccessoryEnvironment` in a standalone UIKit app or omit the field and use an accessory layout that fits both placements.",
+            ));
+        }
         if exact_core_plan::snap_changes(plan) {
             return Err(Failure::check(sharing::SNAP_CHANGE_REFUSAL));
         }
@@ -202,6 +207,11 @@ impl Host {
         if commands.show_picker {
             return Err(Failure::check(
                 "command.showPicker requires the iOS product builder to link the native picker controls",
+            ));
+        }
+        if commands.motion_results {
+            return Err(Failure::check(
+                "command.motion.then requires the iOS product builder to link motion completion",
             ));
         }
         if exact_core_plan::any_command(plan, |name, _| name == "format") {

@@ -13,7 +13,7 @@ use std::collections::BTreeSet;
 
 /// The arms whose region can change its rows. A page of one route never draws the other arms of the
 /// route's match, and never leaves its own.
-fn changing_arms(plan: &Plan) -> BTreeSet<ArmsId> {
+pub(crate) fn changing_arms(plan: &Plan) -> BTreeSet<ArmsId> {
     let changes = |id: u32, region: &exact_plan::RegionsRow| {
         plan.route_arm(id).is_none()
             && crate::bindings::constant_condition(plan, region).is_none()

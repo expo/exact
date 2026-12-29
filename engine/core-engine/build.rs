@@ -140,8 +140,10 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_dynamic_host)");
     println!("cargo:rustc-check-cfg=cfg(exact_engine_development)");
     product::selected("../../plan");
+    product::marked("exact_confirm_leave", product::code_links::CONFIRM_LEAVE);
     product::fixed_boxes();
     product::marked("exact_numerals", product::code_links::NUMERALS);
+    product::marked("exact_vertical_text", ".with_vertical_text()");
     product::marked("exact_accent_roles", product::code_links::ACCENT_ROLES);
     println!("cargo:rustc-check-cfg=cfg(exact_family_headings)");
     if family_headings() {

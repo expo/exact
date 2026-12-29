@@ -1385,6 +1385,29 @@ mod presses;
 mod viewport;
 
 #[test]
+fn only_standalone_apps_that_await_motion_link_the_reply() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = MacosAppConfig::defaults_for("Cards");
+    for (command, waits) in [("", false), (r#"    motion("card", then=advance)"#, true)] {
+        let plan = contract::compile(&format!(
+            "component Deck:\n  state graded = false\n  action advance:\n    graded = false\n  action grade:\n    graded = true\n{command}\n  view:\n    button (graded ? \"Next\" : \"Good\") id=\"card\" press=grade\n"
+        )).unwrap();
+        let selected = select_for_plan(&plan, &config, true);
+        assert_eq!(
+            emit_links(&selected).1.contains("class MotionResults"),
+            waits
+        );
+        if waits {
+            let errors = exact_macos::admit_plan(&plan, dir.path(), true).unwrap_err();
+            assert!(errors
+                .iter()
+                .any(|e| e.key.as_deref() == Some("command.motion.then")
+                    && e.message.contains("standalone")));
+        }
+    }
+}
+
+#[test]
 fn only_a_possible_meter_links_the_numeric_range_reader() {
     let config = MacosAppConfig::defaults_for("Goal");
     for (element, meter) in [
