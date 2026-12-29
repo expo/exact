@@ -833,7 +833,7 @@ fn only_virtualized_local_lists_select_the_worker_without_a_store() {
         let (_, links) = emit_links(&selected);
         assert!(links.contains("resolveWorkerCustomFontHook("));
         assert_eq!(
-            links.contains("MacCustomFontRegistry"),
+            links.contains("MacCustomFontRegistry.sharedReadOnly.resolve"),
             selected.custom_fonts
         );
         if family == "ui-rounded" {

@@ -887,6 +887,8 @@ fn stateful<const DATA: bool, const SELECT: u32, const CARRY: bool>(
             journal.append(&mut image.turn.journal);
             shared = image.shared;
             let forms = if SELECT & crate::BOUND_STYLE != 0
+                // A Boolean font shorthand marker is already a typed property.
+                && b.kind == exact_plan::BindingKind::Style
                 && (paint || matches!(field, Field::Style(..)))
                 && crate::code::Scan::scalar(&p.code_at(b.expr)).is_none()
             {
