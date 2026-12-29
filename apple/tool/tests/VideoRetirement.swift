@@ -393,6 +393,7 @@ struct VideoRetirement {
       let initial = queuedResolution { session.syncVideoFace(2) }
       precondition(initial == CGSize(width: 96 * scale, height: 54 * scale), "queued \(initial)")
       root.view.addSubview(stream)
+      precondition(stream.player!.currentItem!.preferredMaximumResolution == initial)
       checkPlaylist(stream, scale: stream.traitCollection.displayScale)
       view.checkPackedFilm(clip)
       view.checkKeptFile(clip)

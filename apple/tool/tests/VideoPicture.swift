@@ -323,6 +323,19 @@ struct VideoPictureProbe {
     run(0.2)
     precondition(
       recycled.player!.rate == 0 && !recycled.waitsForPlay, "the old window moves the new video")
+    // A non-file item exercises the HLS preference without starting a network request.
+    recycled.frame.size = CGSize(width: 64, height: 48)
+    recycled.configure(source: "assets/clip.mp4", flags: 53, fit: 2, label: "")
+    let item = AVPlayerItem(url: URL(string: "probe:playlist")!)
+    recycled.player!.replaceCurrentItem(with: item)
+    recycled.updateResolution()
+    let inline = item.preferredMaximumResolution
+    precondition(inline != .zero)
+    let face = recycled.controls as! AVPlayerViewController
+    face.delegate!.playerViewControllerWillStartPictureInPicture!(face)
+    precondition(item.preferredMaximumResolution == .zero)
+    face.delegate!.playerViewControllerDidStopPictureInPicture!(face)
+    precondition(item.preferredMaximumResolution == inline)
     print("floating video passed")
   }
 }

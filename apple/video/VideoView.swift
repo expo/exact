@@ -15,7 +15,7 @@ final class SceneVideoView: UIView {
   private(set) var player: AVQueuePlayer?
   private(set) var controls: UIViewController?
   private var wantsControls = false
-  private var resolution = VideoResolution()
+  private(set) var resolution = VideoResolution()
   private var looper: AVPlayerLooper? {
     didSet { if looper == nil { resolution.template = nil } }
   }
@@ -319,6 +319,7 @@ final class SceneVideoView: UIView {
   func resetRecycledVideo() {
     frame = .zero
     stop()
+    resolution = VideoResolution()
     forgetPart(self)
     source = ""
     isBundled = false
@@ -551,7 +552,8 @@ final class SceneVideoView: UIView {
     }
   }
 
-  weak var fullScreenPicture: UIView?
+  var fullScreen = false { didSet { updateResolution() } }
+  var floating = false { didSet { updateResolution() } }
 
   func updateResolution() {
     guard let item = player?.currentItem else { return }
@@ -559,10 +561,9 @@ final class SceneVideoView: UIView {
   }
 
   private func setResolution(_ item: AVPlayerItem, picture: CGSize) {
-    let face = fullScreenPicture ?? self
     resolution.update(
-      item, box: face.bounds.size, scale: face.traitCollection.displayScale,
-      fit: fit, picture: picture, fullScreen: fullScreenPicture != nil, looper: looper)
+      item, box: bounds.size, scale: traitCollection.displayScale,
+      fit: fit, picture: picture, inline: !fullScreen && !floating, looper: looper)
   }
 
   private func fillQueue(_ queuePlayer: AVQueuePlayer, _ url: URL) {

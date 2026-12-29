@@ -119,6 +119,11 @@ fn images_video_and_file_drags_select_the_app_file_reader() {
 
 #[test]
 fn video_controls_require_a_dedicated_development_host() {
+    let cache = include_str!("build.rs")
+        .split_once("pub fn dev_host_cache_key(")
+        .unwrap()
+        .1;
+    assert!(cache.contains("video/VideoResolution.swift"));
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();
     let config = super::MacosAppConfig::defaults_for("Clips");

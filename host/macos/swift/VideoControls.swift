@@ -24,16 +24,14 @@ private final class VideoTransport: AVPlayerView {
 }
 
 extension SceneVideoView: AVPlayerViewDelegate {
-  func playerViewDidEnterFullScreen(_ view: AVPlayerView) {
+  func playerViewWillEnterFullScreen(_ view: AVPlayerView) {
     guard view === controls else { return }
-    fullScreenPicture = view
-    updateResolution()
+    fullScreen = true
   }
 
   func playerViewDidExitFullScreen(_ view: AVPlayerView) {
-    guard view === fullScreenPicture else { return }
-    fullScreenPicture = nil
-    updateResolution()
+    guard view === controls else { return }
+    fullScreen = false
   }
 }
 
@@ -43,10 +41,7 @@ extension SceneVideoView {
   func presentPlaybackControls(_ shown: Bool) {
     let existing = controls as? AVPlayerView
     guard shown, let player else {
-      if fullScreenPicture != nil {
-        fullScreenPicture = nil
-        updateResolution()
-      }
+      if fullScreen { fullScreen = false }
       existing?.player = nil
       existing?.removeFromSuperview()
       controls = nil
@@ -69,7 +64,7 @@ extension SceneVideoView {
       face.videoGravity = playerLayer.videoGravity
     }
     if face.player !== player { face.player = player }
-    if fullScreenPicture == nil && face.frame != bounds { face.frame = bounds }
+    if !fullScreen && face.frame != bounds { face.frame = bounds }
 
     // AVKit draws the picture to its own bounds. Intrinsic sizing can leave the picture
     // inside the box or past it, so show this view's layer below the transport instead.

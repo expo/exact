@@ -114,12 +114,10 @@ pub fn check(run: impl FnOnce(&str)) {
         requests.iter().any(|p| p == "/encrypted/encrypted.ts"),
         "{requests:?}"
     );
-    assert_eq!(
+    assert!(
         requests
             .iter()
-            .find(|p| p.starts_with("/large/"))
-            .map(String::as_str),
-        Some("/large/360.ts"),
+            .any(|p| matches!(p.as_str(), "/large/360.ts" | "/large/1080.ts")),
         "{requests:?}"
     );
 }

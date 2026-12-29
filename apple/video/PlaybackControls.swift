@@ -1,30 +1,33 @@
 import AVKit
 import UIKit
 
-/// AVKit resizes its content overlay independently of the inline view. Follow it
-/// without taking over the controller delegate used by picture in picture.
-private final class VideoViewport: UIView {
-  weak var host: SceneVideoView?
-
-  override func traitCollectionDidChange(_ previous: UITraitCollection?) {
-    super.traitCollectionDidChange(previous)
-    if previous?.displayScale != traitCollection.displayScale, host?.fullScreenPicture === self {
-      host?.updateResolution()
+extension SceneVideoView: AVPlayerViewControllerDelegate {
+  func playerViewController(
+    _ controller: AVPlayerViewController,
+    willBeginFullScreenPresentationWithAnimationCoordinator coordinator:
+      UIViewControllerTransitionCoordinator
+  ) {
+    guard controller === controls else { return }
+    fullScreen = true
+    coordinator.animate(alongsideTransition: nil) { [weak self] context in
+      if context.isCancelled, controller === self?.controls { self?.fullScreen = false }
     }
   }
 
-  override func layoutSubviews() {
-    super.layoutSubviews()
-    guard let host, let controller = host.controls as? AVPlayerViewController,
-      superview === controller.contentOverlayView
-    else { return }
-    // AVKit can round the overlay and the inline box to different fractions of a point.
-    let scale = traitCollection.displayScale
-    let inline =
-      abs(bounds.width - host.bounds.width) * scale < 0.5
-      && abs(bounds.height - host.bounds.height) * scale < 0.5
-    host.fullScreenPicture = inline ? nil : self
-    host.updateResolution()
+  func playerViewController(
+    _ controller: AVPlayerViewController,
+    willEndFullScreenPresentationWithAnimationCoordinator coordinator:
+      UIViewControllerTransitionCoordinator
+  ) {
+    guard controller === controls else { return }
+    if !coordinator.animate(
+      alongsideTransition: nil,
+      completion: { [weak self] context in
+        if !context.isCancelled, controller === self?.controls { self?.fullScreen = false }
+      })
+    {
+      fullScreen = false
+    }
   }
 }
 
@@ -39,8 +42,7 @@ func presentVideoControls(
   let existing = current as? AVPlayerViewController
   guard let player, let parent = owner as? UIViewController else {
     if let existing {
-      host.fullScreenPicture = nil
-      host.updateResolution()
+      host.fullScreen = false
       existing.willMove(toParent: nil)
       existing.player = nil
       existing.view.removeFromSuperview()
@@ -51,7 +53,10 @@ func presentVideoControls(
 
   let controller = existing ?? AVPlayerViewController()
   if controller.updatesNowPlayingInfoCenter { controller.updatesNowPlayingInfoCenter = false }
-  if existing == nil { adoptPicture(host, controller) }
+  if existing == nil {
+    controller.delegate = host
+    adoptPicture(host, controller)
+  }
   // Attaching another video output before the first seek can reset a paused
   // item to time zero. Preserve only that jump, leaving normal playback alone.
   let layered = picture.frame != host.bounds || pictureNeedsLayer(host)
@@ -74,14 +79,6 @@ func presentVideoControls(
   if moving {
     host.addSubview(controller.view)
     controller.didMove(toParent: parent)
-  }
-
-  if existing == nil, let overlay = controller.contentOverlayView {
-    let viewport = VideoViewport(frame: overlay.bounds)
-    viewport.host = host
-    viewport.isUserInteractionEnabled = false
-    viewport.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-    overlay.addSubview(viewport)
   }
 
   // Intrinsic sizing can put the picture outside the box. Keep the transport bar

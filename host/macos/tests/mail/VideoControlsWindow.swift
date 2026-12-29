@@ -57,6 +57,8 @@ extension ExactMacAppDelegate {
     }
     let scale = window.backingScaleFactor
     precondition(initial == CGSize(width: 96 * scale, height: 54 * scale), "queued \(initial)")
+    window.contentView!.addSubview(stream)
+    precondition(stream.player!.currentItem!.preferredMaximumResolution == initial)
     stream.frame.size = CGSize(width: 96, height: 54)
     stream.updateResolution()
     let item = stream.player!.currentItem!

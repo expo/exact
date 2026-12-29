@@ -38,12 +38,15 @@ import AVKit
   precondition(pixels(3) == CGSize(width: 534, height: 300))
   precondition(pixels(4) == CGSize(width: 1280, height: 720))
   precondition(pixels(5) == pixels(0))
-  precondition(
-    videoResolution(box: film, scale: 2, fit: 5, picture: box)
-      == CGSize(width: 200, height: 300))
+  for fit: UInt32 in [4, 5] {
+    let large = CGSize(width: 1920, height: 1080)
+    precondition(videoResolution(box: large, scale: 1, fit: fit, picture: film) == large)
+  }
 
   stream.frame.size = CGSize(width: 200 / scale, height: 300 / scale)
-  stream.configure(source: "PLAYLIST_BASE/small/master.m3u8", flags: 4, fit: 2, label: "")
+  stream.configure(
+    source: "PLAYLIST_BASE/small/master.m3u8", flags: 4, fit: 2, label: "",
+    viewport: (.zero, scale))
   let player = stream.player!
   let item = player.currentItem!
   precondition(
@@ -80,83 +83,80 @@ import AVKit
   play("large")
   stream.frame.size = CGSize(width: 200 / scale, height: 300 / scale)
   play("encrypted")
-  // Drive the same geometry and delegate callbacks as the system transport.
-  stream.configure(source: "PLAYLIST_BASE/encrypted/master.m3u8", flags: 37, fit: 2, label: "")
-  let current = stream.player!.currentItem!
-  let ready = Date().addingTimeInterval(10)
-  while current.presentationSize != film {
-    precondition(Date() < ready, "waiting for inline dimensions")
-    RunLoop.main.run(until: Date().addingTimeInterval(0.05))
-  }
-  let inline = current.preferredMaximumResolution
   let screen = CGSize(width: 1920 / scale, height: 1080 / scale)
-  func checkScreen(_ enter: () -> Void) {
-    for mode: UInt32 in [4, 5] {
-      stream.configure(
-        source: "PLAYLIST_BASE/encrypted/master.m3u8", flags: 37, fit: mode, label: "")
-      enter()
-      precondition(
-        current.preferredMaximumResolution == CGSize(width: 1920, height: 1080),
-        "full screen fit \(mode)")
+  #if os(macOS)
+    let replacementQueue = stream.player!
+    let saved = replacementQueue.currentItem!
+    let next = AVPlayerItem(url: URL(string: "PLAYLIST_BASE/ready/master.m3u8")!)
+    replacementQueue.replaceCurrentItem(with: next)
+    let ready = Date().addingTimeInterval(10)
+    while next.status != .readyToPlay {
+      precondition(Date() < ready)
+      RunLoop.main.run(until: Date().addingTimeInterval(0.01))
     }
-    stream.configure(source: "PLAYLIST_BASE/encrypted/master.m3u8", flags: 37, fit: 2, label: "")
-  }
-  #if os(iOS)
-    let controller = stream.controls as! AVPlayerViewController
-    controller.view.layoutIfNeeded()
-    let overlay = controller.contentOverlayView!
-    let original = overlay.bounds
-    checkScreen {
-      overlay.bounds.size = screen
-      overlay.layoutIfNeeded()
-    }
-    if #available(iOS 17, *) {
-      let viewport = stream.fullScreenPicture!
-      viewport.traitOverrides.displayScale = 2 * scale
-      viewport.updateTraitsIfNeeded()
-      precondition(current.preferredMaximumResolution == CGSize(width: 3840, height: 2160))
-      viewport.traitOverrides.remove(UITraitDisplayScale.self)
-      viewport.updateTraitsIfNeeded()
-    }
-    overlay.bounds.size = .zero
-    overlay.layoutIfNeeded()
-    precondition(current.preferredMaximumResolution == .zero)
-    overlay.bounds = original
-    overlay.layoutIfNeeded()
-  #else
-    let face = stream.controls as! AVPlayerView
-    let original = face.frame
-    checkScreen {
-      face.setFrameSize(screen)
-      face.delegate!.playerViewDidEnterFullScreen!(face)
-    }
-    face.setFrameSize(.zero)
-    stream.updateResolution()
-    precondition(current.preferredMaximumResolution == .zero)
-    face.frame = original
-    face.delegate!.playerViewDidExitFullScreen!(face)
-  #endif
-  precondition(current.preferredMaximumResolution == inline)
-  #if os(iOS)
-    if #available(iOS 17, *) {
-      let bounds = stream.bounds
-      stream.traitOverrides.displayScale = 2 * scale
-      stream.updateTraitsIfNeeded()
-      precondition(
-        stream.bounds == bounds
-          && current.preferredMaximumResolution == CGSize(width: 400, height: 225))
-      stream.traitOverrides.remove(UITraitDisplayScale.self)
-      stream.updateTraitsIfNeeded()
-      precondition(current.preferredMaximumResolution == inline)
+    precondition(saved.status == .readyToPlay)
+    saved.preferredMaximumResolution = .zero
+    replacementQueue.replaceCurrentItem(with: saved)
+    while saved.preferredMaximumResolution != pixels(2) {
+      precondition(Date() < ready, "no limit on a ready replacement")
+      RunLoop.main.run(until: Date().addingTimeInterval(0.01))
     }
   #endif
-  stream.configure(source: "PLAYLIST_BASE/loop/master.m3u8", flags: 7, fit: 2, label: "")
+  stream.configure(source: "PLAYLIST_BASE/loop/master.m3u8", flags: 39, fit: 2, label: "")
   let queue = stream.player!
   let until = Date().addingTimeInterval(10)
   while queue.items().count < 2 || queue.currentItem?.presentationSize != film {
     precondition(Date() < until, "waiting for the next loop")
     RunLoop.main.run(until: Date().addingTimeInterval(0.01))
   }
+  func checkLimit(_ expected: CGSize) {
+    precondition(stream.resolution.template!.preferredMaximumResolution == expected)
+    for item in queue.items() { precondition(item.preferredMaximumResolution == expected) }
+  }
+  stream.updateResolution()
+  let inline = pixels(2)
+  checkLimit(inline)
+  #if os(iOS)
+    let controller = stream.controls as! AVPlayerViewController
+    controller.view.layoutIfNeeded()
+    let overlay = controller.contentOverlayView!
+    overlay.bounds.size.width += 10
+    overlay.layoutIfNeeded()
+    checkLimit(inline)
+    let transition = VideoTransition()
+    let delegate = controller.delegate!
+    delegate.playerViewController!(
+      controller, willBeginFullScreenPresentationWithAnimationCoordinator: transition)
+    checkLimit(.zero)
+    transition.finish()
+    delegate.playerViewController!(
+      controller, willEndFullScreenPresentationWithAnimationCoordinator: transition)
+    checkLimit(.zero)
+    transition.finish()
+  #else
+    let face = stream.controls as! AVPlayerView
+    face.delegate!.playerViewWillEnterFullScreen!(face)
+    checkLimit(.zero)
+    face.setFrameSize(screen)
+    stream.updateResolution()
+    checkLimit(.zero)
+    face.delegate!.playerViewDidExitFullScreen!(face)
+  #endif
+  checkLimit(inline)
+  stream.floating = true
+  checkLimit(.zero)
+  stream.floating = false
+  checkLimit(inline)
+  #if os(iOS)
+    if #available(iOS 17, *) {
+      stream.traitOverrides.displayScale = 2 * scale
+      stream.updateTraitsIfNeeded()
+      checkLimit(CGSize(width: 400, height: 225))
+      stream.traitOverrides.remove(UITraitDisplayScale.self)
+      stream.updateTraitsIfNeeded()
+      checkLimit(inline)
+    }
+  #endif
   stream.frame.size = screen
   stream.updateVideoLayout()
   // A replica can arrive after the current item already has the right preference.
@@ -174,3 +174,36 @@ import AVKit
   }
   stream.removeFromSuperview()
 }
+
+#if os(iOS)
+  @MainActor private final class VideoTransition: NSObject, UIViewControllerTransitionCoordinator {
+    var isAnimated = true
+    var presentationStyle = UIModalPresentationStyle.fullScreen
+    var initiallyInteractive = false
+    var isInterruptible = true
+    var isInteractive = false
+    var isCancelled = false
+    var transitionDuration = 0.3
+    var percentComplete: CGFloat = 0
+    var completionVelocity: CGFloat = 1
+    var completionCurve = UIView.AnimationCurve.linear
+    var containerView = UIView()
+    var targetTransform = CGAffineTransform.identity
+    func viewController(forKey key: UITransitionContextViewControllerKey) -> UIViewController? {
+      nil
+    }
+    func view(forKey key: UITransitionContextViewKey) -> UIView? { nil }
+    typealias Callback = (UIViewControllerTransitionCoordinatorContext) -> Void
+    private var completion: Callback?
+    func animate(alongsideTransition animation: Callback?, completion: Callback?) -> Bool {
+      self.completion = completion
+      return true
+    }
+    func finish() { completion?(self) }
+    func animateAlongsideTransition(in view: UIView?, animation: Callback?, completion: Callback?)
+      -> Bool
+    { false }
+    func notifyWhenInteractionEnds(_ handler: @escaping Callback) {}
+    func notifyWhenInteractionChanges(_ handler: @escaping Callback) {}
+  }
+#endif

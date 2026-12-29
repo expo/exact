@@ -16,8 +16,9 @@ func videoResolution(box: CGSize, scale: CGFloat, fit: UInt32, picture: CGSize) 
     let ratio: CGFloat
     switch fit {
     case 3: ratio = max(x, y)
-    case 4: ratio = 1
-    case 5: ratio = min(1, x, y)
+    // The current rendition gives only the aspect ratio for adaptive video.
+    // Leave room for a sharper rendition even with none or scale-down.
+    case 4: ratio = max(1, min(x, y))
     default: ratio = min(x, y)
     }
     size = CGSize(width: picture.width * ratio, height: picture.height * ratio)
@@ -28,19 +29,24 @@ func videoResolution(box: CGSize, scale: CGFloat, fit: UInt32, picture: CGSize) 
 /// The applier configures a video before it mounts or resizes the view.
 struct VideoResolution {
   var snapshot: (size: CGSize, scale: CGFloat)?
+  private var viewport: (size: CGSize, scale: CGFloat)?
   var template: AVPlayerItem?
 
-  @MainActor func update(
+  @MainActor mutating func update(
     _ item: AVPlayerItem, box: CGSize, scale: CGFloat, fit: UInt32, picture: CGSize,
-    fullScreen: Bool, looper: AVPlayerLooper?
+    inline: Bool, looper: AVPlayerLooper?
   ) {
     guard let asset = item.asset as? AVURLAsset, !asset.url.isFileURL else { return }
+    if let snapshot, snapshot.size.width > 0, snapshot.size.height > 0, snapshot.scale > 0 {
+      viewport = snapshot
+    } else if box.width > 0, box.height > 0, scale > 0 {
+      viewport = (box, scale)
+    }
     let limit =
-      fullScreen
-      ? videoResolution(box: box, scale: scale, fit: 1, picture: .zero)
-      : videoResolution(
-        box: snapshot?.size ?? box, scale: snapshot?.scale ?? scale,
-        fit: fit, picture: picture)
+      inline
+      ? videoResolution(
+        box: viewport?.size ?? .zero, scale: viewport?.scale ?? scale, fit: fit, picture: picture
+      ) : .zero
     func apply(_ target: AVPlayerItem) {
       if target.preferredMaximumResolution != limit { target.preferredMaximumResolution = limit }
     }

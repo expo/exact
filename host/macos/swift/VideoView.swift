@@ -30,11 +30,12 @@ final class SceneVideoView: NSView, MacBorderSurface {
   var controls: NSView?
   var disabled = false
   var pointerNone = false
-  private var resolution = VideoResolution()
+  private(set) var resolution = VideoResolution()
   private var looper: AVPlayerLooper? {
     didSet { if looper == nil { resolution.template = nil } }
   }
   private var currentItemObserver: NSKeyValueObservation?
+  private var statusObserver: NSKeyValueObservation?
   private var sizeObserver: NSKeyValueObservation?
   /// A seek waits for the first item, then belongs to that pass until it completes.
   private var pendingSeek: (time: CMTime, item: AVPlayerItem?, notify: Bool)?
@@ -105,6 +106,7 @@ final class SceneVideoView: NSView, MacBorderSurface {
     nodeId = newId
     incarnation &+= 1
     stopPlayback()
+    resolution = VideoResolution()
     forgetPart(self)
     source = ""
     resolvedAssetURL = nil
@@ -129,6 +131,7 @@ final class SceneVideoView: NSView, MacBorderSurface {
   private func releasePlayer() {
     currentItemObserver?.invalidate()
     currentItemObserver = nil
+    statusObserver = nil
     sizeObserver?.invalidate()
     sizeObserver = nil
     looper?.disableLooping()
@@ -269,11 +272,18 @@ final class SceneVideoView: NSView, MacBorderSurface {
   }
 
   private func observeItem(_ item: AVPlayerItem?) {
+    statusObserver = nil
     sizeObserver?.invalidate()
     sizeObserver = nil
     guard let item else { return }
-    if let pendingSeek, pendingSeek.item == nil, item.status == .readyToPlay {
-      seek(to: pendingSeek.time, on: item, notify: pendingSeek.notify)
+    updateResolution()
+    statusObserver = item.observe(\.status, options: [.initial, .new]) { [weak self] observed, _ in
+      DispatchQueue.main.async {
+        guard let self, self.player?.currentItem === observed, observed.status == .readyToPlay,
+          let pending = self.pendingSeek, pending.item == nil
+        else { return }
+        self.seek(to: pending.time, on: observed, notify: pending.notify)
+      }
     }
     sizeObserver = item.observe(\.presentationSize, options: [.initial, .new]) { [weak self] _, _ in
       DispatchQueue.main.async { self?.updateVideoLayout() }
@@ -291,7 +301,7 @@ final class SceneVideoView: NSView, MacBorderSurface {
     enterPart(self, queuePlayer)
     if playsPart(self) { seek(to: .zero, on: queuePlayer.currentItem) }
     watchVideo(self, queuePlayer, source, looper)
-    currentItemObserver = queuePlayer.observe(\.currentItem?.status, options: [.initial, .new]) {
+    currentItemObserver = queuePlayer.observe(\.currentItem, options: [.initial, .new]) {
       [weak self] qPlayer, _ in
       DispatchQueue.main.async {
         guard let self, self.player === qPlayer else { return }
@@ -335,7 +345,8 @@ final class SceneVideoView: NSView, MacBorderSurface {
     window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
   }
 
-  weak var fullScreenPicture: NSView?
+  var fullScreen = false { didSet { updateResolution() } }
+  var floating = false { didSet { updateResolution() } }
 
   func updateResolution() {
     guard let item = player?.currentItem else { return }
@@ -343,10 +354,9 @@ final class SceneVideoView: NSView, MacBorderSurface {
   }
 
   private func setResolution(_ item: AVPlayerItem, picture: CGSize) {
-    let face = fullScreenPicture ?? self
     resolution.update(
-      item, box: face.bounds.size, scale: Self.displayScale(face.window),
-      fit: playback.fit, picture: picture, fullScreen: fullScreenPicture != nil, looper: looper)
+      item, box: bounds.size, scale: Self.displayScale(window),
+      fit: playback.fit, picture: picture, inline: !fullScreen && !floating, looper: looper)
   }
 
   private func fillQueue(_ queuePlayer: AVQueuePlayer, _ url: URL) {
