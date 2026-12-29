@@ -11,6 +11,7 @@ test('keyed rows reconcile without rescanning or retaining old orders',()=>{
   const source=readFileSync(resolve(root,'web/src/sources-keyed.js'),'utf8');
   const ids=[],resources=[{members:[],each:true,entries:()=>ids.map(id=>[id,id]),initial:()=>'',gate:()=>false,args:id=>[id]}];
   const run=Function('resources','forced',source+';return gates')(resources,new Set());
+  ids.push(true,'true',false,'false','0',0);
   for(let i=0;i<64;i++){ids.push(i);run();}
   let reads=0;
   for(const row of resources.slice(1)){
@@ -19,7 +20,8 @@ test('keyed rows reconcile without rescanning or retaining old orders',()=>{
   }
   ids.reverse();
   run();
-  expect(resources[0].members.map(i=>resources[i].key)).toEqual(ids.map(String));
+  expect(resources[0].members.map(i=>resources[i].key)).toEqual(ids);
+  expect(new Set(resources[0].members).size).toBe(new Set(ids).size);
   expect(reads).toBeLessThanOrEqual(2*ids.length);
   expect(resources.slice(1).some(row=>row.members)).toBe(false);
 });
