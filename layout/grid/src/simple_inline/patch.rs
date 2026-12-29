@@ -7,7 +7,7 @@
 //! - Single-row patch (Sparse): when a single row's height changes by `dy`,
 //!   re-solves only the `<= ncols` cells on that row and shifts subsequent rows
 //!   via `ChildList::shift_y_from`.
-use super::patch_env::{recover_extent, ItemCell, PatchEnv, Prebuilt};
+use super::patch_env::{aligns_to_baseline, recover_extent, ItemCell, PatchEnv, Prebuilt};
 use crate::geometry::*;
 #[cfg(exact_core_no_std)]
 #[allow(unused_imports)]
@@ -491,10 +491,7 @@ pub(super) fn try_patch_prev_grid(
         let meets = |&d: &usize| c.row_start < cells[d].row_end && cells[d].row_start < c.row_end;
         dirty.iter().any(meets)
     };
-    let shares = |k: usize| {
-        let align = item_alignment(s, tree.style(kids[k]), 1).0;
-        matches!(align, AlignSelf::Baseline | AlignSelf::LastBaseline)
-    };
+    let shares = |k: usize| aligns_to_baseline(s, tree.style(kids[k]));
     if (0..kids.len()).any(|k| near(&cells[k]) && !dirty.contains(&k) && shares(k)) {
         return None;
     }
