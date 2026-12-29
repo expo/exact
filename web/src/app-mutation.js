@@ -5,11 +5,11 @@ async function appMutationStart(entry) {
     const current = () => /*login.current*/!hidden && mutations[entry.mutation].active.includes(entry);
     const module = await $appLoad(appSource,current);
     if (!current()) return;
-    const call = module[appSource];
+    /*copies.wait*/const call = module[appSource];
     reply = {value: await call(...args)};
   } catch (error) {
     reply = {kind: 'Error', code: $appCode(error), message: $appMessage(error)};
-  }
+  }/*copies.end*/
   /*login.complete*/complete(entry.capability, reply);
 }
 

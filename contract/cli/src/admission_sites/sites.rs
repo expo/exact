@@ -388,8 +388,17 @@ impl SourceMap {
                 .scale_pair
                 .and_then(|span| scale_pair_error(target, span)),
         );
-        if let Some((span, name)) = &sites.transform {
-            errors.extend(transform_list_error(target, name.as_deref(), *span));
+        if let Some((span, name)) = sites
+            .animated_transform
+            .as_ref()
+            .or(sites.transform.as_ref())
+        {
+            errors.extend(transform_list_error(
+                sites.animated_transform.is_some(),
+                target,
+                name.as_deref(),
+                *span,
+            ));
         }
         errors.extend(
             sites

@@ -13,6 +13,7 @@ ${body}`;
 const members = (head, size) => JSON.stringify([
   ...head, ...Array.from({ length:size - 3 }, (_, index) => `tail-${index}`),
 ]);
+const moving = Array.from({ length:40 }, (_, index) => `row-${index}`);
 
 export const edits = {
   blur: windowed => `component App
@@ -40,13 +41,20 @@ export const edits = {
 `,
   focus: windowed => `component App
   state rows = ["A", "B"]
-  state moved = false
   action reorder
-    rows = moved ? ["B", "A"] : ${JSON.stringify(['A', ...Array.from({length:62}, (_, i) => String(i)), 'B'])}
-    moved = !moved
+    rows = ["B", "A"]
   view
     column${list(windowed, 'rows', `            button press=reorder testId=\`button-\${row}\`
               text row`)}
+`,
+  moved: windowed => `component App
+  state rows = ${JSON.stringify(moving)}
+  action move
+    rows = ${JSON.stringify([...moving.slice(1), moving[0]])}
+  view
+    column
+      button press=move testId="move"
+        text "Move"${list(windowed, 'rows', '            input aria-label=row testId=row')}
 `,
   nested: (windowed, edit = '') => `component App
   state draft = "A"
@@ -134,13 +142,23 @@ export async function observeEdit({ cli, engine }, kind, mode, source, change = 
       const focused = page.getByTestId('button-B');
       await focused.press('Space');
       await nextPaint(page);
-      expect(await page.evaluate(() => document.activeElement.closest('[aria-posinset]')?.getAttribute('aria-posinset'))).toBe('64');
-      await page.keyboard.press('Space');
-      await nextPaint(page);
       result = await page.getByTestId('list').evaluate(node => ({
         order:[...node.querySelectorAll('button')].map(button => button.textContent),
         focus:document.activeElement.dataset.testid ?? null,
       }));
+    } else if (kind === 'moved') {
+      const field = page.getByTestId('row-0');
+      await field.pressSequentially('typed');
+      result = await field.evaluate(async node => {
+        const read = () => [node.isConnected, node.value, document.activeElement === node,
+          node.closest('[aria-posinset]')?.getAttribute('aria-posinset')];
+        document.querySelector('[data-testid=move]').click();
+        const task = read();
+        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        const rows = [...document.querySelectorAll('[aria-posinset]')];
+        const order = rows.map(row => Number(row.getAttribute('aria-posinset')));
+        return { task, settled:read(), sorted:order.every((at, i) => !i || order[i - 1] < at) };
+      });
     } else if (kind === 'literal') {
       await page.getByTestId('count').click();
       result = { rows:await page.getByTestId('item').allTextContents(), count:await page.getByTestId('count').textContent() };
@@ -207,10 +225,15 @@ export function registerWindowEdits(options) {
           expect(settled).toEqual(['1', '1']);
         }
       });
+      test(`${mode} reordered surviving rows settle in order and keep focus`, async () => {
+        expect(await observeEdit(options, 'focus', mode, edits.focus(true)))
+          .toEqual({ order:['B', 'A'], focus:'button-B' });
+      });
     }
-    test(`${mode} reordered surviving rows settle in order and keep focus`, async () => {
-      expect(await observeEdit(options, 'focus', mode, edits.focus(true)))
-        .toEqual({ order:['B', 'A'], focus:'button-B' });
+    test(`${mode} focused row that moves out of the window keeps its draft`, async () => {
+      const kept = [true, 'typed', true, '40'];
+      expect(await observeEdit(options, 'moved', mode, edits.moved(true)))
+        .toEqual({ task:kept, settled:kept, sorted:true });
     });
     test(`${mode} window keeps a draft when its bound value stays equal`, async () => {
       const check = async change => {

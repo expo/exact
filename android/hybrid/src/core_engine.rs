@@ -10,7 +10,10 @@ use exact_plan::input::{PlanInput, PlanRef};
 use exact_plan::Plan;
 
 // The linked keyframes name `alloc::borrow::Cow`.
-#[cfg(all(exact_core_product, any(exact_android_keyframes, exact_exit_motion)))]
+#[cfg(all(
+    exact_core_product,
+    any(exact_android_keyframes, exact_exit_motion, exact_box_transforms)
+))]
 extern crate alloc;
 
 #[cfg(exact_core_product)]
@@ -279,6 +282,8 @@ fn check_presenters(plan: &Plan) -> Result<(), String> {
         "Android -exact-exit-animation requires --cfg exact_native --cfg exact_exit_motion"
     } else if !(native && cfg!(exact_transforms)) && link::plan_uses_android_transforms(plan) {
         "Android transforms require --cfg exact_native --cfg exact_transforms"
+    } else if !cfg!(exact_box_transforms) && link::plan_uses_box_lists(plan) {
+        "Android box transform lists require --cfg exact_box_transforms"
     } else if !(native && cfg!(exact_gradients)) && link::plan_uses_gradient(plan) {
         "Android linear backgrounds require --cfg exact_native --cfg exact_gradients"
     } else if !cfg!(exact_background_layers) && link::plan_uses_background_layers(plan) {
