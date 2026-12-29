@@ -156,7 +156,9 @@ extension SessionView {
   @inline(__always) func forgetMarkedRange<T>(_ input: T) {}
   @inline(__always) func repaintLine<T>(_ input: T) {}
   @inline(__always) func retireDecorations<T>(_ input: T) {}
-  @inline(__always) func observeMarkedRange<T>(_ input: T, beforeWrite: String? = nil) {}
+  @inline(__always) func observeMarkedRange<T>(_ input: T) {}
+  @inline(__always) func awaitingCommit<T>(_ input: T) -> Bool { false }
+  @inline(__always) func restorePlainEdit<T>(_ input: T, _ id: UInt32, _ flags: UInt32) {}
   @inline(__always) func sendMarkedInput<T>(_ id: T, _ text: String, _ capture: FieldCapture)
     -> Bool
   { false }
@@ -343,7 +345,11 @@ extension SessionView: UITextFieldDelegate {
     // An unchanged scene leaves equivalent input alone. Never normalize an undelivered edit.
     if equivalent && source == .input { return }
     if equivalent || source != .assignment, known?.utf8.elementsEqual(live.utf8) == false { return }
-    observeMarkedRange(input, beforeWrite: live)
+    if awaitingCommit(input) {
+      dirtyFields[id] = (known, source)
+      observeMarkedRange(input)
+      return
+    }
     worked("field-write", id)
     forgetFieldLength(input)
     if !equivalent, fieldCompletion(input, .cancel) { clearTextInputChange(id) }
@@ -473,7 +479,7 @@ extension SessionView: UITextFieldDelegate {
       self.settleFields()
     }
   }
-  // FieldSubmit supplies the UITextField overload when the plan selects it.
+  // FieldAccessory supplies the UITextField overload when the plan selects it.
   @inline(__always) private func updateFieldAccessory<T>(_ field: T, refreshing: Bool) -> Bool {
     false
   }
@@ -558,7 +564,11 @@ extension SessionView: UITextFieldDelegate {
     #endif
     if allowed { observeMarkedRange(input) }
     if allowed && textInputIsChangeOnly(n.flags) {
-      recordTextInputChangeDraft(id, input, target, n.flags)
+      if n.flags & SceneFlag.fieldChange != 0 {
+        recordTextInputChangeDraft(id, input, target, n.flags)
+      } else {
+        restorePlainEdit(input, id, n.flags)
+      }
       return
     }
     worked("field-edit-read", id)
