@@ -18,6 +18,7 @@ import AVFoundation
 
 /// Play and a visible frame can arrive in either order. Keep the decision to show the
 /// film for this source even when a later update replaces the poster or pauses the player.
+/// A video without a poster keeps it too, because the address can arrive after playback.
 @MainActor private final class VideoPoster {
   static let key = unsafeBitCast(VideoPoster.self, to: UnsafeRawPointer.self)
   weak var view: SceneVideoView?
@@ -35,10 +36,7 @@ import AVFoundation
   weak var item: AVPlayerItem?
   var afterLayout: (() -> Void)?
 
-  init(_ view: SceneVideoView) {
-    self.view = view
-    started = moved(view)
-  }
+  init(_ view: SceneVideoView) { self.view = view }
 
   // Both hosts update the layout when the queue changes its current item.
   private func watchItem(_ view: SceneVideoView) {
@@ -47,24 +45,20 @@ import AVFoundation
     jump = nil
     item = view.player?.currentItem
     guard let item else { return }
-    if moved(view) { started = true }
     jump = NotificationCenter.default.addObserver(
-      forName: AVPlayerItem.timeJumpedNotification, object: item, queue: .main
-    ) { [weak self, weak item] _ in
-      MainActor.assumeIsolated {
-        guard let self, let view = self.view, let item, item === view.player?.currentItem,
-          self.moved(view)
+      forName: AVPlayerItem.timeJumpedNotification, object: item, queue: nil
+    ) { [weak self] note in
+      // A loading item also reports the time where it starts. Read the status now, because it
+      // can change before the main queue runs.
+      guard let item = note.object as? AVPlayerItem, item.status == .readyToPlay else { return }
+      DispatchQueue.main.async {
+        // The view reports its own seeks to `movePoster` if they remove the poster.
+        guard let self, let view = self.view, item === view.player?.currentItem,
+          view.resumeAt == nil
         else { return }
         self.start()
       }
     }
-  }
-
-  private func moved(_ view: SceneVideoView) -> Bool {
-    guard let time = view.resumeAt ?? view.player?.currentTime(), time.isNumeric else {
-      return false
-    }
-    return time > firstPartFrame(view)
   }
 
   private func follow(_ player: AVPlayer?) {
@@ -124,7 +118,10 @@ import AVFoundation
         }
       }
     }
-    if started && (transport?.isReadyForDisplay ?? layer.isReadyForDisplay) {
+    // A layer that showed another film still reports its frame while this item loads.
+    if started, item?.status == .readyToPlay,
+      transport?.isReadyForDisplay ?? layer.isReadyForDisplay
+    {
       finished = true
       ready = nil
       rate = nil
@@ -139,7 +136,13 @@ import AVFoundation
     }
     guard let picture else { return }
     let parent = face?.contentOverlayView ?? view
-    if picture.superview !== parent { parent.addSubview(picture) }
+    if picture.superview !== parent {
+      parent.addSubview(picture)
+      #if os(macOS)
+        // Border layers belong to the video's layer and stay above its poster.
+        picture.layer?.zPosition = parent === view ? -1 : 0
+      #endif
+    }
     if picture.frame != parent.bounds { picture.frame = parent.bounds }
     // AVKit draws its own picture behind the overlay. Mask it even in the margins
     // of a contained poster. A plain player leaves the authored background visible.
@@ -161,19 +164,25 @@ extension SceneVideoView {
     }
   }
 
+  fileprivate var trackedPoster: VideoPoster {
+    if let poster { return poster }
+    let state = VideoPoster(self)
+    poster = state
+    return state
+  }
+
   func showPoster(
     _ source: String, kind: UInt32, fit: UInt32, loader: PosterLoader, size: CGSize = .zero,
     scale: CGFloat? = nil
   ) {
-    guard !source.isEmpty || poster != nil else { return }
     let fit: UInt32 = fit == 0 ? 2 : fit
-    let state = poster ?? VideoPoster(self)
-    if poster == nil { poster = state }
+    let state = trackedPoster
     if !state.source.utf8.elementsEqual(source.utf8) {
       state.clear()
       state.source = source
     }
-    guard !state.finished, !source.isEmpty else { return }
+    guard !source.isEmpty else { return state.place() }
+    guard !state.finished else { return }
     let box = size.width > 0 && size.height > 0 ? size : bounds.size
     if box.width <= 0 || box.height <= 0 {
       state.afterLayout = { [weak self] in
@@ -211,11 +220,16 @@ extension SceneVideoView {
   }
 }
 
-@MainActor func forgetPoster(_ view: SceneVideoView) {
+@MainActor func forgetPoster(_ view: SceneVideoView, keepingDisplay: Bool = false) {
+  #if os(iOS)
+    if keepingDisplay {
+      view.poster?.afterLayout = nil
+      view.poster?.picture?.retireImage(keepingDisplay: true)
+      return
+    }
+  #endif
   view.poster?.clear()
   view.poster = nil
 }
-@MainActor func movePoster(_ view: SceneVideoView) { view.poster?.start() }
+@MainActor func movePoster(_ view: SceneVideoView) { view.trackedPoster.start() }
 @MainActor func placePoster(_ view: SceneVideoView) { view.poster?.place() }
-
-@MainActor private func firstPartFrame<T>(_: T) -> CMTime { .zero }

@@ -272,6 +272,13 @@ pub fn check_ios_product(
     let named = refusals.get(first_mode).map(|r| r.message.clone());
     let is_new = |message: &String| named.as_ref() != Some(message);
     let background = modules::requests_background_audio(&manifest.json);
+    // `playback` stops at the background mode of a shared player.
+    if background && !standalone {
+        refusals.extend(
+            classify::unlinked_video_poster(plan)
+                .map(|(key, m)| app_error(Some(key.into()), m.into(), Some(m.into()))),
+        );
+    }
     let mode_error = match playback(plan, &manifest.json, standalone) {
         Err((_, message)) if background => Some(message.to_owned()),
         Err((key, message)) => {

@@ -157,7 +157,7 @@ final class SceneVideoView: UIView {
     let seeks = positioned || part != nil
 
     (self.volume, authoredRate, self.position) = (volume, rate, position)
-    if positioned && !sourceChanged { movePoster(self) }
+    if seeks && !sourceChanged { movePoster(self) }
     if sourceChanged || positioned {
       requested =
         position >= 0 ? CMTime(seconds: Double(position), preferredTimescale: 600) : .invalid
@@ -173,6 +173,7 @@ final class SceneVideoView: UIView {
       self.source = source
       self.isBundled = bundled
       rebuildPlayer(seekTo: position > 0 ? requested : nil, notify: position > 0)
+      if position > 0 { movePoster(self) }
     } else if relooped && !source.isEmpty && (player == nil || playsPart(self)) {
       rebuildPlayer(
         seekTo: seeks ? requested : resumeAt,
@@ -324,7 +325,7 @@ final class SceneVideoView: UIView {
   }
 
   func stop(keepingDisplay: Bool = false) {
-    if !keepingDisplay { forgetPoster(self) }
+    forgetPoster(self, keepingDisplay: keepingDisplay)
     unwatchVideo(self)
     unload(keepingDisplay: keepingDisplay)
   }
@@ -616,7 +617,7 @@ private func presentVideoControls<T: UIView>(
   _ host: T, _ current: UIViewController?, _ player: AVPlayer?, _ picture: AVPlayerLayer
 ) -> UIViewController? { nil }
 
-@MainActor private func forgetPoster<T: UIView>(_: T) {}
+@MainActor private func forgetPoster<T: UIView>(_: T, keepingDisplay: Bool = false) {}
 @MainActor private func placePoster<T: UIView>(_: T) {}
 @MainActor private func movePoster<T: UIView>(_: T) {}
 

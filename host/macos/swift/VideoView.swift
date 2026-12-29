@@ -174,6 +174,7 @@ final class SceneVideoView: NSView, MacBorderSurface {
     if sourceChanged ? position > 0 : position >= 0 && previous.position != position {
       seek(to: Double(position))
     } else if let part {
+      movePoster(self)
       seek(to: part.start, notify: false)
     }
     if sourceChanged || previous.paused != playback.paused {

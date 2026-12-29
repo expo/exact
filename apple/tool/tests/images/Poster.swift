@@ -123,6 +123,8 @@ import UIKit
     view.resetRecycledVideo()
     view.frame = box
     view.configure(source: clip, flags: flags, fit: 2, label: "")
+    // The host reports a video without a poster too.
+    view.showPoster("", kind: 0, fit: 2, loader: loader)
     view.player?.play()
     guard await until({ (view.player?.currentTime().seconds ?? 0) > 0.2 }) else {
       return "late play"
@@ -138,6 +140,72 @@ import UIKit
     guard await until({ view.subviews.contains { ($0 as? SceneImageView)?.displayedImage != nil } })
     else { return "layout" }
     view.resetRecycledVideo()
-    return view.subviews.contains { $0 is SceneImageView } ? "reuse" : "ok"
+    if view.subviews.contains(where: { $0 is SceneImageView }) { return "reuse" }
+
+    func cover() -> SceneImageView? {
+      picture() ?? view.subviews.compactMap { $0 as? SceneImageView }.first
+    }
+    func author(_ start: Double? = nil, position: Float = -1, poster: Bool = true) {
+      view.resetRecycledVideo()
+      view.frame = box
+      let times = start.map { "\0" + String($0.bitPattern, radix: 16) + "\0" }
+      view.configure(
+        source: clip + (times ?? ""), flags: 1 | 4 | 16 | (times == nil ? 0 : 1024), fit: 2,
+        label: "", position: position)
+      view.showPoster(poster ? "assets/cover.png" : "", kind: 1, fit: 2, loader: loader)
+    }
+    func ready() async -> Bool {
+      await until {
+        view.player?.currentItem?.status == .readyToPlay
+          && view.playerLayer.isReadyForDisplay && view.resumeAt == nil
+          && (view.playerLayer.isHidden || cover() == nil)
+      }
+    }
+    func seek(_ seconds: Double) {
+      view.player!.seek(
+        to: CMTime(seconds: seconds, preferredTimescale: 600),
+        toleranceBefore: .zero, toleranceAfter: .zero)
+    }
+
+    // The poster's address arrives after the film played and went back to its first frame.
+    author(poster: false)
+    guard await ready() else { return "film without a poster" }
+    view.player!.play()
+    guard await until({ view.player!.currentTime().seconds > 0.2 }) else { return "early play" }
+    view.player!.pause()
+    await view.player!.seek(to: .zero, toleranceBefore: .zero, toleranceAfter: .zero)
+    show()
+    if cover() != nil { return "poster after an early play" }
+
+    author(1, position: 1)
+    guard await until({ view.playerLayer.isReadyForDisplay && cover() == nil }) else {
+      return "currentTime at startTime"
+    }
+    author()
+    guard await ready(), cover()?.displayedImage != nil else { return "before a seek to 0" }
+    view.seek(to: 0)
+    guard await until({ cover() == nil }) else { return "a seek to 0" }
+    // The controls move the player without the view.
+    for back in [0.5, 0.9] {
+      author(1)
+      guard await ready(), cover()?.displayedImage != nil else { return "before startTime" }
+      seek(back)
+      guard await until({ cover() == nil }) else { return "a move to \(back)" }
+    }
+
+    // A page that goes away keeps its picture and cancels one that still loads.
+    let argument = CommandLine.arguments.firstIndex(of: "--image-base")!
+    let base = CommandLine.arguments[argument + 1]
+    author(poster: false)
+    view.showPoster(base + "/fast", kind: 0, fit: 2, loader: loader)
+    guard await until({ cover()?.displayedImage != nil }) else { return "remote poster" }
+    view.stop(keepingDisplay: true)
+    if cover()?.displayedImage == nil { return "a leaving page lost its poster" }
+    author(poster: false)
+    view.showPoster(base + "/slow", kind: 0, fit: 2, loader: loader)
+    func waits() -> Bool { loader.flights.values.contains { !$0.demands.isEmpty } }
+    guard waits() else { return "remote request" }
+    view.stop(keepingDisplay: true)
+    return waits() ? "a leaving page kept its request" : "ok"
   }
 }

@@ -256,6 +256,31 @@ fn ios_video_stamp_separates_player_settings_from_host_support() {
     }
 }
 
+#[test]
+fn a_shared_ios_player_names_its_poster_beside_background_audio() {
+    let shared = r#"{"app":{"id":"org.example.player","name":"Player"},"worlds":{"world":"exact-game-plant-life"}HOST}"#;
+    for host in ["", r#","host":{"ios":{"backgroundModes":["audio"]}}"#] {
+        let app = shared.replace("HOST", host);
+        let files = &[POSTER[0], ("app.json", app.as_bytes())];
+        let (out, _) = run("exact check ios", files);
+        let named = |key: &str| {
+            let of = out
+                .findings
+                .iter()
+                .filter(|f| f.actual.as_deref() == Some(key));
+            of.count()
+        };
+        assert_eq!(named("video.poster"), 1, "{:?}", out.findings);
+        let mode = usize::from(!host.is_empty());
+        assert_eq!(
+            named("host.ios.backgroundModes"),
+            mode,
+            "{:?}",
+            out.findings
+        );
+    }
+}
+
 #[cfg(target_os = "macos")]
 #[test]
 fn macos_video_build_keeps_the_binding_and_product_refusals() {

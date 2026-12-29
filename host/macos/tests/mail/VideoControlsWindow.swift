@@ -207,11 +207,69 @@ extension ExactMacAppDelegate {
     until("scrub removes the poster") { picture() == nil }
     probe.resetForRecycle(newId: 0)
     probe.configure(source: clip, flags: flags, fit: 2, label: "")
+    // The host reports a video without a poster too.
+    probe.showPoster("", kind: 0, fit: 2, loader: loader)
     probe.player?.play()
     until("late play") { (probe.player?.currentTime().seconds ?? 0) > 0.2 }
     probe.player?.pause()
     show()
     if picture() != nil { fatalError("poster covered a paused frame") }
+    func poster() -> SceneImageView? {
+      probe.subviews.compactMap { $0 as? SceneImageView }.first
+    }
+    func author(_ start: Double? = nil, position: Float = -1, covered: Bool = true) {
+      probe.resetForRecycle(newId: 0)
+      let times = start.map { "\0" + String($0.bitPattern, radix: 16) + "\0" }
+      probe.configure(
+        source: clip + (times ?? ""), flags: 1 | 4 | 16 | (times == nil ? 0 : 1024), fit: 2,
+        label: "", position: position)
+      probe.showPoster(covered ? "assets/cover.png" : "", kind: 1, fit: 2, loader: loader)
+    }
+    func untilReady() {
+      until("film behind its poster") {
+        probe.player?.currentItem?.status == .readyToPlay
+          && probe.playerLayer.isReadyForDisplay && probe.resumeAt == nil
+          && (probe.playerLayer.isHidden || poster() == nil)
+      }
+    }
+    func seek(_ seconds: Double) {
+      probe.player!.seek(
+        to: CMTime(seconds: seconds, preferredTimescale: 600),
+        toleranceBefore: .zero, toleranceAfter: .zero)
+    }
+    // The poster's address arrives after the film played and went back to its first frame.
+    author(covered: false)
+    untilReady()
+    probe.player!.play()
+    until("early play") { probe.player!.currentTime().seconds > 0.2 }
+    probe.player!.pause()
+    seek(0)
+    until("the first frame") { probe.player!.currentTime().seconds == 0 }
+    show()
+    if poster() != nil { fatalError("poster covered a film that had played") }
+    author(1, position: 1)
+    until("currentTime at startTime removes the poster") {
+      probe.playerLayer.isReadyForDisplay && poster() == nil
+    }
+    author()
+    untilReady()
+    guard let shown = poster(), (shown.layer?.zPosition ?? 0) < 0 else {
+      fatalError("the poster lies above the border layers")
+    }
+    // A layer that showed a film reports a frame while the next one loads.
+    author()
+    guard probe.playerLayer.isReadyForDisplay else { fatalError("no frame of the last film") }
+    probe.seek(to: 0)
+    if poster() == nil { fatalError("the poster left before the next film had a frame") }
+    until("a seek to 0 removes the poster") { poster() == nil }
+    // The controls move the player without the view.
+    for back in [0.5, 0.9] {
+      author(1)
+      untilReady()
+      if poster() == nil { fatalError("startTime removed the poster") }
+      seek(back)
+      until("a move to \(back) removes the poster") { poster() == nil }
+    }
     probe.stopPlayback()
     probe.removeFromSuperview()
     // A bound request shows and retires the transport around one player and playhead.

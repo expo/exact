@@ -292,10 +292,11 @@ fn video_poster_waits_for_a_frame() -> Result<()> {
             "apple/tool/tests/images/Poster.swift",
         ],
     )?;
+    let server = network::Server::start();
     let mut device = Simulator::named(&name)?;
     let result = (|| -> Result<()> {
         device.install(&product)?;
-        let row = device.launch_once(&product, "poster.json", &[])?;
+        let row = device.launch_once(&product, "poster.json", &["--image-base", &server.base])?;
         assert_eq!(row["passed"], true, "{row}");
         Ok(())
     })();
