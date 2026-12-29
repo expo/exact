@@ -716,6 +716,9 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                         ) {
                             return verdict;
                         }
+                        if self.is_empty_link(id) {
+                            return Verdict::Dropped;
+                        }
                     }
                     #[cfg(not(any(exact_core_no_std, target_os = "android", target_os = "ios")))]
                     if let Event::MousePress { release, .. } = *event {
