@@ -455,7 +455,7 @@ impl DataSource for Notes {
 | `fs.stat` | | `size`, `isFile`, `isDirectory`, `modifiedMs` |
 | `fs.readdir` | | The names |
 
-- **A path starts with `app:/data/`, `app:/cache/` or `app:/tmp/`.** Make a folder with `fs.mkdir` before you write in it. An `image` can show a picture that you save under `app:/data/`.
+- **A path starts with `app:/data/`, `app:/cache/` or `app:/tmp/`.** Make a folder with `fs.mkdir` before you write in it. On iOS and macOS an `image` can show a picture that you save under `app:/data/`.
 - **A query that the app no longer waits for stops at its next operation,** and `parse` does not run. An operation that has started finishes, so replace an important file with `fs.atomicWriteFile`.
 - **A path outside the grants** reaches `parse` as an error, such as `fs.read app:/data/note.txt is not granted`. Write the grants as one string, as for a secret.
 - **iOS and macOS** serve these requests in a standalone build. **Linux** needs a presenter with the `query-files` feature: add it after `query-clock` in the command under [Live queries](#live-queries). An app with live activities or signed updates cannot use them there.

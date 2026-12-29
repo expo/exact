@@ -5,7 +5,7 @@ use exact_data_seam::storage::MISSING;
 use exact_fs::app_fs::AppDirectories;
 use exact_fs::fs::{run_with_context, FsContext, FsOp, FsResult};
 use exact_fs::FsError;
-use exact_grants::GrantSet;
+use exact_grants::{GrantSet, Operation};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
@@ -112,8 +112,11 @@ impl Files {
         let result = run_with_context(&context, known, &path, destination, bytes.as_deref());
         result.map(encoded).map_err(|e| match e {
             FsError::Denied { capability } => {
-                let path = match (capability, destination) {
-                    ("fs.write", Some(to)) => to,
+                // A move writes at both paths, and any other operation only at the last one.
+                let write = Operation::FsWrite { path: path.clone() };
+                let source = known == FsOp::Rename && !grants.permits(&write);
+                let path = match destination {
+                    Some(to) if capability == "fs.write" && !source => to,
                     _ => &path,
                 };
                 format!("{capability} {path} is not granted").into()

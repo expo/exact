@@ -111,6 +111,9 @@ fn a_stream_from_a_thread_reaches_the_view() {
             .recv_timeout(Duration::from_secs(10))
             .expect("an answer or a wake");
     }
+    // An answered query is waited for no more.
+    let awaited = unsafe { &(*raw.cast::<Worker>()).awaited };
+    assert!(awaited.lock().unwrap().is_empty());
     unsafe { exact_mac_calls_close(raw) };
     // The worker and the source let go of the callback, so nothing can post any more.
     while wakes.recv_timeout(Duration::from_secs(10)).is_ok() {}

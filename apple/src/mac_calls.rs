@@ -429,6 +429,8 @@ impl Worker {
         #[cfg(all(feature = "ibex-carrier", any(exact_app_http, test)))]
         self.http
             .finish(answers.iter().map(|a| Interim::info(&a.0).ticket));
+        #[cfg(exact_live_queries)]
+        self.forget(answers.iter().map(|a| Interim::info(&a.0).ticket));
         let calls = next(self, answers)?;
         #[cfg(all(feature = "ibex-carrier", any(exact_app_http, test)))]
         for call in &calls {
@@ -454,6 +456,12 @@ impl Worker {
                 .map_err(|_| "Mac app worker closed")?;
         }
         Ok(())
+    }
+
+    #[cfg(exact_live_queries)]
+    fn forget(&self, tickets: impl Iterator<Item = u64>) {
+        let mut awaited = self.awaited.lock().unwrap();
+        tickets.for_each(|ticket| drop(awaited.remove(&ticket)));
     }
 
     #[cfg(all(feature = "app-modules", feature = "ibex-carrier"))]
@@ -648,13 +656,35 @@ pub unsafe extern "C" fn exact_http_download_install(
 #[cfg(not(feature = "data-actor"))]
 pub unsafe fn exchange_worker_calls(
     raw: *mut c_void,
-    #[cfg(all(feature = "ibex-carrier", any(exact_app_http, test)))] retired: &[u64],
+    #[cfg(any(
+        exact_live_queries,
+        all(feature = "ibex-carrier", any(exact_app_http, test))
+    ))]
+    retired: &[u64],
     next: impl FnOnce(Answers) -> Result<Batch, String>,
 ) -> Result<(), String> {
     let worker = raw.cast::<Worker>().as_mut().ok_or("missing app worker")?;
     #[cfg(all(feature = "ibex-carrier", any(exact_app_http, test)))]
     worker.http.finish(retired.iter().copied());
+    #[cfg(exact_live_queries)]
+    worker.forget(retired.iter().copied());
     worker.exchange(|_, answers| next(answers))
+}
+
+/// Pass a wake of the data source on through `reread`, once no query is out. A wake that
+/// `reread` does not take stays for the next turn.
+///
+/// # Safety
+/// As for [`exchange_worker_calls`].
+#[doc(hidden)]
+#[cfg(exact_live_queries)]
+pub unsafe fn take_query_wake(raw: *mut c_void, reread: impl FnOnce() -> bool) {
+    let Some(worker) = raw.cast::<Worker>().as_ref() else {
+        return;
+    };
+    if worker.waiting == 0 && worker.woken.swap(false, Ordering::AcqRel) && !reread() {
+        worker.woken.store(true, Ordering::Release);
+    }
 }
 
 /// # Safety

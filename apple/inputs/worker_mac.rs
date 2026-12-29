@@ -581,6 +581,25 @@ impl WorkerCore {
             wake.call();
         }
     }
+
+    /// Tell main which queries the engine stopped waiting for. The loader reports only the
+    /// requests of its own.
+    #[cfg(all(exact_mac_calls, exact_live_queries))]
+    pub(super) fn retire_queries(&mut self) {
+        let engine = &self.loaded.engine;
+        let mut meta = self.meta.0.lock().unwrap();
+        let app = &mut meta.appkit;
+        app.calls.retain(|c| engine.accepts_reply(&c.capability));
+        let ended = app.asked.extract_if(.., |cap| !engine.accepts_reply(cap));
+        let ended: Vec<_> = ended.map(|cap| cap.ticket()).collect();
+        return_if!(ended.is_empty() => ());
+        app.retired.extend(ended);
+        let wake = meta.wake.clone();
+        drop(meta);
+        if let Some(wake) = wake {
+            wake.call();
+        }
+    }
 }
 
 worker_ffi! {
@@ -770,8 +789,11 @@ pub(super) struct Projection {
     dropped_presses: u32,
     #[cfg(exact_mac_calls)]
     pub(super) calls: Vec<Call<<CoreEngine as Engine>::Capability>>,
-    #[cfg(all(exact_mac_calls, exact_app_http))]
+    #[cfg(all(exact_mac_calls, any(exact_app_http, exact_live_queries)))]
     pub(super) retired: Vec<Ticket>,
+    /// The queries that main took and the engine still waits for.
+    #[cfg(all(exact_mac_calls, exact_live_queries))]
+    pub(super) asked: Vec<<CoreEngine as Engine>::Capability>,
     #[cfg(exact_mac_modules)]
     pub(super) modules: modules::Projection,
 }
@@ -1093,11 +1115,11 @@ pub unsafe extern "C" fn exact_worker_mac_calls_pump(
     }) {
         worker.mailbox().request_revision();
     }
-    #[cfg(exact_app_http)]
+    #[cfg(any(exact_app_http, exact_live_queries))]
     let retired = std::mem::take(&mut s.meta.0.lock().unwrap().appkit.retired);
     let result = exact_apple_session::mac_calls::exchange_worker_calls(
         raw,
-        #[cfg(exact_app_http)]
+        #[cfg(any(exact_app_http, exact_live_queries))]
         &retired,
         |answers| {
             for (cap, reply) in answers {
@@ -1118,12 +1140,25 @@ pub unsafe extern "C" fn exact_worker_mac_calls_pump(
                     .deliver_pending(&mut s.pending_replies)
                     .map_err(|e| format!("app reply refused: {e:?}"))?;
             }
-            Ok(std::mem::take(&mut s.meta.0.lock().unwrap().appkit.calls))
+            let app = &mut s.meta.0.lock().unwrap().appkit;
+            let calls = std::mem::take(&mut app.calls);
+            #[cfg(exact_live_queries)]
+            app.asked.extend(calls.iter().map(|c| c.capability.clone()));
+            Ok(calls)
         },
     );
     if let Err(error) = result {
         s.error = error;
         return false;
+    }
+    // A reread before a waiting answer would drop that answer.
+    #[cfg(exact_live_queries)]
+    if s.pending_replies.is_empty() {
+        exact_apple_session::mac_calls::take_query_wake(raw, || {
+            let mut signals = s.pending_signals.lock().unwrap();
+            let post = || worker.post_scroll_or_wake(Event::Clock { by_ms: None });
+            admit_signal(&mut signals, WorkerSignal::Reread, post).is_ok()
+        });
     }
     true
 }

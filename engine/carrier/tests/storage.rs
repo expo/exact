@@ -163,7 +163,7 @@ fn a_request_outside_the_grants_or_the_folders_is_refused_by_name() {
     let mut notes = Adapter(Notes::default());
     let mut host = files(
         dir.path(),
-        "fs.read app:/data/today.txt\nfs.write app:/cache",
+        "fs.read app:/data/today.txt\nfs.read app:/cache\nfs.write app:/cache",
     );
     let outside = dir.path().join("secret.txt");
     let outside = outside.to_str().unwrap();
@@ -182,6 +182,16 @@ fn a_request_outside_the_grants_or_the_folders_is_refused_by_name() {
             "fs.copyFile",
             &["path", NOTE, "destination", "app:/data/b"],
             "fs.write app:/data/b is not granted",
+        ),
+        (
+            "fs.rename",
+            &["path", NOTE, "destination", "app:/cache/a"],
+            "fs.write app:/data/today.txt is not granted",
+        ),
+        (
+            "fs.rename",
+            &["path", "app:/cache/a", "destination", NOTE],
+            "fs.write app:/data/today.txt is not granted",
         ),
         (
             "fs.readFile",
