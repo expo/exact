@@ -634,6 +634,7 @@ export function declaredSplitTests({ test, afterAll }) {
     ['across the first and next detail', 'split-composition'],
     ['in a list with viewport groups', 'split-composition-range'],
     ['a sheet', 'split-composition', '/', 'sheet-link', 'sheet'],
+    ['a sheet over viewport groups', 'split-composition-range', '/', 'sheet-link', 'sheet'],
     ['a conditional modal', 'split-departure', '/', 'sheet-link', 'sheet'],
     ['a removed filter', 'filter-removed', '/', 'first-link', 'pane-first'],
     ['a filter losing autofocus', 'filter-unfocused', '/', 'first-link', 'pane-first'],
