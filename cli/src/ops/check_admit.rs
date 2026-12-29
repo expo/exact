@@ -33,6 +33,9 @@ pub(super) fn android_queries(
     pack: bool,
     origin: bool,
 ) -> Result<bool, String> {
+    if exact_android_tool::app_code::present(ctx.map.compiled_app_root()) {
+        return Ok(false);
+    }
     if let Some((manifest, _)) = ctx.map.admitted_manifest() {
         let standalone = !pack
             && request.flags.get("export-host-pack") != Some(&true)
@@ -79,6 +82,9 @@ pub(super) fn release_inputs(
             message
         }
         "android" if !android_queries => {
+            if exact_android_tool::app_code::present(root) {
+                return None;
+            }
             // The APK stage gets app.ibc only from compiling app.ts.
             let sources = exact_core_plan::app_sources(ctx.plan).join(", ");
             format!("Android app sources require nonempty assets/app.ibc. Export {sources} from app.ts beside app.contract.")
@@ -148,7 +154,18 @@ pub(super) fn app_module(
         return Some(Diagnostic::new(ids::CHECK_WARNING, message).actual(e.code()));
     }
     let release = request.flags.get("release") == Some(&true);
-    let message = exact_apple_tool::build::actor::check_module(ctx.plan, ctx.map, release).err()?;
+    let owned = if ctx.host == "android" && exact_android_tool::app_code::present(root) {
+        match exact_android_tool::app_code::sources(root) {
+            Ok(owned) => owned,
+            // `app_code::check_android` already reports the malformed export line.
+            Err(_) => return None,
+        }
+    } else {
+        Vec::new()
+    };
+    let message =
+        exact_apple_tool::build::actor::check_module_excluding(ctx.plan, ctx.map, release, &owned)
+            .err()?;
     Some(Diagnostic::new(ids::CHECK_FINDING, message))
 }
 

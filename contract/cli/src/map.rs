@@ -379,6 +379,18 @@ impl SourceMap {
         needed_locally: bool,
         check_secondary: bool,
     ) -> Result<Option<PublicationDeclarations>, String> {
+        self.publication_declarations_excluding(plan, needed_locally, check_secondary, &[])
+    }
+
+    /// Like [`Self::publication_declarations`], omitting sources answered by compiled app code
+    /// (`app.rs`, LLP 1279).
+    pub fn publication_declarations_excluding(
+        &self,
+        plan: &exact_plan::Plan,
+        needed_locally: bool,
+        check_secondary: bool,
+        excluding: &[String],
+    ) -> Result<Option<PublicationDeclarations>, String> {
         let exports = self
             .sources
             .app_design_source
@@ -404,7 +416,7 @@ impl SourceMap {
         let text = crate::typescript_exporting(
             widget_plan.as_ref().unwrap_or(plan),
             exports.as_deref(),
-            &[],
+            excluding,
         )?;
         Ok(Some(PublicationDeclarations {
             text,
