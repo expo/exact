@@ -13,6 +13,13 @@ pub fn declaration(b: &BindingsRow) -> bool {
     b.kind == BindingKind::Style && b.id == VISIBILITY_ID
 }
 
+/// What a declared word sets. Any other word leaves the element that of the one around it.
+pub fn word(text: &str) -> Option<bool> {
+    let is = |word: &&str| text.trim().eq_ignore_ascii_case(word);
+    let hidden = ["hidden", "collapse"].iter().any(is);
+    (hidden || ["visible", "initial"].iter().any(is)).then_some(!hidden)
+}
+
 /// Whether any binding of the plan sets it.
 pub fn declared(p: &Plan) -> bool {
     p.bindings.iter().any(|b| declaration(&b))
@@ -25,6 +32,39 @@ pub fn at(p: &Plan, id: NodesId) -> bool {
     declared(&node)
         || node.node_type == NodeType::Text as u8
             && node.parent.is_some_and(|parent| declared(&p.node(parent)))
+}
+
+/// Whether an element that can be `visible` is inside one that can be hidden. CSS shows it there,
+/// and a host that hides a whole subtree cannot.
+#[cfg(not(exact_core_product))]
+pub fn shows_inside_hidden(p: &Plan) -> bool {
+    let keyframes = |b: &BindingsRow| {
+        use exact_motion::{Keyframes, Property::Visibility};
+        b.is_style(StyleId::Animation)
+            && p.keyframes.iter().any(|row| {
+                Keyframes::parse(p.str(row.css))
+                    .is_ok_and(|rule| rule.properties().contains(&Visibility))
+            })
+    };
+    let can = |n: &NodesRow, visible: bool| {
+        node_bindings(p, n).any(|b| {
+            let other = |v: exact_plan::Value| (word(v.as_str()?) != Some(visible)).then_some(());
+            declaration(&b) && crate::binding_closed_values(p, &b, other).is_none() || keyframes(&b)
+        })
+    };
+    let mut index = Default::default();
+    let mounts: crate::Mounts<'_> = crate::Mounts::new(p, &mut index);
+    p.nodes.iter().any(|n| {
+        if !can(&n, true) {
+            return false;
+        }
+        let mut inside = false;
+        mounts.ancestors_until(n.parent, n.arm, None, |id, _, _| {
+            inside |= can(&p.node(id), false);
+            inside
+        });
+        inside
+    })
 }
 
 /// This checks the declaration. Callers check for children and admission

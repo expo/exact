@@ -493,6 +493,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                                 || chosen_transition
                                 || b.is_style(StyleId::Cursor)
                                 || b.is_style(StyleId::FontSmoothing)
+                                || (links.carries_visibility() && visibility::declaration(&b))
                                 || theme::contextual(links)
                                 || (SELECT & COMPONENTS != 0 && !p.component_defs.is_empty())))
                         && !(matches!(rule, Lower::ControlType) && theme::contextual(links))
@@ -1395,6 +1396,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
             }
             if SELECT & links.property_mask & HIDDEN_TEXT != 0
                 && visibility::declaration(&b)
+                && !links.carries_visibility()
                 && !hidden_content(node_id)
             {
                 mark(

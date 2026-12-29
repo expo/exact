@@ -131,7 +131,7 @@ fn classify_read<const LISTS: bool, const ROWS: u32>(
     }
     if const { ROWS & crate::HIDDEN_TEXT != 0 }
         && crate::visibility::declaration(b)
-        && !columns.is_some_and(crate::ColumnLink::authored)
+        && !columns.is_some_and(crate::ColumnLink::visibility)
     {
         return Ok(None);
     }

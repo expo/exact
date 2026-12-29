@@ -7,6 +7,8 @@ use gtk4::{graphene::Point, PickFlags};
 mod drags;
 #[path = "motion_ends.rs"]
 mod ends;
+#[path = "visibility.rs"]
+mod visibility;
 
 const CARD: &str = r##"component App:
   state open = false

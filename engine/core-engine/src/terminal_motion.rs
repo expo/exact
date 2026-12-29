@@ -16,6 +16,8 @@ pub struct MotionStyle {
     /// no transition.
     pub calculation: Calculation,
     pub degrees: f32,
+    /// Its own `visibility`, `None` when it takes that of the element around it.
+    pub visible: Option<bool>,
     /// The text of its `transform` list, `"none"` while the declaration has no value, and
     /// `None` when the node declares none.
     pub list: Option<String>,
@@ -51,11 +53,12 @@ impl TimelineStyle {
 }
 
 impl MotionStyle {
-    /// Whether the node itself has a transform or can move, fade or change color.
+    /// Whether the node itself has a transform or a visibility, or can move, fade or change color.
     pub fn plays(&self) -> bool {
         self.scale != [1.; 2]
             || self.translate != [0.; 4]
             || self.degrees != 0.
+            || self.visible.is_some()
             || [&self.list, &self.transition, &self.animation, &self.exit]
                 .iter()
                 .any(|text| text.is_some())
@@ -74,6 +77,7 @@ pub(super) fn declared(plan: &Plan, uses: &exact_core_plan::Counts) -> bool {
             "rotate_axis",
             "drag_timeline",
             "timeline_scope",
+            "visibility",
         ];
         known.contains(&style) || style.starts_with("scale") || style.starts_with("translate")
     };
@@ -129,7 +133,7 @@ pub(super) fn own_ink<const DATA: bool, const SELECT: u32>(
     })
 }
 
-/// `None` for a node that has no transform, declares no motion and names no timeline.
+/// `None` for a node that has no transform, declares no motion or visibility and names no timeline.
 pub(super) fn read<const DATA: bool, const SELECT: u32>(
     session: &Session<DATA, SELECT>,
     slot: exact_core::SlotId,
@@ -177,6 +181,9 @@ pub(super) fn read<const DATA: bool, const SELECT: u32>(
         scale: paint.and_then(|p| p.scale).unwrap_or([1.; 2]),
         translate: [x, y, across, down],
         calculation: paint.map_or_else(Default::default, PaintInputs::calculation),
+        visible: text(StyleId::Visibility)
+            .as_deref()
+            .and_then(exact_core_plan::visibility::word),
         degrees: turn.and_then(presentation::planar_degrees).unwrap_or(0.),
         list,
         origin: [ox, oy, ow, oh],

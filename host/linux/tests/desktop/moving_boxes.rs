@@ -455,3 +455,63 @@ component App:
     );
     admit(&still).unwrap();
 }
+
+#[test]
+fn seeded_visible_element_inside_a_hidden_one_is_refused_with_its_repair() {
+    let source = r##"keyframes blink:
+  from visibility="hidden"
+
+component App:
+  state open = true
+  action toggle:
+    open = !open
+  view:
+    column:
+      button "Toggle" press=toggle
+      column OUTER:
+        Part(open=open)
+
+component Part:
+  props:
+    open: bool
+  view:
+    button "Save" visibility=(open ? "INNER" : "hidden")
+"##;
+    let outer = |style: &str| source.replace("OUTER", style);
+    let bound =
+        outer(r#"visibility=(open ? "visible" : "hidden") transition="visibility 0s 600ms""#);
+    let hides = "Linux hides everything inside an element that is not visible";
+    for hidden in [
+        &bound,
+        &outer("visibility=\"hidden\""),
+        &outer("animation=\"blink 1s\""),
+    ] {
+        let why = admit(&hidden.replace("INNER", "visible")).unwrap_err();
+        assert!(why.contains(hides) && why.contains("\"unset\""), "{why}");
+        let source = hidden.replace("INNER", "unset");
+        let plan = contract::compile(&source).unwrap();
+        assert_eq!(admit(&source).unwrap().provider(&plan), Provider::Motion);
+    }
+    let beside = outer("visibility=\"visible\"").replace("INNER", "visible");
+    admit(&beside).unwrap();
+}
+
+#[test]
+fn seeded_hidden_dialog_is_refused_and_a_hidden_sample_keeps_its_room() {
+    let source = r#"component App:
+  view:
+    column id="card" width=200:
+      text "888" visibility="hidden"
+"#;
+    let plan = contract::compile(source).unwrap();
+    let links = exact_linux_api::desktop_links();
+    let mut host =
+        exact_linux::Host::<(), ()>::boot_product(plan, "/", (), (), (400, 300), links).unwrap();
+    host.frame().unwrap();
+    let card = host.find("card").unwrap();
+    assert!(host.snapshot().item(card).unwrap().node.height > 10.);
+    admit(source).unwrap();
+    let dialog = "component App:\n  view:\n    dialog id=\"card\" visibility=\"hidden\":\n      text \"Hi\"\n";
+    let why = admit(dialog).unwrap_err();
+    assert!(why.contains("A dialog only fades on Linux"), "{why}");
+}

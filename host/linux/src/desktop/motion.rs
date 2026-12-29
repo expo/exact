@@ -22,6 +22,7 @@ pub(super) struct Motion {
     calculation: Calculation,
     scale: Value,
     rotate: Value,
+    visible: bool,
     /// `None` where neither the box nor its keyframes have a `transform`.
     list: Option<TransformList>,
     /// From the center: pixels across and down, then percentages of the box.
@@ -164,6 +165,7 @@ impl Motion {
             calculation: style.calculation,
             scale: Value::new(wide, high),
             rotate: Value::scalar(style.degrees.into()),
+            visible: style.visible != Some(false),
             transitions: transitions
                 .transpose()
                 .map_err(|e| e.to_string())?
@@ -218,6 +220,8 @@ pub(super) struct Moved {
     /// the pointer.
     styled: [Option<Value>; 2],
     cover: native::Background,
+    /// Its `visibility` hides it now.
+    hidden: bool,
     /// GTK last placed the widget away from its layout.
     posed: Cell<bool>,
     kept: bool,
@@ -259,13 +263,14 @@ fn numbered(generation: u32, node: u32) -> u64 {
     u64::from(generation) << 32 | u64::from(node)
 }
 
-const SLOTS: [Slot; 6] = [
+const SLOTS: [Slot; 7] = [
     Slot::Opacity,
     Slot::Translate,
     Slot::Scale,
     Slot::Rotate,
     Slot::BackgroundColor,
     Slot::Color,
+    Slot::Visibility,
 ];
 
 fn colour(rgba: u32) -> Value {
@@ -292,6 +297,10 @@ impl Moved {
     }
 
     fn show(&mut self, slot: Slot, value: Value) {
+        if slot == Slot::Visibility {
+            self.hide(value == Value::ZERO);
+            return;
+        }
         self.shown[SLOTS.iter().position(|s| *s == slot).unwrap()] = value;
         match slot {
             Slot::Opacity => {
@@ -312,10 +321,26 @@ impl Moved {
         }
     }
 
+    /// GTK can focus and read out a widget that it does not draw.
+    fn hide(&mut self, hidden: bool) {
+        if std::mem::replace(&mut self.hidden, hidden) == hidden {
+            return;
+        }
+        self.reveal();
+        if self.leaving.is_none() {
+            // A label sets its own `can-focus`, and Tab passes over one that is not drawn.
+            if !self.widget.is::<gtk4::Label>() {
+                self.widget.set_can_focus(!hidden);
+            }
+            let state = gtk4::accessible::State::Hidden(hidden);
+            self.widget.update_state(&[state]);
+        }
+    }
+
     /// GTK still picks a box that its transform leaves no area.
     fn reveal(&self) {
         let scale = self.scale();
-        let seen = scale.x != 0. && scale.y != 0. && invert(self.matrix).is_some();
+        let seen = !self.hidden && scale.x != 0. && scale.y != 0. && invert(self.matrix).is_some();
         self.widget.set_child_visible(seen);
     }
 
@@ -825,6 +850,7 @@ impl Player {
                 paint,
                 styled,
                 ink,
+                hidden: before.as_ref().is_some_and(|m| m.hidden),
                 posed: Cell::new(before.as_ref().is_some_and(|m| m.posed.get())),
                 list: track,
                 matrix: IDENTITY,
@@ -853,6 +879,7 @@ impl Player {
             motion.rotate,
             colour(paint.background_light),
             ink.unwrap_or(Value::ZERO),
+            Value::scalar(f64::from(motion.visible)),
         ]) {
             let _ = state.engine.observe(Change {
                 node: key,
@@ -998,6 +1025,7 @@ impl Play for Rc<Player> {
                     ends.cut(*key);
                 }
                 moved.cover.cover(&moved.widget, String::new());
+                moved.hide(false);
                 moved.widget.set_child_visible(true);
                 if let Some(parent) = moved.widget.parent().filter(|_| moved.posed.get()) {
                     parent.queue_allocate();
