@@ -114,7 +114,11 @@ fn route_panels() {
     let dest = app.path().join(module);
     std::fs::create_dir_all(dest.join("macos")).unwrap();
     let src = ws.join("host/macos/tests/package").join(module);
-    for file in ["module.contract", "macos/DesktopWindow.swift"] {
+    for file in [
+        "module.contract",
+        "macos/DesktopWindow.swift",
+        "macos/PanelEdge.swift",
+    ] {
         std::fs::copy(src.join(file), dest.join(file)).unwrap();
     }
     let (plan, _) = exact_macos::build::compile_app_plan(app.path()).unwrap();
@@ -129,7 +133,10 @@ fn route_panels() {
         app.path(),
         &ws.join("target/macos-meter"),
         "Meter",
-        include_str!("Meter.swift"),
+        concat!(
+            include_str!("../package/modules/desktop-window/macos/PanelEdge.swift"),
+            include_str!("Meter.swift")
+        ),
         false,
     );
 }

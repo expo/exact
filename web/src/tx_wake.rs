@@ -182,11 +182,12 @@ pub(crate) const CLOSED: &str = "[inert],:disabled:not(fieldset)";
 pub(crate) const CLOSED_OR_LINK: &str = "a,[inert],:disabled:not(fieldset)";
 
 // Even a pointerdown can replace the form before the browser sends its body, and an Enter in a field
-// can press a button that sets the method. A field with the name `form` hides the property of its
-// form, so test the element itself too.
+// can press a button that sets the method. A label presses its control, whose form can stand
+// elsewhere. A field with the name `form` hides the property of its form, so look for the form
+// around the target too.
 pub(crate) const LISTEN: &str = "on=(t,k,f)=>t.addEventListener(k,e=>{\
-const n=e.submitter||e.target.closest?.('button,input,textarea,select,form');\
-if(n?.formMethod!=='post'&&![n,n?.form].some(f=>f?.matches?.('[method=post i],:has([formmethod=post i])')))f(e)},sig)";
+const c=s=>e.target.closest?.(s),t=e.submitter||c('button,input,textarea,select,label'),n=t?.control||t;\
+if(n?.formMethod!=='post'&&![n?.form,c('form')].some(f=>f?.matches?.('[method=post i],:has([formmethod=post i])')))f(e)},sig)";
 
 /// Restore edits before the actions that read them. An event still on its way to a field
 /// needs no replay. A cancelled click needs the browser to run the button's command too.

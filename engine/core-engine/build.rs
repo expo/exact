@@ -65,6 +65,8 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_selection_events)");
     println!("cargo:rustc-check-cfg=cfg(exact_access_focus)");
     println!("cargo:rustc-check-cfg=cfg(exact_file_error)");
+    println!("cargo:rustc-check-cfg=cfg(exact_file_folders)");
+    println!("cargo:rustc-check-cfg=cfg(exact_file_photos)");
     println!("cargo:rustc-check-cfg=cfg(exact_mac_file_drops)");
     println!("cargo:rustc-check-cfg=cfg(exact_link_drags)");
     println!("cargo:rustc-check-cfg=cfg(exact_drag_results)");
@@ -145,8 +147,10 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_sdui)");
     println!("cargo:rustc-check-cfg=cfg(exact_text_language)");
     println!("cargo:rustc-check-cfg=cfg(exact_scroll_clip)");
+    println!("cargo:rustc-check-cfg=cfg(exact_pointer_titles)");
     println!("cargo:rustc-check-cfg=cfg(exact_hover_look)");
     println!("cargo:rustc-check-cfg=cfg(exact_scroll_zoom)");
+    println!("cargo:rustc-check-cfg=cfg(exact_mac_sidebar_sections)");
     println!("cargo:rustc-check-cfg=cfg(exact_mac_meter)");
     println!("cargo:rustc-check-cfg=cfg(exact_inset_clip)");
     println!("cargo:rustc-check-cfg=cfg(exact_shared_labels)");

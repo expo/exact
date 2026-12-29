@@ -738,6 +738,9 @@ pub(super) fn keyframe_anim_row(
     if enter.is_empty() && exit.is_empty() && timeline.is_none() {
         return Ok(None);
     }
+    if !exact_scene::motion::KEYFRAME_WIRE {
+        return Err("KeyframeAnim needs keyframes or a timeline in the product links".into());
+    }
     let map_easing = |e: &AnimEasing| match e {
         &AnimEasing::Steps { count, position } => WireEasing::Steps { count, position },
         AnimEasing::Linear => WireEasing::Linear,
@@ -1234,49 +1237,50 @@ mod material_tests;
 #[cfg(test)]
 mod meter_tests;
 
-/// The title of an element. AppKit also takes the description, which follows it after a NUL.
-#[cfg(any(
-    all(exact_native, not(exact_advisory)),
-    all(exact_advisory, exact_host_appkit)
-))]
-pub(super) fn advisory(
-    _: exact_scene::Kind,
-    _: u32,
-    set: Option<&dyn Set>,
-) -> Result<Option<String>, exact_core::CoreFault> {
-    let text = |id| -> Result<_, exact_core::CoreFault> {
-        let text = set.and_then(|s| column_text(s, id));
-        let text = text.map(|t| t.try_string()).transpose()?;
-        Ok(text.filter(|t| !t.is_empty()))
-    };
-    let title = text(PropId::Title)?;
-    #[cfg(exact_advisory)]
-    if let Some(hint) = text(PropId::AccessibilityHint)? {
-        return Ok(Some(title.unwrap_or_default() + "\0" + &hint));
-    }
-    Ok(title)
-}
-
-/// The description of an element. UIKit and Android show no title.
-#[cfg(all(exact_advisory, not(exact_host_appkit)))]
+/// Apple hosts that show a title and speak a description keep them in the same
+/// row, separated by a NUL. A description alone starts with the separator.
+#[cfg(any(exact_native, exact_advisory))]
 pub(super) fn advisory(
     kind: exact_scene::Kind,
     role: u32,
     set: Option<&dyn Set>,
 ) -> Result<Option<String>, exact_core::CoreFault> {
-    use exact_scene::{Kind, Role};
-    let Some(hint) = set.and_then(|s| column_text(s, PropId::AccessibilityHint)) else {
-        return Ok(None);
+    let text = |id| {
+        set.and_then(|s| column_text(s, id))
+            .filter(|value| !value.with_str(str::is_empty))
+            .map(|value| value.try_string())
+            .transpose()
     };
-    match kind {
-        Kind::Button | Kind::Pressable | Kind::Field | Kind::Switch => {}
-        Kind::NativeView => return Ok(None),
-        _ if cfg!(exact_android_canvas) => {}
-        _ if role == Role::Link as u32 || role == Role::Image as u32 => {}
-        _ => return Ok(None),
+    let hint = if cfg!(exact_advisory) && speaks_hint(kind, role) {
+        text(PropId::AccessibilityHint)?
+    } else {
+        None
+    };
+    if cfg!(all(
+        exact_advisory,
+        not(any(exact_host_appkit, exact_pointer_titles))
+    )) {
+        return Ok(hint);
     }
-    let hint = hint.try_string()?;
-    Ok((!hint.is_empty()).then_some(hint))
+    let title = text(PropId::Title)?;
+    Ok(match hint {
+        Some(hint) => Some(title.unwrap_or_default() + "\0" + &hint),
+        None => title,
+    })
+}
+
+#[cfg(any(exact_native, exact_advisory))]
+fn speaks_hint(kind: exact_scene::Kind, role: u32) -> bool {
+    use exact_scene::{Kind, Role};
+    cfg!(exact_host_appkit)
+        || kind != Kind::NativeView
+            && (cfg!(exact_android_canvas)
+                || matches!(
+                    kind,
+                    Kind::Button | Kind::Pressable | Kind::Field | Kind::Switch
+                )
+                || role == Role::Link as u32
+                || role == Role::Image as u32)
 }
 
 #[cfg(all(exact_access_options, not(exact_host_appkit)))]

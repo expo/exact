@@ -27,6 +27,14 @@ pub(crate) fn emit_dialog_and_menu_links(selected: &SelectedPlan, swift: &mut St
         include_str!("../swift/ListMenus.swift")
     ] else r#"@inline(__always) func takeMacListKeys(_: SessionView, _: Snapshot, _: ExactSceneNode, shortcut: Bool) -> Bool? { nil }
 "#);
+    if selected.archive_plan.list_selection {
+        swift_sources!(swift; selected.list_menus && selected.shortcuts => [
+            include_str!("../swift/ListClipboard.swift")
+        ] else r#"extension FlippedDocumentView {
+  @inline(__always) func offersListEdit(_: Selector) -> Bool? { nil }
+}
+"#);
+    }
     // `Menus.swift` is linked with each menu host.
     swift_sources!(swift; !selected.list_menus && selected.has_menu_host() => [r#"struct MacListMenus {
   @inline(__always) var onList: Bool {
@@ -42,26 +50,35 @@ pub(crate) fn emit_dialog_and_menu_links(selected: &SelectedPlan, swift: &mut St
 @inline(__always) func unwatchMacListMenu(_: MacMenuHost, _: NSMenu?) {}
 extension MacMenuHost { @inline(__always) func listMenuClosed(_: NSMenu) {} }
 "#]);
-    swift_sources!(swift; menus && selected.ordered_keys && selected.focus_events && selected.shortcuts => [r#"final class AppMenuBar: NSMenu {
+    let focus = menus && selected.ordered_keys && selected.focus_events && selected.shortcuts;
+    let find = menus && selected.archive_plan.editor_find && selected.field;
+    swift_sources!(swift; focus || find => [r#"final class AppMenuBar: NSMenu {
   override func performKeyEquivalent(with event: NSEvent) -> Bool {
     let delegate = NSApp.delegate as? ExactMacAppDelegate
     let controller = delegate?.mainMenuControllerStorage as? MacMainMenuController
-    if let host = MainActor.assumeIsolated({ controller?.activeHost?.host }),
+    let active = MainActor.assumeIsolated { controller?.activeHost?.host }
+"#,
+        optional(find, r#"    let editorOwnsKey = MainActor.assumeIsolated {
+      macFindAction(event, in: event.window ?? NSApp.keyWindow ?? active?.window) != nil
+    }
+    if editorOwnsKey { return false }
+"#),
+        optional(focus, r#"    if let host = active,
       host.isWindowKey, event.window == nil || event.window === host.window,
       holdFocusEquivalent(host, event)
     {
       return true
     }
-    return super.performKeyEquivalent(with: event)
+"#),
+        r#"    return super.performKeyEquivalent(with: event)
   }
 }
-
-func holdFocusEquivalent(_ host: SessionView, _ event: NSEvent) -> Bool {
+"#] else "typealias AppMenuBar = NSMenu\n");
+    swift_sources!(swift; focus => [r#"func holdFocusEquivalent(_ host: SessionView, _ event: NSEvent) -> Bool {
   host.flushPendingFocusOut()
   return MainActor.assumeIsolated { host.shortcutInput.holdEquivalent(event, host) }
 }
-"#] else r#"typealias AppMenuBar = NSMenu
-@inline(__always) func holdFocusEquivalent(_ host: SessionView, _ event: NSEvent) -> Bool { false }
+"#] else r#"@inline(__always) func holdFocusEquivalent(_ host: SessionView, _ event: NSEvent) -> Bool { false }
 "#);
     swift_sources!(swift; menus || selected.tab_sidebar || (selected.native_hints && selected.nav_chrome) => [r#"private struct LengthPrefixedParts {
   private var bytes: ArraySlice<UInt8>

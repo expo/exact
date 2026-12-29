@@ -187,13 +187,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             let Some(Value::Str(word)) = set.as_ref().and_then(|set| set.get(COLUMN)) else {
                 return false;
             };
-            // Any other word leaves the style unset, so the element inherits.
-            let own = word.with_str(|word| match word.trim() {
-                "hidden" | "collapse" => Some(true),
-                "visible" | "initial" => Some(false),
-                _ => None,
-            });
-            hidden = own == Some(true);
+            let own = word.with_str(exact_core_plan::visibility::word);
+            hidden = own == Some(false);
             own.is_some()
         });
         hidden

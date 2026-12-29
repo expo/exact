@@ -13,7 +13,10 @@ fn seeded_letter_spacing_fits_at_the_reported_width() {
         theme: Some(pango::FontDescription::from_string("Sans 10")),
     }
     .measurer();
-    for spacing in [0.0, 0.8, 1., 2.5] {
+    for (spacing, clamp) in [0.0, 0.8, 1., 2.5]
+        .into_iter()
+        .flat_map(|spacing| [0, 1, 2].map(|clamp| (spacing, clamp)))
+    {
         let style = ResolvedStyle {
             font_size: 12.,
             font_weight: 700,
@@ -21,10 +24,12 @@ fn seeded_letter_spacing_fits_at_the_reported_width() {
             ..ResolvedStyle::initial()
         };
         let runs = [TextRun::new("Matches", style)];
+        let mut paragraph = Paragraph::initial(style);
+        paragraph.line_clamp = clamp;
         let measure = |width| {
             font.measure(&Measurement {
                 runs: &runs,
-                paragraph: Paragraph::initial(style),
+                paragraph: paragraph.clone(),
                 width,
                 height: AxisOffer::MaxContent,
                 exclusions: &[],
@@ -36,11 +41,12 @@ fn seeded_letter_spacing_fits_at_the_reported_width() {
         assert_eq!(roomy.width, natural.width);
         let offered = measure(AxisOffer::Definite(natural.width));
         assert_eq!(
-            offered.height, natural.height,
-            "spacing {spacing}, width {}",
+            offered, natural,
+            "spacing {spacing}, clamp {clamp}, width {}",
             natural.width
         );
-        assert!(measure(AxisOffer::Definite(natural.width / 2.)).height > natural.height);
+        let half = measure(AxisOffer::Definite(natural.width / 2.));
+        assert_eq!(half.height > natural.height, clamp != 1);
     }
 }
 

@@ -761,7 +761,9 @@ fn runtime_for(
     let mut removal = String::new();
     removal.push_if(kinds.contains(&EventKind::Wheel), include_str!("wheel.js"));
     let resize = kinds.contains(&EventKind::Resize);
-    removal.push_if(resize, include_str!("resize.js"));
+    if resize {
+        removal.push_str(&compact_script(include_str!("resize.js")));
+    }
     let truncation = kinds.contains(&EventKind::Truncationchange);
     if truncation {
         removal.push_str(&compact_script(include_str!("truncation.js")));

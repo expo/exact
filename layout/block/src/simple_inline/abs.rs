@@ -27,6 +27,9 @@ pub(super) fn place_simple_abs_children(
     cold: &mut ColdContext<'_>,
     budget: &mut Budget,
 ) -> Option<()> {
+    if !OUT_OF_FLOW {
+        return None;
+    }
     let tree = ctx.tree;
     let containing = AbsoluteParent::new((node, s), (Solver::Block, run), sp.env, size);
     let prev = cold.prev;

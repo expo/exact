@@ -424,7 +424,7 @@ component App:
 
 ### Let VoiceOver move between some rows of a list
 
-On iOS, `-exact-rotor` adds a named entry to VoiceOver's rotor that moves between the rows you choose. Here a person can go from one missed answer to the next:
+On iOS and macOS, `-exact-rotor` adds a named entry to VoiceOver's rotor that moves between the rows you choose. Here a person can go from one missed answer to the next:
 
 ```contract
 component App:
@@ -445,7 +445,7 @@ component App:
 - The rotor follows the order of the rows in the list, not the order of `keys`. When no row matches, VoiceOver does not offer the entry.
 - Moving to a row does not press it. In a row with several controls, VoiceOver goes to the first one.
 - Put one keyed `for` in the list and one element, such as a `button` or `column`, in each row. The compiler refuses a header beside the loop, a section, and a component or an `if` as the row. It also refuses `virtualized=true`, so leave that out.
-- The web, macOS, Android, Linux and Windows refuse the attribute. There, add a button that toggles a state such as `onlyMissed`, and show the chosen rows with `for row in rows.filter(r => !onlyMissed || missedIds.includes(r)) key=row:`.
+- The web, Android, Linux and Windows refuse the attribute. There, add a button that toggles a state such as `onlyMissed`, and show the chosen rows with `for row in rows.filter(r => !onlyMissed || missedIds.includes(r)) key=row:`.
 
 ## Actions beyond a press
 
@@ -482,6 +482,38 @@ the playback button twice: with `magic-tap` under `if page.platform == "ios":`,
 and without it in the `else:`. For `escape`, use
 `if page.platform == "ios" || page.platform == "macos":`. Here `page` comes from
 [`exactPage()`](../../@main/modules/BUILTINS.md).
+
+On iOS, give a reader's Next button `page-next` so Speak Screen and
+VoiceOver can turn the page during continuous reading. Keep the button
+on screen after the selectable paragraphs. Leave it out on the last page.
+
+```contract
+component App:
+  state page = 1
+  action nextPage:
+    page = page + 1
+  view:
+    article:
+      text `Page ${page}` user-select="text"
+      text `Last line of page ${page}` user-select="text"
+      if page < 3:
+        button "Next page" press=nextPage -exact-accessibility-action="page-next"
+```
+
+Only the last visible selectable paragraph in the front page or sheet
+tells iOS to turn. This works with `user-select="text"` on the paragraph
+or its `article`, including paragraphs with inline links or symbols.
+Keep controls and clocks outside the selectable text.
+
+Have `press` replace the selectable paragraphs or change their text. If the
+next page takes time to load, keep the current paragraphs in place until
+the new ones are ready. iOS gets one notification when the new page
+appears. Put its first line first in reading order. If you mount pages
+ahead of time, set `aria-hidden=true` on each inactive page and clear it
+when that page comes into view.
+
+On macOS, Android, the web, Linux and Windows, omit
+`-exact-accessibility-action` and keep the button for manual turns.
 
 - **Reorder.** A row that can be dragged by a handle also gets "Move up" and "Move down" on iOS, macOS and Android. iOS and Android add "Move to" for each other list that takes the row. The host announces the move.
 - **Swipe to delete.** Give the row or [card](interactions.md#let-people-swipe-a-card-to-delete-it) a visible delete button too. The web, Linux and Windows refuse `delete` on either.
@@ -736,7 +768,7 @@ component App:
 
 - First try stacking the controls when `accessibilityTextSize` is true. Use a limit only when people can read the same words and use the same controls at full size elsewhere, as in the expanded player. Never limit body text or forms.
 - The value is `none`, `x-small`, `small`, `medium`, `large`, `x-large`, `xx-large`, `xxx-large` or `accessibility-1` to `accessibility-5`. `large` is the size of a new iPhone, and `xxx-large` is the largest one outside the accessibility sizes. A state can supply the value. Setting it to `none` removes the local limit immediately.
-- Named fonts, `rem` lengths and the line heights that depend on them use the group’s text size. So do symbols sized with a font and the titles of native buttons. A size in points stays fixed.
+- Named fonts, `rem` lengths and the line heights that depend on them use the group’s text size. So do symbols sized with a font and the titles of native buttons. In an iOS source build, the checkbox, pop-up menu and single-date button also take their size from the group. A size in points stays fixed.
 - An element inside can only lower the limit. `accessibility-3` or `none` inside a group at `xxx-large` changes nothing.
 - `accessibilityTextSize` still reports the size that the reader chose.
 - `exact check macos` warns that Exact ignores the limit because it uses a fixed body size on macOS. `exact check` refuses the property for the web, Android, Linux and Windows.

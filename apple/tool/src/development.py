@@ -209,7 +209,7 @@ def mac_identity(identity, profile):
     return selector, name.startswith("Developer ID Application: ")
 
 
-def select(profile, identity, team, now, mac=False):
+def select(profile, identity, team, now, mac=False, store=False):
     certs = profile.get("DeveloperCertificates")
     require(isinstance(certs, list) and all(isinstance(c, bytes) for c in certs), "DeveloperCertificates")
     rows = identities()
@@ -230,6 +230,8 @@ def select(profile, identity, team, now, mac=False):
     kinds = (("Apple Development: ", "Mac Developer: ", "Apple Distribution: ",
               "3rd Party Mac Developer Application: ", "Developer ID Application: ")
              if mac else ("Apple Development: ", "iPhone Developer: "))
+    if store:
+        kinds = ("Apple Distribution: ", "3rd Party Mac Developer Application: ")
     require(len(names) == 1 and (not named or names == [identity])
             and names[0].startswith(kinds),
             "certificate.CN")
@@ -311,6 +313,11 @@ def mac_profile(profile, identity, identifier, plan, contents):
     team = ids["TeamIdentifier"]
     app = "com.apple.application-identifier"
     required = plistlib.loads(Path(plan).read_bytes())
+    store = required.get("com.apple.security.app-sandbox") is True
+    if store:
+        require(not profile.get("ProvisionedDevices") and not profile.get("ProvisionsAllDevices")
+                and not allowed.get("com.apple.security.get-task-allow"), "store profile",
+                "Supply a Mac App Store distribution profile.")
     required[app] = prefix + identifier
     required[TEAM] = team
     for key, value in required.items():
@@ -325,6 +332,10 @@ def mac_profile(profile, identity, identifier, plan, contents):
             ok = value == grant == ["Default"]
         elif key == "com.apple.developer.associated-domains":
             ok = allows_domains(grant, value)
+        elif store and key in ("com.apple.security.app-sandbox", "com.apple.security.network.client",
+                              "com.apple.security.network.server", "com.apple.security.files.user-selected.read-write"):
+            # App Sandbox keys are unrestricted on macOS (TN3125).
+            continue
         elif key.startswith(("com.apple.security.device.", "com.apple.security.personal-information.")):
             # The hardened runtime checks these privacy keys in the signature alone (TN3125).
             continue
@@ -333,7 +344,7 @@ def mac_profile(profile, identity, identifier, plan, contents):
         else:
             ok = allows(grant, value)
         require(ok, "Entitlements." + key, f"Choose a Mac profile that permits {key}.")
-    leaf = select(profile, identity, team, now, mac=True)
+    leaf = select(profile, identity, team, now, mac=True, store=store)
     with (Path(contents) / "embedded.provisionprofile").open("xb") as embedded:
         embedded.write(raw)
     Path(plan).write_bytes(plistlib.dumps(required))

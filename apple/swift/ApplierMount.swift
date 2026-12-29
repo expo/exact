@@ -112,7 +112,7 @@ extension SessionView {
   }
   func presentationTier(_ n: ExactSceneNode, _ snapshot: Snapshot) -> SceneTier {
     if boxEdges(snapshot, n.node) != 0 || zoomChild(snapshot, n.node) { return .view }
-    if pointerView(snapshot, n.node) { return .view }
+    if needsTitleView(snapshot, n.node) || pointerView(snapshot, n.node) { return .view }
     if hasHoverLook(snapshot, n.node) { return .view }
     if contextView(self, n) || keySurfaceView(self, n) || sharesElement(self, n) { return .view }
     #if APPEARANCE && HOVER
@@ -483,8 +483,9 @@ extension SessionView {
 
   private func previousView<T>(_ view: UIView?, in _: T) -> UIView? { view }
 }
-/// `ContextClick` replaces this for an app that handles `contextmenu`.
+@inline(__always) private func needsTitleView<T>(_: T, _: UInt32) -> Bool { false }
 @inline(__always) private func pointerView<T>(_: T, _: UInt32) -> Bool { false }
+/// `ContextClick` replaces this for an app that handles `contextmenu`.
 @inline(__always) private func contextView(_: some UIView, _: ExactSceneNode) -> Bool { false }
 // Opt-in multiline textarea hooks (`LLP 1245.000` S2, `P9`); concrete `Links.swift`
 // overloads outrank these only when the plan contains a `textarea`.

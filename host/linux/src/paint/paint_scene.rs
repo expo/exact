@@ -163,7 +163,9 @@ pub(crate) fn paint_with<const HARDWARE: bool>(
             out.places.clear();
             finish::<HARDWARE>(&mut out.frame, &mut batch, native);
             let own = palette.at(scene, view.companion, Some(id));
-            let veil = veil(view, id, own);
+            let veil = veil(view, id, own, |radius| {
+                native.blur_backdrop(&mut out.frame, radius);
+            });
             if veil.is_none() || !native.veils() {
                 let wash = veil.unwrap_or(SCRIM);
                 out.frame.fill(surface, SQUARE, Clip::to(surface), wash);

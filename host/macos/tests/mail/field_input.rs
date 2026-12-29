@@ -147,9 +147,7 @@ fn suggestions_keep_the_editor_and_complete_once() {
   var fieldFocus: Visit?
   let testIds = [UInt32:String]()",
         ),
-        &toolbar[toolbar
-            .find("private final class MacHeaderSearchCell")
-            .unwrap()..],
+        &toolbar[toolbar.find("class MacHeaderSearchCell").unwrap()..],
         include_str!("Suggestions.swift"),
     ]
     .join("\n");

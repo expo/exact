@@ -1,5 +1,6 @@
 //! Compile an app's plan for a build and refuse what the chosen product cannot do.
 use super::*;
+use crate::admit::Unlinked;
 use contract::SourceMap;
 use exact_plan::Plan;
 
@@ -140,6 +141,11 @@ pub(super) fn admit(
             compiled.0.encode()
         };
         if !shared_host {
+            let has_canvas = selected_canvas.is_some()
+                || !app_worlds.is_empty()
+                || selection::app_drawers_requested(&compiled.0, app_dir, compile_only);
+            app_code::check_ios(app_dir, manifest, origin.is_some(), has_canvas)
+                .map_err(|why| Failure::finding(why, &fix))?;
             own.config.queries = queries::ios(app_dir, manifest, &compiled.0, origin.is_some())
                 .map_err(|why| Failure::finding(why, &fix))?;
         }
@@ -228,12 +234,17 @@ pub(super) fn admit(
             ));
         }
         let check = ["exact", "check", "ios", &source.to_string_lossy()];
+        let session = match &origin {
+            Some(origin) if origin.account.is_some() => Some(Unlinked::AccountCollection),
+            Some(_) => Some(Unlinked::Collection),
+            None => has_canvas.then_some(Unlinked::Drawers),
+        };
         (own.config.uikit.bar_menus, own.packages) = crate::admit::check_product(
             &compiled,
             app_dir,
             has_canvas,
             has_world,
-            (origin.is_none() && has_canvas).then_some(manifest),
+            session.map(|session| (manifest, session)),
             refusals,
             &check,
         )?;

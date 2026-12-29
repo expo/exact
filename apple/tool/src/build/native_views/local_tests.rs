@@ -527,6 +527,50 @@ fn an_empty_card_needs_no_placement_host() {
 }
 
 #[test]
+fn widget_back_links_only_for_history_with_a_native_bar_and_navigation_back() {
+    use crate::build::{core_product::Selected, BuildAction};
+    let app = tempfile::tempdir().unwrap();
+    let dir = app.path();
+    let apple = dir.join("modules/apple");
+    fs::create_dir_all(&apple).unwrap();
+    fs::write(
+        dir.join("app.json"),
+        r#"{"app":{"id":"dev.exact.panel","name":"Panel"},"modules":["sample-panel"]}"#,
+    )
+    .unwrap();
+    let provider = apple.join("Panel.swift");
+    let links = |back: &str, bar: &str| {
+        let source = format!(
+            r#"routes nav:
+  home "/":
+    detail "/detail"
+component App:
+  view:
+    main {back}:
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${{e.id}}` {bar}:
+          sample-panel
+"#
+        );
+        let plan = contract::compile_path_source(&dir.join("app.contract"), &source).unwrap();
+        let mut own = Selected::of(&BuildAction::Link);
+        own.packages = resolve(&plan, dir, Target::Ios).unwrap();
+        let mut files = Vec::new();
+        swift_link::select_opt_in_hosts(&plan, dir, false, false, false, &mut files, &own).unwrap();
+        assert!(files.iter().any(|p| p.ends_with("NativeViewHost.swift")));
+        files.iter().any(|p| p.ends_with("WidgetBack.swift"))
+    };
+    let back = r#"navigationBack="back""#;
+    let bar = r#"navigationBar="auto""#;
+    fs::write(&provider, "class Panel {}").unwrap();
+    assert!(!links(back, bar));
+    fs::write(&provider, "extension Panel: ExactNavigationHistory {}").unwrap();
+    assert!(links(back, bar));
+    assert!(!links("", bar));
+    assert!(!links(back, ""));
+}
+
+#[test]
 fn only_reachable_providers_supply_views_on_the_selected_host() {
     let app = tempfile::tempdir().unwrap();
     let root = app.path();
@@ -556,11 +600,14 @@ fn only_reachable_providers_supply_views_on_the_selected_host() {
     let mut installed = Packages::default();
     installed.enable_installed_abi();
     assert!(installed.may_embed_controller());
+    assert!(installed.may_supply_history());
     let sibling = root.join("modules/other/ios/Provider.swift");
     fs::write(
         &sibling,
         r##"class Card {
         // override var viewController: UIViewController? { nil }
+        // extension Page: ExactNavigationHistory {}
+        let info = "ExactNavigationHistory"
         /* outer /* nested */ var viewController */
         let log = "var viewController"
         let message = "title \(label ?? "var viewController")"
@@ -574,21 +621,25 @@ fn only_reachable_providers_supply_views_on_the_selected_host() {
     )
     .unwrap();
     assert!(!providers.may_embed_controller());
+    assert!(!providers.may_supply_history());
+    fs::write(&sibling, "extension Card: ExactNavigationHistory {}").unwrap();
+    assert!(providers.may_supply_history());
+    assert!(!providers.may_embed_controller());
     fs::write(
         &sibling,
         "import LocalFirst\nclass Card: LocalOther_MapView { override var /* child */ viewController: UIViewController? { dictionary } }",
     )
     .unwrap();
     assert!(providers.may_embed_controller());
+    assert!(!providers.may_supply_history());
     assert!(!providers.independent_providers());
     fs::remove_file(&sibling).unwrap();
     assert!(!providers.independent_providers());
     fs::write(sibling, "").unwrap();
     let binary = root.join("modules/first/ios/Frameworks/iphoneos/Card.framework");
     fs::create_dir_all(&binary).unwrap();
-    assert!(resolve(&plan, root, Target::Ios)
-        .unwrap()
-        .may_embed_controller());
+    let framework = resolve(&plan, root, Target::Ios).unwrap();
+    assert!(framework.may_embed_controller() && framework.may_supply_history());
     fs::rename(
         root.join("modules/first/ios/Frameworks"),
         root.join("saved"),
@@ -599,6 +650,7 @@ fn only_reachable_providers_supply_views_on_the_selected_host() {
     fs::write(package.join("Package.swift"), "").unwrap();
     let packaged = resolve(&plan, root, Target::Ios).unwrap();
     assert!(packaged.has_swift_packages() && packaged.may_embed_controller());
+    assert!(packaged.may_supply_history());
     assert!(providers.providers[0].bindings.contains("FirstModule.self"));
     assert!(providers.providers[1].bindings.contains("OtherModule.self"));
     assert!(resolve(&plan, root, Target::Macos).is_err());
@@ -763,6 +815,7 @@ typealias SceneNativeEvent = ExactNativeAction
     let manager = AppModuleHost.owned(by: host)
     let context = CallContext(sessionId: 1, generation: 1, owner: 1, requestId: 1, origin: .app, userActivation: false, foreground: true)
     let module = manager.module(LocalOneProvider())!
+    precondition(module.context.developmentDataDirectory == nil)
     let bytes = try await LocalOneInvoke(module, "read", context, Data(#"{"default":"fallback"}"#.utf8))
     precondition(String(decoding: bytes, as: UTF8.self) == #""Onefallback""#)
     func checkRecord(_ reply: Data, _ expected: Data) throws {
@@ -1011,7 +1064,10 @@ typealias SceneNativeEvent = ExactNativeAction
     let args = strings(&["dwarfdump", "--debug-line", library.to_str().unwrap()]);
     let lines = crate::run("xcrun", &args).unwrap();
     assert!(lines.contains("Provider.swift"));
-    let ran = std::process::Command::new(&bin).output().unwrap();
+    let ran = std::process::Command::new(&bin)
+        .env("EXACT_MAC_DEVELOPMENT_DATA", app)
+        .output()
+        .unwrap();
     let log = String::from_utf8_lossy(&ran.stderr);
     assert!(ran.status.success(), "{log}");
     let notices: Vec<_> = log

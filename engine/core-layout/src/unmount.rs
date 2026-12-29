@@ -30,17 +30,19 @@ impl CoreLayoutDriver {
         let mut unmounting = match self.unmounting.take() {
             Some(Unmounting::Removing(u)) => u,
             prior => {
-                let mut parts = if let Some(Unmounting::Restoring(slot, parts)) = prior {
-                    debug_assert_eq!(id, slot);
-                    parts
-                } else {
-                    let parent = self.nodes.find(&slot_key(id)).and_then(|m| m.parent);
-                    self.table_before_unmount(id, parent).into_iter()
-                };
-                self.restore_table_parts(parts.by_ref().take(ORPHANS_A_CALL))?;
-                if parts.len() != 0 {
-                    self.unmounting = Some(Unmounting::Restoring(id, parts));
-                    return Ok(false);
+                if cfg!(exact_grid_solver) {
+                    let mut parts = if let Some(Unmounting::Restoring(slot, parts)) = prior {
+                        debug_assert_eq!(id, slot);
+                        parts
+                    } else {
+                        let parent = self.nodes.find(&slot_key(id)).and_then(|m| m.parent);
+                        self.table_before_unmount(id, parent).into_iter()
+                    };
+                    self.restore_table_parts(parts.by_ref().take(ORPHANS_A_CALL))?;
+                    if parts.len() != 0 {
+                        self.unmounting = Some(Unmounting::Restoring(id, parts));
+                        return Ok(false);
+                    }
                 }
                 self.forget_observations(id);
                 let Some(old) = self.nodes.remove(&slot_key(id)) else {

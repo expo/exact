@@ -106,6 +106,9 @@ impl PresentedApp {
             views,
             self.packages.calls,
             self.account.is_some(),
+            self.packages
+                .declared_widgets()
+                .is_some_and(|w| w.saves_values()),
         );
         selected.rust_streams = self.packages.rust_streams();
         selected.module_launch = self.packages.launches();
@@ -158,6 +161,13 @@ impl PresentedApp {
     }
 
     // Both builders write into a private bundle before signing and publication.
+    fn stage_sites(&self, contents: &Path) -> Result<(), String> {
+        let sites = self
+            .map
+            .development_table(&self.plan.encode(), self.map.compiled_app_root())?;
+        fs::write(contents.join("Resources/app.sites"), sites).map_err(|e| e.to_string())
+    }
+
     fn stage(&self, app: &Path, contents: &Path, config: &MacosAppConfig) -> Result<(), String> {
         let dir = contents.join("Resources");
         let write = |name: &str, bytes: &[u8]| {
