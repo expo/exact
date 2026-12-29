@@ -98,7 +98,34 @@ export async function queueNote(text: string) {
 
 Use one filename directly under `fs.directories.data` or `fs.directories.cache`. Both directories persist across reloads. To read an attachment, call `await fs.readFile(path)` for an `ArrayBuffer`. A missing file rejects with `NotFoundError`. Use `readdir(directory)` for sorted names and `rm(path)` to remove a file.
 
-`writeFile` and `atomicWriteFile` replace one file. `appendFile` creates it if absent and serializes concurrent appends. Each accepts an `ArrayBuffer` or `Uint8Array` and resolves after its transaction commits. Keep queues bounded because appending copies the current file. Handle quota and permission failures before reporting success. Browser storage can be cleared or evicted. Keep credentials out of them.
+`writeFile` and `atomicWriteFile` replace one file. `appendFile` creates it if absent and serializes concurrent appends. Each accepts a `Blob` (including a picked `File`), `ArrayBuffer` or `Uint8Array` and resolves after its transaction commits. Handle quota and permission failures before reporting success. Browser storage can be cleared or evicted. Keep credentials out of them.
+
+To upload a file in parts, save the `File` directly in `pickFiles`. This example keeps one file. Give each upload its own path if several can run at once.
+
+```ts
+import { fetch } from "exact:http"
+
+export const grants = "net.fetch self\nfs.read app:/data/clip"
+
+export async function pickFiles(files: File[]) {
+  const path = "app:/data/clip"
+  const [file] = files
+  if (!file) return []
+  await import.meta.storage.fs.writeFile(path, file)
+  return [{path, name: file.name, type: file.type, size: file.size}]
+}
+
+export async function sendPart(path: string, start: number, end: number) {
+  const reply = await fetch("/part?start=" + start, {
+    method: "PUT", exactBodyFrom: {path, start, end}
+  })
+  return reply.status
+}
+```
+
+Call `sendPart` from a mutation. The browser sends bytes from `start` up to but excluding `end`. Omit `end` for the rest of the file or pass just the path for the whole file. The browser sets the length. Supply a `Content-Type` header if needed. After a failed part, repeat that call. To resume after reload, keep the upload ID and the first unacknowledged offset or ask the server for them.
+
+The web import supports file uploads and returns a browser `Response`. It sends no cookies. Grant `net.fetch self` for the page origin or name an exact HTTP or HTTPS origin per line. The browser follows redirects and replays the part on 307 and 308. Exact checks the initial and final origins. Use a trusted endpoint because the browser can send the body before Exact sees the final URL.
 
 To supply a separate web implementation, export `implementation()` from `modules/web/index.mjs` and return an object with a method for each app source. The presence of `modules/web` disables the `app.ts` bundle. An `index.js` page module alone cannot provide app sources. Return any `pickFiles`, `saveFile` and `shareFiles` handlers on the same object as the source methods. To use the TypeScript bundle instead, move `modules/web` outside the app and export the handlers and sources by name from `app.ts`.
 

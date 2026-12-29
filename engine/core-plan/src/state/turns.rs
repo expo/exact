@@ -145,6 +145,18 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         (style.border_box && points.is_finite() && points >= 0.).then_some(owner)
     }
 
+    #[cfg(target_os = "macos")]
+    pub fn scroll_gutters(&self, id: SlotId) -> [u8; 2] {
+        self.core
+            .layout_driver()
+            .map_or([0; 2], |d| d.scroll_gutters(id))
+    }
+
+    #[cfg(target_os = "macos")]
+    pub fn set_scroll_gutters(&mut self, id: SlotId, gutters: [u8; 2]) -> Result<(), CoreVerdict> {
+        self.core.turn(|turn| turn.set_scroll_gutters(id, gutters))
+    }
+
     pub fn present_height(&mut self, id: SlotId, height: Option<f32>) -> Result<(), CoreVerdict> {
         self.core.turn(|turn| turn.present_height(id, height))
     }

@@ -1589,7 +1589,7 @@ no explanation there.
 | Operation | Options | Result | Grants |
 |---|---|---|---|
 | `canAuthenticate` | none | `LocalAuthCapabilities` | `local-auth` |
-| `authenticate` | `reason: string` | `LocalAuthResult` | `local-auth` |
+| `authenticate` | `reason: string`, `secret?: string` | `LocalAuthResult` | `local-auth` |
 
 Call `authenticate` from a press. The system shows `reason`, which can take up
 to 256 bytes. If the person cannot use biometry, the system offers the device
@@ -1627,6 +1627,33 @@ systems do not say which one the person used, so it is absent there. A call
 fails if the reason is blank, no press started it or a prompt is already open.
 On iOS and Android, a prompt closes when the screen with the pressed button
 goes away. The call then has no answer, so nothing unlocks.
+
+In a standalone iOS app without an account collection, pass `secret` to
+unlock a protected name declared in `app.ts`, such as
+`secret.keep vault.key biometry-current-set`. The prompt follows that policy.
+For example, `biometry-current-set` requires enrolled biometry and
+does not accept the passcode. A successful prompt allows one `read`, `write`
+or `remove` on that name in the same session within 10 seconds. Another
+prompt for the name or the end of the module session cancels an unused unlock.
+Android and macOS refuse `secret`, as does iOS for an unprotected name.
+
+The mutation's `then` action also runs after cancellation. Check the status
+before sending the operation that uses the unlock.
+
+```contract
+use authenticate, LocalAuthResult from "@exact/local-auth"
+component App:
+  mutation unlocked as shape LocalAuthResult then save
+  mutation saved as shape string
+  derive status = match unlocked { case some(r) => r.status, case none => "locked" }
+  action unlock:
+    send unlocked = authenticate(reason="Save the vault key", secret="vault.key")
+  action save:
+    if status == "authenticated":
+      send saved = saveVaultKey()
+  view:
+    button "Save" press=unlock
+```
 
 `LocalAuthCapabilities` is
 `{ available: bool, biometry: string, biometryType?: string }`.

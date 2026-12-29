@@ -545,7 +545,9 @@ pub(super) fn hooks(
     match (json, origin, probe) {
         (None, _, _) => swift_hooks::DeliveryHooks::None,
         (Some(_), Some(origin), None) if origin.account.is_some() => {
-            swift_hooks::DeliveryHooks::Account
+            swift_hooks::DeliveryHooks::Account {
+                script: origin.account_sources,
+            }
         }
         (Some(_), Some(_), None) => swift_hooks::DeliveryHooks::Origin,
         (Some(_), _, _) => swift_hooks::DeliveryHooks::View,
@@ -655,12 +657,15 @@ pub(super) struct AccountArchive<'a> {
     pub catalogue: &'a str,
     pub archive: crate::selection::OriginArchive,
     pub origin: &'a origin::Origin,
+    pub update_script: bool,
     pub button_hints: bool,
     pub access_options: bool,
     pub list_rotors: bool,
     pub accessibility_actions: bool,
     pub access_focus: bool,
     pub access_disabled: bool,
+    pub link_moves: bool,
+    pub drag_results: bool,
     pub press_detail: bool,
     pub pointer_events: bool,
     pub pointer_samples: bool,
@@ -698,6 +703,9 @@ pub(super) fn archive_command(
     let package = format!("exact-apple-{unit}");
     let suffix: String = selected([
         (development, "-development"),
+        (account.is_some_and(|a| a.update_script), "-update-script"),
+        (account.is_some_and(|a| a.link_moves), "-link-moves"),
+        (account.is_some_and(|a| a.drag_results), "-drag-results"),
         (account.is_some_and(|a| a.press_detail), "-press-detail"),
         (account.is_some_and(|a| a.pointer_events), "-pointer"),
         (account.is_some_and(|a| a.pointer_samples), "-samples"),
@@ -826,6 +834,8 @@ pub(super) fn archive_command(
             (account.accessibility_actions, "exact_accessibility_actions"),
             (account.access_focus, "exact_access_focus"),
             (account.access_disabled, "exact_access_disabled"),
+            (account.link_moves, "exact_link_drags"),
+            (account.drag_results, "exact_drag_results"),
             (account.press_detail, "exact_press_detail"),
             (account.pointer_events, "exact_pointer_events"),
             (account.pointer_samples, "exact_pointer_samples"),
@@ -840,6 +850,7 @@ pub(super) fn archive_command(
             (account.archive.root_settings, "exact_root_settings"),
             (account.archive.wall_clock, "exact_wall_clock"),
             (account.archive.page, "exact_page"),
+            (account.update_script, "exact_update_script"),
             (app.account_secrets, "exact_app_secrets"),
             (account.archive.localized, "exact_localized"),
             (account.archive.text_language, "exact_text_language"),

@@ -286,6 +286,19 @@ mod tests {
         }";
 
     #[test]
+    fn fragment_cannot_load_an_atomic_storage_image() {
+        let wgsl = "
+        @group(0) @binding(0) var depth: texture_storage_2d<r32uint,atomic>;
+        @fragment fn read() -> @location(0) u32 {
+            return textureLoad(depth, vec2i(0)).x;
+        }";
+        let Err(reason) = Shader::parse(wgsl) else {
+            panic!("accepted atomic fragment binding")
+        };
+        assert!(reason.contains("compute"), "{reason}");
+    }
+
+    #[test]
     fn atomic_depth_image() {
         let artifact = visibility_modules(Shader::parse(ATOMIC_DEPTH).unwrap());
         assert!(crate::translate_metal(ATOMIC_DEPTH, &[]).is_err());
