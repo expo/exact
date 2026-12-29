@@ -48,17 +48,6 @@ pub(crate) fn keep_secrets(carrier: IbexAppCarrier) -> Result<IbexAppCarrier, St
     Ok(carrier)
 }
 
-/// A staged script can require a store that the signed manifest failed to name.
-///
-/// # Safety
-/// A nonempty script must remain readable for `len` bytes.
-#[no_mangle]
-pub unsafe extern "C" fn exact_ibex_update_without_store(bytes: *const u8, len: usize) -> bool {
-    len != 0
-        && exact_js_ibex::secret_grants(slice::from_raw_parts(bytes, len))
-            .is_ok_and(|grants| grants.is_empty())
-}
-
 /// Session-owned Apple carrier wrapping [`IbexAppCarrier`] with borrowed FFI reply buffers.
 pub struct AppleIbexCarrier {
     carrier: Option<IbexAppCarrier>,

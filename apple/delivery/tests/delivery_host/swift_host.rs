@@ -37,7 +37,7 @@ fn swift_delivery_host_streams_bounded_update_refuses_redirects_and_rolls_back()
         base_now,
         b"swift-v1",
     );
-    let v2 = build_release(&keys, 2, base_now + 100, b"swift-v2", Some(b"script"));
+    let v2 = build_signed_bundle(&keys, 2, base_now + 100, b"swift-v2");
     let v2_meta = SignedUpdateMetadata {
         root_chain: v2.root_chain.clone(),
         timestamp: v2.timestamp.clone(),
@@ -74,11 +74,11 @@ fn swift_delivery_host_streams_bounded_update_refuses_redirects_and_rolls_back()
     let updates = [
         signed_v3,
         signed_v4,
-        build_release(&keys, 5, base_now + 110, b"unlinked", Some(b"new")),
+        build_signed_bundle(&keys, 5, base_now + 110, b"unlinked"),
         build_release(&keys, 6, base_now + 110, b"linked", Some(b"good")),
         build_release(&keys, 7, base_now + 110, b"unlinked", Some(b"new")),
-        build_signed_bundle(&keys, 8, base_now + 110, b"without its file"),
-        build_release(&keys, 9, base_now + 110, b"needs store", Some(b"secrets")),
+        build_release(&keys, 8, base_now + 110, b"new plan", Some(b"throws")),
+        build_signed_bundle(&keys, 9, base_now + 110, b"without its file"),
     ]
     .map(|update| {
         format!(
@@ -89,8 +89,7 @@ fn swift_delivery_host_streams_bounded_update_refuses_redirects_and_rolls_back()
     fs::write(
         &harness,
         SWIFT_HARNESS.replace("SIGNED_UPDATES", &format!("[{}]", updates.join(", ")))
-            + include_str!("../../swift/SessionCheck.swift")
-            + include_str!("../../swift/ScriptCheck.swift"),
+            + include_str!("../../swift/SessionCheck.swift"),
     )
     .unwrap();
 
@@ -203,9 +202,20 @@ fn seeded_swift_host_mutations_are_refused() {
         ),
         (
             "runs_a_plan_without_its_files",
-            "host.planFilesRefusal(h, files) ?? deliverySessionRefusal(data)",
+            "host.planFilesRefusal(h) ?? deliverySessionRefusal(data)",
             "deliverySessionRefusal(data)",
             Some(-66),
+        ),
+        (
+            "skips_loading_the_staged_script",
+            r#"            ?? deliveryScriptRefusal(
+              data,
+              {
+                files["app.ibc"] ?? (try? readAssets(h, ["app.ibc"]))?["app.ibc"]
+              })
+"#,
+            "",
+            Some(-67),
         ),
         (
             "latches_first_pixel_on_failure",
@@ -268,10 +278,10 @@ func exact_session_error(_ plan: Data, _ count: Int) -> String {
 }
 func stringBytes(_ read: (Int) -> String) -> String { read(0) }
 func exact_session_free(_ session: Data) {}
-func exact_ibex_update_without_store(_ bytes: UnsafePointer<UInt8>?, _ count: Int) -> Bool {
-  Data(bytes: bytes!, count: count) != Data("secrets".utf8)
-}
 nonisolated(unsafe) var planFiles: [String] = []
+func deliveryScriptRefusal(_ plan: Data, _ script: () -> Data?) -> String? {
+  script() == Data("throws".utf8) ? "failed at load" : nil
+}
 func deliveryPlanFiles(_: DeliveryHost) -> [String] { planFiles }
 
 final class Box: @unchecked Sendable {
@@ -423,7 +433,7 @@ public func exactSwiftVerifyDelivery(
     }
   }
   // A constructor refusal must switch both files before either reaches a window.
-  for (index, update) in updates[2..<5].enumerated() {
+  for (index, update) in updates[2..<6].enumerated() {
     guard let host = try? DeliveryHost(configJSON: cfg),
       (try? host.applyUpdate(bundleJSON: update, nowUnixSeconds: nowSec + 10)) != nil
     else { return -58 }
@@ -437,6 +447,10 @@ public func exactSwiftVerifyDelivery(
         DeliveryHost.attached(to: owner) === candidate
       else { return -63 }
       continue
+    }
+    if index == 3 {
+      guard DeliveryHost.loadPlan(attachedTo: owner, name: "app.plan") == Data("linked".utf8)
+      else { return -67 }
     }
     guard let pair = DeliveryHost.loadPlanAndAsset(
       attachedTo: owner, planName: "app.plan", assetName: "app.ibc"),
@@ -455,20 +469,18 @@ public func exactSwiftVerifyDelivery(
       else { return -62 }
     }
   }
-  // Both a missing file and a script that needs an unlinked store must restore the pair.
-  for update in updates[5...] {
-    guard let host = try? DeliveryHost(configJSON: cfg),
-      (try? host.applyUpdate(bundleJSON: update, nowUnixSeconds: nowSec + 10)) != nil
-    else { return -65 }
-    host.close()
-    planFiles = ["app.ibc"]
-    let drawn = NSObject()
-    DeliveryHost.attach(try? DeliveryHost(configJSON: cfg), to: drawn)
-    defer { DeliveryHost.detach(from: drawn) }
-    guard DeliveryHost.loadPlan(attachedTo: drawn, name: "app.plan") == Data("linked".utf8),
-      DeliveryHost.planFile("app.ibc", attachedTo: drawn) == Data("good".utf8)
-    else { return -66 }
-  }
+  // A release without a file that its plan points into gives way to one that has both.
+  guard let host = try? DeliveryHost(configJSON: cfg),
+    (try? host.applyUpdate(bundleJSON: updates[6], nowUnixSeconds: nowSec + 10)) != nil
+  else { return -65 }
+  host.close()
+  planFiles = ["app.ibc"]
+  let drawn = NSObject()
+  DeliveryHost.attach(try? DeliveryHost(configJSON: cfg), to: drawn)
+  defer { DeliveryHost.detach(from: drawn) }
+  guard DeliveryHost.loadPlan(attachedTo: drawn, name: "app.plan") == Data("linked".utf8),
+    DeliveryHost.planFile("app.ibc", attachedTo: drawn) == Data("good".utf8)
+  else { return -66 }
   finalAsset.copyBytes(to: outPtr, count: finalAsset.count)
   return finalAsset.count
 }

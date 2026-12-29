@@ -223,7 +223,9 @@ pub(super) enum DeliveryHooks {
     View,
     Origin,
     /// An account product's start, whose scene is the account origin's.
-    Account,
+    Account {
+        script: bool,
+    },
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -455,6 +457,8 @@ pub(super) struct SwiftHooks {
     /// An element flies between a page and the page beneath it.
     pub shared_elements: bool,
     pub drag_links: bool,
+    pub link_moves: bool,
+    pub drag_results: bool,
     pub drag_files: bool,
     pub local_drops: bool,
     pub file_drops: bool,
@@ -609,6 +613,7 @@ pub(super) struct SwiftHooks {
     pub nav_pop_acceptance: bool,
     pub native_callback_acceptance: bool,
     pub ibex_carrier: bool,
+    pub secret_unlocks: bool,
     pub rust_queries: bool,
     pub app_http: bool,
     pub app_upload: bool,

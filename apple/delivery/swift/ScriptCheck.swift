@@ -1,7 +1,11 @@
-func deliveryScriptRefusal(_: DeliveryHost, _ read: () throws -> Data?) -> String? {
-  guard let script = try? read() else { return "missing app.ibc" }
-  let accepted = script.withUnsafeBytes {
-    exact_ibex_update_without_store($0.bindMemory(to: UInt8.self).baseAddress, $0.count)
+func deliveryScriptRefusal(_: Data, _ script: () -> Data?) -> String? {
+  guard let bytes = script(), !bytes.isEmpty else { return "missing app.ibc" }
+  var error = [UInt8](repeating: 0, count: 1024)
+  let loads = bytes.withUnsafeBytes {
+    exact_ibex_update_loads(
+      $0.bindMemory(to: UInt8.self).baseAddress, $0.count, &error, error.count)
   }
-  return accepted ? nil : "Invalid app.ibc or missing exact:secrets store. Rebuild the app."
+  if loads { return nil }
+  let detail = String(decoding: error.prefix { $0 != 0 }, as: UTF8.self)
+  return "cannot load the update's app.ts: \(detail)"
 }

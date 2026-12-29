@@ -1102,6 +1102,7 @@ struct FoldHostProbeMain {
     movingTitle()
     endlessTitle()
     foldLayoutAnimation()
+    backToOtherBar()
     FoldHost.detach(from: view)
     print("S1_FOLD_HOST_SIM_PASSED")
     exit(0)

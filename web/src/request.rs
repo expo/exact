@@ -406,7 +406,7 @@ fn needs_browser(plan: &Plan, resource: &exact_plan::ResourcesRow) -> bool {
     if let Some((list, key)) = plan.resource_each(resource) {
         codes.extend([list, key]);
     }
-    crate::active::walk(plan, codes).iter().any(|read| {
+    plan.any_instruction(codes, |read| {
         crate::active::reads_resource(read.op)
             && crate::resource::sources::platform(plan, &plan.resources[read.args[0] as usize])
     })

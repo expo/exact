@@ -430,6 +430,14 @@ pub(crate) fn option_refusals<'a>(
     }))
 }
 
+pub(crate) fn scroller_style_refusal(target: &str, span: Span) -> Option<CompileError> {
+    (target != "macos").then(|| contract_lower::LowerError {
+        id: "lower-attr-tag",
+        span,
+        message: format!("Only macOS selects the scrollbar style. Remove `-exact-scroller-style` to use the default scrollbars on `{target}`."),
+    }.into())
+}
+
 pub(crate) fn scroll_clip_margin_refusal(target: &str, span: Span) -> Option<CompileError> {
     (!matches!(target, "web" | "android" | "ios" | "macos")).then(|| contract_lower::LowerError {
         id: "lower-attr-tag",

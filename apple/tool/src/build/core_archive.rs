@@ -159,6 +159,10 @@ fn rustflags(plan: &CoreArchivePlan, linked: bool) -> Vec<&'static str> {
     catalogue_flags(&mut flags, &plan.catalogue, plan.images);
     // AppKit module packs need these callbacks even without a per-plan links file.
     flags.extend(cfgs([
+        (
+            plan.ibex_carrier && plan.uikit.delivery_check,
+            "exact_update_script",
+        ),
         (plan.app_http, "exact_app_http"),
         (plan.app_upload, "exact_app_upload"),
         (plan.app_download, "exact_app_download"),
@@ -403,6 +407,10 @@ pub(super) fn ios_dynamic_recipe(
         (true, "exact_search_tokens"),
         (true, "exact_live_options"),
         (true, SHARED_SETTINGS),
+        (
+            host.config.ibex_carrier && host.config.uikit.delivery_check,
+            "exact_update_script",
+        ),
         (host.config.app_http, "exact_app_http"),
         (host.config.app_upload, "exact_app_upload"),
         (host.config.app_download, "exact_app_download"),
@@ -565,6 +573,8 @@ pub struct CoreArchivePlan {
     pub snap_changes: bool,
     pub mac_paragraph_menus: bool,
     pub mac_file_drops: bool,
+    pub link_drags: bool,
+    pub drag_results: bool,
     pub paste: bool,
     pub writing_suggestions: bool,
     pub paste_html: bool,
@@ -742,6 +752,8 @@ impl CoreArchivePlan {
         self.file_picker = hooks.file_picker;
         self.uikit.tab_placement = hooks.tab_placement;
         self.mac_file_drops = hooks.file_drops;
+        self.link_drags = hooks.link_moves;
+        self.drag_results = hooks.drag_results;
         self.file_cancel = hooks.file_cancel;
         self.file_error = hooks.file_error;
         self.slider_text = hooks.slider_text;
@@ -859,6 +871,8 @@ pub(super) fn plan_cfgs(plan: &CoreArchivePlan) -> impl Iterator<Item = &'static
     let mac = plan.appkit_host;
     cfgs([
         (plan.uikit.tile_reorder, "exact_tile_reorder"),
+        (plan.link_drags, "exact_link_drags"),
+        (plan.drag_results, "exact_drag_results"),
         (plan.vertical_input, "exact_vertical_input"),
         (plan.select_control, "exact_select_control"),
         (plan.search_tokens, "exact_search_tokens"),

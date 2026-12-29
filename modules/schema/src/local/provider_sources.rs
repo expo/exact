@@ -347,13 +347,8 @@ pub(super) fn add_sources(
                         reason += ". The installed gamepadShortcuts stream works on iOS, macOS and the web. Show the buttons without hints on this host.";
                     }
                     let taps = schema.operations.iter().any(|op| op.name == "readMicrophone");
-                    if slug == "microphone" && taps && !matches!(target, Target::Web | Target::Android) {
-                        reason += ". `exact module install` has one for Android and the web. ";
-                        reason += match target {
-                            Target::Ios => "On iOS, `local/midi` hears a keyboard on the clock of the sounds, and `@exact/media` records a finished clip.",
-                            Target::Macos => "On macOS, `@exact/media` records a finished clip.",
-                            _ => "This host has no microphone input.",
-                        };
+                    if slug == "microphone" && taps && matches!(target, Target::Linux | Target::Windows | Target::Tvos) {
+                        reason += ". `exact module install` has one for iOS, macOS, Android and the web. This host has no microphone input.";
                     }
                     reason
                 })
