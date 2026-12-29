@@ -1430,13 +1430,24 @@ fn key_references(semantic: &Semantic<'_>, typescript: bool) -> Vec<Option<Fact>
 pub fn check_actor_globals(src: &str) -> Result<(), String> {
     let arena = Allocator::default();
     let parsed = Parser::new(&arena, src, SourceType::mjs()).parse();
-    let built = SemanticBuilder::new().build(&parsed.program);
+    let built = SemanticBuilder::new()
+        .with_build_nodes(true)
+        .build(&parsed.program);
     if !parsed.diagnostics.is_empty() || !built.diagnostics.is_empty() {
         return Err("Cannot resolve the dataActor bundle. Check app.ts and its imports.".into());
     }
-    let globals = built.semantic.scoping().root_unresolved_references();
+    let scopes = built.semantic.scoping();
+    let nodes = built.semantic.nodes();
     for name in ["fetch", "EventSource"] {
-        if globals.contains_key(name) {
+        let Some(reads) = scopes.root_unresolved_references().get(name) else {
+            continue;
+        };
+        if !reads.iter().all(|&id| {
+            let node = scopes.get_reference(id).node_id();
+            name == "fetch"
+                && matches!(nodes.parent_kind(node),
+                AstKind::UnaryExpression(e) if e.operator == UnaryOperator::Typeof)
+        }) {
             return Err(format!("dataActor cannot use the global `{name}`. Await a declared native operation instead."));
         }
     }
