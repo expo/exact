@@ -299,12 +299,14 @@ pub(super) fn link(
     }
     let uniform = uniform(root)?;
     let (stage, manifest) = program(
-        (stage, uniform, exact_core_plan::uses_canvas_capture(plan)),
+        (stage, uniform),
         &source,
         runner,
         app.providers.as_deref().unwrap_or_default(),
         &libraries,
-        built_surface.digest,
+        built_surface
+            .digest
+            .map(|digest| (digest, exact_core_plan::uses_canvas_capture(plan))),
     )?;
     let sdk = Sdk {
         host: "Windows",
@@ -327,12 +329,12 @@ pub(super) fn link(
 }
 
 fn program(
-    (stage, uniform, capture): (&Stage, bool, bool),
+    (stage, uniform): (&Stage, bool),
     source: &Path,
     runner: api::Runner,
     identity: &str,
     libraries: &[(String, [u8; 32])],
-    surface: Option<[u8; 32]>,
+    surface: Option<([u8; 32], bool)>,
 ) -> Result<(Stage, String), String> {
     let (feature, variant) = match runner {
         api::Runner::Script => ("script", "Script"),
@@ -343,7 +345,7 @@ fn program(
     };
     let mut extra_args = String::new();
     let mut feature = format!("{feature:?}");
-    if let Some(digest) = surface {
+    if let Some((digest, capture)) = surface {
         extra_args = format!(", {digest:?}");
         feature.push_str(r#", "surfaces""#);
         if capture {

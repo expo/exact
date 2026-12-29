@@ -218,12 +218,12 @@ fn generated_clipboard_programs_compile_with_and_without_a_surface() {
     }
     for (surface, capture) in [(None, false), (Some([1; 32]), false), (Some([1; 32]), true)] {
         let (files, manifest) = super::program(
-            (&stage, false, capture),
+            (&stage, false),
             &source,
             package.runner,
             "picture",
             &[],
-            surface,
+            surface.map(|digest| (digest, capture)),
         )
         .unwrap();
         assert!(manifest.contains("clipboard-image"));
@@ -250,7 +250,7 @@ fn app_icon_uses_the_desktop_provider() {
     let package = super::super::compile(&root, true).unwrap();
     let (stage, _) = package.modules.unwrap();
     let (files, _) = super::program(
-        (&stage, false, false),
+        (&stage, false),
         contract::root::sdk_root(),
         package.runner,
         "icon",
