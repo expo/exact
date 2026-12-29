@@ -398,12 +398,16 @@ pub(crate) fn emit_use_call(
     // The declaration and every call use the same three optional arguments.
     if census.emitted_component_defs.insert(idx) {
         let carrier_region = plan.arm(def.arm).region.0;
-        let mut def_scope = Scope::default();
-        def_scope.turns = scope.turns;
-        def_scope.flat = scope.flat;
-        def_scope.instances = scope.instances || df.is_some_and(|f| f.slots.len > 0);
-        def_scope.qualified_keys = scope.qualified_keys;
-        def_scope.guarded_resource = scope.guarded_resource;
+        let mut def_scope = Scope::view_worker(
+            plan,
+            None,
+            scope.turns,
+            scope.flat,
+            scope.instances || df.is_some_and(|f| f.slots.len > 0),
+            scope.qualified_keys,
+            scope.guarded_resource,
+            scope.shares_fns,
+        );
         def_scope.component_def = Some((idx, def.props.start, def.props.len, carrier_region));
         def_scope.component_def_has_actions = has_actions;
         def_scope.component_def_has_slot = has_slot;

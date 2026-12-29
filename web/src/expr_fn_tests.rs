@@ -207,3 +207,127 @@ fn selection_count_shares_a_length_with_another_branch() {
     ));
     assert_eq!(run.stdout, b"2 3\n", "{js}");
 }
+
+#[test]
+fn view_worker_and_split_route_call_fn_sharing_hoists_before_use_and_reduces_utf8_bytes() {
+    let source = r##"fn badge_label(kind: string, code: string) -> string =
+  (kind == "zh-tw" ? `Traditional:${code}:long-shared-view-badge-payload` :
+   kind == "zh-hk" ? `HongKong:${code}:long-shared-view-badge-payload` :
+   kind == "ja-jp" ? `Japanese:${code}:long-shared-view-badge-payload` :
+   `Default:${kind}:${code}:long-shared-view-badge-payload`)
+component App:
+  state lang0 = "zh-tw"
+  state lang1 = "zh-hk"
+  state lang2 = "ja-jp"
+  state code = "A1"
+  state log = ""
+  action flip:
+    lang0 = lang0 == "zh-tw" ? "ja-jp" : "zh-tw"
+    lang1 = lang1 == "zh-hk" ? "en-us" : "zh-hk"
+    lang2 = lang2 == "ja-jp" ? "zh-tw" : "ja-jp"
+    code = code == "A1" ? "B2" : "A1"
+  action run_all(c: string):
+    log = `${badge_label(lang0, c)}|${badge_label(lang1, c)}|${badge_label(lang2, c)}`
+  view:
+    column:
+      button "Flip" press=flip
+      Badge(kind=lang0, code=code, onRun=run_all, tid="b0")
+      Badge(kind=lang1, code=code, onRun=run_all, tid="b1")
+      Badge(kind=lang2, code=code, onRun=run_all, tid="b2")
+      text badge_label(lang0, code) testId="t0"
+      text badge_label(lang1, code) testId="t1"
+      text badge_label(lang2, code) testId="t2"
+      text badge_label("zh-tw", "CONST") testId="tconst"
+      text log testId="log"
+component Badge(kind: string, code: string, onRun: action(string), tid: string):
+  action trigger:
+    onRun(code)
+  view:
+    row:
+      button "Go" press=trigger
+      text badge_label(kind, code) testId=tid
+      text badge_label(code, kind)
+"##;
+    let html = build(source).unwrap();
+    let html_in_place = {
+        super::shared_fn_tests::IN_PLACE.set(true);
+        let res = build(source);
+        super::shared_fn_tests::IN_PLACE.set(false);
+        res.unwrap()
+    };
+    let script = &html[html.rfind("<script").expect("script")..html.rfind("</script>").unwrap()];
+    let mut total_hoisted_calls = 0usize;
+    let mut pos = 0usize;
+    while let Some(rel) = [script[pos..].find("const f"), script[pos..].find("const g")]
+        .into_iter()
+        .flatten()
+        .min()
+    {
+        let def_pos = pos + rel;
+        let after_const = &script[def_pos + 6..];
+        let eq = after_const.find('=').unwrap();
+        let call_name = &after_const[..eq];
+        if call_name.len() >= 2 && call_name[1..].bytes().all(|b| b.is_ascii_digit()) {
+            let call_pat = format!("{call_name}(");
+            let calls: Vec<usize> = script.match_indices(&call_pat).map(|(p, _)| p).collect();
+            assert!(!calls.is_empty(), "hoisted {call_name} must be called");
+            assert!(
+                calls.iter().all(|&p| p > def_pos),
+                "every call to {call_name} must occur after its declaration at {def_pos}: {calls:?}"
+            );
+            total_hoisted_calls += calls.len();
+        }
+        pos = def_pos + 6 + call_name.len();
+    }
+    assert!(
+        total_hoisted_calls >= 5,
+        "expected >=5 hoisted calls across root view + Badge factory, got {total_hoisted_calls}"
+    );
+    assert!(
+        script.contains("Traditional:CONST:long-shared-view-badge-payload"),
+        "constant-folded call must stay a folded literal"
+    );
+
+    // Web vs native CoreEngine parity.
+    let ids = ["b0", "b1", "b2", "t0", "t1", "t2", "tconst", "log"].map(String::from);
+    let [shown] = pages(&[html.clone()], &ids).try_into().unwrap();
+    assert_eq!(
+        shown,
+        engine(source, &ids),
+        "initial web vs native view parity"
+    );
+    assert_eq!(
+        shown["tconst"],
+        "Traditional:CONST:long-shared-view-badge-payload"
+    );
+
+    // Full published HTML byte savings vs in-place expansion.
+    assert!(
+        html.len() < html_in_place.len(),
+        "Scope::view_worker(..., true) must reduce published HTML bytes: shared={} vs in_place={}",
+        html.len(),
+        html_in_place.len()
+    );
+
+    // Unit check: Scope::view_worker preserves all view flags and sets shares_fns from its argument.
+    let raw = contract::compile(source).unwrap();
+    let wp = crate::plan::Plan::new(&raw);
+    let s_on = super::Scope::view_worker(&wp, None, true, true, true, false, true, true);
+    assert!(
+        s_on.turns
+            && s_on.flat
+            && s_on.instances
+            && !s_on.qualified_keys
+            && s_on.guarded_resource
+            && s_on.shares_fns
+    );
+    let s_off = super::Scope::view_worker(&wp, None, false, false, false, true, false, false);
+    assert!(
+        !s_off.turns
+            && !s_off.flat
+            && !s_off.instances
+            && s_off.qualified_keys
+            && !s_off.guarded_resource
+            && !s_off.shares_fns
+    );
+}

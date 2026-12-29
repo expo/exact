@@ -2,6 +2,32 @@
 use super::*;
 
 impl Scope {
+    /// Canonical view/component-factory scope preserving view emission flags and
+    /// propagating `shares_fns` from a single source of truth.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn view_worker(
+        plan: &Plan,
+        arm: Option<exact_plan::ArmsId>,
+        turns: bool,
+        flat: bool,
+        instances: bool,
+        qualified_keys: bool,
+        guarded_resource: bool,
+        shares_fns: bool,
+    ) -> Self {
+        let mut scope = match arm {
+            Some(a) => Self::at_arm(plan, Some(a)),
+            None => Self::default(),
+        };
+        scope.turns = turns;
+        scope.flat = flat;
+        scope.instances = instances;
+        scope.qualified_keys = qualified_keys;
+        scope.guarded_resource = guarded_resource;
+        scope.shares_fns = shares_fns;
+        scope
+    }
+
     /// The scope of an action that this one names. It has neither this action's event nor its arguments.
     pub(crate) fn for_another_action(&self) -> Self {
         Self {

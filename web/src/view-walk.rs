@@ -74,12 +74,17 @@ pub(crate) fn view(
     census: &mut Census,
     instances: bool,
 ) -> Checked<String> {
-    let mut scope = Scope::at_arm(plan, arm);
-    scope.turns = census.development || transactional(plan);
-    scope.guarded_resource = !scope.turns && crate::expr::dataset::guarded_dataset_resources(plan);
-    scope.flat = plan.facts.flat_view.get();
-    scope.instances = instances;
-    scope.qualified_keys = repeat_keys_qualified(plan, instances, census);
+    let turns = census.development || transactional(plan);
+    let mut scope = Scope::view_worker(
+        plan,
+        arm,
+        turns,
+        plan.facts.flat_view.get(),
+        instances,
+        repeat_keys_qualified(plan, instances, census),
+        !turns && crate::expr::dataset::guarded_dataset_resources(plan),
+        true,
+    );
     plan.note_nested_rows(scope.qualified_keys);
     let split = split::active(plan, census);
     scope.root_text =
