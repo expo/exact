@@ -191,6 +191,7 @@ pub(crate) fn diagnostic(
 
 /// The WGSL for a device without early depth tests. Blanks keep each offset, so
 /// a diagnostic still points into the authored text.
+/// Anything but a known mode stays for the compiler to refuse, as other devices do.
 pub(crate) fn without_early_depth(source: &str) -> Cow<'_, str> {
     const NAME: &str = "early_depth_test";
     let mut out = Cow::Borrowed(source);
@@ -202,9 +203,9 @@ pub(crate) fn without_early_depth(source: &str) -> Cow<'_, str> {
         let Some((mode, rest)) = arguments.and_then(|text| text.split_once(')')) else {
             continue;
         };
-        let mode = mode.trim();
-        if !mode.is_empty() && mode.bytes().all(|b| b.is_ascii_lowercase() || b == b'_') {
-            let end = source.len() - rest.len();
+        let end = source.len() - rest.len();
+        let known = ["force", "less_equal", "greater_equal", "unchanged"].contains(&mode.trim());
+        if known && source[start..end].is_ascii() {
             let blank: String = source[start..end]
                 .bytes()
                 .map(|b| if b == b'\n' { '\n' } else { ' ' })
@@ -217,6 +218,7 @@ pub(crate) fn without_early_depth(source: &str) -> Cow<'_, str> {
 
 impl WgpuDevice {
     /// Whether the device honours `@early_depth_test`, which it otherwise drops.
+    /// The answer can change when `recover_device` finds another adapter.
     pub fn early_depth_tests(&self) -> bool {
         let features = self.raw.features();
         features.contains(wgpu::Features::SHADER_EARLY_DEPTH_TEST)

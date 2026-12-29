@@ -541,8 +541,17 @@ fn a_device_without_early_depth_tests_compiles_the_shader_at_the_same_offsets() 
     assert!(matches!(without_early_depth(plain), std::borrow::Cow::Borrowed(p) if p == plain));
     let empty = "@fragment @early_depth_test() fn a() {}";
     assert_eq!(without_early_depth(empty), empty);
+    for refused in ["1", "FORCE", "forced", "\u{2028}force"] {
+        let source = format!("@fragment @early_depth_test({refused}) fn a() {{}}");
+        assert_eq!(without_early_depth(&source), source);
+    }
 
     let mut device = pollster::block_on(WgpuDevice::new(Capabilities::default())).unwrap();
+    let offered = device.physical.features();
+    assert_eq!(
+        device.early_depth_tests(),
+        offered.contains(wgpu::Features::SHADER_EARLY_DEPTH_TEST)
+    );
     let bare = wgpu::DeviceDescriptor::default();
     (device.raw, device.queue) = pollster::block_on(device.physical.request_device(&bare)).unwrap();
     device.callbacks();
