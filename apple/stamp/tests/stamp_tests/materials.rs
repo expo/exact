@@ -71,18 +71,28 @@ fn a_scrolling_material_needs_a_stationary_box() {
     for sdk in [SdkTarget::Device, SdkTarget::Simulator] {
         let host = HostPackManifest::default_for(sdk);
         for (view, allowed) in [
-            (r#"scroll backgroundMaterial="progressive-blur""#, false),
-            (r#"scroll backgroundMaterial="thin""#, false),
             (
-                r#"column overflow-x="scroll" backgroundMaterial=(on ? "glass" : "none")"#,
+                r#"scroll height=80 backgroundMaterial="progressive-blur""#,
                 false,
             ),
-            (r#"scroll backgroundMaterial="none""#, true),
-            (r#"column backgroundMaterial="glass""#, true),
+            (r#"scroll height=80 backgroundMaterial="thin""#, false),
+            (
+                r#"column height=80 overflow-x="scroll" backgroundMaterial=(on ? "glass" : "none")"#,
+                false,
+            ),
+            (r#"scroll height=80 backgroundMaterial="none""#, true),
+            (
+                r#"column backgroundMaterial="glass" height=80:
+      scroll height=80 scrollTop=200:
+        column height=400"#,
+                true,
+            ),
+            (
+                r#"textarea aria-label="Notes" overflow="scroll" backgroundMaterial="regular""#,
+                true,
+            ),
         ] {
-            let source = format!(
-                "component App:\n  state on = false\n  view:\n    {view} height=80:\n      scroll height=80 scrollTop=200:\n        column height=400\n"
-            );
+            let source = format!("component App:\n  state on = false\n  view:\n    {view}\n");
             fs::write(app.path().join("app.contract"), source).unwrap();
             let result = classify_template(app.path(), sdk, &host);
             assert_eq!(

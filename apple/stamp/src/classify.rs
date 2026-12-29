@@ -1030,7 +1030,7 @@ fn classify_plan(
     if plan
         .nodes
         .iter()
-        .any(|node| scrolling_material(plan, &node).is_some())
+        .any(|node| scrolling_material(plan, &node))
     {
         contract_reason(
             reasons,

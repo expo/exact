@@ -819,6 +819,7 @@ fn inspect_scene(plan: &Plan, canvas: bool, has_world: bool) -> SceneAdmission {
         });
     }
     let drags = contract::drags::uikit_refusals(plan);
+    let faded: Vec<_> = link::progressive_blur_bindings(plan).collect();
     for (idx, node) in plan.nodes.iter().enumerate() {
         let node_id = NodesId(idx as u32);
         let role_binding = last_prop(plan, &node, PropId::AccessibilityRole);
@@ -841,7 +842,12 @@ fn inspect_scene(plan: &Plan, canvas: bool, has_world: bool) -> SceneAdmission {
                 });
             }
         };
-        if let Some(key) = classify::scrolling_material(plan, &node) {
+        if classify::scrolling_material(plan, &node) {
+            let key = if node.bindings.iter().any(|id| faded.contains(&id)) {
+                "host.ios.progressive-blur"
+            } else {
+                "host.ios.scrolling-material"
+            };
             refuse(
                 key.into(),
                 classify::SCROLLING_MATERIAL.into(),

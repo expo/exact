@@ -9,34 +9,31 @@ pub const MATERIAL_HINT: &str =
     "Put the material on a box around the one that scrolls, or on one over it.";
 
 /// A runtime choice of material or overflow can start scrolling the backdrop.
-pub fn scrolling_material(plan: &Plan, node: &NodesRow) -> Option<&'static str> {
+pub fn scrolling_material(plan: &Plan, node: &NodesRow) -> bool {
     use crate::popovers::all_closed_words;
     use exact_schema::{NodeType, PropId, MATERIALS};
 
-    let mut active = false;
-    let mut progressive = false;
-    for binding in node_bindings(plan, node).filter(|b| b.is_prop(PropId::BackgroundMaterial)) {
-        let closed = exact_core_plan::closed_words(plan, &binding, |word| {
-            active |= MATERIALS.contains(&word);
-            progressive |= word == "progressive-blur";
-        });
-        active |= !closed;
+    // The editor pins its material to its visible bounds as the text scrolls.
+    if node.node_type == NodeType::TextInput as u8 {
+        return false;
     }
-    if !active {
-        return None;
-    }
-    let scrolls = NodeType::from_wire(node.node_type).is_some_and(NodeType::scrolls_by_default)
-        || node_bindings(plan, node).any(|b| {
-            (b.is_style(StyleId::OverflowX) || b.is_style(StyleId::OverflowY))
-                && !all_closed_words(plan, &b, |word| {
-                    matches!(word, "visible" | "hidden" | "clip")
-                })
-        });
-    scrolls.then_some(if progressive {
-        "host.ios.progressive-blur"
-    } else {
-        "host.ios.scrolling-material"
-    })
+    let material = node_bindings(plan, node).any(|b| {
+        if !b.is_prop(PropId::BackgroundMaterial) {
+            return false;
+        }
+        let mut active = false;
+        let closed =
+            exact_core_plan::closed_words(plan, &b, |word| active |= MATERIALS.contains(&word));
+        active || !closed
+    });
+    material
+        && (NodeType::from_wire(node.node_type).is_some_and(NodeType::scrolls_by_default)
+            || node_bindings(plan, node).any(|b| {
+                (b.is_style(StyleId::OverflowX) || b.is_style(StyleId::OverflowY))
+                    && !all_closed_words(plan, &b, |word| {
+                        matches!(word, "visible" | "hidden" | "clip")
+                    })
+            }))
 }
 
 /// All plan node indices that are SVG roots lowered by `exact_vector` or descendants of one,
