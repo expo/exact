@@ -25,5 +25,11 @@ final class Observe: XCTestCase {
       forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -40)), withVelocity: 60,
       thenHoldForDuration: 0.3)
     expect("x1 w2")
+    let edge = app.staticTexts["w2"].coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0))
+      .withOffset(CGVector(dx: 210, dy: 10))
+    edge.press(
+      forDuration: 0.1, thenDragTo: edge.withOffset(CGVector(dx: -180, dy: 0)), withVelocity: 300,
+      thenHoldForDuration: 0.3)
+    expect("No rows")
   }
 }

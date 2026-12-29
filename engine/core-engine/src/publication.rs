@@ -595,11 +595,7 @@ impl<const SELECT: u32> Sites<SELECT> {
         if SELECT & exact_core_plan::WINDOWS != 0
             && self.uikit
             && kind == Kind::Scroll
-            && self
-                .plan
-                .resources
-                .iter()
-                .any(|row| exact_core_plan::visible_rows(&self.plan, &row).is_some())
+            && core.needs_actual_offset(row.id)
         {
             listeners |= exact_scene::flag::SCROLLCHANGES;
         }

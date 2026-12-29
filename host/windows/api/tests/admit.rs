@@ -511,6 +511,15 @@ component App:
         admit(&plan(source), &App::default()).unwrap(),
         Runner::Standard
     );
+    // A decoded plan can bypass the compiler's check of the inner record.
+    let mut extra = plan(source);
+    let ty = extra.resources[0].ty;
+    let scroll = extra
+        .field(extra.type_(ty).fields.iter().next().unwrap())
+        .ty;
+    let port = extra.type_(scroll).elem.unwrap();
+    extra.types[port.0 as usize].fields.len = 2;
+    assert!(refused(&extra).contains("exactGeometry"));
     let mixed = source.replace("scroll: Port?", "scroll: Port?, available: bool");
     assert!(refused(&plan(&mixed)).contains("exactGeometry"));
 }

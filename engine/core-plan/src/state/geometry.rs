@@ -171,6 +171,12 @@ pub fn geometry_hierarchy(plan: &Plan) -> bool {
         .any(|row| plan.str(row.source) == "exactNativeChain")
 }
 
+pub fn geometry_scroll(plan: &Plan) -> bool {
+    plan.resources
+        .iter()
+        .any(|row| measurement_fields(plan, row, "scroll") != 0)
+}
+
 pub fn geometry_view(plan: &Plan) -> bool {
     plan.resources
         .iter()
@@ -607,7 +613,7 @@ struct Entry {
     answer: Value,
 }
 
-pub(super) struct Samples {
+pub(crate) struct Samples {
     project: Project,
     safe: bool,
     keyboard: bool,

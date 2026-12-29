@@ -137,6 +137,14 @@ pub(super) fn commands(plan: &Plan) -> Commands {
     found
 }
 
+pub(super) fn check_geometry(plan: &Plan) -> Result<(), String> {
+    if list_geometry(plan) {
+        Ok(())
+    } else {
+        Err("Linux supplies only `scroll.visibleKeys` in `exactGeometry`. Remove other fields from the geometry shape.".into())
+    }
+}
+
 /// Linux can answer a geometry request from the measured rows alone.
 pub(super) fn list_geometry(plan: &Plan) -> bool {
     plan.resources
