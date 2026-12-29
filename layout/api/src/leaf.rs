@@ -15,7 +15,7 @@ mod metrics;
 use memo::*;
 pub use metrics::*;
 pub use simple::{
-    is_absolute_image_of_given_size, is_image_of_given_width, is_simple_leaf, measure_simple_leaf,
+    is_image_of_given_width, is_simple_absolute_image, is_simple_leaf, measure_simple_leaf,
 };
 
 type U = LayoutUnit;
@@ -381,18 +381,21 @@ pub fn measure_leaf_cached(
     ))
 }
 
-/// The content size of an image whose host gives its natural size and ratio, or that has not loaded
-/// and has neither. A size that is `None` follows from the other, or both are natural. Without a
-/// width or a height in its style, an image whose ratio is not that of its rounded natural size
-/// takes its width back from its height: that is left to the general solver.
+/// The content size of an image whose host gives its natural size and ratio, or whose source has no
+/// ratio. A size that is `None` follows from the other, or both are natural. Without a width or a
+/// height in its style, an image whose ratio is not that of its rounded natural size takes its
+/// width back from its height: that is left to the general solver.
 #[cold]
 pub fn measure_image(s: &BoxStyle, src: &dyn MeasureLeaf, known: [Option<U>; 2]) -> Option<[U; 2]> {
     let natural = src.measure([None; 2]).ok()?;
     let size = natural.size;
     let Some(ratio) = natural.ratio else {
-        // An image that has not loaded is empty, and neither of its sizes gives the other.
-        let is_empty = size == [ZERO; 2] && natural.baseline.is_none();
-        return is_empty.then(|| known.map(Option::unwrap_or_default));
+        // Neither size gives the other. An image that has not loaded is empty, and a video 300px by
+        // 150px.
+        let is_plain = natural.valid([None; 2])
+            && natural.baseline.is_none()
+            && natural.contributions == size.map(MinMaxSizes::fixed);
+        return is_plain.then(|| [0, 1].map(|axis| known[axis].unwrap_or(size[axis])));
     };
     let parts = ratio_components(ratio, size);
     let given = |v: LengthValue| v.is_nonneg_finite_px() || v.is_percentage();
