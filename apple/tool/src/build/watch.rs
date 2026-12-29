@@ -171,6 +171,7 @@ pub(super) fn package(ctx: &swift_link::SwiftLinkInputs<'_>, phone: &PlistOption
         product: &plan(ctx.app_dir, entry)?,
         phone,
         simulator: ctx.options.simulator,
+        artwork: Some((ctx.app_dir, ctx.manifest)),
     };
     let bundle = ctx.bundle.join(path(ctx.bundle));
     let work = ctx.out.join("watch");
@@ -265,6 +266,7 @@ pub(crate) fn for_host(
         product,
         phone,
         simulator: true,
+        artwork: None,
     };
     let bundle = out.join("Watch.app");
     if bundle.exists() {
@@ -279,6 +281,27 @@ struct Watch<'a> {
     product: &'a Product,
     phone: &'a PlistOptions,
     simulator: bool,
+    artwork: Option<(&'a Path, &'a contract::Manifest)>,
+}
+
+fn compile_icon(
+    app: &Path,
+    manifest: &contract::Manifest,
+    platform: &Platform,
+    bundle: &Path,
+    properties: &mut Value,
+) -> Result<()> {
+    let mut options = PlistOptions {
+        minimum_os: MINIMUM_OS.into(),
+        device_family: vec![4],
+        ..Default::default()
+    };
+    fs::create_dir_all(bundle)?;
+    module_pack::compile_icon(manifest, app, platform.sdk, bundle, &mut options, false)?;
+    if let Some(name) = options.asset_icon {
+        properties["CFBundleIcons"] = json!({"CFBundlePrimaryIcon": {"CFBundleIconName": name}});
+    }
+    Ok(())
 }
 
 impl Watch<'_> {
@@ -311,6 +334,9 @@ impl Watch<'_> {
             properties["ExactSend"] = json!(entry.watch_state);
             properties["ExactReceive"] = json!(entry.sync);
             properties["ExactApp"] = json!(plan.app_id);
+        }
+        if let Some((app, manifest)) = self.artwork {
+            compile_icon(app, manifest, &platform, bundle, &mut properties)?;
         }
         publication::prepare_extension(bundle, &properties)?;
         fs::write(bundle.join("watch.plan"), plan.encode())?;

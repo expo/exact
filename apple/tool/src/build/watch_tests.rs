@@ -295,3 +295,36 @@ module:
         "destroy\nclosed"
     );
 }
+
+#[test]
+#[cfg(target_os = "macos")]
+fn the_watch_catalog_and_bundle_name_the_same_primary_icon() {
+    let dir = tempfile::tempdir().unwrap();
+    let bundle = dir.path().join("Watch/Workout.app");
+    let mut properties = info(
+        &PlistOptions::minimal("dev.exact.workout", "Workout"),
+        &platform(true),
+        true,
+    );
+    let app = root().join("modules/packages/app-icon/tests/settings");
+    let mut manifest = contract::Manifest::default();
+    compile_icon(&app, &manifest, &platform(true), &bundle, &mut properties).unwrap();
+    let car = bundle.join("Assets.car");
+    assert!(!car.exists() && properties.get("CFBundleIcons").is_none());
+    manifest.json = json!({"icons":[{"src":"assets/icon.png","sizes":"1024x1024"}]});
+    compile_icon(&app, &manifest, &platform(true), &bundle, &mut properties).unwrap();
+    publication::prepare_extension(&bundle, &properties).unwrap();
+    let plist = bundle_info(&bundle).unwrap();
+    let name = &plist["CFBundleIcons"]["CFBundlePrimaryIcon"]["CFBundleIconName"];
+    assert_eq!(name, "AppIcon");
+    let output = run(
+        "xcrun",
+        &strings(&["assetutil", "--info", &car.display().to_string()]),
+    )
+    .unwrap();
+    let renditions: Vec<Value> = serde_json::from_str(&output).unwrap();
+    assert!(renditions.iter().any(|r| r["Idiom"] == "watch"
+        && r["AssetType"] == "Icon Image"
+        && r["Name"] == *name
+        && r["PixelWidth"] == 1024));
+}
