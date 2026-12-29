@@ -139,16 +139,24 @@ fn value_refusals(plan: &Plan, target: &str, map: Option<&SourceMap>) -> Vec<Com
     let intervals = matches!(target, "ios" | "macos" | "android");
     let corners = matches!(target, "web" | "terminal");
     let lines = !matches!(target, "ios" | "macos" | "android" | "windows" | "terminal");
+    let compact = |parent: Option<NodesId>| {
+        parent.is_some_and(|id| {
+            exact_core_plan::literal_text(plan, &plan.node(id), PropId::ToolbarPlacement)
+                == Some("menu")
+        })
+    };
     let refusal = |(index, node)| {
         let (value, message) = node_bindings(plan, &node).find_map(|b| {
-            if target == "macos"
-                && b.is_prop(PropId::ContextPopover)
-                && node.parent.is_some_and(|id| {
-                    exact_core_plan::literal_text(plan, &plan.node(id), PropId::ToolbarPlacement)
-                        == Some("menu")
-                })
-            {
+            if target == "macos" && b.is_prop(PropId::ContextPopover) && compact(node.parent) {
                 return Some((b, r#"A compact menu on macOS cannot open a button’s context menu. Remove `toolbarPlacement="menu"` to keep the button or move `contextPopover` to a separate button."#.into()));
+            }
+            if target == "macos" && b.is_prop(PropId::ImageSource)
+                && compact(exact_core_plan::enclosing_row(plan, &node).and_then(|id| plan.node(id).parent))
+                && exact_plan::bytecode::instructions_of(plan.read_code_at(b.expr).0)
+                    .flatten()
+                    .any(|op| op.op == Opcode::Str && plan.str(StrId(op.args[0] as u32)).starts_with(exact_kernel_style::BUTTON_SPINNER))
+            {
+                return Some((b, r#"A compact menu on macOS cannot show a button’s `progress` spinner. Remove `toolbarPlacement="menu"` or move the button outside the group."#.into()));
             }
             if !intervals && b.is_prop(PropId::Start) {
                 return Some((b, crate::terminal::no_interval_progress(target)));

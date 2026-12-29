@@ -42,6 +42,11 @@ extension ExactMacAppDelegate {
     guard initial.visibilityPriority == .high,
       buttons.image(forSegment: 0) != nil, buttons.image(forSegment: 2) != nil
     else { fatalError("group lost priority or symbols") }
+    if buttons.toolTip(forSegment: 0) != "Smaller"
+      || initial.menuFormRepresentation?.submenu?.items.first?.toolTip != "Smaller"
+    {
+      fatalError("missing Smaller tooltip")
+    }
     _ = cells[1].accessibilityPerformPress()
     wait("one reset") { host.snapshot?.text(result) == "12/1" }
     guard buttons.selectedSegment == -1, !initial.isSelected(at: 1) else {
@@ -82,12 +87,35 @@ extension ExactMacAppDelegate {
     guard let change = host.testIds.first(where: { $0.value == "change" })?.key else {
       fatalError("missing change action")
     }
-    for names in [["Size"], ["A", "B"], ["Size"]] {
+    window.setContentSize(NSSize(width: 1400, height: 500))
+    for step in 1...7 {
       _ = host.performAccessiblePress(change)
       let items = window.toolbar?.items ?? []
+      let names = step.isMultiple(of: 2) ? ["A", "B"] : ["Size"]
       guard items.first(where: { $0.label == "Options" })?.view is MacToolbarMenuButton,
-        items.dropFirst(4).map(\.label) == names + ["Home", "Keep", "Press"]
-      else { fatalError("expected context button and \(names), saw \(items.map(\.label))") }
+        items.dropFirst(4).map(\.label) == names + [
+          "Home", "Keep", "Press", "Tools", "Sync", "Stop",
+        ]
+      else {
+        fatalError("step \(step) expected \(names), saw \(items.map(\.label))")
+      }
     }
+    let items = window.toolbar?.items ?? []
+    guard let sync = items.first(where: { $0.label == "Sync" })?.view as? NSButton,
+      sync.accessibilityValue() as? String == "Syncing"
+    else { fatalError("lost spinner") }
+    guard let tools = items.first(where: { $0.label == "Tools" })?.menuFormRepresentation?.submenu
+    else { fatalError("missing Tools") }
+    tools.performActionForItem(at: 0)
+    guard let picker = host.sharing.picker, let content = window.contentView else {
+      fatalError("missing picker")
+    }
+    let edge = content.convert(picker.rect, to: nil)
+    guard picker.source === content, edge.maxX == window.contentLayoutRect.maxX,
+      edge.maxY == window.contentLayoutRect.maxY
+    else { fatalError("Share opened at \(edge)") }
+    host.sharing.sharingServicePicker(picker, didChoose: nil)
+    tools.performActionForItem(at: 1)
+    if appOpenDialogsCount(host) != 1 { fatalError("Tips did not open") }
   }
 }

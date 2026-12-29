@@ -107,6 +107,18 @@ component App:
                 .any(|e| e.message.contains("toolbarPlacement")));
         }
     }
+    let busy = group.replace(
+        r#"button "Reset" press=undo"#,
+        r#"button press=undo:
+                if count == 0:
+                  progress aria-label="Resetting"
+                text "Reset""#,
+    );
+    std::fs::write(&path, &busy).unwrap();
+    let errors = check("macos").err().expect("compact spinner");
+    assert!(errors[0].message.contains("progress"), "{errors:?}");
+    std::fs::write(&path, busy.replace(r#" toolbarPlacement="menu""#, "")).unwrap();
+    check("macos").unwrap();
     let context = group.replace(
         r#"button "Reset" press=undo"#,
         r#"button "Reset" contextPopover="options" press=undo"#,

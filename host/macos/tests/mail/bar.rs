@@ -107,11 +107,17 @@ component App:
 #[test]
 #[ignore = "resizes a reading toolbar in an AppKit window"]
 fn named_header_actions() {
+    let picker = include_str!("ShareWindow.swift");
+    let picker = picker
+        .split_once("extension ExactMacAppDelegate")
+        .unwrap()
+        .0;
+    let window = include_str!("HeaderActionsWindow.swift");
     exercise_list_fixture(
         false,
         "HeaderActions",
         include_str!("header-actions.contract"),
-        include_str!("HeaderActionsWindow.swift"),
+        &format!("{picker}{window}"),
     );
 }
 

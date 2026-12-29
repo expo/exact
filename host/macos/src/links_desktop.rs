@@ -1305,6 +1305,16 @@ fn emit_shortcut_and_context_menu_links(selected: &SelectedPlan, swift: &mut Str
     let palettes = rows && images && selected.menu_palettes;
     let menu_groups = rows && selected.menu_groups;
     let toolbar_groups = selected.archive_plan.bar_groups && selected.nav_chrome;
+    hooks! { swift, toolbar_groups;
+        "macToolbarAnchor(_ toolbar: NSToolbar?, _ id: UInt32?, requireEnabled: Bool) -> NSToolbarItem?" => [r#"{
+  guard let id, id != 0 else { return nil }
+  return toolbar?.items.first { item in
+    if item.tag == Int(id) { return true }
+    guard let group = item as? NSToolbarItemGroup else { return false }
+    return group.subitems.contains { $0.tag == Int(id) && (!requireEnabled || $0.isEnabled) }
+  }
+}"#], "toolbar?.items.first { $0.tag != 0 && $0.tag == id.map(Int.init) }";
+    }
     if toolbar_groups || menu_groups || palettes {
         writeln!(
             swift,

@@ -6,6 +6,10 @@ component App:
   state step = 0
   action change:
     step = step + 1
+  action send:
+    share(title="Article", url="https://example.org/article")
+  action tips:
+    showPopover("help", source="info")
   action smaller:
     size = size - 1
   action resetSize:
@@ -17,6 +21,8 @@ component App:
     main navigationKey=`${top(nav).id}` width="100%" height="100%":
       column id="options" role="menu" popover="auto":
         button "Default" press=resetSize
+      column id="help" popover="auto":
+        text "Tip"
       for e in stack(nav) key=e.id:
         column navigationKey=`${e.id}` position="absolute" inset=0:
           header:
@@ -38,11 +44,24 @@ component App:
               row role=(step == 2 ? "none" : "group") aria-label="Size":
                 button "A" press=smaller
                 button "B" press=larger
+                if step == 4:
+                  button "Idle"
+                if step == 6:
+                  text "Other"
               row role="group" aria-label="Mixed":
                 link "Home" href="/"
                 button "Keep" press=larger
               row role="group" aria-label="Missing":
                 button "No press"
                 button "Press" press=larger
+              row role="group" aria-label="Tools" toolbarPlacement="menu":
+                button "Share" press=send
+                button "Tips" id="info" press=tips
+                button "Help" popovertarget="help"
+              row role="group" aria-label="Updates":
+                button press=larger:
+                  progress aria-label="Syncing"
+                  text "Sync"
+                button "Stop" press=resetSize
           button "Change" testId="change" press=change
           text `${size}/${resets}` testId="result"

@@ -23,7 +23,7 @@ struct MacToolbarGroup: Equatable {
     menu.autoenablesItems = false
     for (subitem, button) in zip(group.subitems, buttons) {
       subitem.tag = Int(button.nodeId)
-      subitem.toolTip = button.toolTip
+      subitem.toolTip = button.toolTip ?? button.title
       subitem.image = button.icon
       macApplyPriority(subitem, button.flags)
       subitem.autovalidates = false
@@ -34,7 +34,7 @@ struct MacToolbarGroup: Equatable {
       row.tag = subitem.tag
       row.image = subitem.image
       row.isEnabled = button.enabled
-      row.toolTip = button.toolTip
+      row.toolTip = subitem.toolTip
     }
     if let highest = group.subitems.max(by: {
       $0.visibilityPriority.rawValue < $1.visibilityPriority.rawValue
@@ -81,8 +81,10 @@ extension Array where Element == MacToolbarHost.ItemSpec {
       }
       let run = rest.prefix { scene.parent($0.nodeId) == Int64(id) }
       rest = rest.dropFirst(run.count)
-      // A segment cannot open an individual button's context menu.
-      guard run.count == row.count, !run.contains(where: \.hasMenu) else {
+      // A segment has no view for a spinner or an individual context menu.
+      guard run.count == row.count,
+        !run.contains(where: { $0.hasMenu || isMacToolbarSpinner($0.symbolName) })
+      else {
         result.append(contentsOf: run)
         continue
       }

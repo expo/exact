@@ -285,7 +285,7 @@ On macOS the buttons share a segmented control. Each press runs one action and l
 
 Add `toolbarPlacement="menu"` to the `row` to show the menu at every width. Write this value and the `aria-label` as literals. Put only action buttons directly in the group, without an `if` or `for` around them.
 
-On macOS, a row that includes a link or a button with `contextPopover` keeps its items separate. Move that item outside the row before adding `toolbarPlacement="menu"`. Put a Return-default button directly in the header.
+On macOS, the buttons stay separate if the row contains a link, a button with `contextPopover` or a button showing a `progress` spinner. To keep the group compact, move those items outside the row. Put a Return-default button directly in the header.
 
 Inside a native `role="menu"`, use the same named row without `toolbarPlacement` to [make a submenu](interactions.md#open-a-submenu).
 
