@@ -239,7 +239,14 @@ pub(super) fn notarize(item: &Path, credentials: &Notary) -> Result<(), String> 
         run_tool!("ditto", "-c", "-k", "--keepParent", item, &upload =>
             "prepare app for notarization")?;
     }
-    let result = credentials.submit(&upload, checked)?;
+    let result = credentials.submit(&upload, |cmd, op| {
+        checked(cmd, op).map_err(|error| match credentials {
+            Notary::Profile(_) => error,
+            Notary::Key { .. } => {
+                format!("{op} failed. Check the App Store Connect key, key ID and issuer.")
+            }
+        })
+    })?;
     accepted(&result.stdout)?;
     for action in ["staple", "validate"] {
         run_tool!("xcrun", "stapler", action, item =>

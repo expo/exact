@@ -171,3 +171,19 @@ fn submission_passes_exactly_one_credential_to_notarytool() {
         });
     }
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn failed_key_submission_keeps_tool_arguments_private() {
+    let dir = tempfile::tempdir().unwrap();
+    let key = Notary::Key {
+        path: dir.path().join("private-key.p8"),
+        id: "private-id".into(),
+        issuer: None,
+    };
+    let error = notarize(&dir.path().join("missing.zip"), &key).unwrap_err();
+    assert!(
+        error.contains("submit for notarization") && !error.contains("private-"),
+        "{error}"
+    );
+}

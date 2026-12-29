@@ -110,12 +110,23 @@ fn sign_identity(request: &Request) -> Option<&str> {
     named.filter(|identity| !identity.is_empty())
 }
 
-fn credentials(request: &Request) -> Result<Option<Notary>, &'static str> {
+fn credentials(
+    request: &Request,
+    profile: DistributionProfile,
+) -> Result<Option<Notary>, &'static str> {
+    let defaults = request.flag("release")
+        && profile.as_str() == "direct"
+        && sign_identity(request).is_some()
+        && !request.flag("unsigned");
     let input = |flag, variable| {
-        request
-            .string(flag)
-            .map(str::to_owned)
-            .or_else(|| std::env::var(variable).ok())
+        if let Some(value) = request.string(flag) {
+            return Some(value.trim().to_owned());
+        }
+        defaults
+            .then(|| std::env::var(variable).ok())
+            .flatten()
+            .map(|value| value.trim().to_owned())
+            .filter(|value| !value.is_empty())
     };
     let key = input("notary-key", "EXACT_NOTARY_KEY");
     let id = input("notary-key-id", "EXACT_NOTARY_KEY_ID");
@@ -123,8 +134,8 @@ fn credentials(request: &Request) -> Result<Option<Notary>, &'static str> {
     match (request.string("notary-profile").map(str::trim), key, id, issuer) {
         (None, None, None, None) => Ok(None),
         (Some(name), None, None, None) if !name.is_empty() => Ok(Some(Notary::Profile(name.into()))),
-        (None, Some(path), Some(id), issuer) if !path.trim().is_empty() && !id.trim().is_empty()
-            && issuer.as_ref().is_none_or(|value| !value.trim().is_empty()) =>
+        (None, Some(path), Some(id), issuer) if !path.is_empty() && !id.is_empty()
+            && issuer.as_ref().is_none_or(|value| !value.is_empty()) =>
             Ok(Some(Notary::Key { path: request.cwd.join(path), id, issuer })),
         _ => Err("choose either --notary-profile or --notary-key with --notary-key-id and an optional --notary-issuer"),
     }
@@ -133,7 +144,7 @@ fn credentials(request: &Request) -> Result<Option<Notary>, &'static str> {
 /// What the options of a macOS build have wrong by themselves.
 pub(super) fn refused_options(request: &Request, profile: DistributionProfile) -> Option<Outcome> {
     let sign_identity = sign_identity(request);
-    let notary = credentials(request);
+    let notary = credentials(request, profile);
     let packaged = request.flag("dmg") || sign_identity.is_some() || matches!(notary, Ok(Some(_)));
     let reason = if packaged && !request.flag("release") {
         "packaging and signing require --release on macOS"
@@ -264,7 +275,7 @@ pub(super) fn build_macos(
     };
     let artifacts = exact_macos::package::ReleaseOptions {
         dmg,
-        notary: match credentials(request) {
+        notary: match credentials(request, profile) {
             Ok(value) => value,
             Err(reason) => return usage(reason),
         },

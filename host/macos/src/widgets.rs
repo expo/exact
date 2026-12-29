@@ -11,6 +11,7 @@ pub(super) fn embed(
     driver: &[String],
     (work, stage): (&Path, &Path),
     options: &MacosBuildOptions,
+    identity: Option<&str>,
 ) -> Result<(), String> {
     let bundle = contents.join("PlugIns/ExactWidgets.appex");
     let root = bundle.join("Contents");
@@ -88,13 +89,7 @@ pub(super) fn embed(
     } else {
         let path = work.join("ExactWidgets.entitlements");
         fs::write(&path, plist).map_err(|e| e.to_string())?;
-        package::sign_app(
-            &bundle,
-            &id,
-            None,
-            package::identity(options.signing_identity.as_deref()),
-            Some(&path),
-        )?;
+        package::sign_app(&bundle, &id, None, identity, Some(&path))?;
     }
     Ok(())
 }

@@ -614,27 +614,32 @@ fn mac_notary_environment_completes_flags_and_excludes_a_profile() {
         "component App:\n  view:\n    text \"hi\"\n",
     )
     .unwrap();
-    for (args, code) in [
-        (&[][..], 0),
-        (&["--notary-key-id", "private-other"], 0),
-        (&["--notary-profile", "Local"], 2),
+    let signed = "--release --sign-identity Test";
+    for (args, issuer, code) in [
+        ("", "private-issuer", 0),
+        ("--release --unsigned", "private-issuer", 0),
+        ("--release --profile app-store", "private-issuer", 0),
+        (signed, " ", 0),
+        (signed, "private-issuer", 0),
+        (
+            "--release --sign-identity Test --notary-key-id private-other",
+            "",
+            0,
+        ),
+        (
+            "--release --sign-identity Test --notary-profile Local",
+            "private-issuer",
+            2,
+        ),
     ] {
         let mut command = Command::new(env!("CARGO_BIN_EXE_exact"));
         command
             .current_dir(app.path())
-            .args([
-                "build",
-                "macos",
-                "--release",
-                "--sign-identity",
-                "Test",
-                "--plan",
-                "--json",
-            ])
-            .env("EXACT_NOTARY_KEY", "private.p8")
-            .env("EXACT_NOTARY_KEY_ID", "private-id")
-            .env("EXACT_NOTARY_ISSUER", "private-issuer");
-        let output = command.args(args).output().unwrap();
+            .args(["build", "macos", "--plan", "--json"])
+            .env("EXACT_NOTARY_KEY", " private.p8 ")
+            .env("EXACT_NOTARY_KEY_ID", " private-id ")
+            .env("EXACT_NOTARY_ISSUER", issuer);
+        let output = command.args(args.split_whitespace()).output().unwrap();
         assert_eq!(output.status.code(), Some(code), "{output:?}");
         for stream in [output.stdout, output.stderr] {
             assert!(!String::from_utf8_lossy(&stream).contains("private-"));

@@ -574,6 +574,43 @@ fn mac_widgets_require_a_dedicated_development_app() {
 }
 
 #[test]
+fn widget_plan_requires_a_separate_profile_for_a_provisioned_group() {
+    let tmp = widget_app();
+    let file = tmp.path().join("app.json");
+    let mut manifest: serde_json::Value =
+        serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+    let options = crate::MacosBuildOptions {
+        release: true,
+        signing_identity: Some("A".repeat(64)),
+        provisioning_profile: Some("Mac.provisionprofile".into()),
+        ..Default::default()
+    };
+    for group in ["ABC1234567.notes", "group.org.example.notes"] {
+        manifest["host"]["macos"]["appGroups"] = serde_json::json!([group]);
+        fs::write(&file, manifest.to_string()).unwrap();
+        let mut blockers = Vec::new();
+        crate::build::record_signing_plan(
+            &mut serde_json::json!({}),
+            tmp.path(),
+            &options,
+            false,
+            &mut blockers,
+        )
+        .unwrap();
+        if group.starts_with("group.") {
+            assert!(
+                blockers
+                    .iter()
+                    .any(|b| b.contains("host.macos.widgetBundle") && b.contains(group)),
+                "{blockers:?}"
+            );
+        } else {
+            assert!(blockers.is_empty(), "{blockers:?}");
+        }
+    }
+}
+
+#[test]
 fn widget_plan_refuses_a_host_pack() {
     let tmp = widget_app();
     let error = crate::build::record_signing_plan(
@@ -645,4 +682,43 @@ fn release_widget_bundle() {
         .output()
         .unwrap();
     assert!(String::from_utf8_lossy(&list.stdout).contains("ExactWidgets.dSYM/"));
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn mac_release_checks_credentials_before_loading_the_native_archive() {
+    use crate::package::{Notary, ReleaseOptions};
+    let tmp = tempfile::tempdir().unwrap();
+    fs::write(
+        tmp.path().join("app.contract"),
+        "component App:\n  view:\n    text \"Shelf\"\n",
+    )
+    .unwrap();
+    let missing = tmp.path().join("missing");
+    let options = crate::MacosBuildOptions {
+        release: true,
+        signing_identity: Some("Test".into()),
+        provisioning_profile: Some(missing.clone()),
+        ..Default::default()
+    };
+    let error = |notary| {
+        let release = ReleaseOptions {
+            host_pack: Some(&missing),
+            notary,
+            ..Default::default()
+        };
+        crate::build::build_artifacts(tmp.path(), &options, &release)
+            .unwrap_err()
+            .to_string()
+    };
+    let profile = error(None);
+    let key = error(Some(Notary::Key {
+        path: missing.clone(),
+        id: "private-id".into(),
+        issuer: None,
+    }));
+    assert!(
+        profile.contains("profile file") && key.contains("--notary-key"),
+        "{profile} / {key}"
+    );
 }

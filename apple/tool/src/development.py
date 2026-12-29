@@ -35,7 +35,7 @@ LIMIT = 2 * 1024 * 1024
 class Refusal(Exception):
     def __init__(self, field, fix=None):
         super().__init__(field)
-        self.fix = fix or f"Check {field} for this development build."
+        self.fix = fix or f"Check {field} for this build."
 
 
 def require(ok, field, fix=None):
@@ -103,6 +103,10 @@ def allows(allowed, value):
                for v in (value if isinstance(value, list) else [value]))
 
 
+def allows_domains(grant, value):
+    return grant == "*" or strings(grant) and all("*" in grant or v in grant for v in value)
+
+
 def profile_fields(profile, now):
     start, end = profile.get("CreationDate"), profile.get("ExpirationDate")
     require(isinstance(start, datetime.datetime) and start <= now, "CreationDate")
@@ -161,7 +165,7 @@ def grants(profile, required, device, now):
                         field, "Regenerate the development profile with Keychain Sharing for the "
                         "app's own group and every group in host.ios.keychainGroups.")
             else:
-                require(grant == "*" or strings(grant) and all("*" in grant or v in grant for v in value),
+                require(allows_domains(grant, value),
                         field, "Enable Associated Domains for the App ID and regenerate the development "
                         "profile to cover every domain in host.ios.associatedDomains and passkeys.rpId.")
         elif key == APP_GROUPS:
@@ -296,6 +300,17 @@ def mac_profile(profile, identity, identifier, plan, contents):
         grant = allowed.get(key)
         if key == app:
             ok = isinstance(grant, str) and permits(grant, value)
+        elif key == APP_GROUPS:
+            ok = all(group.startswith(team + ".") or
+                     (group.startswith("group.") and strings(grant) and group in grant)
+                     for group in value)
+        elif key == "com.apple.developer.applesignin":
+            ok = value == grant == ["Default"]
+        elif key == "com.apple.developer.associated-domains":
+            ok = allows_domains(grant, value)
+        elif key.startswith(("com.apple.security.device.", "com.apple.security.personal-information.")):
+            # The hardened runtime checks these privacy keys in the signature alone (TN3125).
+            continue
         elif key == TEAM or isinstance(value, bool):
             ok = type(grant) is type(value) and grant == value
         else:

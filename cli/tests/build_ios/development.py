@@ -220,7 +220,7 @@ class Signing(Identity):
             raw = self.cms(plistlib.dumps(dict(profile, **changes)))
             profile_path.write_bytes(raw)
             with patch.object(dev, "run", partial(private_tools, self.chain)):
-                selector = dev.mac_profile(profile_path, NAME, ID, plan, contents)
+                selector = dev.mac_profile(profile_path, self.pin, ID, plan, contents)
             self.assertEqual(selector, self.sha1.upper())
             self.assertEqual(embedded.read_bytes(), raw)
             self.assertEqual(plistlib.loads(plan.read_bytes()),
@@ -237,6 +237,21 @@ class Signing(Identity):
             with self.subTest(field=field), self.assertRaisesRegex(dev.Refusal, field):
                 prepare(**change)
             self.assertFalse(embedded.exists())
+        for key, request, grant in [
+            (SIGN_IN, ["Default"], ["*"]),
+            (SIGN_IN, ["Default"], "Default"),
+            (dev.APP_GROUPS, ["group.test"], ["group.*"]),
+            (dev.APP_GROUPS, ["group.test"], "group.test"),
+            (dev.APP_GROUPS, [PREFIX + ".notes"], [PREFIX + ".notes"]),
+            (DOMAIN, ["webcredentials:example.org"], ["webcredentials:example.org*"]),
+        ]:
+            with self.subTest(key=key, grant=grant), self.assertRaisesRegex(dev.Refusal, key):
+                required[key] = request
+                prepare(Entitlements={**allowed, key: grant})
+            required.pop(key)
+        required = {SIGN_IN: ["Default"], dev.APP_GROUPS: [TEAM + ".notes"],
+                    "com.apple.security.device.camera": True,
+                    "com.apple.security.device.audio-input": True}
         prepare()
 
         binary = contents / "MacOS/Test"

@@ -502,6 +502,10 @@ pub fn build_artifacts(
 ) -> Result<(MacosProduct, Option<MacosPackage>), BuildError> {
     reject_if!(!options.release && (release.dmg || release.notary.is_some()) =>
         "packaging requires a macOS release");
+    if let Some(package::Notary::Key { path, .. }) = &release.notary {
+        reject_if!(!path.is_file() => BuildError::Admission(
+            "Supply an existing App Store Connect key file with --notary-key or EXACT_NOTARY_KEY.".into()));
+    }
     if release.notary.is_some() {
         let id = package::identity(options.signing_identity.as_deref());
         reject_if!(options.unsigned || matches!(id, None | Some("-")) =>
@@ -617,7 +621,7 @@ fn build_compiled(
         .map_err(BuildError::Admission)?;
     let groups = plan::app_groups(&manifest);
     if !matches!(product, Product::Update) {
-        plan::check_groups(&groups, options, packages.needs_profile())?;
+        plan::check_groups(&groups, options, packages)?;
     }
     let crate::calls::Provider { ibc, queries } = crate::calls::compile_mapped(
         plan,
@@ -695,6 +699,42 @@ fn build_compiled(
     } else {
         work_dir.join("ModuleEntitlements.plist")
     };
+    let contents_dir = stage_bundle.join("Contents");
+    let signed = !options.unsigned;
+    let identity = package::identity(options.signing_identity.as_deref());
+    let hardened_runtime = signed && identity.is_some();
+    let capture = hardened_runtime
+        && (options.provisioning_profile.is_some()
+            || !packages.entitlements.is_empty()
+            || !groups.is_empty());
+    if capture || external {
+        fs::write(
+            &entitlements,
+            crate::plist::module_entitlements(
+                packages,
+                &config.bundle_id,
+                !options.release,
+                &groups,
+            ),
+        )
+        .map_err(|e| e.to_string())?;
+    }
+    let selector = if let Some(profile) = &options.provisioning_profile {
+        fs::create_dir_all(&contents_dir).map_err(|e| e.to_string())?;
+        Some(
+            exact_apple_tool::sign::mac_profile(
+                profile,
+                identity.ok_or(BuildError::ExternalSigning)?,
+                &config.bundle_id,
+                &entitlements,
+                &contents_dir,
+            )
+            .map_err(BuildError::Admission)?,
+        )
+    } else {
+        None
+    };
+    let identity = selector.as_deref().or(identity);
     let mut delivery_header = String::new();
     let mut delivery_sources = Vec::new();
     let delivery_json = plan::admit_updates(
@@ -828,7 +868,6 @@ fn build_compiled(
     // 3. Compile Clock.c and link the Swift AppKit presenter against the single Rust archive.
     let (sdk, swift_triple, clock_o) = compile_clock(work_dir, &config.minimum_os, reuse_host)?;
 
-    let contents_dir = stage_bundle.join("Contents");
     let macos_dir = contents_dir.join("MacOS");
     let resources_dir = contents_dir.join("Resources");
     fs::create_dir_all(&macos_dir).map_err(|e| e.to_string())?;
@@ -851,6 +890,7 @@ fn build_compiled(
             &driver,
             (work_dir, stage_root),
             options,
+            identity,
         )?;
     }
     let helper = stage_mcp_relay(&config, &driver, &contents_dir, work_dir, options.release)?;
@@ -994,40 +1034,6 @@ fn build_compiled(
     if let Some(bytes) = &ibc {
         fs::write(resources_dir.join("app.ibc"), bytes).map_err(|e| e.to_string())?;
     }
-    let signed = !options.unsigned;
-    let identity = package::identity(options.signing_identity.as_deref());
-    let hardened_runtime = signed && identity.is_some();
-    let capture = hardened_runtime
-        && (options.provisioning_profile.is_some()
-            || !packages.entitlements.is_empty()
-            || !groups.is_empty());
-    if capture || external {
-        fs::write(
-            &entitlements,
-            crate::plist::module_entitlements(
-                packages,
-                &config.bundle_id,
-                !options.release,
-                &groups,
-            ),
-        )
-        .map_err(|e| e.to_string())?;
-    }
-    let selector = if let Some(profile) = &options.provisioning_profile {
-        Some(
-            exact_apple_tool::sign::mac_profile(
-                profile,
-                identity.ok_or(BuildError::ExternalSigning)?,
-                &config.bundle_id,
-                &entitlements,
-                &contents_dir,
-            )
-            .map_err(BuildError::Admission)?,
-        )
-    } else {
-        None
-    };
-    let identity = selector.as_deref().or(identity);
     if signed {
         let child = declared_helper.map(|path| contents_dir.join(path));
         package::sign_app(
@@ -1213,7 +1219,7 @@ pub fn build_dev_selection(
     plan::check_groups(
         &plan::app_groups(&manifest),
         &MacosBuildOptions::default(),
-        false,
+        &compiled.packages,
     )?;
     crate::admit::warn_unsaved(&compiled.plan, generation);
     let (compatible, mut report) =
