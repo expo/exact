@@ -20,7 +20,30 @@ pub(super) fn widgets(
     collection: bool,
     account: bool,
 ) -> Result<Vec<Diagnostic>, Vec<contract::CompileError>> {
-    let entries = contract::snapshot::compile_drawn(app_dir, manifest)?;
+    let mut selected;
+    let mut warnings = Vec::new();
+    let skipped = collection
+        .then(|| manifest.live_activities())
+        .and_then(Result::ok);
+    let drawn = if let Some(activities) = skipped.filter(|rows| !rows.is_empty()) {
+        selected = manifest.clone();
+        selected
+            .json
+            .as_object_mut()
+            .unwrap()
+            .remove("live_activities");
+        for activity in activities {
+            let message = format!(
+                "live activity {}: an iPhone app with a collection cannot start it yet.",
+                activity.kind
+            );
+            warnings.push(Diagnostic::new(ids::CHECK_WARNING, message).actual("live_activities"));
+        }
+        &selected
+    } else {
+        manifest
+    };
+    let entries = contract::snapshot::compile_drawn(app_dir, drawn)?;
     let timelines = contract::snapshot::timelines(&entries, plan)?;
     contract::snapshot::row_lists(manifest, plan)?;
     let needs = (collection
@@ -29,12 +52,10 @@ pub(super) fn widgets(
     contract::placed_widgets(manifest, plan, needs)?;
     let valued = |kind: &str| !account && timelines.iter().any(|t| t.kind == kind);
     let missing = entries.iter().filter(|(kind, _)| !valued(kind));
-    Ok(missing
+    warnings.extend(missing
         .filter_map(|(kind, entry)| {
             if let contract::snapshot::Declaration::Activity(_) = entry.declaration {
-                let message = format!("live activity {kind}: an iPhone app with a collection cannot start it yet.");
-                let warning = Diagnostic::new(ids::CHECK_WARNING, message);
-                return collection.then(|| warning.actual("live_activities"));
+                return None;
             }
             let reason = if account {
                 "An app with an account collection cannot save widget values."
@@ -43,8 +64,8 @@ pub(super) fn widgets(
             };
             let message = format!("widget {kind}: on the Home Screen it shows only the app's name. {reason}");
             Some(Diagnostic::new(ids::CHECK_WARNING, message).actual("widgets"))
-        })
-        .collect())
+        }));
+    Ok(warnings)
 }
 
 /// Why the APK leaves out the app's widgets, for the same reasons as `android/hybrid/widgets.sh`.

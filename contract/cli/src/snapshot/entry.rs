@@ -383,9 +383,6 @@ pub(crate) fn inspect_entries<T>(
         }
     };
     sources.manifest = Some(manifest.clone());
-    if widgets.is_empty() || !activities.is_empty() || watch.is_some() {
-        contract_lower::check_collection_port(&file).map_err(|e| sources.resolve(e.into()))?;
-    }
     let mut entries = BTreeMap::new();
     let mut errors = Vec::new();
     for widget in widgets

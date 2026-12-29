@@ -1121,3 +1121,43 @@ export function readTitle(): string {
         }
     }
 }
+
+#[test]
+fn local_widget_survives_an_unavailable_activity() {
+    let app = tempfile::tempdir().unwrap();
+    std::fs::write(app.path().join("app.json"), r#"{"app":{"name":"Shelf","id":"org.example.shelf"},
+      "widgets":[{"kind":"reading","families":["systemSmall"],"component":"Reading",
+        "props":"Props","refresh":"values","preview":{"title":"empty"}}],
+      "live_activities":[{"kind":"rest","component":"Rest","state":"NextProps","preview":{"set":"One"}}]}"#).unwrap();
+    std::fs::write(
+        app.path().join("app.contract"),
+        r#"type Props = { title: string }
+type Entry = { date: number, props: Props }
+type Note = { id: string, title: string, updatedAt: number }
+collection notes: Note key id origin:
+  order (updatedAt desc)
+component App:
+  state label = "First"
+  derive values = [Entry(date=1, props=Props(title=label))]
+  view:
+    list virtualized=true height=384 estimated-item-height=48:
+      for n in notes:
+        text n.title
+component Reading:
+  props:
+    title: string
+  view:
+    text title
+type NextProps = { set: string }
+"#
+        .to_owned()
+            + REST,
+    )
+    .unwrap();
+    let result = crate::run(&["check".into(), "ios".into()], app.path());
+    assert!(
+        matches!(&result.findings[..], [one] if one.message.contains("live activity rest")),
+        "{:?}",
+        result.findings
+    );
+}
