@@ -8,6 +8,7 @@ use std::{env, fmt::Write, fs, path::PathBuf};
 mod product;
 
 fn main() {
+    product::marked("exact_native_slots", product::code_links::NATIVE_SLOTS);
     println!(
         "cargo:rustc-env=EXACT_BUTTON_SPINNER={}",
         exact_schema::BUTTON_SPINNER

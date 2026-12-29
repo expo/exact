@@ -165,6 +165,7 @@ impl Host {
 
     /// What the plan needs from this host, and what its presenters need from each other.
     fn needs(&self, plan: &Plan) -> Result<(impl IntoIterator<Item = Need>, Commands, SwiftFlags)> {
+        super::wakelock::reject_unlinked_orientation(plan).map_err(Failure::check)?;
         if selection::tab_presentation(plan) {
             return Err(Failure::check("Read `tabBarPlacement` and `isTabBarShowingSections` in a standalone app or always show the page shortcuts."));
         }
@@ -254,7 +255,7 @@ impl Host {
         };
 
         need.images = selection::native(plan, "Image");
-        need.hover = selection::listens(plan, Hover);
+        need.hover = exact_core_plan::hover_looks(plan) || selection::listens(plan, Hover);
         need.clock = selection::clock(plan);
         need.viewport = exact_core_plan::uses_display_corner(plan)
             || selection::viewport(plan)
@@ -311,6 +312,7 @@ impl Host {
         let drains = commands.field_drain
             || commands.documents
             || commands.share
+            || commands.show_file
             || commands.open_url
             || commands.flash
             || commands.player
@@ -428,6 +430,9 @@ impl Host {
             .vector_data(plan, false, false)
             .map_err(Failure::check)?;
         hooks.vectors = vectors.is_some();
+        if commands.show_file {
+            sources.push(crate::root().join("apple/image-pipeline/ExactAppFiles.swift"));
+        }
         let number = hooks.field && selection::number_field(plan);
         let mut bindings = Bindings {
             vectors,
@@ -448,6 +453,7 @@ impl Host {
                     "exact_tile_reorder",
                 ),
                 (commands.share_results, "exact_share_results"),
+                (commands.show_file, "exact_show_file"),
                 (commands.url_results, "exact_url_results"),
                 (commands.share_html, "exact_share_html"),
                 (hooks.destructive_button, "exact_destructive_button"),
@@ -455,6 +461,7 @@ impl Host {
                 (hooks.popover_side, "exact_popover_side"),
                 (hooks.popover_rect, "exact_popover_rect"),
                 (scroll_clip, "exact_scroll_clip"),
+                (exact_core_plan::hover_looks(plan), "exact_hover_look"),
                 (hooks.scroll_zoom, "exact_scroll_zoom"),
                 (hooks.inset_clip, "exact_inset_clip"),
                 (hooks.accessibility_actions, "exact_accessibility_actions"),
@@ -532,6 +539,7 @@ impl Host {
         hooks.link_popover_sources(files);
         files.swift(selection::modal_panels(plan), "controls/ModalPanels");
         files.swift(hooks.line_room, "fonts/LineRoom");
+        files.swift(selection::rounded_clips(plan), "clip/RoundedClip");
         files.swift(hooks.inset_clip, "clip/InsetClip");
         files.swift(hooks.inset_clip && hooks.button, "clip/ButtonClip");
         files.swift(hooks.text_size_limit, "text-size/TextSizeCategory");
@@ -561,6 +569,10 @@ impl Host {
             ];
             *swift += &super::moments::moments(sources.into_iter().flatten());
         }
+        if exact_core_plan::hover_looks(plan) {
+            super::hover_look::emit(false, header, swift);
+            files.swift(true, "hover/HoverLook");
+        }
         if scroll_clip {
             super::scroll_clip::emit(false, header, swift);
             files.swift(true, "clip/ScrollPaint");
@@ -584,7 +596,13 @@ impl Host {
         );
         let keys = selection::window_keys(plan) || separator;
         let receiver = hooks.gesture_commits || hooks.layout_pan.is_some();
-        let receivers = [flags.field_policy, submit, keys, hooks.hover, receiver];
+        let receivers = [
+            flags.field_policy,
+            submit,
+            keys,
+            selection::listens(plan, Hover),
+            receiver,
+        ];
         let elapsed = !hooks.clock && exact_engine_origin::reads_elapsed_clock(plan);
         captured_inputs::emit_session_installers(
             header,
@@ -652,6 +670,8 @@ impl Host {
         hooks.select_menus(swift, files, false, false, false);
         haptics::Patterns::default().link(None, hooks.gestures, header, swift, files);
 
+        // The file starts with UIKit. Presenters also import it when built alone.
+        *swift = swift.replace("\nimport UIKit\n", "\n");
         Ok(bindings)
     }
 }

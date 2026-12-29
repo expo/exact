@@ -91,9 +91,10 @@ impl Condition {
     }
 
     pub(super) fn branch(&self, yes: &str, no: &str) -> String {
-        let body = format!("if({}){{{yes}}}else{{{no}}}", self.js);
+        let between = if no.is_empty() { "" } else { "}else{" };
+        let body = ["if(", &self.js, "){", yes, between, no, "}"].concat();
         match &self.subject {
-            Some(s) => format!("{{const {}={};{body}}}", s.name, s.argument),
+            Some(s) => ["{const ", &s.name, "=", &s.argument, ";", &body, "}"].concat(),
             None => body,
         }
     }

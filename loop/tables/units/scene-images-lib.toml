@@ -4,6 +4,6 @@ gate = false
 
 package = "exact-scene-images"
 
-paths = ["apple", "scene", "engine/api"]
+paths = ["apple", "scene", "engine/api", "plan/build/product.rs", "plan/src/code_links.rs"]
 
 reason = "The standalone optional package harnesses run hourly. Their source, ABI, export-anchor seeds and natural-size turns run in the existing blocking Apple, scene and interim checks."

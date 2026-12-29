@@ -606,3 +606,65 @@ fn a_change_before_the_paint_does_not_hold_back_an_awaited_motion() {
         assert_eq!(host.text("ended").as_deref(), Some(ended), "{between}");
     }
 }
+
+/// The desktop can end a motion early, as when its animations go off. The action then runs, unless
+/// a later update changed the element.
+#[cfg(feature = "desktop")]
+#[test]
+fn an_update_that_only_moves_a_box_is_no_later_change_of_its_own_motion() {
+    let source = r#"component App
+  state away = false
+  state marks = 0
+  state ended = 0
+  action go
+    away = true
+    motion("card", then=count)
+  action mark
+    marks = marks + 1
+  action undo
+    away = false
+  action count
+    ended = ended + 1
+  view
+    column
+      button "Go" testId="go" press=go
+      button "Mark" testId="mark" press=mark
+      button "Undo" testId="undo" press=undo
+      text `${marks}`
+      text `${ended}` testId="ended"
+      column id="card" width=9 height=9 STYLE
+"#;
+    for style in [
+        r#"opacity=(away ? 0 : 1) transition="opacity 1s linear""#,
+        r#"translate=(away ? "9px 0px" : "0px 0px") transition="translate 1s linear""#,
+    ] {
+        for (later, ended) in [("", "1"), ("mark", "1"), ("undo", "0")] {
+            let plan = contract::compile(&source.replace("STYLE", style)).unwrap();
+            let links = exact_linux_api::desktop_links();
+            let mut host: Host = Host::boot_product(plan, "/", (), (), (250, 200), links).unwrap();
+            host.frame().unwrap();
+            host.press(host.find("go").unwrap()).unwrap();
+            host.frame().unwrap();
+            let motions = host.engine.take_awaited_motions();
+            let [(ticket, 1..)] = motions[..] else {
+                panic!("{later} {style}: {motions:?}");
+            };
+            if !later.is_empty() {
+                host.press(host.find(later).unwrap()).unwrap();
+                host.frame().unwrap();
+            }
+            host.engine.post(Event::MotionEnd {
+                revision: host.snapshot().header.revision,
+                ticket,
+                finished: false,
+            });
+            host.settle().unwrap();
+            host.frame().unwrap();
+            assert_eq!(
+                host.text("ended").as_deref(),
+                Some(ended),
+                "{later} {style}"
+            );
+        }
+    }
+}

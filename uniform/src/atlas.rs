@@ -1,6 +1,54 @@
-use crate::{Blurred, Item, Outline, Ramp};
+use crate::{Blurred, Item, Outline, QuickMap, Ramp, quick::Quick};
 use exact_uniform_text::{GlyphKey, Mask, rasterize};
-use std::{collections::HashMap, sync::Arc};
+use std::{
+    cell::RefCell,
+    collections::{VecDeque, hash_map::Entry},
+    sync::Arc,
+};
+
+/// How many bytes of letters stay for the next atlas: more than the letters of a few pages.
+const LETTERS: usize = 512 << 10;
+
+/// The letters that this thread drew last. Each page and each dialog has an atlas of its own, and one that
+/// is full is replaced, but the letters are mostly the same.
+#[derive(Default)]
+struct Letters {
+    masks: QuickMap<GlyphKey, Option<Mask>>,
+    /// The oldest first.
+    order: VecDeque<GlyphKey>,
+    bytes: usize,
+}
+
+impl Letters {
+    fn draw(&mut self, key: &GlyphKey) -> Option<Mask> {
+        if let Some(mask) = self.masks.get(key) {
+            return mask.clone();
+        }
+        let mask = rasterize(key);
+        self.bytes += bytes(&mask);
+        self.masks.insert(*key, mask.clone());
+        self.order.push_back(*key);
+        while self.bytes > LETTERS
+            && let Some(oldest) = self.order.pop_front()
+        {
+            self.bytes -= self.masks.remove(&oldest).as_ref().map_or(0, bytes);
+        }
+        mask
+    }
+}
+
+fn bytes(mask: &Option<Mask>) -> usize {
+    size_of::<(GlyphKey, Option<Mask>)>() + mask.as_ref().map_or(0, |mask| mask.coverage.len())
+}
+
+thread_local! {
+    static DRAWN: RefCell<Letters> = RefCell::default();
+}
+
+/// Lets go of the letters that this thread keeps for its next page.
+pub fn forget_letters() {
+    DRAWN.take();
+}
 
 /// What is drawn once as a mask that its colour is shown through, or as four rows of colours.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -24,7 +72,7 @@ impl MaskKey {
 
     fn rasterize(&self) -> Option<Mask> {
         match self {
-            Self::Glyph(key) => rasterize(key),
+            Self::Glyph(key) => DRAWN.with_borrow_mut(|letters| letters.draw(key)),
             Self::Outline(outline) => outline.rasterize(),
             Self::Ramp(ramp) => Some(ramp.mask()),
             Self::Blurred(blurred) => Some(blurred.mask()),
@@ -40,6 +88,15 @@ pub(crate) struct Place {
     pub size: [u32; 2],
 }
 
+/// A mask that was drawn.
+#[derive(Clone, Copy)]
+pub(crate) struct Held {
+    /// None for one that covers nothing, as a space's.
+    pub place: Option<Place>,
+    /// The same for what is drawn alike.
+    pub name: u64,
+}
+
 struct Shelf {
     top: u32,
     height: u32,
@@ -50,8 +107,8 @@ struct Shelf {
 pub(crate) struct Atlas {
     pub side: u32,
     shelves: Vec<Shelf>,
-    /// Every mask drawn, and no place for one that covers nothing, as a space's.
-    pub places: HashMap<MaskKey, Option<Place>>,
+    /// Every mask drawn.
+    pub masks: QuickMap<MaskKey, Held>,
 }
 
 impl Atlas {
@@ -59,58 +116,80 @@ impl Atlas {
         Self {
             side,
             shelves: vec![],
-            places: HashMap::new(),
+            masks: QuickMap::default(),
         }
     }
 
-    /// Draws the masks of `items` that are not here yet, or gives `None` when they do not fit.
-    /// The atlas is then to be replaced.
-    pub fn add(&mut self, items: &[Item]) -> Option<Vec<(Place, Mask)>> {
-        let mut new = vec![];
-        for item in items {
-            let Some(key) = MaskKey::of(item) else {
-                continue;
-            };
-            if self.places.contains_key(&key) {
-                continue;
-            }
-            let mask = key.rasterize();
-            let place = match &mask {
-                Some(mask) => Some(self.shelve(mask)?),
-                None => None,
-            };
-            self.places.insert(key, place);
-            new.extend(place.zip(mask));
-        }
-        Some(new)
-    }
-
-    fn shelve(&mut self, mask: &Mask) -> Option<Place> {
-        // Steps of height, so that a shelf takes masks of nearly one height.
-        let height = mask
-            .height
-            .next_multiple_of(4.max(mask.height.next_power_of_two() / 8));
-        let (side, width) = (self.side, mask.width);
-        let fits = |shelf: &Shelf| shelf.height == height && shelf.used + width <= side;
-        let at = self.shelves.iter().position(fits).or_else(|| {
-            let top = self.shelves.last().map_or(0, |last| last.top + last.height);
-            if top + height > side || width > side {
-                return None;
-            }
-            self.shelves.push(Shelf {
-                top,
-                height,
-                used: 0,
-            });
-            Some(self.shelves.len() - 1)
-        })?;
-        let shelf = &mut self.shelves[at];
-        let place = Place {
-            at: [shelf.used, shelf.top],
-            from: [mask.left, mask.top],
-            size: [width, mask.height],
+    /// Has a mask, and gives `new` one that was not here yet. None when it does not fit, and the atlas is
+    /// then to be replaced.
+    pub fn hold(&mut self, key: MaskKey, new: &mut Vec<(Place, Mask)>) -> Option<Held> {
+        let entry = match self.masks.entry(key) {
+            Entry::Occupied(held) => return Some(*held.get()),
+            Entry::Vacant(entry) => entry,
         };
-        shelf.used += width;
-        Some(place)
+        let mask = entry.key().rasterize();
+        let place = match &mask {
+            Some(mask) => Some(shelve(self.side, &mut self.shelves, mask)?),
+            None => None,
+        };
+        new.extend(place.zip(mask));
+        let name = Quick::of(entry.key());
+        Some(*entry.insert(Held { place, name }))
+    }
+}
+
+/// Finds a mask a place on the shelves of an atlas with this side.
+fn shelve(side: u32, shelves: &mut Vec<Shelf>, mask: &Mask) -> Option<Place> {
+    // Steps of height, so that a shelf takes masks of nearly one height.
+    let height = mask
+        .height
+        .next_multiple_of(4.max(mask.height.next_power_of_two() / 8));
+    let width = mask.width;
+    let fits = |shelf: &Shelf| shelf.height == height && shelf.used + width <= side;
+    let at = shelves.iter().position(fits).or_else(|| {
+        let top = shelves.last().map_or(0, |last| last.top + last.height);
+        if top + height > side || width > side {
+            return None;
+        }
+        shelves.push(Shelf {
+            top,
+            height,
+            used: 0,
+        });
+        Some(shelves.len() - 1)
+    })?;
+    let shelf = &mut shelves[at];
+    let place = Place {
+        at: [shelf.used, shelf.top],
+        from: [mask.left, mask.top],
+        size: [width, mask.height],
+    };
+    shelf.used += width;
+    Some(place)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use exact_uniform_text::Face;
+
+    #[test]
+    fn letters_stay_for_the_next_atlas_until_there_are_too_many() {
+        let key = |glyph| GlyphKey {
+            face: Face::of(400),
+            glyph,
+            size: 40f32.to_bits(),
+            scale: 4f32.to_bits(),
+            quarter: 0,
+        };
+        let mut letters = Letters::default();
+        for glyph in (1..200).chain([199]) {
+            assert_eq!(letters.draw(&key(glyph)), rasterize(&key(glyph)));
+        }
+        let (first, last) = (key(1), key(199));
+        assert!(letters.masks.contains_key(&last) && !letters.masks.contains_key(&first));
+        let held: usize = letters.masks.values().map(bytes).sum();
+        assert!(held == letters.bytes && held <= LETTERS);
+        assert_eq!(letters.masks.len(), letters.order.len());
     }
 }

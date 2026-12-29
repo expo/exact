@@ -148,6 +148,7 @@ impl CoreLayoutDriver {
     fn grouped_length(
         &mut self,
         value: StyleValue,
+        horizontal: bool,
         mounted: impl FnOnce([i32; 3]) -> i32,
     ) -> Result<LengthValue, CoreFault> {
         let (fallback, inset) = match value {
@@ -164,8 +165,14 @@ impl CoreLayoutDriver {
         };
         let (slot, _) = self.math_slot.ok_or(CoreFault::MalformedStyle)?;
         self.observe_query(slot);
-        let minimum = self.observations.as_ref().unwrap().queries[&slot].minimum_margins;
-        let units = minimum
+        let query = &self.observations.as_ref().unwrap().queries[&slot];
+        let fallback = if horizontal && query.grouped_margin != 0 {
+            i32::from(query.grouped_margin) * 64
+        } else {
+            fallback
+        };
+        let units = query
+            .minimum_margins
             .map_or(fallback, mounted)
             .checked_add(inset)
             .ok_or(CoreFault::IntegerOverflow)?;
@@ -190,7 +197,7 @@ impl CoreLayoutDriver {
             } else if let StyleValue::ControllerMargin(part) = value {
                 // A compact section takes its share of the opening gap first.
                 // The list supplies the rest, even when the controller clears both.
-                padding[edge] = self.grouped_length(value, |[_, _, top]| {
+                padding[edge] = self.grouped_length(value, false, |[_, _, top]| {
                     if kind == LayoutKind::Scroll {
                         (top - (exact_core::layout_seam::OwnerBlock::GROUPED_GAP - part)).max(0)
                     } else {
@@ -201,7 +208,7 @@ impl CoreLayoutDriver {
                 value,
                 StyleValue::ControllerPadding(..) | StyleValue::ReadableInset(_)
             ) {
-                padding[edge] = self.grouped_length(value, |m| m[usize::from(edge == 1)])?;
+                padding[edge] = self.grouped_length(value, true, |m| m[usize::from(edge == 1)])?;
             } else {
                 padding[edge] = self.box_length(value, false, initial)?;
             }
@@ -399,10 +406,10 @@ impl CoreLayoutDriver {
         }
         if style.margin != [StyleValue::Length(0); 4] {
             out.margin = [
-                self.grouped_length(style.margin[0], |m| m[2])?,
-                self.grouped_length(style.margin[1], |m| m[1])?,
+                self.grouped_length(style.margin[0], false, |m| m[2])?,
+                self.grouped_length(style.margin[1], true, |m| m[1])?,
                 self.box_length(style.margin[2], true, LengthValue::Px(0.))?,
-                self.grouped_length(style.margin[3], |m| m[0])?,
+                self.grouped_length(style.margin[3], true, |m| m[0])?,
             ];
         }
         if style.gap != [StyleValue::Length(0); 2] {
