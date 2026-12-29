@@ -48,6 +48,7 @@ paths = [
     "apple/sound",
     "apple/streams",
     "apple/tool/src/build/sounds.rs",
+    "apple/transform/PanDirections.swift",
     "apple/clipboard/ClipboardCommands.swift",
     "apple/controls/FieldGraphemes.swift",
     "apple/controls/FieldLimit.swift",
