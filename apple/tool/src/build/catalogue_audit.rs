@@ -50,12 +50,9 @@ pub(super) fn check_compiler_inputs(
                     .filter_map(|line| line.strip_prefix("# env-dep:"))
                 {
                     let name = line.split_once('=').map_or(line, |(name, _)| name);
-                    // Cargo supplies these from the keyed manifest and build directory.
-                    reject_if!(!matches!(name, "OUT_DIR" | "CARGO_PKG_NAME" | "CARGO_PKG_VERSION"
-                        | "CARGO_PKG_VERSION_MAJOR" | "CARGO_PKG_VERSION_MINOR"
-                        | "CARGO_PKG_VERSION_PATCH" | "CARGO_PKG_VERSION_PRE")
+                    reject_if!(!cargo_supplied(name)
                         && !generated.contains(&(id, name))
-                        && !build_environment(name.as_ref()) =>
+                        && !inputs::build_environment(name.as_ref()) =>
                         "compiler observes undeclared environment variable {name}");
                 }
                 let mut files = dependencies(&data)?;
@@ -120,6 +117,30 @@ pub(super) fn check_compiler_inputs(
     Ok(())
 }
 
+// Cargo supplies these from the selected package and build directory.
+// A manifest path can embed the checkout name even after source remapping.
+fn cargo_supplied(name: &str) -> bool {
+    matches!(
+        name,
+        "OUT_DIR"
+            | "CARGO_CRATE_NAME"
+            | "CARGO_PKG_NAME"
+            | "CARGO_PKG_VERSION"
+            | "CARGO_PKG_VERSION_MAJOR"
+            | "CARGO_PKG_VERSION_MINOR"
+            | "CARGO_PKG_VERSION_PATCH"
+            | "CARGO_PKG_VERSION_PRE"
+            | "CARGO_PKG_AUTHORS"
+            | "CARGO_PKG_DESCRIPTION"
+            | "CARGO_PKG_HOMEPAGE"
+            | "CARGO_PKG_REPOSITORY"
+            | "CARGO_PKG_LICENSE"
+            | "CARGO_PKG_LICENSE_FILE"
+            | "CARGO_PKG_RUST_VERSION"
+            | "CARGO_PKG_README"
+    )
+}
+
 fn read_record(record: &Path, build: &Path) -> Result<String> {
     let local = record
         .canonicalize()
@@ -177,14 +198,36 @@ fn dependency_records(file: &Path) -> Result<Vec<PathBuf>> {
         .and_then(|s| s.strip_prefix("lib"))
         .ok_or("expected a library archive")?;
     let mut records = vec![file.with_extension("d")];
-    for package in fs::read_dir(parent.join("build"))? {
-        for unit in package?.path().read_dir()? {
-            let unit = unit?;
-            let hash = unit.file_name();
-            let stem = format!("{name}-{}", hash.to_string_lossy());
-            let out = unit.path().join("out");
-            if out.join(format!("lib{stem}.a")).is_file() {
-                records.push(out.join(format!("{stem}.d")));
+    let deps = parent.join("deps");
+    if deps.try_exists()? {
+        let prefix = format!("lib{name}-");
+        for entry in deps.read_dir()? {
+            let path = entry?.path();
+            if let Some(hash) = path
+                .file_name()
+                .and_then(|s| s.to_str())
+                .and_then(|s| s.strip_prefix(&prefix))
+                .and_then(|s| s.strip_suffix(".a"))
+            {
+                records.push(deps.join(format!("{name}-{hash}.d")));
+            }
+        }
+    }
+    let build = parent.join("build");
+    if build.try_exists()? {
+        for package in build.read_dir()? {
+            let package = package?;
+            if !package.file_type()?.is_dir() {
+                continue;
+            }
+            for unit in package.path().read_dir()? {
+                let unit = unit?;
+                let hash = unit.file_name();
+                let stem = format!("{name}-{}", hash.to_string_lossy());
+                let out = unit.path().join("out");
+                if out.join(format!("lib{stem}.a")).is_file() {
+                    records.push(out.join(format!("{stem}.d")));
+                }
             }
         }
     }
