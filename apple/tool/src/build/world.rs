@@ -125,7 +125,7 @@ pub(super) fn attach(
     if surface::has_drawer(worlds) {
         *bridge += surface::header();
         if !captured {
-            *bridge += "const uint8_t *exact_session_surface_args(void *, uint32_t, uint32_t, size_t *, uint32_t *);\n";
+            *bridge += &surface::surface_args_header("exact_session_");
         }
         for name in ["SurfaceView", "TouchInput", "TouchReader"] {
             sources.push(root.join(format!("apple/surface/swift/{name}.swift")));
@@ -214,6 +214,7 @@ pub(super) fn emit_view_hooks(out: &mut String, selection: &super::swift_hooks::
             world_type,
             selection.shaders,
             selection.surface_events,
+            selection.surface_colours,
             "acknowledgement == nil && !publication.unapplied && !applyingRevision",
             r#"
     guard let target = snapshot?.nativeTarget(id) else { return }

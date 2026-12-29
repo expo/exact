@@ -743,6 +743,7 @@ selection_flags! {
         native_views: false [shown] from local_views || exact_core_link::plan_uses_native_views(plan),
         worlds: false,
         surfaces: false,
+        surface_colours: false from plan.has_surface_colors(),
         shaders: false from exact_apple_tool::build::has_shader(plan),
         surface_events: false [shown] from exact_apple_tool::build::hears_surfaces(plan),
         origin: false => "macosUsesOrigin",

@@ -13,6 +13,7 @@ fn hook<'a>(links: &'a str, name: &str) -> &'a str {
 fn canvases_of_one_name_are_apart_and_a_fifth_is_refused() {
     let mut plan = SelectedPlan::default();
     (plan.worlds, plan.surfaces, plan.shaders) = (true, true, true);
+    plan.surface_colours = true;
     let links = emit_links(&plan).1;
     let (_, members) = links
         .split_once("typealias SurfaceBase = MacWorldView")
@@ -57,6 +58,16 @@ fn canvases_of_one_name_are_apart_and_a_fifth_is_refused() {
     // Each is the source with one fault, under names of its own.
     let variants = [
         ("Whole", "", ""),
+        (
+            "LightOnly",
+            "let dark = macViewIsDark(view)",
+            "let dark = false",
+        ),
+        (
+            "NoAccent",
+            "case .rgba: return UInt64(dark ? scope.dark : scope.light)",
+            "case .rgba: return .max",
+        ),
         (
             "Once",
             "reader.rows = rows",
@@ -132,7 +143,13 @@ fn canvases_of_one_name_are_apart_and_a_fifth_is_refused() {
         let right = name == "Whole";
         runs += &format!("  precondition(panesAreApart{name}() == {right}, \"{name}\")\n");
     }
-    add("SurfacePanesC", include_str!("SurfacePanesC.swift"));
+    let drawing = include_str!("../swift/Text.swift");
+    let appearance = &drawing[drawing.find("func macViewAppearance(").unwrap()
+        ..drawing.find("class SceneDrawingView:").unwrap()];
+    add(
+        "SurfacePanesC",
+        &format!("{}\n{appearance}", include_str!("SurfacePanesC.swift")),
+    );
     add("main", &(runs + "}\n"));
     let binary = dir.path().join("panes");
     assert!(compiler.arg("-o").arg(&binary).status().unwrap().success());

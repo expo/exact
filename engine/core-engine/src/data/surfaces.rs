@@ -12,11 +12,60 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     /// and its value, each a little-endian `u32` length and that many bytes.
     #[cfg(not(exact_core_no_std))]
     pub fn surface_args(&self, node: u32, generation: u32) -> Option<Vec<u8>> {
+        self.surface_args_with(node, generation, &mut |_| None)
+    }
+
+    /// Resolve each colour at this canvas, after checking its generation.
+    #[cfg(not(exact_core_no_std))]
+    fn surface_args_with(
+        &self,
+        node: u32,
+        generation: u32,
+        colour: &mut dyn FnMut(&str) -> Option<[u8; 4]>,
+    ) -> Option<Vec<u8>> {
         let session = self.session.as_ref()?;
         let slot = session.shown_target(&self.view.numbers, node, generation)?;
         let shown = session.evaluate_canvas_surfaces(&[slot], &self.surface_names());
         let (.., names, values) = shown.into_iter().find(|(canvas, ..)| *canvas == slot)?;
-        self.surface_fields(slot, &names, &values, &mut |_| None)
+        self.surface_fields(slot, &names, &values, colour)
+    }
+
+    /// Arguments resolved with the appearance and palette of an Apple view.
+    #[cfg(not(exact_core_no_std))]
+    pub fn apple_surface_args(
+        &self,
+        node: u32,
+        generation: u32,
+        mut read: impl FnMut(u32) -> u64,
+    ) -> Option<Vec<u8>> {
+        self.surface_args_with(node, generation, &mut |text| {
+            let colour = exact_core_plan::surface_colour_value(&self.plan, text)?;
+            // Zero asks for the scheme, MAX for a local accent. Other keys are scene role numbers.
+            if colour.value.eq_ignore_ascii_case("AccentColor") {
+                if let Ok(accent) = u32::try_from(read(u32::MAX)) {
+                    return Some(accent.to_be_bytes());
+                }
+            }
+            let value = colour.own.unwrap_or(colour.value);
+            let dark = read(0) != 0;
+            if let Some(rgba) = exact_core_plan::scheme_colour(value, dark) {
+                return Some(rgba.to_be_bytes());
+            }
+            let name = value.strip_prefix("-exact-").unwrap_or(value);
+            let (id, role) = exact_schema::COLOR_ROLES
+                .iter()
+                .enumerate()
+                .find(|(_, r)| {
+                    r.name.eq_ignore_ascii_case(name)
+                        || (!r.alias.is_empty() && r.alias.eq_ignore_ascii_case(value))
+                })?;
+            let fallback = if dark { role.dark } else { role.light };
+            Some(
+                u32::try_from(read(id as u32 + 1))
+                    .unwrap_or(fallback)
+                    .to_be_bytes(),
+            )
+        })
     }
 
     #[cfg(not(exact_core_no_std))]

@@ -42,7 +42,13 @@ class MacWorldView: NSView {
 final class SessionView: NSView {
   typealias SurfaceBase = MacWorldView
   struct Node { let generation: UInt32 = 1 }
-  struct Snapshot { func node(_ id: UInt32) -> Node? { Node() } }
+  struct Snapshot {
+    func node(_ id: UInt32) -> Node? { Node() }
+    func parent(_ id: UInt32) -> Int { id == 1 ? 10 : -1 }
+    func row(_ id: UInt32, _ table: PaneTable) -> ExactSceneColourScope? {
+      id == 10 ? ExactSceneColourScope() : nil
+    }
+  }
   let session = OpaquePointer(bitPattern: 1)
   let snapshot: Snapshot? = Snapshot()
   var views: [UInt32: NSView] = [:]
@@ -110,6 +116,20 @@ final class SessionView: NSView {
     !shader.acceptsFirstResponder,
     shader.hitTest(shader.convert(NSPoint(x: 130, y: 60), to: shader.superview)) == nil
   else { return false }
+  window.appearance = NSAppearance(named: .aqua)
+  let scope = NSView()
+  window.contentView?.addSubview(scope)
+  scope.addSubview(first)
+  first.turned()
+  guard heard.scheme == 0, heard.accent == 0x1234_56ff else { return false }
+  scope.appearance = NSAppearance(named: .darkAqua)
+  first.turned()
+  guard heard.scheme == 1, heard.accent == 0xabcd_ef80 else { return false }
+  scope.appearance = nil
+  window.appearance = NSAppearance(named: .darkAqua)
+  first.turned()
+  guard heard.scheme == 1 else { return false }
+  first.removeFromSuperview()
   first.setAccessibilityLabel("Shell")
   for start in 0...1 {
     let lines = (start..<start + 60).map { "📁 \($0)" }

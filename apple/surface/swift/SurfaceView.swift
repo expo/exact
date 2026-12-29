@@ -70,7 +70,15 @@ final class SurfaceView: SessionView.SurfaceBase {
       let generation = host?.snapshot?.node(node)?.generation
     {
       var length = 0
-      if let args = exact_session_surface_args(session, node, generation, &length, &pans) {
+      let context = Unmanaged.passUnretained(self).toOpaque()
+      let bytes = exact_session_surface_args(session, node, generation, &length, &pans, context) {
+        raw, role in
+        MainActor.assumeIsolated {
+          let view = Unmanaged<SurfaceView>.fromOpaque(raw!).takeUnretainedValue()
+          return view.host!.surfaceColour(view, view.node, role)
+        }
+      }
+      if let args = bytes {
         let scale = picture.scale
         picture.bind(self, args, length)
         if let handle {
