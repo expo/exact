@@ -746,3 +746,40 @@ fn images_keep_their_own_choices() {
     }
     assert_eq!(plan.facts.publication_work.live_image_proofs.get(), 1);
 }
+
+#[test]
+fn image_sources_share_one_arithmetic_scan() {
+    for (sum, guarded) in [("count + 1", true), ("count", false)] {
+        let source = format!(
+            r#"component App:
+  state count = 0
+  derive next = {sum}
+  action advance:
+    count = 3
+  view:
+    column:
+      button "Next" press=advance
+      image (next > 1 ? "/a.png" : "/b.png") alt="First"
+      image (next > 2 ? "/c.png" : "/d.png") alt="Second"
+      image (next > 3 ? "/e.png" : "/f.png") alt="Third"
+"#
+        );
+        let compiled = contract::compile(&source).unwrap();
+        let plan = Plan::new(&compiled);
+        let mut route = Plan::for_projection(&plan, &compiled);
+        (route.facts.publication_work).clone_from(&plan.facts.publication_work);
+        for plan in [&plan, &route] {
+            for (site, node) in plan.view_nodes() {
+                if node.node_type == exact_kernel_style::NodeType::Image as u8 {
+                    let code = crate::plan::first_prop(plan, &node, PropId::ImageSource).unwrap();
+                    assert!(crate::projection::props::artwork::address(
+                        plan, site, code.expr
+                    ));
+                }
+            }
+        }
+        assert_eq!(plan.facts.publication_work.arithmetic_scans.get(), 1);
+        assert_eq!(plan.facts.artwork_guarded.get(), Some(&guarded));
+        assert_eq!(plan.facts.guarded.get(), None);
+    }
+}

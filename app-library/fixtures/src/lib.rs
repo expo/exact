@@ -170,7 +170,7 @@ static FUNCTIONS: [Function; 1] = [Function(best as BestFunction as *const c_voi
 
 /// The library in Rust.
 #[no_mangle]
-pub extern "C" fn exact_library_notes_rust() -> *const abi::Library {
+pub extern "C" fn exact_library_notes_rust(_: *const abi::Platform) -> *const abi::Library {
     static LIBRARY: OnceLock<abi::Library> = OnceLock::new();
     LIBRARY.get_or_init(|| {
         let export = |kind: u8, name: &str| {
@@ -190,7 +190,7 @@ pub extern "C" fn exact_library_notes_rust() -> *const abi::Library {
 
 extern "C" {
     /// The library in C. It also has the source `misbehave`.
-    pub fn exact_library_notes_c() -> *const abi::Library;
+    pub fn exact_library_notes_c(platform: *const abi::Platform) -> *const abi::Library;
     /// The sizes and offsets of the header's structs, for a comparison with `exact-library-abi`.
     pub fn notes_layout(out: *mut usize) -> usize;
 }
