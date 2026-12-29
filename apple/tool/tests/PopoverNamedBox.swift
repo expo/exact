@@ -95,6 +95,101 @@
   host.addSubview(page)
   host.views[name] = page
   let pageTarget = host.snapshot!.nativeTarget(name)!.target
+  let sentence = UITextView(frame: CGRect(x: 160, y: 200, width: 180, height: 100))
+  sentence.font = .systemFont(ofSize: 24)
+  sentence.text = "😀漢字\n漢字\n3\n4\n5\n6\n7\n8"
+  host.addSubview(sentence)
+  host.views[name] = sentence
+  sentence.layoutIfNeeded()
+  let selection = [5.0, 7, -Double.infinity, 0].withUnsafeBufferPointer {
+    DialogHost.DialogRect($0.baseAddress)!
+  }
+  dialogs.show(2, animated: false, fromRect: rectOpener(pageTarget, selection))
+  guard let reading = dialogs.controllers[2], let arrow = reading.popoverPresentationController,
+    await require("reading panel", { reading.view.window === window && !dialogs.moving })
+  else { return }
+  let start = sentence.position(from: sentence.beginningOfDocument, offset: 5)!
+  let end = sentence.position(from: start, offset: 2)!
+  let second = sentence.firstRect(for: sentence.textRange(from: start, to: end)!)
+  check(arrow.sourceRect == sentence.convert(second, to: window), "second occurrence")
+  sentence.contentOffset.y = ceil(second.midY)
+  check(
+    arrow.sourceRect == sentence.convert(second.intersection(sentence.bounds), to: window),
+    "clipped selection")
+  sentence.contentOffset.y = second.maxY + 5
+  guard await require("selection retired", { !dialogs.stands(2) && !dialogs.moving }) else {
+    return
+  }
+  sentence.contentOffset = .zero
+  dialogs.refresh(replaced: [], animated: false)
+  let closed = reading as! AnchoredPanel
+  check(closed.opener == nil, "closed panel retained opener")
+  check(closed.observations.isEmpty, "closed panel follows editor")
+  let input = UITextField(frame: sentence.frame)
+  host.addSubview(input)
+  for source in [sentence as UIView, input] {
+    host.views[name] = source
+    input.text = "iiiiiAB"
+    dialogs.show(2, animated: false, fromRect: rectOpener(pageTarget, selection))
+    guard let pop = dialogs.controllers[2]?.popoverPresentationController,
+      await require("edit panel", { dialogs.stands(2) && !dialogs.moving })
+    else { return }
+    let original = pop.sourceRect
+    func edit(_ text: String) {
+      if source === input {
+        input.text = text
+        NotificationCenter.default.post(name: UITextField.textDidChangeNotification, object: input)
+      } else {
+        sentence.text = text
+        NotificationCenter.default.post(
+          name: UITextView.textDidChangeNotification, object: sentence)
+      }
+    }
+    edit("WWWWWAB")
+    check(
+      pop.sourceRect.minX > original.minX, source === input ? "edit moved field" : "edit moved area"
+    )
+    edit("short")
+    guard await require("edit retired", { !dialogs.stands(2) && !dialogs.moving }) else { return }
+  }
+  input.text = ""
+  check(input.becomeFirstResponder(), "scroll field")
+  input.insertText(String(repeating: "W", count: 40))
+  input.layoutIfNeeded()
+  let last = input.position(from: input.endOfDocument, offset: -2)!
+  let tail = input.textRange(from: last, to: input.endOfDocument)!
+  func tailRect() -> CGRect { input.convert(input.firstRect(for: tail), from: input.textInputView) }
+  guard
+    await require(
+      "field scroll", { input.bounds.contains(tailRect()) && tailRect().midX > input.bounds.midX })
+  else { return }
+  let local = tailRect()
+  let target = CGRect(x: 38, y: 40, width: -CGFloat.infinity, height: 0)
+  let fragment = popoverFragment(target, input, window)
+  frames.append(
+    "field raw \(input.firstRect(for: tail)) local \(local) fragment \(String(describing: fragment))"
+  )
+  check(
+    local.midX > input.bounds.midX
+      && fragment == input.convert(local.intersection(input.bounds), to: window), "scrolled field")
+  dialogs.show(2, animated: false, fromRect: RectOpener(pageTarget, target))
+  guard await require("tail panel", { dialogs.stands(2) && !dialogs.moving }) else { return }
+  guard
+    let scroller = sequence(first: input.textInputView, next: \.superview)
+      .prefix(while: { $0 !== input }).compactMap({ $0 as? UIScrollView }).first,
+    let panel = dialogs.controllers[2]?.popoverPresentationController
+  else { return check(false, "missing field scroller") }
+  scroller.contentOffset.x -= 12
+  let clipped = input.convert(tailRect().intersection(input.bounds), to: window)
+  check(clipped != fragment && panel.sourceRect == clipped, "field pan")
+  input.selectedTextRange = input.textRange(
+    from: input.beginningOfDocument, to: input.beginningOfDocument)
+  guard await require("tail hidden", { !input.bounds.intersects(tailRect()) }),
+    await require("tail retired", { !dialogs.stands(2) && !dialogs.moving })
+  else { return }
+  input.removeFromSuperview()
+  sentence.removeFromSuperview()
+  host.views[name] = page
   let word = CGRect(x: 20, y: 32, width: 64, height: 18)
   for invalid in [
     CGRect.zero, word.offsetBy(dx: 600, dy: 0), CGRect(x: CGFloat.nan, y: 0, width: 1, height: 1),

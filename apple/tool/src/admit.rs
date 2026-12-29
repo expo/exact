@@ -9,10 +9,7 @@ use exact_apple_stamp::classify::{
 pub use exact_apple_stamp::popovers::last_prop;
 use exact_apple_stamp::popovers::{self, all_closed_words, node_scope, single_constant_word};
 use exact_core_link::{self as link, PaintGap, COMPUTED, FILTER_VALUE};
-use exact_core_plan::{
-    hosts_spinbutton, unkept_date_step, AdmissionSite, BindingKey, DATE_STEP_REASON,
-    DATE_STEP_REPAIR,
-};
+use exact_core_plan::{hosts_spinbutton, AdmissionSite, BindingKey};
 use exact_diag::Range;
 use exact_module_schema::local as modules;
 use exact_plan::{BindingsRow, NodesId, NodesRow, Plan};
@@ -300,12 +297,8 @@ pub struct UnkeptStep {
     pub repair: &'static str,
 }
 
-/// macOS offers every day. Both platforms count minutes from the hour.
+/// Both Apple hosts count whole days from min and minutes from the hour.
 pub fn unkept_step(plan: &Plan, node: &NodesRow) -> Option<UnkeptStep> {
-    picker_step(plan, node, false)
-}
-
-fn picker_step(plan: &Plan, node: &NodesRow, ios: bool) -> Option<UnkeptStep> {
     let ids = node.bindings.iter();
     let binding = ids
         .filter(|&id| plan.binding(id).is_prop(PropId::Step))
@@ -313,18 +306,12 @@ fn picker_step(plan: &Plan, node: &NodesRow, ios: bool) -> Option<UnkeptStep> {
     let step = single_constant_word(plan, &plan.binding(binding)).and_then(|s| s.parse().ok());
     match exact_scene::kind_of_schema(NodeType::Control, selection::control_kind(plan, node))? {
         // The scene carries whole days exactly through 2^24.
-        Kind::Date if ios => (!matches!(step, Some(1..=16_777_216))).then_some(UnkeptStep {
+        Kind::Date => (!matches!(step, Some(1..=16_777_216))).then_some(UnkeptStep {
             binding,
             key: "date-step",
             reason: "calendars need a fixed step in whole days",
             repair:
                 "Set `step` to a whole number from 1 to 16777216, or omit it to offer every day.",
-        }),
-        Kind::Date => unkept_date_step(plan, node).map(|binding| UnkeptStep {
-            binding,
-            key: "date-step",
-            reason: DATE_STEP_REASON,
-            repair: DATE_STEP_REPAIR,
         }),
         Kind::Time | Kind::DateTimeLocal => {
             let min = match last_prop(plan, node, PropId::Min) {
@@ -713,20 +700,6 @@ struct SceneAdmission {
     bar_menus: bool,
 }
 
-/// Whether the reader can scroll the box. A bound overflow can change to one that scrolls.
-fn scrolls(plan: &Plan, node: &NodesRow) -> bool {
-    use exact_core_plan::BindingKey as _;
-    use exact_schema::StyleId::{OverflowX, OverflowY};
-
-    NodeType::from_wire(node.node_type).is_some_and(NodeType::scrolls_by_default)
-        || exact_core_plan::node_bindings(plan, node).any(|b| {
-            (b.is_style(OverflowX) || b.is_style(OverflowY))
-                && !all_closed_words(plan, &b, |word| {
-                    matches!(word, "visible" | "hidden" | "clip")
-                })
-        })
-}
-
 /// What to do about an `iframe` that iOS cannot show.
 const FRAME_HINT: &str = "iOS shows documents of the app without scripts. For scripts, messages or hosted pages, use an app-owned widget, see “Build a widget” in `modules/AUTHORING.md`. To keep the `iframe` on other platforms, move it to a component file that you import `by platform`, and add an `.ios.contract` file without it.";
 
@@ -856,15 +829,16 @@ fn inspect_scene(plan: &Plan, canvas: bool, has_world: bool) -> SceneAdmission {
                 });
             }
         };
-        if faded
-            .iter()
-            .any(|&id| node.bindings.iter().any(|b| b == id))
-            && scrolls(plan, &node)
-        {
+        if classify::scrolling_material(plan, &node) {
+            let key = if node.bindings.iter().any(|id| faded.contains(&id)) {
+                "host.ios.progressive-blur"
+            } else {
+                "host.ios.scrolling-material"
+            };
             refuse(
-                "host.ios.progressive-blur".into(),
-                "UIKit would scroll a box's own `progressive-blur` away with its content".into(),
-                "Put the material on a box around the one that scrolls, or on one over it.",
+                key.into(),
+                classify::SCROLLING_MATERIAL.into(),
+                classify::MATERIAL_HINT,
             );
         }
         for r in drags.iter().filter(|r| r.node == node_id) {
@@ -928,7 +902,7 @@ fn inspect_scene(plan: &Plan, canvas: bool, has_world: bool) -> SceneAdmission {
                     presented
                 })
             });
-            if let Some(step) = picker_step(plan, &node, true).filter(|_| type_ok) {
+            if let Some(step) = unkept_step(plan, &node).filter(|_| type_ok) {
                 if !inactive_site(plan, node_id) {
                     refusals.push(IosAdmissionRefusal {
                         key: Some(format!("host.ios.{}", step.key)),

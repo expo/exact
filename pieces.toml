@@ -70,7 +70,7 @@ grow = [
 
 [[piece]]
 path = "web"
-check = "cargo test -p exact-static-web --lib --test delivery"
+check = "cargo test -p exact-static-web --lib --test all"
 seeded = "cargo test -p exact-static-web seeded_"
 interface = "web/src/lib.rs"
 ceiling = 44716

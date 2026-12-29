@@ -24,7 +24,7 @@ pub fn hybrid_preflight(from_source: bool, app: Option<&Path>) -> Result<()> {
     let drawn = app.and_then(surfaces).is_some_and(|rows| !rows.is_empty());
     if drawn && !cfg!(target_os = "linux") {
         let tool = std::env::var_os("EXACT_SPIRV_VAL").unwrap_or_else(|| "spirv-val".into());
-        exact_gpu_bake::SpirvValidator::open(tool)?;
+        exact_shader_build::SpirvValidator::open(tool)?;
     }
     Ok(())
 }

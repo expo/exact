@@ -165,6 +165,37 @@ fn only_a_plan_that_cuts_a_line_in_its_middle_links_the_cut() {
 }
 
 #[test]
+fn only_a_style_that_reads_the_display_corner_links_the_probe() {
+    for (style, linked) in [
+        (r#"border-radius=9"#, false),
+        (
+            r#"border-radius="env(-exact-display-corner-radius, 0px)""#,
+            true,
+        ),
+        (r#"width="env(-exact-display-corner-radius, 9px)""#, true),
+    ] {
+        let plan = plan(&format!("column {style}"));
+        assert!(!crate::selection::fold_env(&plan), "{style}");
+        let bindings = host_without("fold_env").emit(&plan).unwrap();
+        assert_eq!(
+            bindings.swift.contains("disposeDisplayCorner(host)"),
+            linked
+        );
+        let files = bindings.required_sources;
+        assert_eq!(
+            files.iter().any(|p| p.ends_with("DisplayCorner.swift")),
+            linked,
+            "{style}"
+        );
+        if linked {
+            assert!(refusals(host_without("viewport"), &plan)
+                .iter()
+                .any(|(method, _)| method == "viewport"));
+        }
+    }
+}
+
+#[test]
 fn only_a_plan_with_room_between_lines_links_it() {
     for (height, linked) in [("1.5", false), ("\"-exact-gap(4px)\"", true)] {
         let plan = plan(&format!("text \"One\" line-height={height}"));
@@ -776,15 +807,20 @@ fn seeded_an_alert_host_links_the_updates_of_an_open_alert() {
 }
 
 #[test]
-fn embedded_popovers_link_the_rectangle_reader_only_for_a_source_rect() {
-    for rect in ["", ", sourceRect=DOMRect(x=20, y=32, width=64, height=18)"] {
+fn embedded_popovers_select_only_the_requested_anchor_readers() {
+    for rect in [
+        "",
+        ", sourceRect=DOMRect(x=20, y=32, width=64, height=18)",
+        ", selectionStart=1, selectionEnd=3",
+    ] {
         let plan = contract::compile(&format!(
             r#"component App:
   action open:
     showPopover("panel", source="page"{rect})
   view:
     column:
-      button "Define" id="page" press=open
+      textarea id="page" aria-label="Sentence"
+      button "Define" press=open
       column popover="manual" id="panel":
         text "Word"
 "#
@@ -792,6 +828,13 @@ fn embedded_popovers_link_the_rectangle_reader_only_for_a_source_rect() {
         .unwrap();
         let bindings = host_without("").emit(&plan).unwrap();
         let needed = !rect.is_empty();
+        assert_eq!(
+            bindings
+                .required_sources
+                .iter()
+                .any(|p| p.ends_with("PopoverRange.swift")),
+            rect.contains("selectionStart")
+        );
         for cfg in ["exact_popover_side", "exact_popover_rect"] {
             assert_eq!(bindings.required_cfgs.contains(&cfg), needed, "{cfg}");
         }
