@@ -119,6 +119,24 @@ fn random_edits_match_an_ordered_map() {
     }
 }
 
+#[test]
+fn a_large_middle_batch_replaces_rows_and_preserves_the_neighbouring_blocks() {
+    let mut rows = Rows::new();
+    let (held, bytes) = batch(&mut Random(1), (1..=256).map(|key| key * 128));
+    Texts { utf8: &bytes, validated: None }.put(&mut rows, &held);
+    let before = rows.clone();
+    let mut expected: Map = before.iter().map(|(k, v)| (*k, v.clone())).collect();
+
+    // Between the first and third blocks, replace some held rows and add many new ones.
+    let (incoming, bytes) = batch(&mut Random(2), 8200..12300);
+    let texts = Texts { utf8: &bytes, validated: None };
+    texts.put(&mut rows, &incoming);
+    expected.extend(incoming.iter().map(|row| texts.pair(row)));
+    check(&rows, &expected);
+    assert_eq!(rows.span(0).address, before.span(0).address);
+    assert_eq!(rows.span(rows.blocks() - 1).address, before.span(3).address);
+}
+
 /// Rows with ascending keys, which fill every block but the last.
 fn numbered(count: u32) -> Rows<Text> {
     let mut rows = Rows::new();
