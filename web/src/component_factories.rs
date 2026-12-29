@@ -283,10 +283,18 @@ fn emit_action_prop_arg(
         };
         inner.insert_str(0, stop);
     }
-    let params: Vec<_> = rem_params.into_iter().chain(event).collect();
-    let callback = format!("({})=>{{{bindings}{inner}{end}}}", params.join(","));
+    let params = crate::resource::comma(rem_params.into_iter().chain(event));
+    let callback = format!("({params})=>{{{bindings}{inner}{end}}}");
     if let Some(test) = plan.event_field_read(ua.target, crate::events::WITHIN) {
         format!("Object.assign({callback},{{within:{test}}})")
+    } else if scope.flat
+        && !census.development
+        && plan.facts.binding_graph.get()
+        && curried_count == 0
+        && crate::shapes::action_inputs(plan, scope, target, &callback).is_ok_and(|v| v.is_empty())
+    {
+        // A fresh closure would invalidate bindings even when the row has not changed.
+        census.view_functions.declare(&params, &inner)
     } else {
         callback
     }

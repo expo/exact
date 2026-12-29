@@ -610,6 +610,7 @@ extension SessionView { @inline(__always) func localLinkDrop(_ sender: NSDraggin
     AppModuleHost.attached(to: host)?.forEachModule { $0.context.displayView = host }
   }
 "#];
+        selected.selection_colours => ["  host.observeSelectionWindows()\n"];
         selected.has_menu_host() => ["  let mh = MacMenuHost(); mh.host = host; host.menuHostStorage = mh\n"];
         selected.has_menu_host() && selected.pad_buttons => ["  hearPads(mh)\n"];
         selected.dialogs => ["  let dh = MacDialogHost(); dh.host = host; host.dialogHostStorage = dh\n"];
