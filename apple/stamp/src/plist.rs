@@ -419,6 +419,7 @@ pub struct PlistOptions {
     pub query_schemes: Vec<String>,
     pub url_schemes: Vec<String>,
     pub protocol_routes: BTreeMap<String, String>,
+    pub webpage_origin: Option<String>,
     pub start_location: Option<String>,
     pub authentication_schemes: Vec<String>,
     pub allows_local_networking: bool,
@@ -476,6 +477,22 @@ fn invalid_manifest(message: impl Into<String>) -> StampError {
 }
 
 impl PlistOptions {
+    pub fn with_handoff(
+        mut self,
+        manifest: &contract::Manifest,
+        publish: bool,
+    ) -> Result<Self, StampError> {
+        if publish {
+            self.webpage_origin = Some(
+                manifest
+                    .handoff_origin()
+                    .map_err(invalid_manifest)?
+                    .to_owned(),
+            );
+        }
+        Ok(self)
+    }
+
     /// Apply the manifest settings common to linked apps and stamped hosts.
     pub fn with_manifest(mut self, manifest: &contract::Manifest) -> Result<Self, StampError> {
         let ios = &manifest.json["host"]["ios"];
@@ -732,6 +749,9 @@ pub fn render_info_plist(opts: &PlistOptions) -> String {
             w.str_entry(scheme, template);
         }
         w.0.push_str("</dict>\n");
+    }
+    if let Some(origin) = &opts.webpage_origin {
+        w.str_entry("ExactWebpageOrigin", origin);
     }
     if let Some(start) = &opts.start_location {
         w.str_entry("ExactStartLocation", start);

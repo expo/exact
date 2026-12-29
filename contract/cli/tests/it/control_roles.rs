@@ -1268,3 +1268,171 @@ component App:
         assert!(error.contains(reason), "{error}");
     }
 }
+
+#[test]
+fn customizable_tabs_require_stable_keys_and_ipad() {
+    let source = include_str!("../../../../apps/apple-tabs/custom-v1.contract");
+    let path = app("editable-tabs", "", "", source);
+    let check = |host| contract::compile_path_ported_for_target(&path, host);
+    check("ios").unwrap();
+    for host in ["macos", "android", "linux", "windows", "web"] {
+        let errors = check(host).err().expect("unsupported editor");
+        assert!(
+            errors
+                .iter()
+                .any(|e| e.message.contains("customizable") && e.message.contains("iPadOS 18")),
+            "{errors:?}"
+        );
+    }
+    for policy in [
+        "default",
+        "movable",
+        "pinned",
+        "optional hideable",
+        "optional\thideable",
+        "default  hideable",
+        "sidebar-only hidden-by-default",
+    ] {
+        std::fs::write(&path, source.replace("optional", policy)).unwrap();
+        check("ios").unwrap();
+    }
+    let (root, row) = source.split_once("      row role=").unwrap();
+    let nested = format!("{root}        row role={}", row.replace("\n", "\n  "));
+    let second = format!(
+        "{root}      row role={}      row role={row}",
+        row.replace("workspace", "first")
+    );
+    let tabs = row
+        .lines()
+        .map(|line| {
+            line.split_once(" aria-selected")
+                .map_or_else(|| line.to_owned(), |(start, _)| format!("{start}:"))
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+        .replace("\n  ", "\n");
+    let component = format!("Tabs()\ncomponent Tabs:\n  view:\n    row role={tabs}\n");
+    for good in [
+        format!("{root}      {component}"),
+        second.replacen("row role=", r#"row display="none" role="#, 1),
+    ] {
+        std::fs::write(&path, good).unwrap();
+        check("ios").unwrap();
+    }
+    for (case, bad) in [
+        ("route content", nested),
+        ("route component", format!("{root}        {component}")),
+        ("second bar", second),
+        (
+            "expression",
+            source
+                .replace(r#" toolbarPlacement="fixed""#, "")
+                .replace(r#" toolbarPlacement="optional""#, "")
+                .replace(
+                    r#""sidebar-adaptable customizable""#,
+                    r#"(nav.tab == "library" ? "sidebar-adaptable customizable" : "")"#,
+                ),
+        ),
+        (
+            "search id",
+            source.replace(r#"id="search""#, "id=(nav.tab)"),
+        ),
+        ("tab id", source.replace(r#"id="stats""#, "id=(nav.tab)")),
+    ] {
+        std::fs::write(&path, bad).unwrap();
+        let errors = check("ios").err().expect(case);
+        assert!(
+            errors
+                .iter()
+                .any(|e| e.message.contains("customizable") && e.message.contains("literal")),
+            "{case} {errors:?}"
+        );
+    }
+    for bad in [
+        source.replace("id=\"workspace\"", ""),
+        source.replace("optional", "fixed hideable"),
+        source.replace("optional", "optional pinned"),
+        source.replace("sidebar-adaptable customizable", "sidebar-adaptable"),
+        source.replace("id=\"stats\"", "id=\"history\""),
+        source.replace("id=\"stats\"", ""),
+        source.replace("id=\"history\"", "rel=\"search\""),
+    ] {
+        std::fs::write(&path, bad).unwrap();
+        assert!(check("ios").is_err());
+    }
+}
+
+#[test]
+fn compact_tabs_need_visible_sibling_ids_on_ios() {
+    let source = include_str!("../../../../apps/duo-lab/compact.contract");
+    let path = app("compact-tabs", "", "", source);
+    let check = |host| contract::compile_path_ported_for_target(&path, host);
+    check("ios").unwrap();
+    let refused = |host| {
+        let errors = check(host).err().expect("invalid compact tab");
+        assert!(
+            errors.iter().any(|e| e.message.contains("compact-in")),
+            "{errors:?}"
+        );
+    };
+    for host in ["macos", "web", "linux", "windows", "android"] {
+        refused(host);
+    }
+    let dynamic = source.replace("component App:", "type Page = { platform: string }\n\ncomponent App:\n  resource page = exactPage() as shape Page").replace(
+        r#""compact-in(library)""#,
+        r#"(page.platform == "ios" ? "compact-in(library)" : "")"#,
+    );
+    std::fs::write(&path, dynamic).unwrap();
+    for host in ["ios", "macos", "web", "linux", "windows", "android", "tvos"] {
+        let errors = check(host).err().unwrap_or_default();
+        assert!(
+            errors
+                .iter()
+                .any(|e| e.message.contains("compact-in") && e.message.contains("literal")),
+            "{host}: {errors:?}"
+        );
+    }
+    let (prefix, history) = source.split_at(
+        source
+            .find("        button role=\"tab\" id=\"history\"")
+            .unwrap(),
+    );
+    for region in [
+        r#"if nav.tab == "history""#,
+        r#"for t in ["history"] key=t"#,
+    ] {
+        let indented = history
+            .lines()
+            .map(|line| format!("  {line}\n"))
+            .collect::<String>();
+        std::fs::write(&path, format!("{prefix}        {region}:\n{indented}")).unwrap();
+        check("ios").unwrap();
+    }
+    for broken in [
+        source.replace(
+            r#"role="tablist""#,
+            r#"role="tablist" aria-orientation="vertical""#,
+        ),
+        source.replace(r#"role="tablist""#, r#"role="tablist" appearance="none""#),
+        source.replace(
+            r#"role="tablist""#,
+            r#"role="tablist" navigationKey="nested""#,
+        ),
+        source.replace("compact-in(library)", "compact-in(missing)"),
+        source.replace("compact-in(library)", "compact-in(history)"),
+        source.replace("id=\"stats\"", "id=\"library\""),
+        source.replace("id=\"history\"", ""),
+        source.replace(
+            "id=\"library\"",
+            r#"id="library" toolbarPlacement="compact-in(review)""#,
+        ),
+        source.replace(
+            "id=\"library\"",
+            r#"id="library" toolbarPlacement="compact-in(history)""#,
+        ),
+        source.replace("compact-in(library)", "fixed compact-in(library)"),
+    ] {
+        std::fs::write(&path, broken).unwrap();
+        refused("ios");
+    }
+}

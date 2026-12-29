@@ -543,7 +543,7 @@ void exact_identifier_cursor_free(struct ExactIdentifierCursor *cursor) {
             "a part of the frame was shown before the rest",
         ),
     ] {
-        // The check that ends an accepted revision comes after a list of calls that grows.
+        // The calls between each completion and its liveness check depend on the linked features.
         let from = match tag {
             "take_empty_cmd_guard" => "      if sequence == publication.sequence { completeModuleCommands(self, error.isEmpty) }\n",
             "take_rev_id_guard" => "    observeLaunchCommit(self, revision.header.revision)\n",

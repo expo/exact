@@ -502,6 +502,10 @@ struct TimingBatch {
 }
 
 impl<D: Screen> Display for Gpu<D> {
+    fn capabilities(&self) -> Capabilities {
+        self.device.capabilities()
+    }
+
     fn target_format(&self) -> exact_gpu_device::Format {
         self.device.target_format()
     }

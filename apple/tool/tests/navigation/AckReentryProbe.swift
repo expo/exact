@@ -153,6 +153,7 @@ final class SessionView: UIView {
   func drainWindowIntents() {}
   func sessionError() -> String { nextError }
   func refuse(_: String) {}
+  func listPostsClose() -> Bool { false }
   func recordListCloseWake() {}
 }
 
