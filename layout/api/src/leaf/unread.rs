@@ -1,8 +1,8 @@
 //! Which measured boxes need no question to their host.
 //!
-//! A box whose style gives both sizes learns from its host only its baseline and how far its lines
-//! reach past it. Its host is asked only where a box around it reads one of the two. An edit after
-//! which another box reads them, or none, lays the measured box out again
+//! A box whose size its style and its parent's give learns from its host only its baseline and how
+//! far its lines reach past it. Its host is asked only where a box around it reads one of the two. An
+//! edit after which another box reads them, or none, lays the measured box out again
 //! ([`SimpleTree::asked_otherwise`]).
 use super::*;
 
@@ -20,6 +20,8 @@ pub(crate) struct Role {
     reads_overflow: bool,
     /// Whether it clips both axes.
     clips: bool,
+    /// Whether it gives its items their heights.
+    is_column: bool,
     position: Position,
 }
 
@@ -39,6 +41,7 @@ impl Role {
             kinds: Self::kinds_of(style, u8::MAX),
             reads_overflow: style.is_scroll_container() || style.establishes_columns(),
             clips: !style.overflow.contains(&Overflow::Visible),
+            is_column: is_column(style),
             position: style.position,
         }
     }
@@ -115,10 +118,32 @@ fn is_baseline(align: GridAlignment) -> bool {
     )
 }
 
-/// Whether every question about the box knows its height. One about its width alone can come before a
-/// percentage has a basis, and its answer would stay.
-fn has_given_height(style: &BoxStyle) -> bool {
+/// Whether the styles of the box and its parent alone tell that its height comes from the layout
+/// around it. Not so for a height in percent, which is `auto` where it has no basis.
+#[inline]
+fn has_given_height(tree: &dyn LayoutTree, node: NodeKey, style: &BoxStyle) -> bool {
     style.size[1].is_nonneg_finite_px()
+        || shares_height(style)
+            && tree
+                .parent(node)
+                .is_some_and(|above| is_column(tree.style(above)))
+}
+
+/// Whether the box takes a share of a column that does not follow its content (CSS Flexbox 1 §4.5,
+/// §7.2).
+#[inline]
+fn shares_height(style: &BoxStyle) -> bool {
+    let is_given = |v: LengthValue| v.is_nonneg_finite_px();
+    (is_given(style.flex_basis) || style.flex_basis.is_percentage())
+        && (is_given(style.min_size[1])
+            || style.min_size[1].is_auto() && style.is_scroll_container())
+        && !matches!(style.position, Position::Absolute | Position::Fixed)
+}
+
+fn is_column(style: &BoxStyle) -> bool {
+    matches!(style.display, Display::Flex | Display::InlineFlex)
+        && style.flex_direction.is_column()
+        && style.writing == Writing::default()
 }
 
 /// What no box reads of those inside a box: nothing, or their baselines and then how far those of
@@ -193,7 +218,7 @@ impl Unread {
 /// Whether nobody reads more of the measured box than its size, where that is given.
 #[inline]
 pub fn is_unread(tree: &dyn LayoutTree, node: NodeKey, style: &BoxStyle) -> bool {
-    has_given_height(style) && !style.leaf_sizing.is_replaced() && tree.is_unread(node)
+    has_given_height(tree, node, style) && !style.leaf_sizing.is_replaced() && tree.is_unread(node)
 }
 
 /// The answer to a question that gives both sizes, where nobody reads more than those.
@@ -228,7 +253,8 @@ impl SimpleTree {
         let mut stack = vec![node];
         while let Some(node) = stack.pop() {
             if self.has_measured_leaf(node) {
-                if has_given_height(self.style(node)) {
+                let style = self.style(node);
+                if style.size[1].is_nonneg_finite_px() || shares_height(style) {
                     found.push((node, self.is_unread_now(node)));
                 }
             } else {

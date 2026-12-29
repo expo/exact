@@ -638,13 +638,17 @@ pub(super) fn select_opt_in_hosts(
     sources.swift(hooks.remote_tab_icons, "tabs/TabPhotos");
     let sidebar = hooks.native_tab_bar && (reloadable || link::plan_uses_sidebar_tabs(plan));
     sources.swift(sidebar, "tabs/SidebarTabs");
-    sources.swift(
-        sidebar && (reloadable || link::plan_uses_sidebar_sections(plan)),
-        "tabs/SidebarSections",
-    );
+    hooks.tab_customization = sidebar && (reloadable || exact_core_plan::customizable_tabs(plan));
+    sources.swift(hooks.tab_customization, "tabs/CustomizableTabs");
+    let sections = sidebar && (reloadable || link::plan_uses_sidebar_sections(plan));
+    let compact = hooks.native_tab_bar && (reloadable || exact_core_plan::compact_tabs(plan));
+    sources.swift(sections, "tabs/SidebarSections");
+    sources.swift(sections || compact, "tabs/TabPages");
+    sources.swift(compact, "tabs/CompactTabs");
     hooks.tab_placement =
         hooks.native_tab_bar && (reloadable || exact_core_plan::tab_placement(plan));
     sources.swift(hooks.tab_placement, "tabs/SeparateTab");
+    hooks.compact_tabs = compact;
     let inert = hooks.native_tab_bar && (reloadable || super::prebuilt::authored_inert(plan));
     sources.swift(inert, "tabs/InertTabs");
     let menus = hooks.native_tab_bar
@@ -741,6 +745,7 @@ pub(super) fn host_defines(
         (hooks.tabs_acceptance, "TABS_ACCEPTANCE"),
         (hooks.images, "IMAGES"),
         (hooks.remote_tab_icons, "REMOTE_TAB_ICONS"),
+        (hooks.tab_customization, "CUSTOMIZABLE_TABS"),
         (flags.image_control_hit, "IMAGE_CONTROL_HIT"),
         (hooks.vectors, "VECTORS"),
         (hooks.vector_acceptance, "VECTOR_ACCEPTANCE"),

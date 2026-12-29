@@ -28,6 +28,7 @@ import {
   functionKind,
   pageReader,
   withoutEmbed,
+  withoutHalf,
   withoutTimestamps,
   withoutCompute,
   verifyByteTable,
@@ -1348,6 +1349,8 @@ describe('delivery JavaScript bundling and minification', () => {
     try {
       assert.equal(dev.code, 0, `dev build failed:\n${dev.err}`);
       const wasm = await readFile(join(dev.dir, 'fixture.wasm'));
+      const plain = await readFile(join(dev.dir, 'worker.mjs'), 'utf8');
+      assert.doesNotMatch(plain, /shader-f16|halfPrecision/);
       assert(wasm.includes('exact_game_drift::interactive::Receipt'), 'development keeps the resource type in diagnostics');
       const table = JSON.parse(await readFile(join(dev.dir, 'bytes.json'), 'utf8'));
       assert(table.files.some(f => f.file === 'ring/ring.mjs'), 'development ships ring/ring.mjs');
@@ -1360,8 +1363,13 @@ describe('delivery JavaScript bundling and minification', () => {
         .replaceAll('EXACT_GPU_TIMESTAMPS', 'true')
         .replace(/\/\* WARMUP \*\/.*?\/\* WARMUP_END \*\/\s*/gs, '');
       assert.equal(await readFile(join(dev.dir, 'ring/ring.mjs'), 'utf8'), ring);
-      const off = await runBuild(['--game', 'drift', '--development', '--no-timestamps'], false, dev.dir);
+      // Seed the alias in the Wasm bytes the build scans for optional shader arithmetic.
+      const off = await runBuild(['--game', 'drift', '--development', '--no-timestamps', '--seed-name', 'alias shading = f32;'], false, dev.dir);
       assert.equal(off.code, 0, off.err);
+      const withAlias = await readFile(join(dev.dir, 'worker.mjs'), 'utf8');
+      assert.match(withAlias, /shader-f16/);
+      assert.match(withAlias, /halfPrecision/);
+      assert.equal(withoutHalf(withAlias), plain);
       const { gpuTimestamps } = await import(join(dev.dir, 'ring/ring.mjs'));
       assert.equal(gpuTimestamps, false);
     } finally {
