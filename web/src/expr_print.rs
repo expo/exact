@@ -417,8 +417,20 @@ pub(super) fn membership_count(visible: &str, selected: &str, budget: Option<boo
     }
 }
 
-pub(super) fn joins_strings(instruction: &Instruction) -> bool {
-    instruction.op == Opcode::Call && instruction.args[0] == Stdlib::Join as u64
+// A flat list has one root and one node per item. Only text consumes bytes.
+pub(super) fn bounded_list(values: &[Entry]) -> bool {
+    MAX_VALUE_DEPTH > 0
+        && values.len() < MAX_VALUE_NODES as usize
+        && values
+            .iter()
+            .try_fold(MAX_VALUE_BYTES, |left, item| {
+                let bytes = match item.value.as_ref()? {
+                    Value::Bool(_) | Value::Number(_) => 0,
+                    s => s.as_str()?.len(),
+                };
+                left.checked_sub(bytes as u64)
+            })
+            .is_some()
 }
 
 pub(super) fn check_list(plan: &Plan, value: &mut Entry) {
@@ -782,8 +794,7 @@ pub(super) fn call(
                 e.scalar = true;
                 Ok(e)
             } else {
-                let mut args = args.into_iter().map(|a| a.js).collect();
-                Ok(entry(crate::routes::call(plan, f, &mut args)?, false))
+                Ok(entry(crate::routes::call(plan, f, &args)?, false))
             }
         }
         _ => Err(format!("resource standard function:{f:?}")),

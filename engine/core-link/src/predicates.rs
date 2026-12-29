@@ -47,6 +47,26 @@ pub fn plan_uses_sidebar_sections(p: &Plan) -> bool {
     uses_placement(p, "sidebar")
 }
 
+pub fn plan_uses_sidebar_content(p: &Plan) -> bool {
+    p.nodes.iter().any(|n| {
+        node_bindings(p, &n).any(|b| {
+            b.is_prop(PropId::SemanticTag) && matches!(b.direct_text(p), Some("header" | "footer"))
+                || b.is_prop(PropId::ToolbarPlacement)
+                    && any_word(p, &b, |w| w == "bottom")
+                    && node_bindings(p, &n).any(|role| {
+                        role.is_prop(PropId::AccessibilityRole)
+                            && any_word(p, &role, |s| {
+                                s.split_ascii_whitespace()
+                                    .any(|w| w.eq_ignore_ascii_case("toolbar"))
+                            })
+                    })
+        }) && enclosing_row(p, &n).is_some_and(|id| {
+            node_bindings(p, &p.node(id))
+                .any(|b| b.is_prop(PropId::ToolbarPlacement) && any_word(p, &b, |w| w == "sidebar"))
+        })
+    })
+}
+
 fn uses_placement(p: &Plan, placement: &str) -> bool {
     p.nodes.iter().any(|n| {
         node_bindings(p, &n)

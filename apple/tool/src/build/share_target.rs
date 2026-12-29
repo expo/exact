@@ -326,7 +326,9 @@ fn link_handler(
         "-dead_strip",
     ]));
     if !code.origins.is_empty() {
-        args.push(sources.join("Send.swift").display().to_string());
+        for file in ["Send.swift", "HandleSend.swift"] {
+            args.push(sources.join(file).display().to_string());
+        }
     }
     Ok(())
 }

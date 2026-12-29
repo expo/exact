@@ -291,6 +291,7 @@ selection_flags! {
         pane_choice: true from plan.pane_slots().next().is_some(),
         mac_replacements: false,
         mac_focus: true derived(base.focus_events),
+        focus_pairs: true derived(base.focus_pairs),
         mac_characters: true derived(base.character_ranges),
         event_facts: true derived(base.event_facts),
         mac_text_export: false [shown] from exact_core_plan::text_export_required(plan),
@@ -665,7 +666,8 @@ selection_flags! {
         pointer: true [input],
         reorder: false,
         lifts_selection: false from exact_core_plan::lists::lifts_selections(plan),
-        swipes: false => "macosHasSwipes" from handles(plan, &[Swipeleft, Swiperight])
+        long_presses: false => "macosHasHolds" from handles(plan, &[Longpress]),
+        swipes: false => "macosHasSwipes" from handles(plan, &[Swipeleft, Swiperight, Longpress])
             || has_style(plan, StyleId::DragTimeline)
                 && exact_core_link::plan_uses_drag_timelines(plan)
                 && !contract::drags::dragged(plan).is_empty()
@@ -695,7 +697,10 @@ selection_flags! {
         focus_events: true => "macFocusEvents" from handles(plan, &[Focusin, Focusout])
             // A field reports its own editing. Any other element is seen by the window alone.
             || [Focus, Blur].iter().any(|&event| exact_core_plan::native_tables::listeners(plan, event)
-                .any(|(_, node)| node.node_type != NodeType::TextInput as u8)),
+                .any(|(_, node)| node.node_type != NodeType::TextInput as u8))
+            // The element before a field can be any other one.
+            || plan.reads_focus_pairs(),
+        focus_pairs: true => "macFocusPairs" from plan.reads_focus_pairs(),
         field_keys: true [input] derived(base.key_capture || base.focus_events || handles(plan, &[Key, Keyup, Focus, Blur])),
         key_releases: true from handles(plan, &[Keyup]),
         modifier_keys: true from handles(plan, &[Key, Keyup, Keycapture]),
@@ -1223,6 +1228,7 @@ pub(crate) fn select_with_modules(
     // Every selected entry must accept a WorkerSession. Companions with
     // direct engine access stay on the ordinary captured session.
     s.worker_engine = config.worker_engine
+        && plan.module_events.is_empty()
         && !s.tab_presentation
         && !s.archive_plan.playback.audio_level
         && release

@@ -186,6 +186,7 @@ pub struct Sites {
     pub resources: Vec<Declared>,
     /// The plan's actions, a child's lifted `name#N` included.
     pub actions: Vec<Declared>,
+    /// Only root tasks have spans here. Component timers follow them in the plan.
     pub(crate) timers: Vec<Span>,
     pub(crate) sequences: Vec<Span>,
     /// Authored property and event tokens used by host diagnostics.
