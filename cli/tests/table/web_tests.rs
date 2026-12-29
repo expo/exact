@@ -863,6 +863,8 @@ expect stored secret "auth.token" none
 fail secret "auth.token" as unavailable
 emit "id" done with 1
 release emit first
+answer socket "wss://a.test/" with [at 0 "a"]
+expect sent "wss://a.test/" times == 1
 request POST "/a" {}
 fresh
 seed 1
@@ -960,10 +962,20 @@ tap "id" mediasession "play" expect refusal
             assert!(finding.message.contains(word));
             assert!(!finding.message.contains("fixture-canary"));
         }
-        if matches!(case.steps[0], Step::Emit { .. } | Step::ReleaseEmit { .. }) {
-            assert!(["emit \"id\" done with 1", "release emit first"]
-                .iter()
-                .any(|words| finding.message.contains(words)));
+        let hostless = [
+            "emit \"id\" done with 1",
+            "release emit first",
+            "answer socket \"wss://a.test/\"",
+            "expect sent \"wss://a.test/\"",
+        ];
+        if matches!(
+            case.steps[0],
+            Step::Emit { .. }
+                | Step::ReleaseEmit { .. }
+                | Step::AnswerSocket { .. }
+                | Step::ExpectSocket { .. }
+        ) {
+            assert!(hostless.iter().any(|words| finding.message.contains(words)));
             assert!(finding.message.contains("`exact test` without a host"));
         }
         assert_eq!(

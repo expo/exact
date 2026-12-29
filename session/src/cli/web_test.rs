@@ -191,7 +191,11 @@ fn unsupported(source: &str, step: &Step) -> Error {
     let mut why = format!("web tests do not support `{line}`");
     if matches!(
         step,
-        Step::Emit { .. } | Step::ReleaseEmit { .. } | Step::Prefer { .. }
+        Step::Emit { .. }
+            | Step::ReleaseEmit { .. }
+            | Step::Prefer { .. }
+            | Step::AnswerSocket { .. }
+            | Step::ExpectSocket { .. }
     ) {
         why.push_str(". Run this test with `exact test` without a host, from a file of its own that `exact test web` does not name.");
     }

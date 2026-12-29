@@ -4,6 +4,7 @@
 use super::{open, Faults, HttpRequest, HttpTransport, Local, Reply, Step, Transport};
 use exact_js_api::{EngineConfig, ExecutionMode};
 use exact_js_ibex::actor::http::{Fetch, FetchReply};
+use exact_js_ibex::actor::sockets::{SocketEvent, SocketRequest};
 use exact_js_ibex::{actor::ActorOperation, IbexActorRuntime, IbexAppCarrier, LocalRequest};
 use std::collections::BTreeMap;
 use std::sync::mpsc::{channel, Receiver, SyncSender};
@@ -20,6 +21,8 @@ pub(super) enum Input {
     Operation(ActorOperation, LocalRequest),
     /// Run the first timer that is due.
     Timer,
+    /// Hear what the server of a socket did.
+    Socket(u64, SocketEvent),
     /// Forget the module, and fail the calls that wait.
     Reset,
 }
@@ -31,6 +34,7 @@ pub(super) struct Turn {
     pub replies: Vec<(u64, Reply)>,
     pub fetches: Vec<Fetch>,
     pub operations: Vec<(ActorOperation, LocalRequest)>,
+    pub sockets: Vec<(u64, SocketRequest)>,
     /// Errors that belong to no call.
     pub faults: Vec<String>,
     /// The test's time at which the next timer is due.
@@ -82,9 +86,11 @@ impl Actor {
                 self.vm.complete_reply(&operation, answer);
             }
             Input::Timer => drop(self.vm.run_timer()),
+            Input::Socket(id, event) => drop(self.vm.hear_socket(id, event)),
             Input::Reset => self.vm.retire(),
         }
         turn.timer = self.vm.next_timer_ms().map(|wait| now_ms + wait);
+        turn.sockets = self.vm.take_sockets();
         turn.operations = self.vm.take_requests();
         turn.fetches = std::iter::from_fn(|| self.vm.take_fetch()).collect();
         turn.ended = self.vm.instance() != instance;

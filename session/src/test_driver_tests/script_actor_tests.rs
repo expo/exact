@@ -629,6 +629,17 @@ test "Pacific":
     assert!(rows.iter().all(|row| row.2.is_empty()), "{rows:?}");
 }
 
+/// `script` after the names that the build binds in an actor's bundle.
+fn with_globals(script: &str) -> String {
+    const NAMES: &str = include_str!("../../../js/ts-build/src/exact-actor.mjs");
+    let (names, _) = NAMES.rsplit_once("export {").unwrap();
+    format!(
+        "import {{ fetch }} from \"exact:http\";\n{names}
+const setTimeout = startTimeout, setInterval = startInterval, clearInterval = stop, WebSocket = Socket;
+{script}"
+    )
+}
+
 #[test]
 fn the_clock_of_the_test_runs_the_timers_of_the_actor() {
     const APP: &str = r#"routes nav:
@@ -664,7 +675,6 @@ component Home:
     text "Home"
 "#;
     const SCRIPT: &str = r#"
-const setTimeout = startTimeout, setInterval = startInterval, clearInterval = stop;
 let log = "", ticks = 0;
 function start() {
   const id = setInterval(() => {
@@ -727,10 +737,7 @@ test "a function that waits keeps them waiting":
 "#;
     let manifest = r#"{"app":{"id":"dev.exact.notes","name":"Notes"},
   "dataActor":{"scope":"session-reset","sources":["start","seen","later"]}}"#;
-    // The build binds these names.
-    const NAMES: &str = include_str!("../../../js/ts-build/src/exact-actor.mjs");
-    let (names, _) = NAMES.rsplit_once("export {").unwrap();
-    let script = format!("import {{ fetch }} from \"exact:http\";\n{names}{SCRIPT}");
+    let script = with_globals(SCRIPT);
     let rows = reported_of(&[
         ("app.json", manifest),
         ("app.contract", APP),
@@ -742,4 +749,149 @@ test "a function that waits keeps them waiting":
     for row in &rows {
         assert!(row.2.is_empty(), "{row:?}");
     }
+}
+
+const SOCKET_APP: &str = r#"routes nav:
+  home "/" Home
+  notfound Home
+
+component App:
+  mutation joined as shape string
+  mutation said as shape string
+  mutation heard as shape string
+  mutation left as shape string
+  action join:
+    send joined = join()
+  action say:
+    send said = say("hi")
+  action look:
+    send heard = heard()
+  action leave:
+    send left = leave()
+  action signOut:
+    nav = reset(nav, path("home"))
+  view:
+    column:
+      button("Join", press=join, testId="join")
+      button("Say", press=say, testId="say")
+      button("Look", press=look, testId="look")
+      button("Leave", press=leave, testId="leave")
+      button("Sign out", press=signOut, testId="signOut")
+      outlet
+
+component Home:
+  view:
+    text "Home"
+"#;
+
+const SOCKET_SCRIPT: &str = r#"
+let log = "", socket, tries = 0;
+function join() {
+  socket = new WebSocket("wss://chat.example.test/live?room=1", "chat.v1");
+  socket.onopen = () => { log += "open " + socket.protocol + ";"; socket.send(JSON.stringify({ type: "hello", n: 1 })); };
+  socket.onmessage = ({ data }) => { log += data + ";"; };
+  socket.onclose = ({ code }) => {
+    log += code + ";";
+    if (code !== 1000) setTimeout(join, 1000 * 2 ** tries++);
+  };
+  return "joined";
+}
+function say(text) { socket.send(text); return "said"; }
+function heard() { return log; }
+function leave() { socket.close(); return "left"; }
+export { join, say, heard, leave };
+"#;
+
+fn socket_run(tests: &str) -> Vec<(String, usize, Vec<String>)> {
+    let manifest = r#"{"app":{"id":"dev.exact.notes","name":"Notes"},
+  "dataActor":{"scope":"session-reset","sources":["join","say","heard","leave"]}}"#;
+    reported_of(&[
+        ("app.json", manifest),
+        ("app.contract", SOCKET_APP),
+        ("app.ts", &with_globals(SOCKET_SCRIPT)),
+        (
+            "grants.txt",
+            "net.fetch https://chat.example.test\nnet.websocket wss://chat.example.test",
+        ),
+        ("app.test.contract", tests),
+    ])
+}
+
+#[test]
+fn a_test_plays_the_server_of_a_socket() {
+    let rows = socket_run(
+        r#"test "messages both ways":
+  answer socket "wss://chat.example.test/" with [at 0 "welcome", at 100 {"type": "tick"}]
+  tap "join"
+  expect sent "wss://chat.example.test/" == {"n": 1, "type": "hello"}
+  tap "look"
+  expect state heard == "open chat.v1;welcome;"
+  clock +100
+  tap "say"
+  expect sent "wss://chat.example.test/live" == "hi"
+  expect sent "wss://chat.example.test/live" times == 2
+  answer socket "wss://chat.example.test/" with [at 0 {"type": "echo"}]
+  tap "look"
+  expect state heard == "open chat.v1;welcome;{\"type\":\"tick\"};{\"type\":\"echo\"};"
+  tap "leave"
+  tap "look"
+  expect state heard == "open chat.v1;welcome;{\"type\":\"tick\"};{\"type\":\"echo\"};1000;"
+test "a growing delay":
+  answer socket "wss://chat.example.test/" with [] error at 10
+  tap "join"
+  clock +10
+  expect sent "wss://chat.example.test/" times == 1
+  clock +1000
+  expect sent "wss://chat.example.test/" times == 2
+  clock +1010
+  expect sent "wss://chat.example.test/" times == 2
+  answer socket "wss://chat.example.test/" with [] close 4001 at 500
+  clock +1000
+  expect sent "wss://chat.example.test/" times == 3
+  tap "look"
+  expect state heard == "open chat.v1;1006;open chat.v1;1006;open chat.v1;"
+  clock +500
+  tap "look"
+  expect state heard == "open chat.v1;1006;open chat.v1;1006;open chat.v1;4001;"
+test "a reset while a message waits":
+  answer socket "wss://chat.example.test/" with [at 100 "late"]
+  tap "join"
+  tap "signOut"
+  clock +5000
+  tap "look"
+  expect state heard == ""
+  expect sent "wss://chat.example.test/" times == 1
+"#,
+    );
+    assert_eq!(rows.len(), 3, "{rows:?}");
+    for row in &rows {
+        assert!(row.2.is_empty(), "{row:?}");
+    }
+}
+
+#[test]
+fn a_socket_step_names_what_is_missing() {
+    let rows = socket_run(
+        r#"test "no server":
+  tap "join"
+test "another message":
+  answer socket "wss://chat.example.test/" with []
+  tap "join"
+  expect sent "wss://chat.example.test/" == {"type": "bye"}
+  expect sent "wss://chat.example.test/" times == 3
+test "a client that never waits":
+  answer socket "wss://chat.example.test/" with [] close 4000 at 0
+  tap "join"
+"#,
+    );
+    let failures: Vec<_> = rows.iter().map(|row| row.2.join("|")).collect();
+    assert!(
+        failures[0]
+            .contains("No server for wss://chat.example.test/live?room=1. Add `answer socket`."),
+        "{failures:?}"
+    );
+    let last = r#"but the last one was {"type":"hello","n":1}"#;
+    assert!(failures[1].contains(last), "{failures:?}");
+    assert!(failures[1].contains("expected 3 messages"), "{failures:?}");
+    assert_eq!(failures[2], "", "a delay lets the clock move");
 }

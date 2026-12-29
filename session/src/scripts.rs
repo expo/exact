@@ -3,6 +3,7 @@
 //! on a device: a function that waits in `fetch` keeps the calls after it waiting. The threads
 //! take turns, so a run never depends on timing.
 mod actor;
+pub(crate) mod sockets;
 
 use crate::carried::{failed, retired, Hostless, Issued, ModuleNotice, ModuleWorker};
 use crate::state::{Seen, State};
@@ -15,6 +16,7 @@ use exact_js_ibex::actor::http::FetchReply;
 use exact_js_ibex::capsec_carriers::{CarrierError, HttpRequest, HttpResponse, HttpTransport};
 use exact_js_ibex::carrier::HostlessCarrier;
 use exact_js_ibex::upload;
+use sockets::Sockets;
 use std::collections::{BTreeMap, VecDeque};
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
@@ -316,8 +318,10 @@ pub(crate) fn run<E: crate::Carries + crate::Resolved + crate::Provenance>(
     if let Some(scripts) = scripts {
         let parked = scripts.parked.as_ref().map(|(_, id, _)| *id);
         let requests = scripts.actor.fetches.keys().copied().chain(parked);
-        // A function that waits in `fetch` keeps the timers waiting too.
-        let timer = scripts.actor.timer.filter(|_| scripts.parked.is_none());
+        // A function that waits in `fetch` keeps the timers and the sockets waiting too.
+        let actor = &scripts.actor;
+        let timer = actor.timer.into_iter().chain(actor.sockets.due());
+        let timer = timer.reduce(f64::min).filter(|_| scripts.parked.is_none());
         state.wait_for_scripts(scripts.unanswered().collect(), requests.collect(), timer);
         let cancelled = std::mem::take(&mut scripts.cancelled);
         if let Some(carried) = carried {
@@ -366,7 +370,8 @@ struct Session {
     fetches: BTreeMap<u64, (Cause, SyncSender<Reply>, Exchange)>,
     /// When its next timer is due.
     timer: Option<f64>,
-    /// What a timer's requests are reported under: the last call of this module.
+    sockets: Sockets,
+    /// What the requests of a timer or a socket are reported under: the last call of this module.
     caller: Option<Cause>,
 }
 
@@ -450,10 +455,17 @@ impl Scripts {
                     self.follow(call, door, faults);
                 }
                 Some(Job::Actor(cause, input)) => self.turn(cause, input, door, faults),
-                None if self.actor.timer.is_some_and(|due| due <= door.now_ms()) => {
-                    self.turn(self.actor.caller.clone(), Input::Timer, door, faults);
+                None => {
+                    let now = door.now_ms();
+                    let input = if let Some((id, event)) = self.actor.sockets.next(now, faults) {
+                        Input::Socket(id, event)
+                    } else if self.actor.timer.is_some_and(|due| due <= now) {
+                        Input::Timer
+                    } else {
+                        break;
+                    };
+                    self.turn(self.actor.caller.clone(), input, door, faults);
                 }
-                None => break,
             }
         }
     }
@@ -476,6 +488,7 @@ impl Scripts {
     fn end_actor(&mut self, faults: Option<&Faults>) {
         self.actor.fetches.clear();
         self.actor.timer = None;
+        self.actor.sockets = Sockets::default();
         let jobs = std::mem::take(&mut self.queue);
         for job in jobs {
             match job {
@@ -527,6 +540,11 @@ impl Scripts {
         }
         if turn.ended && !reset {
             self.end_actor(faults);
+        }
+        if !turn.ended {
+            for request in turn.sockets {
+                self.actor.sockets.request(request, door.now_ms(), faults);
+            }
         }
         let Some(cause) = cause else {
             return;
