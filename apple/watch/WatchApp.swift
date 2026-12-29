@@ -1,17 +1,30 @@
 import CoreText
 import SwiftUI
+import UIKit
 import WatchKit
 
 @MainActor
 private final class WatchModel: ObservableObject {
   @Published private(set) var frame: WatchFrame?
   @Published private(set) var failure: String?
-  private let driver = WatchDriver(
-    plan: Bundle.main.bundleURL.appendingPathComponent("watch.plan"), measure: measureText)
+  private let driver: WatchDriver
   #if WATCH_MODULES
     private let modules = WatchModules()
   #endif
   private var turn: Task<Bool, Never>?
+
+  /// The session opens at the screen's size, so the first `body` draws the first frame. The
+  /// layout's size follows as a resize.
+  init() {
+    let bounds = WKInterfaceDevice.current().screenBounds
+    let size = WatchSize(
+      width: Float(bounds.width), height: Float(bounds.height),
+      font: Float(UIFontMetrics(forTextStyle: .body).scaledValue(for: 17)))
+    driver = WatchDriver(
+      plan: Bundle.main.bundleURL.appendingPathComponent("watch.plan"), measure: measureText,
+      size: size)
+    frame = driver.initial
+  }
   private var wake: Task<Void, Never>?
   private var cues = WatchCues { cue in
     let haptic: WKHapticType =
