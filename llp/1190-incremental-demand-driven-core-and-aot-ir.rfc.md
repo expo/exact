@@ -1488,8 +1488,12 @@ While a panel waits, sites that can contain a node the tab selection reads
 render again. If one call fills a shared component's slot with a tab, a list
 that calls the same component can render again even with a plain text fill.
 Unrelated sites can stand (`rows_stand_while_a_tab_waits`). A panel that
-starts to wait takes one complete pass first. Window size
-invalidation and placement keep their usual rules. With 64 rows of four nodes, moving
+starts to wait takes one complete pass first. Each selection pass reads the
+panel order once per navigation root. A panel outside that order opens even
+after the root has made its choice. The selection tree can omit unrelated
+roles and IDs, preserving which children are direct. A selected control
+can name a panel regardless of its role. Window size invalidation and
+placement keep their usual rules. With 64 rows of four nodes, moving
 the selection renders eight nodes, plus two wrappers in a window
 (`selection_visits_the_old_and_new_key_only`).
 
