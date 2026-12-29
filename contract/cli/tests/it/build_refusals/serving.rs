@@ -112,6 +112,33 @@ fn a_routed_screen_needs_an_absolute_address() {
     }
 }
 
+/// The program compares no platform, so a native build compiles it once.
+#[test]
+fn an_error_of_every_host_comes_before_the_missing_address() {
+    let dir = App::new("request-other-error");
+    let source = |origin: &str, text: &str| {
+        format!(
+            r#"source ask() -> string:
+  origin {origin}
+  url "/items"
+component App:
+  resource value = ask() as shape string else empty()
+  view:
+    text {text}
+"#
+        )
+    };
+    for (origin, text, message) in [
+        ("custom", "value", "Use `origin serving`"),
+        ("serving", "missing", "unknown name `missing`"),
+        ("serving", "value", "`ask` has no address on `ios`"),
+    ] {
+        let errors = diagnostics(&build(&dir, &source(origin, text), "ios"), 1);
+        let shown = errors[0]["message"].as_str().unwrap();
+        assert!(shown.starts_with(message), "{shown}");
+    }
+}
+
 /// A route names a scroller of the web's arm, so a native build takes the whole program. The
 /// request of that arm still never runs there.
 #[test]
@@ -158,7 +185,13 @@ component App:
       for item in shown:
         text item.title
 "#;
-    let errors = diagnostics(&build(&dir, source, "ios"), 1);
-    assert_eq!(errors[0]["id"], "source-line", "{errors:?}");
-    assert_eq!(errors[0]["line"], 3);
+    let compile = |source: &str| {
+        let entry = dir.write("app.contract", source);
+        contract::compile_path_ported_for_target(&entry, "macos").map(drop)
+    };
+    let errors = compile(source).unwrap_err();
+    assert_eq!(errors[0].id, "source-line", "{errors:?}");
+    assert_eq!(errors[0].span.line, 3);
+    let full = source.replace("  origin serving\n", "");
+    compile(&full.replace("\"/items", "\"https://example.test/items")).unwrap();
 }

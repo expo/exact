@@ -176,8 +176,9 @@ pub(crate) fn admit(_: &Plan) -> Result<(), String> {
 #[cfg(feature = "reads")]
 pub(crate) fn admit(plan: &Plan) -> Result<(), String> {
     for read in plan.fetches.iter() {
-        // The compiler accepts this address only for a request that this host never makes.
-        if plan.str(read.origin) == Plan::SERVING_ORIGIN {
+        // A compile for Windows accepts this address only for a request that Windows never makes.
+        if plan.str(read.origin) == Plan::SERVING_ORIGIN && plan.page_platform() == Some("windows")
+        {
             continue;
         }
         if plan.str(read.method) != "GET"
@@ -195,4 +196,30 @@ pub(crate) fn admit(plan: &Plan) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+#[cfg(all(test, feature = "reads"))]
+mod tests {
+    use super::*;
+
+    /// Only a compile for Windows judged that no request of Windows needs the page's server.
+    #[test]
+    fn a_plan_for_windows_can_keep_a_path_of_the_web_page() {
+        let mut plan = contract::compile(
+            r#"type Page = { platform: string }
+source items() -> string:
+  origin serving
+  url "/items"
+component App:
+  resource page = exactPage() as shape Page
+  resource value = items() when page.platform == "web" as shape string else empty()
+  view:
+    text value
+"#,
+        )
+        .unwrap();
+        assert!(admit(&plan).is_err());
+        plan.bind_page_target("windows").unwrap();
+        assert_eq!(admit(&plan), Ok(()));
+    }
 }

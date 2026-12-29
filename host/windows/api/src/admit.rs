@@ -1396,8 +1396,10 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
     }
     for request in plan.fetches.iter().filter(|_| app.local.is_none()) {
         let (method, url) = (plan.str(request.method), plan.str(request.url));
-        // The compiler accepts this address only for a request that this host never makes.
-        if plan.str(request.origin) == Plan::SERVING_ORIGIN {
+        // A compile for Windows accepts this address only for a request that Windows never makes.
+        if plan.str(request.origin) == Plan::SERVING_ORIGIN
+            && plan.page_platform() == Some("windows")
+        {
             continue;
         }
         if exact_linux_api::socket_message(&app.streams, plan, &request) {

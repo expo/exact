@@ -94,10 +94,12 @@ pub(super) fn compile_loaded_lowered_with_holes(
     let admitting = checked.is_some();
     cx.selected = sources.selected.take();
     if cx.selected.is_none() {
-        serving_origin(&file, target.5).map_err(|e| vec![sources.resolve(e.into())])?;
-        return compile_loaded_once(
+        let serving = serving_origin(&file, target.5).map_err(|e| vec![sources.resolve(e.into())]);
+        // Another error comes first, as it does when the whole program is compiled.
+        let compiled = compile_loaded_once(
             cx, path, app_root, file, sources, target, warned, holes_out, refused,
-        );
+        )?;
+        return serving.map(|()| compiled);
     }
     let checking = holes_out.is_some();
     let known = checked.filter(|checked| {

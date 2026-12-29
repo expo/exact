@@ -166,8 +166,11 @@ pub(crate) fn network(app: &App, plan: &Plan) -> Result<(), String> {
                 ));
             }
         }
-        // The compiler accepts this address only for a request that this host never makes.
-        if plan.str(read.origin) == Plan::SERVING_ORIGIN && sources.insert(read.source.0 as usize) {
+        // A compile for Linux accepts this address only for a request that Linux never makes.
+        if plan.str(read.origin) == Plan::SERVING_ORIGIN
+            && plan.page_platform() == Some("linux")
+            && sources.insert(read.source.0 as usize)
+        {
             continue;
         }
         // The connection carries the message, so it has no address of its own.
@@ -248,9 +251,9 @@ component App:
         }
     }
 
-    /// `exact check linux` compiles first, and refuses the path of a request that Linux makes.
+    /// Only a compile for Linux judged that no request of Linux needs the page's server.
     #[test]
-    fn a_request_of_the_web_page_keeps_its_path() {
+    fn a_plan_for_linux_can_keep_a_path_of_the_web_page() {
         let app: App =
             serde_json::from_str(r#"{"id":"dev.example.client","name":"Client","dev":true}"#)
                 .unwrap();
@@ -268,6 +271,8 @@ component App:
         )
         .unwrap();
         plan.app_id.clone_from(&app.id);
+        assert!(network(&app, &plan).is_err());
+        plan.bind_page_target("linux").unwrap();
         assert_eq!(network(&app, &plan), Ok(()));
     }
 

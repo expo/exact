@@ -42,10 +42,10 @@ fn hello() -> (exact_windows_api::App, Plan) {
     (describe(&root, false).unwrap(), plan)
 }
 
-/// `exact check windows` compiles first, and refuses the path of a request that Windows makes.
+/// Only a compile for Windows judged that no request of Windows needs the page's server.
 #[test]
-fn a_request_of_the_web_page_keeps_its_path() {
-    let p = plan(
+fn a_plan_for_windows_can_keep_a_path_of_the_web_page() {
+    let mut p = plan(
         r#"type Page = { platform: string }
 source items() -> string:
   origin serving
@@ -57,6 +57,8 @@ component App:
     text value
 "#,
     );
+    assert!(refused(&p).contains("Windows cannot send `GET /items`"));
+    p.bind_page_target("windows").unwrap();
     assert_eq!(refused(&p), "");
 }
 
