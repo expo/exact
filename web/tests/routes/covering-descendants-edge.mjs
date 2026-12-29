@@ -418,12 +418,18 @@ export function coveringDescendantEdgeTests({
             displayFeature: {orientation: 'vertical', offset: 512, maskLength: 1},
           });
           await page.evaluate(settle);
-          assert.deepEqual((await read()).slice(1), [1024, 0, true], 'fold releases the saved offset');
+          const panes = async () => {
+            const list = await page.evaluate(`(({x, width}) => [x, width])(document.querySelector('[data-route-list]').getBoundingClientRect())`);
+            return [list, (await read()).slice(1)];
+          };
+          assert.deepEqual(await panes(), [[0, 512], [511, 513, true]], 'each pane fills its side of the fold under a sheet');
+          await visit(page, 'back', '/item');
+          assert.deepEqual(await panes(), [[0, 512], [511, 513, false]], 'each pane fills its side of the fold');
         },
       });
     }, 180_000);
 
-    test(`a compact primary defers binding updates until the split opens (${mode})`, async () => {
+    test(`a primary defers binding updates while it is hidden and takes them while it shows (${mode})`, async () => {
       await observe('resized-detail', mode, '/item', {
         prepare: page => size(page, 640),
         check: async page => {
@@ -438,9 +444,15 @@ export function coveringDescendantEdgeTests({
           await visit(page, 'sheet', '/sheet');
           await page.evaluate(`${node('bump')}.click()`);
           await fixtureReady(page, 'counter changed again', `${node('count')}.textContent === 'Count 2'`);
-          assert.equal(await label(), 'List 1');
-          await visit(page, 'back', '/item');
+          assert.equal(await label(), 'List 2', 'the list shows beside the sheet');
+          await size(page, 640);
+          await page.evaluate(settle);
+          await page.evaluate(`${node('bump')}.click()`);
+          await fixtureReady(page, 'counter changed under the sheet', `${node('count')}.textContent === 'Count 3'`);
           assert.equal(await label(), 'List 2');
+          await size(page, 1024);
+          await page.evaluate(settle);
+          assert.equal(await label(), 'List 3');
         },
       });
     }, 180_000);

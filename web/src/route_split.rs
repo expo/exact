@@ -917,13 +917,15 @@ inset-inline-start:var(--exact-detail-offset)!important;inset-inline-end:0!impor
             let hide_rail = pick(resizable, "[data-route-split-rail]{display:none!important}");
             let (last, empty) = placeholders(&format!("[data-route-list]{page}"));
             let (last_rtl, empty_rtl) = placeholders(&format!(":dir(rtl) [data-route-list]{page}"));
+            // A layer's important declarations win over the wider selectors of the width rules above.
             style.push_str(&format!(
                 "@media (horizontal-viewport-segments:2){{\
-[data-route-list][data-route-top=false]{last}{{{container}position:absolute!important;box-sizing:border-box!important;visibility:visible;pointer-events:auto;inset-inline:auto!important;left:env(viewport-segment-left 0 0)!important;width:env(viewport-segment-width 0 0)!important}}\
+[data-route-list][data-route-top=false]{last}{{visibility:visible;pointer-events:auto}}\
+@layer{{[data-route-list][data-route-top=false]{last}{{{container}position:absolute!important;box-sizing:border-box!important;inset-inline:auto!important;left:env(viewport-segment-left 0 0)!important;width:env(viewport-segment-width 0 0)!important}}\
 [data-route-list][data-route-top=false]~{page}:not([data-route-modal]){empty}{{{container}display:block!important;position:absolute!important;box-sizing:border-box!important;inset-inline:auto!important;left:env(viewport-segment-left 1 0)!important;width:env(viewport-segment-width 1 0)!important}}\
 :dir(rtl) [data-route-list][data-route-top=false]{last_rtl}{{left:env(viewport-segment-left 1 0)!important;width:env(viewport-segment-width 1 0)!important}}\
 :dir(rtl) [data-route-list][data-route-top=false]~{page}:not([data-route-modal]){empty_rtl}{{left:env(viewport-segment-left 0 0)!important;width:env(viewport-segment-width 0 0)!important}}\
-[data-route-col=\"0\"][data-route-split-fold-hide]{{visibility:hidden!important;pointer-events:none!important}}{hide_rail}}}"
+[data-route-col=\"0\"][data-route-split-fold-hide]{{visibility:hidden!important;pointer-events:none!important}}{hide_rail}}}}}"
             ));
         }
         return style;
