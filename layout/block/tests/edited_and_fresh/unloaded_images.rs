@@ -381,3 +381,18 @@ fn rows_at_a_maximum_follow_a_box_around_a_picture_in_them() {
         }
     }
 }
+
+/// An image whose box is removed stays in the tree, outside the page. A turn may then change its
+/// source and remove it.
+#[test]
+fn an_image_outside_the_page_changes_and_goes_in_one_turn() {
+    let image = Node(open(None), UNLOADED, vec![]);
+    let page = block(vec![block(vec![image])]);
+    let leaves = Edit::AtOnce(vec![Edit::Text(2, loaded(8, 1)), Edit::Remove(2)]);
+    let edits = [Edit::Remove(1), leaves];
+    let last = |page, edits: &[Edit], how| turns(&in_width(320), &page, edits, how).0.pop();
+    let empty = last(block(vec![]), &[], Lay::Fresh);
+    for how in [Lay::Edited, Lay::EditedInSteps] {
+        assert_eq!(last(page.clone(), &edits, how), empty);
+    }
+}

@@ -385,7 +385,7 @@ component App:
 fn a_picture_copies_by_its_address_where_the_host_can() {
     let entry = include_str!("../../../modules/packages/clipboard/tests/image/app.contract");
     let badge = include_bytes!("../../../modules/packages/clipboard/tests/image/assets/badge.png");
-    for host in ["android", "linux", "windows", "web"] {
+    for host in ["ios", "macos", "android", "linux", "windows", "web"] {
         let files = [
             ("app.json", COPY_CONFIG),
             ("app.contract", entry.as_bytes()),
@@ -410,16 +410,4 @@ fn a_picture_copies_by_its_address_where_the_host_can() {
     ];
     let (out, _) = run("exact test", &files);
     assert_eq!(out.exit_code, 0, "{:?}", out.findings);
-    for (host, instead) in [
-        ("ios", "`copyImage(\\\"#picture\\\")`"),
-        ("macos", "`copyImage(\\\"#picture\\\")`"),
-    ] {
-        let named = format!("`writeImage` from `@exact/clipboard` is not available on `{host}`");
-        let refusal: &[&str] = &[
-            &named,
-            "It works on Android, Linux, Windows and the web.",
-            instead,
-        ];
-        copies(&format!("exact check {host}"), entry, &[refusal]);
-    }
 }
