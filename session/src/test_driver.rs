@@ -588,9 +588,6 @@ impl Case {
             };
             table.active_step = *span;
             let at = format!("{span}: stored {name}");
-            let AppPlan::Ordinary(plan, _) = app else {
-                return Err(format!("{at} is unsupported for collection apps"));
-            };
             let text = stored(plan, name, value, &at)?;
             let restored = launch::restored(plan, name);
             if restored {

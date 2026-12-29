@@ -162,6 +162,22 @@ pub(super) fn position<C: Sources>(
     )
 }
 
+/// Hit the painted cell, but report the position within it to event handlers.
+fn pointer_positions<C: Sources>(
+    host: &Host<C>,
+    view: Option<&Viewport>,
+    x: i32,
+    y: i32,
+) -> ((f32, f32), (f32, f32)) {
+    let hit = position(host, view, x, y);
+    #[cfg(all(windows, feature = "directwrite"))]
+    if let Some(labels) = view.and_then(|v| v.labels.as_ref()) {
+        let (sx, sy) = labels.shown.scale();
+        return (hit, (x as f32 / sx, y as f32 / sy));
+    }
+    (hit, hit)
+}
+
 pub(super) fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sources>(
     host: &mut Host<C>,
     input: Input,
@@ -252,16 +268,7 @@ pub(super) fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sourc
             host.wheel_turn(x, y, display::bars::Axis::Across, dx)?;
         }
         Input::Up(px, py) | Input::MouseUp(px, py, _) => {
-            let hit = position(host, view.as_deref(), px, py);
-            let at = hit;
-            #[cfg(all(windows, feature = "directwrite"))]
-            let at = view
-                .as_ref()
-                .and_then(|v| v.labels.as_ref())
-                .map_or(at, |labels| {
-                    let (sx, sy) = labels.shown.scale();
-                    (px as f32 / sx, py as f32 / sy)
-                });
+            let (hit, at) = pointer_positions(host, view.as_deref(), px, py);
             let held = match input {
                 Input::MouseUp(_, _, keys) => Some(keys),
                 _ => None,
@@ -274,18 +281,18 @@ pub(super) fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sourc
         }
         #[cfg(feature = "pointers")]
         Input::MouseDown(px, py, held) => {
-            let (x, y) = position(host, view.as_deref(), px, py);
-            host.pointer_down_with(x, y, held)?;
+            let (hit, at) = pointer_positions(host, view.as_deref(), px, py);
+            host.pointer_down_with(hit, at, held)?;
         }
         #[cfg(feature = "pointers")]
         Input::MouseMove(px, py, held, button) => {
-            let (x, y) = position(host, view.as_deref(), px, py);
-            host.pointer_move_with(x, y, held, button)?;
+            let (hit, at) = pointer_positions(host, view.as_deref(), px, py);
+            host.pointer_move_with(hit, at, held, button)?;
         }
         #[cfg(feature = "pointers")]
         Input::Lift(px, py, held) => {
-            let (x, y) = position(host, view.as_deref(), px, py);
-            host.pointer_lift(x, y, held)?;
+            let (hit, at) = pointer_positions(host, view.as_deref(), px, py);
+            host.pointer_lift(hit, at, held)?;
         }
         #[cfg(feature = "pointers")]
         Input::Cancel => host.pointer_cancel()?,

@@ -478,24 +478,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             };
             #[cfg(feature = "app-modules")]
             for (resource, sample) in samples {
-                match sample {
-                    data::Sample::Value(value) => staging.reply(turn, resource, Ok(value))?,
-                    #[cfg(any(not(exact_core_product), exact_event_streams))]
-                    data::Sample::Clear => {
-                        if let Some(book) = &state.data {
-                            staging.value(turn, resource, book.stand_in(resource).clone())?;
-                        }
-                    }
-                    #[cfg(any(not(exact_core_product), exact_event_streams))]
-                    data::Sample::Lost => {
-                        let current = state.data.as_ref().is_some_and(|d| d.is_current(resource));
-                        staging.flags(turn, resource, true, false, current)?
-                    }
-                    #[cfg(any(not(exact_core_product), exact_event_streams))]
-                    data::Sample::End { failure, current } => {
-                        staging.end(turn, resource, failure, current)?
-                    }
-                }
+                staging.sample(turn, resource, sample, &mut settled_view)?;
             }
             if did_reset && !self.plan.route_guards.is_empty() {
                 settled_view.clean = None;
@@ -503,6 +486,10 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             }
             if let (true, Some(mutations)) = (DATA, &mutation_changes) {
                 staging.mutations::<SELECT>(turn, mutations, &observing, context, &mut locals)?;
+            }
+            #[cfg(any(exact_data_actor, not(exact_core_product)))]
+            if DATA && did_reset {
+                staging.reset_actor_reads(turn, &mut demands)?;
             }
             if let (true, Some(data)) = (DATA, &state.data) {
                 staging
@@ -634,8 +621,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 }
             };
 
-            // Settle independent derives before route guards (LLP 1212.001 D1).
-            // The same evaluator then settles the rest against the admitted route.
+            // Only independent derives run before guards admit the route (LLP 1212.001 D1).
             #[cfg(exact_list_selection)]
             let mut selection_passes = 0;
             let mut guarding = !self.plan.route_guards.is_empty();
@@ -856,6 +842,10 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                     staging.stage(turn, slot.0 as usize, value)?;
                 }
                 if writes.reset {
+                    #[cfg(any(exact_data_actor, not(exact_core_product)))]
+                    if DATA && !did_reset {
+                        staging.reset_actor_reads(turn, &mut demands)?;
+                    }
                     did_reset = true;
                     settled_view.end_answers(&self.plan);
                 }
