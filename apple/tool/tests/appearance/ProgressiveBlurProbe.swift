@@ -1,3 +1,5 @@
+import Metal
+
 extension Snapshot {
   func subtree(_ roots: [UInt32]) -> [UInt32] { roots }
 }
@@ -155,6 +157,7 @@ struct ProgressiveBlurProbe {
     counter.bounds.size = CGSize(width: 40, height: 40)
     counter.position = CGPoint(x: 20, y: 20)
     let shown = CountingLayer()
+    shown.backgroundColor = counter.backgroundColor
     shown.bounds = counter.bounds
     shown.position = CGPoint(x: 100, y: 20)
     counter.shown = shown
@@ -164,9 +167,9 @@ struct ProgressiveBlurProbe {
     check(abs(rest.x - rest.y) < 40, "the blur kept the animation's resting place: \(rest)")
     check(moved.y > moved.x + 100, "the blur missed the animated place: \(moved)")
     CFRunLoopRunInMode(.defaultMode, 0.2, false)
-    counter.drawn = 0
+    shown.drawn = 0
     CFRunLoopRunInMode(.defaultMode, 1, false)
-    check((10...100).contains(counter.drawn), "\(counter.drawn) looks at an animation")
+    check((10...100).contains(shown.drawn), "\(shown.drawn) looks at an animation")
     counter.shown = nil
 
     // An animation moves a box to the right, away from the green that is behind its resting place.
@@ -185,7 +188,7 @@ struct ProgressiveBlurProbe {
     /// The colour of the blur's own picture, `x` and `y` points from its top left corner.
     func texel(of view: UIView, _ x: Int, _ y: Int) -> [Int] {
       let picture = view.subviews[0] as! UIVisualEffectView
-      let image = picture.contentView.layer.contents as! CGImage
+      let image = picture.contentView.layer.sublayers!.first!.contents as! CGImage
       var texel = [UInt8](repeating: 0, count: 4)
       CGContext(
         data: &texel, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
@@ -268,6 +271,84 @@ struct ProgressiveBlurProbe {
     check(contrast(pixel, box - 1) == 255, "a strong blur reached the bottom row")
     radius(0)
     check(contrast(pixel, 2) == 255, "a zero radius is not clear")
+    radius(8)
+    // A weaker blur inside the header sees the already softened stripes.
+    let inset = blur(6, header.bounds)
+    host.materialMountTarget(for: header).addSubview(inset)
+    host.snapshot!.materials[6]?.blur_radius = 1
+    host.syncMaterialFace(6)
+    inset.layoutIfNeeded()
+    let insideStripe = texel(of: inset, 20, 4)
+    check((100...155).contains(insideStripe[0]), "inner blur lost the outer blur: \(insideStripe)")
+    inset.removeFromSuperview()
+
+    // Pause the renderer halfway through the three changes. The model already has their ends.
+    let target = MTLTextureDescriptor.texture2DDescriptor(
+      pixelFormat: .bgra8Unorm, width: 1, height: 1, mipmapped: false)
+    target.usage = .renderTarget
+    guard let texture = MTLCreateSystemDefaultDevice()?.makeTexture(descriptor: target) else {
+      fatalError("no Metal device to sample the blur")
+    }
+    let renderer = CARenderer(mtlTexture: texture)
+    renderer.layer = host.layer
+    host.backgroundColor = .white
+    scroll.removeFromSuperview()
+    let cardBack = UIView(frame: host.bounds)
+    cardBack.layer.borderWidth = 1
+    host.insertSubview(cardBack, belowSubview: header)
+    let list = SceneScroll(frame: cardBack.bounds)
+    list.contentSize = CGSize(width: width, height: height * 3)
+    cardBack.addSubview(list)
+    for (index, color) in [UIColor.red, .green, .blue].enumerated() {
+      let row = UIView(frame: list.bounds.offsetBy(dx: 0, dy: CGFloat(index * height)))
+      row.backgroundColor = color
+      list.addSubview(row)
+    }
+    let effect = header.subviews[0] as! UIVisualEffectView
+    radius(3)
+    CATransaction.flush()
+    list.contentOffset.y = 100
+    host.layoutIfNeeded()
+    let scrolled = texel(of: header, 20, 50)
+    list.contentOffset.y = 200
+    let growing = UIView(frame: CGRect(x: 0, y: 0, width: 100, height: 40))
+    growing.backgroundColor = .red
+    host.insertSubview(growing, belowSubview: header)
+    func animate(_ view: UIView, _ path: String, _ from: Any, _ to: Any) {
+      view.layer.speed = 0
+      view.layer.timeOffset = 1.5
+      let track = CABasicAnimation(keyPath: path)
+      track.beginTime = 1
+      track.duration = 1
+      (track.fromValue, track.toValue) = (from, to)
+      view.layer.add(track, forKey: path)
+    }
+    animate(list, "bounds.origin.y", 0, 200)
+    animate(growing, "bounds.size.width", 20, 100)
+    animate(growing, "position.x", 10, 50)
+    animate(growing, "backgroundColor", UIColor.blue.cgColor, UIColor.red.cgColor)
+    animate(effect, "bounds.size.width", 80, 120)
+    animate(effect, "position.x", 40, 60)
+    func picture() -> [[Int]] {
+      CATransaction.flush()
+      ProgressiveBlur.layout(effect)
+      return [texel(of: header, 15, 20), texel(of: header, 80, 20), texel(of: header, 20, 50)]
+    }
+    let middle = picture()
+    let surface = effect.contentView.layer.sublayers!.first!
+    check(
+      surface.frame == CGRect(x: 0, y: 0, width: 100, height: box), "blur size \(surface.frame)")
+    for view in [list, growing, effect] { view.layer.removeAllAnimations() }
+    let end = picture()
+    let red = [255, 0, 0, 255]
+    let greenRow = [0, 255, 0, 255]
+    let blueRow = [0, 0, 255, 255]
+    check(surface.frame == effect.bounds && end == [red, red, blueRow], "wrong end picture \(end)")
+    check(
+      scrolled == greenRow && middle[1] == greenRow && middle[2] == greenRow
+        && abs(middle[0][0] - 128) <= 1 && abs(middle[0][2] - 128) <= 1,
+      "scroll \(scrolled), halfway \(middle), end \(end)")
+    renderer.layer = nil
     print("PROGRESSIVE_BLUR_PASSED")
   }
 }

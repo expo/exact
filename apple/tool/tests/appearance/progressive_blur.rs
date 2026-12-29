@@ -101,12 +101,12 @@ fn progressive_blur_fades_behind_a_sharp_foreground() {
             "the blur lost the glass under it",
         ),
         (
-            "context.addPath(effect.outline)",
+            "context.addPath(effect.outline(layer))",
             "context.addPath(layer.outline)",
             "the blur squared the glass under it",
         ),
         (
-            "(layer.delegate as? UIVisualEffectView)?.outline ?? layer.outline",
+            "(model.delegate as? UIVisualEffectView)?.outline(layer) ?? layer.outline",
             "layer.outline",
             "the blur took red from outside the glass",
         ),
