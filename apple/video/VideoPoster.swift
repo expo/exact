@@ -31,22 +31,52 @@ import AVFoundation
   var ready: NSKeyValueObservation?
   weak var output: AnyObject?
 
+  weak var observed: AVPlayer?
+  weak var item: AVPlayerItem?
+  var afterLayout: (() -> Void)?
+
   init(_ view: SceneVideoView) {
     self.view = view
-    started = (view.player?.rate ?? 0) != 0 || (view.resumeAt?.seconds ?? 0) > 0
-    if let item = view.player?.currentItem {
-      jump = NotificationCenter.default.addObserver(
-        forName: AVPlayerItem.timeJumpedNotification, object: item, queue: .main
-      ) { [weak self] _ in
-        MainActor.assumeIsolated {
-          guard let self, (self.view?.player?.currentTime().seconds ?? 0) > 0 else { return }
-          self.start()
-        }
+    started = moved(view)
+  }
+
+  // Both hosts update the layout when the queue changes its current item.
+  private func watchItem(_ view: SceneVideoView) {
+    guard item !== view.player?.currentItem else { return }
+    if let jump { NotificationCenter.default.removeObserver(jump) }
+    jump = nil
+    item = view.player?.currentItem
+    guard let item else { return }
+    if moved(view) { started = true }
+    jump = NotificationCenter.default.addObserver(
+      forName: AVPlayerItem.timeJumpedNotification, object: item, queue: .main
+    ) { [weak self, weak item] _ in
+      MainActor.assumeIsolated {
+        guard let self, let view = self.view, let item, item === view.player?.currentItem,
+          self.moved(view)
+        else { return }
+        self.start()
       }
     }
-    rate = view.player?.observe(\.rate, options: [.new]) { [weak self] _, change in
+  }
+
+  private func moved(_ view: SceneVideoView) -> Bool {
+    guard let time = view.resumeAt ?? view.player?.currentTime(), time.isNumeric else {
+      return false
+    }
+    return time > firstPartFrame(view)
+  }
+
+  private func follow(_ player: AVPlayer?) {
+    guard observed !== player else { return }
+    observed = player
+    if (player?.rate ?? 0) != 0 { started = true }
+    rate = player?.observe(\.rate, options: [.new]) { [weak self] player, change in
       guard let rate = change.newValue, rate != 0 else { return }
-      DispatchQueue.main.async { self?.start() }
+      DispatchQueue.main.async {
+        guard self?.view?.player === player else { return }
+        self?.start()
+      }
     }
   }
 
@@ -60,6 +90,7 @@ import AVFoundation
   }
 
   func clear() {
+    afterLayout = nil
     guard let picture else { return }
     #if os(iOS)
       picture.cancelImage()
@@ -77,6 +108,8 @@ import AVFoundation
 
   func place() {
     guard let view, !finished else { return }
+    follow(view.player)
+    watchItem(view)
     let face = view.controls as? PosterTransport
     let layer = view.playerLayer
     let transport = layer.player == nil ? face : nil
@@ -99,6 +132,10 @@ import AVFoundation
       jump = nil
       clear()
       return
+    }
+    if let afterLayout, !view.bounds.isEmpty {
+      self.afterLayout = nil
+      return afterLayout()
     }
     guard let picture else { return }
     let parent = face?.contentOverlayView ?? view
@@ -124,7 +161,10 @@ extension SceneVideoView {
     }
   }
 
-  func showPoster(_ source: String, kind: UInt32, fit: UInt32, loader: PosterLoader) {
+  func showPoster(
+    _ source: String, kind: UInt32, fit: UInt32, loader: PosterLoader, size: CGSize = .zero,
+    scale: CGFloat? = nil
+  ) {
     guard !source.isEmpty || poster != nil else { return }
     let fit: UInt32 = fit == 0 ? 2 : fit
     let state = poster ?? VideoPoster(self)
@@ -134,6 +174,15 @@ extension SceneVideoView {
       state.source = source
     }
     guard !state.finished, !source.isEmpty else { return }
+    let box = size.width > 0 && size.height > 0 ? size : bounds.size
+    if box.width <= 0 || box.height <= 0 {
+      state.afterLayout = { [weak self] in
+        self?.showPoster(source, kind: kind, fit: fit, loader: loader, scale: scale)
+      }
+      state.place()
+      return
+    }
+    state.afterLayout = nil
     #if os(iOS)
       let image = state.picture ?? SceneImageView(frame: bounds)
       image.isUserInteractionEnabled = false
@@ -142,6 +191,7 @@ extension SceneVideoView {
     #endif
     state.picture = image
     state.place()
+    guard !state.finished else { return }
     let loaded: (CGSize?) -> Void = { [weak self, weak image] size in
       guard let self, let image, let poster, poster.picture === image else { return }
       poster.loaded = size != nil
@@ -150,11 +200,13 @@ extension SceneVideoView {
     #if os(iOS)
       image.configure(
         source: source, kind: kind, fit: fit, tint: nil, label: "", loader: loader,
+        initialSize: box,
         onNatural: loaded)
     #else
       image.configure(
         source: source, kind: kind, fit: fit, tint: nil, label: "",
-        scale: window?.backingScaleFactor ?? 2, loader: loader, onNatural: loaded)
+        hintSize: box, scale: scale ?? window?.backingScaleFactor ?? 2, loader: loader,
+        onNatural: loaded)
     #endif
   }
 }
@@ -165,3 +217,5 @@ extension SceneVideoView {
 }
 @MainActor func movePoster(_ view: SceneVideoView) { view.poster?.start() }
 @MainActor func placePoster(_ view: SceneVideoView) { view.poster?.place() }
+
+@MainActor private func firstPartFrame<T>(_: T) -> CMTime { .zero }

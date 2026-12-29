@@ -49,6 +49,10 @@ component App:
         text "Thaw"
       row height=48:
         video(
+          src="assets/clip.mp4", muted=true, paused=true, startTime=1, poster="assets/cover.png",
+          width=64, height=48, testId="part"
+        )
+        video(
           src="assets/clip.mp4", muted=true, controls=true, pointer-events="none",
           width=64, height=48, testId="untouchable"
         )

@@ -287,6 +287,7 @@ fn video_poster_waits_for_a_frame() -> Result<()> {
             file.to_str().unwrap(),
             "apple/video/PlaybackControls.swift",
             "apple/video/VideoPoster.swift",
+            "apple/video/VideoPart.swift",
             "apple/video/VideoPosterControls.swift",
             "apple/tool/tests/images/Poster.swift",
         ],

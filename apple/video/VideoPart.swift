@@ -29,6 +29,9 @@ private final class PartObservers {
     var start = 0.0
     var end = Double.infinity
 
+    // A time between two frames shows the first one of the part.
+    var first: Double { start > 0 ? start + 0.001 : 0 }
+
     func contains(_ time: Double) -> Bool { time >= start && time < end }
     /// Whether `next` goes on where this part ends.
     func meets(_ next: Span) -> Bool { abs(next.start - end) < 0.001 }
@@ -143,11 +146,9 @@ private final class PartObservers {
     rests = view.player?.rate == 0 && time >= span.end
     moves = true
     follow()
-    // A time between two frames shows the first one of the part.
-    let first = span.start > 0 ? span.start + 0.001 : 0
     let length = observers?.player.currentItem?.duration.seconds ?? .nan
     let end = length > 0 ? min(length, span.end) : span.end
-    return min(max(first, time), end - 0.001)
+    return min(max(span.first, time), end - 0.001)
   }
 
   /// Brings the end of the item and what happens there in line with the parts.
@@ -247,6 +248,9 @@ private final class PartObservers {
 @MainActor func withinPart(_ view: SceneVideoView, _ time: CMTime) -> CMTime {
   guard let part = VideoPart.of(view) else { return time }
   return CMTime(seconds: part.within(time.seconds), preferredTimescale: 90_000)
+}
+@MainActor func firstPartFrame(_ view: SceneVideoView) -> CMTime {
+  CMTime(seconds: VideoPart.of(view)?.span.first ?? 0, preferredTimescale: 90_000)
 }
 @MainActor func partArrived(_ view: SceneVideoView) { VideoPart.of(view)?.arrived() }
 @MainActor func partRests(_ view: SceneVideoView) -> Bool? { VideoPart.of(view)?.rests }

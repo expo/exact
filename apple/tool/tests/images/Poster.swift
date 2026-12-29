@@ -30,7 +30,8 @@ import UIKit
 
   func exercise(_ parent: UIView) async -> String {
     let loader = ImageLoader()
-    let view = SceneVideoView(frame: CGRect(x: 0, y: 80, width: 180, height: 180))
+    let box = CGRect(x: 0, y: 80, width: 180, height: 180)
+    let view = SceneVideoView(frame: box)
     parent.addSubview(view)
     func until(_ test: () -> Bool) async -> Bool {
       let end = Date().addingTimeInterval(5)
@@ -77,6 +78,65 @@ import UIKit
         view.subviews.compactMap { $0 as? SceneImageView }.first?.displayedImage != nil
       })
     else { return "new source" }
+    view.resetRecycledVideo()
+    view.frame = box
+    let clip = "assets/clip.mp4"
+    let flags: UInt32 = 1 | 4 | 16 | 32
+    func show() {
+      view.showPoster("assets/cover.png", kind: 1, fit: 2, loader: loader)
+    }
+    func picture() -> SceneImageView? {
+      (view.controls as? AVPlayerViewController)?.contentOverlayView?.subviews
+        .compactMap { $0 as? SceneImageView }.first
+    }
+    view.configure(
+      source: clip + "\0" + String(1.0.bitPattern, radix: 16) + "\0",
+      flags: 1 | 4 | 16 | 1024, fit: 2, label: "")
+    show()
+    guard
+      await until({
+        (view.player?.currentTime().seconds ?? 0) >= 1 && view.playerLayer.isReadyForDisplay
+      })
+    else { return "part" }
+    if !view.subviews.contains(where: { ($0 as? SceneImageView)?.displayedImage != nil }) {
+      return "startTime"
+    }
+    view.resetRecycledVideo()
+    view.frame = box
+    view.configure(source: clip, flags: flags, fit: 2, label: "")
+    show()
+    guard await until({ picture()?.displayedImage != nil }) else { return "before loop" }
+    let original = view.player?.currentItem
+    view.configure(source: clip, flags: flags | 2, fit: 2, label: "")
+    show()
+    guard
+      await until({
+        view.resumeAt == nil && view.player?.currentItem !== original
+          && view.player?.currentItem?.status == .readyToPlay
+      })
+    else { return "loop" }
+    guard picture()?.displayedImage != nil else { return "loop lost poster" }
+    await view.player?.seek(
+      to: CMTime(seconds: 2, preferredTimescale: 600),
+      toleranceBefore: .zero, toleranceAfter: .zero)
+    if !(await until({ picture() == nil })) { return "scrub" }
+    view.resetRecycledVideo()
+    view.frame = box
+    view.configure(source: clip, flags: flags, fit: 2, label: "")
+    view.player?.play()
+    guard await until({ (view.player?.currentTime().seconds ?? 0) > 0.2 }) else {
+      return "late play"
+    }
+    view.player?.pause()
+    show()
+    if picture() != nil { return "late" }
+    view.resetRecycledVideo()
+    show()
+    if view.subviews.contains(where: { $0 is SceneImageView }) { return "zero" }
+    view.frame = box
+    view.layoutIfNeeded()
+    guard await until({ view.subviews.contains { ($0 as? SceneImageView)?.displayedImage != nil } })
+    else { return "layout" }
     view.resetRecycledVideo()
     return view.subviews.contains { $0 is SceneImageView } ? "reuse" : "ok"
   }

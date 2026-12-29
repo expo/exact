@@ -159,6 +159,61 @@ extension ExactMacAppDelegate {
     checkTransport(false)
     for (_, button) in markers { button.removeFromSuperview() }
 
+    let probe = SceneVideoView(nodeId: 0)
+    host.addSubview(probe)
+    let loader = macWindowImages(host).loader
+    func show() {
+      probe.showPoster("assets/cover.png", kind: 1, fit: 2, loader: loader)
+    }
+    show()
+    if probe.subviews.contains(where: { $0 is SceneImageView }) {
+      fatalError("poster before layout")
+    }
+    probe.frame = CGRect(x: 0, y: 0, width: 160, height: 90)
+    until("poster after layout") {
+      probe.subviews.contains { ($0 as? SceneImageView)?.currentImage != nil }
+    }
+    let clip = "assets/clip.mp4"
+    let flags: UInt32 = 1 | 4 | 16 | 32
+    func picture() -> SceneImageView? {
+      transport(probe)?.contentOverlayView?.subviews.compactMap { $0 as? SceneImageView }.first
+    }
+    let part = ready("part")
+    until("paused part") {
+      (part.player?.currentTime().seconds ?? 0) >= 1 && part.playerLayer.isReadyForDisplay
+    }
+    if !part.subviews.contains(where: { ($0 as? SceneImageView)?.currentImage != nil }) {
+      fatalError("startTime removed the paused poster")
+    }
+    probe.configure(source: clip, flags: flags, fit: 2, label: "")
+    show()
+    until("poster under controls") { picture()?.currentImage != nil }
+    let original = probe.player?.currentItem
+    probe.configure(source: clip, flags: flags | 2, fit: 2, label: "")
+    show()
+    until("loop item") {
+      probe.resumeAt == nil && transport(probe)?.isReadyForDisplay == true
+        && probe.player?.currentItem !== original
+        && probe.player?.currentItem?.status == .readyToPlay
+    }
+    if picture()?.currentImage == nil { fatalError("loop lost poster") }
+    probe.player?.seek(
+      to: CMTime(seconds: 2, preferredTimescale: 600),
+      toleranceBefore: .zero, toleranceAfter: .zero)
+    until("scrub") {
+      (probe.player?.currentTime().seconds ?? 0) > 1.9
+        && transport(probe)?.isReadyForDisplay == true
+    }
+    until("scrub removes the poster") { picture() == nil }
+    probe.resetForRecycle(newId: 0)
+    probe.configure(source: clip, flags: flags, fit: 2, label: "")
+    probe.player?.play()
+    until("late play") { (probe.player?.currentTime().seconds ?? 0) > 0.2 }
+    probe.player?.pause()
+    show()
+    if picture() != nil { fatalError("poster covered a paused frame") }
+    probe.stopPlayback()
+    probe.removeFromSuperview()
     // A bound request shows and retires the transport around one player and playhead.
     let bound = ready("bound")
     guard let player = bound.player, transport(bound) == nil, hit(bound) == nil,
