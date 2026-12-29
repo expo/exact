@@ -218,6 +218,7 @@ fn a_reused_component_checks_each_arm_of_a_changing_length() {
       Sample(points=16)
 
 component Sample(points: number):
+  state wide = "2rem"
   view:
     text "Sample" {style}
 
@@ -239,6 +240,10 @@ fn pick(points: number) -> string = points >= 16 ? "1rem" : `${{points}}%`
             ["padding-left:12%;", "padding-left:1rem;"],
         ),
         (
+            r#"padding-left=(points >= 16 ? wide.slice(0, 4) : "4px")"#,
+            ["padding-left:4px;", "padding-left:2rem;"],
+        ),
+        (
             r#"margin-left=(points >= 16 ? "1rem" : points)"#,
             ["margin-left:12px;", "margin-left:1rem;"],
         ),
@@ -254,6 +259,7 @@ fn pick(points: number) -> string = points >= 16 ? "1rem" : `${{points}}%`
     for (style, expected) in cases {
         let js = extract_scripts(&build(style).unwrap());
         assert!(js.contains("function _c0("), "{style} must be shared");
+        assert!(!js.contains("$slice"), "{style} folds its slice");
         let before_text = js.split_once(r#"},text:"Sample""#).unwrap().0;
         let value = before_text.rsplit_once("attrs:{style:").unwrap().1;
         let output = crate::tests::run_js(&format!(

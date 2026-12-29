@@ -37,7 +37,10 @@ pub(crate) fn has_text_arm(
     let mut scope = scope.clone().probe();
     // The lowering records the type of each arm only for a numeric style.
     scope.numeric_style = Some(style);
+    // The printed value selects its own helpers.
+    let helpers = plan.facts.expr_helpers.get();
     let value = lower_checked(plan, code, &scope, None, &mut false, None)?;
+    plan.facts.expr_helpers.set(helpers);
     Ok(value.choice.is_some() && text(&value))
 }
 
