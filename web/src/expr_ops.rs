@@ -1164,7 +1164,11 @@ pub(super) fn lower_ops(
                 if scope.numeric_style.is_some() || scope.svg_length.is_some() {
                     next.style_input(plan, scope, i);
                 }
-                if ordered && i.op == Opcode::LoadDerive && crate::derive::read_may_refuse(plan, id)
+                // A direct return already evaluates the read once, in order.
+                if ordered
+                    && i.op == Opcode::LoadDerive
+                    && !matches!(ops, [_, ret] if ret.op == Opcode::Return)
+                    && crate::derive::read_may_refuse(plan, id)
                 {
                     materialize(format!("$v{}", i.pc), &mut next, &mut statements);
                 }
