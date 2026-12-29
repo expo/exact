@@ -147,6 +147,10 @@ fn draw(
 ) -> Result<(), String> {
     let mut submissions = Submissions::default();
     let shares = device.layer_memory([1; 2], read).is_ok();
+    if !shares {
+        // The window then shows copies that the processor makes.
+        device.prefer_readback();
+    }
     let mut flying: Vec<Flying> = vec![];
     let mut copies: Vec<(ReadbackId, Memory)> = vec![];
     loop {
