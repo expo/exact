@@ -576,3 +576,16 @@ fn search_tokens_keep_the_query_and_marked_text() {
         );
     }
 }
+
+#[test]
+#[ignore = "sends mouse movement through an AppKit window"]
+fn hover_reports_the_pointer() {
+    for worker in [false, true] {
+        super::exercise_list_fixture(
+            worker,
+            "HoverPointer",
+            include_str!("hover-pointer.contract"),
+            include_str!("HoverPointerWindow.swift"),
+        );
+    }
+}

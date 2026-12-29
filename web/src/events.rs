@@ -508,6 +508,10 @@ pub(crate) fn parameters(
         let value = crate::text_ranges::PAYLOAD;
         return Ok((format!("const p{authored}={value};"), String::new()));
     }
+    let mut row = row;
+    if plan.hover_pointer(h) {
+        row.carried = Carried::Fixed(&["e.type==='pointerenter'", "pointerPayload(e,true)"]);
+    }
     let offsets = count > 0 && plan.reads_mouse_offsets(h);
     let record = match h.event {
         EventKind::Press => "MouseEvent",
@@ -718,6 +722,7 @@ pub(crate) fn runtime_for_plan(
             paste_outside: pastes_outside(plan),
             drag_record: drag_record(plan),
             drop_tokens: DropTokens::of(plan),
+            hover_pointer: plan.handlers.iter().any(|h| plan.hover_pointer(h)),
             hover_record: hover_record(plan),
             paste_html: exact_core_plan::paste_html_required(plan),
             early_media: early,
@@ -774,9 +779,13 @@ fn runtime_for(
         let intersect = select_template(intersect, "windows", hooks.window_rows);
         removal.push_str(&compact_script(&intersect));
     }
-    if pointers || (hooks.menu_pointer && kinds.contains(&EventKind::Contextmenu)) {
+    if pointers
+        || (hover && hooks.hover_pointer)
+        || (hooks.menu_pointer && kinds.contains(&EventKind::Contextmenu))
+    {
         let owner = pick(pointers, "pointerOwner??");
         let payload = include_str!("pointer-payload.js").replace("/*pointer.owner*/", owner);
+        let payload = select_template(&payload, "hover", hover && hooks.hover_pointer);
         let payload = select_template(&payload, "character", hooks.character);
         let payload = select_template(&payload, "primary", hooks.primary);
         removal.push_str(&payload.replace("/*optional*/", &hooks.pointer_fields));

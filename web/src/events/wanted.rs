@@ -106,7 +106,11 @@ pub(crate) fn drag_record(plan: &Plan) -> bool {
 
 /// Whether an action takes the box under the pointer.
 pub(crate) fn hover_record(plan: &Plan) -> bool {
-    plan.takes_event_record(EventKind::Hover, 1)
+    plan.handlers.iter().any(|h| {
+        h.event == EventKind::Hover
+            && !plan.hover_pointer(h)
+            && plan.takes_record(core::iter::once(h), 1, |_| true)
+    })
 }
 
 pub(crate) fn keyboard(kind: EventKind) -> bool {

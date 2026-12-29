@@ -1,0 +1,8 @@
+component App:
+  state report = ""
+  action over(inside: bool, e: PointerEvent):
+    report = `${inside} ${e.target} ${e.pointerType} ${e.width} ${e.height} ${e.shiftKey} ${e.isPrimary} ${e.offsetX} ${e.offsetY} ${e.clientX} ${e.clientY} ${e.movementX} ${e.movementY} ${e.button} ${e.buttons} ${e.pressure} ${e.pointerId} ${e.ctrlKey} ${e.altKey} ${e.metaKey} ${e.getModifierState("CapsLock")} ${e.getModifierState("NumLock")}`
+  view:
+    column:
+      box id="pad" testId="pad" width=160 height=80 hover=over background-color="#eeeeee"
+      text report testId="report"

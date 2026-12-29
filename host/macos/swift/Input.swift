@@ -153,7 +153,8 @@ extension SessionView {
 
   // One viewport hit serves both hover and the cursor (LLP 1252 D3).
   func updatePointerTarget(
-    windowPoint: NSPoint, motion: NSEvent? = nil, resting: Bool = false, in pane: NSView? = nil
+    windowPoint: NSPoint, motion: NSEvent? = nil, entry: NSEvent? = nil, resting: Bool = false,
+    in pane: NSView? = nil
   ) {
     if pane == nil { clearAppPointedPopover(self) }
     let hit = contentHit(at: windowPoint, in: pane)
@@ -161,7 +162,7 @@ extension SessionView {
     if resting, appDefersRestingPointer(hit) { return }
     if let motion { pointerInput.moved(self, motion, hit) }
     interest.update(self, hit, keyboard: false)
-    updateHover(hit, windowPoint)
+    updateHover(hit, windowPoint, motion ?? entry)
     let handle = blockHover.move(hit, windowPoint)
     if let cursor = handle ?? pointerInput.cursor(hit) ?? macRouteDividerCursor(hit) {
       currentCursor = cursor
@@ -208,7 +209,7 @@ extension SessionView {
       activePointerRoot(in: sender) != nil, tracksPointer(event)
     {
       clearAppPointedPopover(self)
-      updateHover(contentHit(at: event.locationInWindow), event.locationInWindow)
+      updateHover(contentHit(at: event.locationInWindow), event.locationInWindow, event)
     }
     return handled
   }
@@ -216,7 +217,7 @@ extension SessionView {
   override func mouseEntered(with event: NSEvent) {
     guard tracksPointer(event) else { return pointAppPopover(self, event) }
     guard appPointedPopover(self) != nil else { return }
-    updatePointerTarget(windowPoint: event.locationInWindow)
+    updatePointerTarget(windowPoint: event.locationInWindow, entry: event)
     currentCursor.set()
   }
 
@@ -225,11 +226,11 @@ extension SessionView {
     updatePointerTarget(windowPoint: event.locationInWindow, motion: event)
   }
 
-  func leavePointer() {
+  func leavePointer(_ event: NSEvent? = nil) {
     pointerInput.leaveHover()
     clearAppPointedPopover(self)
     interest.update(self, nil, keyboard: false)
-    updateHover(nil)
+    updateHover(nil, event?.locationInWindow ?? .zero, event)
     blockHover.move(nil)
     currentCursor = pointerInput.cursor(nil) ?? .arrow
   }
@@ -237,7 +238,7 @@ extension SessionView {
   override func mouseExited(with event: NSEvent) {
     guard tracksPointer(event) else { return pointAppPopover(self, event) }
     guard appPointedPopover(self) == nil else { return }
-    leavePointer()
+    leavePointer(event)
     currentCursor.set()
   }
 

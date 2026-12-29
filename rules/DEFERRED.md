@@ -379,8 +379,8 @@ than the beta still needs that reason answered.
   On Windows the owner waiver also covers `MouseEvent.target` and
   `MouseEvent.defaultPrevented` as a press reaches enclosing buttons.
   On the web and macOS it also covers `target`, `isPrimary`, the contact size, the
-  movement and the lock keys of a `PointerEvent`. The other hosts refuse a
-  read at check. The same waiver covers `PointerEvent.samples` on iOS
+  movement and the lock keys of a `PointerEvent`, and a `PointerEvent` after
+  the boolean on `hover`. The same waiver covers `PointerEvent.samples` on iOS
   and the web, and `target`, the contact size, the movement and the lock
   keys on Linux.
 

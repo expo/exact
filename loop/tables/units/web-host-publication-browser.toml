@@ -26,6 +26,7 @@ paths = [
     "toolchain/shader",
     "gpu/ring",
     "gpu/web/shared/replies.mjs",
+    "host/macos/tests/mail/hover-pointer.contract",
     "modules/packages/barcode-scanner/module.contract",
     "modules/packages/barcode-scanner/src",
     "modules/packages/barcode-scanner/web",

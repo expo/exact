@@ -1495,3 +1495,34 @@ fn only_a_linux_markdown_field_reports_the_formats_of_its_selection() {
         assert!(missing(host, markdown).contains_key("handlers.event.select"));
     }
 }
+
+#[test]
+fn only_appkit_admits_the_pointer_on_native_hover() {
+    let plan = contract::compile(
+        r#"component App:
+  state x = 0
+  action over(tag: number, inside: bool, e: PointerEvent):
+    x = tag + e.clientX
+  view:
+    Pad(hear=over(3))
+component Pad(hear: action(bool, PointerEvent)):
+  view:
+    box width=50 height=50 hover=hear
+"#,
+    )
+    .unwrap();
+    for host in [
+        AdmissionHost::AppKit,
+        AdmissionHost::UIKit,
+        AdmissionHost::Gtk,
+        AdmissionHost::AndroidCanvas,
+        AdmissionHost::Portable,
+    ] {
+        let missing = DYNAMIC.admit_on(host, &plan, |_, _| {}).unwrap().missing;
+        assert_eq!(
+            missing.contains_key("handlers.hover-pointer"),
+            host != AdmissionHost::AppKit,
+            "{missing:?}"
+        );
+    }
+}

@@ -736,6 +736,14 @@ ${literal && `      iframe src="${text}" ${literal} title="Local"\n`}`, {origin}
 }, 60000);
 
 async function withPhoto(source, check, engine) {
+  await withPage(source, async page => {
+    const photo = page.locator('[data-exact-gesture]').first();
+    await page.waitForFunction(el => !!el.$gestureDetach, await photo.elementHandle(), {timeout:5000});
+    await check(page, photo);
+  }, engine);
+}
+
+async function withPage(source, check, engine) {
   const app = mkdtempSync(resolve(tmpdir(), 'exact-photo-'));
   const out = resolve(app, 'out');
   let browser;
@@ -751,9 +759,7 @@ async function withPhoto(source, check, engine) {
       return route.fulfill({path:resolve(out,path === '/' ? 'index.html' : path.slice(1))});
     });
     await page.goto('http://localhost/');
-    const photo = page.locator('[data-exact-gesture]').first();
-    await page.waitForFunction(el => !!el.$gestureDetach, await photo.elementHandle(), {timeout:5000});
-    await check(page, photo);
+    await check(page);
   } finally {
     await browser?.close();
     rmSync(app,{recursive:true,force:true});
@@ -1215,5 +1221,25 @@ test('a change of cues keeps the place that the same update writes', async () =>
     await page.mouse.move(x + 175, y + 60);
     expect((await card.boundingBox()).x).toBe(160);
     await page.mouse.up();
+  });
+}, 60000);
+
+test('hover reports the pointer on entry and exit', async () => {
+  await withPage(readFileSync(resolve(root, 'host/macos/tests/mail/hover-pointer.contract'), 'utf8'), async page => {
+    const {x, y} = await page.getByTestId('pad').boundingBox();
+    await page.mouse.move(x + 180, y + 25);
+    await page.keyboard.down('Shift');
+    for (const [dx, inside] of [[30, true], [180, false]]) {
+      await page.mouse.move(x + dx, y + 25);
+      const expected = `${inside} pad mouse 1 1 true true ${dx} 25 ${x+dx} ${y+25} 0 0 -1 0 0 1 false false false false false`;
+      const report = page.getByTestId('report');
+      await report.getByText(String(inside) + ' pad').waitFor({timeout: 5000});
+      expect(await report.textContent()).toBe(expected);
+    }
+    await page.mouse.move(x + 30, y + 25);
+    const report = page.getByTestId('report');
+    await report.getByText('true pad').waitFor({timeout: 5000});
+    await page.evaluate(() => dispatchEvent(new PageTransitionEvent('pageshow', {persisted:true})));
+    await report.getByText('false pad mouse 1 1 false true').waitFor({timeout: 5000});
   });
 }, 60000);
