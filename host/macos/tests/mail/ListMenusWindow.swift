@@ -71,12 +71,19 @@ extension ExactMacAppDelegate {
     }
     func shortcut() { _ = window.performKeyEquivalent(with: key("e", 14, .command, in: window)) }
 
+    let copy = #selector(NSText.copy(_:))
+    let cut = #selector(NSText.cut(_:))
+    func offers(_ action: Selector) -> Bool {
+      window.firstResponder?.responds(to: action) == true
+    }
+
     // Without a focused list, and then without a selection in it.
     check(!menus.validateMenuItem(archive) && !menus.validateMenuItem(remove), "no focused list")
     check(!host.performAccessiblePress(find("archive")!), "a press without a list")
     click("A", "A//")
     check(host.performAccessiblePress(find("clear")!), "clear")
     until("no selection") { text("selected") == "//" }
+    check(!offers(copy) && !offers(cut), "clipboard without selection")
     open()
     check(!archive.isEnabled && !remove.isEnabled, "enabled without a selection")
     choose(archive)
@@ -90,6 +97,26 @@ extension ExactMacAppDelegate {
     close()
     click("B", "B//")
     click("C", "B,C//", .command)
+    check(offers(copy) && offers(cut), "standard Edit commands")
+    func editCommand(_ action: Selector) {
+      let item = edit.items.first { $0.action == action }!
+      check(window.firstResponder!.tryToPerform(action, with: item), item.title)
+    }
+    editCommand(copy)
+    expect(" copy B+C", "copy the selection")
+    editCommand(cut)
+    expect(" take B+C", "cut by menu")
+    _ = window.performKeyEquivalent(with: key("x", 7, .command, in: window))
+    expect(" take B+C", "cut the selection")
+    _ = window.performKeyEquivalent(with: key("c", 8, .command, in: window))
+    expect(" copy B+C", "copy by keyboard")
+    let list = window.firstResponder
+    let title = macFocusTargetView(host.views[find("title")!]!)
+    check(window.makeFirstResponder(title) && window.firstResponder is NSTextView, "edit title")
+    check(list?.responds(to: copy) == false && list?.responds(to: cut) == false, "editor owns keys")
+    check(!menus.dispatchShortcut(MacKeyChord.parse("Meta+C")!), "editor keeps Copy")
+    check(!menus.dispatchShortcut(MacKeyChord.parse("Meta+X")!), "editor keeps Cut")
+    check(window.makeFirstResponder(list), "return to list")
     shortcut()
     expect(" archive B+C", "a shortcut after a closed menu")
     open()
@@ -108,6 +135,7 @@ extension ExactMacAppDelegate {
 
     // Two lists put a command into one menu and share its shortcut.
     click("Y", "A/Y/")
+    check(!offers(copy) && !offers(cut), "wrong list")
     open()
     check(!archive.isEnabled && remove.isEnabled, "the menu of the second list")
     choose(remove)
@@ -151,9 +179,11 @@ extension ExactMacAppDelegate {
       return menus.activeContextMenu!
     }
     var menu = contextMenu()
-    check(menu.items.map(\.title) == ["Archive", "Flag"], "\(menu.items.map(\.title))")
+    check(
+      menu.items.map(\.title) == ["Archive", "Copy Cards", "Cut Cards", "Flag"],
+      "\(menu.items.map(\.title))")
     check(menu.items.allSatisfy(\.isEnabled), "a context menu with a selection")
-    menu.performActionForItem(at: 1)
+    menu.performActionForItem(at: 3)
     expect(" archive C", "the context menu of the list")
     check(host.performAccessiblePress(find("clear")!), "clear")
     until("no selection") { text("selected") == "/Y/" }
