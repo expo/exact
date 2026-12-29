@@ -369,7 +369,8 @@ pub(crate) fn ink_reach(plan: &Plan) -> Lowered<Vec<Ink>> {
         let mut themed = false;
         let tuples = varies
             .then(|| compose(plan, NodesId(site as u32), &Scope::at_arm(plan, node.arm)))
-            .transpose()?
+            .transpose()
+            .map_err(|why| format!("Node {site} needs {why}"))?
             .map_or_else(Tuples::new, |(_, set)| set);
         for (ancestor, token) in path.into_iter().rev() {
             let demand = &mut reach[ancestor];

@@ -243,11 +243,14 @@ pub(super) fn item_alternatives(
     let Some(Value::List(items)) = super::analysis::region_subject(plan, scope, depth) else {
         return Ok(item);
     };
+    if items.is_empty() {
+        return Ok(known(Value::NONE).unwrap_or(item));
+    }
     let bounded = scope.credential_alternatives.is_some();
     if bounded && items.len() > LIMIT as usize {
         return Ok(beyond_limit(false));
     }
-    let known = if bounded { known_value } else { known };
+    let known = if bounded || scope.string_choices { known_value } else { known };
     let mut values = items.iter().cloned().map(known);
     let Some(mut result) = values.next().flatten() else {
         return Ok(item);

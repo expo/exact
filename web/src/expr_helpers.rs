@@ -243,6 +243,7 @@ helpers! {
     ),
     Day => include_str!("format-day.js"),
     SelectIds => include_str!("select-ids.js"),
+    DynCss => "",
 }
 
 impl Helper {
@@ -450,7 +451,7 @@ impl Helpers {
         use Helper::*;
         let mut definitions = String::new();
         for &helper in Helper::ALL {
-            if !self.has(helper) {
+            if !self.has(helper) || matches!(helper, DynCss) {
                 continue;
             }
             match helper {
@@ -522,6 +523,49 @@ fn concat_limit() -> &'static str {
 
 pub(crate) fn concat_fits(left: &str, right: &str) -> String {
     format!("$fits({left},{right},{})", exact_plan::strings::MAX_STRING)
+}
+
+fn dyn_css_helper_body(plan: &Plan) -> String {
+    let mut tokens = String::from("const $theme={");
+    let mut first = true;
+    for (ti, row) in plan.theme.iter().enumerate() {
+        let name = plan.str(row.name);
+        let val = if row.slices.len == 0 {
+            let v = plan.str(row.value);
+            if v.is_empty() {
+                continue;
+            }
+            v.to_owned()
+        } else {
+            let _ = ti;
+            plan.str(plan.theme_slices[row.slices.start as usize].value)
+                .to_owned()
+        };
+        if !first {
+            tokens.push(',');
+        }
+        first = false;
+        tokens.push_str(&crate::resource::quote(name));
+        tokens.push(':');
+        tokens.push_str(&crate::resource::quote(&val));
+    }
+    tokens.push_str(concat!(
+        "};function $css(prop,v,kind){",
+        "if(v==null||v===''||v===false)return '';",
+        "if(typeof v==='number'){if(!Number.isFinite(v))return '';return prop+':'+(kind===2&&v!==0?v+'px':v)+';';}",
+        "let s=String(v).trim();if(!s)return '';",
+        "if(kind===1){if(s in $theme)s=$theme[s];else if(s.startsWith('var(--')&&s.endsWith(')')){const k=s.slice(6,-1);if(k in $theme)s=$theme[k];}}",
+        "if(/[;{}<>]/.test(s))return '';",
+        "return prop+':'+s+';';}"
+    ));
+    tokens
+}
+
+pub(crate) fn dyn_css_helper(plan: &Plan) -> String {
+    if !plan.facts.expr_helpers.get().has(Helper::DynCss) {
+        return String::new();
+    }
+    dyn_css_helper_body(plan)
 }
 
 pub(crate) fn checked_concat(left: &str, right: &str) -> String {

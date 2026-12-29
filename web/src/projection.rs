@@ -458,7 +458,13 @@ pub(crate) fn project_plan<'p>(
                     matches!(&result, Err(why) if why == crate::resource::sources::UNDECLARED);
                 let mut sites = context.census.refusals.keys().map(|(site, ..)| site);
                 if !undeclared || !sites.any(|site| site == "plan:resource") {
-                    context.census.take("plan:script", result, ());
+                    if let Err(why) = result {
+                        let node = why.strip_prefix("Node ").and_then(|rest| rest.split_once(" needs "));
+                        match node.filter(|(site, _)| site.parse::<u32>().is_ok()) {
+                            Some((site, need)) => context.census.refuse(format!("node:{site}"), need),
+                            None => context.census.refuse("plan:script", why),
+                        }
+                    }
                 }
             }
         }

@@ -503,7 +503,43 @@ impl Site<'_> {
         } else if let Some(stops) = stops {
             super::stops::print(plan, b.expr, &style_scope, &stops, &mut leaf)?
         } else {
-            crate::expr::finite(plan, b.expr, &style_scope, &mut leaf)?.0
+            match crate::expr::finite(plan, b.expr, &style_scope, &mut leaf) {
+                Ok((css, _)) => css,
+                Err(err)
+                    if err.contains("value needs finite constant alternatives")
+                        || err.contains("expression probe exceeded its work budget")
+                        || err.contains("needs a number or a numeric slot")
+                        || err.contains("needs numeric slots in a fixed template")
+                        || err.contains("followed by px, %, em, rem or a viewport unit") =>
+                {
+                    let js = crate::expr::lower(plan, b.expr, scope)?;
+                    crate::expr::Helper::DynCss.require(plan);
+                    let prop = crate::projection::styles::css_name(style);
+                    let kind = if matches!(
+                        style,
+                        StyleId::Fill
+                            | StyleId::Stroke
+                            | StyleId::StopColor
+                            | StyleId::FloodColor
+                            | StyleId::LightingColor
+                    ) {
+                        1u8
+                    } else {
+                        match crate::projection::styles::disposition(style) {
+                            crate::projection::styles::Disposition::Print(
+                                crate::projection::styles::Printer::Color,
+                            ) => 1u8,
+                            crate::projection::styles::Disposition::Print(
+                                crate::projection::styles::Printer::Length
+                                | crate::projection::styles::Printer::Px,
+                            ) => 2u8,
+                            _ => 0u8,
+                        }
+                    };
+                    format!("$css({},{js},{kind})", quote(prop))
+                }
+                Err(err) => return Err(err),
+            }
         };
         if declares_defaults {
             declared.set(style);
