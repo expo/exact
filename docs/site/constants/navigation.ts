@@ -111,6 +111,7 @@ export const sections: NavSection[] = [
           'put-readings-above-a-sentence': 'Show furigana or pinyin over a Japanese or Chinese sentence on the web, reveal the readings word by word and act on a press of one part.',
           'select-text-in-a-photo': 'Use the live-text module to let people select, copy or look up words in a photo on an iPhone, iPad or Mac.',
           'port-a-label-scanner': 'Read the text in a label photo on an iPhone, iPad or Mac with the scanner module, and tune recognition for serial numbers or prose.',
+          'keep-drafts-and-preferences': "Keep a draft in one session and share a preference across launches with the kv-storage module.",
           'keep-files-between-launches': "Write durable and cached files from app.ts, separate each account's files on iOS and import the files an Exact 2 app left behind.",
           'edit-documents-in-place-on-android': 'Let a person pick files or a folder on Android, save changes where the files are and list the kept documents at the next launch.',
           'send-a-batch-to-supabase': 'Keep a guest login, notes and photos in Supabase without passing either token to TypeScript.',
@@ -410,7 +411,7 @@ export const sections: NavSection[] = [
         route: 'platformWindows',
         path: '/docs/platforms/windows',
         source: 'site/pages/platforms/windows.md',
-        description: 'Compile an app to a plan and open it in the Windows preview, a Win32 window drawn by the CPU painter.',
+        description: 'Run an app in a Win32 window, package it for Windows and save files to the user’s Screenshots folder.',
       },
       {
         route: 'platformTerminal',

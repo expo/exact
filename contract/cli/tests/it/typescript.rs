@@ -129,6 +129,23 @@ fn the_cli_emits_types_and_refuses_bad_inputs_without_touching_last_good_output(
     ] {
         assert_eq!(invoke(&args).status.code(), Some(2));
     }
+    fixture.write(
+        "app.json",
+        r#"{"app":{"id":"dev.exact.items","name":"Items"},"dataActor":{"scope":"session-reset","sources":["search"]}}"#,
+    );
+    fixture.write(
+        "app.ts",
+        "export function search(query: string) { return [] }",
+    );
+    let actor = invoke(&["types", "app.contract"]);
+    assert!(actor.status.success());
+    let text = String::from_utf8(actor.stdout).unwrap();
+    let declaration = text
+        .lines()
+        .find(|line| line.contains("interface __ActorReads"))
+        .expect("missing actor declaration");
+    assert!(declaration.contains(r#""search""#));
+    assert!(!declaration.contains(r#""find""#));
     fixture.write("app.contract", "not a contract");
     assert_eq!(
         invoke(&["types", "app.contract", "-o", "app.d.ts"])

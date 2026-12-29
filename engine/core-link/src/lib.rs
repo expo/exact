@@ -166,6 +166,7 @@ pub fn archive_code(plan: &Plan) -> exact_plan::code_links::Archive {
             exact_core_plan::vocab::PropId::ConfirmLeave as u16,
         ),
         visit_visible: plan.covered_slot().is_some(),
+        swipe_groups: authored_swipes(plan),
         dials: plan.has_dials(),
     }
 }
@@ -250,6 +251,12 @@ fn selected(enabled: bool, link: &str) -> &str {
     } else {
         "None"
     }
+}
+
+fn authored_swipes(plan: &Plan) -> bool {
+    plan.bindings
+        .iter()
+        .any(|b| exact_core_plan::swipes::authored_swipe_group(plan, &b))
 }
 
 /// Whether any code calls `formatNumber` with `"file"`: its style, no code and a format locale.
@@ -500,6 +507,9 @@ fn link_product<const EMIT: bool>(
     }
     if any || p.chooses_locale() {
         out.push_str(exact_plan::code_links::LOCALE_CHOICE);
+    }
+    if any || authored_swipes(p) {
+        out.push_str(exact_plan::code_links::SWIPE_GROUPS);
     }
     if any || plan_uses_family_headings(p) {
         out.push_str(exact_plan::code_links::FAMILY_HEADINGS);

@@ -398,6 +398,7 @@ pub(super) fn ios_dynamic_recipe(
         (true, "exact_show_file"),
         (true, "exact_url_results"),
         (true, "exact_share_html"),
+        (true, "exact_share_files"),
         (true, "exact_share_preview"),
         (true, "exact_show_picker"),
         (true, "exact_forget"),
@@ -775,6 +776,8 @@ pub struct CoreArchivePlan {
     pub share_results: bool,
     /// A `share` with an HTML version of its text.
     pub share_html: bool,
+    /// A share whose list may contain an app path.
+    pub share_files: bool,
     /// A `share` that names the picture for the sheet.
     pub share_preview: bool,
     /// A reveal with `then=`.
@@ -950,6 +953,7 @@ impl CoreArchivePlan {
             && !self.app_modules
             && !self.clipboard_writer
             && !self.clipboard_html
+            && !self.share_files
             && !self.show_picker
             && self.event_streams.is_empty()
             && self.queries.is_none()
@@ -1099,6 +1103,7 @@ fn host_cfgs(plan: &CoreArchivePlan, linked: bool) -> impl Iterator<Item = &'sta
         ),
         (plan.uikit.url_results, "exact_url_results"),
         (plan.share_html, "exact_share_html"),
+        (plan.share_files, "exact_share_files"),
         (plan.share_preview, "exact_share_preview"),
         (plan.show_picker, "exact_show_picker"),
         (plan.reveal_results, "exact_reveal_results"),

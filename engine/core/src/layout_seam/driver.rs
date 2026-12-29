@@ -363,9 +363,12 @@ impl super::Extended {
         self.field_margin_units().map(super::points)
     }
 
+    /// The top, right, bottom and left distances from a box to its content. They can all be zero
+    /// for a field with a written padding, in a window whose fields have margins of their own.
     pub fn content_insets(&self) -> Option<[f32; 4]> {
         let edges = self.bounds.padding;
-        (self.scroll().is_none() && edges != [0; 4]).then(|| edges.map(super::points))
+        let written = super::output::FIELD_MARGINS && self.bounds.left != 0;
+        (self.scroll().is_none() && (written || edges != [0; 4])).then(|| edges.map(super::points))
     }
 
     pub fn overscroll_y(&self) -> u8 {
