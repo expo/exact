@@ -557,23 +557,49 @@ impl Staging<'_> {
         Ok(())
     }
 
-    /// Settle an ended stream's flags and keep its last value.
-    #[cfg(all(
-        feature = "app-modules",
-        any(not(exact_core_product), exact_event_streams)
-    ))]
-    pub fn end(
+    #[cfg(feature = "app-modules")]
+    pub(super) fn sample(
         &mut self,
         turn: &mut Turn<'_>,
         resource: usize,
-        failure: Option<Failure>,
-        current: bool,
+        sample: Sample,
+        _settled: &mut guards::Settled,
     ) -> Result<(), CoreFault> {
-        self.flags(turn, resource, false, failure.is_some(), current)?;
-        if let Some(index) = self.state.failure_cell(resource) {
-            self.stage(turn, index, Failure::option(failure.as_ref()))?;
+        #[cfg(any(not(exact_core_product), exact_event_streams, exact_data_actor))]
+        let data = self.state.data.as_ref();
+        match sample {
+            Sample::Value(value) => {
+                // A guard can decide on an actor's answer while the ticket stays open.
+                #[cfg(any(exact_data_actor, not(exact_core_product)))]
+                if !self.state.route_guards.is_empty()
+                    && !self.state.guards_ask
+                    && data.is_some_and(|d| d.resources().is_actor_read(resource))
+                {
+                    _settled.resources.insert(resource);
+                }
+                self.reply(turn, resource, Ok(value))
+            }
+            #[cfg(any(not(exact_core_product), exact_event_streams))]
+            Sample::Clear => {
+                if let Some(book) = data {
+                    self.value(turn, resource, book.stand_in(resource).clone())?;
+                }
+                Ok(())
+            }
+            #[cfg(any(not(exact_core_product), exact_event_streams))]
+            Sample::Lost => {
+                let current = data.is_some_and(|d| d.is_current(resource));
+                self.flags(turn, resource, true, false, current)
+            }
+            #[cfg(any(not(exact_core_product), exact_event_streams))]
+            Sample::End { failure, current } => {
+                self.flags(turn, resource, false, failure.is_some(), current)?;
+                if let Some(index) = self.state.failure_cell(resource) {
+                    self.stage(turn, index, Failure::option(failure.as_ref()))?;
+                }
+                Ok(())
+            }
         }
-        Ok(())
     }
 
     pub fn reply(

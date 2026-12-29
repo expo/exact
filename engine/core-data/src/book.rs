@@ -114,11 +114,12 @@ impl Asked {
 }
 
 impl<'a> ResourceRows<'a> {
+    pub fn is_actor_read(&self, index: usize) -> bool {
+        matches!(self.rows[index].sample.get(), SampleKind::Actor(_))
+    }
+
     pub fn actor_reads(&self) -> impl Iterator<Item = usize> + '_ {
-        self.rows
-            .iter()
-            .enumerate()
-            .filter_map(|(i, row)| matches!(row.sample.get(), SampleKind::Actor(_)).then_some(i))
+        (0..self.rows.len()).filter(|&i| self.is_actor_read(i))
     }
 
     #[cfg(exact_rereads)]

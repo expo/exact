@@ -408,7 +408,10 @@ impl<const DATA: bool, const SELECT: u32> super::Session<DATA, SELECT> {
         if self.slot(slot) == Some(&hidden) {
             return None;
         }
-        Some(self.write_slot(slot, hidden, now, false).map(|()| slot))
+        Some(
+            self.write_slot(slot, hidden, now, Default::default())
+                .map(|()| slot),
+        )
     }
 
     /// Dirty visits a proposed user move would remove.

@@ -521,6 +521,10 @@ impl Issued {
         if cancel {
             self.readers.remove(&id);
         }
+        // The value or its failure can make a guard reset navigation. Reset closes every reader.
+        if epoch != engine.navigation_epoch() {
+            return Ok(false);
+        }
         requests
             .send(super::Request::Pull(reader, cancel))
             .map_err(|_| "actor worker closed")?;
@@ -533,9 +537,12 @@ impl Issued {
         requests: &Sender<super::Request>,
     ) -> Result<(), String> {
         let mut closed = false;
-        self.readers.retain(|_, (reader, cap, _)| {
+        self.readers.retain(|id, (reader, cap, _)| {
             if engine.accepts_reply(cap) {
                 return true;
+            }
+            if self.epochs[id].0 != engine.navigation_epoch() {
+                return false;
             }
             closed |= requests
                 .send(super::Request::Pull(reader.clone(), true))

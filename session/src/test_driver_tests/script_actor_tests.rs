@@ -1141,3 +1141,113 @@ test "closing the gate on reset":
     assert_eq!(rows.len(), 5);
     assert!(rows.iter().all(|row| row.2.is_empty()), "{rows:?}");
 }
+
+#[test]
+fn an_iterator_value_can_reset_navigation_before_the_next_read() {
+    let script = with_globals(
+        r#"
+function notes() {
+  let n = 0;
+  return { async next() {
+    await new Promise(resolve => setTimeout(resolve, 10));
+    return {value: "row" + ++n};
+  }};
+}
+export { notes };
+"#,
+    );
+    let rows = reported_of(&[
+        (
+            "app.json",
+            r#"{"app":{"id":"dev.exact.notes","name":"Notes"},"dataActor":{"scope":"session-reset","sources":["notes"]}}"#,
+        ),
+        (
+            "app.contract",
+            r#"routes nav:
+  tab home "/"
+  tab account "/account"
+    when feed != "row2" else redirect login
+  login "/login"
+component App:
+  resource feed = notes() as shape string else empty()
+  view:
+    text `${feed}/${pending(feed)}/${failed(feed)}/${top(nav).name}` testId="status"
+"#,
+        ),
+        ("app.ts", &script),
+        ("grants.txt", "net.fetch https://api.example.test"),
+        (
+            "app.test.contract",
+            r#"test "the second value refuses a tab":
+  clock +10
+  expect text "status" == "row1/false/false/home"
+  clock +10
+  expect text "status" == "/true/false/login"
+  clock +10
+  expect text "status" == "row1/false/false/login"
+"#,
+        ),
+    ]);
+    assert_eq!(rows.len(), 1);
+    assert!(rows[0].2.is_empty(), "{rows:?}");
+}
+
+#[test]
+fn a_reset_fails_actor_pages_and_members_without_replaying_them() {
+    let script = with_globals(
+        r#"
+async function batch(cursor) {
+  await new Promise(resolve => setTimeout(resolve, 10));
+  return {token: null};
+}
+async function item(key) {
+  await new Promise(resolve => setTimeout(resolve, 10));
+  return key;
+}
+export { batch, item };
+"#,
+    );
+    let rows = reported_of(&[
+        (
+            "app.json",
+            r#"{"app":{"id":"dev.exact.notes","name":"Notes"},"dataActor":{"scope":"session-reset","sources":["batch","item"]}}"#,
+        ),
+        (
+            "app.contract",
+            r#"type Page = { token: string? }
+routes nav:
+  home "/"
+component App:
+  resource feed = batch(cursor)
+    pages cursor: string
+    next page => page.token
+    limit 3
+    as shape Page
+  resource parts = item(part) for part in ["a", "b"] key=part as shape string
+  action again:
+    nav = reset(nav, path("home"))
+  view:
+    column:
+      text `${feed.length}/${pending(feed)}/${failed(feed)}` testId="page"
+      text `${parts.join(",")}/${pending(parts)}/${failed(parts)}` testId="parts"
+      button "Reset" press=again testId="reset"
+"#,
+        ),
+        ("app.ts", &script),
+        ("grants.txt", "net.fetch https://api.example.test"),
+        (
+            "app.test.contract",
+            r#"test "one answer per page or member":
+  clock +5
+  expect text "page" == "0/true/false"
+  expect text "parts" == ",/true/false"
+  tap "reset"
+  clock +10
+  expect text "page" == "0/false/true"
+  expect text "parts" == ",/false/true"
+"#,
+        ),
+    ]);
+    assert_eq!(rows.len(), 1);
+    assert!(rows[0].2.is_empty(), "{rows:?}");
+}

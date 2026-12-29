@@ -1077,3 +1077,125 @@ export function notes(mode) {
     worker.pump(&mut session).unwrap();
     check(&mut session, &mut worker, 0, "single0/false/false");
 }
+
+const GUARDED_READ: &str = r#"routes nav:
+  tab home "/"
+  tab account "/account"
+    when line != "deny" else redirect login
+  login "/login"
+component App:
+  resource line = notes() as shape string else empty()
+  action listen:
+    refresh line
+  view:
+    column:
+      text `${line}/${pending(line)}/${failed(line)}` testId="line"
+      button "Listen" press=listen testId="listen"
+"#;
+
+fn read_status(s: &mut Session) -> String {
+    use exact_engine_api::{Answered, Question};
+    let node = read_node(s, "line");
+    let Ok(Answered::Texts(text)) = s.engine().unwrap().sync(Question::Text { node }) else {
+        panic!("missing status")
+    };
+    text.join("")
+}
+
+#[test]
+fn an_iterator_guard_retires_the_worker_and_fences_other_windows() {
+    let plan = contract::compile(GUARDED_READ).unwrap();
+    let app = exact_core_engine::ExactApp::new(&plan);
+    let module = compile_module(
+        "app.ts",
+        r#"
+let started = false;
+export function notes() {
+  if (!started) { started = true; return "ready"; }
+  return { async next() { return { value: "deny" }; } };
+}
+"#,
+    )
+    .unwrap();
+    let (mut session, mut worker, rx) = actor_worker(&plan.encode(), module.bytes);
+    session
+        .engine()
+        .unwrap()
+        .engine
+        .attach_app(app.clone(), true, || {});
+    let pump = |s: &mut Session, w: &mut Worker| {
+        rx.recv_timeout(std::time::Duration::from_secs(10)).unwrap();
+        w.pump(s).unwrap();
+    };
+    worker.pump(&mut session).unwrap();
+    pump(&mut session, &mut worker);
+    assert_eq!(read_status(&mut session), "ready/false/false");
+    press_read(&mut session, "listen");
+    worker.pump(&mut session).unwrap();
+    pump(&mut session, &mut worker); // Open
+    pump(&mut session, &mut worker); // Value
+    assert_eq!(app.auth_epoch(), 1);
+    assert_eq!(worker.scope.epoch, 1);
+    while !worker.idle() {
+        pump(&mut session, &mut worker);
+    }
+    assert_eq!(read_status(&mut session), "ready/false/false");
+}
+
+#[test]
+fn host_and_sibling_resets_clear_an_active_read_before_the_next_reply() {
+    use exact_engine_api::Verdict;
+    let plan = contract::compile(GUARDED_READ).unwrap();
+    let app = exact_core_engine::ExactApp::new(&plan);
+    let mut windows = [1, 2].map(|id| {
+        let mut engine =
+            crate::core_engine(&plan.encode(), id, Box::new(Fixed), crate::DEFAULT_VIEWPORT)
+                .unwrap();
+        engine.attach_app(app.clone(), id == 1, || {});
+        let mut s = Session::prepared::<true>(engine).unwrap();
+        let engine = &mut s.engine().unwrap().engine;
+        let ticket = engine.take_calls().remove(0).capability;
+        assert_eq!(engine.open_actor_read(&ticket), Verdict::Accepted);
+        assert_eq!(
+            engine.publish_module_value(&ticket, 1, Value::str("old")),
+            Verdict::Accepted
+        );
+        assert_eq!(read_status(&mut s), "old/false/false");
+        s
+    });
+    assert_eq!(
+        windows[0].engine().unwrap().engine.reset("/"),
+        Verdict::Accepted
+    );
+    assert!(windows[1].engine().unwrap().engine.sync_auth_fence());
+    assert_eq!(windows.each_mut().map(read_status), ["/true/false"; 2]);
+    for s in &mut windows {
+        assert_eq!(s.engine().unwrap().engine.take_calls().len(), 1);
+    }
+    assert_eq!(app.auth_epoch(), 1);
+}
+
+#[test]
+fn reset_alone_retires_an_open_from_an_earlier_epoch() {
+    let plan = contract::compile(GUARDED_READ).unwrap().encode();
+    let module = compile_module(
+        "app.ts",
+        "export function notes() { return { async next() { return {value: 'x'}; } }; }",
+    )
+    .unwrap();
+    let (mut session, mut worker, _) = actor_worker(&plan, module.bytes);
+    worker.pump(&mut session).unwrap();
+    let open = worker
+        .issued
+        .reads
+        .recv_timeout(std::time::Duration::from_secs(10))
+        .unwrap();
+    let engine = &mut session.engine().unwrap().engine;
+    assert_eq!(engine.reset("/"), exact_engine_api::Verdict::Accepted);
+    let (send, requests) = mpsc::channel();
+    worker.issued.publish(engine, open, &send).unwrap();
+    assert!(
+        requests.try_recv().is_err(),
+        "reset already retires this reader"
+    );
+}

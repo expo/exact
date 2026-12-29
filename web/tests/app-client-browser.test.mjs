@@ -708,6 +708,21 @@ component App:
   expect(out.text).toContain('Check `batch`. Only dataActor sources used exclusively for resources without pages or `each`');
 });
 
+test('an actor answers each keyed member once', () => {
+  const out = build(app('iterator-each', {
+    dataActor: { scope: 'session-reset', sources: ['item'] },
+  }, {
+    'app.contract': `component App:
+  resource parts = item(part) for part in ["a", "b"] key=part as shape string
+  view:
+    text parts.join(",")
+`,
+    'app.ts': 'export async function* item(part: string) { yield part }',
+  }));
+  expect(out.ok).toBe(false);
+  expect(out.text).toContain('Check `item`. Only dataActor sources used exclusively for resources without pages or `each`');
+});
+
 test('an iterator must answer an actor resource with its declared shape', () => {
   for (const [name, sources, script, source] of [
     ['outside', ['add'], watching, 'list'],

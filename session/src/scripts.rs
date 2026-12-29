@@ -587,6 +587,13 @@ impl Scripts {
                 faults.lock().called("dataActor".into(), &Err(failure));
             }
         }
+        // A value can make a guard reset navigation. Retire this turn before taking
+        // the replacement calls that the reset released.
+        let epoch = door.epoch();
+        if epoch != self.actor.epoch {
+            self.follow_navigation(epoch, faults);
+            return;
+        }
         if turn.ended && !reset {
             self.end_actor(faults);
         }

@@ -538,7 +538,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             .and(self.session.as_ref())
             .map(|session| session.due_for_clock(live));
         let now = arrival.map(Arrival::ms);
-        let (verdict, refused) = self.take_sample(readers, value, now, &mut Vec::new());
+        let mut changed = Vec::new();
+        let (verdict, refused) = self.take_sample(readers, value, now, &mut changed);
         if verdict != Verdict::Accepted {
             return verdict;
         }
@@ -551,7 +552,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             self.retire_clock_arm();
         }
         self.timing.arm.commit_arrival(arrival);
-        self.publish_turn(false);
+        let windows = self.project_changes(&changed, false);
+        self.apply_changes(windows);
         verdict
     }
 

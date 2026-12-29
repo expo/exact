@@ -478,24 +478,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             };
             #[cfg(feature = "app-modules")]
             for (resource, sample) in samples {
-                match sample {
-                    data::Sample::Value(value) => staging.reply(turn, resource, Ok(value))?,
-                    #[cfg(any(not(exact_core_product), exact_event_streams))]
-                    data::Sample::Clear => {
-                        if let Some(book) = &state.data {
-                            staging.value(turn, resource, book.stand_in(resource).clone())?;
-                        }
-                    }
-                    #[cfg(any(not(exact_core_product), exact_event_streams))]
-                    data::Sample::Lost => {
-                        let current = state.data.as_ref().is_some_and(|d| d.is_current(resource));
-                        staging.flags(turn, resource, true, false, current)?
-                    }
-                    #[cfg(any(not(exact_core_product), exact_event_streams))]
-                    data::Sample::End { failure, current } => {
-                        staging.end(turn, resource, failure, current)?
-                    }
-                }
+                staging.sample(turn, resource, sample, &mut settled_view)?;
             }
             if did_reset && !self.plan.route_guards.is_empty() {
                 settled_view.clean = None;
