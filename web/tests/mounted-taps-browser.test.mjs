@@ -163,7 +163,7 @@ test('mounted gestures preserve photo paging and child clicks through keyed and 
           labels.push(twice(box('c'), true));
 
           // An ancestor without an action still participates in recognition.
-          const {engine} = await import(motion);
+          const {engine, mountMotion} = await import(motion);
           const parent = document.createElement('div'), child = document.createElement('div');
           document.body.append(parent);
           parent.append(child);
@@ -179,10 +179,28 @@ test('mounted gestures preserve photo paging and child clicks through keyed and 
           twice(child);
           detach();
           parent.remove();
-          return {labels,commits:commits.sort()};
+
+          const root = document.createElement('div');
+          root.append(parent);
+          child.dataset.exactGesture = 'tap(taps=2)';
+          const mounted = await mountMotion(root);
+          const installed = !!child.$gestureDetach;
+          let scanned = 0;
+          parent.querySelectorAll = query => {
+            const found = Element.prototype.querySelectorAll.call(parent, query);
+            scanned += found.length;
+            return found;
+          };
+          delete child.dataset.exactGesture;
+          parent.remove();
+          await Promise.resolve();
+          const retired = !child.$gestureDetach;
+          mounted.close();
+          return {labels,commits:commits.sort(),installed,retired,scanned};
         }, motion);
         expect(results).toEqual({
           labels:[[25,10],[25,10],[25,30],'c',[50.125,20.125]], commits:[1,2],
+          installed:true, retired:true, scanned:0,
         });
         await page.evaluate(() => dispatchEvent(new PageTransitionEvent('pagehide')));
         await taps('always',2); await counter(13,'c');
