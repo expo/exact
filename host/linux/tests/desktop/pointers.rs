@@ -239,7 +239,14 @@ fn seeded_a_pointer_event_names_its_target_and_a_contact_of_one_pixel() {
     .into_iter()
     .enumerate()
     {
-        steps.push(Action::Presented(i as u64 + 1));
+        // The last move before the element holds the pointer and the first one after it wait for
+        // the same frame.
+        let shown = match i {
+            4 | 5 => 0..0,
+            6 => 5..8,
+            _ => i as u64 + 1..i as u64 + 2,
+        };
+        steps.extend(shown.map(Action::Presented));
         steps.push(contact(edge, at, aim));
     }
     steps.extend([Action::Presented(8), Action::End]);

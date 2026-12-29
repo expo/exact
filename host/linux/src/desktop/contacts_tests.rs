@@ -569,3 +569,92 @@ fn seeded_a_pointer_names_its_target_in_a_real_window() {
     let name = "contacts::tests::seeded_a_pointer_names_its_target_in_a_real_window";
     in_window(name, contract::compile(TARGETS).unwrap(), use_targets());
 }
+
+/// The page is scrolled by the height of its first box. A browser gives the same log.
+const PLACES: &str = r#"component App:
+  state log = ""
+  action hear(name: string, e: PointerEvent):
+    log = `${log}${name}:${e.target}; `
+  action clear:
+    log = ""
+  view:
+    column id="page" width=400 height=2000:
+      box id="top" width=200 height=40:
+        box id="pin" position="fixed" left=300 top=10 width=80 height=40
+      box id="card" width=200 height=60 pointerdown=hear("down") pointerup=hear("up"):
+        text "Card"
+      box id="below" width=200 height=40
+      box id="clip" width=200 height=40 overflow="hidden":
+        box id="tall" width=180 height=100 flex-shrink=0 pointerdown=hear("down") pointerup=hear("up")
+      box id="floor" width=200 height=60
+      box id="rail" width=200 height=60 touch-action="none" pointerdown=hear("down") pointermove=hear("move") pointerup=hear("up"):
+        box id="thumb" width=60 height=60
+      button "Clear" press=clear width=100 height=30
+      text `Log ${log}.`
+      button "Ask" commandfor="sheet" command="show-modal" width=100 height=30
+      dialog id="sheet" aria-label="Sheet":
+        box id="grip" width=100 height=40 pointerdown=hear("down") pointerup=hear("up"):
+          text "Grip"
+        box id="side" width=100 height=40:
+          text "Side"
+"#;
+
+async fn use_places() {
+    const CARD: f32 = 0.;
+    const BELOW: f32 = 60.;
+    const CLIP: f32 = 100.;
+    const FLOOR: f32 = 140.;
+    const RAIL: f32 = 200.;
+    let hand = Hand::opened("Card").await;
+    let press = ["mousedown", "1"].as_slice();
+    let lift = ["mouseup", "1"].as_slice();
+    let card = labelled(hand.0.upcast_ref(), "Card").unwrap();
+    let page = card.ancestor(ScrolledWindow::static_type());
+    let axis = page.and_downcast::<ScrolledWindow>().unwrap().vadjustment();
+    // GTK moves the page only once it has laid it out.
+    while native::aim::bounds(&card).unwrap().y() != 0. {
+        axis.set_value(40.);
+        glib::timeout_future(std::time::Duration::from_millis(20)).await;
+    }
+    for (from, [x, y], to) in [
+        (CARD, [150., BELOW + 20.], "down:card; up:below; "),
+        // A fixed box stays while the page scrolls.
+        (CARD, [340., 30.], "down:card; up:pin; "),
+        // The box around it hides the part of the row over the floor.
+        (CLIP, [150., FLOOR + 20.], "down:tall; up:floor; "),
+    ] {
+        at(&hand, from, [150., 20.], press).await;
+        at(&hand, 0., [x, y], lift).await;
+        logs(&hand, to).await;
+        cleared(&hand).await;
+    }
+    // A finger keeps the target of its press until the rail takes the drag.
+    swipes(&hand, [20., RAIL + 50.]).await;
+    logs(
+        &hand,
+        "down:thumb; move:thumb; move:thumb; move:rail; move:rail; move:rail; move:rail; up:rail; ",
+    )
+    .await;
+    cleared(&hand).await;
+    hand.click("1", "Ask").await;
+    hand.shows("Grip").await;
+    let place = |text| {
+        let widget = labelled(hand.0.upcast_ref(), text).unwrap();
+        native::aim::bounds(&widget).map(|b| [b.x() + 5., b.y() + 5.])
+    };
+    let (grip, side) = (place("Grip").unwrap(), place("Side").unwrap());
+    at(&hand, 0., grip, press).await;
+    at(&hand, 0., side, lift).await;
+    logs(&hand, "down:grip; up:side; ").await;
+    at(&hand, 0., grip, press).await;
+    at(&hand, 0., [5., 5.], lift).await;
+    logs(&hand, "down:grip; up:side; down:grip; up:sheet; ").await;
+    hand.0.close();
+}
+
+#[test]
+#[ignore = "requires an isolated X11 display with xdotool"]
+fn seeded_a_pointer_names_what_it_is_over_in_a_real_window() {
+    let name = "contacts::tests::seeded_a_pointer_names_what_it_is_over_in_a_real_window";
+    in_window(name, contract::compile(PLACES).unwrap(), use_places());
+}

@@ -377,6 +377,8 @@ impl Contact {
         matches!(self.edge, ContactEdge::Move | ContactEdge::Over)
             && (self.edge, self.pointer, self.at.modifiers)
                 == (next.edge, next.pointer, next.at.modifiers)
+            // The move that starts a drag still names what it is over.
+            && self.aim.is_none() == next.aim.is_none()
     }
 }
 

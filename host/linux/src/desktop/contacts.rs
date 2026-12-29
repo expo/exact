@@ -93,8 +93,8 @@ struct Hold {
 }
 
 impl Hold {
-    /// Take the pointer's new place. A drag that the element took targets the element, a finger
-    /// keeps the target of its press, and a mouse targets what it is over
+    /// Take the pointer's new place. A drag that the element took targets the element. Before it, a
+    /// finger keeps the target of its press, and a mouse targets what it is over
     /// (https://www.w3.org/TR/pointerevents3/#pointer-capture).
     fn place(&mut self, contact: Contact, moves: bool) {
         let aim = match contact.pointer {
