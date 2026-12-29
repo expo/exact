@@ -257,6 +257,10 @@ does not align blocks with `justify-self`, and where it differs from both the li
   if it has an `aspect-ratio` (CSS Flexbox 1 §4.5). In Firefox it has none. With
   `width: 90px; flex-basis: 20px; height: 50%` at 1:1, in a column of automatic height, the image is 90px high
   here and in Chromium, and 20px in Firefox. Without the `height` it is 90px high there too.
+- An image that has not loaded, with an `aspect-ratio` and a percentage `height`, keeps its place in a column
+  here and in neither browser, each for its own reason above: it is empty in Chromium until it has loaded, and
+  has no automatic minimum height in Firefox. In `<div style="width: 150px; display: flex; flex-flow: column wrap">`,
+  `<img style="flex-basis: 0px; aspect-ratio: 1/1; height: 50%">` is 150 by 150px here, and 150 by 0px in both.
 
 One case is wrong here, since Firefox agrees with Chromium: an image with `width: min-content` and a
 percentage maximum, directly in a wrapping column that has a maximum height and is as wide as its content.
