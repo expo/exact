@@ -345,6 +345,10 @@ exact build macos --release --profile direct --dmg \
 
 To send a zip in place of the disk image, make it with `ditto -c -k --norsrc --noextattr --keepParent MyApp.app MyApp.zip`. Without `--norsrc --noextattr`, the zip can hold extended attributes as `._` files, and `unzip` leaves them in the app, which breaks its signature.
 
+With `--release --profile app-store`, Exact turns on [App Sandbox](https://developer.apple.com/documentation/security/app-sandbox). macOS keeps the app's database and other private files in its container. A direct build's existing data stays outside that container. Plan how to transfer it before switching distribution.
+
+Exact derives outgoing and incoming network access from requests and listeners, camera and microphone access from the grants of selected providers, and access to user-selected files from file inputs, document grants and workspaces. The store build omits the MCP relay. Remove helper mappings, `process.run` and `delivery.json` or use `--profile direct`.
+
 Exact refuses `host.macos.entitlements`, even without an `infoPlist` entry. Declare the capabilities your module requires and approve them in `app.json` under `grants`.
 
 For [CloudKit or iCloud Documents](../../../@main/modules/AUTHORING.md#ask-for-access), add `requires device.cloudkit` or `requires device.icloud-documents` to the Swift module's `module.contract`, and add the same name to `grants` in `app.json`. The container is `iCloud.` and the bundle ID unless the grant names another, as in `device.cloudkit iCloud.org.example.shared`. Inspect `entitlements` with `exact build macos --unsigned --plan --json`. Build with `--unsigned` and have your signer embed a matching profile and sign with the plist at `entitlements_path`. Add `--release` to both commands for the production environment.

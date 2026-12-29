@@ -1223,3 +1223,67 @@ fn only_a_canvas_capture_links_the_png_writer() {
         }
     }
 }
+
+#[test]
+fn store_sandbox_uses_only_the_app_grants_and_selected_features() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    let options = crate::MacosBuildOptions {
+        profile: Some(exact_toolchain_api::DistributionProfile::AppStore),
+        release: true,
+        ..Default::default()
+    };
+    let plan = |grants, view: &str| {
+        let manifest = serde_json::json!({
+            "app":{"id":"org.example.notes","name":"Notes"},
+            "categories":["productivity"], "grants":grants
+        });
+        fs::write(app.join("app.json"), manifest.to_string()).unwrap();
+        fs::write(
+            app.join("app.contract"),
+            format!("component App:\n  view:\n    {view}\n"),
+        )
+        .unwrap();
+        let mut result = serde_json::json!({});
+        super::record_signing_plan(&mut result, app, &options, false, &mut vec![]).unwrap();
+        result["entitlements"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned()
+    };
+    let plain = plan(vec![], "text \"Notes\"");
+    assert!(
+        plain.contains("<key>com.apple.security.app-sandbox</key><true/>"),
+        "{plain}"
+    );
+    assert_eq!(plain.matches("<key>").count(), 1);
+    let files = plan(vec![], "input type=\"file\" aria-label=\"Open\"");
+    assert!(files.contains("files.user-selected.read-write"));
+    assert_eq!(files.matches("<key>").count(), 2);
+    let server = plan(vec!["net.listen.loopback"], "text \"Server\"");
+    assert!(server.contains("network.server"));
+    assert_eq!(server.matches("<key>").count(), 2);
+    let client = plan(
+        vec!["net.fetch https://example.org", "fs.write doc:/"],
+        "text \"Export\"",
+    );
+    assert!(client.contains("network.client") && client.contains("files.user-selected.read-write"));
+    assert_eq!(client.matches("<key>").count(), 3);
+}
+
+#[test]
+fn store_sandbox_excludes_the_relay_and_direct_updates() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    fs::write(app.join("app.json"), r#"{"app":{"id":"org.example.notes","name":"Notes"},"categories":["productivity"],"host":{"macos":{"store":true,"mcpRelay":true}}}"#).unwrap();
+    let mut options = crate::MacosBuildOptions::default();
+    assert!(super::configured(app, &options).unwrap().mcp_relay);
+    options.profile = Some(exact_toolchain_api::DistributionProfile::AppStore);
+    options.release = true;
+    assert!(!super::configured(app, &options).unwrap().mcp_relay);
+    fs::write(app.join("delivery.json"), "{}").unwrap();
+    assert!(super::configured(app, &options)
+        .unwrap_err()
+        .to_string()
+        .contains("delivery.json"));
+}

@@ -1,6 +1,106 @@
 //! What `exact build macos --plan` checks without building.
 use super::*;
 
+/// The App Store sandbox rules out the grant even when the app makes no calls.
+pub fn store_grant_refusal(manifest: &serde_json::Value) -> Option<&'static str> {
+    let mut grants = manifest["grants"]
+        .as_array()?
+        .iter()
+        .filter_map(|g| g.as_str());
+    grants
+        .any(|line| line.split_whitespace().next() == Some(exact_module_schema::local::PROCESS_RUN))
+        .then_some("The Mac App Store sandbox restricts child programs. Remove process.run or build with --profile direct.")
+}
+
+/// The app's settings with the options that replace them.
+pub(super) fn configured(
+    app_dir: &Path,
+    options: &MacosBuildOptions,
+) -> Result<MacosAppConfig, BuildError> {
+    let refused = |mut refusal: crate::MacosAdmissionRefusal| {
+        refusal.range = fs::read_to_string(app_dir.join("app.json"))
+            .ok()
+            .and_then(|text| {
+                crate::workspace::manifest_range("app.json", &text, refusal.key.as_deref()?)
+            });
+        BuildError::from(refusal)
+    };
+    let mut config = MacosAppConfig::load_mapped(app_dir, None).map_err(refused)?;
+    if app_store(options) {
+        config.mcp_relay = false;
+        reject_if!(app_dir.join("delivery.json").exists() => BuildError::Admission(
+            "Remove delivery.json or use --profile direct. The Mac App Store supplies updates.".into()));
+        let manifest = contract::Manifest::read(app_dir).map_err(BuildError::Admission)?;
+        if let Some(reason) = store_grant_refusal(&manifest.json) {
+            return Err(BuildError::Admission(reason.into()));
+        }
+    }
+    if let Some(id) = &options.bundle_id_override {
+        config.bundle_id = id.clone();
+    }
+    if let Some(v) = &options.version_override {
+        config.version = v.clone();
+    }
+    if let Some(b) = &options.build_number_override {
+        config.build_number = b.clone();
+    }
+    config.validate().map_err(BuildError::Admission)?;
+    config
+        .check_containers(app_dir)
+        .map_err(|e| refused(crate::admit::keyed("host.macos.manifest", e)))?;
+    Ok(config)
+}
+
+pub(super) fn app_store(options: &MacosBuildOptions) -> bool {
+    options.profile == Some(exact_toolchain_api::DistributionProfile::AppStore)
+}
+
+/// Selected providers already contribute device permissions, including camera and microphone.
+pub(super) fn sandbox(
+    packages: &mut local::Packages,
+    plan: &Plan,
+    config: &MacosAppConfig,
+    manifest: &contract::Manifest,
+    ibc: Option<&[u8]>,
+    online: bool,
+) {
+    let app = &manifest.json;
+    let grants = app["grants"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|g| g.as_str());
+    let mut client = online
+        || !plan.fetches.is_empty()
+        || contract::needs_network_source(plan)
+        || exact_apple_tool::build::app_http(ibc)
+        || exact_apple_tool::build::app_socket(ibc, &manifest.data_actor());
+    let mut server = false;
+    for grant in grants {
+        match grant.split_whitespace().next() {
+            Some("net.fetch" | "net.websocket") => client = true,
+            Some("net.listen" | "net.listen.loopback") => server = true,
+            _ => {}
+        }
+    }
+    let files = config.workspace.is_some()
+        || !config.documents.is_empty()
+        || exact_core_plan::file_inputs(plan).next().is_some()
+        || local::approves(app, "fs.read doc:/")
+        || local::approves(app, "fs.write doc:/");
+    let keys = &mut packages.entitlements;
+    keys.insert("com.apple.security.app-sandbox");
+    if client {
+        keys.insert("com.apple.security.network.client");
+    }
+    if server {
+        keys.insert("com.apple.security.network.server");
+    }
+    if files {
+        keys.insert("com.apple.security.files.user-selected.read-write");
+    }
+}
+
 fn permits_helper(options: &MacosBuildOptions) -> bool {
     use exact_toolchain_api::DistributionProfile::Direct;
     !options.unsigned && matches!(options.profile, None | Some(Direct))
@@ -97,7 +197,7 @@ pub fn record_signing_plan(
     config
         .admit_document(&plan, standalone)
         .map_err(|r| presentation(plan.clone(), map.clone(), vec![r]))?;
-    let (manifest, _) = admit_manifest(
+    let (manifest, streams) = admit_manifest(
         mapped_manifest(app_dir, Some(&map)).map_err(BuildError::Admission)?,
         &plan,
         standalone,
@@ -117,7 +217,25 @@ pub fn record_signing_plan(
     if use_pack && config.store {
         crate::calls::store_package(app_dir, &config, use_pack).map_err(BuildError::Admission)?;
     }
-    let packages = local::macos(&plan, app_dir).map_err(BuildError::Admission)?;
+    let mut packages = local::macos(&plan, app_dir).map_err(BuildError::Admission)?;
+    if app_store(options) {
+        let calls = crate::calls::compile_mapped(
+            &plan,
+            app_dir,
+            Some(&map),
+            &config,
+            origin,
+            options.release,
+        )?;
+        sandbox(
+            &mut packages,
+            &plan,
+            &config,
+            &manifest,
+            calls.ibc.as_deref(),
+            account.is_some() || !streams.is_empty(),
+        );
+    }
     let unused = (&mut String::new(), &mut Vec::new());
     admit_updates(
         app_dir,
@@ -136,7 +254,7 @@ pub fn record_signing_plan(
     {
         blockers.push(error.to_string());
     }
-    if packages.needs_profile() || !groups.is_empty() {
+    if app_store(options) || packages.needs_profile() || !groups.is_empty() {
         result["entitlements"] = crate::plist::module_entitlements(
             &packages,
             &config.bundle_id,
@@ -159,6 +277,11 @@ pub(super) fn check_signing(
     account: bool,
 ) -> Result<(), BuildError> {
     let identity = options.signing_identity.is_some();
+    if app_store(options) && (!options.release || options.unsigned) {
+        return Err(BuildError::Admission(
+            "Use --release without --unsigned for a sandboxed Mac App Store build.".into(),
+        ));
+    }
     if options.provisioning_profile.is_some() {
         if !options.release
             || !permits_helper(options)
