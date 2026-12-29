@@ -147,6 +147,8 @@ pub(super) fn tree(
     let indexed = crate::expr::indexed(plan);
     let frame = |body: Option<&str>, value: &str, index: &str| {
         let Some(body) = body else { return "[]".into() };
+        // A body that reads no row needs no frame.
+        let joined = joined && ["items", "indices"].iter().any(|name| body.contains(name));
         if joined && indexed {
             format!("((items,indices)=>{body})([{value},...items],[{index},...indices])")
         } else if joined {
@@ -251,9 +253,17 @@ pub(super) fn tree(
                     frame(Some(&key), "v", "x")
                 };
                 // Extend the encoded path once. A leaf needs no child frame.
-                let path = format!(
-                    "(k?.length>2?k.slice(0,-1)+',':'[')+'[{id},'+JSON.stringify(key)+']]'"
-                );
+                // Inside another list the path already holds that list's row.
+                let nested = plan
+                    .lexical_arms(region.arm)
+                    .iter()
+                    .any(|&(_, outer)| plan.region(outer).kind == RegionKind::Each);
+                let owner = if nested {
+                    "k.slice(0,-1)+','"
+                } else {
+                    "(k?.length>2?k.slice(0,-1)+',':'[')"
+                };
+                let path = format!("{owner}+JSON.stringify([{id},key])+']'");
                 let emit = match a {
                     None | Some("[]") => format!("['p|'+{path}]"),
                     Some(a) => {
