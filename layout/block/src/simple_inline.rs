@@ -44,7 +44,6 @@ fn is_simple_block(tree: &dyn LayoutTree, node: NodeKey, info: &NodeInfo<'_>) ->
         && (!s.size[0].is_intrinsic_keyword() || s.fits_content())
         && zero_gutter_overflow(s)
         && plain_justify_items(s)
-        && !content_alignment::Alignment::new(s).is_active()
         && !info.has_text
         && !info.has_leaf
         && tree.text_style(node).properties.is_none()
@@ -76,9 +75,7 @@ fn simple_child<'a>(
                 return None;
             }
             if !info.children.is_empty() {
-                let simple = !info.has_leaf
-                    && plain_justify_items(cs)
-                    && !content_alignment::Alignment::new(cs).is_active();
+                let simple = !info.has_leaf && plain_justify_items(cs);
                 return simple.then_some(None);
             }
             if !info.has_leaf {
@@ -514,6 +511,30 @@ fn try_answer_cold_block_inner(
         width: metrics.used(0, Z),
         height,
     };
+    if s.align_content != AlignContent::Normal {
+        let content_height = end_cursor.sub_unit(metrics.start.y).saturate_to_unit();
+        let free = height - metrics.edges[1] - content_height.max(Z);
+        let shift = content_alignment::Alignment::new(s).shift_in(free);
+        if shift != Z {
+            if let Some(mut port) = scroll_port {
+                // A box can come into reach.
+                port.y = port.y - shift;
+                for c in placed.iter().take(visible_kids) {
+                    let overflow = ctx
+                        .arena
+                        .with(c.fragment, |f| f.overflow_for_parent(tree.style(f.node)));
+                    content.include_reachable(overflow, c.offset, port, [false; 2]);
+                }
+            }
+            placed.shift_y_from(ctx.arena, 0, shift);
+            content.shift_block(shift);
+            baselines.first = baselines.first.map(|y| y + shift);
+            baselines.last = baselines.last.map(|y| y + shift);
+            for top in &mut static_tops {
+                *top = *top + shift;
+            }
+        }
+    }
     if !static_tops.is_empty() {
         let abs_port = s.is_scroll_container().then(|| s.scrollport(size));
         let done = abs::place_simple_abs_children(

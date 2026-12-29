@@ -267,7 +267,7 @@ impl Site<'_> {
         if let Some((selector, property)) = crate::projection::styles::part(style) {
             if style != StyleId::PlaceholderColor && live_choice(plan, b) {
                 let paint = BindingsRow {
-                    id: property as u16,
+                    id: crate::projection::styles::part_row(b.id, property),
                     ..*b
                 };
                 let number = census.control_number(node_site).unwrap_or(node_site);

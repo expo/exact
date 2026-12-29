@@ -77,6 +77,10 @@ pub trait MeasureLeaf {
     fn unwrapped_text(&self) -> Result<Option<[U; 3]>, LeafFailure> {
         Ok(None)
     }
+    /// Whether text on one line has the height of `unwrapped_text` at every width that line fits.
+    fn is_one_line_wherever_it_fits(&self) -> bool {
+        true
+    }
     /// The last measured first line from the content top, wherever the box puts its baseline.
     fn first_line(&self) -> i32 {
         0
