@@ -1439,3 +1439,28 @@ component App:
         include_str!("RestartWindow.swift"),
     );
 }
+
+#[test]
+#[ignore = "opens a photo, reverses and opens again in an AppKit window"]
+fn shared_picture_on_appkit() {
+    exercise_list_fixture(
+        false,
+        "SharedPhoto",
+        r#"style Move:
+  -exact-layout-transition="1s linear"
+component App:
+  state open = false
+  action flip:
+    open = !open
+  view:
+    column:
+      if open:
+        button press=flip aria-label="Close" testId="toggle" padding=0 width=240 height=120 margin-left=120:
+          image "assets/sender.png" aria-label="Photo" width=240 height=120 object-fit="contain" sharedElement="photo" class=Move testId="large"
+      else:
+        button press=flip aria-label="Open" testId="toggle" padding=0 width=80 height=80 opacity=0.5:
+          image "assets/sender.png" aria-label="Photo" width=80 height=80 object-fit="cover" border-radius=16 sharedElement="photo" class=Move testId="thumb"
+"#,
+        include_str!("SharedPhotoWindow.swift"),
+    );
+}

@@ -19,7 +19,10 @@ pub(in super::super) fn exercise_list_fixture(
     let app = tempfile::tempdir().unwrap();
     let dir = app.path();
     fs::write(dir.join("app.contract"), contract).unwrap();
-    if matches!(case, "Spring" | "Share" | "Atoms" | "FieldAtoms") {
+    if matches!(
+        case,
+        "Spring" | "Share" | "SharedPhoto" | "Atoms" | "FieldAtoms"
+    ) {
         fs::create_dir(dir.join("assets")).unwrap();
         fs::write(
             dir.join("assets/sender.png"),

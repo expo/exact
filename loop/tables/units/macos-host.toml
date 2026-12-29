@@ -92,6 +92,7 @@ paths = [
     "apple/surface/swift/MouseReader.swift",
     "apple/surface/swift/SurfaceView.swift",
     "apple/transform/SharedLabels.swift",
+    "apple/transform/SharedPictures.swift",
     "apple/transform/MotionTransaction.swift",
     "apple/transform/TransitionTiming.swift",
     "apple/motion/KeyframeTracks.swift",

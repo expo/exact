@@ -450,18 +450,18 @@ component App:
 
 | Attribute | Web | iOS | macOS | Android | Linux |
 | --- | --- | --- | --- | --- | --- |
-| `sharedElement` | While pages slide | Between screens and for labels on one screen | Labels on one screen | Yes | Refused |
+| `sharedElement` | While pages slide | Between screens and for labels and photos on one screen | Labels and photos on one screen | Yes | Refused |
 
-- On macOS only [labels with layout transitions](#move-a-label-between-two-layouts) move. For other elements, `exact check` warns and the element appears in its new place at once.
+- On macOS [photos](#open-a-photo-over-its-grid) and [labels](#move-a-label-between-two-layouts) move with a layout transition. For other elements, `exact check` warns and the element appears in its new place at once.
 - iOS moves an element between a screen and the one beneath it in the same stack, for as long as the screen slides. Cancelling a Back swipe returns the element to its place. A sheet never pairs with the screen that presents it. Two screens in the same sheet can pair. If either element has a transform, it stays on its own screen.
 - In an app that is also for a host that refuses the attribute, write the element twice, with the attribute in the arm of `if page.platform == "android" || page.platform == "ios":`, where `page` comes from `exactPage()`.
 - A name must belong to one element on each screen. While two elements of a screen have it, neither moves, and `exact check` warns when two with the same literal name always show together. In a list, put the row's id in the name.
-- On Android the names can also be in the two arms of an `if` on one screen. On iOS this works for a label with a layout transition.
+- On Android the names can also be in the two arms of an `if` on one screen. On iOS and macOS this works for a label or photo with a layout transition.
 - On Android the element moves above both screens while they [slide and fade](navigation.md#going-back). The element, its corners and its background change over 250 ms with the `ease` curve, and what is inside grows with it. An `-exact-layout-transition` on the element in the new place sets another time and curve. A new tap or Back turns it around from where it is. If the action that closes a screen also gives the thumbnail its shared name, the previous screen appears immediately behind the moving picture.
 - During a Back swipe on Android the element goes toward its other place as far as the finger moves the screen, which fades over the one beneath. Let go early and both return. A screen with a text field moves without fading.
 - An image shows the last picture of its name until its own is decoded. On the way it is cropped to the box that it has at that moment, so it is never stretched.
 - With [`navigationSource`](navigation.md#grow-a-screen-out-of-what-was-pressed) on the same screen, Android moves the element and iOS grows the screen out of its card.
-- On iOS and Android the element appears in its new place at once when its old place is scrolled out of view, when the new one is, and when animations are off in the settings of the device. This is also so for an element in a dialog, and for one that is or holds a field, a video, a frame or another platform view.
+- Between screens on iOS and Android the element appears in its new place at once when its old place is scrolled out of view, when the new one is, and when animations are off in the settings of the device. This is also so for an element in a dialog, and for one that is or holds a field, a video, a frame or another platform view.
 
 ### Move an element on the web
 
@@ -560,7 +560,7 @@ component App:
 
 ### Open a photo over its grid
 
-On Android, a picture can also grow from its thumbnail on the same screen. Put the grid and the large picture in the two arms of an `if`. Give both pictures the same `sharedElement` name and an `-exact-layout-transition`: the one that appears sets the time.
+On iOS, macOS and Android, a picture can grow from its thumbnail on the same screen. Put the grid and the large picture in the two arms of an `if`. Give both pictures the same `sharedElement` name and an `-exact-layout-transition`. The arriving picture sets the time.
 
 ```contract
 style Move:
@@ -602,7 +602,7 @@ component App:
 - The two URLs can differ. The thumbnail moves, and the large picture replaces it once it is decoded.
 - A picture whose thumbnail is scrolled away, or cut by the edge of the list, fades in at its new place instead. An `if` that shows the grid again starts it at the top.
 - With animations off in the settings of the device, the picture changes place at once.
-- For an app on iOS, macOS or the web, keep one `image` mounted with `-exact-layout-transition` and change its `width` and `height`.
+- On the web, keep one `image` mounted with `-exact-layout-transition` and change its `width` and `height`.
 
 ### Move a label between two layouts
 

@@ -768,7 +768,13 @@ final class SceneImageView: SceneIdentifiedView, MacBorderSurface {
   private var loadingRaster = false, needsMeasurement = false
   private var source = "", axLabel = ""
   private var kind: UInt32 = 0, fit: UInt32 = 0, imageGeneration: UInt32 = 0
-  private var natural = CGSize.zero
+  private(set) var natural = CGSize.zero
+  func borrowPicture(_ pixels: CGImage) {
+    guard loadingRaster, currentImage == nil else { return }
+    currentImage = pixels
+    applyImageLayer()
+  }
+
   var photoSource: String { source }
   var photoSize: CGSize {
     guard natural.width > 0, natural.height > 0 else { return bounds.size }

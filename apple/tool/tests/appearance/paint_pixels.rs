@@ -1142,3 +1142,125 @@ component Search:
     }
     device.delete()
 }
+
+#[test]
+#[ignore = "samples a cropped picture in a simulator window"]
+fn shared_picture_grows_from_its_thumbnail() -> Result<()> {
+    let _lease = super::super::appearance_lease()?;
+    let source = super::paint_source(
+        r##"style Move:
+  -exact-layout-transition="2000s linear -1000s"
+component Photos:
+  state open = false
+  task start mount:
+    after(1000, show)
+  action show:
+    open = true
+  view:
+    column height="100%" padding-top=160 background-color="#000000":
+      if open:
+        column margin-left=120:
+          image "assets/large.png" alt="Large" width=240 height=120 object-fit="contain" sharedElement="photo" class=Move
+      else:
+        image "assets/thumb.png" alt="Small" width=80 height=80 object-fit="cover" border-radius=20 sharedElement="photo" class=Move
+"##,
+    )?;
+    let assets = source.with_file_name("assets");
+    fs::create_dir_all(&assets)?;
+    // The middle stripe occupies half the uncropped width.
+    for (file, stripe) in [("thumb", [0, 255, 0]), ("large", [255, 0, 0])] {
+        let mut encoder = png::Encoder::new(
+            fs::File::create(assets.join(format!("{file}.png")))?,
+            40,
+            20,
+        );
+        encoder.set_color(png::ColorType::Rgb);
+        let pixels: Vec<u8> = (0..800)
+            .flat_map(|i| {
+                if (10..30).contains(&(i % 40)) {
+                    stripe
+                } else {
+                    [0, 0, 255]
+                }
+            })
+            .collect();
+        encoder
+            .write_header()
+            .unwrap()
+            .write_image_data(&pixels)
+            .unwrap();
+    }
+    let product = build::build_app_core_from(
+        Options {
+            simulator: true,
+            development: false,
+            reference: false,
+        },
+        "shared-picture",
+        &source,
+    )?;
+    let mut device =
+        Simulator::named_for_automation(&format!("shared-picture-{}", std::process::id()))?;
+    device.install(&product)?;
+    let path = source.with_extension("png");
+    for reduced in ["NO", "YES"] {
+        simctl(&[
+            "spawn",
+            &device.id,
+            "defaults",
+            "write",
+            "com.apple.Accessibility",
+            "ReduceMotionEnabled",
+            "-bool",
+            reduced,
+        ])?;
+        let pid = device.start(&product, &[])?;
+        // In a 160 by 100 box, cover is 200 wide and contain is 160.
+        let expected = if reduced == "YES" {
+            [120, 240, 120, 120]
+        } else {
+            [60, 160, 90, 90]
+        };
+        let matches = |values: [usize; 4]| {
+            values
+                .into_iter()
+                .zip(expected)
+                .all(|(a, b)| a.abs_diff(b) <= 2)
+        };
+        let mut measured = [0; 4];
+        for _ in 0..SCREENSHOT_ATTEMPTS {
+            simctl(&["io", &device.id, "screenshot", &path.to_string_lossy()])?;
+            let image = Pixels::read(&path)?;
+            let mut rows = Vec::new();
+            for y in 0..image.height {
+                let mut left = image.width;
+                let mut right = 0;
+                let mut red = 0;
+                for x in 0..image.width {
+                    match image.rgb(x, y) {
+                        [r, 0..=50, b] if r > b && *r >= 120 => red += 1,
+                        [0..=50, 0..=50, 200..=255] | [0..=50, 200..=255, 0..=50] => (),
+                        _ => continue,
+                    }
+                    left = left.min(x);
+                    right = x;
+                }
+                if right > left {
+                    rows.push((left, right + 1 - left, red));
+                }
+            }
+            if rows.is_empty() {
+                continue;
+            }
+            let (x, w, stripe) = rows[rows.len() / 2];
+            measured = [x, w, stripe, rows.len()].map(|v| (v + 1) / 3);
+            if matches(measured) {
+                break;
+            }
+        }
+        device.stop(pid)?;
+        eprintln!("Reduce Motion {reduced} [x, width, red stripe, height] {measured:?}");
+        assert!(matches(measured), "expected {expected:?}, saw {measured:?}");
+    }
+    device.delete()
+}

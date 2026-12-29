@@ -69,9 +69,9 @@ component App:
   Give the style to each neighbour that moves too.
 - Give the small and large versions of a photo the same `sharedElement` name. Include the row id
   so each name occurs only once per screen. On iOS the photo moves with the page during a push,
-  a pop or a Back swipe. Android also moves it between two arms of an `if` on one screen.
-  On Android a picture fades in when its thumbnail is scrolled away or cut.
-  On macOS and within one iOS screen the picture changes place at once and `exact check` warns.
+  a pop or a Back swipe. On one screen on iOS, macOS or Android, put
+  `sharedElement=photo.id -exact-layout-transition="300ms ease"` on the `image` in each arm
+  of an `if`. The picture fades in when its thumbnail is scrolled away or cut.
   To move a label between two layouts on iOS, macOS or Android, give both `text` elements
   the same `sharedElement` name and an `-exact-layout-transition`. Only the position moves.
   On the web it moves while pages slide, with `"web_routes": {"client_shell": true, "transition":
