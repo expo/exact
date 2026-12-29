@@ -27,6 +27,7 @@ component App:
     column width="100%" height="100%":
       button "Travel" press=selectCard dblclick=edit aria-pressed=selected testId="card"
       text `Edits: ${edits}` testId="edits"
+      button "Hold" gesture="long-press" longpress=mark("H") press=mark("q") testId="hold"
       button "Open" dblclick=mark("o") testId="only"
       view role="button" width=120 height=50 press=mark("c") dblclick=mark("C") testId="tile":
         text "Tile" testId="tileText"

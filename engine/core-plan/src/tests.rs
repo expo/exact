@@ -1404,7 +1404,12 @@ fn a_percent_knee_is_found_without_a_handler_and_in_text_that_the_app_puts_toget
 
 #[test]
 fn a_swipe_is_found_among_the_clauses_of_a_gesture() {
-    use crate::presentation::drag_clauses;
+    use crate::presentation::appkit_clauses;
+    assert_eq!(appkit_clauses("long-press"), (false, false, true));
+    assert_eq!(
+        appkit_clauses("long-press(duration=0.2); pan; sequence(0, 1)"),
+        (false, true, true)
+    );
     for (spec, swipe, pan) in [
         ("swipe(both, knee=64)", true, false),
         ("tap(taps=2); swipe(left); exclusive(0, 1)", true, false),
@@ -1416,7 +1421,7 @@ fn a_swipe_is_found_among_the_clauses_of_a_gesture() {
         ("detents(translate, 0, 300)", false, false),
         ("", false, false),
     ] {
-        assert_eq!(drag_clauses(spec), (swipe, pan), "{spec}");
+        assert_eq!(appkit_clauses(spec), (swipe, pan, false), "{spec}");
     }
 }
 

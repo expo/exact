@@ -594,6 +594,16 @@ extension ExactWindow {
         (true, false) => "typealias AppPointerInput = GestureSessionHost\n",
         (false, false) => "typealias AppPointerInput = MacPointerInput\n",
     });
+    if selected.swipes {
+        swift_sources!(swift; selected.long_presses => [include_str!("../swift/Hold.swift")]
+            else r#"struct MacHoldClock {
+  func time(_ sample: Double) -> Double { sample }
+  func prepare(_ spec: inout String) {}
+  func cancel() {}
+  func update(_ input: MacSwipeInput) {}
+}
+"#);
+    }
     swift_sources!(swift; selected.swipes => [
         optional(!selected.reorder, "typealias GestureSessionHost = MacGestureInput\n"),
         include_str!("../swift/SwipeInput.swift")

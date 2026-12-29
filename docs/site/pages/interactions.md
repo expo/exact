@@ -2208,7 +2208,7 @@ On the web, focus a handle and press Space to lift, use the arrows to move, then
 
 | Event | Calls its action | Web | iOS | macOS | Android | Linux |
 | --- | --- | --- | --- | --- | --- | --- |
-| `longpress` | After a long press | Yes | Yes | Not yet | Yes | Yes |
+| `longpress` | After a long press | Yes | Yes | Yes | Yes | Yes |
 | `dblclick` | After a double click or tap | Yes | Yes | Yes | Yes | Yes |
 | `swipeleft`, `swiperight` | On release after a sideways drag of at least 64 points by default | Yes | Yes | Yes | Yes | Yes |
 | `hover` | With `true` and `false` as the pointer enters and leaves | Yes | Yes | Yes | Not yet | Yes |
@@ -2223,6 +2223,8 @@ On the web, focus a handle and press Space to lift, use the arrows to move, then
 Windows sends `hover`, `pointerdown`, `pointermove`, `pointerup` and `pointercancel`, and refuses the other events in this table.
 
 Declare the gesture on the element that handles it. For a left swipe, use `gesture="swipe(left)" swipeleft=remove`. Linux refuses `touch-action="pan-y"` but accepts this gesture. On Linux, `longpress` works as the first step of a hold and drag (`gesture="long-press(duration=0.35); pan; sequence(0, 1)"`), and `dblclick` works on a photo with `gesture="photo-transform(min-scale=0.6, max-scale=3.0); tap(taps=2); simultaneous(0, 1)"`.
+
+On macOS, `gesture="long-press" longpress=open` uses the system hold duration. To choose the delay in seconds, use `gesture="long-press(duration=0.6)"`. The action runs while the mouse button is down. Releasing it after the action runs skips `press`.
 
 On macOS, `dblclick` needs no `gesture`. If the element has a `gesture` for another event, add `tap(taps=2)` to it. Each click runs `press` at once, so one click can select a card and a double-click can edit it:
 

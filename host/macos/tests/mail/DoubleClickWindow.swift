@@ -21,7 +21,7 @@ extension ExactMacAppDelegate {
     // points over the lower edge, which is no drag.
     func click(
       _ name: String, _ count: Int, to other: String? = nil, slip: Bool = false,
-      cancel: Bool = false,
+      cancel: Bool = false, hold: Bool = false,
       adding marks: String
     ) {
       let view = host.views[find(name)!]!
@@ -49,6 +49,7 @@ extension ExactMacAppDelegate {
       // A text view reads the queue until the release.
       if hit is NSTextView { NSApp.postEvent(event(.leftMouseUp, up), atStart: false) }
       if !(content && host.routePointer(press, from: window)) { hit.mouseDown(with: press) }
+      if hold { until("long press before release") { text("seen") == expected + marks } }
       if other != nil {
         let drag = event(.leftMouseDragged, up)
         if !host.routePointer(drag, from: window) { hit.mouseDragged(with: drag) }
@@ -66,6 +67,10 @@ extension ExactMacAppDelegate {
       }
     }
 
+    click("hold", 1, adding: "q")
+    click("hold", 1, cancel: true, adding: "")
+    click("hold", 1, hold: true, adding: "H")
+    click("hold", 1, adding: "q")
     // Two separate clicks on the title each change the checkbox once.
     click("keepTitle", 1, adding: "+")
     click("keepTitle", 1, adding: "-")

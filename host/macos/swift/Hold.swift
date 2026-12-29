@@ -1,0 +1,46 @@
+/// A still mouse sends no samples. Wake once at the gesture arena's next deadline.
+@MainActor final class MacHoldClock {
+  private var wake: Timer?
+  private var deadline: Double = -1
+  private var advanced = 0.0
+
+  private static let standard =
+    "long-press(duration=\(NSPressGestureRecognizer().minimumPressDuration))"
+
+  func prepare(_ spec: inout String) {
+    if spec == "long-press" { spec = Self.standard }
+  }
+
+  // A queued mouse sample can predate a deadline that has already fired.
+  func time(_ sample: Double) -> Double { max(sample, advanced) }
+
+  func cancel() {
+    wake?.invalidate()
+    wake = nil
+    deadline = -1
+  }
+
+  func update(_ input: MacSwipeInput) {
+    guard input.held?.ending == false else { return }
+    let next = exact_gesture_next_deadline(input.raw)
+    guard next != deadline else { return }
+    cancel()
+    guard next >= 0 else { return }
+    deadline = next
+    let delay = max(0, next - ProcessInfo.processInfo.systemUptime)
+    let timer = Timer(timeInterval: delay, repeats: false) { [weak input] _ in
+      MainActor.assumeIsolated {
+        guard let input, let contact = input.held, !contact.ending,
+          let host = input.sessionView
+        else { return }
+        input.holds.advanced = next
+        _ = exact_gesture_advance(input.raw, next)
+        input.drainHaptics(swipe: true)
+        input.commit(host, contact)
+        input.holds.update(input)
+      }
+    }
+    wake = timer
+    RunLoop.main.add(timer, forMode: .common)
+  }
+}
