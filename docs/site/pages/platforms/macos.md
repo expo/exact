@@ -47,7 +47,7 @@ let folder = context.developmentDataDirectory ?? installedFolder
 let file = folder.appendingPathComponent("words.sqlite")
 ```
 
-Quit and run the same command to reopen the migrated copy. Exact checks that the folder exists and can be read and written before launching. A failed check stops the launch. If opening the copy fails, report the error and leave the installed database closed.
+Writes to the copy don’t trigger a rebuild. Keep the folder separate from the app’s sources. Quit and run the same command to reopen the migrated copy. Exact checks that the folder exists and can be read and written before launching. A failed check stops the launch. If opening the copy fails, report the error and leave the installed database closed.
 
 Only providers that use this URL change where they store files. The flag leaves settings, Origin and other providers alone. It requires a Mac launch, so omit `--once`. The property is `nil` without the flag and in release builds.
 

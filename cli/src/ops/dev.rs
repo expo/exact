@@ -132,7 +132,7 @@ pub fn run(request: &Request) -> Outcome {
     };
 
     // A save during startup must still be visible to the first poll.
-    let mut inputs = InputWatch::new(&app);
+    let mut inputs = InputWatch::excluding(&app, data_dir.as_deref());
     inputs.opens(host);
     // These start no web server unless the person presses `w` (`LLP 1258.002` D1).
     let native = matches!(host, Some("ios" | "macos"));
@@ -1055,7 +1055,8 @@ impl MacosRunner {
             .data_dir
             .as_deref()
             .map(checked_directory)
-            .transpose()?;
+            .transpose()
+            .inspect_err(|_| Self::prune_generation_bundle(&self.cache_dir, &product.bundle))?;
         // macOS checks a program that it has not run yet for half a second. After an edit to
         // app.rs alone, the same program starts again beside the new library.
         if let (Some(running), Some(new)) = (&self.running, &built) {
