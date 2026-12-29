@@ -1,6 +1,6 @@
 //! What a host gives an app's Rust provider (LLP 1172.008.003 D3). The build compiles this file
 //! into the provider's own crate, whose lock belongs to the app, so it uses only `std`.
-#![allow(unexpected_cfgs)] // The build sets `exact_streams` and `exact_app_window`.
+#![allow(unexpected_cfgs)] // The build sets the names that start with `exact_`.
 use std::{
     any::Any,
     collections::BTreeMap,
@@ -18,6 +18,7 @@ pub(super) trait Program: Sync {
 }
 
 pub struct Context<'a> {
+    #[cfg_attr(exact_web, allow(dead_code))]
     data_dir: &'a Path,
     cancelled: &'a AtomicBool,
     program: Option<&'a dyn Program>,
@@ -65,7 +66,9 @@ impl<'a> Context<'a> {
         Ok(super::stream::Sender::new(output))
     }
 
-    /// The package owns this directory. Merely resolving the path creates no files.
+    /// The package owns this directory. Merely resolving the path creates no files. The web has no
+    /// files, so a provider that needs them does not compile there.
+    #[cfg(not(exact_web))]
     pub fn data_dir(&self) -> Result<&Path, String> {
         if self.data_dir.as_os_str().is_empty() {
             return Err("this session has no folder for the app's data".into());
