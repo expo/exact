@@ -141,6 +141,48 @@ fn a_cached_derive_reads_a_visit_draft_once() {
 }
 
 #[test]
+fn only_arguments_independent_of_the_row_share_a_cache_entry() {
+    let compiled = contract::compile(
+        r#"component App:
+  state prefix = "new"
+  action change:
+    prefix = "used"
+  view:
+    column:
+      button("Change", press=change)
+      for item in ["a", "b"] key=item:
+        Entry(title=(prefix=="new" ? "n" : "u"), code=(item=="a" ? "1" : "2"))
+component Entry(title: string, code: string):
+  view:
+    Label(title=title, code=code)
+component Label(title: string, code: string):
+  view:
+    text `${title} ${code}`
+"#,
+    )
+    .unwrap();
+    let plan = Plan::new(&compiled);
+    plan.facts.derive_cache.set(true);
+    plan.facts.joined.set(true).unwrap();
+    let scope = Scope::at_arm(&plan, plan.derives[2].owner.unwrap());
+    let title = call(&plan, 1, &scope).unwrap();
+    let code = call(&plan, 3, &scope).unwrap();
+    let script = format!(
+        r#"{}{}
+let s0="new";
+function read(k){{const items=[k];return {title}+{code};}}
+if(read('a')!=='n1'||read('b')!=='n2')throw Error('initial');
+s0='used';
+if(read('b')!=='u2'||read('a')!=='u1')throw Error('changed');
+if(deriveCache.size!==6)throw Error('expected two codes and one title per component');
+"#,
+        runtime(false, false, false),
+        prelude(&plan),
+    );
+    crate::tests::run_js(&script);
+}
+
+#[test]
 fn moving_a_row_preserves_its_field_and_forwarded_argument() {
     let plain = runtime(false, false, false);
     let source = "type Row = {\n  id: number,\n  label: string,\n}\ncomponent App:\n  state rows = [Row(id=1, label=\"one\"), Row(id=2, label=\"two\")]\n  view:\n    column:\n      for row in rows key=row.id:\n        Label(value=row.label)\ncomponent Label(value: string):\n  view:\n    Caption(label=value)\ncomponent Caption(label: string):\n  view:\n    text label\n";
