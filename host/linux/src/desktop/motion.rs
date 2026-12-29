@@ -222,8 +222,8 @@ pub(super) struct Moved {
     /// the pointer.
     styled: [Option<Value>; 2],
     cover: native::Background,
-    /// Its `visibility` hides it now.
-    hidden: bool,
+    /// The `can-focus` that the widget gets back when its `visibility` no longer hides it.
+    hidden: Option<bool>,
     /// The app keeps it from a screen reader, also while it is visible.
     unread: bool,
     /// GTK last placed the widget away from its layout.
@@ -328,14 +328,18 @@ impl Moved {
 
     /// GTK can focus and read out a widget that it does not draw.
     fn hide(&mut self, hidden: bool) {
-        if std::mem::replace(&mut self.hidden, hidden) == hidden {
+        if self.hidden.is_some() == hidden {
             return;
         }
+        let can = self.hidden.take().unwrap_or_else(|| {
+            self.hidden = Some(self.widget.can_focus());
+            false
+        });
         self.reveal();
         if self.leaving.is_none() {
-            self.take_focus(!hidden);
+            self.take_focus(can);
             let state = gtk4::accessible::State::Hidden(hidden || self.unread);
-            native::read(&self.widget).update_state(&[state]);
+            native::spoken(&self.widget).update_state(&[state]);
         }
     }
 
@@ -349,7 +353,10 @@ impl Moved {
     /// GTK still picks a box that its transform leaves no area.
     fn reveal(&self) {
         let scale = self.scale();
-        let seen = !self.hidden && scale.x != 0. && scale.y != 0. && invert(self.matrix).is_some();
+        let seen = self.hidden.is_none()
+            && scale.x != 0.
+            && scale.y != 0.
+            && invert(self.matrix).is_some();
         self.widget.set_child_visible(seen);
     }
 
@@ -860,7 +867,7 @@ impl Player {
                 paint,
                 styled,
                 ink,
-                hidden: before.as_ref().is_some_and(|m| m.hidden),
+                hidden: before.as_ref().and_then(|m| m.hidden),
                 unread,
                 posed: Cell::new(before.as_ref().is_some_and(|m| m.posed.get())),
                 list: track,
@@ -954,7 +961,7 @@ impl Play for Rc<Player> {
     fn hides(&self, target: Target, widget: &Widget) -> bool {
         let state = self.state.borrow();
         let moved = state.boxes.get(&key(target));
-        moved.is_some_and(|m| m.hidden && m.widget == *widget)
+        moved.is_some_and(|m| m.hidden.is_some() && m.widget == *widget)
     }
 
     fn fade(&self, dialog: &worker::Modal, card: &Widget) {
@@ -1045,8 +1052,8 @@ impl Play for Rc<Player> {
                 }
                 moved.cover.cover(&moved.widget, String::new());
                 // The frame has set what a screen reader reads.
-                if moved.hidden {
-                    moved.take_focus(true);
+                if let Some(can) = moved.hidden {
+                    moved.take_focus(can);
                 }
                 moved.widget.set_child_visible(true);
                 if let Some(parent) = moved.widget.parent().filter(|_| moved.posed.get()) {

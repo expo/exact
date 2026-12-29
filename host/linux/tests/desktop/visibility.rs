@@ -242,6 +242,72 @@ fn seeded_hidden_paragraph_is_hidden_with_its_label() {
     }
 }
 
+/// A screen reader reads the editor in a text area, and not the scroller around it.
+#[gtk4::test]
+#[ignore = "requires a GTK display"]
+fn seeded_hidden_text_area_hides_its_editor() {
+    let source = PANEL.replace(
+        "      column(testId",
+        "      textarea testId=\"note\" value=\"\" aria-label=\"Note\" height=40 aria-hidden=(saved == 1) visibility=(open ? \"visible\" : \"hidden\")\n      button (saved > 0 ? \"More\" : \"Add\") testId=\"more\" press=save height=20\n      column(testId",
+    );
+    let host = boot(&source);
+    let [go, more, note] = ["go", "more", "note"].map(|id| target(&host, id));
+    let presses = [go, more, go, more];
+    let turns = (1..)
+        .zip(presses)
+        .flat_map(|(n, press)| [Action::Presented(n), Action::Press(press)]);
+    let frames = replies_with::<true>(host, turns.chain([Action::End]), Options::default());
+    assert_eq!(frames.len(), presses.len() + 1);
+    let mut stage = Stage::show(frames, note, true);
+    let editor = native::editor(&stage.widget()).unwrap().upcast();
+    assert!(!hidden_from_assistive_technology(&editor));
+    // The area opens again with an `aria-hidden` of its own, and then loses it.
+    for (drawn, hidden) in [(false, true), (false, true), (true, true), (true, false)] {
+        stage.next();
+        assert_eq!(hidden_from_assistive_technology(&editor), hidden);
+        assert_eq!(editor.grab_focus(), drawn);
+    }
+}
+
+/// Hiding takes the focus away for its own time only.
+#[gtk4::test]
+#[ignore = "requires a GTK display"]
+fn seeded_shown_element_takes_the_focus_as_it_did_before() {
+    let hides = "testId=\"panel\" visibility=(open ? \"visible\" : \"hidden\")";
+    let boxed = format!("column {hides} width=200 height=60:\n        text \"Plain\"");
+    let paragraph = format!("text {hides}:\n        text \"Read \"\n        text \"this\" background-color=\"#ff0000\" padding-left=4");
+    for (element, refuses) in [(&boxed, false), (&paragraph, false), (&boxed, true)] {
+        let source = PANEL
+            .split("      column(testId")
+            .next()
+            .unwrap()
+            .to_owned()
+            + "      "
+            + element
+            + "\n";
+        let mut stage = Stage::open(&source, "panel", 2, true);
+        let widget = stage.widget();
+        if refuses {
+            widget.set_can_focus(false);
+        }
+        let focus = || {
+            (
+                widget.can_focus(),
+                widget.is_focusable(),
+                widget.grab_focus(),
+            )
+        };
+        let before = focus();
+        assert_eq!(before, (!refuses, false, false), "{element}");
+        stage.next();
+        assert!(!widget.can_focus(), "{element}");
+        stage.next();
+        stage.wait();
+        assert!(widget.is_mapped());
+        assert_eq!(focus(), before, "{element}");
+    }
+}
+
 /// `"unset"` leaves the button without a value of its own, and here without any motion.
 #[gtk4::test]
 #[ignore = "requires a GTK display"]

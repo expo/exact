@@ -526,3 +526,86 @@ fn seeded_hidden_dialog_is_refused_and_a_hidden_sample_keeps_its_room() {
     let why = admit(dialog).unwrap_err();
     assert!(why.contains("A dialog only fades on Linux"), "{why}");
 }
+
+#[test]
+fn seeded_elements_that_never_hide_refuse_visibility_by_name() {
+    let source = r##"component App:
+  state open = true
+  state rows = ["a", "b"]
+  action toggle:
+    open = !open
+  action act:
+    open = true
+  action move(key: string, before: string?):
+    open = true
+  view:
+    column width=200 height=200:
+      button "Toggle" press=toggle
+"##;
+    let kinds = [
+        (
+            r#"
+      column id="menu" popover="auto" role="menu" position="absolute" LOOK:
+        button "Save" press=toggle
+"#,
+            "A popover takes no visibility on Linux",
+        ),
+        (
+            r#"
+      scroll height=100:
+        column position="sticky" top=0 height=20 LOOK:
+          text "Top"
+"#,
+            "A sticky box takes no visibility on Linux",
+        ),
+        (
+            r#"
+      list id="rows" virtualized=true reorderdrop=move height=100 estimated-item-height=44:
+        for n in rows key=n:
+          row height=44 LOOK:
+            box reorderFor="rows" width=44 height=44 touch-action="none" aria-label="Move"
+            text n
+"#,
+            "A row that a drag reorders takes no visibility on Linux",
+        ),
+        (
+            r##"
+      svg width=20 height=20 viewBox="0 0 20 20" LOOK:
+        rect width=20 height=20 fill="#ff0000"
+"##,
+            "An svg or a shape inside one takes no visibility on Linux",
+        ),
+        (
+            r##"
+      svg width=20 height=20 viewBox="0 0 20 20":
+        rect width=20 height=20 fill="#ff0000" LOOK
+"##,
+            " on <rect>. Remove it",
+        ),
+        (
+            r#"
+      text:
+        text "Read "
+        text "this" LOOK
+"#,
+            "Text inside a paragraph takes no visibility on Linux",
+        ),
+        (
+            r#"
+      column width=200 height=60 gesture="swipe(both, knee=40)" swipeleft=act swiperight=act LOOK:
+        text "Swipe"
+"#,
+            "Linux does not support the style `visibility`",
+        ),
+    ];
+    for (view, expected) in kinds {
+        let view = &view[1..];
+        admit(&(source.to_owned() + &view.replace(" LOOK", ""))).unwrap();
+        for value in ["\"hidden\"", "(open ? \"visible\" : \"hidden\")"] {
+            let look = format!("visibility={value}");
+            let why = admit(&(source.to_owned() + &view.replace("LOOK", &look))).unwrap_err();
+            let named = why.contains("visibility") && why.contains(expected);
+            assert!(named, "{look}: {why}");
+        }
+    }
+}

@@ -252,9 +252,12 @@ pub(super) struct Native {
     tint: Option<gtk4::CssProvider>,
 }
 
-/// The widget that a screen reader reads: the label of a paragraph, whose own text has its spacers.
-pub(super) fn read(widget: &Widget) -> &Widget {
-    inline::label(widget).map_or(widget, |text| text.upcast_ref())
+/// The widget that a screen reader reads: the label of a paragraph, whose own text has its spacers,
+/// and the editor of a text area, which is in a scroller.
+pub(super) fn spoken(widget: &Widget) -> Widget {
+    let text = || Some(inline::label(widget)?.clone().upcast());
+    let field = editor(widget).map(|field| field.upcast());
+    field.or_else(text).unwrap_or_else(|| widget.clone())
 }
 
 fn label(halign: gtk4::Align) -> Label {
@@ -1082,15 +1085,10 @@ impl Native {
         });
         let use_title = c.name.is_empty() && c.kind != Kind::Field;
         let name = if use_title { &c.title } else { &c.name };
-        let text = inline::label(w).map(|text| text.upcast_ref::<Widget>());
         let hidden = c.hidden || self.unseen;
-        let accessible = read(w).upcast_ref::<gtk4::Accessible>();
-        content::set_flags(accessible, hidden, c.state & state::BUSY != 0);
+        let spoken = &spoken(w);
+        content::set_flags(spoken.upcast_ref(), hidden, c.state & state::BUSY != 0);
         let described = c.meta.described_by.is_some();
-        // A text area is an editor in a scroller. A screen reader reads the editor.
-        let area = editor(w);
-        let field = area.as_ref().map(|field| field.upcast_ref());
-        let spoken = field.or(text).unwrap_or(w);
         if std::mem::replace(&mut self.described, described) && !described {
             spoken.reset_property(gtk4::AccessibleProperty::Description);
         }
@@ -1238,12 +1236,12 @@ impl Native {
                     self.tint = Some(css);
                 }
             }
-        } else if let Some(field) = &area {
+        } else if let Some(field) = &editor(w) {
             field.set_editable(field_state(field, c));
             let (purpose, hints) = field_hints(&c.meta);
             field.set_input_purpose(purpose);
             field.set_input_hints(hints);
-            field.update_property(&[Property::Label(name), Property::MultiLine(true)]);
+            field.update_property(&[Property::MultiLine(true)]);
             let edit = self.edit.as_ref().unwrap();
             edit.limit.set(c.meta.maxlength());
             #[cfg(feature = "commands")]
@@ -1297,6 +1295,6 @@ impl Native {
             }
         }
         // Setting a label's text can replace its accessible name.
-        content::set_name(accessible, name);
+        content::set_name(spoken.upcast_ref(), name);
     }
 }
