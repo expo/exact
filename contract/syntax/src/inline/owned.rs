@@ -99,6 +99,8 @@ pub(super) fn inline_each(
     }
     let gate = if keyed_use {
         Gate::Keyed
+    } else if stack && routes::is_outlet_entry(var) {
+        Gate::Visit
     } else if stack || ctx.virtual_panel {
         Gate::Local
     } else {
@@ -415,16 +417,31 @@ pub(super) enum Gate {
     Keyed,
     Row,
     Panel,
+    /// One visit in an `outlet`.
+    Visit,
     Local,
 }
 
 /// Requests retain their separate placement rules for repeated calls.
 pub(super) fn keyed_mount(ctx: &Ctx<'_>) -> bool {
     ctx.gates.iter().any(|g| matches!(g, Gate::Keyed))
-        && !ctx
-            .gates
+        && !ctx.gates.iter().any(|g| {
+            matches!(
+                g,
+                Gate::Row | Gate::Visit | Gate::Local | Gate::Panel | Gate::Option
+            )
+        })
+}
+
+/// Whether a component here mounts once for each row or visit, in a frame of its own. A visit
+/// has its own entry on the stack, so what surrounds the `outlet` does not matter.
+pub(super) fn framed_row(ctx: &Ctx<'_>) -> bool {
+    let visit = ctx.gates.iter().rposition(|g| matches!(g, Gate::Visit));
+    let inside = &ctx.gates[visit.unwrap_or(0)..];
+    inside.iter().any(|g| matches!(g, Gate::Row | Gate::Visit))
+        && !inside
             .iter()
-            .any(|g| matches!(g, Gate::Row | Gate::Local | Gate::Panel | Gate::Option))
+            .any(|g| matches!(g, Gate::Local | Gate::Panel))
 }
 
 /// A fixed panel needs no gate. Other arms need a root expression.
@@ -728,9 +745,10 @@ pub(super) fn lift_tasks(
             && ctx
                 .gates
                 .iter()
-                .any(|g| matches!(g, Gate::Row | Gate::Local));
+                .any(|g| matches!(g, Gate::Row | Gate::Visit | Gate::Local));
         let frame = match in_row && c.states.is_empty() {
             true => format!(" Or declare a `state` in `{name}`, even one that nothing reads: each row then keeps its own tasks."),
+            false if routed => " Or, outside the web, move the task and its state to a component that this screen shows.".into(),
             false => String::new(),
         };
         ctx.refuse(

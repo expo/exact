@@ -158,6 +158,7 @@ pub fn archive_code(plan: &Plan) -> exact_plan::code_links::Archive {
             plan,
             exact_core_plan::vocab::PropId::ConfirmLeave as u16,
         ),
+        visit_visible: plan.covered_slot().is_some(),
         dials: plan.has_dials(),
     }
 }
@@ -316,6 +317,8 @@ fn link_product<const EMIT: bool>(
         base_links = split_readers(base_links, false);
     } else if p.reads_split() {
         return Err(Plan::SPLIT_REMEDY.into());
+    } else if p.visits_follow_split() {
+        return Err(Plan::VISIT_SPLIT_REMEDY.into());
     } else if public_account {
         base_links = android_accounts(base_links, p);
     }
@@ -418,6 +421,9 @@ fn link_product<const EMIT: bool>(
     }
     if any || has("prop.confirmLeave") {
         out.push_str(exact_plan::code_links::CONFIRM_LEAVE);
+    }
+    if any || p.covered_slot().is_some() {
+        out.push_str(exact_plan::code_links::VISIT_VISIBLE);
     }
     if any || has("table.route_results") {
         out.push_str(exact_plan::code_links::ROUTE_RESULTS);

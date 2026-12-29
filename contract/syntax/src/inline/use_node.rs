@@ -25,6 +25,15 @@ enum Origin {
 }
 
 impl Provided {
+    /// Lets the components on a visit ask whether it is on screen.
+    pub(super) fn visit_visible(visit: &super::RouteVisit, span: crate::Span) -> Self {
+        Self {
+            name: visit_visible::VISIT_VISIBLE_INPUT.into(),
+            value: visit_visible::provided(visit, span),
+            origin: Origin::View,
+        }
+    }
+
     fn new(b: &Binding, subst: &mut Subst<'_, Expr>, origin: Origin) -> Self {
         Self {
             name: b.name.clone(),
@@ -659,6 +668,7 @@ fn prepare_use<'a>(
                 .map(|index| (routes, visit, index))
         });
     let routed = route.is_some();
+    let screen = (route.as_ref()).is_some_and(|(_, v, _)| v.parent_instance == ctx.instance);
     if let Some((routes, visit, index)) =
         route.filter(|(_, v, _)| v.parent_instance == ctx.instance)
     {
@@ -975,13 +985,11 @@ fn prepare_use<'a>(
         child_subst.insert(derive.name.clone(), expr);
     }
     // A keyed mount runs its tasks in the frame that owns this state.
-    let row_task = !c.tasks.is_empty()
-        && ctx.gates.iter().any(|g| matches!(g, Gate::Row))
-        && !ctx
-            .gates
-            .iter()
-            .any(|g| matches!(g, Gate::Local | Gate::Panel))
-        && c.supports_frame_tasks(true);
+    let row_task =
+        !c.tasks.is_empty() && !screen && owned::framed_row(ctx) && c.supports_frame_tasks(true);
+    if row_task && ctx.route_entry.is_some() {
+        ctx.page_task.get_or_insert(*span);
+    }
     if row_task || (!c.tasks.is_empty() && !c.mutations.is_empty() && owned::keyed_mount(ctx)) {
         ctx.task_frames.entry(c.name.clone()).or_insert(*span);
     }

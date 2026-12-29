@@ -161,6 +161,12 @@ columns, only the first can hide. The commands `showPane("split")` and
 names and places are those of `splitCollapsed`. The other targets refuse all
 three.
 
+In the `when` of a `task` or a `resource`, `visitVisible()` returns whether the
+page of its component is on screen. It is false while another page covers it, its
+split pane is hidden or another tab is selected. A sheet does not cover the page.
+The component must be one that an `outlet` shows, or one used on such a page. The
+web and tvOS refuse it, and Android refuses it in an app with a `split` route.
+
 For a 500-scalar limit, write `Array.from(text).length <= 500`. It counts
 Unicode scalars without normalizing the string or building a list. `𠮷` counts
 as one, `か` followed by U+3099 as two and `が` as one. Both `text.length` and
@@ -443,9 +449,11 @@ A child that also owns a data resource or a task has fewer places:
 - With a data resource, do not use a component `key=` or a `some` or `none`
   arm. In a row, use one `for` that is not virtualized, and put no `if`,
   `match` or second `for` around the loop or around the child in its row.
-- With a task, keep the child outside route screens. Use it only at a fixed
-  place, under an `if`, in a `match` arm other than `some` and `none`, or in a
-  tab panel as described below.
+- With a task, use the child only at a fixed place, under an `if`, in a
+  `match` arm other than `some` and `none`, or in a tab panel as described
+  below. On a page that an `outlet` shows, the route's own component cannot own
+  a task. A component that it uses can, if it declares a `state`. The web
+  refuses that task.
 - A tab panel can hold a child with a data resource or a task when the panel is
   outside every other tab panel, no `for`, `if` or `match` surrounds the panel
   or the child, and neither the child nor a component around it has a `key=`.

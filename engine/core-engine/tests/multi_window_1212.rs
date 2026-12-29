@@ -14,6 +14,7 @@ use std::sync::Arc;
 
 mod departure;
 mod guards;
+mod visit_visible;
 
 struct FixedPlatform;
 impl StyledPlatform for FixedPlatform {

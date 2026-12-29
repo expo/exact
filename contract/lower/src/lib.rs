@@ -508,10 +508,15 @@ fn lower_with_sites(
     if !ex.task_frames.is_empty() {
         return Err(file.components.iter().filter_map(|c| {
             let &span = ex.task_frames.get(&c.name)?;
+            let role = if components_frames::placed_role(c) {
+                " Move `role` from the component to an element around this use, or move"
+            } else {
+                " Move"
+            };
             Some(LowerError {
                 id: "syntax-child-request-place",
                 message: format!(
-                    "`{}` owns task `{}`. This use cannot keep a component frame. Move the task to the parent and pass the value as a prop.",
+                    "`{}` owns task `{}`. This use cannot keep a component frame.{role} the task to the parent and pass the value as a prop.",
                     c.declared_name(), c.tasks[0].name
                 ),
                 span,
@@ -536,7 +541,7 @@ fn lower_with_sites(
         field_defaults: file.names.vnext().map(|vn| &vn.field_defaults),
         theme: Vec::new(),
         inherited_dials: Vec::new(),
-        sites: capture.is_mapped().then(|| Box::new(Sites::declared(file, ex, capture))),
+        sites: capture.is_mapped().then(|| Box::new(Sites::declared(file, ex, full_ex.page_task, capture))),
         text_styles,
         origin: origin.map(|origin| &mut origin.state),
         types,

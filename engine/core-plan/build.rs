@@ -358,6 +358,7 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_atom_press)");
     println!("cargo:rustc-check-cfg=cfg(exact_live_options)");
     let confirm_leave = product::marked("exact_confirm_leave", product::code_links::CONFIRM_LEAVE);
+    product::marked("exact_visit_visible", product::code_links::VISIT_VISIBLE);
     product::fixed_boxes();
     product::marked("exact_format_hours", product::code_links::FORMAT_HOURS);
     product::marked("exact_live_time", product::code_links::LIVE_TIME);

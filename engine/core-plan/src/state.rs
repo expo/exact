@@ -317,6 +317,8 @@ pub use geometry::{
 pub use splits::OwnerBlock;
 mod timers;
 mod turns;
+#[cfg(exact_visit_visible)]
+mod visible;
 
 impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     fn position(&self) -> Option<RegionPosition> {

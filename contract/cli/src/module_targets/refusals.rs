@@ -16,6 +16,11 @@ const SPOKEN_LISTS: Hosts = (
 );
 const APPLE_AND_ANDROID: Hosts = (&["ios", "macos", "android"], "an iOS, macOS or Android");
 
+/// The hosts that run the shared engine.
+const NATIVE: Hosts = (
+    &["ios", "macos", "android", "linux", "windows"],
+    "an iOS, macOS, Android, Linux or Windows",
+);
 const WEB_AND_LINUX: Hosts = (&["web", "linux"], "a web or Linux");
 
 /// What the UIKit and AppKit hosts do, some of it also in a browser or on Android.
@@ -252,6 +257,20 @@ pub(crate) const APPLE_ONLY: &[AppleOnly] = &[
         used: exact_core_plan::native_tables::textarea_dismissal,
         site: |sites| sites.textarea_dismissal,
         message: "cannot dismiss the keyboard by dragging a `textarea`. Omit `keyboardDismissMode` and call `blur()` from a Done button",
+    },
+    AppleOnly {
+        hosts: NATIVE,
+        used: |plan| plan.covered_slot().is_some(),
+        site: |sites| sites.visit_visible,
+        message: "cannot tell with `visitVisible()` whether a page is on screen. Move the task or request to the root component and compare `top(nav).name` in its `when`",
+    },
+    // A page's state is kept apart from its instance in a browser, and the clock that runs an
+    // instance's tasks reads only the instance. `exact-web` refuses a plan without a source map.
+    AppleOnly {
+        hosts: NATIVE,
+        used: |_| false,
+        site: |sites| sites.page_task,
+        message: "cannot run a task in a component on a page. Move the task and the state that it uses to the root component, and take them with `inject`",
     },
 ];
 

@@ -12,6 +12,7 @@
 use crate::bake::{BakedSession, BootOptions, ViewId};
 use crate::{CompileError, Strings};
 use contract_lower::tags::style;
+use contract_syntax::inline::visit_visible;
 use contract_syntax::{
     Action, Attr, Component, Expr, File, Node, Param, PreviewDecl, Span, TypeExpr,
 };
@@ -565,6 +566,19 @@ fn build_preview_file(
             &mut stub_actions,
             &mut provides,
         );
+    }
+
+    // A preview shows one page.
+    if base_file
+        .components
+        .iter()
+        .any(|c| visit_visible::asked(c).is_some())
+    {
+        provides.push(contract_syntax::Binding {
+            name: visit_visible::VISIT_VISIBLE_INPUT.into(),
+            expr: Expr::Bool(true, p.span),
+            span: p.span,
+        });
     }
 
     let vn = synth.names.vnext_mut();

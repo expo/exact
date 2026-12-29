@@ -1386,7 +1386,7 @@ pub(super) fn route_arm_match(cond: &Expr) -> Option<(String, String)> {
 }
 
 /// Whether `var` is the loop variable of an expanded `outlet`, renamed or not.
-fn is_outlet_entry(var: &str) -> bool {
+pub(super) fn is_outlet_entry(var: &str) -> bool {
     let rest = var.strip_prefix(ROUTE_ENTRY_VAR);
     rest.is_some_and(|rest| rest.is_empty() || rest.starts_with('#'))
 }

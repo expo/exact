@@ -590,6 +590,10 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                     context.stage(&mut locals, id.0, value, exact_core_eval::equivalent)?;
                 }
             }
+            #[cfg(exact_visit_visible)]
+            if let Some((slot, value)) = state.covered_by(&self.plan, &staging.candidate.changes) {
+                staging.stage(turn, slot.0 as usize, value)?;
+            }
             let edited_visit = DATA && state.visit_inputs.is_some() && !locals.is_empty();
             if edited_visit {
                 staging.ask_visits(|id| locals.values().any(|writes| writes.contains_key(&id)))?;
@@ -829,6 +833,12 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 .ok_or_else(|| refuse(ActionError::RouterRefused, CoreFault::InvalidPlan))?;
                 for (index, value) in writes.slots.into_iter().flatten() {
                     staging.stage(turn, index, value)?;
+                }
+                #[cfg(exact_visit_visible)]
+                if let Some((slot, value)) =
+                    state.covered_by(&self.plan, &staging.candidate.changes)
+                {
+                    staging.stage(turn, slot.0 as usize, value)?;
                 }
                 if writes.reset {
                     did_reset = true;
@@ -1408,6 +1418,10 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         let written = self.rested(written);
         if DATA {
             self.ask_guards(turn_did_reset, &turn_asked);
+        }
+        #[cfg(exact_visit_visible)]
+        if self.covers_anew(&written) {
+            self.cover_visits();
         }
         Ok(written)
     }

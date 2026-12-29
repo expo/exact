@@ -436,6 +436,14 @@ fn stateful<const DATA: bool, const SELECT: u32, const CARRY: bool>(
             .source(core, value)
             .map_err(|e| format!("{e:?}"))?;
     }
+    #[cfg(exact_visit_visible)]
+    let cover = |state: &mut State| {
+        if let Some((slot, value)) = state.covered(p, &BTreeMap::new()) {
+            state.graph.slots[slot.0 as usize].value = value;
+        }
+    };
+    #[cfg(exact_visit_visible)]
+    cover(&mut state);
     if DATA {
         data::sources::<SELECT>(&mut state, core, pages, mutations)?;
     }
@@ -631,6 +639,8 @@ fn stateful<const DATA: bool, const SELECT: u32, const CARRY: bool>(
                 .ok_or("missing guard slot")?
                 .value = value;
         }
+        #[cfg(exact_visit_visible)]
+        cover(&mut state);
         // Phase 3: evaluate remaining router-dependent derives and lifted `each` resources.
         for index in deferred_order {
             if DATA && index >= p.derives.len() {
@@ -1134,6 +1144,10 @@ fn stateful<const DATA: bool, const SELECT: u32, const CARRY: bool>(
         session
             .settle_intents(intents)
             .map_err(|e| format!("{e:?}"))?;
+    }
+    #[cfg(exact_visit_visible)]
+    if session.covers_anew(&[]) {
+        session.cover_visits();
     }
     Ok(session)
 }

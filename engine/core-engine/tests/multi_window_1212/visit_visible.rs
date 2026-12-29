@@ -1,0 +1,286 @@
+//! `visitVisible()` in the `when` of a task and of a request (LLP 1212.000 D2).
+use super::*;
+
+/// `seen` counts while its page is on screen, and `all` during the whole visit.
+const READER: &str = r#"
+type Item = { title: string }
+source loadItem() -> Item:
+  url "https://notes.example/item"
+source loadFeed() -> Item:
+  url "https://notes.example/feed"
+
+routes nav:
+  tab home "/" Home:
+    reader "/reader" split width=300 minWidth=700 Reader:
+      note "/note" Note
+    about "/about" modal About
+    player "/player" fullscreen Player
+  tab other "/other" Other
+
+component App:
+  action select(name: string):
+    nav = select(nav, name)
+  view:
+    main navigationKey=`${top(nav).id}` navigationBack="back" width="100%" height="100%":
+      column position="relative" height=600:
+        outlet
+      row role="tablist":
+        button "Home" role="tab" aria-controls="panel-home" press=select("home") testId="home"
+        button "Other" role="tab" aria-controls="panel-other" press=select("other") testId="other"
+
+component Home:
+  view:
+    text "Home"
+
+component Reader:
+  state draft = ""
+  resource item = loadItem() when visitVisible() as shape Item else empty()
+  resource feed = loadFeed() as shape Item else empty()
+  action go(url: string):
+    nav = push(nav, url)
+  view:
+    column:
+      input testId="draft" bind=draft aria-label="Draft"
+      text draft testId="written"
+      text `${item.title}${feed.title}`
+      Timer(name="seen", visible=true)
+      Timer(name="all", visible=false)
+      button "Note" press=go("/note") testId="open"
+      button "About" press=go("/about") testId="about"
+      button "Player" press=go("/player") testId="player"
+
+component Timer(name: string, visible: bool):
+  state beats = 0
+  action beat:
+    beats = beats + 1
+  task clock when !visible || visitVisible():
+    every(1000, beat)
+  view:
+    text `${beats}` testId=name
+
+component Note:
+  view:
+    text "Note"
+
+component About:
+  view:
+    text "About"
+
+component Player:
+  view:
+    text "Player"
+
+component Other:
+  view:
+    text "Other"
+"#;
+
+fn open(source: &str, url: &str, width: f32) -> CoreEngine {
+    let plan = Plan::decode(&contract::compile(source).unwrap().encode()).unwrap();
+    let mut engine = CoreEngine::new(&plan, 1, host(width)).unwrap();
+    engine.open(url).unwrap();
+    engine
+}
+
+fn send(engine: &mut CoreEngine, event: Event) {
+    assert_eq!(engine.post(event), Verdict::Queued);
+    assert_eq!(engine.run(), Verdict::Accepted);
+}
+
+fn press(engine: &mut CoreEngine, name: &str) {
+    let node = find_node(engine, name);
+    send(engine, Event::Press { node });
+}
+
+/// Lets `seconds` pass, and gives how often each timer has run.
+fn after(engine: &mut CoreEngine, seconds: u32) -> [u32; 2] {
+    let by_ms = Some(f64::from(seconds) * 1000.);
+    send(engine, Event::Clock { by_ms });
+    ["seen", "all"].map(|name| {
+        let node = find_node(engine, name);
+        match engine.sync(Question::Text { node }).unwrap() {
+            Answered::Texts(texts) => texts.concat().parse().unwrap(),
+            other => panic!("{other:?}"),
+        }
+    })
+}
+
+fn resize(engine: &mut CoreEngine, width: f32) {
+    assert_eq!(engine.resize(host(width).viewport), Verdict::Accepted);
+}
+
+fn asked(engine: &mut CoreEngine) -> Vec<String> {
+    let work = engine.take_work();
+    work.iter().map(|work| work.url.clone()).collect()
+}
+
+#[test]
+fn a_covered_page_pauses_one_timer_and_keeps_its_visit() {
+    let mut engine = open(READER, "/reader", 500.);
+    let node = find_node(&mut engine, "draft");
+    let text = "kept".into();
+    send(&mut engine, Event::Text { node, text });
+    let mounted = find_node(&mut engine, "seen");
+    assert_eq!(after(&mut engine, 3), [3, 3]);
+    press(&mut engine, "open");
+    assert_eq!(after(&mut engine, 5), [3, 8]);
+    send(&mut engine, Event::Back);
+    // The timer starts again from here, with no ticks for the time away.
+    assert_eq!(after(&mut engine, 0), [3, 8]);
+    assert_eq!(after(&mut engine, 1), [4, 9]);
+    assert_eq!(find_node(&mut engine, "seen"), mounted);
+    let node = find_node(&mut engine, "written");
+    let Ok(Answered::Texts(draft)) = engine.sync(Question::Text { node }) else {
+        panic!("no draft")
+    };
+    assert_eq!(draft.concat(), "kept");
+}
+
+#[test]
+fn a_split_pane_pauses_while_a_narrow_window_hides_it() {
+    let mut engine = open(READER, "/reader", 900.);
+    press(&mut engine, "open");
+    let page = |engine: &mut CoreEngine| (engine.back_top_visit(), find_node(engine, "seen"));
+    let before = page(&mut engine);
+    assert_eq!(after(&mut engine, 2), [2, 2]);
+    resize(&mut engine, 500.);
+    assert_eq!(after(&mut engine, 4), [2, 6]);
+    resize(&mut engine, 900.);
+    assert_eq!(after(&mut engine, 0), [2, 6]);
+    assert_eq!(after(&mut engine, 1), [3, 7]);
+    assert_eq!(page(&mut engine), before);
+}
+
+#[test]
+fn a_page_pauses_while_another_tab_is_selected() {
+    let mut engine = open(READER, "/reader", 500.);
+    press(&mut engine, "other");
+    assert_eq!(after(&mut engine, 2), [0, 2]);
+    press(&mut engine, "home");
+    assert_eq!(after(&mut engine, 2), [2, 4]);
+}
+
+#[test]
+fn a_sheet_leaves_the_page_on_screen_and_a_full_screen_page_covers_it() {
+    for (page, seen) in [("about", 2), ("player", 0)] {
+        let mut engine = open(READER, "/reader", 500.);
+        press(&mut engine, page);
+        assert_eq!(after(&mut engine, 2), [seen, 2], "{page}");
+    }
+}
+
+/// A host reports a swipe back when it completes, and names the page that it left. Until the
+/// engine accepts it, the page below stays covered.
+#[test]
+fn a_cancelled_swipe_back_does_not_resume_the_page() {
+    let mut engine = open(READER, "/reader", 500.);
+    let reader = engine.back_top_visit();
+    press(&mut engine, "open");
+    engine.post_back_fenced(reader);
+    engine.run();
+    assert_eq!(engine.url(), "/note");
+    assert_eq!(after(&mut engine, 2), [0, 2]);
+    send(&mut engine, Event::Back);
+    assert_eq!(after(&mut engine, 2), [2, 4]);
+}
+
+#[test]
+fn a_covered_page_asks_for_nothing_until_it_shows() {
+    let mut engine = open(READER, "/note", 500.);
+    let feed = "https://notes.example/feed";
+    assert_eq!(asked(&mut engine), [feed]);
+    send(&mut engine, Event::Back);
+    assert_eq!(asked(&mut engine), ["https://notes.example/item"]);
+    press(&mut engine, "open");
+    send(&mut engine, Event::Back);
+    // Each return asks again, and the request without the call does not.
+    assert_eq!(asked(&mut engine), ["https://notes.example/item"]);
+
+    let mut wide = open(READER, "/note", 900.);
+    assert_eq!(asked(&mut wide).len(), 2);
+}
+
+#[test]
+fn each_window_decides_for_its_own_pages() {
+    let plan = Plan::decode(&contract::compile(READER).unwrap().encode()).unwrap();
+    let app = ExactApp::new(plan);
+    let mut windows = [900., 500.].map(|width| {
+        let mut window = CoreEngine::new(app.plan(), width as u64, host(width)).unwrap();
+        window.attach_app(app.clone(), width == 900., || {});
+        window.open("/note").unwrap();
+        window
+    });
+    let counts = windows.each_mut().map(|window| after(window, 2));
+    assert_eq!(counts, [[2, 2], [0, 2]]);
+}
+
+#[test]
+fn a_page_pauses_while_a_person_hides_its_pane() {
+    let actions = "component App:\n  action hide:\n    hidePane(\"reader\")\n  action show:\n    showPane(\"reader\")\n";
+    let buttons = "        button \"Hide\" press=hide testId=\"hide\"\n        button \"Show\" press=show testId=\"show\"\n        button \"Home\"";
+    let source =
+        READER
+            .replace("component App:\n", actions)
+            .replacen("        button \"Home\"", buttons, 1);
+    let mut engine = open(&source, "/reader", 900.);
+    press(&mut engine, "open");
+    press(&mut engine, "hide");
+    assert_eq!(after(&mut engine, 2), [0, 2]);
+    press(&mut engine, "show");
+    assert_eq!(after(&mut engine, 1), [1, 3]);
+}
+
+#[test]
+fn a_page_pauses_when_a_dual_screen_folds() {
+    let mut engine = open(READER, "/note", 560.);
+    engine.set_dual_screen(true);
+    assert_eq!(after(&mut engine, 2), [2, 2]);
+    engine.set_dual_screen(false);
+    assert_eq!(after(&mut engine, 2), [2, 4]);
+}
+
+/// The turn that takes a refused page away also uncovers the page below it.
+#[test]
+fn a_page_resumes_when_a_guard_closes_the_page_above() {
+    let source = READER
+        .replace(
+            "      note \"/note\" Note",
+            "      note \"/note\" Note:\n        when allowed else redirect reader",
+        )
+        .replace(
+            "component App:\n",
+            "component App:\n  state allowed = true\n  action close:\n    allowed = false\n",
+        )
+        .replacen(
+            "        button \"Home\"",
+            "        button \"Close\" press=close testId=\"close\"\n        button \"Home\"",
+            1,
+        );
+    let mut engine = open(&source, "/reader", 500.);
+    press(&mut engine, "open");
+    assert_eq!(after(&mut engine, 2), [0, 2]);
+    press(&mut engine, "close");
+    assert_eq!(engine.url(), "/reader");
+    let [seen, _] = after(&mut engine, 2);
+    assert_eq!(seen, 2);
+}
+
+#[test]
+fn only_an_app_that_asks_links_the_code() {
+    use exact_plan::code_links::VISIT_VISIBLE;
+    let plain = READER
+        .replace(" when visitVisible()", "")
+        .replace("!visible || visitVisible()", "visible || !visible");
+    for (source, asks) in [(READER, true), (plain.as_str(), false)] {
+        let plan = contract::compile(source).unwrap();
+        let archive = exact_core_link::archive_code(&plan);
+        assert_eq!(archive.links(VISIT_VISIBLE), asks);
+        let links = exact_core_link::emit_uikit(&plan, false, false, true, true).unwrap();
+        assert_eq!(links.contains(VISIT_VISIBLE), asks);
+        let android = exact_core_link::emit_android(&plan);
+        assert_eq!(
+            android.err().as_deref(),
+            asks.then_some(Plan::VISIT_SPLIT_REMEDY)
+        );
+    }
+}

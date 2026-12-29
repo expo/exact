@@ -357,7 +357,22 @@ fn hide_panes<'v>(
 }
 
 impl State {
-    fn hide_panes(
+    fn pane_requests(&self) -> Option<&PaneRequests> {
+        self.split_saved_styles.requests.as_ref()?.panes.as_ref()
+    }
+
+    /// The declared splits, with the widths that mounted visits ask for.
+    pub(super) fn split_panes<'a>(
+        &'a self,
+        routes: &'a exact_core_eval::routes::Routes,
+    ) -> SplitPanes<'a> {
+        SplitPanes {
+            specs: routes.splits(),
+            requests: self.pane_requests().map(|requests| &requests.by_visit),
+        }
+    }
+
+    pub(super) fn hide_panes(
         &self,
         plan: &Plan,
         geom: ViewportGeometry,
@@ -425,10 +440,13 @@ impl<const DATA: bool, const SELECT: u32> super::Session<DATA, SELECT> {
         &'a self,
         routes: &'a exact_core_eval::routes::Routes,
     ) -> SplitPanes<'a> {
-        SplitPanes {
-            specs: routes.splits(),
-            requests: self.requests().map(|requests| &requests.by_visit),
-        }
+        let specs = routes.splits();
+        let bare = SplitPanes {
+            specs,
+            requests: None,
+        };
+        let state = self.state.as_ref();
+        state.map_or(bare, |state| state.split_panes(routes))
     }
 
     /// Whether a turn has changed the presentation or the column width that a mounted page
@@ -445,8 +463,7 @@ impl<const DATA: bool, const SELECT: u32> super::Session<DATA, SELECT> {
     }
 
     fn requests(&self) -> Option<&PaneRequests> {
-        let state = self.state.as_ref()?;
-        state.split_saved_styles.requests.as_ref()?.panes.as_ref()
+        self.state.as_ref()?.pane_requests()
     }
 
     fn ignored_edges(&self, slot: SlotId) -> u8 {
