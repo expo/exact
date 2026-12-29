@@ -514,6 +514,7 @@ pub(crate) fn page_read(plan: &Plan, op: Opcode, id: u32) -> Option<String> {
 fn request_scope(plan: &Plan) -> Scope {
     let page = !plan.resource_pages.is_empty();
     Scope {
+        shares_fns: true,
         page,
         turns: page,
         visit: (!plan.visit_inputs.is_empty()).then_some("p0"),
@@ -529,6 +530,7 @@ pub(crate) fn request_expr(plan: &Plan, code: exact_plan::Code) -> Checked<Strin
 /// derives can double in print at each link, so the search stops at the limit of a probe.
 pub(crate) fn request_refusal(plan: &Plan, code: exact_plan::Code) -> Option<String> {
     let scope = Scope {
+        shares_fns: false,
         budget: Some(Default::default()),
         ..request_scope(plan)
     };

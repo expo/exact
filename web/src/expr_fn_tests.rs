@@ -207,3 +207,106 @@ fn selection_count_shares_a_length_with_another_branch() {
     ));
     assert_eq!(run.stdout, b"2 3\n", "{js}");
 }
+
+#[test]
+fn timer_and_request_scope_call_fn_sharing_hoists_before_use_and_preserves_laziness() {
+    let source = r##"fn timer_tag(kind: string, code: string) -> string =
+  (kind == "zh-tw" ? `Traditional:${code}:long-shared-timer-request-payload` :
+   kind == "zh-hk" ? `HongKong:${code}:long-shared-timer-request-payload` :
+   kind == "ja-jp" ? `Japanese:${code}:long-shared-timer-request-payload` :
+   `Default:${kind}:${code}:long-shared-timer-request-payload`)
+component App:
+  state lang0 = "zh-tw"
+  state lang1 = "zh-hk"
+  state code = "A1"
+  state armed = false
+  state out0 = ""
+  state out1 = ""
+  state out2 = ""
+  action arm:
+    armed = true
+  action tick0:
+    out0 = timer_tag(lang0, code)
+  action tick1:
+    out1 = timer_tag(lang1, code)
+  action tick2:
+    out2 = timer_tag(lang0, "T2")
+  task t0 when armed && timer_tag(lang0, code) != "":
+    after(100, tick0)
+  task t1 when armed && timer_tag(lang1, code) != "":
+    after(120, tick1)
+  task t2 when armed && timer_tag(lang0, "T2") != "":
+    after(140, tick2)
+  view:
+    column:
+      button "Arm" press=arm
+      text `${out0}|${out1}|${out2}` testId="res"
+"##;
+    let (plan, map) =
+        contract::compile_path_source_mapped(std::path::Path::new("app.contract"), source).unwrap();
+    let html = build(source).unwrap();
+    let script = &html[html.rfind("<script").expect("script")..html.rfind("</script>").unwrap()];
+    let t_pos = script
+        .find("const T=[")
+        .expect("expected root timer table const T=[");
+    // Hoisted once for ordered timer actions (`f0`) and once for unordered timer gates (`g0`),
+    // rather than expanded inline across all 6 timer sites (24 occurrences).
+    let f0_pos = script
+        .find("const f0=")
+        .expect("expected hoisted ordered fn f0");
+    let g0_pos = script
+        .find("const g0=")
+        .expect("expected hoisted unordered fn g0");
+    assert!(
+        f0_pos < t_pos && g0_pos < t_pos,
+        "hoisted declarations must precede const T=["
+    );
+    assert_eq!(
+        script.matches("f0(").count(),
+        3,
+        "expected 3 hoisted f0 calls in timer actions"
+    );
+    assert_eq!(
+        script.matches("g0(").count(),
+        3,
+        "expected 3 hoisted g0 calls in timer gates"
+    );
+    assert_eq!(
+        script.matches("long-shared-timer-request-payload").count(),
+        8,
+        "timer_tag body should appear only in f0 and g0 definitions"
+    );
+
+    let ids = ["res".to_owned()];
+    let [shown] = pages(&[html], &ids).try_into().unwrap();
+    assert_eq!(
+        shown,
+        engine(source, &ids),
+        "initial timer web vs native parity"
+    );
+    assert_eq!(shown["res"], "||");
+
+    let mut wp_shared = crate::plan::Plan::new(&plan);
+    wp_shared.expansions = Some(map.expansions());
+    let mut req_shared = String::new();
+    for t in wp_shared.timers.iter() {
+        req_shared.push_str(&super::request_expr(&wp_shared, t.gate).unwrap());
+    }
+    let defs_shared = super::fns::definitions(&wp_shared, &[&req_shared]);
+    let shared_utf8 = req_shared.len() + defs_shared.len();
+    assert!(
+        defs_shared.contains("const g0="),
+        "request_expr must hoist shared fn: {defs_shared}"
+    );
+    let mut wp_un = crate::plan::Plan::new(&plan);
+    wp_un.expansions = Some(map.expansions());
+    let mut req_un = String::new();
+    for t in wp_un.timers.iter() {
+        req_un.push_str(&super::lower(&wp_un, t.gate, &super::Scope::default()).unwrap());
+    }
+    let unshared_utf8 = req_un.len();
+    assert!(
+        shared_utf8 < unshared_utf8,
+        "expected net UTF-8 byte reduction for request_expr sharing: shared={shared_utf8} vs unshared={unshared_utf8}"
+    );
+}
