@@ -28,6 +28,19 @@ import UIKit
   objc_setAssociatedObject(
     page, RouteMotion.key, wire.isEmpty ? nil : RouteMotion(wire),
     .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+  if let nav = page.navigationController, nav.topViewController === page {
+    RouteSwipe.of(nav)?.updateContentPop()
+  }
+}
+
+@MainActor func applyRouteMotions(_ host: SessionView, _ revision: Revision) {
+  guard routeMotionChanged(revision) else { return }
+  // A departing controller keeps its exit until UIKit finishes the pop.
+  for entry in host.entryByNode.values {
+    if let page = host.controllers[entry.visit] {
+      setRouteMotion(host, entry, page)
+    }
+  }
 }
 
 @MainActor func configureFullscreenMotion(_ host: SessionView, _ nav: UINavigationController) {
@@ -142,9 +155,11 @@ extension SessionView: UIViewControllerTransitioningDelegate {
 }
 
 @MainActor func installRouteSwipe(_ host: SessionView, _ nav: UINavigationController) {
-  guard RouteSwipe.of(nav) == nil else { return }
-  let swipe = RouteSwipe(nav)
-  objc_setAssociatedObject(nav, RouteSwipe.key, swipe, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+  if RouteSwipe.of(nav) == nil {
+    objc_setAssociatedObject(
+      nav, RouteSwipe.key, RouteSwipe(nav), .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+  }
+  RouteSwipe.of(nav)?.updateContentPop()
 }
 
 @MainActor private final class RouteSwipe: NSObject, UIGestureRecognizerDelegate {
@@ -164,15 +179,28 @@ extension SessionView: UIViewControllerTransitioningDelegate {
     edge.delegate = self
     nav.view.addGestureRecognizer(edge)
     nav.interactivePopGestureRecognizer?.require(toFail: edge)
-    if #available(iOS 26, *) {
-      nav.interactiveContentPopGestureRecognizer?.require(toFail: edge)
+  }
+
+  private var suspendedContentPop = false
+
+  func updateContentPop() {
+    guard #available(iOS 26, *), let nav, let content = nav.interactiveContentPopGestureRecognizer
+    else { return }
+    if RouteMotion.of(nav.topViewController) != nil {
+      if content.isEnabled {
+        content.isEnabled = false
+        suspendedContentPop = true
+      }
+    } else if suspendedContentPop {
+      content.isEnabled = true
+      suspendedContentPop = false
     }
   }
 
   func gestureRecognizerShouldBegin(_ gesture: UIGestureRecognizer) -> Bool {
     guard let nav, nav.viewControllers.count > 1, nav.transitionCoordinator == nil,
       nav.presentedViewController == nil, let page = nav.topViewController,
-      let host = nav.delegate as? SessionView, !host.guardsPop(page), RouteMotion.of(page) != nil
+      page.navigationItem.allowsPopGesture, RouteMotion.of(page) != nil
     else { return false }
     return true
   }

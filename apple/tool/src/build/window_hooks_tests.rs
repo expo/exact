@@ -1307,20 +1307,58 @@ fn only_a_restorable_window_with_a_lookup_links_the_interval() {
 #[test]
 fn route_motion_only_links_for_a_stack_with_blocks_or_reload() {
     let app = include_str!("../../tests/navigation/route_motion.contract");
-    let plain = app.replace(r#" class=(e.name == "plain" ? none : Fade)"#, "");
-    for (source, blocks) in [(plain.as_str(), false), (app, true)] {
+    let plain = include_str!("../../tests/navigation/page_ground.contract");
+    use crate::build::{
+        core_archive,
+        core_product::{Own, Selected},
+        prebuilt::{registry, Recipe, ResidentKind},
+        session_archive::SessionArchive,
+        BuildAction,
+    };
+    let flag = "exact_route_motion";
+    let (_, resident_router) = registry(true, true, &[]).unwrap();
+    for (source, blocks) in [(plain, false), (app, true)] {
         let plan = contract::compile(source).unwrap();
-        for reload in [false, true] {
+        let mut own = Selected::of(&BuildAction::LinkOwn(Own::Core));
+        own.select_app_providers(&plan, &serde_json::Value::Null, true)
+            .unwrap();
+        assert_eq!(
+            core_archive::plan_cfgs(&own.config).any(|arg| arg.contains(flag)),
+            blocks
+        );
+        let archive = SessionArchive::for_plan(&plan, false, None).unwrap_or_default();
+        let (_, _, args) = archive.recipe("out", "aarch64-apple-ios", "rust-native", "session");
+        assert_eq!(args.iter().any(|arg| arg.contains(flag)), blocks);
+        for (resident, dynamic, canvas) in [
+            (false, false, false),
+            (false, true, false),
+            (true, false, false),
+            (true, false, true),
+        ] {
             let mut hooks = super::super::SwiftHooks::default();
-            hooks.configure_window_hosts(&plan, true, false, false, false, reload);
+            hooks.canvas = canvas;
+            hooks.resident = resident;
+            let router = if resident {
+                resident_router
+            } else {
+                plan.router.is_some()
+            };
+            hooks.configure_window_hosts(&plan, router || dynamic, false, false, false, dynamic);
             let (mut header, mut swift) = (String::new(), String::new());
             hooks.emit_field_strings(false, &mut header, &mut swift);
             emit_owner_hooks(&mut swift, &hooks);
-            assert_eq!(swift.contains("class RouteAnimator"), blocks || reload);
-            assert_eq!(
-                header.contains("exact_snapshot_route_motion"),
-                blocks || reload
-            );
+            let enabled = if resident {
+                let kind = if canvas {
+                    ResidentKind::Canvas
+                } else {
+                    ResidentKind::Core
+                };
+                Recipe::new(kind).rust_flags(false, None).contains(flag)
+            } else {
+                dynamic || blocks
+            };
+            assert_eq!(swift.contains("class RouteAnimator"), enabled);
+            assert_eq!(header.contains("exact_snapshot_route_motion"), enabled);
         }
     }
 }

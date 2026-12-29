@@ -395,10 +395,25 @@ fn route_motion() -> Result<()> {
         name,
         &source,
     )?;
-    run_ui(
-        name,
-        app,
-        "testRouteMotion",
-        include_str!("RouteMotion.swift"),
-    )
+    let swift = include_str!("RouteMotion.swift").replace("PRODUCT_IDENTIFIER", &app.identifier);
+    let mut device = Simulator::named_for_automation(&format!("{name}-{}", std::process::id()))?;
+    let outcome = device
+        .install(&app)
+        .and_then(|()| ui::run_xctest(&device, "testRouteMotion", &swift))
+        .and_then(|()| {
+            exact_apple_tool::simulator::simctl(&[
+                "spawn",
+                &device.id,
+                "defaults",
+                "write",
+                "com.apple.Accessibility",
+                "ReduceMotionEnabled",
+                "-bool",
+                "YES",
+            ])?;
+            ui::run_xctest(&device, "testReducedRouteMotion", &swift)
+        });
+    let deleted = device.delete();
+    outcome?;
+    deleted
 }

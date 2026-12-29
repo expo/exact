@@ -43,6 +43,11 @@ impl SwiftHooks {
         registry: &mut String,
     ) {
         let prefix = if companion { "exact_images_" } else { "exact_" };
+        if self.route_motion {
+            let changed = format!("{prefix}revision_route_motion_changed");
+            *header += &format!("_Bool {changed}(const void *);\n");
+            *registry += &format!("func routeMotionChanged(_ revision: Revision) -> Bool {{ {changed}(revision.raw) }}\n");
+        }
         for (selected, symbol, function) in [
             (self.list_rotors, "list_rotor", "listRotorName"),
             (self.route_motion, "route_motion", "routeMotionWire"),
