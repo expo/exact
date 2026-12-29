@@ -476,7 +476,7 @@ fn a_pinch_is_refused_with_what_windows_has() {
 #[test]
 fn local_traits_are_refused_with_alternatives() {
     let why = refused(&plan(
-        r#"type Box = { horizontalSizeClass: string?, verticalSizeClass: string?, tabAccessoryEnvironment: string? }
+        r#"type Box = { horizontalSizeClass: string?, verticalSizeClass: string?, tabAccessoryEnvironment: string?, isTabBarShowingSections: bool? }
 component App
   resource box = exactGeometry("review") as shape Box
   view
@@ -488,6 +488,8 @@ component App
         "horizontalSizeClass",
         "verticalSizeClass",
         "tabAccessoryEnvironment",
+        "isTabBarShowingSections",
+        "page shortcuts",
         "both placements",
         "exactViewport()",
     ] {

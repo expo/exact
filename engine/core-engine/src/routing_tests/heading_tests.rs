@@ -1,9 +1,24 @@
 use super::{host, Host, Op};
 use exact_engine_api::Engine;
 
+fn uikit_host(plan: &exact_plan::Plan) -> Host {
+    let mut inputs = crate::failure_tests::test_host(exact_engine_api::Viewport {
+        width: 320.,
+        height: 640.,
+        font: 16.,
+    });
+    inputs.column = exact_core_plan::StyleColumn::Ios;
+    let mut links = exact_core_link::dynamic(inputs.column);
+    links.native = Some(&exact_core_plan::native_tables::NativeTables::UIKIT_TEST);
+    Host {
+        engine: crate::CoreEngine::selected(plan, 1, inputs, links).unwrap(),
+        scene: Default::default(),
+        last: None,
+    }
+}
+
 #[test]
 fn plain_dialog_header_stays_in_the_sheet_beside_a_projected_route_header() {
-    use crate::failure_tests::test_host;
     use exact_scene::{Chrome, Covered, TextStyle};
 
     let plan = contract::compile(
@@ -22,19 +37,7 @@ component App:
 "#,
     )
     .unwrap();
-    let mut inputs = test_host(exact_engine_api::Viewport {
-        width: 320.,
-        height: 640.,
-        font: 16.,
-    });
-    inputs.column = exact_core_plan::StyleColumn::Ios;
-    let mut links = exact_core_link::dynamic(inputs.column);
-    links.native = Some(&exact_core_plan::native_tables::NativeTables::UIKIT_TEST);
-    let mut h = Host {
-        engine: crate::CoreEngine::selected(&plan, 1, inputs, links).unwrap(),
-        scene: Default::default(),
-        last: None,
-    };
+    let mut h = uikit_host(&plan);
     h.engine.open("/").unwrap();
     h.apply(&Op::Present);
     let (bar, header, title) = (h.node("bar"), h.node("header"), h.node("title"));
@@ -718,7 +721,11 @@ fn sidebar_favorites_keep_the_deck_visit() {
     use exact_scene::TabBarItem;
     let plan =
         contract::compile(include_str!("../../../../apps/duo-lab/favorites.contract")).unwrap();
-    let mut h = Host::new(&plan);
+    let mut h = if cfg!(exact_host_appkit) {
+        Host::new(&plan)
+    } else {
+        uikit_host(&plan)
+    };
     h.apply(&Op::Open("/review"));
     h.apply(&Op::Present);
     let link = h.node("deck-42");

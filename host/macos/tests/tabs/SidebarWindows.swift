@@ -6,6 +6,9 @@ extension ExactMacAppDelegate {
       let sidebar = window.contentViewController as? MacTabSidebar,
       let windows = windowRegistryStorage as? MacWindowRegistry
     else { fatalError("missing window or sidebar") }
+    func placement(_ test: SidebarChecks) -> String? {
+      test.id("placement-library").flatMap { test.host.snapshot?.text($0) }
+    }
     let again = CommandLine.arguments.contains("again")
     let main = SidebarChecks(window: window, host: host, sidebar: sidebar)
     window.orderFrontRegardless()
@@ -57,6 +60,7 @@ extension ExactMacAppDelegate {
     expect(main.edge >= 160 && main.edge != 280, "the page starts at \(main.edge)")
     let title = main.id("title-library").flatMap { host.snapshot?.node($0)?.height } ?? -1
     expect(title == 0, "the title bar covers \(title) points of a page below it")
+    expect(placement(main) == "sidebar", "no sidebar reading")
     move(main, 280)
     main.toggle()
     expect(main.edge == 0, "the page starts at \(main.edge)")
@@ -90,6 +94,7 @@ extension ExactMacAppDelegate {
 
     // A page without tabs keeps its own items, and the width waits.
     main.press("focus-library")
+    expect(placement(main) == "none", "hidden owner kept its placement")
     expect(main.shows("focus") && main.edge == 0, "the page starts at \(main.edge)")
     expect(
       main.items.count == 2 && main.items[0].rawValue == "exact.nav.back", "\(main.items)")
@@ -102,6 +107,8 @@ extension ExactMacAppDelegate {
     expect(second.edge != 280, "the second window took the width of the first")
     move(second, 240)
     saving { second.toggle() }
+    expect(
+      placement(second) == "none" && placement(main) == "sidebar", "windows shared a placement")
     second.window.close()
     second = notes()
     expect(second.edge == 0, "the hidden sidebar came back at \(second.edge)")

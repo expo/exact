@@ -486,6 +486,7 @@ selection_flags! {
         radio_strips: true from selection::segments(plan, Role::Radiogroup, Role::Radio, AccessibilityChecked),
         tab_sidebar: true from exact_core_link::plan_uses_native_tab_bar(plan)
             && exact_core_link::plan_uses_sidebar_tabs(plan),
+        tab_presentation: true [hint] derived(base.tab_sidebar && plan.resources.iter().any(|r| exact_core_plan::geometry_tab_presentation(plan, r))),
         sidebar_menus: true derived(base.tab_sidebar
             && (selection::tab_menus(plan) || selection::tab_contexts(plan))),
         sidebar_drops: true derived(base.tab_sidebar && selection::tab_drops(plan)),
@@ -1204,6 +1205,7 @@ pub(crate) fn select_with_modules(
     // Every selected entry must accept a WorkerSession. Companions with
     // direct engine access stay on the ordinary captured session.
     s.worker_engine = config.worker_engine
+        && !s.tab_presentation
         && !s.archive_plan.playback.audio_level
         && release
         && s.scroll

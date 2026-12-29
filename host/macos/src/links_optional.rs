@@ -70,6 +70,16 @@ pub(crate) fn emit_optional_host_links(
     header: &mut String,
     swift: &mut String,
 ) {
+    if selected.tab_presentation
+        && (selected.origin || selected.captured.is_some() && !selected.native_hints)
+    {
+        exact_apple_tool::build::measured::bind_view_geometry(
+            selected.view_prefix(),
+            header,
+            swift,
+        );
+    }
+    swift_sources!(swift; selected.tab_presentation => [include_str!("../swift/TabPresentation.swift")]);
     let geometry = selected.scroll;
     let worker = geometry && selected.worker_engine;
     bindings! { header, swift, "exact_worker_";
