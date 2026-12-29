@@ -147,16 +147,22 @@ fn vs_main(@builtin(vertex_index) vertex: u32, quad: Quad) -> Fragment {
     return exact(quad, span, on_screen(select(span.hull.xy, span.hull.zw, far)));
 }
 
+// One of 24 digits, from the left. In place of an array: the compiler of a PowerVR D-Series (a Pixel 10
+// Pro XL, driver 6794074) reads the wrong stop where one array's element is the index into another.
+fn digit(digits: vec3<u32>, at: u32) -> u32 {
+    return (digits[at / 8u] >> (28u - 4u * (at % 8u))) & 15u;
+}
+
 // The hull without the cross, for `fs_box` and `fs_main`. The cross is that of the hole if there is
 // one. The 26 vertices make a strip around it: each pair is a point of the hull's edge and one of
 // the cross's.
 @vertex
 fn vs_edge(@builtin(vertex_index) vertex: u32, quad: Quad) -> Fragment {
     var span = span(quad);
-    var x = array<u32, 24>(2, 2, 3, 3, 5, 3, 5, 4, 5, 4, 5, 3, 3, 3, 2, 2, 0, 2, 0, 1, 0, 1, 0, 2);
-    var y = array<u32, 24>(0, 1, 0, 1, 0, 2, 2, 2, 3, 3, 5, 3, 5, 4, 5, 4, 5, 3, 3, 3, 2, 2, 0, 2);
     let at = vertex % 24u;
-    return exact(quad, span, on_screen(vec2f(span.x[x[at]], span.y[y[at]])));
+    let x = digit(vec3<u32>(0x22335354u, 0x54533322u, 0x02010102u), at);
+    let y = digit(vec3<u32>(0x01010222u, 0x33535454u, 0x53332202u), at);
+    return exact(quad, span, on_screen(vec2f(span.x[x], span.y[y])));
 }
 
 struct Core {
@@ -173,10 +179,10 @@ struct Core {
 @vertex
 fn vs_core(@builtin(vertex_index) vertex: u32, quad: Quad) -> Core {
     var span = span(quad);
-    var x = array<u32, 14>(1, 4, 1, 4, 2, 3, 2, 3, 3, 2, 2, 3, 2, 3);
-    var y = array<u32, 14>(2, 2, 3, 3, 3, 3, 4, 4, 4, 1, 1, 1, 2, 2);
+    let x = digit(vec3<u32>(0x14142323u, 0x32232300u, 0x00000000u), vertex);
+    let y = digit(vec3<u32>(0x22333344u, 0x41112200u, 0x00000000u), vertex);
     var out: Core;
-    out.position = on_screen(vec2f(span.x[x[vertex]], span.y[y[vertex]]));
+    out.position = on_screen(vec2f(span.x[x], span.y[y]));
     out.mask = quad.mask;
     out.texel = -vec2<i32>(floor(span.outer.xy));
     out.colour = floor(quad.colour * 255.0 + 0.5);
