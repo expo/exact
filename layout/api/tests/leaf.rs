@@ -345,15 +345,15 @@ fn a_contained_object_waits_for_its_host() {
     let releases = LayoutReleases::default();
     let mut job = releases.job(1, 1, tree, registry());
     assert_eq!(width(&mut job, node), px(37));
-    job.write(move |tree| {
+    let _ = job.write(move |tree| {
         let mut text = TextStyle::default();
         text.font.size = 20.;
         tree.set_text_style(node, text);
     });
     assert_eq!(layout(&mut job, node), unavailable);
-    job.write(move |tree| post(tree, node, Rc::new(Refuses)));
+    let _ = job.write(move |tree| post(tree, node, Rc::new(Refuses)));
     assert_eq!(layout(&mut job, node), unavailable);
-    job.write(move |tree| post(tree, node, image));
+    let _ = job.write(move |tree| post(tree, node, image));
     assert_eq!(width(&mut job, node), px(37));
 }
 

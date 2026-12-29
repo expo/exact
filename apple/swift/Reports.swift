@@ -158,6 +158,7 @@ extension SessionView: UIScrollViewDelegate {
     guard let scroll = view as? UIScrollView else { return }
     let delegate = scroll.delegate
     scroll.delegate = nil
+    (scroll as? ReportingScroll)?.reportAxis = 0
     setScrollDrag(view, id, nil)
     resetPagePan(scroll)
     discardRevealTravel(scroll)
@@ -372,7 +373,7 @@ extension SessionView: UIScrollViewDelegate {
     // travel from its real origin. Other prefetches can still lead the port.
     let fast = abs(delta) > 120 && abs(delta) < port * 2.8
     let rawLead =
-      fast && (axis.across || !listGestureHook(self, id, node.generation)) ? delta * 1.15 : 0
+      fast && !listGestureHook(self, id, node.generation) ? delta * 1.15 : 0
     let clampedLead = max(-port * 0.85, min(port * 0.85, rawLead))
     let reportOffset = predict ? max(0, min(axis.maximum, offset + clampedLead)) : axis.offset
     reports.settleWork.removeValue(forKey: id)?.cancel()

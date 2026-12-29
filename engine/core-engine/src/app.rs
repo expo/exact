@@ -952,6 +952,12 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let mut text = String::new();
         for row in &self.plan.restoration_state {
             let slot = self.plan.slot(row.slot);
+            // An empty line leaves this slot at the next launch's default.
+            #[cfg(any(not(exact_core_product), exact_forget))]
+            if !session.window_choice(row.slot) {
+                text.push('\n');
+                continue;
+            }
             text.push_str(self.plan.str(slot.name));
             text.push('=');
             exact_plan_observe::encode(session.slot(row.slot)?, &mut text);
@@ -969,8 +975,11 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let mut writes = Vec::new();
         for row in &self.plan.restoration_state {
             let slot = self.plan.slot(row.slot);
-            let value = lines
-                .next()?
+            let line = lines.next()?;
+            if line.is_empty() {
+                continue;
+            }
+            let value = line
                 .strip_prefix(self.plan.str(slot.name))?
                 .strip_prefix('=')?;
             writes.push((
@@ -1007,7 +1016,13 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             if self.window.app.is_none() {
                 self.window.seen_auth_epoch += 1;
             }
-            self.settle_root_state(store.window_defaults.clone());
+            if matches!(
+                self.settle_root_state(store.window_defaults.clone()),
+                exact_engine_api::Verdict::Accepted | exact_engine_api::Verdict::Idle
+            ) {
+                #[cfg(any(not(exact_core_product), exact_forget))]
+                self.session.as_mut().unwrap().replace_window_choices(&[]);
+            }
         }
     }
 
@@ -1065,8 +1080,17 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         &mut self,
         writes: Vec<(exact_plan::SlotsId, exact_plan::Value)>,
     ) -> Result<(), String> {
+        #[cfg(any(not(exact_core_product), exact_forget))]
+        let choices: Vec<_> = writes.iter().map(|(id, _)| *id).collect();
         match self.settle_root_state(writes) {
-            exact_engine_api::Verdict::Accepted | exact_engine_api::Verdict::Idle => Ok(()),
+            exact_engine_api::Verdict::Accepted | exact_engine_api::Verdict::Idle => {
+                #[cfg(any(not(exact_core_product), exact_forget))]
+                self.session
+                    .as_mut()
+                    .unwrap()
+                    .replace_window_choices(&choices);
+                Ok(())
+            }
             verdict => Err(format!("window restore refused: {verdict:?}")),
         }
     }
@@ -1155,6 +1179,15 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let verdict = self.apply_restored_router(snap.router, hold);
         if verdict != exact_engine_api::Verdict::Accepted {
             return Err(format!("failed to apply restored router: {verdict:?}"));
+        }
+        #[cfg(all(exact_restoration_state, any(not(exact_core_product), exact_forget)))]
+        if self.plan.has_restoration_state() {
+            // The restored values already match, but a chosen default must survive export.
+            let choices: Vec<_> = writes.iter().map(|(id, _)| *id).collect();
+            self.session
+                .as_mut()
+                .unwrap()
+                .replace_window_choices(&choices);
         }
         Ok(())
     }

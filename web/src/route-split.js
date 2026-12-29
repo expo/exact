@@ -6,7 +6,8 @@ function routeSplitAsk(visit,value){
   routeSplitAsks.set(visit,ask);
 }
 function routeSplitSpec(visit){return routeSplitAsks.get(visit[0])===0?undefined:routeSplits[visit[1]];}
-/*}else{*//*}split-asks*/const routeSplitNodes=new Map(),routeSplitPanes=[];let routeSplitHostEl=null,routeSplitMeasuredW=null,routeSplitRo=null;
+/*}else{*//*}split-asks*/const routeSplitNodes=new Map(),routeSplitPanes=[];
+let routeSplitCandidate,routeSplitHostEl=null,routeSplitMeasuredW=null,routeSplitRo=null;
 function routeSplitObserve(host){
   if(host===routeSplitHostEl)return;
   routeSplitRo?.disconnect();
@@ -252,6 +253,7 @@ routeSplitMedia.addEventListener('change',({matches})=>{
 });
 /*split-decl{*/function routeSplitDeclCommit(){
   routeSplitPanes.length=0;
+  routeSplitCandidate=undefined;
   const stack=nav.stack;
   for(const [id,node]of routeSplitNodes)if(!node.isConnected/*leaving{*/||isLeaving(node)/*}else{*//*}leaving*/)/*split-asks{*/{routeSplitNodes.delete(id);routeSplitAsks.delete(id);}/*}else{*/routeSplitNodes.delete(id);/*}split-asks*/
   const root=routeSplitNodes.get(stack.find(([id])=>routeSplitNodes.has(id))?.[0]),host=root?.parentElement??r;
@@ -324,6 +326,7 @@ function routeSplitPlace(root,host,stack,w,fold){
       routeSplitInert(node,i!==stack.length-1);
       continue;
     }/*}else{*//*}split-overlay*/
+    if(isTop&&spec&&(fold||w>=spec[1]))routeSplitCandidate=node;
     node.dataset.routeCol=String(c);
     const colW=widths.get(i),list=colW!==undefined;
     if(list||!modal&&isTop&&spec&&hasEmpty){

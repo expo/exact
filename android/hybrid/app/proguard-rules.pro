@@ -179,6 +179,7 @@
     private void onNativeStatus(java.lang.String);
     private void onNativeRecord(java.lang.String);
     private void onNativeHapticsAvailable();
+    private void onNativeShakeWanted(boolean);
     private byte[] onNativeShapeLine(java.lang.String, float, boolean);
     private byte[] onNativeRasterizeGlyph(int, int, float);
 }

@@ -7,6 +7,13 @@ let chromeSegmentFlag: UInt32 = 1 << 17
 /// A tap opens the item's menu, so the item has no action of its own.
 let barMenuTap: UInt32 = 1 << 30
 
+@MainActor private func layoutTabBarHostHook(_: UIView) {}
+@MainActor private func makeBarSelect(_: some UIView, _: UInt32, _: Snapshot) -> ProjectedBarButton?
+{ nil }
+@MainActor private func refreshBarSelects(
+  _: some UIView, _: Snapshot, _: Set<UInt32>, _: Set<UInt32>, _: Set<UInt32>
+) {}
+
 @MainActor func projectedOverflow(_: some UINavigationItem) -> [UIBarButtonItem] { [] }
 
 // A module can install a menu anywhere in the navigation item. Replace
@@ -597,7 +604,9 @@ extension SessionView {
   private func showToolbar(_ nav: UINavigationController, _ page: UIViewController, animated: Bool)
   {
     let hidden = page.toolbarItems?.isEmpty != false
-    if nav.isToolbarHidden != hidden { nav.setToolbarHidden(hidden, animated: animated) }
+    guard nav.isToolbarHidden != hidden else { return }
+    nav.setToolbarHidden(hidden, animated: animated)
+    layoutTabBarHostHook(self)
   }
 
   func preparePopChrome(
@@ -815,6 +824,9 @@ extension SessionView {
         view.isUserInteractionEnabled = false
         if #available(iOS 26, *) { barButton.hidesSharedBackground = true }
         if !item.spec.isEmpty { barButton.accessibilityLabel = item.spec }
+      } else if let select = makeBarSelect(self, id, s) {
+        barButton = select
+        barButton.toolbarGroup = item.group
       } else {
         let (title, symbol, label) = decodeChromeItemSpec(item.spec)
         let image = symbolImage(symbol, points: 22)
@@ -1169,6 +1181,7 @@ extension SessionView {
     if changed || nodesRemoved || !itemRoutes.isEmpty {
       ChromeBarCache.attached(to: self)?.prune(liveControllers: controllers, in: s, on: self)
     }
+    refreshBarSelects(self, s, touched, ancestors, gates)
     if !changed && !touched.isEmpty { refreshChromeTitles(touched) }
     remountReleasedReadoutsHook(self, s)
   }

@@ -224,3 +224,40 @@ fn seeded_a_game_needs_no_part_for_app_surfaces() {
     let reply = String::from_utf8(output.stdout).unwrap();
     assert!(output.status.success(), "{reply}");
 }
+
+#[test]
+fn a_build_names_the_pictures_that_it_leaves_out_of_a_drag() {
+    let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let root = dir.path();
+    fs::write(
+        root.join("app.json"),
+        r#"{"app":{"id":"org.example.album","name":"Album"}}"#,
+    )
+    .unwrap();
+    fs::create_dir(root.join("assets")).unwrap();
+    fs::write(root.join("assets/damaged.png"), "Tea").unwrap();
+    let build = |files: &str| {
+        let source = format!(
+            r#"component App:
+  state name = "a.png"
+  view:
+    link href="/" draggable=true dataTransfer=DataTransfer(files=[{files}], names=["Trip"]):
+      text "Trip"
+"#
+        );
+        fs::write(root.join("app.contract"), source).unwrap();
+        let output = Command::new(env!("CARGO_BIN_EXE_exact"))
+            .current_dir(root)
+            .args(["build", "linux", "--plan", "--json"])
+            .output()
+            .unwrap();
+        let reply = String::from_utf8(output.stdout).unwrap();
+        assert!(
+            reply.contains("`assets/damaged.png`: it is damaged"),
+            "{reply}"
+        );
+        output.status.success()
+    };
+    assert!(build("`assets/${name}`"));
+    assert!(!build("\"assets/damaged.png\""));
+}

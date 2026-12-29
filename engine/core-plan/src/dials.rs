@@ -169,6 +169,9 @@ pub(crate) fn has_colour(field: F) -> bool {
         | F::TimelineScope
         | F::ScrollTimelineName
         | F::ScrollTimelineAxis
+        | F::ViewTimelineName
+        | F::ViewTimelineAxis
+        | F::ViewTimelineInset
         | F::DragTimeline
         | F::Cursor
         | F::StrokeDasharray
