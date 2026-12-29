@@ -11,9 +11,11 @@ let browser;
 beforeAll(async () => {
   fixtures = await buildFixtures();
   const carrierFile = join(ROOT, 'app-library/web/carrier.mjs');
+  const kotlinAdapterFile = join(ROOT, 'app-library/kotlin/web/adapter.mjs');
   const html = `<!doctype html><meta charset="utf-8"><title>app-library web</title>
 <script type="module">
 import { start, LibraryFailure } from '/carrier.mjs';
+import { adaptKotlinWasm, KOTLIN_WASM_OPTIONS } from '/kotlin/adapter.mjs';
 
 const ENC = new TextEncoder();
 const DEC = new TextDecoder('utf-8', { fatal: true });
@@ -86,9 +88,16 @@ function orders(rows) {
   return { table: buf, expected };
 }
 
-window.runSuite = async (url) => {
+window.runSuite = async (url, kind = 'plain') => {
   const res = await fetch(url);
-  const mod = await WebAssembly.compile(await res.arrayBuffer());
+  let mod;
+  if (kind === 'kotlin') {
+    const { importObject } = await import('/kotlin/notes_kotlin.import-object.mjs');
+    const wasmMod = await WebAssembly.compile(await res.arrayBuffer(), KOTLIN_WASM_OPTIONS);
+    mod = adaptKotlinWasm(wasmMod, importObject);
+  } else {
+    mod = await WebAssembly.compile(await res.arrayBuffer());
+  }
   const { table, expected } = orders(4096);
   const args = (items = []) => encodeValue({ tag: 6, items });
 
@@ -171,6 +180,23 @@ window.runSuite = async (url) => {
       if (path === '/c.wasm' && fixtures.cPath) {
         return new Response(Bun.file(fixtures.cPath), { headers: { 'Content-Type': 'application/wasm' } });
       }
+      if (path === '/kotlin/adapter.mjs') {
+        return new Response(Bun.file(kotlinAdapterFile), { headers: { 'Content-Type': 'text/javascript' } });
+      }
+      if (fixtures.kotlin) {
+        if (path === '/kotlin/notes_kotlin.wasm') {
+          return new Response(Bun.file(fixtures.kotlin.wasmPath), { headers: { 'Content-Type': 'application/wasm' } });
+        }
+        if (path === '/kotlin/notes_kotlin.import-object.mjs') {
+          return new Response(Bun.file(fixtures.kotlin.importObjectPath), { headers: { 'Content-Type': 'text/javascript' } });
+        }
+        if (path === '/kotlin/notes_kotlin.js-builtins.mjs') {
+          return new Response(Bun.file(fixtures.kotlin.jsBuiltinsPath), { headers: { 'Content-Type': 'text/javascript' } });
+        }
+        if (path === '/kotlin/exact-host.mjs') {
+          return new Response(Bun.file(fixtures.kotlin.hostStubPath), { headers: { 'Content-Type': 'text/javascript' } });
+        }
+      }
       return new Response(null, { status: 404 });
     },
   });
@@ -199,12 +225,13 @@ test('Rust and C wasm32 modules run end-to-end in real Chrome', async () => {
   await send('Page.navigate', { url: server.url.href });
   await loaded;
 
-  const targets = [['Rust', '/rust.wasm']];
-  if (fixtures.cPath) targets.push(['C', '/c.wasm']);
+  const targets = [['Rust', '/rust.wasm', 'plain']];
+  if (fixtures.cPath) targets.push(['C', '/c.wasm', 'plain']);
+  if (fixtures.kotlin) targets.push(['Kotlin', '/kotlin/notes_kotlin.wasm', 'kotlin']);
 
-  for (const [language, wasmUrl] of targets) {
+  for (const [language, wasmUrl, kind] of targets) {
     const evaluated = await send('Runtime.evaluate', {
-      expression: `window.runSuite(${JSON.stringify(wasmUrl)})`,
+      expression: `window.runSuite(${JSON.stringify(wasmUrl)}, ${JSON.stringify(kind)})`,
       awaitPromise: true,
       returnByValue: true,
     });

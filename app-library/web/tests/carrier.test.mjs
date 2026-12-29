@@ -37,6 +37,7 @@ beforeAll(async () => {
   fixtures = await buildFixtures();
   libraries = [['Rust', fixtures.rustModule]];
   if (fixtures.cModule) libraries.push(['C', fixtures.cModule]);
+  if (fixtures.kotlin) libraries.push(['Kotlin', fixtures.kotlin.library]);
   carelessMod = await buildRustWasm(
     join(ROOT, 'app-library/web/tests/careless.rs'),
     'exact_library_careless',

@@ -421,10 +421,44 @@ function checkModuleShape(module) {
   return exportKinds;
 }
 
+function isBrowserLibrary(module) {
+  return module !== null && typeof module === 'object' && typeof module.instantiate === 'function';
+}
+
+function checkBrowserExports(exports) {
+  if (!exports || typeof exports !== 'object') {
+    throw new TypeError('expected browser library instantiate() to return { exports }');
+  }
+  const exportKinds = new Map();
+  for (const [name, value] of Object.entries(exports)) {
+    if (value instanceof WebAssembly.Memory) exportKinds.set(name, 'memory');
+    else if (typeof value === 'function') exportKinds.set(name, 'function');
+  }
+  for (const [name, kind] of REQUIRED_EXPORTS) {
+    if (exportKinds.get(name) !== kind) {
+      throw new Error(`the library does not export ${kind} ${name}`);
+    }
+  }
+  return exportKinds;
+}
+
+function instantiateModule(module, imports) {
+  return isBrowserLibrary(module)
+    ? module.instantiate(imports)
+    : new WebAssembly.Instance(module, imports);
+}
+
 function inspectModule(module) {
-  const exportKinds = checkModuleShape(module);
   const inert = { exact: { wake() {}, read() { return 1; } } };
-  const instance = new WebAssembly.Instance(module, inert);
+  let exportKinds;
+  let instance;
+  if (isBrowserLibrary(module)) {
+    instance = module.instantiate(inert);
+    exportKinds = checkBrowserExports(instance.exports);
+  } else {
+    exportKinds = checkModuleShape(module);
+    instance = new WebAssembly.Instance(module, inert);
+  }
   const ptr = instance.exports.exact_library() >>> 0;
   const buf = instance.exports.memory.buffer;
   if (ptr === 0 || (ptr & 3) !== 0 || ptr + LIBRARY_SIZE > buf.byteLength) {
@@ -716,7 +750,7 @@ export function start(module, services) {
 
     let instance;
     try {
-      instance = new WebAssembly.Instance(module, imports);
+      instance = instantiateModule(module, imports);
     } catch (err) {
       return failOpen(`the library could not start: ${err.message}`);
     }
@@ -1001,7 +1035,7 @@ export function start(module, services) {
   function ensureDirectInstance() {
     if (directInstance !== null) return directInstance;
     const inert = { exact: { wake() {}, read() { return 1; } } };
-    directInstance = new WebAssembly.Instance(module, inert);
+    directInstance = instantiateModule(module, inert);
     return directInstance;
   }
 
