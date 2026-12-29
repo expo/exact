@@ -217,6 +217,8 @@ component App:
 
 `use A, B from "./file.contract"` is the same import without braces. Import every name the file uses: a file that builds a `Station` without importing it is refused (`contract-use-missing`). `target/debug/contract fmt --uses app.contract` (on the `contract` binary) writes the missing names into the `use` line.
 
+To call several functions of one file, give the file an alias: after `use * as fares from "./fares.contract"`, write `fares.total(trip)`. This covers functions, record constructors such as `fares.Trip(zone=2)`, and the operations of a package, such as `clip.writeText(text="Hello")` after `use * as clip from "@exact/clipboard"`. Import components, styles and type names by name.
+
 Declare each [`source`](#resources-and-mutations) and `api` in `app.contract`. Every file calls them by name, as in `send done = shop.order(id)`, without a `use` line. A file cannot import from a file that imports it (`contract-use-cycle`), so put a type that `app.contract` and a component both use in a third file.
 
 ### Use another file on one platform
@@ -472,7 +474,7 @@ component App:
 
 ### Keep a setting across launches
 
-Add `persist` to a state to keep its value across launches on [hosts that save settings](data.md#save-a-small-value). Only the root component's state can persist (`type-persist-child`). Use a number, a string, a bool, a record, or an option or list of these (`type-persist-type`). [Changing a saved record type](data.md#save-a-small-value) starts the state from its declared value. On the web and Linux, [`forget units`](data.md#save-a-small-value) in an action removes the saved value.
+Add `persist` to a state to keep its value across launches on [hosts that save settings](data.md#save-a-small-value). Only the root component's state can persist (`type-persist-child`). Use a number, a string, a bool, a record, or an option or list of these (`type-persist-type`). [Changing a saved record type](data.md#save-a-small-value) starts the state from its declared value. [`forget units`](data.md#save-a-small-value) in an action removes the saved value.
 
 ```contract
 component App:

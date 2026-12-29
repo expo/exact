@@ -325,7 +325,7 @@ export function countLetters(text: string) { return text.length + word.length + 
                 req.contract_dts,
                 req.expected_sources,
                 &[],
-                false,
+                None,
                 None,
                 None,
                 |path| {
@@ -433,7 +433,7 @@ fn web_uploads_follow_runtime_http_imports() {
             &types,
             &sources,
             &[],
-            false,
+            None,
             None,
             None,
             |_| {},
@@ -480,7 +480,7 @@ fn a_rust_module_answers_the_sources_that_app_ts_leaves_out() {
     let app = tempfile::tempdir().unwrap();
     let (types, sources) = compile_contract_seam(&corpus_dir("web-fixture").join("app.contract"));
     let mut asked = Vec::new();
-    let mut bundle = |code: &str, account| {
+    let mut bundle = |code: &str, account: bool| {
         std::fs::write(app.path().join("app.ts"), code).unwrap();
         exact_js_ts_build::bundle_app_sources(
             &tools,
@@ -491,7 +491,7 @@ fn a_rust_module_answers_the_sources_that_app_ts_leaves_out() {
             &types,
             &sources,
             &[],
-            account,
+            account.then_some(exact_js_ts_build::Factory::Login),
             Some(&mut |names: &[String]| {
                 asked.push(names.to_vec());
                 Ok(exact_js_ts_build::RustModule {

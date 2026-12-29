@@ -214,8 +214,19 @@ pub(super) fn check_collection(
     plan: &exact_plan::collection::CollectionPlan,
 ) -> Result<(), api::Refusals> {
     let (app, plan) = collection(map, bytes, plan, false, false)?;
-    surface::library(map, &plan, &app)?;
-    Ok(())
+    let more = surface::library(map, &plan, &app)?.is_some();
+    Ok(draws(map.compiled_app_root(), &app, more)?)
+}
+
+/// Refuses what the uniform renderer does not draw on Linux yet (LLP 1172.023.007 D18). `more` says
+/// whether the app has canvases or signed updates.
+fn draws(root: &Path, app: &api::App, more: bool) -> Result<(), String> {
+    let plain =
+        matches!(&app.payload, Some(api::Payload::Providers(data)) if data.collection.is_none());
+    if plain && !more || !providers::uniform(root)? {
+        return Ok(());
+    }
+    Err("The uniform renderer draws no Linux app with a canvas, a collection, live activities, a Rust query worker or signed updates yet. Remove `renderer` from app.json.".into())
 }
 
 pub(super) fn select_scroll_views(map: &contract::SourceMap, plan: &mut exact_plan::Plan) {
@@ -227,10 +238,13 @@ pub(super) fn check(
     plan: &exact_plan::Plan,
 ) -> Result<api::App, api::Refusals> {
     if let Some(setting) = updates::setting(map.compiled_app_root(), plan)? {
-        return setting.prepare(map, plan, None).map(|(app, _)| app);
+        let (app, _) = setting.prepare(map, plan, None)?;
+        draws(map.compiled_app_root(), &app, true)?;
+        return Ok(app);
     }
     let (app, _) = ordinary(map, plan, false, None)?;
-    surface::library(map, plan, &app)?;
+    let more = surface::library(map, plan, &app)?.is_some();
+    draws(map.compiled_app_root(), &app, more)?;
     Ok(app)
 }
 
@@ -348,6 +362,7 @@ fn described(
             .views
             .iter()
             .any(|v| plan.str(v.package).starts_with("local/"))
+        || providers::uniform(root)?
     {
         if package.is_some() {
             return Err("Linux module calls cannot be combined with a Rust query worker".into());
@@ -419,6 +434,17 @@ struct Extras {
 }
 
 fn compile(
+    root: &Path,
+    dev: bool,
+    release: Option<api::delivery::Release<'_>>,
+) -> Result<(api::App, exact_plan::Plan, Extras), String> {
+    let (app, plan, extras) = compiled(root, dev, release)?;
+    let more = extras.surfaces.is_some() || extras.updates.is_some();
+    draws(root, &app, more)?;
+    Ok((app, plan, extras))
+}
+
+fn compiled(
     root: &Path,
     dev: bool,
     release: Option<api::delivery::Release<'_>>,
@@ -997,6 +1023,9 @@ fn build_inner(r: &Request, findings: &mut Vec<Diagnostic>) -> Result<Outcome, S
     let provider = app.provider(&plan);
     let camera = provider == api::Provider::Providers && providers::camera(&r.cwd, &plan, &app)?;
     let mut depends = debian_dependencies(&app, &plan, camera);
+    if provider == api::Provider::Providers && providers::uniform(&r.cwd)? {
+        depends.push_str(", libvulkan1, mesa-vulkan-drivers | vulkan-icd");
+    }
     if updates.is_some() && !depends.contains("ca-certificates") {
         depends.push_str(", ca-certificates");
     }

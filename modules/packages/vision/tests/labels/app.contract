@@ -1,0 +1,13 @@
+use detectBarcodes, DetectedBarcodes, detectText, DetectedText from "@exact/vision"
+
+component App:
+  state photo = "app:/data/label.png"
+  mutation codes as shape DetectedBarcodes
+  mutation words as shape DetectedText
+
+  action scan:
+    send codes = detectBarcodes(image=photo, formats=["qr_code", "ean_13"])
+    send words = detectText(image=photo)
+
+  view:
+    button "Scan" press=scan()

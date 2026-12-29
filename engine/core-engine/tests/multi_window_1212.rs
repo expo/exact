@@ -1270,6 +1270,90 @@ component App:
 }
 
 #[test]
+fn a_returning_record_waits_for_the_account_that_the_host_names_later() {
+    use exact_plan::Value;
+    let source = LIBRARY.replace(
+        "component App:",
+        r#"type Account = { state: string }
+component App:
+  resource account = exactAccount() as shape Account
+  action leave:
+    nav = reset(nav, "/")"#,
+    );
+    let app = ExactApp::new(contract::compile(&source).unwrap());
+    let open = |app: &std::sync::Arc<ExactApp>| {
+        let mut window = CoreEngine::new_with_accounts(app.plan(), 1, host(600.)).unwrap();
+        window.attach_app(app.clone(), true, || {});
+        window.open("/").unwrap();
+        window
+    };
+    let selection = |window: &CoreEngine| window.slot_by_name("selection").cloned().unwrap();
+    // The sign-in of an app often calls `reset`, which raises the epoch of this process.
+    let mut first = open(&app);
+    app.broadcast_fence(1, "/".into());
+    assert!(first.sync_auth_fence());
+    first.set_window_account("ann");
+    first.act_by_name("first", &[]).unwrap();
+    let saved = first.export_nav_snapshot().unwrap();
+
+    // A process counts its epochs from zero. The page is refused, and the values still wait.
+    let later = ExactApp::new(contract::compile(&source).unwrap());
+    let mut again = open(&later);
+    assert!(again.restore_nav_snapshot(&saved).is_err());
+    let turn = again.next_turn_index();
+    again.set_window_account("");
+    assert_eq!(again.next_turn_index(), turn, "nobody was signed in before");
+    again.set_window_account("ann");
+    assert_eq!(selection(&again), Value::str("A"));
+
+    // A `reset` in this process ends what a window saved before it.
+    app.broadcast_fence(2, "/".into());
+    let mut stale = open(&app);
+    assert!(stale.restore_nav_snapshot(&saved).is_err());
+    stale.set_window_account("ann");
+    assert_eq!(selection(&stale), Value::str(""));
+
+    // So does one while the values wait, in this window or in another.
+    for sibling in [false, true] {
+        let later = ExactApp::new(contract::compile(&source).unwrap());
+        let mut reset = open(&later);
+        assert!(reset.restore_nav_snapshot(&saved).is_err());
+        if sibling {
+            later.broadcast_fence(2, "/".into());
+            assert!(reset.sync_auth_fence());
+        } else {
+            reset.act_by_name("leave", &[]).unwrap();
+        }
+        reset.set_window_account("ann");
+        assert_eq!(selection(&reset), Value::str(""), "sibling: {sibling}");
+    }
+
+    // A record without its page is refused before any value waits.
+    let mut paged = open(&later);
+    let page = saved.iter().position(|b| *b == 0).unwrap() + 1;
+    assert!(paged.restore_nav_snapshot(&saved[..page]).is_err());
+    paged.set_window_account("ann");
+    assert_eq!(selection(&paged), Value::str(""));
+
+    // What somebody chose before the sign-in does not stay for an account that chose nothing.
+    let mut nothing = open(&later);
+    nothing.set_window_account("ann");
+    let saved_nothing = nothing.export_nav_snapshot().unwrap();
+    let mut before = open(&later);
+    before.restore_nav_snapshot(&saved_nothing).unwrap();
+    before.act_by_name("first", &[]).unwrap();
+    before.set_window_account("ann");
+    assert_eq!(selection(&before), Value::str(""));
+    assert_eq!(before.export_nav_snapshot().unwrap(), saved_nothing);
+
+    // An account name cannot stand for another one's record.
+    let mut other = open(&later);
+    let _ = other.restore_nav_snapshot(&saved);
+    other.set_window_account("an");
+    assert_eq!(selection(&other), Value::str(""));
+}
+
+#[test]
 fn reset_uses_the_initial_values_even_before_registration() {
     let app = ExactApp::new(contract::compile(LIBRARY).unwrap());
     let mut window = CoreEngine::new(app.plan(), 1, host(600.)).unwrap();
@@ -1433,4 +1517,48 @@ component Reader:
         assert_eq!(restored.restoration_ticket(), 0);
         assert!(restored.take_calls().is_empty());
     }
+}
+
+#[test]
+fn window_snapshots_distinguish_a_chosen_default_from_forget_and_reset() {
+    let plan = contract::compile(
+        r#"routes nav:
+  home "/"
+component App:
+  state units = "C" restore
+  action choose:
+    units = "C"
+  action change:
+    units = "F"
+  action clear:
+    forget units
+  view:
+    text units
+"#,
+    )
+    .unwrap();
+    let app = ExactApp::new(plan);
+    let open = || {
+        let mut window = CoreEngine::new(app.plan(), 1, host(600.)).unwrap();
+        window.attach_app(app.clone(), false, || {});
+        window.open("/").unwrap();
+        window
+    };
+    let round_trip = |window: &mut CoreEngine, chosen: bool| {
+        let saved = window.export_nav_snapshot().unwrap();
+        assert_eq!(saved.windows(6).any(|w| w == b"units="), chosen);
+        let mut again = open();
+        again.restore_nav_snapshot(&saved).unwrap();
+        assert_eq!(again.export_nav_snapshot().unwrap(), saved);
+        again
+    };
+    let mut window = open();
+    window.act_by_name("change", &[]).unwrap();
+    let mut again = round_trip(&mut window, true);
+    again.act_by_name("clear", &[]).unwrap();
+    round_trip(&mut again, false);
+    assert_eq!(window.reset("/"), Verdict::Accepted);
+    round_trip(&mut window, false);
+    again.act_by_name("choose", &[]).unwrap();
+    round_trip(&mut again, true);
 }
