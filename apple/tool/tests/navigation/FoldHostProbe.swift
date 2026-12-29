@@ -85,6 +85,7 @@ extension ProbeSheets {
 }
 
 struct ProbeEntry {
+  var presentation: UInt32 = 0
   var column: UInt32 = 0
   var modal_group: UInt32 = 0
   var route: UInt32 = 1

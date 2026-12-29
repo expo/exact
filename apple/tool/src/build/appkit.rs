@@ -8,7 +8,8 @@ func postAppPress(_ session: UnsafeMutableRawPointer, _ target: ExactSceneTarget
   var t = target
   return exact_session_press(session, &t) && exact_session_run(session)
 }
-func postAppText(_ session: UnsafeMutableRawPointer, _ target: ExactSceneTarget, _ value: String, _ snapshot: Snapshot) -> Bool {
+@MainActor func postAppText(_ host: SessionView, _ target: ExactSceneTarget, _ value: String, _ snapshot: Snapshot) -> Bool {
+  guard let session = host.session else { return false }
   var t = target
   return Array(value.utf8).withUnsafeBufferPointer {
     exact_session_text(session, &t, $0.baseAddress, $0.count)

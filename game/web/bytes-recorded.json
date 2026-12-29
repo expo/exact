@@ -225,5 +225,10 @@
     "total": 268304,
     "grow": [],
     "tierAllowance": {"bytes": 45056, "for": "the lit renderer, its patterns, lamps, particles and lights are what the stage is for"}
+  },
+  "stage-nightly": {
+    "total": 238819,
+    "grow": [],
+    "tierAllowance": {"bytes": 14336, "for": "the lit renderer, its patterns, lamps, particles and lights are what the stage is for"}
   }
 }

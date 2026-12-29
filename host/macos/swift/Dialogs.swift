@@ -437,10 +437,10 @@ final class MacDialogHost {
     if pane.bounds.size != target { sheet.setContentSize(target) }
   }
 
-  /// Handle pressing an invoker (`commandfor` / `command`) or a dialog action part (`part == 4`).
+  /// Return nil for ordinary buttons so only those fall through to a press.
   @MainActor func handleInvokerOrPart(
     _ buttonId: UInt32, _ snapshot: Snapshot, _ mouseValue: String
-  ) -> Bool {
+  ) -> Bool? {
     rememberPickerMenu(host, buttonId) { popoverButton(buttonId, snapshot) }
     let row: ExactSceneInvocation? = snapshot.row(buttonId, .invocation)
     let inv = row?.command == 0 ? nil : row
@@ -448,15 +448,13 @@ final class MacDialogHost {
     let partOwner = part?.part == 4 ? part?.owner : nil
     guard partOwner != nil || inv != nil,
       let host, let session = host.session, let target = snapshot.dialogTarget(buttonId)
-    else { return false }
+    else { return nil }
 
     let opening = partOwner.flatMap { id in stack.first { $0.node == id } }
     let targetGeneration = inv.flatMap { snapshot.node($0.target)?.generation }
     // Native event wire: activate = 0.
-    if postAppNativeEvent(session, target, 0, mouseValue, snapshot) {
-      activateNativeModules(host)
-      host.take()
-    }
+    guard host.finishActivation(postAppNativeEvent(session, target, 0, mouseValue, snapshot))
+    else { return false }
     if let owner = partOwner {
       let popover =
         (opening?.kind ?? (snapshot.row(owner, .dialog) as ExactSceneDialog?)?.kind) == 3
@@ -783,6 +781,7 @@ final class MacDialogHost {
     let reqId = requestSeq
     // Native event wire: request-close = 2.
     guard postAppNativeEventWithRequest(session, target, 2, reqId, "", snapshot) else {
+      if !macCoreOffMain { host.take() }
       return false
     }
     pendingClose[dialogId] = reqId
@@ -874,9 +873,8 @@ final class MacDialogHost {
     guard let host, !host.retired, let session = host.session, let snapshot = host.snapshot,
       let target = snapshot.dialogTarget(id)
     else { return }
-    if postAppNativeEvent(session, target, event.rawValue, value, snapshot), !macCoreOffMain {
-      host.take()
-    }
+    _ = postAppNativeEvent(session, target, event.rawValue, value, snapshot)
+    if !macCoreOffMain { host.take() }
   }
 
   @MainActor func trimForIdle() {
