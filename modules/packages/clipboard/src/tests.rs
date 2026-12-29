@@ -438,6 +438,10 @@ fn reducer_reads_only_the_current_clipboard_item() {
         assert_eq!(*request_id, id);
         result.clone()
     };
+    assert_eq!(
+        call("readImage", BTreeMap::new()),
+        Ok(json!({"path": null, "type": null, "width": null, "height": null}))
+    );
     let arg = |name: &str, value| BTreeMap::from([(name.to_owned(), value)]);
     assert_eq!(call("readText", BTreeMap::new()), Ok(json!({"text": null})));
     assert_eq!(

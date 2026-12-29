@@ -60,6 +60,20 @@ impl Shaders {
         Ok(Self(types))
     }
 
+    /// Apple binds the clock alongside the authored arguments. The baker and the frame
+    /// thread check the same list, including the host's private field.
+    pub fn bind_clock(&mut self, calls: &mut Calls) {
+        for (name, (_, args)) in &mut self.0 {
+            args.push_str(r#"Arg::list("$clock"), "#);
+            if let Some(rows) = calls.get_mut(name) {
+                for mut row in std::mem::take(rows) {
+                    row.push(("$clock".into(), "list".into()));
+                    rows.insert(row);
+                }
+            }
+        }
+    }
+
     /// Leave the compiled shaders in the library and their source files out of the app.
     pub fn omit_sources(&self, bundle: &Path) -> Result<()> {
         for (canvas, _) in self.0.values() {

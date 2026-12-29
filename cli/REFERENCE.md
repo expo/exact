@@ -53,7 +53,7 @@ Verbs:
   test             Run Contract tests in fresh sessions.
   verify           Check hostless app facts and print a receipt.
   update           Move the app's toolchain pin to the qualified release.
-  dev              Preview the app with live reload and platform shortcuts.
+  dev              Reload the app on save.
   fmt              Format a Contract source file without changing literal spelling.
   lsp              Serve Contract editors over standard input and output.
   check            Check Contract and hosts or emit editor grammars.
@@ -1189,29 +1189,29 @@ Its result, when it passes:
 ### `dev`
 
 ```text
-exact dev: Preview the app with live reload and platform shortcuts.
+exact dev: Reload the app on save.
 
-Usage: exact dev [host] [--port <integer>] [--preview <string>] [--sim <string>] [--pick] [--no-interactive] [--once] [--agent-input] [--lan]
+Usage: exact dev [host] [--port <integer>] [--data-dir <string>] [--preview <string>] [--sim <string>] [--pick] [--no-interactive] [--once] [--agent-input] [--lan]
 
-Save to reload. Keys: w web (loopback), i iOS, I pick Simulator, m Mac,
-r rebuild, l logs, q quit. Linux and Windows restart on valid edits with
-separate development data.
-For show, inspect, requests, press and type, name ios or macos (required
-when both are shared). Press a to toggle input for the last Apple app
-opened. iOS also supports scroll, back, style, lookup and wait.
+w web (loopback), i iOS, I pick Simulator, m Mac, r rebuild, l logs, q quit.
+Linux and Windows restart on valid edits with separate data.
+For show, inspect, requests, press and type, name ios or macos if both
+are shared. Press a to toggle input for the last Apple app opened.
+iOS also supports scroll, back, style, lookup and wait.
 
 Hosts: web, ios, macos, android, linux, windows; optional (with none, serves the app interactively).
 Target: none.
 Arguments:
-  --port <integer>  optional. HTTP port (0 for ephemeral, default scans 8765–8864).
-  --preview <string>  optional. Open a named Contract preview on macOS or the iOS Simulator.
-  --sim <string>  optional. iOS Simulator UDID, exact name, or unambiguous iOS substring.
+  --port <integer>  optional. HTTP port (default 8765–8864, 0 for any).
+  --data-dir <string>  optional. Existing folder for Mac Swift providers.
+  --preview <string>  optional. Named preview on macOS or the iOS Simulator.
+  --sim <string>  optional. Simulator UDID, exact name or unique iOS substring.
 Flags:
   --pick            Pick an iOS Simulator.
   --no-interactive  Disable keys and pickers.
   --once            Build without launching (default web).
   --agent-input     Allow input on ios or macos.
-  --lan             Share the web preview on a trusted private IPv4 network.
+  --lan             Share web on a trusted IPv4 LAN.
 Global flags: --json, --strict, --help.
 Side effects: writes-files, network, spawns, device.
 Progress: events. Cancellation: instant.
@@ -1307,31 +1307,32 @@ exact module: Manage modules.
 Usage: exact module <action> <name> [--receipt <string>] [--app <string>]
 
 `new NAME` adds modules/NAME and updates app.json.
+`test NAME` runs Swift tests in modules/NAME/tests on Mac.
 `install NAME`
 Apple camera, contacts, live-text, reminders, scanner, speech, window-resize
 iOS reading-editor, scenes
 Android documents
 Web camera, maps
-Windows global-shortcuts, screen-capture
+Windows global-shortcuts, screen-capture, screenshots
 Mac/Linux process
-Mac desktop-accessibility, global-pointer, login-item, shortcut-holds, system-audio
-Mac/Windows desktop-window, window-capture
+Mac desktop-accessibility, login-item, shortcut-holds, system-audio
+Mac/Windows desktop-window, global-pointer, window-capture
 Apple/Android storage
-Apple/Android/web audio, microphone, speech-synthesis
+Apple/Android/web audio, kv-storage, microphone, speech-synthesis
 iOS/Android/web midi
 Apple/web gamepad, reading-text
 `inspect HOST` lists members and grants.
 
 Hosts: none; it takes no host.
-Target: <action>, required. Use new, install or inspect.
+Target: <action>, required. new, install, test or inspect.
 Arguments:
   <name>  required. Name or host (ios, android, macos, web).
   --receipt <string>  optional. New file for inspect's push candidate.
   --app <string>  optional. App directory.
 Global flags: --json, --strict, --help.
-Side effects: writes-files.
+Side effects: writes-files, spawns, network.
 Progress: none. Cancellation: instant.
-Refusals: check.finding, and the parser's.
+Refusals: check.finding, build.module-error, session.refused, and the parser's.
 `exact explain <id>` explains a refusal.
 ```
 
@@ -1367,6 +1368,10 @@ Its result, when it passes:
     },
     "target": {
       "type": "string"
+    },
+    "tests": {
+      "minimum": 1,
+      "type": "integer"
     }
   },
   "required": [
@@ -5335,7 +5340,7 @@ Arguments:
   --device <string>  optional. iPhone UDID.
 Flags:
   --release                   Release build.
-  --plan                      Offline blockers. Exits 0.
+  --plan                      Blockers and source errors.
   --unsigned                  Unsigned .app.
   --link-resources            Relink Android pack resources on Windows.
   --allow-unpinned-host-pack  Allow other iOS commits. Check ABI and digest.

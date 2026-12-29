@@ -610,7 +610,7 @@ fn mac_probe(name: &str, schema: &exact_module_schema::ModuleSchema, sources: &[
     let sdk = modules_root().join("apple-runtime");
     let app = out.join("libExactAppModules.a");
     let mut build = swift();
-    if name == "photos" {
+    if matches!(name, "photos" | "clipboard-picture") {
         build
             .arg(sdk.join("ExactFileSnapshot.swift"))
             .arg(sdk.join("ExactPickedFiles.swift"))
@@ -735,6 +735,8 @@ fn clipboard_picture_by_address() {
             package.join("swift/ClipboardItems.swift"),
             package.join("swift/Write.swift"),
             package.join("swift/Sanitizer.swift"),
+            package.join("swift/PicturePNG.swift"),
+            package.join("swift/ReadImage.swift"),
             package.join("swift/WriteImage.swift"),
             package.join("tests/Picture.swift"),
         ],

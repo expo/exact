@@ -37,15 +37,7 @@ pub fn apple_shaders(
             return Err(format!("{name}: {}", exact_shader_build::ONE_PLACE));
         }
     }
-    Shaders::read(plan, app, |name, canvas| {
-        if canvas.shader.members.iter().any(|m| m.name == "time") {
-            return Err(format!(
-                "{name}: iOS and macOS draw still shaders only. Remove the time uniform from {} or use a still image.",
-                canvas.src
-            ));
-        }
-        Ok(())
-    })
+    Shaders::read(plan, app, |_, _| Ok(()))
 }
 
 impl Given {
@@ -60,6 +52,7 @@ impl Given {
         standalone: bool,
     ) -> std::result::Result<(), String> {
         self.shaders = apple_shaders(plan, app, standalone)?;
+        self.shaders.bind_clock(&mut self.calls);
         Ok(())
     }
 }
@@ -195,6 +188,7 @@ pub fn swift_hooks(
         r#"struct ShaderPicture {
     var scale: CGFloat { 1 }
     static func matches(_: String) -> Bool { false }
+    func lifecycle() {}
     func bind(_: SurfaceView, _: UnsafePointer<UInt8>, _: Int) {}
     func failed(_: SurfaceView, _: String) {}
   }"#

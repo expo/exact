@@ -17,6 +17,10 @@ pub enum StreamTurn {
     Subscribe,
     Open(ActionsId),
     Event(String, ActionsId),
+    #[cfg(exact_engine_development)]
+    ActorRead,
+    #[cfg(exact_engine_development)]
+    RetryActorRead,
     /// A test's value for every resource that reads the call.
     #[cfg(exact_engine_development)]
     Sample(exact_plan::Value),
@@ -393,6 +397,16 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         }
         let session = self.session.as_mut().expect("admitted stream");
         let (action, result) = match event {
+            #[cfg(exact_engine_development)]
+            StreamTurn::ActorRead => return self.open_actor_read(cap),
+            #[cfg(exact_engine_development)]
+            StreamTurn::RetryActorRead => {
+                return if self.retry_actor_read(cap) {
+                    Verdict::Accepted
+                } else {
+                    Verdict::AppRefused
+                }
+            }
             StreamTurn::Subscribe => match session.clear_stream(cap.record) {
                 Ok(None) => return Verdict::Accepted,
                 turn => (

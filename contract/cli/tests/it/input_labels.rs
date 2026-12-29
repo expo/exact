@@ -64,13 +64,15 @@ fn the_names_are_a_list_on_a_button() {
 }
 
 #[test]
-fn only_ios_offers_a_rotor_on_mounted_keyed_rows() {
+fn apple_offers_a_rotor_on_mounted_keyed_rows() {
+    let help = super::vocab::stdout(&super::vocab::vocab(&["-exact-rotor"]));
+    assert!(help.contains("iOS and macOS"), "{help}");
     let source = include_str!("../../../../apps/apple-list/a-rotor.contract");
     let path = std::path::Path::new("app.contract");
     let (plan, map) = contract::compile_path_source_mapped(path, source).unwrap();
     for &host in contract::MODULE_TARGETS {
         let result = contract::check_plan_target(&plan, host, Some(&map), path);
-        if host == "ios" {
+        if matches!(host, "ios" | "macos") {
             result.unwrap();
         } else {
             assert!(result.unwrap_err()[0]

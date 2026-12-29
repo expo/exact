@@ -68,6 +68,7 @@ Each step replaces that page’s whole list. Separate regions with commas. Give 
 | `fold 130` | Splits the long axis into adjacent halves by default. Use `fold 0` or `fold 180` for one pane. Set the display size separately with `size` or `resize`. Run `contract vocab exactViewport` for a complete layout test. |
 | `rotate landscapeLeft` | Turns the viewport and its safe area to `landscapeLeft`, `landscapeRight`, `portrait` or `portraitUpsideDown`. Without a host it also sets the [`orientationType` and `orientationAngle`](../../@main/modules/BUILTINS.md#viewport-fields) of a phone: `landscapeLeft` gives `landscape-primary` and 90. |
 | `tap "id"` | Presses the node. Without a `press` handler, a tap toggles a checkbox or switch or selects a radio. A disabled control fails the step, and so does one with `aria-disabled` or inside an element that has it, although [a person can press it](accessibility.md#aria-disabled-does-not-stop-a-press). |
+| `tap "pad" drag 90 40 from 100 100 release 200 140` | In a hostless test, sends one `pointermove` at (190, 140) and `pointerup` at (200, 140). Both `from` and `release` count from the target’s top left. Omit `release` to lift at the move endpoint. |
 | `tap "id" drag 0 -80` | Drags one finger 80 points up. Without a host it runs the pointer actions of the node and the elements around it, or scrolls a `scroll`, a `list` or a box by its `overflow`. A diagonal drag moves each axis that scrolls and stops each at its end. The step needs a host if a finger in the middle of the box would do more, as with `refresh`, `pan` or `scroll-snap-type`, or would not scroll it, as with `overflow="hidden"`, `touch-action` or an element that covers it. |
 | `tap "qty" action "Reset quantity"` | Runs an action that the element [offers to a screen reader](accessibility.md#offer-a-buttons-press-on-another-element), by the name that it speaks. The focus stays where it was. In a running app, use `exact press ios "qty" --action "Reset quantity"`, or `exact press android` with [a development build](platforms/android.md#press-by-testid). |
 | `type "id" "text"` | Sets a field's text or gives a control a value. Add `expect refusal` to check that the app rejects the edit. |
@@ -357,7 +358,8 @@ test "Show the signed-in controls":
 ```
 
 The same test runs in `exact test` and hostless `exact verify`. Each case
-has one isolated partition. Reloading in the case keeps its rows. Use
+has one isolated partition. Reloading in the case keeps its rows and its
+`persist` values. A sign-out keeps them too, so use
 separate cases for different identities. The fixture controls the
 account answer only. It does not contact a provider, switch stores or
 supply a bearer token.
@@ -382,8 +384,27 @@ Use the name in `app.json`’s `auth.secret` or one declared with
 `secret.keep`. In `app.ts`, that takes [grants in one plain literal](typescript.md#what-a-function-can-use).
 Seeding `auth.secret` makes `exactAccount` return
 `signed-in` with subject `fixture`. Otherwise it returns `signed-out`.
-An explicit `answer call` takes precedence. By default `exactSignIn`
-returns cancelled and `exactSignOut` removes the account secret.
+By default `exactSignIn` returns cancelled and `exactSignOut` removes
+the account secret.
+
+After each reply to `exactSignIn` or `exactSignOut` the app asks
+`exactAccount` again, so the test sees the new account without a
+`reload`. To test a sign-in, answer it. The account is then `signed-in`
+with subject `fixture`, and an `auth.secret` that the test did not seed
+holds a made-up value. While `defer send` or `defer call` holds the
+reply, the account stays as it was:
+
+```contract-test
+test "Sign in and out":
+  answer call "exactSignIn" with { "ok": true, "code": "signed_in", "message": "", "retryable": false }
+  tap "sign-in"
+  expect tree has "sign-out"
+  tap "sign-out"
+  expect tree has "sign-in"
+```
+
+An `answer call` for `exactAccount` takes precedence and stays in force,
+so give the next one before the tap that changes the account.
 
 Without the secret, the app sends nothing and its `failed` view appears.
 `expect no failures` accepts this refusal.

@@ -41,7 +41,7 @@ fn handled_controlled_and_platform_composites_do_not_warn() {
         "column role=\"listbox\"\n  column\n    button \"One\" keydown=keys",
         "column role=\"listbox\"\n  button \"One\" keycapture=keys",
         "column\n  input aria-controls=\"choices\" aria-label=\"Field\"\n  column id=\"choices\" role=\"listbox\"\n    button \"One\"",
-        "column\n  column id=\"choices\" role=\"listbox\"\n    button \"One\"\n  input aria-controls=\"other choices\" aria-label=\"Field\"",
+        "column\n  column id=\"choices\" role=\"listbox\"\n    button \"One\"\n  text \"Other\" id=\"other\"\n  input aria-controls=\"other choices\" aria-label=\"Field\"",
         "column role=\"tablist\"\n  button \"One\" role=\"tab\"",
         "row role=\"radiogroup\"\n  button \"One\" role=\"radio\"",
         "column role=\"menu\"\n  button \"One\" role=\"menuitem\"",

@@ -1,5 +1,8 @@
 package exact.android
 
+import android.app.Activity
+import android.content.ContextWrapper
+import android.content.pm.ActivityInfo
 import android.graphics.Canvas
 import android.graphics.RenderNode
 import android.os.Build
@@ -11,6 +14,7 @@ import android.view.SurfaceHolder
 import android.view.SurfaceView
 import android.view.View
 import android.view.ViewGroup
+import android.view.ViewTreeObserver
 import android.view.WindowManager
 import android.widget.EdgeEffect
 import kotlin.math.exp
@@ -33,21 +37,24 @@ private const val BENEATH = -500_000f
  */
 internal class UniformScreen(private val host: ExactCanvasView) : SurfaceHolder.Callback {
     private val view = SurfaceView(host.context)
-    /** Whether the surface is there and has the size of the canvas. */
-    private var ready = false
+    /** The size of the surface, or 0 without one. In a rotation it is told before the canvas has its own. */
+    private var width = 0
+    private var height = 0
     /** Whether whole frames show the page. */
     var shows = false
         private set
     /** What the host draws for a whole frame goes nowhere: a page that shows one has nothing that the host draws. */
     private val nowhere = Canvas()
     private val nothing = RenderNode("edges")
+    /** Whether the window has drawn the page since its buffers were given back. */
+    private var drew = true
     /** Until when the canvas draws the page itself. */
     private var until = 0L
 
     private val clock = Choreographer.getInstance()
     // A message that waits for no layout, as the window can have asked for one.
     private val main = Handler.createAsync(Looper.getMainLooper())
-    /** Whether a frame is asked for, whether the next refresh calls [refresh], and for how many it did nothing. */
+    /** Whether a frame is asked for, whether the next refresh calls [refreshes], and for how many it did nothing. */
     private var asked = false
     private var waits = false
     private var idle = 0
@@ -60,14 +67,24 @@ internal class UniformScreen(private val host: ExactCanvasView) : SurfaceHolder.
         }
         if (shows && idle++ < LINGERS) await()
     }
-    /** From when a frame of this refresh is to show, on the clock of [System.nanoTime]. */
+    /**
+     * From when a frame of this refresh is to show, until when the window system has to have it for that, and how long
+     * a refresh is, on the clock of [System.nanoTime].
+     */
     var due = 1L
         private set
-    private val refresh = Choreographer.FrameCallback { refreshes() }
+    var by = Long.MAX_VALUE
+        private set
+    var refresh = 0L
+        private set
+    private val next = Choreographer.FrameCallback { refreshes() }
     // From Android 13 on. A frame that shows as soon as it is done would take the place of the one before, when that is late.
     private val timed = if (Build.VERSION.SDK_INT < 33) null else Choreographer.VsyncCallback {
-        val shows = it.preferredFrameTimeline.expectedPresentationTimeNanos
-        due = shows - EARLY_NS
+        val line = it.preferredFrameTimeline
+        due = line.expectedPresentationTimeNanos - EARLY_NS
+        by = line.deadlineNanos
+        val lines = it.frameTimelines
+        if (lines.size > 1) refresh = lines[1].expectedPresentationTimeNanos - lines[0].expectedPresentationTimeNanos
         refreshes()
     }
     private val again = Runnable { if (!shows) host.redraw() }
@@ -93,19 +110,21 @@ internal class UniformScreen(private val host: ExactCanvasView) : SurfaceHolder.
         leave()
         until = 0
         take(holder)
-        ready = width == host.width && height == host.height
+        this.width = width
+        this.height = height
     }
 
     override fun surfaceDestroyed(holder: SurfaceHolder) {
         leave()
-        ready = false
+        width = 0
         take(null)
     }
 
     /** Whether what the host draws on `canvas` is to be a whole frame. */
     fun takes(canvas: Canvas): Boolean {
         if (shows) return canvas === nowhere
-        if (!ready || !canvas.isHardwareAccelerated || canvas.isSharePicture || host.recordsPage) return false
+        if (width != host.width || height != host.height) return false
+        if (!canvas.isHardwareAccelerated || canvas.isSharePicture || host.recordsPage) return false
         if (host.scene.revision == 0L) return false
         val now = SystemClock.uptimeMillis()
         if (!isPlain()) {
@@ -132,7 +151,32 @@ internal class UniformScreen(private val host: ExactCanvasView) : SurfaceHolder.
         until = SystemClock.uptimeMillis() + CALM_MS
         if (!shows) return
         shows = false
+        drew = true
         asked = false
+        host.redraw()
+    }
+
+    /**
+     * Gives back the window's buffers, each as large as the screen. They show nothing while a whole frame is on the
+     * screen, but Android keeps them. HWUI makes the window's surface again, with one buffer, when the colour mode changes:
+     * https://android.googlesource.com/platform/frameworks/base/+/refs/heads/android16-release/libs/hwui/renderthread/CanvasContext.cpp
+     */
+    fun freeWindow() {
+        val window = generateSequence(host.context) { (it as? ContextWrapper)?.baseContext }
+            .firstNotNullOfOrNull { it as? Activity }?.window
+        if (!shows || !drew || window == null || window.colorMode != ActivityInfo.COLOR_MODE_DEFAULT) return
+        // Without it the other mode is the same one.
+        if (!host.resources.configuration.isScreenWideColorGamut) return
+        drew = false
+        window.colorMode = ActivityInfo.COLOR_MODE_WIDE_COLOR_GAMUT
+        host.viewTreeObserver.addOnPreDrawListener(object : ViewTreeObserver.OnPreDrawListener {
+            // Nothing is drawn in that mode, as the whole screen would change to it for a moment.
+            override fun onPreDraw(): Boolean {
+                host.viewTreeObserver.removeOnPreDrawListener(this)
+                window.colorMode = ActivityInfo.COLOR_MODE_DEFAULT
+                return false
+            }
+        })
         host.redraw()
     }
 
@@ -146,7 +190,7 @@ internal class UniformScreen(private val host: ExactCanvasView) : SurfaceHolder.
     private fun await() {
         if (waits) return
         waits = true
-        if (timed == null) clock.postFrameCallback(refresh) else clock.postVsyncCallback(timed)
+        if (timed == null) clock.postFrameCallback(next) else clock.postVsyncCallback(timed)
     }
 
     /** Whether the renderer can draw all that the page shows. It cannot stretch or fade what the host does. */

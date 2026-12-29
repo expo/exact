@@ -638,35 +638,15 @@ fn android_and_preview_admit_open_url_without_a_reply() {
 }
 
 #[test]
-fn windows_names_what_works_instead_of_reading_and_moving_a_scroller() {
+fn native_hosts_read_and_move_a_scroller() {
+    let (page, element) = ("scrollBy(0, 200)", "scrollBy(\"feed\", 0, 200)");
     let read =
         r#"top = (match scrollMetrics("feed") { case some(m) => m.scrollTop, case none => 0 })"#;
-    for (call, name, instead) in [
-        (
-            "scrollBy(\"feed\", 0, 200)",
-            "`scrollBy`",
-            "`scrollIntoView(id)`",
-        ),
-        ("scrollBy(0, 200)", "`scrollBy`", "`scrollIntoView(id)`"),
-        (read, "scrollMetrics", "`reachend`"),
-    ] {
-        let source = format!(
-            "component App:\n  state top = 0\n  action go:\n    {call}\n  view:\n    scroll id=\"feed\" height=200:\n      button \"Go\" press=go\n      text `${{top}}`\n"
-        );
-        let out = run_app("exact check windows", &source);
-        let said = format!("{:?}", out.findings);
-        assert!(said.contains(name) && said.contains(instead), "{said}");
-    }
-}
-
-#[test]
-fn native_hosts_accept_both_forms_of_scroll_by() {
-    let (page, element) = ("scrollBy(0, 200)", "scrollBy(\"feed\", 0, 200)");
     for (first, second) in [(page, element), (element, page)] {
         let source = format!(
-            "component App:\n  action go:\n    {first}\n    {second}\n  view:\n    scroll id=\"feed\" height=200:\n      button \"Go\" press=go\n"
+            "component App:\n  state top = 0\n  action go:\n    {first}\n    {second}\n    {read}\n  view:\n    scroll id=\"feed\" height=200:\n      button \"Go\" press=go\n      text `${{top}}`\n"
         );
-        for host in ["ios", "macos", "android", "linux"] {
+        for host in ["ios", "macos", "android", "linux", "windows"] {
             let out = run_app(&format!("exact check {host}"), &source);
             assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
         }

@@ -138,10 +138,7 @@ macro_rules! selection_flags {
                         ..Default::default()
                     },
                     $($($flag: $predicate,)?)*
-                    illustrations: $plan.nodes.iter().enumerate().filter_map(|(i, node)| {
-                        let (operation, path) = exact_core_link::reader::illustration($plan, &node)?;
-                        Some((i + 1, operation, path))
-                    }).collect(),
+                    illustrations: exact_apple_tool::build::reader::illustrations($plan),
                     reader_loads: crate::reader::listeners($plan, Load),
                     reader_navigations: crate::reader::listeners($plan, Navigate),
                     reader_losses: crate::reader::listeners($plan, Navigateerror),
@@ -243,14 +240,16 @@ selection_flags! {
         reader_links: false [shown] derived(!base.reader_navigations.is_empty()),
         reader_edges: false from exact_core_link::reader::covered(plan),
         reader_lost: false [shown] derived(!base.reader_losses.is_empty()),
-        reader_selection: false,
+        reader_selection: false [shown] from exact_core_link::reader::selection(plan),
         reader_place: false [shown] derived(!base.reader_scrolls.is_empty()
             || crate::reader::opens_at_a_place(plan)),
+        mac_sidebar_sections: true derived(base.tab_sidebar && exact_core_link::plan_uses_sidebar_sections(plan)),
         mac_table: false,
         mac_meter: true from plan.nodes.iter().any(|node|
             node.node_type == NodeType::View as u8 && can_have_role(plan, &node, "meter")),
         mac_access_sets: false [hint] from mac_access_sets(plan),
         list_selection: false [input] from exact_core_plan::lists::uses_selection(plan),
+        list_strip: false [input] from exact_core_plan::lists::uses_strip(plan),
         list_pins: false [input] from exact_core_plan::lists::uses_pins(plan),
         mac_type_select: false [hint] from selection::native_property(plan, &[PropId::TypeSelect]),
         mac_first_click: true [hint] from exact_core_plan::accepts_first_click(plan),
@@ -311,8 +310,8 @@ selection_flags! {
         geometry_observers: true [input] from handles(plan, &[Resize, Intersect, Truncationchange]),
         host_requires_std: true,
         paint_order: true,
-        ibex_carrier: true from (!config.store || !config.store_sources.is_empty())
-            && exact_core_plan::has_app_sources(plan),
+        ibex_carrier: true from exact_core_plan::has_app_sources(plan)
+            && !crate::calls::store_owns_all(plan, config),
         app_code: true from config.app_code,
         app_http: true,
         app_upload: true,
@@ -360,6 +359,7 @@ selection_flags! {
         file_error: true [hint] from exact_core_plan::file_inputs(plan)
             .any(|id| exact_core_plan::handles(plan, &plan.node(id), Error)),
         slider_text: true derived(base.own_spinbutton || base.range_text),
+        list_rotors: true [hint] from exact_core_plan::list_rotors(plan),
         slider_limits: true from exact_core_plan::slider_limits(plan),
         suggestions: true derived(base.slider_marks || base.field_suggestions),
         slider_neutral: true from exact_core_plan::slider_neutral(plan),
@@ -379,6 +379,7 @@ selection_flags! {
         localized: false from selection::reads_region(plan),
         screen_turn: true from plan.resources.iter().any(|row| exact_core_plan::reads_orientation(plan, &row)),
         wall_clock: true from plan.locale.is_some() || selection::reads_wall_clock(plan),
+        frame_counts: true from exact_core_plan::host_facts::reads_frames(plan),
         bundle_version: true from exact_core_plan::host_facts::reads_bundle_version(plan),
         restart_session: true [input, standard_library] from exact_core_link::plan_restarts_session(plan),
         motion_results: true [input, standard_library] from exact_core_plan::uses_motion_results(plan),
@@ -386,6 +387,7 @@ selection_flags! {
         reveal_results: true [input] from !plan.result_actions().is_empty(),
         text_ranges: true [input] from plan.uses_text_ranges(),
         share_results: true [input] from exact_core_plan::share_results_required(plan),
+        share_files: true [standard_library] from selection::share_files_required(plan, "macos"),
         share_html: true from selection::share_html_required(plan),
         share_preview: true from exact_core_plan::share_preview_required(plan),
         forget: true from exact_core_plan::calls_command(plan, exact_plan::FORGET),
@@ -436,6 +438,7 @@ selection_flags! {
         // A reveal that names an action is answered even where nothing scrolls.
         scroll: true => "macosHasScroll" from selection::native(plan, "Scroll")
             || !plan.reveal_actions().is_empty(),
+        strip_placement: false => "macosHasListStrip" derived(base.archive_plan.list_strip),
         overscroll: true [hint] derived(base.scroll && has_style(plan, StyleId::OverscrollBehaviorY)),
         virtual_lists: true derived(base.scroll && exact_core_plan::lists::uses_window(plan)),
         pinned_headers: true derived(base.scroll && selection::pinned_headers(plan)),
@@ -737,6 +740,7 @@ selection_flags! {
         video_controls: false derived(base.video && exact_core_link::plan_uses_video_controls(plan)),
         video_seeks: false from (exact_core_link::plan_uses_video(plan) || exact_core_plan::native_tables::uses_audio(plan))
             && exact_core_plan::calls_command(plan, "fastSeek"),
+        video_start: false [shown] from exact_core_plan::native_tables::video_start(plan),
         video_poster: false [shown] from exact_core_plan::native_tables::video_poster(plan),
         video_part: false [shown] from exact_core_plan::native_tables::video_parts(plan).next().is_some(),
         video_picture: false [shown] from exact_core_link::plan_uses_video(plan)
@@ -855,6 +859,7 @@ pub fn swift_defines(selected: &SelectedPlan) -> Vec<String> {
     [
         (shown, "CAPTURED_SHOWN"),
         (selected.archive_plan.reader_fetch, "READER_ILLUSTRATIONS"),
+        (selected.archive_plan.reader_selection, "READER_SELECTION"),
         (selected.system_backgrounds, "MAC_SYSTEM_BACKGROUNDS"),
         (selected.vector_colours, "VECTOR_SYSTEM_COLOURS"),
         (selected.vector_dashes, "VECTOR_DASHES"),
@@ -883,6 +888,7 @@ pub fn select_for_plan(plan: &Plan, config: &MacosAppConfig, release: bool) -> S
         release,
         local::has_views(plan),
         local::has_calls(plan),
+        false,
         false,
     )
 }
@@ -1079,6 +1085,7 @@ pub(crate) fn select_with_modules(
     local_views: bool,
     app_modules: bool,
     account: bool,
+    widget_values: bool,
 ) -> SelectedPlan {
     let mut s = SelectedPlan::from_plan(plan, config, release, local_views, app_modules);
     // The account view posts a press. Core resolves the window target itself.
@@ -1241,6 +1248,7 @@ pub(crate) fn select_with_modules(
         playback: exact_apple_tool::admit::Playback {
             audio_level: exact_apple_tool::admit::reads_audio_level(plan).unwrap_or(false),
             video_seek: s.video && s.video_seeks,
+            video_start: s.video_start,
             poster: s.video_poster,
             part: s.video_part,
             picture: s.video_picture,
@@ -1252,6 +1260,7 @@ pub(crate) fn select_with_modules(
         ..s.archive_plan
     };
 
+    s.archive_plan.uikit.widget_values = widget_values;
     // Only a candidate for the minimal archive needs its engine links before
     // Swift selects the session constructor. Keep them for the archive build.
     if s.archive_plan.uses_no_std() {
@@ -1263,6 +1272,7 @@ pub(crate) fn select_with_modules(
     // Every selected entry must accept a WorkerSession. Companions with
     // direct engine access stay on the ordinary captured session.
     s.worker_engine = config.worker_engine
+        && !widget_values
         && plan.module_events.is_empty()
         && !s.tab_presentation
         && !s.archive_plan.playback.audio_level

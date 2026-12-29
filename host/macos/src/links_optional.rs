@@ -507,6 +507,11 @@ func macTabContainer(_ role: SceneRole) -> Bool {{
     }
     swift_sources!(swift; selected.tab_sidebar => [
         include_str!("../swift/TabSidebar.swift"),
+        if selected.archive_plan.mac_sidebar_sections {
+            include_str!("../swift/SidebarSections.swift")
+        } else {
+            "typealias WindowSidebar = MacTabSidebar\n"
+        },
         optional(!selected.archive_plan.bar_placement, r#"
 @MainActor func syncMacSidebar(_ host: SessionView, _ snapshot: Snapshot, _ revision: Revision) {
   updateMacSidebar(host, snapshot, revision)

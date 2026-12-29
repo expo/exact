@@ -405,19 +405,20 @@ test('TimestampQueries do not recycle an in-flight slot after mid-frame flush fa
     d1.submit_bytes(1n, setup);
     await drain(d1);
 
-    // Pass 1 writes into slot 0, WriteBuffer flushes pass 1 to the queue, then fails buffer range check (8 bytes > 4 byte buffer).
+    // Pass 1 writes into slot 0, WriteBuffer flushes pass 1 to the queue, and the queue's write then throws.
+    g1.raw.queue.writeBuffer = () => { throw Error('write refused'); };
     const badFrame = encodeFrame({
       commands: [
         { name: 'BeginRenderPass', desc: { pass: 1, colors: [{ view: handle(2), resolve: null, load: { tag: 1, name: 'Clear', value: [0, 0, 0, 0] }, store: { tag: 0, name: 'Store' } }], depth: null, reads: [] } },
         { name: 'EndRenderPass' },
-        { name: 'WriteBuffer', buffer: handle(3), offset: 0n, bytes: { offset: 0, length: 8 } },
+        { name: 'WriteBuffer', buffer: handle(3), offset: 0n, bytes: { offset: 0, length: 4 } },
       ],
-      bytes: new Uint8Array(8),
+      bytes: new Uint8Array(4),
     });
     d1.submit_bytes(2n, badFrame);
     const faultReplies = [];
     for (let t = 0; t < 4; t++) { faultReplies.push(...decodeReplies(d1.poll())); await Promise.resolve(); }
-    assert(faultReplies.some(r => r.submission === 2n && r.body.name === 'Fault'), 'oversized WriteBuffer faults');
+    assert(faultReplies.some(r => r.submission === 2n && r.body.name === 'Fault'), 'a write that throws faults');
     assert.equal(g1.querySets.length, 1);
     assert.equal(g1.workDone.length, 1, 'abandoned flushed slot waits on onSubmittedWorkDone');
 

@@ -849,6 +849,15 @@ try {
     ...info, gen: 22, wasmUrl: '/gen/22/fixture.wasm',
   }), info);
   assert.match(muted.error, /exports no messages for onMessage; fix: call .*export_messages!/);
+  // The message exports alone cannot carry a message: `messages_attach` takes the bridge's reader.
+  const unbridged = join(cacheRoot, 'gen', '23');
+  mkdirSync(unbridged);
+  writeFileSync(join(unbridged, 'fixture.wasm'),
+    Buffer.from(readFileSync(counter.wasmPath).toString('latin1').replaceAll('bridge_new', 'bridge_old'), 'latin1'));
+  const onlyMessages = await hud.evaluate(info => window.__exactReload.applyGeneration({
+    ...info, gen: 23, wasmUrl: '/gen/23/fixture.wasm',
+  }), info);
+  assert.match(onlyMessages.error ?? '', /exports no messages for onMessage; fix: call .*export_bridge!/);
   // A game that never set up a bridge has no bridgeWire in its schema either.
   writeFileSync(join(mute, 'bare.mjs'), counter.schemaSource.replace('export const bridgeWire', 'const bridgeWire'));
   const bare = await hud.evaluate(info => window.__exactReload.applyGeneration({

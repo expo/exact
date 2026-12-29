@@ -32,7 +32,7 @@ pub(crate) fn check(
         );
     }
     if let Some(image) = attrs.iter().find(|a| a.name == "tipImage") {
-        for source in crate::symbols::literals(&image.value) {
+        for (source, _) in crate::symbols::literals(&image.value) {
             if !source.is_empty() && !source.starts_with("symbol:") {
                 return err(
                     "lower-tip-image",

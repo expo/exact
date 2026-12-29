@@ -14,6 +14,8 @@ pub(super) struct Alignment {
     divisor: Option<i32>,
     allows_overflow: bool,
     shift: U,
+    /// The least top of what the children show, once they moved.
+    top: U,
     child: usize,
     positioned: usize,
     line: usize,
@@ -51,6 +53,12 @@ impl Alignment {
         self.shift != Z
     }
 
+    /// How far the content moves when `free` is left beside it.
+    pub(super) fn shift_in(mut self, free: U) -> U {
+        self.begin(free);
+        self.shift
+    }
+
     pub(super) fn step(&mut self, f: &mut MeasuredBlockFrame, ctx: &StepContext<'_>) -> bool {
         let dy = self.shift;
         if self.child < f.children.len() {
@@ -59,12 +67,15 @@ impl Alignment {
             // with the last of them.
             let owner = ctx.tree.style(ctx.node);
             let size = f.border_box_size(owner.writing);
+            let overflow = ctx.arena.with(placed.fragment, |child| {
+                child.overflow_for_parent(ctx.tree.style(child.node))
+            });
+            if has_scrollable_area(overflow) {
+                self.top = self.top.min(placed.offset.y + overflow.y + dy);
+            }
             if let Some(scroll) = f.scroll_content_mut() {
                 let mut port = owner.scrollport(size);
                 port.y = port.y - dy;
-                let overflow = ctx.arena.with(placed.fragment, |child| {
-                    child.overflow_for_parent(ctx.tree.style(child.node))
-                });
                 let axes = owner.writing.reversed_physical_axes();
                 scroll.include_reachable(overflow, placed.offset, port, axes);
             }
@@ -91,8 +102,13 @@ impl Alignment {
             f.baselines.first = f.baselines.first.map(|y| y + dy);
             f.baselines.last = f.baselines.last.map(|y| y + dy);
             let bottom = f.overflow.y + f.overflow.height + dy;
-            f.overflow.y = (f.overflow.y + dy).min(Z);
-            f.overflow.height = bottom - f.overflow.y;
+            // The room above the first child is no overflow.
+            f.overflow.y = if f.lines.is_none() {
+                self.top
+            } else {
+                (f.overflow.y + dy).min(Z)
+            };
+            f.overflow.height = bottom.max(f.overflow.y) - f.overflow.y;
             if let Some(scroll) = f.scroll_content_mut() {
                 scroll.shift_block(dy);
             }

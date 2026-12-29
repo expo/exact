@@ -257,7 +257,15 @@ fn publish(tabbed: bool, rows: &TabRows<'_>, tables: &mut Tables, emit_covered: 
         .rev()
         .map(|&r| (r, None, false, false))
         .collect();
-    let (tablist_node, tablist_parent, tablist_ancestor_hidden, hidden, tabs, [minimize, adaptive]) = loop {
+    let (
+        tablist_node,
+        tablist_parent,
+        tablist_ancestor_hidden,
+        hidden,
+        parent_inert,
+        tabs,
+        [minimize, adaptive],
+    ) = loop {
         let Some((node_id, parent_id, ancestor_hidden, inert)) = stack.pop() else {
             match unshown {
                 Some(bar) => break bar,
@@ -275,7 +283,8 @@ fn publish(tabbed: bool, rows: &TabRows<'_>, tables: &mut Tables, emit_covered: 
         };
         let self_hidden = row.layout.is_some_and(|l| l.display == Display::None);
         let hidden = ancestor_hidden || self_hidden;
-        let inert = inert || tables.items[idx].node.flags & AUTHOREDINERT != 0;
+        let parent_inert = inert;
+        let inert = parent_inert || tables.items[idx].node.flags & AUTHOREDINERT != 0;
         let role = row
             .properties
             .owned(StringProperty::RoleTokens)
@@ -327,7 +336,15 @@ fn publish(tabbed: bool, rows: &TabRows<'_>, tables: &mut Tables, emit_covered: 
                             _ => 0,
                         });
                         let modes = [minimize, adaptive];
-                        let bar = (node_id, parent_id, ancestor_hidden, hidden, tabs, modes);
+                        let bar = (
+                            node_id,
+                            parent_id,
+                            ancestor_hidden,
+                            hidden,
+                            parent_inert,
+                            tabs,
+                            modes,
+                        );
                         if !hidden {
                             break bar;
                         }
@@ -375,9 +392,16 @@ fn publish(tabbed: bool, rows: &TabRows<'_>, tables: &mut Tables, emit_covered: 
             u32::from(adaptive != 0),
         ),
     );
-    if adaptive != 0 && emit_covered && !cfg!(exact_host_appkit) {
+    if adaptive != 0
+        && emit_covered
+        && cfg!(any(
+            not(exact_host_appkit),
+            not(exact_core_product),
+            exact_mac_sidebar_sections
+        ))
+    {
         if let Some(parent) = tablist_parent {
-            sidebar_sections(tablist_node, parent, rows, tables);
+            sidebar_sections(tablist_node, parent, parent_inert, rows, tables);
         }
     }
     #[cfg(any(not(exact_core_product), exact_compact_tabs))]
@@ -646,7 +670,13 @@ fn first_descendant_text(root: u32, rows: &TabRows<'_>, tables: &Tables) -> Opti
 
 // Sidebar rows share the bar's input policy. Their parent section supplies the cover.
 // Bits 6 and 7 mark a section and its initial collapse, 8 a child and 9 an action.
-fn sidebar_sections(bar: u32, parent: u32, rows: &TabRows<'_>, tables: &mut Tables) {
+fn sidebar_sections(
+    bar: u32,
+    parent: u32,
+    parent_inert: bool,
+    rows: &TabRows<'_>,
+    tables: &mut Tables,
+) {
     let visible = |id| {
         let row = rows.get(id)?;
         (!row.layout.is_some_and(|l| l.display == Display::None)).then_some(row)
@@ -669,6 +699,7 @@ fn sidebar_sections(bar: u32, parent: u32, rows: &TabRows<'_>, tables: &mut Tabl
     else {
         return;
     };
+    let column_inert = parent_inert || item(column).node.flags & AUTHOREDINERT != 0;
     for (order, &section) in item(column).children.iter().enumerate() {
         let Some(_row) = visible(section) else {
             continue;
@@ -695,8 +726,15 @@ fn sidebar_sections(bar: u32, parent: u32, rows: &TabRows<'_>, tables: &mut Tabl
         let Some((_, label)) = tables.sides.labels.get(&u64::from(section)) else {
             continue;
         };
-        let spec = encode_tab_spec(label, "", "");
-        let flags = 64 | (u32::from(placed(section, "sidebar-collapsed")) << 7);
+        let key = if cfg!(exact_host_appkit) {
+            _row.properties.owned(StringProperty::Id).ok().flatten()
+        } else {
+            None
+        };
+        let spec = encode_tab_spec(label, key.as_deref().unwrap_or_default(), "");
+        let inert = column_inert || item(section).node.flags & AUTHOREDINERT != 0;
+        let flags =
+            64 | (u32::from(inert) << 4) | (u32::from(placed(section, "sidebar-collapsed")) << 7);
         side(&mut tables.sides, Covered::new(section, 1));
         insert(
             &mut tables.sides,
@@ -714,7 +752,11 @@ fn sidebar_sections(bar: u32, parent: u32, rows: &TabRows<'_>, tables: &mut Tabl
                 .properties
                 .carried()
                 .is_some_and(|c| matches!(c.get(PropId::Disabled as u16), Some(Value::Bool(true))));
-            let flags = 256 | (u32::from(href.is_none()) << 9) | (u32::from(disabled) << 1);
+            let inert = inert || node.flags & AUTHOREDINERT != 0;
+            let flags = 256
+                | (u32::from(inert) << 4)
+                | (u32::from(href.is_none()) << 9)
+                | (u32::from(disabled) << 1);
             let title = first_descendant_text(id, rows, tables)
                 .or_else(|| {
                     tables

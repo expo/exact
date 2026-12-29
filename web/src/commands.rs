@@ -21,7 +21,7 @@ const HELPER: [(bool, &str); 11] = [
     (true, "const pStack=new Map();document.addEventListener('beforetoggle',e=>{const t=e.target;if(t?.popover&&t.popover!=='manual'){pStack.delete(t);if(e.newState==='open'){pStack.set(t,e.source??null);queueMicrotask(()=>{if(!t.isConnected||!t.matches(':popover-open'))pStack.delete(t);});}}},true);"),
     (false, "function prepareDialogs(o"),
     (true, ",p"),
-    (false, "){const list=dialogCommands.splice(0).map(id=>{const e=[...r.querySelectorAll('[id]')].find(e=>e.id===id);if(!e||typeof e.showModal!=='function')throw Error('showModal target '+id+' needs a live dialog');return e;});for(const e of list)if(!e.matches(':modal')){"),
+    (false, "){const list=dialogCommands.splice(0).map(id=>{const e=r.querySelector('#'+CSS.escape(id));if(!e||typeof e.showModal!=='function')throw Error('showModal target '+id+' needs a live dialog');return e;});for(const e of list)if(!e.matches(':modal')){"),
     (true, "if(!o.length&&globalThis.CSS?.supports?.('selector(:popover-open)')){const seen=new Set();for(const [q,s]of [...pStack])if(!q.isConnected||!q.matches(':popover-open'))pStack.delete(q);else if(q.popover!=='manual'){seen.add(q);p.push([q,s]);}for(const q of document.querySelectorAll('[popover]:popover-open'))if(q.popover!=='manual'&&!seen.has(q))p.push([q,undefined]);}"),
     (false, "const w=e.open;if(!w)o.push(e);e.showModal();}}function reconcileDialogs(o){const e=[...o].reverse().find(d=>d?.open);if(!e)return;if(e.hasAttribute('autofocus')){if(document.activeElement!==e)try{e.focus({preventScroll:true});}catch{}if(document.activeElement===e)return;}const ok=c=>{const x=c.closest('[inert]');return !x||!e.contains(x);};const seq=[...e.querySelectorAll(':is(input:not([type=hidden]),button,select,textarea,a[href],area[href],iframe,audio[controls],video[controls],summary,[contenteditable]:not([contenteditable=\"false\"]),[tabindex]):not(:disabled)')].filter(c=>{const ti=c.getAttribute('tabindex');return ti===null||!(parseInt(ti,10)<0);});for(const c of [...e.querySelectorAll('[autofocus]:not(:disabled)'),...seq]){if(!ok(c))continue;if(document.activeElement===c)return;try{c.focus({preventScroll:true});}catch{}if(document.activeElement===c)return;}if(document.activeElement!==e)try{e.focus({preventScroll:true});}catch{}}function closeDialogs(o){for(let i=o.length;i--;)if(o[i].open)try{o[i].close();}catch{}}function restoreDialogs(f"),
     (true, ",p"),
@@ -412,7 +412,8 @@ pub(crate) fn selected<'a>(plan: &'a Plan) -> &'a Selection {
             plan.view_bindings(),
             exact_kernel_style::PropId::ContextPopover,
         );
-        let mut select = |instruction: &exact_plan::bytecode::Instruction| {
+        let mut select = |ops: &[exact_plan::bytecode::Instruction], at: usize| {
+            let instruction = &ops[at];
             if instruction.op == Opcode::Call {
                 use exact_plan::Stdlib;
                 match Stdlib::from_wire(instruction.args[0] as u8) {
@@ -493,16 +494,22 @@ pub(crate) fn selected<'a>(plan: &'a Plan) -> &'a Selection {
                     seen.haptic |= name == "haptic";
                     seen.still |= name == "motion";
                     seen.sounds |= exact_plan::SOUND_COMMANDS.contains(&name);
-                    seen.sound_loops |= name == "playSound" && instruction.args[1] == 7;
+                    // A literal session follows the loop flag or its absent placeholder.
+                    seen.sound_loops |= name == "playSound"
+                        && match instruction.args[1] {
+                            7 => true,
+                            8 => at >= 2 && ops[at - 2].op != Opcode::None,
+                            _ => false,
+                        };
                     seen.event_commands |= matches!(name, "preventDefault" | "stopPropagation");
                 }
             }
         };
         crate::active::visit(plan, roots, |ops, _| {
             seen.smooth_seek |= smooth_seek(plan, ops);
-            for (at, instruction) in ops.iter().enumerate() {
+            for at in 0..ops.len() {
                 if !exact_plan_analysis::page::skips_command(plan, ops, at, "web") {
-                    select(instruction);
+                    select(ops, at);
                 }
             }
         });
