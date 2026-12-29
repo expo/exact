@@ -390,7 +390,7 @@ func macTabRanksChanged(_ revision: Revision, _ before: Snapshot) -> Bool {
     uint32_t row, count;
     double left, right;
 } ExactFocusCell;
-size_t exact_mac_recovery_order(const ExactFocusCell *, size_t, size_t, size_t *);
+size_t exact_mac_recovery_order(const ExactFocusCell *, size_t, size_t, size_t *, size_t);
 "#,
         );
     }

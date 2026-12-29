@@ -275,28 +275,27 @@ impl Model {
         // A button that survives a change of page or tab keeps the keyboard.
         let focused = self.focused;
         self.focused = self.focused.and_then(|hit| match hit {
-            Hit::Control(t) => controls
-                .iter()
-                .find(|c| {
+            Hit::Control(t) => {
+                let kept = controls.iter().find(|c| {
                     (c.target.node, c.target.generation) == (t.node, t.generation)
                         && c.enabled
-                        && (!c.hidden || !recovery::member(c.kind))
                         && (c.target == t || c.kind != Kind::Field)
-                })
-                .or_else(|| {
+                });
+                let survivor = kept.or_else(|| {
                     // Content that closes gives the focus to the button that opens it again.
                     let opener = self.frame.folded.get(&t.node)?;
                     controls
                         .iter()
-                        .find(|c| c.target.node == *opener && c.enabled && !c.hidden)
-                })
-                .map(|c| Hit::Control(c.target))
-                .or_else(|| {
-                    if !recovery::allowed(self.window_active, &self.frame.aim) {
-                        return None;
-                    }
-                    recovery::direct(&old.controls, t, controls).map(Hit::Control)
-                }),
+                        .find(|c| c.target.node == *opener && c.enabled)
+                });
+                let recover = survivor.is_none_or(|c| c.hidden)
+                    && recovery::allowed(self.window_active, &self.frame.aim, controls);
+                recover
+                    .then(|| recovery::direct(&old.controls, t, controls))
+                    .flatten()
+                    .or(survivor.map(|c| c.target))
+                    .map(Hit::Control)
+            }
             hit => Some(hit).filter(retained),
         });
         for c in controls {

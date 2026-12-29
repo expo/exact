@@ -971,3 +971,29 @@ fn group_recovery_on_wayland() {
     window.next();
     assert_eq!(window.host.focused, None);
 }
+
+#[test]
+fn a_hidden_control_outside_a_group_keeps_the_focus() {
+    let source = r#"component App:
+  state unread = false
+  action hide:
+    unread = true
+  view:
+    column:
+      button "Hide" testId="hide" aria-hidden=unread press=hide
+      button "Other"
+"#;
+    let mut window = Window::open(source, 1);
+    window.host.window_focus(true);
+    let controls = &window.host.frame.controls;
+    let hide = controls
+        .iter()
+        .find(|c| c.meta.test_id.as_deref() == Some("hide"))
+        .unwrap();
+    let hit = Hit::Control(hide.target);
+    window.host.focus(Some(hit));
+    window.host.activate(hit);
+    window.next();
+    assert!(window.host.frame.controls.iter().any(|c| c.hidden));
+    assert_eq!(window.host.focused, Some(hit));
+}

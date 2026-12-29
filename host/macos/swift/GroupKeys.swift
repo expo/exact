@@ -66,7 +66,7 @@ private struct MacGroupStop: Hashable {
         }
       }
       var order = [Int](repeating: 0, count: members.count)
-      let count = exact_mac_recovery_order(cells, cells.count, focused, &order)
+      let count = exact_mac_recovery_order(cells, cells.count, focused, &order, members.count)
       return order.prefix(count).map { members[$0] }
     }
   }

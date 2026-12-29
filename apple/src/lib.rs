@@ -1243,7 +1243,8 @@ pub unsafe extern "C" fn exact_mac_mouse_gesture(bytes: *const u8, len: usize) -
 }
 
 /// # Safety
-/// The caller supplies one record per cell and space for one index per control.
+/// `cells` holds `count` records and `out` has space for `capacity` indices.
+/// Returns 0 and writes nothing when there are no cells or the order does not fit.
 #[cfg(all(exact_host_appkit, any(not(exact_core_product), exact_mac_key_groups)))]
 #[no_mangle]
 pub unsafe extern "C" fn exact_mac_recovery_order(
@@ -1251,9 +1252,16 @@ pub unsafe extern "C" fn exact_mac_recovery_order(
     count: usize,
     focused: usize,
     out: *mut usize,
+    capacity: usize,
 ) -> usize {
+    if count == 0 {
+        return 0;
+    }
     let cells = core::slice::from_raw_parts(cells, count);
     let order = exact_core_engine::recovery::recovery_order(cells, focused);
+    if order.len() > capacity {
+        return 0;
+    }
     core::ptr::copy_nonoverlapping(order.as_ptr(), out, order.len());
     order.len()
 }

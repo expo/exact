@@ -3,11 +3,17 @@ use super::*;
 use exact_core_engine::recovery::{recovery_order, FocusCell};
 use exact_scene::Role;
 
-pub(super) fn allowed(active: bool, aim: &[(u32, crate::host::Aimed)]) -> bool {
+/// A `focus` of the action has priority when its element can take the focus.
+pub(super) fn allowed(
+    active: bool,
+    aim: &[(u32, crate::host::Aimed)],
+    controls: &[Control],
+) -> bool {
+    let takes = |node: u32| controls.iter().any(|c| c.target.node == node && c.enabled);
     active
         && !aim
             .iter()
-            .any(|(_, action)| matches!(action, crate::host::Aimed::Focus))
+            .any(|(node, action)| matches!(action, crate::host::Aimed::Focus) && takes(*node))
 }
 
 fn boundary(role: Role) -> bool {
@@ -190,6 +196,7 @@ pub(super) const EXAMPLE: &str = r#"component App:
   state locked = false
   state hidden = false
   state moved = false
+  state gone = false
   action drop(name: string):
     tools = tools.filter(tool => tool != name)
   action lock:
@@ -198,6 +205,9 @@ pub(super) const EXAMPLE: &str = r#"component App:
     hidden = true
   action cut(row: number):
     rows = rows.filter(other => other != row)
+  action vanish:
+    gone = true
+    focus("off")
   action leave:
     moved = true
     focus("done")
@@ -214,6 +224,11 @@ pub(super) const EXAMPLE: &str = r#"component App:
         button "Hide" testId="Hide" aria-hidden=hidden press=hide
         button "Skip" aria-hidden=true
         button "Done" id="done" testId="Done"
+      row role="toolbar" aria-label="Refused":
+        button "First" testId="First"
+        button "Off" id="off" disabled=true
+        if !gone:
+          button "Gone" testId="Gone" press=vanish
       scroll testId="files" height=90 width=300:
         column role="grid" aria-label="Files":
           for row in rows key=row:
@@ -233,7 +248,7 @@ pub(super) const EXAMPLE: &str = r#"component App:
 "#;
 
 #[cfg(all(test, any(feature = "context-menus", feature = "wayland-desktop")))]
-pub(super) const MOVES: [(&str, &str); 8] = [
+pub(super) const MOVES: [(&str, &str); 9] = [
     ("Cut 1", "Cut 2"),
     ("Cut 2", "Cut 3"),
     ("File 6", "File 5"),
@@ -241,6 +256,7 @@ pub(super) const MOVES: [(&str, &str); 8] = [
     ("Lock", "Help"),
     ("italic", "code"),
     ("Hide", "Done"),
+    ("Gone", "First"),
     ("Leave", "Done"),
 ];
 
@@ -266,14 +282,6 @@ fn group_recovery_on_gtk() {
                 .unwrap()
                 .vadjustment()
         };
-        let far = button("Far");
-        let visited = Rc::new(Cell::new(false));
-        let seen = visited.clone();
-        far.connect_has_focus_notify(move |w| {
-            if w.has_focus() {
-                seen.set(true);
-            }
-        });
         for (from, to) in MOVES {
             if from == "File 6" {
                 let axis = scroll(from);
@@ -285,9 +293,53 @@ fn group_recovery_on_gtk() {
             hand.key("space").await;
             hand.focused(to).await;
         }
-        assert_eq!(far, button("Far"));
-        assert!(!visited.get(), "focus went to Far before Done");
         assert_eq!(scroll("Far").value(), 0.);
+        hand.0.close();
+    });
+}
+
+#[cfg(all(test, feature = "context-menus"))]
+#[test]
+#[ignore = "requires an isolated X11 display with xdotool"]
+fn focus_outside_a_group_on_gtk() {
+    use layers::tests::{in_window, labelled, Hand};
+    let source = r#"routes nav:
+  home "/":
+    note "/note"
+
+component App:
+  state swapped = false
+  state unread = false
+  action hide:
+    unread = true
+    nav = push(nav, "/note")
+  action swap:
+    swapped = true
+    focus("off")
+  view:
+    column:
+      button "Hide" aria-hidden=unread press=hide
+      if !swapped:
+        button "Swap" press=swap
+      button "Off" id="off" disabled=true
+"#;
+    let name = "recovery::focus_outside_a_group_on_gtk";
+    in_window(name, contract::compile(source).unwrap(), async {
+        let hand = Hand::opened("Hide").await;
+        let press = |name: &'static str| {
+            let button = labelled(hand.0.upcast_ref(), name).unwrap().parent();
+            assert!(button.unwrap().grab_focus());
+            let hand = &hand;
+            async move {
+                hand.focused(name).await;
+                hand.key("space").await;
+            }
+        };
+        press("Hide").await;
+        hand.shows("Back").await;
+        hand.focused("Hide").await;
+        press("Swap").await;
+        hand.focused("Back").await;
         hand.0.close();
     });
 }

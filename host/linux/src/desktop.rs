@@ -414,7 +414,7 @@ impl WindowState {
         } else {
             controls
         };
-        let recover = recovery::allowed(self.window.is_active(), &frame.aim);
+        let recover = recovery::allowed(self.window.is_active(), &frame.aim, &controls);
         let replacements = focused
             .filter(|_| recover && !modal_changed)
             .and_then(|t| recovery::replacements(&old, t, &controls));
@@ -631,7 +631,7 @@ impl WindowState {
             // Restore the keyboard target when the authored node survives.
             if !modal_changed
                 && c.enabled
-                && !c.hidden
+                && (!c.hidden || replacements.is_none())
                 && !reuse
                 && focused.is_some_and(|old| {
                     old.node == target.node && old.generation == target.generation
@@ -748,7 +748,7 @@ impl WindowState {
             {
                 layers::refocus(&widget);
             }
-        } else if recover {
+        } else {
             let recovered = replacements.into_iter().flatten().any(|target| {
                 self.widgets.get(&target).is_some_and(|n| {
                     !n.hidden() && n.widget.is_sensitive() && n.widget.grab_focus()
