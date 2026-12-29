@@ -51,7 +51,11 @@ pub(super) fn share_instance_props(
     let readers: BTreeSet<_> = readers.chain(charged.iter().copied()).collect();
     let shared_refs = shared.iter().map(String::as_str).collect();
     let place = |e: &Expr| {
-        let expanded = subst_values(e, &derive_map);
+        let expanded = if derives.is_empty() {
+            Cow::Borrowed(e)
+        } else {
+            Cow::Owned(subst_values(e, &derive_map))
+        };
         if !expr_mentions_free(&expanded, &shared_refs) {
             return Ok(e.clone());
         }
