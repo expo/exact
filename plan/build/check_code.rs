@@ -29,14 +29,16 @@ pub(super) fn write_check_code(w: &mut String, opcodes: &[Opcode]) {
         self.check_instructions_in::<true>(code, c, scratch)
     }
     fn check_instructions_in<const PAGES: bool>(&self, code: &mut crate::code_pool::CodeReader<'_>, c: Code, scratch: &mut JumpChecks) -> Result<(), CodeError> {
+        // Check the whole range before fetching its pages. Zero marks an unused
+        // entry and must still go through the empty body check.
+        let key = (u64::from(c.offset) << 32) | u64::from(c.len);
+        let mut slot = (key.wrapping_mul(0x9e37_79b9_7f4a_7c15) >> 55) as usize;
+        if key != 0 && (scratch.validated[slot] == key || scratch.validated[slot ^ 1] == key) {
+            return Ok(());
+        }
         let bytes = code.get(c).ok_or(CodeError::Truncated { pc: 0 })?;
         let bytes = bytes.as_slice();
         if bytes.is_empty() { return Err(CodeError::Empty); }
-        let key = (u64::from(c.offset) << 32) | u64::from(c.len);
-        let slot = (key.wrapping_mul(0x9e37_79b9_7f4a_7c15) >> 55) as usize;
-        if scratch.validated[slot] == key {
-            return Ok(());
-        }
         let mut at = 0usize;
         let mut last = 0;
         #[cfg(exact_send_keys)]
@@ -128,9 +130,16 @@ pub(super) fn write_check_code(w: &mut String, opcodes: &[Opcode]) {
                 if target as usize > end { return Err(CodeError::BadJump { pc, target }); }
             }
         }
+        // Keep the longer body of the pair. Rechecking it costs more
+        // than rechecking a short expression that maps to the same slot.
+        if (validated[slot] as u32) > (validated[slot ^ 1] as u32) {
+            slot ^= 1;
+        }
+        validated[slot] = key;
+        Ok(())
+    }
 "#,
     );
-    w.push_str("        validated[slot] = key;\n        Ok(())\n    }\n");
 }
 
 fn write_operand(w: &mut String, op: &Opcode, codec: Codec) {
