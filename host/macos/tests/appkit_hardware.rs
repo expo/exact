@@ -858,6 +858,7 @@ fn seeded_workspace_table_headers() {
         include_str!("words/Window.swift"),
         WindowMode::Offscreen,
     );
+    run_window(&home, "Words", ["--exact-background", "--adjacent"]);
     run_window(&home, "Words", ["--exact-background", "--remove-row"]);
     run_window(&home, "Words", ["--exact-background"]);
     let report = fs::read_to_string(home.path().join("report.json")).unwrap();

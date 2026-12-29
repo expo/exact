@@ -1,17 +1,18 @@
 final class MacWorkspaceTable: NSTableView {
-  fileprivate var pressedRow: (UInt32, UInt32)?
+  fileprivate var press: (index: Int, row: (UInt32, UInt32))?
 
   override func mouseDown(with event: NSEvent) {
     let index = row(at: convert(event.locationInWindow, from: nil))
-    let target = (delegate as? MacDataTable)?.target(at: index)
-    // Selection can move another row under the pointer before the second mouse-down.
-    if event.clickCount == 2, let first = pressedRow {
-      guard let target, target == first else {
-        pressedRow = nil
+    let source = delegate as? MacDataTable
+    if event.clickCount == 2, let first = press {
+      // Let AppKit select a neighbour, but ignore a replacement under the first click.
+      guard let current = source?.target(at: first.index), current == first.row else {
+        press = nil
         return
       }
+    } else {
+      press = source?.target(at: index).map { (index, $0) }
     }
-    pressedRow = target
     super.mouseDown(with: event)
   }
 }
@@ -28,7 +29,7 @@ extension MacDataTable {
   }
 
   @objc private func activateRow() {
-    guard let pressed = table.pressedRow, let current = target(at: table.clickedRow),
+    guard let pressed = table.press?.row, let current = target(at: table.clickedRow),
       current == pressed
     else { return }
     host?.postDoubleClick(current.0, generation: current.1)

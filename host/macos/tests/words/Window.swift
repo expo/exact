@@ -65,6 +65,16 @@ extension ExactMacAppDelegate {
       }
       settle()
     }
+    if CommandLine.arguments.contains("--adjacent") {
+      let first = table.rect(ofRow: 1)
+      let next = table.rect(ofRow: 2)
+      click(table, NSRect(x: 10, y: first.maxY - 2, width: 2, height: 2))
+      click(table, NSRect(x: 10, y: next.minY, width: 2, height: 2), count: 2)
+      precondition(table.selectedRow == 2 && host.snapshot!.text(id("counts")) == "0/2")
+      precondition(host.snapshot!.text(id("edits")) == "0/")
+      workspace.toggleTable()
+      return
+    }
     if CommandLine.arguments.contains("--remove-row") {
       press("one-level")
       press("sort-last")
