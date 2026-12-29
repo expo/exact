@@ -651,7 +651,7 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
             }
             Op::Open(url) => {
                 let opened = self.engine.open(&url).map_err(Into::into);
-                self.open_window();
+                self.open_window()?;
                 Answer::Opened(opened)
             }
             Op::Url => Answer::Url(self.engine.url()),
@@ -920,6 +920,9 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
         if let Some(last) = moved.then(|| self.mounts.last_mut()).flatten() {
             let before = std::mem::replace(&mut self.shown, Self::scene_of(&self.engine));
             *last = delta(&before, &self.shown);
+        }
+        if moved {
+            self.save_window();
         }
     }
     /// The identity of every node of the engine's scene, sorted and deduplicated.

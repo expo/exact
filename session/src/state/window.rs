@@ -6,15 +6,18 @@ use exact_plan::{Plan, Value};
 use exact_session_host::Ticket;
 
 impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
-    pub(super) fn open_window(&mut self) {
-        if let Some((window, engine)) = self.test_window.as_ref().zip(self.engine.windowed()) {
-            window.open(engine);
+    pub(super) fn open_window(&mut self) -> Result<(), Refused> {
+        match self.test_window.as_ref().zip(self.engine.windowed()) {
+            Some((window, engine)) => window
+                .open(engine)
+                .map_err(|why| Refused::new(Code::Malformed, why)),
+            None => Ok(()),
         }
     }
 
-    pub(crate) fn close_window(&mut self) {
+    pub(super) fn save_window(&mut self) {
         if let Some((window, engine)) = self.test_window.as_ref().zip(self.engine.windowed()) {
-            window.close(engine);
+            window.save_window(engine);
         }
     }
 

@@ -714,62 +714,139 @@ test "too long":
 /// A browser tab limits each state. An Android activity saves all of them or none.
 #[test]
 fn a_reload_keeps_the_restore_states_that_the_host_has_room_for() {
-    let dir = Dir::fresh().unwrap();
     let fits = "x".repeat(16 * 1024 - 2);
     let source = format!(
         r#"component App:
   state first = "" restore
   state second = "" restore
   state short = "" restore
+  action small:
+    second = "B"
   action fill:
     first = "{fits}"
     second = "{fits}"
     short = "A"
-  action lengthen:
-    second = second + "x"
+  action over:
+    second = "{fits}x"
+    short = "C"
+  action clear:
+    forget second
   view:
     column:
+      button "Small" press=small testId="small"
       button "Fill" press=fill testId="fill"
-      button "Lengthen" press=lengthen testId="lengthen"
+      button "Lengthen" press=over testId="over"
+      button "Clear" press=clear testId="clear"
 "#
     );
-    std::fs::write(dir.0.join("app.contract"), source).unwrap();
-    let test = |targets: &[&str], first: &str, short: &str| {
-        let steps = format!(
+    let steps = |first: &str, short: &str, second: &str, small: &str| {
+        format!(
             r#"test "both fit":
   tap "fill"
   reload
   expect state first == "{first}"
   expect state second == "{first}"
   expect state short == "{short}"
-test "one is too long":
-  tap "fill"
-  tap "lengthen"
+test "the last one that fitted":
+  tap "small"
+  tap "over"
+  reload
+  expect state second == "{second}"
+  expect state short == "{small}"
+test "forgotten before it was too long":
+  tap "small"
+  tap "clear"
+  tap "over"
+  reload
+  expect state second == ""
+  expect state short == "{small}"
+"#
+        )
+    };
+    let tab = steps(&fits, "A", "B", "C");
+    restore_test(&source, &[], &tab, "3 tests, 0 failed");
+    restore_test(&source, &["web"], &tab, "3 tests, 0 failed");
+    let activity = steps("", "", "", "");
+    restore_test(&source, &["android"], &activity, "3 tests, 0 failed");
+}
+
+/// Run `steps` for `targets` and return the messages of the tests that fail.
+fn restore_test(source: &str, targets: &[&str], steps: &str, count: &str) -> Vec<String> {
+    let dir = Dir::fresh().unwrap();
+    std::fs::write(dir.0.join("app.contract"), source).unwrap();
+    std::fs::write(dir.0.join("app.test.contract"), steps).unwrap();
+    let mut request = request(&dir.0, "app.test.contract");
+    if !targets.is_empty() {
+        let names = targets.iter().map(ToString::to_string).collect();
+        request.args = [("target", Some(exact_op::Arg::Strings(names)))].into();
+    }
+    let out = crate::cli::authored_test(&request);
+    assert!(out.text.ends_with(count), "{} {:?}", out.text, out.findings);
+    failures(&out).into_iter().flat_map(|row| row.1).collect()
+}
+
+/// The `stored` that takes the record of an Android activity over the limit is refused, and the
+/// longest one that is not refused comes back after a reload.
+#[test]
+fn stored_counts_the_whole_record_of_an_android_activity() {
+    let source = |clear: &str| {
+        format!(
+            r#"component App:
+  state first = "" restore
+  state second = "" restore
+  state other = "declared" restore
+  action act:
+    {clear}
+  view:
+    button "Act" press=act
+"#
+        )
+    };
+    for (clear, unchosen) in [
+        ("forget other", ""),
+        ("other = \"x\"", "other=\"declared\""),
+    ] {
+        let source = source(clear);
+        let plan = contract::compile(&source).unwrap();
+        let schema = exact_plan_observe::state_schema(&plan).unwrap();
+        let digest = exact_core_engine::app::NavSnapshot::route_table_digest(&plan);
+        let record = |first: usize| {
+            let first = "x".repeat(first);
+            format!("EXWS1 0 {digest} {schema} -\nfirst=\"{first}\"\nsecond=\"B\"\n{unchosen}\n")
+        };
+        let room = 16 * 1024 - record(0).len();
+        let steps = |length: usize| {
+            let first = "x".repeat(length);
+            format!(
+                r#"test "stored":
+  stored second "B"
+  stored first "{first}"
+  expect state second == "B"
   reload
   expect state first == "{first}"
-  expect state second == ""
-  expect state short == "{short}"
+  expect state second == "B"
 "#
-        );
-        std::fs::write(dir.0.join("app.test.contract"), steps).unwrap();
-        let names = targets.iter().map(ToString::to_string).collect();
-        let mut request = request(&dir.0, "app.test.contract");
-        if !targets.is_empty() {
-            request.args = [("target", Some(exact_op::Arg::Strings(names)))].into();
-        }
-        let out = crate::cli::authored_test(&request);
-        assert!(out.text.ends_with("2 tests, 0 failed"), "{}", out.text);
-    };
-    test(&[], &fits, "A");
-    test(&["web"], &fits, "A");
-    test(&["android"], "", "");
+            )
+        };
+        restore_test(&source, &["android"], &steps(room), "1 tests, 0 failed");
+        let over = steps(room + 1);
+        let why = restore_test(&source, &["android"], &over, "1 tests, 1 failed");
+        assert!(why[0].contains("stored first takes"), "{why:?}");
+        restore_test(&source, &["web"], &over, "1 tests, 0 failed");
+    }
 }
 
 #[test]
 fn a_restore_state_belongs_to_the_account_that_chose_it() {
     let source = TABS.replacen(
-        "  view:\n",
-        "  resource account = exactAccount() as shape Account\n  view:\n",
+        "  view:\n    column:\n",
+        r#"  resource account = exactAccount() as shape Account
+  action reread:
+    refresh account
+  view:
+    column:
+      button "Reread" press=reread testId="reread"
+"#,
         1,
     );
     let answer = |state, subject| {
@@ -779,6 +856,7 @@ fn a_restore_state_belongs_to_the_account_that_chose_it() {
         )
     };
     let (signed_in, signed_out) = (answer("signed-in", "ann"), answer("signed-out", ""));
+    let other = answer("signed-in", "bob");
     let source = source
         + &format!(
             r#"
@@ -791,16 +869,48 @@ test "nobody":
 {signed_out}  tap "pick"
   reload
   expect state tab == ""
+test "another account":
+{signed_in}  tap "pick"
+{other}  reload
+  expect state tab == ""
+{signed_in}  reload
+  expect state tab == ""
+test "signed out before the reload":
+{signed_in}  tap "pick"
+{signed_out}  reload
+  expect state tab == ""
+{signed_in}  reload
+  expect state tab == "A"
+test "signed out in the open window":
+{signed_in}  tap "pick"
+{signed_out}  tap "reread"
+  expect state tab == ""
+{signed_in}  reload
+  expect state tab == ""
 test "stored":
   stored tab "B"
 {signed_in}"#
         );
     let dir = Dir::fresh().unwrap();
-    let manifest = include_str!("../../../android/hybrid/tests/fixtures/account/app.json");
+    let manifest = r#"{
+  "app": { "id": "com.example.reader", "name": "Reader" },
+  "auth": {
+    "kind": "oauth2-pkce",
+    "issuer": "https://id.example",
+    "clientId": "android",
+    "authorizationEndpoint": "https://id.example/authorize",
+    "tokenEndpoint": "https://id.example/token",
+    "userInfoEndpoint": "https://id.example/me",
+    "resource": "https://example.org/books",
+    "scopes": ["openid"],
+    "callback": "com.example.reader:/oauth",
+    "secret": "auth.access_token"
+  }
+}"#;
     std::fs::write(dir.0.join("app.json"), manifest).unwrap();
     std::fs::write(dir.0.join("app.contract"), source).unwrap();
     let out = exact_test(&dir.0, "app.contract");
-    assert_eq!(out.text, "3 tests, 1 failed", "{:?}", out.findings);
+    assert_eq!(out.text, "6 tests, 1 failed", "{:?}", out.findings);
     let rows = failures(&out);
-    assert!(rows[2].1[0].contains("signed-in account"), "{rows:?}");
+    assert!(rows[5].1[0].contains("signed-in account"), "{rows:?}");
 }

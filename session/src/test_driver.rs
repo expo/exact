@@ -581,7 +581,8 @@ impl Case {
                 return Err(format!("{at} is unsupported for collection apps"));
             };
             let text = stored(plan, name, value, &at)?;
-            if launch::restored(plan, name) {
+            let restored = launch::restored(plan, name);
+            if restored {
                 if let Some(why) = launch::starts_empty(plan, platform) {
                     return Err(format!("{at} {why}"));
                 }
@@ -590,7 +591,7 @@ impl Case {
                 .settings
                 .as_ref()
                 .expect("a stored step creates a store");
-            store.seed(name, text);
+            store.seed(name, text, restored.then_some(at));
         }
         table.active_step = opening;
         table.prepare_calls(plan)?;

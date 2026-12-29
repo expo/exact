@@ -709,7 +709,6 @@ impl<E: Carries + Resolved + Provenance> SessionEngine for Local<E> {
     }
     fn end(&mut self) -> api::Ended {
         drop(self.carried.take());
-        self.state.close_window();
         self.state.engine.end()
     }
 }

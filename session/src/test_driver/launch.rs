@@ -15,8 +15,16 @@ pub struct Settings {
     keeps_window: bool,
     android: bool,
     values: Mutex<HashMap<String, Saved>>,
-    /// The `restore` states of the window that a reload closed.
+    /// The `restore` states that `stored` names, in the order of the lines.
+    seeds: Mutex<Vec<Seed>>,
+    /// What the host has saved of the window's `restore` states.
     window: Mutex<Option<String>>,
+}
+
+struct Seed {
+    name: String,
+    text: String,
+    at: String,
 }
 
 enum Saved {
@@ -36,36 +44,56 @@ impl Settings {
 
     /// Give a window that opened its `restore` states: those from before a reload, or else those
     /// that `stored` names. A record that the engine refuses leaves the declared values.
-    pub(crate) fn open(&self, engine: &mut CoreEngine) {
+    pub(crate) fn open(&self, engine: &mut CoreEngine) -> Result<(), String> {
         if let Some(record) = self.window.lock().unwrap().take() {
-            let _ = engine.restore_window_record(&within_limit(engine, &record));
+            let _ = engine.restore_window_record(&record);
+        }
+        let seeds = std::mem::take(&mut *self.seeds.lock().unwrap());
+        if seeds.is_empty() {
+            return Ok(());
         }
         let plan = engine.plan();
-        let mut values = self.values.lock().unwrap();
-        let writes: Vec<_> = (plan.restoration_state.iter())
-            .filter_map(
-                |row| match values.remove(plan.str(plan.slot(row.slot).name))? {
-                    Saved::Json(text) => {
-                        let value = restore(plan, plan.slot(row.slot).ty, text.as_bytes())?;
-                        Some((row.slot, value))
-                    }
-                    Saved::Windows(_) => None,
-                },
-            )
-            .collect();
+        let mut lengths = self.android.then(|| activity_lengths(engine));
+        let mut writes = Vec::new();
+        for Seed { name, text, at } in &seeds {
+            let mut slots = plan.restoration_state.iter().map(|row| row.slot);
+            let row = slots.position(|slot| plan.str(plan.slot(slot).name) == name);
+            let row = row.expect("`stored` names a `restore` state");
+            if let Some(lengths) = &mut lengths {
+                lengths[row] = name.len() + "=\n".len() + text.len();
+                if lengths.iter().sum::<usize>() > WINDOW_STATE_LIMIT {
+                    return Err(format!("{at} takes the window's `restore` states over {WINDOW_STATE_LIMIT} bytes. An Android activity saves none of them then. All of them share the limit with their names and a header"));
+                }
+            }
+            let slot = plan.restoration_state[row].slot;
+            writes.extend(restore(plan, plan.slot(slot).ty, text.as_bytes()).map(|v| (slot, v)));
+        }
         engine.settle_root_state(writes);
+        Ok(())
     }
 
-    pub(crate) fn close(&self, engine: &CoreEngine) {
-        if self.keeps_window && engine.plan().has_restoration_state() {
-            // An activity saves nothing when its record is too long.
-            let saves = !self.android || engine.export_nav_snapshot().is_some();
-            *self.window.lock().unwrap() = saves.then(|| engine.window_record()).flatten();
+    /// Save the `restore` states after a turn, as the host does.
+    pub(crate) fn save_window(&self, engine: &CoreEngine) {
+        if !self.keeps_window || !engine.plan().has_restoration_state() {
+            return;
         }
+        let record = engine.window_record();
+        let mut window = self.window.lock().unwrap();
+        *window = if self.android {
+            record.filter(|_| activity_lengths(engine).iter().sum::<usize>() <= WINDOW_STATE_LIMIT)
+        } else {
+            record.map(|record| tab_record(engine.plan(), &record, window.as_deref()))
+        };
     }
 
     // `stored` can reproduce historical data the app can no longer write.
-    pub(super) fn seed(&self, name: &str, text: String) {
+    pub(super) fn seed(&self, name: &str, text: String, restored_at: Option<String>) {
+        if let Some(at) = restored_at {
+            let mut seeds = self.seeds.lock().unwrap();
+            seeds.retain(|seed| seed.name != name);
+            let name = name.into();
+            return seeds.push(Seed { name, text, at });
+        }
         self.values
             .lock()
             .unwrap()
@@ -109,25 +137,46 @@ impl exact_core_plan::RootSettings for Settings {
     }
 }
 
-/// `record` with the declared value in place of each one that is too long for a browser tab.
-/// `engine` has just opened, so its states have their declared values.
-fn within_limit(engine: &CoreEngine, record: &str) -> String {
+/// How many bytes each `restore` state takes in the record that an Android activity saves, and
+/// last the header. An app without `forget` also saves the states that nobody chose.
+fn activity_lengths(engine: &CoreEngine) -> Vec<usize> {
     let plan = engine.plan();
-    let mut lines = record.split_terminator('\n');
-    let mut kept = lines.next().unwrap_or_default().to_owned();
+    let record = engine.window_record().unwrap_or_default();
+    let mut lines = record.split_inclusive('\n').map(str::len);
+    let header = format!("EXWS1 {} ", engine.seen_auth_epoch()).len();
+    let header = header + lines.next().unwrap_or_default();
+    let forgets = exact_core_plan::calls_command(plan, exact_plan::FORGET);
+    let rows = plan.restoration_state.iter().zip(lines);
+    let mut lengths: Vec<_> = rows
+        .map(|(row, line)| {
+            if forgets || line > 1 {
+                return line;
+            }
+            let name = plan.str(plan.slot(row.slot).name);
+            let mut text = format!("{name}=\n");
+            exact_plan_observe::encode(engine.slot_by_name(name).expect("a root state"), &mut text);
+            text.len()
+        })
+        .collect();
+    lengths.push(header);
+    lengths
+}
+
+/// What a browser tab has after a turn that left `record`. It does not save a value that is too
+/// long, so the one that it saved `before` stays while the values belong to the same account.
+fn tab_record(plan: &Plan, record: &str, before: Option<&str>) -> String {
+    let mut lines = record.split_inclusive('\n');
+    let scope = lines.next().unwrap_or_default();
+    let before = before.and_then(|text| text.strip_prefix(scope));
+    let mut before = before.unwrap_or_default().split_inclusive('\n');
+    let mut kept = scope.to_owned();
     for (row, line) in plan.restoration_state.iter().zip(lines) {
-        let name = plan.str(plan.slot(row.slot).name);
-        kept.push('\n');
-        if line.len() - name.len() - 1 > WINDOW_STATE_LIMIT {
-            kept.push_str(name);
-            kept.push('=');
-            let declared = engine.slot_by_name(name).expect("a root state");
-            exact_plan_observe::encode(declared, &mut kept);
-        } else {
-            kept.push_str(line);
-        }
+        let saved = before.next().unwrap_or("\n");
+        let value = line.strip_prefix(plan.str(plan.slot(row.slot).name));
+        let value = value.and_then(|text| text.strip_prefix('='));
+        let fits = value.is_none_or(|text| text.len() - 1 <= WINDOW_STATE_LIMIT);
+        kept.push_str(if fits { line } else { saved });
     }
-    kept.push('\n');
     kept
 }
 
