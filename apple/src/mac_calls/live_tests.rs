@@ -14,6 +14,10 @@ fn exact_open_queries(wake: QueryWake) -> Queries {
             feed.store(step, Ordering::SeqCst);
             wake();
         }
+        // A thread that never ends keeps its wake.
+        loop {
+            thread::park();
+        }
     });
     Box::new(move |source, args, waits| {
         if source == "hold" {
@@ -115,7 +119,7 @@ fn a_stream_from_a_thread_reaches_the_view() {
     let awaited = unsafe { &(*raw.cast::<Worker>()).awaited };
     assert!(awaited.lock().unwrap().is_empty());
     unsafe { exact_mac_calls_close(raw) };
-    // The worker and the source let go of the callback, so nothing can post any more.
+    // The worker let go of the callback, though the source's thread still has its wake.
     while wakes.recv_timeout(Duration::from_secs(10)).is_ok() {}
     assert_eq!(wakes.try_recv(), Err(mpsc::TryRecvError::Disconnected));
 }
