@@ -550,7 +550,9 @@ impl Edge {
 
 /// A selector for an inline style that has the border of `side`.
 fn bordered(side: &str) -> String {
-    format!(r#":is([style*="border-{side}-width:"],[style*="border-{side}-style:"])"#)
+    format!(
+        r#":is([style*="border-{side}-width:"],[style*="border-{side}-style:"],[style*="border-width:"],[style*="border-style:"])"#
+    )
 }
 
 fn css_length(text: &str) -> String {
