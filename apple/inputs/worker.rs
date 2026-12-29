@@ -152,6 +152,8 @@ enum WorkerSignal {
     Delivery(exact_apple_session::DeliveryStatus, u64, bool),
     Deadline(ArmedDeadline, f64),
     Frames(f64),
+    #[cfg(any(exact_frame_counts, test))]
+    FrameCounts(exact_apple_session::FrameCounts),
     #[cfg(exact_wall_clock)]
     WallClock,
     #[cfg(any(exact_page, test))]
@@ -363,6 +365,13 @@ impl WorkerCore {
                 }
                 Some(WorkerSignal::Deadline(arm, now_ms)) => {
                     self.loaded.engine.post_deadline(arm, now_ms)
+                }
+                #[cfg(any(exact_frame_counts, test))]
+                Some(WorkerSignal::FrameCounts(counts)) => {
+                    match self.loaded.engine.attach_frame_counts(counts) {
+                        Ok(()) => Verdict::Accepted,
+                        Err(_) => Verdict::CommitRefused,
+                    }
                 }
                 Some(WorkerSignal::Frames(interval_ms)) => {
                     self.loaded.engine.present_frames(interval_ms)

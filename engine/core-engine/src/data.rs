@@ -334,6 +334,19 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         self.host.facts.as_ref().map(|facts| facts.frames.clone())
     }
 
+    /// A window keeps the same counter when it mounts another session.
+    #[cfg(any(not(exact_core_product), exact_frame_counts))]
+    pub fn attach_frame_counts(
+        &mut self,
+        counts: exact_core_plan::host_facts::FrameCounts,
+    ) -> Result<(), &'static str> {
+        self.try_update_host_facts(|facts| {
+            facts.frames = counts;
+            Ok(())
+        })
+        .map(drop)
+    }
+
     /// Give the app the current counts. The result tells the host whether to drain the session.
     #[cfg(any(not(exact_core_product), exact_frame_counts))]
     pub fn refresh_frame_counts(&mut self) -> Result<bool, ActionError> {
@@ -436,7 +449,12 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             })
         };
         // A focus-only reader still needs to reject focus between stop and start.
-        if changed || woke || previous.is_some() {
+        let counting = self
+            .host
+            .facts
+            .as_deref()
+            .is_some_and(HostFacts::samples_frames_on_visibility);
+        if changed || woke || previous.is_some() || counting {
             self.host
                 .facts
                 .get_or_insert_with(Default::default)

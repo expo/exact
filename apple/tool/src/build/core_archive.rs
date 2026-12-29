@@ -207,7 +207,8 @@ fn rustflags(plan: &CoreArchivePlan, linked: bool) -> Vec<&'static str> {
         (plan.uikit.widget_values, "exact_widget_values"),
         (plan.uikit.app_intents, "exact_app_intents"),
         (plan.wall_clock, "exact_wall_clock"),
-        (plan.uikit.page, "exact_page"),
+        (plan.uikit.page || plan.uikit.frame_counts, "exact_page"),
+        (plan.uikit.frame_counts, "exact_frame_counts"),
         (plan.uikit.activities, "exact_activities"),
     ]));
     if product {
@@ -534,6 +535,7 @@ pub struct UIKitFeatures {
     pub(super) section_rows: bool,
     /// The plan reads the scene's visibility or focus, or polls while it is visible.
     pub(super) page: bool,
+    pub(super) frame_counts: bool,
     /// The plan reads the push-to-start token.
     pub(super) activities: bool,
     pub(super) button_metrics: bool,

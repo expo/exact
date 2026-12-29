@@ -5,6 +5,7 @@ import UIKit
 @MainActor
 func followPage(_ screen: UIViewController, _ view: SessionView) {
   guard let scene = screen.view.window?.windowScene else { return }
+  followFrameCounts(view)
   let names = [
     UIScene.willEnterForegroundNotification, UIScene.didActivateNotification,
     UIScene.willDeactivateNotification, UIScene.didEnterBackgroundNotification,
@@ -34,3 +35,5 @@ extension SessionView {
     }
   }
 }
+
+@MainActor private func followFrameCounts(_: some NSObject) {}
