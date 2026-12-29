@@ -120,7 +120,9 @@ Use `button role="tab"` in a `tablist`, `button role="radio"` directly inside a 
 
 When a `role="menu"` with `popover="auto"` opens from its button, focus moves to its first available button or link. Press Enter or Down on the button to start there, or Up to start at the last one. An item with `autofocus`, or focus that your app sets elsewhere, takes precedence. If the items load later, the menu takes focus when one becomes available.
 
-On the web, a `keydown` action around the menu button hears each arrow once, after the button handles it. To cancel opening, call `preventDefault()` in a `keydown` action on the button itself. A key handler on the menu or one of its items turns off automatic focus, so move focus yourself. Up and Down do not open the menu when its button is inside a tab list, radio group or menu that uses those keys or has a key handler, inside a grid or vertical toolbar that handles those arrows, or when the button or its toolbar has a `keyup` action.
+On the web, a `keydown` action around the menu button hears each arrow once, after the button handles it. To cancel opening, call `preventDefault()` in a `keydown` action on the button itself. A key handler on the menu or one of its items turns off automatic focus, so move focus yourself.
+
+A tab list, radio group or menu that uses Up and Down or has a key handler keeps those arrows. So does a grid or vertical toolbar with built-in keys or its own `keydown` action. A `keyup` action on the button or its toolbar also reserves both arrows. A grid’s `keyup` alone can leave the menu free to open. If you handle arrows in `keycapture`, call `preventDefault()` on the arrows you use.
 
 A `role="menu"` with `popover="auto"` closes when Tab or Shift+Tab moves focus out of it. The menu stays open when focus moves into a popover opened from it. To keep the menu open and focus in place, call `preventDefault()` for the `Tab` key in a `keydown` action. Put that action on an element around the menu to keep the built-in arrow keys.
 

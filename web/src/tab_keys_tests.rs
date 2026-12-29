@@ -261,6 +261,9 @@ component List:
         );
         let listens = |s| install(s, false).contains("cancelBubble");
         assert_eq!(script.is_some_and(listens), local, "{around} {list} {item}");
+        if let Some(script) = script.filter(|s| s.own_groups) {
+            assert!(!install(script, false).contains(r#"addEventListener("keydown",arrows,true)"#));
+        }
     }
 }
 
@@ -413,6 +416,30 @@ fn a_menu_button_hears_arrows_inside_keydown_and_leaves_them_to_keyup() {
             "{toolbar} {menu}{button}"
         );
     }
+}
+
+#[test]
+fn a_group_that_keeps_both_arrows_needs_no_menu_button_listener() {
+    let local = [
+        ("grid", "", "gridcell"),
+        ("toolbar", r#" aria-orientation="vertical""#, "button"),
+        ("tablist", "", "tab"),
+        ("radiogroup", "", "radio"),
+        ("menu", "", "menuitem"),
+    ]
+    .map(|(group, attrs, member)| {
+        let compiled = group_beside_a_radio(&format!(
+            r#"column keydown=hear:
+        row role="{group}"{attrs} keydown=hear:
+          button "Sort" role="{member}" popovertarget="sort"
+      column id="sort" role="menu" popover="auto":
+        button "Name""#
+        ));
+        let script = select(&Plan::new(&compiled)).script.unwrap();
+        assert_eq!(script.keys, Some(Keys::Menus));
+        script.own_groups
+    });
+    assert_eq!(local, [false; 5]);
 }
 
 #[test]

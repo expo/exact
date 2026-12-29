@@ -650,7 +650,7 @@ async function menus(p) {
 
 // The routes share one script, whichever of them loaded first.
 async function menuKeys(p) {
-  const menu = async () => {
+  const visitRadiosFromMenu = async () => {
     await keyFrom(p,'menu-button','Enter');
     await focus(p, 'cut');
     for (const name of ['End', 'ArrowDown']) {
@@ -660,24 +660,18 @@ async function menuKeys(p) {
     await key(p, 'Tab', 'copy');
     await key(p, 'Tab', 'after');
     assert.equal(await p.evaluate("document.querySelector(':popover-open')"), null, 'Tab closes the menu');
-  };
-  const radios = async () => {
-    await keyFrom(p,'small','ArrowRight','large');
+    await visit('other-link', 'small');
   };
   const visit = async (link, shown) => {
     await click(p, link);
     await fixtureReady(p, shown, `!!${node(shown)}`);
   };
   await p.evaluate('self.firstDocument = true');
-  if (await p.evaluate("location.pathname==='/'")) {
-    await menu();
-    await visit('other-link', 'small');
-  }
-  await radios();
+  if (await p.evaluate("location.pathname==='/'")) await visitRadiosFromMenu();
+  await keyFrom(p,'small','ArrowRight','large');
   await visit('home-link', 'cut');
-  await menu();
-  await visit('other-link', 'small');
-  await radios();
+  await visitRadiosFromMenu();
+  await keyFrom(p,'small','ArrowRight','large');
   assert.equal(await p.evaluate('self.firstDocument'), true, 'every visit stays in one document');
 }
 
@@ -988,6 +982,11 @@ export function tabStopTests({test,tab,afterAll}) {
               await key(p,'Enter','sort');
             }else for(const press of name.split(' '))await key(p,press,'sort');
             await key(p,'KeyA','sort');
+            // The stopped Down must not run ahead of the button action that loads next.
+            if(kind==='routed-split'&&name==='ArrowUp'){
+              await p.evaluate(`${node('sort')}.parentNode.addEventListener('keydown',e=>e.stopPropagation(),{capture:true,once:true})`);
+              await key(p,'ArrowDown','sort');
+            }
           }
           const presses=`${node('presses')}.textContent`;
           assert.equal(await p.evaluate(presses),initial);

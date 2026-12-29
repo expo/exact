@@ -145,6 +145,7 @@ struct MemberPath {
     inherits: bool,
     wrapped: bool,
     guarded: bool,
+    enclosing_groups: Vec<u32>,
 }
 
 struct Owner {
@@ -193,7 +194,8 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
     let mut members = Vec::new();
     let mut automatic = BTreeSet::new();
     let mut keyup_sites = BTreeSet::new();
-    let mut keydown_sites = BTreeSet::new();
+    // A fixed grid or vertical toolbar reserves Up and Down for its own keydown.
+    let mut keydown_sites = BTreeMap::new();
     let mut authored = BTreeSet::new();
     // The toolbars and grids whose keys the app writes.
     let mut keyed = BTreeSet::new();
@@ -225,7 +227,12 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
         for handler in node.handlers.iter() {
             let event = plan.handler(handler).event;
             if event == EventKind::Key {
-                keydown_sites.insert(id as u32);
+                let vertical = roles.len() == 1
+                    && (roles.contains("grid")
+                        || roles.contains("toolbar")
+                            && props::direct(plan, id, PropId::AccessibilityOrientation)
+                                == Some("vertical"));
+                keydown_sites.insert(id as u32, vertical);
             }
             if let Ok(row) = crate::active::events::admit(event) {
                 handles_keys |= matches!(row.dom, "keydown" | "keyup" | "keypress");
@@ -366,12 +373,16 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
                         !has(PropId::Href) && child.is_none_or(|id| !legends.contains(&id));
                 }
                 child = Some(parent);
-                if opener && keyup_sites.contains(&parent.0) {
+                let keydown = keydown_sites.get(&parent.0);
+                if opener
+                    && (keyup_sites.contains(&parent.0)
+                        || path.owners.is_empty() && keydown == Some(&true))
+                {
                     path.guarded = true;
-                    // A shared button can also appear outside this toolbar.
+                    // A shared button can also appear outside this group.
                     guarded_openers.insert(if arm == node.arm { id as u32 } else { parent.0 });
                 }
-                if keydown_sites.contains(&parent.0) {
+                if keydown.is_some() {
                     path.wrapped = opener;
                     wrapped.extend(path.owners.iter().map(|&index| owners[index].site.0));
                 }
@@ -379,6 +390,9 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
                 if let Some(groups) = lists.get(&parent.0) {
                     if member.focusable {
                         held.insert(parent.0);
+                    }
+                    if opener {
+                        path.enclosing_groups.push(parent.0);
                     }
                     if !path.owned {
                         let replaceable = path.varying || arm != plan.node(parent).arm;
@@ -404,7 +418,7 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
             };
             let Some((root, _)) = root else {
                 if path.wrapped && !path.guarded {
-                    wrapped_openers.insert(id);
+                    wrapped_openers.insert((id, path.enclosing_groups));
                 }
                 continue;
             };
@@ -426,10 +440,13 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
             } else {
                 callers.get(&root)
             };
-            if next.is_none() && path.wrapped && !path.guarded {
-                wrapped_openers.insert(id);
-            }
-            for &(at, arm) in next.into_iter().flatten() {
+            let Some(next) = next else {
+                if path.wrapped && !path.guarded {
+                    wrapped_openers.insert((id, path.enclosing_groups));
+                }
+                continue;
+            };
+            for &(at, arm) in next {
                 paths.push((at, arm, path.clone()));
             }
         }
@@ -496,13 +513,13 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
             });
         }
     }
-    // A menu item with its own keys can be declared after the opener.
+    // A later member can take over the keys of the menu or any enclosing group.
     automatic.retain(|id| seen_menus.contains(id) && !authored.contains(id));
     if !automatic.is_empty() {
         keys = Some(Keys::Menus);
-        own_groups |= wrapped_openers
-            .into_iter()
-            .any(|id| opens_menu(plan, id, &automatic));
+        own_groups |= wrapped_openers.into_iter().any(|(id, groups)| {
+            groups.iter().all(|g| !authored.contains(g)) && opens_menu(plan, id, &automatic)
+        });
     } else {
         guarded_openers.clear();
     }
@@ -675,6 +692,7 @@ fn install(script: Script, fragment: bool) -> String {
             ("widgets", script.widgets),
             ("grid", script.grid),
             ("bound", script.own_grid),
+            ("fragment", fragment),
         ] {
             recovery = crate::routes::select_template(&recovery, part, selected);
         }
@@ -690,8 +708,17 @@ fn install(script: Script, fragment: bool) -> String {
         let recovery = script.inert.guard(&recovery);
         out.extend(recovery.lines().map(str::trim));
     } else if script.own_groups {
-        out.push_str(&format!("(()=>{{const root={root};"));
+        out.push_str(&format!(
+            "(()=>{{const root={root},group=n=>{};",
+            crate::control_emission::choose(
+                script.dialogs,
+                "[n.closest?.('[role=tablist],dialog:modal')].find(p=>p?.role==='tablist')",
+                "n.closest?.('[role=tablist]')",
+            )
+        ));
     }
+    // Capture can stop before the button. Remove the previous listener so a button
+    // action that loaded between presses gets the first chance to cancel.
     let mut keys = include_str!("tab-keys.js").to_owned();
     for (part, selected) in [
         // These parts hold others in their second half.
