@@ -1,10 +1,14 @@
 use super::*;
 
-// Both branch arms share the unchanged prefix. A slot needs saving only
-// when an arm overwrites or pops it. Keep the saved tail in pop order.
+/// The operand stack or the local bindings. Both arms of a branch share the
+/// prefix that neither has popped or overwritten, so a branch copies only the
+/// slots that an arm changes.
 #[derive(Default)]
 struct Slots {
     values: Vec<Entry>,
+    /// Each open branch, outermost first: the length of its shared prefix and
+    /// the slots after it, last slot first. Those slots are the branch's input
+    /// during the first arm and the first arm's result during the second.
     branches: Vec<(usize, Vec<Entry>)>,
 }
 
@@ -21,7 +25,7 @@ impl Slots {
         self.branches.push((self.values.len(), Vec::new()));
     }
 
-    // Restore the branch input and remember the end of its first arm.
+    /// Ends the first arm: keeps its result and restores the branch's input.
     fn switch(&mut self) -> Checked<()> {
         let (shared, saved) = self.branches.last_mut().ok_or("missing resource branch")?;
         let mut yes = self.values.split_off(*shared);
@@ -31,15 +35,19 @@ impl Slots {
         Ok(())
     }
 
+    /// Ends the second arm: the shared length and the first arm's slots after it.
     fn join(&mut self) -> Checked<(usize, Vec<Entry>)> {
         let (shared, mut yes) = self.branches.pop().ok_or("missing resource join")?;
         yes.reverse();
         Ok((shared, yes))
     }
 
+    /// Saves the slots from `start` for every open branch that still shares
+    /// them. In a second arm this extends the first arm's result, which left
+    /// those slots unchanged.
     fn write_from(&mut self, start: usize) -> &mut Vec<Entry> {
         for (shared, saved) in self.branches.iter_mut().rev() {
-            // Outer branches share at most this many slots.
+            // No outer branch shares more slots than an inner one.
             if *shared <= start {
                 break;
             }
@@ -49,6 +57,7 @@ impl Slots {
         &mut self.values
     }
 
+    /// The slots, with the last `count` free to change.
     fn arguments(&mut self, count: usize) -> &mut Vec<Entry> {
         self.write_from(self.len().saturating_sub(count))
     }
@@ -1325,3 +1334,7 @@ pub(super) fn lower_ops(
     };
     finish()
 }
+
+#[cfg(test)]
+#[path = "expr_slots_tests.rs"]
+mod slots_tests;
