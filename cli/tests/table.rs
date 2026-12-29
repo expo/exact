@@ -942,7 +942,7 @@ fn a_host_that_cannot_report_the_end_of_a_motion_names_what_works_there() {
         ("web", None),
         ("ios", None),
         ("macos", None),
-        ("android", Some("call the action directly")),
+        ("android", None),
         ("linux", None),
         ("windows", Some("do what `next` does in this action")),
     ] {

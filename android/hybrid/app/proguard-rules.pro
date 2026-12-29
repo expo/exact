@@ -144,6 +144,9 @@
 -keep class exact.android.LayoutNative {
     public static native <methods>;
 }
+-keep class exact.android.MotionResultsNative {
+    public static native <methods>;
+}
 -keep class exact.android.PopoverNative {
     public static native <methods>;
 }

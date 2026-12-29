@@ -11,7 +11,8 @@ mod maps;
 pub use maps::{MapWriter, SourceMap};
 mod native;
 pub use native::{
-    native_product, native_product_with_map, stateless_product, stateless_product_keeping_secrets,
+    actor_product, native_product, native_product_with_map, stateless_product,
+    stateless_product_keeping_secrets,
 };
 mod snapshot;
 mod web;
@@ -442,7 +443,6 @@ fn build_staged(
     snapshot: &snapshot::Snapshot,
     publication: native::Publication,
 ) -> Result<BuiltBundle, BuildError> {
-    let confined = publication == native::Publication::Stateless;
     let stage = snapshot.path().canonicalize()?;
     let entry = snapshot::input(&stage, req.entry_file)?;
     let original = fs::read_to_string(&entry)?;
@@ -476,7 +476,7 @@ fn build_staged(
         });
     let mut types = public_env.declarations(&snapshot.work.env_reads, req.contract_dts)?;
     if snapshot.work.reader {
-        if publication != native::Publication::Actor {
+        if !publication.actor() {
             return Err(BuildError::new(
                 "contract-ts-admission",
                 "Use `exact:fetch` inside a dataActor source in a standalone Apple development app. For a complete response in a mutation, import `exact:http`.",
@@ -491,7 +491,7 @@ fn build_staged(
             include_str!("stream-decoder.mjs"),
         )?;
     }
-    if publication == native::Publication::Actor {
+    if publication.actor() {
         fs::write(stage.join(ACTOR_GLOBALS), include_str!("exact-actor.mjs"))?;
     }
     // The file exports of a page can use its store, which no native bundle holds.
@@ -502,7 +502,7 @@ fn build_staged(
     {
         types.to_mut().push_str(include_str!("web-storage.d.ts"));
     }
-    let http = if publication == native::Publication::Actor {
+    let http = if publication.actor() {
         concat!(
             include_str!("exact-http-types.d.ts"),
             include_str!("exact-http-actor.d.ts")
@@ -551,7 +551,15 @@ fn build_staged(
         };
         let typed = reasons.is_empty();
         let built = bundle(
-            tools, snapshot, req, public_env, grants, checker, typed, output, confined,
+            tools,
+            snapshot,
+            req,
+            public_env,
+            grants,
+            checker,
+            typed,
+            output,
+            publication,
         );
         match built {
             Ok(built) if typed => return Ok(built),
@@ -564,7 +572,9 @@ fn build_staged(
     // A browser export may need a DOM, so it only replaces a default that
     // cannot be bundled.
     let built = attempt(None).or_else(|default| {
-        if !confined || default.code != "contract-ts-bundle" || !stage.join("node_modules").is_dir()
+        if !publication.confined()
+            || default.code != "contract-ts-bundle"
+            || !stage.join("node_modules").is_dir()
         {
             return Err(default);
         }
@@ -633,6 +643,14 @@ pub fn compile_with_reservations(
     built: &BuiltBundle,
     reserved: &secrets::Reservations,
 ) -> Result<Vec<u8>, BuildError> {
+    compile_ibc(built, reserved, false)
+}
+
+fn compile_ibc(
+    built: &BuiltBundle,
+    reserved: &secrets::Reservations,
+    actor: bool,
+) -> Result<Vec<u8>, BuildError> {
     let mut kept = Vec::new();
     if let Some(lines) = &built.secrets {
         let arena = oxc_allocator::Allocator::default();
@@ -690,6 +708,8 @@ pub fn compile_with_reservations(
                 .with_secret_grants(&kept);
             if built.bundle_mjs.runtime_keys.is_empty() && built.secrets.is_none() {
                 module.bytes
+            } else if actor {
+                module.confined_actor().bytes
             } else {
                 module.confined_stateless().bytes
             }
@@ -884,7 +904,7 @@ fn bundle(
     checker: Option<ToolDigest>,
     typed: bool,
     output: &ToolOutput<'_>,
-    confined: bool,
+    publication: native::Publication,
 ) -> Result<BuiltBundle, BuildError> {
     let stage = snapshot.path();
     let run = |entry| run_bundler(tools, snapshot, req, entry, public_env, output);
@@ -990,8 +1010,14 @@ fn bundle(
     let raw = out.read_source(stage, limit)?;
     let map = fs::read_to_string(stage.join(MAP))?;
     let inputs: Vec<_> = meta.inputs.keys().map(String::as_str).collect();
-    let admitted =
-        admit::admit_and_format(&raw, &map, &inputs, grants, &snapshot.work.mounts, confined);
+    let admitted = admit::admit_and_format(
+        &raw,
+        &map,
+        &inputs,
+        grants,
+        &snapshot.work.mounts,
+        publication,
+    );
     let (bundle_mjs, uses_intl, counts) = match admitted {
         Ok(admitted) if reasons.is_empty() => admitted,
         admitted => {

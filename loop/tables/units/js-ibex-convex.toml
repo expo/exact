@@ -1,0 +1,22 @@
+prepare = '''
+set -e
+work=${EXACT_HOURLY_PRODUCTS:?the runner supplies a private directory}
+mkdir -p "$work"
+cp js/ts-build/src/exact-actor.mjs "$work/"
+cd js/ibex/sdk-matrix
+cp package.json bun.lock convex-actor.ts "$work/"
+cd "$work"
+bun install --frozen-lockfile --ignore-scripts
+"${EXACT_TS_TOOLS_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/exact/ts-tools/esbuild-0.28.2-tsc-7.0.2}/bin/esbuild" convex-actor.ts --bundle --format=esm --inject:./exact-actor.mjs --outfile=convex.mjs
+'''
+check = 'CONVEX_ACTOR="$EXACT_HOURLY_PRODUCTS/convex.mjs" cargo test -p exact-js-ibex --test actor_sockets -- --ignored --exact the_convex_client_reconnects'
+
+builds = "Bundle the pinned Convex client and the actor adapter in the private product directory."
+exclusive = ["build-directory"]
+
+gate = false
+package = "exact-js-ibex"
+paths = ["js/ibex", "js/ibex-compile", "js/ts-build/src/exact-actor.mjs"]
+requires = ["command -v bun", 'test -x "${EXACT_TS_TOOLS_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/exact/ts-tools/esbuild-0.28.2-tsc-7.0.2}/bin/esbuild"']
+
+reason = "Run the bundled client through a socket disconnect and check that it reconnects."

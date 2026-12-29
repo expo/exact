@@ -100,6 +100,73 @@ export function declaredSplitTests({ test, afterAll }) {
     }
   }
 
+  async function fillFilter(page, url, value) {
+    await page.goto(url.href);
+    // WebKit can still apply document autofocus after a scripted fill before first paint.
+    await page.waitForFunction(() => document.activeElement.matches('[aria-label=Filter]'));
+    const field = page.getByLabel('Filter');
+    await field.fill(value);
+    return field;
+  }
+
+  regressionTest('split-editor', 900, 'keeps typing in the visible list after opening a detail', async (page, url) => {
+    for (const width of [599, 900]) {
+      await resizeAndPaint(page, width);
+      const field = await fillFilter(page, url, 'ab');
+      await page.keyboard.press('ArrowLeft');
+      await page.keyboard.press('Enter');
+      if (width === 900) await page.keyboard.press('x');
+      await frames(page);
+      assert.ok(await page.getByTestId('detail').isVisible());
+      assert.equal(await page.getByTestId('saved').textContent(), '1');
+      if (width === 900) assert.equal(await field.inputValue(), 'axb');
+      else assert.ok(await page.getByTestId('detail').evaluate(node => node.contains(document.activeElement)));
+    }
+  }, engines);
+
+  regressionTest('split-focus', 900, 'yields the next key to detail autofocus', async (page, url) => {
+    await fillFilter(page, url, 'edit');
+    await page.keyboard.press('Enter');
+    await page.keyboard.press('x');
+    await frames(page);
+    const draft = page.getByLabel('Draft');
+    assert.equal(await draft.inputValue(), 'x');
+    assert.ok(await draft.evaluate(node => node.matches(':focus')));
+    assert.equal(await page.getByTestId('saved').textContent(), '1');
+  }, engines);
+
+  regressionTest('split-focus', 900, 'waits a frame when a sheet covers the list', async (page, url) => {
+    const field = await fillFilter(page, new URL('/detail', url), 'ab');
+    await field.evaluate(node => node.addEventListener('blur', () => {
+      requestAnimationFrame(() => { window.beforeArrival = document.activeElement.tagName; });
+    }, { once: true }));
+    await page.keyboard.press('Enter');
+    await frames(page);
+    assert.equal(await page.evaluate(() => window.beforeArrival), 'BODY');
+    assert.ok(await page.getByTestId('sheet').evaluate(node => node === document.activeElement));
+  }, engines);
+
+  regressionTest('split-focus', 900, 'respects changes before restoring the filter', async (page, url) => {
+    for (const [change, target] of [
+      ['focus', 'button'],
+      ['overlay', 'body'],
+      ['navigate', '[data-testid=next]'],
+      ['off', '[data-testid=detail]'],
+    ]) {
+      const field = await fillFilter(page, url, change);
+      await field.evaluate((node, change) => node.addEventListener('blur', () => queueMicrotask(() => {
+        const button = document.querySelector('[data-testid=detail] button');
+        if (change === 'focus') button.focus();
+        if (change === 'overlay') document.querySelector('[popover]').showPopover();
+        if (change === 'navigate') button.click();
+      }), { once: true }), change);
+      await page.keyboard.press('Enter');
+      await frames(page);
+      assert.ok(await page.evaluate(selector => document.activeElement.matches(selector), target), change);
+      assert.equal(await page.getByTestId('saved').textContent(), '1');
+    }
+  }, engines);
+
   regressionTest('split-reader', 699, 'reads splitCollapsed from the outlet', async (page, url) => {
     const list = page.getByRole('button', { name: 'Book list' });
     const check = async wide => {
