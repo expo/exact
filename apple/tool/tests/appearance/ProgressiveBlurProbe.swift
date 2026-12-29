@@ -70,7 +70,7 @@ struct ProgressiveBlurProbe {
     let header = blur(2, CGRect(x: 0, y: 0, width: width, height: box))
     let label = UIView(frame: CGRect(x: 48, y: 4, width: 24, height: 24))
     label.backgroundColor = .red
-    let content = host.materialMountTarget(for: header)
+    host.materialMountTarget(for: header).insertSubview(label, at: 0)
 
     func draw() -> (Int, Int) -> SIMD3<Int> {
       let context = CGContext(
@@ -94,9 +94,6 @@ struct ProgressiveBlurProbe {
       if !condition { fatalError(message) }
     }
 
-    // Mount the first child at index zero after the first picture is in place.
-    host.layoutIfNeeded()
-    content.insertSubview(label, at: 0)
     var pixel = draw()
     let rows = stride(from: 2, to: box, by: 6).map { contrast(pixel, $0) }
     check(rows[0] < 24, "the top is not blurred: \(rows)")
