@@ -130,7 +130,7 @@ final class SceneScroll: SceneScrollBase {
     while let id = pending.popLast() {
       content.formUnion(outerShadowLayers(host, id))
       if let backing = host.layers[id], !groupedPaint(host, id) { content.insert(backing) }
-      if let view = host.views[id] {
+      if let view = host.views[id] ?? rasterRow(host, id).view {
         content.insert(view.layer)
       } else {
         pending += snapshot.children(id)
@@ -626,7 +626,9 @@ extension SessionView {
     }
     for id in paintOrderNodes {
       var at = snapshot.parent(id)
-      while at >= 0 && views[UInt32(at)] == nil { at = snapshot.parent(UInt32(at)) }
+      while at >= 0 && views[UInt32(at)] == nil && !rasterRow(self, UInt32(at)).boundary {
+        at = snapshot.parent(UInt32(at))
+      }
       if let changed, !changed.contains(at) { continue }
       stacked.insert(at >= 0 ? at : -1)
       if #available(iOS 26.0, *), at >= 0, let scroll = views[UInt32(at)] as? SceneScroll {
@@ -1216,3 +1218,7 @@ private func sheetMaterial(_: some UIView, _: UInt32) -> Bool { false }
 ) -> Bool { false }
 
 @inline(__always) private func inScrollMargin(_: some UIView, _: CGPoint) -> Bool { false }
+
+private func rasterRow(_: some UIView, _: UInt32) -> (boundary: Bool, view: UIView?) {
+  (false, nil)
+}

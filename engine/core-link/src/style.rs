@@ -760,6 +760,10 @@ fn set(
             ColorValue::Role(id)
                 if allow_roles.keeps(plan, id)
                     || (allow_roles == (Roles::Accent { macos: true })
+                        && roles::role_of(id).is_some_and(|r| {
+                            r.window_selection() && fixed_role_pair(plan, r.name).is_none()
+                        }))
+                    || (allow_roles == (Roles::Accent { macos: true })
                         && binding.direct_text(plan).is_none()
                         && roles::role_of(id)
                             .is_some_and(|r| fixed_role_pair(plan, r.name).is_none())

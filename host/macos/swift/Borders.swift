@@ -370,6 +370,7 @@ extension MacBorderSurface {
   let light = paint.background_light
   let other = paint.background_dark
   #if MAC_SYSTEM_BACKGROUNDS
+    if let selection = macSelectionColour(view, light, other) { return selection }
     if other == 0, light != 0, light & 255 == 0, let colour = systemColour(light >> 8) {
       var ink: CGColor?
       macViewAppearance(view).performAsCurrentDrawingAppearance { ink = colour.cgColor }
@@ -390,7 +391,7 @@ extension MacBorderSurface {
     let previous = layer.value(forKey: key) as? [Any]
     guard let paint, paint.background_dark == 0, paint.background_light != 0,
       paint.background_light & 255 == 0,
-      let colour = systemColour(paint.background_light >> 8)
+      systemColour(paint.background_light >> 8) != nil
     else {
       if previous != nil { layer.setValue(nil, forKey: key) }
       return
@@ -401,9 +402,7 @@ extension MacBorderSurface {
         box.invalidateLayer()
         box.needsDisplay = true
       } else {
-        macViewAppearance(view).performAsCurrentDrawingAppearance {
-          view.layer?.backgroundColor = colour.cgColor
-        }
+        view.layer?.backgroundColor = macBackground(view, paint, dark: macViewIsDark(view))
       }
     }
     let observations: [Any] = [

@@ -669,6 +669,11 @@ final class MacButtonFace: SceneBitmapView {
   face.cell.draw(withFrame: face.bounds, in: face)
 }
 
+@MainActor @inline(__always) func macButtonInk<T>(_ face: T, _ ink: ExactSceneTextColour) -> NSColor
+{
+  macCaptionColor(ink.light, ink.dark)
+}
+
 func macCaptionColor(_ light: UInt32, _ dark: UInt32) -> NSColor {
   // AppKit finds two dynamic colors equal by their name.
   NSColor(name: "\(light) \(dark)") { appearance in
@@ -681,7 +686,7 @@ func macCaptionColor(_ light: UInt32, _ dark: UInt32) -> NSColor {
 class SceneControlView: MacInterestControl {
   var onPress: ((NSEvent?) -> Void)?
   private(set) var pressed = false
-  private var face: MacButtonFace?
+  private(set) var face: MacButtonFace?
   var showsSpinner: Bool { hasMacButtonSpinner(face) }
   private(set) var choiceSelected = false
   var symbol: NSImage? { face?.cell.image }
@@ -776,7 +781,7 @@ class SceneControlView: MacInterestControl {
       cell.attributedTitle = NSAttributedString(
         string: title,
         attributes: [
-          .font: font, .foregroundColor: macCaptionColor(ink.light, ink.dark),
+          .font: font, .foregroundColor: macButtonInk(view, ink),
           .paragraphStyle: paragraph,
         ])
     } else {

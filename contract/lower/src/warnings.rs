@@ -418,6 +418,11 @@ fn styled_attrs(tag: &str, attrs: &[Attr], styles: &[StyleDecl]) -> Option<Vec<A
     )
 }
 
+fn bar_heading(tag: &str, attrs: &[Attr]) -> bool {
+    (tag == "text" && literal(attrs, "role") == Some("heading"))
+        || (tag == "input" && literal(attrs, "toolbarPlacement") == Some("title"))
+}
+
 /// An attribute's value when it is a string literal (the last one written).
 fn literal<'a>(attrs: &'a [Attr], name: &str) -> Option<&'a str> {
     match attrs

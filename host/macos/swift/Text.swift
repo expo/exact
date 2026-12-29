@@ -2,6 +2,8 @@ import AppKit
 import CoreText
 import Foundation
 
+@inline(__always) func macSelectionColour<T>(_: T, _: UInt32, _: UInt32) -> CGColor? { nil }
+
 private let macFontWeights: [NSFont.Weight] = [
   .ultraLight, .thin, .light, .regular, .medium, .semibold, .bold, .heavy, .black,
 ]
@@ -787,7 +789,9 @@ final class SceneTextView: MacTextBox, MacTextRaster, MacBorderSurface, MacAcces
 
   func readerText(_ label: MacLabel, dark: Bool? = nil) -> NSAttributedString {
     let color =
-      hasAuthoredInk ? packedNSColor((dark ?? isDark) ? darkInk : lightInk) : NSColor.labelColor
+      macSelectionColour(self, lightInk, darkInk).flatMap(NSColor.init(cgColor:))
+      ?? (hasAuthoredInk
+        ? packedNSColor((dark ?? isDark) ? darkInk : lightInk) : NSColor.labelColor)
     return makeAttributed(label, color, dark: dark)
   }
 
@@ -864,7 +868,8 @@ final class SceneTextView: MacTextBox, MacTextRaster, MacBorderSurface, MacAcces
     paintBitmap(drawing, target: trimInk) { scale, space in
       if allowDefer, deferMacScrollText(self) { return nil }
       let ink =
-        hasAuthoredInk ? packedCGColor(dark ? darkInk : lightInk) : macLabelInk(drawing)
+        macSelectionColour(self, lightInk, darkInk)
+        ?? (hasAuthoredInk ? packedCGColor(dark ? darkInk : lightInk) : macLabelInk(drawing))
       if trimInk != nil || reader != nil || waitsForAtoms(label.runs) {
         return self.drawText(label, ink, scale, space)
       }
