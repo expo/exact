@@ -42,7 +42,9 @@ than the beta still needs that reason answered.
   - **watchOS companion app.** `exact build ios` embeds it. The owner waivers of
     2026-12-23, for this app and for requested improvements, cover the rest of
     [LLP 1126.002 §4](../llp/1126.002-the-watch-app-and-its-live-driver.rfc.md#4-stages)
-    and its focused checks. Its consumers are apps that ask for a watch app, the
+    and its focused checks. The waiver includes live heart rate from
+    `watch-workout` to an open iPhone page using `watch-pulse`.
+    Its consumers are apps that ask for a watch app, the
     watch entry of `apps/caltrain` and an authenticator app. The target for iOS `apps/hello` is +0 B (P9). The waiver
     leaves tvOS and the beta release criteria unchanged.
 - **Linux desktop alpha.** An owner waiver on 2026-12-14 admits staged Linux desktop

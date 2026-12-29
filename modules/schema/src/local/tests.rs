@@ -983,3 +983,24 @@ fn shared_swift_package_tracks_migrations_and_pins_on_both_hosts() {
     assert!(ios.check(&record(Target::Ios)).is_err());
     mac.check(&record(Target::Macos)).unwrap();
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn live_watch_pulse_follows_one_workout() {
+    use std::process::Command;
+    let app = App::new();
+    let binary = app.0.join("pulse");
+    assert!(Command::new("swiftc")
+        .args([
+            "src/local/install/watch-pulse/Pulse.swift",
+            "src/local/install/watch-pulse/Subscription.swift",
+            "src/local/install/watch-workout/Feed.swift",
+            "src/local/tests/WatchPulse.swift",
+            "-o",
+        ])
+        .arg(&binary)
+        .status()
+        .unwrap()
+        .success());
+    assert!(Command::new(binary).status().unwrap().success());
+}

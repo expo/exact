@@ -19,6 +19,7 @@ routes nav:
   docsModulesUseOneModuleInSeveralApps "/docs/modules/use-one-module-in-several-apps" render=build
   docsModulesInstallADeviceModule "/docs/modules/install-a-device-module" render=build
   docsModulesReadAHeartRateStrap "/docs/modules/read-a-heart-rate-strap" render=build
+  docsModulesShowAppleWatchHeartRateOnIphone "/docs/modules/show-apple-watch-heart-rate-on-iphone" render=build
   docsModulesRunACommandLineTool "/docs/modules/run-a-command-line-tool" render=build
   docsModulesHighlightTheSpokenText "/docs/modules/highlight-the-spoken-text" render=build
   docsModulesPutReadingsAboveASentence "/docs/modules/put-readings-above-a-sentence" render=build

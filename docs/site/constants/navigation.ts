@@ -105,6 +105,7 @@ export const sections: NavSection[] = [
           'use-one-module-in-several-apps': 'Link one module folder from each app of an npm workspace, and reload every app that uses it after a change.',
           'install-a-device-module': 'Add the ready-made camera, contacts, reminders, scanner, speech or storage provider, with the grants and Apple purpose keys each one needs.',
           'read-a-heart-rate-strap': 'Scan for a Bluetooth LE strap on iOS or Android, collect its measurements during a video and request stored readings.',
+          'show-apple-watch-heart-rate-on-iphone': 'Start a workout on Apple Watch and show the latest heart rate and its age on an open iPhone page without saving readings.',
           'run-a-command-line-tool': 'Start git, a build or another program from a Linux app, show each line as it is written, write to its input and stop the program with everything it started.',
           'highlight-the-spoken-text': 'Use the UTF-16 range reported by the voice to highlight the text being read aloud and clear the highlight when speech stops.',
           'put-readings-above-a-sentence': 'Show furigana or pinyin over a Japanese or Chinese sentence on the web, reveal the readings word by word and act on a press of one part.',
