@@ -2,6 +2,8 @@ import AppKit
 import CoreText
 import Foundation
 
+@MainActor private func receiveMacClicks(_: some NSObject) {}
+
 // NSData keeps a stable address for the lifetime of the bundle. A Data
 // buffer borrowed through withUnsafeBytes alone ends with the closure.
 private let bundledPlan: NSData? = {
@@ -198,6 +200,7 @@ final class ExactMacAppDelegate: NSObject, NSApplicationDelegate {
 
   /// Wait for AppKit to deliver any opening document, link or Spotlight selection.
   func applicationWillFinishLaunching(_ notification: Notification) {
+    receiveMacClicks(self)
     let info = Bundle.main.infoDictionary ?? [:]
     let waits = ["CFBundleURLTypes", "CFBundleDocumentTypes", "UTExportedTypeDeclarations"]
     if !waitsForLoginItem(self), !waitsForSpotlight(self), waits.allSatisfy({ info[$0] == nil }) {

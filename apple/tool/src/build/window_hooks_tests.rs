@@ -1047,6 +1047,7 @@ component Home:
             text "First""#;
     for (beside, below) in [
         ("outlet", false),
+        ("head title=\"Library\"\n      outlet", false),
         ("Banner()\n      outlet", true),
         ("if news:\n        Banner()\n      outlet", true),
         ("outlet\n      Banner()", true),
