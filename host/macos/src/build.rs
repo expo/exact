@@ -620,10 +620,8 @@ fn build_compiled(
     selected.archive_plan.app_download = exact_apple_tool::build::app_download(ibc.as_deref());
     selected.archive_plan.app_secrets = exact_apple_tool::build::app_secrets(ibc.as_deref());
     selected.archive_plan.data_actor = manifest.data_actor();
-    selected.archive_plan.app_socket = exact_apple_tool::build::app_socket(
-        ibc.as_deref(),
-        &selected.archive_plan.data_actor,
-    );
+    selected.archive_plan.app_socket =
+        exact_apple_tool::build::app_socket(ibc.as_deref(), &selected.archive_plan.data_actor);
     selected.archive_plan.event_streams = streams;
     if config.store {
         selected.archive_plan.mac_store = Some(app_dir.join("store.rs"));
