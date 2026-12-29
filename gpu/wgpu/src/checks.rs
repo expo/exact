@@ -539,4 +539,19 @@ fn a_device_without_early_depth_tests_compiles_the_shader_at_the_same_offsets() 
     );
     let plain = "@fragment fn a() {}";
     assert!(matches!(without_early_depth(plain), std::borrow::Cow::Borrowed(p) if p == plain));
+    let empty = "@fragment @early_depth_test() fn a() {}";
+    assert_eq!(without_early_depth(empty), empty);
+
+    let mut device = pollster::block_on(WgpuDevice::new(Capabilities::default())).unwrap();
+    let bare = wgpu::DeviceDescriptor::default();
+    (device.raw, device.queue) = pollster::block_on(device.physical.request_device(&bare)).unwrap();
+    device.callbacks();
+    assert!(!device.early_depth_tests());
+    let mut submit = |id, source: &str| {
+        device.submit(SubmissionId(id), &creation(source.as_bytes()));
+        device.poll()
+    };
+    let committed = |r: &Reply| matches!(r.body, ReplyBody::Committed);
+    assert!(!submit(1, empty).iter().any(committed));
+    assert!(submit(2, source).iter().any(committed));
 }

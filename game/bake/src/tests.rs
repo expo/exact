@@ -992,6 +992,8 @@ fn an_unused_shading_alias_bakes_one_form() {
             layouts: vec![vec![]],
             wgsl: format!(
                 "alias shading = f32;
+                override lift: f32 = 0.5;
+                override gain: f32 = f32(shading(lift));
                 @vertex fn v(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {{ {body} }}"
             ),
         };
@@ -1000,6 +1002,7 @@ fn an_unused_shading_alias_bakes_one_form() {
     };
     assert_eq!(rows("return vec4f(f32(i));"), (1, 1));
     assert_eq!(rows("return vec4f(f32(shading(0.5)));"), (1, 1));
+    assert_eq!(rows("return vec4f(gain);"), (1, 1));
     assert_eq!(rows("return vec4f(f32(shading(i)));"), (2, 2));
     assert_eq!(rows("var x: shading; return vec4f(f32(x));"), (2, 2));
 }

@@ -53,16 +53,16 @@ pub fn check_shading(source: &str, promoted: Option<&str>) -> Result<bool, Strin
         return Ok(false);
     };
     // Inspect overrides before reflection resolves their default values.
-    let mut module = parse_str(text).map_err(|e| e.emit_to_string(text))?;
-    if half_buffers(&module)
-        || module.overrides.iter().any(|(_, o)| half(&module, o.ty))
+    let module = &parse_str(text).map_err(|e| e.emit_to_string(text))?;
+    if half_buffers(module)
+        || module.overrides.iter().any(|(_, o)| half(module, o.ty))
         || module.entry_points.iter().any(|ep| {
-            ep.function.arguments.iter().any(|a| half(&module, a.ty))
+            ep.function.arguments.iter().any(|a| half(module, a.ty))
                 || ep
                     .function
                     .result
                     .as_ref()
-                    .is_some_and(|r| half(&module, r.ty))
+                    .is_some_and(|r| half(module, r.ty))
         })
     {
         return Err("keep bindings, overrides and stage inputs and outputs at 32 bits".into());
@@ -72,6 +72,8 @@ pub fn check_shading(source: &str, promoted: Option<&str>) -> Result<bool, Strin
     if base.reflection.entries != variant.reflection.entries {
         return Err("keep the same reflected interface at both precisions".into());
     }
+    // The backends translate this module, whose overrides are resolved and folded.
+    let mut module = variant.module;
     compact(&mut module, KeepUnused::No);
     Ok(uses_half(&module))
 }

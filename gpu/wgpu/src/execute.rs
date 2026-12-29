@@ -202,11 +202,8 @@ pub(crate) fn without_early_depth(source: &str) -> Cow<'_, str> {
         let Some((mode, rest)) = arguments.and_then(|text| text.split_once(')')) else {
             continue;
         };
-        if mode
-            .trim()
-            .bytes()
-            .all(|b| b.is_ascii_lowercase() || b == b'_')
-        {
+        let mode = mode.trim();
+        if !mode.is_empty() && mode.bytes().all(|b| b.is_ascii_lowercase() || b == b'_') {
             let end = source.len() - rest.len();
             let blank: String = source[start..end]
                 .bytes()
