@@ -207,3 +207,49 @@ macro_rules! outside_paint_order {
             || $popover
     };
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A box outside the painting neither isolates nor counts as an earlier sibling.
+    #[test]
+    fn siblings_ignore_a_box_outside_the_painting() {
+        let own = |order| Own {
+            order,
+            ..Own::default()
+        };
+        let level0 = Potentials {
+            level0: true,
+            ..Potentials::default()
+        };
+        let rows = |orders: [i32; 3]| {
+            let outside = Own {
+                outside: true,
+                positioned: true,
+                ..own(orders[0])
+            };
+            let escapes = Potentials { z: true, ..level0 };
+            [
+                (outside, escapes),
+                (own(orders[1]), level0),
+                (own(orders[2]), Potentials::default()),
+            ]
+        };
+        let answers = |placed: Vec<Placed>| -> Vec<_> {
+            placed.iter().map(|p| (p.isolated, p.rank)).collect()
+        };
+        let written = rows([0; 3]);
+        assert_eq!(decide(&written), [false, false, true]);
+        assert_eq!(
+            answers(place(&written)),
+            [(false, 0), (false, 0), (true, 1)]
+        );
+        let mut reversed = rows([-2, -1, 0]);
+        reversed.reverse();
+        assert_eq!(
+            answers(place_by_order(&reversed)),
+            [(true, 3), (false, -1), (false, -3)]
+        );
+    }
+}
