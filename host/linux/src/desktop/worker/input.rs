@@ -177,6 +177,11 @@ pub(in crate::desktop) enum Action {
     #[cfg(all(feature = "canvas-trial", exact_canvas_draw))]
     CanvasSize(canvas::WindowSample),
     Back(u64),
+    Key(
+        Target,
+        keydown::Stroke,
+        futures_channel::oneshot::Sender<bool>,
+    ),
     Scroll(Target, exact_engine_api::ScrollPosition),
     Window(Target, [exact_engine_api::ScrollPosition; 2]),
     Press(Target),

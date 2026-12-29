@@ -143,6 +143,7 @@ pub(super) struct Frame {
     pub expedite: bool,
     /// The first frame asks GTK to track input even before a focus style mounts.
     pub watch_focus: bool,
+    pub watch_keys: bool,
     /// The app asks when an element comes into view, or what is under a point.
     pub observed: bool,
     #[cfg(feature = "providers")]
@@ -729,6 +730,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     expedite: receipt.id == 1 || activation,
                     watch_focus: shown.is_none()
                         && exact_core_plan::focus_looks(surface.engine.plan()),
+                    watch_keys: shown.is_none() && host.watch_keys(),
                     observed: observed || surface.engine.reads_points(),
                     #[cfg(feature = "commands")]
                     epoch,
@@ -1117,6 +1119,14 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     if matches!(shown(*t), Some(Kind::Button | Kind::Pressable))
                         && layers::Command::read(&surface, t.node).as_ref() == Some(binding) => {}
                 Action::Back(v) if active == *v => {}
+                Action::Key(t, ..)
+                    if live(*t)
+                        && !surface.view.snapshot.display_none(t.node)
+                        && surface
+                            .view
+                            .snapshot
+                            .item(t.node)
+                            .is_some_and(|i| i.node.flags & flag::DISABLED == 0) => {}
                 #[cfg(all(feature = "commands", feature = "origin"))]
                 Action::Link(t, _)
                     if surface.collection_modal.is_some()

@@ -46,6 +46,9 @@ impl Surface<'_> {
 }
 
 pub(super) trait Backend {
+    fn watch_keys(&self) -> bool {
+        false
+    }
     #[cfg(all(feature = "canvas-trial", exact_canvas_draw))]
     fn take_reload(&mut self) -> bool {
         false
@@ -175,6 +178,10 @@ pub(super) trait Backend {
 }
 
 impl<C: crate::Calls, H: Http> Backend for Host<C, H> {
+    fn watch_keys(&self) -> bool {
+        api::keydown(self.engine.plan())
+    }
+
     fn finish(
         mut self,
         events: &std::sync::mpsc::Receiver<Action>,
@@ -312,6 +319,19 @@ impl<C: crate::Calls, H: Http> Backend for Host<C, H> {
     fn input(&mut self, action: Action) -> Result<(), String> {
         match action {
             Action::RequestClose => self.request_desktop_close(),
+            Action::Key(t, key, answer) => {
+                let secure = self.companion().node(t.node).is_some_and(|m| m.secure);
+                let prevented = !secure
+                    && self.dispatch_key(
+                        Some(t.node),
+                        &key.name,
+                        key.held,
+                        key.repeat,
+                        key.locks,
+                    )?;
+                let _ = answer.send(prevented);
+                Ok(())
+            }
             #[cfg(feature = "activities")]
             Action::Activity(event) => {
                 if let Some(service) = self.activities.as_mut() {

@@ -53,6 +53,7 @@ mod heif;
 mod height;
 mod hint;
 mod inline;
+mod keydown;
 pub(crate) mod language;
 mod layers;
 #[cfg(feature = "commands")]
@@ -994,6 +995,7 @@ async fn session(
     let (send, mut frames) = unbounded();
     let system = appearance::current(&window);
     let observer = std::cell::OnceCell::new();
+    let keyboard = std::cell::OnceCell::new();
     #[cfg(feature = "commands")]
     let ticket = windows::Ticket::for_port(port.as_ref());
     let drain_on_close = options.drain_on_close || options.settings.is_some();
@@ -1267,6 +1269,12 @@ async fn session(
             if let Some(full) = frame.fill {
                 screen.fill(full);
                 continue;
+            }
+            if frame.watch_keys {
+                keyboard.get_or_init(|| keydown::watch(&state));
+            }
+            if let Some(active) = keyboard.get() {
+                active.set(frame.visits[1]);
             }
         }
         match event {
