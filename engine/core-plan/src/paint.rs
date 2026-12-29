@@ -1135,6 +1135,7 @@ fn prepare<const BOUND: bool, const DYNAMIC: bool, const ROWS: u32>(
 /// The core and the fixed operands shared by its mounted rows. A snapshot holds its
 /// own bound choices, so reading it can never observe a later edit's operand.
 pub struct Reader<'a> {
+    pub(crate) geometry: Option<&'a crate::state::geometry::Samples>,
     pub(crate) windows: Option<crate::state::WindowReader<'a>>,
     pub(crate) core: &'a CoreSession,
     pub(crate) plan: &'a Plan,

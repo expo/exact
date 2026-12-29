@@ -83,6 +83,7 @@ impl AbsoluteParent {
             env: self.env,
             ..Default::default()
         };
+        let is_image = style.leaf_sizing.is_replaced();
         let ends = [(3, 1, cb.x, cb.width), (0, 2, cb.y, cb.height)];
         for (axis, (low, high, origin, extent)) in ends.into_iter().enumerate() {
             match (insets[low], insets[high]) {
@@ -91,7 +92,8 @@ impl AbsoluteParent {
                     let offer = static_entry.static_offer(axis, origin, extent).max(U::ZERO);
                     room[axis] = (offer - margin[low] - margin[high]).max(U::ZERO);
                 }
-                (Some(_), Some(_)) if style.size[axis].is_auto() => {
+                // An image keeps its natural size between two insets (CSS 2 §10.3.8, §10.6.5).
+                (Some(_), Some(_)) if style.size[axis].is_auto() && !is_image => {
                     let [min, max] = space.border_limits(style, axis, edges[axis], calc).ok()?;
                     let size = room[axis].min(max).max(min);
                     space.fixed[axis] = Some((size, Definite(true)));
@@ -101,7 +103,7 @@ impl AbsoluteParent {
         }
         space.available = room.map(Available::Definite);
         Some(AbsoluteBox {
-            shrinks: style.size[0].is_auto() && space.fixed[0].is_none(),
+            shrinks: style.size[0].is_auto() && space.fixed[0].is_none() && !is_image,
             widths: None,
             space,
             room,
@@ -242,7 +244,7 @@ impl ColdContext<'_> {
         if info.has_leaf {
             let source = tree.leaf_source(node).flatten()?.as_ref();
             // The baseline of any other leaf can follow a height that its style sets.
-            if !is_simple_leaf(style, source) && !is_absolute_image_of_given_size(style, source) {
+            if !is_simple_leaf(style, source) && !is_simple_absolute_image(style, source) {
                 return None;
             }
             let memos = &mut *self.leaf_memos;
