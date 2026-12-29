@@ -196,6 +196,7 @@ pub(crate) fn prepare_for(
         census.prepare_requests = previous.prepare_requests;
         census.asset_cache = previous.asset_cache;
         census.app_bundle = previous.app_bundle;
+        census.app_code = previous.app_code;
         census.agent_manifest = previous.agent_manifest;
         census.test_hooks = previous.test_hooks;
         census.session_selection = previous.session_selection;

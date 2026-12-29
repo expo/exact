@@ -87,8 +87,6 @@ fn source_limits_and_session_ownership_hold() {
             ["static", "mut"].join(" "),
             ["thread", "local!"].join("_"),
             ["lazy", "static!"].join("_"),
-            ["Once", "Lock"].concat(),
-            ["Lazy", "Lock"].concat(),
             ["static", "var"].join(" "),
         ] {
             assert!(
@@ -96,6 +94,13 @@ fn source_limits_and_session_ownership_hold() {
                 "{} contains process state: {forbidden}",
                 path.display()
             );
+        }
+        // A session may own such a cell as a field.
+        for cell in ["OnceLock", "LazyLock"] {
+            let kept = source
+                .lines()
+                .find(|line| line.contains("static ") && line.contains(cell));
+            assert_eq!(kept, None, "{} contains process state", path.display());
         }
     }
 }

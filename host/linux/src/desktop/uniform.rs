@@ -4,7 +4,7 @@ use exact_core_engine::{CoreEngine, ImageNodeRow};
 use exact_uniform_linux as uniform;
 use gtk4::{gdk::prelude::*, ScrolledWindow};
 use std::{sync::Arc, time::Duration};
-use uniform::{Layer, LayerMemory, Memory, Picture, Scheme, Shows, Size};
+use uniform::{Layer, LayerMemory, Lines, Memory, Picture, Scheme, Shows, Size};
 
 mod fonts;
 #[cfg(all(test, feature = "context-menus"))]
@@ -114,6 +114,7 @@ impl Painter {
         let known = uniform::Known {
             layers: &layers,
             links: &links.collect::<Vec<_>>(),
+            faded: &[],
         };
         let pops = |c: &&Control| {
             let popover = c.meta.popover.as_ref();
