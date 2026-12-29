@@ -69,7 +69,7 @@ export async function staticSite({publish, served, MANIFEST, until}) {
   }
 }
 
-export async function mountedGate({publish, MANIFEST, openTab, until, backend}, context, violations) {
+export function mountedGate({publish, MANIFEST, openTab, until, backend}) {
   const manifest = {...MANIFEST, web_mounted_references: true};
   const source = `routes nav:
   mounted "/" render=build
@@ -101,18 +101,21 @@ component PrivateProfile(signedIn: bool):
   view:
     text data.subject testId="private-profile"
 `;
-  const publication = staticPublication(publish('mounted-gate', source, manifest));
-  const html = (await publication('/')).found.body.toString();
-  const tab = await openTab(context, violations, '/', async page => {
-    await page.route('**/', route =>
-      route.fulfill({body: html, headers: {'Content-Type': 'text/html', 'Content-Security-Policy': policyOf(html)}}));
-    await page.route(/\.m?js$/, async route => {
-      const {found} = await publication(new URL(route.request().url()).pathname);
-      await route.fulfill({body: found.body, contentType: 'text/javascript'});
+  let publication;
+  return async (context, violations) => {
+    publication ??= staticPublication(publish('mounted-gate', source, manifest));
+    const html = (await publication('/')).found.body.toString();
+    const tab = await openTab(context, violations, '/', async page => {
+      await page.route('**/', route =>
+        route.fulfill({body: html, headers: {'Content-Type': 'text/html', 'Content-Security-Policy': policyOf(html)}}));
+      await page.route(/\.m?js$/, async route => {
+        const {found} = await publication(new URL(route.request().url()).pathname);
+        await route.fulfill({body: found.body, contentType: 'text/javascript'});
+      });
     });
-  });
-  await until(tab, 'signed-out');
-  await until(tab, 'anonymous', 'greeting');
-  assert.equal(await tab.getByTestId('private-profile').textContent(), '');
-  assert.ok(!backend.asked.some(call => call.path === '/api/me'));
+    await until(tab, 'signed-out');
+    await until(tab, 'anonymous', 'greeting');
+    assert.equal(await tab.getByTestId('private-profile').textContent(), '');
+    assert.ok(!backend.asked.some(call => call.path === '/api/me'));
+  };
 }
