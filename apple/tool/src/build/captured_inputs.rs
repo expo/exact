@@ -412,7 +412,10 @@ impl super::swift_hooks::SwiftHooks {
         sources.swift(self.field_presses, "fonts/FieldPress");
         sources.swift(self.field_presses, "selection/PressTextArea");
         sources.swift(self.growing_textarea, "swift/GrowingTextArea");
-        sources.swift(self.growing_textarea && self.font_lines, "fonts/EditorLines");
+        sources.swift(
+            self.growing_textarea && self.font_lines,
+            "fonts/EditorLines",
+        );
         sources.swift(self.field_selection, "swift/TextAreaSelection");
         sources.swift(self.padded_fields, "swift/InsetTextField");
         sources.swift(self.spaced_fields, "swift/FieldSpacing");
