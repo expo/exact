@@ -799,7 +799,7 @@ struct MacPointerInput {
     if selected.worker_engine
         && (selected.host_commands || selected.dialogs || selected.ordered_keys)
     {
-        header.push_str("void exact_worker_take_window_updates(void *, const ExactSceneAcknowledgement *, void *, void (*)(void *, uint32_t, uint32_t, uint32_t, uint64_t, uint32_t, uint32_t, uint32_t));\n");
+        header.push_str("void exact_worker_take_window_updates(void *, const ExactSceneAcknowledgement *, void *, void (*)(void *, uint32_t, uint32_t, uint32_t, uint64_t, uint32_t, uint32_t, uint32_t, const double *));\n");
         let replacements = selected.archive_plan.mac_replacements;
         swift_sources!(header; replacements => ["void *exact_worker_hold_revisions(void *);\nvoid exact_worker_finish_window_updates(void *);\n"]);
         swift_sources! { swift;

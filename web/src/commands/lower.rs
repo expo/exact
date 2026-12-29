@@ -125,6 +125,9 @@ pub(crate) fn lower(
         ("preventDefault" | "stopPropagation", []) if handler.is_none() => {
             return Ok(";".into());
         }
+        ("showPopover" | "togglePopover", [_, _, _]) => {
+            return Err(format!("The web does not support sourceRect on {name}. Use source= alone or open the popover with popovertarget."));
+        }
         ("showPopover" | "togglePopover", [_, _]) | ("hidePopover", [_]) => {
             return Ok(target_command("popoverCommand"));
         }

@@ -134,11 +134,7 @@ impl ViewFunctions {
         if count < 2 && body.len() < crate::chunk_api::HOIST_THRESHOLD_BYTES {
             return Ok(body);
         }
-        let mut locals = environment(plan, scope);
-        locals.extend((0..action.params.len).map(|i| format!("p{i}")));
-        let mut names = vec!["e", "k", "$ids", crate::window_mode::argument(plan)];
-        names.extend(locals.iter().map(String::as_str));
-        let params = crate::chunk_api::missing_session_helpers(&body, &names)?.join(",");
+        let params = action_inputs(plan, scope, action, &body)?.join(",");
         Ok(format!("{}({params});", self.declare(&params, &body)))
     }
 
@@ -222,6 +218,20 @@ impl ViewFunctions {
     pub fn take(&mut self) -> String {
         std::mem::take(self).bodies.concat()
     }
+}
+
+/// The lexical inputs an action would lose if moved out of the view.
+pub(crate) fn action_inputs(
+    plan: &Plan,
+    scope: &crate::expr::Scope,
+    action: &exact_plan::ActionsRow,
+    js: &str,
+) -> Result<Vec<String>, String> {
+    let mut locals = environment(plan, scope);
+    locals.extend((0..action.params.len).map(|i| format!("p{i}")));
+    let mut names = vec!["e", "k", "$ids", crate::window_mode::argument(plan)];
+    names.extend(locals.iter().map(String::as_str));
+    crate::chunk_api::missing_session_helpers(js, &names)
 }
 
 pub(crate) fn environment(plan: &Plan, scope: &crate::expr::Scope) -> Vec<String> {

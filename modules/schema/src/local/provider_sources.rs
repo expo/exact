@@ -173,25 +173,19 @@ fn provider_files(
     Ok(paths)
 }
 
-/// Why a module that requires `process.run` has no provider for `target`. Only the Linux host
-/// compares a call with the programs that the app grants.
-fn starts_no_program(id: &str, grants: &[GrantSpec], target: Target) -> Option<String> {
-    let requires =
-        |grant: &GrantSpec| matches!(grant, GrantSpec::Capability { name } if name == PROCESS_RUN);
-    if target == Target::Linux || !grants.iter().any(requires) {
+/// Why a module that requires `process.run` has no provider for `target`.
+fn starts_no_program(id: &str, runs: bool, target: Target) -> Option<String> {
+    if matches!(target, Target::Linux | Target::Macos) || !runs {
         return None;
     }
     let instead = match target {
-        Target::Macos => {
-            "On macOS, start the program from Swift in a module of your own, with `Process`."
-        }
         Target::Windows => {
             "On Windows, start the program from Rust in a module of your own, with `std::process::Command`."
         }
         _ => "This host cannot start a command-line tool. Run the tool on a server and request its output.",
     };
     Some(format!(
-        "`{id}` runs programs on Linux and not on {}. {instead}",
+        "`{id}` runs programs on macOS and Linux. It cannot run on {}. {instead}",
         target.as_str()
     ))
 }
@@ -241,6 +235,10 @@ pub(super) fn add_sources(
     schema: &mut ModuleSchema,
     consulted: &mut BTreeSet<PathBuf>,
 ) -> Result<(), String> {
+    let runs = runs_programs(schema);
+    let mac_error = runs
+        .then(|| check_program_arguments(schema).err())
+        .flatten();
     let provider = &mut schema.providers[0];
     for target in Target::ALL {
         let mut refusal = None;
@@ -275,9 +273,7 @@ pub(super) fn add_sources(
                 target.as_str()
             ));
             vec![]
-        } else if let Some(reason) =
-            starts_no_program(&schema.package_id, &schema.slices[0].grants, target)
-        {
+        } else if let Some(reason) = starts_no_program(&schema.package_id, runs, target) {
             refusal = Some(reason);
             vec![]
         } else if let Some(reason) = command_refusal(&schema.views, target) {
@@ -297,6 +293,17 @@ pub(super) fn add_sources(
                         "The installed windowCapture stream needs macOS or Windows. Add a provider in modules/window-capture/{}/ or remove the stream on this host.",
                         target.as_str()
                     ));
+                    vec![]
+                }
+                Ok(files) if runs && target == Target::Macos && files != [rust::ENTRY] => {
+                    refusal = Some(format!(
+                        "On macOS, {PROCESS_RUN} requires a Rust provider. Put it in {}.",
+                        rust::ENTRY
+                    ));
+                    vec![]
+                }
+                Ok(_) if target == Target::Macos && mac_error.is_some() => {
+                    refusal = mac_error.clone();
                     vec![]
                 }
                 Ok(files) => files,

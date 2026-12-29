@@ -30,6 +30,9 @@ pub(super) use crate::transfer::local_drop;
 pub(super) use navigation::{with_bar, NavUpdate, Navigation};
 pub(super) use transfer::{publish_drag_offer, publish_drop};
 
+pub(super) const TITLE_EDITOR: bool = cfg!(any(not(exact_core_product), exact_title_editor));
+pub(super) const TITLE_FIELD_FLAG: u32 = 1 << 25;
+
 pub(super) fn modal_target(
     rows: &exact_scene::Rows<exact_scene::Invocation>,
     node: u32,
