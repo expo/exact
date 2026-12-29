@@ -152,7 +152,8 @@ final class PanelModule: ExactModule {
   override class var views: [String: ExactNativeFactory] {
     [
       "sample-panel": ExactNativeFactory(for: PanelModule.self, firstFrame: true) { _, _, events in
-        Panel(events: events)
+        print("Creating sample panel")
+        return Panel(events: events)
       },
       "sample-typist": ExactNativeFactory(for: PanelModule.self) { _, _, events in
         Typist(events: events)
@@ -196,7 +197,18 @@ final class Typist: ExactNativeInstance {
         run_with_probe_and_script(&host.executable, &app.join("report"), Some(script))
     };
 
-    check_refusals(run, &["press:locked"]);
+    let stdout = app.join("stdout");
+    check_refusals(
+        |script| {
+            let mut cmd = Command::new(&host.executable);
+            cmd.stdout(fs::File::create(&stdout).unwrap());
+            run_probe(&mut cmd, &app.join("report"), Some(script))
+        },
+        &["press:locked"],
+    );
+    assert!(fs::read_to_string(stdout)
+        .unwrap()
+        .contains("Creating sample panel"));
 
     // A field that already owns its editor still counts. Refusals keep it focused.
     let focus = run("focus:query;focus:query;focus:frozen;focus:label");

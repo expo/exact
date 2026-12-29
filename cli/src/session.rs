@@ -26,6 +26,10 @@ pub fn main() {
         .carrier_with_staged_style(
             "ios",
             Arc::new(|app, dir| Ok(Box::new(exact_session_ios::Ios::launch_at(app, dir)?))),
+        )
+        .attaching(
+            "ios",
+            Arc::new(|socket| Box::new(exact_session_ios::Attached::new(socket))),
         );
     let builder = exact_cli::APP_BUILDER;
     let verifier = exact_session_verify::with_builder(builder);

@@ -4,16 +4,17 @@ use crate::{
     atlas::{Atlas, Held, MaskKey, Place},
     lower::{Placed, UNCLIPPED, placed},
     parts::{Cross, Edges, Making, Needs, Part, meet, parts_of, splits_pixels},
-    picture::is_opaque,
     quick::Quick,
 };
 use exact_gpu_device::*;
 use exact_uniform_text::Mask;
 use std::{
-    cmp::Reverse,
     ops::Range,
     sync::atomic::{AtomicU64, Ordering},
 };
+
+mod pictures;
+use pictures::Kept;
 
 pub const PAGE_WGSL: &str = include_str!("page.wgsl");
 
@@ -267,18 +268,6 @@ impl Chunk {
     }
 }
 
-/// A picture that the renderer has.
-struct Kept {
-    /// Its texture, view and bind group share one handle.
-    texture: u32,
-    /// The pixels to write into it, and how many rows were written, until all are.
-    new: Option<(Bytes, u32)>,
-    /// At which call of [`Renderer::forget`] it was needed last.
-    needed: u64,
-    /// Whether nothing under it shows.
-    opaque: bool,
-}
-
 /// Keeps a page and draws it into a texture view of one format, scrolled or not. It owns the
 /// handles of each kind from `first_handle` up, so the host's own are below, and submits
 /// nothing: the host submits the frames in order.
@@ -320,6 +309,8 @@ pub struct Renderer {
     /// What the next frame writes: masks of the atlas, and the page's instances.
     masks: Vec<(Place, Mask)>,
     instances: Option<Vec<u8>>,
+    /// The textures in memory of the host's that ended since [`Self::returned`].
+    returned: Vec<u32>,
     /// An empty frame that holds memory.
     spare: Frame,
     /// The uniform buffer's bytes as last written.
@@ -657,6 +648,7 @@ impl Renderer {
             outgrown: vec![],
             masks: vec![],
             instances: None,
+            returned: vec![],
             spare: EMPTY,
             uniform: vec![],
         }
@@ -744,27 +736,6 @@ impl Renderer {
         let mut seen = QuickSet::default();
         near.retain(|(_, key)| seen.insert(*key));
         near.into_iter().map(|(_, key)| key).collect()
-    }
-
-    /// The pixels of a picture, as [`RasterKey::resample`] makes them.
-    ///
-    /// # Panics
-    /// When they are not as many as the key says.
-    pub fn give(&mut self, key: RasterKey, pixels: Bytes) {
-        assert_eq!(
-            pixels.len() as u64,
-            key.size.map(u64::from).iter().product::<u64>() * 4
-        );
-        if !self.pictures.contains_key(&key) {
-            let kept = Kept {
-                texture: self.next_texture,
-                opaque: is_opaque(pixels.as_chunks::<4>().0),
-                new: Some((pixels, 0)),
-                needed: self.forgets,
-            };
-            self.pictures.insert(key, kept);
-            self.next_texture += 1;
-        }
     }
 
     fn handle<K>(&self) -> Handle<K> {
@@ -1243,121 +1214,6 @@ impl Renderer {
         self.texture = Some((index, side));
         self.create_texture(frame, index, [side; 2], Format::R8Unorm, WRITTEN, None);
         index
-    }
-
-    /// Lets go of the pictures that are not in `keep`, but for as many of the last ones that were as
-    /// have `spare` pixels.
-    pub(crate) fn forget(&mut self, frame: &mut Frame, keep: &QuickSet<RasterKey>, spare: i64) {
-        self.forgets += 1;
-        if self.held() <= spare {
-            for key in keep {
-                if let Some(kept) = self.pictures.get_mut(key) {
-                    kept.needed = self.forgets;
-                }
-            }
-            return;
-        }
-        let mut others = vec![];
-        for (key, kept) in &mut self.pictures {
-            match keep.contains(key) {
-                true => kept.needed = self.forgets,
-                false => others.push((Reverse(kept.needed), kept.texture, *key)),
-            }
-        }
-        others.sort_unstable_by_key(|(needed, texture, _)| (*needed, *texture));
-        let mut room = spare;
-        for (.., key) in others {
-            room -= key.pixels();
-            if room < 0
-                && let Some(kept) = self.pictures.remove(&key)
-                && kept.new.is_none_or(|(_, rows)| rows > 0)
-            {
-                destroy(frame, kept.texture);
-            }
-        }
-    }
-
-    /// Whether it has every picture of the page, and [`Self::forget`] lets go of none.
-    pub(crate) fn has_all(&self, spare: i64) -> bool {
-        let mut pictures = self.chunks.iter().filter_map(Chunk::picture);
-        self.held() <= spare && pictures.all(|key| self.has(&key))
-    }
-
-    /// How many pixels its pictures have.
-    fn held(&self) -> i64 {
-        self.pictures.keys().map(RasterKey::pixels).sum()
-    }
-
-    pub(crate) fn has(&self, key: &RasterKey) -> bool {
-        self.pictures.contains_key(key)
-    }
-
-    /// A frame that writes a part of the pictures given since the last frame, or none when all are
-    /// written. A host submits these before a frame that draws, so that none is as large as all the
-    /// pictures of a page.
-    pub fn feed(&mut self) -> Option<Frame> {
-        if self.pictures.values().all(|kept| kept.new.is_none()) {
-            return None;
-        }
-        let mut frame = self.memory();
-        self.write(&mut frame, PART);
-        Some(frame)
-    }
-
-    /// Writes the pictures given since the last frame.
-    pub(crate) fn upload(&mut self, frame: &mut Frame) {
-        self.write(frame, usize::MAX);
-    }
-
-    /// Writes at most so many bytes of them, or one row.
-    fn write(&mut self, frame: &mut Frame, most: usize) {
-        let new = self.pictures.iter().filter(|(_, kept)| kept.new.is_some());
-        let mut new: Vec<_> = new.map(|(key, kept)| (kept.texture, *key)).collect();
-        new.sort_unstable_by_key(|(index, _)| *index);
-        let bytes: usize = new.iter().map(|(_, key)| key.pixels() as usize * 4).sum();
-        // What the rest of the frame writes fits too, so that the pictures are not copied again.
-        frame.bytes.reserve_exact(bytes.min(most) + REST);
-        let end = most.saturating_add(frame.bytes.len());
-        for (index, key) in new {
-            let kept = self.pictures.get_mut(&key).expect("a new picture");
-            let Some((pixels, from)) = kept.new.take() else {
-                continue;
-            };
-            let [width, height] = key.size;
-            let row = width as usize * 4;
-            let room = (end - frame.bytes.len()) / row;
-            let rows = room.max(usize::from(frame.bytes.is_empty()));
-            let to = height.min(from.saturating_add(rows.try_into().unwrap_or(height)));
-            let bytes = append(frame, &pixels[from as usize * row..to as usize * row]);
-            if to < height {
-                kept.new = Some((pixels, to));
-            }
-            if from < to {
-                let region = Rect {
-                    x: 0,
-                    y: from,
-                    width,
-                    height: to - from,
-                };
-                let texture = Handle::new(index, 1);
-                let write = Command::WriteTexture(texture, region, bytes, width * 4, 0);
-                if from == 0 {
-                    self.create_texture(
-                        frame,
-                        index,
-                        key.size,
-                        Format::Rgba8Unorm,
-                        WRITTEN,
-                        Some(write),
-                    );
-                } else {
-                    frame.commands.push(write);
-                }
-            }
-            if to < height {
-                return;
-            }
-        }
     }
 
     /// Makes a texture, its view and the bind group that shows it.

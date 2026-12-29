@@ -3,6 +3,7 @@ private func hasHoverLook<T>(_: T, _: ExactSceneNode) -> Bool { false }
 func macSwipes(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
   macosHasSwipes
     && exact_snapshot_row(snapshot.raw, SceneTable.gesture.rawValue, UInt64(id)) != nil
+    && macMouseGesture(snapshot, id)
 }
 
 /// A glyph text takes its clicks itself, to select words, and passes the releases on. One that
@@ -26,6 +27,7 @@ func macSwipes(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
   let listens = pointer.map { !leavesClicks(leaf, $0, snapshot.sideText(id, .pointertarget)) }
   guard
     hovers || listens == true || (transform?.touch_action ?? 0) & 4 != 0 || macSwipes(snapshot, id)
+      || macPinches(snapshot, id)
   else {
     leaf.pad?.removeFromSuperview()
     leaf.pad = nil

@@ -1,6 +1,27 @@
 import XCTest
 
 final class Observe: XCTestCase {
+  func testPinchGrid() throws {
+    let app = XCUIApplication(bundleIdentifier: "PRODUCT_IDENTIFIER")
+    app.launch()
+    defer { app.terminate() }
+    let grid = app.descendants(matching: .any)["grid"]
+    XCTAssertTrue(grid.waitForExistence(timeout: 10), app.debugDescription)
+    XCTAssertTrue(app.staticTexts["3 columns, 0 releases"].exists)
+    let frame = grid.frame
+    try touches(
+      [-1.0, 1.0].map { side in
+        (0...10).map { i in
+          (CGPoint(x: frame.midX + side * (60 + CGFloat(i) * 3), y: frame.midY), Double(i) * 0.04)
+        }
+      })
+    XCTAssertTrue(
+      app.staticTexts["2 columns, 1 releases"].waitForExistence(timeout: 5), app.debugDescription)
+    XCTAssertFalse(app.buttons["Last"].isHittable)
+    grid.swipeUp()
+    XCTAssertTrue(app.buttons["Last"].wait(for: \.isHittable, toEqual: true, timeout: 5))
+  }
+
   func testDirections() throws {
     let app = XCUIApplication(bundleIdentifier: "PRODUCT_IDENTIFIER")
     app.launch()

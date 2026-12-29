@@ -168,7 +168,7 @@ impl<S: Services> Worker<S> {
         Ok(())
     }
 
-    fn reply(&mut self, token: Token, reply: Reply) {
+    fn reply(&mut self, token: Token, reply: Result<Reply, String>) {
         let Some(opening) = &mut self.opening else {
             return;
         };
