@@ -376,6 +376,23 @@ fn loading_is_a_validation_pass() {
     ));
 }
 
+#[test]
+fn command_checks_its_name_before_reading_the_argument_count() {
+    let mut plan = Plan::default();
+    plan.replace_code(vec![Opcode::Unit as u8, Opcode::Command as u8, 0, 0, 0, 0]);
+    let code = Code { offset: 0, len: 6 };
+    assert_eq!(
+        plan.check_code(code),
+        Err(CodeError::BadIndex {
+            pc: 1,
+            table: "strings",
+            index: 0,
+        })
+    );
+    plan.strings.push("open");
+    assert_eq!(plan.check_code(code), Err(CodeError::Truncated { pc: 1 }));
+}
+
 #[path = "format/mutations.rs"]
 mod mutations;
 

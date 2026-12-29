@@ -982,6 +982,7 @@ impl Packages {
             && !self.reminder_paths
             // The app links the coordinator that this module reaches.
             && !self.has_module("ExactBackground")
+            && !self.has_module("ExactLoginItem")
             && self.spotlight.is_none()
             && self.legacy.is_empty()
             && self.legacy_root.is_none()
@@ -1405,6 +1406,18 @@ impl Packages {
             if self.installed_abi {
                 registry.push_str(LAUNCH_HOST);
             }
+        }
+        if self.has_module("ExactLoginItem") {
+            registry.push_str(
+                r#"
+import AppKit
+import ExactLoginItem
+@MainActor func waitsForLoginItem(_: ExactMacAppDelegate) -> Bool { true }
+@MainActor func captureLoginItemLaunch(_: ExactMacAppDelegate) {
+  recordLoginItemLaunch(NSApp, NSAppleEventManager.shared().currentAppleEvent)
+}
+"#,
+            );
         }
         let path = ctx.out.join("AppModules.swift");
         fs::write(&path, registry).map_err(|e| e.to_string())?;

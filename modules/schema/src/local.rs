@@ -89,6 +89,8 @@ pub mod app_icon;
 pub mod calls;
 #[path = "../../packages/dictionary/src/schema.rs"]
 pub mod dictionary;
+#[path = "../../packages/login-item/src/schema.rs"]
+pub mod login_item;
 #[path = "../../packages/maps/src/schema.rs"]
 pub mod maps;
 #[path = "../../packages/pencil/src/schema.rs"]
@@ -285,6 +287,30 @@ pub fn programs(manifest: &Value) -> impl Iterator<Item = &str> {
     grant_lines(manifest)
         .filter_map(|line| line.strip_prefix(PROCESS_RUN)?.strip_prefix(' '))
         .flat_map(str::split_whitespace)
+}
+
+pub(crate) fn runs_programs(schema: &ModuleSchema) -> bool {
+    schema
+        .slices
+        .iter()
+        .flat_map(|slice| &slice.grants)
+        .any(|grant| matches!(grant, GrantSpec::Capability { name } if name == PROCESS_RUN))
+}
+
+pub(crate) fn check_program_arguments(schema: &ModuleSchema) -> Result<(), String> {
+    let id = &schema.package_id;
+    let operations = schema.operations.iter().map(|op| (&op.name, &op.args));
+    let streams = schema.streams.iter().map(|st| (&st.name, &st.args));
+    for (name, args) in operations.chain(streams) {
+        let names =
+            |arg: &FieldDecl| arg.name == PROGRAM && matches!(arg.ty, TypeRef::String { .. });
+        if !args.iter().any(names) {
+            return Err(format!(
+                "`{name}` of {id} requires {PROCESS_RUN}. Give it the argument `{PROGRAM}: string` so the host can check the grant."
+            ));
+        }
+    }
+    Ok(())
 }
 
 fn grant_lines(manifest: &Value) -> impl Iterator<Item = &str> {
@@ -727,6 +753,7 @@ pub fn provider_interface(id: &str) -> &str {
             | location::PACKAGE_ID
             | language_model::PACKAGE_ID
             | calls::PACKAGE_ID
+            | login_item::PACKAGE_ID
             | dictionary::PACKAGE_ID
             | SIGN_IN
             | passkeys::PACKAGE_ID
@@ -780,6 +807,7 @@ pub fn standalone_apple_calls(plan: &exact_plan::Plan) -> impl Iterator<Item = (
             | location::PACKAGE_ID
             | language_model::PACKAGE_ID
             | calls::PACKAGE_ID
+            | login_item::PACKAGE_ID
             | dictionary::PACKAGE_ID
             | passkeys::PACKAGE_ID
             | photos::PACKAGE_ID
@@ -917,6 +945,7 @@ pub fn links_call(package: &str, slice: &str, declared: &str, target: &str) -> b
             matches!(target, "ios" | "android")
         }
         (scanner::PACKAGE_ID, _, _) => matches!(target, "ios" | "macos" | "android" | "web"),
+        (login_item::PACKAGE_ID, _, _) => target == "macos",
         (calls::PACKAGE_ID, _, _) => target == "ios",
         (dictionary::PACKAGE_ID | translation::PACKAGE_ID, _, _) => {
             matches!(target, "ios" | "macos")
