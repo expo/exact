@@ -24,7 +24,7 @@ a host that cannot link these providers.
   and [Android](#record-video-on-android), these apps can also record
   video with sound.
 - Standalone iOS, macOS and Android apps without collections, and Linux
-  apps without an account collection, can read the clipboard's text with
+  apps, can read the clipboard's text with
   [`readText`](#exactclipboard) and copy HTML with `writeHtml`. The same iOS,
   macOS and Linux apps can copy addresses with `writeUrl` and report changes
   with `clipboardKinds`. The same Android and Linux apps can copy a picture
@@ -1066,14 +1066,17 @@ by asking to read it. In a test, answer it with
   `readText`, `writeItems`, `writeHtml`, `writePng`, `writeUrl` and `clipboardKinds` when built
   [from an Exact checkout](../docs/site/pages/platforms/ios.md#link-the-whole-app-from-a-checkout).
 - On macOS, omit collections.
-- On Linux, omit account collections. With `app.ts` or a device-local
-  collection, omit network requests and remote images. With a collection,
+- On Linux, omit network requests and remote images beside `app.ts` or a
+  device-local collection. An app with an
+  [account collection](../docs/site/pages/sign-in.md) sends only the requests
+  of its sign-in and its profile. With either collection,
   use a press to read text or call `copyText` or `writeText`. The only other
-  package the app can use is `@exact/notifications`.
-- A Linux app with [reminders](#exactnotifications) can use `readText`,
-  `writeHtml`, `writeUrl`, `writeImage` and `clipboardKinds`, even with a device-local
-  collection or `app.ts`. It cannot use `writeText` or `copyText`. The
-  [limits on copying text](BUILTINS.md#copy-text) apply to both calls.
+  package the app can use is `@exact/notifications`, and only without an
+  account.
+- A Linux app with [reminders](#exactnotifications) can use each of these
+  calls, even with a device-local collection or `app.ts`. The
+  [limits on copying text](BUILTINS.md#copy-text) apply to `writeText` and
+  `copyText`.
 
 #### Test clipboard calls
 
@@ -2587,9 +2590,9 @@ apps without collections support `scheduleLocal` and `cancelLocal`, and Android
 collections and an optional `app.ts` worker. Omit `app.ibc`, `rust.module.package`,
 `host.linux.updates`, `host.linux.drawing`, kept secrets and live activity
 calls such as `startActivity`. Linux reminder windows also exclude command
-controls such as checkboxes and shortcuts, `copyText`, `writeText`, `exactPage`,
-network requests, remote images and other native modules or views. They can
-use the other [clipboard calls](#exactclipboard).
+controls such as checkboxes and shortcuts, `exactPage`, network requests, remote
+images and other native modules or views. They can use the
+[clipboard](#exactclipboard).
 Standalone iOS apps without
 collections or Canvas drawers in `data/` support `scheduleLocal`, `cancelLocal`,
 `notificationSettings` and registration with Apple Push Notification service (APNs).
@@ -4109,6 +4112,56 @@ including spaces, line breaks and ruby readings. In
 `start=5` and `end=8`. Copy can collapse spaces, so the length of `text`
 alone cannot tell you where the selection ends. Replacing the chapter
 invalidates an open menu action.
+
+On macOS, a reader with `sandbox=""` can ask a Swift provider for the pictures
+of a chapter, for example from an archive. Declare an `async` operation in the
+`module.contract` of
+[a module in the app](AUTHORING.md#implement-the-same-member-on-each-host),
+here `modules/library/module.contract`. Its last argument is a required
+string, and its answer has exactly these two fields:
+
+```text
+type Illustration = { type: string, body: bytes }
+
+module:
+  async illustration(volume: string, entry: string) -> Illustration
+```
+
+Import the operation and pass it to `fetch=` without the last argument:
+
+```text
+use illustration from "local/library"
+
+component App:
+  state book = "a"
+  state chapter = "data:text/html;charset=utf-8,%3Cimg%20src=%22images/map.png%22%3E"
+  view:
+    iframe src=chapter sandbox="" fetch=illustration(book) height=600 title="Chapter"
+```
+
+For `<img src="images/map.png">`, the provider gets `images/map.png` as
+`entry`. URL escapes stay, so `my map.png` arrives as `my%20map.png`. In Swift,
+mark the method `nonisolated`. The build refuses one on the main actor:
+
+```swift
+nonisolated func illustration(context: CallContext, args: LocalLibrary_IllustrationArgs)
+  async throws -> Illustration
+```
+
+- `type` is `image/png`, `image/jpeg`, `image/gif`, `image/webp`,
+  `image/avif` or `image/heic`.
+- A picture can take up to 32 MiB. The reader asks for up to six at once.
+- A picture that fails, is larger or has another type does not show.
+- The reader asks for pictures when the chapter opens. In a frame with a
+  height, add `loading="lazy"` to an `<img>` further down to ask for it when
+  the person scrolls near it.
+- A picture embedded as a `data:` address does not show in the macOS reader.
+  Serve it through the provider too.
+
+iOS, Android, Linux, Windows and the web refuse `fetch=` on an `iframe`. In an
+app that also runs there, put this `iframe` under
+[`if page.platform == "macos"`](#call-a-package-on-some-platforms-only). On
+Linux and Windows, put the pictures into the chapter as `data:` addresses.
 
 A standalone macOS app can mount a separate browser for each tab. Give each
 mount an ID and keep it mounted to preserve its page and history. The

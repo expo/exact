@@ -2338,6 +2338,15 @@
         "css-snap"
       ],
       "infrastructure": false,
+      "find": "  switch port.axes {\n",
+      "replace": "  if host.seeded(\"css-snap\") && port.axes != 1 { return false }\n  switch port.axes {\n"
+    },
+    {
+      "file": "Snap.swift",
+      "seeds": [
+        "css-snap"
+      ],
+      "infrastructure": false,
       "find": "    if view?.snapDragOrigin != nil {\n",
       "replace": "    if view?.snapDragOrigin != nil && !seeded(\"css-snap\") {\n"
     },

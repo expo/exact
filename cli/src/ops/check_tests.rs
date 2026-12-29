@@ -752,7 +752,7 @@ fn a_saved_state_without_an_app_id_is_named_on_macos() {
 }
 
 #[test]
-fn a_host_that_cannot_forget_a_kept_value_says_what_works_there() {
+fn every_host_can_forget_a_kept_value() {
     let app = tempfile::tempdir().unwrap();
     std::fs::write(
         app.path().join("app.contract"),
@@ -761,21 +761,12 @@ fn a_host_that_cannot_forget_a_kept_value_says_what_works_there() {
     .unwrap();
     let app_json = json!({"app": {"id": "org.example.units", "name": "Units"}});
     std::fs::write(app.path().join("app.json"), app_json.to_string()).unwrap();
-    let refused = |host: &str| {
+    for host in ["android", "ios", "linux", "macos", "web", "windows"] {
         let argv = ["check", host].map(String::from);
         let (op, request) = crate::parse::parse(&crate::grammar(), &argv, app.path()).unwrap();
-        let findings = (op.handler)(&request).findings;
-        let said = findings
-            .iter()
-            .find(|d| format!("{d:?}").contains("can remove a kept value."));
-        said.map(|d| d.range.as_ref().map(|at| at.line))
-    };
-    for host in ["ios", "macos", "android"] {
-        assert_eq!(refused(host), Some(Some(4)), "{host}");
-    }
-    assert!(refused("windows").is_some());
-    for host in ["web", "linux"] {
-        assert_eq!(refused(host), None, "{host}");
+        let mut findings = (op.handler)(&request).findings;
+        findings.retain(|d| d.severity == exact_diag::Severity::Error);
+        assert!(findings.is_empty(), "{host}: {findings:?}");
     }
 }
 
