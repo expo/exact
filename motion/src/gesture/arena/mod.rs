@@ -487,6 +487,13 @@ impl GestureArena {
         Ok(id)
     }
 
+    pub(super) fn pan_translation(&self, id: GestureId) -> [f64; 2] {
+        match self.recognizers[&id].current_payload(self.now()) {
+            GesturePayload::Pan { translation, .. } => translation,
+            _ => unreachable!("a swipe uses a pan recognizer"),
+        }
+    }
+
     #[cfg(exact_mac_swipes)]
     pub(super) fn initial_swipe_dx(&self, id: GestureId) -> f64 {
         match &self.recognizers[&id].spec_state {

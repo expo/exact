@@ -816,9 +816,17 @@ impl Packages {
             .any(|provider| provider.library.as_ref().is_some_and(Library::has_streams))
     }
 
-    /// A binary or macro can supply the override. The graph adds frameworks and
-    /// legacy SDK packages at compile time, after the host hooks are selected.
     pub(in crate::build) fn may_embed_controller(&self) -> bool {
+        self.may_supply(declares_controller)
+    }
+
+    pub(in crate::build) fn may_supply_history(&self) -> bool {
+        self.may_supply(super::calls::declares_history)
+    }
+
+    /// Binaries and macros can supply a view hook. Frameworks and legacy SDK
+    /// packages join the graph after the host selects its hooks.
+    fn may_supply(&self, declares: fn(&str) -> bool) -> bool {
         self.views
             && (self.installed_abi
                 || self.has_swift_packages()
@@ -837,7 +845,7 @@ impl Packages {
                     .iter()
                     .flat_map(|p| &p.sources)
                     .chain(&self.legacy)
-                    .any(|path| fs::read_to_string(path).map_or(true, |s| declares_controller(&s))))
+                    .any(|path| fs::read_to_string(path).map_or(true, |s| declares(&s))))
     }
 
     pub fn local_views(&self) -> bool {

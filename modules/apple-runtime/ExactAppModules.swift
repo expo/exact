@@ -41,6 +41,33 @@ import QuartzCore
   import UIKit
   public typealias ExactNativeView = UIView
 
+  /// Give a pushed route's Back button and leading edge to this widget while it has history.
+  /// Supply the same view for the lifetime of the mount. Leave its own edge gesture off.
+  @MainActor
+  public protocol ExactNavigationHistory: AnyObject {
+    var navigationBack: ExactNavigationBack { get }
+  }
+
+  /// Bind Back to a key-value observable flag that changes on the main thread.
+  @MainActor
+  public struct ExactNavigationBack {
+    public let view: UIView
+    public let canGoBack: () -> Bool
+    public let goBack: () -> Void
+    public let observe: (@escaping @MainActor () -> Void) -> NSKeyValueObservation
+
+    public init<View: UIView>(
+      _ view: View, canGoBack key: KeyPath<View, Bool>, goBack: @escaping (View) -> Void
+    ) {
+      self.view = view
+      self.canGoBack = { view[keyPath: key] }
+      self.goBack = { goBack(view) }
+      self.observe = { changed in
+        view.observe(key) { _, _ in MainActor.assumeIsolated { changed() } }
+      }
+    }
+  }
+
   /// Claim a touch at its start to keep ancestor layout pans out of recognition.
   /// UIKit keeps the decision when the contact crosses the view's edge.
   @MainActor

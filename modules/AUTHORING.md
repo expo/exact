@@ -141,6 +141,29 @@ shared folder changes. A link that leads out of the workspace is an error.
 Install the npm packages that the web provider imports in the module's own
 folder. A module with a provider in `rust/` cannot be a link.
 
+On iOS and macOS, the module can also link just a Swift library. For
+example, put `{"workspaces":["Apps/*"]}` in the root `package.json`.
+Give `Packages/TypingCore/Package.swift` a library product named
+`TypingCore`. From the workspace root, run
+
+```sh
+mkdir -p Apps/Editor/modules/kana/apple/SDK
+ln -s ../../../../../../Packages/TypingCore Apps/Editor/modules/kana/apple/SDK/TypingCore
+```
+
+Use `import TypingCore` in the provider. For iOS alone, use `ios/SDK`
+in place of `apple/SDK`. For macOS alone, use `macos/SDK`. The Simulator
+builder relinks the app on each build when a library is linked this way.
+In `Extensions/Keyboard/Package.swift`, use
+`.package(path: "../../Packages/TypingCore")` to build against the same
+files. The keyboard still builds separately.
+
+Keep the link, package folder and library product names identical.
+Exact tracks the files under the linked package, including resources.
+Changing either a source or a resource requires a new binary. A path
+dependency in a wrapper's manifest alone does not add files outside
+the wrapper to the receipt. Link the library directly.
+
 ## Install a device module
 
 Run `exact module install camera` from the app directory. Replace `camera`
@@ -6028,6 +6051,32 @@ WebKit lays out the first page. No navigation observer is needed.
 If two views compete, use `navigationScroll` to name a Contract scroller.
 That choice takes precedence. See
 [Duo Lab’s hosted page](https://github.com/expo/exact/blob/main/apps/duo-lab/modules/guide-list/ios/GuideList.swift).
+
+To go back through links before leaving a pushed page, set
+`navigationBack="back"` on the navigation root. Put one `hosted-page`
+directly under the pushed route, beside its `header`. In the iOS provider,
+make the instance conform to `ExactNavigationHistory` and add this property.
+
+```swift
+var navigationBack: ExactNavigationBack {
+  .init(webView, canGoBack: \.canGoBack) { $0.goBack() }
+}
+```
+
+Keep the same web view mounted. Leave `allowsBackForwardNavigationGestures`
+off so only one recognizer handles the leading edge. While WebKit has a
+previous page, Back and a completed edge swipe each go back one page.
+The arrow follows the drag. To cancel, drag a short way, pause and lift.
+Both histories stay intact. A drag from inside the page stays in the page. When
+`canGoBack` becomes false, the button and swipe return to the route.
+
+This works in a standalone iOS app with a native bar. A route or inspector
+guard takes precedence. Only visible, interactive widgets with nonempty
+bounds count. If two such widgets offer history, Back belongs to the route
+even if only one has a previous page. For a custom view, change the observed
+flag on the main actor. This hook does not add WebKit’s page preview or
+forward gesture, and does not apply to an `iframe` or to other hosts.
+See the [working widget and stack](../apple/tool/tests/native_views/hosted/).
 
 Choose which HTTPS origins to allow. Check the initial URL, links and
 redirects against that list. Use the
