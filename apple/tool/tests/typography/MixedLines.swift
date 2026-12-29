@@ -333,12 +333,14 @@ extension MultilineLineHeightMain {
         let bottom = editorInk(emoji, scale, through: n * line)
         let expected = n * line - sides.below
         check(
-          abs(bottom - expected) <= 1 / scale, "wrapped editor drew at \(bottom) vs \(expected)")
+          abs(bottom - expected) <= 1 / scale,
+          "text area wrapped and drew at \(bottom) vs \(expected)")
       }
       for worker in [false, true] {
         let measured = gapMeasure(
           [GapRun(text: emoji.text, size: size)], p, worker: worker, width: Float(width))
-        check(measured.height == Float(3 * line), "wrapped editor measured \(measured.height)")
+        check(
+          measured.height == Float(3 * line), "text area wrapped and measured \(measured.height)")
       }
       let wide = CGSize(width: 500, height: CGFloat.greatestFiniteMagnitude)
       emoji.frame.size.width = wide.width
