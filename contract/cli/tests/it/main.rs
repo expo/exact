@@ -47,6 +47,7 @@ mod color_spaces;
 mod compose;
 mod computed_delay;
 mod concentric;
+mod bar_roles;
 mod control_roles;
 mod count;
 mod current;
