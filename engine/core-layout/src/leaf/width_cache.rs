@@ -72,11 +72,23 @@ impl CoreLeaf {
         .then_some(m.width)
     }
 
+    /// Whether the text is as narrow as it is wide because no line of it wraps: it is one word, or
+    /// its `white-space` is `nowrap` or `pre` (CSS Text 3 §3). The grid that stands in for a host
+    /// breaks a word anywhere.
+    pub(super) fn never_wraps(&self, host: &TextSource, typo: Option<&TypographyRows>) -> bool {
+        let unwrapped = match typo {
+            Some(t) if t.whitespace != 0 => matches!(t.whitespace, 2 | 4),
+            _ => matches!(self.font.white_space(), 1 | 2),
+        };
+        host.point_geometry()
+            && !self.font.is_markdown()
+            && (unwrapped && typo.is_none_or(|t| t.writing_mode() == 0) || self.is_one_word(typo))
+    }
+
     /// Whether no host breaks the text, so that its narrowest line is its only line: ASCII letters
     /// and digits, in a style that breaks no word. CSS allows no break between them (UAX #14, LB23,
     /// LB25 and LB28). Hosts differ in how letter spacing, a clamp and an ellipsis change that line.
-    /// The grid that stands in for a host breaks a word anywhere.
-    pub(super) fn is_one_word(&self, host: &TextSource, typo: Option<&TypographyRows>) -> bool {
+    fn is_one_word(&self, typo: Option<&TypographyRows>) -> bool {
         let keeps_words = |t: &TypographyRows| {
             const MANUAL: u8 = 2;
             let mut t = *t;
@@ -87,9 +99,7 @@ impl CoreLeaf {
             t.language = Default::default();
             t == TypographyRows::default()
         };
-        host.point_geometry()
-            && !self.font.is_markdown()
-            && self.font.text_overflow() == 0
+        self.font.text_overflow() == 0
             && !self.text.is_empty()
             && self.text.bytes().all(|b| b.is_ascii_alphanumeric())
             && typo.is_none_or(keeps_words)
