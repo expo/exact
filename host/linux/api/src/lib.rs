@@ -1092,6 +1092,7 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                         | Direction
                         | TextWrapStyle
                         | PointerEvents
+                        | TouchCallout
                         | ScrollPaddingTop
                         | ScrollPaddingRight
                         | ScrollPaddingBottom

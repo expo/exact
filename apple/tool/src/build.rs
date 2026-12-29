@@ -1017,6 +1017,7 @@ fn build_at(
                     selected: selected_inputs,
                     companion,
                     submit: field_submit,
+                    number: own.config.uikit.number_field,
                     next: enabled(selection::next_on_pad),
                     prompt_return: hooks.alerts
                         && hooks.alert_default
